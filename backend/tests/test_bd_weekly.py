@@ -3,8 +3,9 @@
 Moved from BD's tests/test_weekly.py.
 
   * PURE (as in BD): task_kind, rank_contacts + pick_weekly + pick_next against bd-core.js (node)
-    on the shared WEEKLY_CASES and on random contact sets full of ties (the tie-break is score
-    desc, id asc); should_run as a table (Thursday 23:59, Friday 15:59 / 16:00, the weekend
+    on the shared WEEKLY_CASES and on random contact sets full of ties, over several weeks and
+    owners (the order is score desc, then the week's random tie key, then id asc); the tie hash
+    against pinned values; should_run as a table (Thursday 23:59, Friday 15:59 / 16:00, the weekend
     catch-up, Monday, both 2026 DST weeks, run day/hour settings).
   * BD's PARITY block ran the same calls through its in-browser mock (api.js) and compared. The
     mock is gone (#806), so those scenarios are checked here on the fixture seed
@@ -34,8 +35,13 @@ THE FIXTURE SEED, worked by hand with bd/priority.py's rules:
     -> 31 (maintenance) first, then the BD side by score: 21, 27, 23, 25.
   On WED NOV 4 (the seed day) Dana (Nov 2) and Priya (Nov 3) are still cooling off, and 30, 21, 25
   are on this week's list, so Give Me 10 More finds 31 (due, first), 27 (68), 23 (58), then nobody.
-  Blair (2) owns 22, 24, 26, 28, 33, none ever reached or confirmed: 48 each, new, by id. 22 and 33
-  are both at Prairie Ridge Builders, Inc. (company 11), which takes one slot (#828): 22's.
+  Blair (2) owns 22, 24, 26, 28, 33, none ever reached or confirmed: 48 each, new. 22 and 33
+  are both at Prairie Ridge Builders, Inc. (company 11), which takes one slot (#828): 22's (the
+  lower id at a company). The four companies come in the week's random tie order, not by id.
+
+RANDOM AMONG TIES (Hanz, 2026-12-02). Equal scores are ordered by weekly.tie_key(week_start, owner,
+company id, else contact id), the same all week (the Friday build, a forced re-run and Give Me 10
+More agree) and reshuffled for a new week. Tests that used to read "ties by id" say so where changed.
 """
 import datetime as dt
 import json
@@ -46,7 +52,7 @@ import pytest
 
 from bd import appsettings, bizdate, weekly
 from _node import last_json_line, run_node
-from test_bd_core_js import CORE, HARNESS, TODAY, WEEKLY_CASES, contact
+from test_bd_core_js import BAD_WEEKS, CORE, HARNESS, TIE_HASH_CASES, TIES, TODAY, WEEKLY_CASES, contact
 
 AVERY, BLAIR = 1, 2
 D = dt.date.fromisoformat
@@ -85,19 +91,39 @@ def test_task_kind(c, kind):
 
 
 def _py_pick(fn, args):
+    """The Python twin of one bd-core case: pickWeekly(contacts, interactions, skip, today, nNew,
+    nFollow, bdCadence, weekStart, ownerId), pickNext(contacts, interactions, skip, today, n,
+    bdCadence, weekStart, ownerId) or rankContacts(contacts, interactions, skip, today, bdCadence,
+    weekStart, ownerId)."""
     contacts, interactions, skip, today = args[:4]
     assert interactions is None
-    ranked = weekly.rank_contacts(contacts, weekly.facts_from_ids(skip), today)
+    rest = list(args[4:]) + [None] * 5
     if fn == "pickWeekly":
-        return weekly.pick_weekly(ranked, *(args[4:6] if len(args) > 4 else ()))
-    return weekly.pick_next(ranked, args[4] if len(args) > 4 else None)
+        n_new, n_follow, cadence, week, owner = rest[:5]
+    elif fn == "pickNext":
+        n, cadence, week, owner = rest[:4]
+    else:
+        cadence, week, owner = rest[:3]
+    assert cadence is None
+    ranked = weekly.rank_contacts(contacts, weekly.facts_from_ids(skip), today, week, owner)
+    if fn == "pickWeekly":
+        return weekly.pick_weekly(ranked, n_new, n_follow)
+    if fn == "pickNext":
+        return weekly.pick_next(ranked, n)
+    return ranked
+
+
+def _rank_slim(ranked):
+    return [(r["contact"]["id"], r["kind"], r["score"], r["reason"], r["reasons"]) for r in ranked]
 
 
 def _random_sets(n_sets=40, seed=1106):
-    """Contact sets with many ties: few distinct importances, dates on a handful of days."""
+    """Contact sets with many ties: few distinct importances, dates on a handful of days, people
+    sharing a company, and the week and owner of the tie key varied (none: today's week)."""
     rnd = random.Random(seed)
     cases = []
     days = [TODAY, "2026-11-06", "2026-03-06", "2026-03-13", "2026-10-30", "2026-11-01"]
+    weeks = [None, "2026-11-02", "2026-11-09", "2026-11-30", "2027-01-04"]
     for k in range(n_sets):
         today = rnd.choice(days)
         base = dt.date.fromisoformat(today)
@@ -118,16 +144,21 @@ def _random_sets(n_sets=40, seed=1106):
                                     importance=rnd.choice([1, 1, 2, 3]), last_live_at=live,
                                     last_attempt_at=attempt, attempts_since_live=rnd.choice([0, 0, 1, 2]),
                                     category=rnd.choice(["bd", "bd", "maintenance"]),
+                                    company_id=rnd.choice([None, None, 901, 902, 903, cid + 1000]),
                                     promised_date=rnd.choice([None, None, None, (base + dt.timedelta(days=rnd.choice([-2, 0, 5]))).isoformat()])))
         rnd.shuffle(contacts)
         ids = [c["id"] for c in contacts]
         skip = rnd.sample(ids, min(len(ids), rnd.randint(0, 6)))
         n_new = rnd.choice([None, 0, 2, 5, 7, 10])
+        week, owner = rnd.choice(weeks), rnd.choice([None, 1, 7, 380])
+        tail = [] if week is None else [None, week, owner]
         if n_new is None:
-            cases.append({"id": "w%d" % k, "fn": "pickWeekly", "args": [contacts, None, skip, today]})
+            args = [contacts, None, skip, today] + ([None, None] + tail if tail else [])
         else:
-            cases.append({"id": "w%d" % k, "fn": "pickWeekly", "args": [contacts, None, skip, today, n_new, 10 - n_new]})
-        cases.append({"id": "n%d" % k, "fn": "pickNext", "args": [contacts, None, skip, today, rnd.choice([3, 10])]})
+            args = [contacts, None, skip, today, n_new, 10 - n_new] + tail
+        cases.append({"id": "w%d" % k, "fn": "pickWeekly", "args": args})
+        cases.append({"id": "n%d" % k, "fn": "pickNext", "args": [contacts, None, skip, today, rnd.choice([3, 10])] + tail})
+        cases.append({"id": "r%d" % k, "fn": "rankContacts", "args": [contacts, None, skip, today] + tail})
     return cases
 
 
@@ -136,9 +167,20 @@ def test_picks_match_bd_core_js_on_the_shared_and_random_cases(tmp_path):
     cases.append({"id": "shared:next", "fn": "pickNext",
                   "args": [WEEKLY_CASES[0][1][0], None, [1, 2], TODAY, 10]})
     cases += _random_sets()
+    # The 380 tied people of an A-Z import, ranked and picked for several weeks and owners.
+    for k in range(6):
+        week = bizdate.add_days(D("2026-11-30"), 7 * k).isoformat()
+        for owner in (7, 8):
+            tail = [None, week, owner]
+            cases.append({"id": "tw%d:%d" % (k, owner), "fn": "pickWeekly", "args": [TIES, None, [], TODAY, 5, 5] + tail})
+            cases.append({"id": "tn%d:%d" % (k, owner), "fn": "pickNext", "args": [TIES, None, [3, 4], TODAY, 10] + tail})
+            cases.append({"id": "tr%d:%d" % (k, owner), "fn": "rankContacts", "args": [TIES, None, [], TODAY] + tail})
     results = _harness(cases, tmp_path)
     ties = 0
     for case in cases:
+        if case["fn"] == "rankContacts":
+            assert _rank_slim(_py_pick(case["fn"], case["args"])) == _rank_slim(results[case["id"]]), case["id"]
+            continue
         want = _slim(results[case["id"]])
         got = _slim(_py_pick(case["fn"], case["args"]))
         assert got == want, case["id"]
@@ -206,7 +248,10 @@ def test_pick_weekly_maintenance_first():
     assert len(picks) == 12
     bd = picks[2:]
     assert _kinds(bd).count("new") == 5 and _kinds(bd).count("followup") == 5
-    assert [(-p["score"], p["contact_id"]) for p in bd] == sorted((-p["score"], p["contact_id"]) for p in bd)
+    # Best first; equal scores keep the ranking's order (the week's random tie key; it was the
+    # contact id until 2026-12-02, when Hanz chose random among ties).
+    assert [p["score"] for p in bd] == sorted((p["score"] for p in bd), reverse=True)
+    assert _ids(bd) == [r["contact_id"] for r in ranked if r in bd]
     # the not-due one is nowhere
     assert 502 not in _ids(weekly.pick_weekly(ranked, 100, 100)) and 502 not in _ids(ranked)
     # a maintenance task: normal score, the due reason first, the top two as the chip
@@ -278,6 +323,99 @@ def test_ten_more_is_the_same_ranking():
     assert _ids(nxt)[:2] == [501, 500] and len(nxt) == 10
     assert _ids(weekly.pick_next(ranked, 1)) == [501]
     assert _ids(weekly.pick_next(ranked, 2)) == [501, 500]
+
+
+# ── random among ties, the same all week (Hanz, 2026-12-02) ──────────────────────────────────
+WEEK_A, PAT = "2026-11-30", 7
+
+
+def test_tie_hash_matches_the_pinned_values():
+    for cid, text, want in TIE_HASH_CASES:
+        assert weekly.tie_hash(text) == want, cid
+    assert weekly.tie_key(WEEK_A, PAT, {"id": 1001}) == 651594844                 # "2026-11-30:7:p:1001"
+    assert weekly.tie_key(D(WEEK_A), {"id": PAT}, {"id": 1001}) == 651594844      # a date and a users row too
+    assert weekly.tie_key(WEEK_A, None, {"id": 1001}) == 4273440469               # "2026-11-30::p:1001"
+    assert weekly.tie_key(WEEK_A, PAT, {"id": 1, "company_id": 1001}) == 2901349838   # "2026-11-30:7:co:1001"
+    assert all(0 <= weekly.tie_hash("x" * n) <= 0xFFFFFFFF for n in range(0, 200, 7))
+
+
+def test_a_person_without_a_company_and_a_company_of_the_same_number_get_different_keys():
+    """Contact 5000 with no company and company 5000 used to share the tie key of "...:5000"; they
+    are "p:5000" and "co:5000" now, the same numbers as bd-core.js (TIE_HASH_CASES)."""
+    person = weekly.tie_key(WEEK_A, PAT, {"id": 5000, "company_id": None})
+    company = weekly.tie_key(WEEK_A, PAT, {"id": 1, "company_id": 5000})
+    assert person == 756570715                                                   # "2026-11-30:7:p:5000"
+    assert company == 3589579351                                                 # "2026-11-30:7:co:5000"
+    assert person != company
+    assert weekly.tie_key(WEEK_A, PAT, {"id": 5000}) == person                   # no company_id at all
+
+
+def test_tie_key_refuses_a_week_that_is_not_exactly_a_date():
+    """bd-core.js's tieKey refuses the same weeks (test_bd_core_js BAD_WEEKS)."""
+    for week in BAD_WEEKS + [dt.datetime(2026, 11, 30, 9, 0)]:
+        with pytest.raises(ValueError):
+            weekly.tie_key(week, PAT, {"id": 1001})
+
+
+def test_ties_are_random_not_by_id_or_name_yet_the_same_all_week():
+    ranked = weekly.rank_contacts(TIES, {}, TODAY, WEEK_A, PAT)
+    ids = _ids(ranked)
+    assert sorted(ids) == list(range(1, 381))
+    assert ids != sorted(ids) and ids != sorted(ids, reverse=True), "ties must not be in id order"
+    names = [r["contact"]["name"] for r in ranked]
+    assert names != sorted(names), "ties must not be alphabetical"
+    assert len({n[0] for n in names[:10]}) >= 4, "the first ten should mix the alphabet, not start at A"
+    # exactly the tie key's order, then the id
+    assert ids == sorted(range(1, 381), key=lambda i: (weekly.tie_key(WEEK_A, PAT, {"id": i}), i))
+    # the same for the whole week, whatever the input order or the argument types
+    assert _ids(weekly.rank_contacts(TIES, {}, TODAY, WEEK_A, PAT)) == ids
+    assert _ids(weekly.rank_contacts(TIES[::-1], {}, TODAY, D(WEEK_A), {"id": PAT})) == ids
+    # another week, another salesperson: another shuffle
+    assert _ids(weekly.rank_contacts(TIES, {}, TODAY, "2026-12-07", PAT)) != ids
+    assert _ids(weekly.rank_contacts(TIES, {}, TODAY, WEEK_A, 8)) != ids
+    # no week given: today's week (TODAY is Wed 2026-11-04, so Monday 2026-11-02)
+    assert _ids(weekly.rank_contacts(TIES, {}, TODAY)) == _ids(weekly.rank_contacts(TIES, {}, TODAY, "2026-11-02"))
+    # eight weeks, eight different tens
+    tens = {tuple(_ids(weekly.pick_weekly(weekly.rank_contacts(TIES, {}, TODAY, bizdate.add_days(D(WEEK_A), 7 * k), PAT))))
+            for k in range(8)}
+    assert len(tens) == 8
+
+
+def test_a_higher_score_still_always_comes_first():
+    """Random only among EQUAL scores: a promised call and a key account still lead, every week."""
+    promised = contact(1001, last_live_at="2026-06-01T10:00:00-05:00", promised_date="2026-11-03")
+    key = contact(1000, confirmed=False, importance=3)                     # 40 + 20 + 8 = 68
+    for k in range(8):
+        week = bizdate.add_days(D(WEEK_A), 7 * k)
+        ranked = weekly.rank_contacts(TIES + [key, promised], {}, TODAY, week, PAT)
+        assert _ids(ranked)[:2] == [1001, 1000]
+        scores = [r["score"] for r in ranked]
+        assert scores == sorted(scores, reverse=True)
+        assert _ids(weekly.pick_weekly(ranked))[:2] == [1001, 1000]
+    for case in _random_sets(n_sets=30, seed=1202):
+        got = _py_pick(case["fn"], case["args"])
+        bd = [p["score"] for p in got if p["kind"] != "maintenance"]
+        assert bd == sorted(bd, reverse=True), case["id"]
+
+
+def test_company_picks_break_ties_by_company_at_random():
+    """rank_companies (#828): 30 made-up companies of two tied people each, and one company with a key
+    account. The key account's company leads; the rest come in the week's tie order of their company
+    ids, each led by its lower id; Give Me 10 More's next 10 and the Friday split follow that order."""
+    people = [contact(i, confirmed=False, company_id=700 + (i + 1) // 2) for i in range(1, 61)]
+    people.append(contact(61, confirmed=False, importance=3, company_id=799))
+    picks = weekly.rank_companies(people, {}, {}, TODAY, (), WEEK_A, PAT)
+    cos = [p["company_id"] for p in picks]
+    assert cos[0] == 799
+    assert cos[1:] == sorted(range(701, 731), key=lambda co: (weekly.tie_key(WEEK_A, PAT, {"company_id": co}), co))
+    assert cos[1:] != sorted(cos[1:]), "companies must not be in id order"
+    assert all(p["contact_id"] == 2 * (p["company_id"] - 700) - 1 for p in picks[1:]), "the lower id leads a company"
+    assert [p["company_id"] for p in weekly.rank_companies(people[::-1], {}, {}, TODAY, (), D(WEEK_A), PAT)] == cos
+    assert [p["company_id"] for p in weekly.rank_companies(people, {}, {}, TODAY, (), "2026-12-07", PAT)] != cos
+    assert [p["company_id"] for p in weekly.pick_weekly(picks)] == cos[:10]
+    # a busy company (already on the list) is left out; the others keep their order
+    rest = weekly.rank_companies(people, {}, {}, TODAY, set(cos[:10]), WEEK_A, PAT)
+    assert [p["company_id"] for p in weekly.pick_next(rest)] == cos[10:20]
 
 
 def test_maintenance_picks_match_bd_core_js(tmp_path):
@@ -403,8 +541,12 @@ def test_the_friday_build_on_the_fixture_seed(bd_seeded, bd_db, bd_today):
 
 def test_blairs_friday_build_on_the_fixture_seed(bd_seeded, bd_db, bd_today):
     res = weekly.build_batch(bd_db, BLAIR, bd_today("2026-11-06"))
+    # All 48: the companies come in the week's random tie order (they came by id until 2026-12-02).
+    # 22 Rory is at company 11 (with 33, the higher id), 24 at 13, 26 at 15, 28 at 16.
+    want = sorted([(22, 11), (24, 13), (26, 15), (28, 16)],
+                  key=lambda p: (weekly.tie_key("2026-11-09", BLAIR, {"company_id": p[1]}), p[0]))
     assert [(r["contact_id"], r["kind"], r["score"]) for r in _tasks(bd_db, res["batch"]["id"])] == [
-        (22, "new", 48), (24, "new", 48), (26, "new", 48), (28, "new", 48)]
+        (cid, "new", 48) for cid, _ in want]
     assert res["snoozed"] == 1                       # 304; 305 was already snoozed
 
 
@@ -449,6 +591,38 @@ def test_short_side_is_filled(bd_db, bd_today):
     """Two never-reached contacts: the follow-ups fill the other three slots."""
     pat = _salesperson(bd_db, 2, 12)
     assert _kind_counts(bd_db, weekly.build_batch(bd_db, pat, bd_today("2026-11-06"))["batch"]["id"]) == (2, 8)
+
+
+def test_give_me_ten_more_never_repeats_this_weeks_ten_and_follows_the_same_order(bd_db, bd_today):
+    """Hanz, 2026-12-02: random among ties, the same all week. 30 made-up companies, one person each,
+    all 40 and new, so the whole order is the tie key of (the week of Nov 9, Pat, the company). The
+    Friday build (Fri Nov 6) takes the first 10, a forced re-run on Saturday the same 10, Give Me 10
+    More on Tuesday the next 10 and on Wednesday the 10 after; next week is a new shuffle."""
+    pat = _salesperson(bd_db, 30, 0)
+    co = {r["id"]: r["company_id"] for r in bd_db.execute(
+        "select id, company_id from bd.contacts where owner_id = %s", (pat,)).fetchall()}
+
+    def order(week):
+        return sorted(co, key=lambda cid: (weekly.tie_key(week, pat, {"company_id": co[cid]}), cid))
+
+    want = order("2026-11-09")
+    assert want != sorted(want)
+    fri = weekly.build_batch(bd_db, pat, bd_today("2026-11-06"))
+    ten = [r["contact_id"] for r in _tasks(bd_db, fri["batch"]["id"])]
+    assert ten == want[:10]
+    again = weekly.build_batch(bd_db, pat, bd_today("2026-11-07"), force=True)
+    assert [r["contact_id"] for r in _tasks(bd_db, again["batch"]["id"])] == ten, "a re-run must not reshuffle"
+    more = weekly.ten_more(bd_db, pat, bd_today("2026-11-10"))
+    assert [p["contact_id"] for p in more["picks"]] == want[10:20]
+    assert [r["contact_id"] for r in _tasks(bd_db, more["batch"]["id"])] == want[10:20]
+    assert not set(ten) & {p["contact_id"] for p in more["picks"]}
+    more2 = weekly.ten_more(bd_db, pat, bd_today("2026-11-11"))
+    assert [p["contact_id"] for p in more2["picks"]] == want[20:30]
+    with pytest.raises(weekly.NothingLeft):
+        weekly.ten_more(bd_db, pat, bd_today("2026-11-11"))
+    nxt = weekly.build_batch(bd_db, pat, bd_today("2026-11-13"))
+    assert [r["contact_id"] for r in _tasks(bd_db, nxt["batch"]["id"])] == order("2026-11-16")[:10]
+    assert order("2026-11-16")[:10] != ten
 
 
 def test_the_rollover_closes_earlier_weeks_as_snoozed(bd_seeded, bd_db, bd_today):

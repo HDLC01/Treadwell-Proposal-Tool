@@ -258,7 +258,7 @@ The BD CRM page that lists BD accounts on two tabs, BD and Maintenance, each com
 _Avoid_: Contact list, people list, address book
 
 **Weekly 10**:
-The ten companies a salesperson is given to call in one Monday-to-Sunday week, five new and five follow-ups, best score first. A company takes at most one of the ten, led by its best-scoring person, and it is new only while nobody there has had a live talk. A row is done once a call, voicemail, meeting or hosted event is logged with anyone there. "N of 10 done" counts these ten companies only, and the list never refills itself when one is done or taken off.
+The ten companies a salesperson is given to call in one Monday-to-Sunday week, five new and five follow-ups, best score first. Companies with the same score come in a random order that stays the same all week and changes the next week, so a list imported A to Z is not worked from the A's down. A company takes at most one of the ten, led by its best-scoring person, and it is new only while nobody there has had a live talk. A row is done once a call, voicemail, meeting or hosted event is logged with anyone there. "N of 10 done" counts these ten companies only, and the list never refills itself when one is done or taken off.
 _Avoid_: The 10, weekly list, weekly-10, Troy's list
 
 **Friday batch**:
@@ -266,7 +266,7 @@ How a Weekly 10 is made: every Friday at 4 PM the BD CRM builds each salesperson
 _Avoid_: Weekly run (that is the job that makes it), weekly list
 
 **Give Me 10 More**:
-The This Week button that adds up to ten more companies, the next by score, to this week's list, after the Weekly 10. It never changes "N of 10 done", and it never adds a company already on this week's lists in any state, or one where anyone was tried in the last 3 days. A company made a Maintenance account can also leave a small list of the same kind on This Week holding only pinned maintenance follow-ups; that list is not a Give Me 10 More, and its follow-ups show under "Due now".
+The This Week button that adds up to ten more companies, the next by score in the same order as the Weekly 10 (ties in that week's random order), to this week's list, after the Weekly 10. It never changes "N of 10 done", and it never adds a company already on this week's lists in any state, or one where anyone was tried in the last 3 days. A company made a Maintenance account can also leave a small list of the same kind on This Week holding only pinned maintenance follow-ups; that list is not a Give Me 10 More, and its follow-ups show under "Due now".
 _Avoid_: Extra 10, ten more, refill
 
 **Maintenance follow-up**:
