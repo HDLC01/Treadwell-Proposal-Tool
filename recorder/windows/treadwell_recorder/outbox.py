@@ -3,8 +3,10 @@
 * Outbox: finished calls (the upload body) waiting to reach the CRM. Sent oldest first, each until
   the CRM has it; the CRM files a call once however often it is sent (idempotent on the recorder's
   call id), so a retry after a lost answer is safe. Offline or a refusal that may pass later: wait
-  5 s, 10 s, 20 s ... up to 10 minutes. A call the CRM can never take (400, 413) is moved to
-  `rejected/` with the reason in the log, never retried.
+  5 s, 10 s, 20 s ... up to 10 minutes; a PC clock running ahead of the CRM's waits the same way
+  (the same call is taken once the clock is right). A call the CRM can never take (400, 413) is never
+  retried: its words are deleted and `rejected/` keeps a note (its ids, times, segment count and the
+  reason) for REJECTED_KEEP_S, so nothing of the call's words stays on the PC.
 * PendingCalls: calls recorded but not yet turned into words, so a crash or a reboot never leaves
   audio behind (the recorder finishes or deletes it on its next start).
 
@@ -23,6 +25,7 @@ from .api import ApiError, Offline
 
 BACKOFF_FIRST_S = 5.0
 BACKOFF_MAX_S = 600.0
+REJECTED_KEEP_S = 30 * 86400.0
 
 
 def write_json(path: Path, data: dict, indent: int | None = None) -> None:
@@ -45,6 +48,7 @@ class Result:
     state: str            # "sent" | "waiting" | "rejected"
     message: str = ""
     answer: dict | None = None
+    clock_ahead: bool = False     # waiting because this PC's clock is ahead of the CRM's
 
 
 class Outbox:
@@ -52,13 +56,38 @@ class Outbox:
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.wall = wall
+        self._prune_rejected()
 
     def _now(self) -> float:
         return self.wall().timestamp()
 
-    def _set_aside(self, path: Path) -> None:
-        (self.folder / "rejected").mkdir(exist_ok=True)
-        os.replace(path, self.folder / "rejected" / path.name)
+    def _set_aside(self, path: Path, reason: str, item: dict | None = None) -> None:
+        """Delete a call that can never be sent, keeping only a note of it (never its words)."""
+        rejected = self.folder / "rejected"
+        rejected.mkdir(exist_ok=True)
+        b = (item or {}).get("body") or {}
+        note = {k: b.get(k) for k in ("recorder_call_id", "intent_id", "started_at", "ended_at")}
+        note.update(segments=len(b.get("segments") or []), reason=reason, set_aside_at=self._now())
+        write_json(rejected / path.name, note)
+        path.unlink(missing_ok=True)
+
+    def _prune_rejected(self) -> None:
+        """Notes older than REJECTED_KEEP_S go, and so does anything else in rejected/."""
+        rejected = self.folder / "rejected"
+        if not rejected.is_dir():
+            return
+        for path in rejected.iterdir():
+            try:
+                note = json.loads(path.read_text(encoding="utf-8"))
+                keep = (isinstance(note, dict) and "body" not in note
+                        and self._now() - float(note["set_aside_at"]) < REJECTED_KEEP_S)
+            except (OSError, ValueError, KeyError, TypeError):
+                keep = False
+            if not keep:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
 
     def _load(self) -> list[tuple[Path, dict]]:
         out = []
@@ -68,7 +97,7 @@ class Outbox:
                 if not isinstance(item, dict) or not isinstance(item.get("body"), dict):
                     raise ValueError("not a queued call")
             except (OSError, ValueError):
-                self._set_aside(path)
+                self._set_aside(path, "the queued file was damaged")
                 continue
             out.append((path, item))
         out.sort(key=lambda pi: (pi[1].get("queued_at", 0), pi[0].name))
@@ -97,11 +126,12 @@ class Outbox:
                 answer = send(item["body"])
             except ApiError as e:
                 if e.never_taken:
-                    self._set_aside(path)
+                    self._set_aside(path, e.message, item)
+                    self._prune_rejected()
                     results.append(Result(call_id, "rejected", e.message))
                     continue
                 self._wait(path, item, now)
-                results.append(Result(call_id, "waiting", e.message))
+                results.append(Result(call_id, "waiting", e.message, clock_ahead=e.clock_ahead))
                 continue
             except Offline as e:
                 self._wait(path, item, now)

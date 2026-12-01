@@ -6,9 +6,11 @@
 Both are signed with the recorder key as `Authorization: Bearer <key>`. The key lives in this
 object's header only: never in its repr, an error message or the log.
 
-Errors: `Offline` when the CRM can't be reached at all; `ApiError(status, message)` when it answered
-no (the message is the CRM's own words, with any field hints). 400 and 413 mean the call can never be
-taken as sent; anything else may work later.
+Errors: `Offline` when the CRM can't be reached at all; `ApiError(status, message, fields)` when it
+answered no (the message is the CRM's own words, with any field hints). 400 and 413 mean the call can
+never be taken as sent, except a 400 whose only complaint is that a time is in the future: the PC's
+clock runs ahead, and the same call is taken once the clock is right (`clock_ahead`). Anything else
+may work later.
 """
 from __future__ import annotations
 
@@ -25,6 +27,8 @@ INTENT_PATH = "/api/bd/recorder/intent"
 CALLS_PATH = "/api/bd/recorder/calls"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 NEVER_TAKEN = {400, 413}
+TIME_FIELDS = {"started_at", "ended_at"}
+IN_THE_FUTURE = "in the future"          # the CRM's words for a time ahead of its clock (api-contract.md)
 
 
 class Offline(Exception):
@@ -32,15 +36,22 @@ class Offline(Exception):
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(self, status: int, message: str, fields: dict | None = None) -> None:
         super().__init__("%s %s" % (status, message))
         self.status = status
         self.message = message
+        self.fields = dict(fields or {})
+
+    @property
+    def clock_ahead(self) -> bool:
+        """Refused only because a time is ahead of the CRM's clock: this PC's clock runs fast."""
+        return (self.status == 400 and bool(self.fields) and set(self.fields) <= TIME_FIELDS
+                and all(IN_THE_FUTURE in str(v).lower() for v in self.fields.values()))
 
     @property
     def never_taken(self) -> bool:
         """The CRM will refuse this exact request every time (a bad field, too big)."""
-        return self.status in NEVER_TAKEN
+        return self.status in NEVER_TAKEN and not self.clock_ahead
 
 
 def base_url(raw: str) -> str:
@@ -55,18 +66,19 @@ def base_url(raw: str) -> str:
     raise ValueError("Use the CRM's address, starting with https://")
 
 
-def _message(status: int, raw: bytes) -> str:
+def _error(status: int, raw: bytes) -> ApiError:
     try:
         data = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
-        return "The CRM answered %d." % status
+        return ApiError(status, "The CRM answered %d." % status)
     if not isinstance(data, dict):
-        return "The CRM answered %d." % status
+        return ApiError(status, "The CRM answered %d." % status)
     msg = str(data.get("message") or data.get("detail") or "The CRM answered %d." % status)
     fields = data.get("fields")
-    if isinstance(fields, dict) and fields:
+    fields = {str(k): str(v) for k, v in fields.items()} if isinstance(fields, dict) else {}
+    if fields:
         msg += " " + "; ".join("%s: %s" % (k, v) for k, v in fields.items())
-    return msg
+    return ApiError(status, msg, fields)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -111,7 +123,7 @@ class CrmClient:
             raw = e.read() if e.fp else b""
             if 300 <= e.code < 400:
                 raise ApiError(e.code, "The CRM sent the recorder elsewhere: check the CRM address in Settings.") from None
-            raise ApiError(e.code, _message(e.code, raw)) from None
+            raise _error(e.code, raw) from None
         except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, HTTPException, OSError) as e:
             reason = getattr(e, "reason", e)
             raise Offline("Can't reach the CRM (%s)." % reason.__class__.__name__) from None

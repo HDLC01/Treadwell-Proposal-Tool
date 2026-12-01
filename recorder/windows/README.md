@@ -49,11 +49,16 @@ Click the icon to see what it is doing and how your last call went. The menu has
 ### When does it stop recording?
 
 - When the call's sound has been quiet for 4 seconds (you hung up).
-- If no call sound came within 60 seconds of the click, it stops and sends what it has. The
-  CRM files that as **No answer**.
+- If no call sound came within 60 seconds of the click, it stops. The click is still sent, with
+  no words, and the CRM files it as **No answer**. What your microphone picked up is deleted, never
+  turned into words. Music or a video on your headset is not call sound.
 - After 90 minutes at the latest.
 
-Click Call again (after a ring-out, say) and it makes a second, separate recording.
+Click Call again (after a ring-out, say) and it makes a second, separate recording. Click Call on
+someone else before the first call made any sound and the first click is sent as **No answer**
+while the new call is recorded for the person you clicked. You can call down a list: the next call
+is recorded while the words of the last one are still being made. A Call click during a call is
+ignored.
 
 ### Offline?
 
@@ -90,7 +95,8 @@ saved change within a few seconds.
 | Grey icon, "Not set up" | Settings: fill in `crm_url` and `recorder_key`, save. |
 | Grey icon, "That recorder key is not valid" or "turned off" | Make a new key on the BD Admin page, paste it into Settings. |
 | Grey icon, "Can't reach the CRM" | Check the internet. Calls wait and are sent later. |
-| Last call "not sent: ... in the future" | The PC's clock is wrong. Set the time automatically in Windows Settings. The refused call is kept in `outbox\rejected`. |
+| "this computer's clock is ahead" | The PC's clock is wrong. Set the time automatically in Windows Settings. The calls wait on the PC and are sent once the clock is right. |
+| Last call "not sent: ..." | The CRM can never take that call. Its words are deleted; `outbox\rejected` keeps a note of it (no words) for 30 days. |
 | "Couldn't record the last call" | The headset or speakers weren't found. Open Settings, check `output_device`, or leave it `""`. Run `Self-test.bat`. |
 | "already running" | It is already on. Look for the icon by the clock. |
 

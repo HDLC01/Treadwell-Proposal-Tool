@@ -1,4 +1,6 @@
-"""The Call recorder's brain: idle -> recording -> transcribing -> uploading -> idle.
+"""The Call recorder's brain: a call is recorded, then turned into words, then sent. Recording and
+making the words are separate: the next Call click is recorded while Whisper still works on the last
+call, so calls placed back to back are each their own recording.
 
 Everything it touches is handed in, so it runs the same with the real PC or with test fakes:
 
@@ -11,28 +13,39 @@ Everything it touches is handed in, so it runs the same with the real PC or with
     run_async    fn -> job with done() / result(), so Whisper never stops the heartbeat
 
 `step()` is called a few times a second. It polls the CRM every `poll_s` seconds ALL the time (the
-heartbeat: idle, recording and transcribing alike; the contract's "ignore the intent while busy").
+heartbeat: idle, recording and transcribing alike).
 
 Starting: a call intent the CRM hands out that this recorder has not recorded yet (it remembers the
-intents of the calls it holds, so a call waiting in the outbox does not re-arm its own click).
+intents of the calls it holds, so a call waiting in the outbox does not re-arm its own click):
+  * not recording (idle, or making the words of an earlier call): record it;
+  * recording, but no call sound heard yet (the last dial never connected, or was cancelled), or the
+    call sound first heard only since the poll before this one (the new call's ringing beat the poll
+    that brought its click): that recording ends as a no-answer for its own click, with no words, and
+    the new click is recorded, so the call that follows is filed on the contact clicked for it;
+  * recording a call heard before that: ignored for good (the contract's "ignores the intent while it
+    records"), so a click made during a call never arms the recorder for a later one.
 
 Stopping, read from `Reading` (both sides' loudness and whether the call program, svchost.exe for
 Phone Link, is playing on the call device):
-  * call sound = the call program playing, or (until it has been seen) the other side louder than
-    `sound_db`. Once the call program has been seen it alone decides, so music on the same device
-    does not hold a call open; proven on Hanz's PC, svchost.exe played the whole call and stopped
-    when it ended;
+  * call sound = the call program playing. Once it has been seen it alone decides, so music on the
+    same device does not hold a call open; proven on Hanz's PC, svchost.exe played the whole call and
+    stopped when it ended. Only while Windows can't say which programs play (None) do the levels
+    stand in: the other side louder than `sound_db`. When Windows says no call program plays, other
+    programs' sound on the device (a video in the browser) is never call sound;
   * once heard, the call ends when there has been no call sound for `quiet_s` seconds. When the call
-    program is never seen, the salesperson talking also counts, so a long pitch on a quiet line is
+    is judged by the levels, the salesperson talking also counts, so a long pitch on a quiet line is
     not cut;
-  * no call sound at all within `no_sound_s` of the click: stop and send it anyway (the CRM files it
-    as no answer from the words, e.g. a lone "Hello?");
+  * no call sound at all within `no_sound_s` of the click: stop. The click is still sent, with no
+    words (the CRM files it as no answer); what the microphone picked up is never turned into words
+    and its audio is deleted, so office talk around a failed dial never reaches the CRM;
   * the call program still open but nobody heard for `dead_air_s`: a line left open, stop;
   * `max_call_s` at the latest.
 
-After it stops: the words are made on a worker, the audio deleted, the upload queued in the outbox
-and sent. A transcription that fails keeps the audio and tries again (1, 2, 4 ... 30 minutes); after
-`give_up_s` the audio is deleted and the call is sent without words, so it is never silently lost.
+After it stops: the words are made on a worker, one call at a time, oldest first, while recording
+goes on; then the audio is deleted, the upload queued in the outbox and sent (never while a call is
+being recorded). A transcription that fails keeps the audio and tries again (1, 2, 4 ... 30 minutes);
+after `give_up_s` the audio is deleted and the call is sent without words, so it is never silently
+lost. A PC clock ahead of the CRM's holds the calls in the outbox and the tray says to check the clock.
 Nothing here logs a key or a word of a call.
 """
 from __future__ import annotations
@@ -140,9 +153,13 @@ class _Call:
     record: dict
     started_mono: float
     heard: bool = False
+    heard_at: float | None = None
     session_seen: bool = False
     last_live: float = 0.0
     last_voice: float = 0.0
+
+
+CLOCK_AHEAD = "Calls can't be sent: this computer's clock is ahead. Check the computer's clock."
 
 
 class Controller:
@@ -160,12 +177,15 @@ class Controller:
         self.phase = Phase.IDLE
         self._used: set[int] = set()
         self._next_poll = 0.0
+        self._last_answer = float("-inf")             # when the CRM last answered a poll
+        self._answer_before = float("-inf")           # ... and the time before that
         self._call: _Call | None = None
         self._job = None
         self._job_record: dict | None = None
         self._status = Status(connection="not_set_up" if api is None else "unknown",
                               problem=self._not_set_up() if api is None else "")
         self._capture_problem = ""
+        self._send_problem = ""
 
     # ── settings ─────────────────────────────────────────────────────────────────────────────────
     @staticmethod
@@ -190,10 +210,16 @@ class Controller:
 
     def status(self) -> Status:
         waiting = self.outbox.count() + sum(1 for r in self.pending.load_all() if r.get("ended_at"))
-        if self.phase is not Phase.IDLE and self._job_record is not None:
+        if self.phase is Phase.TRANSCRIBING:
             waiting = max(0, waiting - 1)               # the call in hand is shown as the phase, not queued
-        problem = self._status.problem or self._capture_problem
-        return replace(self._status, phase=self.phase, queued=waiting, problem=problem)
+        if self._call is not None:
+            contact = _contact_name(self._call.record.get("intent"))
+        elif self._job_record is not None:
+            contact = _contact_name(self._job_record.get("intent"))
+        else:
+            contact = ""
+        problem = self._status.problem or self._capture_problem or self._send_problem
+        return replace(self._status, phase=self.phase, queued=waiting, problem=problem, contact=contact)
 
     # ── start-up ─────────────────────────────────────────────────────────────────────────────────
     def recover(self) -> None:
@@ -217,7 +243,7 @@ class Controller:
     def shutdown(self) -> None:
         """Quit: a call being recorded is closed and kept, and a call being turned into words stays
         pending; the next start makes their words (recover)."""
-        if self.phase is Phase.RECORDING and self._call is not None:
+        if self._call is not None:
             self._close_call("the recorder was closed")
         self.phase = Phase.IDLE
 
@@ -225,17 +251,34 @@ class Controller:
     def step(self) -> None:
         now = self.clock.mono()
         intent = self._poll(now)
-        if self.phase is Phase.IDLE and intent is not None and intent.get("id") not in self._used:
-            self._start(intent, now)
-        if self.phase is Phase.RECORDING:
+        if intent is not None and intent.get("id") not in self._used:
+            self._click(intent, now)
+        if self._call is not None:
             self._watch(now)
-        if self.phase is Phase.IDLE:
-            self._retry_transcription()
-        if self.phase is Phase.TRANSCRIBING:
+        if self._job is not None:
             self._collect()
-        if self.phase in (Phase.UPLOADING, Phase.IDLE):
+        if self._job is None:
+            self._next_transcription()
+            if self._job is not None:
+                self._collect()                         # a job that is done at once (a fast or failed one)
+        if self._call is None:
             self._send()
-            self.phase = Phase.IDLE
+        self.phase = (Phase.RECORDING if self._call is not None
+                      else Phase.TRANSCRIBING if self._job is not None else Phase.IDLE)
+
+    def _click(self, intent: dict, now: float) -> None:
+        """A Call click this recorder has not recorded yet (see the module's "Starting")."""
+        if self._call is None:
+            self._start(intent, now)
+        elif not self._call.heard or self._call.heard_at > self._answer_before:
+            log.info("a new Call click came before this call's sound: intent %s ends as no answer",
+                     (self._call.record.get("intent") or {}).get("id"))
+            self._call.heard = False                    # any sound so far is the new call's
+            self._stop("a new Call click before any call sound")
+            self._start(intent, now)
+        else:
+            self._used.add(intent["id"])
+            log.info("a Call click during a call was ignored (intent %s)", intent["id"])
 
     def _poll(self, now: float) -> dict | None:
         if self.api is None or now < self._next_poll:
@@ -250,6 +293,7 @@ class Controller:
             refused = e.status in (401, 403)
             self._set(connection="refused" if refused else "offline", problem=e.message)
             return None
+        self._answer_before, self._last_answer = self._last_answer, now
         person = str((answer.get("user") or {}).get("name") or self._status.person)
         self._set(connection="connected", problem="", person=person)
         intent = answer.get("call_intent")
@@ -267,11 +311,10 @@ class Controller:
         self._capture_problem = ""
         record = {"call_id": call_id, "intent": intent, "person": self._status.person,
                   "started_at": payload.iso_utc(self.clock.wall()), "ended_at": None, "stop_reason": "",
-                  "parts": [], "attempts": 0, "next_try": 0}
+                  "heard": False, "parts": [], "attempts": 0, "next_try": 0}
         self.pending.save(record)
         self._call = _Call(record=record, started_mono=now, last_live=now, last_voice=now)
         self.phase = Phase.RECORDING
-        self._set(contact=_contact_name(intent))
         log.info("recording call %s (intent %s)", call_id, intent["id"])
 
     def _watch(self, now: float) -> None:
@@ -283,9 +326,13 @@ class Controller:
             call.session_seen = True
         if call.session_seen:
             live = r.call_session is not False          # the call program decides; a moment Windows can't answer is not an end
+        elif r.call_session is None:
+            live = them or (call.heard and me)          # Windows can't say: levels, the salesperson's too once heard
         else:
-            live = them or (call.heard and me)          # can't see the call program: levels, the salesperson's too once heard
+            live = False                                # no call program plays: other programs' sound is not a call
         if live:
+            if not call.heard:
+                call.heard_at = now
             call.heard = True
             call.last_live = now
         if them or me:
@@ -309,29 +356,34 @@ class Controller:
             log.warning("stopping the recording failed: %s", e)
             parts = []
         rec = call.record
-        rec.update(ended_at=payload.iso_utc(self.clock.wall()), stop_reason=reason, parts=parts)
+        rec.update(ended_at=payload.iso_utc(self.clock.wall()), stop_reason=reason, parts=parts,
+                   heard=call.heard)
         self.pending.save(rec)
         log.info("call %s stopped: %s", rec["call_id"], reason)
         return rec
 
     def _stop(self, reason: str) -> None:
-        self._transcribe(self._close_call(reason))
+        """End the recording. Its words are made when the worker is free (_next_transcription); a click
+        with no call sound is sent at once with no words, its audio deleted unheard."""
+        rec = self._close_call(reason)
+        if not rec["heard"]:
+            self._finish(rec, [], "no call sound")
 
     # ── words ────────────────────────────────────────────────────────────────────────────────────
-    def _transcribe(self, rec: dict) -> None:
+    def _next_transcription(self) -> None:
+        """Start the words of the oldest finished recording that is due, one at a time."""
+        now = self.clock.wall().timestamp()
+        due = [r for r in self.pending.load_all() if r.get("ended_at") and r.get("next_try", 0) <= now]
+        if not due:
+            return
+        rec = min(due, key=lambda r: (r["ended_at"], r["call_id"]))
+        if rec.get("heard") is False:                   # recorded before any call sound, then a restart
+            self._finish(rec, [], "no call sound")
+            return
         hints = payload.vocabulary_hints(rec.get("intent"), rec.get("person"))
         parts = [p for p in rec.get("parts", []) if os.path.exists(p["path"])]
-        self.phase = Phase.TRANSCRIBING
         self._job_record = rec
-        self._set(contact=_contact_name(rec.get("intent")))
         self._job = self.run_async(lambda: self.transcriber.transcribe(parts, hints) if parts else [])
-
-    def _retry_transcription(self) -> None:
-        now = self.clock.wall().timestamp()
-        for rec in self.pending.load_all():
-            if rec.get("ended_at") and rec.get("next_try", 0) <= now:
-                self._transcribe(rec)
-                return
 
     def _collect(self) -> None:
         if not self._job.done():
@@ -357,9 +409,7 @@ class Controller:
         wait = min(self.timing.retry_max_s, self.timing.retry_first_s * 2 ** (rec["attempts"] - 1))
         rec["next_try"] = self.clock.wall().timestamp() + wait
         self.pending.save(rec)
-        self._set(contact="", last_call="%s: couldn't make the words yet; trying again" %
-                  _contact_name(rec.get("intent")))
-        self.phase = Phase.IDLE
+        self._set(last_call="%s: couldn't make the words yet; trying again" % _contact_name(rec.get("intent")))
 
     def _finish(self, rec: dict, segments: list, note: str) -> None:
         _delete(p["path"] for p in rec.get("parts", []))
@@ -369,15 +419,16 @@ class Controller:
         self.outbox.add(body)
         self.pending.remove(rec["call_id"])
         log.info("call %s: %d segments made, audio deleted, queued to send", rec["call_id"], len(body["segments"]))
-        self._set(contact="", last_call="%s at %s: %s" % (_contact_name(intent), _clock_text(rec["ended_at"]),
-                                                          note or "waiting to send"))
-        self.phase = Phase.UPLOADING
+        self._set(last_call="%s at %s: %s" % (_contact_name(intent), _clock_text(rec["ended_at"]),
+                                              note or "waiting to send"))
 
     # ── sending ──────────────────────────────────────────────────────────────────────────────────
     def _send(self) -> None:
         if self.api is None:
             return
         for r in self.outbox.drain(self.api.upload_call):
+            if r.state != "waiting" or not r.clock_ahead:
+                self._send_problem = ""
             if r.state == "sent":
                 a = r.answer or {}
                 where = "unmatched calls" if a.get("result") == "unmatched" else "the contact"
@@ -386,6 +437,9 @@ class Controller:
             elif r.state == "rejected":
                 log.warning("call %s was refused by the CRM and set aside: %s", r.call_id, r.message)
                 self._swap_last_call("not sent: %s" % r.message)
+            elif r.clock_ahead:
+                log.warning("call %s waits: this computer's clock is ahead of the CRM's", r.call_id)
+                self._send_problem = CLOCK_AHEAD
             else:
                 log.info("call %s waits to be sent: %s", r.call_id, r.message)
 

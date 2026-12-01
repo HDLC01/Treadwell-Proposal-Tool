@@ -84,6 +84,19 @@ def test_field_errors_are_kept_in_the_message(server):
     with pytest.raises(api.ApiError) as err:
         api.CrmClient(server, KEY).upload_call({})
     assert "ended_at: That time is in the future" in err.value.message
+    assert err.value.fields == {"ended_at": "That time is in the future. Check the computer's clock."}
+    assert err.value.clock_ahead
+    assert not err.value.never_taken                    # the same call is taken once the clock is right
+
+
+def test_a_bad_field_other_than_the_time_is_never_taken(server):
+    Handler.answers[("POST", "/api/bd/recorder/calls")] = (
+        400, {"ok": False, "error": "bad_request", "message": "Some fields need fixing.",
+              "fields": {"segments": "Use at most 2000 segments."}})
+    with pytest.raises(api.ApiError) as err:
+        api.CrmClient(server, KEY).upload_call({})
+    assert not err.value.clock_ahead
+    assert err.value.never_taken
 
 
 def test_an_answer_that_is_not_json_is_an_error_that_can_be_retried(server):

@@ -100,15 +100,59 @@ def test_offline_stops_the_round_so_the_rest_wait_too(tmp_path, wall):
     assert send.sent == ["a1"]
 
 
-@pytest.mark.parametrize("status", [400, 413])
-def test_a_call_the_crm_can_never_take_is_set_aside_not_retried(tmp_path, wall, status):
+IN_THE_FUTURE = "That time is in the future. Check the computer's clock."
+
+
+@pytest.mark.parametrize("error", [
+    api.ApiError(400, "Some fields need fixing.", {"segments": "Use at most 2000 segments."}),
+    api.ApiError(400, "Some fields need fixing.", {"started_at": IN_THE_FUTURE, "segments": "Use a list."}),
+    api.ApiError(400, "The request body is not valid JSON."),
+    api.ApiError(413, "That call is too big to send. The limit is 3 MB."),
+])
+def test_a_call_the_crm_can_never_take_is_set_aside_without_its_words(tmp_path, wall, error):
+    box = Outbox(tmp_path, wall=wall)
+    secret = dict(body("a1"), segments=[{"speaker": "them", "start": 0.0, "end": 2.0, "text": "my private words"}])
+    box.add(secret)
+    r = box.drain(Sender(error))
+    assert r[0].state == "rejected"
+    assert r[0].message == error.message
+    assert box.count() == 0
+    kept = (tmp_path / "rejected" / "a1.json").read_text(encoding="utf-8")
+    assert "private words" not in kept
+    note = json.loads(kept)
+    assert note["reason"] == error.message
+    assert note["recorder_call_id"] == "a1"
+    assert note["segments"] == 1
+
+
+def test_a_clock_running_ahead_waits_and_the_same_call_is_sent_later(tmp_path, wall):
     box = Outbox(tmp_path, wall=wall)
     box.add(body("a1"))
-    r = box.drain(Sender(api.ApiError(status, "That time is in the future. Check the computer's clock.")))
-    assert r[0].state == "rejected"
-    assert "future" in r[0].message
-    assert box.count() == 0
+    ahead = api.ApiError(400, "Some fields need fixing.", {"started_at": IN_THE_FUTURE, "ended_at": IN_THE_FUTURE})
+    send = Sender(ahead, ahead)
+    r = box.drain(send)
+    assert r[0].state == "waiting"
+    assert r[0].clock_ahead
+    assert box.count() == 1
+    assert not (tmp_path / "rejected").exists()
+    wall.advance(5)
+    assert box.drain(send)[0].state == "waiting"
+    wall.advance(10)
+    assert box.drain(send)[0].state == "sent"
+    assert send.sent == ["a1", "a1", "a1"]
+
+
+def test_set_aside_notes_are_cleared_after_thirty_days(tmp_path, wall):
+    box = Outbox(tmp_path, wall=wall)
+    box.add(body("a1"))
+    box.drain(Sender(api.ApiError(413, "too big")))
     assert (tmp_path / "rejected" / "a1.json").exists()
+    wall.advance(29 * 86400)
+    Outbox(tmp_path, wall=wall).count()
+    assert (tmp_path / "rejected" / "a1.json").exists()
+    wall.advance(2 * 86400)
+    Outbox(tmp_path, wall=wall).count()
+    assert not (tmp_path / "rejected" / "a1.json").exists()
 
 
 @pytest.mark.parametrize("status", [401, 403, 404, 500, 503])
@@ -131,10 +175,12 @@ def test_the_oldest_call_goes_first(tmp_path, wall):
 
 def test_a_damaged_file_is_set_aside(tmp_path, wall):
     (tmp_path).mkdir(exist_ok=True)
-    (tmp_path / "bad.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / "bad.json").write_text('{"body": {"segments": [{"text": "my private words"', encoding="utf-8")
     box = Outbox(tmp_path, wall=wall)
     assert box.count() == 0
-    assert (tmp_path / "rejected" / "bad.json").exists()
+    assert not (tmp_path / "bad.json").exists()
+    kept = (tmp_path / "rejected" / "bad.json").read_text(encoding="utf-8")
+    assert "private words" not in kept
 
 
 def test_adding_the_same_call_twice_keeps_one(tmp_path, wall):

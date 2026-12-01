@@ -15,6 +15,8 @@ from treadwell_recorder import api as api_mod
 from treadwell_recorder.machine import Controller, Phase, Reading, Timing
 from treadwell_recorder.outbox import Outbox, PendingCalls
 
+IN_THE_FUTURE = "That time is in the future. Check the computer's clock."
+
 
 class Rig:
     def __init__(self, tmp_path: Path, auto: bool = True, timing: Timing | None = None, api=True) -> None:
@@ -176,9 +178,9 @@ def test_a_session_left_open_with_no_sound_for_two_minutes_ends_it(rig):
     assert rig.c.phase is Phase.IDLE
 
 
-def test_a_click_with_no_call_sound_in_a_minute_is_still_sent(rig):
-    """No answer: the CRM decides that from the words, so the call is sent with what the mic heard."""
-    rig.transcriber.segments = [{"speaker": "me", "start": 4.0, "end": 5.0, "text": "Hello?"}]
+def test_a_click_with_no_call_sound_in_a_minute_is_sent_without_the_microphones_words(rig):
+    """No call: still filed (the CRM reads no words as no answer), but the office talk the microphone
+    picked up is never turned into words or sent, and its audio is deleted."""
     rig.api.intent = DANA
     rig.step()
     rig.run(55, Reading(them_db=-120.0, me_db=-25.0, call_session=False))
@@ -187,17 +189,125 @@ def test_a_click_with_no_call_sound_in_a_minute_is_still_sent(rig):
     assert rig.capture.stopped == 1
     body = rig.api.uploads[0]
     assert body["intent_id"] == 41
-    assert body["segments"] == [{"speaker": "me", "start": 4.0, "end": 5.0, "text": "Hello?"}]
-    assert body["speech_seconds"] == {"me": 1.0, "them": 0.0}
+    assert body["segments"] == []
+    assert body["speech_seconds"] == {"me": 0.0, "them": 0.0}
+    assert rig.transcriber.calls == []
+    assert rig.audio_files() == []
 
 
-# ── busy: the heartbeat goes on, new clicks are ignored ──────────────────────────────────────────
-def test_while_recording_and_transcribing_it_polls_but_ignores_new_clicks(tmp_path):
+def test_other_programs_sound_on_the_call_device_is_not_a_call_when_windows_says_no_call_program(rig):
+    """Music or a video in the browser on the headset: Windows answers that no call program plays, so
+    it is not call sound, and the salesperson talking over it never keeps a failed dial recording."""
+    rig.api.intent = DANA
+    rig.step()
+    rig.run(55, Reading(them_db=-20.0, me_db=-25.0, call_session=False))
+    assert rig.c.phase is Phase.RECORDING
+    rig.run(6, Reading(them_db=-20.0, me_db=-25.0, call_session=False))
+    assert rig.capture.stopped == 1
+    assert rig.api.uploads[0]["segments"] == []
+    assert rig.transcriber.calls == []
+
+
+def test_quitting_before_any_call_sound_never_makes_words_of_the_microphone(rig, tmp_path):
+    rig.api.intent = DANA
+    rig.step()
+    rig.run(20, Reading(them_db=-120.0, me_db=-25.0, call_session=False))
+    rig.c.shutdown()
+    again = Controller(timing=Timing(), api=rig.api, capture=rig.capture, transcriber=rig.transcriber,
+                       outbox=rig.outbox, pending=rig.pending, clock=rig.clock, run_async=rig.jobs)
+    again.recover()
+    rig.clock.advance(3)
+    again.step()
+    assert [b["segments"] for b in rig.api.uploads] == [[]]
+    assert rig.transcriber.calls == []
+    assert rig.audio_files() == []
+
+
+# ── a new click while the last call is still in hand ─────────────────────────────────────────────
+def test_a_second_click_before_any_call_sound_records_the_second_call_for_its_own_contact(rig):
+    """Dana's dial never connected; 20 s later the salesperson calls Lee and talks. Lee's words go to
+    Lee, and Dana's click is sent with no words (no answer)."""
+    rig.api.intent = DANA
+    rig.step()
+    rig.run(20, QUIET)
+    rig.api.intent = LEE
+    rig.run(30, TALKING)
+    rig.run(6, QUIET)
+    assert len(rig.capture.started) == 2
+    by_intent = {b["intent_id"]: b for b in rig.api.uploads}
+    assert set(by_intent) == {41, 42}
+    assert by_intent[41]["segments"] == []
+    assert by_intent[42]["segments"] != []
+    assert by_intent[42]["recorder_call_id"] == rig.capture.started[1]
+    assert len(rig.transcriber.calls) == 1
+    assert "Lee Marsh" in rig.transcriber.calls[0][1]
+    assert rig.audio_files() == []
+
+
+def test_a_click_during_a_call_is_ignored_and_never_arms_the_recorder_later(rig):
+    rig.api.upload_error = OFFLINE                          # the CRM never retires Lee's click
+    rig.api.intent = DANA
+    rig.step()
+    rig.run(10, TALKING)
+    rig.api.intent = LEE
+    rig.run(20, TALKING)
+    rig.run(5, QUIET)
+    assert rig.c.phase is not Phase.RECORDING
+    rig.run(60, QUIET)
+    assert len(rig.capture.started) == 1
+
+
+def test_a_click_while_the_last_call_is_turned_into_words_is_recorded(tmp_path):
+    """Calling down a list: the next call starts before Whisper has finished the last one."""
+    rig = Rig(tmp_path, auto=False)
+    rig.api.intent = DANA
+    rig.step()
+    rig.run(10, TALKING)
+    rig.run(5, QUIET)
+    assert rig.c.phase is Phase.TRANSCRIBING
+    rig.api.intent = LEE
+    rig.run(3)
+    assert rig.c.phase is Phase.RECORDING
+    assert len(rig.capture.started) == 2
+    assert rig.c.status().contact == "Lee Marsh"
+    rig.run(10, TALKING)
+    rig.run(5, QUIET)
+    assert rig.capture.stopped == 2
+    assert len(rig.jobs.jobs) == 1                          # one Whisper job at a time
+    rig.jobs.jobs[0].finish()
+    rig.run(1)
+    assert [b["intent_id"] for b in rig.api.uploads] == [41]
+    assert len(rig.jobs.jobs) == 2                          # Lee's call next
+    rig.jobs.jobs[1].finish()
+    rig.run(1)
+    assert [b["intent_id"] for b in rig.api.uploads] == [41, 42]
+    assert rig.audio_files() == []
+    assert rig.c.phase is Phase.IDLE
+
+
+def test_a_transcription_retry_never_stops_a_new_click_being_recorded(tmp_path):
+    rig = Rig(tmp_path, auto=False)
+    rig.transcriber.error = RuntimeError("model download failed")
+    rig.api.intent = DANA
+    rig.step()
+    rig.run(10, TALKING)
+    rig.run(5, QUIET)
+    rig.jobs.jobs[-1].finish()
+    rig.run(1)
+    rig.transcriber.error = None
+    rig.run(65, QUIET)
+    assert len(rig.jobs.jobs) == 2 and not rig.jobs.jobs[1].done()   # the retry is under way
+    rig.api.intent = LEE
+    rig.run(3)
+    assert rig.c.phase is Phase.RECORDING
+
+
+# ── busy: the heartbeat goes on ──────────────────────────────────────────────────────────────────
+def test_while_recording_and_transcribing_it_keeps_polling(tmp_path):
     rig = Rig(tmp_path, auto=False)
     rig.api.intent = DANA
     rig.step()
     polls = rig.api.polls
-    rig.api.intent = LEE
     rig.run(30, TALKING)
     assert rig.api.polls >= polls + 9
     rig.run(5, QUIET)
@@ -428,3 +538,20 @@ def test_a_moment_windows_cannot_answer_does_not_end_a_call(rig):
     rig.run(10, TALKING)
     rig.run(10, Reading(them_db=-120.0, me_db=-120.0, call_session=None))
     assert rig.c.phase is Phase.RECORDING
+
+
+# ── the computer's clock ─────────────────────────────────────────────────────────────────────────
+def test_a_clock_running_ahead_keeps_the_call_and_says_check_the_clock(rig):
+    rig.api.upload_error = api_mod.ApiError(
+        400, "Some fields need fixing.", {"started_at": IN_THE_FUTURE, "ended_at": IN_THE_FUTURE})
+    rig.api.intent = DANA
+    rig.step()
+    rig.run(10, TALKING)
+    rig.run(5, QUIET)
+    assert rig.outbox.count() == 1
+    assert "clock" in rig.c.status().problem
+    rig.api.upload_error = None
+    rig.run(30, QUIET)
+    assert len(rig.api.uploads) == 1
+    assert rig.outbox.count() == 0
+    assert "clock" not in rig.c.status().problem
