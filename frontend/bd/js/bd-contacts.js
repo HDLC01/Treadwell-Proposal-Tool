@@ -290,12 +290,11 @@
     S.lists.bd.forEach(function (a) { bd = bd.concat(a.people || []); });
     // the flagged people (#810) and the likely account pairs (#811; loaded for merge_companies only), as the mock-up counts
     var dup = bd.filter(function (p) { return !!p.duplicate_of; }).length + pairsOf().length;
-    var conf = bd.filter(function (p) { return p.confirmed === false; }).length;
     var cards = [];
     if (S.can.clear_duplicate === true) {
       cards.push({ key: "dupes", n: dup, label: dup === 1 ? "Duplicate" : "Duplicates", tail: " to check", icon: "copy", tone: "warn" });
     }
-    cards.push({ key: "confirm", n: conf, label: "To confirm", tail: "", icon: "help-circle", tone: "warn" });
+    // No "To confirm" card (Hanz, 2026-12-02); the Needs confirming filter chip still lists them.
     if (S.unknown) {
       cards.push({ key: "unknown", n: S.unknown.length, label: S.unknown.length === 1 ? "Unknown call" : "Unknown calls",
         tail: "", icon: "phone-incoming", tone: "info" });
@@ -1038,6 +1037,15 @@
 
     var tabs = $("ct-tabs");
     if (tabs) {
+      // A Call from a person row (the phone icon or the number) arms the Call recorder like This
+      // Week's and the contact page's Call (#846; Hanz, 2026-12-02). The tel: link dials as before.
+      document.addEventListener("click", function (e) {
+        var a = e.target.closest && e.target.closest('.ct-person a[href^="tel:"]');
+        var row = a && a.closest(".ct-person");
+        if (!row || S.can.send !== true) return;
+        BD.recorder.called(row.getAttribute("data-contact"), a.getAttribute("href").replace(/^tel:/, ""));
+        if (BD.recorder.state() === "on") BD.toast("Recording this call. It shows up on the contact when you hang up.", { kind: "info" });
+      });
       tabs.addEventListener("click", function (e) {
         var b = e.target.closest && e.target.closest("[data-tab]");
         if (b) pickTab(b.getAttribute("data-tab"), false);
@@ -1203,6 +1211,7 @@
     var me = res.body;
     S.can = me.can || {};
     S.me = me.user || null;
+    if (S.can.send === true) BD.recorder.watch();   // the Call recorder's state, for a row's Call (#846)
     S.today = me.today || BD.bizToday();
     S.ownList = S.can.week === true && S.can.pick_owner !== true;
     show("ct-note", false);
