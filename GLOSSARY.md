@@ -266,7 +266,7 @@ The BD CRM page that lists BD accounts on two tabs, BD and Maintenance, each com
 _Avoid_: Contact list, people list, address book
 
 **Weekly 10**:
-The ten rows a salesperson is given to call in one Monday-to-Sunday week: their Starred accounts first, then up to five due Maintenance follow-ups (most overdue first), then BD companies by score to fill the ten, split as evenly as the room allows between new and follow-up (new takes the odd one). Companies with the same score come in a random order that stays the same all week and changes the next week, so a list imported A to Z is not worked from the A's down. A company takes at most one row, led by its best-scoring person, and it is new only while nobody there has had a live talk. A row is done once a call, voicemail, meeting or hosted event is logged with anyone there. "N of 10 done" counts every row, maintenance included, and the list never refills itself when one is done or taken off.
+The ten rows a salesperson is given to call in one Monday-to-Sunday week: their Starred accounts first, then up to three due Maintenance follow-ups (most overdue first), then BD companies by score to fill the ten, split as evenly as the room allows between new and follow-up (new takes the odd one). Companies with the same score come in a random order that stays the same all week and changes the next week, so a list imported A to Z is not worked from the A's down. A company takes at most one row, led by its best-scoring person, and it is new only while nobody there has had a live talk. A row is done once a call, voicemail, meeting or hosted event is logged with anyone there. "N of 10 done" counts every row, maintenance included, and the list never refills itself when one is done or taken off.
 _Avoid_: The 10, weekly list, weekly-10, Troy's list
 
 **Friday batch**:
@@ -286,7 +286,7 @@ The This Week button that adds up to ten more companies, the next by score in th
 _Avoid_: Extra 10, ten more, refill
 
 **Maintenance follow-up**:
-A task on This Week for one person at a Maintenance account whose follow-up is due. The follow-ups of one company are one row, shown in light green, and at most five maintenance rows go into a Weekly 10, most overdue first; the others wait for a later week in the same order. Each stays until a call, meeting, email or text is logged for that person, and the row stays while anyone on it is still due.
+A task on This Week for one person at a Maintenance account whose follow-up is due. The follow-ups of one company are one row, shown in light green, and at most three maintenance rows go into a Weekly 10, most overdue first; the others wait for a later week in the same order. Each stays until a call, meeting, email or text is logged for that person, and the row stays while anyone on it is still due.
 _Avoid_: Pinned task, maintenance task
 
 **Miss**:
