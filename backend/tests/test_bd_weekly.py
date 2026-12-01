@@ -381,7 +381,8 @@ def test_a_custom_split_shares_the_bd_room_the_same_way():
     assert _split(weekly.pick_weekly(ranked, 6, 4)) == (3, 5, 2)        # room 7: 7 x 6/10 = 4.2 -> 5
     assert _split(weekly.pick_weekly(ranked, 10, 0)) == (3, 7, 0)
     assert _split(weekly.pick_weekly(ranked, 0, 10)) == (3, 0, 7)
-    # a total under 10 caps the maintenance too
+    # The settings always add up to 10; this only checks the function's maths: a total under 10
+    # caps the maintenance too.
     assert _split(weekly.pick_weekly(weekly.rank_contacts(_bd(8, 8) + _due_many(13), {}, TODAY), 2, 1)) == (3, 0, 0)
 
 

@@ -42,8 +42,8 @@ company_facts.company_kind) and its chip worded for the company (company_facts.r
 maintenance person is a maintenance row: every due person there gets their own pinned task (the
 cycle is still per person) and the company takes no BD slot. pick_weekly and pick_next then work on
 these company picks unchanged, so the cap of 10, the 5 maintenance and "the next 10" count companies.
-The per-person
-rules (rank_contacts, pick_weekly, pick_next) are BDCore's and stay checked against bd-core.js.
+The per-person rules (rank_contacts, pick_weekly, pick_next) are BDCore's and stay checked against
+bd-core.js.
 
 THE ORDER (rankContacts), two tiers that never mix:
     1. DUE MAINTENANCE (kind "maintenance": a maintenance contact whose follow-up is due, the

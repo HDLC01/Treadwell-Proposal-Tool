@@ -77,11 +77,15 @@ def test_a_short_side_takes_everyone_and_the_other_fills(w):
     picks = weekly.pick_weekly(ranked(n_due, n_new, n_follow, order), new_count, 10 - new_count)
     m, new, follow = kinds(picks)
     room = 10 - m
+    share_new, share_follow = weekly.bd_split(room, new_count, 10 - new_count)
     if n_new + n_follow <= room:
         assert (new, follow) == (n_new, n_follow)
-    else:
-        assert new + follow == room
-        assert new == n_new or follow == n_follow or (new, follow) == weekly.bd_split(room, new_count, 10 - new_count)
+    elif n_new >= share_new and n_follow >= share_follow:     # both sides have their share
+        assert (new, follow) == (share_new, share_follow)
+    elif n_new < share_new:                                   # new is short: follow-up fills
+        assert (new, follow) == (n_new, room - n_new)
+    else:                                                     # follow-up is short: new fills
+        assert (new, follow) == (room - n_follow, n_follow)
 
 
 @FAST

@@ -115,11 +115,15 @@ def _row_key(kind, batch_id, company_id) -> tuple:
     return ("due", company_id) if kind == "maintenance" else (batch_id, company_id)
 
 
-def _section(task, live, batch_kinds) -> str:
+def _section(row, live, batch_kinds) -> str:
     """ten (the live Friday 10, its maintenance rows included, #859) | due (a maintenance row on any
-    other list: "Due now", outside the 10) | more (Give Me 10 More) | replaced (an old Friday)."""
-    if task["batch_id"] == live:
+    other list: "Due now", outside the 10) | more (Give Me 10 More) | replaced (an old Friday).
+    A maintenance row groups its company's tasks of every batch of the week, so it is in the 10 when
+    ANY of them is on the live batch: after a forced re-run its first task is on the replaced batch
+    (#859 review), and friday_counts still counts the row."""
+    if any(t["batch_id"] == live for t in row):
         return "ten"
+    task = row[0]
     if task["kind"] == "maintenance":
         return "due"
     return "more" if batch_kinds.get(task["batch_id"]) == "ten_more" else "replaced"
@@ -172,7 +176,7 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
         # Someone marked not the right person on this row goes last (a stable sort): the row's first
         # person, whom its Call and Next up's Call dial, is someone who may still be the right one.
         persons.sort(key=lambda x: x["not_right_person"])
-        out.append(serialize.week_row(_section(row[0], live, kinds), row,
+        out.append(serialize.week_row(_section(row, live, kinds), row,
                                       company_facts.row_status((t["status"] for t in row), due=place == "due"),
                                       row[0]["contact"]["company"], facts.get(company_id), persons))
     return out

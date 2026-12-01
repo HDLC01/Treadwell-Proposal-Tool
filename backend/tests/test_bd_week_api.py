@@ -152,6 +152,35 @@ def test_a_manual_run_builds_averys_next_week_from_the_fixture_seed(bd_seeded, b
     assert (r.status_code, r.json()["message"]) == (409, "A Friday batch already exists for Avery Quill that week.")
 
 
+def test_a_forced_run_keeps_the_maintenance_row_inside_the_10(bd_seeded, bd_as_user, bd_db):
+    """An admin's forced re-run is a hand-made rebuild of the week: it must count like the Friday
+    batch (#859). Nora (31) is due maintenance on both builds, so her row holds the replaced batch's
+    task (snoozed by the re-run) and the live batch's task. The row is in the 10 because one of its
+    tasks is on the live batch, so the headline, the buttons' answer and friday_counts all say 3."""
+    from bd.routers.week import friday_counts
+
+    first = bd_as_user(EMERY).post("/api/bd/admin/weekly/run", json={"owner": AVERY}).json()["batches"][0]
+    r = bd_as_user(EMERY).post("/api/bd/admin/weekly/run", json={"owner": AVERY, "force": True})
+    assert r.status_code == 200, r.text
+    live = r.json()["batches"][0]
+    w = bd_as_user(AVERY).get("/api/bd/week?week_start=2026-11-09").json()["week"]
+    live_tasks = [t["id"] for t in w["tasks"] if t["batch_id"] == live["id"]]
+    first_nora = [t["id"] for t in w["tasks"] if t["batch_id"] == first["id"] and t["contact"]["id"] == 31]
+    assert len(live_tasks) == 3 and len(first_nora) == 1
+    nora_ids = {t["id"] for t in w["tasks"] if t["contact"]["id"] == 31}
+    nora = [x for x in w["rows"] if x["kind"] == "maintenance"]
+    assert [(x["section"], x["status"], sorted(x["task_ids"])) for x in nora] == [
+        ("ten", "open", sorted(first_nora + [t for t in live_tasks if t in nora_ids]))]
+    assert [x["kind"] for x in w["rows"] if x["section"] == "ten"] == ["maintenance", "new", "followup"]
+    assert (w["done_count"], w["total"], w["due_count"]) == (0, 3, 1)
+    assert friday_counts(bd_db, AVERY, dt.date(2026, 11, 9)) == {"done_count": 0, "total": 3}
+    bd_task = next(t for t in live_tasks if t not in nora_ids)
+    r = bd_as_user(AVERY).post("/api/bd/tasks/%d/done" % bd_task, json={})
+    assert r.status_code == 200 and (r.json()["done_count"], r.json()["total"]) == (1, 3)
+    w = bd_as_user(AVERY).get("/api/bd/week?week_start=2026-11-09").json()["week"]
+    assert (w["done_count"], w["total"]) == (1, 3)
+
+
 # ── helpers for hand-built data ──────────────────────────────────────────────────────────────
 def mk_user(db, name, role, active=True):
     email = "%s@example.com" % name.lower().replace(" ", ".")
