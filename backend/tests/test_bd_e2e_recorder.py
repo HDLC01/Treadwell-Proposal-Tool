@@ -48,9 +48,11 @@ def page_as(env):
     reseed(url)
     opened = []
 
-    def _open(path, email, wait=None):
+    def _open(path, email, wait=None, clock=False):
         p = Page(b, base, DESKTOP, email=email)
         opened.append(p)
+        if clock:                       # time still flows; the test may jump it ahead (run_for)
+            p.page.clock.install()
         pg = p.open_signed_in(path)
         if wait:
             pg.locator(wait).first.wait_for(timeout=15000)
@@ -160,8 +162,51 @@ def test_this_week_warns_under_the_header_while_the_recorder_is_off(env, page_as
     expect(note).to_be_visible()
     expect(note).to_have_text(OFF)
     http(base, "GET", "/api/bd/recorder/intent", headers={"Authorization": "Bearer " + KEY})
-    pg.evaluate("() => window.dispatchEvent(new Event('focus'))")   # back to the tab: read again
+    pg.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")   # back to the tab: read again
     expect(note).to_be_hidden()
+
+
+def test_the_warning_goes_up_while_the_page_stays_open_when_the_recorder_stops(env, page_as, expect):
+    """No reload, no focus, no tab switch: the page reads the state again on its own (#846 review)."""
+    base, url, _b = env
+    add_key(url)
+    poll = lambda: http(base, "GET", "/api/bd/recorder/intent", headers={"Authorization": "Bearer " + KEY})
+    poll()                                                          # heard: on (the app's own clock)
+    pg = page_as("/bd/contact.html?id=%d" % DANA, AVERY, wait="#cd-title", clock=True)
+    note = pg.locator("#cd-next [data-rec-off]")
+    expect(pg.locator('#cd-next [data-act="call"]')).to_be_visible()
+    expect(note).to_be_hidden()
+    pg.wait_for_function("() => window.BD.recorder.state() === 'on'", timeout=15000)   # read once, timer set
+    run_sql(url, "update bd.recorder_keys set last_seen_at = last_seen_at - interval '60 seconds'")
+    pg.clock.run_for(21000)
+    expect(note).to_be_visible()
+    expect(note).to_have_text(OFF)
+    # And it comes back down by itself once the recorder is heard again.
+    poll()
+    pg.clock.run_for(21000)
+    expect(note).to_be_hidden()
+
+
+def test_an_unmatched_recorded_call_shows_who_recorded_it_and_how_it_went(env, page_as, expect):
+    base, url, _b = env
+    add_key(url)
+    upload = {
+        "recorder_call_id": "E2E-0002", "intent_id": None,
+        "started_at": "2026-11-04T00:05:00-06:00", "ended_at": "2026-11-04T00:06:12-06:00",
+        "segments": [
+            {"speaker": "them", "start": 2.0, "end": 9.0, "text": "You've reached Dana. Leave a message after the tone."},
+            {"speaker": "me", "start": 10.0, "end": 70.0, "text": "Hi Dana, Avery at Treadwell, about the sample board."},
+        ],
+        "speech_seconds": {"me": 60.0, "them": 7.0},
+    }
+    status, filed = http(base, "POST", "/api/bd/recorder/calls", upload, headers={"Authorization": "Bearer " + KEY})
+    assert status == 200 and filed["result"] == "unmatched" and filed["outcome"] == "voicemail", filed
+    pg = page_as("/bd/admin.html", EMERY, wait="#ad-s-users tr.ad-user")
+    row = pg.locator('#ad-unmatched [data-id="%d"]' % filed["unmatched_call_id"])
+    expect(row).to_contain_text("Recorded by Avery Quill · Voicemail")
+    expect(row).to_contain_text("Them: You've reached Dana.")
+    row.locator("[data-attach]").click()
+    expect(pg.locator("#ad-attach-outcome")).to_have_value("voicemail")   # 72 s, but nobody talked
 
 
 # ── a recorded call on the contact page ──────────────────────────────────────────────────────────
@@ -173,7 +218,7 @@ def test_a_recorded_call_shows_in_history_with_its_transcript(env, page_as, expe
     assert status == 200, body
     upload = {
         "recorder_call_id": "E2E-0001", "intent_id": body["call_intent"]["id"],
-        "started_at": "2026-11-04T10:05:09-06:00", "ended_at": "2026-11-04T10:07:44-06:00",
+        "started_at": "2026-11-04T00:05:09-06:00", "ended_at": "2026-11-04T00:07:44-06:00",
         "segments": [
             {"speaker": "me", "start": 0.4, "end": 3.0, "text": "Hi Marisa, it's Avery at Treadwell."},
             {"speaker": "them", "start": 3.2, "end": 12.0, "text": "Hi Avery. Send me the sealer spec sheet."},

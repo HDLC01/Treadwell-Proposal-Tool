@@ -9,7 +9,26 @@ On a fresh intent (the person's latest unused one from the last INTENT_WINDOW_SE
 sides of the call, transcribes them on the computer, deletes the audio and uploads the transcript to
 POST /api/bd/recorder/calls. file_upload() files that RECORDED CALL on the intent's contact as a call
 with its transcript, duration and automatic outcome, and uses the intent up; a call without a usable
-intent goes to unmatched_calls. Audio never reaches the CRM.
+intent goes to unmatched_calls, with the person, the number of their intent when it was theirs, and
+the automatic outcome (kept in its integration event) so it can be told apart and attached. Audio
+never reaches the CRM.
+
+WHICH CLICK IS RECORDED (latest_intent, new_intent). A double click (the same person, contact and
+number within DOUBLE_CLICK_SECONDS) is one intent. An intent made before one of the person's
+recordings was filed is never handed out afterwards, so a leftover click (the first of two, or one
+made while the recorder was busy) cannot arm the recorder for a later personal or incoming call.
+
+ONE CALL CLICK, ONE CALL (#845 story 8). The after-a-call sheet still opens on a Call click, and the
+person may save it before or after the recording arrives. Whichever comes second joins the first,
+once per intent (call_intents.merged_at), so the timeline and the weekly count see one call:
+  * the recording arrives second (file_upload): the person's own call logged on that contact since
+    the click gets the transcript, the duration and the recording's ids; their outcome and words stay;
+  * the sheet is saved second (join_own_log, from POST /api/bd/contacts/{id}/interactions): the
+    recorded call filed in the last MERGE_WINDOW_SECONDS takes the person's outcome and words.
+A person's word beats the automatic outcome. An entry dated before the click is another call.
+
+THE RECORDER'S CALL ID is unique per person: the event and the interaction's external id are
+"<user id>:<recorder_call_id>" (event_key), so two recorders that pick the same id never meet.
 
 RECORDER KEYS. new_key() is 32 random bytes behind KEY_PREFIX; only hash_key(key), its SHA-256, is
 stored (the key is random, so a slow password hash would add nothing), and it is looked up by that
@@ -19,27 +38,36 @@ routes only: the tool's sign-in gate opens exactly those two paths without a Goo
 or a word of a call.
 
 HOW A RECORDED CALL WENT (call_outcome) is decided from the seconds of speech on the other side and
-their words, and a person can change it later with the usual entry edit:
-  * a voicemail greeting on their side (GREETING) while they spoke under MACHINE_MAX_THEM_SECONDS:
+their OPENING words (opening(): what they said before the salesperson first spoke, or their first
+turn when the salesperson said "Hello?" first; a "voicemail" or "not available" said later in a
+back-and-forth is the talk, never a greeting), and a person can change it later with the usual
+entry edit:
+  * a voicemail greeting in their opening (GREETING) while they spoke under MACHINE_MAX_THEM_SECONDS:
     voicemail when the salesperson spoke after it (they left a message), else no_answer;
-  * the phone network saying the call did not get through (NOT_REACHED): no_answer;
+  * the phone network in their opening saying the call did not get through (NOT_REACHED): no_answer;
   * otherwise answered when they spoke ANSWER_MIN_THEM_SECONDS or more, else no_answer (a call that
     drops after a "Hello?", or nobody at all).
 """
 from __future__ import annotations
 
+import datetime as _dt
 import hashlib
 import json
 import re
 import secrets
 
-from . import interactions_service, serialize
+from . import company_facts, interactions_service, serialize
+from .phone import to_e164
 
 PROVIDER = "treadwell-recorder"
 EVENT_TYPE = "recorded_call"
 KEY_PREFIX = "twrec_"
 INTENT_WINDOW_SECONDS = 120          # a Call click older than this is never recorded
 SEEN_SECONDS = 30                    # a recorder not seen for longer is off (the Call button warns)
+DOUBLE_CLICK_SECONDS = 3             # the same Call clicked again this soon is the same click
+MERGE_WINDOW_SECONDS = 30 * 60       # the sheet saved this long after the recording is still that call
+BEFORE_CLICK = _dt.timedelta(minutes=5)   # an entry dated earlier than the click (less this) is another call
+JOIN_KINDS = ("call", "voicemail")
 
 ANSWER_MIN_THEM_SECONDS = 3.0
 MACHINE_MAX_THEM_SECONDS = 45.0
@@ -76,28 +104,40 @@ def key_from_header(header) -> str | None:
 
 
 # ── how the call went, and its transcript ────────────────────────────────────────────────────────
-def _words(segments, speaker) -> str:
-    return " ".join(str(s.get("text") or "").strip() for s in segments if s.get("speaker") == speaker)
+def _spoken(segments, speaker) -> list:
+    return sorted((s for s in segments if s.get("speaker") == speaker and str(s.get("text") or "").strip()),
+                  key=lambda s: (float(s["start"]), float(s["end"])))
 
 
-def _left_a_message(segments) -> bool:
-    """The salesperson spoke after the other side's last words (after the greeting)."""
-    theirs = [s for s in segments if s.get("speaker") == "them" and str(s.get("text") or "").strip()]
+def opening(segments) -> list:
+    """The other side's OPENING: their segments that start before the salesperson's first words
+    after the other side began, i.e. what they said before the salesperson spoke, or their whole
+    first turn when the salesperson said "Hello?" first. A greeting or the network's message is
+    always here; a word said later in a back-and-forth never is."""
+    theirs = _spoken(segments, "them")
     if not theirs:
-        return False
-    last = max(float(s["end"]) for s in theirs)
-    return any(s.get("speaker") == "me" and str(s.get("text") or "").strip() and float(s["start"]) >= last - 0.5
-               for s in segments)
+        return []
+    began = float(theirs[0]["start"])
+    replies = [float(s["start"]) for s in _spoken(segments, "me") if float(s["start"]) > began]
+    cut = min(replies) if replies else float("inf")
+    return [s for s in theirs if float(s["start"]) < cut]
+
+
+def _left_a_message(segments, opened) -> bool:
+    """The salesperson spoke after the opening ended (after the greeting)."""
+    end = max(float(s["end"]) for s in opened)
+    return any(float(s["start"]) >= end - 0.5 for s in _spoken(segments, "me"))
 
 
 def call_outcome(segments, them_seconds) -> str:
     """answered | voicemail | no_answer (the module docstring has the rule)."""
     them = float(them_seconds or 0)
     if them < MACHINE_MAX_THEM_SECONDS:
-        theirs = _words(segments, "them")
-        if GREETING.search(theirs):
-            return "voicemail" if _left_a_message(segments) else "no_answer"
-        if NOT_REACHED.search(theirs):
+        opened = opening(segments)
+        words = " ".join(str(s["text"]).strip() for s in opened)
+        if GREETING.search(words):
+            return "voicemail" if _left_a_message(segments, opened) else "no_answer"
+        if NOT_REACHED.search(words):
             return "no_answer"
     return "answered" if them >= ANSWER_MIN_THEM_SECONDS else "no_answer"
 
@@ -158,26 +198,60 @@ def fetch_intent(conn, intent_id):
     return serialize.call_intent(row) if row else None
 
 
+def new_intent(conn, user_id, contact_id, phone) -> int:
+    """A Call click's intent id. The same person clicking the same number of the same contact again
+    within DOUBLE_CLICK_SECONDS gets the intent the first click made: a double click is one call."""
+    again = conn.execute(
+        "select id from call_intents where user_id = %s and contact_id = %s and phone is not distinct from %s"
+        " and used_at is null and created_at > bd_now() - make_interval(secs => %s)"
+        " order by created_at desc, id desc limit 1", (user_id, contact_id, phone, DOUBLE_CLICK_SECONDS)).fetchone()
+    if again is not None:
+        return again["id"]
+    return conn.execute("insert into call_intents (user_id, contact_id, phone) values (%s, %s, %s) returning id",
+                        (user_id, contact_id, phone)).fetchone()["id"]
+
+
 def latest_intent(conn, user_id):
-    """The person's latest unused call intent from the last INTENT_WINDOW_SECONDS, or None."""
+    """The person's latest unused call intent from the last INTENT_WINDOW_SECONDS, or None. One made
+    before any of their recordings was filed (used_at) is retired: the first of a double click, or a
+    click made while the recorder was busy, never arms it afterwards."""
     row = conn.execute(
         serialize.CALL_INTENT_SELECT + " where ci.user_id = %s and ci.used_at is null"
         " and ci.created_at > bd_now() - make_interval(secs => %s)"
+        " and not exists (select 1 from call_intents u where u.user_id = ci.user_id"
+        "                 and u.used_at is not null and u.used_at >= ci.created_at)"
         " order by ci.created_at desc, ci.id desc limit 1", (user_id, INTENT_WINDOW_SECONDS)).fetchone()
     return serialize.call_intent(row) if row else None
 
 
 # ── filing an upload ─────────────────────────────────────────────────────────────────────────────
+def event_key(user_id, call_id) -> str:
+    """The integration event's id and the interaction's external id of a recorded call: the person's
+    id and the recorder's own call id, so one person's id never meets another's."""
+    return "%s:%s" % (user_id, call_id)
+
+
 def _answer(result, duplicate, outcome, interaction_id=None, unmatched_call_id=None) -> dict:
     return {"result": result, "duplicate": duplicate, "outcome": outcome,
             "interaction_id": interaction_id, "unmatched_call_id": unmatched_call_id}
 
 
+def _own_log(conn, contact_id, user_id, clicked_at):
+    """The person's own call on the contact logged (from the after-a-call sheet) since the click and
+    not dated before it, not yet joined to a recording (still provider manual), locked; else None."""
+    return conn.execute(
+        "select * from interactions where contact_id = %s and user_id = %s and provider = 'manual'"
+        " and kind in ('call', 'voicemail') and coalesce(direction, 'out') = 'out'"
+        " and created_at >= %s and occurred_at >= %s"
+        " order by created_at desc, id desc limit 1 for update",
+        (contact_id, user_id, clicked_at, clicked_at - BEFORE_CLICK)).fetchone()
+
+
 def file_upload(conn, person: dict, up: dict) -> dict:
     """File one checked upload (see the router's _upload for its keys) in the caller's transaction.
-    Idempotent on (PROVIDER, the recorder's call id) through integration_events: the same call sent
-    again answers what the first one did, with duplicate true."""
-    call_id = up["recorder_call_id"]
+    Idempotent on (PROVIDER, event_key(person, the recorder's call id)) through integration_events:
+    the same call sent again by the same person answers what the first one did, with duplicate true."""
+    key = event_key(person["id"], up["recorder_call_id"])
     segments = up["segments"]
     seconds = up["speech_seconds"] or speech_seconds(segments)
     outcome = call_outcome(segments, seconds["them"])
@@ -187,43 +261,90 @@ def file_upload(conn, person: dict, up: dict) -> dict:
     fresh = conn.execute(
         "insert into integration_events (provider, event_id, event_type, payload) values (%s, %s, %s, %s::jsonb)"
         " on conflict (provider, event_id) do nothing returning event_id",
-        (PROVIDER, call_id, EVENT_TYPE, json.dumps(payload))).fetchone()
+        (PROVIDER, key, EVENT_TYPE, json.dumps(payload))).fetchone()
     if fresh is None:
         ev = conn.execute("select result, interaction_id, payload from integration_events"
-                          " where provider = %s and event_id = %s", (PROVIDER, call_id)).fetchone()
+                          " where provider = %s and event_id = %s", (PROVIDER, key)).fetchone()
         um = conn.execute("select id from unmatched_calls where provider = %s and external_id = %s",
-                          (PROVIDER, call_id)).fetchone()
+                          (PROVIDER, key)).fetchone()
         return _answer(ev["result"], True, (ev["payload"] or {}).get("outcome"), ev["interaction_id"],
                        um["id"] if um else None)
 
-    intent = None
+    intent, named = None, None
     if up["intent_id"] is not None:
-        intent = conn.execute("select * from call_intents where id = %s and user_id = %s and used_at is null"
-                              " for update", (up["intent_id"], person["id"])).fetchone()
+        named = conn.execute("select * from call_intents where id = %s and user_id = %s for update",
+                             (up["intent_id"], person["id"])).fetchone()
+        intent = named if named is not None and named["used_at"] is None else None
     contact = None
     if intent is not None:
         contact = conn.execute("select id, name from contacts where id = %s for update",
                                (intent["contact_id"],)).fetchone()
 
     if contact is None:
+        # Something to tell it by on the Admin page: the number of the person's own intent (used up or
+        # too old), and who recorded it and how it went (its integration event's user_id and outcome).
         row = conn.execute(
-            "insert into unmatched_calls (provider, external_id, kind, direction, occurred_at, duration_s, transcript)"
-            " values (%s, %s, 'call', 'out', %s, %s, %s) returning id",
-            (PROVIDER, call_id, up["started_at"], up["duration_s"],
-             transcript_text(segments, person["name"], None))).fetchone()
+            "insert into unmatched_calls (provider, external_id, kind, direction, from_e164, occurred_at, duration_s,"
+            " transcript) values (%s, %s, 'call', 'out', %s, %s, %s, %s) returning id",
+            (PROVIDER, key, to_e164(named["phone"]) if named is not None else None, up["started_at"],
+             up["duration_s"], transcript_text(segments, person["name"], None))).fetchone()
         conn.execute("update integration_events set result = 'unmatched' where provider = %s and event_id = %s",
-                     (PROVIDER, call_id))
+                     (PROVIDER, key))
         return _answer("unmatched", False, outcome, unmatched_call_id=row["id"])
+
+    transcript = transcript_text(segments, person["name"], contact["name"])
+    own = _own_log(conn, contact["id"], person["id"], intent["created_at"])
+    if own is not None:
+        # The person saved the sheet first: their entry is this call. It gains the transcript, the
+        # measured length and the recording's ids; their outcome and words stay, and nothing that
+        # followed from their log (the touch, the closed row, the next step) happens twice.
+        conn.execute("update interactions set transcript = %s, duration_s = %s, provider = %s, external_id = %s"
+                     " where id = %s", (transcript, up["duration_s"], PROVIDER, key, own["id"]))
+        conn.execute("update call_intents set used_at = bd_now(), recorder_call_id = %s, interaction_id = %s,"
+                     " merged_at = bd_now() where id = %s", (up["recorder_call_id"], own["id"], intent["id"]))
+        conn.execute("update integration_events set result = 'interaction_updated', interaction_id = %s,"
+                     " payload = payload || jsonb_build_object('outcome', %s::text)"
+                     " where provider = %s and event_id = %s", (own["id"], own["outcome"], PROVIDER, key))
+        return _answer("interaction_updated", False, own["outcome"], interaction_id=own["id"])
 
     # Filed like a call the person logged: this week's row closes, a touch meets a promise. No next
     # step is suggested here: the call summary (#848) writes it from the transcript.
     logged = interactions_service.log_interaction(
         conn, contact["id"], person, kind="call", outcome=outcome, occurred_at=up["started_at"], direction="out",
-        duration_s=up["duration_s"], summary=None, transcript=transcript_text(segments, person["name"], contact["name"]),
-        provider=PROVIDER, external_id=call_id, close_task=True, recommend=False)
+        duration_s=up["duration_s"], summary=None, transcript=transcript,
+        provider=PROVIDER, external_id=key, close_task=True, recommend=False)
     iid = logged["interaction"]["id"]
     conn.execute("update call_intents set used_at = bd_now(), recorder_call_id = %s, interaction_id = %s where id = %s",
-                 (call_id, iid, intent["id"]))
+                 (up["recorder_call_id"], iid, intent["id"]))
     conn.execute("update integration_events set result = 'interaction_created', interaction_id = %s"
-                 " where provider = %s and event_id = %s", (iid, PROVIDER, call_id))
+                 " where provider = %s and event_id = %s", (iid, PROVIDER, key))
     return _answer("interaction_created", False, outcome, interaction_id=iid)
+
+
+def join_own_log(conn, contact_id, person, *, kind, outcome, occurred_at=None, direction=None, summary=""):
+    """The after-a-call sheet saved AFTER the recording arrived: the person's call on this contact is
+    the recorded one their latest Call click filed in the last MERGE_WINDOW_SECONDS, not yet joined.
+    It takes their outcome (and their words, when they wrote some) and gets the next step to confirm a
+    logged call gets. Returns log_interaction's shape, or None when there is nothing to join (another
+    kind, an incoming call, an entry dated before the click): the caller logs a new row then.
+    `kind`/`outcome` are already normalised; `occurred_at` is the parsed time or None (now)."""
+    if kind not in JOIN_KINDS or (direction or "out") != "out":
+        return None
+    row = conn.execute(
+        "select i.*, ci.id as intent_id, ci.created_at as clicked_at from call_intents ci"
+        " join interactions i on i.id = ci.interaction_id"
+        " where ci.user_id = %s and ci.contact_id = %s and ci.used_at is not null and ci.merged_at is null"
+        " and ci.used_at >= bd_now() - make_interval(secs => %s) and i.provider = %s"
+        " order by ci.used_at desc, ci.id desc limit 1 for update of ci, i",
+        (person["id"], contact_id, MERGE_WINDOW_SECONDS, PROVIDER)).fetchone()
+    if row is None or (occurred_at is not None and occurred_at < row["clicked_at"] - BEFORE_CLICK):
+        return None
+    changes = {"kind": kind, "outcome": outcome}
+    if summary:
+        changes["summary"] = summary
+    irow = interactions_service.update_interaction(conn, row, changes)
+    conn.execute("update call_intents set merged_at = bd_now() where id = %s", (row["intent_id"],))
+    crow = interactions_service.recompute_contact(conn, contact_id)
+    rec = interactions_service.make_recommendation(conn, crow, irow)
+    return {"interaction": irow, "contact": crow, "task": None, "recommendation": rec,
+            "missed_call": company_facts.is_miss(irow["kind"], irow["outcome"])}

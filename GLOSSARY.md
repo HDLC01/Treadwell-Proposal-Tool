@@ -294,7 +294,7 @@ The small app on a salesperson's computer that records a call they start from a 
 _Avoid_: Dialer, phone system (that is a calling service such as Quo), call logger
 
 **Call intent**:
-One click of a BD Call button: this person is calling this contact now. The Call recorder records only after one from the last 2 minutes, and each recording uses up exactly one, so clicking Call again makes a second recording.
+One click of a BD Call button: this person is calling this contact now. The Call recorder records only after one from the last 2 minutes, and each recording uses up exactly one, so clicking Call again makes a second recording. A double click is one Call intent, and a click made before a recording was filed is never recorded afterwards.
 _Avoid_: Call click (in talk about the rules), dial request
 
 **Recorder key**:
@@ -302,7 +302,7 @@ What one person's Call recorder signs in with. Only the super admin makes one, o
 _Avoid_: Token, password, API key
 
 **Recorded call**:
-A call the Call recorder sent in, filed on the contact its Call intent named, with its transcript (who said what, in order) and its length. How it went is decided from the words: the other person talked (a live talk), a voicemail, or no answer; a person can change it. One with no usable Call intent becomes an Unmatched call. No audio is ever kept.
+A call the Call recorder sent in, filed on the contact its Call intent named, with its transcript (who said what, in order) and its length. How it went is decided from the other person's opening words: the other person talked (a live talk), a voicemail, or no answer; a person can change it, and what they pick in the after-a-call box wins. One Call click is one call: if the salesperson also logs that call in the after-a-call box, before or after the recording arrives, the two become one entry and one touch. One with no usable Call intent becomes an Unmatched call, which says who recorded it and how it went. No audio is ever kept.
 _Avoid_: Recording (no audio is kept), call log
 
 **Call summary**:

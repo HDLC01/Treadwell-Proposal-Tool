@@ -20,10 +20,13 @@ fields and the key's lookup, so a plain admin meets the same 400 and 404 as the 
 """
 from __future__ import annotations
 
+import datetime as dt
+import json
 import logging
 from typing import Any
 
 from fastapi import Body, Depends, Path, Request
+from starlette.types import Message, Receive
 
 from .. import auth, bizdate, db, errors, ledger, serialize, web
 from .. import recorder as rec
@@ -50,10 +53,16 @@ NO_CONTACT = "That contact does not exist."
 LABEL_MAX = 120
 PHONE_MAX = 40
 CALL_ID_MAX = 200
-SEGMENTS_MAX = 20000
-SEGMENT_TEXT_MAX = 10000
+# The upload's limits. A 90-minute call's transcript is about 100 KB; BODY_MAX is far above that and
+# SEGMENTS_MAX x SEGMENT_TEXT_MAX (2 MB of words) fits under it.
+BODY_MAX = 3 * 1024 * 1024
+SEGMENTS_MAX = 2000
+SEGMENT_TEXT_MAX = 1000
 LONGEST_CALL_S = 24 * 60 * 60
 EARLIEST_YEAR = 1990
+CLOCK_AHEAD = dt.timedelta(minutes=5)     # a recorder's clock this far ahead is let through
+BAD_JSON = "The request body is not valid JSON."
+IN_THE_FUTURE = "That time is in the future. Check the computer's clock."
 LABEL_HINT = "Name the computer, e.g. Avery's office PC."
 SEGMENT_HINT = "Each segment needs a speaker (me or them), a start and end in seconds, and its text."
 WHEN_HINT = "Use a date and time (ISO 8601)."
@@ -150,7 +159,8 @@ def turn_off_key(key_id: str = Path(alias="id"), me: dict = Depends(ADMIN_ONLY))
 @router.post("/api/bd/contacts/{id}/call-intents")
 def call_intent(contact_id: str = Path(alias="id"), body: Any = Body(None), me: dict = Depends(CALLER)):
     """A Call click: "I am calling this contact now". The page sends it beside the tel: link, which
-    dials as before. Each click is its own intent; a recording uses up exactly one."""
+    dials as before. Each click is its own intent (a double click is one: rec.new_intent); a recording
+    uses up exactly one."""
     body = json_object(body)
     cid = path_id(contact_id, NO_CONTACT)
     phone = body.get("phone")
@@ -163,8 +173,7 @@ def call_intent(contact_id: str = Path(alias="id"), body: Any = Body(None), me: 
         contact = conn.execute("select id, phone from contacts where id = %s", (cid,)).fetchone()
         if contact is None:
             raise errors.not_found(NO_CONTACT)
-        iid = conn.execute("insert into call_intents (user_id, contact_id, phone) values (%s, %s, %s) returning id",
-                           (me["id"], cid, phone or contact["phone"])).fetchone()["id"]
+        iid = rec.new_intent(conn, me["id"], cid, phone or contact["phone"])
         intent = rec.fetch_intent(conn, iid)
         state = rec.recorder_state(conn, me["id"])
     return {"ok": True, "call_intent": intent, "recorder": state}
@@ -239,7 +248,11 @@ def _upload(body: dict) -> dict:
         fields["intent_id"] = "Use a call intent's id, or null."
     started = _moment(body.get("started_at"), "started_at", fields)
     ended = _moment(body.get("ended_at"), "ended_at", fields)
-    if started is not None and ended is not None:
+    latest = bizdate.now_central() + CLOCK_AHEAD
+    for field, moment in (("started_at", started), ("ended_at", ended)):
+        if moment is not None and moment > latest:
+            fields[field] = IN_THE_FUTURE
+    if started is not None and ended is not None and "ended_at" not in fields:
         if ended < started:
             fields["ended_at"] = "The call must end after it starts."
         elif (ended - started).total_seconds() > LONGEST_CALL_S:
@@ -259,11 +272,55 @@ def _upload(body: dict) -> dict:
             "speech_seconds": seconds}
 
 
+def _too_big() -> errors.ApiError:
+    return errors.ApiError(413, "That call is too big to send. The limit is %d MB." % (BODY_MAX // (1024 * 1024)),
+                           code="bad_request", fields={"segments": "Send fewer or shorter segments."})
+
+
+def _capped_receive(receive: Receive, limit: int) -> Receive:
+    """`receive`, counting the request body's bytes: past `limit` it raises the 413."""
+    seen = 0
+
+    async def capped() -> Message:
+        nonlocal seen
+        message = await receive()
+        if message.get("type") == "http.request":
+            seen += len(message.get("body") or b"")
+            if seen > limit:
+                raise _too_big()
+        return message
+
+    return capped
+
+
+async def read_call_body(request: Request) -> bytes:
+    """The upload's raw body, at most BODY_MAX bytes: a Content-Length over it is refused before
+    anything is read, and a body without one is counted while it streams. Declared AFTER
+    recorder_person on the route (FastAPI resolves dependencies in that order), so a caller without
+    a good key is refused before a byte of the body is read or parsed. No database work here."""
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > BODY_MAX:
+        raise _too_big()
+    capped = Request(request.scope, _capped_receive(request.receive, BODY_MAX))
+    return await capped.body()
+
+
+def _json_body(raw: bytes) -> dict:
+    if not raw.strip():
+        return {}
+    try:
+        body = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        raise errors.bad_request(BAD_JSON, {"body": BAD_JSON}) from None
+    return json_object(body)
+
+
 @router.post(CALLS_PATH)
-def upload(body: Any = Body(None), person: dict = Depends(recorder_person)):
+def upload(person: dict = Depends(recorder_person), raw: bytes = Depends(read_call_body)):
     """A finished call: filed on its intent's contact, or in the unmatched calls. Idempotent on the
-    recorder's call id. Logged without a word of the call."""
-    up = _upload(json_object(body))
+    person and the recorder's call id. Logged without a word of the call. The body is read only after
+    the key is checked, and only up to BODY_MAX (read_call_body)."""
+    up = _upload(_json_body(raw))
     with db.connect() as conn:
         out = rec.file_upload(conn, person, up)
     log.info("recorded call from user %s: %s%s, %s", person["id"], out["result"],

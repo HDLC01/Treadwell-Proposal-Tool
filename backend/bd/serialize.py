@@ -31,7 +31,7 @@ Objects and the functions that make them:
     FollowupDraft      followup_draft(row)           followup_drafts row
     Candidate          candidate(row)                CANDIDATE_SELECT row
     Import             import_record(row)            IMPORT_SELECT row
-    (unmatched call)   unmatched_call(row)           unmatched_calls row
+    (unmatched call)   unmatched_call(row)           UNMATCHED_SELECT row
     RecorderKey        recorder_key(row)             RECORDER_KEY_SELECT row (never the key or its hash)
     CallIntent         call_intent(row)              CALL_INTENT_SELECT row
     Settings           appsettings.load(conn)        (already the contract's object)
@@ -512,7 +512,25 @@ def import_record(row: Row) -> dict:
     }
 
 
+# A call recorded by the Call recorder (#846) keeps who recorded it and its automatic outcome in its
+# integration event (provider 'treadwell-recorder', event_id = the unmatched call's external_id; the
+# provider is spelled out because recorder.py imports this module). Any other provider's call has
+# neither: recorded_by_id and recorded_outcome are null.
+UNMATCHED_SELECT = (
+    "select uc.*, rb.id as recorded_by_id, rb.name as recorded_by_name, e.payload->>'outcome' as recorded_outcome"
+    " from unmatched_calls uc"
+    " left join integration_events e on uc.provider = 'treadwell-recorder' and e.provider = uc.provider"
+    " and e.event_id = uc.external_id"
+    " left join users rb on rb.id = (e.payload->>'user_id')::bigint"
+)
+TRANSCRIPT_PREVIEW = 200
+
+
 def unmatched_call(row: Row) -> dict:
+    """An unmatched call as the Admin page lists it. `user` (who recorded it), `outcome` (how the call
+    went, by the recorder's rule) and `transcript_preview` (its first words) help tell a recorded
+    call apart; a phone-system call has null for the first two."""
+    text = row.get("transcript")
     return {
         "id": row["id"],
         "provider": row["provider"],
@@ -523,6 +541,9 @@ def unmatched_call(row: Row) -> dict:
         "duration_s": row.get("duration_s"),
         "summary": row.get("summary"),
         "status": row["status"],
+        "user": user_ref(row.get("recorded_by_id"), row.get("recorded_by_name")),
+        "outcome": row.get("recorded_outcome"),
+        "transcript_preview": text[:TRANSCRIPT_PREVIEW] if text else None,
     }
 
 

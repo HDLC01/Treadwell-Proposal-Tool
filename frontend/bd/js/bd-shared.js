@@ -1131,10 +1131,14 @@
   // recorder on the person's computer records only after one. The warning "Recorder is off: this call
   // won't be recorded" shows wherever a page put recorderNoteHTML() while the person's recorder has
   // not been seen for about 30 s (GET /api/bd/me/recorder: "off"). A person with no recorder key
-  // ("none") is never warned. The state is read when the page starts, when the person comes back to
-  // the tab, and from every intent's answer. Nothing here ever stops a call.
+  // ("none") is never warned. The state is read when the page starts, every REC_POLL_MS while the tab
+  // is shown (so a recorder that stops while the page stays open is warned about before the next Call
+  // click, with no reload or focus), when the person comes back to the tab, and from every intent's
+  // answer. A person with no key (or whose state was never read) is not asked again on the timer. Nothing here ever stops a call.
   var REC_OFF = "Recorder is off: this call won't be recorded";
+  var REC_POLL_MS = 20000;
   var recState = null;
+  var recTimer = null;
 
   function recorderShow(rec) {
     recState = rec && rec.state ? rec.state : recState;
@@ -1154,13 +1158,24 @@
       function () { /* no warning when the state cannot be read */ });
   }
 
-  /** Starts reading the state for a person who calls: now, and each time the tab is shown again. */
+  /** The next read, REC_POLL_MS on: only while the tab is shown and the person is known to have a
+   *  recorder key (a state of on or off has been read; none, or nothing read yet, stops it). */
+  function recorderNext() {
+    clearTimeout(recTimer);
+    recTimer = null;
+    if (document.visibilityState === "hidden" || (recState !== "on" && recState !== "off")) return;
+    recTimer = setTimeout(function () { recorderLoad().then(recorderNext); }, REC_POLL_MS);
+  }
+
+  /** Starts reading the state for a person who calls: now, on a timer while the tab is shown, and
+   *  each time the tab is shown again (visibilitychange; a window focus that comes with it adds
+   *  nothing). A hidden tab stops the timer. */
   function recorderWatch() {
-    recorderLoad();
+    recorderLoad().then(recorderNext);
     document.addEventListener("visibilitychange", function () {
-      if (document.visibilityState === "visible") recorderLoad();
+      if (document.visibilityState === "visible") recorderLoad().then(recorderNext);
+      else recorderNext();
     });
-    if (window.addEventListener) window.addEventListener("focus", recorderLoad);
   }
 
   /** A Call click: the intent, sent without waiting (keepalive, so leaving for the phone app does not

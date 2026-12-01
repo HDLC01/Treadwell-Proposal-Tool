@@ -2,12 +2,13 @@
 reads, and what a recorder key looks like. No database, no app: bd/recorder.py's functions alone.
 
 How a recorded call went (bd.recorder.call_outcome), from the seconds of speech on each side and the
-other side's words:
-  * a voicemail greeting on their side ("leave a message", "after the tone", "voicemail", ...) while
-    they spoke under 45 s: Voicemail when the salesperson spoke after it (they left a message), else
-    No answer (they hung up on the greeting);
-  * the phone network saying the call did not get through ("not available", "not in service", ...):
-    No answer;
+other side's OPENING words (what they said before the salesperson first spoke, or in their first
+turn when the salesperson spoke first; words later in the call never count here):
+  * a voicemail greeting in their opening ("leave a message", "after the tone", "voicemail", ...)
+    while they spoke under 45 s: Voicemail when the salesperson spoke after it (they left a
+    message), else No answer (they hung up on the greeting);
+  * the phone network in their opening saying the call did not get through ("not available", "not
+    in service", ...): No answer;
   * otherwise the other person spoke for 3 s or more: Answered; less (a call that drops after a
     second's "Hello?", or nobody at all): No answer.
 Everything is made up.
@@ -56,6 +57,32 @@ GREETING = [
 ])
 def test_how_the_call_went(segments, them_s, want):
     assert recorder.call_outcome(segments, them_s) == want
+
+
+@pytest.mark.parametrize("segments,them_s", [
+    # Voicemail words later in a real talk are the talk, not a greeting (review finding, #846).
+    ([seg("them", 0.5, 2.0, "Hello, Dana speaking."),
+      seg("me", 2.3, 4.0, "Hi Dana, it's Avery."),
+      seg("them", 4.2, 7.0, "Oh hey, I got your voicemail last week."),
+      seg("me", 7.2, 9.0, "Can we meet Thursday?"),
+      seg("them", 9.2, 10.5, "Sure, Thursday works.")], 5.6),
+    # So are the network's words: a person who is "not available Tuesday" answered.
+    ([seg("them", 0.5, 1.2, "Hello?"),
+      seg("me", 1.5, 5.0, "Hi, it's Avery at Treadwell, do you have a minute Tuesday?"),
+      seg("them", 5.3, 8.5, "I'm not available Tuesday, try me Wednesday.")], 3.9),
+    ([seg("them", 0.0, 1.5, "Treadwell? Hi."),
+      seg("me", 1.6, 3.0, "Hi, is your mailbox full?"),
+      seg("them", 3.1, 6.0, "Ha, my mailbox is always full. Try again later today.")], 4.4),
+])
+def test_only_the_opening_words_can_make_it_a_voicemail_or_the_network(segments, them_s):
+    assert recorder.call_outcome(segments, them_s) == "answered"
+
+
+def test_a_greeting_after_the_salespersons_hello_is_still_the_opening():
+    segments = [seg("me", 0.0, 1.0, "Hello?"),
+                seg("them", 1.5, 8.0, "You've reached Dana. Leave a message after the tone."),
+                seg("me", 9.0, 15.0, "Hi Dana, Avery at Treadwell.")]
+    assert recorder.call_outcome(segments, 6.5) == "voicemail"
 
 
 def test_the_greeting_words_are_read_in_any_case():

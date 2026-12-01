@@ -280,7 +280,7 @@ def test_an_upload_files_one_call_on_the_intents_contact(bd_seeded, bd_as_user, 
     assert len(got) == 1
     i = got[0]
     assert (i["kind"], i["outcome"], i["direction"], i["counts_as_touch"]) == ("call", "answered", "out", True)
-    assert i["duration_s"] == 95 and i["provider"] == "treadwell-recorder" and i["external_id"] == "PC1-0001"
+    assert i["duration_s"] == 95 and i["provider"] == "treadwell-recorder" and i["external_id"] == "1:PC1-0001"
     assert i["user"] == {"id": AVERY, "name": "Avery Quill"}
     assert i["transcript"] == "Avery: Hi Dana, it's Avery at Treadwell.\nDana: Oh hi Avery. Call me after the 15th."
     assert i["recording_url"] is None, "audio never reaches the CRM"
@@ -288,7 +288,7 @@ def test_an_upload_files_one_call_on_the_intents_contact(bd_seeded, bd_as_user, 
     row = bd_db.execute("select * from bd.call_intents where id = %s", (intent["id"],)).fetchone()
     assert row["used_at"] is not None and row["interaction_id"] == body["interaction_id"]
     event = bd_db.execute("select * from bd.integration_events where provider = 'treadwell-recorder'").fetchone()
-    assert (event["event_id"], event["result"], event["interaction_id"]) == ("PC1-0001", "interaction_created",
+    assert (event["event_id"], event["result"], event["interaction_id"]) == ("1:PC1-0001", "interaction_created",
                                                                              body["interaction_id"])
     assert "Call me after" not in str(event["payload"]), "the event keeps no words of the call"
 
@@ -307,6 +307,7 @@ def test_the_same_upload_twice_files_it_once(bd_seeded, bd_as_user, bd_client, b
 def test_each_call_click_is_its_own_recording_and_each_intent_is_used_once(bd_seeded, bd_as_user, bd_client, bd_db):
     key, _ = make_key(bd_as_user)
     rang_out = click_call(bd_as_user)
+    bd_db.execute("update bd.call_intents set created_at = bd_now() - interval '30 seconds'")
     again = click_call(bd_as_user)
     a = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0003", rang_out["id"], segments=[], them=0)))
     b = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0004", again["id"])))
@@ -327,11 +328,11 @@ def test_an_upload_without_a_usable_intent_lands_in_unmatched_calls(bd_seeded, b
         assert body["result"] == "unmatched" and body["interaction_id"] is None
         row = bd_db.execute("select * from bd.unmatched_calls where id = %s", (body["unmatched_call_id"],)).fetchone()
         assert (row["provider"], row["external_id"], row["kind"], row["direction"], row["status"], row["duration_s"]) == (
-            "treadwell-recorder", call_id, "call", "out", "open", 95)
+            "treadwell-recorder", "1:" + call_id, "call", "out", "open", 95)
         assert row["transcript"] == "Avery: Hi Dana, it's Avery at Treadwell.\nThem: Oh hi Avery. Call me after the 15th."
     assert bd_db.execute("select used_at from bd.call_intents where id = %s", (blairs["id"],)).fetchone()["used_at"] is None
     listed = ok(bd_as_user(CASEY).get("/api/bd/admin/unmatched-calls"))["items"]
-    assert {u["external_id"] for u in listed} >= {"PC1-0006", "PC1-0007", "PC1-0008"}
+    assert {u["external_id"] for u in listed} >= {"1:PC1-0006", "1:PC1-0007", "1:PC1-0008"}
     assert count(bd_db, "bd.interactions where provider = 'treadwell-recorder'") == 0
 
 
@@ -401,3 +402,200 @@ def test_without_speech_seconds_they_are_read_from_the_segments(bd_seeded, bd_as
     body = recorded("PC1-0014", intent["id"])
     del body["speech_seconds"]                                     # them: 9.0 - 3.2 = 5.8 s
     assert ok(bd_client.post(UPLOAD, headers=bearer(key), json=body))["outcome"] == "answered"
+
+
+# ── review findings (#846): one call, one row ────────────────────────────────────────────────────
+def log_own_call(bd_as_user, outcome="answered", who=AVERY, contact=DANA, **extra):
+    body = {"kind": "call", "outcome": outcome}
+    body.update(extra)
+    return ok(bd_as_user(who).post("/api/bd/contacts/%d/interactions" % contact, json=body))
+
+
+class Calls:
+    """Counts the calls logged during a test (ids above the seed's): the seed has older calls too."""
+
+    def __init__(self, db):
+        self.db = db
+        self.first = db.execute("select coalesce(max(id), 0) as n from bd.interactions").fetchone()["n"]
+
+    def on(self, contact=DANA, who=AVERY):
+        return count(self.db, "bd.interactions where contact_id = %s and user_id = %s"
+                     " and kind in ('call', 'voicemail') and id > %s", (contact, who, self.first))
+
+
+@pytest.fixture
+def calls(bd_seeded, bd_db):
+    return Calls(bd_db)
+
+
+def touches(bd_as_user, contact=DANA):
+    return ok(bd_as_user(AVERY).get("/api/bd/contacts/%d" % contact))["contact"]["touches_this_year"]
+
+
+def test_a_recording_joins_the_call_the_person_already_logged_from_the_sheet(calls, bd_as_user, bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    before = touches(bd_as_user)
+    intent = click_call(bd_as_user)
+    own = log_own_call(bd_as_user, "answered", summary="Call after the 15th.")["interaction"]
+    body = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0101", intent["id"])))
+    assert body["result"] == "interaction_updated" and body["interaction_id"] == own["id"]
+    assert body["outcome"] == "answered" and body["duplicate"] is False
+    assert calls.on() == 1, "one Call click, one call on the timeline"
+    assert touches(bd_as_user) == before + 1, "and one touch"
+    row = bd_db.execute("select * from bd.interactions where id = %s", (own["id"],)).fetchone()
+    assert (row["provider"], row["external_id"], row["duration_s"]) == ("treadwell-recorder", "1:PC1-0101", 95)
+    assert row["summary"] == "Call after the 15th." and row["outcome"] == "answered", "the person's own words stay"
+    assert row["transcript"].startswith("Avery: Hi Dana")
+    used = bd_db.execute("select * from bd.call_intents where id = %s", (intent["id"],)).fetchone()
+    assert used["interaction_id"] == own["id"] and used["merged_at"] is not None
+
+
+def test_the_persons_own_outcome_wins_over_the_automatic_one(calls, bd_as_user, bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    intent = click_call(bd_as_user)
+    own = log_own_call(bd_as_user, "no_answer")["interaction"]
+    body = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0102", intent["id"])))
+    assert (body["interaction_id"], body["outcome"]) == (own["id"], "no_answer")
+    assert calls.on() == 1
+
+
+def test_the_sheet_saved_after_the_recording_changes_that_call_instead_of_adding_one(calls, bd_as_user, bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    before = touches(bd_as_user)
+    intent = click_call(bd_as_user)
+    filed = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0103", intent["id"], segments=[], them=0)))
+    assert filed["outcome"] == "no_answer"
+    out = log_own_call(bd_as_user, "answered")
+    assert out["interaction"]["id"] == filed["interaction_id"], "the sheet's save is the recorded call"
+    assert out["interaction"]["outcome"] == "answered" and out["interaction"]["counts_as_touch"] is True
+    assert out["recommendation"] is not None, "the sheet still gets its next step to confirm"
+    assert calls.on() == 1 and touches(bd_as_user) == before + 1
+    # Once joined, a later log of another call on the same contact is its own row.
+    again = log_own_call(bd_as_user, "no_answer")
+    assert again["interaction"]["id"] != filed["interaction_id"] and calls.on() == 2
+
+
+def test_a_call_logged_before_the_click_or_on_another_contact_is_not_joined(calls, bd_as_user, bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    earlier = log_own_call(bd_as_user, "no_answer")["interaction"]
+    bd_db.execute("update bd.interactions set created_at = bd_now() - interval '10 minutes' where id = %s",
+                  (earlier["id"],))
+    other = log_own_call(bd_as_user, "answered", contact=MARISA)["interaction"]
+    intent = click_call(bd_as_user)
+    body = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0104", intent["id"])))
+    assert body["result"] == "interaction_created" and body["interaction_id"] not in (earlier["id"], other["id"])
+    assert calls.on() == 2 and calls.on(contact=MARISA) == 1
+    # A backdated entry saved after the recording is another call, not this one.
+    log_own_call(bd_as_user, "answered", occurred_at="2026-11-02T09:00:00-06:00")
+    assert calls.on() == 3
+
+
+# ── review findings (#846): an unmatched recorded call can be attached ───────────────────────────
+def test_an_unmatched_recorded_call_says_who_recorded_it_what_number_and_how_it_went(bd_seeded, bd_as_user,
+                                                                                    bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    intent = click_call(bd_as_user)
+    ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0201", intent["id"])))
+    vm = [{"speaker": "them", "start": 2.0, "end": 9.0, "text": "You've reached Dana. Leave a message after the tone."},
+          {"speaker": "me", "start": 10.0, "end": 70.0, "text": "Hi Dana, Avery at Treadwell, about the sample board."}]
+    # The same intent again (already used): unmatched, with that intent's number.
+    body = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0202", intent["id"], segments=vm,
+                                                                         me=60.0, them=7.0, length=72)))
+    assert (body["result"], body["outcome"]) == ("unmatched", "voicemail")
+    listed = ok(bd_as_user(CASEY).get("/api/bd/admin/unmatched-calls"))["items"]
+    u = [x for x in listed if x["id"] == body["unmatched_call_id"]][0]
+    assert u["from_e164"] == "+19135550101"
+    assert u["user"] == {"id": AVERY, "name": "Avery Quill"} and u["outcome"] == "voicemail"
+    assert u["transcript_preview"].startswith("Them: You've reached Dana.")
+    # Attached with no outcome given: the computed one, and the call is Avery's.
+    got = ok(bd_as_user(CASEY).post("/api/bd/admin/unmatched-calls/%d/attach" % u["id"], json={"contact_id": DANA}))
+    i = got["interaction"]
+    assert (i["kind"], i["outcome"], i["counts_as_touch"]) == ("voicemail", "voicemail", False)
+    assert i["user"] == {"id": AVERY, "name": "Avery Quill"}
+
+
+def test_someone_elses_intent_gives_an_unmatched_call_no_number(bd_seeded, bd_as_user, bd_client):
+    key, _ = make_key(bd_as_user)
+    blairs = click_call(bd_as_user, who=BLAIR, contact=MARISA, phone="816.555.0103")
+    body = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0203", blairs["id"])))
+    listed = ok(bd_as_user(CASEY).get("/api/bd/admin/unmatched-calls"))["items"]
+    u = [x for x in listed if x["id"] == body["unmatched_call_id"]][0]
+    assert u["from_e164"] is None and u["user"] == {"id": AVERY, "name": "Avery Quill"}
+    assert u["outcome"] == "answered"
+
+
+# ── review findings (#846): only the latest Call click is recorded ───────────────────────────────
+def test_a_double_click_makes_one_intent(bd_seeded, bd_as_user, bd_db):
+    a = click_call(bd_as_user)
+    b = click_call(bd_as_user)
+    assert a["id"] == b["id"] and count(bd_db, "bd.call_intents") == 1
+    # Three seconds on, or another contact, is another click.
+    bd_db.execute("update bd.call_intents set created_at = bd_now() - interval '4 seconds'")
+    c = click_call(bd_as_user)
+    d = click_call(bd_as_user, contact=MARISA, phone="816.555.0103")
+    assert len({a["id"], c["id"], d["id"]}) == 3
+
+
+def test_a_used_intent_retires_the_clicks_made_before_its_recording_ended(bd_seeded, bd_as_user, bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    older = click_call(bd_as_user, contact=MARISA, phone="816.555.0103")
+    bd_db.execute("update bd.call_intents set created_at = bd_now() - interval '20 seconds' where id = %s",
+                  (older["id"],))
+    calling = click_call(bd_as_user)
+    assert ok(bd_client.get(POLL, headers=bearer(key)))["call_intent"]["id"] == calling["id"]
+    during = click_call(bd_as_user, contact=MARISA, phone="816.555.0103")     # clicked while it was busy
+    assert during["id"] != older["id"]
+    ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0301", calling["id"])))
+    assert ok(bd_client.get(POLL, headers=bearer(key)))["call_intent"] is None, \
+        "no Call click is waiting: nothing arms the recorder"
+    bd_db.execute("update bd.call_intents set created_at = created_at - interval '5 seconds'")
+    fresh = click_call(bd_as_user, contact=MARISA, phone="816.555.0103")
+    assert ok(bd_client.get(POLL, headers=bearer(key)))["call_intent"]["id"] == fresh["id"]
+
+
+# ── review findings (#846): one person's call id is not another's ────────────────────────────────
+def test_two_recorders_may_send_the_same_call_id(bd_seeded, bd_as_user, bd_client, bd_db):
+    avery_key, _ = make_key(bd_as_user)
+    blair_key, _ = make_key(bd_as_user, user_id=BLAIR, label="Blair's laptop")
+    a = ok(bd_client.post(UPLOAD, headers=bearer(avery_key), json=recorded("PC-0007", click_call(bd_as_user)["id"])))
+    b_intent = click_call(bd_as_user, who=BLAIR, contact=MARISA, phone="816.555.0103")
+    b = ok(bd_client.post(UPLOAD, headers=bearer(blair_key), json=recorded("PC-0007", b_intent["id"])))
+    assert a["result"] == b["result"] == "interaction_created" and b["duplicate"] is False
+    assert a["interaction_id"] != b["interaction_id"]
+    rows = bd_db.execute("select user_id, contact_id from bd.interactions where provider = 'treadwell-recorder'"
+                         " order by id").fetchall()
+    assert [(r["user_id"], r["contact_id"]) for r in rows] == [(AVERY, DANA), (BLAIR, MARISA)]
+    again = ok(bd_client.post(UPLOAD, headers=bearer(blair_key), json=recorded("PC-0007", b_intent["id"])))
+    assert again["duplicate"] is True and again["interaction_id"] == b["interaction_id"]
+
+
+# ── review findings (#846): a recorder clock that runs ahead ─────────────────────────────────────
+def test_a_call_in_the_future_is_refused(bd_seeded, bd_as_user, bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    body = recorded("PC1-0401", click_call(bd_as_user)["id"])
+    body["started_at"], body["ended_at"] = at(3600), at(3700)
+    got = envelope(bd_client.post(UPLOAD, headers=bearer(key), json=body), 400, "bad_request")
+    assert set(got["fields"]) == {"started_at", "ended_at"}
+    assert count(bd_db, "bd.integration_events") == 0
+    # A clock a minute or two ahead is allowed.
+    body["recorder_call_id"], body["started_at"], body["ended_at"] = "PC1-0402", at(-30), at(120)
+    assert ok(bd_client.post(UPLOAD, headers=bearer(key), json=body))["result"] == "interaction_created"
+
+
+# ── review findings (#846): the body is read only for a good key, and only so much ───────────────
+def test_a_body_is_not_read_without_a_key(bd_seeded, bd_client):
+    junk = b"{" * (5 * 1024 * 1024)                       # not JSON, and far over the limit
+    r = bd_client.post(UPLOAD, content=junk, headers={"Content-Type": "application/json"})
+    envelope(r, 401, "unauthenticated", NO_KEY)
+
+
+def test_an_oversized_body_is_refused_before_it_is_parsed(bd_seeded, bd_as_user, bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    junk = b"{" * (5 * 1024 * 1024)
+    headers = dict(bearer(key), **{"Content-Type": "application/json"})
+    envelope(bd_client.post(UPLOAD, content=junk, headers=headers), 413, "bad_request")
+    envelope(bd_client.post(UPLOAD, content=b"{nope", headers=headers), 400, "bad_request",
+             "The request body is not valid JSON.")
+    got = envelope(bd_client.post(UPLOAD, content=b"[1, 2]", headers=headers), 400, "bad_request")
+    assert got["fields"] == {"body": "Send a JSON object."}
+    assert count(bd_db, "bd.integration_events") == 0

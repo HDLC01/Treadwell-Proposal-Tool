@@ -76,6 +76,7 @@ def test_007_adds_the_recorder_tables_and_keeps_every_row(fresh_db, tmp_path):
     " (1, 'PC', repeat('c', 64), 'twrec_c', '2020-01-01')",
     "insert into bd.call_intents (user_id, contact_id) values (1, 999)",
     "update bd.call_intents set used_at = now()",
+    "update bd.call_intents set merged_at = now()",          # only a used intent was joined to a log
 ])
 def test_the_tables_refuse_what_cannot_be(fresh_db, statement):
     _bd_db.migrate(fresh_db)

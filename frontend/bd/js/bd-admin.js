@@ -649,15 +649,28 @@
   }
 
   // ── the phone system and the unmatched calls ─────────────────────────────────────────────
+  // How a recorded call went, by the recorder's rule (#846): the attach form's own words.
+  var HOW_IT_WENT = { answered: "We talked", voicemail: "Voicemail", no_answer: "Nobody talked" };
+
+  /** What tells a recorded call apart (#846): who recorded it and how it went. "" for another call. */
+  function recordedLine(u) {
+    if (!u.user) return "";
+    return "Recorded by " + u.user.name + (HOW_IT_WENT[u.outcome] ? " · " + HOW_IT_WENT[u.outcome] : "");
+  }
+
   function unmatchedRow(u) {
     var w = BD.callWords(u);
     var num = esc(w.phone);
+    var rec = recordedLine(u);
     return '<li class="list-row ad-call" data-id="' + esc(u.id) + '">' +
       '<span class="ad-call-ico" aria-hidden="true">' + ico(u.direction === "in" ? "phone-incoming" : "phone", 18) + "</span>" +
       '<div class="ad-call-main"><div class="who"><span class="who-name">' + num + "</span>" +
       '<span class="who-sub">' + esc(w.way) + " · " + esc(w.length) + " · " +
       esc(w.when) + "</span>" +
-      (u.summary ? '<span class="who-sub ad-call-sum">' + esc(u.summary) + "</span>" : "") + "</div>" +
+      (rec ? '<span class="who-sub ad-call-rec">' + esc(rec) + "</span>" : "") +
+      (u.summary ? '<span class="who-sub ad-call-sum">' + esc(u.summary) + "</span>" : "") +
+      (u.transcript_preview ? '<span class="who-sub ad-call-sum ad-call-words">' + esc(u.transcript_preview) + "</span>" : "") +
+      "</div>" +
       '<div class="wrap-row ad-call-acts">' +
       '<button type="button" class="btn" id="ad-attach-' + esc(u.id) + '" data-attach>' + ico("link", 18) + 'Attach to a contact<span class="sr-only"> (' + num + ")</span></button>" +
       '<button type="button" class="btn btn-tertiary" data-dismiss aria-label="Dismiss the call from ' + num + '">Dismiss</button></div></div></li>';
@@ -733,11 +746,14 @@
     var box = $("ad-attach");
     showFieldErrors(box, {});
     var w = BD.callWords(u);
+    var rec = recordedLine(u);
     $("ad-attach-call").textContent = w.phone + " · " + w.way + " on " + w.when + " · " + w.length +
-      (u.summary ? ". " + u.summary : "");
+      (rec ? ". " + rec : "") + (u.summary ? ". " + u.summary : "") +
+      (u.transcript_preview ? ". " + u.transcript_preview : "");
     attEl("q").value = "";
-    // The same rule the server uses when nobody says: a minute or more is a talk.
-    attEl("outcome").value = (Number(u.duration_s) || 0) >= 60 ? "answered" : "no_answer";
+    // The same rule the server uses when nobody says: a recorded call's own outcome (#846), else a
+    // minute or more is a talk.
+    attEl("outcome").value = HOW_IT_WENT[u.outcome] ? u.outcome : (Number(u.duration_s) || 0) >= 60 ? "answered" : "no_answer";
     attEl("save").checked = false;
     attEl("saveLabel").textContent = "Save " + w.phone + " on the contact";
     attEl("saveHint").textContent = "";

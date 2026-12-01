@@ -266,7 +266,8 @@ TOOL_ONLY_TABLES: tuple = (
         ("turned_off_by", BIGINT)), identity=False),
     Table("", "call_intents", (
         ("id", BIGINT), ("user_id", BIGINT), ("contact_id", BIGINT), ("phone", TEXT), ("created_at", TS),
-        ("used_at", TS), ("recorder_call_id", TEXT), ("interaction_id", BIGINT)), identity=False),
+        ("used_at", TS), ("recorder_call_id", TEXT), ("interaction_id", BIGINT), ("merged_at", TS)),
+          identity=False),
 )
 
 # bd_carry in the OLD database (see BD_CARRY): the BD-only state a reverse copy saves for the next
