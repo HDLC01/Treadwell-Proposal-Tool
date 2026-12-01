@@ -884,13 +884,26 @@
   // Every BD admin sees the keys; only the super admin (can.manage_admins, the super admin's alone)
   // makes one or turns one off. A new key is shown ONCE, in S.madeKey, until the page is left: the
   // server keeps only its hash.
+  // How each key's recorder is doing (#852, RecorderKey.status), with the computer name it reported.
+  var REC_STATUS = {
+    connected: ["ok", function () { return "Connected"; }],
+    not_running: ["warn", function (k) { return "Installed, not running (last seen " + BD.fmtBizDateTime(k.last_seen_at) + ")"; }],
+    never_connected: ["neutral", function () { return "Never connected: not installed yet"; }],
+    turned_off: ["neutral", function () { return "Turned off"; }],
+  };
+
+  function keyStatus(k) {
+    var s = REC_STATUS[k.status] || (k.active ? REC_STATUS.never_connected : REC_STATUS.turned_off);
+    return '<span class="pill pill-' + s[0] + ' ad-rec-status">' + esc(s[1](k)) + "</span>";
+  }
+
   function keyRow(k) {
-    var seen = k.last_seen_at ? "Last seen " + BD.fmtBizDateTime(k.last_seen_at) : "Not seen yet";
     var off = mayManageAdmins() && k.active
       ? '<button type="button" class="btn btn-tertiary" data-key-off aria-label="' + esc("Turn off the key for " + k.label) + '">Turn off</button>' : "";
     return '<li class="list-row ad-rec" data-id="' + esc(k.id) + '">' +
-      '<div class="who"><span class="who-name">' + esc(k.label) + (k.active ? "" : " " + pill("neutral", "Turned off")) + "</span>" +
-      '<span class="who-sub">' + esc(k.user.name) + " · " + esc(k.hint) + "… · " + esc(seen) + "</span></div>" + off + "</li>";
+      '<div class="who"><span class="who-name">' + esc(k.label) + " " + keyStatus(k) + "</span>" +
+      '<span class="who-sub">' + esc(k.user.name) + " · " + esc(k.hint) + "…" +
+      (k.computer_name ? " · Computer: " + esc(k.computer_name) : "") + "</span></div>" + off + "</li>";
   }
 
   function madeKeyHtml() {

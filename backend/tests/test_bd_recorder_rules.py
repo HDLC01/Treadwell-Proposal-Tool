@@ -135,3 +135,24 @@ def test_a_recorder_key_is_long_random_and_kept_only_as_its_hash():
 ])
 def test_the_key_is_read_from_a_bearer_header_only(header, key):
     assert recorder.key_from_header(header) == key
+
+
+# ── the computer name a recorder reports (#852) ──────────────────────────────────────────────────
+@pytest.mark.parametrize("header,name", [
+    ("AVERY-PC", "AVERY-PC"),
+    ("  Avery's office PC  ", "Avery's office PC"),         # trimmed
+    ("x" * 64, "x" * 64),                                     # the longest kept
+])
+def test_a_short_printable_computer_name_is_kept(header, name):
+    assert recorder.computer_name(header) == name
+
+
+@pytest.mark.parametrize("header", [
+    None, "", "   ",
+    "x" * 65,                                                 # too long
+    "PC\x01", "PC\ttab", "PC\x7f",                            # control characters
+    "Café-PC",                                           # not plain ASCII (a header arrives as latin-1)
+    123,
+])
+def test_anything_else_is_ignored(header):
+    assert recorder.computer_name(header) is None

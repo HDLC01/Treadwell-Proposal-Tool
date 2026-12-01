@@ -549,15 +549,31 @@ def unmatched_call(row: Row) -> dict:
 
 
 # ── the Call recorder (#846) ─────────────────────────────────────────────────────────────────
+RECORDER_SEEN_SECONDS = 30      # a recorder seen this recently is connected (bd/recorder.py SEEN_SECONDS)
+
 RECORDER_KEY_SELECT = (
     "select k.id, k.user_id, u.name as user_name, k.label, k.hint, k.created_at, k.last_seen_at,"
-    " k.turned_off_at from recorder_keys k join users u on u.id = k.user_id"
+    " k.turned_off_at, k.computer_name,"
+    " coalesce(k.last_seen_at >= bd_now() - make_interval(secs => %d), false) as connected"
+    " from recorder_keys k join users u on u.id = k.user_id" % RECORDER_SEEN_SECONDS
 )
 
 
+def recorder_status(row: Row) -> str:
+    """How a key's recorder is doing (#852): turned_off (the key is off), connected (seen in the last
+    RECORDER_SEEN_SECONDS), not_running (seen before, not lately: installed, not running) or
+    never_connected (never seen: not installed yet)."""
+    if row["turned_off_at"] is not None:
+        return "turned_off"
+    if row["last_seen_at"] is None:
+        return "never_connected"
+    return "connected" if row.get("connected") else "not_running"
+
+
 def recorder_key(row: Row) -> dict:
-    """A recorder key as the BD Admin page lists it: whose, which computer, seen when. Never the key
-    (shown once, when it is made) and never its hash."""
+    """A recorder key as the BD Admin page lists it: whose, which computer, seen when, and how it is
+    doing (`status`, with the `computer_name` its recorder last reported). Never the key (shown once,
+    when it is made) and never its hash."""
     return {
         "id": row["id"],
         "user": user_ref(row["user_id"], row["user_name"]),
@@ -567,6 +583,8 @@ def recorder_key(row: Row) -> dict:
         "created_at": ts(row["created_at"]),
         "last_seen_at": ts(row["last_seen_at"]),
         "turned_off_at": ts(row["turned_off_at"]),
+        "status": recorder_status(row),
+        "computer_name": row.get("computer_name"),
     }
 
 

@@ -37,6 +37,14 @@ routes only: the tool's sign-in gate opens exactly those two paths without a Goo
 (main._AUTH_PUBLIC_PATHS), and any other route reads the key as a bad sign-in. Nothing here logs a key
 or a word of a call.
 
+THE RECORDER STATUS (#852). Each check-in may carry the computer's name (COMPUTER_HEADER); the key
+keeps the latest one that computer_name() accepts (a short, printable name; anything else is ignored
+and the check-in counts all the same). recorder_state() is the signed-in person's: "on" (connected)
+when one of their keys that is on was seen in the last SEEN_SECONDS, "off" (not connected) when they
+have a key that is on but none was, "none" (not set up) without one; the names are the computers it
+runs on, or, when off, the one it last checked in from. BD Admin reads each key's own status
+(serialize.recorder_key). The name is never logged.
+
 HOW A RECORDED CALL WENT (call_outcome) is decided from the seconds of speech on the other side and
 their OPENING words (opening(): what they said before the salesperson first spoke, or their first
 turn when the salesperson said "Hello?" first; a "voicemail" or "not available" said later in a
@@ -63,7 +71,9 @@ PROVIDER = "treadwell-recorder"
 EVENT_TYPE = "recorded_call"
 KEY_PREFIX = "twrec_"
 INTENT_WINDOW_SECONDS = 120          # a Call click older than this is never recorded
-SEEN_SECONDS = 30                    # a recorder not seen for longer is off (the Call button warns)
+SEEN_SECONDS = serialize.RECORDER_SEEN_SECONDS   # a recorder not seen for longer is off (the Call button warns)
+COMPUTER_HEADER = "x-recorder-computer"   # the computer's name, sent by the recorder on each check-in (#852)
+COMPUTER_NAME_MAX = 64
 DOUBLE_CLICK_SECONDS = 3             # the same Call clicked again this soon is the same click
 MERGE_WINDOW_SECONDS = 30 * 60       # the sheet saved this long after the recording is still that call
 BEFORE_CLICK = _dt.timedelta(minutes=5)   # an entry dated earlier than the click (less this) is another call
@@ -101,6 +111,21 @@ def key_from_header(header) -> str | None:
     """The key in an "Authorization: Bearer <key>" header, else None."""
     m = _BEARER.match(str(header or ""))
     return m.group(1) if m else None
+
+
+_PRINTABLE = re.compile(r"[\x20-\x7e]+")
+
+
+def computer_name(header) -> str | None:
+    """The computer's name from a check-in's COMPUTER_HEADER, trimmed: kept only when it is 1 to
+    COMPUTER_NAME_MAX plain printable characters (ASCII; a header arrives as latin-1), else None,
+    which leaves the name the key has. Never an error: a bad name never fails the check-in."""
+    if not isinstance(header, str):
+        return None
+    name = header.strip()
+    if not name or len(name) > COMPUTER_NAME_MAX or not _PRINTABLE.fullmatch(name):
+        return None
+    return name
 
 
 # ── how the call went, and its transcript ────────────────────────────────────────────────────────
@@ -182,15 +207,24 @@ def speech_seconds(segments) -> dict:
 
 # ── the heartbeat and the intents ────────────────────────────────────────────────────────────────
 def recorder_state(conn, user_id) -> dict:
-    """{state, last_seen_at} of the person's recorder: "none" without a key that is on, "on" when one
-    of their keys was seen in the last SEEN_SECONDS, else "off" (the Call button warns)."""
-    row = conn.execute(
-        "select count(*)::integer as n, max(last_seen_at) as seen,"
-        " coalesce(bool_or(last_seen_at >= bd_now() - make_interval(secs => %s)), false) as fresh"
-        " from recorder_keys where user_id = %s and turned_off_at is null", (SEEN_SECONDS, user_id)).fetchone()
-    if not row["n"]:
-        return {"state": "none", "last_seen_at": None}
-    return {"state": "on" if row["fresh"] else "off", "last_seen_at": serialize.ts(row["seen"])}
+    """{state, last_seen_at, computer_names} of the person's recorder: "none" without a key that is
+    on, "on" when one of their keys was seen in the last SEEN_SECONDS, else "off" (the Call button
+    warns). computer_names: when on, the names of the computers it runs on (the keys seen in the last
+    SEEN_SECONDS), latest first; when off, the name of the one it last checked in from; a key whose
+    recorder never sent a name adds none."""
+    rows = conn.execute(
+        "select last_seen_at, computer_name, coalesce(last_seen_at >= bd_now() - make_interval(secs => %s), false)"
+        " as fresh from recorder_keys where user_id = %s and turned_off_at is null"
+        " order by last_seen_at desc nulls last, id desc", (SEEN_SECONDS, user_id)).fetchall()
+    if not rows:
+        return {"state": "none", "last_seen_at": None, "computer_names": []}
+    on = rows[0]["fresh"]
+    names: list = []
+    for r in (rows if on else rows[:1]):
+        if (r["fresh"] or not on) and r["computer_name"] and r["computer_name"] not in names:
+            names.append(r["computer_name"])
+    return {"state": "on" if on else "off", "last_seen_at": serialize.ts(rows[0]["last_seen_at"]),
+            "computer_names": names}
 
 
 def fetch_intent(conn, intent_id):

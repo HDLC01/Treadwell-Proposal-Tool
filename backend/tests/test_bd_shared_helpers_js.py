@@ -340,3 +340,39 @@ def test_page_model_counts_the_real_list_and_a_page_past_the_end_is_the_last():
 ])
 def test_page_param_reads_a_whole_page_number_from_the_address_else_page_1(raw, want):
     assert one("pageParam", raw) == want
+
+
+# ── the recorder chip's words (#852): BD.recorder.view(rec) ──────────────────────────────────────
+def view(rec):
+    return one("recorder.view", rec)
+
+
+def test_the_recorder_chip_reads_the_state_in_plain_words():
+    on = view({"state": "on", "last_seen_at": "2026-11-04T10:05:12-06:00", "computer_names": ["QUILL-PC"]})
+    assert (on["cls"], on["label"], on["sub"]) == ("is-on", "Recorder connected", "")
+    assert on["help"] == ["The Call recorder is running on QUILL-PC. Calls you start here with a Call button are recorded."]
+    two = view({"state": "on", "last_seen_at": "2026-11-04T10:05:12-06:00", "computer_names": ["QUILL-LAPTOP", "QUILL-PC"]})
+    assert two["help"][0].startswith("The Call recorder is running on QUILL-LAPTOP and QUILL-PC.")
+    unnamed = view({"state": "on", "last_seen_at": "2026-11-04T10:05:12-06:00", "computer_names": []})
+    assert unnamed["help"][0].startswith("The Call recorder is running on your PC.")
+
+    seen = view({"state": "off", "last_seen_at": "2026-11-03T14:05:00-06:00", "computer_names": ["QUILL-PC"]})
+    assert (seen["cls"], seen["label"], seen["sub"]) == ("is-off", "Recorder not connected",
+                                                         "last seen Nov 3, 2026, 2:05 PM CST")
+    assert seen["help"] == ["Last checked in Nov 3, 2026, 2:05 PM CST on QUILL-PC.",
+                            "Start it on that PC: double-click Start Call Recorder, or sign out of Windows and back in."]
+    seen_unnamed = view({"state": "off", "last_seen_at": "2026-11-03T14:05:00-06:00"})
+    assert seen_unnamed["help"][0] == "Last checked in Nov 3, 2026, 2:05 PM CST."
+
+    never = view({"state": "off", "last_seen_at": None, "computer_names": []})
+    assert (never["cls"], never["label"], never["sub"]) == ("is-off", "Recorder not connected", "never connected")
+    assert never["help"] == ["Your recorder has never connected. Install the Call recorder on this PC and paste "
+                             "your recorder key into its settings."]
+
+    none = view({"state": "none", "last_seen_at": None, "computer_names": []})
+    assert (none["cls"], none["label"], none["sub"]) == ("is-none", "Recorder not set up", "")
+    assert none["help"] == ["You don't have a recorder key yet. Ask the super admin for one, then install the "
+                            "Call recorder on this PC.",
+                            "Calls still dial and the after-a-call sheet still opens."]
+    for v in (on, two, seen, never, none):
+        assert "\u2014" not in " ".join([v["label"], v["sub"]] + v["help"]), "no em dashes"

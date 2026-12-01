@@ -254,9 +254,9 @@ MAP: tuple = (
 )
 
 # Tables only schema bd has (#811, #846). Never copied forward; checked for rows like every other table.
-# The Call recorder's keys and Call clicks (007, #846) and the call summary's attempts (008, #848) have
-# no place in the old app: a rollback leaves them in schema bd, where the next forward copy's preflight
-# names them like any table holding rows.
+# The Call recorder's keys and Call clicks (007, #846; the key's computer name, 009, #852) and the call
+# summary's attempts (008, #848) have no place in the old app: a rollback leaves them in schema bd,
+# where the next forward copy's preflight names them like any table holding rows.
 TOOL_ONLY_TABLES: tuple = (
     Table("", "account_pairs_kept", (
         ("account_a", BIGINT), ("account_b", BIGINT), ("decided_by", BIGINT), ("decided_at", TS)),
@@ -264,7 +264,7 @@ TOOL_ONLY_TABLES: tuple = (
     Table("", "recorder_keys", (
         ("id", BIGINT), ("user_id", BIGINT), ("label", TEXT), ("key_hash", TEXT), ("hint", TEXT),
         ("created_by", BIGINT), ("created_at", TS), ("last_seen_at", TS), ("turned_off_at", TS),
-        ("turned_off_by", BIGINT)), identity=False),
+        ("turned_off_by", BIGINT), ("computer_name", TEXT)), identity=False),
     Table("", "call_intents", (
         ("id", BIGINT), ("user_id", BIGINT), ("contact_id", BIGINT), ("phone", TEXT), ("created_at", TS),
         ("used_at", TS), ("recorder_call_id", TEXT), ("interaction_id", BIGINT), ("merged_at", TS)),

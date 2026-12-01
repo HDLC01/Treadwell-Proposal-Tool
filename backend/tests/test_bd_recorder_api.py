@@ -37,6 +37,7 @@ SUPER_ONLY = "Only the super admin can make or turn off a recorder key."
 BAD_KEY = "That recorder key is not valid."
 KEY_OFF = "That recorder key is turned off. Ask the BD admin for a new one."
 NO_KEY = "Send the recorder key."
+COMPUTER = "X-Recorder-Computer"            # the computer name the recorder reports (#852)
 
 
 def intent_path(contact_id):
@@ -59,8 +60,11 @@ def ok(r):
     return body
 
 
-def bearer(key):
-    return {"Authorization": "Bearer " + key}
+def bearer(key, computer=None):
+    out = {"Authorization": "Bearer " + key}
+    if computer is not None:
+        out[COMPUTER] = computer
+    return out
 
 
 def make_key(bd_as_user, user_id=AVERY, label="Avery's office PC"):
@@ -191,11 +195,12 @@ def test_the_key_is_never_written_to_a_log(bd_seeded, bd_as_user, bd_client, cap
     caplog.set_level(logging.DEBUG)
     key, _ = make_key(bd_as_user)
     intent = click_call(bd_as_user)
-    bd_client.get(POLL, headers=bearer(key))
-    bd_client.post(UPLOAD, headers=bearer(key), json=recorded("C-LOG", intent["id"]))
-    bd_client.get(POLL, headers=bearer(key + "x"))
+    bd_client.get(POLL, headers=bearer(key, "QUILLDESK-0101"))
+    bd_client.post(UPLOAD, headers=bearer(key, "QUILLDESK-0101"), json=recorded("C-LOG", intent["id"]))
+    bd_client.get(POLL, headers=bearer(key + "x", "QUILLDESK-0102"))
     text = "\n".join(r.getMessage() for r in caplog.records)
     assert key not in text and key[10:] not in text
+    assert "QUILLDESK" not in text, "nor the computer's name (#852)"
     assert "Call me after the 15th" not in text, "nor what was said"
 
 
@@ -204,7 +209,7 @@ def test_a_call_click_records_a_call_intent_for_the_signed_in_person(bd_seeded, 
     body = ok(bd_as_user(AVERY).post(intent_path(DANA), json={"phone": "913-555-0101"}))
     got = body["call_intent"]
     assert got["contact_id"] == DANA and got["phone"] == "913-555-0101" and got["created_at"].startswith("2026-11-04")
-    assert body["recorder"] == {"state": "none", "last_seen_at": None}
+    assert body["recorder"] == {"state": "none", "last_seen_at": None, "computer_names": []}
     row = bd_db.execute("select * from bd.call_intents where id = %s", (got["id"],)).fetchone()
     assert (row["user_id"], row["contact_id"], row["phone"], row["used_at"]) == (AVERY, DANA, "913-555-0101", None)
     # Without a number: the contact's own.
@@ -249,9 +254,9 @@ def test_the_poll_gives_the_latest_unused_intent_of_the_last_2_minutes(bd_seeded
 
 
 def test_the_call_button_knows_whether_the_recorder_is_on(bd_seeded, bd_as_user, bd_client, bd_db):
-    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"] == {"state": "none", "last_seen_at": None}
+    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"] == {"state": "none", "last_seen_at": None, "computer_names": []}
     key, made = make_key(bd_as_user)
-    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"] == {"state": "off", "last_seen_at": None}
+    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"] == {"state": "off", "last_seen_at": None, "computer_names": []}
     ok(bd_client.get(POLL, headers=bearer(key)))
     on = ok(bd_as_user(AVERY).get(STATUS))["recorder"]
     assert on["state"] == "on" and on["last_seen_at"].startswith("2026-11-04")
@@ -264,7 +269,95 @@ def test_the_call_button_knows_whether_the_recorder_is_on(bd_seeded, bd_as_user,
     # Somebody else's recorder is not Avery's, and a turned-off key is no recorder at all.
     assert ok(bd_as_user(BLAIR).get(STATUS))["recorder"]["state"] == "none"
     ok(bd_as_user(FRANKIE).post("%s/%d/turn-off" % (KEYS, made["id"])))
-    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"] == {"state": "none", "last_seen_at": None}
+    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"] == {"state": "none", "last_seen_at": None, "computer_names": []}
+
+
+# ── the recorder status: which computer, and how each key is doing (#852) ─────────────────────────
+def name_of(db, key_id):
+    return db.execute("select computer_name from bd.recorder_keys where id = %s", (key_id,)).fetchone()["computer_name"]
+
+
+def seen_ago(db, key_id, seconds):
+    db.execute("update bd.recorder_keys set last_seen_at = bd_now() - make_interval(secs => %s) where id = %s",
+               (seconds, key_id))
+
+
+def test_each_check_in_keeps_the_latest_computer_name_the_recorder_reports(bd_seeded, bd_as_user, bd_client, bd_db):
+    key, made = make_key(bd_as_user)
+    ok(bd_client.get(POLL, headers=bearer(key)))
+    assert name_of(bd_db, made["id"]) is None, "a recorder that sends no name"
+    ok(bd_client.get(POLL, headers=bearer(key, "AVERY-PC")))
+    assert name_of(bd_db, made["id"]) == "AVERY-PC"
+    ok(bd_client.get(POLL, headers=bearer(key, "  AVERY-LAPTOP ")))
+    assert name_of(bd_db, made["id"]) == "AVERY-LAPTOP", "the latest name, trimmed"
+    ok(bd_client.get(POLL, headers=bearer(key)))
+    assert name_of(bd_db, made["id"]) == "AVERY-LAPTOP", "no name sent: the last one stays"
+    ok(bd_client.post(UPLOAD, headers=bearer(key, "AVERY-DESK"), json=recorded("PC-NAME-1", None)))
+    assert name_of(bd_db, made["id"]) == "AVERY-DESK", "an upload is a check-in too"
+
+
+@pytest.mark.parametrize("bad", [b"x" * 65, b"PC\x01", b"PC\x7f", b"   ", "Café-PC".encode("latin-1")])
+def test_a_name_too_long_or_unprintable_is_ignored_and_the_check_in_still_counts(bd_seeded, bd_as_user, bd_client,
+                                                                                bd_db, bad):
+    key, made = make_key(bd_as_user)
+    ok(bd_client.get(POLL, headers=bearer(key, "AVERY-PC")))
+    bd_db.execute("update bd.recorder_keys set last_seen_at = null")
+    body = ok(bd_client.get(POLL, headers={"Authorization": "Bearer " + key, COMPUTER: bad}))
+    assert body["user"]["id"] == AVERY
+    row = bd_db.execute("select computer_name, last_seen_at from bd.recorder_keys where id = %s",
+                        (made["id"],)).fetchone()
+    assert row["computer_name"] == "AVERY-PC" and row["last_seen_at"] is not None
+
+
+def test_my_recorder_names_the_computer_it_runs_on(bd_seeded, bd_as_user, bd_client, bd_db):
+    office, made_office = make_key(bd_as_user, label="Avery's office PC")
+    laptop, made_laptop = make_key(bd_as_user, label="Avery's laptop")
+    ok(bd_client.get(POLL, headers=bearer(office, "AVERY-PC")))
+    mine = ok(bd_as_user(AVERY).get(STATUS))["recorder"]
+    assert mine["state"] == "on" and mine["computer_names"] == ["AVERY-PC"]
+    ok(bd_client.get(POLL, headers=bearer(laptop, "AVERY-LAPTOP")))
+    seen_ago(bd_db, made_office["id"], 5)
+    seen_ago(bd_db, made_laptop["id"], 2)
+    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"]["computer_names"] == ["AVERY-LAPTOP", "AVERY-PC"], \
+        "both running, the latest first"
+    seen_ago(bd_db, made_office["id"], 600)
+    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"]["computer_names"] == ["AVERY-LAPTOP"], \
+        "connected: only the computers it is running on"
+    seen_ago(bd_db, made_laptop["id"], 120)
+    mine = ok(bd_as_user(AVERY).get(STATUS))["recorder"]
+    assert mine["state"] == "off" and mine["computer_names"] == ["AVERY-LAPTOP"], \
+        "not connected: the computer it last checked in from"
+    assert mine["last_seen_at"] is not None
+    # A turned-off key's computer is nobody's recorder.
+    ok(bd_as_user(FRANKIE).post("%s/%d/turn-off" % (KEYS, made_laptop["id"])))
+    mine = ok(bd_as_user(AVERY).get(STATUS))["recorder"]
+    assert mine["state"] == "off" and mine["computer_names"] == ["AVERY-PC"]
+    # The Call click's answer carries the same state.
+    assert ok(bd_as_user(AVERY).post(intent_path(DANA)))["recorder"] == mine
+    # Seen, but never with a name (a recorder from before #852): no computer to name.
+    bd_db.execute("update bd.recorder_keys set computer_name = null")
+    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"]["computer_names"] == []
+
+
+def test_the_admin_list_says_how_each_recorder_is_doing_and_on_which_computer(bd_seeded, bd_as_user, bd_client,
+                                                                              bd_db):
+    _never_key, never = make_key(bd_as_user, label="Never set up")
+    running_key, _running = make_key(bd_as_user, label="Running")
+    stopped_key, stopped = make_key(bd_as_user, label="Stopped")
+    off_key, off = make_key(bd_as_user, label="Turned off")
+    ok(bd_client.get(POLL, headers=bearer(running_key, "AVERY-PC")))
+    ok(bd_client.get(POLL, headers=bearer(stopped_key, "AVERY-LAPTOP")))
+    seen_ago(bd_db, stopped["id"], 31)
+    ok(bd_client.get(POLL, headers=bearer(off_key, "OLD-PC")))
+    ok(bd_as_user(FRANKIE).post("%s/%d/turn-off" % (KEYS, off["id"])))
+    items = ok(bd_as_user(EMERY).get(KEYS))["items"]
+    got = {k["label"]: (k["status"], k["computer_name"]) for k in items}
+    assert got == {"Never set up": ("never_connected", None), "Running": ("connected", "AVERY-PC"),
+                   "Stopped": ("not_running", "AVERY-LAPTOP"), "Turned off": ("turned_off", "OLD-PC")}
+    assert never["status"] == "never_connected" and never["computer_name"] is None
+    seen_ago(bd_db, stopped["id"], 20)
+    items = ok(bd_as_user(EMERY).get(KEYS))["items"]
+    assert [k["status"] for k in items if k["id"] == stopped["id"]] == ["connected"]
 
 
 # ── the upload ───────────────────────────────────────────────────────────────────────────────────
