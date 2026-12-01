@@ -1077,6 +1077,15 @@
         }).join("") + "</select>";
     } else if (d.type === "textarea") {
       control = '<textarea class="textarea" id="' + id + '" name="' + d.key + '" rows="4"' + described + ">" + esc(v) + "</textarea>";
+    } else if (d.type === "tel") {
+      // The country picker and the number the local way (BD.composePhone puts them together).
+      var cc = BD.countryOfPhone(v);
+      var shown = BD.nationalOfPhone(v, cc);
+      // data-was: what it opened with, so an untouched box is never checked or sent.
+      control = '<div class="phone-pair"><select class="select phone-cc" id="' + id + '-cc" aria-label="Country" data-was="' + esc(cc) + '">' +
+        BD.countryOptions(cc) + "</select>" +
+        '<input class="input" id="' + id + '" name="' + d.key + '" type="tel" inputmode="tel" autocomplete="off" value="' +
+        esc(shown) + '" data-was="' + esc(shown) + '"' + described + " /></div>";
     } else {
       var type = { tel: "tel", email: "email", number: "number", date: "date" }[d.type] || "text";
       control = '<input class="input" id="' + id + '" name="' + d.key + '" type="' + type + '" value="' + esc(v) + '"' + described +
@@ -1190,7 +1199,7 @@
       f.classList.remove("has-error");
       var e = f.querySelector(".field-error");
       if (e) { e.hidden = true; e.textContent = ""; }
-      var inp = f.querySelector("input, select, textarea");
+      var inp = $("cd-f-" + f.getAttribute("data-field")) || f.querySelector("input, select, textarea");
       if (inp) { inp.removeAttribute("aria-invalid"); describeField(f, inp, false); }
     });
     var firstBad = null;
@@ -1205,7 +1214,7 @@
       wrap.classList.add("has-error");
       var e = wrap.querySelector(".field-error");
       e.textContent = errs[k]; e.hidden = false;
-      var inp = wrap.querySelector("input, select, textarea");
+      var inp = $("cd-f-" + key) || wrap.querySelector("input, select, textarea");   // the field's own box, not its picker
       if (inp) { inp.setAttribute("aria-invalid", "true"); describeField(wrap, inp, true); if (!firstBad) firstBad = inp; }
     });
     if (firstBad) firstBad.focus();
@@ -1219,12 +1228,19 @@
       if (!ctl) return;
       var v = String(ctl.value || "").trim();
       var was = d.get() == null ? "" : String(d.get()).trim();
+      if (d.key === "phone") {
+        var ccSel = $("cd-f-phone-cc"), cc = ccSel ? ccSel.value : "US";
+        if (v === String(ctl.getAttribute("data-was") || "").trim() && (!ccSel || cc === ccSel.getAttribute("data-was"))) return;
+        var bad = BD.phoneError(cc, v);
+        if (bad) { errs.phone = bad; return; }
+        v = BD.composePhone(cc, v);
+        if (v && BD.e164(v) && BD.e164(v) === BD.e164(was)) return;   // the same number, another spelling
+      }
       if (v === was) return;
       if (d.required && !v) { errs[d.key] = d.label + " can't be empty."; return; }
       if (d.key === "email" && v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { errs.email = "That doesn't look like an email address."; return; }
       if (d.future && v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) { errs[d.key] = "Pick a date."; return; }
       if (d.future && v && S.today && v < S.today) { errs[d.key] = "Pick today or a later day."; return; }
-      if (d.key === "phone" && v && !BD.e164(v)) { errs.phone = "Enter a 10-digit US number, like 816-555-0142, or + and the country code, like +44 20 7946 0958."; return; }
       if (d.key === "frequency_per_year") {
         var catNow = $("cd-f-category");
         if (catNow && catNow.value === "bd") return;

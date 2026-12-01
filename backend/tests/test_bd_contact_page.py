@@ -131,8 +131,9 @@ def acts(html, act):
 
 def test_the_contact_page_runs_the_bd_shell_then_the_call_sheet_then_the_page():
     assert page_scripts("contact.html") == ["bd/js/bd-api.js", "bd/js/bd-shared.js", "bd/js/bd-core.js",
-                                            "bd/js/bd-call.js", "bd/js/bd-contact.js"]
-    assert page_scripts("add.html") == ["bd/js/bd-api.js", "bd/js/bd-shared.js", "bd/js/bd-core.js", "bd/js/bd-add.js"]
+                                            "bd/js/bd-countries.js", "bd/js/bd-call.js", "bd/js/bd-contact.js"]
+    assert page_scripts("add.html") == ["bd/js/bd-api.js", "bd/js/bd-shared.js", "bd/js/bd-core.js",
+                                        "bd/js/bd-countries.js", "bd/js/bd-add.js"]
 
 
 def test_a_salesperson_calls_logs_notes_and_edits_only_her_own_entry(tmp_path):

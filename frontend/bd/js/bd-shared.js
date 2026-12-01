@@ -189,6 +189,88 @@
     return e.slice(2, 5) + "-" + e.slice(5, 8) + "-" + e.slice(8);
   }
 
+  // ── the phone fields' country picker (Hanz, 2026-12-01) ─────────────────────────────────────
+  // window.BD_COUNTRIES (js/bd-countries.js, from libphonenumber): [iso, name, calling code, the
+  // trunk digit(s) a local number starts with, 1 for the main country of its code]. Read at call
+  // time, so a page that never shows a phone field need not load the list.
+  function countries() { return window.BD_COUNTRIES || []; }
+  function countryByIso(iso) {
+    var list = countries();
+    for (var i = 0; i < list.length; i++) if (list[i][0] === iso) return list[i];
+    return ["US", "United States", "1", "1", 1];
+  }
+
+  /** The number to save, from the picked country and the number as typed: a typed + wins, and so
+   *  do the international prefixes 00 (and 011 from a +1 country); a +1 country (the US, Canada,
+   *  ...) keeps what was typed, so the US rule reads it as today; any other country drops its local
+   *  trunk digit(s) ("020 ..." in the UK, "8 ..." in Russia, "06" in Hungary; Italy has none) when the
+   *  number without them has one of the country's lengths, and puts its code in front
+   *  ("+44 20 7946 0958"). "" for nothing typed. */
+  function composePhone(iso, typed) {
+    var t = String(typed == null ? "" : typed).trim();
+    if (!t || t.charAt(0) === "+") return t;
+    var c = countryByIso(iso);
+    if (/^[^0-9]*00/.test(t)) return "+" + t.replace(/^[^0-9]*00[\s.-]*/, "");
+    if (c[2] === "1" && /^[^0-9]*011/.test(t)) return "+" + t.replace(/^[^0-9]*011[\s.-]*/, "");
+    if (c[2] === "1") return t;
+    var digits = t.replace(/[^0-9]/g, ""), trunk = c[3] || "", lengths = c[5] || [];
+    var out = t;
+    if (trunk && digits.indexOf(trunk) === 0 &&
+        (!lengths.length || lengths.indexOf(digits.length - trunk.length) !== -1)) {
+      out = "";
+      for (var i = 0, k = 0; i < t.length; i++) {
+        var ch = t.charAt(i);
+        if (k < trunk.length && ch >= "0" && ch <= "9") { k++; continue; }   // the first digits are the trunk
+        out += ch;
+      }
+    }
+    out = out.replace(/^[\s.-]+/, "").replace(/\(\s*\)/g, "").trim();
+    return "+" + c[2] + " " + out;
+  }
+
+  /** The country a saved number belongs to: "US" for a +1 number or nothing usable; else the main
+   *  country of its calling code (the longest code that starts the number). */
+  function countryOfPhone(phone) {
+    var e = e164(phone);
+    if (!e || e.slice(0, 2) === "+1") return "US";
+    var digits = e.slice(1), best = null, list = countries();
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (!c[4] || digits.indexOf(c[2]) !== 0) continue;
+      if (!best || c[2].length > best[2].length) best = c;
+    }
+    return best ? best[0] : "US";
+  }
+
+  /** What the phone box shows for a saved number with `iso` picked: a +1 number as typed; another
+   *  country's number the way it is written there, its trunk in front ("+44 20 7946 0958" ->
+   *  "02079460958"), so saving it unchanged (composePhone) gives the same number back. */
+  function nationalOfPhone(phone, iso) {
+    var c = countryByIso(iso), e = e164(phone);
+    if (!e || c[2] === "1" || e.indexOf("+" + c[2]) !== 0) return phone == null ? "" : String(phone);
+    return (c[3] || "") + e.slice(1 + c[2].length);
+  }
+
+  /** The words under a phone box, or "" when the number reads (or nothing was typed). */
+  function phoneError(iso, typed) {
+    var t = String(typed == null ? "" : typed).trim();
+    if (!t || e164(composePhone(iso, t))) return "";
+    var c = countryByIso(iso);
+    if (t.charAt(0) === "+" || c[2] === "1") return "Enter a 10-digit US number, like 816-555-0142, or pick the number's country";
+    return "That doesn't look like a " + c[1] + " number.";
+  }
+
+  /** The picker's <option>s: the United States first, a divider, then every country by name. Typing
+   *  a name with the list open jumps to it (the browser's own search of a <select>). */
+  function countryOptions(selected) {
+    var pick = selected || "US";
+    var opt = function (c) {
+      return '<option value="' + esc(c[0]) + '"' + (c[0] === pick ? " selected" : "") + ">" + esc(c[1]) + " +" + esc(c[2]) + "</option>";
+    };
+    return opt(countryByIso("US")) + '<option disabled>──────────</option>' +
+      countries().filter(function (c) { return c[0] !== "US"; }).map(opt).join("");
+  }
+
   // ── small utilities ──────────────────────────────────────────────────────────────────────
 
   function debounce(fn, ms) {
@@ -1168,6 +1250,11 @@
     normalizeCompany: normalizeCompany,
     e164: e164,
     fmtPhone: fmtPhone,
+    composePhone: composePhone,
+    countryOfPhone: countryOfPhone,
+    nationalOfPhone: nationalOfPhone,
+    phoneError: phoneError,
+    countryOptions: countryOptions,
     debounce: debounce,
     qs: qs,
     LABELS: LABELS,

@@ -128,7 +128,8 @@
       '<div class="add-grid">' +
       field("name", "Name", text("name", "text", "required")) +
       field("title", "Title", text("title", "text", 'placeholder="Project Manager"'), true) +
-      field("phone", "Phone", text("phone", "tel", 'inputmode="tel"')) +
+      field("phone", "Phone", '<div class="phone-pair"><select class="select phone-cc" id="add-phone-cc" name="phone_cc" aria-label="Country">' +
+        BD.countryOptions("US") + "</select>" + text("phone", "tel", 'inputmode="tel"') + "</div>") +
       field("email", "Email", text("email", "email", 'inputmode="email"')) +
       field("city", "City", text("city", "text")) +
       field("source", "Lead source", '<select class="select" id="add-source" name="source">' +
@@ -457,10 +458,9 @@
 
   var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-  function phoneError() {
-    var p = val("add-phone");
-    return p && !BD.e164(p) ? "Enter a 10-digit US number, or + and the country code, like +44 20 7946 0958" : "";
-  }
+  /** The number to save: the picked country and the number as typed (BD.composePhone). */
+  function phoneValue() { return BD.composePhone(val("add-phone-cc") || "US", val("add-phone")); }
+  function phoneError() { return BD.phoneError(val("add-phone-cc") || "US", val("add-phone")); }
   function emailError() {
     var m = val("add-email");
     return m && !EMAIL.test(m) ? "That doesn't look like an email address." : "";
@@ -469,7 +469,14 @@
   /** On leaving Phone or Email: the format, then whose it already is ("This phone belongs to ..."). */
   function checkField(key) {
     var err = key === "phone" ? phoneError() : emailError();
-    var v = val("add-" + key);
+    // A typed + number shows its country in the picker.
+    // (a +1 number leaves a picked +1 country such as Canada as it is).
+    if (key === "phone" && !err && val("add-phone").charAt(0) === "+") {
+      var picked = BD.countryOfPhone(val("add-phone"));
+      var plusOne = /^\+1/.test(BD.e164(val("add-phone")) || "") && /\+1$/.test($("add-phone-cc").selectedOptions[0].textContent);
+      if (!plusOne) $("add-phone-cc").value = picked;
+    }
+    var v = key === "phone" ? phoneValue() : val("add-" + key);
     S.match[key] = null;
     showMatch(key);
     renderPills();
@@ -478,7 +485,7 @@
     if (!v) return;
     var n = ++S.seq[key];
     Api.get("/api/bd/contacts/duplicates?" + key + "=" + encodeURIComponent(v)).then(function (r) {
-      if (n !== S.seq[key] || val("add-" + key) !== v) return;
+      if (n !== S.seq[key] || (key === "phone" ? phoneValue() : val("add-" + key)) !== v) return;
       var want = key === "phone" ? "Same phone" : "Same email";
       var hit = (r.items || []).filter(function (d) { return d.reason === want; })[0] || null;
       S.match[key] = hit ? { id: hit.contact_id, name: hit.name } : null;
@@ -516,7 +523,7 @@
       company: S.company ? { id: S.company.id } : { name: name },
       name: val("add-name"),
       title: val("add-title") || null,
-      phone: val("add-phone") || null,
+      phone: phoneValue() || null,
       email: val("add-email") || null,
       city: val("add-city") || null,
       industry: val("add-industry") || null,
@@ -605,6 +612,7 @@
   /** After a save: every field back to its default but the company (add another there). */
   function resetForNext(c) {
     ["add-name", "add-title", "add-phone", "add-email", "add-notes"].forEach(function (id) { $(id).value = ""; });
+    $("add-phone-cc").value = "US";
     $("add-source").value = DEFAULT_SOURCE;
     $("add-category").value = "bd";
     $("add-account").value = "";
@@ -725,6 +733,7 @@
         clearError("freq");
       }
       if (id === "add-coowner" || id === "add-owner") clearError("coowner");
+      if (id === "add-phone-cc" && val("add-phone")) checkField("phone");   // the same digits, another country
       renderPills();
     });
     $("add-phone").addEventListener("blur", function () { checkField("phone"); });
