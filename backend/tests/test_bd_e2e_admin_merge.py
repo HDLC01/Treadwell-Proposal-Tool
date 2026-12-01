@@ -263,7 +263,7 @@ def test_merge_into_the_offered_name_moves_the_people_and_contacts_shows_it_next
     assert names(pg) == [n for n in BD_NAMES if n != "Prairie Ridge Builders LLC"]
     expect(acct(pg, 11)).to_have_class(re.compile(r"\bis-open\b"))
     assert opened_people(acct(pg, 11)) == ["D. Whitlow", "Dana Whitlow", "Rory Sandell"]
-    assert cells(acct(pg, 11)) == ["3 people", "Blair Fenn +1", "Tue, Oct 20"]
+    assert cells(acct(pg, 11)) == ["3 people", "Blair Fenn +1", "Oct 20, 2026"]
 
 
 def test_merge_keeps_the_name_the_merger_picked(page_as, expect):
@@ -285,7 +285,7 @@ def test_merge_keeps_the_name_the_merger_picked(page_as, expect):
     open_contacts(pg, "?company=13")
     expect(acct(pg, 12)).to_have_count(0)
     assert opened_people(acct(pg, 13)) == ["Marisa Cole", "Theo Banks"]
-    assert cells(acct(pg, 13)) == ["2 people", "Avery Quill +1", "Mon, Jun 15"]
+    assert cells(acct(pg, 13)) == ["2 people", "Avery Quill +1", "Jun 15, 2026"]
 
 
 def test_the_merged_away_account_leaves_search_and_the_type_ahead(page_as, expect):

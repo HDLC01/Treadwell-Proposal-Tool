@@ -396,11 +396,12 @@ def test_delete_asks_first_cancel_keeps_them_and_delete_takes_them_off_everywher
     week.wait_for_function("() => !document.querySelector('#main .skeleton')", timeout=15000)
     expect(week.locator("#main")).not_to_contain_text("Dana Whitlow")
     expect(week.locator("#main")).to_contain_text("Hal Brecken")
-    _, tidy = page_as("/bd/contacts.html?filter=dupes", CASEY)
-    # Was 3 (D. Whitlow flagged, two account pairs): her flag went with Dana. The two pairs stay; the empty
-    # Prairie Ridge Builders LLC still pairs with the Inc., whose people are left (#811's rule).
-    expect(tidy.locator('[data-tidy="dupes"] .ct-tidy-n')).to_have_text("2")
-    expect(tidy.locator("#main")).not_to_contain_text("Dana Whitlow")
+    # Her duplicate flag went with Dana. The two likely account pairs stay on BD Admin (the Duplicates card
+    # left Contacts on 2026-12-02); the empty Prairie Ridge Builders LLC still pairs with the Inc., whose
+    # people are left (#811's rule).
+    _, admin = page_as("/bd/admin.html", CASEY, wait="#ad-dupes")
+    expect(admin.locator("#ad-dupes .ad-pair")).to_have_count(2)
+    expect(admin.locator("#main")).not_to_contain_text("Dana Whitlow")
 
 
 def test_a_failed_delete_keeps_the_person_and_says_why(page_as, expect):
