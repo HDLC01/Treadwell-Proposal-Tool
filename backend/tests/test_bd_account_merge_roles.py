@@ -8,7 +8,8 @@
 The likely-duplicates list, Merge, Undo and Keep separate are the assistant's, the BD admin's and the
 super admin's (Q21, Q36); never a salesperson's or the manager's. A refusal is BD's 403 envelope and
 changes nothing. Then the page's `can.merge_companies` key agrees with the merge route, person by
-person, so the Possible duplicates filter's account pairs show only to someone the server lets in.
+person. Since 2026-12-02 no page reads that key (the Contacts page's Possible duplicates filter, the
+only way to the account pairs, is gone); the routes and this check stay.
 """
 from __future__ import annotations
 

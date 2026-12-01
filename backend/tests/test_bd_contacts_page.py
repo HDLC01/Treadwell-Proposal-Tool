@@ -399,6 +399,16 @@ def test_to_tidy_with_no_unknown_call_says_nothing_to_tidy(tmp_path):
     assert text(out, "ct-tidy-cards") == "Nothing to tidy. Nice."
 
 
+def test_the_unknown_calls_card_is_the_one_tidy_card_in_one_colour(tmp_path):
+    """With the Duplicates card gone (Hanz, 2026-12-02) To tidy holds one card, so it has no tone to
+    switch and no zero state (no unknown call says "Nothing to tidy. Nice." instead of a card)."""
+    out = run(tmp_path, me("assistant"))
+    cards = markup(out, "ct-tidy-cards")
+    assert '<span class="ct-tidy-ico">' in cards and "data-tone" not in cards, cards
+    css = (FRONTEND / "bd" / "bd.css").read_text(encoding="utf-8")
+    assert "ct-tidy-ico[data-tone" not in css
+
+
 def test_to_tidy_with_no_card_left_is_not_shown_as_an_empty_box(tmp_path):
     """The unknown calls not loading leaves To tidy with no card at all (the Duplicates card is gone,
     2026-12-02): the section hides rather than show an empty box or a "Nothing to tidy" it cannot know."""

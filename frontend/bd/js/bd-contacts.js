@@ -249,16 +249,16 @@
     // chip still lists the people to confirm. The unknown calls are the one card left.
     if (S.unknown) {
       cards.push({ key: "unknown", n: S.unknown.length, label: S.unknown.length === 1 ? "Unknown call" : "Unknown calls",
-        tail: "", icon: "phone-incoming", tone: "info" });
+        icon: "phone-incoming" });
     }
     return cards;
   }
 
+  /** A card with a count above 0: renderTidy says "Nothing to tidy. Nice." instead of a card at 0. */
   function tidyCardHtml(t) {
-    var zero = t.n === 0;
-    var inner = '<span class="ct-tidy-ico" data-tone="' + (zero ? "ok" : t.tone) + '">' + ico(zero ? "check" : t.icon, 20) + "</span>" +
+    var inner = '<span class="ct-tidy-ico">' + ico(t.icon, 20) + "</span>" +
       '<span class="ct-tidy-text"><span class="ct-tidy-n">' + esc(BD.fmtCount(t.n)) + "</span> " +
-      '<span class="ct-tidy-label">' + esc(t.label) + (t.tail ? '<span class="sr-only">' + esc(t.tail) + "</span>" : "") + "</span></span>";
+      '<span class="ct-tidy-label">' + esc(t.label) + "</span></span>";
     return '<button type="button" class="ct-tidy-card" data-tidy="' + esc(t.key) + '" aria-controls="ct-unknown" aria-expanded="' +
       (S.unknownOpen ? "true" : "false") + '">' + inner + "</button>";
   }

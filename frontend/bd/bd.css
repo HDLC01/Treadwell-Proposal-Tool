@@ -1056,10 +1056,7 @@
 .bd-app .ct-tidy-card[aria-expanded="true"] { border-color: var(--bd-ink);
   box-shadow: inset 0 0 0 1px var(--bd-ink); }
 .bd-app .ct-tidy-ico { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
-  border-radius: var(--bd-r); }
-.bd-app .ct-tidy-ico[data-tone="warn"] { background: var(--bd-warn-bg); color: var(--bd-warn); }
-.bd-app .ct-tidy-ico[data-tone="info"] { background: var(--bd-info-bg); color: var(--bd-info); }
-.bd-app .ct-tidy-ico[data-tone="ok"] { background: var(--bd-ok-bg); color: var(--bd-ok); }
+  border-radius: var(--bd-r); background: var(--bd-info-bg); color: var(--bd-info); }
 .bd-app .ct-tidy-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; min-width: 0; }
 .bd-app .ct-tidy-n { font-size: 20px; font-weight: 700; line-height: 1.2; }
 .bd-app .ct-tidy-label { font-size: 13px; color: var(--bd-ink-2); }

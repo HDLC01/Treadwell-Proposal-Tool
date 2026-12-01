@@ -13,7 +13,8 @@
  * flag, whatever the choice (the choice only answers the company question). "Maybe ..." keeps it too.
  *
  * Everything else a new contact gets is shown as "Saved as" pills (BD contact, its owner, 4 live
- * talks a year, the company's industry, Needs confirming); "Change" opens those fields.
+ * talks a year, the company's industry; never Needs confirming or Possible duplicate, Hanz 2026-12-02);
+ * "Change" opens those fields.
  *
  * WHAT CHANGED IN THE MOVE:
  *   - BD's own shell (BDAuth) is gone: the page reads who this is from TWAuth.bdMe() (the one
@@ -373,10 +374,8 @@
     var o = s.options[s.selectedIndex];
     return o ? o.textContent : "";
   }
-  function flagged() {
-    return !!(S.match.phone || S.match.email || (S.people.length && S.choice === "same"));
-  }
-
+  /** The summary pills: what the new contact will be. No "Needs confirming" and no "Possible duplicate"
+   *  pill (Hanz, 2026-12-02): the switch's own label and the "This phone belongs to X" line say those. */
   function renderPills() {
     var ul = $("add-pills");
     if (!ul) return;
@@ -392,8 +391,6 @@
     if (val("add-category") === "maintenance" && val("add-account")) pill("neutral", val("add-account"));
     if (val("add-industry")) pill("neutral", val("add-industry"));
     if (val("add-stage")) pill("neutral", val("add-stage"));
-    if ($("add-confirm").getAttribute("aria-checked") === "true") pill("warn", "Needs confirming");
-    if (flagged()) pill("warn", "Possible duplicate");
     ul.innerHTML = out.join("");
   }
 

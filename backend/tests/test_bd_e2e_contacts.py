@@ -808,6 +808,10 @@ def test_the_assistant_adds_someone_new_at_a_company_with_people(page_as, expect
     pg.fill("#add-phone", "913-555-0182")
     expect(pg.locator("#add-city")).to_have_value("Lenexa")       # the company's city
     expect(pg.locator("#add-pills")).to_contain_text("Owner Avery Quill")
+    # The Needs confirming switch starts on, but the summary wears no "Needs confirming" pill (Hanz,
+    # 2026-12-02): the switch's own label says it.
+    expect(pg.locator("#add-confirm")).to_have_attribute("aria-checked", "true")
+    expect(pg.locator("#add-pills")).not_to_contain_text("Needs confirming")
     pg.click("#add-submit")
     expect(toasts(pg)).to_contain_text("Mia Thornton added.")
     assert added(pg, "Mia")["duplicate_of"] is None, "Yes, someone new clears a same-company flag for the assistant"
@@ -818,11 +822,14 @@ def test_the_assistant_adds_someone_new_at_a_company_with_people(page_as, expect
     expect(dupe).to_contain_text("Mia Thornton")
 
 
-def test_maybe_keeps_the_flag_for_friday(page_as, expect):
+def test_maybe_keeps_the_flag(page_as, expect):
+    """Maybe keeps the server's flag (the contact page's notice shows it). Add contact shows no "Possible
+    duplicate" pill for it any more (Hanz, 2026-12-02)."""
     _, pg = open_add(page_as, CASEY)
     pick_bluestem(pg, expect)
     pg.click('#add-dupe [data-dup="same"]')
-    expect(pg.locator("#add-pills")).to_contain_text("Possible duplicate")
+    expect(pg.locator('#add-dupe [data-dup="same"]')).to_have_attribute("aria-checked", "true")
+    expect(pg.locator("#add-pills")).not_to_contain_text("Possible duplicate")
     pg.fill("#add-name", "Mia Thornton")
     pg.click("#add-submit")
     expect(toasts(pg)).to_contain_text("Mia Thornton added.")

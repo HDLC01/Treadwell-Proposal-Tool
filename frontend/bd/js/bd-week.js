@@ -758,7 +758,7 @@
       : ' data-task="' + esc(r.id) + '" data-status="' + esc(r.status) + '" data-company="' + esc(r.company && r.company.id) + '"';
     var reason = reasonOf(r);
     // A pinned maintenance follow-up says "Maintenance · due" (the neutral "Maintenance" pill would repeat it,
-    // but a warning or Key account pill still shows beside it).
+    // but a Key account pill still shows beside it).
     var status = BD.statusPill(c, r.reasons, maint);
     var pill = (maint ? BD.kindPill(r) : "") + status;
     var two = maint && status !== "";   // two pills: the middle column gives the pill cell more room

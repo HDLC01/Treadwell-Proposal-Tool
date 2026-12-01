@@ -799,8 +799,8 @@ against its route, person by person):
 - `edit_contact`: `PATCH /api/bd/contacts/{id}` with any field, confirm, archive, a note, "Not the right
   person". The contact page's Edit details, the note box, the "Still the right person?" switch and
   Archive.
-- `clear_duplicate`: `PATCH {"duplicate_of": null}`. "Not a duplicate" on the contact page; Add contact
-  clears the flag it just made only for this person.
+- `clear_duplicate`: `PATCH {"duplicate_of": null}`. Only "Not a duplicate" on the contact page; Add
+  contact clears the flag it just made only for this person.
 - `cadence`: how often to follow up (a manager's only edit). A person with `cadence` and no
   `edit_contact` (the manager) gets the cadence sheet alone.
 - `manage_entries`: `DELETE /api/bd/interactions/{id}`, and `PATCH` of an entry somebody else logged.
@@ -824,7 +824,8 @@ the assistant opens the page from the Contacts page's "Attach to a contact" link
 The Contacts page (#810) reads `import` (Import: the workbook import, BD's practice run first),
 `add_contact` (Add contact, and "Add someone here" in an opened account), `admin_area` (To tidy this
 Friday with the unknown calls, and "Past imports" in the Import menu, a link to the Admin page, which
-opens for exactly these people), `clear_duplicate` (the Possible duplicates chip), `week` without
+opens for exactly these people), `clear_duplicate` (no longer read here: the Contacts page dropped its
+Possible duplicates chip, Hanz, 2026-12-02), `week` without
 `pick_owner` (a salesperson working their own list: BD's chips and sorts for them, with no "Last
 connection" sort) and one more (tests/test_bd_accounts_roles.py checks it against its route, person by person):
 
@@ -832,9 +833,10 @@ connection" sort) and one more (tests/test_bd_accounts_roles.py checks it agains
   manager, admins; never the assistant). A company row's "..." menu offers **Make maintenance account**
   or **Move back to BD** only to this person.
 - `merge_companies`: the likely duplicate BD accounts (#811): `GET /api/bd/contacts/accounts/duplicates`,
-  Merge, Undo and Keep separate (Q21, Q36: the assistant, the BD admin, the super admin). The Possible
-  duplicates filter shows the account pairs only to this person (tests/test_bd_account_merge_roles.py
-  checks it against the merge route, person by person).
+  Merge, Undo and Keep separate (Q21, Q36: the assistant, the BD admin, the super admin;
+  tests/test_bd_account_merge_roles.py checks it against the merge route, person by person). Since
+  2026-12-02 the Contacts page no longer shows the Possible duplicates filter or its account pairs
+  (Hanz), and no page reads this key: the routes stay on the server with no page calling them.
 
 #### `GET /api/bd/settings` (any BD role)
 
@@ -1233,6 +1235,9 @@ marked done, or a follow-up it pinned done). A call logged or a task closed at t
 Undo is either seen (409) or waits until the Undo is done.
 
 ### Likely duplicate BD accounts (#811)
+
+Since 2026-12-02 no page calls these routes: the Contacts page dropped the Possible duplicates filter
+and To tidy's Duplicates card, the only ways in (Hanz). They stay on the server, with their data.
 
 Two BD accounts that are one company are merged into one, or kept apart for good (#802 Q21, Q33, Q36).
 All four routes are the assistant's, the BD admin's and the super admin's (`can.merge_companies`);
