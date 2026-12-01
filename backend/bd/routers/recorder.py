@@ -315,6 +315,10 @@ def _json_body(raw: bytes) -> dict:
     return json_object(body)
 
 
+_LOG_RESULTS = ("interaction_created", "interaction_updated", "unmatched")
+_LOG_OUTCOMES = ("answered", "voicemail", "no_answer", None)
+
+
 @router.post(CALLS_PATH)
 def upload(person: dict = Depends(recorder_person), raw: bytes = Depends(read_call_body)):
     """A finished call: filed on its intent's contact, or in the unmatched calls. Idempotent on the
@@ -323,6 +327,9 @@ def upload(person: dict = Depends(recorder_person), raw: bytes = Depends(read_ca
     up = _upload(_json_body(raw))
     with db.connect() as conn:
         out = rec.file_upload(conn, person, up)
-    log.info("recorded call from user %s: %s%s, %s", person["id"], out["result"],
-             " (again)" if out["duplicate"] else "", out["outcome"])
+    # Only known words reach the log (CodeQL py/log-injection): anything else is written as "?".
+    result = out["result"] if out["result"] in _LOG_RESULTS else "?"
+    outcome = out["outcome"] if out["outcome"] in _LOG_OUTCOMES else "?"
+    log.info("recorded call from user %d: %s%s, %s", int(person["id"]), result,
+             " (again)" if out["duplicate"] else "", outcome)
     return {"ok": True, **out}

@@ -400,7 +400,8 @@ DOORS = [
      "the step-link rewriter reads the parameter, it opens nothing"),
     # #808: the BD contact page's "Edit details" button: a data-act name and the Next step card's
     # state, under /bd/; it opens neither the spreadsheet nor the intake.
-    ("bd/js/bd-contact.js", '"edit"', 7, NOT_A_DOOR,
+    # #846 adds one: the Call recorder's warning is drawn only when the card is not being edited.
+    ("bd/js/bd-contact.js", '"edit"', 8, NOT_A_DOOR,
      "the BD contact page's Edit details action and step-editor state, not the intake's ?edit"),
 ]
 
