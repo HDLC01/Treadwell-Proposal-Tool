@@ -1205,7 +1205,8 @@
     if (body) body.hidden = !on;
   }
 
-  /** Open the after-a-call sheet for a person on a row: "call" (from a Call link), "meeting" or
+  /** Open the after-a-call sheet for a person on a row: "call" (from a Call link), "meeting",
+   *  "message" (an email or text, either way: #867) or
    *  "nrp". It logs on THAT person; the row's task goes with it (not the right person names them). */
   function openCall(r, p, mode) {
     if (!S.canAct || !window.BDCall || !p) return;
@@ -1433,6 +1434,8 @@
     if (where !== "person" && !maint && (where === "row" || isPhone())) items.push({ act: "snooze", label: "Not this week", icon: "clock" });
     if (who) {
       items.push({ act: "log-meeting", label: named ? "Log a meeting with " + named : "Log a meeting", icon: "users" });
+      // An email or text, either way (#867): one the person sent us moves the row's Last connection.
+      items.push({ act: "log-message", label: named ? "Log an email or text with " + named : "Log an email or text", icon: "mail" });
       if (!who.not_right_person) items.push({ act: "nrp", label: named ? named + " is not the right person" : "Not the right person", icon: "user-x" });
     }
     if (where !== "person" && !maint) items.push({ act: "done", label: "Done, nothing to log", icon: "check" });
@@ -1519,6 +1522,7 @@
     if (d.act === "snooze") doSnooze(r, null);
     else if (d.act === "done") doDone(r, null);
     else if (d.act === "log-meeting") openCall(r, personOf(d.anchor, r), "meeting");
+    else if (d.act === "log-message") openCall(r, personOf(d.anchor, r), "message");
     else if (d.act === "nrp") openCall(r, personOf(d.anchor, r), "nrp");
   });
 

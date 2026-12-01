@@ -336,13 +336,15 @@ def direction_for(kind, direction):
 
 
 def update_interaction(conn, row, changes: dict):
-    """Apply already-validated `changes` (any of kind, outcome, summary, occurred_at, duration_s,
-    transcript) to the interactions row `row`. kind/outcome are normalised together. Returns the
-    fresh INTERACTION_SELECT row; the contact's derived fields follow through the view.
+    """Apply already-validated `changes` (any of kind, outcome, direction, summary, occurred_at,
+    duration_s, transcript) to the interactions row `row`. kind/outcome are normalised together.
+    Returns the fresh INTERACTION_SELECT row; the contact's derived fields follow through the view.
 
     Two rules log_interaction applies hold here too:
       * a kind change sets the direction the contract allows for the new kind (null for a
         meeting, hosted event or note; the old one, else "out", otherwise). Review finding C2.
+        A `direction` in the changes ("They sent it", #867) is the one kept, on the same rule: a
+        kind with no direction drops it.
       * when the edit makes the row a touch, or moves a touch to another time, that touch meets
         the contact's promised_date / next step on or before its Central date (apply_touch), as
         a newly logged touch does. Review finding C1.
@@ -354,8 +356,11 @@ def update_interaction(conn, row, changes: dict):
         new_kind = changes.get("kind") or ("call" if cur_kind == "voicemail" and changes.get("outcome") else cur_kind)
         new_outcome = changes["outcome"] if "outcome" in changes else row["outcome"]
         kind, outcome = normalize_kind(new_kind, new_outcome)
-        sets += ["kind = %s", "outcome = %s", "direction = %s"]
-        params += [kind, outcome, direction_for(kind, row.get("direction"))]
+        sets += ["kind = %s", "outcome = %s"]
+        params += [kind, outcome]
+    if "kind" in changes or "outcome" in changes or changes.get("direction"):
+        sets.append("direction = %s")
+        params.append(direction_for(kind, changes.get("direction") or row.get("direction")))
     for col in ("summary", "occurred_at", "duration_s", "transcript"):
         if col in changes:
             sets.append(col + " = %s")
