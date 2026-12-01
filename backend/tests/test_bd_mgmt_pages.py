@@ -185,7 +185,9 @@ def test_same_account_shows_the_pairs_with_a_count(tmp_path, role):
     body = out["els"]["ad-dupes"]["html"]
     assert "Same account?" in body and 'id="ad-merge-10-11"' in body and 'id="ad-keep-10-11"' in body
     assert "Merge into Prairie Ridge Builders, Inc." in htmlmod.unescape(body)
-    assert "prairieridge.example.com" in body
+    # The hint names the shared email domain, as a sentence (a regex, not a bare host substring:
+    # CodeQL reads "host in text" as URL checking).
+    assert re.search(r"use the email domain prairieridge\.example\.com\b", htmlmod.unescape(body))
 
 
 # The notes, Merge and Recently merged, word for word: Contacts' #811 checks, ported with the view.
