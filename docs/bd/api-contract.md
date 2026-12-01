@@ -1607,8 +1607,8 @@ on: nothing to warn about), `on` (one of their keys was seen in the last 30 seco
 button shows "Recorder is off: this call won't be recorded"; the call still dials). `last_seen_at` is
 when one of their keys that is on was last seen (`null` when none ever was). `computer_names` (#852):
 when `on`, the names of the computers it runs on (their keys seen in the last 30 seconds), latest
-first; when `off`, the name of the computer it last checked in from; `[]` when `none` or when the
-recorder never sent a name. The pages read it when they start, every 20 seconds while the tab is shown
+first; when `off`, the name of the newest key's computer that reported one (a key whose recorder
+never sent a name is skipped); `[]` when `none` or when no recorder of theirs ever sent a name. The pages read it when they start, every 20 seconds while the tab is shown
 and the person has a key (on a page with the recorder chip, also while the state is `none`, so a key
 made and a recorder set up while the page is open turn the chip green), when the tab is shown again,
 and in every Call click's answer.

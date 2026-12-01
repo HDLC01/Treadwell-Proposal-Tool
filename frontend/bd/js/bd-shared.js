@@ -66,6 +66,14 @@
       day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
   }
 
+  /** "Nov 4, 10:05 AM": fmtBizDateTime without the year and the time zone, for a tight space. */
+  function fmtBizDateTimeShort(v) {
+    var d = toDate(v);
+    if (!d) return "";
+    return d.toLocaleString("en-US", { timeZone: BIZ_TZ, month: "short", day: "numeric",
+      hour: "numeric", minute: "2-digit" });
+  }
+
   /** "10:05 AM". */
   function fmtBizTime(v) {
     var d = toDate(v);
@@ -1170,7 +1178,8 @@
   }
 
   /** The chip's words for a recorder state ({state, last_seen_at, computer_names}): {cls, label,
-   *  sub, help}, `help` being the sentences shown when the chip is clicked. Pure (no DOM, no clock). */
+   *  sub, sub_short, help}. `sub_short` is `sub` as a phone shows it (no year, no time zone); `help`
+   *  is the sentences shown when the chip is clicked. Pure (no DOM, no clock). */
   function recorderView(rec) {
     var r = rec || {};
     var names = (Array.isArray(r.computer_names) ? r.computer_names : []).filter(function (n) {
@@ -1178,24 +1187,25 @@
     });
     var where = andList(names);
     if (r.state === "on") {
-      return { cls: "is-on", label: "Recorder connected", sub: "",
+      return { cls: "is-on", label: "Recorder connected", sub: "", sub_short: "",
         help: ["The Call recorder is running on " + (where || "your PC") +
                ". Calls you start here with a Call button are recorded."] };
     }
     if (r.state === "off" && r.last_seen_at) {
       var when = fmtBizDateTime(r.last_seen_at);
       return { cls: "is-off", label: "Recorder not connected", sub: "last seen " + when,
+        sub_short: "last seen " + fmtBizDateTimeShort(r.last_seen_at),
         help: ["Last checked in " + when + (where ? " on " + where : "") + ".",
                "Start it on that PC: double-click Start Call Recorder, or sign out of Windows and back in."] };
     }
     if (r.state === "off") {
-      return { cls: "is-off", label: "Recorder not connected", sub: "never connected",
+      return { cls: "is-off", label: "Recorder not connected", sub: "never connected", sub_short: "never connected",
         help: ["Your recorder has never connected. Install the Call recorder on this PC and paste your " +
                "recorder key into its settings."] };
     }
-    return { cls: "is-none", label: "Recorder not set up", sub: "",
+    return { cls: "is-none", label: "Recorder not set up", sub: "", sub_short: "",
       help: ["You don't have a recorder key yet. Ask the super admin for one, then install the Call recorder on this PC.",
-             "Calls still dial and the after-a-call sheet still opens."] };
+             "Calls still dial and the after-a-call box still opens."] };
   }
 
   /** The chip and its help, redrawn from the last state read; hidden until one has been read. */
@@ -1205,9 +1215,11 @@
     if (!btn || !pop || !recInfo) return;
     var v = recorderView(recInfo);
     btn.className = "bd-rec-chip " + v.cls;
-    btn.innerHTML = '<span class="bd-rec-dot" aria-hidden="true"></span><span class="bd-rec-chip-label">' +
-      esc(v.label) + "</span>" + (v.sub ? '<span class="sr-only">, </span><span class="bd-rec-chip-sub">' +
-      esc(v.sub) + "</span>" : "");
+    // The full "last seen" on a wide screen, the short one on a phone (bd.css shows one of the two).
+    btn.innerHTML = '<span class="bd-rec-dot" aria-hidden="true"></span><span class="bd-rec-chip-text">' +
+      '<span class="bd-rec-chip-label">' + esc(v.label) + "</span>" +
+      (v.sub ? '<span class="sr-only">, </span><span class="bd-rec-chip-sub">' + esc(v.sub) + "</span>" +
+       '<span class="bd-rec-chip-sub bd-rec-chip-short">' + esc(v.sub_short) + "</span>" : "") + "</span>";
     btn.hidden = false;
     pop.innerHTML = '<p class="bd-rec-pop-title">' + esc(v.label) + "</p>" +
       v.help.map(function (t) { return "<p>" + esc(t) + "</p>"; }).join("");

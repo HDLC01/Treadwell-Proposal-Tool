@@ -360,6 +360,36 @@ def test_the_admin_list_says_how_each_recorder_is_doing_and_on_which_computer(bd
     assert [k["status"] for k in items if k["id"] == stopped["id"]] == ["connected"]
 
 
+def test_one_threshold_decides_connected_for_the_chip_and_the_admin_list(bd_seeded, bd_as_user, bd_client, bd_db,
+                                                                       monkeypatch):
+    """bd/recorder.py owns SEEN_SECONDS: the person's chip and BD Admin's list read the same one."""
+    from bd import recorder
+    key, made = make_key(bd_as_user)
+    ok(bd_client.get(POLL, headers=bearer(key, "AVERY-PC")))
+    seen_ago(bd_db, made["id"], 10)
+    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"]["state"] == "on"
+    assert [k["status"] for k in ok(bd_as_user(EMERY).get(KEYS))["items"]] == ["connected"]
+    monkeypatch.setattr(recorder, "SEEN_SECONDS", 5)
+    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"]["state"] == "off"
+    assert [k["status"] for k in ok(bd_as_user(EMERY).get(KEYS))["items"]] == ["not_running"]
+
+
+def test_not_connected_names_the_newest_computer_that_reported_a_name(bd_seeded, bd_as_user, bd_client, bd_db):
+    office, made_office = make_key(bd_as_user, label="Avery's office PC")
+    laptop, made_laptop = make_key(bd_as_user, label="Avery's laptop")
+    ok(bd_client.get(POLL, headers=bearer(office, "AVERY-PC")))
+    ok(bd_client.get(POLL, headers=bearer(laptop)))                  # a recorder from before #852: no name
+    seen_ago(bd_db, made_office["id"], 600)
+    seen_ago(bd_db, made_laptop["id"], 120)
+    mine = ok(bd_as_user(AVERY).get(STATUS))["recorder"]
+    assert mine["state"] == "off" and mine["computer_names"] == ["AVERY-PC"], \
+        "the laptop was seen last but never named itself: the office PC is the newest named one"
+    # Running on the unnamed laptop only: no computer to name (the office PC is not where it runs).
+    seen_ago(bd_db, made_laptop["id"], 2)
+    mine = ok(bd_as_user(AVERY).get(STATUS))["recorder"]
+    assert mine["state"] == "on" and mine["computer_names"] == []
+
+
 # ── the upload ───────────────────────────────────────────────────────────────────────────────────
 def test_an_upload_files_one_call_on_the_intents_contact(bd_seeded, bd_as_user, bd_client, bd_db):
     key, _ = make_key(bd_as_user)

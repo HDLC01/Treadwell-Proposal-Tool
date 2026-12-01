@@ -134,9 +134,19 @@ def test_the_chip_sits_in_the_top_bar_beside_the_bell_and_fits_a_phone(env, page
     pg = page_as("/bd/contact.html?id=%d" % DANA, AVERY, wait="#cd-title", viewport=PHONE)
     c = chip(pg)
     expect(c).to_be_visible()
+    expect(c.locator(".bd-rec-chip-label")).to_be_visible()
+    expect(c.locator(".bd-rec-chip-label")).to_have_text("Recorder not connected")
+    short = c.locator(".bd-rec-chip-short")
+    expect(short).to_be_visible()                                   # a phone still says when it was last seen
+    expect(short).to_have_text("last seen Nov 3, 2:05 PM")
+    expect(c.locator(".bd-rec-chip-sub:not(.bd-rec-chip-short)")).to_be_hidden()
     box, bell = c.bounding_box(), pg.locator("#tw-bell").bounding_box()
     assert box["x"] + box["width"] <= bell["x"], "left of the bell"
     assert box["x"] >= 0 and box["x"] + box["width"] <= PHONE["width"]
+    assert box["height"] <= 48, "the two lines fit the 52 px top bar"
+    s = short.bounding_box()
+    assert s["x"] >= box["x"] and s["x"] + s["width"] <= box["x"] + box["width"] + 0.5, "not cut off"
+    assert pg.evaluate("(el) => el.scrollWidth <= el.clientWidth", short.element_handle()), "not cut short"
     assert pg.evaluate("() => document.documentElement.scrollWidth") <= PHONE["width"], "no sideways scroll"
     c.click()
     pop = pg.locator("#bd-rec-pop")
@@ -168,7 +178,7 @@ def test_clicking_the_chip_when_not_set_up_says_to_ask_for_a_key(env, page_as, e
     pop = open_help(pg, expect)
     expect(pop).to_contain_text("You don't have a recorder key yet. Ask the super admin for one, then install "
                                 "the Call recorder on this PC.")
-    expect(pop).to_contain_text("Calls still dial and the after-a-call sheet still opens.")
+    expect(pop).to_contain_text("Calls still dial and the after-a-call box still opens.")
     pg.keyboard.press("Escape")
     expect(pop).to_be_hidden()
     expect(chip(pg)).to_have_attribute("aria-expanded", "false")
@@ -264,12 +274,16 @@ def test_the_admin_list_shows_each_recorders_status_and_computer(env, page_as, e
 
     def row(label):
         return rows.filter(has_text=label)
-    expect(row("Avery's office PC").locator(".ad-rec-status")).to_have_text("Connected")
+
+    def status(label):
+        return row(label).locator(".who-name .pill")
+    expect(status("Avery's office PC")).to_have_text("Connected")
+    expect(status("Avery's office PC")).to_have_class(re.compile(r"\bpill-ok\b"))
     expect(row("Avery's office PC")).to_contain_text("Computer: QUILL-PC")
-    expect(row("Avery's laptop").locator(".ad-rec-status")).to_have_text(
-        "Installed, not running (last seen " + LONG_AGO_SHOWN + ")")
+    expect(status("Avery's laptop")).to_have_text("Installed, not running (last seen " + LONG_AGO_SHOWN + ")")
+    expect(status("Avery's laptop")).to_have_class(re.compile(r"\bpill-warn\b"))
     expect(row("Avery's laptop")).to_contain_text("Computer: QUILL-LAPTOP")
-    expect(row("Avery's new PC").locator(".ad-rec-status")).to_have_text("Never connected: not installed yet")
+    expect(status("Avery's new PC")).to_have_text("Never connected: not installed yet")
     assert "Computer:" not in row("Avery's new PC").inner_text()
-    expect(row("Avery's old PC").locator(".ad-rec-status")).to_have_text("Turned off")
+    expect(status("Avery's old PC")).to_have_text("Turned off")
     expect(row("Avery's old PC")).to_contain_text("Computer: QUILL-OLD")

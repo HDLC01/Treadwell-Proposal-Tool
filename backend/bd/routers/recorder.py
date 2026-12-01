@@ -102,8 +102,7 @@ def list_keys(request: Request, me: dict = Depends(ADMIN_ONLY)):
     limit, offset = page_or_400(request.query_params)
     with db.connect() as conn:
         total = conn.execute("select count(*)::integer as n from recorder_keys").fetchone()["n"]
-        rows = conn.execute(serialize.RECORDER_KEY_SELECT + " order by k.id limit %s offset %s",
-                            (limit, offset)).fetchall()
+        rows = rec.key_rows(conn, " order by k.id limit %s offset %s", (limit, offset))
     return {"ok": True, "items": [serialize.recorder_key(r) for r in rows], "total": total}
 
 
@@ -136,7 +135,7 @@ def make_key(body: Any = Body(None), me: dict = Depends(ADMIN_ONLY)):
             "insert into recorder_keys (user_id, label, key_hash, hint, created_by) values (%s, %s, %s, %s, %s)"
             " returning id", (person["id"], label, rec.hash_key(key), rec.key_hint(key), me["id"])).fetchone()["id"]
         log_event(conn, "recorder_key_made", me, data={"recorder_key_id": kid, "user_id": person["id"]})
-        row = conn.execute(serialize.RECORDER_KEY_SELECT + " where k.id = %s", (kid,)).fetchone()
+        row = rec.key_rows(conn, " where k.id = %s", (kid,))[0]
     log.info("recorder key %s made for user %s", kid, person["id"])
     return {"ok": True, "key": key, "recorder_key": serialize.recorder_key(row)}
 
@@ -154,7 +153,7 @@ def turn_off_key(key_id: str = Path(alias="id"), me: dict = Depends(ADMIN_ONLY))
             conn.execute("update recorder_keys set turned_off_at = greatest(bd_now(), created_at), turned_off_by = %s"
                          " where id = %s", (me["id"], kid))
             log_event(conn, "recorder_key_turned_off", me, data={"recorder_key_id": kid})
-        out = conn.execute(serialize.RECORDER_KEY_SELECT + " where k.id = %s", (kid,)).fetchone()
+        out = rec.key_rows(conn, " where k.id = %s", (kid,))[0]
     return {"ok": True, "recorder_key": serialize.recorder_key(out)}
 
 

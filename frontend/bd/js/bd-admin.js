@@ -884,17 +884,19 @@
   // Every BD admin sees the keys; only the super admin (can.manage_admins, the super admin's alone)
   // makes one or turns one off. A new key is shown ONCE, in S.madeKey, until the page is left: the
   // server keeps only its hash.
-  // How each key's recorder is doing (#852, RecorderKey.status), with the computer name it reported.
+  // How each key's recorder is doing (#852): the server decides RecorderKey.status; this only words
+  // it. `text` gets the key, for the last-seen time.
   var REC_STATUS = {
-    connected: ["ok", function () { return "Connected"; }],
-    not_running: ["warn", function (k) { return "Installed, not running (last seen " + BD.fmtBizDateTime(k.last_seen_at) + ")"; }],
-    never_connected: ["neutral", function () { return "Never connected: not installed yet"; }],
-    turned_off: ["neutral", function () { return "Turned off"; }],
+    connected: { kind: "ok", text: function () { return "Connected"; } },
+    not_running: { kind: "warn", text: function (k) {
+      return "Installed, not running (last seen " + BD.fmtBizDateTime(k.last_seen_at) + ")"; } },
+    never_connected: { kind: "neutral", text: function () { return "Never connected: not installed yet"; } },
+    turned_off: { kind: "neutral", text: function () { return "Turned off"; } },
   };
 
   function keyStatus(k) {
-    var s = REC_STATUS[k.status] || (k.active ? REC_STATUS.never_connected : REC_STATUS.turned_off);
-    return '<span class="pill pill-' + s[0] + ' ad-rec-status">' + esc(s[1](k)) + "</span>";
+    var s = REC_STATUS[k.status];
+    return s ? pill(s.kind, s.text(k)) : "";
   }
 
   function keyRow(k) {

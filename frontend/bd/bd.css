@@ -93,6 +93,9 @@
   --bd-z-scrim: 10010; --bd-z-sheet: 10020; --bd-z-menu: 10030; --bd-z-toast: 10040;
   /* The contact page's phone Call / Log bar: over the page, under the tool's top bar (9995) and drawer. */
   --bd-z-callbar: 9990;
+  /* The recorder chip's help (#852), dropping from the top bar: over the bell panel (10000), under an
+     open sheet's scrim (10010), so a sheet still covers it. */
+  --bd-z-pop: 10002;
 
   --bd-gutter: 28px;
   /* The side column beside a page's main one (This Week's tray, a contact's side cards): 320px up to a
@@ -186,18 +189,26 @@
 .bd-app .bd-rec-chip.is-on { background: var(--bd-ok-bg); color: var(--bd-ok); }
 .bd-app .bd-rec-chip.is-off { background: var(--bd-danger-bg); color: var(--bd-danger); }
 .bd-app .bd-rec-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.bd-app .bd-rec-chip-text { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 .bd-app .bd-rec-chip-label { flex: none; }
 .bd-app .bd-rec-chip-sub { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
 .bd-app .bd-rec-chip-sub::before { content: "\00b7"; margin-right: 6px; }
+.bd-app .bd-rec-chip-short { display: none; }
 .bd-app .bd-rec-pop {
-  position: absolute; top: calc(100% + 10px); right: 0; z-index: 10002; width: min(320px, calc(100vw - 32px));
+  position: absolute; top: calc(100% + 10px); right: 0; z-index: var(--bd-z-pop); width: min(320px, calc(100vw - 32px));
   padding: 12px 14px; background: var(--bd-card); color: var(--bd-ink); border: 1px solid var(--bd-line);
   border-radius: var(--bd-r-card); box-shadow: var(--bd-shadow-menu); font-size: 14px; line-height: 1.45; white-space: normal;
 }
 .bd-app .bd-rec-pop p + p { margin-top: 6px; }
 .bd-app .bd-rec-pop .bd-rec-pop-title { font-weight: 600; }
+/* A phone keeps the label and, on a second line, a short "last seen Nov 3, 2:05 PM" (no year, no
+   time zone): the full one does not fit beside the bell at 390 px. */
 @media (max-width: 767px) {
-  .bd-app .bd-rec-chip-sub, .bd-app .bd-rec-chip .sr-only { display: none; }
+  .bd-app .bd-rec-chip { height: auto; min-height: 30px; padding-top: 5px; padding-bottom: 5px; }
+  .bd-app .bd-rec-chip-text { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .bd-app .bd-rec-chip-sub { display: none; }
+  .bd-app .bd-rec-chip-sub.bd-rec-chip-short { display: block; max-width: 100%; font-size: 12px; }
+  .bd-app .bd-rec-chip-short::before { content: none; }
   .bd-app .bd-rec-pop { position: fixed; top: 58px; right: 16px; }
 }
 
@@ -1537,8 +1548,8 @@
 .bd-app .ad-rec-key { display: block; margin-top: 6px; font: 600 14px/1.4 ui-monospace, Consolas, monospace; color: var(--bd-ink);
   overflow-wrap: anywhere; user-select: all; }
 .bd-app .ad-recs .list-row { justify-content: space-between; gap: 12px; }
-/* a key's status (#852): its long words wrap on a phone instead of pushing the row sideways */
-.bd-app .ad-rec-status { height: auto; min-height: 26px; padding-top: 4px; padding-bottom: 4px; white-space: normal; line-height: 1.3; vertical-align: middle; }
+/* a key's status pill (#852): its long words wrap on a phone instead of pushing the row sideways */
+.bd-app .ad-rec .who-name .pill { height: auto; min-height: 26px; padding-top: 4px; padding-bottom: 4px; white-space: normal; line-height: 1.3; vertical-align: middle; }
 .bd-app .ad-add-key { margin-top: 16px; }
 .bd-app .ad-calls .list-row, .bd-app .ad-imports .list-row { align-items: flex-start; padding: 14px 0; }
 .bd-app .ad-calls .list-row:hover { background: none; }

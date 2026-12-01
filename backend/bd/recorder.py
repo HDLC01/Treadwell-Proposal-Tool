@@ -39,11 +39,13 @@ or a word of a call.
 
 THE RECORDER STATUS (#852). Each check-in may carry the computer's name (COMPUTER_HEADER); the key
 keeps the latest one that computer_name() accepts (a short, printable name; anything else is ignored
-and the check-in counts all the same). recorder_state() is the signed-in person's: "on" (connected)
-when one of their keys that is on was seen in the last SEEN_SECONDS, "off" (not connected) when they
-have a key that is on but none was, "none" (not set up) without one; the names are the computers it
-runs on, or, when off, the one it last checked in from. BD Admin reads each key's own status
-(serialize.recorder_key). The name is never logged.
+and the check-in counts all the same). This module owns the one "is it fresh" rule (FRESH_SQL, with
+SEEN_SECONDS passed as a query parameter) and the one status rule (key_status: turned_off,
+never_connected, connected, not_running); serialize only formats. recorder_state() is the signed-in
+person's: "on" (connected) when one of their keys that is on is connected, "off" (not connected) when
+they have a key that is on but none is, "none" (not set up) without one; the names are the computers
+it runs on, or, when off, the newest one that reported a name. BD Admin reads each key's own status
+(key_rows, formatted by serialize.recorder_key). The name is never logged.
 
 HOW A RECORDED CALL WENT (call_outcome) is decided from the seconds of speech on the other side and
 their OPENING words (opening(): what they said before the salesperson first spoke, or their first
@@ -71,7 +73,7 @@ PROVIDER = "treadwell-recorder"
 EVENT_TYPE = "recorded_call"
 KEY_PREFIX = "twrec_"
 INTENT_WINDOW_SECONDS = 120          # a Call click older than this is never recorded
-SEEN_SECONDS = serialize.RECORDER_SEEN_SECONDS   # a recorder not seen for longer is off (the Call button warns)
+SEEN_SECONDS = 30                    # a recorder not seen for longer is off (the Call button warns)
 COMPUTER_HEADER = "x-recorder-computer"   # the computer's name, sent by the recorder on each check-in (#852)
 COMPUTER_NAME_MAX = 64
 DOUBLE_CLICK_SECONDS = 3             # the same Call clicked again this soon is the same click
@@ -205,26 +207,67 @@ def speech_seconds(segments) -> dict:
     return out
 
 
-# ── the heartbeat and the intents ────────────────────────────────────────────────────────────────
+# ── the heartbeat, the recorder status and the intents ──────────────────────────────────────────
+# A key seen in the last SEEN_SECONDS, as a `fresh` column of a query on recorder_keys k. Its one
+# placeholder is SEEN_SECONDS, passed as the query's FIRST parameter, never pasted into the text.
+FRESH_SQL = "coalesce(k.last_seen_at >= bd_now() - make_interval(secs => %s), false) as fresh"
+
+# BD Admin's rows (serialize.recorder_key formats them): read through key_rows, which passes SEEN_SECONDS.
+KEY_SELECT = (
+    "select k.id, k.user_id, u.name as user_name, k.label, k.hint, k.created_at, k.last_seen_at,"
+    " k.turned_off_at, k.computer_name, " + FRESH_SQL +
+    " from recorder_keys k join users u on u.id = k.user_id"
+)
+
+
+def key_status(row) -> str:
+    """How a key's recorder is doing (#852), from a row with turned_off_at, last_seen_at and fresh
+    (FRESH_SQL): turned_off (the key is off, whenever it was seen), never_connected (never seen: not
+    installed yet), connected (seen in the last SEEN_SECONDS) or not_running (seen before, not
+    lately: installed, not running)."""
+    if row["turned_off_at"] is not None:
+        return "turned_off"
+    if row["last_seen_at"] is None:
+        return "never_connected"
+    return "connected" if row["fresh"] else "not_running"
+
+
+def key_rows(conn, tail="", params=()) -> list:
+    """KEY_SELECT rows, `tail` (a where and/or order clause) and its `params` added, each with its
+    `status` (key_status)."""
+    rows = conn.execute(KEY_SELECT + tail, (SEEN_SECONDS, *params)).fetchall()
+    return [dict(r, status=key_status(r)) for r in rows]
+
+
+def _computer_names(rows) -> list:
+    """The computer names of these rows, in their order, each once; a key that never sent one adds none."""
+    names: list = []
+    for r in rows:
+        if r["computer_name"] and r["computer_name"] not in names:
+            names.append(r["computer_name"])
+    return names
+
+
 def recorder_state(conn, user_id) -> dict:
-    """{state, last_seen_at, computer_names} of the person's recorder: "none" without a key that is
-    on, "on" when one of their keys was seen in the last SEEN_SECONDS, else "off" (the Call button
-    warns). computer_names: when on, the names of the computers it runs on (the keys seen in the last
-    SEEN_SECONDS), latest first; when off, the name of the one it last checked in from; a key whose
-    recorder never sent a name adds none."""
+    """{state, last_seen_at, computer_names} of the person's recorder, from their keys that are on:
+    "none" without one; "on" when one of them is connected (key_status), else "off" (the Call button
+    warns). last_seen_at is the latest check-in of any of them. computer_names: when on, the names
+    of the computers it runs on (the connected keys), latest first; when off, the name of the newest
+    key that reported one (the computer it last checked in from that we can name)."""
     rows = conn.execute(
-        "select last_seen_at, computer_name, coalesce(last_seen_at >= bd_now() - make_interval(secs => %s), false)"
-        " as fresh from recorder_keys where user_id = %s and turned_off_at is null"
-        " order by last_seen_at desc nulls last, id desc", (SEEN_SECONDS, user_id)).fetchall()
+        "select k.last_seen_at, k.turned_off_at, k.computer_name, " + FRESH_SQL + " from recorder_keys k"
+        " where k.user_id = %s and k.turned_off_at is null order by k.last_seen_at desc nulls last, k.id desc",
+        (SEEN_SECONDS, user_id)).fetchall()
     if not rows:
         return {"state": "none", "last_seen_at": None, "computer_names": []}
-    on = rows[0]["fresh"]
-    names: list = []
-    for r in (rows if on else rows[:1]):
-        if (r["fresh"] or not on) and r["computer_name"] and r["computer_name"] not in names:
-            names.append(r["computer_name"])
-    return {"state": "on" if on else "off", "last_seen_at": serialize.ts(rows[0]["last_seen_at"]),
-            "computer_names": names}
+    running = [r for r in rows if key_status(r) == "connected"]
+    if running:
+        # Connected: name only the computers it is running on now, never one it ran on before.
+        state, names = "on", _computer_names(running)
+    else:
+        # Not connected: the newest computer that named itself, even when a newer key never did.
+        state, names = "off", _computer_names(rows)[:1]
+    return {"state": state, "last_seen_at": serialize.ts(rows[0]["last_seen_at"]), "computer_names": names}
 
 
 def fetch_intent(conn, intent_id):

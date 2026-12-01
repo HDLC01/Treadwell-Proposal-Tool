@@ -156,3 +156,18 @@ def test_a_short_printable_computer_name_is_kept(header, name):
 ])
 def test_anything_else_is_ignored(header):
     assert recorder.computer_name(header) is None
+
+
+# ── how a key's recorder is doing (#852): recorder.key_status(row) ──────────────────────────────────
+SEEN = "2026-11-04T10:05:12-06:00"
+
+
+@pytest.mark.parametrize("row,status", [
+    ({"turned_off_at": SEEN, "last_seen_at": SEEN, "fresh": True}, "turned_off"),       # off wins
+    ({"turned_off_at": SEEN, "last_seen_at": None, "fresh": False}, "turned_off"),
+    ({"turned_off_at": None, "last_seen_at": None, "fresh": False}, "never_connected"),
+    ({"turned_off_at": None, "last_seen_at": SEEN, "fresh": True}, "connected"),
+    ({"turned_off_at": None, "last_seen_at": SEEN, "fresh": False}, "not_running"),
+])
+def test_a_keys_status_is_off_never_seen_seen_lately_or_not(row, status):
+    assert recorder.key_status(row) == status
