@@ -262,7 +262,7 @@
   function firstOf(r) { return ((r && r.people) || [])[0] || null; }
 
   /** A person on a row as a contact: the person, their company, and what their own task's contact
-   *  adds (category, importance, a duplicate flag: what the pills read). `tasks`: task id -> Task
+   *  adds (category, importance: what the pills read). `tasks`: task id -> Task
    *  (next week's, for its preview), else this week's. */
   function asContact(r, p, tasks) {
     var out = {};
@@ -721,8 +721,8 @@
     var c = asContact(r, p, tasks);
     var href = contactHref(c);
     var sub = [c.title, phoneOf(c)].filter(Boolean).join(" · ");
-    var flag = p.not_right_person ? BD.pill("warn", "Not the right person") :
-      (p.confirmed === false ? BD.pill("warn", "Needs confirming") : "");
+    // No "Needs confirming" flag (Hanz, 2026-12-02): only "Not the right person", what this week found.
+    var flag = p.not_right_person ? BD.pill("warn", "Not the right person") : "";
     var acts = S.canAct ? '<div class="wk-p-acts">' + callBtnHTML(c) + moreBtnHTML("More for " + c.name, "wk-p-more") + "</div>" : "";
     return '<div class="wk-person" role="listitem" data-person="' + esc(p.id) + '">' + BD.avatarHTML(c.name || "", "sm") +
       '<div class="wk-p-who">' + (href ? '<a class="wk-p-name" href="' + esc(href) + '">' + esc(c.name) + "</a>" :
@@ -758,7 +758,7 @@
       : ' data-task="' + esc(r.id) + '" data-status="' + esc(r.status) + '" data-company="' + esc(r.company && r.company.id) + '"';
     var reason = reasonOf(r);
     // A pinned maintenance follow-up says "Maintenance · due" (the neutral "Maintenance" pill would repeat it,
-    // but a warning or Key account pill still shows beside it).
+    // but a Key account pill still shows beside it).
     var status = BD.statusPill(c, r.reasons, maint);
     var pill = (maint ? BD.kindPill(r) : "") + status;
     var two = maint && status !== "";   // two pills: the middle column gives the pill cell more room

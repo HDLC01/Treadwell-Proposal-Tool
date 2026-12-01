@@ -203,7 +203,7 @@ def can(user) -> dict:
         # (#810, Q5): the Contacts page's "..." menu item. Never the assistant.
         "move_company": a or role in ("salesperson", "manager"),
         # Lists likely duplicate BD accounts, merges two into one, undoes a merge and keeps a pair
-        # separate (#811, Q21, Q36): the Contacts page's account pairs under Possible duplicates.
+        # separate (#811, Q21, Q36): BD's Admin page's "Same account?" section (Contacts' until 2026-12-02).
         "merge_companies": a or role == "assistant",
         # Deletes a contact for good (#853): may_delete_contact asked about a contact of their own, so
         # a salesperson and the admins. The pages show the trash icon by this key and then by the owner

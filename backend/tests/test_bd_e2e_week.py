@@ -241,6 +241,23 @@ def test_the_week_reads_like_the_fixture_seed(page_as, expect):
     assert pg.locator("#owner-field").is_hidden(), "a salesperson has no picker"
 
 
+def test_no_row_says_possible_duplicate_or_needs_confirming(env, page_as, expect):
+    """Hanz, 2026-12-02: neither badge on This Week. In the seed every BD person but Dana needs
+    confirming (Hal and Priya among them); Priya is flagged a possible duplicate here too. No row,
+    open or shut, says either; Dana keeps Key account."""
+    _base, url, _b = env
+    run_sql(url, "update contacts set duplicate_of = 21, duplicate_reason = 'Same email' where id = %s", (PRIYA_C,))
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    for t in (HAL, DANA, PRIYA):
+        toggle = node(pg, t).locator('[data-act="toggle"]')
+        if toggle.count():
+            toggle.first.click()
+    html = pg.locator("#main").inner_html()
+    assert "Possible duplicate" not in html and "Needs confirming" not in html
+    assert "Key account" in visible_pills(pg.locator('#wk-rest [data-task="%d"]' % DANA))
+
+
 def test_names_open_the_contact_page_and_so_does_the_menu(page_as, expect):
     """#808: the contact page has moved, so a name, Next up's "Open <name>" and More's "Open contact"
     go there, with from=week (its Back is to This Week). Every other link is a phone number."""
@@ -909,7 +926,7 @@ def test_give_me_10_more_never_puts_a_pinned_task_in_the_extra_ten(env, page_as,
 
 def test_a_pinned_row_keeps_its_key_account_pill_beside_the_due_pill(env, page_as):
     """Only the neutral "Maintenance" pill gives way to "Maintenance · due"; Key account stays. Nora
-    is made a confirmed key account (an unconfirmed contact's slot says "Needs confirming" first)."""
+    is made a confirmed key account."""
     _base, url, _b = env
     run_sql(url, "update contacts set importance = 3, confirmed = true where id = %s", (NORA_C,))
     nora_elsewhere(env)

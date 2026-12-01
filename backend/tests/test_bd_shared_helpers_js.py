@@ -144,18 +144,29 @@ def test_greeting(iso, want):
 
 
 def test_status_pill_precedence():
+    """Key account > Maintenance > none. No "Possible duplicate" and no "Needs confirming" pill anywhere
+    (Hanz, 2026-12-02): a flagged or unconfirmed person falls through to the next pill."""
     dup, nc, key, key_reason, maint, none = call(
         ("statusPill", [{"duplicate_of": {"contact_id": 3}, "confirmed": False, "importance": 3}, []]),
-        ("statusPill", [{"confirmed": False, "importance": 3, "category": "maintenance"}, []]),
+        ("statusPill", [{"confirmed": False, "importance": 1, "category": "maintenance"}, []]),
         ("statusPill", [{"importance": 3, "category": "maintenance"}, []]),
         ("statusPill", [{"importance": 1}, ["Key account."]]),
         ("statusPill", [{"category": "maintenance"}, []]),
         ("statusPill", [{"category": "bd", "confirmed": True}, []]))
-    assert "pill-warn" in dup and "Possible duplicate" in dup
-    assert "pill-warn" in nc and "Needs confirming" in nc
+    assert "pill-info" in dup and "Key account" in dup
+    assert "pill-neutral" in nc and "Maintenance" in nc
     assert "pill-info" in key and "Key account" in key and "Key account" in key_reason
     assert "pill-neutral" in maint and "Maintenance" in maint
     assert none == ""
+
+
+def test_status_pill_never_says_possible_duplicate_or_needs_confirming():
+    """Hanz, 2026-12-02: neither badge on the Contacts list, This Week or the contact page."""
+    dup, nc, both = call(
+        ("statusPill", [{"duplicate_of": {"contact_id": 3}, "category": "bd"}, []]),
+        ("statusPill", [{"confirmed": False, "category": "bd"}, ["Needs confirming: still the right person?"]]),
+        ("statusPill", [{"duplicate_of": {"contact_id": 3}, "confirmed": False}, []]))
+    assert (dup, nc, both) == ("", "", "")
 
 
 def test_status_pill_for_a_pinned_task_drops_only_the_neutral_maintenance_pill():
@@ -165,7 +176,7 @@ def test_status_pill_for_a_pinned_task_drops_only_the_neutral_maintenance_pill()
         ("statusPill", [{"importance": 3, "category": "maintenance"}, [], True]),
         ("statusPill", [{"category": "maintenance"}, [], True]),
         ("statusPill", [{"category": "maintenance"}, [], False]))
-    assert "Possible duplicate" in dup and "Needs confirming" in nc and "Key account" in key
+    assert dup == "" and nc == "" and "Key account" in key
     assert maint == "", "the neutral pill would repeat Maintenance . due"
     assert "pill-neutral" in plain
 

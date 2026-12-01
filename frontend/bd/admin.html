@@ -34,6 +34,7 @@
         <a href="#ad-s-phone" data-sec="ad-s-phone">Phone</a>
         <a href="#ad-s-recorders" data-sec="ad-s-recorders">Recorders</a>
         <a href="#ad-s-imports" data-sec="ad-s-imports">Imports</a>
+        <a href="#ad-s-dupes" data-sec="ad-s-dupes">Same account?</a>
       </nav>
     </div>
 
@@ -80,6 +81,14 @@
         <input type="file" id="ad-import-file" accept=".xlsx,.csv" hidden aria-label="Choose the workbook to import" />
       </div>
       <div id="ad-imports"><div class="skeleton skeleton-card"></div></div>
+    </section>
+
+    <!-- Likely duplicate BD accounts (#811), moved here from Contacts' Possible duplicates filter (Hanz,
+         2026-12-02): the "Same account?" pairs with Merge and Keep separate, and Recently merged with an
+         Undo each. bd-admin.js shows it by can.merge_companies. -->
+    <section class="card ad-sec" id="ad-s-dupes" aria-labelledby="ad-h-dupes" hidden>
+      <div class="card-head"><h2 id="ad-h-dupes" tabindex="-1">Same account?</h2><span id="ad-dupes-count"></span></div>
+      <div id="ad-dupes"><div class="skeleton skeleton-card"></div></div>
     </section>
   </main>
 

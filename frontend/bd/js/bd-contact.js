@@ -177,7 +177,7 @@
       else if (t.status === "done") out += '<span class="pill pill-ok">' + ico("check", 14) + "Done this week</span>";
     }
     // "Maintenance · due" already says it: only the neutral "Maintenance" status pill is dropped (it would
-    // repeat it); a warning or Key account pill still shows.
+    // repeat it); a Key account pill still shows.
     var pinned = t && t.status === "open" && t.kind === "maintenance" && !c.archived_at;
     out += BD.statusPill(c, t && t.reasons, !!pinned);
     return out;

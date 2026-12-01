@@ -251,6 +251,22 @@ def test_an_email_link_carries_the_address_and_nothing_after_it(tmp_path):
     assert mailto == ["mailto:dana.whitlow@prairieridge.example.com"] * 2, mailto
 
 
+def test_the_header_has_no_possible_duplicate_or_needs_confirming_pill(tmp_path):
+    """Hanz, 2026-12-02: neither badge on the contact page. Dana is made a flagged, unconfirmed, ordinary
+    contact: her header has no status pill. The "Possible duplicate of ..." notice stays (it carries
+    the link to the other person and Not a duplicate), and so does the Still the right person? switch."""
+    responses = contact_responses()
+    c = responses["GET /api/bd/contacts/21"]["body"]["contact"]
+    c.update(importance=1, confirmed=False,
+             duplicate_of={"contact_id": 27, "name": "Lena Ortiz", "reason": "Same phone"})
+    out, html = contact_page(tmp_path, "assistant", responses=responses)
+    head = html[html.index('<header class="cd-head">'):html.index("</header>")]
+    assert "Possible duplicate" not in head and "Needs confirming" not in head
+    assert "pill-warn" not in head
+    assert "Possible duplicate of Lena Ortiz (Same phone)." in htmlmod.unescape(re.sub(r"<[^>]+>", "", html))
+    assert 'data-act="dup-clear"' in html and 'data-act="confirm-toggle"' in html
+
+
 # ── Add a contact ───────────────────────────────────────────────────────────────────────────────
 ADD_IDS = ["add-root", "add-form", "add-company", "add-company-list", "add-company-check", "add-phone", "add-email",
            "add-pills", "add-confirm", "add-name"]

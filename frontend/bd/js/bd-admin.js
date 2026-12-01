@@ -4,8 +4,10 @@
  * An admin sees everything: the People table (each person's BD role and whether their BD login is on),
  * the Friday list settings and "Make a list now", the yearly goals (editable) and the counting rule
  * (fixed), the lead-source and industry pick lists, the phone system status and the unmatched calls,
- * and the workbook import with its history. The assistant sees only the unmatched calls and the
- * imports; nothing admin-only is even asked for her.
+ * the workbook import with its history, and the likely duplicate BD accounts ("Same account?": Merge,
+ * Keep separate, Undo and Recently merged, moved here from Contacts on 2026-12-02). The assistant sees
+ * only the unmatched calls, the imports and the likely duplicate accounts; nothing admin-only is even
+ * asked for her.
  *
  * This page is BD's own. It is apart from the proposal tool's Admin page (/admin.html) and changes BD
  * logins only (GET/POST/PATCH /api/bd/admin/users): never a tool profile, role, sidebar policy or
@@ -18,6 +20,10 @@
  *       admin          People, Friday list, Goals, Pick lists, the phone status, the Call recorders' keys
  *       admin_area     the page itself (BD's page gate) and the unmatched calls (the assistant's part)
  *       import         Imports: the workbook import and past imports, for whoever the page opens for
+ *       merge_companies  Same account?: the likely duplicate BD accounts (#811, Q21, Q36), with Merge,
+ *                      Keep separate, Undo and Recently merged (GET /api/bd/contacts/accounts/duplicates,
+ *                      POST .../{id}/merge, .../merges/{id}/undo, .../duplicates/keep). Contacts shows
+ *                      none of it since 2026-12-02 and never asks for it.
  *       manage_admins  the admin roles in the People table, and an admin's row (Q29: the super admin's
  *                      alone). A plain admin's locked row, and the add form, say why. Also making and
  *                      turning off a Call recorder's key (#846), the super admin's alone too.
@@ -51,6 +57,7 @@
   var S = {
     me: null, can: {}, today: "",
     users: [], settings: null, telephony: null, unmatched: [], imports: [], keys: [], madeKey: null,
+    dupes: null, merging: {}, mergeToasts: {},
     draft: { lead_sources: [], industries: [] },
   };
 
@@ -1063,6 +1070,284 @@
     });
   }
 
+  // ── Same account? Likely duplicate BD accounts (#811) ────────────────────────────────────
+  // Moved here from Contacts' Possible duplicates filter (Hanz, 2026-12-02: "Move it to BD Admin"),
+  // for can.merge_companies (the assistant, the BD admin, the super admin: Q21, Q36). The code is
+  // Contacts' #811 view as it was; only the list of accounts under it stayed behind, so each name in a
+  // note opens that account on Contacts instead. Contacts never asks for the pairs; a merge shows there
+  // on its next load, because the server hides a merged-away account from the account list.
+  //
+  // Each note: both names, their people, the shared phone or email domain the server found (a hint
+  // only), Merge and Keep separate. Merge asks which name stays, in a dialog (a bottom sheet on a
+  // phone); the account whose name stays is the one that stays, so the line reads "Move 1 person
+  // from X into Y?". Every merge can be undone with no time limit: the toast offers Undo, and
+  // "Recently merged" (the server's latest 10 that Undo may still take) keeps one per merge; a refused
+  // Undo leaves focus on that one. Keep separate is for good, so it asks first and its toast has no
+  // Undo. The section's count is the pairs.
+  var DUPES_PAGE = 500;          // the duplicates route's page size
+  var UNDO_MS = 10000;           // the merge toast's Undo; Recently merged keeps one with no time limit
+
+  function mayMerge() { return S.can.merge_companies === true; }
+  function peopleWord(n) { return BD.plural(n, "person", "people"); }
+  function quoted(s) { return "\u201c" + s + "\u201d"; }
+  function joinAnd(xs) { return xs.length > 1 ? xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1] : xs.join(""); }
+  function pairsOf() { return S.dupes ? S.dupes.items : []; }
+
+  /** What the two accounts share, as words: a hint only (a shared phone or a work email domain). */
+  function hintWords(h) {
+    var phones = ((h && h.phones) || []).map(function (p) { return BD.fmtPhone(p) || p; });
+    var domains = (h && h.email_domains) || [];
+    var ph = phones.length ? "have the " + (phones.length === 1 ? "phone " : "phones ") + joinAnd(phones) : "";
+    var dm = domains.length ? "use the email " + (domains.length === 1 ? "domain " : "domains ") + joinAnd(domains) : "";
+    if (!ph && !dm) return "No shared phone or email domain.";
+    return "Both " + (ph && dm ? ph + " and " + dm : ph || dm) + ".";
+  }
+
+  /** The side Merge offers to keep: the one with more people (fewer move), the first on a tie. */
+  function keepSide(d) { return (Number(d.b.people_count) || 0) > (Number(d.a.people_count) || 0) ? d.b : d.a; }
+
+  /** A pair's key: its two account ids, lower first, as the server orders a pair's a and b. */
+  function pairKeyOf(x, y) {
+    var a = Number(x), b = Number(y);
+    return Math.min(a, b) + "-" + Math.max(a, b);
+  }
+  function pairKey(d) { return pairKeyOf(d.a.id, d.b.id); }
+  function pairByKey(k) { return pairsOf().filter(function (d) { return pairKey(d) === k; })[0] || null; }
+
+  /** One account's name in a note: a link that opens it on Contacts, where its people are. */
+  function acctLink(s) {
+    var href = BD.pageHref("/bd/contacts.html?company=", s.id);
+    var words = esc(quoted(s.name));
+    return href ? '<a href="' + esc(href) + '">' + words + "</a>" : words;
+  }
+
+  function pairHtml(d) {
+    var keep = keepSide(d);
+    var k = pairKey(d);
+    return '<li class="panel-warn ad-pair" data-pair="' + esc(k) + '"><span class="ad-pair-ico">' + ico("copy", 18) + "</span>" +
+      '<div class="ad-pair-main"><p class="ad-pair-text"><strong>Same account?</strong> ' +
+      acctLink(d.a) + " (" + esc(peopleWord(Number(d.a.people_count) || 0)) + ") and " +
+      acctLink(d.b) + " (" + esc(peopleWord(Number(d.b.people_count) || 0)) + "). " + esc(hintWords(d.hints)) + "</p>" +
+      '<div class="wrap-row ad-pair-acts">' +
+      '<button type="button" class="btn btn-sm btn-primary" id="ad-merge-' + esc(k) + '" data-act="merge">Merge into ' +
+      esc(keep.name) + "</button>" +
+      '<button type="button" class="btn btn-sm" id="ad-keep-' + esc(k) + '" data-act="keep">Keep separate' +
+      '<span class="sr-only">: ' + esc(d.a.name) + " and " + esc(d.b.name) + "</span></button>" +
+      "</div></div></li>";
+  }
+
+  /** One merge in Recently merged: what went where, who did it and when, and its Undo. */
+  function mergedHtml(m) {
+    var was = m.name_before && m.name_before !== m.into.name ? m.name_before : m.into.name;
+    var what = m.account.name + " into " + was;
+    return '<li class="ad-merged-row"><span class="ad-merged-main"><span class="ad-merged-what">' + esc(what) +
+      (was !== m.into.name ? ", now named " + esc(m.into.name) : "") + "</span>" +
+      '<span class="ad-merged-sub">' + esc(peopleWord(Number(m.people) || 0)) + " moved \u00b7 " + esc(BD.fmtDay(m.at, S.today)) +
+      (m.by && m.by.name ? " by " + esc(BD.nameOf(m.by)) : "") + "</span></span>" +
+      '<button type="button" class="btn-link ad-unmerge" id="ad-unmerge-' + esc(m.id) + '" data-act="unmerge" data-id="' +
+      esc(m.id) + '">Undo<span class="sr-only"> merging ' + esc(what) + "</span></button></li>";
+  }
+
+  function renderDupes() {
+    var pairs = pairsOf(), merges = S.dupes ? S.dupes.merges : [];
+    var n = pairs.length;
+    $("ad-dupes-count").innerHTML = '<span class="count' + (n ? " count-warn" : "") + '" aria-label="' +
+      esc(BD.plural(n, "pair")) + '">' + esc(BD.fmtCount(n)) + "</span>";
+    $("ad-dupes").innerHTML =
+      '<p class="ad-sub-text">Two BD accounts whose names match once endings like LLC and punctuation are left out. ' +
+      "Merge moves everyone into one account; each person keeps their owner, history and tasks.</p>" +
+      (n
+        ? '<ul class="ad-pairs">' + pairs.map(pairHtml).join("") + "</ul>"
+        : '<p class="ad-pairs-none">' + ico("check-circle", 18) + "<span>No two accounts look like the same company.</span></p>") +
+      (merges.length
+        ? '<h3 class="eyebrow ad-merged-h" id="ad-merged-h">Recently merged</h3><ul class="ad-merged" aria-labelledby="ad-merged-h">' +
+          merges.map(mergedHtml).join("") + "</ul>"
+        : "");
+  }
+
+  /** The likely pairs (every page) and the recent merges (the first answer's). A failure shows in the
+   *  section with Try again. */
+  function loadDupes() {
+    var items = [], merges = null;
+    function next() {
+      return Api.get("/api/bd/contacts/accounts/duplicates?limit=" + DUPES_PAGE + "&offset=" + items.length).then(function (r) {
+        var got = r.items || [];
+        items = items.concat(got);
+        if (merges === null) merges = r.merges || [];
+        return got.length && items.length < (Number(r.total) || 0) ? next() : null;
+      });
+    }
+    return next().then(function () {
+      S.dupes = { items: items, merges: merges || [] };
+      renderDupes();
+    }, function (e) {
+      S.dupes = null;
+      $("ad-dupes-count").innerHTML = "";
+      sectionError($("ad-dupes"), e, loadDupes);
+    });
+  }
+
+  /** Focus after the section redrew: the first of `ids` still there, else the section's heading. */
+  function focusAfterDupes(ids) {
+    for (var i = 0; i < ids.length; i += 1) {
+      if (ids[i] && focusId(ids[i])) return;
+    }
+    focusId("ad-h-dupes");
+  }
+
+  /** The words above Merge, for keeping `into` and moving `from`'s people. */
+  function mergeLine(from, into) {
+    var n = Number(from.people_count) || 0;
+    return n
+      ? "Move " + peopleWord(n) + " from " + from.name + " into " + into.name + "?"
+      : "Merge " + from.name + " into " + into.name + "? Nobody there needs to move.";
+  }
+
+  /** Asks which name stays (a dialog; a bottom sheet on a phone). Resolves {into, from} or null. */
+  function askMerge(d) {
+    return new Promise(function (resolve) {
+      var sides = [d.a, d.b];
+      var first = keepSide(d);
+      var el = document.createElement("div");
+      el.className = "dialog ad-merge-dlg";
+      el.setAttribute("role", "alertdialog");       // as BD.dialog's every confirm
+      el.setAttribute("aria-labelledby", "ad-merge-title");
+      el.setAttribute("aria-describedby", "ad-merge-line");
+      el.innerHTML = '<h2 class="dialog-title" id="ad-merge-title">Merge into one account?</h2>' +
+        '<fieldset class="ad-merge-pick"><legend class="ad-merge-legend">Which name stays?</legend>' +
+        sides.map(function (s) {
+          var sub = peopleWord(Number(s.people_count) || 0) + (s.city ? " \u00b7 " + s.city : "");
+          return '<label class="ad-merge-opt"><input type="radio" name="ad-merge-name" value="' + esc(s.id) + '"' +
+            (s === first ? " checked" : "") + ' /><span class="ad-merge-opt-text"><span class="ad-merge-opt-name">' +
+            esc(s.name) + '</span><span class="ad-merge-opt-sub">' + esc(sub) + "</span></span></label>";
+        }).join("") + "</fieldset>" +
+        '<p class="dialog-text ad-merge-line" id="ad-merge-line" aria-live="polite"></p>' +
+        '<p class="ad-merge-small">Each person keeps their owner, history and tasks. You can undo this.</p>' +
+        '<div class="dialog-actions"><button type="button" class="btn" data-act="no">Cancel</button>' +
+        '<button type="button" class="btn btn-primary" data-act="yes">Merge</button></div>';
+      var answer = null;
+      var picked = function () {
+        var on = el.querySelector('input[name="ad-merge-name"]:checked');
+        var into = on && String(on.value) === String(d.b.id) ? d.b : d.a;
+        return { into: into, from: into === d.a ? d.b : d.a };
+      };
+      var line = function () {
+        var p = picked();
+        el.querySelector("#ad-merge-line").textContent = mergeLine(p.from, p.into);
+      };
+      line();
+      el.addEventListener("change", line);
+      el.addEventListener("click", function (e) {
+        var b = e.target.closest && e.target.closest("[data-act]");
+        if (!b) return;
+        answer = b.getAttribute("data-act") === "yes" ? picked() : null;
+        BD.sheet.close(el, answer ? "yes" : "no");
+      });
+      BD.sheet.open(el, {
+        initialFocus: 'input[name="ad-merge-name"]:checked',
+        onClose: function () {
+          setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
+          resolve(answer);
+        },
+      });
+    });
+  }
+
+  function merge(btn) {
+    var li = btn.closest(".ad-pair");
+    var d = li && pairByKey(li.getAttribute("data-pair"));
+    if (!d) return;
+    askMerge(d).then(function (p) {
+      if (!p) return;
+      setBusy(btn, true);
+      // The account whose name stays is the one that stays: both choices are sent, as the route asks.
+      Api.post(Api.path("contacts", "accounts", p.from.id, "merge"), { into: p.into.id, name_from: p.into.id }).then(function (r) {
+        var m = r.merge || {};
+        var into = m.into || p.into;
+        var words = "Merged. " + into.name + " now has " + peopleWord(Number(m.people_count) || 0) + ".";
+        var offer = function () {
+          // Its handle is kept by the merge's id, so an Undo from Recently merged closes the toast's Undo too.
+          S.mergeToasts[m.id] = BD.toast(words, { kind: "ok", ms: UNDO_MS,
+            action: { label: "Undo", onClick: function () { undoMerge(m.id); } },
+            onGone: function () { delete S.mergeToasts[m.id]; } });
+          focusAfterDupes(["ad-unmerge-" + m.id]);
+          BD.announce(words + " Undo is available.");
+        };
+        // The merge is made: its Undo is offered even when the section then fails to reload.
+        return loadDupes().then(offer, offer);
+      }, function (e) {
+        setBusy(btn, false);
+        BD.toast(errText(e), { kind: "error" });
+      });
+    });
+  }
+
+  /** Undo one merge, from its toast or from Recently merged. Its Recently merged button is busy while
+   *  the request runs. Focus moves to the pair put back; when Undo is refused (409: something changed
+   *  since) or the section cannot reload, to this merge's Undo in Recently merged, else the section's
+   *  heading, so it never drops to the page (the toast that held the focused button is gone). */
+  function undoMerge(id) {
+    if (S.merging[id]) return;
+    S.merging[id] = true;
+    var mine = "ad-unmerge-" + id;
+    var btn = $(mine);
+    if (btn) setBusy(btn, true);
+    var free = function () {
+      delete S.merging[id];
+      var b = $(mine);
+      if (b) setBusy(b, false);
+    };
+    if (typeof S.mergeToasts[id] === "function") S.mergeToasts[id]();
+    Api.post(Api.path("contacts", "accounts", "merges", id, "undo"), {}).then(function (r) {
+      var u = r.undone || {};
+      var words = u.account && u.into ? "Put back: " + u.account.name + " and " + u.into.name + " are two accounts again." : "Merge undone.";
+      return loadDupes().then(function () {
+        free();
+        focusAfterDupes([u.account && u.into && "ad-merge-" + pairKeyOf(u.account.id, u.into.id), mine]);
+        BD.toast(words, { kind: "ok" });
+      });
+    }, function (e) {
+      free();
+      focusAfterDupes([mine]);
+      BD.toast(errText(e), { kind: "error" });
+    });
+  }
+
+  function keepSeparate(btn) {
+    var li = btn.closest(".ad-pair");
+    var d = li && pairByKey(li.getAttribute("data-pair"));
+    if (!d) return;
+    // Kept for good: nothing on the page takes it back, so it asks first.
+    BD.dialog({ title: "Keep as two accounts?", yes: "Keep separate",
+      text: d.a.name + " and " + d.b.name + " won't be suggested as one account again." }).then(function (yes) {
+      if (!yes) return;
+      setBusy(btn, true);
+      Api.post(Api.path("contacts", "accounts", "duplicates", "keep"), { accounts: [d.a.id, d.b.id] }).then(function () {
+        var pairs = pairsOf();
+        var at = pairs.indexOf(d);
+        S.dupes.items = pairs.filter(function (x) { return x !== d; });
+        renderDupes();
+        var nextPair = S.dupes.items[at] || S.dupes.items[at - 1];
+        focusAfterDupes([nextPair && "ad-merge-" + pairKey(nextPair)]);
+        BD.toast("Kept as two accounts: " + d.a.name + " and " + d.b.name + ".", { kind: "ok" });
+      }, function (e) {
+        setBusy(btn, false);
+        BD.toast(errText(e), { kind: "error" });
+      });
+    });
+  }
+
+  function wireDupes() {
+    $("ad-dupes").addEventListener("click", function (e) {
+      var b = e.target.closest && e.target.closest("button[data-act]");
+      if (!b || b.disabled) return;
+      var act = b.getAttribute("data-act");
+      if (act === "merge") merge(b);
+      else if (act === "keep") keepSeparate(b);
+      else if (act === "unmerge") undoMerge(b.getAttribute("data-id"));
+    });
+  }
+
   // ── settings (Friday, goals, pick lists) ─────────────────────────────────────────────────
   function loadSettings() {
     return Api.get("/api/bd/settings").then(function (res) {
@@ -1149,16 +1434,18 @@
     ["ad-s-users", "ad-s-friday", "ad-s-rules", "ad-s-lists", "ad-s-recorders"].forEach(function (id) { show(id, full()); });
     show("ad-s-phone", calls);
     show("ad-s-imports", imports);
+    show("ad-s-dupes", mayMerge());
     // A link from Contacts (#ad-s-phone: "Attach to a contact"; #ad-s-imports: "Past imports") lands on
     // its section, now that it shows: the browser looked for it while every section was still hidden.
     var at = window.location && window.location.hash ? $(window.location.hash.slice(1)) : null;
     if (at && !at.hidden && at.scrollIntoView) at.scrollIntoView({ block: "start" });
     if (!full()) $("ad-h-phone").textContent = "Unknown calls";
-    ["ad-users", "ad-friday", "ad-rules", "ad-lists", "ad-phone", "ad-recorders", "ad-imports"].forEach(function (id) { wireRetry($(id)); });
+    ["ad-users", "ad-friday", "ad-rules", "ad-lists", "ad-phone", "ad-recorders", "ad-imports", "ad-dupes"].forEach(function (id) { wireRetry($(id)); });
     wireNav();
     var jobs = [];
     if (calls) { wirePhone(); jobs.push(loadPhone()); }
     if (imports) { wireImports(); jobs.push(loadImports()); }
+    if (mayMerge()) { wireDupes(); jobs.push(loadDupes()); }
     if (!full()) return Promise.all(jobs);
     wireUsers();
     wireFriday();

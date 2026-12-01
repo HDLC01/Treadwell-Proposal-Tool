@@ -158,8 +158,11 @@ def test_the_still_the_right_person_switch_lives_in_details(page_as, expect):
     expect(sw).to_have_attribute("aria-checked", "false")
     assert contact(pg, DANA)["contact"]["confirmed"] is False
     expect(pg.locator("#cd-title")).to_have_text("Dana Whitlow")
-    expect(pg.locator(".cd-head")).to_contain_text("Needs confirming")
     expect(toasts(pg)).to_contain_text("Marked as needs confirming.")
+    # The switch says No; the header wears no "Needs confirming" pill (Hanz, 2026-12-02), and Dana
+    # is a key account, so Key account is her one status pill (beside her task's pills).
+    expect(pg.locator(".cd-head")).not_to_contain_text("Needs confirming")
+    expect(pg.locator(".cd-head .pill").last).to_have_text("Key account")
     sw.click()
     expect(sw).to_have_attribute("aria-checked", "true")
     assert contact(pg, DANA)["contact"]["confirmed"] is True
@@ -553,7 +556,9 @@ def test_the_assistant_notes_edits_and_clears_a_flag_but_never_calls(page_as, ex
     pg.locator('[data-act="note-save"]').click()
     top = history_item(pg, "Front desk says this is Dana's old address.")
     expect(top.locator(".cd-tl-word")).to_have_text("Note")
-    # the duplicate flag: shown, never blocking, cleared by the assistant
+    # the duplicate flag: a notice, never blocking, cleared by the assistant; no pill in the header
+    # (Hanz, 2026-12-02)
+    expect(pg.locator(".cd-head")).not_to_contain_text("Possible duplicate")
     dupe = pg.locator(".cd-dupe")
     expect(dupe).to_contain_text("Possible duplicate of Dana Whitlow (Same email).")
     assert dupe.locator("a").get_attribute("href") == "/bd/contact.html?id=21"
@@ -1021,7 +1026,7 @@ def test_a_maintenance_contact_shows_due_now_then_the_next_due_date(page_as, exp
 def test_a_pinned_maintenance_contact_has_one_maintenance_pill_and_no_take_off(env, page_as, expect):
     """Hal is pinned on Avery's week: the header says "Maintenance · due" once (the neutral Maintenance
     pill gives way, a Key account pill stays), and the Log menu cannot take him off this week. He is
-    made a confirmed key account here, so his status pill is Key account, not Needs confirming."""
+    made a confirmed key account here, so his status pill is Key account."""
     run_sql(env[1], "update contacts set importance = 3, confirmed = true where id = %s", (HAL,))
     _, pg = page_as(contact_path(HAL), AVERY)
     pills = [re.sub(r"\s+", " ", t).strip() for t in pg.locator(".cd-head .pill").all_inner_texts()]
@@ -1365,7 +1370,12 @@ def test_a_phone_already_on_a_contact_is_named_and_adding_still_goes_through(pag
     match = pg.locator("#add-phone-match")
     expect(match).to_contain_text("This phone belongs to Lena Ortiz.")
     assert match.locator("a").get_attribute("href") == "/bd/contact.html?id=27"
-    expect(pg.locator("#add-pills")).to_contain_text("Possible duplicate")
+    # No "Possible duplicate" or "Needs confirming" pill on Add contact either (Hanz, 2026-12-02): the
+    # match line above says it, and the switch (still on) has its own label.
+    expect(pg.locator("#add-confirm")).to_have_attribute("aria-checked", "true")
+    expect(pg.locator("#add-pills")).to_contain_text("BD contact")
+    expect(pg.locator("#add-pills")).not_to_contain_text("Possible duplicate")
+    expect(pg.locator("#add-pills")).not_to_contain_text("Needs confirming")
     pg.locator("#add-submit").click()
     expect(toasts(pg)).to_contain_text("Rae Lindgren added.")
     made = pg.evaluate("() => BDApi.get('/api/bd/companies/16')")["contacts"]

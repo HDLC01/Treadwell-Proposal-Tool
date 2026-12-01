@@ -558,15 +558,13 @@
     return '<span class="pill pill-' + kind + '">' + ico + esc(text) + "</span>";
   }
 
-  /** The ONE status pill a person shows, most important first: Possible duplicate > Needs
-   *  confirming > Key account > Maintenance > none (""). `reasons` is a task's reasons list;
-   *  `pinned` (a due maintenance task) drops only the neutral Maintenance pill. `noConfirm` leaves
-   *  "Needs confirming" out: the Contacts list does not show it (Hanz, 2026-12-02). */
-  function statusPill(contact, reasons, pinned, noConfirm) {
+  /** The ONE status pill a person shows, most important first: Key account > Maintenance > none ("").
+   *  `reasons` is a task's reasons list; `pinned` (a due maintenance task) drops only the neutral
+   *  Maintenance pill. Never "Possible duplicate" or "Needs confirming", anywhere (Hanz, 2026-12-02):
+   *  the flag is a notice on the contact page, and confirming is its "Still the right person?" switch. */
+  function statusPill(contact, reasons, pinned) {
     var c = contact || {};
     var rs = reasons || [];
-    if (c.duplicate_of) return pill("warn", "Possible duplicate");
-    if (c.confirmed === false && !noConfirm) return pill("warn", "Needs confirming");
     var key = c.importance === 3 || rs.some(function (r) { return /^key account/i.test(String(r)); });
     if (key) return pill("info", "Key account");
     // A pinned maintenance task already wears "Maintenance · due": the neutral pill would repeat it.
@@ -585,8 +583,9 @@
     return pill("outline", k === "new" ? "New" : "Follow-up");
   }
 
-  /** The first "why this one" reason that the status pill does not already say, without its
-   *  trailing period; "" when none. */
+  /** The first "why this one" reason, without its trailing period; "" when none. It skips "Key account"
+   *  (the status pill says it) and "Needs confirming: ...": no pill says that one any more, and the skip
+   *  keeps it off This Week's reason line too (Hanz, 2026-12-02), so it is not dead code. */
   function firstReason(task) {
     var rs = (task && task.reasons) || (task && task.reason ? [task.reason] : []);
     for (var i = 0; i < rs.length; i++) {
