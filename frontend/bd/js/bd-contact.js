@@ -206,6 +206,7 @@
       out.push({ act: "log-call", label: "Log a call", icon: "phone" });
       out.push({ act: "log-meeting", label: "Log a meeting", icon: "users" });
       out.push({ act: "log-hosted", label: "Log a hosted event", icon: "flag" });
+      out.push({ act: "log-message", label: "Log an email or text", icon: "mail" });
     }
     if (S.canEdit) out.push({ act: "log-note", label: "Add a note", icon: "file" });
     // A due maintenance follow-up cannot be taken off by hand (the server says 409).
@@ -524,8 +525,8 @@
         if (i.outcome === "meeting_set") return "Meeting set";
         return inn ? "Incoming call" : "Call";
       case "voicemail": return inn ? "Voicemail received" : "Voicemail";
-      case "email": return inn ? "Email received" : "Email";
-      case "sms": return inn ? "Text received" : "Text";
+      // Which way it went (#867): "Email from Dana" (they sent it) or "Email to Dana" (I sent it).
+      case "email": case "sms": return BD.messageWord(i.kind, i.direction, first());
       default: return BD.LABELS.kind[i.kind] || i.kind;
     }
   }
@@ -542,9 +543,9 @@
     var when = [dayWord(i.occurred_at)];
     var dur = BD.fmtMinutes(i.duration_s);
     if (dur) when.push(dur);
-    var sent = (i.kind === "email" || i.kind === "sms") && i.direction !== "in";
+    var sent = BD.isMessageKind(i.kind);
     var pill = i.counts_as_touch ? '<span class="pill pill-ok">Live talk</span>'
-      : ((i.kind === "email" || i.kind === "sms") ? '<span class="pill pill-neutral">Not a live talk</span>' : "");
+      : (sent ? '<span class="pill pill-neutral">Not a live talk</span>' : "");
     var links = "";
     if (i.recording_url && /^https?:\/\//i.test(i.recording_url)) {
       links += '<a href="' + esc(i.recording_url) + '" target="_blank" rel="noopener">Recording</a>';
@@ -588,9 +589,11 @@
     return acts ? '<p class="cd-tl-acts">' + acts + "</p>" : "";
   }
 
-  /** The entry's words in place, with Save and Cancel (Escape cancels too). */
+  /** The entry's words in place, with Save and Cancel (Escape cancels too). An email or text also
+   *  has "Who sent it?" I sent it | They sent it (#867). */
   function entryEditorHtml(i) {
-    return '<div class="field cd-tl-edit"><label for="cd-entry-text">What happened</label>' +
+    var dir = BD.isMessageKind(i.kind) ? BD.whoSentHTML({ act: "entry-dir", dir: S.editDir, id: "cd-entry-dir", cls: "cd-tl-dir" }) : "";
+    return dir + '<div class="field cd-tl-edit"><label for="cd-entry-text">What happened</label>' +
       '<textarea class="textarea" id="cd-entry-text" rows="3">' + esc(i.summary || "") + "</textarea>" +
       '<p class="field-error" id="cd-entry-err" role="alert" hidden></p>' +
       '<div class="cd-actions"><button type="button" class="btn" data-act="entry-save" data-entry="' + esc(i.id) + '">Save</button>' +
@@ -630,6 +633,8 @@
 
   function editEntry(id) {
     S.editing = id;
+    var it = interactionOf(id);
+    S.editDir = BD.normDir(it && it.direction);
     redrawHistory();
     var ta = $("cd-entry-text");
     if (ta) { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) { /* not a text box */ } }
@@ -641,17 +646,32 @@
     focusOn('[data-act="entry-edit"][data-entry="' + id + '"]', "#cd-hist-h");
   }
 
-  /** One PATCH with the entry's new words; a note needs some. Unchanged words save nothing. */
+  /** Who sent an email or text, picked in the editor; drawn in place so the words typed stay. */
+  function pickEntryDir(btn) {
+    S.editDir = BD.normDir(btn.getAttribute("data-dir"));
+    var seg = btn.closest(".seg");
+    if (seg) {
+      Array.prototype.forEach.call(seg.querySelectorAll('[data-act="entry-dir"]'), function (b) {
+        b.setAttribute("aria-pressed", String(b.getAttribute("data-dir") === S.editDir));
+      });
+    }
+  }
+
+  /** One PATCH with the entry's new words and, for an email or text, who sent it; a note needs
+   *  some words. Nothing changed saves nothing. */
   function saveEntry(btn, id) {
     var it = interactionOf(id);
     var ta = $("cd-entry-text"), err = $("cd-entry-err");
     if (!it || !ta) return;
     var text = ta.value.trim();
     err.hidden = true;
-    if (text === String(it.summary || "").trim()) { cancelEntry(id); return; }
+    var body = {};
+    if (text !== String(it.summary || "").trim()) body.summary = text;
+    if (BD.isMessageKind(it.kind) && S.editDir !== BD.normDir(it.direction)) body.direction = S.editDir;
+    if (!Object.keys(body).length) { cancelEntry(id); return; }
     if (!text && it.kind === "note") { err.textContent = "Type the note first."; err.hidden = false; ta.focus(); return; }
     setBusy(btn, true);
-    Api.patch(Api.path("interactions", id), { summary: text }).then(function () {
+    Api.patch(Api.path("interactions", id), body).then(function () {
       return reload().then(function () {
         focusOn('[data-act="entry-edit"][data-entry="' + id + '"]', "#cd-hist-h");
         BD.toast("Entry saved.", { kind: "ok" });
@@ -663,7 +683,8 @@
   function deleteEntry(id) {
     var it = interactionOf(id);
     if (!it) return;
-    BD.dialog({ title: "Delete this " + kindWord(it).toLowerCase() + "?",
+    var what = kindWord(it);
+    BD.dialog({ title: "Delete this " + what.charAt(0).toLowerCase() + what.slice(1) + "?",
       text: "It comes off " + first() + "'s history for good. This can't be undone.",
       yes: "Delete", no: "Cancel", danger: true })
       .then(function (yes) {
@@ -911,6 +932,7 @@
       case "log-call": openCall("call", { logPast: true }); break;
       case "log-meeting": openCall("meeting", { logPast: true }); break;
       case "log-hosted": openCall("meeting", { focusOutcome: "hosted", logPast: true }); break;
+      case "log-message": openCall("message", { logPast: true }); break;
       case "nrp": openCall("nrp"); break;
       case "log-note": startNote(); break;
       case "snooze": snooze(); break;
@@ -1425,6 +1447,7 @@
       case "entry-edit": editEntry(Number(btn.getAttribute("data-entry"))); break;
       case "entry-cancel": cancelEntry(Number(btn.getAttribute("data-entry"))); break;
       case "entry-save": saveEntry(btn, Number(btn.getAttribute("data-entry"))); break;
+      case "entry-dir": pickEntryDir(btn); break;
       case "entry-delete": deleteEntry(Number(btn.getAttribute("data-entry"))); break;
       case "retry": location.reload(); break;
       default: break;

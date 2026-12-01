@@ -115,6 +115,12 @@ def interactions(pg, cid):
     return [it["interaction"] for it in items if it.get("type") == "interaction"]
 
 
+def newest(pg, cid):
+    """The contact's last-logged entry (the highest id), as a one-item list."""
+    got = interactions(pg, cid)
+    return [max(got, key=lambda i: i["id"])] if got else []
+
+
 def cad_card(pg):
     return pg.locator("#cd-cadence")
 
@@ -343,7 +349,8 @@ def test_a_missed_call_follow_up_meets_not_built_yet_and_is_never_a_live_talk(pa
 def test_the_log_menu_lists_every_way_to_log(page_as, expect):
     _, pg = page_as(contact_path(DANA), AVERY)
     pg.locator('.cd-head [data-act="log-menu"]').click()
-    assert menu_acts(pg) == ["log-call", "log-meeting", "log-hosted", "log-note", "snooze", "nrp"]
+    assert menu_acts(pg) == ["log-call", "log-meeting", "log-hosted", "log-message", "log-note", "snooze", "nrp"]
+    expect(pg.locator(".menu")).to_contain_text("Log an email or text")
     expect(pg.locator(".menu")).to_contain_text("Log a hosted event")
     pg.keyboard.press("Escape")
     expect(pg.locator(".menu")).to_have_count(0)
@@ -476,7 +483,7 @@ def test_an_email_out_can_be_logged_and_is_not_a_live_talk(page_as, expect):
     ask.locator('[data-act="log-sent"]').click()
     top = history_item(pg, "Logged by Avery Quill.")
     expect(top).to_have_count(1)
-    expect(top.locator(".cd-tl-word")).to_have_text("Email")
+    expect(top.locator(".cd-tl-word")).to_have_text("Email to Dana")
     expect(top).to_contain_text("Not a live talk")
     expect(top).to_contain_text("Today")
     expect(pg.locator(".cd-ask")).to_have_count(0)
@@ -519,7 +526,7 @@ def test_a_bd_admin_deletes_a_wrong_entry_after_asking(page_as, expect):
     email = history_item(pg, "Sent the coating options.")
     email.locator('[data-act="entry-delete"]').click()
     dlg = pg.locator(".dialog")
-    expect(dlg).to_contain_text("Delete this email?")
+    expect(dlg).to_contain_text("Delete this email to Lena?")
     expect(dlg).to_contain_text("It comes off Lena's history for good.")
     dlg.locator('[data-act="no"]').click()
     expect(pg.locator(".dialog")).to_have_count(0)
@@ -1521,3 +1528,119 @@ def test_the_contact_page_shows_the_last_connection_beside_the_details(page_as, 
     assert pg.locator("#cd-year").inner_text() == year
     pg.evaluate("() => document.fonts.ready.then(() => true)")
     assert sideways(pg) <= 1
+
+
+# ── They sent it (#867): an email or text logged either way, and changed after ───────────────────
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_an_email_they_sent_is_logged_from_the_log_menu_and_moves_the_last_connection(page_as, expect, viewport):
+    """Dana (last connection her Oct 20 call) texts back today: Log an email or text, "They sent it",
+    Text. History says "Text from Dana" and her Last connection is today. An email Avery sends her the
+    same day ("I sent it", the default) says "Email to Dana" and moves nothing."""
+    _, pg = page_as(contact_path(DANA), AVERY, viewport)
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Oct 20, 2026")
+
+    def log_menu():
+        btn = pg.locator('[data-act="log-menu"]:visible').first
+        btn.click()
+        pg.locator('.menu [data-act="log-message"]').click()
+        sh = pg.locator("#call-sheet")
+        expect(sh).to_be_visible()
+        return sh
+
+    sh = log_menu()
+    expect(sh.locator("#call-title")).to_have_text("Email or text")
+    assert sh.locator("[data-outcome]").evaluate_all("els => els.map(e => e.dataset.outcome)") == ["email", "sms"]
+    expect(sh.locator("#call-day")).to_have_value("2026-11-04")
+    assert sh.locator("#call-min").count() == 0, "an email or text has no minutes"
+    mine = sh.locator('[data-act="msg-dir"][data-dir="out"]')
+    theirs = sh.locator('[data-act="msg-dir"][data-dir="in"]')
+    expect(mine).to_have_text("I sent it")
+    expect(theirs).to_have_text("They sent it")
+    expect(mine).to_have_attribute("aria-pressed", "true")
+    expect(mine).to_be_focused()
+    theirs.click()
+    expect(theirs).to_have_attribute("aria-pressed", "true")
+    expect(mine).to_have_attribute("aria-pressed", "false")
+    sh.locator('[data-outcome="sms"]').click()
+    expect(sh.locator("[data-saved]")).to_contain_text("Saved as Text from Dana.")
+    sh.locator('[data-act="rec-confirm"]').click()
+    expect(sh).to_be_hidden()
+    expect(toasts(pg)).to_contain_text("Saved.")
+    expect(pg.locator("#cd-history .cd-tl-word", has_text="Text from Dana")).to_have_count(1)
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Nov 4, 2026")
+    assert [(i["kind"], i["direction"]) for i in newest(pg, DANA)] == [("sms", "in")]
+
+    sh = log_menu()
+    sh.locator('[data-outcome="email"]').click()
+    expect(sh.locator("[data-saved]")).to_contain_text("Saved as Email to Dana.")
+    sh.locator('[data-act="rec-confirm"]').click()
+    expect(sh).to_be_hidden()
+    expect(pg.locator("#cd-history .cd-tl-word", has_text="Email to Dana")).to_have_count(1)
+    assert [(i["kind"], i["direction"]) for i in newest(pg, DANA)] == [("email", "out")]
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Nov 4, 2026")
+    pg.evaluate("() => document.fonts.ready.then(() => true)")
+    assert sideways(pg) <= 1
+
+
+def test_the_sheet_changes_an_email_i_sent_into_one_they_sent(page_as, expect):
+    """Logged as "I sent it" by mistake: Change, "They sent it", the same Email tile. The one entry
+    turns into theirs (no second entry) and the Last connection follows."""
+    _, pg = page_as(contact_path(DANA), AVERY)
+    n0 = len(interactions(pg, DANA))
+    pg.locator('.cd-head [data-act="log-menu"]').click()
+    pg.locator('.menu [data-act="log-message"]').click()
+    sh = pg.locator("#call-sheet")
+    sh.locator('[data-outcome="email"]').click()
+    expect(sh.locator("[data-saved]")).to_contain_text("Saved as Email to Dana.")
+    sh.locator('[data-act="change-outcome"]').click()
+    # A saved email or text changes only into an email or text: a PATCH never opens or closes the
+    # This Week row, so turning it into a call would leave the row in the wrong state.
+    assert sh.locator("[data-outcome]").evaluate_all("els => els.map(e => e.dataset.outcome)") == ["email", "sms"]
+    assert sh.locator('[data-act="msg-mode"], [data-act="meeting-mode"]').count() == 0
+    expect(sh.locator('[data-act="msg-dir"][data-dir="out"]')).to_have_attribute("aria-pressed", "true")
+    expect(sh.locator('[data-outcome="email"]')).to_have_attribute("aria-pressed", "true")
+    sh.locator('[data-act="msg-dir"][data-dir="in"]').click()
+    sh.locator('[data-outcome="email"]').click()
+    expect(sh.locator("[data-saved]")).to_contain_text("Saved as Email from Dana.")
+    sh.locator('[data-act="rec-confirm"]').click()
+    expect(sh).to_be_hidden()
+    assert len(interactions(pg, DANA)) == n0 + 1
+    assert [(i["kind"], i["direction"]) for i in newest(pg, DANA)] == [("email", "in")]
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Nov 4, 2026")
+
+
+def test_editing_an_entry_changes_who_sent_it(page_as, expect):
+    """Blair's email to Lena (Oct 28) was really Lena's: a BD admin edits it to "They sent it". The
+    history says "Email from Lena" and her Last connection is Oct 28. A note's editor has no such
+    choice. Avery may not edit Blair's email at all (her own entries only)."""
+    _, pg = page_as(contact_path(LENA), EMERY)
+    expect(pg.locator("#cd-conn")).to_have_text("No connection yet")
+    email = history_item(pg, "Sent the coating options.")
+    expect(email.locator(".cd-tl-word")).to_have_text("Email to Lena")
+    email.locator('[data-act="entry-edit"]').click()
+    mine = pg.locator('#cd-history [data-act="entry-dir"][data-dir="out"]')
+    theirs = pg.locator('#cd-history [data-act="entry-dir"][data-dir="in"]')
+    expect(mine).to_have_text("I sent it")
+    expect(mine).to_have_attribute("aria-pressed", "true")
+    theirs.click()
+    expect(theirs).to_have_attribute("aria-pressed", "true")
+    pg.locator('[data-act="entry-save"]').click()
+    expect(toasts(pg)).to_contain_text("Entry saved.")
+    email = history_item(pg, "Sent the coating options.")
+    expect(email.locator(".cd-tl-word")).to_have_text("Email from Lena")
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Oct 28, 2026")
+    got = interactions(pg, LENA)
+    assert [(i["kind"], i["direction"], i["summary"]) for i in got] == [("email", "in", "Sent the coating options.")]
+    # and back again
+    email.locator('[data-act="entry-edit"]').click()
+    pg.locator('#cd-history [data-act="entry-dir"][data-dir="out"]').click()
+    pg.locator('[data-act="entry-save"]').click()
+    expect(history_item(pg, "Sent the coating options.").locator(".cd-tl-word")).to_have_text("Email to Lena")
+    expect(pg.locator("#cd-conn")).to_have_text("No connection yet")
+    # a note has no direction to pick
+    pg.locator("#cd-note").click()
+    pg.locator("#cd-note-text").fill("Made-up note.")
+    pg.locator('[data-act="note-save"]').click()
+    history_item(pg, "Made-up note.").locator('[data-act="entry-edit"]').click()
+    expect(pg.locator("#cd-entry-text")).to_be_visible()
+    assert pg.locator('[data-act="entry-dir"]').count() == 0

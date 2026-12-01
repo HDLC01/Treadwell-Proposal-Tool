@@ -239,7 +239,7 @@ newest first.
 | Field | Values |
 |---|---|
 | `kind` | `call` \| `voicemail` \| `meeting` \| `email` \| `sms` \| `note` \| `hosted` |
-| `direction` | `out` \| `in` \| `null` (meetings, hosted, notes) |
+| `direction` | `out` \| `in` \| `null` (meetings, hosted, notes). For an email or text it is who sent it (#867): `out` "I sent it" (the default when none is given), `in` "They sent it", the one that moves the contact's `last_connection_at`. A meeting, hosted event or note drops any direction it is sent |
 | `outcome` | calls: `answered` \| `no_answer` \| `meeting_set`; voicemails: `voicemail`; everything else `null` |
 | `counts_as_touch` | server-set, see the counting rule |
 | `duration_s` | seconds or `null` |
@@ -937,6 +937,9 @@ The contact's timeline, newest first: `{ "ok": true, "items": [{ "type": "intera
 #### `POST /api/bd/contacts/{id}/interactions` (salesperson; an assistant logs notes only)
 
 Body `{ "kind", "outcome"?, "occurred_at"?, "direction"?, "duration_s"?, "summary"?, "transcript"? }`.
+`direction` is `out` (the default) or `in`; anything else is 400 `{"direction": "Use in or out."}`. An
+email or text the contact sent us is logged with `in` ("They sent it", #867): it moves the contact's
+`last_connection_at` (the Last live talk, the cadence and the score never read the direction).
 `occurred_at` defaults to now and may not be after today (Central). A call (any outcome), voicemail,
 meeting or hosted event closes the contact's **company row** (#828): every open new or follow-up task
 this week of anyone at the contact's company, any list, so a second call to someone else there the same
@@ -948,8 +951,13 @@ null, "missed_call": bool }`. A manager is 403; an assistant logging anything bu
 
 #### `PATCH /api/bd/interactions/{id}` (whoever logged it; admin)
 
-Any of `kind`, `outcome`, `occurred_at`, `duration_s`, `summary`, `transcript`. Someone else's entry
-is 403 `"Only the person who logged this can change it."`. Answers `{ "ok": true, "interaction": Interaction }`.
+Any of `kind`, `outcome`, `direction`, `occurred_at`, `duration_s`, `summary`, `transcript`. Someone
+else's entry is 403 `"Only the person who logged this can change it."`. `direction` (`out` | `in`, else
+400 `{"direction": "Use in or out."}`) turns an email or text into "I sent it" or "They sent it" (#867),
+so its Last connection follows; left out (or `null`), the direction is kept. It is for an email or text
+only: sent for a call or voicemail it is left off and the call keeps its own direction. A kind change
+keeps the direction (for an email or text the one sent, else the old one, else `out`) unless the new
+kind has none (meeting, hosted event, note): then it is `null`. Answers `{ "ok": true, "interaction": Interaction }`.
 
 #### `DELETE /api/bd/interactions/{id}` (admin)
 

@@ -422,6 +422,26 @@
     return displayName(who).split(/\s+/).filter(Boolean)[0] || "";
   }
 
+  // ── who sent an email or text (#867): one copy for the after-a-call sheet and the history ──
+  function isMessageKind(kind) { return kind === "email" || kind === "sms"; }
+  /** "in" (They sent it) or "out" (I sent it, also for anything else). */
+  function normDir(dir) { return dir === "in" ? "in" : "out"; }
+  /** "Email from Dana" (they sent it) or "Text to Dana" (I sent it). */
+  function messageWord(kind, dir, name) {
+    return (kind === "sms" ? "Text" : "Email") + (normDir(dir) === "in" ? " from " : " to ") + (name || "them");
+  }
+  /** "Who sent it?" I sent it | They sent it: two aria-pressed buttons with data-act `o.act` and
+   *  data-dir out | in, labelled by the span `o.id`; `o.cls` goes on the field. */
+  function whoSentHTML(o) {
+    var dir = normDir(o.dir);
+    var b = function (k, label) {
+      return '<button type="button" data-act="' + o.act + '" data-dir="' + k + '" aria-pressed="' + (dir === k) + '">' + label + "</button>";
+    };
+    return '<div class="field ' + o.cls + '"><span class="label" id="' + o.id + '">Who sent it?</span>' +
+      '<div class="seg' + (o.segCls ? " " + o.segCls : "") + '" role="group" aria-labelledby="' + o.id + '">' +
+      b("out", "I sent it") + b("in", "They sent it") + "</div></div>";
+  }
+
   function ymd(iso) {
     var s = bizDateOf(iso);
     if (!s) return null;
@@ -1498,6 +1518,10 @@
     pageModel: pageModel,
     pageParam: pageParam,
     firstName: firstName,
+    isMessageKind: isMessageKind,
+    normDir: normDir,
+    messageWord: messageWord,
+    whoSentHTML: whoSentHTML,
     fmtDay: fmtDay,
     fmtMonthDay: fmtMonthDay,
     fmtRel: fmtRel,

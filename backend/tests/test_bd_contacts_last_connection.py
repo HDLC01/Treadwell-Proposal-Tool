@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import pytest
 
-AVERY, BLAIR = 1, 2
+AVERY, BLAIR, CASEY, DEVON, EMERY = 1, 2, 3, 4, 5      # salespeople, assistant, manager, admin
 RORY, DANA, PRIYA, HAL, NORA = 22, 21, 25, 30, 31
 AT = "2026-11-03T09:15:00-06:00"          # Tue Nov 3, 9:15 Central
 
@@ -79,6 +79,90 @@ def test_an_email_the_contact_sent_moves_the_last_connection_but_not_the_last_li
     assert after["last_connection_at"] == AT
     for key in ("last_live_at", "next_due_date", "cadence_status", "touches_this_year", "attempts_since_live"):
         assert after[key] == before[key], key
+
+
+# ── They sent it (#867): the direction of a logged email or text, on logging and on editing ──
+def patch(client, iid, body):
+    r = client.patch("/api/bd/interactions/%d" % iid, json=body)
+    assert r.status_code == 200, r.text
+    return r.json()["interaction"]
+
+
+@pytest.mark.parametrize("kind", ["email", "sms"])
+def test_an_email_or_text_is_logged_as_i_sent_it_unless_they_sent_it(bd_seeded, bd_as_user, kind):
+    """Nothing said is "I sent it" (out), and does not count; "They sent it" (in) does."""
+    blair = bd_as_user(BLAIR)
+    mine = log(blair, RORY, kind)["interaction"]
+    assert mine["direction"] == "out"
+    assert contact(blair, RORY)["last_connection_at"] is None
+    theirs = log(blair, RORY, kind, direction="in")["interaction"]
+    assert theirs["direction"] == "in"
+    assert contact(blair, RORY)["last_connection_at"] == AT
+
+
+@pytest.mark.parametrize("kind", ["email", "sms"])
+def test_editing_an_email_or_text_to_they_sent_it_moves_the_last_connection_and_back(bd_seeded, bd_as_user, kind):
+    """Rory's text, logged as sent by Blair, was really his reply: Blair edits it to "They sent it"
+    and his Last connection moves to it; edited back to "I sent it", it goes again. The words stay."""
+    blair = bd_as_user(BLAIR)
+    iid = log(blair, RORY, kind)["interaction"]["id"]
+    got = patch(blair, iid, {"direction": "in"})
+    assert (got["kind"], got["direction"], got["summary"]) == (kind, "in", "Made-up test entry.")
+    assert contact(blair, RORY)["last_connection_at"] == AT
+    got = patch(blair, iid, {"direction": "out", "summary": "Sent the price sheet."})
+    assert (got["direction"], got["summary"]) == ("out", "Sent the price sheet.")
+    assert contact(blair, RORY)["last_connection_at"] is None
+
+
+def test_editing_only_the_words_keeps_the_direction(bd_seeded, bd_as_user):
+    blair = bd_as_user(BLAIR)
+    iid = log(blair, RORY, "email", direction="in")["interaction"]["id"]
+    assert patch(blair, iid, {"summary": "Asked for a price."})["direction"] == "in"
+    assert contact(blair, RORY)["last_connection_at"] == AT
+
+
+def test_a_kind_change_keeps_they_sent_it_where_the_new_kind_has_a_direction(bd_seeded, bd_as_user):
+    """Their email turned into their text stays theirs; turned into a note it has no direction and
+    no longer counts; a direction sent with a meeting, hosted event or note is left off."""
+    blair = bd_as_user(BLAIR)
+    iid = log(blair, RORY, "email", direction="in")["interaction"]["id"]
+    assert patch(blair, iid, {"kind": "sms"})["direction"] == "in"
+    assert contact(blair, RORY)["last_connection_at"] == AT
+    assert patch(blair, iid, {"kind": "note", "direction": "in"})["direction"] is None
+    assert contact(blair, RORY)["last_connection_at"] is None
+    assert patch(blair, iid, {"kind": "email", "direction": "in"})["direction"] == "in"
+    assert contact(blair, RORY)["last_connection_at"] == AT
+
+
+@pytest.mark.parametrize("kind, outcome", [("call", "answered"), ("call", "no_answer"), ("voicemail", None)])
+def test_a_direction_sent_for_a_call_or_voicemail_is_left_off(bd_seeded, bd_as_user, kind, outcome):
+    """Calls are unchanged (#867): "They sent it" is for an email or text. A call or voicemail Blair
+    logged, PATCHed with direction "in", stays his (out) and moves nothing."""
+    blair = bd_as_user(BLAIR)
+    iid = log(blair, RORY, kind, outcome)["interaction"]["id"]
+    before = contact(blair, RORY)["last_connection_at"]
+    got = patch(blair, iid, {"direction": "in", "summary": "Still mine."})
+    assert (got["kind"], got["direction"], got["summary"]) == (kind, "out", "Still mine.")
+    assert contact(blair, RORY)["last_connection_at"] == before
+
+
+def test_a_bad_direction_is_400_and_changes_nothing(bd_seeded, bd_as_user):
+    blair = bd_as_user(BLAIR)
+    iid = log(blair, RORY, "email", direction="in")["interaction"]["id"]
+    r = blair.patch("/api/bd/interactions/%d" % iid, json={"direction": "sideways"})
+    assert r.status_code == 400, r.text
+    assert r.json()["fields"] == {"direction": "Use in or out."}
+    assert contact(blair, RORY)["last_connection_at"] == AT
+
+
+@pytest.mark.parametrize("who, status", [(BLAIR, 403), (CASEY, 403), (DEVON, 403), (EMERY, 200), (AVERY, 200)])
+def test_only_the_person_who_logged_it_or_an_admin_changes_the_direction(bd_seeded, bd_as_user, who, status):
+    """Avery's email to Dana: another salesperson (Blair), the assistant and the manager may not
+    make it Dana's; Avery and a BD admin may."""
+    iid = log(bd_as_user(AVERY), DANA, "email")["interaction"]["id"]
+    r = bd_as_user(who).patch("/api/bd/interactions/%d" % iid, json={"direction": "in"})
+    assert r.status_code == status, r.text
+    assert contact(bd_as_user(AVERY), DANA)["last_connection_at"] == (AT if status == 200 else DANA_TALK)
 
 
 # ── a company row is the latest across its people ────────────────────────────────────────────

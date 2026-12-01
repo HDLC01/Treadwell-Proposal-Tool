@@ -242,7 +242,7 @@ What the proposal tool knows about BD accounts that the old BD CRM has no place 
 _Avoid_: Backup, leftover data
 
 **Logged entry**:
-A call, voicemail, meeting, hosted event, email, text or note in a BD contact's history. The person who logged it can change its words; a BD admin can change or delete any.
+A call, voicemail, meeting, hosted event, email, text or note in a BD contact's history. An email or text is logged as "I sent it" (the default) or "They sent it"; only one they sent moves their Last connection, and the history says which ("Email from Dana", "Email to Dana"). The person who logged it can change its words, and who sent an email or text; a BD admin can change or delete any.
 _Avoid_: Activity, interaction (the API's word for it), log
 
 **Archived contact**:

@@ -10,7 +10,8 @@ Who:
     GET    any signed-in role
     POST   salesperson, admin; an assistant may log notes only ("Assistants can add notes only.")
     PATCH  the user who logged it, or an admin ("Only the person who logged this can change it.");
-           an assistant cannot turn her note into another kind
+           an assistant cannot turn her note into another kind. `direction` is "I sent it" (out)
+           or "They sent it" (in) for an email or text (#867); on any other kind it is left off
     DELETE admin
 
 One Call click, one call (#846): a call the person logs from the after-a-call sheet after the Call
@@ -171,6 +172,8 @@ def patch_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth
             if user.get("role") == "assistant" and kind != "note":
                 raise errors.forbidden(ASSISTANT_NOTES_ONLY)
             changes["kind"], changes["outcome"] = kind, outcome
+        if "direction" in body:
+            changes["direction"] = _direction(body["direction"])
         if "occurred_at" in body:
             changes["occurred_at"] = _occurred_at(body["occurred_at"])
         if "duration_s" in body:

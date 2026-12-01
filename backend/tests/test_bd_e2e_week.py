@@ -289,7 +289,7 @@ def test_names_open_the_contact_page_and_so_does_the_menu(page_as, expect):
     expect(pg.locator("#wk-next .wk-next-open")).to_have_text("Open Hal Brecken")
     pg.locator('#wk-rest [data-task="%d"] .wk-co-head [data-act="more"]' % DANA).click()
     acts = menu_acts(pg)
-    assert acts == ["snooze", "log-meeting", "nrp", "done", "open"], acts
+    assert acts == ["snooze", "log-meeting", "log-message", "nrp", "done", "open"], acts
     assert pg.locator(".menu a").get_attribute("href") == "/bd/contact.html?id=%d&from=week" % DANA_C
     pg.locator(".menu a").click()
     pg.wait_for_url(re.compile(r".*/bd/contact\.html\?id=%d&from=week$" % DANA_C))
@@ -379,6 +379,24 @@ def test_changing_a_calls_outcome_after_a_touch_saves(page_as, expect):
     expect(pg.locator('#wk-done [data-task="%d"] .wk-outcome' % DANA)).to_have_text("No answer · Wed, Nov 4")
     # Swapping the suggested step is the part not built yet: said, and the outcome stays saved.
     expect(sheet(pg).locator(".call-bar-err")).to_have_text(NOT_BUILT)
+
+
+def test_changing_a_saved_call_offers_no_email_or_text(page_as, expect):
+    """A saved call changes into another call outcome or a meeting, never an email or text (#867
+    review): a PATCH never opens or closes the row, and a logged email or text leaves it open."""
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    call(node(pg, DANA))
+    sh = sheet(pg)
+    expect(sh.locator('[data-act="msg-mode"]')).to_have_text("It was an email or text")
+    sh.locator('[data-outcome="answered"]').click()
+    expect(sh.locator("[data-saved]")).to_contain_text("Talked")
+    sh.locator('[data-act="change-outcome"]').click()
+    expect(sh.locator('[data-act="meeting-mode"]')).to_have_text("It was a meeting")
+    assert sh.locator('[data-act="msg-mode"]').count() == 0
+    sh.locator('[data-act="meeting-mode"]').click()
+    expect(sh.locator('[data-act="meeting-mode"]')).to_have_text("Back to call outcomes")
+    assert sh.locator('[data-act="msg-mode"]').count() == 0
 
 
 def test_a_voicemail_offers_a_follow_up_whose_draft_is_not_built_yet(page_as, expect):
@@ -1245,7 +1263,7 @@ def test_not_the_right_person_flags_that_person_and_the_row_stays_open(env, page
     row.locator('[data-act="toggle"]').click()
     row.locator('[data-person="%d"] [data-act="more"]' % sue).click()
     acts = menu_acts(pg)
-    assert acts == ["log-meeting", "nrp", "open"], acts
+    assert acts == ["log-meeting", "log-message", "nrp", "open"], acts
     pg.locator('.menu [data-act="nrp"]').click()
     expect(sheet(pg).locator('[data-field="nrp"]')).to_be_visible()
     sheet(pg).locator('[data-act="rec-confirm"]').click()
@@ -1882,3 +1900,55 @@ def test_a_text_from_anyone_at_the_company_moves_its_last_connection_and_one_we_
     expect(pg.locator("#wk-next .wk-next-conn")).to_have_text("Last connection Nov 3, 2026")
     expect(pg.locator("#wk-next .wk-next-side")).to_contain_text("Thu, Aug 20")
     expect(node(pg, DANA).locator(".wk-co-conn")).to_have_text("Last connection Oct 20, 2026")
+
+
+# ── They sent it (#867): logging an email or text from a row ─────────────────────────────────────
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_a_reply_logged_from_a_row_as_they_sent_it_moves_the_rows_last_connection(page_as, expect, viewport):
+    """Dana's row (last connection her Oct 20 call). Avery logs the text she sent Dana today from the
+    row's More menu, "I sent it" (the default): "Saved as Text to Dana.", the row still reads Oct 20.
+    Then Dana's email reply, "They sent it": the row reads today, and stays open (an email or text is
+    not a call, so the row is not done)."""
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    if viewport is PHONE:
+        node(pg, DANA).locator('[data-act="toggle"]').click()       # a phone's row opens for its menu
+    choose(pg, node(pg, DANA), "log-message")
+    sh = sheet(pg)
+    expect(sh.locator("#call-title")).to_have_text("Email or text")
+    expect(sh.locator('[data-act="msg-dir"][data-dir="out"]')).to_have_attribute("aria-pressed", "true")
+    sh.locator('[data-outcome="sms"]').click()
+    expect(sh.locator("[data-saved]")).to_contain_text("Saved as Text to Dana.")
+    sh.locator('[data-act="rec-confirm"]').click()
+    expect(sh).to_be_hidden()
+    expect(node(pg, DANA).locator(".wk-co-conn")).to_have_text("Last connection Oct 20, 2026")
+
+    choose(pg, node(pg, DANA), "log-message")
+    sh.locator('[data-act="msg-dir"][data-dir="in"]').click()
+    sh.locator('[data-outcome="email"]').click()
+    expect(sh.locator("[data-saved]")).to_contain_text("Saved as Email from Dana.")
+    sh.locator('[data-act="rec-confirm"]').click()
+    expect(sh).to_be_hidden()
+    expect(node(pg, DANA).locator(".wk-co-conn")).to_have_text("Last connection Nov 4, 2026")
+    assert [r["status"] for r in week_json(pg)["rows"] if r["id"] == DANA] == ["open"]
+    assert focus_is_on_the_page(pg)
+    settled(pg)
+    assert sideways(pg) <= 1
+
+
+def test_back_to_call_outcomes_from_the_email_or_text_tiles(page_as, expect):
+    """The call sheet offers "It was an email or text" beside "It was a meeting"; Back to call outcomes
+    gives the call tiles back, and nothing is saved until a tile is picked."""
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    call(node(pg, DANA))
+    sh = sheet(pg)
+    sh.locator('[data-act="msg-mode"]').click()
+    assert sh.locator("[data-outcome]").evaluate_all("els => els.map(e => e.dataset.outcome)") == ["email", "sms"]
+    expect(sh.locator('[data-act="msg-mode"]')).to_have_text("Back to call outcomes")
+    sh.locator('[data-act="msg-mode"]').click()
+    assert sh.locator("[data-outcome]").evaluate_all("els => els.map(e => e.dataset.outcome)") == [
+        "answered", "voicemail", "no_answer", "wrong"]
+    expect(sh.locator('[data-act="msg-mode"]')).to_be_focused()
+    sh.locator('[data-act="close"]').click()
+    expect(toasts(pg)).to_contain_text("Nothing saved.")

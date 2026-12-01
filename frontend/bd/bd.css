@@ -975,7 +975,9 @@
 .bd-app .call-tiles .call-tile { align-items: center; justify-content: center; text-align: center; }
 .bd-app .call-err { margin-top: 10px; }
 .bd-app .call-when { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 16px; margin: 4px 0 16px; }
-.bd-app .call-links { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.bd-app .call-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 12px; }
+/* "Who sent it?" above the Email and Text tiles (#867) */
+.bd-app .call-dir { margin-bottom: 16px; }
 .bd-app .call-regrid { margin-bottom: 20px; }
 .bd-app .call-saved { align-items: center; margin-bottom: 20px; }
 .bd-app .call-saved .tw-ico { margin-top: 0; flex: none; }
@@ -1350,6 +1352,7 @@
 .bd-app .cd-tl-act .tw-ico { width: 14px; height: 14px; }
 .bd-app .cd-tl-del { color: var(--bd-danger); }
 .bd-app .cd-tl-edit { margin-top: 6px; }
+.bd-app .cd-tl-dir { margin-top: 6px; }
 .bd-app .cd-tl-edit .textarea { min-height: 80px; }
 .bd-app .cd-tl-edit .cd-actions { margin-top: 2px; }
 .bd-app .cd-empty-line { margin-top: 6px; font-size: 13px; line-height: 1.45; color: var(--bd-ink-2); }
