@@ -1073,8 +1073,14 @@ and its other people are untouched; its people count and last live talk are work
 people who are left. An upload's integration event stays, no longer pointing at a call (it holds no
 word of the call). One audit row is logged, kind `contact_deleted`, with no contact: detail
 `"<who> deleted <name> (<company>) on <Mon D, YYYY>"` (the Central date) and data
-`{ "contact_id", "company_id" }`. Nothing else about the person is kept, and nothing is logged with their
-name. Archive stays the reversible choice.
+`{ "contact_id", "company_id", "call_intents" }` (`call_intents`: the ids of their Call clicks not used
+yet). Nothing else about the person is kept, and nothing is logged with their name. As that line holds
+their id, the audit rows that carried them only by id (`interaction_deleted`, `next_step_set_by_ai`:
+any event with no contact whose `data.contact_id` is theirs) go too, and a `duplicate_cleared` line on
+someone else's timeline that named them keeps its event with the detail `"Was flagged with a contact
+who was later deleted"` and no `data.duplicate_of`. A recording uploaded later for one of those unused
+Call clicks is dropped (`POST /api/bd/recorder/calls` answers `result` `ignored`). A company merge that
+moved them can still be undone. Archive stays the reversible choice.
 
 A salesperson who does not own the contact (or a contact with no owner) is 403
 `"You can delete only your own contacts."`; the assistant and the manager are 403 at the door. An
@@ -1306,7 +1312,8 @@ Prairie Ridge Builders LLC now has 3 people.").
 
 `{id}` is the merge's `id`. Every merge can be undone, with no time limit, by anyone who may merge. It
 moves back exactly the people that merge moved, restores the survivor's name if the merge changed it,
-and clears the mark; anyone added to the survivor since stays there. `{ "ok": true, "undone": { "id",
+and clears the mark; anyone added to the survivor since stays there, and anyone it moved who was
+deleted for good since (#853) is simply not there to move back. `{ "ok": true, "undone": { "id",
 "account": { "id", "name" }, "into": { "id", "name" }, "people" } }`, and one `company_merge_undone` event
 `{ "merge_id", "company_id", "into", "people" }`. Refused, changing nothing: 404 `"That merge does not
 exist."`; 409 `"This merge is already undone."` (a second press, and so too once the account was merged
@@ -1712,7 +1719,10 @@ or "not available" said later in a back-and-forth is part of the talk), and a pe
 { "ok": true, "result": "interaction_created", "duplicate": false, "outcome": "answered", "interaction_id": 1102, "unmatched_call_id": null }
 ```
 
-`result`: `interaction_created` | `interaction_updated` (joined to the person's own log) | `unmatched`.
+`result`: `interaction_created` | `interaction_updated` (joined to the person's own log) | `unmatched` |
+`ignored` (the intent was a Call click, not used yet, on a contact deleted for good since, #853: the
+call is dropped, with no unknown call and no words kept; the integration event keeps its result, so a
+resend answers the same).
 
 ### The call summary (#848; no route)
 

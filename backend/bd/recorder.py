@@ -324,6 +324,14 @@ def _own_log(conn, contact_id, user_id, clicked_at):
         (contact_id, user_id, clicked_at, clicked_at - BEFORE_CLICK)).fetchone()
 
 
+def _of_a_deleted_contact(conn, intent_id) -> bool:
+    """Was this a Call click, not used yet, on a contact since deleted for good? The delete's one audit
+    line keeps those clicks' ids (ids only) in data.call_intents."""
+    return conn.execute("select 1 from events where kind = 'contact_deleted'"
+                        " and data->'call_intents' @> jsonb_build_array(%s::bigint) limit 1",
+                        (intent_id,)).fetchone() is not None
+
+
 def file_upload(conn, person: dict, up: dict) -> dict:
     """File one checked upload (see the router's _upload for its keys) in the caller's transaction.
     Idempotent on (PROVIDER, event_key(person, the recorder's call id)) through integration_events:
@@ -352,6 +360,12 @@ def file_upload(conn, person: dict, up: dict) -> dict:
         named = conn.execute("select * from call_intents where id = %s and user_id = %s for update",
                              (up["intent_id"], person["id"])).fetchone()
         intent = named if named is not None and named["used_at"] is None else None
+    if named is None and up["intent_id"] is not None and _of_a_deleted_contact(conn, up["intent_id"]):
+        # The Call click was on a contact deleted for good since (#853): the call is theirs, and
+        # nothing about them is kept, so it is dropped rather than kept as an unknown call.
+        conn.execute("update integration_events set result = 'ignored' where provider = %s and event_id = %s",
+                     (PROVIDER, key))
+        return _answer("ignored", False, outcome)
     contact = None
     if intent is not None:
         contact = conn.execute("select id, name from contacts where id = %s for update",

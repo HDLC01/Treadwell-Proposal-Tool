@@ -516,6 +516,7 @@ def archive_contact(id: str, body: Any = Body(None),
 # ── delete for good (#853) ────────────────────────────────────────────────────────────────────
 ONLY_YOUR_OWN = "You can delete only your own contacts."
 DELETED = "contact_deleted"
+CLEARED_WITH_SOMEONE_DELETED = "Was flagged with a contact who was later deleted"
 
 
 def _audit_day(d) -> str:
@@ -533,7 +534,14 @@ def delete_contact(id: str, user: dict = Depends(auth.require_role("salesperson"
     out from the people at it whenever they are read, so nothing is stored to recompute. An upload's
     integration event stays with its call link nulled by the schema: it holds no word of the call and
     keeps a resend from being filed again. One audit line stays, with no contact (the contact is gone):
-    "<who> deleted <name> (<company>) on <date>". Archive is the reversible choice."""
+    "<who> deleted <name> (<company>) on <date>". Archive is the reversible choice.
+
+    That line names them beside their id, so nothing else may lead back to them by id or name: the
+    audit rows that carry them only in data.contact_id (a call deleted earlier, a next step the call
+    summary set) go too, and a "Not a duplicate" line on someone else's timeline keeps its event but
+    loses their name and id. The line keeps the ids (ids only) of their Call clicks not used yet, so a
+    recording of one that arrives later is dropped (recorder.file_upload) instead of being kept as an
+    unknown call with their words."""
     cid = paging.path_id(id, CONTACT_NOT_FOUND)
     today = bizdate.today_central()
     with db.connect() as conn:
@@ -548,12 +556,17 @@ def delete_contact(id: str, user: dict = Depends(auth.require_role("salesperson"
         if not auth.may_delete_contact(user, row["owner_id"]):
             raise errors.forbidden(ONLY_YOUR_OWN)
         calls = "(select id from interactions where contact_id = %(c)s)"
-        p = {"c": cid}
+        p = {"c": cid, "cs": str(cid), "cleared": CLEARED_WITH_SOMEONE_DELETED}
+        unused = [r["id"] for r in conn.execute(
+            "select id from call_intents where contact_id = %(c)s and used_at is null order by id", p).fetchall()]
         conn.execute("delete from unmatched_calls where attached_interaction_id in " + calls, p)
         conn.execute("delete from followup_drafts where contact_id = %(c)s", p)
         conn.execute("delete from ai_recommendations where contact_id = %(c)s", p)
         conn.execute("delete from tasks where contact_id = %(c)s", p)
         conn.execute("delete from events where contact_id = %(c)s", p)
+        conn.execute("delete from events where contact_id is null and data->>'contact_id' = %(cs)s", p)
+        conn.execute("update events set detail = %(cleared)s, data = data - 'duplicate_of'"
+                     " where kind = 'duplicate_cleared' and data->>'duplicate_of' = %(cs)s", p)
         conn.execute("delete from call_intents where contact_id = %(c)s", p)
         conn.execute("delete from interactions where contact_id = %(c)s", p)
         conn.execute("update contacts set duplicate_of = null, duplicate_reason = null where duplicate_of = %(c)s", p)
@@ -561,5 +574,5 @@ def delete_contact(id: str, user: dict = Depends(auth.require_role("salesperson"
         log_event(conn, DELETED, actor=user, contact_id=None,
                   detail="%s deleted %s (%s) on %s" % (user.get("name") or "Someone", row["name"],
                                                        row["company_name"], _audit_day(today)),
-                  data={"contact_id": cid, "company_id": row["company_id"]})
+                  data={"contact_id": cid, "company_id": row["company_id"], "call_intents": unused})
     return {"ok": True, "deleted": cid}

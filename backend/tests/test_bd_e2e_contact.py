@@ -725,9 +725,14 @@ def test_delete_for_good_sits_next_to_archive_for_the_owner_and_the_admins(page_
     expect(btn).to_have_count(1 if shown else 0)
     if shown:
         expect(btn).to_have_text("Delete for good")
-        archive = pg.locator('.cd-side .cd-leave [data-act="archive"]')
-        expect(archive).to_be_visible()
-        a, d = archive.bounding_box(), btn.bounding_box()
+        expect(pg.locator('.cd-side .cd-leave [data-act="archive"]')).to_be_visible()
+        # The side column shifts while "Others at the company" loads: wait for it, then read both
+        # buttons in the same frame so no layout change can fall between the two readings.
+        expect(pg.locator(".cd-side .cd-skel-line")).to_have_count(0)
+        a, d = pg.evaluate("""() => ['archive', 'delete'].map(function (act) {
+            var r = document.querySelector('.cd-side .cd-leave [data-act="' + act + '"]').getBoundingClientRect();
+            return {x: r.x, y: r.y};
+        })""")
         assert abs(a["y"] - d["y"]) <= 2 and d["x"] > a["x"], "beside Archive, on one line: %r %r" % (a, d)
 
 

@@ -455,6 +455,18 @@ def test_an_offline_call_is_sent_once_when_back_online(rig):
     assert "sent" in rig.c.status().last_call
 
 
+def test_a_call_on_a_contact_deleted_meanwhile_says_it_was_not_kept(rig):
+    """The CRM drops a recording whose contact was deleted for good after the Call click (#853)."""
+    rig.api.intent = DANA
+    rig.api.result = "ignored"
+    rig.step()
+    rig.run(10, TALKING)
+    rig.run(5, QUIET)
+    rig.run(120, QUIET)
+    assert len(rig.api.uploads) == 1
+    assert rig.c.status().last_call.endswith(": not kept, the contact was deleted"), rig.c.status().last_call
+
+
 def test_nothing_is_sent_while_a_call_is_being_recorded(rig):
     rig.api.upload_error = OFFLINE
     rig.api.intent = DANA

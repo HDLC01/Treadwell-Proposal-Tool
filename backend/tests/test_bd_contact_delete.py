@@ -19,14 +19,24 @@ at Prairie Ridge Builders LLC, company 10) has two logged calls (101, 102), the 
 Avery's list, the pending suggestion 401, and D. Whitlow (33, Blair's) is flagged as her possible
 duplicate. The tests add a recorded call and the rest by SQL. Everything is made up: example.com
 emails, 555-01xx phones.
+
+What else the delete reaches (the #853 review):
+  * The id-only audit rows about her (a call of hers an admin deleted earlier, a next step the call
+    summary set) go too: the delete's own line names her with her id, so they would lead back to her.
+  * A "Not a duplicate" line on someone else's timeline that named her keeps the event, not her name.
+  * A company merge that moved her can still be undone; the people still at the survivor go back.
+  * A recording that arrives for one of her unused Call clicks after the delete is dropped, not kept
+    as an unknown call with her words.
 """
 from __future__ import annotations
 
+import datetime as dt
 import logging
 
 import pytest
 
 from bd import auth as bd_auth
+from bd import bizdate
 
 AVERY, BLAIR, CASEY, DEVON, EMERY, FRANKIE = 1, 2, 3, 4, 5, 6
 DANA, RORY, LENA, SAM, WES, DUPE = 21, 22, 27, 28, 32, 33
@@ -73,7 +83,23 @@ def give_dana_a_recorded_call(db):
     db.execute("insert into bd.followup_drafts (contact_id, interaction_id, channel, to_address, body, source)"
                " values (%s, 102, 'sms', '+19135550101', 'Sorry we missed you.', 'fallback')", (DANA,))
     db.execute("insert into bd.events (kind, actor_id, contact_id) values ('confirmed', %s, %s)", (AVERY, DANA))
+    # The two audit rows that carry her only by id, as interactions.py and call_summary.py write them,
+    # and one about somebody else that stays.
+    db.execute("insert into bd.events (kind, actor_id, contact_id, data) values ('interaction_deleted', %s, null,"
+               " jsonb_build_object('interaction_id', 990, 'contact_id', %s, 'kind', 'call',"
+               " 'occurred_at', '2026-10-01T10:00:00-05:00'))", (EMERY, DANA))
+    db.execute("insert into bd.events (kind, actor_id, contact_id, data) values ('next_step_set_by_ai', null, null,"
+               " jsonb_build_object('contact_id', %s, 'interaction_id', %s, 'recommendation_id', 401,"
+               " 'due_date', '2026-11-09'))", (DANA, iid))
+    db.execute("insert into bd.events (kind, actor_id, contact_id, data) values ('interaction_deleted', %s, null,"
+               " jsonb_build_object('interaction_id', 991, 'contact_id', %s, 'kind', 'note',"
+               " 'occurred_at', '2026-10-02T10:00:00-05:00'))", (EMERY, RORY))
     return iid
+
+
+def id_only_rows(db, cid):
+    return count(db, "bd.events where contact_id is null and kind <> 'contact_deleted'"
+                     " and data->>'contact_id' = %s", (str(cid),))
 
 
 def ids_of(body):
@@ -108,7 +134,7 @@ def snapshot_others(db, cid):
         "drafts": "select * from bd.followup_drafts where contact_id <> %(c)s order by id",
         "intents": "select * from bd.call_intents where contact_id <> %(c)s order by id",
         "events": "select * from bd.events where contact_id is distinct from %(c)s and kind <> 'contact_deleted'"
-                  " order by id",
+                  " and (contact_id is not null or data->>'contact_id' is distinct from %(c)s::text) order by id",
         "unmatched": "select * from bd.unmatched_calls where status <> 'attached' order by id",
     }
     out = {}
@@ -126,7 +152,10 @@ def snapshot_others(db, cid):
 def test_the_owner_deletes_a_contact_and_everything_that_was_only_theirs(bd_seeded, bd_as_user, bd_db, caplog):
     iid = give_dana_a_recorded_call(bd_db)
     before = snapshot_others(bd_db, DANA)
-    events_before = count(bd_db, "bd.events where contact_id is distinct from %s", (DANA,))
+    assert id_only_rows(bd_db, DANA) == 2
+    events_before = count(bd_db, "bd.events where contact_id is distinct from %s", (DANA,)) - 2
+    unused = bd_db.execute("select id from bd.call_intents where contact_id = %s and used_at is null",
+                           (DANA,)).fetchone()["id"]
     caplog.set_level(logging.DEBUG)
 
     r = bd_as_user(AVERY).delete(url(DANA))
@@ -140,6 +169,7 @@ def test_the_owner_deletes_a_contact_and_everything_that_was_only_theirs(bd_seed
     assert count(bd_db, "bd.ai_recommendations where contact_id = %s", (DANA,)) == 0  # 401 and the AI one
     assert count(bd_db, "bd.followup_drafts where contact_id = %s", (DANA,)) == 0
     assert count(bd_db, "bd.events where contact_id = %s", (DANA,)) == 0
+    assert id_only_rows(bd_db, DANA) == 0                                            # the audit rows by id
     assert count(bd_db, "bd.unmatched_calls where external_id = 'QX-853'") == 0       # its words were hers
     # The upload's receipt stays (it holds no word of the call and keeps a resend from being filed
     # again), no longer pointing at a call.
@@ -159,7 +189,9 @@ def test_the_owner_deletes_a_contact_and_everything_that_was_only_theirs(bd_seed
     assert [dict(x) for x in line] == [{
         "kind": "contact_deleted", "actor_id": AVERY, "contact_id": None,
         "detail": "Avery Quill deleted Dana Whitlow (Prairie Ridge Builders LLC) on Nov 4, 2026",
-        "data": {"contact_id": DANA, "company_id": PRAIRIE}}]
+        "data": {"contact_id": DANA, "company_id": PRAIRIE, "call_intents": [unused]}}]
+    assert count(bd_db, "bd.events where kind <> 'contact_deleted' and (detail ~* 'Dana|Whitlow'"
+                        " or data::text ~* 'Dana|Whitlow')") == 0
     # Nothing logged names her or how to reach her.
     for word in ("Dana", "Whitlow", "555-0101", "5550101", "prairieridge"):
         assert word not in caplog.text, word
@@ -208,6 +240,85 @@ def test_an_archived_contact_can_be_deleted_for_good(bd_seeded, bd_as_user, bd_d
     assert bd_as_user(AVERY).delete(url(DANA)).status_code == 200
     assert count(bd_db, "bd.contacts where id = %s", (DANA,)) == 0
     assert count(bd_db, "bd.events where kind = 'contact_deleted'") == 1
+
+
+def test_a_not_a_duplicate_line_on_someone_else_keeps_the_event_but_not_her_name(bd_seeded, bd_as_user, bd_db):
+    """D. Whitlow (33) was marked "not a duplicate" of Dana before she was deleted: D. Whitlow's timeline
+    keeps the event, and neither its words nor its data lead back to her."""
+    r = bd_as_user(CASEY).patch(url(DUPE), json={"duplicate_of": None})
+    assert r.status_code == 200, r.text
+    q = "select id, detail, data from bd.events where kind = 'duplicate_cleared' and contact_id = %s"
+    was = bd_db.execute(q, (DUPE,)).fetchone()
+    assert (was["detail"], was["data"]) == ("Was flagged with Dana Whitlow", {"duplicate_of": DANA})
+    assert bd_as_user(AVERY).delete(url(DANA)).status_code == 200
+    now = bd_db.execute(q, (DUPE,)).fetchone()
+    assert (now["id"], now["detail"], now["data"]) == (was["id"], "Was flagged with a contact who was later deleted",
+                                                       {})
+    assert count(bd_db, "bd.events where kind <> 'contact_deleted' and (detail ~* 'Dana|Whitlow'"
+                        " or data::text ~* 'Dana|Whitlow')") == 0
+    timeline = bd_as_user(EMERY).get(url(DUPE) + "/interactions")
+    assert timeline.status_code == 200, timeline.text
+    assert "Dana" not in timeline.text and "deleted" in timeline.text, timeline.text
+
+
+def test_a_company_merge_that_moved_them_can_still_be_undone(bd_seeded, bd_as_user, bd_db):
+    """Prairie Ridge Builders LLC (10) is merged into Prairie Ridge Builders, Inc. (11) with Dana and a
+    made-up Nell Brandt; Dana is then deleted. Undo still works and Nell goes back to 10."""
+    nell = bd_db.execute("insert into bd.contacts (company_id, name, owner_id, category) values (%s,"
+                         " 'Nell Brandt', %s, 'bd') returning id", (PRAIRIE, AVERY)).fetchone()["id"]
+    casey = bd_as_user(CASEY)
+    r = casey.post("/api/bd/contacts/accounts/%d/merge" % PRAIRIE, json={"into": 11, "name_from": 11})
+    assert r.status_code == 200, r.text
+    mid = r.json()["merge"]["id"]
+    assert bd_as_user(AVERY).delete(url(DANA)).status_code == 200
+    r = casey.post("/api/bd/contacts/accounts/merges/%d/undo" % mid, json={})
+    assert r.status_code == 200, r.text
+    assert bd_db.execute("select company_id from bd.contacts where id = %s", (nell,)).fetchone() == \
+        {"company_id": PRAIRIE}
+    assert bd_db.execute("select merged_into from bd.companies where id = %s", (PRAIRIE,)).fetchone() == \
+        {"merged_into": None}
+
+
+# ── a recording that arrives after the delete ─────────────────────────────────────────────────────
+def _recording(call_id, intent_id):
+    """A finished recording, as the Windows recorder sends it (made-up words)."""
+    now = bizdate.now_central().replace(microsecond=0)
+    return {"recorder_call_id": call_id, "intent_id": intent_id,
+            "started_at": (now - dt.timedelta(seconds=100)).isoformat(),
+            "ended_at": (now - dt.timedelta(seconds=5)).isoformat(),
+            "segments": [{"speaker": "me", "start": 0.5, "end": 3.0, "text": "Hi Dana, it's Avery at Treadwell."},
+                         {"speaker": "them", "start": 3.2, "end": 9.0, "text": "Oh hi Avery. Call me later."}],
+            "speech_seconds": {"me": 12.0, "them": 31.6}}
+
+
+def test_a_recording_of_their_call_that_arrives_after_the_delete_is_not_kept(bd_seeded, bd_as_user, bd_client,
+                                                                             bd_db):
+    """Avery clicks Call on Dana, deletes Dana, then the recorder (which sends after the call ends, or
+    later when it was offline) uploads that call. It is dropped: no unknown call, no transcript."""
+    made = bd_as_user(FRANKIE).post("/api/bd/admin/recorder-keys", json={"user_id": AVERY, "label": "Test PC"})
+    assert made.status_code == 200, made.text
+    auth = {"Authorization": "Bearer " + made.json()["key"]}
+    r = bd_as_user(AVERY).post(url(DANA) + "/call-intents", json={"phone": "913-555-0101"})
+    assert r.status_code == 200, r.text
+    intent = r.json()["call_intent"]["id"]
+    assert bd_as_user(AVERY).delete(url(DANA)).status_code == 200
+    unmatched = count(bd_db, "bd.unmatched_calls")
+
+    for again in (False, True):                               # a resend answers the same
+        r = bd_client.post("/api/bd/recorder/calls", headers=auth, json=_recording("PC1-853", intent))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert (body["result"], body["duplicate"], body["interaction_id"], body["unmatched_call_id"]) == \
+            ("ignored", again, None, None), body
+    assert count(bd_db, "bd.unmatched_calls") == unmatched
+    assert count(bd_db, "bd.interactions where provider = 'treadwell-recorder'") == 0
+    ev = bd_db.execute("select result, interaction_id, payload::text as p from bd.integration_events"
+                       " where provider = 'treadwell-recorder'").fetchone()
+    assert (ev["result"], ev["interaction_id"]) == ("ignored", None)
+    assert "Dana" not in ev["p"] and "Call me" not in ev["p"]
+    # An intent the CRM never had still lands in the unknown calls, as before.
+    r = bd_client.post("/api/bd/recorder/calls", headers=auth, json=_recording("PC1-854", intent + 1000))
+    assert r.json()["result"] == "unmatched", r.text
 
 
 # ── who ───────────────────────────────────────────────────────────────────────────────────────────

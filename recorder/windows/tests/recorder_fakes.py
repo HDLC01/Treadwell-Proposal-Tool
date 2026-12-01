@@ -44,6 +44,7 @@ class Api:
         self.person = {"id": 1, "name": "Avery Quill"}
         self.poll_error: Exception | None = None
         self.upload_error: Exception | None = None
+        self.result = "interaction_created"
         self.polls = 0
         self.uploads: list[dict] = []
         self.filed: dict[str, dict] = {}
@@ -59,7 +60,7 @@ class Api:
             raise self.upload_error
         self.uploads.append(body)
         dup = body["recorder_call_id"] in self.filed
-        answer = {"ok": True, "result": "interaction_created", "duplicate": dup, "outcome": "answered",
+        answer = {"ok": True, "result": self.result, "duplicate": dup, "outcome": "answered",
                   "interaction_id": 1102, "unmatched_call_id": None}
         self.filed.setdefault(body["recorder_call_id"], body)
         return answer

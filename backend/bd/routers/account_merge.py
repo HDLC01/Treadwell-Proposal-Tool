@@ -174,9 +174,12 @@ def undo_merge(merge_id: str = Path(alias="id"), body: Any = Body(None),
             raise errors.conflict(ALREADY_UNDONE)
         ids = [int(i) for i in data.get("contacts") or [] if _body_id(i) is not None]
         # Lock the people it moved before looking at them, so a company change at the same moment is
-        # either seen here or waits until Undo is done.
-        at_survivor = conn.execute("select count(*) as n from (select id from contacts where id = any(%s)"
-                                   " and company_id = %s order by id for update) x", (ids, into_id)).fetchone()["n"]
+        # either seen here or waits until Undo is done. Someone deleted for good since (#853) is not
+        # there to go back and does not block Undo; someone who moved company does.
+        left = conn.execute("select id, company_id from contacts where id = any(%s) order by id for update",
+                            (ids,)).fetchall()
+        ids = [r["id"] for r in left]
+        at_survivor = sum(1 for r in left if r["company_id"] == into_id)
         renamed = data.get("name_after") != data.get("name_before")
         if (loser["merged_into"] != into_id or loser["merged_at"] != ev["at"] or at_survivor != len(ids)
                 or (renamed and into["name"] != data.get("name_after"))):

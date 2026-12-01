@@ -433,7 +433,10 @@ class Controller:
                 a = r.answer or {}
                 where = "unmatched calls" if a.get("result") == "unmatched" else "the contact"
                 log.info("call %s sent: %s%s", r.call_id, a.get("result"), " (again)" if a.get("duplicate") else "")
-                self._swap_last_call("sent to %s (%s)" % (where, a.get("outcome") or "filed"))
+                if a.get("result") == "ignored":          # the contact was deleted for good meanwhile
+                    self._swap_last_call("not kept, the contact was deleted")
+                else:
+                    self._swap_last_call("sent to %s (%s)" % (where, a.get("outcome") or "filed"))
             elif r.state == "rejected":
                 log.warning("call %s was refused by the CRM and set aside: %s", r.call_id, r.message)
                 self._swap_last_call("not sent: %s" % r.message)
