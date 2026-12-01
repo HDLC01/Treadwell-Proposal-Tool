@@ -6,7 +6,7 @@ The CRM's side, with the person's BD sign-in:
     POST  /api/bd/admin/recorder-keys                   admin; only the super admin makes one
     POST  /api/bd/admin/recorder-keys/{id}/turn-off     admin; only the super admin turns one off
     POST  /api/bd/contacts/{id}/call-intents            salesperson, admin: a Call click
-    GET   /api/bd/me/recorder                           any BD role: is my recorder on?
+    GET   /api/bd/me/recorder                           any BD role: is my recorder on, and on which computer?
 
 The recorder's side, with a recorder key ("Authorization: Bearer <key>") and no Google sign-in. These
 two exact paths are the only ones the tool's gate opens for it (main._AUTH_PUBLIC_PATHS lists
@@ -72,7 +72,9 @@ WHEN_HINT = "Use a date and time (ISO 8601)."
 def recorder_person(request: Request) -> dict:
     """The person a recorder key acts as (their bd.users row, with `key_id`). 401 without a key, with
     an unknown one or a turned-off one; 403 when that person's BD login is off. Every good request
-    marks the key as seen: the heartbeat. The key is never logged."""
+    marks the key as seen: the heartbeat. It also keeps the computer's name when the request carries
+    one rec.computer_name() accepts (#852); a missing or bad name keeps the old one and never fails
+    the request. Neither the key nor the name is ever logged."""
     key = rec.key_from_header(request.headers.get("authorization"))
     if key is None:
         raise errors.unauthenticated(NO_KEY)
@@ -89,7 +91,8 @@ def recorder_person(request: Request) -> dict:
             raise errors.unauthenticated(KEY_OFF)
         if not row["active"]:
             raise errors.forbidden(auth.TURNED_OFF)
-        conn.execute("update recorder_keys set last_seen_at = bd_now() where id = %s", (row["key_id"],))
+        conn.execute("update recorder_keys set last_seen_at = bd_now(), computer_name = coalesce(%s, computer_name)"
+                     " where id = %s", (rec.computer_name(request.headers.get(rec.COMPUTER_HEADER)), row["key_id"]))
     return dict(row)
 
 
@@ -99,8 +102,7 @@ def list_keys(request: Request, me: dict = Depends(ADMIN_ONLY)):
     limit, offset = page_or_400(request.query_params)
     with db.connect() as conn:
         total = conn.execute("select count(*)::integer as n from recorder_keys").fetchone()["n"]
-        rows = conn.execute(serialize.RECORDER_KEY_SELECT + " order by k.id limit %s offset %s",
-                            (limit, offset)).fetchall()
+        rows = rec.key_rows(conn, " order by k.id limit %s offset %s", (limit, offset))
     return {"ok": True, "items": [serialize.recorder_key(r) for r in rows], "total": total}
 
 
@@ -133,7 +135,7 @@ def make_key(body: Any = Body(None), me: dict = Depends(ADMIN_ONLY)):
             "insert into recorder_keys (user_id, label, key_hash, hint, created_by) values (%s, %s, %s, %s, %s)"
             " returning id", (person["id"], label, rec.hash_key(key), rec.key_hint(key), me["id"])).fetchone()["id"]
         log_event(conn, "recorder_key_made", me, data={"recorder_key_id": kid, "user_id": person["id"]})
-        row = conn.execute(serialize.RECORDER_KEY_SELECT + " where k.id = %s", (kid,)).fetchone()
+        row = rec.key_rows(conn, " where k.id = %s", (kid,))[0]
     log.info("recorder key %s made for user %s", kid, person["id"])
     return {"ok": True, "key": key, "recorder_key": serialize.recorder_key(row)}
 
@@ -151,7 +153,7 @@ def turn_off_key(key_id: str = Path(alias="id"), me: dict = Depends(ADMIN_ONLY))
             conn.execute("update recorder_keys set turned_off_at = greatest(bd_now(), created_at), turned_off_by = %s"
                          " where id = %s", (me["id"], kid))
             log_event(conn, "recorder_key_turned_off", me, data={"recorder_key_id": kid})
-        out = conn.execute(serialize.RECORDER_KEY_SELECT + " where k.id = %s", (kid,)).fetchone()
+        out = rec.key_rows(conn, " where k.id = %s", (kid,))[0]
     return {"ok": True, "recorder_key": serialize.recorder_key(out)}
 
 

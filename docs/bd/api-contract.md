@@ -1538,11 +1538,23 @@ for a new one."`; a key whose person's BD login is off 403 `"Your BD login is tu
 good request marks the key as seen: the recorder's **heartbeat**. Nothing logs a key or a word of a
 call.
 
+**The computer's name (#852).** The recorder may name its computer on either route with
+`X-Recorder-Computer: <name>` (the Windows recorder sends Windows' computer name on every request).
+The CRM keeps the latest name per key when it is 1 to **64 plain printable characters** (ASCII, after
+trimming); a missing, longer or unprintable name is ignored, keeps the name already kept, and never
+fails the request. The name is never logged. It is what the BD header's recorder chip and BD Admin's
+Call recorders list show.
+
 RecorderKey (never the key or its hash; `hint` is its first characters, to tell keys apart):
 
 ```json
-{ "id": 3, "user": { "id": 1, "name": "Avery Quill" }, "label": "Avery's office PC", "hint": "twrec_Q2xk", "active": true, "created_at": "2026-11-04T09:00:00-06:00", "last_seen_at": "2026-11-04T10:05:12-06:00", "turned_off_at": null }
+{ "id": 3, "user": { "id": 1, "name": "Avery Quill" }, "label": "Avery's office PC", "hint": "twrec_Q2xk", "active": true, "created_at": "2026-11-04T09:00:00-06:00", "last_seen_at": "2026-11-04T10:05:12-06:00", "turned_off_at": null, "status": "connected", "computer_name": "AVERY-PC" }
 ```
+
+`status` (#852) is how its recorder is doing: `connected` (seen in the last 30 seconds),
+`not_running` (seen before, not lately: installed, not running), `never_connected` (never seen: not
+installed yet) or `turned_off` (the key is off, whenever it was last seen). `computer_name` is the
+latest name its recorder reported (`X-Recorder-Computer`), or `null` when it never sent one.
 
 CallIntent:
 
@@ -1568,7 +1580,7 @@ its SHA-256 is stored, so it can never be shown again (make a new one and turn t
 ```
 
 ```json
-{ "ok": true, "key": "twrec_Q2xkM3VtYmVyLXRoaXMtaXMtbWFkZS11cC1rZXktdGV4dA", "recorder_key": { "id": 3, "user": { "id": 1, "name": "Avery Quill" }, "label": "Avery's office PC", "hint": "twrec_Q2xk", "active": true, "created_at": "2026-11-04T09:00:00-06:00", "last_seen_at": null, "turned_off_at": null } }
+{ "ok": true, "key": "twrec_Q2xkM3VtYmVyLXRoaXMtaXMtbWFkZS11cC1rZXktdGV4dA", "recorder_key": { "id": 3, "user": { "id": 1, "name": "Avery Quill" }, "label": "Avery's office PC", "hint": "twrec_Q2xk", "active": true, "created_at": "2026-11-04T09:00:00-06:00", "last_seen_at": null, "turned_off_at": null, "status": "never_connected", "computer_name": null } }
 ```
 
 #### `POST /api/bd/admin/recorder-keys/{id}/turn-off` (admin; only the super admin turns one off)
@@ -1585,19 +1597,29 @@ most 40 characters; without it, the contact's own). An unknown contact is 404. T
 person's recorder state too, so the page can warn at once.
 
 ```json
-{ "ok": true, "call_intent": { "id": 41, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "phone": "913-555-0101", "created_at": "2026-11-04T10:05:00-06:00" }, "recorder": { "state": "off", "last_seen_at": "2026-11-04T09:12:40-06:00" } }
+{ "ok": true, "call_intent": { "id": 41, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "phone": "913-555-0101", "created_at": "2026-11-04T10:05:00-06:00" }, "recorder": { "state": "off", "last_seen_at": "2026-11-04T09:12:40-06:00", "computer_names": ["AVERY-PC"] } }
 ```
 
 #### `GET /api/bd/me/recorder` (any BD role)
 
-Is the signed-in person's recorder running? `state` is `none` (no key that is on: nothing to warn
-about), `on` (one of their keys was seen in the last 30 seconds) or `off` (the Call button shows
-"Recorder is off: this call won't be recorded"; the call still dials). The pages read it when they
-start, every 20 seconds while the tab is shown and the person has a key, when the tab is shown again,
+Is the signed-in person's recorder running, and on which computer? `state` is `none` (no key that is
+on: nothing to warn about), `on` (one of their keys was seen in the last 30 seconds) or `off` (the Call
+button shows "Recorder is off: this call won't be recorded"; the call still dials). `last_seen_at` is
+when one of their keys that is on was last seen (`null` when none ever was). `computer_names` (#852):
+when `on`, the names of the computers it runs on (their keys seen in the last 30 seconds), latest
+first; when `off`, the name of the newest key's computer that reported one (a key whose recorder
+never sent a name is skipped); `[]` when `none` or when no recorder of theirs ever sent a name. The pages read it when they start, every 20 seconds while the tab is shown
+and the person has a key (on a page with the recorder chip, also while the state is `none`, so a key
+made and a recorder set up while the page is open turn the chip green), when the tab is shown again,
 and in every Call click's answer.
 
+The BD header's **recorder chip** (#852, every BD page, for a person with `can.send`) is drawn from
+it: **Recorder connected** (`on`), **Recorder not connected** (`off`, with "last seen <date, time>" or
+"never connected") or **Recorder not set up** (`none`). Clicking it says what to do, naming the
+computer when one is known.
+
 ```json
-{ "ok": true, "recorder": { "state": "on", "last_seen_at": "2026-11-04T10:05:12-06:00" } }
+{ "ok": true, "recorder": { "state": "on", "last_seen_at": "2026-11-04T10:05:12-06:00", "computer_names": ["AVERY-PC"] } }
 ```
 
 #### `GET /api/bd/recorder/intent` (recorder key; no sign-in)

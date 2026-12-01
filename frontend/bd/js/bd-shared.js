@@ -66,6 +66,14 @@
       day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
   }
 
+  /** "Nov 4, 10:05 AM": fmtBizDateTime without the year and the time zone, for a tight space. */
+  function fmtBizDateTimeShort(v) {
+    var d = toDate(v);
+    if (!d) return "";
+    return d.toLocaleString("en-US", { timeZone: BIZ_TZ, month: "short", day: "numeric",
+      hour: "numeric", minute: "2-digit" });
+  }
+
   /** "10:05 AM". */
   function fmtBizTime(v) {
     var d = toDate(v);
@@ -1136,17 +1144,141 @@
   // ("none") is never warned. The state is read when the page starts, every REC_POLL_MS while the tab
   // is shown (so a recorder that stops while the page stays open is warned about before the next Call
   // click, with no reload or focus), when the person comes back to the tab, and from every intent's
-  // answer. A person with no key (or whose state was never read) is not asked again on the timer. Nothing here ever stops a call.
+  // answer. On a page with the chip the timer runs in every state read, "none" included, so a key made
+  // and a recorder set up while the page is open turn the chip green. On a page without it, a person
+  // with no key (or whose state was never read) is not asked again on the timer. Nothing here ever
+  // stops a call.
+  //
+  // THE RECORDER CHIP (#852). Every BD page puts a chip in the tool's top bar, left of the bell, for a
+  // signed-in person who calls (/api/bd/me `can.send`): "Recorder connected" (green), "Recorder not
+  // connected" (red, with "last seen <date, time>" or "never connected") or "Recorder not set up"
+  // (grey). Clicking it says what to do (recorderView: the words, a pure function), naming the
+  // computer the recorder reported when one is known. It is drawn from the same state as the warning,
+  // read the same way (recorderWatch), so a recorder's check-in turns it green with no reload.
   var REC_OFF = "Recorder is off: this call won't be recorded";
   var REC_POLL_MS = 20000;
   var recState = null;
+  var recInfo = null;
   var recTimer = null;
+  var recWatching = false;
+  var recChip = false;          // the chip is up: the timer also runs while the state is "none"
 
   function recorderShow(rec) {
-    recState = rec && rec.state ? rec.state : recState;
+    if (rec && rec.state) { recState = rec.state; recInfo = rec; }
     Array.prototype.forEach.call(document.querySelectorAll("[data-rec-off]"), function (n) {
       n.hidden = recState !== "off";
     });
+    recorderChipShow();
+  }
+
+  /** "A", "A and B", "A, B and C". */
+  function andList(items) {
+    if (items.length < 3) return items.join(" and ");
+    return items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
+  }
+
+  /** The chip's words for a recorder state ({state, last_seen_at, computer_names}): {cls, label,
+   *  sub, sub_short, help}. `sub_short` is `sub` as a phone shows it (no year, no time zone); `help`
+   *  is the sentences shown when the chip is clicked. Pure (no DOM, no clock). */
+  function recorderView(rec) {
+    var r = rec || {};
+    var names = (Array.isArray(r.computer_names) ? r.computer_names : []).filter(function (n) {
+      return typeof n === "string" && n;
+    });
+    var where = andList(names);
+    if (r.state === "on") {
+      return { cls: "is-on", label: "Recorder connected", sub: "", sub_short: "",
+        help: ["The Call recorder is running on " + (where || "your PC") +
+               ". Calls you start here with a Call button are recorded."] };
+    }
+    if (r.state === "off" && r.last_seen_at) {
+      var when = fmtBizDateTime(r.last_seen_at);
+      return { cls: "is-off", label: "Recorder not connected", sub: "last seen " + when,
+        sub_short: "last seen " + fmtBizDateTimeShort(r.last_seen_at),
+        help: ["Last checked in " + when + (where ? " on " + where : "") + ".",
+               "Start it on that PC: double-click Start Call Recorder, or sign out of Windows and back in."] };
+    }
+    if (r.state === "off") {
+      return { cls: "is-off", label: "Recorder not connected", sub: "never connected", sub_short: "never connected",
+        help: ["Your recorder has never connected. Install the Call recorder on this PC and paste your " +
+               "recorder key into its settings."] };
+    }
+    return { cls: "is-none", label: "Recorder not set up", sub: "", sub_short: "",
+      help: ["You don't have a recorder key yet. Ask the super admin for one, then install the Call recorder on this PC.",
+             "Calls still dial and the after-a-call box still opens."] };
+  }
+
+  /** The chip and its help, redrawn from the last state read; hidden until one has been read. */
+  function recorderChipShow() {
+    var btn = document.getElementById("bd-rec-chip");
+    var pop = document.getElementById("bd-rec-pop");
+    if (!btn || !pop || !recInfo) return;
+    var v = recorderView(recInfo);
+    btn.className = "bd-rec-chip " + v.cls;
+    // The full "last seen" on a wide screen, the short one on a phone (bd.css shows one of the two).
+    btn.innerHTML = '<span class="bd-rec-dot" aria-hidden="true"></span><span class="bd-rec-chip-text">' +
+      '<span class="bd-rec-chip-label">' + esc(v.label) + "</span>" +
+      (v.sub ? '<span class="sr-only">, </span><span class="bd-rec-chip-sub">' + esc(v.sub) + "</span>" +
+       '<span class="bd-rec-chip-sub bd-rec-chip-short">' + esc(v.sub_short) + "</span>" : "") + "</span>";
+    btn.hidden = false;
+    pop.innerHTML = '<p class="bd-rec-pop-title">' + esc(v.label) + "</p>" +
+      v.help.map(function (t) { return "<p>" + esc(t) + "</p>"; }).join("");
+  }
+
+  function recorderPopOpen(open) {
+    var btn = document.getElementById("bd-rec-chip");
+    var pop = document.getElementById("bd-rec-pop");
+    if (!btn || !pop) return;
+    pop.hidden = !open;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  /** Puts the chip in the tool's top bar, left of the bell (or the wizard header's right side). False
+   *  when the page has no top bar. Its help opens on a click and closes on a click anywhere else, a
+   *  second click on the chip, or Escape (focus back on the chip). */
+  function recorderChipMount() {
+    if (document.getElementById("bd-rec")) return true;
+    var bar = document.getElementById("tw-topbar") || document.querySelector(".tw-hdr-right");
+    if (!bar) return false;
+    var wrap = document.createElement("div");
+    wrap.className = "bd-rec";
+    wrap.id = "bd-rec";
+    wrap.innerHTML = '<button type="button" class="bd-rec-chip" id="bd-rec-chip" aria-expanded="false"' +
+      ' aria-controls="bd-rec-pop" hidden></button>' +
+      '<div class="bd-rec-pop" id="bd-rec-pop" role="dialog" aria-label="Call recorder" hidden></div>';
+    var bell = document.getElementById("tw-bell");
+    bar.insertBefore(wrap, bell && bell.parentNode === bar ? bell : null);
+    var btn = document.getElementById("bd-rec-chip");
+    btn.addEventListener("click", function () {
+      recorderPopOpen(document.getElementById("bd-rec-pop").hidden);
+    });
+    document.addEventListener("click", function (e) {
+      if (!wrap.contains(e.target)) recorderPopOpen(false);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || document.getElementById("bd-rec-pop").hidden) return;
+      recorderPopOpen(false);
+      btn.focus();
+    });
+    recorderChipShow();
+    return true;
+  }
+
+  /** Every BD page: once the tool's shell is up (TWAuth.ready: the top bar is drawn) and /api/bd/me
+   *  says this person calls, the chip goes up and the state is watched. Nothing without a document
+   *  (node) or the tool's sign-in (a page that is refused never settles TWAuth.ready). */
+  function recorderBoot() {
+    if (typeof document === "undefined") return;
+    var A = window.TWAuth;
+    if (!A || !A.ready || typeof A.bdMe !== "function") return;
+    Promise.resolve(A.ready).then(function () { return A.bdMe(); }).then(function (res) {
+      var me = res && res.body;
+      if (!me || !me.ok || !me.can || !me.can.send) return;
+      if (!recorderChipMount()) return;              // no top bar, no chip: a page's own warning still watches
+      recChip = true;
+      if (recWatching) recorderNext();               // a page's own watch may have stopped the timer at "none"
+      else recorderWatch();
+    }).catch(function () { /* no chip when the shell or /api/bd/me fails */ });
   }
 
   /** The warning, as markup, shown only while the recorder is off; recorderShow keeps it current. */
@@ -1160,19 +1292,24 @@
       function () { /* no warning when the state cannot be read */ });
   }
 
-  /** The next read, REC_POLL_MS on: only while the tab is shown and the person is known to have a
-   *  recorder key (a state of on or off has been read; none, or nothing read yet, stops it). */
+  /** The next read, REC_POLL_MS on: only while the tab is shown, and either the person is known to
+   *  have a recorder key (a state of on or off has been read) or the chip is up and "none" was read
+   *  (the chip is watched while a recorder is being set up). Nothing read yet stops it. */
   function recorderNext() {
     clearTimeout(recTimer);
     recTimer = null;
-    if (document.visibilityState === "hidden" || (recState !== "on" && recState !== "off")) return;
+    if (document.visibilityState === "hidden") return;
+    if (recState !== "on" && recState !== "off" && !(recChip && recState === "none")) return;
     recTimer = setTimeout(function () { recorderLoad().then(recorderNext); }, REC_POLL_MS);
   }
 
   /** Starts reading the state for a person who calls: now, on a timer while the tab is shown, and
    *  each time the tab is shown again (visibilitychange; a window focus that comes with it adds
-   *  nothing). A hidden tab stops the timer. */
+   *  nothing). A hidden tab stops the timer. Once per page: the chip (recorderBoot) and a page's own
+   *  call both start it, and the second call changes nothing. */
   function recorderWatch() {
+    if (recWatching) return;
+    recWatching = true;
     recorderLoad().then(recorderNext);
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "visible") recorderLoad().then(recorderNext);
@@ -1364,6 +1501,8 @@
     dismissCall: dismissCall,
     importWorkbook: importWorkbook,
     recorder: { OFF: REC_OFF, noteHTML: recorderNoteHTML, watch: recorderWatch, called: recorderCalled,
-                show: recorderShow, state: function () { return recState; } },
+                show: recorderShow, state: function () { return recState; }, view: recorderView },
   };
+
+  recorderBoot();
 })();

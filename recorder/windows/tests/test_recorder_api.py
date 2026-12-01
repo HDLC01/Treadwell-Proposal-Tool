@@ -58,6 +58,43 @@ def test_the_poll_sends_the_key_as_a_bearer_and_reads_the_answer(server):
     assert h["User-Agent"].startswith("TreadwellCallRecorder/")
 
 
+# ── the computer's name on every check-in (#852) ─────────────────────────────────────────────────
+def test_every_check_in_names_this_computer(server, monkeypatch):
+    monkeypatch.setenv("COMPUTERNAME", "AVERY-PC")
+    Handler.answers[("GET", "/api/bd/recorder/intent")] = (200, {"ok": True, "call_intent": None})
+    Handler.answers[("POST", "/api/bd/recorder/calls")] = (200, {"ok": True, "result": "unmatched"})
+    client = api.CrmClient(server, KEY)
+    client.poll_intent()
+    client.upload_call({"recorder_call_id": "x"})
+    assert [h["headers"].get("X-Recorder-Computer") for h in Handler.seen] == ["AVERY-PC", "AVERY-PC"]
+    assert "AVERY-PC" not in repr(client)
+
+
+@pytest.mark.parametrize("raw", [None, "", "   ", "\x01\x02"])
+def test_without_a_usable_name_no_name_is_sent_and_the_check_in_still_goes(server, monkeypatch, raw):
+    if raw is None:
+        monkeypatch.delenv("COMPUTERNAME", raising=False)
+    else:
+        monkeypatch.setenv("COMPUTERNAME", raw)
+    Handler.answers[("GET", "/api/bd/recorder/intent")] = (200, {"ok": True, "call_intent": None})
+    assert api.CrmClient(server, KEY).poll_intent() == {"ok": True, "call_intent": None}
+    assert "X-Recorder-Computer" not in Handler.seen[0]["headers"]
+
+
+@pytest.mark.parametrize("raw,name", [
+    ("AVERY-PC", "AVERY-PC"),
+    ("  AVERY-PC  ", "AVERY-PC"),
+    ("x" * 64, "x" * 64),                                # the CRM's longest
+    ("x" * 65, None),                                    # too long: not sent, the CRM keeps the last good name
+    ("PC\r\nX-Other: 1", None),                          # no line break can reach a header
+    ("Caf\u00e9\tPC", None),                             # not plain printable ASCII: not sent, never mangled
+    ("B\u00dcRO-PC", None),                              # not sent as "BRO-PC"
+    ("\x01", None), ("", None), (None, None), (42, None),
+])
+def test_the_name_is_cleaned_before_it_is_sent(raw, name):
+    assert api.computer_name(raw) == name
+
+
 def test_the_upload_posts_json_in_utf8(server):
     Handler.answers[("POST", "/api/bd/recorder/calls")] = (200, {"ok": True, "result": "unmatched"})
     body = {"recorder_call_id": "x", "segments": [{"speaker": "them", "text": "Señor Ruiz, café"}]}

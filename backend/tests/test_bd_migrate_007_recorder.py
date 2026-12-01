@@ -6,6 +6,7 @@ there is kept as it was. All data is made up (555-01xx numbers, example.com addr
 """
 from __future__ import annotations
 
+import re
 import shutil
 
 import psycopg
@@ -23,13 +24,20 @@ def fresh_db(bd_admin):
         yield url
 
 
-def _before_007(url, tmp_path):
-    older = tmp_path / "older"
-    older.mkdir()
+def _folder(tmp_path, name, keep):
+    """The migrations folder with only the numbered files `keep` lets in (grants.sql always)."""
+    out = tmp_path / name
+    out.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if not path.name.startswith("007_"):
-            shutil.copy(path, older / path.name)
-    _bd_db.migrate(url, directory=older)
+        if not re.match(r"[0-9]{3}_", path.name) or keep(path.name):
+            shutil.copy(path, out / path.name)
+    return out
+
+
+def _before_007(url, tmp_path):
+    """The folder as it was before 007 (a later file, like 009's change to recorder_keys, needs 007)."""
+    _bd_db.migrate(url, directory=_folder(tmp_path, "older", lambda n: n < FILE[:4]))
+    return _folder(tmp_path, "through_007", lambda n: n <= FILE)
 
 
 def _everything(conn):
@@ -40,7 +48,7 @@ def _everything(conn):
 
 
 def test_007_adds_the_recorder_tables_and_keeps_every_row(fresh_db, tmp_path):
-    _before_007(fresh_db, tmp_path)
+    through_007 = _before_007(fresh_db, tmp_path)
     with _bd_db.connect(fresh_db) as conn:
         uid = conn.execute("insert into bd.users (email, name, role) values"
                            " ('avery.quill@example.com', 'Avery Quill', 'salesperson') returning id").fetchone()[0]
@@ -54,7 +62,7 @@ def test_007_adds_the_recorder_tables_and_keeps_every_row(fresh_db, tmp_path):
         before = _everything(conn)
         assert conn.execute("select to_regclass('bd.recorder_keys'), to_regclass('bd.call_intents')").fetchone() == (None, None)
 
-    assert _bd_db.migrate(fresh_db) == [FILE]
+    assert _bd_db.migrate(fresh_db, directory=through_007) == [FILE]
 
     with _bd_db.connect(fresh_db) as conn:
         assert _everything(conn) == before
@@ -65,7 +73,7 @@ def test_007_adds_the_recorder_tables_and_keeps_every_row(fresh_db, tmp_path):
         iid = conn.execute("insert into bd.call_intents (user_id, contact_id, phone) values"
                            " (%s, %s, '913-555-0101') returning id", (uid, cid)).fetchone()[0]
         assert kid == 1 and iid == 1
-    assert _bd_db.migrate(fresh_db) == []                  # applied once
+    assert _bd_db.migrate(fresh_db, directory=through_007) == []          # applied once
 
 
 @pytest.mark.parametrize("statement", [

@@ -405,7 +405,7 @@ def test_the_super_admin_makes_a_key_sees_it_once_and_turns_it_off(env, page_as,
     pg.reload()
     pg.locator("#ad-s-recorders .ad-rec").wait_for(timeout=15000)
     assert pg.locator("#ad-rec-key").count() == 0 and key not in pg.content()
-    expect(pg.locator("#ad-s-recorders .ad-rec")).to_contain_text("Not seen yet")
+    expect(pg.locator("#ad-s-recorders .ad-rec")).to_contain_text("Never connected: not installed yet")
     pg.locator('#ad-s-recorders [data-key-off]').click()
     dlg = pg.locator(".dialog.is-open")
     expect(dlg).to_contain_text("Turn off the key for Avery's test PC?")

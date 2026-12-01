@@ -301,6 +301,10 @@ _Avoid_: Call click (in talk about the rules), dial request
 What one person's Call recorder signs in with. Only the super admin makes one, on the BD Admin page, where it is shown once, and only the super admin turns one off. It lets the recorder send that person's calls and nothing else.
 _Avoid_: Token, password, API key
 
+**Recorder status**:
+How a person's Call recorder is doing, shown in a chip at the top of every BD page for the person who calls: **Recorder connected** (it checked in within about 30 seconds), **Recorder not connected** (they have a Recorder key but it has not checked in lately; it says when it was last seen, or "never connected") or **Recorder not set up** (they have no Recorder key that is on). Clicking the chip says what to do and names the computer it runs on or last checked in from. BD Admin shows each Recorder key's status: Connected, Installed, not running (last seen ...), Never connected: not installed yet, or Turned off, with the computer's name. The recorder reports that name on each check-in; the CRM keeps only a short, printable one and never logs it.
+_Avoid_: recorder online, heartbeat (that is how it checks in, not what the person sees)
+
 **Recorded call**:
 A call the Call recorder sent in, filed on the contact its Call intent named, with its transcript (who said what, in order) and its length. How it went is decided from the other person's opening words: the other person talked (a live talk), a voicemail, or no answer; a person can change it, and what they pick in the after-a-call box wins. One Call click is one call: if the salesperson also logs that call in the after-a-call box, before or after the recording arrives, the two become one entry and one touch. One with no usable Call intent becomes an Unmatched call, which says who recorded it and how it went. No audio is ever kept.
 _Avoid_: Recording (no audio is kept), call log

@@ -25,6 +25,8 @@ minute or two later.
    - `"recorder_key"`: the key you copied, e.g. `"twrec_..."`
 4. Look for the round **T** icon by the clock (it may sit under the `^` arrow). Within a few
    seconds it turns **green**. Hover over it: it says "Connected as" and your name.
+5. In the CRM, the chip at the top of every BD page turns green: **Recorder connected**. Click it to
+   see the name of the PC it runs on.
 
 The first start also downloads the speech model (about 500 MB). It needs the internet once.
 
@@ -38,6 +40,21 @@ Click **Call** on This Week or on a contact. Talk. Hang up. Nothing else.
 | Red | Recording a call. |
 | Amber | Turning a call into words or sending it, or calls waiting to be sent. |
 | Grey | Not connected: offline, not set up, or the key was turned off. The CRM shows "Recorder is off" next to the Call button. |
+
+### What the CRM shows
+
+The chip at the top of every BD page says how your recorder is doing:
+
+| Chip | Means |
+|---|---|
+| **Recorder connected** (green) | The recorder on one of your PCs checked in within the last 30 seconds. Calls you start with a Call button are recorded. |
+| **Recorder not connected** (red) | You have a key, but no recorder checked in lately. It says when it was last seen, or "never connected". Start it with `Start Call Recorder.bat`, or sign out of Windows and back in on that PC. Never connected: install it on this PC and paste the key. |
+| **Recorder not set up** (grey) | You have no recorder key. Ask the super admin for one. Calls still dial and the after-a-call box still opens. |
+
+Click the chip for what to do. BD Admin lists every key as **Connected**, **Installed, not running**
+(with when it was last seen), **Never connected: not installed yet** or **Turned off**, with the
+name of the PC its recorder last reported. The recorder sends that name (Windows' computer name) on
+every check-in; it is never written to a log.
 
 Click the icon to see what it is doing and how your last call went. The menu has:
 
@@ -129,7 +146,7 @@ If this folder moves, double-click `Install Call Recorder.bat` again.
 | `machine.py` | The state machine: idle, recording, transcribing, uploading. Poll (the heartbeat) all the time, start on a fresh intent, decide when the call ended. | no |
 | `payload.py` | The upload body, the CRM's limits, Whisper's hints. | no |
 | `outbox.py` | The on-disk queue with backoff, and the recordings waiting for words. | no |
-| `api.py` | The two recorder routes over HTTPS. | no |
+| `api.py` | The two recorder routes over HTTPS, with this PC's name on each (`X-Recorder-Computer`, #852). | no |
 | `config.py`, `logs.py`, `startup.py` | Settings, the log that hides keys, the Startup shortcut. | no |
 | `audio.py` | Capture (from the proven test app): WASAPI loopback + microphone, restart on device change, the call program check. | yes |
 | `transcribe.py` | faster-whisper "small", int8 on the CPU. | yes |

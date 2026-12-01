@@ -32,7 +32,7 @@ Objects and the functions that make them:
     Candidate          candidate(row)                CANDIDATE_SELECT row
     Import             import_record(row)            IMPORT_SELECT row
     (unmatched call)   unmatched_call(row)           UNMATCHED_SELECT row
-    RecorderKey        recorder_key(row)             RECORDER_KEY_SELECT row (never the key or its hash)
+    RecorderKey        recorder_key(row)             recorder.key_rows row (never the key or its hash)
     CallIntent         call_intent(row)              CALL_INTENT_SELECT row
     Settings           appsettings.load(conn)        (already the contract's object)
 
@@ -549,15 +549,11 @@ def unmatched_call(row: Row) -> dict:
 
 
 # ── the Call recorder (#846) ─────────────────────────────────────────────────────────────────
-RECORDER_KEY_SELECT = (
-    "select k.id, k.user_id, u.name as user_name, k.label, k.hint, k.created_at, k.last_seen_at,"
-    " k.turned_off_at from recorder_keys k join users u on u.id = k.user_id"
-)
-
-
 def recorder_key(row: Row) -> dict:
-    """A recorder key as the BD Admin page lists it: whose, which computer, seen when. Never the key
-    (shown once, when it is made) and never its hash."""
+    """A recorder key as the BD Admin page lists it: whose, which computer, seen when, and how it is
+    doing (`status`, decided by bd/recorder.py's key_status, with the `computer_name` its recorder
+    last reported). A row of recorder.key_rows. Never the key (shown once, when it is made) and
+    never its hash."""
     return {
         "id": row["id"],
         "user": user_ref(row["user_id"], row["user_name"]),
@@ -567,6 +563,8 @@ def recorder_key(row: Row) -> dict:
         "created_at": ts(row["created_at"]),
         "last_seen_at": ts(row["last_seen_at"]),
         "turned_off_at": ts(row["turned_off_at"]),
+        "status": row["status"],
+        "computer_name": row.get("computer_name"),
     }
 
 
