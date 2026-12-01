@@ -42,7 +42,7 @@ from __future__ import annotations
 import datetime as _dt
 import re
 
-from . import bizdate, company_facts, serialize
+from . import bizdate, company_facts, serialize, weekly
 from .events import actor_id
 
 KINDS = ("call", "voicemail", "meeting", "email", "sms", "note", "hosted")
@@ -254,8 +254,6 @@ def settle_maintenance_tasks(conn, contact_id, done_at, kind, today=None) -> lis
     week is next week, #866). A backdated or future-dated entry that leaves the contact due closes
     nothing (the pin stays, as the due state says). Any owner's list: one contact has one pin.
     Returns the closed tasks rows, earliest week first (this week's before a later week's), then task id."""
-    from . import weekly
-
     if kind not in MAINTENANCE_CLOSE_KINDS:
         return []
     ws = bizdate.week_start(today or bizdate.today_central())
