@@ -787,7 +787,7 @@
     var toggle = o.preview ? '<span class="wk-co-toggle is-static">' + main + "</span>"
       : '<button type="button" class="wk-co-toggle" data-act="toggle" id="wk-t-' + esc(r.id) + '" aria-expanded="' + opened +
         '" aria-controls="wk-p-' + esc(r.id) + '">' + main + BD.coChevHTML() + "</button>";
-    return '<li class="list-row wk-row wk-co' + (opened ? " is-open" : "") + (two ? " wk-row-two" : "") + (noPhone ? " wk-row-nophone" : "") +
+    return '<li class="list-row wk-row wk-co' + (maint ? " wk-maint" : "") + (opened ? " is-open" : "") + (two ? " wk-row-two" : "") + (noPhone ? " wk-row-nophone" : "") +
       (S.canAct && !o.preview ? "" : " is-readonly") + '"' + hook + ">" +
       '<div class="wk-co-head">' + toggle +
       '<span class="wk-reason">' + reasonHTML(reason) + "</span>" +
@@ -842,7 +842,7 @@
         others.map(function (p) { return personHTML(r, p); }).join("") + "</div></div>" : "";
     // tabindex -1: the banner's Show can move focus here (and a redraw puts it back by its id).
     return '<section class="wk-next-sec" id="wk-next" tabindex="-1" aria-labelledby="wk-next-name">' +
-      '<article class="card wk-next" data-task="' + esc(r.id) + '" data-status="open" data-company="' + esc(r.company && r.company.id) + '">' +
+      '<article class="card wk-next' + (maint ? " wk-maint" : "") + '" data-task="' + esc(r.id) + '" data-status="open" data-company="' + esc(r.company && r.company.id) + '">' +
       '<div class="wk-next-main">' +
       '<div class="wk-next-top"><p class="wk-next-label">Next up</p><span class="wk-next-kind-top">' + kind + "</span></div>" +
       '<div class="wk-next-who">' + BD.avatarHTML(c.name || "", "lg") +

@@ -917,7 +917,7 @@ def test_a_maintenance_contact_shows_due_now_then_the_next_due_date(page_as, exp
     pill = card.locator(".pill")
     expect(pill).to_have_count(1)
     expect(pill).to_have_text("Due now")
-    assert "pill-warn" in pill.get_attribute("class")
+    assert "pill-warn" in pill.get_attribute("class")              # the cadence card's Due now stays amber
     expect(card.locator("p.cd-cad-sub")).to_have_text("No follow-up logged yet. " + MAINT_RULE)
     expect(card.locator('[data-act="cadence"]')).to_have_text("Change live talks a year")
     pg.evaluate("() => document.querySelector('[data-act=\"mail-out\"]').addEventListener('click', e => e.preventDefault())")

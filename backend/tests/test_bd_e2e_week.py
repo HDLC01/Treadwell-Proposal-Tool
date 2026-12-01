@@ -733,6 +733,27 @@ def test_a_due_maintenance_contact_is_next_up_with_no_take_off(page_as, expect):
     assert "snooze" in acts and "done" in acts, "a BD task keeps both: %r" % acts
 
 
+def test_maintenance_accounts_are_light_green_and_bd_accounts_are_not(env, page_as, expect):
+    """Hanz (2026-12-02): maintenance accounts on This Week wear a light green ground (and a green
+    "Maintenance · due" pill), so they stand apart from the BD accounts."""
+    nora_elsewhere(env)
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    green = "rgb(232, 244, 236)"                                      # --bd-ok-bg
+    card = pg.locator("#wk-next .wk-next")                            # Hal, a due maintenance contact
+    expect(card).to_have_class(re.compile(r"\bwk-maint\b"))
+    assert card.evaluate("e => getComputedStyle(e).backgroundColor") == green
+    pg.locator("#ten-more-btn").click()                               # pins Nora's Osage row under Due now
+    due = pg.locator("#wk-due [data-task]").first
+    expect(due).to_have_class(re.compile(r"\bwk-maint\b"))
+    assert due.evaluate("e => getComputedStyle(e).backgroundColor") == green
+    pill = due.locator(".pill", has_text="Maintenance · due")
+    expect(pill).to_have_class(re.compile(r"\bpill-ok\b"))
+    bd = node(pg, DANA)                                               # a BD row: no green
+    expect(bd).not_to_have_class(re.compile(r"\bwk-maint\b"))
+    assert bd.evaluate("e => getComputedStyle(e).backgroundColor") != green
+
+
 def test_a_maintenance_task_cannot_be_taken_off_even_when_forced(page_as, expect):
     """The page never offers them; forced, the server refuses both with one sentence while the contact
     is due, and the task stays open and pinned. A BD task through the same call still closes. The
