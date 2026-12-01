@@ -1,5 +1,5 @@
 """The Likely duplicate accounts rule (#811, #802 Q21, Q36): which BD accounts may be one company.
-Shared by its two readers; the Contacts page shows its pairs under the Possible duplicates filter.
+Shared by its two readers; BD's Admin page shows its pairs in "Same account?" (on Contacts until 2026-12-02).
 
     from bd import account_pairs_service as pairs
     found = pairs.likely_pairs(conn)          # [(cleaned name, a row, b row)], a.id < b.id

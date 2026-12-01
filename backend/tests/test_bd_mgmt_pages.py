@@ -7,8 +7,10 @@ and what the person may do from its `can`, never from a role name. The `can` map
 bd/auth.py can(), so the page and the server's map are tested together; what each role should get is
 written out by hand from BD's role checks:
 
-  Admin       admin, super admin  People, settings, the phone status, unmatched calls, imports
-              assistant           unmatched calls and imports only (nothing admin-only is asked for)
+  Admin       admin, super admin  People, settings, the phone status, unmatched calls, imports, and the
+                                  likely duplicate accounts ("Same account?", can.merge_companies)
+              assistant           unmatched calls, imports and the likely duplicate accounts only
+                                  (nothing admin-only is asked for)
               salesperson,        "Admin isn't part of your BD role." and no request: BD's page gate is
               manager             admin_area (#810: the salesperson's import is back on Contacts)
   Review      every BD role       GET /api/bd/review/candidates?status=all (503 "not built yet" today)
@@ -42,7 +44,8 @@ ADMIN_IDS = ["ad-note", "ad-navbar", "ad-nav", "ad-s-users", "ad-s-friday", "ad-
              "ad-s-imports", "ad-users", "ad-friday", "ad-rules", "ad-lists", "ad-phone", "ad-imports", "ad-h-phone",
              "ad-phone-status", "ad-add-jump", "ad-import", "ad-import-file", "ad-attach", "ad-attach-q",
              "ad-attach-results", "ad-attach-status", "ad-attach-outcome", "ad-attach-save", "ad-attach-save-label",
-             "ad-attach-save-hint", "ad-attach-yes", "ad-s-recorders", "ad-recorders", "ad-h-recorders"]
+             "ad-attach-save-hint", "ad-attach-yes", "ad-s-recorders", "ad-recorders", "ad-h-recorders",
+             "ad-s-dupes", "ad-dupes", "ad-h-dupes", "ad-dupes-count"]
 REVIEW_IDS = ["rv-body", "rv-views"]
 ANALYTICS_IDS = ["an-body", "an-tools", "an-sub", "an-export", "an-period", "an-custom", "an-from", "an-to",
                  "an-range-error", "an-owner"]
@@ -85,6 +88,10 @@ RESPONSES = {
                                                      "unmatched_open": 0, "message": "No phone system connected yet."}}),
     "GET /api/bd/admin/unmatched-calls": ok({"items": [], "total": 0}),
     "GET /api/bd/admin/imports": ok({"items": [], "total": 0}),
+    "GET /api/bd/contacts/accounts/duplicates": ok({"items": [
+        {"a": {"id": 10, "name": "Prairie Ridge Builders LLC", "people_count": 1, "city": "Lenexa"},
+         "b": {"id": 11, "name": "Prairie Ridge Builders, Inc.", "people_count": 2, "city": "Lenexa"},
+         "hints": {"phones": [], "email_domains": ["prairieridge.example.com"]}}], "total": 1, "merges": []}),
     "GET /api/bd/review/candidates": NOT_BUILT_6,
     "GET /api/bd/analytics": NOT_BUILT_7,
     "GET /api/bd/contacts": ok({"items": [{"id": 21, "name": "Dana Whitlow", "owner": {"id": 1, "name": "Avery <b>Quill</b>"}}],
@@ -117,22 +124,25 @@ def shown(out):
     """The Admin sections left showing. Every section starts hidden in the markup; the harness's
     stand-in elements start shown, so the page must set each one."""
     return sorted(i for i in ("ad-s-users", "ad-s-friday", "ad-s-rules", "ad-s-lists", "ad-s-phone", "ad-s-imports",
-                              "ad-s-recorders") if not out["els"][i]["hidden"])
+                              "ad-s-recorders", "ad-s-dupes") if not out["els"][i]["hidden"])
 
 
 # ── Admin ───────────────────────────────────────────────────────────────────────────────────────
 ADMIN_SHOWN = {
-    "admin": ["ad-s-friday", "ad-s-imports", "ad-s-lists", "ad-s-phone", "ad-s-recorders", "ad-s-rules", "ad-s-users"],
-    "super_admin": ["ad-s-friday", "ad-s-imports", "ad-s-lists", "ad-s-phone", "ad-s-recorders", "ad-s-rules",
-                    "ad-s-users"],
-    "assistant": ["ad-s-imports", "ad-s-phone"],
+    "admin": ["ad-s-dupes", "ad-s-friday", "ad-s-imports", "ad-s-lists", "ad-s-phone", "ad-s-recorders", "ad-s-rules",
+              "ad-s-users"],
+    "super_admin": ["ad-s-dupes", "ad-s-friday", "ad-s-imports", "ad-s-lists", "ad-s-phone", "ad-s-recorders",
+                    "ad-s-rules", "ad-s-users"],
+    "assistant": ["ad-s-dupes", "ad-s-imports", "ad-s-phone"],
     "salesperson": [],
     "manager": [],
 }
 ADMIN_ASKED = {
     "admin": ["GET /api/bd/admin/imports", "GET /api/bd/admin/recorder-keys", "GET /api/bd/admin/telephony",
-              "GET /api/bd/admin/unmatched-calls", "GET /api/bd/admin/users", "GET /api/bd/settings"],
-    "assistant": ["GET /api/bd/admin/imports", "GET /api/bd/admin/unmatched-calls"],
+              "GET /api/bd/admin/unmatched-calls", "GET /api/bd/admin/users", "GET /api/bd/contacts/accounts/duplicates",
+              "GET /api/bd/settings"],
+    "assistant": ["GET /api/bd/admin/imports", "GET /api/bd/admin/unmatched-calls",
+                  "GET /api/bd/contacts/accounts/duplicates"],
     "salesperson": [],
     "manager": [],
 }
@@ -161,6 +171,19 @@ def test_the_page_calls_unmatched_calls_unknown_calls(tmp_path):
     assert text(out, "ad-h-phone") == "", "an admin's keeps the page's own heading"
     assert "Not connected" in text(out, "ad-phone-status")
     assert ">Unknown calls</h3>" in out["els"]["ad-phone"]["html"] and "No unknown calls." in text(out, "ad-phone")
+
+
+@pytest.mark.parametrize("role", ["assistant", "admin"])
+def test_same_account_shows_the_pairs_with_a_count(tmp_path, role):
+    """The likely duplicate accounts (#811) moved here from Contacts (Hanz, 2026-12-02): the section
+    titled "Same account?", its count, each pair's note with Merge and Keep separate."""
+    out = run(tmp_path, "admin.html", ADMIN_IDS, me(role), name=role)
+    assert text(out, "ad-h-dupes") == "", "the heading is the page's own (admin.html)"
+    assert 'aria-label="1 pair"' in out["els"]["ad-dupes-count"]["html"]
+    body = out["els"]["ad-dupes"]["html"]
+    assert "Same account?" in body and 'id="ad-merge-10-11"' in body and 'id="ad-keep-10-11"' in body
+    assert "Merge into Prairie Ridge Builders, Inc." in htmlmod.unescape(body)
+    assert "prairieridge.example.com" in body
 
 
 def test_a_plain_admin_is_offered_no_admin_role_and_the_super_admin_is(tmp_path):

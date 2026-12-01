@@ -60,7 +60,7 @@ read only touches.
 | Role | Who | May |
 |---|---|---|
 | `salesperson` | Troy (Greg as co-owner) | Own week and tasks, log interactions, confirm next actions, send follow-ups, add and edit contacts, import a workbook (everything it adds is theirs). |
-| `assistant` | Marisol | Add, edit and import contacts, resolve duplicates (clear a duplicate flag, merge), review candidates, attach unmatched calls (her part of the Admin page: unmatched calls and import history). Logs notes. **No** weekly list, **no** sending, **no** analytics, **no** batches. |
+| `assistant` | Marisol | Add, edit and import contacts, resolve duplicates (clear a duplicate flag, merge), review candidates, attach unmatched calls (her part of the Admin page: unmatched calls, import history and the likely duplicate accounts). Logs notes. **No** weekly list, **no** sending, **no** analytics, **no** batches. |
 | `manager` | Will, Kyle | Read everything, analytics, see any owner's week, and change how often a contact is followed up (a BD contact's cadence override, a maintenance contact's frequency). Nothing else on a contact. |
 | `admin` | Hanz | Everything, plus users, settings, run the batch, telephony. (`super_admin` is an admin who can also add and change other admins; Hanz is the super admin.) |
 
@@ -813,13 +813,17 @@ against its route, person by person):
 
 BD's Admin page (#809) reads `admin` (People, the Friday list, goals, pick lists, the phone status),
 `admin_area` (the page itself, BD's page gate, and the unmatched calls), `import` (the workbook import and
-past imports, for whoever the page opens for) and one more (tests/test_bd_admin_roles.py checks each key
-against its route, person by person). The sidebar's Admin section is `admin`'s alone, as BD's rail had it;
+past imports, for whoever the page opens for), `merge_companies` (the "Same account?" section, below) and
+one more (tests/test_bd_admin_roles.py checks each key against its route, person by person). The sidebar's Admin section is `admin`'s alone, as BD's rail had it;
 the assistant opens the page from the Contacts page's "Attach to a contact" links (#810):
 
 - `manage_admins`: `POST /api/bd/admin/users` with an admin role, and `PATCH /api/bd/admin/users/{id}`
   of an admin's login or to an admin role (Q29, the super admin alone). The People table offers the
   admin roles, and unlocks an admin's row, only to this person; a plain admin's locked row says why.
+- `merge_companies`: the "Same account?" section (#811, on Admin since 2026-12-02): the likely duplicate
+  BD accounts with Merge and Keep separate, and Recently merged with an Undo each, from
+  `GET /api/bd/contacts/accounts/duplicates` and the three routes after it ("Likely duplicate BD
+  accounts", below). The page asks for the pairs only for this person; its count is the pairs.
 
 The Contacts page (#810) reads `import` (Import: the workbook import, BD's practice run first),
 `add_contact` (Add contact, and "Add someone here" in an opened account), `admin_area` (To tidy this
@@ -835,8 +839,8 @@ connection" sort) and one more (tests/test_bd_accounts_roles.py checks it agains
 - `merge_companies`: the likely duplicate BD accounts (#811): `GET /api/bd/contacts/accounts/duplicates`,
   Merge, Undo and Keep separate (Q21, Q36: the assistant, the BD admin, the super admin;
   tests/test_bd_account_merge_roles.py checks it against the merge route, person by person). Since
-  2026-12-02 the Contacts page no longer shows the Possible duplicates filter or its account pairs
-  (Hanz), and no page reads this key: the routes stay on the server with no page calling them.
+  2026-12-02 the Contacts page no longer shows the Possible duplicates filter or its account pairs and
+  never asks for them (Hanz); they are the Admin page's "Same account?" section, which reads this key.
 
 #### `GET /api/bd/settings` (any BD role)
 
@@ -1236,8 +1240,10 @@ Undo is either seen (409) or waits until the Undo is done.
 
 ### Likely duplicate BD accounts (#811)
 
-Since 2026-12-02 no page calls these routes: the Contacts page dropped the Possible duplicates filter
-and To tidy's Duplicates card, the only ways in (Hanz). They stay on the server, with their data.
+Since 2026-12-02 the Admin page calls these routes, in its "Same account?" section (/bd/admin.html#ad-s-dupes),
+for `can.merge_companies`: the pairs with Merge and Keep separate, and Recently merged with an Undo each.
+The Contacts page dropped the Possible duplicates filter and To tidy's Duplicates card that used to lead
+to them, and never calls them; a merge shows on Contacts the next time it loads its accounts (Hanz).
 
 Two BD accounts that are one company are merged into one, or kept apart for good (#802 Q21, Q33, Q36).
 All four routes are the assistant's, the BD admin's and the super admin's (`can.merge_companies`);

@@ -35,8 +35,9 @@
  * NO DUPLICATES ON THIS PAGE (Hanz, 2026-12-02). No "Possible duplicate" pill on a person, no "N
  * possible duplicates" chip on a company row, no Possible duplicates filter, no Duplicates card in To
  * tidy, and so none of #811's likely duplicate accounts ("Same account?", Merge, Keep separate,
- * Recently merged), which that filter and card were the only way to. The server keeps the flags and
- * its routes; the contact page still shows a person's flag as a notice with "Not a duplicate". No
+ * Recently merged) here: those moved to BD's Admin page ("Same account?", bd-admin.js), and a merge
+ * made there shows here on the next load. The server keeps the flags and its routes; the contact
+ * page still shows a person's flag as a notice with "Not a duplicate". No
  * chip is read from the address: an old ?filter=dupes link shows the whole list.
  *
  * DELETE FOR GOOD (#853). A trash icon beside a person's name in an opened account, for the person who

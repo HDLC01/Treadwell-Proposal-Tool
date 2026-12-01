@@ -222,11 +222,11 @@ A BD contact who may be the same person as one already in the BD CRM, because th
 _Avoid_: Duplicate contact, likely duplicate (that is two BD accounts that may be one company)
 
 **Likely duplicate accounts**:
-Two BD accounts whose names are the same once cleaned of endings such as LLC, of punctuation and of short forms such as "Const.", so they may be one company. An assistant or BD admin merges them into one, or keeps them separate for good. A phone or email domain they share is shown as a hint, but never makes a pair on its own.
+Two BD accounts whose names are the same once cleaned of endings such as LLC, of punctuation and of short forms such as "Const.", so they may be one company. An assistant or BD admin merges them into one, or keeps them separate for good, in the "Same account?" section of BD's Admin page (since 2026-12-02; the Contacts page shows none of it). A phone or email domain they share is shown as a hint, but never makes a pair on its own.
 _Avoid_: Possible duplicate (that is one person), duplicate company
 
 **Merged account**:
-A BD account whose people were all moved into another BD account by a merge, each keeping their owner. It is kept, marked with who merged it and when, and hidden from the Contacts page, its search and Add contact, and nobody can edit it. The server can undo every merge, which brings it back as it was, but since 2026-12-02 no page offers Merge, Keep separate or Undo (the Contacts page's Possible duplicates filter was their only way in). The code and its event log call this a company merge (company_merged, merge_companies), the database table's word.
+A BD account whose people were all moved into another BD account by a merge, each keeping their owner. It is kept, marked with who merged it and when, and hidden from the Contacts page, its search and Add contact, and nobody can edit it. Every merge can be undone, with no time limit, which brings it back as it was: from the merge's toast, or from Recently merged in the "Same account?" section of BD's Admin page, where Merge and Keep separate are too (moved there from the Contacts page's Possible duplicates filter on 2026-12-02). The code and its event log call this a company merge (company_merged, merge_companies), the database table's word.
 _Avoid_: Deleted account, duplicate account
 
 **Cut-over copy**:

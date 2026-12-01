@@ -16,7 +16,8 @@ own Contacts page and the 2026-11-20 decisions on #810:
 
 No role sees a "Possible duplicate" or "Needs confirming" badge, the Possible duplicates filter, To
 tidy's Duplicates card or the likely duplicate accounts (#811's "Same account?" notes), and the page
-never asks GET /api/bd/contacts/accounts/duplicates (Hanz, 2026-12-02). The Needs confirming filter stays.
+never asks GET /api/bd/contacts/accounts/duplicates (Hanz, 2026-12-02): the pairs are on BD's Admin page
+now (test_bd_e2e_admin_merge.py). The Needs confirming filter stays.
 
 The data is made up, shaped like the fixture seed's (bd/ops/fixture_seed.py), on its Wednesday,
 2026-11-04: Bluestem Logistics (3 BD people; Avery and Blair, the two salespeople there, tie: Avery
@@ -422,7 +423,8 @@ def test_to_tidy_with_no_card_left_is_not_shown_as_an_empty_box(tmp_path):
 # This replaces #811's tests of the likely duplicate accounts on the Possible duplicates filter (the
 # "Same account?" notes, Merge, Keep separate, Recently merged, To tidy's pairs count): that view was
 # reachable only through the Possible duplicates chip and To tidy's Duplicates card, both removed. The
-# server's routes and its merge tests (test_bd_account_merge*.py) are unchanged.
+# view itself moved to BD's Admin page ("Same account?", test_bd_e2e_admin_merge.py, test_bd_mgmt_pages.py);
+# the server's routes and its merge tests (test_bd_account_merge*.py) are unchanged.
 COTTON_A = {"id": 12, "name": "Cottonwood & Sons Paving", "city": "Olathe", "industry": "Paving", "category": "bd",
             "people_count": 1, "owner": AVERY, "other_owners": 0, "last_live_at": None,
             "people": [person(23, "Marisa Cole", AVERY, title="Owner")]}
