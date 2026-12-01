@@ -711,13 +711,36 @@ def test_a_number_from_another_country_saves_with_its_country_code(page_as, expe
     pg.fill("#add-name", "Thaddeus Calloway")
     pg.fill("#add-phone", "020 7946 0958")
     pg.locator("#add-email").focus()
-    expect(pg.locator("#add-phone-err")).to_contain_text("+ and the country code")
+    expect(pg.locator("#add-phone-err")).to_contain_text("pick the number's country")
     pg.fill("#add-phone", "+44 20 7946 0958")
     pg.locator("#add-email").focus()
     expect(pg.locator("#add-phone-err")).to_have_text("")
     pg.click("#add-submit")
     expect(toasts(pg)).to_contain_text("Thaddeus Calloway added.")
     assert added(pg, "Thaddeus")["phone_e164"] == "+442079460958"
+
+
+def test_a_picked_country_turns_a_local_number_into_its_international_one(page_as, expect):
+    """Hanz, 2026-12-01: pick the country, type the number the local way."""
+    _, pg = open_add(page_as, CASEY)
+    expect(pg.locator("#add-phone-cc")).to_have_value("US")         # the default, as before
+    pg.fill("#add-company", "Brightwater Cider House")
+    pg.fill("#add-name", "Odile Fairbanks")
+    pg.select_option("#add-phone-cc", "GB")
+    pg.fill("#add-phone", "020 7946 0958")
+    pg.locator("#add-email").focus()
+    expect(pg.locator("#add-phone-err")).to_have_text("")
+    pg.click("#add-submit")
+    expect(toasts(pg)).to_contain_text("Odile Fairbanks added.")
+    c = added(pg, "Odile")
+    assert (c["phone"], c["phone_e164"]) == ("+44 20 7946 0958", "+442079460958")
+
+
+def test_typing_a_plus_number_shows_its_country(page_as, expect):
+    _, pg = open_add(page_as, CASEY)
+    pg.fill("#add-phone", "+44 20 7946 0958")
+    pg.locator("#add-email").focus()
+    expect(pg.locator("#add-phone-cc")).to_have_value("GB")
 
 
 def test_a_known_phone_keeps_the_flag_whatever_the_choice(page_as, expect):
@@ -757,7 +780,7 @@ def test_a_bad_phone_is_caught_and_nothing_is_saved(page_as, expect):
     pg.fill("#add-phone", "555-01")
     pg.locator("#add-email").focus()
     expect(pg.locator("#add-phone-err")).to_have_text(
-        "Enter a 10-digit US number, or + and the country code, like +44 20 7946 0958")
+        "Enter a 10-digit US number, like 816-555-0142, or pick the number's country")
     pg.fill("#add-company", "Brightwater Cider House")
     pg.fill("#add-name", "Test Person")
     pg.click("#add-submit")
