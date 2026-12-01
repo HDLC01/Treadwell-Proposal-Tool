@@ -158,20 +158,34 @@
     return words.join(" ");
   }
 
-  /** A US phone number as "+1XXXXXXXXXX", or null. Accepts dots, dashes, spaces, parentheses
-   *  and a leading 1 or +1 ("816.555.0110", "(913) 555-0117", "+1 816 555 0110"). */
+  /** A phone number as E.164, or null (the same rule as backend/bd/phone.py to_e164 and the
+   *  database's bd_e164). A US number is 10 digits, or 11 starting with 1, with dots, dashes,
+   *  spaces and parentheses allowed ("816.555.0110", "(913) 555-0117", "+1 816 555 0110").
+   *  Another country's number starts with + and its country code, 8 to 15 digits in all
+   *  ("+44 20 7946 0958" -> "+442079460958"); a + number starting with 1 is US, so 11 digits; a
+   *  "(0)" in another country's number ("+44 (0)20 ...") is dropped, and that number never starts
+   *  with 1. "Starts with +" = the first character after
+   *  spaces and tabs. */
   function e164(phone) {
-    var digits = String(phone == null ? "" : phone).replace(/\D/g, "");
+    var text = String(phone == null ? "" : phone);
+    var digits = text.replace(/[^0-9]/g, "");
+    if (phone != null && /^[ \t]*\+/.test(text)) {
+      if (digits.charAt(0) === "1") return digits.length === 11 ? "+" + digits : null;
+      digits = text.split("(0)").join("").replace(/[^0-9]/g, "");
+      return digits.length >= 8 && digits.length <= 15 && digits.charAt(0) !== "1" ? "+" + digits : null;
+    }
     if (digits.length === 11 && digits.charAt(0) === "1") digits = digits.slice(1);
     return digits.length === 10 ? "+1" + digits : null;
   }
 
-  /** A US phone number for DISPLAY as "816-555-0110", whatever way it was typed (the workbook
-   *  mixes "816.555.0110" and "816-555-0110"). Anything that is not a US number is shown as given.
-   *  The stored value and edit fields keep what was entered. */
+  /** A phone number for DISPLAY: a US one as "816-555-0110", whatever way it was typed (the
+   *  workbook mixes "816.555.0110" and "816-555-0110"); another country's as its E.164
+   *  ("+442079460958"). Anything else is shown as given. The stored value and edit fields keep what
+   *  was entered. */
   function fmtPhone(phone) {
     var e = e164(phone);
     if (!e) return phone == null ? "" : String(phone);
+    if (e.slice(0, 2) !== "+1" || e.length !== 12) return e;
     return e.slice(2, 5) + "-" + e.slice(5, 8) + "-" + e.slice(8);
   }
 

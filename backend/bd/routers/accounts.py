@@ -74,6 +74,7 @@ from ..contacts_service import COMPANY_NOT_FOUND, FIX, default_frequency, lock_c
 from ..events import log_event
 from ..normalize import normalize_company
 from ..phone import digits as phone_digits
+from ..phone import to_e164
 
 router = web.make_router()
 
@@ -197,8 +198,12 @@ def search(request: Request, user: dict = Depends(auth.current_user)):
         params["cleaned"] = cleaned
     phone_hit = "false"
     nums = phone_digits(needle)
-    if len(nums) >= 10:
-        phone_hit = "coalesce(right(c.phone_e164, 10) = %(tel)s, false)"
+    plus_tel = to_e164(needle) if needle.startswith("+") else None
+    if plus_tel:                         # typed with + : that exact number, any country
+        phone_hit = "coalesce(c.phone_e164 = %(tel)s, false)"
+        params["tel"] = plus_tel
+    elif len(nums) >= 10:                # otherwise US numbers, on their last ten digits
+        phone_hit = "coalesce(c.phone_e164 like '+1%%' and right(c.phone_e164, 10) = %(tel)s, false)"
         params["tel"] = nums[-10:]
     person_hit = ("(strpos(lower(c.name), %(n)s) > 0 or coalesce(strpos(c.email_lower, %(n)s) > 0, false)"
                   " or " + phone_hit + ")")

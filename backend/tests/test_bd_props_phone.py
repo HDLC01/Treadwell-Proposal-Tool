@@ -4,11 +4,13 @@ The module's contract, as invariants rather than examples:
 
   * digits() keeps ASCII 0-9 only, never grows its input, is idempotent and is additive over
     concatenation.
-  * to_e164() is None or "+1" + exactly 10 digits; it accepts exactly 10 digits, or 11 starting
-    with 1; formatting noise around the same 10 digits never changes the answer; it is idempotent
-    through its own output; Unicode digits are not phone digits.
+  * to_e164() is None, "+1" + exactly 10 digits, or (only for text whose first character after
+    spaces and tabs is "+") "+" + 8 to 15 digits; without that "+" it accepts exactly 10 digits, or
+    11 starting with 1; formatting noise around the same digits never changes the answer; it is
+    idempotent through its own output; Unicode digits are not phone digits.
   * last10() is the last 10 digits of digits(), None below 10, and agrees with to_e164().
-  * display() round-trips a US number to AAA-BBB-CCCC and leaves anything else as given.
+  * display() round-trips a US number to AAA-BBB-CCCC, shows another country's number as its
+    E.164 and leaves anything else as given.
   * nothing raises for a non-string input.
   * the frontend (shared.js BD.e164 / BD.fmtPhone) answers the same for a generated batch.
 
@@ -108,10 +110,43 @@ def test_digits_of_a_pure_digit_string_is_itself(s):
 
 
 # -- to_e164() ------------------------------------------------------------------------------
+def plus_first(s) -> bool:
+    """An independent reading of "starts with +": the first character that is not a space or a tab."""
+    rest = str(s).lstrip(" \t")
+    return rest[:1] == "+"
+
+
 @given(messy_text)
-def test_to_e164_is_none_or_plus_one_and_ten_digits(s):
+def test_to_e164_is_none_or_plus_one_and_ten_digits_or_a_plus_number(s):
+    e = phone.to_e164(s)
+    assert (e is None or re.fullmatch(r"\+1[0-9]{10}", e)
+            or (plus_first(s) and re.fullmatch(r"\+[02-9][0-9]{7,14}", e)))
+
+
+@given(st.text(alphabet=ASCII_DIGITS + SEPARATORS.replace("\t", "") + "abcxt#" + UNICODE_DIGITS, max_size=40))
+def test_without_a_plus_nothing_but_a_us_number_is_accepted(s):
+    # Everything a US user typed before this change reads exactly as it did.
     e = phone.to_e164(s)
     assert e is None or re.fullmatch(r"\+1[0-9]{10}", e)
+
+
+@given(st.text(alphabet=ASCII_DIGITS, min_size=7, max_size=17).filter(lambda d: d[0] != "1"),
+       st.sampled_from(["+", " +", "\t+", "  + ", "+("]), separator_runs)
+def test_a_plus_number_is_its_digits_when_8_to_15_long(d, lead, noise):
+    typed = lead + noise.join(d)
+    d = phone.digits(typed.replace("(0)", ""))   # a separator run can spell "(0)"
+    if d[:1] == "1":
+        assert phone.to_e164(typed) is None            # never read as a US number
+        return
+    want = "+" + d if 8 <= len(d) <= 15 else None
+    assert phone.to_e164(typed) == want
+    assert phone.to_e164(want) == want
+
+
+@given(st.text(alphabet=ASCII_DIGITS, min_size=1, max_size=17))
+def test_a_plus_number_starting_with_1_is_us_only_at_11_digits(d):
+    typed = "+1" + d
+    assert phone.to_e164(typed) == ("+1" + d if len(d) == 10 else None)
 
 
 @given(digit_strings)
@@ -193,10 +228,12 @@ def test_last10_is_the_last_ten_digits_or_none(s):
 @given(messy_text)
 def test_last10_is_the_tail_of_to_e164_whenever_there_is_one(s):
     e = phone.to_e164(s)
-    if e is not None:
+    if "(0)" in s:
+        return                                    # the + rule drops it; last10 does not
+    if e is not None and len(e) >= 11:
         assert phone.last10(s) == e[-10:]
     if phone.last10(s) is None:
-        assert e is None
+        assert e is None or len(e) < 11          # only a short other-country number has no key
 
 
 @given(noisy_number())
@@ -238,7 +275,7 @@ def test_display_leaves_any_non_number_untouched_whatever_its_characters(s):
     if phone.to_e164(s) is None:
         assert phone.display(s) == s
     else:
-        assert re.fullmatch(r"[0-9]{3}-[0-9]{3}-[0-9]{4}", phone.display(s))
+        assert re.fullmatch(r"[0-9]{3}-[0-9]{3}-[0-9]{4}|\+[0-9]{8,15}", phone.display(s))
 
 
 @given(any_text)
@@ -261,7 +298,7 @@ def test_a_non_string_never_raises_and_keeps_the_types(x):
     d = phone.digits(x)
     assert isinstance(d, str) and re.fullmatch(r"[0-9]*", d)
     e = phone.to_e164(x)
-    assert e is None or re.fullmatch(r"\+1[0-9]{10}", e)
+    assert e is None or re.fullmatch(r"\+1[0-9]{10}|\+[0-9]{8,15}", e)
     k = phone.last10(x)
     assert k is None or re.fullmatch(r"[0-9]{10}", k)
     assert isinstance(phone.display(x), str)
@@ -315,11 +352,27 @@ const out = JSON.stringify(raws.map((r) => [ctx.BD.e164(r), ctx.BD.fmtPhone(r)])
 console.log(out.replace(/[\u007f-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")));
 """
 
+plus_numbers = st.tuples(st.sampled_from(["+", " +", "\t+", "+1", "+("]),
+                         st.text(alphabet=ASCII_DIGITS + " -.()", min_size=6, max_size=20)).map("".join)
+
 batches = st.lists(
     st.one_of(noisy_number().map(lambda t: t[1]), templated_number().map(lambda t: t[1]),
-              messy_text, digit_strings, any_text),
+              messy_text, digit_strings, any_text, plus_numbers),
     min_size=100, max_size=200,
 )
+
+
+def test_the_database_agrees_on_a_generated_batch(bd_db):
+    """bd_e164() against to_e164() on generated text, + numbers included (a fixed seed keeps it quick)."""
+    import random
+    rnd = random.Random(20261201)
+    pieces = ["+", " +", "\t+", "+1", "+(", "(0)", " ", "-", ".", "(", ")", "\t", "\n", "x", "1", "0"]
+    raws = []
+    for _ in range(400):
+        raws.append("".join(rnd.choice(pieces + list(ASCII_DIGITS) * 3) for _ in range(rnd.randint(0, 22))))
+    got = [r["e"] for r in bd_db.execute(
+        "select bd_e164(x) as e from unnest(%s::text[]) with ordinality as t(x, n) order by n", (raws,))]
+    assert got == [phone.to_e164(r) for r in raws]
 
 
 @needs_bd_page_helpers

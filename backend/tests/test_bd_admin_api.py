@@ -775,6 +775,15 @@ def test_attaching_copies_the_transcript_and_recording(bd_seeded, bd_as_user, bd
     assert (i["transcript"], i["recording_url"]) == ("Hello.", "https://example.com/r/1")
 
 
+def test_save_number_keeps_another_countrys_number_whole(bd_seeded, bd_as_user, bd_db):
+    """A UK caller (fictional drama range) is saved as +44..., never cut to a US-looking 207-946-0958."""
+    cid = add_unmatched(bd_db, external_id="UK1", from_e164="+442079460958")
+    ok(bd_as_user(CASEY).post("/api/bd/admin/unmatched-calls/%d/attach" % cid,
+                              json={"contact_id": WES, "save_number": True}))
+    s = summary(bd_db, WES)
+    assert (s["phone"], s["phone_e164"]) == ("+442079460958", "+442079460958")
+
+
 def test_save_number_with_no_usable_number_keeps_the_phone(bd_seeded, bd_as_user, bd_db):
     cid = add_unmatched(bd_db, external_id="NONUM", from_e164=None)
     ok(bd_as_user(CASEY).post("/api/bd/admin/unmatched-calls/%d/attach" % cid,

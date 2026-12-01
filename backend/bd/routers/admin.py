@@ -55,7 +55,7 @@ from .. import appsettings, auth, bizdate, config, db, errors, interactions_serv
 from ..auth import ROLES, name_of_email, refuse_login_change, refuse_new_login, require_role
 from ..events import log_event
 from ..paging import as_id, json_object, page_or_400, path_id
-from ..phone import display, last10
+from ..phone import display, to_e164
 
 router = web.make_router()
 
@@ -472,9 +472,11 @@ def attach_unmatched(call_id: str = Path(alias="id"), body: Any = Body(None), me
         interaction_id = logged["interaction"]["id"]
 
         if save_number:
-            ten = last10(call["from_e164"])
-            if ten:
-                conn.execute("update contacts set phone = %s where id = %s", (display(ten), contact_id))
+            # The caller's number as the shared rule reads it: a US one as 816-555-0110, another
+            # country's as its E.164 (cutting it to ten digits would make a different US number).
+            e164 = to_e164(call["from_e164"])
+            if e164:
+                conn.execute("update contacts set phone = %s where id = %s", (display(e164), contact_id))
 
         conn.execute(
             "update unmatched_calls set status = 'attached', attached_interaction_id = %s,"

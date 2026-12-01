@@ -1224,7 +1224,7 @@
       if (d.key === "email" && v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { errs.email = "That doesn't look like an email address."; return; }
       if (d.future && v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) { errs[d.key] = "Pick a date."; return; }
       if (d.future && v && S.today && v < S.today) { errs[d.key] = "Pick today or a later day."; return; }
-      if (d.key === "phone" && v && !BD.e164(v)) { errs.phone = "Enter a 10-digit phone number, like 816-555-0142."; return; }
+      if (d.key === "phone" && v && !BD.e164(v)) { errs.phone = "Enter a 10-digit US number, like 816-555-0142, or + and the country code, like +44 20 7946 0958."; return; }
       if (d.key === "frequency_per_year") {
         var catNow = $("cd-f-category");
         if (catNow && catNow.value === "bd") return;
