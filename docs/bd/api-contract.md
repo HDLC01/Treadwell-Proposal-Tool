@@ -535,6 +535,11 @@ it is confirmed.
 with an edited action or date) | `dismissed`. Fallback table: live call, meeting or hosted event → +105
 days; voicemail or no answer → +7 days; "call me next month" / "in N weeks" in the summary → that date.
 
+The call summary (#848, below) is the one writer of `source: "ai"` today. It writes its step
+`confirmed` with `decided_by: null` (nobody decided: it went on the contact by itself because the
+contact had no step ahead) or `pending` (a person's step is ahead), and it sets a `pending` fallback
+on the same call to `dismissed` with `decided_by: null` (its step replaces the usual rule's).
+
 ### FollowupDraft
 
 The missed-call follow-up. Drafted, shown, edited, then sent by a person.
@@ -1645,6 +1650,49 @@ or "not available" said later in a back-and-forth is part of the talk), and a pe
 ```
 
 `result`: `interaction_created` | `interaction_updated` (joined to the person's own log) | `unmatched`.
+
+### The call summary (#848; no route)
+
+Claude reads a recorded call's transcript and writes the call's `summary` and its next step. Nothing
+calls a route for it: a worker in the app (`backend/bd/call_summary_worker.py`, started from
+`main.py`'s startup hooks, the rules in `backend/bd/call_summary.py`) picks, one at a time and oldest
+first, every call with `provider` `treadwell-recorder`, a transcript and no `summary` (a person's own
+words on the call are its summary, so it is never asked about), and runs the container's Claude CLI
+through the tool's one Claude runner (no tools, no MCP servers, a scrubbed environment, the transcript
+on stdin as data). The model is `BD_CALL_SUMMARY_MODEL` (default `sonnet`); `BD_CALL_SUMMARY_ENABLED`
+(default on, and only with `BD_ENABLED`) turns the worker off. A call's summary shows within a minute
+or so of its upload.
+
+The reply is strict JSON, and anything else is a failure:
+
+```json
+{ "summary": "Marisa wants the sealer spec sheet.\nShe is busy until mid-month.", "outcome": "answered", "next_step": { "action": "Call Marisa about the sealer", "date": "2026-11-16", "contact_asked_for_date": true, "why": "She asked for a call after the 15th." } }
+```
+
+`summary` is two or three short lines (cut at 600 characters). `outcome` (`answered` | `voicemail` |
+`no_answer`) is only checked against the call's own outcome: a disagreement is logged, and the call's
+outcome never changes (a person changes it with `PATCH /api/bd/interactions/{id}`). `next_step` is
+`null` (nothing is written for the step) or an `action` with a `date` (`YYYY-MM-DD`, Central, worked
+out from the call's Central date; a day before today becomes today; `null` for no day).
+
+What is written, in one transaction:
+- the call's `summary`. The contact page shows it as the call's text, on top of its Transcript toggle;
+- **Option B** for the step. When the contact has no step ahead (no `next_step`, a `next_step_date`
+  that is past, or one a touch already met and cleared, and no `promised_date` ahead), the step
+  becomes the contact's `next_step` and `next_step_date` (and `promised_date` when
+  `contact_asked_for_date`), which This Week ranks on, with a Recommendation `source: "ai"`, `status:
+  "confirmed"`, `decided_by: null`. When a person set a step or a promise that is still ahead, theirs
+  stays and the step is a Recommendation `status: "pending"`: `GET /api/bd/contacts/{id}`'s
+  `pending_recommendation`, shown under the person's step on the contact page and among This Week's
+  next steps waiting to be confirmed. A step the AI set itself is not a person's: the contact's next
+  recorded call replaces it. The Recommendation's `reason` is the reply's `why`, else `"From the
+  recorded call on Wed, Nov 4."`.
+
+On a failure (the CLI errors or times out, no sign-in token, a limit reached, a reply that is not the
+JSON above) nothing is written on the call or the contact: the transcript stays, and the call is tried
+again later, after 2, 10, 30, 60 and 180 minutes, then every 6 hours (`call_summary_runs`, migration
+008). A person's words written while Claude ran win. The logs name the call by id and a failure by its
+kind, and never hold a word of the call or of the reply.
 
 ### Not built yet (503 after the role check)
 

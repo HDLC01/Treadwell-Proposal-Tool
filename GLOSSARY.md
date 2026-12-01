@@ -306,7 +306,7 @@ A call the Call recorder sent in, filed on the contact its Call intent named, wi
 _Avoid_: Recording (no audio is kept), call log
 
 **Call summary**:
-The two or three lines Claude writes on top of a Recorded call from its transcript, with the next step the contact asked for. The transcript stays under it.
+The two or three plain lines Claude writes on top of a Recorded call from its transcript, with the next step. When the contact has no next step ahead, Claude's step goes on This Week by itself; when a person set one that is still ahead, theirs stays and Claude's shows under it as a suggestion. When Claude cannot be reached, the transcript stays and the summary is tried again later. The transcript stays under it.
 _Avoid_: Notes, recap (that is a follow-up email), AI summary
 
 **Potential BD Contacts**:
