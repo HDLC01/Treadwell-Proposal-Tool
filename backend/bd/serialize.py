@@ -31,7 +31,9 @@ Objects and the functions that make them:
     FollowupDraft      followup_draft(row)           followup_drafts row
     Candidate          candidate(row)                CANDIDATE_SELECT row
     Import             import_record(row)            IMPORT_SELECT row
-    (unmatched call)   unmatched_call(row)           unmatched_calls row
+    (unmatched call)   unmatched_call(row)           UNMATCHED_SELECT row
+    RecorderKey        recorder_key(row)             RECORDER_KEY_SELECT row (never the key or its hash)
+    CallIntent         call_intent(row)              CALL_INTENT_SELECT row
     Settings           appsettings.load(conn)        (already the contract's object)
 
 Fetch helpers: fetch_contact(conn, id), fetch_contacts(conn, where, params, order, limit),
@@ -510,7 +512,25 @@ def import_record(row: Row) -> dict:
     }
 
 
+# A call recorded by the Call recorder (#846) keeps who recorded it and its automatic outcome in its
+# integration event (provider 'treadwell-recorder', event_id = the unmatched call's external_id; the
+# provider is spelled out because recorder.py imports this module). Any other provider's call has
+# neither: recorded_by_id and recorded_outcome are null.
+UNMATCHED_SELECT = (
+    "select uc.*, rb.id as recorded_by_id, rb.name as recorded_by_name, e.payload->>'outcome' as recorded_outcome"
+    " from unmatched_calls uc"
+    " left join integration_events e on uc.provider = 'treadwell-recorder' and e.provider = uc.provider"
+    " and e.event_id = uc.external_id"
+    " left join users rb on rb.id = (e.payload->>'user_id')::bigint"
+)
+TRANSCRIPT_PREVIEW = 200
+
+
 def unmatched_call(row: Row) -> dict:
+    """An unmatched call as the Admin page lists it. `user` (who recorded it), `outcome` (how the call
+    went, by the recorder's rule) and `transcript_preview` (its first words) help tell a recorded
+    call apart; a phone-system call has null for the first two."""
+    text = row.get("transcript")
     return {
         "id": row["id"],
         "provider": row["provider"],
@@ -521,8 +541,51 @@ def unmatched_call(row: Row) -> dict:
         "duration_s": row.get("duration_s"),
         "summary": row.get("summary"),
         "status": row["status"],
+        "user": user_ref(row.get("recorded_by_id"), row.get("recorded_by_name")),
+        "outcome": row.get("recorded_outcome"),
+        "transcript_preview": text[:TRANSCRIPT_PREVIEW] if text else None,
     }
 
+
+
+# ── the Call recorder (#846) ─────────────────────────────────────────────────────────────────
+RECORDER_KEY_SELECT = (
+    "select k.id, k.user_id, u.name as user_name, k.label, k.hint, k.created_at, k.last_seen_at,"
+    " k.turned_off_at from recorder_keys k join users u on u.id = k.user_id"
+)
+
+
+def recorder_key(row: Row) -> dict:
+    """A recorder key as the BD Admin page lists it: whose, which computer, seen when. Never the key
+    (shown once, when it is made) and never its hash."""
+    return {
+        "id": row["id"],
+        "user": user_ref(row["user_id"], row["user_name"]),
+        "label": row["label"],
+        "hint": row["hint"],
+        "active": row["turned_off_at"] is None,
+        "created_at": ts(row["created_at"]),
+        "last_seen_at": ts(row["last_seen_at"]),
+        "turned_off_at": ts(row["turned_off_at"]),
+    }
+
+
+CALL_INTENT_SELECT = (
+    "select ci.id, ci.contact_id, c.name as contact_name, c.company_id, co.name as company_name, ci.phone,"
+    " ci.created_at from call_intents ci join contacts c on c.id = ci.contact_id"
+    " join companies co on co.id = c.company_id"
+)
+
+
+def call_intent(row: Row) -> dict:
+    return {
+        "id": row["id"],
+        "contact_id": row["contact_id"],
+        "contact": {"id": row["contact_id"], "name": row["contact_name"],
+                    "company": company_ref(row["company_id"], row["company_name"])},
+        "phone": row["phone"],
+        "created_at": ts(row["created_at"]),
+    }
 
 # ── fetch helpers ────────────────────────────────────────────────────────────────────────────
 DEFAULT_LIMIT = 500

@@ -12,6 +12,10 @@ Who:
     PATCH  the user who logged it, or an admin ("Only the person who logged this can change it.");
            an assistant cannot turn her note into another kind
     DELETE admin
+
+One Call click, one call (#846): a call the person logs from the after-a-call sheet after the Call
+recorder already filed that call is the recorded call, changed (recorder.join_own_log), not a second
+row. The answer has the same shape either way.
 """
 from __future__ import annotations
 
@@ -21,6 +25,7 @@ from fastapi import Body, Depends
 
 from .. import auth, bizdate, db, errors, events, paging, serialize, web
 from .. import interactions_service as svc
+from .. import recorder
 
 router = web.make_router()
 
@@ -130,9 +135,12 @@ def log_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth.c
         summary = _text(body.get("summary"), "summary", svc.SUMMARY_MAX, "")
         transcript = _text(body.get("transcript"), "transcript", svc.TRANSCRIPT_MAX, None)
         direction = _direction(body.get("direction"))
-        out = svc.log_interaction(conn, cid, user, kind=kind, outcome=outcome, occurred_at=at,
-                                  direction=direction, duration_s=duration, summary=summary,
-                                  transcript=transcript)
+        out = recorder.join_own_log(conn, cid, user, kind=kind, outcome=outcome, occurred_at=at,
+                                    direction=direction, summary=summary)
+        if out is None:
+            out = svc.log_interaction(conn, cid, user, kind=kind, outcome=outcome, occurred_at=at,
+                                      direction=direction, duration_s=duration, summary=summary,
+                                      transcript=transcript)
         crow = svc.recompute_contact(conn, cid)
     t = out["task"]
     return {

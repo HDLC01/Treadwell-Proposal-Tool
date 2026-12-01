@@ -1126,6 +1126,67 @@
     });
   }
 
+  // The Call recorder (#846). A Call click on This Week or the contact page records a call intent
+  // (POST /api/bd/contacts/{id}/call-intents) beside the tel: link, which dials as before: the
+  // recorder on the person's computer records only after one. The warning "Recorder is off: this call
+  // won't be recorded" shows wherever a page put recorderNoteHTML() while the person's recorder has
+  // not been seen for about 30 s (GET /api/bd/me/recorder: "off"). A person with no recorder key
+  // ("none") is never warned. The state is read when the page starts, every REC_POLL_MS while the tab
+  // is shown (so a recorder that stops while the page stays open is warned about before the next Call
+  // click, with no reload or focus), when the person comes back to the tab, and from every intent's
+  // answer. A person with no key (or whose state was never read) is not asked again on the timer. Nothing here ever stops a call.
+  var REC_OFF = "Recorder is off: this call won't be recorded";
+  var REC_POLL_MS = 20000;
+  var recState = null;
+  var recTimer = null;
+
+  function recorderShow(rec) {
+    recState = rec && rec.state ? rec.state : recState;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-rec-off]"), function (n) {
+      n.hidden = recState !== "off";
+    });
+  }
+
+  /** The warning, as markup, shown only while the recorder is off; recorderShow keeps it current. */
+  function recorderNoteHTML(extraCls) {
+    return '<p class="panel-warn bd-rec-off' + (extraCls ? " " + extraCls : "") + '" data-rec-off role="status"' +
+      (recState === "off" ? "" : " hidden") + ">" + icon("warning", 18) + "<span>" + esc(REC_OFF) + "</span></p>";
+  }
+
+  function recorderLoad() {
+    return window.BDApi.get("/api/bd/me/recorder").then(function (res) { recorderShow(res.recorder); },
+      function () { /* no warning when the state cannot be read */ });
+  }
+
+  /** The next read, REC_POLL_MS on: only while the tab is shown and the person is known to have a
+   *  recorder key (a state of on or off has been read; none, or nothing read yet, stops it). */
+  function recorderNext() {
+    clearTimeout(recTimer);
+    recTimer = null;
+    if (document.visibilityState === "hidden" || (recState !== "on" && recState !== "off")) return;
+    recTimer = setTimeout(function () { recorderLoad().then(recorderNext); }, REC_POLL_MS);
+  }
+
+  /** Starts reading the state for a person who calls: now, on a timer while the tab is shown, and
+   *  each time the tab is shown again (visibilitychange; a window focus that comes with it adds
+   *  nothing). A hidden tab stops the timer. */
+  function recorderWatch() {
+    recorderLoad().then(recorderNext);
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") recorderLoad().then(recorderNext);
+      else recorderNext();
+    });
+  }
+
+  /** A Call click: the intent, sent without waiting (keepalive, so leaving for the phone app does not
+   *  drop it). `phone` is the number dialled. A failure is silent: the call itself goes through. */
+  function recorderCalled(contactId, phone) {
+    if (contactId == null) return;
+    var Api = window.BDApi;
+    Api.post(Api.path("contacts", contactId, "call-intents"), { phone: phone || null }, { keepalive: true })
+      .then(function (res) { recorderShow(res.recorder); }, function () { /* the call still dials */ });
+  }
+
   // The workbook import, in a dialog: a practice run first (dry_run), then "Import now" only when the
   // practice run found something to add or change. BD drew it on Contacts; #809 put it on Admin's
   // Imports while Contacts had not moved, and #810 puts it back on Contacts. Both call this one.
@@ -1300,5 +1361,7 @@
     callWords: callWords,
     dismissCall: dismissCall,
     importWorkbook: importWorkbook,
+    recorder: { OFF: REC_OFF, noteHTML: recorderNoteHTML, watch: recorderWatch, called: recorderCalled,
+                show: recorderShow, state: function () { return recState; } },
   };
 })();

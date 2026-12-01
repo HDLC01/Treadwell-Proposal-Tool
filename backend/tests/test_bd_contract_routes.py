@@ -23,6 +23,7 @@ import pytest
 
 from _bd_routes import (
     CATCH_ALL,
+    RECORDER,
     WEBHOOK,
     bd_modules_outside_the_prefix,
     concrete,
@@ -96,6 +97,11 @@ def test_only_pending_routes_answer_503_unavailable(bd_seeded, bd_client, bd_as_
         kw = {} if method in ("GET", "DELETE") else {"json": {}}
         if (method, path) in WEBHOOK:
             r = bd_client.request(method, concrete(path), **kw)
+        elif (method, path) in RECORDER:
+            # A recorder key, never a sign-in (#846): without one, BD's own 401.
+            r = bd_client.request(method, concrete(path), **kw)
+            assert r.status_code == 401 and r.json()["error"] == "unauthenticated", (method, path, r.text)
+            continue
         else:
             r = frankie.request(method, concrete(path), **kw)
         if r.status_code == 503:

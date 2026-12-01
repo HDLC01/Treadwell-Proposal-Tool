@@ -132,7 +132,8 @@ def test_a_role_the_week_route_refuses_is_sent_to_the_contacts_page(tmp_path):
 def test_a_salesperson_asks_for_the_week_and_the_settings_under_api_bd(tmp_path):
     down = {"status": 503, "body": {"ok": False, "error": "unavailable", "message": "The BD database is not answering."}}
     out = run(tmp_path, me("Avery Quill", "salesperson"), responses={"GET /api/bd/week": down})
-    assert sorted(set(asked(out))) == [("GET", "/api/bd/settings"), ("GET", "/api/bd/week")]
+    # /api/bd/me/recorder: whether the Call recorder is on, for the warning by the Call buttons (#846).
+    assert sorted(set(asked(out))) == [("GET", "/api/bd/me/recorder"), ("GET", "/api/bd/settings"), ("GET", "/api/bd/week")]
     assert all(f["headers"].get("Authorization") == "Bearer tok" for f in out["fetches"])
     assert "The BD database is not answering." in out["els"]["lists"]["text"]
     assert 'id="retry"' in out["els"]["lists"]["html"] and "Try again" in out["els"]["lists"]["text"]

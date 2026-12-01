@@ -58,6 +58,7 @@ from bd import api as bd_api
 from bd import auth as bd_auth
 from bd import config as bd_config
 from bd.routers import pending
+from bd.routers import recorder as bd_recorder
 
 BAD_TOKEN = "Invalid or expired token."
 NO_TOKEN = "Missing bearer token."
@@ -665,10 +666,11 @@ def test_an_email_claim_that_is_missing_or_of_the_wrong_type_is_a_clean_401(web,
 
 # ── no BD login, or a turned-off one: 403 everywhere ─────────────────────────────────────────
 def _protected_routes():
-    """Every BD route behind the gate (not the public webhook, not the catch-all), concrete."""
+    """Every BD route behind the gate (not the public webhook, not the Call recorder's two routes, which
+    take a recorder key instead (tests/test_bd_recorder_api.py), not the catch-all), concrete."""
     out = []
     for route in bd_api.bd_routes():
-        if route.path == pending.WEBHOOK_PATH:
+        if route.path == pending.WEBHOOK_PATH or route.path in bd_recorder.RECORDER_PATHS:
             continue
         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
             out.append((method, route.path.replace("{id}", "1")))

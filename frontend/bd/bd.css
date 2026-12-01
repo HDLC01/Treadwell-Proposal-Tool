@@ -172,6 +172,9 @@
 .bd-app .panel-info, .bd-app .banner-info { background: var(--bd-info-bg); color: var(--bd-info); }
 .bd-app .panel-warn .tw-ico, .bd-app .panel-ok .tw-ico, .bd-app .panel-info .tw-ico, .bd-app .banner .tw-ico { margin-top: 2px; }
 .bd-app .banner { margin-bottom: 16px; }
+/* The Call recorder's warning by the Call button (#846): "Recorder is off: this call won't be recorded" */
+.bd-app .bd-rec-off { margin-top: 12px; padding: 8px 12px; font-size: 14px; }
+.bd-app .wk-rec-off { margin: 0 0 14px; }
 
 /* ── buttons ────────────────────────────────────────────────────────────────────────────── */
 .bd-app .btn {
@@ -1499,6 +1502,13 @@
 .bd-app .ad-add-input { flex: 1 1 auto; width: auto; min-width: 0; }
 .bd-app .ad-list-foot { padding-top: 4px; }
 .bd-app .ad-calls { margin-top: 8px; border: 0; border-radius: 0; }
+/* Call recorders (#846): a new key, shown once, then the list and the super admin's form */
+.bd-app .ad-rec-made { flex-wrap: wrap; align-items: center; margin: 12px 0; }
+.bd-app .ad-rec-made-text { flex: 1 1 260px; min-width: 0; }
+.bd-app .ad-rec-key { display: block; margin-top: 6px; font: 600 14px/1.4 ui-monospace, Consolas, monospace; color: var(--bd-ink);
+  overflow-wrap: anywhere; user-select: all; }
+.bd-app .ad-recs .list-row { justify-content: space-between; gap: 12px; }
+.bd-app .ad-add-key { margin-top: 16px; }
 .bd-app .ad-calls .list-row, .bd-app .ad-imports .list-row { align-items: flex-start; padding: 14px 0; }
 .bd-app .ad-calls .list-row:hover { background: none; }
 .bd-app .ad-call-ico { flex: none; width: 36px; height: 36px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;

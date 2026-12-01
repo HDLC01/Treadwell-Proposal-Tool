@@ -108,6 +108,7 @@ from bd import api as bd_api
 from bd import web as bd_web
 from bd import weekly_worker as bd_weekly_worker
 from bd.routers import pending as bd_pending
+from bd.routers import recorder as bd_recorder
 import verbal_intake
 
 _SUPER_ADMIN_EMAIL = (os.environ.get("SUPER_ADMIN_EMAIL") or "").strip().lower()
@@ -280,7 +281,11 @@ _AUTH_PUBLIC_PATHS = {"/healthz", "/api/public-config",
                       "/api/admin/signed-contract",
                       # The BD CRM's telephony webhook (#806): the provider will prove itself with
                       # its signature. ONE exact path; not built yet, so it answers 503.
-                      bd_pending.WEBHOOK_PATH}
+                      bd_pending.WEBHOOK_PATH,
+                      # The BD Call recorder's two routes (#846): the recorder on a salesperson's
+                      # computer signs in with its recorder key, checked by BD itself, never with a
+                      # Google sign-in. Exact paths; a key opens nothing else.
+                      *bd_recorder.RECORDER_PATHS}
 
 
 # Public for GET only. Raken sends the browser back to /api/raken/callback with no Authorization

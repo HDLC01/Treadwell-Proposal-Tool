@@ -162,7 +162,8 @@ IMPORT_SPEC = {
 }
 UNMATCHED_SPEC = {"id": is_int, "provider": is_str, "external_id": opt(is_str), "direction": opt(is_str),
                   "from_e164": opt(is_str), "occurred_at": is_ts, "duration_s": opt(is_int),
-                  "summary": opt(is_str), "status": is_str}
+                  "summary": opt(is_str), "status": is_str, "user": opt(is_dict), "outcome": opt(is_str),
+                  "transcript_preview": opt(is_str)}
 
 
 # ── docs/bd/api-contract.md: the examples are the other half of the agreement ──────────────────────
@@ -1058,15 +1059,27 @@ def test_unmatched_call_exact_output():
     out = check_shape(serialize.unmatched_call(unmatched_row()), UNMATCHED_SPEC)
     assert out == {"id": 61, "provider": "quo", "external_id": "AC990011", "direction": "in",
                    "from_e164": "+19135550199", "occurred_at": "2026-11-03T16:42:00-06:00", "duration_s": 95,
-                   "summary": "Caller asked about a quote for a shop floor.", "status": "open"}
+                   "summary": "Caller asked about a quote for a shop floor.", "status": "open",
+                   "user": None, "outcome": None, "transcript_preview": None}
     for leak in ("kind", "transcript", "recording_url", "handled_by"):
         assert leak not in out
+
+
+def test_an_unmatched_recorded_call_says_who_recorded_it_and_how_it_went():
+    """UNMATCHED_SELECT's recorder columns (#846): the person, the outcome and the transcript's start."""
+    words = "Them: You've reached Dana. Leave a message after the tone. " * 10
+    out = check_shape(serialize.unmatched_call(unmatched_row(
+        provider="treadwell-recorder", transcript=words, recorded_by_id=1, recorded_by_name="Avery Quill",
+        recorded_outcome="voicemail")), UNMATCHED_SPEC)
+    assert out["user"] == {"id": 1, "name": "Avery Quill"} and out["outcome"] == "voicemail"
+    assert out["transcript_preview"] == words[:serialize.TRANSCRIPT_PREVIEW]
 
 
 def test_unmatched_call_minimal_row():
     minimal = {k: unmatched_row()[k] for k in ("id", "provider", "occurred_at", "status")}
     out = check_shape(serialize.unmatched_call(minimal), UNMATCHED_SPEC)
-    for key in ("external_id", "direction", "from_e164", "duration_s", "summary"):
+    for key in ("external_id", "direction", "from_e164", "duration_s", "summary", "user", "outcome",
+                "transcript_preview"):
         assert out[key] is None
 
 
@@ -1150,7 +1163,7 @@ SELECT_CASES = {
     "followup_draft": ("select * from followup_drafts order by id", serialize.followup_draft),
     "candidate": (serialize.CANDIDATE_SELECT + " order by k.id", serialize.candidate),
     "import_record": (serialize.IMPORT_SELECT + " order by im.id", serialize.import_record),
-    "unmatched_call": ("select * from unmatched_calls order by id", serialize.unmatched_call),
+    "unmatched_call": (serialize.UNMATCHED_SELECT + " order by uc.id", serialize.unmatched_call),
 }
 
 

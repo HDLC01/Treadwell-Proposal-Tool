@@ -613,7 +613,8 @@ def test_an_unknown_provider_is_not_connected(bd_seeded, bd_as_user, phone):
 # ── GET /api/bd/admin/unmatched-calls ────────────────────────────────────────────────────────
 SEEDED_CALL = {"id": 801, "provider": "quo", "external_id": "QX-0002", "direction": "in",
                "from_e164": "+19135550199", "occurred_at": "2026-11-03T16:42:00-06:00", "duration_s": 95,
-               "summary": "Caller asked about a quote for a shop floor.", "status": "open"}
+               "summary": "Caller asked about a quote for a shop floor.", "status": "open",
+               "user": None, "outcome": None, "transcript_preview": None}   # a phone-system call: no recorder facts
 
 
 def test_the_unmatched_calls_default_to_open(bd_seeded, bd_as_user):

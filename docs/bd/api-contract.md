@@ -708,10 +708,13 @@ One workbook (or `.csv`) import, a dry run or a real one, as the import routes r
 
 ### UnmatchedCall
 
-A call or text whose number matched no contact, as the unmatched-calls list returns it:
+A call or text whose number matched no contact, as the unmatched-calls list returns it. A call the
+Call recorder sent (#846) also says who recorded it (`user`) and how it went by the recorder's rule
+(`outcome`); a phone-system call has `null` for both. `transcript_preview` is the first 200 characters
+of its transcript, or `null`.
 
 ```json
-{ "ok": true, "items": [{ "id": 61, "provider": "quo", "external_id": "AC990011", "direction": "in", "from_e164": "+19135550199", "occurred_at": "2026-11-03T16:42:00-06:00", "duration_s": 95, "summary": "Caller asked about a quote for a shop floor.", "status": "open" }], "total": 1 }
+{ "ok": true, "items": [{ "id": 61, "provider": "quo", "external_id": "AC990011", "direction": "in", "from_e164": "+19135550199", "occurred_at": "2026-11-03T16:42:00-06:00", "duration_s": 95, "summary": "Caller asked about a quote for a shop floor.", "status": "open", "user": null, "outcome": null, "transcript_preview": null }, { "id": 62, "provider": "treadwell-recorder", "external_id": "1:PC1-2026-11-04-0009", "direction": "out", "from_e164": "+19135550101", "occurred_at": "2026-11-04T10:12:00-06:00", "duration_s": 72, "summary": null, "status": "open", "user": { "id": 1, "name": "Avery Quill" }, "outcome": "voicemail", "transcript_preview": "Them: You've reached Dana. Leave a message after the tone.\nAvery: Hi Dana, Avery at Treadwell." }], "total": 2 }
 ```
 
 ## Routes
@@ -722,16 +725,16 @@ Every BD route, one heading each, in the one form the tests read:
 
 `who` names the BD roles the route lets in (`any BD role`, or roles such as `salesperson, assistant`;
 BD admins and super admins pass every role check), `whoever logged it` for the one route an entry's
-author owns, or `public` for the telephony webhook. Words after a `;` qualify the door ("an assistant
-logs notes only") and may let a role in for part of the route ("a manager the cadence only"). A route
-that answers 503 says `not built yet`. A new BD route gets its heading here and its line in
-`backend/tests/_bd_routes.py` in the same change.
+author owns, `public` for the telephony webhook, or `recorder key` for the Call recorder's two routes.
+Words after a `;` qualify the door ("an assistant logs notes only") and may let a role in for part of
+the route ("a manager the cadence only"). A route that answers 503 says `not built yet`. A new BD
+route gets its heading here and its line in `backend/tests/_bd_routes.py` in the same change.
 
 Every route below answers 503 `"The BD CRM is not turned on."` while `BD_ENABLED` is off, before any
-other check. Every route but the telephony webhook needs the proposal tool's sign-in (401, the tool's
-shape) and an active BD login (403 `"You don't have a BD role. Ask a BD admin to add you."`, or
-`"Your BD login is turned off. ..."`). A proposal-tool admin has no BD role unless BD's people table
-gives them one. A database behind the code answers 503 `"The BD CRM's database is not up to date. ..."`.
+other check. Every route but the telephony webhook and the Call recorder's two routes (a recorder key
+instead) needs the proposal tool's sign-in (401, the tool's shape) and an active BD login (403 `"You
+don't have a BD role. Ask a BD admin to add you."`, or `"Your BD login is turned off. ..."`). A
+proposal-tool admin has no BD role unless BD's people table gives them one. A database behind the code answers 503 `"The BD CRM's database is not up to date. ..."`.
 Any other path under `/api/bd/` is 404 `not_found`, or 400 `"<METHOD> is not allowed on <path>."` when a
 BD route serves that path with another method.
 
@@ -1427,9 +1430,11 @@ Calls and texts whose number matched no contact, as UnmatchedCall, in id order. 
 Puts the call on a contact's timeline (and, with `"save_number": true`, stores the number on the
 contact: a US number as `816-555-0110`, another country's whole, as its E.164 `+442079460958`). `contact_id` is required (400 `"Pick a contact."`; an unknown one is 404 `"That contact does
 not exist."`). `outcome` (optional): how the call went, `answered` | `voicemail` | `no_answer`, as the
-assistant says (400 `"Pick how the call went."` otherwise). Without it, a call counts as `answered`
-only when it lasted **60 seconds or more**, else `no_answer`: a 40-second voicemail must never count
-as a live conversation. A text keeps no outcome. The attach closes no weekly task and suggests no next
+assistant says (400 `"Pick how the call went."` otherwise). Without it, a recorded call (#846) takes
+the outcome the recorder's rule gave it, and any other call counts as `answered` only when it lasted
+**60 seconds or more**, else `no_answer`: a 40-second voicemail must never count as a live
+conversation. A recorded call is filed as the person whose recorder sent it (`user`); any other is
+filed with no person. A text keeps no outcome. The attach closes no weekly task and suggests no next
 step, except that a due maintenance contact's pinned task closes with the follow-up. An unknown call
 is 404 `"That call does not exist."`; one already attached or dismissed is 409 `"That call was already
 handled."`; one the phone system has already put on a timeline is 409 `"That call is already on a
@@ -1486,6 +1491,160 @@ Import }`; only a real run keeps the contacts and interactions it adds.
 #### `GET /api/bd/admin/imports` (salesperson, assistant, admin)
 
 `{ "ok": true, "items": [Import], "total": N }`, newest first, paged by `limit` and `offset`.
+
+### Call recorder (#846)
+
+A small app on a salesperson's computer (the **Call recorder**, #847) records a call they started from
+the CRM's **Call** button, turns it into a transcript on that computer, deletes the audio and sends
+the transcript here. Only calls started from a Call button are recorded: each Call click records a
+**call intent**, and the recorder records only after one from the last **2 minutes**. Each recording
+uses up exactly one intent, so clicking Call again (after a ring-out, say) makes a second recording.
+A double click (the same number within 3 seconds) is one intent, and an intent made before one of the
+person's recordings was filed (the first of two clicks, or one made while the recorder was busy) is
+never handed out afterwards. Audio never reaches the CRM.
+
+**One Call click, one call.** The after-a-call sheet still opens on a Call click. Whether the person
+saves it before or after the recording arrives, the timeline gets one call and the weekly count one
+touch: a recording that arrives second joins the call the person logged on that contact since the
+click (it gains the transcript, the measured `duration_s`, `provider` and `external_id`; the person's
+outcome and words stay), and a sheet saved second, within 30 minutes of the recording, changes the
+recorded call to the person's outcome and words instead of adding a row (`POST
+/api/bd/contacts/{id}/interactions` answers with that call). This happens once per intent. An entry
+dated before the click is another call.
+
+The recorder signs its two routes with a **recorder key** (`Authorization: Bearer <key>`), not a
+Google sign-in: `main._AUTH_PUBLIC_PATHS` opens exactly `/api/bd/recorder/intent` and
+`/api/bd/recorder/calls` past the proposal tool's gate, and BD checks the key itself. A key acts as its
+person on those two routes only; on any other route it is a bad sign-in (the tool's 401). Without a
+key, or with a malformed header, it is 401 `"Send the recorder key."`; an unknown key 401 `"That
+recorder key is not valid."`; a turned-off one 401 `"That recorder key is turned off. Ask the BD admin
+for a new one."`; a key whose person's BD login is off 403 `"Your BD login is turned off. ..."`. Every
+good request marks the key as seen: the recorder's **heartbeat**. Nothing logs a key or a word of a
+call.
+
+RecorderKey (never the key or its hash; `hint` is its first characters, to tell keys apart):
+
+```json
+{ "id": 3, "user": { "id": 1, "name": "Avery Quill" }, "label": "Avery's office PC", "hint": "twrec_Q2xk", "active": true, "created_at": "2026-11-04T09:00:00-06:00", "last_seen_at": "2026-11-04T10:05:12-06:00", "turned_off_at": null }
+```
+
+CallIntent:
+
+```json
+{ "id": 41, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "phone": "913-555-0101", "created_at": "2026-11-04T10:05:00-06:00" }
+```
+
+#### `GET /api/bd/admin/recorder-keys` (admin)
+
+Every recorder key, turned-off ones too, in id order, as RecorderKey. Paged by `limit` and `offset`.
+
+#### `POST /api/bd/admin/recorder-keys` (admin; only the super admin makes one)
+
+`{ "user_id", "label" }`: whose recorder, and a name for the computer (1 to 120 characters). Bad fields
+are 400 for any admin (`{"user_id": "Pick a person."}`, `{"label": "Name the computer, e.g. Avery's
+office PC."}`); then anyone but the super admin is 403 `"Only the super admin can make or turn off a
+recorder key."`; an unknown person is 404 `"That user does not exist."` and a turned-off login 400
+`{"user_id": "<Name>'s BD login is turned off."}`. The answer carries the **key itself, once**; only
+its SHA-256 is stored, so it can never be shown again (make a new one and turn the old one off).
+
+```json
+{ "user_id": 1, "label": "Avery's office PC" }
+```
+
+```json
+{ "ok": true, "key": "twrec_Q2xkM3VtYmVyLXRoaXMtaXMtbWFkZS11cC1rZXktdGV4dA", "recorder_key": { "id": 3, "user": { "id": 1, "name": "Avery Quill" }, "label": "Avery's office PC", "hint": "twrec_Q2xk", "active": true, "created_at": "2026-11-04T09:00:00-06:00", "last_seen_at": null, "turned_off_at": null } }
+```
+
+#### `POST /api/bd/admin/recorder-keys/{id}/turn-off` (admin; only the super admin turns one off)
+
+The key stops working at once (its row is kept). An unknown key is 404 `"That recorder key does not
+exist."`, then anyone but the super admin 403 as above. Turning off a key that is off changes nothing.
+Answers `{ "ok": true, "recorder_key": RecorderKey }`.
+
+#### `POST /api/bd/contacts/{id}/call-intents` (salesperson)
+
+A Call click on This Week or the contact page, sent beside the `tel:` link (which dials as before):
+"the signed-in person is calling this contact now". Body `{ "phone"? }`, the number dialled (text, at
+most 40 characters; without it, the contact's own). An unknown contact is 404. The answer carries the
+person's recorder state too, so the page can warn at once.
+
+```json
+{ "ok": true, "call_intent": { "id": 41, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "phone": "913-555-0101", "created_at": "2026-11-04T10:05:00-06:00" }, "recorder": { "state": "off", "last_seen_at": "2026-11-04T09:12:40-06:00" } }
+```
+
+#### `GET /api/bd/me/recorder` (any BD role)
+
+Is the signed-in person's recorder running? `state` is `none` (no key that is on: nothing to warn
+about), `on` (one of their keys was seen in the last 30 seconds) or `off` (the Call button shows
+"Recorder is off: this call won't be recorded"; the call still dials). The pages read it when they
+start, every 20 seconds while the tab is shown and the person has a key, when the tab is shown again,
+and in every Call click's answer.
+
+```json
+{ "ok": true, "recorder": { "state": "on", "last_seen_at": "2026-11-04T10:05:12-06:00" } }
+```
+
+#### `GET /api/bd/recorder/intent` (recorder key; no sign-in)
+
+The recorder's poll and its heartbeat, every few seconds **all the time it runs**: while it is idle,
+and also while it records a call and while it transcribes one (it ignores the answer's `call_intent`
+then). A recorder that stops polling while busy reads as off after 30 seconds, and the Call button
+warns. Answers the key's person and their **latest unused call intent from the last 2 minutes** that
+no later-filed recording has retired, or `null`. Another person's click is never theirs.
+
+```json
+{ "ok": true, "user": { "id": 1, "name": "Avery Quill" }, "call_intent": { "id": 41, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "phone": "913-555-0101", "created_at": "2026-11-04T10:05:00-06:00" } }
+```
+
+#### `POST /api/bd/recorder/calls` (recorder key; no sign-in)
+
+A finished call. `recorder_call_id` (the recorder's own id for it, 1 to 200 characters; never reuse
+one on that computer, a UUID is best), `intent_id` (the call intent it was recorded for, or `null`),
+`started_at` and `ended_at` (ISO 8601; the end not before the start, at most a day later, and neither
+more than 5 minutes ahead of the CRM's clock: 400 `"That time is in the future. Check the computer's
+clock."`), `segments` (at most 2,000: `speaker` `me` or `them`, `start` and `end` in seconds from the
+start, `text` of at most 1,000 characters) and `speech_seconds` (`{ "me", "them" }`; read from the
+segments when it is left out). Anything malformed is 400 with `fields` and files nothing. The body is
+read only after the key is checked, and at most **3 MB** of it: a bigger one is 413 (`"That call is
+too big to send. The limit is 3 MB."`); a body that is not JSON is 400 `"The request body is not
+valid JSON."`.
+
+**Idempotent** on (`treadwell-recorder`, the key's person and `recorder_call_id`) through
+`integration_events` (event id `"<user id>:<recorder_call_id>"`): the same call sent again by the same
+person answers what the first did, with `"duplicate": true`; another person's recorder may use the
+same id. With a **usable intent** (the key's person's, not used yet) the call is filed on the intent's
+contact as an Interaction: `kind` `call` (or `voicemail`), `direction` `out`, `duration_s` from the two
+times, `provider` `treadwell-recorder`, `external_id` `"<user id>:<recorder_call_id>"`, `user` the
+key's person, `summary` `null` (the call summary, #848, writes it), `recording_url` `null`, and
+`transcript` one line per turn, in time order, labelled with first names (`"Avery: ...\nDana: ..."`).
+It counts and closes this week's row as a logged call does, and uses the intent up. When the person
+already logged that call from the after-a-call sheet, the recording joins it instead (see "One Call
+click, one call" above; `result` `interaction_updated`, `outcome` the person's). Without a usable
+intent it lands in the **unmatched calls** (`provider` `treadwell-recorder`, direction `out`, the other
+side labelled `Them`, `from_e164` the number of the intent it named when that intent was the person's
+own, used up or too old), keeping who recorded it and its outcome so it can be attached.
+
+How the call went is decided here from the other side's **opening** (what they said before the
+salesperson first spoke, or their first turn when the salesperson said "Hello?" first; a "voicemail"
+or "not available" said later in a back-and-forth is part of the talk), and a person changes it with
+`PATCH /api/bd/interactions/{id}`:
+- a voicemail greeting in their opening ("leave a message", "after the tone", "voicemail", "mailbox")
+  while they spoke under 45 seconds: **voicemail** when the salesperson spoke after it, else
+  **no_answer**;
+- the network in their opening saying the call did not get through ("not available", "not in
+  service"): **no_answer**;
+- otherwise **answered** (a touch) when the other side spoke 3 seconds or more, else **no_answer** (a
+  call that drops after a "Hello?").
+
+```json
+{ "recorder_call_id": "PC1-2026-11-04-0007", "intent_id": 41, "started_at": "2026-11-04T10:05:09-06:00", "ended_at": "2026-11-04T10:06:44-06:00", "segments": [{ "speaker": "me", "start": 0.5, "end": 3.0, "text": "Hi Dana, it's Avery at Treadwell." }, { "speaker": "them", "start": 3.2, "end": 9.0, "text": "Oh hi Avery. Call me after the 15th." }], "speech_seconds": { "me": 12.0, "them": 31.6 } }
+```
+
+```json
+{ "ok": true, "result": "interaction_created", "duplicate": false, "outcome": "answered", "interaction_id": 1102, "unmatched_call_id": null }
+```
+
+`result`: `interaction_created` | `interaction_updated` (joined to the person's own log) | `unmatched`.
 
 ### Not built yet (503 after the role check)
 
