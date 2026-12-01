@@ -147,7 +147,8 @@ def test_an_account_opens_to_its_people_and_a_name_opens_the_contact(page_as, ex
     expect(sam.locator(".ct-p-phone a")).to_have_attribute("href", "tel:+19135550108")
     expect(sam.locator(".ct-p-phone")).to_have_text("913-555-0108")
     expect(sam.locator(".ct-p-email a")).to_have_attribute("href", "mailto:sam.achebe@bluestem.example.com")
-    expect(sam.locator(".ct-p-status")).to_have_text("Needs confirming")
+    expect(sam.locator(".ct-p-status")).to_have_text("")          # no "Needs confirming" on the list
+    expect(row.locator(".ct-flags")).not_to_contain_text("to confirm")
     expect(row.locator('.ct-person[data-contact="27"] .ct-p-status')).to_contain_text("Monthly until Dec 31")
     expect(row.locator(".ct-people-foot")).to_contain_text("3 people at Bluestem Logistics")
     expect(row.get_by_role("link", name="Add someone here")).to_have_attribute("href", "/bd/add.html?company=16")
@@ -175,9 +176,9 @@ def test_the_maintenance_tab_lists_companies_with_their_people(page_as, expect):
     acct(pg, 17).locator(".ct-acct-toggle").click()
     assert opened_people(acct(pg, 17)) == ["Hal Brecken", "Nora Lindqvist"]
     expect(acct(pg, 17).locator('.ct-person[data-contact="31"] .ct-p-status')).to_contain_text("Due now")
-    # Hal: not due (next on Dec 18), and, like everyone the seed did not confirm, "Needs confirming",
-    # which outranks the plain "Maintenance" pill (BD's one status pill)
-    assert acct(pg, 17).locator('.ct-person[data-contact="30"] .ct-p-status').inner_text().strip() == "Needs confirming"
+    # Hal: not due (next on Dec 18). The list shows no "Needs confirming" (Hanz, 2026-12-02), so his
+    # one status pill is the plain "Maintenance"
+    assert acct(pg, 17).locator('.ct-person[data-contact="30"] .ct-p-status').inner_text().strip() == "Maintenance"
     assert "tab=maintenance" in pg.url
     # arrow keys move between the tabs
     pg.locator("#ct-tab-maintenance").press("ArrowLeft")
@@ -625,10 +626,10 @@ def test_a_person_carries_one_cadence_pill_and_only_when_it_says_something(page_
     statuses = {int(pid): " ".join(t.split()) for pid, t in zip(
         acct(pg, 16).locator(".ct-person").evaluate_all("els => els.map(e => e.dataset.contact)"),
         acct(pg, 16).locator(".ct-p-status").all_inner_texts())}
-    assert statuses == {29: "Needs confirming", 27: "Needs confirming Monthly until Dec 31", 28: "Needs confirming"}
+    assert statuses == {29: "", 27: "Key account Monthly until Dec 31", 28: ""}
     _, pg = page_as("/bd/contacts.html?company=17", CASEY, wait='.ct-acct.is-open[data-acct="17"]')
     statuses = [" ".join(t.split()) for t in acct(pg, 17).locator(".ct-p-status").all_inner_texts()]
-    assert statuses == ["Needs confirming", "Needs confirming Due now"]
+    assert statuses == ["Maintenance", "Maintenance Due now"]
 
 
 def test_a_cadence_change_on_the_contact_shows_on_its_row(page_as, expect):
@@ -639,11 +640,12 @@ def test_a_cadence_change_on_the_contact_shows_on_its_row(page_as, expect):
     pg.evaluate("""() => BDApi.post("/api/bd/contacts/31/interactions", { kind: "email", summary: "Sent the price sheet." })""")
     pg.goto(pg.url.split("/bd/")[0] + "/bd/contacts.html?company=16")
     acct(pg, 16).locator(".ct-person").first.wait_for(timeout=15000)
-    expect(acct(pg, 16).locator('.ct-person[data-contact="27"] .ct-p-status')).to_have_text("Needs confirming")
+    expect(acct(pg, 16).locator('.ct-person[data-contact="27"] .ct-p-status')).to_have_text("Key account")
     pg.goto(pg.url.split("/bd/")[0] + "/bd/contacts.html?company=17")
     acct(pg, 17).locator(".ct-person").first.wait_for(timeout=15000)
-    expect(acct(pg, 17).locator('.ct-person[data-contact="31"] .ct-p-status')).to_have_text("Needs confirming")
-    expect(acct(pg, 17).locator(".ct-flags")).not_to_contain_text("Due now")
+    expect(acct(pg, 17).locator('.ct-person[data-contact="31"] .ct-p-status')).to_have_text("Maintenance")
+    # Nothing left to flag at that company (no "to confirm" either, since 2026-12-02): no flags at all
+    expect(acct(pg, 17).locator(".ct-flags")).to_have_count(0)
 
 
 # ── Add a contact (the second half of BD's test_e2e_contacts) ─────────────────────────────────────

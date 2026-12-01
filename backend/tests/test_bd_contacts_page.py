@@ -273,10 +273,12 @@ def test_a_company_link_opens_that_account_with_its_people(tmp_path):
     assert links == ["/bd/contact.html?id=29", "/bd/contact.html?id=27", "/bd/contact.html?id=28"]
     people = re.findall(r'class="who-name ct-p-name"[^>]*>([^<]+)<', html)
     assert people == ["Ines Varga", "Lena Ortiz", "Sam Achebe"]
-    # name, title, phone, email, status (Q19): Ines needs confirming, Lena is a key account
+    # name, title, phone, email, status (Q19): Lena is a key account. "Needs confirming" is not
+    # shown on the Contacts list (Hanz, 2026-12-02); confirming stays on the contact and the tidy.
     assert "Purchasing" in html and 'href="tel:+19135550109"' in html and "913-555-0109" in html
     assert 'href="mailto:ines.varga@bluestem.example.com"' in html
-    assert "Needs confirming" in html and "Key account" in html
+    assert "Key account" in html
+    assert "Needs confirming" not in html and "to confirm" not in html
     assert 'href="/bd/add.html?company=16"' in html, "Add someone here, for whoever may add"
 
 

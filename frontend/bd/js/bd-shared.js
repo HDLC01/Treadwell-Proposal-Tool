@@ -546,12 +546,13 @@
 
   /** The ONE status pill a person shows, most important first: Possible duplicate > Needs
    *  confirming > Key account > Maintenance > none (""). `reasons` is a task's reasons list;
-   *  `pinned` (a due maintenance task) drops only the neutral Maintenance pill. */
-  function statusPill(contact, reasons, pinned) {
+   *  `pinned` (a due maintenance task) drops only the neutral Maintenance pill. `noConfirm` leaves
+   *  "Needs confirming" out: the Contacts list does not show it (Hanz, 2026-12-02). */
+  function statusPill(contact, reasons, pinned, noConfirm) {
     var c = contact || {};
     var rs = reasons || [];
     if (c.duplicate_of) return pill("warn", "Possible duplicate");
-    if (c.confirmed === false) return pill("warn", "Needs confirming");
+    if (c.confirmed === false && !noConfirm) return pill("warn", "Needs confirming");
     var key = c.importance === 3 || rs.some(function (r) { return /^key account/i.test(String(r)); });
     if (key) return pill("info", "Key account");
     // A pinned maintenance task already wears "Maintenance · due": the neutral pill would repeat it.
