@@ -288,7 +288,7 @@ suggested first there, the company comes from that person, and This Week shows t
   `unconfirmed_with_live_talk_is_followup` case in `backend/tests/test_bd_core_js.py`).
 - **A maintenance task is pinned.** It is on the list only while the contact's follow-up is due
   (`maintenance_due`); it is made first in a Friday batch, sits above the business-development
-  picks, is **one of the 10** (#859: a week holds at most 10 rows, up to 5 of them maintenance; see
+  picks, is **one of the 10** (#859: a week holds at most 10 rows, up to 3 of them maintenance; see
   WeekView `done_count`/`total`/`due_count`), and **cannot be
   taken off by hand** while the contact is still due: the task's snooze and done routes
   answer `409` on it. It closes when a call (any outcome), voicemail,
@@ -362,14 +362,14 @@ every due person there gets their own `maintenance` task (the follow-up is still
 company takes no BD slot.
 
 **A Friday batch is at most 10 rows (#859; `weekly.pick_weekly`, `BDCore.pickWeekly`).** In order:
-(the Starred accounts of #860 will come first, once built), then **up to 5 due maintenance rows**
+(the Starred accounts of #860 will come first, once built), then **up to 3 due maintenance rows**
 (`weekly.MAX_MAINTENANCE`), the most overdue first as ranked, each with one `maintenance` task per
-due person there; the ones beyond 5 wait for a later week, still first in the same order. Then BD
+due person there; the ones beyond 3 wait for a later week, still first in the same order. Then BD
 companies by score for the room left (`new_count + followup_count`, always 10, minus the maintenance
 rows), shared between `new` and `followup` in the settings' proportion with the new side rounded up
 (`weekly.bd_split`, `BDCore.bdSplit`): with the default 5 : 5 that is as even as the room allows, new
-taking the odd slot (6 due: 5 maintenance + 3 new + 2 follow-ups; 2 due: 2 + 4 + 4; 12 due: 5 + 3 +
-2). When one side is short the other fills its slots (new first), and the BD picks are listed best
+taking the odd slot (6 due: 3 maintenance + 4 new + 3 follow-ups; 2 due: 2 + 4 + 4; 12 due: 3 + 4 +
+3). When one side is short the other fills its slots (new first), and the BD picks are listed best
 first. So the batch is the maintenance tasks followed by the BD picks (task ids ascend in that
 order), never more than 10 rows; with too few companies the week is simply shorter. The Friday
 worker and an admin's run (`POST /api/bd/admin/weekly/run`, forced or not) build it by the same

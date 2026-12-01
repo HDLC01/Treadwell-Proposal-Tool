@@ -5,7 +5,7 @@ checks random maintenance-heavy weeks against bd-core.js. This file says what mu
 week, found by hypothesis over ranked lists of any mix (due maintenance, new, follow-up) and any
 settings split that adds up to 10:
 
-  * never more than 10 rows, never more than 5 maintenance, and as many as there are up to 5;
+  * never more than 10 rows, never more than 3 maintenance, and as many as there are up to 3;
   * the maintenance rows come first and are the head of the ranking's maintenance (the most overdue:
     the ones held back are always the later ones, so they come first in a later week);
   * the week is full (10) whenever enough people are left, else it takes everyone;
@@ -56,13 +56,13 @@ def kinds(picks):
 
 @FAST
 @given(WEEKS)
-def test_never_more_than_ten_rows_and_at_most_five_maintenance_first(w):
+def test_never_more_than_ten_rows_and_at_most_three_maintenance_first(w):
     n_due, n_new, n_follow, order, new_count = w
     r = ranked(n_due, n_new, n_follow, order)
     picks = weekly.pick_weekly(r, new_count, 10 - new_count)
     m, _, _ = kinds(picks)
     assert len(picks) <= 10
-    assert m == min(5, n_due)
+    assert m == min(3, n_due)
     assert [p["contact_id"] for p in picks[:m]] == [1000 + i for i in range(m)], "the most overdue, first"
     assert all(p["kind"] != "maintenance" for p in picks[m:])
     assert len(picks) == min(10, m + n_new + n_follow), "full whenever enough are left"

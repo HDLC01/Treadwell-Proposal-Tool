@@ -583,6 +583,8 @@ def build_cases():
     cases.append({"id": "pickm:open_task_skipped", "fn": "pickWeekly", "args": [pick_mix(3, 2, 2), None, [100, 1], TODAY]})
     cases.append({"id": "pickm:from_interactions", "fn": "pickWeekly", "args": [
         MAINT_FROM_INTERACTIONS, MAINT_INTERACTIONS, [], TODAY]})
+    cases.append({"id": "rankm:from_interactions", "fn": "rankContacts", "args": [
+        MAINT_FROM_INTERACTIONS, MAINT_INTERACTIONS, [], TODAY]})
     cases.append({"id": "pickm:next_heads_with_maintenance", "fn": "pickNext", "args": [
         pick_mix(2, 8, 8), None, [], TODAY, 10]})
     cases.append({"id": "pickm:next_skips_what_is_on_the_list", "fn": "pickNext", "args": [
@@ -826,12 +828,12 @@ def test_the_reason_chip_is_the_top_two_reasons(harness):
 
 
 # (due maintenance, then maintenance, new, follow-ups picked) with 8 new and 8 follow-ups to pick from (#859)
-CAP_WANT = [(0, (0, 5, 5)), (1, (1, 5, 4)), (2, (2, 4, 4)), (3, (3, 4, 3)), (5, (5, 3, 2)), (6, (5, 3, 2)),
-            (12, (5, 3, 2))]
+CAP_WANT = [(0, (0, 5, 5)), (1, (1, 5, 4)), (2, (2, 4, 4)), (3, (3, 4, 3)), (5, (3, 4, 3)), (6, (3, 4, 3)),
+            (12, (3, 4, 3))]
 
 
 @pytest.mark.parametrize("n_maintenance, want", CAP_WANT, ids=[str(c[0]) for c in CAP_WANT])
-def test_pick_weekly_is_at_most_ten_up_to_five_maintenance_then_bd(harness, n_maintenance, want):
+def test_pick_weekly_is_at_most_ten_up_to_three_maintenance_then_bd(harness, n_maintenance, want):
     tasks = result(harness, "pickm:%d" % n_maintenance)
     kinds = [t["kind"] for t in tasks]
     m = want[0]
@@ -854,9 +856,9 @@ def test_bd_split_shares_the_room_new_rounded_up(harness):
         assert result(harness, "split:%d:%d:%d" % case) == want, case
 
 
-def test_the_maintenance_cap_is_five_in_both_copies(harness):
+def test_the_maintenance_cap_is_three_in_both_copies(harness):
     from bd import weekly
-    assert harness["const_values"]["MAX_MAINTENANCE"] == weekly.MAX_MAINTENANCE == 5
+    assert harness["const_values"]["MAX_MAINTENANCE"] == weekly.MAX_MAINTENANCE == 3
 
 
 def test_pick_weekly_orders_maintenance_by_due_date_then_id(harness):
@@ -868,8 +870,8 @@ def test_pick_weekly_orders_maintenance_by_due_date_then_id(harness):
 def test_pick_weekly_fills_a_short_bd_side_from_the_other(harness):
     tasks = result(harness, "pickm:short_bd_side")
     kinds = [t["kind"] for t in tasks]
-    assert kinds.count("maintenance") == 4
-    assert kinds.count("new") == 2 and kinds.count("followup") == 4, "the short side is filled from the other"
+    assert kinds.count("maintenance") == 3, "4 due, 3 a week"
+    assert kinds.count("new") == 2 and kinds.count("followup") == 5, "the short side is filled from the other"
 
 
 def test_pick_weekly_custom_split_shares_what_maintenance_leaves(harness):
@@ -893,13 +895,17 @@ def test_pick_weekly_skips_a_maintenance_contact_already_in_a_batch(harness):
 
 
 def test_pick_weekly_derives_the_due_clock_from_the_interactions(harness):
-    tasks = result(harness, "pickm:from_interactions")
+    ranked = result(harness, "rankm:from_interactions")
     # never followed up (1, and 5: a note is not a follow-up), 6 (its email is dated tomorrow: not one
     # yet), then Sep 29 (2), then due today (3); BD last. 4 emailed on Oct 1: not due.
-    assert ids_of(tasks) == [1, 5, 6, 2, 3, 7]
-    assert [t["kind"] for t in tasks] == ["maintenance"] * 5 + ["new"]
-    assert [t["reasons"][0] for t in tasks[:5]] == ["No follow-up logged yet"] * 3 + [
+    assert [r["contact"]["id"] for r in ranked] == [1, 5, 6, 2, 3, 7]
+    assert [r["kind"] for r in ranked] == ["maintenance"] * 5 + ["new"]
+    assert [r["reasons"][0] for r in ranked[:5]] == ["No follow-up logged yet"] * 3 + [
         "Follow-up was due Tue, Sep 29", "Follow-up due today"]
+    # the week takes the 3 most overdue; 2 and 3 wait for a later week
+    tasks = result(harness, "pickm:from_interactions")
+    assert ids_of(tasks) == [1, 5, 6, 7]
+    assert [t["kind"] for t in tasks] == ["maintenance"] * 3 + ["new"]
 
 
 def test_pick_next_never_adds_a_maintenance_follow_up(harness):

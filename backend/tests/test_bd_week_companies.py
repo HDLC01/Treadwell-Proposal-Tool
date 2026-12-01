@@ -497,7 +497,7 @@ def test_give_me_10_more_counts_ten_companies(world, bd_db, bd_today, bd_as_user
     assert "maintenance" not in kinds and len(cos) == 10 and len(set(cos)) == 10
 
 
-# ── at most 10 rows, up to 5 maintenance (#859) ───────────────────────────────────────────────
+# ── at most 10 rows, up to 3 maintenance (#859) ───────────────────────────────────────────────
 def _capped_world(db, n_maint):
     """Lee Moss: `n_maint` maintenance companies, each with one person due (never followed up, so the
     lower id is first), 8 never-reached BD companies and 8 met a year ago."""
@@ -517,26 +517,26 @@ def _rows(week):
     return [(r["section"], r["kind"]) for r in week["rows"]]
 
 
-def test_the_friday_run_gives_five_maintenance_rows_and_five_bd_and_counts_all_ten(world, bd_db, bd_today, bd_as_user):
-    """Seven maintenance companies due: the Friday run (the worker) puts the five most overdue in
-    the 10, then BD for the other five, 3 new and 2 follow-ups. "N of 10" counts every row."""
+def test_the_friday_run_gives_three_maintenance_rows_and_seven_bd_and_counts_all_ten(world, bd_db, bd_today, bd_as_user):
+    """Seven maintenance companies due: the Friday run (the worker) puts the three most overdue in
+    the 10, then BD for the other seven, 4 new and 3 follow-ups. "N of 10" counts every row."""
     lee, maint = _capped_world(bd_db, 7)
     weekly.run_due(bd_db, now=FRIDAY_RUN)
     batch = bd_db.execute("select id from bd.task_batches where owner_id = %s and kind = 'friday'", (lee,)).fetchone()["id"]
     rows = tasks_of(bd_db, batch)
-    assert [c for c, k, _s in rows if k == "maintenance"] == maint[:5]
-    assert sorted(k for _c, k, _s in rows[5:]) == ["followup", "followup", "new", "new", "new"]
+    assert [c for c, k, _s in rows if k == "maintenance"] == maint[:3]
+    assert sorted(k for _c, k, _s in rows[3:]) == ["followup"] * 3 + ["new"] * 4
     assert len(rows) == 10
     bd_today(WEEK)
     w = get_week(bd_as_user(mk_user(bd_db, "Ivy Admin", "admin")["email"]), lee)
     assert len(w["rows"]) == 10
-    assert _rows(w)[:5] == [("ten", "maintenance")] * 5
-    assert (w["done_count"], w["total"], w["due_count"]) == (0, 10, 5)
+    assert _rows(w)[:3] == [("ten", "maintenance")] * 3
+    assert (w["done_count"], w["total"], w["due_count"]) == (0, 10, 3)
 
 
 def test_a_hand_made_batch_follows_the_same_rule_and_the_rest_wait_in_order(world, bd_db, bd_today, bd_as_user):
-    """An admin's Run Friday batch now gives the same week as the worker. Once the five are followed
-    up, next week's build starts with the two that waited, in the same order."""
+    """An admin's Run Friday batch now gives the same week as the worker. Once the three are followed
+    up, next week's build starts with the four that waited, three of them, in the same order."""
     lee, maint = _capped_world(bd_db, 7)
     admin = bd_as_user(mk_user(bd_db, "Ivy Admin", "admin")["email"])
     r = admin.post("/api/bd/admin/weekly/run", json={"owner": lee})
@@ -544,18 +544,18 @@ def test_a_hand_made_batch_follows_the_same_rule_and_the_rest_wait_in_order(worl
     assert r.json()["tasks_created"] == 10
     batch = r.json()["batches"][0]["id"]
     rows = tasks_of(bd_db, batch)
-    assert [c for c, k, _s in rows if k == "maintenance"] == maint[:5]
-    assert sorted(k for _c, k, _s in rows[5:]) == ["followup", "followup", "new", "new", "new"]
+    assert [c for c, k, _s in rows if k == "maintenance"] == maint[:3]
+    assert sorted(k for _c, k, _s in rows[3:]) == ["followup"] * 3 + ["new"] * 4
     # a forced re-run (the hand-made batch over the live one) is the same week again
     again = admin.post("/api/bd/admin/weekly/run", json={"owner": lee, "force": True}).json()["batches"][0]["id"]
     assert [c for c, _k, _s in tasks_of(bd_db, again)] == [c for c, _k, _s in rows]
-    # the five follow-ups are emailed during the week; the next build starts with the two that waited
-    for pid in maint[:5]:
+    # the three follow-ups are emailed during the week; the next build starts with the ones that waited
+    for pid in maint[:3]:
         mk_talk(bd_db, pid, "email", "2026-12-01T16:00:00Z")
     bd_today("2026-12-04")
     nxt = weekly.build_batch(bd_db, lee, D("2026-12-04"))
     m = [c for c, k, _s in tasks_of(bd_db, nxt["batch"]["id"]) if k == "maintenance"]
-    assert m == maint[5:]
+    assert m == maint[3:6]
     assert nxt["tasks_created"] == 10
 
 

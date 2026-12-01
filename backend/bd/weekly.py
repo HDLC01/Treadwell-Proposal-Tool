@@ -41,7 +41,7 @@ of the ranking), with the company's kind ("new" only when nobody there has had a
 company_facts.company_kind) and its chip worded for the company (company_facts.reason_words). A company with a due
 maintenance person is a maintenance row: every due person there gets their own pinned task (the
 cycle is still per person) and the company takes no BD slot. pick_weekly and pick_next then work on
-these company picks unchanged, so the cap of 10, the 5 maintenance and "the next 10" count companies.
+these company picks unchanged, so the cap of 10, the 3 maintenance and "the next 10" count companies.
 The per-person rules (rank_contacts, pick_weekly, pick_next) are BDCore's and stay checked against
 bd-core.js.
 
@@ -71,13 +71,13 @@ numbers (the tests pin them). The due maintenance tier is untouched.
 
 THE WEEK HOLDS AT MOST 10 ROWS (#859, Hanz 2026-12-02). pick_weekly makes, in order:
     0. (#860's Starred accounts, once built: they will come first, before the maintenance.)
-    1. up to MAX_MAINTENANCE (5) due maintenance picks, the first of the ranking's maintenance tier
-       (most overdue first, never followed up first). The ones beyond 5 are not picked: next week
+    1. up to MAX_MAINTENANCE (3) due maintenance picks, the first of the ranking's maintenance tier
+       (most overdue first, never followed up first). The ones beyond 3 are not picked: next week
        they are still due and still first in the same order, so they come then.
     2. BD for the room left (n_new + n_follow, which the settings keep at 10, minus the maintenance),
        shared by bd_split in the proportion n_new : n_follow with the new side rounded up: with the
-       default 5 : 5, as even as the room allows, new taking the odd slot (6 due -> 5 + 3 new + 2
-       follow-ups; 2 due -> 2 + 4 + 4; 12 due -> 5 + 3 + 2). When one side is short the OTHER side
+       default 5 : 5, as even as the room allows, new taking the odd slot (6 due -> 3 + 4 new + 3
+       follow-ups; 2 due -> 2 + 4 + 4; 12 due -> 3 + 4 + 3). When one side is short the OTHER side
        fills the gap (new first, then follow-ups, as the mock does), so the week reaches 10 whenever
        enough people are left; with too few it is simply shorter.
 The BD picks keep the ranking's order (best first, equal scores by the tie key). That is the order a
@@ -153,7 +153,7 @@ RUN_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", 
 ALLOWED_RUN_DAYS = ("friday", "saturday", "sunday")
 DEFAULT_NEW = 5
 DEFAULT_FOLLOW = 5
-MAX_MAINTENANCE = 5       # due maintenance rows a week holds at most (#859); BDCore.MAX_MAINTENANCE
+MAX_MAINTENANCE = 3       # due maintenance rows a week holds at most (#859); BDCore.MAX_MAINTENANCE
 DEFAULT_RUN_DAY = "friday"
 DEFAULT_RUN_HOUR = 16
 TEN_MORE_COUNT = 10
@@ -563,7 +563,7 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
     as of `today`. Raises BatchExists when that week already has a live Friday batch, unless
     `force` (then that batch is marked replaced, and the open tasks of every Friday batch of
     that week, replaced earlier or not, are snoozed). The rollover runs first, then the week is
-    picked by pick_weekly over the owner's company picks (rank_companies): at most 10 rows, up to 5
+    picked by pick_weekly over the owner's company picks (rank_companies): at most 10 rows, up to 3
     due maintenance companies (a task for each due person there), then the BD companies, one person
     each, shared by settings.weekly (new_count / followup_count). A
     batch with no tasks is still created when nobody is left (tasks_created 0), as the mock does.

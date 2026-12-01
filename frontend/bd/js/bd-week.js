@@ -42,7 +42,7 @@
  *
  * Maintenance follow-ups (cadence rules, 2026-11-10; inside the 10 since #859): a maintenance contact
  * whose follow-up is due is pinned at the TOP of the owner's list (task kind "maintenance"), one row
- * per company, light green. The week's build puts up to 5 of them INSIDE the 10 (section "ten"): they
+ * per company, light green. The week's build puts up to 3 of them INSIDE the 10 (section "ten"): they
  * count in "N of 10 done" and have their own "Maintenance" group of dots, first. A follow-up pinned on
  * a list of its own (a company made a maintenance account mid-week) is outside the 10 (section
  * "due"). Either way the "Due now: N maintenance account(s)" line counts the open maintenance rows,

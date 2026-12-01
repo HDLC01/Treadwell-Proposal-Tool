@@ -10,7 +10,7 @@ Moved from BD's tests/test_weekly.py.
   * BD's PARITY block ran the same calls through its in-browser mock (api.js) and compared. The
     mock is gone (#806), so those scenarios are checked here on the fixture seed
     (bd/ops/fixture_seed.py) against lists worked out by hand (below), or on data built in the test.
-  * THE WEEK IS AT MOST 10 ROWS (#859): up to 5 due maintenance first, most overdue first (the rest
+  * THE WEEK IS AT MOST 10 ROWS (#859): up to 3 due maintenance first, most overdue first (the rest
     wait for a later week), then BD for the room left, shared new : follow-up with new taking the
     odd slot; a not-due one is never picked; the rollover re-creates it each Friday; Give Me 10 More
     never adds a maintenance follow-up. Random maintenance-heavy weeks are checked against bd-core.js.
@@ -200,7 +200,7 @@ def _random_capped_sets(n_sets=40, seed=859):
 
 def test_the_capped_week_matches_bd_core_js_and_never_passes_ten(tmp_path):
     """The server's copy and the page's agree on maintenance-heavy weeks, and every week keeps the
-    rule: at most 10 rows, at most 5 maintenance and those first, Give Me 10 More never maintenance."""
+    rule: at most 10 rows, at most 3 maintenance and those first, Give Me 10 More never maintenance."""
     cases = _random_capped_sets()
     results = _harness(cases, tmp_path)
     capped = 0
@@ -336,21 +336,21 @@ def _split(picks):
 
 # (case, due maintenance, BD new, BD follow-ups, want: maintenance, new, follow-ups) (#859)
 CAP_CASES = [
-    ("six_due", 6, 8, 8, (5, 3, 2)),               # the 6th comes next week; new takes the odd slot
+    ("six_due", 6, 8, 8, (3, 4, 3)),               # the other 3 come next week; new takes the odd slot
     ("two_due", 2, 8, 8, (2, 4, 4)),
-    ("twelve_due", 12, 8, 8, (5, 3, 2)),           # never more than 10 rows
+    ("twelve_due", 12, 8, 8, (3, 4, 3)),           # never more than 10 rows
     ("none_due", 0, 8, 8, (0, 5, 5)),
-    ("five_due", 5, 8, 8, (5, 3, 2)),
+    ("three_due", 3, 8, 8, (3, 4, 3)),
     ("one_due", 1, 8, 8, (1, 5, 4)),
     ("short_new_side", 2, 1, 12, (2, 1, 7)),       # the short side is filled from the other
     ("short_follow_side", 3, 12, 0, (3, 7, 0)),
     ("too_few_companies", 1, 2, 3, (1, 2, 3)),     # the week is simply shorter
-    ("only_maintenance", 7, 0, 0, (5, 0, 0)),
+    ("only_maintenance", 7, 0, 0, (3, 0, 0)),
 ]
 
 
 @pytest.mark.parametrize("cid, n_due, n_new, n_follow, want", CAP_CASES, ids=[c[0] for c in CAP_CASES])
-def test_the_week_holds_at_most_ten_rows_up_to_five_maintenance(cid, n_due, n_new, n_follow, want):
+def test_the_week_holds_at_most_ten_rows_up_to_three_maintenance(cid, n_due, n_new, n_follow, want):
     picks = weekly.pick_weekly(weekly.rank_contacts(_bd(n_new, n_follow) + _due_many(n_due), {}, TODAY))
     assert _split(picks) == want
     assert len(picks) <= 10
@@ -361,12 +361,12 @@ def test_the_week_holds_at_most_ten_rows_up_to_five_maintenance(cid, n_due, n_ne
 
 
 def test_maintenance_left_over_waits_for_a_later_week_in_the_same_order():
-    """Six due: the 5 most overdue this week; once they are followed up (no longer due), the 6th
-    heads next week's maintenance."""
+    """Six due: the 3 most overdue this week; once they are followed up (no longer due), the other 3
+    head next week's maintenance, ahead of the two that fell due since."""
     this_week = weekly.pick_weekly(weekly.rank_contacts(_bd(8, 8) + _due_many(6), {}, TODAY))
-    assert [p for p in _ids(this_week) if p >= 500] == [500, 501, 502, 503, 504]
-    next_week = weekly.pick_weekly(weekly.rank_contacts(_bd(8, 8) + _due_many(6)[5:] + _due_many(9)[6:], {}, TODAY))
-    assert [p for p in _ids(next_week) if p >= 500] == [505, 506, 507, 508]
+    assert [p for p in _ids(this_week) if p >= 500] == [500, 501, 502]
+    next_week = weekly.pick_weekly(weekly.rank_contacts(_bd(8, 8) + _due_many(6)[3:] + _due_many(8)[6:], {}, TODAY))
+    assert [p for p in _ids(next_week) if p >= 500] == [503, 504, 505]
 
 
 def test_only_waiting_maintenance_gives_nothing():
@@ -381,9 +381,9 @@ def test_a_custom_split_shares_the_bd_room_the_same_way():
     assert _split(weekly.pick_weekly(ranked, 6, 4)) == (3, 5, 2)        # room 7: 7 x 6/10 = 4.2 -> 5
     assert _split(weekly.pick_weekly(ranked, 10, 0)) == (3, 7, 0)
     assert _split(weekly.pick_weekly(ranked, 0, 10)) == (3, 0, 7)
-    # The settings always add up to 10; this only checks the function's maths: a total under 10
+    # The settings always add up to 10; this only checks the function's maths: a total under 3
     # caps the maintenance too.
-    assert _split(weekly.pick_weekly(weekly.rank_contacts(_bd(8, 8) + _due_many(13), {}, TODAY), 2, 1)) == (3, 0, 0)
+    assert _split(weekly.pick_weekly(weekly.rank_contacts(_bd(8, 8) + _due_many(13), {}, TODAY), 1, 1)) == (2, 0, 0)
 
 
 def test_maintenance_order_is_most_overdue_first_never_followed_up_first():

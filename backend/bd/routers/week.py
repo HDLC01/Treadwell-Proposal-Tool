@@ -27,7 +27,7 @@ task named in the path: done, "Not this week" and Reopen change every task of th
 status is company_facts.row_status of its tasks. "Not the right person" marks one person (body
 `contact_id`, default the task's) and keeps the row open while someone else on it can be called.
 
-THE 10 HOLDS MAINTENANCE (#859). The week's build puts up to 5 due maintenance rows inside the 10
+THE 10 HOLDS MAINTENANCE (#859). The week's build puts up to 3 due maintenance rows inside the 10
 (bd/weekly.py pick_weekly), so a maintenance row on the live Friday batch is section "ten" like any
 row of the 10; a maintenance row on any other list (a company made a maintenance account mid-week
 pins its follow-ups on a small list of their own) is section "due", outside the 10.

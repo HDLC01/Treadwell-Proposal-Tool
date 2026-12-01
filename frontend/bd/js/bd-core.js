@@ -28,7 +28,7 @@
  *   score      the priority table; attempted in the last 3 days or already in a batch = skipped.
  *              A promised or next-step date on or before the last live talk is already met.
  *   weekly     at most 10 rows (#859): (#860's Starred accounts first, once built), then up to
- *              MAX_MAINTENANCE (5) due maintenance contacts, then BD for the room left, split
+ *              MAX_MAINTENANCE (3) due maintenance contacts, then BD for the room left, split
  *              between new (never had a live talk) and follow-ups as the settings' 5 : 5 says (bdSplit:
  *              new takes the odd slot), short side filled from the other. An unconfirmed contact
  *              keeps its kind; it only gets +8 and a "Not confirmed" chip.
@@ -38,7 +38,7 @@
  *              comes first.
  *   maintenance  a maintenance contact is on the list ONLY when due, and then it is pinned at the top
  *              as a "maintenance" task (most overdue first, never followed up first), inside the 10:
- *              at most 5 a week, the rest wait for a later week in the same order. Give Me 10 More
+ *              at most 3 a week, the rest wait for a later week in the same order. Give Me 10 More
  *              never adds one. A not-due one is excluded.
  */
 (function () {
@@ -47,7 +47,7 @@
   var MS_DAY = 86400000;
   var MAINTENANCE_TOUCH_DAYS = 120;
   var MAINTENANCE_TOUCHES = 3;
-  var MAX_MAINTENANCE = 5;           // due maintenance rows a week holds at most (#859); weekly.MAX_MAINTENANCE
+  var MAX_MAINTENANCE = 3;           // due maintenance rows a week holds at most (#859); weekly.MAX_MAINTENANCE
   var DEFAULT_FREQUENCY_BD = 4;
   var DEFAULT_BD_CADENCE = "quarterly";
   var CADENCE_FREQ = { weekly: 52, monthly: 12, quarterly: 4 };

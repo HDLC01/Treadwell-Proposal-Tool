@@ -1426,11 +1426,11 @@ def test_the_friday_batch_gives_a_company_with_two_people_one_row(env, page_as, 
     expect(pg.locator("#wk-due-line")).to_have_text(DUE_ONE)
 
 
-def test_a_week_with_seven_maintenance_accounts_due_holds_ten_rows_five_of_them_maintenance(env, page_as, expect):
+def test_a_week_with_seven_maintenance_accounts_due_holds_ten_rows_three_of_them_maintenance(env, page_as, expect):
     """#859, in the browser. Avery's week emptied, six made-up maintenance accounts added (one due
     person each, never followed up) beside Nora (due) and six made-up BD companies: seven maintenance
-    accounts are due. The admin's run makes a week of 10 rows: the 5 most overdue maintenance
-    accounts (never followed up: the lower contact id first), light green, at the top, then 5 BD
+    accounts are due. The admin's run makes a week of 10 rows: the 3 most overdue maintenance
+    accounts (never followed up: the lower contact id first), light green, at the top, then 7 BD
     (Dana and Priya rest, tried in the last 3 days). "0 of 10 done" counts them all, the dots show
     all 10 (Maintenance first), and Give Me 10 More adds BD companies only."""
     url = env[1]
@@ -1455,24 +1455,24 @@ def test_a_week_with_seven_maintenance_accounts_due_holds_ten_rows_five_of_them_
     w = week_json(pg, owner=1)
     assert len(w["rows"]) == 10 and all(r["section"] == "ten" for r in w["rows"])
     maint = [r for r in w["rows"] if r["kind"] == "maintenance"]
-    assert [r["people"][0]["id"] for r in maint] == due[:5], "the five most overdue; the other two wait"
-    assert w["rows"][:5] == maint, "maintenance first"
-    # The page: 10 rows, the 5 maintenance ones green under Next up and "Due now", BD under "Rest of the 10".
+    assert [r["people"][0]["id"] for r in maint] == due[:3], "the three most overdue; the other four wait"
+    assert w["rows"][:3] == maint, "maintenance first"
+    # The page: 10 rows, the 3 maintenance ones green under Next up and "Due now", BD under "Rest of the 10".
     expect(pg.locator("[data-task]")).to_have_count(10)
-    expect(pg.locator("#main .wk-maint[data-task]")).to_have_count(5)
-    expect(pg.locator("#wk-due [data-task]")).to_have_count(4)
-    expect(pg.locator("#wk-rest [data-task]")).to_have_count(5)
+    expect(pg.locator("#main .wk-maint[data-task]")).to_have_count(3)
+    expect(pg.locator("#wk-due [data-task]")).to_have_count(2)
+    expect(pg.locator("#wk-rest [data-task]")).to_have_count(7)
     assert pg.locator("#wk-rest .wk-maint").count() == 0
     expect(pg.locator("#week-count")).to_have_text("0 of 10 done")
     expect(pg.locator("[data-dot-task]")).to_have_count(10)
-    expect(pg.locator(".dots-legend").first).to_have_text("Maintenance: 0 of 5")
-    expect(pg.locator("#wk-due-line")).to_have_text("Due now: 5 maintenance accounts")
-    # Give Me 10 More: BD companies only, never the two maintenance accounts that wait.
+    expect(pg.locator(".dots-legend").first).to_have_text("Maintenance: 0 of 3")
+    expect(pg.locator("#wk-due-line")).to_have_text("Due now: 3 maintenance accounts")
+    # Give Me 10 More: BD companies only, never the four maintenance accounts that wait.
     pg.locator("#ten-more-btn").click()
     expect(pg.locator(".wk-extra")).to_have_count(1)
     assert pg.locator(".wk-extra .wk-maint").count() == 0
     w = week_json(pg, owner=1)
-    assert not {due[5], due[6]} & {t["contact"]["id"] for t in w["tasks"]}
+    assert not set(due[3:]) & {t["contact"]["id"] for t in w["tasks"]}
     expect(pg.locator("#week-count")).to_have_text("0 of 10 done")
 
 
