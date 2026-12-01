@@ -954,9 +954,10 @@ null, "missed_call": bool }`. A manager is 403; an assistant logging anything bu
 Any of `kind`, `outcome`, `direction`, `occurred_at`, `duration_s`, `summary`, `transcript`. Someone
 else's entry is 403 `"Only the person who logged this can change it."`. `direction` (`out` | `in`, else
 400 `{"direction": "Use in or out."}`) turns an email or text into "I sent it" or "They sent it" (#867),
-so its Last connection follows; left out (or `null`), the direction is kept. A kind change keeps the
-direction (the one sent, else the old one, else `out`) unless the new kind has none (meeting, hosted
-event, note): then it is `null`. Answers `{ "ok": true, "interaction": Interaction }`.
+so its Last connection follows; left out (or `null`), the direction is kept. It is for an email or text
+only: sent for a call or voicemail it is left off and the call keeps its own direction. A kind change
+keeps the direction (for an email or text the one sent, else the old one, else `out`) unless the new
+kind has none (meeting, hosted event, note): then it is `null`. Answers `{ "ok": true, "interaction": Interaction }`.
 
 #### `DELETE /api/bd/interactions/{id}` (admin)
 

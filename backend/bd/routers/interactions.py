@@ -11,7 +11,7 @@ Who:
     POST   salesperson, admin; an assistant may log notes only ("Assistants can add notes only.")
     PATCH  the user who logged it, or an admin ("Only the person who logged this can change it.");
            an assistant cannot turn her note into another kind. `direction` is "I sent it" (out)
-           or "They sent it" (in) for an email or text (#867); a kind with none drops it
+           or "They sent it" (in) for an email or text (#867); on any other kind it is left off
     DELETE admin
 
 One Call click, one call (#846): a call the person logs from the after-a-call sheet after the Call

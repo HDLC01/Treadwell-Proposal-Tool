@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import pytest
 
-AVERY, BLAIR = 1, 2
+AVERY, BLAIR, CASEY, DEVON, EMERY = 1, 2, 3, 4, 5      # salespeople, assistant, manager, admin
 RORY, DANA, PRIYA, HAL, NORA = 22, 21, 25, 30, 31
 AT = "2026-11-03T09:15:00-06:00"          # Tue Nov 3, 9:15 Central
 
@@ -134,6 +134,18 @@ def test_a_kind_change_keeps_they_sent_it_where_the_new_kind_has_a_direction(bd_
     assert contact(blair, RORY)["last_connection_at"] == AT
 
 
+@pytest.mark.parametrize("kind, outcome", [("call", "answered"), ("call", "no_answer"), ("voicemail", None)])
+def test_a_direction_sent_for_a_call_or_voicemail_is_left_off(bd_seeded, bd_as_user, kind, outcome):
+    """Calls are unchanged (#867): "They sent it" is for an email or text. A call or voicemail Blair
+    logged, PATCHed with direction "in", stays his (out) and moves nothing."""
+    blair = bd_as_user(BLAIR)
+    iid = log(blair, RORY, kind, outcome)["interaction"]["id"]
+    before = contact(blair, RORY)["last_connection_at"]
+    got = patch(blair, iid, {"direction": "in", "summary": "Still mine."})
+    assert (got["kind"], got["direction"], got["summary"]) == (kind, "out", "Still mine.")
+    assert contact(blair, RORY)["last_connection_at"] == before
+
+
 def test_a_bad_direction_is_400_and_changes_nothing(bd_seeded, bd_as_user):
     blair = bd_as_user(BLAIR)
     iid = log(blair, RORY, "email", direction="in")["interaction"]["id"]
@@ -143,7 +155,7 @@ def test_a_bad_direction_is_400_and_changes_nothing(bd_seeded, bd_as_user):
     assert contact(blair, RORY)["last_connection_at"] == AT
 
 
-@pytest.mark.parametrize("who, status", [(BLAIR, 403), (3, 403), (4, 403), (5, 200), (AVERY, 200)])
+@pytest.mark.parametrize("who, status", [(BLAIR, 403), (CASEY, 403), (DEVON, 403), (EMERY, 200), (AVERY, 200)])
 def test_only_the_person_who_logged_it_or_an_admin_changes_the_direction(bd_seeded, bd_as_user, who, status):
     """Avery's email to Dana: another salesperson (Blair), the assistant and the manager may not
     make it Dana's; Avery and a BD admin may."""

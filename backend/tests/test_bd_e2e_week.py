@@ -381,6 +381,24 @@ def test_changing_a_calls_outcome_after_a_touch_saves(page_as, expect):
     expect(sheet(pg).locator(".call-bar-err")).to_have_text(NOT_BUILT)
 
 
+def test_changing_a_saved_call_offers_no_email_or_text(page_as, expect):
+    """A saved call changes into another call outcome or a meeting, never an email or text (#867
+    review): a PATCH never opens or closes the row, and a logged email or text leaves it open."""
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    call(node(pg, DANA))
+    sh = sheet(pg)
+    expect(sh.locator('[data-act="msg-mode"]')).to_have_text("It was an email or text")
+    sh.locator('[data-outcome="answered"]').click()
+    expect(sh.locator("[data-saved]")).to_contain_text("Talked")
+    sh.locator('[data-act="change-outcome"]').click()
+    expect(sh.locator('[data-act="meeting-mode"]')).to_have_text("It was a meeting")
+    assert sh.locator('[data-act="msg-mode"]').count() == 0
+    sh.locator('[data-act="meeting-mode"]').click()
+    expect(sh.locator('[data-act="meeting-mode"]')).to_have_text("Back to call outcomes")
+    assert sh.locator('[data-act="msg-mode"]').count() == 0
+
+
 def test_a_voicemail_offers_a_follow_up_whose_draft_is_not_built_yet(page_as, expect):
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)

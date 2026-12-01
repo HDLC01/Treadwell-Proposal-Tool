@@ -526,8 +526,7 @@
         return inn ? "Incoming call" : "Call";
       case "voicemail": return inn ? "Voicemail received" : "Voicemail";
       // Which way it went (#867): "Email from Dana" (they sent it) or "Email to Dana" (I sent it).
-      case "email": return "Email " + (inn ? "from " : "to ") + first();
-      case "sms": return "Text " + (inn ? "from " : "to ") + first();
+      case "email": case "sms": return BD.messageWord(i.kind, i.direction, first());
       default: return BD.LABELS.kind[i.kind] || i.kind;
     }
   }
@@ -544,9 +543,9 @@
     var when = [dayWord(i.occurred_at)];
     var dur = BD.fmtMinutes(i.duration_s);
     if (dur) when.push(dur);
-    var sent = i.kind === "email" || i.kind === "sms";
+    var sent = BD.isMessageKind(i.kind);
     var pill = i.counts_as_touch ? '<span class="pill pill-ok">Live talk</span>'
-      : ((i.kind === "email" || i.kind === "sms") ? '<span class="pill pill-neutral">Not a live talk</span>' : "");
+      : (sent ? '<span class="pill pill-neutral">Not a live talk</span>' : "");
     var links = "";
     if (i.recording_url && /^https?:\/\//i.test(i.recording_url)) {
       links += '<a href="' + esc(i.recording_url) + '" target="_blank" rel="noopener">Recording</a>';
@@ -593,14 +592,7 @@
   /** The entry's words in place, with Save and Cancel (Escape cancels too). An email or text also
    *  has "Who sent it?" I sent it | They sent it (#867). */
   function entryEditorHtml(i) {
-    var dir = "";
-    if (isMessage(i)) {
-      var b = function (k, label) {
-        return '<button type="button" data-act="entry-dir" data-dir="' + k + '" aria-pressed="' + (S.editDir === k) + '">' + label + "</button>";
-      };
-      dir = '<div class="field cd-tl-dir"><span class="label" id="cd-entry-dir">Who sent it?</span>' +
-        '<div class="seg" role="group" aria-labelledby="cd-entry-dir">' + b("out", "I sent it") + b("in", "They sent it") + "</div></div>";
-    }
+    var dir = BD.isMessageKind(i.kind) ? BD.whoSentHTML({ act: "entry-dir", dir: S.editDir, id: "cd-entry-dir", cls: "cd-tl-dir" }) : "";
     return dir + '<div class="field cd-tl-edit"><label for="cd-entry-text">What happened</label>' +
       '<textarea class="textarea" id="cd-entry-text" rows="3">' + esc(i.summary || "") + "</textarea>" +
       '<p class="field-error" id="cd-entry-err" role="alert" hidden></p>' +
@@ -639,12 +631,10 @@
     if (hist) hist.outerHTML = historyHtml();
   }
 
-  function isMessage(i) { return !!i && (i.kind === "email" || i.kind === "sms"); }
-
   function editEntry(id) {
     S.editing = id;
     var it = interactionOf(id);
-    S.editDir = it && it.direction === "in" ? "in" : "out";
+    S.editDir = BD.normDir(it && it.direction);
     redrawHistory();
     var ta = $("cd-entry-text");
     if (ta) { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) { /* not a text box */ } }
@@ -658,7 +648,7 @@
 
   /** Who sent an email or text, picked in the editor; drawn in place so the words typed stay. */
   function pickEntryDir(btn) {
-    S.editDir = btn.getAttribute("data-dir") === "in" ? "in" : "out";
+    S.editDir = BD.normDir(btn.getAttribute("data-dir"));
     var seg = btn.closest(".seg");
     if (seg) {
       Array.prototype.forEach.call(seg.querySelectorAll('[data-act="entry-dir"]'), function (b) {
@@ -677,7 +667,7 @@
     err.hidden = true;
     var body = {};
     if (text !== String(it.summary || "").trim()) body.summary = text;
-    if (isMessage(it) && S.editDir !== (it.direction === "in" ? "in" : "out")) body.direction = S.editDir;
+    if (BD.isMessageKind(it.kind) && S.editDir !== BD.normDir(it.direction)) body.direction = S.editDir;
     if (!Object.keys(body).length) { cancelEntry(id); return; }
     if (!text && it.kind === "note") { err.textContent = "Type the note first."; err.hidden = false; ta.focus(); return; }
     setBusy(btn, true);

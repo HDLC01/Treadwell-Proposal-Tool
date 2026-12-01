@@ -1593,6 +1593,10 @@ def test_the_sheet_changes_an_email_i_sent_into_one_they_sent(page_as, expect):
     sh.locator('[data-outcome="email"]').click()
     expect(sh.locator("[data-saved]")).to_contain_text("Saved as Email to Dana.")
     sh.locator('[data-act="change-outcome"]').click()
+    # A saved email or text changes only into an email or text: a PATCH never opens or closes the
+    # This Week row, so turning it into a call would leave the row in the wrong state.
+    assert sh.locator("[data-outcome]").evaluate_all("els => els.map(e => e.dataset.outcome)") == ["email", "sms"]
+    assert sh.locator('[data-act="msg-mode"], [data-act="meeting-mode"]').count() == 0
     expect(sh.locator('[data-act="msg-dir"][data-dir="out"]')).to_have_attribute("aria-pressed", "true")
     expect(sh.locator('[data-outcome="email"]')).to_have_attribute("aria-pressed", "true")
     sh.locator('[data-act="msg-dir"][data-dir="in"]').click()
@@ -1626,7 +1630,7 @@ def test_editing_an_entry_changes_who_sent_it(page_as, expect):
     expect(email.locator(".cd-tl-word")).to_have_text("Email from Lena")
     expect(pg.locator("#cd-conn")).to_have_text("Last connection Oct 28, 2026")
     got = interactions(pg, LENA)
-    assert [(i["id"], i["direction"], i["summary"]) for i in got] == [(105, "in", "Sent the coating options.")]
+    assert [(i["kind"], i["direction"], i["summary"]) for i in got] == [("email", "in", "Sent the coating options.")]
     # and back again
     email.locator('[data-act="entry-edit"]').click()
     pg.locator('#cd-history [data-act="entry-dir"][data-dir="out"]').click()

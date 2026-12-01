@@ -13,13 +13,15 @@
  *
  * ONE sheet (div.sheet#call-sheet on <body>, opened with BD.sheet): a bottom sheet on a phone, a
  * 440px right drawer from 768px. "How did it go?" with four outcome tiles (Talked, Voicemail, No
- * answer, Wrong person; "It was a meeting" swaps in Meeting and Hosted event; "It was an email or
- * text" swaps in Email and Text under "Who sent it?": I sent it (the default) | They sent it, #867,
- * so a reply moves the contact's Last connection). A tile saves at
- * once; then the sheet shows the saved line, the note, the suggested next step (Usual rule / AI
- * suggestion / Your step: Change, Dismiss) and, after a voicemail or no answer, "Send a
- * follow-up?" Email | Text | Nothing with the draft shown and editable. Nothing is decided for the
- * person: the pinned red button confirms the step and sends the follow-up they picked.
+ * answer, Wrong person). "It was a meeting" swaps in Meeting and Hosted event; "It was an email or
+ * text" swaps in Email and Text under "Who sent it?": I sent it (the default) | They sent it (#867),
+ * so a reply moves the contact's Last connection. A tile saves at once; then the sheet shows the
+ * saved line, the note, the suggested next step (Usual rule / AI suggestion / Your step: Change,
+ * Dismiss) and, after a voicemail or no answer, "Send a follow-up?" Email | Text | Nothing with the
+ * draft shown and editable. Changing a saved entry stays in its family (calls and meetings, or
+ * emails and texts): a change is a PATCH, which never opens or closes the This Week row. Nothing is
+ * decided for the person: the pinned red button confirms the step and sends the follow-up they
+ * picked.
  *
  *   BDCall.open({contact, task, mode, focusOutcome, startedAt, recommendation, missed, interaction,
  *                aiEnabled, canSend, onChange, logPast, returnFocus})
@@ -28,9 +30,9 @@
  *       day) and duration_s, so a call or meeting can be logged after the fact.
  *       returnFocus(): where focus goes on close when a save redrew the opener away.
  *       mode "call" (default) | "meeting" | "message" (an email or text, #867) | "nrp" (Wrong
- *       person picked) | "decide" (straight to
- *       the saved state for a recommendation and/or a missed call; `interaction` {kind, outcome,
- *       occurred_at} is optional and only names the call: "Voicemail on Mon, Nov 2").
+ *       person picked) | "decide" (straight to the saved state for a recommendation and/or a
+ *       missed call; `interaction` {kind, outcome, occurred_at} is optional and only names the
+ *       call: "Voicemail on Mon, Nov 2").
  *       onChange({type: "saved" | "confirmed" | "closed", result}).
  *   BDCall.close(); BDCall.isOpen();
  *   BDCall.decide(el, {contact, recommendation, missed, interaction, aiEnabled, canSend, onChange,
@@ -80,6 +82,7 @@
   var CALL_TILES = ["answered", "voicemail", "no_answer", "wrong"];
   var MEETING_TILES = ["meeting", "hosted"];
   var MESSAGE_TILES = ["email", "sms"];
+  var TILE_SETS = { call: CALL_TILES, meeting: MEETING_TILES, message: MESSAGE_TILES };
   var TOUCH = { answered: true, meeting_set: true, meeting: true, hosted: true };
   var SAVED_WORD = { answered: "Talked", meeting_set: "Talked", voicemail: "Voicemail", no_answer: "No answer",
     meeting: "Meeting", hosted: "Hosted event" };
@@ -87,7 +90,9 @@
     no_answer: "no answer", meeting: "a meeting", hosted: "a hosted event" };
 
   function isMissed(o) { return o === "voicemail" || o === "no_answer"; }
-  function isMessage(o) { return o === "email" || o === "sms"; }
+  function isMessage(o) { return BD.isMessageKind(o); }
+  /** Which tiles stand for a saved outcome: "call", "meeting" or "message". */
+  function tileSetOf(o) { return o === "meeting" || o === "hosted" ? "meeting" : isMessage(o) ? "message" : "call"; }
 
   /** The tile key an Interaction stands for. */
   function outcomeOf(i) {
@@ -101,10 +106,6 @@
 
   function first(contact) { return BD.firstName(contact) || "They"; }
 
-  /** "Email from Dana" (they sent it) or "Text to Dana" (I sent it). */
-  function messageWord(kind, dir, contact) {
-    return (kind === "sms" ? "Text" : "Email") + (dir === "in" ? " from " : " to ") + (BD.firstName(contact) || "them");
-  }
   function phoneText(c) { return c && c.phone ? BD.fmtPhone(c.phone) : ""; }
   function canText(c) { return !!(c && (c.phone_e164 || BD.e164(c.phone))); }
 
@@ -229,8 +230,7 @@
     this.mode = this.o.mode || "call";
     this.fuOnly = !!this.o.fuOnly;
     this.phase = "pick";               // pick (the tiles) | saved
-    this.meetingMode = this.mode === "meeting";
-    this.msgMode = this.mode === "message";
+    this.tileSet = this.mode === "meeting" ? "meeting" : this.mode === "message" ? "message" : "call";
     this.msgDir = "out";               // "Who sent it?" for an email or text: out (I sent it) | in
     this.savedDir = null;              // ...and the one saved
     this.wrong = this.mode === "nrp";  // Wrong person picked (sent by the bar, or on close)
@@ -311,7 +311,7 @@
   // ── markup ───────────────────────────────────────────────────────────────────────────────
   Flow.prototype.tilesHTML = function () {
     var self = this;
-    var keys = this.msgMode ? MESSAGE_TILES : (this.meetingMode ? MEETING_TILES : CALL_TILES);
+    var keys = TILE_SETS[this.tileSet];
     var current = this.wrong ? "wrong" : this.outcome === "meeting_set" ? "answered" : this.outcome;
     var tiles = keys.map(function (k) {
       var d = TILES[k];
@@ -321,28 +321,27 @@
         '<span class="choice-ico" data-tone="' + d.tone + '">' + icon(d.glyph, 20) + "</span>" +
         '<span class="call-tile-label">' + esc(d.label) + "</span></button>";
     }).join("");
-    return this.dirHTML() + '<div class="choice-grid call-tiles" role="group" aria-label="' + (this.msgMode ? "Email or text" : "Call outcome") + '">' + tiles + "</div>" +
+    return this.dirHTML() + '<div class="choice-grid call-tiles" role="group" aria-label="' + (this.tileSet === "message" ? "Email or text" : "Call outcome") + '">' + tiles + "</div>" +
       (this.err ? '<p class="field-error call-err" role="alert">' + esc(this.err) + "</p>" : "");
   };
 
   /** "Who sent it?" I sent it | They sent it, above the Email and Text tiles (#867). */
   Flow.prototype.dirHTML = function () {
-    if (!this.msgMode) return "";
-    var id = uid("dir"), d = this.msgDir;
-    var b = function (k, label) {
-      return '<button type="button" data-act="msg-dir" data-dir="' + k + '" aria-pressed="' + (d === k) + '">' + label + "</button>";
-    };
-    return '<div class="field call-dir"><span class="label" id="' + id + '">Who sent it?</span>' +
-      '<div class="seg call-seg" role="group" aria-labelledby="' + id + '">' + b("out", "I sent it") + b("in", "They sent it") + "</div></div>";
+    if (this.tileSet !== "message") return "";
+    return BD.whoSentHTML({ act: "msg-dir", dir: this.msgDir, id: uid("dir"), cls: "call-dir", segCls: "call-seg" });
   };
 
   /** "It was a meeting" and "It was an email or text" under the call tiles; "Back to call
-   *  outcomes" under the others (on the same button, so focus stays on it). */
+   *  outcomes" under the others (on the same button, so focus stays on it). Once an entry is
+   *  saved, Change stays in its family: calls and meetings, or emails and texts. A change is a
+   *  PATCH, which never opens or closes the This Week row, so a call turned into an email (or an
+   *  email into a call) would leave the row and its next step wrong. */
   Flow.prototype.modeLinksHTML = function () {
     var link = function (act, words) { return '<button type="button" class="btn-link" data-act="' + act + '">' + words + "</button>"; };
-    if (this.meetingMode) return link("meeting-mode", "Back to call outcomes");
-    if (this.msgMode) return link("msg-mode", "Back to call outcomes");
-    return link("meeting-mode", "It was a meeting") + link("msg-mode", "It was an email or text");
+    var picking = this.phase === "pick";
+    if (this.tileSet === "message") return picking ? link("msg-mode", "Back to call outcomes") : "";
+    if (this.tileSet === "meeting") return link("meeting-mode", "Back to call outcomes");
+    return link("meeting-mode", "It was a meeting") + (picking ? link("msg-mode", "It was an email or text") : "");
   };
 
   Flow.prototype.headHTML = function () {
@@ -372,7 +371,7 @@
         '<span class="call-saved-text">Marked as needs confirming.</span>' +
         '<button type="button" class="btn-link" data-act="change-outcome" aria-label="Change the call outcome">Change</button></div>';
     }
-    var word = isMessage(this.outcome) ? messageWord(this.outcome, this.savedDir, this.contact) : (SAVED_WORD[this.outcome] || "Saved");
+    var word = isMessage(this.outcome) ? BD.messageWord(this.outcome, this.savedDir, BD.firstName(this.contact)) : (SAVED_WORD[this.outcome] || "Saved");
     var text = "Saved as " + word + "." + (this.meetingSetSaved || this.outcome === "meeting_set" ? " Meeting set." : "") +
       (this.taskClosed ? " This one is done." : "");
     if (!this.task && !this.taskClosed) text = "Saved as " + word + ".";
@@ -535,7 +534,7 @@
       '<div class="field"><label for="call-day">Day</label>' +
       '<input class="input" type="date" id="call-day" data-field="log-day" value="' + esc(this.logDay) + '"' + max + err("day") + " />" +
       msg("day") + "</div>" +
-      (this.meetingMode || this.msgMode ? "" : '<div class="field"><label for="call-min">Minutes (optional)</label>' +
+      (this.tileSet !== "call" ? "" : '<div class="field"><label for="call-min">Minutes (optional)</label>' +
         '<input class="input" type="number" id="call-min" data-field="log-min" min="0" max="600" step="1" inputmode="numeric" value="' +
         esc(this.logMin) + '"' + err("min") + " />" + msg("min") + "</div>") +
       "</div>";
@@ -552,7 +551,7 @@
     if (day > this.today) { this.whenErr = { field: "day", text: "Pick a day that has already happened." }; return null; }
     out.occurred_at = stampFor(day, this.today);
     var mins = String(this.logMin || "").trim();
-    if (!this.meetingMode && !this.msgMode && mins !== "") {
+    if (this.tileSet === "call" && mins !== "") {
       var n = Number(mins);
       if (!(n >= 0) || n > 600) { this.whenErr = { field: "min", text: "Use a number of minutes, 0 to 600." }; return null; }
       out.duration_s = Math.round(n * 60);
@@ -565,15 +564,16 @@
     var showSaved = this.phase === "saved" || this.wrong;
     var body = "";
     if (!showSaved) {
-      body = this.whenHTML() + '<h2 class="call-q" id="call-title">' + (this.msgMode ? "Email or text" : "How did it go?") + "</h2>" + this.tilesHTML() +
+      body = this.whenHTML() + '<h2 class="call-q" id="call-title">' + (this.tileSet === "message" ? "Email or text" : "How did it go?") + "</h2>" + this.tilesHTML() +
         '<div class="call-links">' + this.modeLinksHTML() +
         '<button type="button" class="btn btn-tertiary" data-act="not-now">Not now</button></div>';
       return this.headHTML() + '<div class="sheet-body call-body">' + body + "</div>";
     }
     if (this.mode !== "decide") {
       if (this.regrid) {
+        var links = this.modeLinksHTML();
         body += '<div class="call-regrid">' + this.tilesHTML() +
-          '<div class="call-links">' + this.modeLinksHTML() + "</div></div>";
+          (links ? '<div class="call-links">' + links + "</div>" : "") + "</div>";
       } else {
         body += this.savedLineHTML();
       }
@@ -652,7 +652,7 @@
   // ── actions ──────────────────────────────────────────────────────────────────────────────
   function bodyFor(key, extra, dir) {
     var b;
-    if (isMessage(key)) b = { kind: key, direction: dir === "in" ? "in" : "out" };
+    if (isMessage(key)) b = { kind: key, direction: BD.normDir(dir) };
     else if (key === "meeting" || key === "hosted") b = { kind: key };
     else if (key === "voicemail") b = { kind: "call", outcome: "voicemail" };
     else b = { kind: "call", outcome: key };
@@ -667,7 +667,7 @@
     return BD.bizNowISO(day).replace(/T\d{2}:\d{2}:\d{2}/, "T12:00:00");
   }
   function patchFor(key, dir) {
-    if (isMessage(key)) return { kind: key, direction: dir === "in" ? "in" : "out" };
+    if (isMessage(key)) return { kind: key, direction: BD.normDir(dir) };
     if (key === "meeting" || key === "hosted") return { kind: key };
     if (key === "voicemail") return { kind: "voicemail", outcome: "voicemail" };
     return { kind: "call", outcome: key };
@@ -1012,23 +1012,22 @@
     var act = b.getAttribute("data-act");
     if (act === "close" || act === "not-now") { closeSheet(act); return; }
     if (act === "meeting-mode" || act === "msg-mode") {
-      var toMeeting = act === "meeting-mode" && !f.meetingMode, toMsg = act === "msg-mode" && !f.msgMode;
-      f.meetingMode = toMeeting; f.msgMode = toMsg;
+      var to = act === "meeting-mode" ? "meeting" : "message";
+      f.tileSet = f.tileSet === to ? "call" : to;
       f.focusSel = '[data-act="' + act + '"]';
       render(f, host);
       return;
     }
     if (act === "msg-dir") {
-      f.msgDir = b.getAttribute("data-dir") === "in" ? "in" : "out";
+      f.msgDir = BD.normDir(b.getAttribute("data-dir"));
       f.focusSel = '[data-act="msg-dir"][data-dir="' + f.msgDir + '"]';
       render(f, host);
       return;
     }
     if (act === "change-outcome") {
       f.regrid = true;
-      f.meetingMode = f.outcome === "meeting" || f.outcome === "hosted";
-      f.msgMode = isMessage(f.outcome);
-      if (f.msgMode) f.msgDir = f.savedDir || "out";
+      f.tileSet = tileSetOf(f.outcome);
+      if (f.tileSet === "message") f.msgDir = BD.normDir(f.savedDir);
       f.focusSel = '[data-outcome]';
       render(f, host);
       return;
@@ -1136,7 +1135,7 @@
     if (f.mode !== "decide") f.loadKept();
     render(f, el);
     var firstFocus = f.phase === "pick" && !f.wrong
-      ? el.querySelector(o.focusOutcome ? '[data-outcome="' + o.focusOutcome + '"]' : (f.msgMode ? '[data-act="msg-dir"][aria-pressed="true"]' : "[data-outcome]"))
+      ? el.querySelector(o.focusOutcome ? '[data-outcome="' + o.focusOutcome + '"]' : (f.tileSet === "message" ? '[data-act="msg-dir"][aria-pressed="true"]' : "[data-outcome]"))
       : el.querySelector(f.wrong ? '[data-field="nrp"]' : '[data-act="close"]');
     BD.sheet.open(el, {
       initialFocus: firstFocus || null,

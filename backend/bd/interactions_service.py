@@ -49,6 +49,7 @@ KINDS = ("call", "voicemail", "meeting", "email", "sms", "note", "hosted")
 CALL_OUTCOMES = ("answered", "no_answer", "meeting_set")
 DIRECTIONS = ("in", "out")
 NO_DIRECTION_KINDS = ("meeting", "hosted", "note")
+MESSAGE_KINDS = ("email", "sms")          # the kinds whose direction is "who sent it" (#867)
 # The work of a weekly task: these get a suggested next step, and close the company's row
 # (company_facts.ROW_CLOSE_KINDS is the one place that says which close it).
 TASK_KINDS = ("call", "voicemail", "meeting", "hosted")
@@ -343,8 +344,9 @@ def update_interaction(conn, row, changes: dict):
     Two rules log_interaction applies hold here too:
       * a kind change sets the direction the contract allows for the new kind (null for a
         meeting, hosted event or note; the old one, else "out", otherwise). Review finding C2.
-        A `direction` in the changes ("They sent it", #867) is the one kept, on the same rule: a
-        kind with no direction drops it.
+        A `direction` in the changes ("They sent it", #867) is the one kept when the row ends up
+        an email or text; on a call or voicemail it is left off (calls are unchanged), and a kind
+        with no direction drops it.
       * when the edit makes the row a touch, or moves a touch to another time, that touch meets
         the contact's promised_date / next step on or before its Central date (apply_touch), as
         a newly logged touch does. Review finding C1.
@@ -358,9 +360,10 @@ def update_interaction(conn, row, changes: dict):
         kind, outcome = normalize_kind(new_kind, new_outcome)
         sets += ["kind = %s", "outcome = %s"]
         params += [kind, outcome]
-    if "kind" in changes or "outcome" in changes or changes.get("direction"):
+    sent = changes.get("direction") if kind in MESSAGE_KINDS else None
+    if "kind" in changes or "outcome" in changes or sent:
         sets.append("direction = %s")
-        params.append(direction_for(kind, changes.get("direction") or row.get("direction")))
+        params.append(direction_for(kind, sent or row.get("direction")))
     for col in ("summary", "occurred_at", "duration_s", "transcript"):
         if col in changes:
             sets.append(col + " = %s")
