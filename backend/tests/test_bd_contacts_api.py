@@ -741,6 +741,17 @@ ARI = {"company": {"name": "  Juniper Hollow  Dental "}, "name": " Ari Mendel ",
        "notes": "Met at the dental expo."}
 
 
+def test_a_number_from_another_country_is_kept_with_its_country_code(bd_seeded, bd_as_user):
+    """Hanz, 2026-12-01: any country, typed with + and its country code (fictional UK drama range)."""
+    r = bd_as_user(BLAIR).post("/api/bd/contacts", json=dict(ARI, phone="+44 20 7946 0958"))
+    assert r.status_code == 201, r.text
+    c = r.json()["contact"]
+    assert (c["phone"], c["phone_e164"]) == ("+44 20 7946 0958", "+442079460958")
+    r = bd_as_user(BLAIR).patch("/api/bd/contacts/%d" % c["id"], json={"phone": "+44 20 7946 0123"})
+    assert r.status_code == 200, r.text
+    assert bd_as_user(BLAIR).get("/api/bd/contacts/%d" % c["id"]).json()["contact"]["phone_e164"] == "+442079460123"
+
+
 def count(bd_db, table):
     return bd_db.execute("select count(*) as n from bd." + table).fetchone()["n"]
 

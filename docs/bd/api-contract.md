@@ -158,8 +158,8 @@ server from interactions (the `contacts_summary` view) and are read-only.
 | Field | Type | Notes |
 |---|---|---|
 | `company` | `{id, name}` | Required. |
-| `phone` | string\|null | As typed or imported (`816.555.0110`, `913-555-0117`). |
-| `phone_e164` | string\|null | *derived* `+1XXXXXXXXXX`; used to match calls. |
+| `phone` | string\|null | As typed or imported (`816.555.0110`, `913-555-0117`, `+44 20 7946 0958`). |
+| `phone_e164` | string\|null | *derived*: `+1XXXXXXXXXX` for a US number (10 digits, or 11 starting with 1); `+` and 8 to 15 digits for a number typed with `+` and another country's code; else `null`. Used to match calls and dial. |
 | `industry` | string\|null | One of `settings.industries`. |
 | `lead_source` | string | `Current Account` \| `DSBC Sales` \| `Website Lead` \| `Other/Misc`. |
 | `stage` | string\|null | `Meeting Set` \| `Met` \| `Proposal` \| `Won` (workbook values). |
@@ -1425,7 +1425,7 @@ Calls and texts whose number matched no contact, as UnmatchedCall, in id order. 
 #### `POST /api/bd/admin/unmatched-calls/{id}/attach` (assistant, admin)
 
 Puts the call on a contact's timeline (and, with `"save_number": true`, stores the number on the
-contact). `contact_id` is required (400 `"Pick a contact."`; an unknown one is 404 `"That contact does
+contact: a US number as `816-555-0110`, another country's whole, as its E.164 `+442079460958`). `contact_id` is required (400 `"Pick a contact."`; an unknown one is 404 `"That contact does
 not exist."`). `outcome` (optional): how the call went, `answered` | `voicemail` | `no_answer`, as the
 assistant says (400 `"Pick how the call went."` otherwise). Without it, a call counts as `answered`
 only when it lasted **60 seconds or more**, else `no_answer`: a 40-second voicemail must never count
@@ -1643,7 +1643,8 @@ frequency, touches this year, last live, cadence status, confirmed. Not JSON.
 The one BD route with no sign-in, at this exact path only (`main._AUTH_PUBLIC_PATHS` lists it; nothing
 else under `/api/bd/webhooks/` is public). Body is the provider's own payload (Quo first). Once built,
 the server verifies the signature (a bad one is 401), stores the event once (`integration_events`,
-keyed on provider + event id), matches the number by its last 10 digits, and creates or updates the
+keyed on provider + event id), matches the number (a US one by its last 10 digits, any other country's
+on its whole `phone_e164`, so a UK caller never lands on a US contact sharing those digits), and creates or updates the
 interaction on `(provider, external_id)`. A later transcript or summary event updates the same row.
 Unknown numbers go to the unmatched calls.
 

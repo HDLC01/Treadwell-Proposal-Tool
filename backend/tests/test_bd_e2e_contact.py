@@ -616,7 +616,8 @@ def test_edit_details_checks_the_phone_and_saves_one_patch(page_as, expect):
     sheet.locator("#cd-f-phone").fill("555-01")
     sheet.locator("#cd-f-city").fill("Lenexa, KS")
     sheet.locator('[data-act="edit-save"]').click()
-    expect(sheet.locator("#cd-f-phone-err")).to_contain_text("Enter a 10-digit phone number")
+    expect(sheet.locator("#cd-f-phone-err")).to_contain_text(
+        "Enter a 10-digit US number, like 816-555-0142, or + and the country code, like +44 20 7946 0958.")
     assert contact(pg, MARISA)["contact"]["city"] is None, "nothing is saved while a field is wrong"
     sheet.locator("#cd-f-phone").fill("816-555-0113")
     sheet.locator('[data-act="edit-save"]').click()

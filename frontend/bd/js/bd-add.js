@@ -459,7 +459,7 @@
 
   function phoneError() {
     var p = val("add-phone");
-    return p && !BD.e164(p) ? "Enter a 10-digit phone number" : "";
+    return p && !BD.e164(p) ? "Enter a 10-digit US number, or + and the country code, like +44 20 7946 0958" : "";
   }
   function emailError() {
     var m = val("add-email");

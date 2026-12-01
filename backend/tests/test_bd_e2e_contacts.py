@@ -704,6 +704,22 @@ def test_maybe_keeps_the_flag_for_friday(page_as, expect):
     assert added(pg, "Mia")["duplicate_of"] is not None
 
 
+def test_a_number_from_another_country_saves_with_its_country_code(page_as, expect):
+    """Hanz, 2026-12-01: "+ country code". The number without its + is still turned away."""
+    _, pg = open_add(page_as, CASEY)
+    pg.fill("#add-company", "Brightwater Cider House")
+    pg.fill("#add-name", "Thaddeus Calloway")
+    pg.fill("#add-phone", "020 7946 0958")
+    pg.locator("#add-email").focus()
+    expect(pg.locator("#add-phone-err")).to_contain_text("+ and the country code")
+    pg.fill("#add-phone", "+44 20 7946 0958")
+    pg.locator("#add-email").focus()
+    expect(pg.locator("#add-phone-err")).to_have_text("")
+    pg.click("#add-submit")
+    expect(toasts(pg)).to_contain_text("Thaddeus Calloway added.")
+    assert added(pg, "Thaddeus")["phone_e164"] == "+442079460958"
+
+
 def test_a_known_phone_keeps_the_flag_whatever_the_choice(page_as, expect):
     """BD's 09 M7: the choice only answers the company question; a same phone is always kept."""
     _, pg = open_add(page_as, CASEY)
@@ -740,7 +756,8 @@ def test_a_bad_phone_is_caught_and_nothing_is_saved(page_as, expect):
     _, pg = open_add(page_as, CASEY)
     pg.fill("#add-phone", "555-01")
     pg.locator("#add-email").focus()
-    expect(pg.locator("#add-phone-err")).to_have_text("Enter a 10-digit phone number")
+    expect(pg.locator("#add-phone-err")).to_have_text(
+        "Enter a 10-digit US number, or + and the country code, like +44 20 7946 0958")
     pg.fill("#add-company", "Brightwater Cider House")
     pg.fill("#add-name", "Test Person")
     pg.click("#add-submit")
