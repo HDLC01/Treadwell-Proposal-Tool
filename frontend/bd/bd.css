@@ -1176,6 +1176,9 @@
 .bd-app .ct-p-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .bd-app .ct-p-who .who { min-width: 0; }
 .bd-app .ct-p-name { font-weight: 600; overflow-wrap: anywhere; }
+/* the trash icon beside a person's name (#853): quiet until pointed at, red then */
+.bd-app .ct-p-del { flex: none; color: var(--bd-ink-2); }
+.bd-app .ct-p-del:hover, .bd-app .ct-p-del:focus-visible { background: var(--bd-danger-bg); color: var(--bd-danger); }
 .bd-app .ct-p-sub-phone { display: none; }
 .bd-app .ct-p-email { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-app .ct-p-status { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
@@ -1435,6 +1438,10 @@
 .bd-app .cd-others-card .cd-skel-line { margin-top: 10px; }
 .bd-app .cd-add-someone { margin-top: 10px; }
 .bd-app .cd-archive { align-self: flex-start; padding: 0 12px; }
+/* Archive and Delete for good (#853), side by side; they wrap on a narrow column */
+.bd-app .cd-leave { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bd-app .cd-delete { padding: 0 12px; color: var(--bd-danger); }
+.bd-app .cd-delete:hover { background: var(--bd-danger-bg); color: var(--bd-danger); }
 
 /* the Edit details drawer */
 .bd-app .cd-edit-form { display: flex; flex-direction: column; gap: 14px; padding-top: 4px; }

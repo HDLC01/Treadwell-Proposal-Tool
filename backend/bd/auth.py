@@ -205,7 +205,27 @@ def can(user) -> dict:
         # Lists likely duplicate BD accounts, merges two into one, undoes a merge and keeps a pair
         # separate (#811, Q21, Q36): the Contacts page's account pairs under Possible duplicates.
         "merge_companies": a or role == "assistant",
+        # Deletes a contact for good (#853): may_delete_contact asked about a contact of their own, so
+        # a salesperson and the admins. The pages show the trash icon by this key and then by the owner
+        # (bd-shared.js BD.mayDeleteContact), so the icon is there exactly when the route would delete.
+        "delete_contact": may_delete_contact(user),
     }
+
+
+# may_delete_contact's question before any contact is in hand: "a contact of their own" (can()).
+_THEIR_OWN = object()
+
+
+def may_delete_contact(user, owner_id=_THEIR_OWN) -> bool:
+    """Who may delete a contact for good (#853), the one rule: DELETE /api/bd/contacts/{id} asks it
+    with the contact's owner_id, and can()'s delete_contact without one (a contact of their own). Any
+    admin or the super admin; else the salesperson who owns the contact. A contact nobody owns is the
+    admins' to delete."""
+    if is_admin(user):
+        return True
+    if not user or user.get("role") != "salesperson":
+        return False
+    return owner_id is _THEIR_OWN or (owner_id is not None and owner_id == user.get("id"))
 
 
 # ── who may change a BD login (Q29) ──────────────────────────────────────────────────────────

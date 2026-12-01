@@ -56,6 +56,19 @@ DANA, MARISA, PRIYA, LENA, HAL, NORA, WES, DUPE = 21, 23, 25, 27, 30, 31, 32, 33
 MAINT_RULE = "A follow-up comes due 120 days after the last call, meeting, email or text."
 
 
+# The Call recorder's call on Dana (21), by SQL as the recorder would file it: the call with its words,
+# the Call click it used up, its summary bookkeeping and a suggestion from it. Made-up words only.
+RECORDED_CALL = (
+    "with i as (insert into interactions (contact_id, kind, direction, outcome, occurred_at, duration_s, summary,"
+    " transcript, provider, external_id, user_id) values (21, 'call', 'out', 'answered', '2026-11-03 15:00:00+00',"
+    " 240, 'Made-up summary.', 'Avery: hello. Dana: hi.', 'treadwell-recorder', '1:rc-853', 1) returning id),"
+    " ci as (insert into call_intents (user_id, contact_id, phone, created_at, used_at, recorder_call_id,"
+    " interaction_id) select 1, 21, '913-555-0101', '2026-11-03 14:59:00+00', '2026-11-03 15:05:00+00', 'rc-853',"
+    " id from i), cs as (insert into call_summary_runs (interaction_id, attempts, done_at) select id, 1, bd_now()"
+    " from i) insert into ai_recommendations (contact_id, interaction_id, action, due_date, reason, source)"
+    " select 21, id, 'Send the made-up price', '2026-11-09', 'Asked on the call.', 'ai' from i")
+
+
 @pytest.fixture(scope="module")
 def env():
     with live_app_db() as (base, url), browser() as b:
@@ -699,6 +712,78 @@ def test_others_at_the_company_and_add_someone(page_as, expect):
     expect(others2.locator('a[href="/bd/contact.html?id=28"]')).to_have_text("Sam Achebe")
     expect(others2.locator('a[href="/bd/contact.html?id=29"]')).to_have_text("Ines Varga")
     assert others2.locator("a.btn").count() == 0, "a manager adds no one"
+
+
+@pytest.mark.parametrize("who,cid,shown", [
+    (AVERY, DANA, True), (AVERY, DUPE, False),           # a salesperson: her own contact, not Blair's
+    (EMERY, DUPE, True),                                 # an admin: anyone's
+    (CASEY, DANA, False), (DEVON, DANA, False),          # the assistant and the manager: never
+], ids=["owner", "not the owner", "admin", "assistant", "manager"])
+def test_delete_for_good_sits_next_to_archive_for_the_owner_and_the_admins(page_as, expect, who, cid, shown):
+    _, pg = page_as(contact_path(cid), who)
+    btn = pg.locator('.cd-side .cd-leave [data-act="delete"]')
+    expect(btn).to_have_count(1 if shown else 0)
+    if shown:
+        expect(btn).to_have_text("Delete for good")
+        expect(pg.locator('.cd-side .cd-leave [data-act="archive"]')).to_be_visible()
+        # The side column shifts while "Others at the company" loads: wait for it, then read both
+        # buttons in the same frame so no layout change can fall between the two readings.
+        expect(pg.locator(".cd-side .cd-skel-line")).to_have_count(0)
+        a, d = pg.evaluate("""() => ['archive', 'delete'].map(function (act) {
+            var r = document.querySelector('.cd-side .cd-leave [data-act="' + act + '"]').getBoundingClientRect();
+            return {x: r.x, y: r.y, w: r.width, h: r.height};
+        })""")
+        # Next to Archive, in the same group: beside it when the side column is wide enough, else on the
+        # line under it. CI's fonts are wider than a desktop's, so which of the two depends on the machine.
+        beside = abs(a["y"] - d["y"]) <= 2 and d["x"] >= a["x"] + a["w"]
+        under = d["y"] >= a["y"] + a["h"] and d["y"] - (a["y"] + a["h"]) <= 24
+        assert beside or under, "next to Archive, without overlapping it: %r %r" % (a, d)
+
+
+def test_delete_for_good_on_the_contact_page_then_back_to_contacts(env, page_as, expect):
+    """Dana (21): a recorded call, her open follow-up 302, the pending suggestion 401."""
+    _base, url, _b = env
+    run_sql(url, RECORDED_CALL)
+    _, pg = page_as(contact_path(DANA), AVERY)
+    btn = pg.locator('[data-act="delete"]')
+    btn.click()
+    dlg = pg.locator(".dialog.is-open")
+    expect(dlg.locator(".dialog-title")).to_have_text("Delete Dana Whitlow for good?")
+    expect(dlg.locator(".dialog-text")).to_have_text(
+        "Their calls, notes and call transcripts are erased too. This can't be undone.")
+    dlg.get_by_role("button", name="Cancel").click()
+    expect(pg.locator(".dialog")).to_have_count(0)
+    expect(btn).to_be_focused()
+    assert contact(pg, DANA)["contact"]["name"] == "Dana Whitlow", "Cancel changes nothing"
+    btn.click()
+    pg.locator(".dialog.is-open").get_by_role("button", name="Delete for good").click()
+    pg.wait_for_url(re.compile(r".*/bd/contacts\.html(\?d=[^&]*)?$"))   # nobody left at her company: the list
+    assert "company=" not in pg.url, pg.url
+    pg.locator("#ct-list .ct-acct").first.wait_for()
+    expect(toasts(pg)).to_contain_text("Dana Whitlow was deleted for good.")
+    expect(pg.locator('#ct-list .ct-acct[data-acct="10"]')).to_have_count(0)
+    assert run_sql(url, "select (select count(*) from contacts where id = 21) + (select count(*) from interactions"
+                        " where contact_id = 21) + (select count(*) from tasks where contact_id = 21)"
+                        " + (select count(*) from ai_recommendations where contact_id = 21) as n") == [{"n": 0}]
+    pg.reload()
+    pg.locator("#ct-list .ct-acct").first.wait_for()
+    # Said once: the name is gone from the tab's storage and no toast says it again.
+    assert pg.evaluate("() => sessionStorage.getItem('bd_contact_deleted')") is None
+    expect(pg.get_by_text("was deleted for good")).to_have_count(0)
+    _, gone = page_as(contact_path(DANA), AVERY, wait=None)
+    expect(gone.locator("#cd-root")).to_contain_text("That contact isn't here")
+
+
+def test_delete_for_good_goes_back_to_the_company_when_people_are_left(page_as, expect):
+    """An admin deletes Lena (27): Bluestem Logistics opens on Contacts with Ines and Sam."""
+    _, pg = page_as(contact_path(LENA), EMERY)
+    pg.locator('[data-act="delete"]').click()
+    pg.locator(".dialog.is-open").get_by_role("button", name="Delete for good").click()
+    pg.wait_for_url(re.compile(r".*/bd/contacts\.html(\?.*)?$"))
+    row = pg.locator('#ct-list .ct-acct[data-acct="16"]')
+    expect(row.locator(".ct-person")).to_have_count(2)
+    assert [t.strip() for t in row.locator(".ct-p-name").all_inner_texts()] == ["Ines Varga", "Sam Achebe"]
+    expect(toasts(pg)).to_contain_text("Lena Ortiz was deleted for good.")
 
 
 def test_archive_asks_first_then_restore_brings_them_back(page_as, expect):

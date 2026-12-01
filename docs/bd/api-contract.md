@@ -762,7 +762,7 @@ BD route serves that path with another method.
   "user": { "id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": true, "last_seen_at": "2026-11-04T08:12:00-06:00" },
   "can": { "send": true, "analytics": false, "admin": false, "admin_area": false, "import": true, "run_batch": false, "week": true, "pick_owner": false,
            "add_contact": true, "edit_contact": true, "clear_duplicate": false, "cadence": true, "manage_entries": false,
-           "manage_admins": false, "move_company": true, "merge_companies": false },
+           "manage_admins": false, "move_company": true, "merge_companies": false, "delete_contact": true },
   "today": "2026-11-04",
   "timezone": "America/Chicago"
 }
@@ -770,13 +770,13 @@ BD route serves that path with another method.
 
 `can` per BD role:
 
-| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | |
-| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes |
-| manager | | yes | | | | | yes | yes | | | | yes | | | yes | |
-| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes |
-| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies | delete_contact |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | | yes |
+| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes | |
+| manager | | yes | | | | | yes | yes | | | | yes | | | yes | | |
+| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes | yes |
+| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 
 `pick_owner`: may look at any salesperson's week (`GET /api/bd/week?owner=`); This Week shows the
 "Whose week?" picker. A salesperson sees only their own week. This Week and the contact page show
@@ -797,6 +797,11 @@ against its route, person by person):
   `edit_contact` (the manager) gets the cadence sheet alone.
 - `manage_entries`: `DELETE /api/bd/interactions/{id}`, and `PATCH` of an entry somebody else logged.
   Each logged entry's Delete, and its Edit when it is not this person's own.
+- `delete_contact`: `DELETE /api/bd/contacts/{id}` (#853), with the owner rule: an admin (`admin`)
+  deletes any contact, anyone else only a contact they own (`owner.id` is `user.id`). The Contacts page
+  shows the trash icon beside a person's name, and the contact page shows **Delete for good** next to
+  Archive, exactly when both hold (tests/test_bd_contact_delete.py checks the rule against the route,
+  person by person).
 
 BD's Admin page (#809) reads `admin` (People, the Friday list, goals, pick lists, the phone status),
 `admin_area` (the page itself, BD's page gate, and the unmatched calls), `import` (the workbook import and
@@ -1057,6 +1062,34 @@ characters: 400 `"Keep this to 200 characters or fewer."`) or `restored` event i
 { "ok": true, "contact": { "id": 21, "archived_at": "2026-11-04T10:30:00-06:00" } }
 ```
 
+#### `DELETE /api/bd/contacts/{id}` (salesperson; only the contact's owner, or an admin)
+
+**Delete for good** (#853): the contact and everything that belongs only to them go, in one
+transaction: their logged calls and notes (a recorded call's transcript and its summary bookkeeping
+with them), their AI and usual-rule suggestions, their tasks on any week's list, their call intents,
+missed-call drafts and timeline events, and an unknown call that was attached to one of their calls.
+Anyone flagged as their possible duplicate loses the flag. The company stays, even with nobody left,
+and its other people are untouched; its people count and last live talk are worked out from the
+people who are left. An upload's integration event stays, no longer pointing at a call (it holds no
+word of the call). One audit row is logged, kind `contact_deleted`, with no contact: detail
+`"<who> deleted <name> (<company>) on <Mon D, YYYY>"` (the Central date) and data
+`{ "contact_id", "company_id", "call_intents" }` (`call_intents`: the ids of their Call clicks not used
+yet). Nothing else about the person is kept, and nothing is logged with their name. As that line holds
+their id, the audit rows that carried them only by id (`interaction_deleted`, `next_step_set_by_ai`:
+any event with no contact whose `data.contact_id` is theirs) go too, and a `duplicate_cleared` line on
+someone else's timeline that named them keeps its event with the detail `"Was flagged with a contact
+who was later deleted"` and no `data.duplicate_of`. A recording uploaded later for one of those unused
+Call clicks is dropped (`POST /api/bd/recorder/calls` answers `result` `ignored`). A company merge that
+moved them can still be undone. Archive stays the reversible choice.
+
+A salesperson who does not own the contact (or a contact with no owner) is 403
+`"You can delete only your own contacts."`; the assistant and the manager are 403 at the door. An
+unknown contact, or one already deleted, is 404 `"That contact does not exist."`.
+
+```json
+{ "ok": true, "deleted": 21 }
+```
+
 ### BD accounts (#810)
 
 The Contacts page lists **BD accounts**: the `companies` rows, under the page's name for them (the table
@@ -1279,7 +1312,8 @@ Prairie Ridge Builders LLC now has 3 people.").
 
 `{id}` is the merge's `id`. Every merge can be undone, with no time limit, by anyone who may merge. It
 moves back exactly the people that merge moved, restores the survivor's name if the merge changed it,
-and clears the mark; anyone added to the survivor since stays there. `{ "ok": true, "undone": { "id",
+and clears the mark; anyone added to the survivor since stays there, and anyone it moved who was
+deleted for good since (#853) is simply not there to move back. `{ "ok": true, "undone": { "id",
 "account": { "id", "name" }, "into": { "id", "name" }, "people" } }`, and one `company_merge_undone` event
 `{ "merge_id", "company_id", "into", "people" }`. Refused, changing nothing: 404 `"That merge does not
 exist."`; 409 `"This merge is already undone."` (a second press, and so too once the account was merged
@@ -1685,7 +1719,10 @@ or "not available" said later in a back-and-forth is part of the talk), and a pe
 { "ok": true, "result": "interaction_created", "duplicate": false, "outcome": "answered", "interaction_id": 1102, "unmatched_call_id": null }
 ```
 
-`result`: `interaction_created` | `interaction_updated` (joined to the person's own log) | `unmatched`.
+`result`: `interaction_created` | `interaction_updated` (joined to the person's own log) | `unmatched` |
+`ignored` (the intent was a Call click, not used yet, on a contact deleted for good since, #853: the
+call is dropped, with no unknown call and no words kept; the integration event keeps its result, so a
+resend answers the same).
 
 ### The call summary (#848; no route)
 

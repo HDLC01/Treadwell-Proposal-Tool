@@ -1,4 +1,4 @@
-"""Contacts: GET/POST /api/bd/contacts, GET /api/bd/contacts/duplicates, GET/PATCH /api/bd/contacts/{id},
+"""Contacts: GET/POST /api/bd/contacts, GET /api/bd/contacts/duplicates, GET/PATCH/DELETE /api/bd/contacts/{id},
 POST /api/bd/contacts/{id}/confirm and POST /api/bd/contacts/{id}/archive (merge stays in pending.py).
 
 BD's contacts routes, moved under /api/bd/ with the same checks, answers and words. #807 brought one
@@ -19,6 +19,8 @@ Who:
              contact's frequency_per_year ("Managers can change only how often to follow up.");
              only the assistant (or an admin) clears a duplicate flag
     confirm  salesperson, assistant, admin
+    DELETE   the salesperson who owns the contact, and the admins (#853, auth.may_delete_contact;
+             the erase is contacts_service.erase_contact)
 """
 from __future__ import annotations
 
@@ -26,11 +28,11 @@ from typing import Any
 
 from fastapi import Body, Depends, Request
 
-from .. import appsettings, auth, bizdate, company_facts, db, errors, interactions_service, paging, serialize, web
-from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_NOT_FOUND, DATE_FIELDS, FIX, NAME_MAX,
-                                TEXT_DEFAULT_MAX, TEXT_FIELDS, as_int, check_date, check_tags, check_text,
-                                company_spec_ok, create_contact, default_frequency, find_duplicates,
-                                resolve_company, tags, too_long, user_exists)
+from .. import appsettings, auth, bizdate, company_facts, db, errors, interactions_service, paging, serialize, web, weekly
+from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_DELETED_KIND, CONTACT_NOT_FOUND,
+                                DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, as_int, check_date,
+                                check_tags, check_text, company_spec_ok, create_contact, default_frequency,
+                                erase_contact, find_duplicates, resolve_company, tags, too_long, user_exists)
 from ..events import log_event
 from ..normalize import normalize_company
 from ..phone import digits as phone_digits
@@ -263,10 +265,12 @@ def _validate_cadence(body: dict, row, fields: dict) -> None:
         fields["cadence_override_until"] = PICK_FUTURE_DAY
 
 
-def _day_words(d) -> str:
-    """"Sat, Jan 31": a date for an event line (no year, no zero padding)."""
+def _day_words(d, year: bool = False) -> str:
+    """A date for an event line, no zero padding: "Sat, Jan 31", or with `year` "Nov 4, 2026" (the
+    delete's audit line, which outlives the year, so it names the year instead of the weekday)."""
     d = bizdate.parse_date(d)
-    return d.strftime("%a, %b ") + str(d.day)
+    month_day = d.strftime("%b ") + str(d.day)
+    return month_day + d.strftime(", %Y") if year else d.strftime("%a, ") + month_day
 
 
 def _validate_patch(body: dict, user: dict, row=None) -> dict:
@@ -510,3 +514,38 @@ def archive_contact(id: str, body: Any = Body(None),
                          (cid,))
         log_event(conn, "archived" if on else "restored", actor=user, contact_id=cid, detail=reason)
     return {"ok": True, "contact": {"id": cid, "archived_at": serialize.ts(row["archived_at"])}}
+
+
+# ── delete for good (#853) ────────────────────────────────────────────────────────────────────
+ONLY_YOUR_OWN = "You can delete only your own contacts."
+
+
+@router.delete("/api/bd/contacts/{id}")
+def delete_contact(id: str, user: dict = Depends(auth.require_role("salesperson"))):
+    """Delete a contact for good, in this one transaction: the owner or an admin may
+    (auth.may_delete_contact), contacts_service.erase_contact erases the contact and everything that
+    belongs only to them (the company stays), and one audit line stays, with no contact (the contact is
+    gone): "<who> deleted <name> (<company>) on <date>". Archive is the reversible choice.
+
+    The line keeps the ids (ids only) of their Call clicks not used yet, so a recording of one that
+    arrives later is dropped (recorder.file_upload) instead of being kept as an unknown call with their
+    words."""
+    cid = paging.path_id(id, CONTACT_NOT_FOUND)
+    today = bizdate.today_central()
+    with db.connect() as conn:
+        # First the weekly builds' lock of every list this person may be on (a company move takes the
+        # same), so a build running now finishes first and one starting later no longer sees them.
+        weekly.lock_lists(conn, [cid], today)
+        row = conn.execute(
+            "select c.id, c.name, c.owner_id, c.company_id, co.name as company_name from contacts c"
+            " join companies co on co.id = c.company_id where c.id = %s for update of c", (cid,)).fetchone()
+        if row is None:
+            raise errors.not_found(CONTACT_NOT_FOUND)
+        if not auth.may_delete_contact(user, row["owner_id"]):
+            raise errors.forbidden(ONLY_YOUR_OWN)
+        unused_intent_ids = erase_contact(conn, cid)
+        log_event(conn, CONTACT_DELETED_KIND, actor=user, contact_id=None,
+                  detail="%s deleted %s (%s) on %s" % (user.get("name") or "Someone", row["name"],
+                                                       row["company_name"], _day_words(today, year=True)),
+                  data={"contact_id": cid, "company_id": row["company_id"], "call_intents": unused_intent_ids})
+    return {"ok": True, "deleted": cid}

@@ -242,8 +242,12 @@ A call, voicemail, meeting, hosted event, email, text or note in a BD contact's 
 _Avoid_: Activity, interaction (the API's word for it), log
 
 **Archived contact**:
-A BD contact taken off every list, the Weekly 10 included, with their history kept. Restoring them puts back what the archive closed on this week's list or a later one.
+A BD contact taken off every list, the Weekly 10 included, with their history kept. Restoring them puts back what the archive closed on this week's list or a later one. Archive is the choice that can be undone; Delete for good is the one that cannot.
 _Avoid_: Deleted contact, inactive contact
+
+**Delete for good**:
+Erasing a BD contact, for example a duplicate person at a company, with everything that was only theirs: their logged entries, recorded-call transcripts, suggestions, This Week task and duplicate flags. Only the salesperson who owns them or a BD admin can do it, from the trash icon beside their name on the Contacts page or the contact page's Delete for good button, after a confirm. Their company stays, even with nobody left. One activity-log line stays, saying who deleted whom, at which company, on which day. It cannot be undone; Archive can.
+_Avoid_: Archive (that keeps the history and can be undone), remove, trash
 
 **Maintenance account**:
 A company Treadwell already works for, kept in touch with a follow-up every 120 days instead of the weekly BD calls. A whole BD account becomes one, or goes back, with every person at it. The code and its event log call this a company move (company_moved, move_company), the database table's word; a company move moves a BD account.

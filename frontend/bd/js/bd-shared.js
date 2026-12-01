@@ -796,6 +796,29 @@
     });
   }
 
+  // ── delete a contact for good (#853): the Contacts list's trash icon, the contact page's button ──
+  /** Where the contact page leaves the name it deleted (sessionStorage), for the Contacts page's one
+   *  toast when it lands there. */
+  var CONTACT_DELETED_KEY = "bd_contact_deleted";
+
+  /** May the signed-in person delete `contact` for good? /api/bd/me's `can` and `user` (`me`), and the
+   *  contact's owner: can.delete_contact, and then an admin on anyone, anyone else only on the people
+   *  they own. The route's own rule (bd/auth.py may_delete_contact), so a page shows the control
+   *  exactly when the delete would work. */
+  function mayDeleteContact(can, me, contact) {
+    if (!can || can.delete_contact !== true || !contact) return false;
+    if (can.admin === true) return true;
+    var owner = contact.owner;
+    return !!(owner && owner.id != null && me && owner.id === me.id);
+  }
+
+  /** Asks before a delete for good. Resolves true for Delete for good, false for Cancel. */
+  function confirmDeleteContact(name) {
+    return dialog({ title: "Delete " + name + " for good?",
+      text: "Their calls, notes and call transcripts are erased too. This can't be undone.",
+      yes: "Delete for good", no: "Cancel", danger: true });
+  }
+
   var openMenu = null;
 
   /** An href a menu item may carry: a same-site path ("/bd/...": one leading slash, not two, and no
@@ -1485,6 +1508,9 @@
     store: store,
     sheet: { open: sheetOpen, close: sheetClose },
     dialog: dialog,
+    CONTACT_DELETED_KEY: CONTACT_DELETED_KEY,
+    mayDeleteContact: mayDeleteContact,
+    confirmDeleteContact: confirmDeleteContact,
     menu: menu,
     safeHref: safeHref,
     pageHref: pageHref,

@@ -10,6 +10,7 @@ checks, and making a contact (#808).
     cs.company_by_id(conn, id) -> the account a person given that id joins (404 when unknown)
     cs.lock_companies(conn, ids) -> {id: row}, locked FOR UPDATE in id order (404 when one is unknown)
     cs.create_contact(conn, actor, body, source="manual") -> (Contact dict, possible_duplicates)
+    cs.erase_contact(conn, contact_id) -> the ids of their unused Call clicks (#853, delete for good)
 
 Ported from BD's routers/contacts.py, where these lived; here because no BD router imports another
 (tests/test_bd_app_shell.py), so bd/routers/companies.py cannot take them from the contacts router.
@@ -414,4 +415,51 @@ def create_contact(conn, actor, body: dict, source: str = "manual"):
     log_event(conn, kind, actor=actor, contact_id=row["id"], detail=detail,
               data={"source": source, "company_id": co["id"]})
     return serialize.fetch_contact(conn, row["id"]), dups
+
+
+# ── delete for good (#853) ────────────────────────────────────────────────────────────────────
+# The kind of the one audit line a delete leaves (events.kind). recorder.py finds a deleted contact's
+# unused Call clicks by it.
+CONTACT_DELETED_KIND = "contact_deleted"
+CLEARED_WITH_SOMEONE_DELETED = "Was flagged with a contact who was later deleted"
+
+
+def erase_contact(conn, contact_id: int) -> list:
+    """Erase a contact and everything that belongs only to them, on the caller's connection and in its
+    transaction (DELETE /api/bd/contacts/{id} holds the locks, checks who may, and writes the audit
+    line). Children first: the unknown calls attached to their calls (those hold the call's words), their
+    missed-call drafts, suggestions, tasks (on any week's list), timeline events, call intents and calls
+    (a call's summary bookkeeping goes with it, ON DELETE CASCADE), then the contact. Anyone flagged as
+    their possible duplicate loses the flag. The company stays, even with nobody left: its counts and
+    dates are worked out from the people at it whenever they are read, so nothing is stored to
+    recompute. An upload's integration event stays with its call link nulled by the schema: it holds no
+    word of the call and keeps a resend from being filed again.
+
+    The audit line names them beside their id, so nothing else may lead back to them by id or name: the
+    audit rows that carry them only in data.contact_id (a call deleted earlier, a next step the call
+    summary set) go too, and a "Not a duplicate" line on someone else's timeline keeps its event but
+    loses their name and id.
+
+    Returns the ids of their Call clicks not used yet, read before the erase, for the audit line."""
+    params = {"contact_id": contact_id, "contact_id_text": str(contact_id),
+              "cleared": CLEARED_WITH_SOMEONE_DELETED}
+    unused_intent_ids = [r["id"] for r in conn.execute(
+        "select id from call_intents where contact_id = %(contact_id)s and used_at is null order by id",
+        params).fetchall()]
+    conn.execute("delete from unmatched_calls where attached_interaction_id in"
+                 " (select id from interactions where contact_id = %(contact_id)s)", params)
+    conn.execute("delete from followup_drafts where contact_id = %(contact_id)s", params)
+    conn.execute("delete from ai_recommendations where contact_id = %(contact_id)s", params)
+    conn.execute("delete from tasks where contact_id = %(contact_id)s", params)
+    conn.execute("delete from events where contact_id = %(contact_id)s", params)
+    conn.execute("delete from events where contact_id is null and data->>'contact_id' = %(contact_id_text)s",
+                 params)
+    conn.execute("update events set detail = %(cleared)s, data = data - 'duplicate_of'"
+                 " where kind = 'duplicate_cleared' and data->>'duplicate_of' = %(contact_id_text)s", params)
+    conn.execute("delete from call_intents where contact_id = %(contact_id)s", params)
+    conn.execute("delete from interactions where contact_id = %(contact_id)s", params)
+    conn.execute("update contacts set duplicate_of = null, duplicate_reason = null"
+                 " where duplicate_of = %(contact_id)s", params)
+    conn.execute("delete from contacts where id = %(contact_id)s", params)
+    return unused_intent_ids
 
