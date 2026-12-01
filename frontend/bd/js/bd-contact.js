@@ -1337,6 +1337,8 @@
       case "call":                                     // a tel: link: the dialer opens too (D14)
         // The Call recorder's intent (#846); the dialling is not touched.
         if (S.canSend) BD.recorder.called(S.c.id, (btn.getAttribute("href") || "").replace(/^tel:/, ""));
+        // Recorder on: it records and files the call, nothing to fill in (Hanz, 2026-12-01); else the sheet.
+        if (S.canSend && BD.recorder.state() === "on") { BD.toast("Recording this call. It shows up here when you hang up.", { kind: "info" }); break; }
         openCall("call");
         break;
       case "log-menu": openLogMenu(btn); break;

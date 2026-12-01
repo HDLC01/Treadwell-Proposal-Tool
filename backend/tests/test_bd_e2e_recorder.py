@@ -131,6 +131,32 @@ def test_a_call_click_on_the_contact_page_records_a_call_intent(env, page_as):
     assert wait_for(lambda: intents(url), [(1, DANA, "+19135550101")]) == [(1, DANA, "+19135550101")]
 
 
+def test_with_the_recorder_on_a_call_click_on_this_week_opens_no_sheet(env, page_as, expect):
+    """Hanz (2026-12-01): click Call, talk, hang up; the recorder files the call. No sheet to fill."""
+    base, url, _b = env
+    add_key(url)
+    http(base, "GET", "/api/bd/recorder/intent", headers={"Authorization": "Bearer " + KEY})   # heard: on
+    pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    expect(pg.locator(".wk-rec-off")).to_be_hidden()
+    pg.locator('[data-task="%d"] [data-act="call"]' % DANA_TASK).first.click()
+    assert wait_for(lambda: intents(url), [(1, DANA, "+19135550101")]) == [(1, DANA, "+19135550101")]
+    expect(pg.locator(".toast").last).to_contain_text("Recording this call. It shows up here when you hang up.")
+    expect(pg.locator("#call-sheet")).to_be_hidden()
+
+
+def test_with_the_recorder_on_a_call_click_on_the_contact_page_opens_no_sheet(env, page_as, expect):
+    base, url, _b = env
+    add_key(url)
+    http(base, "GET", "/api/bd/recorder/intent", headers={"Authorization": "Bearer " + KEY})
+    pg = page_as("/bd/contact.html?id=%d" % DANA, AVERY, wait="#cd-title")
+    expect(pg.locator("#cd-next [data-rec-off]")).to_be_hidden()
+    pg.locator('#cd-next [data-act="call"]').click()
+    assert wait_for(lambda: intents(url), [(1, DANA, "+19135550101")]) == [(1, DANA, "+19135550101")]
+    expect(pg.locator(".toast").last).to_contain_text("Recording this call. It shows up here when you hang up.")
+    expect(pg.locator("#call-sheet")).to_be_hidden()
+
+
 # ── the warning ──────────────────────────────────────────────────────────────────────────────────
 def test_the_call_button_warns_while_the_recorder_is_off_and_the_call_still_dials(env, page_as, expect):
     base, url, _b = env
@@ -143,6 +169,7 @@ def test_the_call_button_warns_while_the_recorder_is_off_and_the_call_still_dial
     assert link.get_attribute("href") == "tel:+19135550101", "the call still dials"
     link.click()
     assert wait_for(lambda: intents(url), [(1, DANA, "+19135550101")]) == [(1, DANA, "+19135550101")]
+    expect(pg.locator("#call-sheet")).to_be_visible()          # recorder off: log it by hand, as before
     # The recorder polls (its heartbeat): the warning goes once the page reads the state again.
     status, body = http(base, "GET", "/api/bd/recorder/intent", headers={"Authorization": "Bearer " + KEY})
     assert status == 200 and body["call_intent"]["contact_id"] == DANA

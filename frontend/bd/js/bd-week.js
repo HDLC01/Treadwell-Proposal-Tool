@@ -1452,6 +1452,9 @@
       var callee = personOf(btn, r);
       // The Call recorder's intent (#846), for a person who calls; the dialling is not touched.
       if (S.canAct && callee) BD.recorder.called(callee.id, (btn.getAttribute("href") || "").replace(/^tel:/, ""));
+      // Recorder on: it records and files the call, so there is nothing to fill in after it (Hanz,
+      // 2026-12-01). Off, or no recorder: the after-a-call sheet, to log it by hand as before.
+      if (S.canAct && BD.recorder.state() === "on") { BD.toast("Recording this call. It shows up here when you hang up.", { kind: "info" }); return; }
       openCall(r, callee, "call");
       return;
     }
