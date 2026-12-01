@@ -99,6 +99,18 @@ def test_each_change_is_one_event_with_ids_and_dates_only(bd_seeded, bd_as_user,
     ]
 
 
+def test_the_same_week_again_changes_nothing_and_logs_nothing(bd_seeded, bd_as_user, bd_db):
+    avery = bd_as_user(AVERY)
+    assert put(avery, {"start_week": None}).json() == {"ok": True, "company": {"id": KAW, "name": "Kaw Valley Cold Storage"},
+                                                     "start_week": None, "calls_off": 0}
+    assert put(avery, {"start_week": "2026-12-16"}).json()["calls_off"] == 1
+    r = put(avery, {"start_week": "2026-12-18"})
+    assert r.status_code == 200, r.text
+    assert (r.json()["start_week"], r.json()["calls_off"]) == ("2026-12-14", 0)
+    rows = bd_db.execute("select data from bd.events where kind = 'start_week_set' order by id").fetchall()
+    assert [(r["data"]["from"], r["data"]["to"]) for r in rows] == [(None, "2026-12-14")]
+
+
 @pytest.mark.parametrize("body", [{}, {"start_week": "next week"}, {"start_week": "2026-13-01"},
                                   {"start_week": 20261207}, {"start_week": "2026-12-07T00:00:00"}, []])
 def test_a_body_that_is_not_a_date_or_null_is_refused(bd_seeded, bd_as_user, bd_db, body):
@@ -154,3 +166,43 @@ def test_next_weeks_list_keeps_it_when_next_week_is_its_start_week(bd_seeded, bd
     assert _task(bd_db, 301)[0] == "snoozed" and _task(bd_db, nora[0]) == ("open", None)
     assert put(bd_as_user(AVERY), {"start_week": "2026-11-16"}).json()["calls_off"] == 1
     assert _task(bd_db, nora[0]) == ("snoozed", "2026-11-16")
+
+
+# ── the weekend after the Friday build ───────────────────────────────────────────────────────────
+# From Friday to Sunday next week's list is already made. Whether Nora is due ON it is read for that
+# list's week: with Kaw's start week next Monday she is due on next week's list, though not this week.
+def _next_weeks_task(db):
+    b = db.execute("insert into bd.task_batches (owner_id, week_start, kind) values (%s, '2026-11-09', 'friday')"
+                   " returning id", (AVERY,)).fetchone()["id"]
+    return db.execute("insert into bd.tasks (batch_id, contact_id, kind) values (%s, %s, 'maintenance') returning id",
+                      (b, NORA)).fetchone()["id"]
+
+
+def _log(client, when):
+    return client.post("/api/bd/contacts/%d/interactions" % NORA,
+                       json={"kind": "call", "outcome": "answered", "occurred_at": when})
+
+
+def test_a_backdated_call_on_the_weekend_leaves_next_weeks_follow_up_open(bd_seeded, bd_as_user, bd_db, bd_today):
+    """A call dated last January, logged on Saturday, leaves Nora due on next week's list (120 days
+    are long gone), so that follow-up stays; a call made that Saturday clears it."""
+    avery = bd_as_user(AVERY)
+    assert put(avery, {"start_week": "2026-11-09"}).status_code == 200
+    bd_today("2026-11-07")
+    tid = _next_weeks_task(bd_db)
+    r = _log(avery, "2026-01-05T10:00:00-06:00")
+    assert r.status_code == 200, r.text
+    assert r.json()["task"] is None and _task(bd_db, tid) == ("open", None)
+    r = _log(avery, "2026-11-07T09:00:00-06:00")
+    assert r.json()["task"]["id"] == tid and _task(bd_db, tid)[0] == "done"
+
+
+def test_next_weeks_follow_up_is_pinned_on_the_weekend_when_that_is_its_start_week(bd_seeded, bd_as_user, bd_db,
+                                                                                   bd_today):
+    avery = bd_as_user(AVERY)
+    assert put(avery, {"start_week": "2026-11-09"}).status_code == 200
+    bd_today("2026-11-07")
+    tid = _next_weeks_task(bd_db)
+    r = avery.post("/api/bd/tasks/%d/snooze" % tid, json={})
+    assert r.status_code == 409, r.text
+    assert _task(bd_db, tid) == ("open", None)

@@ -249,19 +249,28 @@ def settle_maintenance_tasks(conn, contact_id, done_at, kind, today=None) -> lis
     """Close the contact's open maintenance tasks on this week's list and on any LATER week's list
     (the Friday build makes next week's on Friday, so a follow-up logged that evening or on the
     weekend must reach it) when an interaction of `kind` can clear a follow-up (MAINTENANCE_CLOSE_KINDS)
-    AND the contact is no longer maintenance_due afterwards. A backdated or future-dated entry that
-    leaves the contact due closes nothing (the pin stays, as the due state says). Any owner's list:
-    one contact has one pin. Returns the closed tasks rows, earliest week first (this week's before a later week's), then task id."""
+    AND the contact is no longer maintenance_due ON THAT LIST afterwards (weekly.due_on_list: due is
+    read for each list's own week, so on the weekend next week's list counts an account whose Start
+    week is next week, #866). A backdated or future-dated entry that leaves the contact due closes
+    nothing (the pin stays, as the due state says). Any owner's list: one contact has one pin.
+    Returns the closed tasks rows, earliest week first (this week's before a later week's), then task id."""
+    from . import weekly
+
     if kind not in MAINTENANCE_CLOSE_KINDS:
         return []
     ws = bizdate.week_start(today or bizdate.today_central())
-    due = conn.execute("select maintenance_due from contacts_summary where id = %s", (contact_id,)).fetchone()
-    if due is None or due["maintenance_due"]:
+    weeks = sorted({r["week_start"] for r in conn.execute(
+        "select b.week_start from tasks t join task_batches b on b.id = t.batch_id"
+        " where t.contact_id = %s and t.kind = 'maintenance' and t.status = 'open' and b.week_start >= %s",
+        (contact_id, ws)).fetchall()})
+    weeks = [w for w in weeks if not weekly.due_on_list(conn, [contact_id], w)]
+    if not weeks:
         return []
     rows = conn.execute(
         "update tasks t set status = 'done', done_at = %s from task_batches b"
         " where b.id = t.batch_id and t.contact_id = %s and t.kind = 'maintenance' and t.status = 'open'"
-        " and b.week_start >= %s returning t.*, b.week_start as list_week", (done_at, contact_id, ws)).fetchall()
+        " and b.week_start = any(%s) returning t.*, b.week_start as list_week",
+        (done_at, contact_id, weeks)).fetchall()
     rows = sorted(rows, key=lambda r: (r.pop("list_week"), r["id"]))
     return rows
 

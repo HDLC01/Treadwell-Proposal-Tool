@@ -336,8 +336,8 @@ the rules leave out (archived, already on this week's list, tried in the last 3 
 **maintenance contact that is not due yet**, reason "maintenance, not due yet", checked last) are
 dropped, in a Friday batch and in Give Me 10 More alike, so a maintenance contact is on a list only
 when due. The rest are ranked in two tiers: first the **due maintenance** contacts, most overdue
-first (`maintenance_due_date` ascending, a contact never followed up before any date, then contact
-id), then everyone else (business development) by score, highest first; **equal scores come in a
+first (a contact never followed up before anyone followed up, whatever its account's `start_week`;
+then `maintenance_due_date` ascending, no date before any date; then contact id), then everyone else (business development) by score, highest first; **equal scores come in a
 random order that is fixed for the week**, then by contact id. The tie key (`weekly.tie_key`,
 `BDCore.tieKey`) is FNV-1a 32-bit over the UTF-8 bytes of `"<week_start>:<owner id>:co:<company id>"`
 (`"...:p:<contact id>"` for a contact with no company, so company 5000 and contact 5000 never share a
@@ -1275,7 +1275,8 @@ What it does, for the account's maintenance people (BD people at the same compan
 before that week none of them is due (`maintenance_due` false, `maintenance_due_date` the start week),
 whatever their history, so the account is on no Weekly 10; from that week the normal rule (due when
 never followed up, or 120 days after the last follow-up); and once a follow-up is logged the next is
-due 120 days after it, whatever the start week was. The Friday batch for the start week's own list
+due 120 days after it, or in the start week if that is later still (a start week still ahead keeps
+holding the account back until that week). The Friday batch for the start week's own list
 already takes it. Cleared, the account behaves as one that never had one.
 
 Lists already made: the account is on none before its start week, so each open `maintenance` task of
@@ -1291,7 +1292,12 @@ week."`; the assistant and the manager are 403 at the door. Refused, nothing cha
 company is 404 `"That company does not exist."`; one with no maintenance person who is not archived is
 409 `"Nobody at this company is a maintenance contact."`. One event, `start_week_set`, by the caller,
 with no contact: `{ "company_id", "from", "to", "tasks_off" }` (the dates before and after, or `null`,
-and the ids of the tasks that came off).
+and the ids of the tasks that came off). The week the account already has (or `null` when it has none)
+changes nothing and logs no event; the answer is the same with `calls_off` 0.
+
+The start week stays with the account when it goes back to the BD tab (a move to `bd`): made a
+Maintenance account again, a start week still ahead holds it back again, and its row says so
+("First follow-up: week of ..."). A past one holds nothing back.
 
 ```json
 { "start_week": "2026-12-16" }

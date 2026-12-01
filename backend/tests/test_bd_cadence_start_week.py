@@ -7,8 +7,8 @@ hundred random histories through both, checking the rule's promises on every one
 
   * before its start week an account's people are never due, whatever their history;
   * in that week and after, the normal rule: due when never followed up or 120 days after the last;
-  * once a follow-up is logged, the next one is due 120 days after it, whatever the start week was
-    (the start week only holds the first one back);
+  * once a follow-up is logged, the next one is due 120 days after it; a start week still ahead keeps
+    holding it back until that week (an earlier one no longer matters);
   * no start week: exactly as before;
   * maintenance_due_date is the day it is (or was) due: the later of the start week and the last
     follow-up + 120 days; null only when never followed up and no start week.
@@ -51,6 +51,8 @@ CASES = [
     ("a_follow_up_logged_early_runs_120_days", "maintenance", ["2026-11-03"], "2026-11-16", TODAY, "2027-03-03", False),
     ("then_the_start_week_no_longer_matters", "maintenance", ["2026-11-03"], "2026-11-16", "2026-11-20", "2027-03-03", False),
     ("and_it_is_due_120_days_on", "maintenance", ["2026-11-03"], "2026-11-16", "2027-03-03", "2027-03-03", True),
+    ("a_later_start_week_still_holds_it_back", "maintenance", ["2026-11-03"], "2027-04-05", "2027-03-10", "2027-04-05", False),
+    ("until_that_week", "maintenance", ["2026-11-03"], "2027-04-05", "2027-04-05", "2027-04-05", True),
     ("a_follow_up_in_the_week_runs_120_days", "maintenance", ["2026-11-03"], "2026-11-02", TODAY, "2027-03-03", False),
     ("a_note_is_not_a_follow_up", "maintenance", ["note:2026-11-03"], "2026-11-09", TODAY, "2026-11-09", False),
     ("no_start_week_is_as_before", "maintenance", [], None, TODAY, None, True),
@@ -247,3 +249,49 @@ def test_the_page_builds_the_same_lists(tmp_path, start, friday, week, picked):
     assert out["vm_disagrees"] == []
     assert [(t["contact_id"], t["kind"]) for t in out["results"]["w"]] == ([(1, "maintenance")] if picked else [])
     assert out["results"]["d"]["maintenance_due"] is (start is None or start <= friday)
+
+
+# ── the order: never followed up first, as before (#857) ───────────────────────────────────────
+# Due maintenance goes "most overdue first, never followed up first". A start week only holds an
+# account back; once it has come, a never-followed-up account still goes before anyone followed up,
+# whatever its start week. Among the never followed up: no start week first, then the earlier start
+# week, then the lower id. Made-up people: Ann, Bea, Cal never followed up (no start week, Oct 5,
+# Nov 9), Dee followed up Mar 2 (due Jun 30). With 3 maintenance rows a week, Dee waits.
+ORDER = [("Dee Example", None, ["2026-03-02"]), ("Cal Example", "2026-11-09", []),
+         ("Bea Example", "2026-10-05", []), ("Ann Example", None, [])]
+ORDER_WANT = ["Ann Example", "Bea Example", "Cal Example"]
+
+
+def test_the_friday_build_takes_the_never_followed_up_first(bd_db, bd_today):
+    from bd import weekly
+
+    uid = bd_db.execute("insert into users (email, name, role) values ('pat.builder@example.com', 'Pat Builder',"
+                        " 'salesperson') returning id").fetchone()["id"]
+    names = {}
+    for n, (name, start, followups) in enumerate(ORDER):
+        cid = _person(bd_db, _company(bd_db, start, 100 + n), "maintenance", followups, 100 + n)
+        bd_db.execute("update contacts set name = %s, owner_id = %s, confirmed = true where id = %s", (name, uid, cid))
+        names[cid] = name
+    bd_today("2026-11-13")
+    res = weekly.build_batch(bd_db, uid, "2026-11-13")
+    assert [(names[p["contact_id"]], p["kind"]) for p in res["picks"]] == [(n, "maintenance") for n in ORDER_WANT]
+
+
+def test_the_page_takes_the_never_followed_up_first(tmp_path):
+    require_node()
+    contacts, acts = [], []
+    for n, (name, start, followups) in enumerate(ORDER):
+        c = _js_contact(n + 1, "maintenance", start)
+        c.update(name=name, company_id=500 + n)
+        contacts.append(c)
+        acts += _js_acts(n + 1, followups, 20000 + 10 * n)
+    path = tmp_path / "cases.json"
+    path.write_text(json.dumps([{"id": "w", "fn": "pickWeekly",
+                                 "args": [contacts, acts, [], "2026-11-13", 5, 5, "quarterly", "2026-11-16"]}]),
+                    encoding="utf-8")
+    proc = run_node(HARNESS, CORE, path)
+    assert proc.returncode == 0, proc.stderr
+    out = last_json_line(proc.stdout)
+    assert out["vm_disagrees"] == []
+    by_id = {c["id"]: c["name"] for c in contacts}
+    assert [(by_id[t["contact_id"]], t["kind"]) for t in out["results"]["w"]] == [(n, "maintenance") for n in ORDER_WANT]

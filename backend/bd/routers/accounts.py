@@ -45,8 +45,9 @@ says). A date that is not a Monday is stored as the Monday of its week. The acco
 its start week: each open maintenance follow-up of its people on this week's list, or on a later one
 before the start week (next week's, once the Friday run has made it), comes off as "Not this week" does;
 nothing is added to any list mid-week (#859), so clearing it or moving it earlier waits for a Friday
-list. Locks as a company move does (weekly.lock_lists). One event, kind "start_week_set", by the caller,
-no contact: {"company_id", "from", "to" (dates or null), "tasks_off": [task ids]}.
+list. Locks as a company move does (the company, its people, then weekly.lock_lists). One event, kind
+"start_week_set", by the caller, no contact: {"company_id", "from", "to" (dates or null), "tasks_off":
+[task ids]}; the week it already has changes nothing and logs nothing.
 
 MOVING A COMPANY (2026-11-20, Q1-Q11). Salesperson, manager and admins; never the assistant (Q5). It
 changes every person of the other category at that company (archived people too, so the company is
@@ -116,6 +117,7 @@ NOBODY_TO_MOVE = {"maintenance": "Nobody at this company is a BD contact.",
 START_WEEK_ROLES = ("salesperson",)            # and admins; a salesperson only on the account they own
 START_WEEK_SET = "start_week_set"
 START_WEEK_FIX = "Use a date (YYYY-MM-DD), or null to clear it."
+NOT_MAINTENANCE = "Nobody at this company is a maintenance contact."   # no start week for a BD account
 NOT_YOUR_ACCOUNT = "Only the account's owner or a BD admin can set its start week."
 
 # How each sort orders the accounts (only these fixed strings reach the SQL); ties by id.
@@ -359,17 +361,20 @@ def set_start_week(company_id: str = Path(alias="id"), body: Any = Body(None),
     today = bizdate.today_central()
     with db.connect() as conn:
         company = _lock_company(conn, cid)
-        owner, _others, people = _owners(conn, [cid], "maintenance")[cid]
-        if not people:
-            raise errors.conflict(NOBODY_TO_MOVE["bd"])
-        if not auth.is_admin(me) and (owner is None or owner["id"] != me["id"]):
-            raise errors.forbidden(NOT_YOUR_ACCOUNT)
         ids = [r["id"] for r in conn.execute("select id from contacts where company_id = %s and category = 'maintenance'"
                                              " order by id for update", (cid,)).fetchall()]
+        owner, _others, people = _owners(conn, [cid], "maintenance")[cid]
+        if not people:
+            raise errors.conflict(NOT_MAINTENANCE)
+        if not auth.is_admin(me) and (owner is None or owner["id"] != me["id"]):
+            raise errors.forbidden(NOT_YOUR_ACCOUNT)
+        before = conn.execute("select start_week from companies where id = %s", (cid,)).fetchone()["start_week"]
+        if before == week:
+            return {"ok": True, "company": serialize.company_ref(company["id"], company["name"]),
+                    "start_week": iso_date(week), "calls_off": 0}
         # The lists these people may be on, locked first, as a company move does: a build running now
         # finishes first (and its follow-ups come off below), and one starting now reads the new week.
         weekly.lock_lists(conn, ids, today)
-        before = conn.execute("select start_week from companies where id = %s", (cid,)).fetchone()["start_week"]
         conn.execute("update companies set start_week = %s where id = %s", (week, cid))
         # Not on a list before its start week: an open follow-up on this week's list, or a later one
         # before that week, comes off. Nothing is ever added mid-week (#859).

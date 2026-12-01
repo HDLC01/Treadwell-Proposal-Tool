@@ -444,7 +444,7 @@
       Api.put(Api.path("contacts", "accounts", a.id, "start-week"), { start_week: got.week }).then(function (r) {
         var words = r.start_week
           ? a.name + "'s first follow-up comes up the week of " + BD.fmtMonthDay(r.start_week, S.today) + "." +
-            (r.calls_off ? " " + plural(r.calls_off, "follow-up") + " came off this week's list." : "")
+            (r.calls_off ? " " + plural(r.calls_off, "follow-up") + " came off the list." : "")
           : a.name + " has no start week now. Its follow-ups come due as usual.";
         var here = "ct-a-" + tab + "-" + a.id;
         var said = function () {

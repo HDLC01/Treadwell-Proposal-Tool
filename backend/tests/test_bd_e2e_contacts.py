@@ -645,7 +645,7 @@ def test_the_owner_sets_the_first_follow_up_week_and_the_row_says_so(page_as, ex
     assert sideways(pg) <= 1
     box.locator("#ct-sw-date").fill("2026-12-16")
     box.get_by_role("button", name="Save").click()
-    said = "Kaw Valley Cold Storage's first follow-up comes up the week of Dec 14. 1 follow-up came off this week's list."
+    said = "Kaw Valley Cold Storage's first follow-up comes up the week of Dec 14. 1 follow-up came off the list."
     expect(toasts(pg)).to_contain_text(said)
     expect(pg.locator("#bd-live")).to_have_text(said)
     expect(acct(pg, 17).locator(START_FLAG)).to_have_text("First follow-up: week of Dec 14")

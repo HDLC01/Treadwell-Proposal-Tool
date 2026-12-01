@@ -77,14 +77,14 @@ def _parse_week_start(value) -> _dt.date:
 MAINTENANCE_STAYS = "A maintenance follow-up stays on the list until you log a call, meeting, email or text."
 
 
-def _refuse_if_pinned(conn, row) -> None:
-    """409 for a maintenance row with a person STILL due: it cannot be taken off by hand. A row whose
-    maintenance people are no longer due (a stale one: reopened after its follow-up, or the contact
-    became a BD contact) is not pinned and can be skipped or marked done like any other, so nothing is
-    ever stuck on the list."""
+def _refuse_if_pinned(conn, row, week_start) -> None:
+    """409 for a maintenance row with a person STILL due on its list (the week `week_start`; read for
+    that week, weekly.due_on_list, so a Start week, #866, that has come for that list counts): it
+    cannot be taken off by hand. A row whose maintenance people are no longer due (a stale one:
+    reopened after its follow-up, or the contact became a BD contact) is not pinned and can be skipped
+    or marked done like any other, so nothing is ever stuck on the list."""
     ids = [t["contact_id"] for t in row if t["kind"] == "maintenance"]
-    if ids and conn.execute("select 1 from contacts_summary where id = any(%s) and maintenance_due limit 1",
-                            (ids,)).fetchone():
+    if ids and weekly.due_on_list(conn, ids, week_start):
         raise errors.conflict(MAINTENANCE_STAYS)
 
 
@@ -360,7 +360,7 @@ def task_done(task_id: str = Path(alias="id"), body: Any = Body(None), me: dict 
         task = _salesperson_task(conn, me, task_id)
         paging.json_object(body)
         tasks = _row_tasks(conn, task)
-        _refuse_if_pinned(conn, tasks)
+        _refuse_if_pinned(conn, tasks, task["week_start"])
         if _row_status(tasks) == "done":
             raise errors.conflict("That task is already done.")
         conn.execute(
@@ -380,7 +380,7 @@ def task_snooze(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
         task = _salesperson_task(conn, me, task_id)
         reason = _body_text(body, "reason", MAX_REASON, "reason")
         tasks = _row_tasks(conn, task)
-        _refuse_if_pinned(conn, tasks)
+        _refuse_if_pinned(conn, tasks, task["week_start"])
         if _row_status(tasks) != "open":
             raise errors.conflict("Only an open task can be skipped.")
         # Back on the next week's Monday: the company is simply scored again on Friday.

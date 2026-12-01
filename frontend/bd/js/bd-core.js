@@ -568,15 +568,18 @@
     return isoOfDay(n - ((((n + 3) % 7) + 7) % 7));       // 1970-01-01 was a Thursday
   }
 
-  /** Due maintenance contacts first (most overdue first: the earliest follow-up date, never
-   *  followed up before any date, then the lower id), then everyone else by score, best first
-   *  (ties: the week's tie key, then the lower id). The two tiers never mix. */
+  /** Due maintenance contacts first (most overdue first: never followed up before anyone followed
+   *  up, whatever the Start week, #857/#866; then the earliest follow-up date, no date before any
+   *  date; then the lower id), then everyone else by score, best first (ties: the week's tie key,
+   *  then the lower id). The two tiers never mix. */
   function rankOrder(a, b) {
     var am = a.kind === "maintenance", bm = b.kind === "maintenance";
     if (am !== bm) return am ? -1 : 1;
     if (am) {
+      var af = a.contact.last_followup_at ? 1 : 0, bf = b.contact.last_followup_at ? 1 : 0;
+      if (af !== bf) return af - bf;                          // never followed up first
       var ad = a.contact.maintenance_due_date || "", bd = b.contact.maintenance_due_date || "";
-      if (ad !== bd) return ad < bd ? -1 : 1;                // "" (never followed up) sorts first
+      if (ad !== bd) return ad < bd ? -1 : 1;                // "" (no start week) sorts first
       return a.contact.id - b.contact.id;
     }
     return b.score - a.score || a.tie - b.tie || a.contact.id - b.contact.id;
