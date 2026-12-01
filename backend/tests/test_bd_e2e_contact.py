@@ -731,9 +731,13 @@ def test_delete_for_good_sits_next_to_archive_for_the_owner_and_the_admins(page_
         expect(pg.locator(".cd-side .cd-skel-line")).to_have_count(0)
         a, d = pg.evaluate("""() => ['archive', 'delete'].map(function (act) {
             var r = document.querySelector('.cd-side .cd-leave [data-act="' + act + '"]').getBoundingClientRect();
-            return {x: r.x, y: r.y};
+            return {x: r.x, y: r.y, w: r.width, h: r.height};
         })""")
-        assert abs(a["y"] - d["y"]) <= 2 and d["x"] > a["x"], "beside Archive, on one line: %r %r" % (a, d)
+        # Next to Archive, in the same group: beside it when the side column is wide enough, else on the
+        # line under it. CI's fonts are wider than a desktop's, so which of the two depends on the machine.
+        beside = abs(a["y"] - d["y"]) <= 2 and d["x"] >= a["x"] + a["w"]
+        under = d["y"] >= a["y"] + a["h"] and d["y"] - (a["y"] + a["h"]) <= 24
+        assert beside or under, "next to Archive, without overlapping it: %r %r" % (a, d)
 
 
 def test_delete_for_good_on_the_contact_page_then_back_to_contacts(env, page_as, expect):
