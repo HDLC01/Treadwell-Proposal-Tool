@@ -158,8 +158,11 @@ def test_the_still_the_right_person_switch_lives_in_details(page_as, expect):
     expect(sw).to_have_attribute("aria-checked", "false")
     assert contact(pg, DANA)["contact"]["confirmed"] is False
     expect(pg.locator("#cd-title")).to_have_text("Dana Whitlow")
-    expect(pg.locator(".cd-head")).to_contain_text("Needs confirming")
     expect(toasts(pg)).to_contain_text("Marked as needs confirming.")
+    # The switch says No; the header wears no "Needs confirming" pill (Hanz, 2026-12-02), and Dana
+    # is a key account, so Key account is her one status pill (beside her task's pills).
+    expect(pg.locator(".cd-head")).not_to_contain_text("Needs confirming")
+    expect(pg.locator(".cd-head .pill").last).to_have_text("Key account")
     sw.click()
     expect(sw).to_have_attribute("aria-checked", "true")
     assert contact(pg, DANA)["contact"]["confirmed"] is True
@@ -553,7 +556,9 @@ def test_the_assistant_notes_edits_and_clears_a_flag_but_never_calls(page_as, ex
     pg.locator('[data-act="note-save"]').click()
     top = history_item(pg, "Front desk says this is Dana's old address.")
     expect(top.locator(".cd-tl-word")).to_have_text("Note")
-    # the duplicate flag: shown, never blocking, cleared by the assistant
+    # the duplicate flag: a notice, never blocking, cleared by the assistant; no pill in the header
+    # (Hanz, 2026-12-02)
+    expect(pg.locator(".cd-head")).not_to_contain_text("Possible duplicate")
     dupe = pg.locator(".cd-dupe")
     expect(dupe).to_contain_text("Possible duplicate of Dana Whitlow (Same email).")
     assert dupe.locator("a").get_attribute("href") == "/bd/contact.html?id=21"

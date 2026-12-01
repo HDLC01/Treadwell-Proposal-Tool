@@ -407,13 +407,13 @@ def company_week():
     return out
 
 
-def company_run(tmp_path, who=None, name="co", search=""):
+def company_run(tmp_path, who=None, name="co", search="", week=None):
     require_node()
     users = {"status": 200, "body": {"ok": True, "total": 1, "items": [
         {"id": 1, "name": "Avery Quill", "role": "salesperson"}]}}
     sc = {"scripts": ["js/crm-core.js"] + page_scripts(), "token": "tok", "ready": True,
           "bdMe": who or me("Avery Quill", "salesperson"), "now": MORNING, "ids": IDS, "search": search,
-          "responses": {"GET /api/bd/week": company_week(), "GET /api/bd/settings": settings(),
+          "responses": {"GET /api/bd/week": week or company_week(), "GET /api/bd/settings": settings(),
                         "GET /api/bd/users": users}}
     f = tmp_path / ("%s.json" % name)
     f.write_text(json.dumps(sc), encoding="utf-8")
@@ -444,6 +444,25 @@ def test_a_company_is_one_row_and_the_10_counts_companies(tmp_path):
     assert "1 of 3 done" in summary and "Due now: 1 maintenance account" in summary, summary
     assert re.findall(r'data-dot-task="(\d+)"', out["els"]["summary"]["html"]) == ["303", "304", "302"], "New (done first), then Follow-ups"
     assert out["els"]["week-sub"]["text"] == "2 calls to go this week."
+
+
+def test_no_row_says_possible_duplicate_or_needs_confirming(tmp_path):
+    """Hanz, 2026-12-02: neither badge on This Week. Ivy (the first person on Juniper Hollow's row) is
+    flagged a possible duplicate and needs confirming, and Sue (inside Prairie Ridge's row) needs
+    confirming: Ivy's row has no warning pill, Sue has no flag, and Dana still wears Key account."""
+    week = company_week()
+    w = week["body"]["week"]
+    ivy = [t for t in w["tasks"] if t["id"] == 304][0]
+    ivy["contact"].update(duplicate_of={"contact_id": 21, "name": "Dana Whitlow", "reason": "Same email"},
+                          confirmed=False)
+    for r in w["rows"]:
+        for p in r["people"]:
+            if p["id"] in (36, 34):
+                p["confirmed"] = False
+    html = company_run(tmp_path, week=week)["els"]["lists"]["html"]
+    assert "Possible duplicate" not in html and "Needs confirming" not in html
+    assert "pill-warn" not in node_html(html, 304)
+    assert "Key account" in node_html(html, 302)
 
 
 def test_a_closed_row_shows_the_company_the_person_to_call_first_the_reason_and_the_misses(tmp_path):

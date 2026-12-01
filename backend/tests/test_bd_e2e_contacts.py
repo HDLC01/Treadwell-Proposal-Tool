@@ -20,9 +20,9 @@ expected values are worked by hand from the seed, never read back from the page'
     11 Prairie Ridge Builders, Inc.  D. Whitlow 33 (a possible duplicate of Dana) and Rory 22, both Blair's
   Maintenance tab: 17 Kaw Valley Cold Storage, Hal 30 and Nora 31 (Avery's); Nora never followed up, so
     her follow-up is due ("Due now"); Hal's answered call Thu, Aug 20 is its last live talk.
-  Every BD person but Dana needs confirming (the column's default): To confirm 10. One possible
-  duplicate (D. Whitlow). One unknown call, 801, from 913-555-0199, Tue, Nov 3, 4:42 PM. One past import,
-  a practice run on Thu, Oct 1.
+  Every BD person but Dana needs confirming (the column's default). One possible duplicate (D. Whitlow),
+  never shown as a badge, a filter or a card (Hanz, 2026-12-02). One unknown call, 801, from
+  913-555-0199, Tue, Nov 3, 4:42 PM. One past import, a practice run on Thu, Oct 1.
   Avery Quill (salesperson), Casey Moret (assistant), Devon Hale (manager), Emery Stoll (admin).
 
 What it proves, for the ticket: the BD tab's rows (people, owner and "+N", Last connection); a row opens
@@ -202,7 +202,10 @@ def test_the_maintenance_tab_lists_companies_with_their_people(page_as, expect):
 def test_a_company_link_opens_that_account(page_as, expect):
     _, pg = page_as("/bd/contacts.html?company=11", EMERY, wait='.ct-acct.is-open[data-acct="11"]')
     assert opened_people(acct(pg, 11)) == ["D. Whitlow", "Rory Sandell"]
-    expect(acct(pg, 11).locator('.ct-person[data-contact="33"] .ct-p-status')).to_have_text("Possible duplicate")
+    # D. Whitlow is flagged a possible duplicate: no pill for it, and no "possible duplicate" chip on the
+    # row (Hanz, 2026-12-02); she is no key account, so she has no status pill at all.
+    expect(acct(pg, 11).locator('.ct-person[data-contact="33"] .ct-p-status')).to_have_text("")
+    expect(acct(pg, 11).locator(".ct-flags")).to_have_count(0)
     assert pg.locator("#ct-list .ct-acct.is-open").count() == 1
     _, pg = page_as("/bd/contacts.html?company=17", EMERY, wait='.ct-acct.is-open[data-acct="17"]')
     expect(pg.locator("#ct-tab-maintenance")).to_have_attribute("aria-selected", "true")
@@ -662,24 +665,29 @@ def test_the_import_menu_lists_upload_and_past_imports(page_as, expect):
     expect(pg.locator(".menu")).to_have_count(0)
 
 
-def test_to_tidy_counts_and_its_cards_filter_the_list(page_as, expect):
-    """Duplicates counts D. Whitlow (a flagged person, #810) and the seed's two likely account pairs
-    (#811: Cottonwood, Prairie Ridge): 3. Its filter lists both accounts of each pair with D. Whitlow's."""
-    _, pg = page_as("/bd/contacts.html", CASEY)
+def test_to_tidy_has_only_the_unknown_calls_card(page_as, expect):
+    """No To confirm card (#855) and no Duplicates card (Hanz, 2026-12-02): this replaces #811's test of
+    the Duplicates card and the "Same account?" notes it opened. The Needs confirming filter stays."""
+    p, pg = page_as("/bd/contacts.html", CASEY)
     expect(pg.locator("#ct-tidy")).to_be_visible()
-    expect(pg.locator('[data-tidy="dupes"] .ct-tidy-n')).to_have_text("3")
-    expect(pg.locator('[data-tidy="confirm"]')).to_have_count(0)  # no To confirm card (2026-12-02)
+    expect(pg.locator("[data-tidy]")).to_have_count(1)
     expect(pg.locator('[data-tidy="unknown"] .ct-tidy-n')).to_have_text("1")
-    pg.locator('[data-tidy="dupes"]').click()
-    expect(pg.locator('[data-tidy="dupes"]')).to_have_attribute("aria-pressed", "true")
-    expect(pg.locator('#ct-chips [data-chip="dupes"]')).to_have_attribute("aria-pressed", "true")
-    expect(pg.locator("#ct-dupes .ct-pair")).to_have_count(2)
-    assert names(pg) == ["Cottonwood & Sons Paving", "Cottonwood Sons Paving Co.", "Prairie Ridge Builders LLC",
-                         "Prairie Ridge Builders, Inc."]
-    pg.locator('[data-tidy="dupes"]').click()                       # pressed again: lets go
-    expect(accounts(pg)).to_have_count(8)
+    assert pg.locator("#ct-dupes").count() == 0
+    assert not any("/api/bd/contacts/accounts/duplicates" in r for r in p.requests), p.requests
     pg.locator('#ct-chips [data-chip="confirm"]').click()          # the filter still finds them
     expect(accounts(pg)).to_have_count(7)                          # every BD account but Dana's
+
+
+@pytest.mark.parametrize("email", [CASEY, EMERY, FRANKIE], ids=["assistant", "admin", "super_admin"])
+def test_the_old_possible_duplicates_link_is_the_whole_list(page_as, expect, email):
+    """?filter=dupes opened #811's likely duplicate accounts; the view is gone (2026-12-02), so the link
+    shows every BD account under All, with no "Same account?" note and no request for the pairs."""
+    p, pg = page_as("/bd/contacts.html?filter=dupes", email)
+    expect(accounts(pg)).to_have_count(8)
+    expect(pg.locator('#ct-chips [data-chip="all"]')).to_have_attribute("aria-pressed", "true")
+    assert pg.locator("#ct-chips [data-chip=\"dupes\"]").count() == 0
+    assert pg.get_by_text("Same account?").count() == 0
+    assert not any("/api/bd/contacts/accounts/duplicates" in r for r in p.requests), p.requests
 
 
 def test_the_unknown_call_card_opens_its_calls_with_attach_and_dismiss(page_as, expect):
@@ -698,7 +706,10 @@ def test_the_unknown_call_card_opens_its_calls_with_attach_and_dismiss(page_as, 
     expect(dlg).to_contain_text("The call from 913-555-0199 on Tue, Nov 3, 4:42 PM leaves this list for good.")
     dlg.get_by_role("button", name="Dismiss call").click()
     expect(toasts(pg)).to_contain_text("Call dismissed.")
-    expect(pg.locator('[data-tidy="unknown"] .ct-tidy-n')).to_have_text("0")
+    # The unknown calls are To tidy's one card since the Duplicates card went (2026-12-02): with none
+    # left there is nothing to tidy, and focus goes to the section's heading.
+    expect(pg.locator("#ct-tidy-cards")).to_have_text("Nothing to tidy. Nice.")
+    expect(pg.locator("#ct-tidy-h")).to_be_focused()
     items = api(pg, "/api/bd/admin/unmatched-calls?status=all")["items"]
     assert [(c["id"], c["status"]) for c in items] == [(801, "dismissed")]
 
@@ -1046,14 +1057,14 @@ def test_a_created_maintenance_contact_keeps_the_number_typed(page_as, expect):
 # ── each role ─────────────────────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("email, chips, sorts, add, imp, tidy", [
     (AVERY, ["all", "mine"], ["name", "people"], True, True, False),
-    (CASEY, ["all", "mine", "confirm", "never", "dupes"], ["name", "people", "last"], True, True, True),
+    (CASEY, ["all", "mine", "confirm", "never"], ["name", "people", "last"], True, True, True),
     (DEVON, ["all", "mine", "confirm", "never"], ["name", "people", "last"], False, False, False),
-    (EMERY, ["all", "mine", "confirm", "never", "dupes"], ["name", "people", "last"], True, True, True),
-    (FRANKIE, ["all", "mine", "confirm", "never", "dupes"], ["name", "people", "last"], True, True, True),
+    (EMERY, ["all", "mine", "confirm", "never"], ["name", "people", "last"], True, True, True),
+    (FRANKIE, ["all", "mine", "confirm", "never"], ["name", "people", "last"], True, True, True),
 ], ids=["salesperson", "assistant", "manager", "admin", "super_admin"])
 def test_each_role_gets_its_chips_sorts_and_buttons(page_as, expect, email, chips, sorts, add, imp, tidy):
     """BD's rules, read from can: a salesperson working their own list gets All and Mine and no "Last
-    live talk" sort (BD's no-overdue-pile rule); Possible duplicates for whoever clears one."""
+    live talk" sort (BD's no-overdue-pile rule). No Possible duplicates chip for anyone (2026-12-02)."""
     _, pg = page_as("/bd/contacts.html", email)
     assert pg.locator("#ct-chips [data-chip]").evaluate_all("els => els.map(e => e.dataset.chip)") == chips
     assert pg.locator("#ct-sort option").evaluate_all("els => els.map(e => e.value)") == sorts
