@@ -37,7 +37,8 @@ HANZ'S ANSWERS TO #828'S OPEN POINTS (2026-11-23), one name each:
   4. ROW_CLOSE_KINDS        a company's row on the list closes when a call (any outcome), a
                             voicemail, a meeting or a hosted event is logged with anyone there.
      company_kind()         a company is "new" only when nobody there has had a live talk.
-     (weekly.rank_companies) a company's place is its best person's score, with 2 and 3 applied.
+     (weekly.rank_companies) a company's place is its best person's score, with 2 and 3 applied;
+                            equal scores in the week's random order (weekly.tie_key on the company).
      reason_words()         and its chip words the misses for the company: a follow-up company's best
                             person who never talked live reads "N tries since the last live talk"
                             (the row's misses line), not "Never reached after N tries".

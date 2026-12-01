@@ -29,6 +29,9 @@
  *              A promised or next-step date on or before the last live talk is already met.
  *   weekly     5 new (never had a live talk) + 5 follow-ups, short side filled from the other.
  *              An unconfirmed contact keeps its kind; it only gets +8 and a "Not confirmed" chip.
+ *   ties       equal scores go in a random order that is the same all week (Hanz, 2026-12-02):
+ *              tieKey(week_start, owner, company id else contact id), then the contact id. A new
+ *              week reshuffles; a higher score always comes first.
  *   maintenance  a maintenance contact is on the list ONLY when due, and then it is pinned at the top
  *              as a "maintenance" task (most overdue first, never followed up first), outside the
  *              5 + 5 split, which is about the BD contacts only. A not-due one is excluded.
@@ -503,9 +506,41 @@
     return "Follow-up was due " + shortDate(due);
   }
 
+  /** The random tie-break's hash: FNV-1a 32-bit over the UTF-8 bytes of `text`, then murmur3's
+   *  final mix (fmix32: without it, ids that differ in their last digit land next to each other),
+   *  as an unsigned 32-bit integer. Math.imul and >>> 0 keep it exact; weekly.tie_hash is the same. */
+  function tieHash(text) {
+    var s = encodeURIComponent(String(text));
+    var h = 0x811c9dc5;
+    for (var i = 0; i < s.length; i++) {
+      var b = s.charCodeAt(i);
+      if (b === 37) { b = parseInt(s.substr(i + 1, 2), 16); i += 2; }   // "%XX" is one UTF-8 byte
+      h = Math.imul(h ^ b, 0x01000193);
+    }
+    h ^= h >>> 16;
+    h = Math.imul(h, 0x85ebca6b);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35);
+    h ^= h >>> 16;
+    return h >>> 0;
+  }
+
+  /** Where a BD contact goes among equal scores (Hanz, 2026-12-02: random among ties), the same
+   *  all week: tieHash("<week_start>:<owner id>:<item>"), item = the company id, else the contact
+   *  id. A null owner is "". */
+  function tieKey(weekStart, ownerId, item) {
+    return tieHash(String(weekStart).slice(0, 10) + ":" + (ownerId == null ? "" : String(ownerId)) + ":" + item);
+  }
+
+  /** The Monday of the (Monday-Sunday) week an ISO date falls in. */
+  function mondayOf(iso) {
+    var n = dayNum(iso);
+    return isoOfDay(n - ((((n + 3) % 7) + 7) % 7));       // 1970-01-01 was a Thursday
+  }
+
   /** Due maintenance contacts first (most overdue first: the earliest follow-up date, never
    *  followed up before any date, then the lower id), then everyone else by score, best first
-   *  (ties: lower id first). The two tiers never mix. */
+   *  (ties: the week's tie key, then the lower id). The two tiers never mix. */
   function rankOrder(a, b) {
     var am = a.kind === "maintenance", bm = b.kind === "maintenance";
     if (am !== bm) return am ? -1 : 1;
@@ -514,13 +549,15 @@
       if (ad !== bd) return ad < bd ? -1 : 1;                // "" (never followed up) sorts first
       return a.contact.id - b.contact.id;
     }
-    return b.score - a.score || a.contact.id - b.contact.id;
+    return b.score - a.score || a.tie - b.tie || a.contact.id - b.contact.id;
   }
 
   /** Every contact that may be suggested, scored, in list order: due maintenance first, then BD
-   *  by score. A maintenance contact that is not due is not suggested at all. A due one's reasons
-   *  start with why it is due; its score is the normal priority score. */
-  function rankContacts(contacts, interactions, excludeIds, todayISO, bdCadence) {
+   *  by score, equal scores in the random order of `weekStart` and `ownerId` (no weekStart:
+   *  todayISO's week; no owner: ""). A maintenance contact that is not due is not suggested at
+   *  all. A due one's reasons start with why it is due; its score is the normal priority score. */
+  function rankContacts(contacts, interactions, excludeIds, todayISO, bdCadence, weekStart, ownerId) {
+    var week = weekStart == null ? mondayOf(todayISO) : weekStart;
     var skip = {};
     (excludeIds || []).forEach(function (id) { skip[id] = true; });
     var out = [];
@@ -530,9 +567,11 @@
       if (s.excluded) return;
       var kind = taskKind(c);
       var reasons = kind === "maintenance" ? [maintenanceDueReason(c, todayISO)].concat(s.reasons) : s.reasons;
-      out.push({ contact: c, kind: kind, score: s.score, reasons: reasons, reason: reasonText(reasons) });
+      out.push({ contact: c, kind: kind, score: s.score, reasons: reasons, reason: reasonText(reasons),
+        tie: tieKey(week, ownerId, c.company_id != null ? c.company_id : c.id) });
     });
     out.sort(rankOrder);
+    out.forEach(function (r) { delete r.tie; });
     return out;
   }
 
@@ -541,12 +580,13 @@
    *  so the BD part reaches nNew + nFollow whenever enough people are left; the maintenance ones
    *  are on top of that, so more than 10 due makes the batch longer. `openTaskContactIds` (ids
    *  already in a batch this week) and anyone tried in the last 3 days are left out.
-   *  `interactions` may be null to trust the contacts' derived fields.
+   *  `interactions` may be null to trust the contacts' derived fields. Equal scores keep the
+   *  ranking's order (rankContacts: the tie key of weekStart and ownerId).
    *  Returns [{contact_id, contact, kind, score, reason, reasons}]. */
-  function pickWeekly(contacts, interactions, openTaskContactIds, todayISO, nNew, nFollow, bdCadence) {
+  function pickWeekly(contacts, interactions, openTaskContactIds, todayISO, nNew, nFollow, bdCadence, weekStart, ownerId) {
     var wantNew = nNew == null ? 5 : nNew;
     var wantFollow = nFollow == null ? 5 : nFollow;
-    var ranked = rankContacts(contacts, interactions, openTaskContactIds, todayISO, bdCadence);
+    var ranked = rankContacts(contacts, interactions, openTaskContactIds, todayISO, bdCadence, weekStart, ownerId);
     var pinned = ranked.filter(function (r) { return r.kind === "maintenance"; });
     var news = ranked.filter(function (r) { return r.kind === "new"; });
     var follows = ranked.filter(function (r) { return r.kind === "followup"; });
@@ -556,14 +596,15 @@
     if (room > 0 && takeNew < news.length) { var a = Math.min(room, news.length - takeNew); takeNew += a; room -= a; }
     if (room > 0 && takeFollow < follows.length) { takeFollow += Math.min(room, follows.length - takeFollow); }
     var picked = news.slice(0, takeNew).concat(follows.slice(0, takeFollow));
-    picked.sort(function (x, y) { return y.score - x.score || x.contact.id - y.contact.id; });
+    picked.sort(function (x, y) { return y.score - x.score || ranked.indexOf(x) - ranked.indexOf(y); });
     return pinned.concat(picked).map(toTask);
   }
 
-  /** "Give Me 10 More": the next n of the same ranking, whatever their kind. A maintenance contact
-   *  that came due mid-week heads the list as a maintenance task. */
-  function pickNext(contacts, interactions, excludeIds, todayISO, n, bdCadence) {
-    return rankContacts(contacts, interactions, excludeIds, todayISO, bdCadence).slice(0, n == null ? 10 : n).map(toTask);
+  /** "Give Me 10 More": the next n of the same ranking (the same week's tie order), whatever their
+   *  kind. A maintenance contact that came due mid-week heads the list as a maintenance task. */
+  function pickNext(contacts, interactions, excludeIds, todayISO, n, bdCadence, weekStart, ownerId) {
+    return rankContacts(contacts, interactions, excludeIds, todayISO, bdCadence, weekStart, ownerId)
+      .slice(0, n == null ? 10 : n).map(toTask);
   }
 
   function toTask(r) {
@@ -611,5 +652,7 @@
     rankContacts: rankContacts,
     pickWeekly: pickWeekly,
     pickNext: pickNext,
+    tieHash: tieHash,
+    tieKey: tieKey,
   };
 })();

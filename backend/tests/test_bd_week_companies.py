@@ -516,7 +516,11 @@ def test_five_new_and_five_follow_up_companies(world, bd_db, bd_today):
     rows = tasks_of(bd_db, res["batch"]["id"])
     assert [k for _c, k, _s in rows] == ["followup"] * 5 + ["new"] * 5
     assert [s for _c, _k, s in rows] == [60] * 5 + [40] * 5
-    assert companies_of(bd_db, res["batch"]["id"]) == follow_cos[:5] + new_cos[:5]
+    # Equal scores: the companies come in the week's random tie order (they came by id until Hanz
+    # chose random among ties, 2026-12-02), the same all week of Nov 30.
+    def tied(cos):
+        return sorted(cos, key=lambda co: (weekly.tie_key(WEEK, rj, co), co))
+    assert companies_of(bd_db, res["batch"]["id"]) == tied(follow_cos)[:5] + tied(new_cos)[:5]
 
 
 def test_settings_split_is_in_companies(world, bd_db, bd_today):

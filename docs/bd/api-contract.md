@@ -331,7 +331,14 @@ the rules leave out (archived, already on this week's list, tried in the last 3 
 dropped, in a Friday batch and in Give Me 10 More alike, so a maintenance contact is on a list only
 when due. The rest are ranked in two tiers: first the **due maintenance** contacts, most overdue
 first (`maintenance_due_date` ascending, a contact never followed up before any date, then contact
-id), then everyone else (business development) by score, highest first, then by contact id.
+id), then everyone else (business development) by score, highest first; **equal scores come in a
+random order that is fixed for the week**, then by contact id. The tie key (`weekly.tie_key`,
+`BDCore.tieKey`) is FNV-1a 32-bit over the UTF-8 bytes of `"<week_start>:<owner id>:<company id, else
+contact id>"`, then murmur3's final mix, compared as an unsigned integer. It is keyed on the week the
+list is for and its salesperson, so the Friday batch (built the Friday before), a forced re-run and
+Give Me 10 More agree all week, people tied at one company stay together (lower id first), and a new
+week reshuffles. A higher score always comes first. (Hanz, 2026-12-02: ties used to go by contact id,
+which filled every week from the top of an A-Z import.)
 
 **The Weekly 10 is ten companies (#828; `weekly.rank_companies`, the rules in
 `backend/bd/company_facts.py`).** Each BD person is scored with their **company's** tries and 3-day
