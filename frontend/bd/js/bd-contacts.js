@@ -44,11 +44,11 @@
  * link to this view; no other chip is read from or written to the address.
  *
  * DELETE FOR GOOD (#853). A trash icon beside a person's name in an opened account, for the person who
- * owns them and for the admins (mayDelete). It asks first ("Delete <name> for good? Their calls, notes
- * and call transcripts are erased too. This can't be undone.", Delete for good / Cancel); Cancel changes
- * nothing. Delete takes the person off the row at once, then reads both tabs again. Archive, on the
- * contact page, stays the choice that can be undone. A delete made on the contact page lands here and
- * says so (DELETED_KEY).
+ * owns them and for the admins (BD.mayDeleteContact). It asks first (BD.confirmDeleteContact: "Delete
+ * <name> for good? Their calls, notes and call transcripts are erased too. This can't be undone.",
+ * Delete for good / Cancel); Cancel changes nothing. Delete takes the person off the row at once, then
+ * reads both tabs again. Archive, on the contact page, stays the choice that can be undone. A delete
+ * made on the contact page lands here and says so (BD.CONTACT_DELETED_KEY).
  *
  * WHAT A PERSON MAY DO COMES FROM can (bd/auth.py can()), never from a role name:
  *   import          Import (a workbook, BD's practice run first: BD.importWorkbook)
@@ -63,7 +63,7 @@
  *   week without pick_owner (a salesperson, working their own list): BD's chips and sorts for them,
  *                   All and Mine and no "Last live talk" sort (BD's "no overdue pile" rule)
  *   delete_contact  the trash icon beside a person's name: an admin's on everyone, anyone else's only on
- *                   the people they own (the route's own rule, bd/auth.py may_delete_contact)
+ *                   the people they own (BD.mayDeleteContact, the route's own rule)
  *
  * Routes (docs/bd/api-contract.md): GET /api/bd/contacts/accounts (both tabs, paged at 500),
  * GET /api/bd/contacts/search, POST /api/bd/contacts/accounts/{id}/move,
@@ -89,8 +89,6 @@
   var PAGE = 500;
   var PAGE_ROWS = 25;             // the account rows a page of the list shows
   var TOP_BAR = 52;               // the tool's fixed top bar (auth.js #tw-topbar): the list's top hides under it
-  // The contact page's Delete for good lands here: the name it deleted, for one toast, then gone.
-  var DELETED_KEY = "bd_contact_deleted";
 
   var S = {
     can: {}, me: null, today: "", ownList: false,
@@ -414,14 +412,6 @@
     return out.length ? '<span class="ct-flags">' + out.join("") + "</span>" : "";
   }
 
-  /** The trash icon (#853): delete_contact, and then an admin on anyone, anyone else on their own people.
-   *  The server's rule (bd/auth.py may_delete_contact), so the icon is there exactly when it would work. */
-  function mayDelete(p) {
-    if (S.can.delete_contact !== true) return false;
-    if (S.can.admin === true) return true;
-    return !!(p.owner && p.owner.id != null && S.me && p.owner.id === S.me.id);
-  }
-
   function personHtml(p, tab, hit) {
     var href = BD.pageHref("/bd/contact.html?id=", p.id);
     var tel = BD.telHref(p);
@@ -434,7 +424,7 @@
       (match ? '<span class="sr-only"> (matches your search)</span>' : "") +
       (p.title ? '<span class="who-sub">' + esc(p.title) + "</span>" : "") +
       '<span class="who-sub ct-p-sub-phone">' + (phone ? esc(phone) : "No phone") + "</span></span>" +
-      (mayDelete(p) ? '<button type="button" class="btn btn-icon btn-sm ct-p-del" id="ct-del-' + tab + "-" + esc(p.id) +
+      (BD.mayDeleteContact(S.can, S.me, p) ? '<button type="button" class="btn btn-icon btn-sm ct-p-del" id="ct-del-' + tab + "-" + esc(p.id) +
         '" data-act="delete-person" aria-label="Delete ' + esc(p.name) + ' for good" title="Delete for good">' +
         ico("trash", 16) + "</button>" : "") + "</div>" +
       '<div class="ct-p-phone">' + (tel ? '<a href="' + esc(tel) + '">' + esc(phone) + "</a>" : '<span class="ct-none">No phone</span>') + "</div>" +
@@ -725,9 +715,7 @@
     var id = el && el.getAttribute("data-contact");
     var p = a && (a.people || []).filter(function (x) { return String(x.id) === String(id); })[0];
     if (!p) return;
-    BD.dialog({ title: "Delete " + p.name + " for good?",
-      text: "Their calls, notes and call transcripts are erased too. This can't be undone.",
-      yes: "Delete for good", no: "Cancel", danger: true }).then(function (yes) {
+    BD.confirmDeleteContact(p.name).then(function (yes) {
       if (!yes) return;
       BD.setBusy(btn, true);
       var gone = function () {
@@ -1265,9 +1253,9 @@
 
   /** The contact page deleted someone for good and came here: say so once. */
   function sayDeleted() {
-    var name = BD.store.get(DELETED_KEY, { session: true });
+    var name = BD.store.get(BD.CONTACT_DELETED_KEY, { session: true });
     if (typeof name !== "string" || !name) return;
-    BD.store.del(DELETED_KEY, { session: true });
+    BD.store.del(BD.CONTACT_DELETED_KEY, { session: true });
     BD.toast(name + " was deleted for good.", { kind: "ok" });
   }
 

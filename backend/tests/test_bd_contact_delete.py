@@ -37,6 +37,7 @@ import pytest
 
 from bd import auth as bd_auth
 from bd import bizdate
+from test_bd_shared_helpers_js import one as run_bd_helper
 
 AVERY, BLAIR, CASEY, DEVON, EMERY, FRANKIE = 1, 2, 3, 4, 5, 6
 DANA, RORY, LENA, SAM, WES, DUPE = 21, 22, 27, 28, 32, 33
@@ -374,16 +375,29 @@ def test_can_delete_contact_per_role(bd_seeded, bd_as_user, role):
     assert bd_auth.can({"role": role})["delete_contact"] is DELETE_CONTACT[role]
 
 
+def test_one_server_rule_answers_both_the_route_and_the_flag():
+    """auth.may_delete_contact is the one rule: the route asks it with the contact's owner, and can()'s
+    delete_contact asks it about a contact of their own (no owner_id)."""
+    salesperson = {"id": AVERY, "role": "salesperson"}
+    assert [bd_auth.may_delete_contact(salesperson, owner) for owner in (AVERY, BLAIR, None)] == [True, False, False]
+    assert bd_auth.may_delete_contact(salesperson) is True
+    for role in ("admin", "super_admin"):
+        me = {"id": UID[role], "role": role}
+        assert [bd_auth.may_delete_contact(me, owner) for owner in (AVERY, None)] == [True, True]
+    for role in ("assistant", "manager"):
+        me = {"id": UID[role], "role": role}
+        assert [bd_auth.may_delete_contact(me, owner) for owner in (UID[role], None)] == [False, False]
+        assert bd_auth.may_delete_contact(me) is False
+    assert bd_auth.may_delete_contact(None) is False
+    for role in sorted(UID):
+        me = {"id": UID[role], "role": role}
+        assert bd_auth.can(me)["delete_contact"] is bd_auth.may_delete_contact(me) is DELETE_CONTACT[role]
+
+
 def page_shows_the_trash(me, contact):
-    """The Contacts list's and the contact page's rule (bd-contacts.js / bd-contact.js mayDelete):
-    can.delete_contact, and then an admin any contact, anyone else only their own."""
-    can = me["can"]
-    if can.get("delete_contact") is not True:
-        return False
-    if can.get("admin") is True:
-        return True
-    owner = contact.get("owner") or {}
-    return owner.get("id") is not None and owner.get("id") == me["user"]["id"]
+    """The Contacts list's and the contact page's one rule, run as the pages run it:
+    bd-shared.js BD.mayDeleteContact(can, user, contact)."""
+    return run_bd_helper("mayDeleteContact", me["can"], me["user"], contact)
 
 
 @pytest.mark.parametrize("role", sorted(UID))

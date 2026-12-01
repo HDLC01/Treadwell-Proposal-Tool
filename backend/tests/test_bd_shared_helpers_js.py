@@ -334,6 +334,24 @@ def test_page_model_counts_the_real_list_and_a_page_past_the_end_is_the_last():
     assert (fits["pages"], fits["text"]) == (1, "1–25 of 25")
 
 
+def test_may_delete_contact_is_the_flag_and_then_an_admin_on_anyone_else_the_owner():
+    """BD.mayDeleteContact (#853), the Contacts list's trash icon and the contact page's Delete for
+    good: can.delete_contact, then can.admin on anyone, else only a contact the signed-in person owns
+    (bd/auth.py may_delete_contact; test_bd_contact_delete checks it against the route)."""
+    me = {"id": 1}
+    own, theirs, nobodys, no_owner = {"owner": {"id": 1}}, {"owner": {"id": 2}}, {"owner": {"id": None}}, {}
+    seller, admin, other = {"delete_contact": True}, {"delete_contact": True, "admin": True}, {"delete_contact": False}
+    cases = [
+        (seller, me, own, True), (seller, me, theirs, False), (seller, me, nobodys, False),
+        (seller, me, no_owner, False), (seller, None, own, False),
+        (admin, me, theirs, True), (admin, me, no_owner, True),
+        (other, me, own, False), ({"admin": True}, me, own, False), (None, me, own, False), (seller, me, None, False),
+        (seller, {"id": "1"}, own, False),
+    ]
+    got = call(*[("mayDeleteContact", [can, who, contact]) for can, who, contact, _ in cases])
+    assert got == [want for *_, want in cases]
+
+
 @pytest.mark.parametrize("raw,want", [
     ("2", 2), ("11", 11), ("999999", 999999), (None, 1), ("", 1), ("0", 1), ("-3", 1), ("2.5", 1), ("abc", 1),
     ("02", 1), ("1000000", 1), (" 3", 1),
