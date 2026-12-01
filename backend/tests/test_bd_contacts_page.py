@@ -165,12 +165,14 @@ ACCOUNTS = ["GET /api/bd/contacts/accounts?category=bd&limit=500&offset=0",
             "GET /api/bd/contacts/accounts?category=maintenance&limit=500&offset=0"]
 TIDY = ["GET /api/bd/admin/imports?limit=1", "GET /api/bd/admin/unmatched-calls"]
 DUPES = ["GET /api/bd/contacts/accounts/duplicates?limit=500&offset=0"]
+# Whoever may place a call (can.send) also reads the Call recorder's state, for a row's Call (#846).
+RECORDER = ["GET /api/bd/me/recorder"]
 ASKED = {
-    "salesperson": ACCOUNTS,
+    "salesperson": sorted(ACCOUNTS + RECORDER),
     "assistant": sorted(ACCOUNTS + TIDY + DUPES),
     "manager": ACCOUNTS,
-    "admin": sorted(ACCOUNTS + TIDY + DUPES),
-    "super_admin": sorted(ACCOUNTS + TIDY + DUPES),
+    "admin": sorted(ACCOUNTS + TIDY + DUPES + RECORDER),
+    "super_admin": sorted(ACCOUNTS + TIDY + DUPES + RECORDER),
 }
 # (Import, Add contact, To tidy, the "..." menu): by hand from BD's role checks and Q5.
 CONTROLS = {
@@ -377,9 +379,11 @@ def test_the_search_term_goes_in_as_text(tmp_path):
 # ── To tidy this Friday (the assistant and the admins) ───────────────────────────────────────────
 def test_to_tidy_counts_what_needs_doing(tmp_path):
     out = run(tmp_path, me("assistant"))
-    # Ines needs confirming; nobody on the BD tab is a possible duplicate; one unknown call
+    # nobody on the BD tab is a possible duplicate; one unknown call. No "To confirm" card (Hanz,
+    # 2026-12-02): the Needs confirming filter still finds them.
     cards = text(out, "ct-tidy-cards")
-    assert "0 Duplicates" in cards and "1 To confirm" in cards and "1 Unknown call" in cards
+    assert "0 Duplicates" in cards and "1 Unknown call" in cards
+    assert "To confirm" not in cards
     assert shown(out, "ct-unknown") is False, "the calls open from their card"
 
 

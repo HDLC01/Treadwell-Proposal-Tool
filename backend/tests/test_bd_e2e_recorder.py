@@ -134,6 +134,32 @@ def test_a_call_click_on_the_contact_page_records_a_call_intent(env, page_as):
     assert wait_for(lambda: intents(url), [(1, DANA, "+19135550101")]) == [(1, DANA, "+19135550101")]
 
 
+def test_the_contacts_lists_call_icon_and_number_record_a_call_intent_and_still_dial(env, page_as, expect):
+    """Hanz (2026-12-02) calls from the Contacts list's phone icon too: it must arm the recorder."""
+    _base, url, _b = env
+    pg = page_as("/bd/contacts.html?company=10", AVERY, wait='.ct-acct.is-open[data-acct="10"]')
+    row = pg.locator('.ct-person[data-contact="%d"]' % DANA)
+    icon = row.locator(".ct-p-call a.btn-call")
+    assert icon.get_attribute("href") == "tel:+19135550101"
+    before = pg.url
+    icon.click()
+    assert pg.url == before, "a tel: link keeps the page"
+    assert wait_for(lambda: intents(url), [(1, DANA, "+19135550101")]) == [(1, DANA, "+19135550101")]
+    run_sql(url, "delete from call_intents")
+    row.locator(".ct-p-phone a").click()                            # the number itself is a Call too
+    assert wait_for(lambda: intents(url), [(1, DANA, "+19135550101")]) == [(1, DANA, "+19135550101")]
+
+
+def test_with_the_recorder_on_the_contacts_list_says_the_call_is_recorded(env, page_as, expect):
+    base, url, _b = env
+    add_key(url)
+    http(base, "GET", "/api/bd/recorder/intent", headers={"Authorization": "Bearer " + KEY})   # heard: on
+    pg = page_as("/bd/contacts.html?company=10", AVERY, wait='.ct-acct.is-open[data-acct="10"]')
+    pg.locator('.ct-person[data-contact="%d"] .ct-p-call a.btn-call' % DANA).click()
+    assert wait_for(lambda: intents(url), [(1, DANA, "+19135550101")]) == [(1, DANA, "+19135550101")]
+    expect(pg.locator(".toast").last).to_contain_text("Recording this call. It shows up on the contact when you hang up.")
+
+
 def test_with_the_recorder_on_a_call_click_on_this_week_opens_no_sheet(env, page_as, expect):
     """Hanz (2026-12-01): click Call, talk, hang up; the recorder files the call. No sheet to fill."""
     base, url, _b = env

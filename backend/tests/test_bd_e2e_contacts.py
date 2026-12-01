@@ -556,7 +556,7 @@ def test_to_tidy_counts_and_its_cards_filter_the_list(page_as, expect):
     _, pg = page_as("/bd/contacts.html", CASEY)
     expect(pg.locator("#ct-tidy")).to_be_visible()
     expect(pg.locator('[data-tidy="dupes"] .ct-tidy-n')).to_have_text("3")
-    expect(pg.locator('[data-tidy="confirm"] .ct-tidy-n')).to_have_text("10")
+    expect(pg.locator('[data-tidy="confirm"]')).to_have_count(0)  # no To confirm card (2026-12-02)
     expect(pg.locator('[data-tidy="unknown"] .ct-tidy-n')).to_have_text("1")
     pg.locator('[data-tidy="dupes"]').click()
     expect(pg.locator('[data-tidy="dupes"]')).to_have_attribute("aria-pressed", "true")
@@ -566,7 +566,7 @@ def test_to_tidy_counts_and_its_cards_filter_the_list(page_as, expect):
                          "Prairie Ridge Builders, Inc."]
     pg.locator('[data-tidy="dupes"]').click()                       # pressed again: lets go
     expect(accounts(pg)).to_have_count(8)
-    pg.locator('[data-tidy="confirm"]').click()
+    pg.locator('#ct-chips [data-chip="confirm"]').click()          # the filter still finds them
     expect(accounts(pg)).to_have_count(7)                          # every BD account but Dana's
 
 
