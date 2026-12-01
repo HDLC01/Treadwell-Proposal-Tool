@@ -324,12 +324,15 @@
       });
     } else if (state === "pending") {
       // A step a person set stays on top and the suggestion shows under it (the call summary's
-      // Option B, #848: the AI never replaces a person's step that is still ahead).
+      // Option B, #848: the AI never replaces a person's step that is still ahead). Their step keeps
+      // its own Change and Clear while a suggestion waits under it.
       var host = body;
       if (hasStep()) {
         body.innerHTML = '<div class="cd-own-step" data-own-step>' +
           '<p class="cd-step-title">' + esc(c.next_step || "Get in touch with " + first()) + "</p>" +
           whenHtml(c.next_step_date, c.promised_date && c.promised_date === c.next_step_date ? first() + " asked for this date" : "") +
+          '<div class="cd-actions"><button type="button" class="btn btn-tertiary" data-act="step-change">Change</button>' +
+          '<button type="button" class="btn btn-tertiary" data-act="step-clear">Clear</button></div>' +
           '</div><div class="cd-next-sug" data-next-sug></div>';
         host = body.querySelector("[data-next-sug]");
       }

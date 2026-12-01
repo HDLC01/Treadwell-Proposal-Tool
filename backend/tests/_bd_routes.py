@@ -131,10 +131,11 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/admin/recorder-keys/{id}/turn-off"): ADMIN_ONLY,
     ("POST", "/api/bd/contacts/{id}/call-intents"): _open("salesperson"),
     ("GET", "/api/bd/me/recorder"): ANY,
-    # AI next action and missed-call follow-up (not built yet)
-    ("POST", "/api/bd/interactions/{id}/recommend"): _open("salesperson"),
+    # A suggested next step, decided by a person: Use it and Dismiss (#848)
     ("POST", "/api/bd/recommendations/{id}/confirm"): _open("salesperson"),
     ("POST", "/api/bd/recommendations/{id}/dismiss"): _open("salesperson"),
+    # AI next action and missed-call follow-up (not built yet)
+    ("POST", "/api/bd/interactions/{id}/recommend"): _open("salesperson"),
     ("POST", "/api/bd/interactions/{id}/draft-followup"): _open("salesperson"),
     ("POST", "/api/bd/interactions/{id}/send-followup"): _open("salesperson"),
     # Potential BD Contacts (not built yet)

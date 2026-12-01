@@ -349,6 +349,11 @@ def test_a_persons_step_ahead_stays_with_the_ai_step_shown_under_it_as_a_suggest
     expect(sug.get_by_role("button", name="Dismiss")).to_be_visible()
     box = own.bounding_box(), sug.bounding_box()
     assert box[0]["y"] < box[1]["y"], "the person's step on top, the suggestion under it"
+    expect(own.locator('[data-act="step-change"]')).to_be_visible()
+    # Dismiss sets it aside: no older suggestion comes back, and her step stays.
+    sug.get_by_role("button", name="Dismiss").click()
+    expect(nxt.locator("[data-rec]")).to_have_count(0)
+    expect(nxt.locator(".cd-step-title")).to_have_text("Send the epoxy sample board")
 
 
 # ── the BD Admin page ────────────────────────────────────────────────────────────────────────────

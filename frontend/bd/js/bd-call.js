@@ -5,8 +5,9 @@
  *
  * WHAT CHANGED IN THE MOVE. BD's own shell (BDAuth) is gone: the page hands this file what it read
  * from /api/bd/me with BDCall.setMe(me) (today, the BD role, whether it may send follow-ups), toasts
- * are BD.toast's, and every route is under /api/bd/. The recommendation and follow-up routes are not
- * built yet: they answer 503 "This part is not built yet (Phase 5).", and the sheet says that
+ * are BD.toast's, and every route is under /api/bd/. Confirm and Dismiss of a suggestion are built
+ * (#848); asking for a new suggestion (recommend) and the follow-up routes are not built yet: they
+ * answer 503 "This part is not built yet (Phase 5).", and the sheet says that
  * sentence where BD's sheet says it today. Changing a call's outcome saves the outcome first; a 503
  * from the step that follows it is said without taking the saved outcome back.
  *

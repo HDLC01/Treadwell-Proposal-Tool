@@ -537,8 +537,10 @@ days; voicemail or no answer → +7 days; "call me next month" / "in N weeks" in
 
 The call summary (#848, below) is the one writer of `source: "ai"` today. It writes its step
 `confirmed` with `decided_by: null` (nobody decided: it went on the contact by itself because the
-contact had no step ahead) or `pending` (a person's step is ahead), and it sets a `pending` fallback
-on the same call to `dismissed` with `decided_by: null` (its step replaces the usual rule's).
+contact had no step ahead) or `pending` (a person's step is ahead), and it sets every other `pending`
+Recommendation on the contact to `dismissed` with `decided_by: null` (only the newest suggestion
+waits, and none is left under a step it just set). A person decides a pending one with `POST
+/api/bd/recommendations/{id}/confirm` or `/dismiss` (below).
 
 ### FollowupDraft
 
@@ -1684,15 +1686,55 @@ What is written, in one transaction:
   "confirmed"`, `decided_by: null`. When a person set a step or a promise that is still ahead, theirs
   stays and the step is a Recommendation `status: "pending"`: `GET /api/bd/contacts/{id}`'s
   `pending_recommendation`, shown under the person's step on the contact page and among This Week's
-  next steps waiting to be confirmed. A step the AI set itself is not a person's: the contact's next
-  recorded call replaces it. The Recommendation's `reason` is the reply's `why`, else `"From the
+  next steps waiting to be confirmed, with Use it and Dismiss. A step the AI set itself is not a
+  person's: the contact's next recorded call replaces it. A `promised_date` already past is cleared
+  when the AI sets the step (a no-answer call is not a touch, so nothing else clears it), and never
+  makes the AI's own step count as a person's. Every other `pending` Recommendation on the contact is
+  set to `dismissed`, `decided_by: null`. The Recommendation's `reason` is the reply's `why`, else `"From the
   recorded call on Wed, Nov 4."`.
 
 On a failure (the CLI errors or times out, no sign-in token, a limit reached, a reply that is not the
-JSON above) nothing is written on the call or the contact: the transcript stays, and the call is tried
+JSON above, or writing the reply fails) nothing is written on the call or the contact: the transcript stays, and the call is tried
 again later, after 2, 10, 30, 60 and 180 minutes, then every 6 hours (`call_summary_runs`, migration
 008). A person's words written while Claude ran win. The logs name the call by id and a failure by its
 kind, and never hold a word of the call or of the reply.
+
+### Deciding a suggested next step (#848)
+
+A pending Recommendation (the call summary's step under a person's step, or the usual rule's after a
+logged call) is decided once, by a person: Use it (confirm) or Dismiss. Both answer the full
+Recommendation (the examples show the fields that change). A suggestion that is no longer `pending` is
+409 `"That suggestion was already decided."`; an unknown one is 404 `"That suggestion does not exist."`.
+
+#### `POST /api/bd/recommendations/{id}/confirm` (salesperson)
+
+Accept as is (`{}`) or with changes. Sets the contact's `next_step` / `next_step_date`; if the customer
+asked for a date, send `"promised": true` to also set `promised_date`. Without it, a promise that went
+with the step being replaced (the same day) or is already past is cleared; any other promise stays.
+`status` is `confirmed` when taken as it is, `changed` when the action or the date was edited. Every
+other suggestion still pending on the contact is set to `dismissed` with `decided_by: null`, so none is
+left to show under the step just chosen. 400 with `fields` for an empty or too long `action` (at most
+500 characters), a `due_date` that is not `YYYY-MM-DD`, or a `promised` that is not a boolean.
+
+```json
+{ "action": "Call about the clean room quote", "due_date": "2027-01-06", "promised": true }
+```
+
+```json
+{
+  "ok": true,
+  "recommendation": { "id": 73, "status": "changed", "due_date": "2027-01-06", "decided_at": "2026-11-04T10:50:00-06:00", "decided_by": { "id": 1, "name": "Avery Quill" } },
+  "contact": { "id": 25, "next_step": "Call about the clean room quote", "next_step_date": "2027-01-06", "promised_date": "2027-01-06" }
+}
+```
+
+#### `POST /api/bd/recommendations/{id}/dismiss` (salesperson)
+
+Sets the suggestion aside. The contact's step stays as it was.
+
+```json
+{ "ok": true, "recommendation": { "id": 74, "status": "dismissed", "decided_at": "2026-11-04T10:52:00-06:00", "decided_by": { "id": 1, "name": "Avery Quill" } } }
+```
 
 ### Not built yet (503 after the role check)
 
@@ -1727,29 +1769,6 @@ fallback table. Never fails just because the AI is down: it answers `source: "fa
 
 ```json
 { "ok": true, "recommendation": { "id": 73, "contact_id": 25, "interaction_id": 104, "action": "Call about the clean room quote", "due_date": "2027-01-11", "reason": "Priya said the quote is in their January budget. Call early in January.", "source": "ai", "status": "pending", "created_at": "2026-11-03T12:06:00-06:00", "decided_at": null, "decided_by": null } }
-```
-
-#### `POST /api/bd/recommendations/{id}/confirm` (salesperson; not built yet)
-
-Accept as is (`{}`) or with changes. Sets the contact's `next_step` / `next_step_date`; if the customer
-asked for a date, send `"promised": true` to also set `promised_date`.
-
-```json
-{ "action": "Call about the clean room quote", "due_date": "2027-01-06", "promised": true }
-```
-
-```json
-{
-  "ok": true,
-  "recommendation": { "id": 73, "status": "changed", "due_date": "2027-01-06", "decided_at": "2026-11-04T10:50:00-06:00", "decided_by": { "id": 1, "name": "Avery Quill" } },
-  "contact": { "id": 25, "next_step": "Call about the clean room quote", "next_step_date": "2027-01-06", "promised_date": "2027-01-06" }
-}
-```
-
-#### `POST /api/bd/recommendations/{id}/dismiss` (salesperson; not built yet)
-
-```json
-{ "ok": true, "recommendation": { "id": 74, "status": "dismissed", "decided_at": "2026-11-04T10:52:00-06:00", "decided_by": { "id": 1, "name": "Avery Quill" } } }
 ```
 
 #### `POST /api/bd/interactions/{id}/draft-followup` (salesperson; not built yet)

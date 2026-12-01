@@ -28,14 +28,17 @@ WHAT IS WRITTEN (in one transaction, after the reply, never while Claude runs):
     with an ai_recommendations row, source ai, status confirmed, decided by nobody. When a person set a
     step (or a promise) that is still ahead, theirs stays and the AI's is an ai_recommendations row,
     status pending: the suggestion under their step (Confirm / Change / Dismiss). A step the AI set
-    itself is not a person's: the next recorded call replaces it. Either way a pending fallback
-    suggestion on the same call (the usual rule, made when the person logged it from the sheet) is
-    set aside (dismissed, by nobody): the AI's is the better one;
+    itself is not a person's: the next recorded call replaces it, and a promise already past (a
+    no-answer call is not a touch, so nothing else clears it) neither makes it a person's nor stays
+    beside it. Either way every other suggestion still pending on the contact (earlier AI ones, the
+    usual rule's from this call or another) is set aside (dismissed, by nobody): only the newest
+    waits, and none is left to show under, or overwrite, the step the AI just set;
   * the outcome check only flags a disagreement with the call's outcome in the log; it never changes
     the outcome (a person changes that).
 
 FAILURES (the CLI errors or times out, no token, a limit reached, a reply that is not the JSON asked
-for) write nothing on the call or the contact. They count an attempt in call_summary_runs and set when
+for, or writing the reply fails: a database error or a constraint) write nothing on the call or the
+contact. They count an attempt in call_summary_runs and set when
 to try again, later each time (BACKOFF_MINUTES, then every 6 hours), so the transcript is summarised
 once Claude is back. A person's words written while Claude ran win: the call is marked done unchanged.
 
@@ -116,8 +119,11 @@ def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
+_CONTROL = re.compile(r"[\x00-\x08\x0e-\x1f\x7f]")   # never text; Postgres refuses a NUL outright
+
+
 def _line(value: Any) -> str:
-    return re.sub(r"\s+", " ", value).strip() if isinstance(value, str) else ""
+    return re.sub(r"\s+", " ", _CONTROL.sub("", value)).strip() if isinstance(value, str) else ""
 
 
 def parse_reply(reply: Any, today: _dt.date) -> dict:
@@ -213,7 +219,8 @@ def _mark_done(conn, call: dict) -> None:
 def _persons_step_ahead(conn, contact: dict, today: _dt.date) -> bool:
     """Whether a PERSON set a next step (or a promise) on the contact that is still ahead: a step dated
     today or later, a step with no date, or a promise for today or later. A step the AI set itself
-    (its latest confirmed recommendation, decided by nobody, with this action and date) is not one."""
+    (its latest confirmed recommendation, decided by nobody, with this action and date, and no promise
+    ahead for another day) is not one."""
     step, day, promised = contact["next_step"], contact["next_step_date"], contact["promised_date"]
     step_ahead = (day >= today) if day is not None else bool((step or "").strip())
     if not step_ahead and not (promised is not None and promised >= today):
@@ -222,7 +229,7 @@ def _persons_step_ahead(conn, contact: dict, today: _dt.date) -> bool:
         "select action, due_date from ai_recommendations where contact_id = %s and source = 'ai'"
         " and status = 'confirmed' and decided_by is null order by id desc limit 1", (contact["id"],)).fetchone()
     by_ai = (own is not None and own["action"] == step and own["due_date"] == day
-             and (promised is None or promised == day))
+             and (promised is None or promised < today or promised == day))
     return not by_ai
 
 
@@ -241,11 +248,12 @@ def _write(conn, call: dict, reply: dict, today: _dt.date) -> dict:
     conn.execute("update interactions set summary = %s where id = %s", (reply["summary"], row["id"]))
     step, status = reply["next_step"], None
     if step is not None:
+        status = "pending" if _persons_step_ahead(conn, contact, today) else "confirmed"
+        # Only the newest suggestion waits; none is left under (or able to overwrite) a step set now.
         conn.execute("update ai_recommendations set status = 'dismissed', decided_at = bd_now()"
-                     " where interaction_id = %s and status = 'pending' and source = 'fallback'", (row["id"],))
+                     " where contact_id = %s and status = 'pending'", (contact["id"],))
         reason = step["why"] or "From the recorded call on %s." % interactions_service.short_date(
             bizdate.biz_date(call["occurred_at"]))
-        status = "pending" if _persons_step_ahead(conn, contact, today) else "confirmed"
         rid = conn.execute(
             "insert into ai_recommendations (contact_id, interaction_id, action, due_date, reason, source, status,"
             " decided_at) values (%s, %s, %s, %s, %s, 'ai', %s, case when %s = 'confirmed' then bd_now() end)"
@@ -255,8 +263,8 @@ def _write(conn, call: dict, reply: dict, today: _dt.date) -> dict:
             promised = contact["promised_date"]
             if step["asked"]:
                 promised = step["date"]
-            elif promised is not None and promised == contact["next_step_date"]:
-                promised = None           # the promise went with the AI step this one replaces
+            elif promised is not None and (promised == contact["next_step_date"] or promised < today):
+                promised = None           # it went with the step this one replaces, or is already past
             conn.execute("update contacts set next_step = %s, next_step_date = %s, promised_date = %s where id = %s",
                          (step["action"], step["date"], promised, contact["id"]))
             # An audit row with no contact_id, so it never shows on the contact's timeline.
@@ -291,8 +299,16 @@ def run_one(runner: Callable[..., Any], model: str, connect: Callable[[], Any] |
         log.info("call summary: interaction %s failed (%s), attempt %s; trying again in %s min",
                  iid, error, int(call["attempts"]) + 1, wait)
         return {"interaction_id": iid, "result": "failed", "step": None, "error": error}
-    with connect() as conn:
-        done = _write(conn, call, reply, bizdate.today_central())
+    try:
+        with connect() as conn:
+            done = _write(conn, call, reply, bizdate.today_central())
+    except Exception as exc:  # noqa: BLE001  rolled back; counted like any failure so it is not re-asked each tick
+        error = type(exc).__name__
+        with connect() as conn:
+            wait = _record_failure(conn, call, error)
+        log.warning("call summary: interaction %s was not written (%s), attempt %s; trying again in %s min",
+                    iid, error, int(call["attempts"]) + 1, wait)
+        return {"interaction_id": iid, "result": "failed", "step": None, "error": error}
     heard = heard_outcome(call["kind"], call["outcome"])
     if done["result"] == "summarized" and reply["outcome"] != heard:
         log.info("call summary: interaction %s is %s, Claude heard %s; they disagree, the call keeps %s",
