@@ -353,8 +353,8 @@ def _contact_of(db, task_id):
 def test_counts_take_in_the_maintenance_rows_of_the_10(team, bd_as_user, bd_db):
     """done_count and total are every row of the live Friday batch, maintenance included (#859: the
     week is at most 10 rows, maintenance inside them); the buttons answer with the same numbers. A
-    maintenance follow-up on a list of its own (a company made a maintenance account mid-week) is
-    under "Due now", outside the 10, and so is a Give Me 10 More row."""
+    maintenance follow-up on a list of its own (built directly: a company move made one before
+    2026-12-02, #859) is under "Due now", outside the 10, and so is a Give Me 10 More row."""
     from bd.routers.week import friday_counts
 
     ids = _maintenance_week(bd_db, team)

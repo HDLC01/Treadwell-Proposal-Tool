@@ -44,8 +44,8 @@
  * whose follow-up is due is pinned at the TOP of the owner's list (task kind "maintenance"), one row
  * per company, light green. The week's build puts up to 3 of them INSIDE the 10 (section "ten"): they
  * count in "N of 10 done" and have their own "Maintenance" group of dots, first. A follow-up pinned on
- * a list of its own (a company made a maintenance account mid-week) is outside the 10 (section
- * "due"). Either way the "Due now: N maintenance account(s)" line counts the open maintenance rows,
+ * a list of its own (a company move made one before 2026-12-02; nothing makes one now, #859) is
+ * outside the 10 (section "due"). Either way the "Due now: N maintenance account(s)" line counts the open maintenance rows,
  * companies (WeekView due_count). The first one is Next up; the rest sit in a "Due now" group at the
  * top, above "Rest of your 10", which then holds the BD rows only. It cannot be taken off by hand:
  * no "Not this week" and no "Done, nothing to log" (the server answers 409 for both), no Undo on a
@@ -193,8 +193,9 @@
   }
 
   /** The "N more (to get ahead)" lists: Give Me 10 More's lists, each holding a BD row. A list the
-   *  server made only to pin a maintenance follow-up (a company made a maintenance account, #810) is
-   *  not one: its pin is under "Due now", and it would read "0 more". */
+   *  server made only to pin a maintenance follow-up (a company made a maintenance account, #810,
+   *  until #859 stopped it on 2026-12-02; such lists already made stay) is not one: its pin is under
+   *  "Due now", and it would read "0 more". */
   function extraBatches() {
     var rows = rowsOf(S.week);
     return batches().filter(function (b) {

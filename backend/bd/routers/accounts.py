@@ -37,17 +37,18 @@ MOVING A COMPANY (2026-11-20, Q1-Q11). Salesperson, manager and admins; never th
 changes every person of the other category at that company (archived people too, so the company is
 one category throughout) and nothing else, and takes effect at once:
   * to maintenance: each person's open BD call on this week's list (or on next week's, once the Friday
-    run has made it) comes off, as a "Not this week" does (status snoozed). Nothing is added to the
-    10, logged calls still count and the list is never refilled. A person whose maintenance
-    follow-up is due by BD's rule (contacts_summary.maintenance_due: 120 days or more since the last
-    follow-up, or never followed up) gets the pinned maintenance follow-up on their owner's list at
-    once, made by the Friday batch's own rules (bd/weekly.py pin_due_maintenance: on a small list of
-    its own, never on the 10, which holds at most 10 rows, #859).
+    run has made it) comes off, as a "Not this week" does (status snoozed). Nothing is added to any
+    list mid-week (Hanz, 2026-12-02, #859): logged calls still count and the list is never refilled. A
+    person whose maintenance follow-up is due by BD's rule (contacts_summary.maintenance_due: 120 days
+    or more since the last follow-up, or never followed up) waits for the next Friday batch, where
+    they join the maintenance queue within its 3 a week, most overdue first (bd/weekly.py
+    pick_weekly), so the week never goes past 10 rows. The answer's `due` counts those people (owned
+    by an active salesperson, the only owner with a weekly list) for the page to say so.
   * to BD: each person's open pinned maintenance follow-up comes off (snoozed), and nothing is added.
   * the stored frequency becomes the new category's default, as a contact edit's category flip does.
   * ONE event, kind "company_moved", actor_id = who: {"company_id", "to", "people", and the ids
-    needed to undo it: "contacts" [[id, the frequency before, the frequency it gave]], "tasks_off",
-    "pins", "batches"}. Ids and counts only: no name, phone, email or note.
+    needed to undo it: "contacts" [[id, the frequency before, the frequency it gave]], "tasks_off"}.
+    Ids and counts only: no name, phone, email or note.
   * Before it changes a person or a task it takes the weekly builds' lock of every list those people
     may be on (weekly.lock_lists), as a build does before its rollover, so a build and a move never
     cross: a call a running build adds still comes off, and a build that starts later reads the
@@ -59,11 +60,12 @@ name the table keeps. A company move moves a BD account.
 
 UNDO (Q3). Only the person who made the move, within UNDO_SECONDS of it, and only while it is the
 company's latest move and everything it changed is still as it left it (each person still in the new
-category with the frequency it gave, each call it took off still off, each follow-up it pinned still
-open). Then it puts back exactly what was there before, the calls it took off included, and writes
-one "company_move_undone" event. A stale undo is 409 and changes nothing. It locks the people, their
-lists and the tasks before it checks them, so a call logged or a task closed at the same moment is
-either seen (409) or waits for it.
+category with the frequency it gave, each call it took off still off). Then it puts back exactly
+what was there before, the calls it took off included, and writes one "company_move_undone" event.
+It changes no list the move did not change: a Friday list built since the move keeps what it took. A
+stale undo is 409 and changes nothing. It locks the people, their lists and the tasks before it
+checks them, so a call logged or a task closed at the same moment is either seen (409) or waits for
+it.
 """
 from __future__ import annotations
 
@@ -249,6 +251,16 @@ def _take_off(conn, contact_ids: list, kinds: tuple, today) -> list:
     return sorted(r["id"] for r in rows)
 
 
+def _due_for_a_friday_list(conn, contact_ids: list) -> int:
+    """How many of these people, not archived, have a maintenance follow-up due now (BD's rule,
+    contacts_summary.maintenance_due) and an active salesperson as owner, the only owner a Friday
+    batch is built for: the follow-ups that will come up on a Friday list."""
+    return conn.execute(
+        "select count(*) as n from contacts_summary cs join users u on u.id = cs.owner_id"
+        " where cs.id = any(%s) and cs.archived_at is null and cs.maintenance_due"
+        " and u.role = 'salesperson' and u.active", (contact_ids,)).fetchone()["n"]
+
+
 def _move_body(body) -> str:
     to = paging.json_object(body).get("to")
     if to not in CATEGORIES:
@@ -277,17 +289,18 @@ def move_account(company_id: str = Path(alias="id"), body: Any = Body(None),
         freq = default_frequency(appsettings.load(conn), to)
         conn.execute("update contacts set category = %s, frequency_per_year = %s where id = any(%s)", (to, freq, ids))
         if to == "maintenance":
+            # Nothing is added mid-week (#859): a due follow-up waits for the next Friday batch.
             off = _take_off(conn, ids, ("new", "followup"), today)
-            pins, batches = weekly.pin_due_maintenance(conn, ids, today)
+            due = _due_for_a_friday_list(conn, ids)
         else:
             off = _take_off(conn, ids, ("maintenance",), today)
-            pins, batches = [], []
+            due = 0
         event_id = log_event(conn, MOVED, actor=me, data={
             "company_id": cid, "to": to, "people": people,
             "contacts": [[r["id"], r["frequency_per_year"], freq] for r in rows],
-            "tasks_off": off, "pins": pins, "batches": batches})
+            "tasks_off": off})
         at = conn.execute("select at from events where id = %s", (event_id,)).fetchone()["at"]
-    return {"ok": True, "move": serialize.account_move(event_id, company, to, people, len(off), len(pins),
+    return {"ok": True, "move": serialize.account_move(event_id, company, to, people, len(off), due,
                                                         at, UNDO_SECONDS)}
 
 
@@ -321,22 +334,20 @@ def undo_move(move_id: str = Path(alias="id"), body: Any = Body(None),
         moved = [(int(p[0]), int(p[1]), int(p[2])) for p in data.get("contacts") or []
                  if isinstance(p, list) and len(p) == 3]
         ids = [p[0] for p in moved]
-        off, pins, batches = _ids(data.get("tasks_off")), _ids(data.get("pins")), _ids(data.get("batches"))
+        off = _ids(data.get("tasks_off"))
         # Lock what Undo changes before looking at it (people, their lists, then the tasks), so a call
         # logged or a task closed meanwhile is either seen here or waits until Undo is done.
         conn.execute("select id from contacts where id = any(%s) order by id for update", (ids,))
-        weekly.lock_lists(conn, ids, bizdate.today_central(), off + pins)
-        conn.execute("select id from tasks where id = any(%s) order by id for update", (off + pins,))
+        weekly.lock_lists(conn, ids, bizdate.today_central(), off)
+        conn.execute("select id from tasks where id = any(%s) order by id for update", (off,))
         later = conn.execute("select 1 from events where kind = %s and id > %s and (data->>'company_id')::bigint = %s",
                              (MOVED, mid, company["id"])).fetchone()
         state = conn.execute(
             "select (select count(*) from contacts c join unnest(%(ids)s::bigint[], %(freq)s::integer[]) as p(id, freq)"
             " on p.id = c.id where c.category = %(to)s and c.frequency_per_year = p.freq) as moved,"
-            " (select count(*) from tasks where id = any(%(off)s) and status = 'snoozed') as off,"
-            " (select count(*) from tasks where id = any(%(pins)s) and status = 'open') as pins",
-            {"ids": ids, "freq": [p[2] for p in moved], "to": to, "off": off, "pins": pins}).fetchone()
-        if later or to not in CATEGORIES or (state["moved"], state["off"], state["pins"]) != (
-                len(ids), len(off), len(pins)):
+            " (select count(*) from tasks where id = any(%(off)s) and status = 'snoozed') as off",
+            {"ids": ids, "freq": [p[2] for p in moved], "to": to, "off": off}).fetchone()
+        if later or to not in CATEGORIES or (state["moved"], state["off"]) != (len(ids), len(off)):
             raise errors.conflict(CHANGED_SINCE)
         back = "bd" if to == "maintenance" else "maintenance"
         conn.execute("update contacts c set category = %s, frequency_per_year = p.freq"
@@ -345,11 +356,8 @@ def undo_move(move_id: str = Path(alias="id"), body: Any = Body(None),
         # Guarded as well as locked: a task no longer as the move left it is never changed.
         reopened = conn.execute("update tasks set status = 'open', snoozed_until = null where id = any(%s)"
                                 " and status = 'snoozed'", (off,)).rowcount
-        removed = conn.execute("delete from tasks where id = any(%s) and status = 'open'", (pins,)).rowcount
-        if (reopened, removed) != (len(off), len(pins)):
+        if reopened != len(off):
             raise errors.conflict(CHANGED_SINCE)
-        conn.execute("delete from task_batches b where b.id = any(%s)"
-                     " and not exists (select 1 from tasks t where t.batch_id = b.id)", (batches,))
         log_event(conn, UNDONE, actor=me, data={"move_id": mid, "company_id": company["id"], "to": to,
                                                 "people": data.get("people")})
     return {"ok": True, "undone": {"id": mid, "company": serialize.company_ref(company["id"], company["name"]),

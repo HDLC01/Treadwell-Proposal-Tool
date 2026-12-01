@@ -550,6 +550,23 @@ def test_a_manager_moves_a_company_back_to_bd(page_as, expect):
     expect(pg.locator("#ct-tab-bd")).to_have_text(re.compile(r"BD accounts\s*9"))
 
 
+def test_a_due_follow_up_is_said_to_come_up_on_a_friday_list(page_as, expect):
+    """Hanz, 2026-12-02 (#859): Bluestem Logistics made a maintenance account. Sam Achebe (Blair's) was
+    never followed up, so he is due; Lena's email was Oct 28, and Ines is the manager's, who has no
+    weekly list. Nothing is pinned to this week any more: the page says his follow-up will come up on
+    a Friday list."""
+    _, pg = page_as("/bd/contacts.html", AVERY)
+    acct(pg, 16).locator("[data-more]").click()
+    pg.locator('.menu [data-act="to-maintenance"]').click()
+    pg.locator(".dialog.is-open").get_by_role("button", name="Make maintenance account").click()
+    said = "Bluestem Logistics is a maintenance account. 1 follow-up is due and will come up on a Friday list."
+    expect(toasts(pg)).to_contain_text(said)
+    expect(pg.locator("#ct-moved")).to_contain_text(said)
+    expect(pg.locator("#bd-live")).to_have_text(said + " Undo is available.")
+    expect(toasts(pg)).not_to_contain_text("pinned")
+    expect(pg.locator("#ct-moved")).not_to_contain_text("pinned")
+
+
 def test_move_back_to_bd_says_which_follow_up_came_off_and_undo_puts_it_back(page_as, expect):
     """Q3 both ways. Kaw Valley Cold Storage back to BD: Hal's open maintenance follow-up 301 on Avery's
     list comes off (snoozed), and the toast calls it a maintenance follow-up, not a BD call. Undo puts

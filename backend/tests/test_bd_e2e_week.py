@@ -18,8 +18,8 @@ are worked by hand from the seed, never read back from the page's own rules:
   "About 3 extra calls a week" (20 / 8 rounded up).
   Give Me 10 More adds Lena Ortiz and Marisa Cole (Avery's, not on the week) as "2 more (to get
   ahead)", never Nora Lindqvist, though she is due (it never adds a maintenance follow-up, #859);
-  asked again: 409. A test that needs Nora pinned pins her on a list of her own
-  (pin_on_its_own_list), as a company made a maintenance account mid-week is pinned.
+  asked again: 409. A test that needs Nora pinned outside the 10 builds that state directly
+  (pin_on_its_own_list): a list of her own, as a company move made one before 2026-12-02.
   Blair Fenn (salesperson, id 2): Rory Sandell open, Sam Achebe taken off.
 
 What it proves, for the ticket: the week draws and acts (done, Not this week, reopen, not the right
@@ -205,10 +205,12 @@ def nora_elsewhere(env):
 
 def pin_on_its_own_list(env, *cids, reasons=("No follow-up logged yet", "Never contacted")):
     """Due maintenance follow-ups pinned on a small list of their own for Avery's week (a ten_more
-    batch holding only pins), as weekly.pin_due_maintenance pins them when a company is made a
-    maintenance account mid-week: outside the 10, under "Due now". (Give Me 10 More used to pin Nora;
-    it never adds a maintenance follow-up since #859.) The reasons are the server's words, worked by
-    hand. Returns the batch id."""
+    batch holding only pins): outside the 10, under "Due now". Built here directly in SQL, because
+    nothing in the app makes this state any more: a company made a maintenance account mid-week used
+    to pin its follow-ups this way until 2026-12-02 (#859: now they wait for the next Friday batch),
+    and Give Me 10 More used to pin Nora (it never adds a maintenance follow-up since #859). Such
+    lists already made stay, and This Week still draws them, which is what these tests check. The
+    reasons are the server's words, worked by hand. Returns the batch id."""
     url = env[1]
     batch = run_sql(url, "insert into task_batches (owner_id, week_start, kind, generated_at)"
                          " values (1, '2026-11-02', 'ten_more', '2026-11-04T09:00:00-06:00') returning id")[0]["id"]

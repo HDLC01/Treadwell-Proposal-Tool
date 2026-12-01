@@ -304,8 +304,9 @@ def test_a_task_names_its_contact_with_a_link_to_the_contact_page(tmp_path):
 # ── a list made only to pin a maintenance follow-up (#810) ────────────────────────────────────────
 def week_with_a_pin_only_list(bd_call=False):
     """Dana's week, plus a list of its own (batch 210, ten_more) the server made when a company became a
-    maintenance account and Hal's follow-up had to be pinned (#810): it holds that pin alone. With
-    `bd_call`, Give Me 10 More's list (211) holds one BD call too."""
+    maintenance account and Hal's follow-up had to be pinned (#810; a move adds nothing mid-week since
+    #859, 2026-12-02, but such lists already made stay and are still drawn): it holds that pin alone.
+    With `bd_call`, Give Me 10 More's list (211) holds one BD call too."""
     out = week_with_dana()
     w = out["body"]["week"]
     pin_list = {"id": 210, "kind": "ten_more", "owner": {"id": 1, "name": "Avery Quill"}, "week_start": "2026-11-02",

@@ -322,10 +322,11 @@ suggested first there, the company comes from that person, and This Week shows t
   week), not on Monday. `done` tasks never change.
 
 TaskBatch: `{ "id": 41, "kind": "friday", "owner": {"id": 1, "name": "Troy"}, "week_start": "2026-11-02", "generated_at": "2026-10-30T16:00:00-05:00" }`.
-`kind`: `friday` | `ten_more`. A `ten_more` batch is normally a "Give Me 10 More" list. Since #810 a
-company made a maintenance account can also make one that holds **only pinned `maintenance` tasks**
-(see `POST /api/bd/contacts/accounts/{id}/move`): it is not a "Give Me 10 More" list, holds no BD
-call, and This Week shows its tasks under "Due now", outside the 10, never as "N more (to get ahead)".
+`kind`: `friday` | `ten_more`. A `ten_more` batch is a "Give Me 10 More" list. From #810 until #859
+(2026-12-02) a company made a maintenance account also made one that holds **only pinned
+`maintenance` tasks**; a move no longer adds anything mid-week, but such lists already made stay: one
+is not a "Give Me 10 More" list, holds no BD call, and This Week shows its tasks under "Due now",
+outside the 10, never as "N more (to get ahead)".
 
 How a batch is filled (not AI; `BDCore.rankContacts` / `pickWeekly` / `pickNext`, ported to
 `backend/weekly.py`): every contact the salesperson owns and has not archived is scored; the ones
@@ -413,8 +414,8 @@ What the This Week page draws.
 ```
 
 - `batch` is the latest batch this week; `batches` is every batch this week (the Friday one, then each
-  `ten_more`: a "Give Me 10 More", or a list made by a company move that holds only pinned maintenance
-  follow-ups). `batch` can therefore be such a pin-only list; a page that wants the Friday list or the
+  `ten_more`: a "Give Me 10 More", or a list a company move made before #859 that holds only pinned
+  maintenance follow-ups). `batch` can therefore be such a pin-only list; a page that wants the Friday list or the
   last "Give Me 10 More" looks in `batches` by `kind` and by whether a batch holds a BD task. `tasks`
   holds the tasks of **all** of them in that order (the example leaves it empty to keep it short; it
   holds Task objects).
@@ -426,8 +427,8 @@ What the This Week page draws.
   done once nobody on it is still due.
   Asking for more never makes the 10 look half done; each `ten_more` batch's count is worked out by the
   page from its own rows. A snoozed row stays in `total` (a slot is never refilled). `task_done`/
-  `task_snooze` answer with the same numbers. A follow-up pinned on a list of its own (a company move)
-  is not one of the 10, so `tasks` can hold more than `total`.
+  `task_snooze` answer with the same numbers. A follow-up pinned on a list of its own (a company move
+  made before #859) is not one of the 10, so `tasks` can hold more than `total`.
 - `due_count` is the number of **open maintenance rows** (`kind` `maintenance`, in the 10 or not), one
   per company (the "Due now: N" line beside the headline). It drops when a call, meeting, email or text is logged for
   the last due person there (or the row is closed with "not the right person"). It is `0` before the
@@ -513,8 +514,8 @@ week built before it can hold two people at one company, and they are one row al
 - `id` is the row's first task: the task buttons take it (any of `task_ids` works) and act on the
   **whole row**. `task_ids` are all its tasks, in list order.
 - `section`: `ten` (the live Friday batch's 10, its maintenance rows included since #859) | `due` (a
-  maintenance row whose tasks are on another list: a follow-up a company move pinned on a list of its
-  own, outside the 10) | `more` (a Give Me 10 More list) | `replaced` (a Friday batch a forced re-run
+  maintenance row whose tasks are on another list: a follow-up a company move made before #859 pinned
+  on a list of its own, outside the 10) | `more` (a Give Me 10 More list) | `replaced` (a Friday batch a forced re-run
   replaced). The page draws every open maintenance row (`kind` `maintenance`) at the top, under "Due
   now", whichever its section.
 - `kind`, `reason`, `reasons`, `score`, `batch_id` are the first task's: the person suggested first.
@@ -1207,19 +1208,18 @@ takes effect at once:
 
 - **To maintenance.** Each person's open BD call (`new` or `followup`) on this week's list, or on next
   week's once the Friday run has made it, comes off as "Not this week" does (`snoozed` until the Monday
-  after its week). Nothing is added to the 10: calls already logged still count, the list is never
-  refilled, and it never holds more than 10 BD calls. A person whose maintenance follow-up is due (120
-  days or more since their last follow-up, or never followed up: `maintenance_due`) gets the pinned
-  maintenance follow-up on their owner's list at once, made by the Friday batch's rules, when the owner
-  is an active salesperson. It goes on a list of its own for that week (a `ten_more` batch holding only
-  pinned follow-ups, one per owner), never on the Friday list: the 10 never grows past 10 rows (#859).
+  after its week). Nothing is added to any list mid-week (Hanz, 2026-12-02, #859): calls already
+  logged still count, the list is never refilled, and the week never goes past 10 rows. A person whose
+  maintenance follow-up is due (120 days or more since their last follow-up, or never followed up:
+  `maintenance_due`) waits for the next Friday batch, where they join the maintenance queue within its
+  3 a week, most overdue first (a company with more due than that waits a later Friday in the same
+  order).
 - **To BD.** Each person's open pinned maintenance follow-up comes off (`snoozed`), and nothing is added
   to any list: they wait for Friday's batch like everyone else.
 - Each person's stored `frequency_per_year` becomes the new category's default, as a contact edit's
   category change sets it.
 - One event, `company_moved`, by the caller, with no contact: `{ "company_id", "to", "people", "contacts":
-  [[id, frequency before, frequency after]], "tasks_off": [task ids], "pins": [task ids], "batches":
-  [batch ids] }`. Ids and counts only, never a name, phone, email or note. "Company" in the event kinds
+  [[id, frequency before, frequency after]], "tasks_off": [task ids] }`. Ids and counts only, never a name, phone, email or note. "Company" in the event kinds
   and in `can.move_company` is the table's word; the page says BD account (GLOSSARY.md).
 - A move takes the weekly builds' per-owner lock of every list the people may be on before it changes
   anything, so it waits for a Friday run or a Give Me 10 More of those lists that is running.
@@ -1229,23 +1229,26 @@ takes effect at once:
 ```
 
 ```json
-{ "ok": true, "move": { "id": 9, "company": { "id": 16, "name": "Bluestem Logistics" }, "to": "maintenance", "people": 3, "calls_off": 0, "pinned": 1, "undo_until": "2026-11-04T10:32:00-06:00" } }
+{ "ok": true, "move": { "id": 9, "company": { "id": 16, "name": "Bluestem Logistics" }, "to": "maintenance", "people": 3, "calls_off": 0, "due": 1, "undo_until": "2026-11-04T10:32:00-06:00" } }
 ```
 
-`people` counts the people who are not archived, `calls_off` the calls that came off, `pinned` the
-follow-ups pinned; `undo_until` is two minutes after the move.
+`people` counts the people who are not archived, `calls_off` the calls that came off, `due` the
+people moved to maintenance whose follow-up is due now and whose owner is an active salesperson (the
+only owner with a weekly list): the follow-ups that will come up on a Friday list, which the page says
+("1 follow-up is due and will come up on a Friday list."). It is 0 for a move to BD. `undo_until` is
+two minutes after the move.
 
 #### `POST /api/bd/contacts/accounts/moves/{id}/undo` (salesperson, manager; your own move only)
 
 `{id}` is the move's `id`. Puts back exactly what that one move changed: each person's category and
-frequency, each call it took off (open again) and each follow-up it pinned (gone, with any list made
-for them). `{ "ok": true, "undone": { "id", "company": { "id", "name" }, "to", "people" } }`, and one
+frequency, and each call it took off (open again). It changes no list the move did not change: a
+Friday batch built since the move keeps what it took. `{ "ok": true, "undone": { "id", "company": { "id", "name" }, "to", "people" } }`, and one
 `company_move_undone` event `{ "move_id", "company_id", "to", "people" }`. Refused, changing nothing:
 404 `"That move does not exist."`; 403 `"Only the person who made this move can undo it."` (an admin
 too); 409 `"This move is already undone."`; 409 `"It's too late to undo this move."` (more than two
 minutes after it); 409 `"Something changed since this move, so it can't be undone."` (a later move of
-the company, a person's category or follow-ups a year changed by hand, a call it took off put back or
-marked done, or a follow-up it pinned done). A call logged or a task closed at the same moment as the
+the company, a person's category or follow-ups a year changed by hand, or a call it took off put back
+or marked done). A call logged or a task closed at the same moment as the
 Undo is either seen (409) or waits until the Undo is done.
 
 ### Likely duplicate BD accounts (#811)

@@ -97,7 +97,6 @@ savepoint when the caller already has one; run_due builds each owner in its own,
     ten_more(conn, owner, today, n=10)
     last_friday_week(conn, owner, up_to=None) -> date | None
     lock_lists(conn, contact_ids, today, task_ids=()) -> [owner id]   another writer of these lists
-    pin_due_maintenance(conn, contact_ids, today) -> (task ids, batch ids)   a company made maintenance
     run_due(conn, now=None, commit=False, failed=None) -> [result]   what the worker calls
 
 WHOSE WEEK (the routes' owner rules: This Week's routes and the admin's run share them)
@@ -630,41 +629,6 @@ def ten_more(conn: Any, owner: Any, today: Any, n: Any = TEN_MORE_COUNT) -> dict
             raise NothingLeft(owner_id, ws)
         batch = _insert_batch(conn, owner_id, ws, "ten_more", picks)
     return {"batch": batch, "picks": picks, "tasks_created": len(picks), "snoozed": 0, "replaced": []}
-
-
-def pin_due_maintenance(conn: Any, contact_ids: Any, today: Any) -> tuple:
-    """The pinned maintenance follow-up, at once, for each of these people whose follow-up is due by
-    the Friday batch's own rules (rank_contacts), on their owner's list, when the owner is an active
-    salesperson (only a salesperson has a weekly list). A company made a maintenance account calls it
-    (bd/routers/accounts.py). Takes each owner's lock first.
-
-    The list is the one the owner works now: next week's once the Friday run has made its live Friday
-    list (the run has already closed this week's), else this week's. The pins go on a small list of
-    their own for that week, one per owner: a "ten_more" batch holding only pinned follow-ups, never
-    the Friday list, so the 10 never grows past 10 rows (#859; This Week shows the pin under "Due
-    now", outside the 10, not as "more to get ahead"). Returns (task ids, batch ids made)."""
-    day = _day(today)
-    rows = conn.execute(
-        "select cs.* from contacts_summary cs join users u on u.id = cs.owner_id where cs.id = any(%s)"
-        " and cs.archived_at is null and u.role = 'salesperson' and u.active order by cs.id",
-        (list(contact_ids),)).fetchall()
-    by_owner: dict = {}
-    for r in rows:
-        by_owner.setdefault(int(r["owner_id"]), []).append(r)
-    this_week = bizdate.week_start(day)
-    next_week = bizdate.add_days(this_week, 7)
-    pins, batches = [], []
-    for owner_id in sorted(by_owner):
-        _lock_owner(conn, owner_id)
-        ws = next_week if last_friday_week(conn, owner_id, up_to=next_week) == next_week else this_week
-        facts = load_facts(conn, owner_id, ws, any_status=False)
-        picks = [p for p in rank_contacts(by_owner[owner_id], facts, day, ws, owner_id) if p["kind"] == "maintenance"]
-        if not picks:
-            continue
-        batch = _new_batch(conn, owner_id, ws, "ten_more")
-        batches.append(batch)
-        pins += _insert_tasks(conn, batch, picks)
-    return pins, batches
 
 
 def run_due(conn: Any, now: Any = None, commit: bool = False, failed: list | None = None) -> list:

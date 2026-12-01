@@ -29,8 +29,9 @@ status is company_facts.row_status of its tasks. "Not the right person" marks on
 
 THE 10 HOLDS MAINTENANCE (#859). The week's build puts up to 3 due maintenance rows inside the 10
 (bd/weekly.py pick_weekly), so a maintenance row on the live Friday batch is section "ten" like any
-row of the 10; a maintenance row on any other list (a company made a maintenance account mid-week
-pins its follow-ups on a small list of their own) is section "due", outside the 10.
+row of the 10; a maintenance row on any other list is section "due", outside the 10. Since
+2026-12-02 nothing puts one there (a company made a maintenance account mid-week waits for the next
+Friday batch); the section stays for the small pin-only lists such a move made before then.
 
 `done_count` / `total` are EVERY ROW of the LIVE Friday batch, maintenance included (the "did I do
 my 10?" headline: the latest Friday batch of the week; one a forced re-run replaced is still listed

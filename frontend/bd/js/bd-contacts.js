@@ -688,10 +688,12 @@
       Api.post(Api.path("contacts", "accounts", a.id, "move"), { to: w.to }).then(function (r) {
         var m = r.move || {};
         // What came off: open BD calls going to maintenance; the pinned maintenance follow-up coming back.
+        // Nothing is added mid-week (#859): a due follow-up comes up on a Friday list.
         var off = w.to === "maintenance" ? plural(m.calls_off, "call") : plural(m.calls_off, "maintenance follow-up");
         var words = (w.to === "maintenance" ? a.name + " is a maintenance account." : a.name + " is back on the BD tab.") +
           (m.calls_off ? " " + off + " came off this week's list." : "") +
-          (m.pinned ? " " + plural(m.pinned, "follow-up") + " pinned to this week." : "");
+          (m.due ? " " + plural(m.due, "follow-up") + (m.due === 1 ? " is" : " are") +
+            " due and will come up on a Friday list." : "");
         var offer = function () {
           // Its handle rides with the move, so an Undo from either place closes the toast's Undo too.
           m.closeToast = BD.toast(words, { kind: "ok", ms: UNDO_MS,
