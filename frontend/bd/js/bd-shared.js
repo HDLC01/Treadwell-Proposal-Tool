@@ -565,7 +565,8 @@
    *  "Maintenance" status pill is not shown next to it). */
   function kindPill(task) {
     var k = task && task.kind;
-    if (k === "maintenance") return pill("warn", "Maintenance \u00b7 due");
+    // Green: maintenance accounts are told apart from BD by colour (Hanz, 2026-12-02).
+    if (k === "maintenance") return pill("ok", "Maintenance \u00b7 due");
     if (k !== "new" && k !== "followup") return "";
     return pill("outline", k === "new" ? "New" : "Follow-up");
   }
