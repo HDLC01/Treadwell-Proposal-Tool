@@ -433,7 +433,7 @@
       '<div class="ct-p-phone">' + (tel ? '<a href="' + esc(tel) + '">' + esc(phone) + "</a>" : '<span class="ct-none">No phone</span>') + "</div>" +
       '<div class="ct-p-email">' + (mail ? '<a href="' + esc(mail) + '" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" : '<span class="ct-none">No email</span>') + "</div>" +
       '<div class="ct-p-status">' + BD.statusPill(p, null, false, true) + cadPill(p) + "</div>" +
-      '<div class="ct-p-last">' + (p.last_connection_at ? esc(lastWords(p.last_connection_at)) : '<span class="ct-none">Never</span>') + "</div>" +
+      '<div class="ct-p-last">' + (p.last_connection_at ? esc(BD.fmtBizDate(p.last_connection_at)) : '<span class="ct-none">Never</span>') + "</div>" +
       '<div class="ct-p-call">' + (tel ? '<a class="btn-call" href="' + esc(tel) + '" aria-label="Call ' + esc(p.name) + ", " +
         esc(phone) + '">' + ico("phone", 18) + "</a>" : "") + "</div></div>";
   }

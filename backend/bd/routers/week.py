@@ -152,7 +152,7 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
     if not groups:
         return []
     company_ids = {key[1] for key in groups}
-    facts = company_facts.load(conn, company_ids)
+    facts = company_facts.load(conn, company_ids, with_connection=True)
     people = load_row_people(conn, owner_id, company_ids, {t["contact"]["id"] for t in tasks})
     flagged = company_facts.flagged(conn, [t["id"] for t in tasks])
     out = []

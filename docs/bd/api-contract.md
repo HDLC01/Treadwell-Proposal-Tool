@@ -825,8 +825,8 @@ The Contacts page (#810) reads `import` (Import: the workbook import, BD's pract
 `add_contact` (Add contact, and "Add someone here" in an opened account), `admin_area` (To tidy this
 Friday with the unknown calls, and "Past imports" in the Import menu, a link to the Admin page, which
 opens for exactly these people), `clear_duplicate` (the Possible duplicates chip), `week` without
-`pick_owner` (a salesperson working their own list: BD's chips and sorts for them, with no "Last live
-talk" sort) and one more (tests/test_bd_accounts_roles.py checks it against its route, person by person):
+`pick_owner` (a salesperson working their own list: BD's chips and sorts for them, with no "Last
+connection" sort) and one more (tests/test_bd_accounts_roles.py checks it against its route, person by person):
 
 - `move_company`: `POST /api/bd/contacts/accounts/{id}/move` and undoing your own move (Q5: salesperson,
   manager, admins; never the assistant). A company row's "..." menu offers **Make maintenance account**
@@ -1132,6 +1132,8 @@ cadence pills read: `confirmed`, `importance`, `duplicate_of` (as on a Contact),
 Query: `category` (`bd`, the default, or `maintenance`), `sort` (`name`, the default; `people`, most
 first; `last_live_at`, latest first and never-talked last; ties by name, then id; an unknown one is 400
 `"Unknown sort."`), `limit`, `offset`. `{ "ok": true, "category", "total": N, "items": [Account] }`.
+The page's "Last connection" sort (#858) is drawn in the browser by `last_connection_at` over the rows
+it has read (it reads every page); this route's `last_live_at` sort still orders by the Last live talk.
 
 ```json
 {
