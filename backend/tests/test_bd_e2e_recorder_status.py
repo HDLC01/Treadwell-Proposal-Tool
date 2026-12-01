@@ -234,6 +234,22 @@ def test_a_check_in_turns_the_chip_connected_without_a_reload(env, page_as, expe
     expect(pop).to_contain_text("running on QUILL-PC")
 
 
+def test_a_person_setting_up_sees_the_chip_turn_connected_without_a_reload(env, page_as, expect):
+    """The setup path the grey chip's help sends people down: no key while the page is open, then a key
+    is made and the recorder checks in. The chip keeps re-reading in "not set up" (#852 item 5)."""
+    base, url, _b = env
+    pg = page_as("/bd/contact.html?id=%d" % DANA, AVERY, wait="#cd-title", clock=True)
+    c = chip(pg)
+    expect(c).to_contain_text("Recorder not set up")
+    pg.wait_for_function("() => window.BD.recorder.state() === 'none'", timeout=15000)
+    add_key(url, AVERY_ID)
+    status, _ = poll(base, "QUILL-PC")
+    assert status == 200
+    pg.clock.run_for(21000)
+    expect(c).to_have_text("Recorder connected")
+    expect(pg.locator("#cd-next [data-rec-off]")).to_be_hidden()
+
+
 # ── BD Admin's Call recorders list ───────────────────────────────────────────────────────────────
 def test_the_admin_list_shows_each_recorders_status_and_computer(env, page_as, expect):
     base, url, _b = env

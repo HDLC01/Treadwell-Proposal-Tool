@@ -1136,7 +1136,10 @@
   // ("none") is never warned. The state is read when the page starts, every REC_POLL_MS while the tab
   // is shown (so a recorder that stops while the page stays open is warned about before the next Call
   // click, with no reload or focus), when the person comes back to the tab, and from every intent's
-  // answer. A person with no key (or whose state was never read) is not asked again on the timer. Nothing here ever stops a call.
+  // answer. On a page with the chip the timer runs in every state read, "none" included, so a key made
+  // and a recorder set up while the page is open turn the chip green. On a page without it, a person
+  // with no key (or whose state was never read) is not asked again on the timer. Nothing here ever
+  // stops a call.
   //
   // THE RECORDER CHIP (#852). Every BD page puts a chip in the tool's top bar, left of the bell, for a
   // signed-in person who calls (/api/bd/me `can.send`): "Recorder connected" (green), "Recorder not
@@ -1150,6 +1153,7 @@
   var recInfo = null;
   var recTimer = null;
   var recWatching = false;
+  var recChip = false;          // the chip is up: the timer also runs while the state is "none"
 
   function recorderShow(rec) {
     if (rec && rec.state) { recState = rec.state; recInfo = rec; }
@@ -1258,7 +1262,10 @@
     Promise.resolve(A.ready).then(function () { return A.bdMe(); }).then(function (res) {
       var me = res && res.body;
       if (!me || !me.ok || !me.can || !me.can.send) return;
-      if (recorderChipMount()) recorderWatch();      // no top bar, no chip: a page's own warning still watches
+      if (!recorderChipMount()) return;              // no top bar, no chip: a page's own warning still watches
+      recChip = true;
+      if (recWatching) recorderNext();               // a page's own watch may have stopped the timer at "none"
+      else recorderWatch();
     }).catch(function () { /* no chip when the shell or /api/bd/me fails */ });
   }
 
@@ -1273,12 +1280,14 @@
       function () { /* no warning when the state cannot be read */ });
   }
 
-  /** The next read, REC_POLL_MS on: only while the tab is shown and the person is known to have a
-   *  recorder key (a state of on or off has been read; none, or nothing read yet, stops it). */
+  /** The next read, REC_POLL_MS on: only while the tab is shown, and either the person is known to
+   *  have a recorder key (a state of on or off has been read) or the chip is up and "none" was read
+   *  (the chip is watched while a recorder is being set up). Nothing read yet stops it. */
   function recorderNext() {
     clearTimeout(recTimer);
     recTimer = null;
-    if (document.visibilityState === "hidden" || (recState !== "on" && recState !== "off")) return;
+    if (document.visibilityState === "hidden") return;
+    if (recState !== "on" && recState !== "off" && !(recChip && recState === "none")) return;
     recTimer = setTimeout(function () { recorderLoad().then(recorderNext); }, REC_POLL_MS);
   }
 

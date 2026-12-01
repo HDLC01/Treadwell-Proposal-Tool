@@ -84,9 +84,11 @@ def test_without_a_usable_name_no_name_is_sent_and_the_check_in_still_goes(serve
 @pytest.mark.parametrize("raw,name", [
     ("AVERY-PC", "AVERY-PC"),
     ("  AVERY-PC  ", "AVERY-PC"),
-    ("x" * 80, "x" * 64),                                # cut to the CRM's 64
-    ("PC\r\nX-Other: 1", "PCX-Other: 1"),              # no line break can reach a header
-    ("Caf\u00e9\tPC", "CafPC"),                        # plain printable ASCII only
+    ("x" * 64, "x" * 64),                                # the CRM's longest
+    ("x" * 65, None),                                    # too long: not sent, the CRM keeps the last good name
+    ("PC\r\nX-Other: 1", None),                          # no line break can reach a header
+    ("Caf\u00e9\tPC", None),                             # not plain printable ASCII: not sent, never mangled
+    ("B\u00dcRO-PC", None),                              # not sent as "BRO-PC"
     ("\x01", None), ("", None), (None, None), (42, None),
 ])
 def test_the_name_is_cleaned_before_it_is_sent(raw, name):

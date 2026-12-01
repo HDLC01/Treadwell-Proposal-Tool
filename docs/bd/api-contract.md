@@ -1609,7 +1609,9 @@ when one of their keys that is on was last seen (`null` when none ever was). `co
 when `on`, the names of the computers it runs on (their keys seen in the last 30 seconds), latest
 first; when `off`, the name of the computer it last checked in from; `[]` when `none` or when the
 recorder never sent a name. The pages read it when they start, every 20 seconds while the tab is shown
-and the person has a key, when the tab is shown again, and in every Call click's answer.
+and the person has a key (on a page with the recorder chip, also while the state is `none`, so a key
+made and a recorder set up while the page is open turn the chip green), when the tab is shown again,
+and in every Call click's answer.
 
 The BD header's **recorder chip** (#852, every BD page, for a person with `can.send`) is drawn from
 it: **Recorder connected** (`on`), **Recorder not connected** (`off`, with "last seen <date, time>" or

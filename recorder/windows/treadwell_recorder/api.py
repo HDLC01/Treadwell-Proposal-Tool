@@ -40,12 +40,16 @@ COMPUTER_NAME_MAX = 64                   # the longest name the CRM keeps
 
 
 def computer_name(raw) -> str | None:
-    """A computer name as the CRM keeps it: only plain printable ASCII (no line break can reach a
-    header), trimmed, at most COMPUTER_NAME_MAX characters; None when nothing is left."""
+    """A computer name as the CRM keeps it (backend/bd/recorder.py computer_name, the same rule):
+    trimmed, then sent only when it is 1 to COMPUTER_NAME_MAX plain printable ASCII characters (so no
+    line break can reach a header). Anything else is None and no name is sent, so the CRM keeps the
+    last good one rather than showing a mangled name ("B\u00dcRO-PC" is not sent as "BRO-PC")."""
     if not isinstance(raw, str):
         return None
-    kept = "".join(c for c in raw if " " <= c <= "~").strip()
-    return kept[:COMPUTER_NAME_MAX].strip() or None
+    name = raw.strip()
+    if not name or len(name) > COMPUTER_NAME_MAX or not all(" " <= c <= "~" for c in name):
+        return None
+    return name
 
 
 def this_computer() -> str | None:
