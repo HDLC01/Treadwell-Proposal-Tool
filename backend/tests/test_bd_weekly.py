@@ -52,7 +52,7 @@ import pytest
 
 from bd import appsettings, bizdate, weekly
 from _node import last_json_line, run_node
-from test_bd_core_js import CORE, HARNESS, TIE_HASH_CASES, TIES, TODAY, WEEKLY_CASES, contact
+from test_bd_core_js import BAD_WEEKS, CORE, HARNESS, TIE_HASH_CASES, TIES, TODAY, WEEKLY_CASES, contact
 
 AVERY, BLAIR = 1, 2
 D = dt.date.fromisoformat
@@ -332,10 +332,29 @@ WEEK_A, PAT = "2026-11-30", 7
 def test_tie_hash_matches_the_pinned_values():
     for cid, text, want in TIE_HASH_CASES:
         assert weekly.tie_hash(text) == want, cid
-    assert weekly.tie_key(WEEK_A, PAT, 1001) == 3594024515                 # "2026-11-30:7:1001"
-    assert weekly.tie_key(D(WEEK_A), {"id": PAT}, 1001) == 3594024515      # a date and a users row too
-    assert weekly.tie_key(WEEK_A, None, 1001) == 3001350433                # "2026-11-30::1001"
+    assert weekly.tie_key(WEEK_A, PAT, {"id": 1001}) == 651594844                 # "2026-11-30:7:p:1001"
+    assert weekly.tie_key(D(WEEK_A), {"id": PAT}, {"id": 1001}) == 651594844      # a date and a users row too
+    assert weekly.tie_key(WEEK_A, None, {"id": 1001}) == 4273440469               # "2026-11-30::p:1001"
+    assert weekly.tie_key(WEEK_A, PAT, {"id": 1, "company_id": 1001}) == 2901349838   # "2026-11-30:7:co:1001"
     assert all(0 <= weekly.tie_hash("x" * n) <= 0xFFFFFFFF for n in range(0, 200, 7))
+
+
+def test_a_person_without_a_company_and_a_company_of_the_same_number_get_different_keys():
+    """Contact 5000 with no company and company 5000 used to share the tie key of "...:5000"; they
+    are "p:5000" and "co:5000" now, the same numbers as bd-core.js (TIE_HASH_CASES)."""
+    person = weekly.tie_key(WEEK_A, PAT, {"id": 5000, "company_id": None})
+    company = weekly.tie_key(WEEK_A, PAT, {"id": 1, "company_id": 5000})
+    assert person == 756570715                                                   # "2026-11-30:7:p:5000"
+    assert company == 3589579351                                                 # "2026-11-30:7:co:5000"
+    assert person != company
+    assert weekly.tie_key(WEEK_A, PAT, {"id": 5000}) == person                   # no company_id at all
+
+
+def test_tie_key_refuses_a_week_that_is_not_exactly_a_date():
+    """bd-core.js's tieKey refuses the same weeks (test_bd_core_js BAD_WEEKS)."""
+    for week in BAD_WEEKS + [dt.datetime(2026, 11, 30, 9, 0)]:
+        with pytest.raises(ValueError):
+            weekly.tie_key(week, PAT, {"id": 1001})
 
 
 def test_ties_are_random_not_by_id_or_name_yet_the_same_all_week():
@@ -347,7 +366,7 @@ def test_ties_are_random_not_by_id_or_name_yet_the_same_all_week():
     assert names != sorted(names), "ties must not be alphabetical"
     assert len({n[0] for n in names[:10]}) >= 4, "the first ten should mix the alphabet, not start at A"
     # exactly the tie key's order, then the id
-    assert ids == sorted(range(1, 381), key=lambda i: (weekly.tie_key(WEEK_A, PAT, i), i))
+    assert ids == sorted(range(1, 381), key=lambda i: (weekly.tie_key(WEEK_A, PAT, {"id": i}), i))
     # the same for the whole week, whatever the input order or the argument types
     assert _ids(weekly.rank_contacts(TIES, {}, TODAY, WEEK_A, PAT)) == ids
     assert _ids(weekly.rank_contacts(TIES[::-1], {}, TODAY, D(WEEK_A), {"id": PAT})) == ids
@@ -388,7 +407,7 @@ def test_company_picks_break_ties_by_company_at_random():
     picks = weekly.rank_companies(people, {}, {}, TODAY, (), WEEK_A, PAT)
     cos = [p["company_id"] for p in picks]
     assert cos[0] == 799
-    assert cos[1:] == sorted(range(701, 731), key=lambda co: (weekly.tie_key(WEEK_A, PAT, co), co))
+    assert cos[1:] == sorted(range(701, 731), key=lambda co: (weekly.tie_key(WEEK_A, PAT, {"company_id": co}), co))
     assert cos[1:] != sorted(cos[1:]), "companies must not be in id order"
     assert all(p["contact_id"] == 2 * (p["company_id"] - 700) - 1 for p in picks[1:]), "the lower id leads a company"
     assert [p["company_id"] for p in weekly.rank_companies(people[::-1], {}, {}, TODAY, (), D(WEEK_A), PAT)] == cos
@@ -524,7 +543,8 @@ def test_blairs_friday_build_on_the_fixture_seed(bd_seeded, bd_db, bd_today):
     res = weekly.build_batch(bd_db, BLAIR, bd_today("2026-11-06"))
     # All 48: the companies come in the week's random tie order (they came by id until 2026-12-02).
     # 22 Rory is at company 11 (with 33, the higher id), 24 at 13, 26 at 15, 28 at 16.
-    want = sorted([(22, 11), (24, 13), (26, 15), (28, 16)], key=lambda p: (weekly.tie_key("2026-11-09", BLAIR, p[1]), p[0]))
+    want = sorted([(22, 11), (24, 13), (26, 15), (28, 16)],
+                  key=lambda p: (weekly.tie_key("2026-11-09", BLAIR, {"company_id": p[1]}), p[0]))
     assert [(r["contact_id"], r["kind"], r["score"]) for r in _tasks(bd_db, res["batch"]["id"])] == [
         (cid, "new", 48) for cid, _ in want]
     assert res["snoozed"] == 1                       # 304; 305 was already snoozed
@@ -583,7 +603,7 @@ def test_give_me_ten_more_never_repeats_this_weeks_ten_and_follows_the_same_orde
         "select id, company_id from bd.contacts where owner_id = %s", (pat,)).fetchall()}
 
     def order(week):
-        return sorted(co, key=lambda cid: (weekly.tie_key(week, pat, co[cid]), cid))
+        return sorted(co, key=lambda cid: (weekly.tie_key(week, pat, {"company_id": co[cid]}), cid))
 
     want = order("2026-11-09")
     assert want != sorted(want)

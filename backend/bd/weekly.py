@@ -26,7 +26,7 @@ PURE RULES (no database)
     pick_next(ranked, n=10) -> [Pick]                         "Give Me 10 More"
     should_run(now, last_run_week, run_day="friday", run_hour=16, enabled=True) -> date | None
     facts_from_ids(ids) -> {id: {"has_open_task": True}}
-    tie_hash(text) -> int, tie_key(week_start, owner, item) -> int   the random tie-break (below)
+    tie_hash(text) -> int, tie_key(week_start, owner, contact) -> int   the random tie-break (below)
 
     Pick = {"contact_id", "contact", "kind", "score", "reason", "reasons"}   (BDCore toTask)
     company Pick = a Pick of the company's person suggested first, plus "company_id" and "members"
@@ -55,8 +55,10 @@ That is a total order (ids are unique), so it is deterministic.
 
 RANDOM AMONG TIES (Hanz, 2026-12-02). Equal scores used to go by contact id, and an A-Z import gave
 nearly everyone the same score, so every week filled from the top of the alphabet. Now equal scores
-go by tie_key(week_start, owner, company id, else contact id): FNV-1a 32-bit over the UTF-8 bytes of
-"<week_start ISO>:<owner id>:<id>", then murmur3's final mix, as an unsigned integer. A higher score
+go by tie_key(week_start, owner, contact): FNV-1a 32-bit over the UTF-8 bytes of
+"<week_start ISO>:<owner id>:co:<company id>" ("...:p:<contact id>" for a contact with no company, so
+company 5000 and contact 5000 never share a key), then murmur3's final mix, as an unsigned integer.
+The week must be a date or exactly "YYYY-MM-DD" (bizdate.parse_date), never a timestamp. A higher score
 still always comes first (promised calls, overdue follow-ups and the scores are unchanged). The key
 is fixed for one salesperson's week, so the Friday build (made the Friday before, for that week), a
 forced re-run, Give Me 10 More and a reload all agree, and the next week is a new shuffle. Keyed on
@@ -68,8 +70,8 @@ numbers (the tests pin them). The due maintenance tier is untouched.
 pick_weekly puts EVERY due maintenance contact first, then takes, from the BD contacts only, the
 best `n_new` "new" and the best `n_follow` "followup"; when one side is short the OTHER side fills
 the gap (new first, then follow-ups, as the mock does), so the BD part reaches n_new + n_follow
-whenever enough people are left. The BD picks are re-sorted by score, equal scores kept in the
-ranking's order (the tie key). The batch is maintenance + BD (more than 10 due maintenance contacts
+whenever enough people are left. The BD picks keep the ranking's order (best first, equal scores
+by the tie key). The batch is maintenance + BD (more than 10 due maintenance contacts
 simply make it longer), and that is the order its rows are inserted (task ids ascend: maintenance
 first, then BD best first). A maintenance task's score is the normal priority score and its reasons
 start with why it is due (priority.maintenance_due_reason).
@@ -206,19 +208,18 @@ def tie_hash(text: Any) -> int:
     return h ^ (h >> 16)
 
 
-def tie_key(week_start: Any, owner: Any, item: Any) -> int:
-    """BDCore.tieKey: where a BD pick goes among equal scores (Hanz, 2026-12-02: random among ties),
-    tie_hash("<week_start ISO>:<owner id>:<item>"). `week_start` is a date or "YYYY-MM-DD", `owner` a
-    users row, an id or None (""), `item` the company id, else the contact id (_tie_item)."""
+def tie_key(week_start: Any, owner: Any, contact: Any) -> int:
+    """BDCore.tieKey: where a BD contact goes among equal scores (Hanz, 2026-12-02: random among
+    ties), tie_hash("<week_start ISO>:<owner id>:<item>"). The item is "co:<company id>" (so people
+    tied at one company stay together, lower id first), else "p:<contact id>" for a contact with no
+    company; the prefixes keep company 5000 and contact 5000 apart. `week_start` is a date or exactly
+    "YYYY-MM-DD" (bizdate.parse_date: anything else, a timestamp included, is a ValueError), `owner` a
+    users row, an id or None (""), `contact` a contacts row (a dict with "company_id" and/or "id")."""
+    week = bizdate.parse_date(week_start).isoformat()
     who = "" if owner is None else str(_owner_id(owner))
-    return tie_hash("%s:%s:%s" % (bizdate.parse_date(week_start).isoformat(), who, item))
-
-
-def _tie_item(contact: Any) -> Any:
-    """What a contact's tie key is keyed on: their company (so people tied at one company stay
-    together, lower id first), else the contact."""
     co = (contact or {}).get("company_id")
-    return co if co is not None else contact["id"]
+    item = "co:%s" % co if co is not None else "p:%s" % contact["id"]
+    return tie_hash("%s:%s:%s" % (week, who, item))
 
 
 def _rank_key(r: dict, week_start: Any, owner: Any) -> tuple:
@@ -227,7 +228,7 @@ def _rank_key(r: dict, week_start: Any, owner: Any) -> tuple:
     if r["kind"] == "maintenance":
         due = priority._text(r["contact"].get("maintenance_due_date"))
         return (0, str(due) if priority._truthy(due) else "", r["contact_id"])
-    return (1, -r["score"], tie_key(week_start, owner, _tie_item(r["contact"])), r["contact_id"])
+    return (1, -r["score"], tie_key(week_start, owner, r["contact"]), r["contact_id"])
 
 
 def rank_contacts(contacts: Any, facts_by_id: Any, today: Any, week_start: Any = None, owner: Any = None) -> list:
@@ -257,7 +258,8 @@ def pick_weekly(ranked: list[dict], n_new: Any = None, n_follow: Any = None) -> 
     """BDCore.pickWeekly on an already ranked list: every due maintenance contact first (as
     ranked), then n_new "new" + n_follow "followup" BD contacts, the short side filled from the
     other (new first), best first (equal scores in the ranking's order: the week's tie key). The
-    split is about the BD contacts only."""
+    split is about the BD contacts only. The ranking is already best first, so the picks are taken
+    from it in its own order: the first take_new "new" and the first take_follow "followup"."""
     want_new = DEFAULT_NEW if n_new is None else int(n_new)
     want_follow = DEFAULT_FOLLOW if n_follow is None else int(n_follow)
     pinned = [r for r in ranked if r["kind"] == "maintenance"]
@@ -272,9 +274,12 @@ def pick_weekly(ranked: list[dict], n_new: Any = None, n_follow: Any = None) -> 
         room -= a
     if room > 0 and take_follow < len(follows):
         take_follow += min(room, len(follows) - take_follow)
-    picked = news[:take_new] + follows[:take_follow]
-    at = {id(r): i for i, r in enumerate(ranked)}
-    picked.sort(key=lambda r: (-r["score"], at[id(r)]))
+    left = {"new": take_new, "followup": take_follow}
+    picked = []
+    for r in ranked:
+        if left.get(r["kind"], 0) > 0:
+            left[r["kind"]] -= 1
+            picked.append(r)
     return pinned + picked
 
 

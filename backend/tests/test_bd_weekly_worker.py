@@ -46,7 +46,7 @@ from bd import weekly_worker
 AVERY, BLAIR, EMERY = 1, 2, 5
 AVERYS_LIST = [31, 21, 27, 23, 25]
 BLAIRS_LIST = [cid for cid, co in sorted([(22, 11), (24, 13), (26, 15), (28, 16)],
-                                         key=lambda p: (weekly.tie_key("2026-11-09", BLAIR, p[1]), p[0]))]
+                                         key=lambda p: (weekly.tie_key("2026-11-09", BLAIR, {"company_id": p[1]}), p[0]))]
 FRIDAY_16 = "2026-11-06T16:00:00-06:00"
 
 

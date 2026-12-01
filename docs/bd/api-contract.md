@@ -333,8 +333,10 @@ when due. The rest are ranked in two tiers: first the **due maintenance** contac
 first (`maintenance_due_date` ascending, a contact never followed up before any date, then contact
 id), then everyone else (business development) by score, highest first; **equal scores come in a
 random order that is fixed for the week**, then by contact id. The tie key (`weekly.tie_key`,
-`BDCore.tieKey`) is FNV-1a 32-bit over the UTF-8 bytes of `"<week_start>:<owner id>:<company id, else
-contact id>"`, then murmur3's final mix, compared as an unsigned integer. It is keyed on the week the
+`BDCore.tieKey`) is FNV-1a 32-bit over the UTF-8 bytes of `"<week_start>:<owner id>:co:<company id>"`
+(`"...:p:<contact id>"` for a contact with no company, so company 5000 and contact 5000 never share a
+key), then murmur3's final mix, compared as an unsigned integer; the week must be exactly
+`YYYY-MM-DD`, never a timestamp. It is keyed on the week the
 list is for and its salesperson, so the Friday batch (built the Friday before), a forced re-run and
 Give Me 10 More agree all week, people tied at one company stay together (lower id first), and a new
 week reshuffles. A higher score always comes first. (Hanz, 2026-12-02: ties used to go by contact id,

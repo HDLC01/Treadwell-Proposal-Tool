@@ -519,7 +519,7 @@ def test_five_new_and_five_follow_up_companies(world, bd_db, bd_today):
     # Equal scores: the companies come in the week's random tie order (they came by id until Hanz
     # chose random among ties, 2026-12-02), the same all week of Nov 30.
     def tied(cos):
-        return sorted(cos, key=lambda co: (weekly.tie_key(WEEK, rj, co), co))
+        return sorted(cos, key=lambda co: (weekly.tie_key(WEEK, rj, {"company_id": co}), co))
     assert companies_of(bd_db, res["batch"]["id"]) == tied(follow_cos)[:5] + tied(new_cos)[:5]
 
 

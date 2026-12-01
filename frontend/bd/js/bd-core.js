@@ -30,8 +30,9 @@
  *   weekly     5 new (never had a live talk) + 5 follow-ups, short side filled from the other.
  *              An unconfirmed contact keeps its kind; it only gets +8 and a "Not confirmed" chip.
  *   ties       equal scores go in a random order that is the same all week (Hanz, 2026-12-02):
- *              tieKey(week_start, owner, company id else contact id), then the contact id. A new
- *              week reshuffles; a higher score always comes first.
+ *              tieKey(week_start, owner, contact), keyed on "co:<company id>", else
+ *              "p:<contact id>", then the contact id. A new week reshuffles; a higher score always
+ *              comes first.
  *   maintenance  a maintenance contact is on the list ONLY when due, and then it is pinned at the top
  *              as a "maintenance" task (most overdue first, never followed up first), outside the
  *              5 + 5 split, which is about the BD contacts only. A not-due one is excluded.
@@ -526,12 +527,22 @@
   }
 
   /** Where a BD contact goes among equal scores (Hanz, 2026-12-02: random among ties), the same
-   *  all week: tieHash("<week_start>:<owner id>:<item>"), item = the company id, else the contact
-   *  id. A null owner is "". */
-  function tieKey(weekStart, ownerId, item) {
-    return tieHash(String(weekStart).slice(0, 10) + ":" + (ownerId == null ? "" : String(ownerId)) + ":" + item);
+   *  all week: tieHash("<week_start>:<owner id>:<item>"), item "co:<company id>", else
+   *  "p:<contact id>" for a contact with no company (the prefixes keep company 5000 and contact
+   *  5000 apart). A null owner is "". `weekStart` must be a real "YYYY-MM-DD", read as
+   *  weekly.tie_key's bizdate.parse_date reads it (surrounding spaces trimmed); anything else, a
+   *  timestamp included, throws rather than being cut down to its date. */
+  function tieKey(weekStart, ownerId, contact) {
+    var week = String(weekStart == null ? "" : weekStart).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(week) || isoOfDay(dayNum(week)) !== week) {
+      throw new Error("not a YYYY-MM-DD date: " + String(weekStart));
+    }
+    var co = contact.company_id;
+    var item = co != null ? "co:" + co : "p:" + contact.id;
+    return tieHash(week + ":" + (ownerId == null ? "" : String(ownerId)) + ":" + item);
   }
 
+  // Re-derives the week's Monday on purpose: bd-core.js must stay pure (no clock, no bd-shared dependency).
   /** The Monday of the (Monday-Sunday) week an ISO date falls in. */
   function mondayOf(iso) {
     var n = dayNum(iso);
@@ -568,7 +579,7 @@
       var kind = taskKind(c);
       var reasons = kind === "maintenance" ? [maintenanceDueReason(c, todayISO)].concat(s.reasons) : s.reasons;
       out.push({ contact: c, kind: kind, score: s.score, reasons: reasons, reason: reasonText(reasons),
-        tie: tieKey(week, ownerId, c.company_id != null ? c.company_id : c.id) });
+        tie: tieKey(week, ownerId, c) });
     });
     out.sort(rankOrder);
     out.forEach(function (r) { delete r.tie; });
@@ -580,8 +591,9 @@
    *  so the BD part reaches nNew + nFollow whenever enough people are left; the maintenance ones
    *  are on top of that, so more than 10 due makes the batch longer. `openTaskContactIds` (ids
    *  already in a batch this week) and anyone tried in the last 3 days are left out.
-   *  `interactions` may be null to trust the contacts' derived fields. Equal scores keep the
-   *  ranking's order (rankContacts: the tie key of weekStart and ownerId).
+   *  `interactions` may be null to trust the contacts' derived fields. The picks keep the
+   *  ranking's order (rankContacts: best first, equal scores by the tie key of weekStart and
+   *  ownerId): the first takeNew "new" and the first takeFollow "followup" of it.
    *  Returns [{contact_id, contact, kind, score, reason, reasons}]. */
   function pickWeekly(contacts, interactions, openTaskContactIds, todayISO, nNew, nFollow, bdCadence, weekStart, ownerId) {
     var wantNew = nNew == null ? 5 : nNew;
@@ -595,8 +607,12 @@
     var room = wantNew + wantFollow - takeNew - takeFollow;
     if (room > 0 && takeNew < news.length) { var a = Math.min(room, news.length - takeNew); takeNew += a; room -= a; }
     if (room > 0 && takeFollow < follows.length) { takeFollow += Math.min(room, follows.length - takeFollow); }
-    var picked = news.slice(0, takeNew).concat(follows.slice(0, takeFollow));
-    picked.sort(function (x, y) { return y.score - x.score || ranked.indexOf(x) - ranked.indexOf(y); });
+    var leftNew = takeNew, leftFollow = takeFollow;
+    var picked = ranked.filter(function (r) {
+      if (r.kind === "new" && leftNew > 0) { leftNew--; return true; }
+      if (r.kind === "followup" && leftFollow > 0) { leftFollow--; return true; }
+      return false;
+    });
     return pinned.concat(picked).map(toTask);
   }
 
