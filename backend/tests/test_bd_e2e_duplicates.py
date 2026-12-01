@@ -211,7 +211,7 @@ def test_merge_into_the_offered_name_moves_the_people_with_their_owner_calls_and
     expect(acct(pg, 10)).to_have_count(0)
     expect(acct(pg, 11)).to_have_class(re.compile(r"\bis-open\b"))
     assert opened_people(acct(pg, 11)) == ["D. Whitlow", "Dana Whitlow", "Rory Sandell"]
-    assert cells(acct(pg, 11)) == ["3 people", "Blair Fenn +1", "Tue, Oct 20"]
+    assert cells(acct(pg, 11)) == ["3 people", "Blair Fenn +1", "Oct 20, 2026"]   # Last connection, an exact date (#858)
     expect(pairs(pg)).to_have_count(1)
     expect(pg.locator("#ct-merged-h")).to_have_text("Recently merged")
     expect(pg.locator("#ct-dupes .ct-merged-what")).to_have_text(["Prairie Ridge Builders LLC into Prairie Ridge Builders, Inc."])
@@ -241,7 +241,7 @@ def test_merge_keeps_the_name_the_merger_picked(page_as, expect):
     expect(live_toast(pg)).to_contain_text("Merged. Cottonwood Sons Paving Co. now has 2 people.")
     expect(acct(pg, 12)).to_have_count(0)
     assert opened_people(acct(pg, 13)) == ["Marisa Cole", "Theo Banks"]
-    assert cells(acct(pg, 13)) == ["2 people", "Avery Quill +1", "Mon, Jun 15"]
+    assert cells(acct(pg, 13)) == ["2 people", "Avery Quill +1", "Jun 15, 2026"]   # Last connection, an exact date (#858)
     assert [a["name"] for a in api(pg, "/api/bd/contacts/accounts")["items"] if a["id"] in (12, 13)] == [
         "Cottonwood Sons Paving Co."]
     marisa = api(pg, "/api/bd/contacts/23")["contact"]
