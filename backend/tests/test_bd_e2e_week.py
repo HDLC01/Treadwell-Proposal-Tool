@@ -1537,6 +1537,9 @@ def test_the_banner_shows_the_seeds_due_count_above_the_progress_card(page_as, e
     assert banner.get_attribute("aria-labelledby") == "wk-due-banner-h"
     assert banner.evaluate("el => el.tagName") == "SECTION"
     assert banner.locator("svg").count() == 1, "one icon"
+    # Measured once the sidebar has finished sliding in: the week can land inside its 200ms
+    # margin-left transition, and the banner and the card are read a few ms apart while it moves.
+    settled(pg)
     head, box, card = (pg.locator(".wk-head").bounding_box(), banner.bounding_box(), pg.locator("#summary").bounding_box())
     assert head["y"] + head["height"] <= box["y"] + 1, "under the page header"
     assert box["y"] + box["height"] <= card["y"] + 1, "above the progress card"
