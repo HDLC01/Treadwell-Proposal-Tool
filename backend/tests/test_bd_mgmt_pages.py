@@ -42,7 +42,7 @@ ADMIN_IDS = ["ad-note", "ad-navbar", "ad-nav", "ad-s-users", "ad-s-friday", "ad-
              "ad-s-imports", "ad-users", "ad-friday", "ad-rules", "ad-lists", "ad-phone", "ad-imports", "ad-h-phone",
              "ad-phone-status", "ad-add-jump", "ad-import", "ad-import-file", "ad-attach", "ad-attach-q",
              "ad-attach-results", "ad-attach-status", "ad-attach-outcome", "ad-attach-save", "ad-attach-save-label",
-             "ad-attach-save-hint", "ad-attach-yes"]
+             "ad-attach-save-hint", "ad-attach-yes", "ad-s-recorders", "ad-recorders", "ad-h-recorders"]
 REVIEW_IDS = ["rv-body", "rv-views"]
 ANALYTICS_IDS = ["an-body", "an-tools", "an-sub", "an-export", "an-period", "an-custom", "an-from", "an-to",
                  "an-range-error", "an-owner"]
@@ -116,21 +116,22 @@ def text(out, el):
 def shown(out):
     """The Admin sections left showing. Every section starts hidden in the markup; the harness's
     stand-in elements start shown, so the page must set each one."""
-    return sorted(i for i in ("ad-s-users", "ad-s-friday", "ad-s-rules", "ad-s-lists", "ad-s-phone", "ad-s-imports")
-                  if not out["els"][i]["hidden"])
+    return sorted(i for i in ("ad-s-users", "ad-s-friday", "ad-s-rules", "ad-s-lists", "ad-s-phone", "ad-s-imports",
+                              "ad-s-recorders") if not out["els"][i]["hidden"])
 
 
 # ── Admin ───────────────────────────────────────────────────────────────────────────────────────
 ADMIN_SHOWN = {
-    "admin": ["ad-s-friday", "ad-s-imports", "ad-s-lists", "ad-s-phone", "ad-s-rules", "ad-s-users"],
-    "super_admin": ["ad-s-friday", "ad-s-imports", "ad-s-lists", "ad-s-phone", "ad-s-rules", "ad-s-users"],
+    "admin": ["ad-s-friday", "ad-s-imports", "ad-s-lists", "ad-s-phone", "ad-s-recorders", "ad-s-rules", "ad-s-users"],
+    "super_admin": ["ad-s-friday", "ad-s-imports", "ad-s-lists", "ad-s-phone", "ad-s-recorders", "ad-s-rules",
+                    "ad-s-users"],
     "assistant": ["ad-s-imports", "ad-s-phone"],
     "salesperson": [],
     "manager": [],
 }
 ADMIN_ASKED = {
-    "admin": ["GET /api/bd/admin/imports", "GET /api/bd/admin/telephony", "GET /api/bd/admin/unmatched-calls",
-              "GET /api/bd/admin/users", "GET /api/bd/settings"],
+    "admin": ["GET /api/bd/admin/imports", "GET /api/bd/admin/recorder-keys", "GET /api/bd/admin/telephony",
+              "GET /api/bd/admin/unmatched-calls", "GET /api/bd/admin/users", "GET /api/bd/settings"],
     "assistant": ["GET /api/bd/admin/imports", "GET /api/bd/admin/unmatched-calls"],
     "salesperson": [],
     "manager": [],

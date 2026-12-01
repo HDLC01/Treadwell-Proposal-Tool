@@ -32,6 +32,7 @@
         <a href="#ad-s-rules" data-sec="ad-s-rules">Goals</a>
         <a href="#ad-s-lists" data-sec="ad-s-lists">Pick lists</a>
         <a href="#ad-s-phone" data-sec="ad-s-phone">Phone</a>
+        <a href="#ad-s-recorders" data-sec="ad-s-recorders">Recorders</a>
         <a href="#ad-s-imports" data-sec="ad-s-imports">Imports</a>
       </nav>
     </div>
@@ -63,6 +64,13 @@
     <section class="card ad-sec" id="ad-s-phone" aria-labelledby="ad-h-phone" hidden>
       <div class="card-head"><h2 id="ad-h-phone" tabindex="-1">Phone system</h2><span id="ad-phone-status"></span></div>
       <div id="ad-phone"><div class="skeleton skeleton-card"></div></div>
+    </section>
+
+    <!-- The Call recorder's keys (#846): every BD admin sees the list; only the super admin makes or turns
+         off a key (bd-admin.js draws those controls by can.manage_admins, the super admin's alone). -->
+    <section class="card ad-sec" id="ad-s-recorders" aria-labelledby="ad-h-recorders" hidden>
+      <div class="card-head"><h2 id="ad-h-recorders" tabindex="-1">Call recorders</h2></div>
+      <div id="ad-recorders"><div class="skeleton skeleton-card"></div></div>
     </section>
 
     <section class="card ad-sec" id="ad-s-imports" aria-labelledby="ad-h-imports" hidden>

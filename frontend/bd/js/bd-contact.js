@@ -35,6 +35,11 @@
  *   - BD's phone name bar was its own top bar and is gone: the tool's top bar is the only one.
  *     Toasts are BD.toast's; every route is under /api/bd/.
  *
+ * THE CALL RECORDER (#846). The Call button's click also records a call intent (BD.recorder.called:
+ * POST /api/bd/contacts/{id}/call-intents) and the Next step card warns "Recorder is off: this call
+ * won't be recorded" while the person's recorder is off (GET /api/bd/me/recorder). A recorded call is
+ * an ordinary logged call in History, its words under the Transcript toggle.
+ *
  * Counting rule (api-contract.md): only a live call, a meeting or a hosted event counts. Emails and
  * texts are logged as "Not a live talk". AI and the usual rule only suggest; a person confirms.
  *
@@ -352,6 +357,9 @@
       }
       body.innerHTML = html + (actsNone ? '<div class="cd-actions">' + actsNone + "</div>" : "");
     }
+    // The Call recorder's warning (#846), under the card's Call: shown only while the person's
+    // recorder is off (BD.recorder, bd-shared.js). The call still dials.
+    if (state !== "edit" && callLink()) body.insertAdjacentHTML("beforeend", BD.recorder.noteHTML("cd-rec-off"));
     mountFollowup();
   }
 
@@ -1326,7 +1334,11 @@
     // BDCall's pieces (every host it draws into carries data-call-root) handle their own buttons.
     if (btn.closest("[data-call-root]")) return;
     switch (act) {
-      case "call": openCall("call"); break;            // a tel: link: the dialer opens too (D14)
+      case "call":                                     // a tel: link: the dialer opens too (D14)
+        // The Call recorder's intent (#846); the dialling is not touched.
+        if (S.canSend) BD.recorder.called(S.c.id, (btn.getAttribute("href") || "").replace(/^tel:/, ""));
+        openCall("call");
+        break;
       case "log-menu": openLogMenu(btn); break;
       case "mail-out": S.asking = "email"; redrawAsk(); break;
       case "sms-out": S.asking = "sms"; redrawAsk(); break;
@@ -1434,6 +1446,7 @@
     S.today = me.today || BD.bizToday();
     if (window.BDCall && typeof window.BDCall.setMe === "function") window.BDCall.setMe(me);
     readCan(me.can);
+    if (S.canSend) BD.recorder.watch();
     wire();
     S.id = String(BD.qs("id") || "");
     if (!/^\d+$/.test(S.id)) { renderNotFound(); return null; }

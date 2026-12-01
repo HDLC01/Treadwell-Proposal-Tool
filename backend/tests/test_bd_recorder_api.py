@@ -1,0 +1,403 @@
+"""The BD CRM's side of the Call recorder (#846), through its HTTP routes, against the real app and a
+real Postgres:
+
+    GET  /api/bd/admin/recorder-keys                     admin (the list; never a key)
+    POST /api/bd/admin/recorder-keys                     the super admin: a key, shown once
+    POST /api/bd/admin/recorder-keys/{id}/turn-off       the super admin
+    POST /api/bd/contacts/{id}/call-intents              a Call click (salesperson, admin)
+    GET  /api/bd/me/recorder                             is my recorder on? (any BD role)
+    GET  /api/bd/recorder/intent                         the recorder's poll (a recorder key)
+    POST /api/bd/recorder/calls                          the recorder's upload (a recorder key)
+
+The fixture seed (bd/ops/fixture_seed.py), its business day pinned to Wed 2026-11-04:
+    users     1 Avery Quill (salesperson)  2 Blair Fenn (salesperson)  4 Devon Hale (manager)
+              5 Emery Stoll (admin)  6 Frankie Oduya (super admin)  7 Gale Ward (login turned off)
+    contacts  21 Dana Whitlow, Prairie Ridge Builders LLC (Avery's), 913-555-0101, one live talk this year
+              23 Marisa Cole, Cottonwood & Sons Paving (Avery's), 816.555.0103
+Everything is made up: 555-01xx numbers, example.com addresses.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import logging
+
+import pytest
+
+from bd import bizdate
+from bd import config as bd_config
+
+AVERY, BLAIR, CASEY, DEVON, EMERY, FRANKIE, GALE = 1, 2, 3, 4, 5, 6, 7
+DANA, MARISA = 21, 23
+KEYS = "/api/bd/admin/recorder-keys"
+POLL = "/api/bd/recorder/intent"
+UPLOAD = "/api/bd/recorder/calls"
+STATUS = "/api/bd/me/recorder"
+SUPER_ONLY = "Only the super admin can make or turn off a recorder key."
+BAD_KEY = "That recorder key is not valid."
+KEY_OFF = "That recorder key is turned off. Ask the BD admin for a new one."
+NO_KEY = "Send the recorder key."
+
+
+def intent_path(contact_id):
+    return "/api/bd/contacts/%s/call-intents" % contact_id
+
+
+def envelope(r, status, code, message=None):
+    assert r.status_code == status, r.text
+    body = r.json()
+    assert body["ok"] is False and body["error"] == code, body
+    if message is not None:
+        assert body["message"] == message, body
+    return body
+
+
+def ok(r):
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True, body
+    return body
+
+
+def bearer(key):
+    return {"Authorization": "Bearer " + key}
+
+
+def make_key(bd_as_user, user_id=AVERY, label="Avery's office PC"):
+    body = ok(bd_as_user(FRANKIE).post(KEYS, json={"user_id": user_id, "label": label}))
+    return body["key"], body["recorder_key"]
+
+
+def click_call(bd_as_user, who=AVERY, contact=DANA, phone="913-555-0101"):
+    return ok(bd_as_user(who).post(intent_path(contact), json={"phone": phone}))["call_intent"]
+
+
+def at(seconds_from_now):
+    return (bizdate.now_central() + dt.timedelta(seconds=seconds_from_now)).replace(microsecond=0).isoformat()
+
+
+def recorded(call_id, intent_id, segments=None, me=12.0, them=31.6, length=95):
+    """A finished recording, as the Windows recorder sends it."""
+    return {
+        "recorder_call_id": call_id,
+        "intent_id": intent_id,
+        "started_at": at(-length - 5),
+        "ended_at": at(-5),
+        "segments": segments if segments is not None else [
+            {"speaker": "me", "start": 0.5, "end": 3.0, "text": "Hi Dana, it's Avery at Treadwell."},
+            {"speaker": "them", "start": 3.2, "end": 9.0, "text": "Oh hi Avery. Call me after the 15th."},
+        ],
+        "speech_seconds": {"me": me, "them": them},
+    }
+
+
+def count(db, sql, params=()):
+    return db.execute("select count(*) as n from " + sql, params).fetchone()["n"]
+
+
+# ── recorder keys ────────────────────────────────────────────────────────────────────────────────
+def test_the_super_admin_makes_a_key_that_is_shown_once_and_stored_only_as_a_hash(bd_seeded, bd_as_user, bd_db):
+    key, made = make_key(bd_as_user)
+    assert key.startswith("twrec_") and len(key) >= 40
+    assert made["user"] == {"id": AVERY, "name": "Avery Quill"}
+    assert made["label"] == "Avery's office PC" and made["active"] is True
+    assert made["hint"] == key[:10] and made["last_seen_at"] is None and made["turned_off_at"] is None
+    assert made["created_at"].startswith("2026-11-04")
+    row = bd_db.execute("select * from bd.recorder_keys where id = %s", (made["id"],)).fetchone()
+    assert row["key_hash"] == hashlib.sha256(key.encode()).hexdigest()
+    assert key not in repr(dict(row)), "the key itself is never stored"
+    listed = ok(bd_as_user(EMERY).get(KEYS))
+    assert listed["total"] == 1 and listed["items"] == [made]
+    assert key not in str(listed) and "key_hash" not in str(listed)
+
+
+def test_only_the_super_admin_makes_or_turns_off_a_key(bd_seeded, bd_as_user, bd_db):
+    envelope(bd_as_user(EMERY).post(KEYS, json={"user_id": AVERY, "label": "PC"}), 403, "forbidden", SUPER_ONLY)
+    envelope(bd_as_user(AVERY).post(KEYS, json={"user_id": AVERY, "label": "PC"}), 403, "forbidden")
+    envelope(bd_as_user(AVERY).get(KEYS), 403, "forbidden")
+    assert count(bd_db, "bd.recorder_keys") == 0
+    _key, made = make_key(bd_as_user)
+    path = "%s/%d/turn-off" % (KEYS, made["id"])
+    envelope(bd_as_user(EMERY).post(path), 403, "forbidden", SUPER_ONLY)
+    envelope(bd_as_user(AVERY).post(path), 403, "forbidden")
+    off = ok(bd_as_user(FRANKIE).post(path))["recorder_key"]
+    assert off["active"] is False and off["turned_off_at"].startswith("2026-11-04")
+    again = ok(bd_as_user(FRANKIE).post(path))["recorder_key"]
+    assert again == off, "turning off a key that is off changes nothing"
+    envelope(bd_as_user(FRANKIE).post("%s/999/turn-off" % KEYS), 404, "not_found", "That recorder key does not exist.")
+
+
+@pytest.mark.parametrize("body,fields", [
+    ({}, {"user_id": "Pick a person.", "label": "Name the computer, e.g. Avery's office PC."}),
+    ({"user_id": AVERY, "label": "  "}, {"label": "Name the computer, e.g. Avery's office PC."}),
+    ({"user_id": AVERY, "label": "x" * 121}, {"label": "Use at most 120 characters."}),
+    ({"user_id": "1", "label": "PC"}, {"user_id": "Pick a person."}),
+    ({"user_id": True, "label": "PC"}, {"user_id": "Pick a person."}),
+])
+def test_a_key_needs_a_person_and_a_name_for_the_computer(bd_seeded, bd_as_user, body, fields):
+    for who in (EMERY, FRANKIE):            # the fields are checked first, for any admin
+        got = envelope(bd_as_user(who).post(KEYS, json=body), 400, "bad_request")
+        assert got["fields"] == fields
+
+
+def test_a_key_is_for_a_person_whose_bd_login_is_on(bd_seeded, bd_as_user):
+    envelope(bd_as_user(FRANKIE).post(KEYS, json={"user_id": 999, "label": "PC"}), 404, "not_found",
+             "That user does not exist.")
+    got = envelope(bd_as_user(FRANKIE).post(KEYS, json={"user_id": GALE, "label": "PC"}), 400, "bad_request")
+    assert got["fields"] == {"user_id": "Gale Ward's BD login is turned off."}
+
+
+# ── what a key opens, and what it does not ───────────────────────────────────────────────────────
+def test_a_key_acts_as_its_person_on_the_recorder_routes_only(bd_seeded, bd_as_user, bd_client):
+    key, _ = make_key(bd_as_user)
+    body = ok(bd_client.get(POLL, headers=bearer(key)))
+    assert body["user"] == {"id": AVERY, "name": "Avery Quill"} and body["call_intent"] is None
+    for method, path in (("GET", "/api/bd/me"), ("GET", "/api/bd/contacts/21"), ("GET", KEYS),
+                         ("POST", intent_path(DANA)), ("GET", STATUS)):
+        r = bd_client.request(method, path, headers=bearer(key), json={} if method == "POST" else None)
+        assert r.status_code == 401 and "user" not in r.json() and "contact" not in r.json(), (path, r.text)
+
+
+def test_without_a_good_key_the_recorder_routes_refuse(bd_seeded, bd_as_user, bd_client, bd_db):
+    key, made = make_key(bd_as_user)
+    for headers, message in (({}, NO_KEY), ({"Authorization": "Basic " + key}, NO_KEY),
+                             (bearer("twrec_" + "x" * 43), BAD_KEY),
+                             (bearer("test:avery.quill@example.com"), BAD_KEY)):   # a sign-in is not a key
+        envelope(bd_client.get(POLL, headers=headers), 401, "unauthenticated", message)
+        envelope(bd_client.post(UPLOAD, headers=headers, json=recorded("C-1", None)), 401, "unauthenticated", message)
+    ok(bd_as_user(FRANKIE).post("%s/%d/turn-off" % (KEYS, made["id"])))
+    envelope(bd_client.get(POLL, headers=bearer(key)), 401, "unauthenticated", KEY_OFF)
+    envelope(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("C-1", None)), 401, "unauthenticated", KEY_OFF)
+    assert count(bd_db, "bd.interactions where provider = 'treadwell-recorder'") == 0
+    assert count(bd_db, "bd.unmatched_calls where provider = 'treadwell-recorder'") == 0
+
+
+def test_a_key_of_a_turned_off_login_is_refused(bd_seeded, bd_as_user, bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    bd_db.execute("update bd.users set active = false where id = %s", (AVERY,))
+    envelope(bd_client.get(POLL, headers=bearer(key)), 403, "forbidden",
+             "Your BD login is turned off. Ask a BD admin to turn it back on.")
+
+
+def test_with_bd_off_the_recorder_routes_answer_503_first(bd_seeded, bd_as_user, bd_client, monkeypatch):
+    key, _ = make_key(bd_as_user)
+    monkeypatch.setattr(bd_config, "BD_ENABLED", False)
+    for r in (bd_client.get(POLL, headers=bearer(key)), bd_client.post(UPLOAD, headers=bearer(key), json={}),
+              bd_client.get(POLL)):
+        envelope(r, 503, "unavailable", "The BD CRM is not turned on.")
+
+
+def test_the_key_is_never_written_to_a_log(bd_seeded, bd_as_user, bd_client, caplog):
+    caplog.set_level(logging.DEBUG)
+    key, _ = make_key(bd_as_user)
+    intent = click_call(bd_as_user)
+    bd_client.get(POLL, headers=bearer(key))
+    bd_client.post(UPLOAD, headers=bearer(key), json=recorded("C-LOG", intent["id"]))
+    bd_client.get(POLL, headers=bearer(key + "x"))
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert key not in text and key[10:] not in text
+    assert "Call me after the 15th" not in text, "nor what was said"
+
+
+# ── a Call click ─────────────────────────────────────────────────────────────────────────────────
+def test_a_call_click_records_a_call_intent_for_the_signed_in_person(bd_seeded, bd_as_user, bd_db):
+    body = ok(bd_as_user(AVERY).post(intent_path(DANA), json={"phone": "913-555-0101"}))
+    got = body["call_intent"]
+    assert got["contact_id"] == DANA and got["phone"] == "913-555-0101" and got["created_at"].startswith("2026-11-04")
+    assert body["recorder"] == {"state": "none", "last_seen_at": None}
+    row = bd_db.execute("select * from bd.call_intents where id = %s", (got["id"],)).fetchone()
+    assert (row["user_id"], row["contact_id"], row["phone"], row["used_at"]) == (AVERY, DANA, "913-555-0101", None)
+    # Without a number: the contact's own.
+    got = ok(bd_as_user(AVERY).post(intent_path(MARISA), json={}))["call_intent"]
+    assert got["phone"] == "816.555.0103"
+    # An admin's click is theirs.
+    got = ok(bd_as_user(EMERY).post(intent_path(DANA)))["call_intent"]
+    assert bd_db.execute("select user_id from bd.call_intents where id = %s", (got["id"],)).fetchone()["user_id"] == EMERY
+
+
+def test_a_call_click_needs_a_person_who_calls_and_a_real_contact(bd_seeded, bd_as_user, bd_db):
+    for who in (CASEY, DEVON):
+        envelope(bd_as_user(who).post(intent_path(DANA), json={}), 403, "forbidden")
+    envelope(bd_as_user(AVERY).post(intent_path(9999), json={}), 404, "not_found", "That contact does not exist.")
+    envelope(bd_as_user(AVERY).post(intent_path("abc"), json={}), 404, "not_found")
+    got = envelope(bd_as_user(AVERY).post(intent_path(DANA), json={"phone": 5}), 400, "bad_request")
+    assert got["fields"] == {"phone": "Use text."}
+    assert count(bd_db, "bd.call_intents") == 0
+
+
+# ── the poll, which is also the heartbeat ────────────────────────────────────────────────────────
+def test_the_poll_gives_the_latest_unused_intent_of_the_last_2_minutes(bd_seeded, bd_as_user, bd_client, bd_db):
+    key, made = make_key(bd_as_user)
+    first = click_call(bd_as_user, contact=MARISA, phone="816.555.0103")
+    second = click_call(bd_as_user)
+    click_call(bd_as_user, who=BLAIR)                              # someone else's click is not Avery's
+    got = ok(bd_client.get(POLL, headers=bearer(key)))["call_intent"]
+    assert got == {"id": second["id"], "contact_id": DANA, "phone": "913-555-0101", "created_at": second["created_at"],
+                   "contact": {"id": DANA, "name": "Dana Whitlow",
+                               "company": {"id": got["contact"]["company"]["id"], "name": "Prairie Ridge Builders LLC"}}}
+    # Over 2 minutes old: none.
+    bd_db.execute("update bd.call_intents set created_at = bd_now() - interval '121 seconds' where id = %s",
+                  (second["id"],))
+    assert ok(bd_client.get(POLL, headers=bearer(key)))["call_intent"]["id"] == first["id"]
+    bd_db.execute("update bd.call_intents set created_at = bd_now() - interval '119 seconds' where id = %s",
+                  (first["id"],))
+    assert ok(bd_client.get(POLL, headers=bearer(key)))["call_intent"]["id"] == first["id"]
+    bd_db.execute("update bd.call_intents set created_at = bd_now() - interval '3 minutes'")
+    assert ok(bd_client.get(POLL, headers=bearer(key)))["call_intent"] is None
+    seen = bd_db.execute("select last_seen_at from bd.recorder_keys where id = %s", (made["id"],)).fetchone()
+    assert seen["last_seen_at"] is not None, "the poll marks the recorder as seen"
+
+
+def test_the_call_button_knows_whether_the_recorder_is_on(bd_seeded, bd_as_user, bd_client, bd_db):
+    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"] == {"state": "none", "last_seen_at": None}
+    key, made = make_key(bd_as_user)
+    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"] == {"state": "off", "last_seen_at": None}
+    ok(bd_client.get(POLL, headers=bearer(key)))
+    on = ok(bd_as_user(AVERY).get(STATUS))["recorder"]
+    assert on["state"] == "on" and on["last_seen_at"].startswith("2026-11-04")
+    assert ok(bd_as_user(AVERY).post(intent_path(DANA)))["recorder"]["state"] == "on"
+    bd_db.execute("update bd.recorder_keys set last_seen_at = bd_now() - interval '29 seconds'")
+    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"]["state"] == "on"
+    bd_db.execute("update bd.recorder_keys set last_seen_at = bd_now() - interval '31 seconds'")
+    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"]["state"] == "off"
+    assert ok(bd_as_user(AVERY).post(intent_path(DANA)))["recorder"]["state"] == "off"
+    # Somebody else's recorder is not Avery's, and a turned-off key is no recorder at all.
+    assert ok(bd_as_user(BLAIR).get(STATUS))["recorder"]["state"] == "none"
+    ok(bd_as_user(FRANKIE).post("%s/%d/turn-off" % (KEYS, made["id"])))
+    assert ok(bd_as_user(AVERY).get(STATUS))["recorder"] == {"state": "none", "last_seen_at": None}
+
+
+# ── the upload ───────────────────────────────────────────────────────────────────────────────────
+def test_an_upload_files_one_call_on_the_intents_contact(bd_seeded, bd_as_user, bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    before = ok(bd_as_user(AVERY).get("/api/bd/contacts/%d" % DANA))["contact"]["touches_this_year"]
+    intent = click_call(bd_as_user)
+    body = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0001", intent["id"])))
+    assert body["result"] == "interaction_created" and body["duplicate"] is False
+    assert body["outcome"] == "answered" and body["unmatched_call_id"] is None
+    timeline = ok(bd_as_user(AVERY).get("/api/bd/contacts/%d/interactions" % DANA))["items"]
+    got = [t["interaction"] for t in timeline if t["type"] == "interaction" and t["interaction"]["id"] == body["interaction_id"]]
+    assert len(got) == 1
+    i = got[0]
+    assert (i["kind"], i["outcome"], i["direction"], i["counts_as_touch"]) == ("call", "answered", "out", True)
+    assert i["duration_s"] == 95 and i["provider"] == "treadwell-recorder" and i["external_id"] == "PC1-0001"
+    assert i["user"] == {"id": AVERY, "name": "Avery Quill"}
+    assert i["transcript"] == "Avery: Hi Dana, it's Avery at Treadwell.\nDana: Oh hi Avery. Call me after the 15th."
+    assert i["recording_url"] is None, "audio never reaches the CRM"
+    assert ok(bd_as_user(AVERY).get("/api/bd/contacts/%d" % DANA))["contact"]["touches_this_year"] == before + 1
+    row = bd_db.execute("select * from bd.call_intents where id = %s", (intent["id"],)).fetchone()
+    assert row["used_at"] is not None and row["interaction_id"] == body["interaction_id"]
+    event = bd_db.execute("select * from bd.integration_events where provider = 'treadwell-recorder'").fetchone()
+    assert (event["event_id"], event["result"], event["interaction_id"]) == ("PC1-0001", "interaction_created",
+                                                                             body["interaction_id"])
+    assert "Call me after" not in str(event["payload"]), "the event keeps no words of the call"
+
+
+def test_the_same_upload_twice_files_it_once(bd_seeded, bd_as_user, bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    intent = click_call(bd_as_user)
+    first = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0002", intent["id"])))
+    again = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0002", intent["id"])))
+    assert again["duplicate"] is True
+    assert (again["result"], again["interaction_id"]) == (first["result"], first["interaction_id"])
+    assert count(bd_db, "bd.interactions where provider = 'treadwell-recorder'") == 1
+    assert count(bd_db, "bd.integration_events where provider = 'treadwell-recorder'") == 1
+
+
+def test_each_call_click_is_its_own_recording_and_each_intent_is_used_once(bd_seeded, bd_as_user, bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    rang_out = click_call(bd_as_user)
+    again = click_call(bd_as_user)
+    a = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0003", rang_out["id"], segments=[], them=0)))
+    b = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0004", again["id"])))
+    assert (a["result"], a["outcome"]) == ("interaction_created", "no_answer")
+    assert (b["result"], b["outcome"]) == ("interaction_created", "answered")
+    assert a["interaction_id"] != b["interaction_id"]
+    # A third recording naming an intent already used has no intent of its own: unmatched.
+    c = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0005", again["id"])))
+    assert c["result"] == "unmatched" and c["interaction_id"] is None
+    assert count(bd_db, "bd.interactions where provider = 'treadwell-recorder'") == 2
+
+
+def test_an_upload_without_a_usable_intent_lands_in_unmatched_calls(bd_seeded, bd_as_user, bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    blairs = click_call(bd_as_user, who=BLAIR)
+    for call_id, intent_id in (("PC1-0006", None), ("PC1-0007", blairs["id"]), ("PC1-0008", 99999)):
+        body = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded(call_id, intent_id)))
+        assert body["result"] == "unmatched" and body["interaction_id"] is None
+        row = bd_db.execute("select * from bd.unmatched_calls where id = %s", (body["unmatched_call_id"],)).fetchone()
+        assert (row["provider"], row["external_id"], row["kind"], row["direction"], row["status"], row["duration_s"]) == (
+            "treadwell-recorder", call_id, "call", "out", "open", 95)
+        assert row["transcript"] == "Avery: Hi Dana, it's Avery at Treadwell.\nThem: Oh hi Avery. Call me after the 15th."
+    assert bd_db.execute("select used_at from bd.call_intents where id = %s", (blairs["id"],)).fetchone()["used_at"] is None
+    listed = ok(bd_as_user(CASEY).get("/api/bd/admin/unmatched-calls"))["items"]
+    assert {u["external_id"] for u in listed} >= {"PC1-0006", "PC1-0007", "PC1-0008"}
+    assert count(bd_db, "bd.interactions where provider = 'treadwell-recorder'") == 0
+
+
+def test_a_voicemail_is_saved_as_voicemail_with_what_was_said(bd_seeded, bd_as_user, bd_client, bd_db):
+    key, _ = make_key(bd_as_user)
+    intent = click_call(bd_as_user)
+    vm = [{"speaker": "them", "start": 2.0, "end": 9.0, "text": "You've reached Dana. Leave a message after the tone."},
+          {"speaker": "me", "start": 10.0, "end": 20.0, "text": "Hi Dana, Avery at Treadwell, call me at 816-555-0110."}]
+    body = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0009", intent["id"], segments=vm,
+                                                                         me=10.0, them=7.0, length=30)))
+    assert body["outcome"] == "voicemail"
+    row = bd_db.execute("select * from bd.interactions where id = %s", (body["interaction_id"],)).fetchone()
+    assert (row["kind"], row["outcome"], row["counts_as_touch"], row["duration_s"]) == ("voicemail", "voicemail", False, 30)
+    assert "Avery: Hi Dana, Avery at Treadwell" in row["transcript"]
+
+
+def test_the_outcome_can_be_changed_with_the_usual_edit(bd_seeded, bd_as_user, bd_client):
+    key, _ = make_key(bd_as_user)
+    intent = click_call(bd_as_user)
+    body = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0010", intent["id"], segments=[], them=0)))
+    assert body["outcome"] == "no_answer"
+    changed = ok(bd_as_user(AVERY).patch("/api/bd/interactions/%d" % body["interaction_id"],
+                                         json={"outcome": "answered"}))["interaction"]
+    assert (changed["outcome"], changed["counts_as_touch"]) == ("answered", True)
+
+
+def test_an_upload_marks_the_recorder_as_seen(bd_seeded, bd_as_user, bd_client, bd_db):
+    key, made = make_key(bd_as_user)
+    ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0011", None)))
+    assert bd_db.execute("select last_seen_at from bd.recorder_keys where id = %s",
+                         (made["id"],)).fetchone()["last_seen_at"] is not None
+
+
+@pytest.mark.parametrize("change,fields", [
+    ({"recorder_call_id": ""}, {"recorder_call_id": "Send the recorder's id for this call."}),
+    ({"recorder_call_id": "x" * 201}, {"recorder_call_id": "Use at most 200 characters."}),
+    ({"intent_id": "7"}, {"intent_id": "Use a call intent's id, or null."}),
+    ({"started_at": "yesterday"}, {"started_at": "Use a date and time (ISO 8601)."}),
+    ({"ended_at": None}, {"ended_at": "Use a date and time (ISO 8601)."}),
+    ({"segments": "hello"}, {"segments": "Send a list of transcript segments."}),
+    ({"segments": [{"speaker": "boss", "start": 0, "end": 1, "text": "hi"}]},
+     {"segments": "Each segment needs a speaker (me or them), a start and end in seconds, and its text."}),
+    ({"segments": [{"speaker": "me", "start": 3, "end": 1, "text": "hi"}]},
+     {"segments": "Each segment needs a speaker (me or them), a start and end in seconds, and its text."}),
+    ({"speech_seconds": {"me": -1, "them": 2}}, {"speech_seconds": "Use seconds of speech for me and them."}),
+])
+def test_a_malformed_upload_is_400_and_files_nothing(bd_seeded, bd_as_user, bd_client, bd_db, change, fields):
+    key, _ = make_key(bd_as_user)
+    body = recorded("PC1-0012", None)
+    body.update(change)
+    got = envelope(bd_client.post(UPLOAD, headers=bearer(key), json=body), 400, "bad_request")
+    assert got["fields"] == fields
+    assert count(bd_db, "bd.integration_events") == 0 and count(bd_db, "bd.unmatched_calls where provider = 'treadwell-recorder'") == 0
+
+
+def test_a_call_that_ends_before_it_starts_is_400(bd_seeded, bd_as_user, bd_client):
+    key, _ = make_key(bd_as_user)
+    body = recorded("PC1-0013", None)
+    body["started_at"], body["ended_at"] = body["ended_at"], body["started_at"]
+    got = envelope(bd_client.post(UPLOAD, headers=bearer(key), json=body), 400, "bad_request")
+    assert got["fields"] == {"ended_at": "The call must end after it starts."}
+
+
+def test_without_speech_seconds_they_are_read_from_the_segments(bd_seeded, bd_as_user, bd_client):
+    key, _ = make_key(bd_as_user)
+    intent = click_call(bd_as_user)
+    body = recorded("PC1-0014", intent["id"])
+    del body["speech_seconds"]                                     # them: 9.0 - 3.2 = 5.8 s
+    assert ok(bd_client.post(UPLOAD, headers=bearer(key), json=body))["outcome"] == "answered"

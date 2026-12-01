@@ -32,6 +32,8 @@ Objects and the functions that make them:
     Candidate          candidate(row)                CANDIDATE_SELECT row
     Import             import_record(row)            IMPORT_SELECT row
     (unmatched call)   unmatched_call(row)           unmatched_calls row
+    RecorderKey        recorder_key(row)             RECORDER_KEY_SELECT row (never the key or its hash)
+    CallIntent         call_intent(row)              CALL_INTENT_SELECT row
     Settings           appsettings.load(conn)        (already the contract's object)
 
 Fetch helpers: fetch_contact(conn, id), fetch_contacts(conn, where, params, order, limit),
@@ -523,6 +525,46 @@ def unmatched_call(row: Row) -> dict:
         "status": row["status"],
     }
 
+
+
+# ── the Call recorder (#846) ─────────────────────────────────────────────────────────────────
+RECORDER_KEY_SELECT = (
+    "select k.id, k.user_id, u.name as user_name, k.label, k.hint, k.created_at, k.last_seen_at,"
+    " k.turned_off_at from recorder_keys k join users u on u.id = k.user_id"
+)
+
+
+def recorder_key(row: Row) -> dict:
+    """A recorder key as the BD Admin page lists it: whose, which computer, seen when. Never the key
+    (shown once, when it is made) and never its hash."""
+    return {
+        "id": row["id"],
+        "user": user_ref(row["user_id"], row["user_name"]),
+        "label": row["label"],
+        "hint": row["hint"],
+        "active": row["turned_off_at"] is None,
+        "created_at": ts(row["created_at"]),
+        "last_seen_at": ts(row["last_seen_at"]),
+        "turned_off_at": ts(row["turned_off_at"]),
+    }
+
+
+CALL_INTENT_SELECT = (
+    "select ci.id, ci.contact_id, c.name as contact_name, c.company_id, co.name as company_name, ci.phone,"
+    " ci.created_at from call_intents ci join contacts c on c.id = ci.contact_id"
+    " join companies co on co.id = c.company_id"
+)
+
+
+def call_intent(row: Row) -> dict:
+    return {
+        "id": row["id"],
+        "contact_id": row["contact_id"],
+        "contact": {"id": row["contact_id"], "name": row["contact_name"],
+                    "company": company_ref(row["company_id"], row["company_name"])},
+        "phone": row["phone"],
+        "created_at": ts(row["created_at"]),
+    }
 
 # ── fetch helpers ────────────────────────────────────────────────────────────────────────────
 DEFAULT_LIMIT = 500

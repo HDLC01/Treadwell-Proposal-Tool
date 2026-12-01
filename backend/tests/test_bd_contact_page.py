@@ -213,7 +213,7 @@ def test_every_request_is_under_api_bd(tmp_path):
     out, _html = contact_page(tmp_path, "salesperson")
     urls = sorted({f["url"].split("?")[0] for f in out["fetches"]})
     assert urls == ["/api/bd/companies/10", "/api/bd/contacts/21", "/api/bd/contacts/21/interactions",
-                    "/api/bd/settings"], urls
+                    "/api/bd/me/recorder", "/api/bd/settings"], urls     # me/recorder: the Call recorder's warning
     assert ("GET", "/api/bd/me") not in [(f["method"], f["url"]) for f in out["fetches"]]
 
 

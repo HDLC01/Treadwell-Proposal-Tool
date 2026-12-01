@@ -33,6 +33,7 @@ from bd import config as bd_config
 from bd import db as bd_dbmod
 from bd import errors, web
 from bd.routers import pending
+from bd.routers import recorder as bd_recorder
 
 BACKEND = pathlib.Path(__file__).resolve().parents[1]
 TODAY = "2026-11-04"            # the fixture seed's day (bd/ops/fixture_seed.py FIXTURE_TODAY)
@@ -139,6 +140,13 @@ def test_every_bd_route_refuses_a_caller_without_a_token(tool_client, monkeypatc
         # Public by design (the provider will sign it); not built yet, so 503 rather than 401.
         assert r.status_code == 503 and r.json() == {
             "ok": False, "error": "unavailable", "message": pending.message_for(pending.PENDING[(method, path)])}
+        return
+    if path in bd_recorder.RECORDER_PATHS:
+        # Past the tool's gate by design (#846): BD's own door asks for the recorder key, before any
+        # database work.
+        assert r.status_code == 401 and r.json() == {
+            "ok": False, "error": "unauthenticated", "message": bd_recorder.NO_KEY}, r.text
+        assert no_bd_database == []
         return
     assert is_tool_refusal(r, 401), (method, path, r.status_code, r.text)
     assert no_bd_database == []
@@ -359,8 +367,8 @@ def test_a_turned_off_login_is_refused_everywhere(bd_seeded, bd_as_user):
 def test_a_signed_in_staffer_with_no_bd_login_is_403_on_every_bd_route(bd_seeded, bd_client):
     headers = bd_token_headers("new.hire@example.com")
     for method, path in every_bd_route():
-        if path == pending.WEBHOOK_PATH:
-            continue
+        if path == pending.WEBHOOK_PATH or path in bd_recorder.RECORDER_PATHS:
+            continue                       # no sign-in: the webhook's signature, the recorder's key
         r = bd_client.request(method, concrete(path), json={} if method == "POST" else None, headers=headers)
         assert r.status_code == 403, (method, path, r.text)
         assert r.json() == {"ok": False, "error": "forbidden", "message": bd_auth.NO_BD_ROLE}

@@ -23,7 +23,10 @@
  *
  * Calling: every Call is a real tel: link whose click also opens the after-a-call sheet
  * (js/call.js, window.BDCall). The sheet saves the outcome and confirms the next step; this page
- * moves the row to Done and refreshes the counts when it hears back (onChange).
+ * moves the row to Done and refreshes the counts when it hears back (onChange). The click also records
+ * a call intent for the Call recorder (#846, BD.recorder.called: POST /api/bd/contacts/{id}/call-intents),
+ * and a line under the header warns "Recorder is off: this call won't be recorded" while the person's
+ * recorder is off (GET /api/bd/me/recorder); neither ever stops the call.
  *
  * ONE ROW PER COMPANY (#828). The page draws the WeekView's `rows` (WeekRow: one company's tasks on
  * one list), never one row per task. A row closed shows the company, the person to call first, the
@@ -1444,7 +1447,14 @@
 
     if (act === "toggle") return toggleRow(btn);
     if (act === "show-due") return showDue();         // focus only: every viewer of a list has it
-    if (act === "call") { if (r) openCall(r, personOf(btn, r), "call"); return; }   // a real tel: link: no preventDefault
+    if (act === "call") {                         // a real tel: link: no preventDefault
+      if (!r) return;
+      var callee = personOf(btn, r);
+      // The Call recorder's intent (#846), for a person who calls; the dialling is not touched.
+      if (S.canAct && callee) BD.recorder.called(callee.id, (btn.getAttribute("href") || "").replace(/^tel:/, ""));
+      openCall(r, callee, "call");
+      return;
+    }
     if (act === "ten-more") return tenMore(btn);
     if (act === "run-weekly") return runWeekly(btn);
     if (act === "toggle-done") {
@@ -1662,6 +1672,12 @@
       S.today = me.today || BD.bizToday();
       if (window.BDCall && typeof window.BDCall.setMe === "function") window.BDCall.setMe(me);
       S.canAct = S.canSend = me.can.send === true;
+      // The Call recorder's warning (#846), one line under the header for everyone who calls from here:
+      // shown only while their recorder is off (BD.recorder, bd-shared.js).
+      if (S.canAct) {
+        if (bannerEl) bannerEl.insertAdjacentHTML("afterend", BD.recorder.noteHTML("wk-rec-off"));
+        BD.recorder.watch();
+      }
       S.canRun = me.can.run_batch === true;
       S.canPick = me.can.pick_owner === true;
       // ai_enabled only shows or hides "Suggest from my note", and the run day and hour only word the

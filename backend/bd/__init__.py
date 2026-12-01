@@ -42,8 +42,10 @@ THE API (#806), on the proposal tool's app, every route under /api/bd/:
              one company, create, patch), admin (BD's Admin page, separate from the tool's: the
              People table of BD logins with only a super admin changing an admin, the settings
              save, the manual weekly run, the telephony status, the unmatched calls), imports (the
-             workbook import with its 10 MB cap and zip-bomb limits, and its history), pending (503
-             after the role check: Potential BD Contacts, Analytics and the rest not built yet)
+             workbook import with its 10 MB cap and zip-bomb limits, and its history), recorder (the
+             Call recorder's keys, a Call click's intent, and the recorder's own two routes, which
+             take a recorder key instead of a sign-in), pending (503 after the role check: Potential
+             BD Contacts, Analytics and the rest not built yet)
   events     the audit log, which is also a contact timeline's event rows
   contacts_service  what the contacts and companies routers share: the duplicate check, finding or
              making a company, a contact's field checks and size limits, making a contact
@@ -52,6 +54,8 @@ THE API (#806), on the proposal tool's app, every route under /api/bd/:
   weekly     the weekly 10: the ranking, the Friday batch with its rollover, Give Me 10 More
   weekly_worker  the Friday batch's thread, started from main.py's startup hooks only with
              BD_WEEKLY_ENABLED and BD_ENABLED on, never under pytest
+  recorder   the Call recorder (#846): recorder keys (kept as a hash), call intents, the heartbeat,
+             how a recorded call went, its transcript, and filing it on a contact or as unmatched
 
 The pure rules have a JavaScript twin, frontend/bd/js/bd-core.js; tests/test_bd_core_js.py is
 the shared table both must answer.

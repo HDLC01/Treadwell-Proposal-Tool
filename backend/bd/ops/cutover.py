@@ -253,11 +253,20 @@ MAP: tuple = (
         ("possible_duplicates", INT), ("errors", JSONB))),
 )
 
-# Tables only schema bd has (#811). Never copied forward; checked for rows like every other table.
+# Tables only schema bd has (#811, #846). Never copied forward; checked for rows like every other table.
+# The Call recorder's keys and Call clicks (007, #846) have no place in the old app: a rollback leaves
+# them in schema bd, where the next forward copy's preflight names them like any table holding rows.
 TOOL_ONLY_TABLES: tuple = (
     Table("", "account_pairs_kept", (
         ("account_a", BIGINT), ("account_b", BIGINT), ("decided_by", BIGINT), ("decided_at", TS)),
         key=("account_a", "account_b"), identity=False),
+    Table("", "recorder_keys", (
+        ("id", BIGINT), ("user_id", BIGINT), ("label", TEXT), ("key_hash", TEXT), ("hint", TEXT),
+        ("created_by", BIGINT), ("created_at", TS), ("last_seen_at", TS), ("turned_off_at", TS),
+        ("turned_off_by", BIGINT)), identity=False),
+    Table("", "call_intents", (
+        ("id", BIGINT), ("user_id", BIGINT), ("contact_id", BIGINT), ("phone", TEXT), ("created_at", TS),
+        ("used_at", TS), ("recorder_call_id", TEXT), ("interaction_id", BIGINT)), identity=False),
 )
 
 # bd_carry in the OLD database (see BD_CARRY): the BD-only state a reverse copy saves for the next

@@ -1,0 +1,242 @@
+"""The Call recorder's pages (#846) in a real Chromium, against the live app on the fixture seed:
+
+  * a Call click on This Week and on the contact page records a call intent for the signed-in person
+    and that contact, and the tel: link still dials (the page stays);
+  * the Call button warns "Recorder is off: this call won't be recorded" while the person's recorder
+    has not been seen, and stops warning once its poll has been heard; a person with no recorder key
+    is never warned;
+  * a recorded call (sent by a curl-shaped client with a recorder key, as the Windows recorder will)
+    shows in the contact's History, its words under the Transcript toggle;
+  * the BD Admin page: the super admin makes a key and sees it once, and turns it off; a plain admin
+    sees the list only.
+
+The seed (backend/bd/ops/fixture_seed.py), its day pinned to Wed 2026-11-04: Avery Quill (salesperson,
+1), Emery Stoll (admin), Frankie Oduya (super admin). 21 Dana Whitlow (913-555-0101, task 302 on
+Avery's week), 23 Marisa Cole (816.555.0103). Everything is made up.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+
+from _bd_browser import DESKTOP, Page, browser, live_app_db, require_playwright, reseed, run_sql
+from bd import recorder
+
+AVERY = "avery.quill@example.com"
+EMERY = "emery.stoll@example.com"
+FRANKIE = "frankie.oduya@example.com"
+DANA, MARISA = 21, 23
+DANA_TASK = 302
+KEY = "twrec_" + "E2eTestKeyForAveryOnly0123456789abcdefABCD"
+OFF = "Recorder is off: this call won't be recorded"
+
+
+@pytest.fixture(scope="module")
+def env():
+    with live_app_db() as (base, url), browser() as b:
+        yield base, url, b
+
+
+@pytest.fixture
+def page_as(env):
+    base, url, b = env
+    reseed(url)
+    opened = []
+
+    def _open(path, email, wait=None):
+        p = Page(b, base, DESKTOP, email=email)
+        opened.append(p)
+        pg = p.open_signed_in(path)
+        if wait:
+            pg.locator(wait).first.wait_for(timeout=15000)
+        return pg
+    yield _open
+    for p in opened:
+        assert p.errors == [], p.errors
+        p.close()
+
+
+@pytest.fixture(scope="module")
+def expect():
+    require_playwright()
+    from playwright.sync_api import expect
+    return expect
+
+
+def http(base, method, path, body=None, headers=None):
+    req = urllib.request.Request(base + path, method=method, headers=dict(headers or {}),
+                                 data=json.dumps(body).encode() if body is not None else None)
+    if body is not None:
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def add_key(url, user_id=1):
+    run_sql(url, "insert into bd.recorder_keys (user_id, label, key_hash, hint) values (%s, 'Test PC', %s, %s)",
+            (user_id, recorder.hash_key(KEY), recorder.key_hint(KEY)))
+
+
+def intents(url):
+    return [tuple(r.values()) if isinstance(r, dict) else tuple(r)
+            for r in run_sql(url, "select user_id, contact_id, phone from bd.call_intents order by id")]
+
+
+def wait_for(fn, want, seconds=8.0):
+    end = time.monotonic() + seconds
+    got = fn()
+    while got != want and time.monotonic() < end:
+        time.sleep(0.1)
+        got = fn()
+    return got
+
+
+def wait_week(pg):
+    pg.wait_for_selector("#summary .wk-progress-in", timeout=15000)
+    pg.wait_for_function("() => !document.querySelector('#main .skeleton')", timeout=15000)
+
+
+# ── the Call click ───────────────────────────────────────────────────────────────────────────────
+def test_a_call_click_on_this_week_records_a_call_intent_and_still_dials(env, page_as, expect):
+    _base, url, _b = env
+    pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    link = pg.locator('[data-task="%d"] [data-act="call"]' % DANA_TASK).first
+    assert link.get_attribute("href") == "tel:+19135550101"
+    before = pg.url
+    link.click()
+    assert pg.url == before, "a tel: link keeps the page"
+    assert wait_for(lambda: intents(url), [(1, DANA, "+19135550101")]) == [(1, DANA, "+19135550101")]
+    expect(pg.locator("#call-sheet")).to_be_visible()               # the after-a-call sheet as before
+    assert pg.locator("[data-rec-off]:visible").count() == 0, "no recorder key: nothing to warn about"
+
+
+def test_a_call_click_on_the_contact_page_records_a_call_intent(env, page_as):
+    _base, url, _b = env
+    pg = page_as("/bd/contact.html?id=%d" % DANA, AVERY, wait="#cd-title")
+    link = pg.locator('#cd-next [data-act="call"]')
+    before = pg.url
+    link.click()
+    assert pg.url == before
+    assert wait_for(lambda: intents(url), [(1, DANA, "+19135550101")]) == [(1, DANA, "+19135550101")]
+
+
+# ── the warning ──────────────────────────────────────────────────────────────────────────────────
+def test_the_call_button_warns_while_the_recorder_is_off_and_the_call_still_dials(env, page_as, expect):
+    base, url, _b = env
+    add_key(url)                                                    # a recorder that was never heard
+    pg = page_as("/bd/contact.html?id=%d" % DANA, AVERY, wait="#cd-title")
+    note = pg.locator("#cd-next [data-rec-off]")
+    expect(note).to_be_visible()
+    expect(note).to_have_text(OFF)
+    link = pg.locator('#cd-next [data-act="call"]')
+    assert link.get_attribute("href") == "tel:+19135550101", "the call still dials"
+    link.click()
+    assert wait_for(lambda: intents(url), [(1, DANA, "+19135550101")]) == [(1, DANA, "+19135550101")]
+    # The recorder polls (its heartbeat): the warning goes once the page reads the state again.
+    status, body = http(base, "GET", "/api/bd/recorder/intent", headers={"Authorization": "Bearer " + KEY})
+    assert status == 200 and body["call_intent"]["contact_id"] == DANA
+    pg.keyboard.press("Escape")
+    pg.reload()
+    pg.locator("#cd-title").wait_for(timeout=15000)
+    expect(pg.locator('#cd-next [data-act="call"]')).to_be_visible()
+    expect(pg.locator("#cd-next [data-rec-off]")).to_be_hidden()
+
+
+def test_this_week_warns_under_the_header_while_the_recorder_is_off(env, page_as, expect):
+    base, url, _b = env
+    add_key(url)
+    pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    note = pg.locator(".wk-rec-off")
+    expect(note).to_be_visible()
+    expect(note).to_have_text(OFF)
+    http(base, "GET", "/api/bd/recorder/intent", headers={"Authorization": "Bearer " + KEY})
+    pg.evaluate("() => window.dispatchEvent(new Event('focus'))")   # back to the tab: read again
+    expect(note).to_be_hidden()
+
+
+# ── a recorded call on the contact page ──────────────────────────────────────────────────────────
+def test_a_recorded_call_shows_in_history_with_its_transcript(env, page_as, expect):
+    base, url, _b = env
+    add_key(url)
+    status, body = http(base, "POST", "/api/bd/contacts/%d/call-intents" % MARISA, {"phone": "816.555.0103"},
+                        headers={"Authorization": "Bearer test:" + AVERY})
+    assert status == 200, body
+    upload = {
+        "recorder_call_id": "E2E-0001", "intent_id": body["call_intent"]["id"],
+        "started_at": "2026-11-04T10:05:09-06:00", "ended_at": "2026-11-04T10:07:44-06:00",
+        "segments": [
+            {"speaker": "me", "start": 0.4, "end": 3.0, "text": "Hi Marisa, it's Avery at Treadwell."},
+            {"speaker": "them", "start": 3.2, "end": 12.0, "text": "Hi Avery. Send me the sealer spec sheet."},
+            {"speaker": "me", "start": 12.5, "end": 15.0, "text": "Will do today."},
+        ],
+        "speech_seconds": {"me": 5.1, "them": 8.8},
+    }
+    status, filed = http(base, "POST", "/api/bd/recorder/calls", upload, headers={"Authorization": "Bearer " + KEY})
+    assert status == 200 and filed["result"] == "interaction_created" and filed["outcome"] == "answered", filed
+    pg = page_as("/bd/contact.html?id=%d" % MARISA, AVERY, wait="#cd-title")
+    item = pg.locator('[data-interaction="%d"]' % filed["interaction_id"])
+    expect(item).to_be_visible()
+    expect(item.locator(".cd-tl-word")).to_have_text("Call")
+    expect(item).to_contain_text("Live talk")
+    expect(item).to_contain_text("3 min")
+    toggle = item.locator('[data-act="transcript"]')
+    box = item.locator(".cd-tl-transcript")
+    expect(box).to_be_hidden()
+    toggle.click()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    expect(box).to_be_visible()
+    assert box.inner_text() == ("Avery: Hi Marisa, it's Avery at Treadwell.\n"
+                                "Marisa: Hi Avery. Send me the sealer spec sheet.\n"
+                                "Avery: Will do today.")
+
+
+# ── the BD Admin page ────────────────────────────────────────────────────────────────────────────
+def test_the_super_admin_makes_a_key_sees_it_once_and_turns_it_off(env, page_as, expect):
+    _base, url, _b = env
+    pg = page_as("/bd/admin.html", FRANKIE, wait="#ad-s-users tr.ad-user")
+    sec = pg.locator("#ad-s-recorders")
+    expect(sec).to_be_visible()
+    expect(sec).to_contain_text("No recorder keys yet.")
+    form = sec.locator("#ad-add-key")
+    form.locator("#ad-key-user").select_option(label="Avery Quill")
+    form.locator("#ad-key-label").fill("Avery's test PC")
+    form.get_by_role("button", name="Make a key").click()
+    shown = sec.locator("#ad-rec-key")
+    expect(shown).to_be_visible()
+    key = shown.inner_text().strip()
+    assert key.startswith("twrec_") and len(key) >= 40
+    rows = run_sql(url, "select user_id, label, key_hash from bd.recorder_keys")
+    row = rows[0] if isinstance(rows[0], dict) else dict(zip(("user_id", "label", "key_hash"), rows[0]))
+    assert (row["user_id"], row["label"], row["key_hash"]) == (1, "Avery's test PC", hashlib.sha256(key.encode()).hexdigest())
+    expect(sec.locator(".ad-rec")).to_contain_text("Avery Quill")
+    # Shown once: gone after a reload, the key's row stays.
+    pg.reload()
+    pg.locator("#ad-s-recorders .ad-rec").wait_for(timeout=15000)
+    assert pg.locator("#ad-rec-key").count() == 0 and key not in pg.content()
+    expect(pg.locator("#ad-s-recorders .ad-rec")).to_contain_text("Not seen yet")
+    pg.locator('#ad-s-recorders [data-key-off]').click()
+    dlg = pg.locator(".dialog.is-open")
+    expect(dlg).to_contain_text("Turn off the key for Avery's test PC?")
+    dlg.get_by_role("button", name="Turn off the key").click()
+    expect(pg.locator("#ad-s-recorders .ad-rec")).to_contain_text("Turned off")
+    assert pg.locator("#ad-s-recorders [data-key-off]").count() == 0
+
+
+def test_a_plain_admin_sees_the_keys_but_cannot_make_one(env, page_as, expect):
+    _base, url, _b = env
+    add_key(url)
+    pg = page_as("/bd/admin.html", EMERY, wait="#ad-s-users tr.ad-user")
+    sec = pg.locator("#ad-s-recorders")
+    expect(sec.locator(".ad-rec")).to_contain_text("Test PC")
+    expect(sec).to_contain_text("Only the super admin makes or turns off a recorder key.")
+    assert sec.locator("#ad-add-key").count() == 0 and sec.locator("[data-key-off]").count() == 0

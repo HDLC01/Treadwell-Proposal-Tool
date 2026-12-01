@@ -15,11 +15,12 @@
  *   - BD's own shell (BDAuth) is gone: the page reads who this is from TWAuth.bdMe() (the one
  *     /api/bd/me answer the sidebar's BD group reads), and a failed answer is said in
  *     TWAuth.bdFailure's words. Each section is shown by `can`, never by a role name:
- *       admin          People, Friday list, Goals, Pick lists, the phone status
+ *       admin          People, Friday list, Goals, Pick lists, the phone status, the Call recorders' keys
  *       admin_area     the page itself (BD's page gate) and the unmatched calls (the assistant's part)
  *       import         Imports: the workbook import and past imports, for whoever the page opens for
  *       manage_admins  the admin roles in the People table, and an admin's row (Q29: the super admin's
- *                      alone). A plain admin's locked row, and the add form, say why.
+ *                      alone). A plain admin's locked row, and the add form, say why. Also making and
+ *                      turning off a Call recorder's key (#846), the super admin's alone too.
  *     A person with neither admin nor admin_area is told Admin is not part of their BD role. That is
  *     the salesperson too (#810): BD's sidebar never showed them Admin, and their import is back on
  *     Contacts, where BD had it.
@@ -49,7 +50,7 @@
 
   var S = {
     me: null, can: {}, today: "",
-    users: [], settings: null, telephony: null, unmatched: [], imports: [],
+    users: [], settings: null, telephony: null, unmatched: [], imports: [], keys: [], madeKey: null,
     draft: { lead_sources: [], industries: [] },
   };
 
@@ -862,6 +863,110 @@
     }).catch(function (e) { sectionError($("ad-phone"), e, loadPhone); });
   }
 
+  // ── Call recorders (#846) ────────────────────────────────────────────────────────────────
+  // A recorder key lets the Call recorder on one person's computer send that person's calls here.
+  // Every BD admin sees the keys; only the super admin (can.manage_admins, the super admin's alone)
+  // makes one or turns one off. A new key is shown ONCE, in S.madeKey, until the page is left: the
+  // server keeps only its hash.
+  function keyRow(k) {
+    var seen = k.last_seen_at ? "Last seen " + BD.fmtBizDateTime(k.last_seen_at) : "Not seen yet";
+    var off = mayManageAdmins() && k.active
+      ? '<button type="button" class="btn btn-tertiary" data-key-off aria-label="' + esc("Turn off the key for " + k.label) + '">Turn off</button>' : "";
+    return '<li class="list-row ad-rec" data-id="' + esc(k.id) + '">' +
+      '<div class="who"><span class="who-name">' + esc(k.label) + (k.active ? "" : " " + pill("neutral", "Turned off")) + "</span>" +
+      '<span class="who-sub">' + esc(k.user.name) + " · " + esc(k.hint) + "… · " + esc(seen) + "</span></div>" + off + "</li>";
+  }
+
+  function madeKeyHtml() {
+    var m = S.madeKey;
+    if (!m) return "";
+    return '<div class="panel-ok ad-rec-made" role="status">' + ico("check-circle", 18) +
+      '<div class="ad-rec-made-text"><p>The key for ' + esc(m.recorder_key.label) + ". Copy it into the recorder now: it is shown only once.</p>" +
+      '<code class="ad-rec-key" id="ad-rec-key">' + esc(m.key) + "</code></div>" +
+      '<button type="button" class="btn" data-key-copy>' + ico("copy", 18) + "Copy</button></div>";
+  }
+
+  function renderRecorders(keep) {
+    var people = S.users.filter(function (u) { return u.active; });
+    var form = mayManageAdmins()
+      ? '<form class="ad-form ad-add-key" id="ad-add-key" novalidate><h3 class="ad-sub-title">Make a key</h3>' +
+        '<div class="ad-grid ad-grid-3">' +
+        '<div class="field"><label for="ad-key-user">Whose recorder</label><select class="select" id="ad-key-user" name="user_id">' +
+        people.map(function (u) { return '<option value="' + esc(u.id) + '">' + esc(u.name) + "</option>"; }).join("") + "</select></div>" +
+        '<div class="field"><label for="ad-key-label">Computer</label><input class="input" id="ad-key-label" name="label" type="text" autocomplete="off" maxlength="120" placeholder="Avery\'s office PC" /></div>' +
+        "</div>" +
+        '<div class="wrap-row"><button type="submit" class="btn btn-primary">' + ico("lock", 18) + "Make a key</button></div></form>"
+      : '<p class="ad-sub-text">Only the super admin makes or turns off a recorder key.</p>';
+    $("ad-recorders").innerHTML =
+      '<p class="ad-sub-text">The Call recorder records a call started from a Call button, keeps only the words, and sends them to the contact. Its key lets it send that person\'s calls.</p>' +
+      madeKeyHtml() +
+      (S.keys.length ? '<ul class="list ad-calls ad-recs">' + S.keys.map(keyRow).join("") + "</ul>"
+        : '<div class="empty"><p class="empty-title">No recorder keys yet.</p></div>') + form;
+    if (keep) focusId(keep);
+  }
+
+  function loadRecorders() {
+    return Api.get("/api/bd/admin/recorder-keys").then(function (res) { S.keys = res.items || []; renderRecorders(); })
+      .catch(function (e) { sectionError($("ad-recorders"), e, loadRecorders); });
+  }
+
+  function turnOffKey(btn) {
+    var id = Number(btn.closest(".ad-rec").getAttribute("data-id"));
+    var k = S.keys.filter(function (x) { return x.id === id; })[0];
+    if (!k) return;
+    BD.dialog({
+      title: "Turn off the key for " + k.label + "?",
+      text: "The recorder on that computer stops sending calls at once. A turned-off key can't be turned back on: make a new one.",
+      yes: "Turn off the key",
+      danger: true,
+    }).then(function (yes) {
+      if (!yes) return;
+      setBusy(btn, true);
+      Api.post(Api.path("admin", "recorder-keys", id, "turn-off"), {}).then(function (res) {
+        S.keys = S.keys.map(function (x) { return x.id === id ? res.recorder_key : x; });
+        renderRecorders("ad-h-recorders");
+        BD.toast("The key for " + k.label + " is turned off.", { kind: "ok" });
+      }, function (err) {
+        setBusy(btn, false);
+        BD.toast(errText(err), { kind: "error" });
+      });
+    });
+  }
+
+  function wireRecorders() {
+    var box = $("ad-recorders");
+    box.addEventListener("click", function (e) {
+      var off = e.target.closest && e.target.closest("[data-key-off]");
+      if (off) { turnOffKey(off); return; }
+      var copy = e.target.closest && e.target.closest("[data-key-copy]");
+      if (copy && S.madeKey) {
+        var done = function () { BD.toast("Key copied.", { kind: "ok" }); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(S.madeKey.key).then(done, function () {});
+      }
+    });
+    box.addEventListener("submit", function (e) {
+      var form = e.target.closest && e.target.closest("#ad-add-key");
+      if (!form) return;
+      e.preventDefault();
+      var btn = form.querySelector('button[type="submit"]');
+      var body = { user_id: Number(form.elements.user_id.value), label: form.elements.label.value.trim() };
+      var fields = {};
+      if (!body.label) fields.label = "Name the computer, e.g. Avery's office PC.";
+      showFieldErrors(form, fields);
+      if (Object.keys(fields).length) { form.elements.label.focus(); return; }
+      setBusy(btn, true);
+      Api.post("/api/bd/admin/recorder-keys", body).then(function (res) {
+        S.madeKey = res;
+        S.keys.push(res.recorder_key);
+        renderRecorders("ad-rec-key");
+      }, function (err) {
+        setBusy(btn, false);
+        showFieldErrors(form, err && err.fields);
+        BD.toast(errText(err), { kind: "error" });
+      });
+    });
+  }
+
   // ── imports: the workbook import and past imports ────────────────────────────────────────
   function problemsList(errs) {
     return errs.map(function (x) {
@@ -1010,7 +1115,7 @@
     // BD's page gate is admin_area (#810: import no longer opens it; the salesperson imports on Contacts).
     var calls = S.can.admin_area === true, imports = S.can["import"] === true;
     if (!full() && !calls) { renderNote("Admin isn't part of your BD role."); return null; }
-    ["ad-s-users", "ad-s-friday", "ad-s-rules", "ad-s-lists"].forEach(function (id) { show(id, full()); });
+    ["ad-s-users", "ad-s-friday", "ad-s-rules", "ad-s-lists", "ad-s-recorders"].forEach(function (id) { show(id, full()); });
     show("ad-s-phone", calls);
     show("ad-s-imports", imports);
     // A link from Contacts (#ad-s-phone: "Attach to a contact"; #ad-s-imports: "Past imports") lands on
@@ -1018,7 +1123,7 @@
     var at = window.location && window.location.hash ? $(window.location.hash.slice(1)) : null;
     if (at && !at.hidden && at.scrollIntoView) at.scrollIntoView({ block: "start" });
     if (!full()) $("ad-h-phone").textContent = "Unknown calls";
-    ["ad-users", "ad-friday", "ad-rules", "ad-lists", "ad-phone", "ad-imports"].forEach(function (id) { wireRetry($(id)); });
+    ["ad-users", "ad-friday", "ad-rules", "ad-lists", "ad-phone", "ad-recorders", "ad-imports"].forEach(function (id) { wireRetry($(id)); });
     wireNav();
     var jobs = [];
     if (calls) { wirePhone(); jobs.push(loadPhone()); }
@@ -1028,8 +1133,9 @@
     wireFriday();
     wireRules();
     wireLists();
-    // Users first: the Friday card's "Make it for" list needs them.
-    return loadUsers().then(function () { return Promise.all(jobs.concat([loadSettings()])); });
+    wireRecorders();
+    // Users first: the Friday card's "Make it for" list and the recorder key's person list need them.
+    return loadUsers().then(function () { return Promise.all(jobs.concat([loadSettings(), loadRecorders()])); });
   }).catch(function (e) {
     renderNote(errText(e));
   });

@@ -289,6 +289,26 @@ _Avoid_: Upload, sync, dry run (the API's word for a practice run)
 A call or text the phone system recorded whose number matched no BD contact. An assistant or BD admin puts it on a BD contact's history or dismisses it. The pages call them Unknown calls, as BD's did (the Contacts page shows the newest three and links to the BD Admin page to attach them); the API and the code say unmatched.
 _Avoid_: Missed call (that is one nobody answered), Not linked (that is a job with no Raken project)
 
+**Call recorder**:
+The small app on a salesperson's computer that records a call they start from a BD Call button, turns both sides into a transcript on that computer, deletes the audio and sends the words to the BD CRM. It records only after a Call intent, so a call nobody started from the CRM is never recorded. When it has not checked in for about 30 seconds, the Call button warns "Recorder is off: this call won't be recorded" and the call still goes through.
+_Avoid_: Dialer, phone system (that is a calling service such as Quo), call logger
+
+**Call intent**:
+One click of a BD Call button: this person is calling this contact now. The Call recorder records only after one from the last 2 minutes, and each recording uses up exactly one, so clicking Call again makes a second recording.
+_Avoid_: Call click (in talk about the rules), dial request
+
+**Recorder key**:
+What one person's Call recorder signs in with. Only the super admin makes one, on the BD Admin page, where it is shown once, and only the super admin turns one off. It lets the recorder send that person's calls and nothing else.
+_Avoid_: Token, password, API key
+
+**Recorded call**:
+A call the Call recorder sent in, filed on the contact its Call intent named, with its transcript (who said what, in order) and its length. How it went is decided from the words: the other person talked (a live talk), a voicemail, or no answer; a person can change it. One with no usable Call intent becomes an Unmatched call. No audio is ever kept.
+_Avoid_: Recording (no audio is kept), call log
+
+**Call summary**:
+The two or three lines Claude writes on top of a Recorded call from its transcript, with the next step the contact asked for. The transcript stays under it.
+_Avoid_: Notes, recap (that is a follow-up email), AI summary
+
 **Potential BD Contacts**:
 The monthly review of people on the proposal tool's recent Direct quotes who are not BD contacts yet, each added to the BD CRM or set aside. The page is in the BD CRM; the review itself is not built yet.
 _Avoid_: Candidates (the API's word), review list, leads
