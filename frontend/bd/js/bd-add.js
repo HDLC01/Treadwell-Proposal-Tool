@@ -470,7 +470,12 @@
   function checkField(key) {
     var err = key === "phone" ? phoneError() : emailError();
     // A typed + number shows its country in the picker.
-    if (key === "phone" && !err && val("add-phone").charAt(0) === "+") $("add-phone-cc").value = BD.countryOfPhone(val("add-phone"));
+    // (a +1 number leaves a picked +1 country such as Canada as it is).
+    if (key === "phone" && !err && val("add-phone").charAt(0) === "+") {
+      var picked = BD.countryOfPhone(val("add-phone"));
+      var plusOne = /^\+1/.test(BD.e164(val("add-phone")) || "") && /\+1$/.test($("add-phone-cc").selectedOptions[0].textContent);
+      if (!plusOne) $("add-phone-cc").value = picked;
+    }
     var v = key === "phone" ? phoneValue() : val("add-" + key);
     S.match[key] = null;
     showMatch(key);

@@ -736,6 +736,14 @@ def test_a_picked_country_turns_a_local_number_into_its_international_one(page_a
     assert (c["phone"], c["phone_e164"]) == ("+44 20 7946 0958", "+442079460958")
 
 
+def test_a_plus_one_number_keeps_a_picked_plus_one_country(page_as, expect):
+    _, pg = open_add(page_as, CASEY)
+    pg.select_option("#add-phone-cc", "CA")
+    pg.fill("#add-phone", "+1 613 555 0142")
+    pg.locator("#add-email").focus()
+    expect(pg.locator("#add-phone-cc")).to_have_value("CA")
+
+
 def test_typing_a_plus_number_shows_its_country(page_as, expect):
     _, pg = open_add(page_as, CASEY)
     pg.fill("#add-phone", "+44 20 7946 0958")

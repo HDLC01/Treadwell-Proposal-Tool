@@ -56,6 +56,11 @@ def one(name, *args):
     ("GB", "(020) 7946 0958", "+44 (20) 7946 0958"),
     ("IT", "06 0000 0000", "+39 06 0000 0000"),        # Italy keeps its 0
     ("RU", "8 999 000 00 00", "+7 999 000 00 00"),     # Russia's local prefix is 8
+    ("RU", "812 123 00 00", "+7 812 123 00 00"),       # 10 digits already: that 8 is the number's
+    ("HU", "06 1 234 0000", "+36 1 234 0000"),         # a two-digit trunk
+    ("GB", "0044 20 7946 0958", "+44 20 7946 0958"),   # 00 = the international prefix, like +
+    ("PH", "00 44 20 7946 0958", "+44 20 7946 0958"),
+    ("US", "011 44 20 7946 0958", "+44 20 7946 0958"), # 011 from a +1 country
     ("PH", "0900 000 0000", "+63 900 000 0000"),
     ("PH", "+44 20 7946 0958", "+44 20 7946 0958"),    # a typed + wins over the picker
     ("PH", "  +44 20 7946 0958 ", "+44 20 7946 0958"),
@@ -81,12 +86,34 @@ def test_country_of_phone(phone, want):
 
 
 @pytest.mark.parametrize("phone,iso,want", [
-    ("+44 20 7946 0958", "GB", "2079460958"),          # the edit field shows the local part
+    ("+44 20 7946 0958", "GB", "02079460958"),         # the edit field shows it as written locally
+    ("+7 812 123 00 00", "RU", "88121230000"),
     ("913-555-0101", "US", "913-555-0101"),            # a US number as typed
     ("", "US", ""),
 ])
 def test_national_of_phone(phone, iso, want):
     assert one("nationalOfPhone", phone, iso) == want
+
+
+EXAMPLES = json.loads((pathlib.Path(__file__).parent / "fixtures" / "bd_phone_examples.json").read_text(encoding="utf-8"))
+
+
+def test_every_countrys_number_comes_back_the_same_from_the_edit_box():
+    """libphonenumber's example number for each main country: the Edit box shows it the local way
+    (nationalOfPhone) and saving that unchanged gives the same number back (composePhone). Numbers
+    under 8 digits are outside the + rule and skipped."""
+    calls = []
+    for iso, e in sorted(EXAMPLES.items()):
+        calls.append(("e164", [e]))
+        calls.append(("countryOfPhone", [e]))
+    got = call(*calls)
+    usable = [(iso, e) for (iso, e), ok in zip(sorted(EXAMPLES.items()), got[0::2]) if ok == e]
+    assert len(usable) > 190
+    assert [c for (iso, _), c in zip(sorted(EXAMPLES.items()), got[1::2]) if (iso, _) in usable] == [iso for iso, _ in usable]
+    national = call(*[("nationalOfPhone", [e, iso]) for iso, e in usable])
+    back = call(*[("composePhone", [iso, n]) for (iso, _), n in zip(usable, national)])
+    again = call(*[("e164", [b]) for b in back])
+    assert [(iso, a) for (iso, e), a in zip(usable, again) if a != e] == []
 
 
 def test_the_error_names_what_to_type():

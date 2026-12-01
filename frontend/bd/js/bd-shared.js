@@ -200,25 +200,30 @@
     return ["US", "United States", "1", "1", 1];
   }
 
-  /** The number to save, from the picked country and the number as typed: a typed + wins; a +1
-   *  country (the US, Canada, ...) keeps what was typed, so the US rule reads it as today; any
-   *  other country drops its local trunk digit(s) once ("020 ..." in the UK, "8 ..." in Russia;
-   *  Italy has none) and puts its code in front ("+44 20 7946 0958"). "" for nothing typed. */
+  /** The number to save, from the picked country and the number as typed: a typed + wins, and so
+   *  do the international prefixes 00 (and 011 from a +1 country); a +1 country (the US, Canada,
+   *  ...) keeps what was typed, so the US rule reads it as today; any other country drops its local
+   *  trunk digit(s) ("020 ..." in the UK, "8 ..." in Russia, "06" in Hungary; Italy has none) when the
+   *  number without them has one of the country's lengths, and puts its code in front
+   *  ("+44 20 7946 0958"). "" for nothing typed. */
   function composePhone(iso, typed) {
     var t = String(typed == null ? "" : typed).trim();
     if (!t || t.charAt(0) === "+") return t;
     var c = countryByIso(iso);
+    if (/^[^0-9]*00/.test(t)) return "+" + t.replace(/^[^0-9]*00[\s.-]*/, "");
+    if (c[2] === "1" && /^[^0-9]*011/.test(t)) return "+" + t.replace(/^[^0-9]*011[\s.-]*/, "");
     if (c[2] === "1") return t;
-    var trunk = c[3] || "", out = "", k = 0;
-    for (var i = 0; i < t.length; i++) {
-      var ch = t.charAt(i);
-      if (k < trunk.length && ch >= "0" && ch <= "9") {
-        if (ch === trunk.charAt(k) && /^[^0-9]*$/.test(out.replace(/[()\s.-]/g, ""))) { k++; continue; }
-        trunk = "";                      // the number does not start with the trunk: keep every digit
+    var digits = t.replace(/[^0-9]/g, ""), trunk = c[3] || "", lengths = c[5] || [];
+    var out = t;
+    if (trunk && digits.indexOf(trunk) === 0 &&
+        (!lengths.length || lengths.indexOf(digits.length - trunk.length) !== -1)) {
+      out = "";
+      for (var i = 0, k = 0; i < t.length; i++) {
+        var ch = t.charAt(i);
+        if (k < trunk.length && ch >= "0" && ch <= "9") { k++; continue; }   // the first digits are the trunk
+        out += ch;
       }
-      out += ch;
     }
-    if (k && k < (c[3] || "").length) out = t;   // only part of a longer trunk matched: keep it whole
     out = out.replace(/^[\s.-]+/, "").replace(/\(\s*\)/g, "").trim();
     return "+" + c[2] + " " + out;
   }
@@ -238,11 +243,12 @@
   }
 
   /** What the phone box shows for a saved number with `iso` picked: a +1 number as typed; another
-   *  country's number without its code ("+44 20 7946 0958" -> "2079460958"). */
+   *  country's number the way it is written there, its trunk in front ("+44 20 7946 0958" ->
+   *  "02079460958"), so saving it unchanged (composePhone) gives the same number back. */
   function nationalOfPhone(phone, iso) {
     var c = countryByIso(iso), e = e164(phone);
     if (!e || c[2] === "1" || e.indexOf("+" + c[2]) !== 0) return phone == null ? "" : String(phone);
-    return e.slice(1 + c[2].length);
+    return (c[3] || "") + e.slice(1 + c[2].length);
   }
 
   /** The words under a phone box, or "" when the number reads (or nothing was typed). */

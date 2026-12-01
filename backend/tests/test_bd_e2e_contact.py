@@ -615,7 +615,7 @@ def test_edit_details_opens_another_countrys_number_on_its_country(page_as, expe
     pg.locator('#cd-details [data-act="edit"]').click()
     sheet = pg.locator("#cd-edit-sheet")
     expect(sheet.locator("#cd-f-phone-cc")).to_have_value("GB")
-    expect(sheet.locator("#cd-f-phone")).to_have_value("2079460958")
+    expect(sheet.locator("#cd-f-phone")).to_have_value("02079460958")
     sheet.locator('[data-act="edit-save"]').click()
     expect(toasts(pg)).to_contain_text("Nothing changed.")            # the same number, not a change
     expect(pg.locator("#cd-edit-sheet")).to_have_count(0)
@@ -625,6 +625,21 @@ def test_edit_details_opens_another_countrys_number_on_its_country(page_as, expe
     sheet.locator('[data-act="edit-save"]').click()
     expect(toasts(pg)).to_contain_text("Saved.")
     assert contact(pg, MARISA)["contact"]["phone_e164"] == "+18165550113"
+
+
+def test_a_saved_number_that_does_not_read_never_blocks_another_edit(page_as, expect):
+    """An imported phone such as '555-0110 x12' (not a number the rule reads) stays as it is when only
+    the title changes."""
+    _, pg = page_as(contact_path(MARISA), AVERY)
+    pg.evaluate("(id) => BDApi.patch('/api/bd/contacts/' + id, {phone: '555-0110 x12'})", MARISA)
+    pg.reload()
+    pg.locator('#cd-details [data-act="edit"]').click()
+    sheet = pg.locator("#cd-edit-sheet")
+    sheet.locator("#cd-f-title").fill("Estimator")
+    sheet.locator('[data-act="edit-save"]').click()
+    expect(toasts(pg)).to_contain_text("Saved.")
+    c = contact(pg, MARISA)["contact"]
+    assert (c["title"], c["phone"]) == ("Estimator", "555-0110 x12")
 
 
 def test_edit_details_checks_the_phone_and_saves_one_patch(page_as, expect):
@@ -637,6 +652,8 @@ def test_edit_details_checks_the_phone_and_saves_one_patch(page_as, expect):
     sheet.locator('[data-act="edit-save"]').click()
     expect(sheet.locator("#cd-f-phone-err")).to_contain_text(
         "Enter a 10-digit US number, like 816-555-0142, or pick the number's country")
+    expect(sheet.locator("#cd-f-phone")).to_have_attribute("aria-invalid", "true")   # the box, not the picker
+    expect(sheet.locator("#cd-f-phone-cc")).not_to_have_attribute("aria-invalid", "true")
     assert contact(pg, MARISA)["contact"]["city"] is None, "nothing is saved while a field is wrong"
     sheet.locator("#cd-f-phone").fill("816-555-0113")
     sheet.locator('[data-act="edit-save"]').click()
