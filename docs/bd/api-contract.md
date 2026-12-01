@@ -1587,9 +1587,11 @@ and in every Call click's answer.
 #### `GET /api/bd/recorder/intent` (recorder key; no sign-in)
 
 The recorder's poll and its heartbeat, every few seconds **all the time it runs**: while it is idle,
-and also while it records a call and while it transcribes one (it ignores the answer's `call_intent`
-then). A recorder that stops polling while busy reads as off after 30 seconds, and the Call button
-warns. Answers the key's person and their **latest unused call intent from the last 2 minutes** that
+and also while it records a call and while it transcribes one. It records a new `call_intent` while it
+transcribes an earlier call (calls placed back to back are each recorded), and ignores one only while
+it records a call whose sound it has already heard; a new intent before any call sound ends that
+recording as a no-answer with no words and records the new one. A recorder that stops polling while
+busy reads as off after 30 seconds, and the Call button warns. Answers the key's person and their **latest unused call intent from the last 2 minutes** that
 no later-filed recording has retired, or `null`. Another person's click is never theirs.
 
 ```json
@@ -1602,7 +1604,8 @@ A finished call. `recorder_call_id` (the recorder's own id for it, 1 to 200 char
 one on that computer, a UUID is best), `intent_id` (the call intent it was recorded for, or `null`),
 `started_at` and `ended_at` (ISO 8601; the end not before the start, at most a day later, and neither
 more than 5 minutes ahead of the CRM's clock: 400 `"That time is in the future. Check the computer's
-clock."`), `segments` (at most 2,000: `speaker` `me` or `them`, `start` and `end` in seconds from the
+clock."` in `fields`, which the recorder retries rather than drops, as the same call is taken once the
+clock is right), `segments` (at most 2,000: `speaker` `me` or `them`, `start` and `end` in seconds from the
 start, `text` of at most 1,000 characters) and `speech_seconds` (`{ "me", "them" }`; read from the
 segments when it is left out). Anything malformed is 400 with `fields` and files nothing. The body is
 read only after the key is checked, and at most **3 MB** of it: a bigger one is 413 (`"That call is
