@@ -61,6 +61,19 @@ BD_NAMES = ["Bluestem Logistics", "Cedar Creek Concrete", "Cedar Crest Concrete"
 CSV = "Company,Name,Email\nTallgrass Dental,Rae Lindgren,rae.lindgren@tallgrass.example.com\n"
 
 
+# The Call recorder's call on Dana (21), by SQL as the recorder would file it: the call with its words,
+# the Call click it used up, its summary bookkeeping and a suggestion from it. Made-up words only.
+RECORDED_CALL = (
+    "with i as (insert into interactions (contact_id, kind, direction, outcome, occurred_at, duration_s, summary,"
+    " transcript, provider, external_id, user_id) values (21, 'call', 'out', 'answered', '2026-11-03 15:00:00+00',"
+    " 240, 'Made-up summary.', 'Avery: hello. Dana: hi.', 'treadwell-recorder', '1:rc-853', 1) returning id),"
+    " ci as (insert into call_intents (user_id, contact_id, phone, created_at, used_at, recorder_call_id,"
+    " interaction_id) select 1, 21, '913-555-0101', '2026-11-03 14:59:00+00', '2026-11-03 15:05:00+00', 'rc-853',"
+    " id from i), cs as (insert into call_summary_runs (interaction_id, attempts, done_at) select id, 1, bd_now()"
+    " from i) insert into ai_recommendations (contact_id, interaction_id, action, due_date, reason, source)"
+    " select 21, id, 'Send the made-up price', '2026-11-09', 'Asked on the call.', 'ai' from i")
+
+
 @pytest.fixture(scope="module")
 def env():
     with live_app_db() as (base, url), browser() as b:
@@ -298,6 +311,105 @@ def test_the_menu_opens_from_the_button_by_keyboard_and_from_a_right_click(page_
     acct(pg, 17).locator("[data-more]").click()
     assert menu_acts(pg) == ["to-bd"]
     expect(pg.locator(".menu .menu-item")).to_have_text("Move back to BD")
+
+
+# ── delete for good (#853) ────────────────────────────────────────────────────────────────────────
+def trash(pg, cid):
+    return pg.locator('#ct-list .ct-person[data-contact="%d"] .ct-p-who .ct-p-del' % cid)
+
+
+@pytest.mark.parametrize("who,shown", [
+    (AVERY, [27]),                    # a salesperson: her own person only (Lena), not Devon's Ines or Blair's Sam
+    (EMERY, [27, 28, 29]),            # an admin: everyone
+    (FRANKIE, [27, 28, 29]),          # the super admin: everyone
+    (CASEY, []),                      # the assistant: nobody
+    (DEVON, []),                      # the manager: nobody, not even Ines, whom he owns
+], ids=["salesperson", "admin", "super admin", "assistant", "manager"])
+def test_the_trash_icon_sits_beside_the_name_for_the_owner_and_the_admins_only(page_as, expect, who, shown):
+    _, pg = page_as("/bd/contacts.html", who)
+    acct(pg, 16).locator(".ct-acct-toggle").click()
+    expect(acct(pg, 16).locator(".ct-person")).to_have_count(3)
+    for cid, name in ((29, "Ines Varga"), (27, "Lena Ortiz"), (28, "Sam Achebe")):
+        if cid in shown:
+            expect(trash(pg, cid)).to_have_count(1)
+            expect(trash(pg, cid)).to_have_attribute("aria-label", "Delete %s for good" % name)
+            # beside the name: in the name's own cell, just after it, on the same line
+            nb = pg.locator('.ct-person[data-contact="%d"] .ct-p-name' % cid).bounding_box()
+            tb = trash(pg, cid).bounding_box()
+            assert tb["x"] >= nb["x"] + nb["width"] - 1 and tb["y"] < nb["y"] + nb["height"] and \
+                tb["y"] + tb["height"] > nb["y"], (nb, tb)
+        else:
+            expect(trash(pg, cid)).to_have_count(0)
+    if not shown:
+        expect(pg.locator(".ct-p-del")).to_have_count(0)
+
+
+def test_delete_asks_first_cancel_keeps_them_and_delete_takes_them_off_everywhere(env, page_as, expect):
+    """Dana (21) with a recorded call, her open follow-up 302 on Avery's list and the pending suggestion 401;
+    D. Whitlow (33) is flagged as her duplicate. Avery owns her."""
+    _base, url, _b = env
+    run_sql(url, RECORDED_CALL)
+    _, pg = page_as("/bd/contacts.html?company=10", AVERY)
+    row = acct(pg, 10)
+    expect(row.locator(".ct-person")).to_have_count(1)
+    trash(pg, 21).click()
+    dlg = pg.locator(".dialog.is-open")
+    expect(dlg.locator(".dialog-title")).to_have_text("Delete Dana Whitlow for good?")
+    expect(dlg.locator(".dialog-text")).to_have_text(
+        "Their calls, notes and call transcripts are erased too. This can't be undone.")
+    expect(dlg.get_by_role("button", name="Delete for good")).to_be_visible()
+    dlg.get_by_role("button", name="Cancel").click()
+    expect(pg.locator(".dialog")).to_have_count(0)
+    expect(row.locator('.ct-person[data-contact="21"]')).to_have_count(1)
+    expect(trash(pg, 21)).to_be_focused()
+    assert api(pg, "/api/bd/contacts/21")["contact"]["name"] == "Dana Whitlow", "Cancel changes nothing"
+    assert run_sql(url, "select count(*) as n from interactions where contact_id = 21") == [{"n": 3}]
+
+    trash(pg, 21).click()
+    pg.locator(".dialog.is-open").get_by_role("button", name="Delete for good").click()
+    # Off the row at once: she was the only one there, so the account leaves the BD tab.
+    expect(acct(pg, 10)).to_have_count(0)
+    expect(accounts(pg)).to_have_count(7)
+    expect(toasts(pg)).to_contain_text("Dana Whitlow was deleted for good.")
+    assert run_sql(url, "select (select count(*) from contacts where id = 21) + (select count(*) from interactions"
+                        " where contact_id = 21) + (select count(*) from tasks where contact_id = 21)"
+                        " + (select count(*) from ai_recommendations where contact_id = 21)"
+                        " + (select count(*) from call_intents where contact_id = 21) as n") == [{"n": 0}]
+    assert run_sql(url, "select count(*) as n from companies where id = 10") == [{"n": 1}], "the company stays"
+    assert run_sql(url, "select detail from events where kind = 'contact_deleted'") == \
+        [{"detail": "Avery Quill deleted Dana Whitlow (Prairie Ridge Builders LLC) on Nov 4, 2026"}]
+
+    # A reload shows her nowhere: Contacts, its search, the duplicates, This Week, the company.
+    pg.reload()
+    accounts(pg).first.wait_for()
+    assert "Prairie Ridge Builders LLC" not in names(pg)
+    search(pg, "Whitlow")
+    expect(pg.locator("#ct-list .ct-person.is-match")).to_have_count(1)        # D. Whitlow, not Dana
+    expect(pg.locator('#ct-list .ct-person[data-contact="21"]')).to_have_count(0)
+    expect(pg.locator("#ct-list")).not_to_contain_text("Dana Whitlow")
+    assert api(pg, "/api/bd/companies/10")["contacts"] == []
+    assert api(pg, "/api/bd/contacts?duplicates=true")["total"] == 0
+    _, week = page_as("/bd/", AVERY, wait="#summary .wk-progress-in")
+    week.wait_for_function("() => !document.querySelector('#main .skeleton')", timeout=15000)
+    expect(week.locator("#main")).not_to_contain_text("Dana Whitlow")
+    expect(week.locator("#main")).to_contain_text("Hal Brecken")
+    _, tidy = page_as("/bd/contacts.html?filter=dupes", CASEY)
+    # Was 3 (D. Whitlow flagged, two account pairs): her flag went with Dana. The two pairs stay; the empty
+    # Prairie Ridge Builders LLC still pairs with the Inc., whose people are left (#811's rule).
+    expect(tidy.locator('[data-tidy="dupes"] .ct-tidy-n')).to_have_text("2")
+    expect(tidy.locator("#main")).not_to_contain_text("Dana Whitlow")
+
+
+def test_a_failed_delete_keeps_the_person_and_says_why(page_as, expect):
+    """The server refuses (here: Blair took Lena over meanwhile, so she is not Avery's to delete any more)."""
+    p, pg = page_as("/bd/contacts.html?company=16", AVERY)
+    pg.evaluate("() => BDApi.patch('/api/bd/contacts/27', {owner_id: 2})")
+    trash(pg, 27).click()
+    pg.locator(".dialog.is-open").get_by_role("button", name="Delete for good").click()
+    expect(toasts(pg)).to_contain_text("You can delete only your own contacts.")
+    expect(acct(pg, 16).locator('.ct-person[data-contact="27"]')).to_have_count(1)
+    assert api(pg, "/api/bd/contacts/27")["contact"]["name"] == "Lena Ortiz"
+    p.errors.clear()                 # the refused DELETE is the console's one 403, on purpose
 
 
 def test_make_maintenance_account_then_undo(page_as, expect):

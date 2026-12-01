@@ -1,4 +1,4 @@
-"""Contacts: GET/POST /api/bd/contacts, GET /api/bd/contacts/duplicates, GET/PATCH /api/bd/contacts/{id},
+"""Contacts: GET/POST /api/bd/contacts, GET /api/bd/contacts/duplicates, GET/PATCH/DELETE /api/bd/contacts/{id},
 POST /api/bd/contacts/{id}/confirm and POST /api/bd/contacts/{id}/archive (merge stays in pending.py).
 
 BD's contacts routes, moved under /api/bd/ with the same checks, answers and words. #807 brought one
@@ -19,6 +19,7 @@ Who:
              contact's frequency_per_year ("Managers can change only how often to follow up.");
              only the assistant (or an admin) clears a duplicate flag
     confirm  salesperson, assistant, admin
+    DELETE   the salesperson who owns the contact, and the admins (#853, auth.may_delete_contact)
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from typing import Any
 
 from fastapi import Body, Depends, Request
 
-from .. import appsettings, auth, bizdate, company_facts, db, errors, interactions_service, paging, serialize, web
+from .. import appsettings, auth, bizdate, company_facts, db, errors, interactions_service, paging, serialize, web, weekly
 from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_NOT_FOUND, DATE_FIELDS, FIX, NAME_MAX,
                                 TEXT_DEFAULT_MAX, TEXT_FIELDS, as_int, check_date, check_tags, check_text,
                                 company_spec_ok, create_contact, default_frequency, find_duplicates,
@@ -510,3 +511,55 @@ def archive_contact(id: str, body: Any = Body(None),
                          (cid,))
         log_event(conn, "archived" if on else "restored", actor=user, contact_id=cid, detail=reason)
     return {"ok": True, "contact": {"id": cid, "archived_at": serialize.ts(row["archived_at"])}}
+
+
+# ── delete for good (#853) ────────────────────────────────────────────────────────────────────
+ONLY_YOUR_OWN = "You can delete only your own contacts."
+DELETED = "contact_deleted"
+
+
+def _audit_day(d) -> str:
+    """"Nov 4, 2026": the audit line's Central date (no zero padding)."""
+    return d.strftime("%b ") + str(d.day) + d.strftime(", %Y")
+
+
+@router.delete("/api/bd/contacts/{id}")
+def delete_contact(id: str, user: dict = Depends(auth.require_role("salesperson"))):
+    """The contact and everything that belongs only to them, in this one transaction, children first:
+    the unknown calls attached to their calls (those hold the call's words), their missed-call drafts,
+    suggestions, tasks (on any week's list), timeline events, call intents and calls (a call's summary
+    bookkeeping goes with it, ON DELETE CASCADE), then the contact. Anyone flagged as their possible
+    duplicate loses the flag. The company stays, even with nobody left: its counts and dates are worked
+    out from the people at it whenever they are read, so nothing is stored to recompute. An upload's
+    integration event stays with its call link nulled by the schema: it holds no word of the call and
+    keeps a resend from being filed again. One audit line stays, with no contact (the contact is gone):
+    "<who> deleted <name> (<company>) on <date>". Archive is the reversible choice."""
+    cid = paging.path_id(id, CONTACT_NOT_FOUND)
+    today = bizdate.today_central()
+    with db.connect() as conn:
+        # First the weekly builds' lock of every list this person may be on (a company move takes the
+        # same), so a build running now finishes first and one starting later no longer sees them.
+        weekly.lock_lists(conn, [cid], today)
+        row = conn.execute(
+            "select c.id, c.name, c.owner_id, c.company_id, co.name as company_name from contacts c"
+            " join companies co on co.id = c.company_id where c.id = %s for update of c", (cid,)).fetchone()
+        if row is None:
+            raise errors.not_found(CONTACT_NOT_FOUND)
+        if not auth.may_delete_contact(user, row["owner_id"]):
+            raise errors.forbidden(ONLY_YOUR_OWN)
+        calls = "(select id from interactions where contact_id = %(c)s)"
+        p = {"c": cid}
+        conn.execute("delete from unmatched_calls where attached_interaction_id in " + calls, p)
+        conn.execute("delete from followup_drafts where contact_id = %(c)s", p)
+        conn.execute("delete from ai_recommendations where contact_id = %(c)s", p)
+        conn.execute("delete from tasks where contact_id = %(c)s", p)
+        conn.execute("delete from events where contact_id = %(c)s", p)
+        conn.execute("delete from call_intents where contact_id = %(c)s", p)
+        conn.execute("delete from interactions where contact_id = %(c)s", p)
+        conn.execute("update contacts set duplicate_of = null, duplicate_reason = null where duplicate_of = %(c)s", p)
+        conn.execute("delete from contacts where id = %(c)s", p)
+        log_event(conn, DELETED, actor=user, contact_id=None,
+                  detail="%s deleted %s (%s) on %s" % (user.get("name") or "Someone", row["name"],
+                                                       row["company_name"], _audit_day(today)),
+                  data={"contact_id": cid, "company_id": row["company_id"]})
+    return {"ok": True, "deleted": cid}

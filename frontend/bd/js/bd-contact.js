@@ -7,8 +7,8 @@
  * person's own step when they set one that is still ahead, the call summary's Option B, #848), the
  * missed-call follow-up, or "No next step yet." with the rule-based "Suggest one"), then History
  * (a note composer and the timeline with icons and "Live talk" pills). Side: This year, Follow-up
- * cadence, Details (one "Edit details" drawer), Others at the company, Archive. On a phone: one
- * column, Details folded, and a sticky bar with Call and Log.
+ * cadence, Details (one "Edit details" drawer), Others at the company, Archive and Delete for good. On a
+ * phone: one column, Details folded, and a sticky bar with Call and Log.
  *
  * Every call entry point opens the one call sheet (bd-call.js, window.BDCall, This Week's). The
  * suggestion panel, the step editor and the follow-up block are BDCall.decide / stepEditor / followup,
@@ -24,7 +24,12 @@
  *     call, meeting or email; Change and Clear the step), edit_contact (Edit details, a note, confirm,
  *     archive, "Not the right person"), clear_duplicate, add_contact ("Add someone"), cadence (how
  *     often to follow up; a person with cadence and no edit_contact, the manager, gets only that
- *     sheet) and manage_entries (delete any logged entry, or fix one somebody else logged).
+ *     sheet), manage_entries (delete any logged entry, or fix one somebody else logged) and
+ *     delete_contact (Delete for good, with the owner rule below).
+ *   - DELETE FOR GOOD (#853). Next to Archive, for the person who owns the contact and for the admins
+ *     (mayDelete, the route's own rule), archived or not. It asks first, as the Contacts page's trash
+ *     icon does; Cancel changes nothing. Once deleted the page goes back to Contacts (the company's
+ *     account opened, when anyone is left there), which says who was deleted.
  *   - EDIT AND DELETE AN ENTRY. BD's routes let the person who logged an entry change it and a BD
  *     admin change or delete any, but BD's page had no way to. Each logged entry in History now has
  *     Edit (its words) for the person who logged it and for manage_entries, and Delete for
@@ -49,7 +54,7 @@
  * the server holds. Today is /api/bd/me's today (the server's Central date), never the PC clock.
  *
  * Routes (all in docs/bd/api-contract.md): GET /api/bd/contacts/{id} and its /interactions,
- * PATCH /api/bd/contacts/{id}, POST /api/bd/contacts/{id}/confirm | archive | interactions,
+ * PATCH | DELETE /api/bd/contacts/{id}, POST /api/bd/contacts/{id}/confirm | archive | interactions,
  * PATCH | DELETE /api/bd/interactions/{id}, POST /api/bd/tasks/{id}/snooze | reopen,
  * GET /api/bd/companies (the Edit details company list), GET /api/bd/companies/{id} (Others),
  * GET /api/bd/users, GET /api/bd/settings; the call sheet's own (bd-call.js).
@@ -65,6 +70,8 @@
   var IMPORTANCE = [[1, "Normal"], [2, "Important"], [3, "Key account"]];
   /** The value an owner select uses for a workbook person with no login yet (id null). */
   var KEEP = "keep";
+  /** Where Delete for good leaves the deleted name for the Contacts page's one toast (bd-contacts.js). */
+  var DELETED_KEY = "bd_contact_deleted";
 
   var S = {
     me: null, today: "", settings: null, users: null, companies: null,
@@ -78,6 +85,8 @@
     seeScore: false,      // pick_owner, as on This Week: the week's priority score
     canManage: false,     // manage_entries: delete any logged entry, or fix one somebody else logged
     canWeek: false,       // week: Back to This Week
+    canDelete: false,     // delete_contact: Delete for good, on their own contacts (an admin on any)
+    isAdmin: false,       // admin: Delete for good on anyone's contact
     editing: null,        // the id of the logged entry being edited in History, or null
   };
   var root;
@@ -817,6 +826,24 @@
     return '<button type="button" class="btn btn-tertiary cd-archive" data-act="archive">' + ico("archive", 18) + "Archive " + esc(first()) + "</button>";
   }
 
+  /** Delete for good (#853): delete_contact, and then an admin on anyone, anyone else on their own
+   *  contacts (bd/auth.py may_delete_contact, the route's rule). */
+  function mayDelete() {
+    if (!S.canDelete || !S.c) return false;
+    if (S.isAdmin) return true;
+    var me = S.me && S.me.user;
+    return !!(S.c.owner && S.c.owner.id != null && me && me.id === S.c.owner.id);
+  }
+
+  /** Archive and Delete for good, side by side at the foot of the side column. */
+  function leaveHtml() {
+    var del = mayDelete()
+      ? '<button type="button" class="btn btn-tertiary cd-delete" data-act="delete">' + ico("trash", 18) + "Delete for good</button>"
+      : "";
+    var both = archiveHtml() + del;
+    return both ? '<div class="cd-leave">' + both + "</div>" : "";
+  }
+
   function callbarHtml() {
     var call = callLink();
     var log = logItems().length ? logButton(" cd-callbar-log") : "";
@@ -834,7 +861,7 @@
     root.innerHTML = backHtml() + headHtml(c) +
       '<div id="cd-ask-slot">' + askHtml() + "</div>" + snoozedHtml() + noticesHtml(c) +
       '<div class="layout-2 cd-layout"><div class="cd-main">' + nextHtml() + historyHtml() + "</div>" +
-      '<aside class="cd-side" aria-label="About ' + esc(c.name) + '">' + yearHtml(c) + cadenceHtml(c) + detailsHtml(c) + othersHtml(c) + archiveHtml() + "</aside></div>" +
+      '<aside class="cd-side" aria-label="About ' + esc(c.name) + '">' + yearHtml(c) + cadenceHtml(c) + detailsHtml(c) + othersHtml(c) + leaveHtml() + "</aside></div>" +
       bar;
     Array.prototype.forEach.call(root.querySelectorAll("[data-w]"), function (el) { el.style.width = el.getAttribute("data-w") + "%"; });
     mountNext();
@@ -861,7 +888,7 @@
     root.removeAttribute("aria-busy");
     root.innerHTML = '<div class="empty empty-page"><div class="empty-ico">' + ico("user-x", 24) + "</div>" +
       '<h1 class="empty-title">That contact isn\'t here</h1>' +
-      '<p class="empty-text">It may have been merged into another contact, or the link may be wrong.</p>' +
+      '<p class="empty-text">It may have been merged into another contact or deleted for good, or the link may be wrong.</p>' +
       '<a class="btn btn-primary" href="/bd/contacts.html">Back to Contacts</a></div>';
   }
 
@@ -964,6 +991,26 @@
             });
           });
         }, fail);
+      });
+  }
+
+  function deleteForGood(btn) {
+    var c = S.c;
+    BD.dialog({ title: "Delete " + c.name + " for good?",
+      text: "Their calls, notes and call transcripts are erased too. This can't be undone.",
+      yes: "Delete for good", no: "Cancel", danger: true })
+      .then(function (yes) {
+        if (!yes) return null;
+        setBusy(btn, true);
+        var away = function () {
+          BD.store.set(DELETED_KEY, c.name, { session: true });
+          window.location.assign(BD.pageHref("/bd/contacts.html?company=", c.company && c.company.id));
+        };
+        return Api.del(Api.path("contacts", S.id)).then(away, function (e) {
+          if (e && e.status === 404) { away(); return; }       // already gone
+          setBusy(btn, false);
+          fail(e);
+        });
       });
   }
 
@@ -1383,6 +1430,7 @@
       case "edit": openEdit(btn, "details"); break;
       case "cadence": openEdit(btn, "cadence"); break;
       case "archive": archive(); break;
+      case "delete": deleteForGood(btn); break;
       case "restore": restore(btn); break;
       case "dup-clear": clearDuplicate(btn); break;
       case "entry-edit": editEntry(Number(btn.getAttribute("data-entry"))); break;
@@ -1450,6 +1498,8 @@
     S.seeScore = c.pick_owner === true;
     S.canManage = c.manage_entries === true;
     S.canWeek = c.week === true;
+    S.canDelete = c.delete_contact === true;
+    S.isAdmin = c.admin === true;
   }
 
   root = $("cd-root");

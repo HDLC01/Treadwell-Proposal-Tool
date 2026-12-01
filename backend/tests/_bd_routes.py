@@ -97,6 +97,7 @@ ROUTE_ROLES = {
     ("PATCH", "/api/bd/contacts/{id}"): _open("salesperson", "assistant", "manager"),    # manager: cadence only
     ("POST", "/api/bd/contacts/{id}/confirm"): _open("salesperson", "assistant"),
     ("POST", "/api/bd/contacts/{id}/archive"): _open("salesperson", "assistant"),
+    ("DELETE", "/api/bd/contacts/{id}"): _open("salesperson"),                           # the owner only (#853)
     ("POST", "/api/bd/contacts/{id}/merge"): _open("assistant"),                         # not built yet
     # BD accounts: the Contacts page's tabs, search and company moves (#810)
     ("GET", "/api/bd/contacts/accounts"): ANY,

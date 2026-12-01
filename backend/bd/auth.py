@@ -205,7 +205,19 @@ def can(user) -> dict:
         # Lists likely duplicate BD accounts, merges two into one, undoes a merge and keeps a pair
         # separate (#811, Q21, Q36): the Contacts page's account pairs under Possible duplicates.
         "merge_companies": a or role == "assistant",
+        # Deletes a contact for good (#853): an admin any contact, a salesperson only their own
+        # (may_delete_contact). The pages show the trash icon by this key, and then by the owner unless
+        # the person is an admin, so the icon is there exactly when the route would delete.
+        "delete_contact": a or role == "salesperson",
     }
+
+
+def may_delete_contact(user, owner_id) -> bool:
+    """DELETE /api/bd/contacts/{id} (#853): the salesperson who owns the contact, or any admin or the
+    super admin. A contact nobody owns is the admins' to delete."""
+    if is_admin(user):
+        return True
+    return bool(user) and user.get("role") == "salesperson" and owner_id is not None and owner_id == user.get("id")
 
 
 # ── who may change a BD login (Q29) ──────────────────────────────────────────────────────────

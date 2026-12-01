@@ -43,6 +43,13 @@
  * no Undo. To tidy's Duplicates card counts the pairs with the flagged people. ?filter=dupes is the
  * link to this view; no other chip is read from or written to the address.
  *
+ * DELETE FOR GOOD (#853). A trash icon beside a person's name in an opened account, for the person who
+ * owns them and for the admins (mayDelete). It asks first ("Delete <name> for good? Their calls, notes
+ * and call transcripts are erased too. This can't be undone.", Delete for good / Cancel); Cancel changes
+ * nothing. Delete takes the person off the row at once, then reads both tabs again. Archive, on the
+ * contact page, stays the choice that can be undone. A delete made on the contact page lands here and
+ * says so (DELETED_KEY).
+ *
  * WHAT A PERSON MAY DO COMES FROM can (bd/auth.py can()), never from a role name:
  *   import          Import (a workbook, BD's practice run first: BD.importWorkbook)
  *   admin_area      To tidy this Friday (possible duplicates, people to confirm, unknown calls, each
@@ -55,13 +62,16 @@
  *                   pairs in To tidy's Duplicates count (Q21, Q36: never a salesperson or the manager)
  *   week without pick_owner (a salesperson, working their own list): BD's chips and sorts for them,
  *                   All and Mine and no "Last live talk" sort (BD's "no overdue pile" rule)
+ *   delete_contact  the trash icon beside a person's name: an admin's on everyone, anyone else's only on
+ *                   the people they own (the route's own rule, bd/auth.py may_delete_contact)
  *
  * Routes (docs/bd/api-contract.md): GET /api/bd/contacts/accounts (both tabs, paged at 500),
  * GET /api/bd/contacts/search, POST /api/bd/contacts/accounts/{id}/move,
  * POST /api/bd/contacts/accounts/moves/{id}/undo, GET /api/bd/admin/unmatched-calls,
  * POST /api/bd/admin/unmatched-calls/{id}/dismiss, GET /api/bd/admin/imports, POST /api/bd/admin/import,
  * GET /api/bd/contacts/accounts/duplicates (paged at 500), POST /api/bd/contacts/accounts/{id}/merge,
- * POST /api/bd/contacts/accounts/merges/{id}/undo, POST /api/bd/contacts/accounts/duplicates/keep.
+ * POST /api/bd/contacts/accounts/merges/{id}/undo, POST /api/bd/contacts/accounts/duplicates/keep,
+ * DELETE /api/bd/contacts/{id}.
  * Dates are Central, from /api/bd/me's today (never the PC clock).
  */
 (function () {
@@ -79,6 +89,8 @@
   var PAGE = 500;
   var PAGE_ROWS = 25;             // the account rows a page of the list shows
   var TOP_BAR = 52;               // the tool's fixed top bar (auth.js #tw-topbar): the list's top hides under it
+  // The contact page's Delete for good lands here: the name it deleted, for one toast, then gone.
+  var DELETED_KEY = "bd_contact_deleted";
 
   var S = {
     can: {}, me: null, today: "", ownList: false,
@@ -402,6 +414,14 @@
     return out.length ? '<span class="ct-flags">' + out.join("") + "</span>" : "";
   }
 
+  /** The trash icon (#853): delete_contact, and then an admin on anyone, anyone else on their own people.
+   *  The server's rule (bd/auth.py may_delete_contact), so the icon is there exactly when it would work. */
+  function mayDelete(p) {
+    if (S.can.delete_contact !== true) return false;
+    if (S.can.admin === true) return true;
+    return !!(p.owner && p.owner.id != null && S.me && p.owner.id === S.me.id);
+  }
+
   function personHtml(p, tab, hit) {
     var href = BD.pageHref("/bd/contact.html?id=", p.id);
     var tel = BD.telHref(p);
@@ -413,7 +433,10 @@
       '<span class="who"><a class="who-name ct-p-name" href="' + esc(href) + '">' + esc(p.name) + "</a>" +
       (match ? '<span class="sr-only"> (matches your search)</span>' : "") +
       (p.title ? '<span class="who-sub">' + esc(p.title) + "</span>" : "") +
-      '<span class="who-sub ct-p-sub-phone">' + (phone ? esc(phone) : "No phone") + "</span></span></div>" +
+      '<span class="who-sub ct-p-sub-phone">' + (phone ? esc(phone) : "No phone") + "</span></span>" +
+      (mayDelete(p) ? '<button type="button" class="btn btn-icon btn-sm ct-p-del" id="ct-del-' + tab + "-" + esc(p.id) +
+        '" data-act="delete-person" aria-label="Delete ' + esc(p.name) + ' for good" title="Delete for good">' +
+        ico("trash", 16) + "</button>" : "") + "</div>" +
       '<div class="ct-p-phone">' + (tel ? '<a href="' + esc(tel) + '">' + esc(phone) + "</a>" : '<span class="ct-none">No phone</span>') + "</div>" +
       '<div class="ct-p-email">' + (mail ? '<a href="' + esc(mail) + '" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" : '<span class="ct-none">No email</span>') + "</div>" +
       '<div class="ct-p-status">' + BD.statusPill(p, null, false, true) + cadPill(p) + "</div>" +
@@ -681,6 +704,48 @@
    *  is on now. */
   function reload() {
     return Promise.all([loadLists(), loadDupes()]).then(function () { return S.q ? search(S.q, true) : render(); });
+  }
+
+  // ── delete a person for good (#853) ────────────────────────────────────────────────────────
+  /** Takes person `pid` off account `aid` of `tab` in the page's own copy: the row shows them gone at
+   *  once, and an account with nobody left on this tab leaves it. */
+  function dropPerson(tab, aid, pid) {
+    var a = account(tab, aid);
+    if (!a) return;
+    var before = (a.people || []).length;
+    a.people = (a.people || []).filter(function (p) { return String(p.id) !== String(pid); });
+    if (a.people.length < before) a.people_count = Math.max(0, (Number(a.people_count) || 0) - 1);
+    if (!a.people_count) S.lists[tab] = S.lists[tab].filter(function (x) { return x !== a; });
+  }
+
+  function deletePerson(btn) {
+    var row = btn.closest(".ct-acct"), el = btn.closest(".ct-person");
+    var tab = row && row.getAttribute("data-tab");
+    var a = row && account(tab, row.getAttribute("data-acct"));
+    var id = el && el.getAttribute("data-contact");
+    var p = a && (a.people || []).filter(function (x) { return String(x.id) === String(id); })[0];
+    if (!p) return;
+    BD.dialog({ title: "Delete " + p.name + " for good?",
+      text: "Their calls, notes and call transcripts are erased too. This can't be undone.",
+      yes: "Delete for good", no: "Cancel", danger: true }).then(function (yes) {
+      if (!yes) return;
+      BD.setBusy(btn, true);
+      var gone = function () {
+        dropPerson(tab, a.id, p.id);
+        render();
+        var here = "ct-a-" + tab + "-" + a.id;
+        focusId($(here) ? here : "ct-tab-" + tab);
+        BD.toast(p.name + " was deleted for good.", { kind: "ok" });
+        // Then both tabs again, for the account's owner and last live talk without them.
+        return reload().then(function () { focusId($(here) ? here : "ct-tab-" + S.tab); }, function () { return null; });
+      };
+      Api.del(Api.path("contacts", p.id)).then(gone, function (e) {
+        if (e && e.status === 404) return gone();              // somebody else deleted them first
+        BD.setBusy(btn, false);
+        BD.toast(errText(e), { kind: "error" });
+        return null;
+      });
+    });
   }
 
   function move(btn) {
@@ -1125,6 +1190,7 @@
         var act = t.closest("[data-act]");
         if (act && act.getAttribute("data-act") === "clear-search") clearSearch();
         else if (act && act.getAttribute("data-act") === "show-all") pickChip("all");
+        else if (act && act.getAttribute("data-act") === "delete-person") deletePerson(act);
       });
       // A right-click on a company row opens its "..." menu (for whoever has one; else the browser's).
       list.addEventListener("contextmenu", function (e) {
@@ -1197,6 +1263,14 @@
     return "ct-a-" + t + "-" + id;
   }
 
+  /** The contact page deleted someone for good and came here: say so once. */
+  function sayDeleted() {
+    var name = BD.store.get(DELETED_KEY, { session: true });
+    if (typeof name !== "string" || !name) return;
+    BD.store.del(DELETED_KEY, { session: true });
+    BD.toast(name + " was deleted for good.", { kind: "ok" });
+  }
+
   /** The page of the list shown now that holds account `id`, or 0 when it is not in it. */
   function pageOf(id) {
     var at = shown().map(function (a) { return String(a.id); }).indexOf(String(id));
@@ -1226,6 +1300,7 @@
     var company = BD.qs("company");
     wire();
     return Promise.all([loadLists(), loadExtras(), loadDupes()]).then(function () {
+      sayDeleted();
       var target = company ? openCompany(company) : null;
       if (S.q) {
         return search(S.q).then(function () {

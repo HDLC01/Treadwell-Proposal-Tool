@@ -762,7 +762,7 @@ BD route serves that path with another method.
   "user": { "id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": true, "last_seen_at": "2026-11-04T08:12:00-06:00" },
   "can": { "send": true, "analytics": false, "admin": false, "admin_area": false, "import": true, "run_batch": false, "week": true, "pick_owner": false,
            "add_contact": true, "edit_contact": true, "clear_duplicate": false, "cadence": true, "manage_entries": false,
-           "manage_admins": false, "move_company": true, "merge_companies": false },
+           "manage_admins": false, "move_company": true, "merge_companies": false, "delete_contact": true },
   "today": "2026-11-04",
   "timezone": "America/Chicago"
 }
@@ -770,13 +770,13 @@ BD route serves that path with another method.
 
 `can` per BD role:
 
-| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | |
-| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes |
-| manager | | yes | | | | | yes | yes | | | | yes | | | yes | |
-| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes |
-| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies | delete_contact |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | | yes |
+| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes | |
+| manager | | yes | | | | | yes | yes | | | | yes | | | yes | | |
+| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes | yes |
+| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 
 `pick_owner`: may look at any salesperson's week (`GET /api/bd/week?owner=`); This Week shows the
 "Whose week?" picker. A salesperson sees only their own week. This Week and the contact page show
@@ -797,6 +797,11 @@ against its route, person by person):
   `edit_contact` (the manager) gets the cadence sheet alone.
 - `manage_entries`: `DELETE /api/bd/interactions/{id}`, and `PATCH` of an entry somebody else logged.
   Each logged entry's Delete, and its Edit when it is not this person's own.
+- `delete_contact`: `DELETE /api/bd/contacts/{id}` (#853), with the owner rule: an admin (`admin`)
+  deletes any contact, anyone else only a contact they own (`owner.id` is `user.id`). The Contacts page
+  shows the trash icon beside a person's name, and the contact page shows **Delete for good** next to
+  Archive, exactly when both hold (tests/test_bd_contact_delete.py checks the rule against the route,
+  person by person).
 
 BD's Admin page (#809) reads `admin` (People, the Friday list, goals, pick lists, the phone status),
 `admin_area` (the page itself, BD's page gate, and the unmatched calls), `import` (the workbook import and
@@ -1055,6 +1060,28 @@ characters: 400 `"Keep this to 200 characters or fewer."`) or `restored` event i
 
 ```json
 { "ok": true, "contact": { "id": 21, "archived_at": "2026-11-04T10:30:00-06:00" } }
+```
+
+#### `DELETE /api/bd/contacts/{id}` (salesperson; only the contact's owner, or an admin)
+
+**Delete for good** (#853): the contact and everything that belongs only to them go, in one
+transaction: their logged calls and notes (a recorded call's transcript and its summary bookkeeping
+with them), their AI and usual-rule suggestions, their tasks on any week's list, their call intents,
+missed-call drafts and timeline events, and an unknown call that was attached to one of their calls.
+Anyone flagged as their possible duplicate loses the flag. The company stays, even with nobody left,
+and its other people are untouched; its people count and last live talk are worked out from the
+people who are left. An upload's integration event stays, no longer pointing at a call (it holds no
+word of the call). One audit row is logged, kind `contact_deleted`, with no contact: detail
+`"<who> deleted <name> (<company>) on <Mon D, YYYY>"` (the Central date) and data
+`{ "contact_id", "company_id" }`. Nothing else about the person is kept, and nothing is logged with their
+name. Archive stays the reversible choice.
+
+A salesperson who does not own the contact (or a contact with no owner) is 403
+`"You can delete only your own contacts."`; the assistant and the manager are 403 at the door. An
+unknown contact, or one already deleted, is 404 `"That contact does not exist."`.
+
+```json
+{ "ok": true, "deleted": 21 }
 ```
 
 ### BD accounts (#810)
