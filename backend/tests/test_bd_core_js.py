@@ -448,6 +448,13 @@ RANK_CONTACTS = [
 ]
 
 
+# bdSplit(room, settings new, settings follow-ups) -> [new, follow-ups]: the BD room shared in the
+# settings' proportion, the new side rounded up (#859)
+BD_SPLIT_CASES = [(10, 5, 5), (9, 5, 5), (8, 5, 5), (5, 5, 5), (1, 5, 5), (0, 5, 5), (7, 6, 4), (7, 4, 6),
+                  (7, 10, 0), (7, 0, 10), (3, 3, 2), (4, 0, 0), (-1, 5, 5)]
+BD_SPLIT_WANT = [[5, 5], [5, 4], [4, 4], [3, 2], [1, 0], [0, 0], [5, 2], [3, 4], [7, 0], [0, 7], [2, 1], [0, 0], [0, 0]]
+
+
 def pick_mix(n_maintenance, n_new, n_follow):
     """Due maintenance contacts 100.., BD 'new' 1.., BD follow-ups 300.. (ids ascending)."""
     return ([mdue(100 + i, "2026-10-%02d" % (1 + i % 20)) for i in range(n_maintenance)] +
@@ -564,14 +571,19 @@ def build_cases():
         cases.append({"id": "reason:" + cid, "fn": "maintenanceDueReason", "args": [c, today]})
     cases.append({"id": "rank:maintenance_first", "fn": "rankContacts", "args": [RANK_CONTACTS, None, [], TODAY]})
     cases.append({"id": "rank:skips_open_tasks", "fn": "rankContacts", "args": [RANK_CONTACTS, None, [3, 7, 1], TODAY]})
-    for n in (0, 3, 12):
+    for n in (0, 1, 2, 3, 5, 6, 12):
         cases.append({"id": "pickm:%d" % n, "fn": "pickWeekly", "args": [pick_mix(n, 8, 8), None, [], TODAY]})
+    cases.append({"id": "pickm:too_few", "fn": "pickWeekly", "args": [pick_mix(1, 2, 3), None, [], TODAY]})
+    for room, n_new, n_follow in BD_SPLIT_CASES:
+        cases.append({"id": "split:%d:%d:%d" % (room, n_new, n_follow), "fn": "bdSplit", "args": [room, n_new, n_follow]})
     cases.append({"id": "pickm:short_bd_side", "fn": "pickWeekly", "args": [pick_mix(4, 2, 10), None, [], TODAY]})
     cases.append({"id": "pickm:custom_split", "fn": "pickWeekly", "args": [pick_mix(2, 8, 8), None, [], TODAY, 3, 2]})
     cases.append({"id": "pickm:only_maintenance", "fn": "pickWeekly", "args": [pick_mix(3, 0, 0), None, [], TODAY]})
     cases.append({"id": "pickm:only_not_due", "fn": "pickWeekly", "args": [[mwait(1), mwait(2)], None, [], TODAY]})
     cases.append({"id": "pickm:open_task_skipped", "fn": "pickWeekly", "args": [pick_mix(3, 2, 2), None, [100, 1], TODAY]})
     cases.append({"id": "pickm:from_interactions", "fn": "pickWeekly", "args": [
+        MAINT_FROM_INTERACTIONS, MAINT_INTERACTIONS, [], TODAY]})
+    cases.append({"id": "rankm:from_interactions", "fn": "rankContacts", "args": [
         MAINT_FROM_INTERACTIONS, MAINT_INTERACTIONS, [], TODAY]})
     cases.append({"id": "pickm:next_heads_with_maintenance", "fn": "pickNext", "args": [
         pick_mix(2, 8, 8), None, [], TODAY, 10]})
@@ -613,7 +625,8 @@ def test_file_creates_only_window_bdcore(harness):
 
 @pytest.mark.parametrize("name", ["pace", "weeklyProgress", "freqOf", "touchesNeeded", "cadenceStatus", "fallbackNextAction",
                                   "scoreContact", "pickWeekly", "pickNext", "deriveContact", "nextDueDate",
-                                  "taskKind", "rankContacts", "maintenanceDueReason", "tieHash", "tieKey"])
+                                  "taskKind", "rankContacts", "maintenanceDueReason", "tieHash", "tieKey",
+                                  "bdSplit"])
 def test_public_rules_are_exported(harness, name):
     assert name in harness["exports"]
     assert name in harness["lifted"]
@@ -814,16 +827,38 @@ def test_the_reason_chip_is_the_top_two_reasons(harness):
     assert by_id[9]["reason"] == "Follow-up was due Tue, Oct 20. Never contacted."
 
 
-@pytest.mark.parametrize("n_maintenance", [0, 3, 12])
-def test_pick_weekly_maintenance_first_then_five_and_five(harness, n_maintenance):
+# (due maintenance, then maintenance, new, follow-ups picked) with 8 new and 8 follow-ups to pick from (#859)
+CAP_WANT = [(0, (0, 5, 5)), (1, (1, 5, 4)), (2, (2, 4, 4)), (3, (3, 4, 3)), (5, (3, 4, 3)), (6, (3, 4, 3)),
+            (12, (3, 4, 3))]
+
+
+@pytest.mark.parametrize("n_maintenance, want", CAP_WANT, ids=[str(c[0]) for c in CAP_WANT])
+def test_pick_weekly_is_at_most_ten_up_to_three_maintenance_then_bd(harness, n_maintenance, want):
     tasks = result(harness, "pickm:%d" % n_maintenance)
     kinds = [t["kind"] for t in tasks]
-    assert kinds[:n_maintenance] == ["maintenance"] * n_maintenance
-    bd = tasks[n_maintenance:]
-    assert [t["kind"] for t in bd].count("new") == 5 and [t["kind"] for t in bd].count("followup") == 5
-    assert len(tasks) == n_maintenance + 10, "more than 10 due makes the batch longer, never the BD part shorter"
-    scores = [t["score"] for t in bd]
+    m = want[0]
+    assert (kinds.count("maintenance"), kinds.count("new"), kinds.count("followup")) == want
+    assert len(tasks) == 10, "never more than 10 rows, and 10 whenever enough are left"
+    assert kinds[:m] == ["maintenance"] * m
+    # the most overdue come first; the ones held back are the least overdue (they wait a week)
+    assert ids_of(tasks)[:m] == ids_of(result(harness, "pickm:12"))[:m]
+    scores = [t["score"] for t in tasks[m:]]
     assert scores == sorted(scores, reverse=True), "the BD picks are best-first"
+
+
+def test_pick_weekly_with_too_few_is_simply_shorter(harness):
+    kinds = [t["kind"] for t in result(harness, "pickm:too_few")]
+    assert kinds == ["maintenance", "new", "new", "followup", "followup", "followup"]
+
+
+def test_bd_split_shares_the_room_new_rounded_up(harness):
+    for case, want in zip(BD_SPLIT_CASES, BD_SPLIT_WANT):
+        assert result(harness, "split:%d:%d:%d" % case) == want, case
+
+
+def test_the_maintenance_cap_is_three_in_both_copies(harness):
+    from bd import weekly
+    assert harness["const_values"]["MAX_MAINTENANCE"] == weekly.MAX_MAINTENANCE == 3
 
 
 def test_pick_weekly_orders_maintenance_by_due_date_then_id(harness):
@@ -832,16 +867,17 @@ def test_pick_weekly_orders_maintenance_by_due_date_then_id(harness):
     assert dates == sorted(dates)
 
 
-def test_pick_weekly_bd_split_ignores_the_maintenance_count(harness):
+def test_pick_weekly_fills_a_short_bd_side_from_the_other(harness):
     tasks = result(harness, "pickm:short_bd_side")
     kinds = [t["kind"] for t in tasks]
-    assert kinds.count("maintenance") == 4
-    assert kinds.count("new") == 2 and kinds.count("followup") == 8, "the short side is filled from the other"
+    assert kinds.count("maintenance") == 3, "4 due, 3 a week"
+    assert kinds.count("new") == 2 and kinds.count("followup") == 5, "the short side is filled from the other"
 
 
-def test_pick_weekly_custom_split_applies_to_bd_only(harness):
+def test_pick_weekly_custom_split_shares_what_maintenance_leaves(harness):
+    """3 + 2 is a week of 5: 2 maintenance leave 3, shared 3 : 2 with new rounded up."""
     kinds = [t["kind"] for t in result(harness, "pickm:custom_split")]
-    assert kinds.count("maintenance") == 2 and kinds.count("new") == 3 and kinds.count("followup") == 2
+    assert kinds.count("maintenance") == 2 and kinds.count("new") == 2 and kinds.count("followup") == 1
 
 
 def test_pick_weekly_with_only_maintenance_due(harness):
@@ -859,37 +895,41 @@ def test_pick_weekly_skips_a_maintenance_contact_already_in_a_batch(harness):
 
 
 def test_pick_weekly_derives_the_due_clock_from_the_interactions(harness):
-    tasks = result(harness, "pickm:from_interactions")
+    ranked = result(harness, "rankm:from_interactions")
     # never followed up (1, and 5: a note is not a follow-up), 6 (its email is dated tomorrow: not one
     # yet), then Sep 29 (2), then due today (3); BD last. 4 emailed on Oct 1: not due.
-    assert ids_of(tasks) == [1, 5, 6, 2, 3, 7]
-    assert [t["kind"] for t in tasks] == ["maintenance"] * 5 + ["new"]
-    assert [t["reasons"][0] for t in tasks[:5]] == ["No follow-up logged yet"] * 3 + [
+    assert [r["contact"]["id"] for r in ranked] == [1, 5, 6, 2, 3, 7]
+    assert [r["kind"] for r in ranked] == ["maintenance"] * 5 + ["new"]
+    assert [r["reasons"][0] for r in ranked[:5]] == ["No follow-up logged yet"] * 3 + [
         "Follow-up was due Tue, Sep 29", "Follow-up due today"]
+    # the week takes the 3 most overdue; 2 and 3 wait for a later week
+    tasks = result(harness, "pickm:from_interactions")
+    assert ids_of(tasks) == [1, 5, 6, 7]
+    assert [t["kind"] for t in tasks] == ["maintenance"] * 3 + ["new"]
 
 
-def test_pick_next_heads_with_the_due_maintenance_contacts(harness):
+def test_pick_next_never_adds_a_maintenance_follow_up(harness):
     tasks = result(harness, "pickm:next_heads_with_maintenance")
-    assert [t["kind"] for t in tasks[:2]] == ["maintenance", "maintenance"]
     assert len(tasks) == 10
-    assert "maintenance" not in [t["kind"] for t in tasks[2:]]
-    bd = [t["score"] for t in tasks[2:]]
+    assert "maintenance" not in [t["kind"] for t in tasks]
+    bd = [t["score"] for t in tasks]
     assert bd == sorted(bd, reverse=True)
 
 
 def test_pick_next_skips_anyone_already_on_this_weeks_list(harness):
     ids = ids_of(result(harness, "pickm:next_skips_what_is_on_the_list"))
     assert not {100, 2, 300} & set(ids)
-    assert ids[:2] == [101, 102], "the remaining due maintenance contacts still lead"
+    assert not {101, 102} & set(ids), "the due maintenance contacts are not Give Me 10 More's"
+    assert len(ids) == 6
 
 
-def test_pick_next_takes_the_top_n_even_when_all_are_maintenance(harness):
+def test_pick_next_takes_the_top_n_bd_however_many_are_due(harness):
     tasks = result(harness, "pickm:next_more_maintenance_than_n")
-    assert [t["kind"] for t in tasks] == ["maintenance"] * 3
+    assert [t["kind"] for t in tasks] == ["new"] * 3
 
 
 def test_pick_next_derives_the_due_clock_from_the_interactions(harness):
-    assert ids_of(result(harness, "pickm:next_from_interactions")) == [1, 5, 6, 2, 3, 7]
+    assert ids_of(result(harness, "pickm:next_from_interactions")) == [7]
 
 
 # ── ties: random, the same all week ─────────────────────────────────────────────────────────

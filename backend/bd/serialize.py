@@ -268,17 +268,18 @@ def account(row: Row, category: str, owner: dict | None, other_owners: int, peop
     }
 
 
-def account_move(move_id: Any, company_row: Row, to: str, people: int, calls_off: int, pinned: int,
+def account_move(move_id: Any, company_row: Row, to: str, people: int, calls_off: int, due: int,
                  at: Any, undo_seconds: int) -> dict:
     """What a company move answers: its id (for Undo), the company, where it went, how many people,
-    how many calls came off this week's lists, how many follow-ups were pinned, and until when Undo works."""
+    how many calls came off this week's lists, how many follow-ups are due and will come up on a
+    Friday list (#859: nothing is added mid-week), and until when Undo works."""
     return {
         "id": move_id,
         "company": company_ref(company_row["id"], company_row["name"]),
         "to": to,
         "people": int(people),
         "calls_off": int(calls_off),
-        "pinned": int(pinned),
+        "due": int(due),
         "undo_until": ts(at + _dt.timedelta(seconds=int(undo_seconds))),
     }
 

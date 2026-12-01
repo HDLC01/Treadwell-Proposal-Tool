@@ -37,14 +37,19 @@
  * logs on them; logging with anyone there closes the row). "Not the right person" is per person (its
  * contact_id goes to the row's task); Done, Not this week and Reopen act on the whole row (any task id
  * of a row does). Next up is the first open row, drawn as a card, with the others there under it.
- * "N of 10 done", the dots and the bar count the live Friday batch's rows (section "ten").
+ * "N of 10 done", the dots and the bar count the live Friday batch's rows (section "ten"), every
+ * one of them, maintenance rows included.
  *
- * Maintenance follow-ups (cadence rules, 2026-11-10): a maintenance contact whose follow-up is due
- * is pinned at the TOP of the owner's list (task kind "maintenance"), one row per company (section
- * "due"). It is not one of the 10: a separate "Due now: N maintenance account(s)" line counts the
- * open "Due now" rows, companies (WeekView due_count). The first one is Next up; the rest sit in a
- * "Due now" group above "Rest of your 10". It cannot be taken off by hand: no "Not this week" and no
- * "Done, nothing to log" (the server answers 409 for both), no Undo on a done one; a logged call,
+ * Maintenance follow-ups (cadence rules, 2026-11-10; inside the 10 since #859): a maintenance contact
+ * whose follow-up is due is pinned at the TOP of the owner's list (task kind "maintenance"), one row
+ * per company, light green. The week's build puts up to 3 of them INSIDE the 10 (section "ten"): they
+ * count in "N of 10 done" and have their own "Maintenance" group of dots, first. A follow-up pinned on
+ * a list of its own (a company move made one before 2026-12-02; nothing makes one now, #859) is
+ * outside the 10 (section "due"). Either way the "Due now: N maintenance account(s)" line counts the open maintenance rows,
+ * companies (WeekView due_count). The first one is Next up; the rest sit in a "Due now" group at the
+ * top, above "Rest of your 10", which then holds the BD rows only. It cannot be taken off by hand:
+ * no "Not this week" and no "Done, nothing to log" (the server answers 409 for both), no Undo on a
+ * done one; a logged call,
  * meeting, email or text for each person due there clears it and moves it to Done.
  *
  * The maintenance banner (#wk-due-banner, under the page header, above the progress card): while the
@@ -180,16 +185,17 @@
     return b;
   }
 
-  /** The live Friday batch's rows (section "ten": the latest Friday batch, without its "Due now"
-   *  rows; a batch a forced re-run replaced is still listed, not counted). The "did I do my 10?"
-   *  headline counts only these, companies (WeekView done_count/total). */
+  /** The live Friday batch's rows (section "ten": the latest Friday batch, its maintenance rows
+   *  included since #859; a batch a forced re-run replaced is still listed, not counted). The "did I
+   *  do my 10?" headline counts only these, companies (WeekView done_count/total). */
   function fridayRows() {
     return rowsOf(S.week).filter(function (r) { return r.section === "ten"; });
   }
 
   /** The "N more (to get ahead)" lists: Give Me 10 More's lists, each holding a BD row. A list the
-   *  server made only to pin a maintenance follow-up (a company made a maintenance account, #810) is
-   *  not one: its pin is under "Due now", and it would read "0 more". */
+   *  server made only to pin a maintenance follow-up (a company made a maintenance account, #810,
+   *  until #859 stopped it on 2026-12-02; such lists already made stay) is not one: its pin is under
+   *  "Due now", and it would read "0 more". */
   function extraBatches() {
     var rows = rowsOf(S.week);
     return batches().filter(function (b) {
@@ -198,7 +204,7 @@
   }
 
   function isOpen(r) { return r.status === "open"; }
-  /** A "Due now" row: maintenance follow-ups, pinned above the 10. */
+  /** A "Due now" row: maintenance follow-ups, pinned at the top (inside the 10 or on a pin's own list). */
   function isMaint(r) { return r.section === "due" || r.kind === "maintenance"; }
 
   /** "Due now": the open "Due now" rows, companies. The server's WeekView due_count when it sent
@@ -231,7 +237,8 @@
     return {
       rows: rows, fri: fri, openFri: openFri, openExtra: openExtra, extras: extras, next: next,
       maint: maint, due: maint.filter(function (r) { return r !== next; }),
-      rest: openFri.filter(function (r) { return r !== next; }),
+      // The 10's own maintenance rows are drawn under "Due now", never again here.
+      rest: openFri.filter(function (r) { return r !== next && !isMaint(r); }),
       done: done, off: off, friDone: friDone, friOff: friOff,
     };
   }
@@ -602,8 +609,10 @@
       weekZone = '<div class="wk-week"><p class="wk-zone-label hide-phone">This week</p>' +
         '<p class="wk-count" id="week-count">No list yet</p>' + dueLine + "</div>";
     } else {
-      var news = fri.filter(function (r) { return r.kind === "new"; });
-      var follows = fri.filter(function (r) { return r.kind !== "new"; });
+      // One group of dots per kind: the 10's maintenance rows first (#859), then new, then follow-ups.
+      var maints = fri.filter(isMaint);
+      var news = fri.filter(function (r) { return !isMaint(r) && r.kind === "new"; });
+      var follows = fri.filter(function (r) { return !isMaint(r) && r.kind !== "new"; });
       var group = function (list, label) {
         if (!list.length) return "";
         var d = list.filter(function (t) { return t.status === "done"; }).length;
@@ -622,14 +631,16 @@
       var count = all
         ? '<p class="wk-count is-all" id="week-count">' + esc("All " + total + " done") + "</p>"
         : '<p class="wk-count" id="week-count"><span class="wk-count-n">' + done + '</span> <span class="wk-count-of">of ' + total + "</span> done</p>";
+      var md = maints.filter(function (t) { return t.status === "done"; }).length;
       var nd = news.filter(function (t) { return t.status === "done"; }).length;
       var fd = follows.filter(function (t) { return t.status === "done"; }).length;
       var m = w.weekly_meetings || {};
       weekZone = '<div class="wk-week"><p class="wk-zone-label hide-phone">This week</p>' +
         '<div class="wk-week-line">' + count +
-        '<div class="dots wk-dots" role="img" aria-label="' + esc(done + " of " + total + " done: " + nd + " of " + news.length +
+        '<div class="dots wk-dots" role="img" aria-label="' + esc(done + " of " + total + " done: " +
+          (maints.length ? md + " of " + maints.length + " maintenance, " : "") + nd + " of " + news.length +
           " new, " + fd + " of " + follows.length + " follow-ups") + '">' +
-        group(news, "New") + group(follows, "Follow-ups") + "</div></div>" + dueLine +
+        group(maints, "Maintenance") + group(news, "New") + group(follows, "Follow-ups") + "</div></div>" + dueLine +
         // The goal is the weekly meetings goal, so the count beside it is meetings (weekly_meetings.count).
         (m.goal ? '<p class="wk-live hide-phone">' + esc("Meetings this week: " + (Number(m.count) || 0) + " of " + m.goal) + "</p>" : "") +
         "</div>";
@@ -890,7 +901,7 @@
     return '<section class="wk-next-sec" id="wk-next" aria-label="This week"><div class="card wk-end' + (st === "alldone" ? " is-all" : "") + '">' + h + "</div></section>";
   }
 
-  /** "Due now": the other open maintenance companies, from any batch of the week, above the 10. */
+  /** "Due now": the other open maintenance companies, from any batch of the week, at the top. */
   function dueHTML(p) {
     if (!p.due.length) return "";
     return '<section class="section wk-due" id="wk-due" aria-labelledby="wk-due-h">' +

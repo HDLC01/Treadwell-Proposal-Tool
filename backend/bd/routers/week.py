@@ -19,7 +19,7 @@ checks run in its order:
                            any list (the contract names no task owner here; review finding C5)
 
 ONE ROW PER COMPANY (#828). The week's tasks are shown as company rows (WeekView `rows`): the tasks of
-one owner's week at one company (the contact's company now) in one place, which is the "Due now"
+one owner's week at one company (the contact's company now) in one place, which is the maintenance
 group for `maintenance` tasks (any batch) and the batch for the others. A row built after #828 holds
 one task (a due maintenance company: one per due person); a week built before it can hold two people
 at one company, and is shown as one row all the same. The task buttons act on the WHOLE row of the
@@ -27,10 +27,16 @@ task named in the path: done, "Not this week" and Reopen change every task of th
 status is company_facts.row_status of its tasks. "Not the right person" marks one person (body
 `contact_id`, default the task's) and keeps the row open while someone else on it can be called.
 
-`done_count` / `total` are the LIVE Friday batch's BUSINESS-DEVELOPMENT ROWS only (the "did I do
-my 10?" headline: the latest Friday batch of the week, without its `maintenance` tasks; one a
-forced re-run replaced is still listed but no longer counted); a "Give Me 10 More" batch never
-moves them. `due_count` is the number of OPEN "Due now" rows, one per company ("Due now: N"). A
+THE 10 HOLDS MAINTENANCE (#859). The week's build puts up to 3 due maintenance rows inside the 10
+(bd/weekly.py pick_weekly), so a maintenance row on the live Friday batch is section "ten" like any
+row of the 10; a maintenance row on any other list is section "due", outside the 10. Since
+2026-12-02 nothing puts one there (a company made a maintenance account mid-week waits for the next
+Friday batch); the section stays for the small pin-only lists such a move made before then.
+
+`done_count` / `total` are EVERY ROW of the LIVE Friday batch, maintenance included (the "did I do
+my 10?" headline: the latest Friday batch of the week; one a forced re-run replaced is still listed
+but no longer counted); a "Give Me 10 More" batch never moves them. `due_count` is the number of
+OPEN maintenance rows, in the 10 or not, one per company ("Due now: N"). A
 maintenance row with a person still due cannot be snoozed or marked done by hand (409): it leaves
 the list when a call, meeting, email or text is logged and nobody on it is due any more; a stale one
 can be taken off like any row. Every date is Central (bd_today(), bd_now()).
@@ -83,38 +89,44 @@ def _refuse_if_pinned(conn, row) -> None:
 
 
 def friday_counts(conn, owner_id, week_start) -> dict:
-    """{"done_count", "total"} of the owner's live Friday batch that week, in COMPANY ROWS (#828), its
-    business-development tasks only (kind <> 'maintenance': the pinned maintenance follow-ups are not
-    part of the 10) (BDCore.weeklyProgress over the rows; api.js fridayTasks: the latest one, which is
-    the one a forced re-run has not replaced)."""
+    """{"done_count", "total"} of the owner's live Friday batch that week, in COMPANY ROWS (#828), every
+    row of it, its maintenance rows included (#859: they are inside the 10) (BDCore.weeklyProgress over
+    the rows; api.js fridayTasks: the latest one, which is the one a forced re-run has not replaced)."""
     rows = conn.execute(
         "select t.kind, t.batch_id, t.status, c.company_id from tasks t join task_batches b on b.id = t.batch_id"
         " join contacts c on c.id = t.contact_id"
         " where b.owner_id = %s and b.week_start = %s and b.kind = 'friday' and b.replaced_at is null"
-        " and t.kind <> 'maintenance' order by t.id",
+        " order by t.id",
         (owner_id, week_start)).fetchall()
     groups: dict = {}
     for r in rows:
-        groups.setdefault(_row_key(r["kind"], r["batch_id"], r["company_id"]), []).append(r["status"])
-    p = pacemod.weekly_progress([{"status": company_facts.row_status(s)} for s in groups.values()])
+        groups.setdefault(_row_key(r["kind"], r["batch_id"], r["company_id"]), []).append(r)
+    p = pacemod.weekly_progress([{"status": company_facts.row_status((t["status"] for t in g),
+                                                                    due=g[0]["kind"] == "maintenance")}
+                                 for g in groups.values()])
     return {"done_count": p["done"], "total": p["total"]}
 
 
 # ── company rows (#828) ──────────────────────────────────────────────────────────────────────
 def _row_key(kind, batch_id, company_id) -> tuple:
-    """THE ROW: which row a task is on. The "Due now" group for a maintenance task, else its batch;
+    """THE ROW: which row a task is on. The maintenance group for a maintenance task, else its batch;
     then its company (its person's company now). week_rows and friday_counts group by it, _row_tasks
     finds the same tasks in SQL. (Logging a call closes more than one row on purpose: every open BD
     row at the company this week, interactions_service.close_current_task.)"""
     return ("due", company_id) if kind == "maintenance" else (batch_id, company_id)
 
 
-def _section(task, live, batch_kinds) -> str:
-    """due ("Due now") | ten (the live Friday 10) | more (Give Me 10 More) | replaced (an old Friday)."""
+def _section(row, live, batch_kinds) -> str:
+    """ten (the live Friday 10, its maintenance rows included, #859) | due (a maintenance row on any
+    other list: "Due now", outside the 10) | more (Give Me 10 More) | replaced (an old Friday).
+    A maintenance row groups its company's tasks of every batch of the week, so it is in the 10 when
+    ANY of them is on the live batch: after a forced re-run its first task is on the replaced batch
+    (#859 review), and friday_counts still counts the row."""
+    if any(t["batch_id"] == live for t in row):
+        return "ten"
+    task = row[0]
     if task["kind"] == "maintenance":
         return "due"
-    if task["batch_id"] == live:
-        return "ten"
     return "more" if batch_kinds.get(task["batch_id"]) == "ten_more" else "replaced"
 
 
@@ -165,7 +177,7 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
         # Someone marked not the right person on this row goes last (a stable sort): the row's first
         # person, whom its Call and Next up's Call dial, is someone who may still be the right one.
         persons.sort(key=lambda x: x["not_right_person"])
-        out.append(serialize.week_row(_section(row[0], live, kinds), row,
+        out.append(serialize.week_row(_section(row, live, kinds), row,
                                       company_facts.row_status((t["status"] for t in row), due=place == "due"),
                                       row[0]["contact"]["company"], facts.get(company_id), persons))
     return out
@@ -194,12 +206,12 @@ def week_view(conn, owner: dict, week_start: _dt.date) -> dict:
         (owner["id"], week_start)).fetchall()]
     tasks = serialize.fetch_tasks(conn, sql.SQL("b.owner_id = %s and b.week_start = %s"),
                                   (owner["id"], week_start), "batch", serialize.MAX_LIMIT)
-    # One row per company (#828). The headline counts the live Friday batch's BD rows only: the
-    # latest batch (a forced re-run's replaced one is still listed, not counted), without the pinned
-    # maintenance follow-ups. "Due now": the open maintenance rows, one per company, any batch.
+    # One row per company (#828). The headline counts every row of the live Friday batch, its
+    # maintenance rows included (#859): the latest batch (a forced re-run's replaced one is still
+    # listed, not counted). "Due now": the open maintenance rows, one per company, any batch.
     rows = week_rows(conn, owner["id"], tasks, batches)
     progress = pacemod.weekly_progress([r for r in rows if r["section"] == "ten"])
-    due_count = sum(1 for r in rows if r["section"] == "due" and r["status"] == "open")
+    due_count = sum(1 for r in rows if r["kind"] == "maintenance" and r["status"] == "open")
 
     settings = appsettings.load(conn)
     system = list(settings.get("system_lead_sources") or ["DSBC Sales", "Website Lead"])

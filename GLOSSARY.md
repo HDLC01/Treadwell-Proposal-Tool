@@ -254,7 +254,7 @@ Erasing a BD contact, for example a duplicate person at a company, with everythi
 _Avoid_: Archive (that keeps the history and can be undone), remove, trash
 
 **Maintenance account**:
-A company Treadwell already works for, kept in touch with a follow-up every 120 days instead of the weekly BD calls. A whole BD account becomes one, or goes back, with every person at it. The code and its event log call this a company move (company_moved, move_company), the database table's word; a company move moves a BD account.
+A company Treadwell already works for, kept in touch with a follow-up every 120 days instead of the weekly BD calls. A whole BD account becomes one, or goes back, with every person at it. Made one mid-week, it adds nothing to This Week: its due follow-ups come up on a later Friday's Weekly 10, within the three maintenance rows, most overdue first. The code and its event log call this a company move (company_moved, move_company), the database table's word; a company move moves a BD account.
 _Avoid_: maintenance contact (that is one person at it), customer
 
 **This Week**:
@@ -282,11 +282,11 @@ The one person at an account a salesperson has starred as the one to reach first
 _Avoid_: Main contact, primary contact, key contact (that is the importance level)
 
 **Give Me 10 More**:
-The This Week button that adds up to ten more companies, the next by score in the same order as the Weekly 10 (ties in that week's random order), to this week's list, after the Weekly 10. It never changes "N of 10 done", and it never adds a company already on this week's lists in any state, or one where anyone was tried in the last 3 days. A company made a Maintenance account can also leave a small list of the same kind on This Week holding only pinned maintenance follow-ups; that list is not a Give Me 10 More, and its follow-ups show under "Due now".
+The This Week button that adds up to ten more companies, the next by score in the same order as the Weekly 10 (ties in that week's random order), to this week's list, after the Weekly 10. It never changes "N of 10 done", and it never adds a company already on this week's lists in any state, one where anyone was tried in the last 3 days, or a Maintenance follow-up (those wait for a later Weekly 10).
 _Avoid_: Extra 10, ten more, refill
 
 **Maintenance follow-up**:
-A task on This Week for one person at a Maintenance account whose follow-up is due. The follow-ups of one company are one row, shown in light green, and at most three maintenance rows go into a Weekly 10, most overdue first; the others wait for a later week in the same order. Each stays until a call, meeting, email or text is logged for that person, and the row stays while anyone on it is still due.
+A task on This Week for one person at a Maintenance account whose follow-up is due. The follow-ups of one company are one row, shown in light green, and at most three maintenance rows go into a Weekly 10, most overdue first; the others wait for a later week in the same order. They come only with a Weekly 10: nothing adds one mid-week, not even making a company a Maintenance account. Each stays until a call, meeting, email or text is logged for that person, and the row stays while anyone on it is still due.
 _Avoid_: Pinned task, maintenance task
 
 **Miss**:

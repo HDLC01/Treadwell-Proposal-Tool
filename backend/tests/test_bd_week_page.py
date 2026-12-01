@@ -304,8 +304,9 @@ def test_a_task_names_its_contact_with_a_link_to_the_contact_page(tmp_path):
 # ── a list made only to pin a maintenance follow-up (#810) ────────────────────────────────────────
 def week_with_a_pin_only_list(bd_call=False):
     """Dana's week, plus a list of its own (batch 210, ten_more) the server made when a company became a
-    maintenance account and Hal's follow-up had to be pinned (#810): it holds that pin alone. With
-    `bd_call`, Give Me 10 More's list (211) holds one BD call too."""
+    maintenance account and Hal's follow-up had to be pinned (#810; a move adds nothing mid-week since
+    #859, 2026-12-02, but such lists already made stay and are still drawn): it holds that pin alone.
+    With `bd_call`, Give Me 10 More's list (211) holds one BD call too."""
     out = week_with_dana()
     w = out["body"]["week"]
     pin_list = {"id": 210, "kind": "ten_more", "owner": {"id": 1, "name": "Avery Quill"}, "week_start": "2026-11-02",
@@ -370,11 +371,12 @@ JUNIPER = {"id": 19, "name": "Juniper Hollow Dental & Orthodontics Professional 
 
 
 def company_week():
-    """Avery's week, worked by hand. Due now: Kaw Valley (Hal 301 and Nora 331, both due: ONE row). The
-    10 (batch 201), three companies: Prairie Ridge (a week built before #828 with two tasks there, Dana
-    302 and Sue 340: ONE row, Dana first; 2 misses since a live talk on Jun 1), Juniper Hollow (Ivy 304,
-    never reached after 2 tries, no phone) and Cedar Creek (Priya 303, done). So "1 of 3 done", "Due
-    now: 1 maintenance account", "2 calls to go", and four task nodes, not six."""
+    """Avery's week, worked by hand. The 10 (batch 201), four companies (#859: maintenance rows are
+    inside the 10): Kaw Valley (Hal 301 and Nora 331, both due: ONE maintenance row), Prairie Ridge (a
+    week built before #828 with two tasks there, Dana 302 and Sue 340: ONE row, Dana first; 2 misses
+    since a live talk on Jun 1), Juniper Hollow (Ivy 304, never reached after 2 tries, no phone) and
+    Cedar Creek (Priya 303, done). So "1 of 4 done", "Due now: 1 maintenance account", "3 calls to go",
+    and four task nodes, not six."""
     out = empty_week()
     w = out["body"]["week"]
     w["batch"] = {"id": 201, "kind": "friday", "owner": {"id": 1, "name": "Avery Quill"}, "week_start": "2026-11-02",
@@ -394,7 +396,7 @@ def company_week():
                  reasons=["Never contacted"], done_at="2026-11-03T10:15:00-06:00")
     w["tasks"] = [hal, nora, dana, sue, ivy, priya]
     w["rows"] = [
-        row_of(hal, "due", [person_of(hal), person_of(nora)], task_ids=[301, 331]),
+        row_of(hal, "ten", [person_of(hal), person_of(nora)], task_ids=[301, 331]),
         row_of(dana, "ten", [
             person_of(dana, attempts_since_live=1, promised_date="2026-11-06"),
             person_of(sue, last_live_at="2026-06-01T10:00:00-05:00", attempts_since_live=1,
@@ -403,7 +405,7 @@ def company_week():
         row_of(ivy, "ten", [person_of(ivy, attempts_since_live=2)], misses=2),
         row_of(priya, "ten"),
     ]
-    w["done_count"], w["total"], w["due_count"] = 1, 3, 1
+    w["done_count"], w["total"], w["due_count"] = 1, 4, 1
     return out
 
 
@@ -441,9 +443,37 @@ def test_a_company_is_one_row_and_the_10_counts_companies(tmp_path):
     assert re.findall(r'data-task="(\d+)"', html) == ["301", "302", "304", "303"], \
         "one node per company row (its first task), never one per task"
     summary = words(out["els"]["summary"]["html"])
-    assert "1 of 3 done" in summary and "Due now: 1 maintenance account" in summary, summary
-    assert re.findall(r'data-dot-task="(\d+)"', out["els"]["summary"]["html"]) == ["303", "304", "302"], "New (done first), then Follow-ups"
-    assert out["els"]["week-sub"]["text"] == "2 calls to go this week."
+    assert "1 of 4 done" in summary and "Due now: 1 maintenance account" in summary, summary
+    # Every row of the 10 has a dot (#859): Maintenance, then New (done first), then Follow-ups.
+    assert re.findall(r'data-dot-task="(\d+)"', out["els"]["summary"]["html"]) == ["301", "303", "304", "302"]
+    assert "Maintenance: 0 of 1" in summary and "New: 1 of 2" in summary and "Follow-ups: 0 of 1" in summary, summary
+    dots = re.search(r'<div class="dots wk-dots"[^>]*aria-label="([^"]*)"', out["els"]["summary"]["html"]).group(1)
+    assert dots == "1 of 4 done: 0 of 1 maintenance, 1 of 2 new, 0 of 1 follow-ups", dots
+    assert out["els"]["week-sub"]["text"] == "3 calls to go this week."
+    # The maintenance row is Next up, and is not drawn again under "Rest of your 10".
+    rest = html[html.index('id="wk-rest"'):]
+    assert 'data-task="301"' not in rest and re.findall(r'data-task="(\d+)"', rest)[:2] == ["302", "304"]
+
+
+def test_two_maintenance_rows_of_the_10_are_drawn_once_each_under_due_now(tmp_path):
+    """A second maintenance row in the 10 (Osage Plains, Wes 350) sits under "Due now", green, and
+    never again under "Rest of your 10"; both have a dot and count in "N of 10"."""
+    week = company_week()
+    w = week["body"]["week"]
+    wes = task(350, "maintenance", "open", 32, "Wes Calder", {"id": 18, "name": "Osage Plains Brewing"},
+               "Plant Manager", "913-555-0112", reasons=["No follow-up logged yet"], category="maintenance")
+    w["tasks"].insert(2, wes)
+    w["rows"].insert(1, row_of(wes, "ten"))
+    w["total"], w["due_count"] = 5, 2
+    out = run(tmp_path, me("Avery Quill", "salesperson"),
+              responses={"GET /api/bd/week": week, "GET /api/bd/settings": settings()}, name="two-maint")
+    html = out["els"]["lists"]["html"]
+    assert re.findall(r'data-task="(\d+)"', html) == ["301", "350", "302", "304", "303"]
+    due = html[html.index('id="wk-due"'):html.index('id="wk-rest"')]
+    assert re.findall(r'data-task="(\d+)"', due) == ["350"] and "wk-maint" in due
+    summary = words(out["els"]["summary"]["html"])
+    assert "1 of 5 done" in summary and "Maintenance: 0 of 2" in summary, summary
+    assert re.findall(r'data-dot-task="(\d+)"', out["els"]["summary"]["html"])[:2] == ["301", "350"]
 
 
 def test_no_row_says_possible_duplicate_or_needs_confirming(tmp_path):

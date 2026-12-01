@@ -3,7 +3,7 @@ Friday run is due. Ported from BD's weekly.py (#807) with package-relative impor
 imported where it is used (the app imports this module at start-up, and imports open nothing);
 the rules are unchanged. BD's Phase 1 mock was the reference:
 
-    BDCore.taskKind / rankContacts / pickWeekly / pickNext / toTask / tieHash / tieKey
+    BDCore.taskKind / rankContacts / bdSplit / pickWeekly / pickNext / toTask / tieHash / tieKey
                                                                       frontend/bd/js/bd-core.js
     api.js runWeekly (the Friday batch + rollover), tenMore, addBatch (BD's mock, retired in #806)
 
@@ -22,8 +22,9 @@ PURE RULES (no database)
     rank_companies(contacts, facts_by_id, companies, today, busy=(), week_start=None, owner=None)
                                                               -> [Pick]   one per company (#828)
     members(company picks) -> [Pick]                          the people who get the tasks
-    pick_weekly(ranked, n_new=5, n_follow=5) -> [Pick]        the Friday split
-    pick_next(ranked, n=10) -> [Pick]                         "Give Me 10 More"
+    pick_weekly(ranked, n_new=5, n_follow=5) -> [Pick]        the week: at most 10 rows (#859)
+    bd_split(room, want_new, want_follow) -> (new, follow)    how the BD room is shared
+    pick_next(ranked, n=10) -> [Pick]                         "Give Me 10 More" (never maintenance)
     should_run(now, last_run_week, run_day="friday", run_hour=16, enabled=True) -> date | None
     facts_from_ids(ids) -> {id: {"has_open_task": True}}
     tie_hash(text) -> int, tie_key(week_start, owner, contact) -> int   the random tie-break (below)
@@ -40,8 +41,9 @@ of the ranking), with the company's kind ("new" only when nobody there has had a
 company_facts.company_kind) and its chip worded for the company (company_facts.reason_words). A company with a due
 maintenance person is a maintenance row: every due person there gets their own pinned task (the
 cycle is still per person) and the company takes no BD slot. pick_weekly and pick_next then work on
-these company picks unchanged, so the 5 + 5 split and "the next 10" count companies. The per-person
-rules (rank_contacts, pick_weekly, pick_next) are BDCore's and stay checked against bd-core.js.
+these company picks unchanged, so the cap of 10, the 3 maintenance and "the next 10" count companies.
+The per-person rules (rank_contacts, pick_weekly, pick_next) are BDCore's and stay checked against
+bd-core.js.
 
 THE ORDER (rankContacts), two tiers that never mix:
     1. DUE MAINTENANCE (kind "maintenance": a maintenance contact whose follow-up is due, the
@@ -67,14 +69,22 @@ come in the week's company order. The builds pass the week they build for and th
 call without them uses `today`'s week and no owner. bd-core.js (tieHash / tieKey) computes the same
 numbers (the tests pin them). The due maintenance tier is untouched.
 
-pick_weekly puts EVERY due maintenance contact first, then takes, from the BD contacts only, the
-best `n_new` "new" and the best `n_follow` "followup"; when one side is short the OTHER side fills
-the gap (new first, then follow-ups, as the mock does), so the BD part reaches n_new + n_follow
-whenever enough people are left. The BD picks keep the ranking's order (best first, equal scores
-by the tie key). The batch is maintenance + BD (more than 10 due maintenance contacts
-simply make it longer), and that is the order its rows are inserted (task ids ascend: maintenance
-first, then BD best first). A maintenance task's score is the normal priority score and its reasons
-start with why it is due (priority.maintenance_due_reason).
+THE WEEK HOLDS AT MOST 10 ROWS (#859, Hanz 2026-12-02). pick_weekly makes, in order:
+    0. (#860's Starred accounts, once built: they will come first, before the maintenance.)
+    1. up to MAX_MAINTENANCE (3) due maintenance picks, the first of the ranking's maintenance tier
+       (most overdue first, never followed up first). The ones beyond 3 are not picked: next week
+       they are still due and still first in the same order, so they come then.
+    2. BD for the room left (n_new + n_follow, which the settings keep at 10, minus the maintenance),
+       shared by bd_split in the proportion n_new : n_follow with the new side rounded up: with the
+       default 5 : 5, as even as the room allows, new taking the odd slot (6 due -> 3 + 4 new + 3
+       follow-ups; 2 due -> 2 + 4 + 4; 12 due -> 3 + 4 + 3). When one side is short the OTHER side
+       fills the gap (new first, then follow-ups, as the mock does), so the week reaches 10 whenever
+       enough people are left; with too few it is simply shorter.
+The BD picks keep the ranking's order (best first, equal scores by the tie key). That is the order a
+batch's rows are inserted (task ids ascend: maintenance first, then BD best first). The Friday worker
+(run_due) and an admin's run (build_batch, forced or not) build by these same rules. pick_next
+("Give Me 10 More") never adds a maintenance follow-up. A maintenance task's score is the normal
+priority score and its reasons start with why it is due (priority.maintenance_due_reason).
 
 DATABASE (psycopg 3 connection with dict rows; every build runs in ONE transaction of its own, a
 savepoint when the caller already has one; run_due builds each owner in its own, see there)
@@ -87,7 +97,6 @@ savepoint when the caller already has one; run_due builds each owner in its own,
     ten_more(conn, owner, today, n=10)
     last_friday_week(conn, owner, up_to=None) -> date | None
     lock_lists(conn, contact_ids, today, task_ids=()) -> [owner id]   another writer of these lists
-    pin_due_maintenance(conn, contact_ids, today) -> (task ids, batch ids)   a company made maintenance
     run_due(conn, now=None, commit=False, failed=None) -> [result]   what the worker calls
 
 WHOSE WEEK (the routes' owner rules: This Week's routes and the admin's run share them)
@@ -143,6 +152,7 @@ RUN_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", 
 ALLOWED_RUN_DAYS = ("friday", "saturday", "sunday")
 DEFAULT_NEW = 5
 DEFAULT_FOLLOW = 5
+MAX_MAINTENANCE = 3       # due maintenance rows a week holds at most (#859); BDCore.MAX_MAINTENANCE
 DEFAULT_RUN_DAY = "friday"
 DEFAULT_RUN_HOUR = 16
 TEN_MORE_COUNT = 10
@@ -254,15 +264,31 @@ def rank_contacts(contacts: Any, facts_by_id: Any, today: Any, week_start: Any =
     return out
 
 
+def bd_split(room: int, want_new: int, want_follow: int) -> tuple:
+    """BDCore.bdSplit: how the `room` BD rows a week has left are shared between new and follow-up,
+    in the proportion of the settings' want_new : want_follow, the new side rounded up (with the
+    default 5 : 5 that is half each, new taking the odd one). Returns (new, follow-up)."""
+    total = want_new + want_follow
+    if room <= 0 or total <= 0:
+        return 0, 0
+    new = (room * want_new + total - 1) // total
+    return new, room - new
+
+
 def pick_weekly(ranked: list[dict], n_new: Any = None, n_follow: Any = None) -> list:
-    """BDCore.pickWeekly on an already ranked list: every due maintenance contact first (as
-    ranked), then n_new "new" + n_follow "followup" BD contacts, the short side filled from the
-    other (new first), best first (equal scores in the ranking's order: the week's tie key). The
-    split is about the BD contacts only. The ranking is already best first, so the picks are taken
-    from it in its own order: the first take_new "new" and the first take_follow "followup"."""
+    """BDCore.pickWeekly on an already ranked list: THE WEEK, at most n_new + n_follow rows (10).
+    (#860's Starred accounts will come first, before everything below.) Then the first
+    MAX_MAINTENANCE due maintenance picks as ranked (most overdue first; the rest wait for a later
+    week, still first in the same order), then BD for the room left, shared by bd_split (5 : 5 by
+    default, new taking the odd slot), the short side filled from the other (new first), best first
+    (equal scores in the ranking's order: the week's tie key). The ranking is already best first,
+    so the picks are taken from it in its own order: the first take_new "new" and the first
+    take_follow "followup"."""
     want_new = DEFAULT_NEW if n_new is None else int(n_new)
     want_follow = DEFAULT_FOLLOW if n_follow is None else int(n_follow)
-    pinned = [r for r in ranked if r["kind"] == "maintenance"]
+    cap = max(want_new + want_follow, 0)
+    pinned = [r for r in ranked if r["kind"] == "maintenance"][:min(MAX_MAINTENANCE, cap)]
+    want_new, want_follow = bd_split(cap - len(pinned), want_new, want_follow)
     news = [r for r in ranked if r["kind"] == "new"]
     follows = [r for r in ranked if r["kind"] == "followup"]
     take_new = min(want_new, len(news))
@@ -284,9 +310,10 @@ def pick_weekly(ranked: list[dict], n_new: Any = None, n_follow: Any = None) -> 
 
 
 def pick_next(ranked: list[dict], n: Any = None) -> list:
-    """BDCore.pickNext: the next n of the same ranking, whatever their kind (a maintenance contact
-    that came due mid-week heads the list as a maintenance task)."""
-    return list(ranked[:TEN_MORE_COUNT if n is None else int(n)])
+    """BDCore.pickNext: "Give Me 10 More", the next n BD picks of the same ranking. It never adds a
+    maintenance follow-up (#859): those come only through the week's own build, at most
+    MAX_MAINTENANCE a week, so one the cap held back waits for a later week."""
+    return [r for r in ranked if r["kind"] != "maintenance"][:TEN_MORE_COUNT if n is None else int(n)]
 
 
 def _company_key(c: Any) -> Any:
@@ -534,9 +561,10 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
     friday: for the week starting `week_start` (default: the Monday after `today`'s week), scored
     as of `today`. Raises BatchExists when that week already has a live Friday batch, unless
     `force` (then that batch is marked replaced, and the open tasks of every Friday batch of
-    that week, replaced earlier or not, are snoozed). The rollover runs first, then every due
-    maintenance contact of the owner gets a task, then the BD split from settings.weekly
-    (new_count / followup_count) is made over the BD companies, one person each (rank_companies). A
+    that week, replaced earlier or not, are snoozed). The rollover runs first, then the week is
+    picked by pick_weekly over the owner's company picks (rank_companies): at most 10 rows, up to 3
+    due maintenance companies (a task for each due person there), then the BD companies, one person
+    each, shared by settings.weekly (new_count / followup_count). A
     batch with no tasks is still created when nobody is left (tasks_created 0), as the mock does.
 
     Returns {"batch": BATCH_SELECT row (serialize.task_batch makes the TaskBatch), "picks": [Pick]
@@ -585,9 +613,9 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
 
 
 def ten_more(conn: Any, owner: Any, today: Any, n: Any = TEN_MORE_COUNT) -> dict:
-    """"Give Me 10 More" (api.js tenMore): a ten_more batch for `today`'s week of the next `n`
-    COMPANIES of the ranking (due maintenance first, then by score, ties in this week's random order,
-    the one the Friday build used; rank_companies), leaving out any
+    """"Give Me 10 More" (api.js tenMore): a ten_more batch for `today`'s week of the next `n` BD
+    COMPANIES of the ranking (by score, ties in this week's random order, the one the Friday build
+    used; rank_companies; never a due maintenance company, #859), leaving out any
     company with someone on this week's lists in any state or still open on a later week's list (next
     week's Friday batch exists from Friday 16:00), and any company where anyone was tried in the last
     3 days. Raises NothingLeft when nobody is left. No rollover. Returns the build_batch shape."""
@@ -601,54 +629,6 @@ def ten_more(conn: Any, owner: Any, today: Any, n: Any = TEN_MORE_COUNT) -> dict
             raise NothingLeft(owner_id, ws)
         batch = _insert_batch(conn, owner_id, ws, "ten_more", picks)
     return {"batch": batch, "picks": picks, "tasks_created": len(picks), "snoozed": 0, "replaced": []}
-
-
-def pin_due_maintenance(conn: Any, contact_ids: Any, today: Any) -> tuple:
-    """The pinned maintenance follow-up, at once, for each of these people whose follow-up is due by
-    the Friday batch's own rules (rank_contacts), on their owner's list, when the owner is an active
-    salesperson (only a salesperson has a weekly list). A company made a maintenance account calls it
-    (bd/routers/accounts.py). Takes each owner's lock first.
-
-    The list is the one the owner works now: next week's once the Friday run has made its live Friday
-    list (the run has already closed this week's), else this week's. A pin goes on that week's live
-    Friday list when the person has no task there; otherwise (their BD call that just came off is on
-    it), or when there is no Friday list, on a small list of its own for that week: a "ten_more"
-    batch holding only pinned follow-ups, which are never part of the 10 (This Week shows the pin
-    under "Due now", not as "more to get ahead"). Returns (task ids, batch ids made)."""
-    day = _day(today)
-    rows = conn.execute(
-        "select cs.* from contacts_summary cs join users u on u.id = cs.owner_id where cs.id = any(%s)"
-        " and cs.archived_at is null and u.role = 'salesperson' and u.active order by cs.id",
-        (list(contact_ids),)).fetchall()
-    by_owner: dict = {}
-    for r in rows:
-        by_owner.setdefault(int(r["owner_id"]), []).append(r)
-    this_week = bizdate.week_start(day)
-    next_week = bizdate.add_days(this_week, 7)
-    pins, batches = [], []
-    for owner_id in sorted(by_owner):
-        _lock_owner(conn, owner_id)
-        ws = next_week if last_friday_week(conn, owner_id, up_to=next_week) == next_week else this_week
-        facts = load_facts(conn, owner_id, ws, any_status=False)
-        picks = [p for p in rank_contacts(by_owner[owner_id], facts, day, ws, owner_id) if p["kind"] == "maintenance"]
-        if not picks:
-            continue
-        friday = conn.execute("select id from task_batches where owner_id = %s and week_start = %s"
-                              " and kind = 'friday' and replaced_at is null order by id desc limit 1",
-                              (owner_id, ws)).fetchone()
-        on_friday: set = set()
-        if friday is not None:
-            on_friday = {r["contact_id"] for r in conn.execute(
-                "select contact_id from tasks where batch_id = %s", (friday["id"],)).fetchall()}
-        to_friday = [p for p in picks if friday is not None and p["contact_id"] not in on_friday]
-        own = [p for p in picks if p not in to_friday]
-        if to_friday:
-            pins += _insert_tasks(conn, friday["id"], to_friday)
-        if own:
-            batch = _new_batch(conn, owner_id, ws, "ten_more")
-            batches.append(batch)
-            pins += _insert_tasks(conn, batch, own)
-    return pins, batches
 
 
 def run_due(conn: Any, now: Any = None, commit: bool = False, failed: list | None = None) -> list:

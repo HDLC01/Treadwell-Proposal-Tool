@@ -38,8 +38,10 @@ def test_averys_week_on_the_fixture_seed(bd_seeded, bd_as_user):
     assert [(t["id"], t["kind"], t["status"], t["contact"]["id"]) for t in w["tasks"]] == [
         (301, "maintenance", "open", 30), (302, "followup", "open", 21), (303, "new", "done", 25)]
     assert w["tasks"][2]["done_at"] == "2026-11-03T12:00:00-06:00"
-    # "N of 10" is the BD tasks of the live Friday batch: 303 done of 302, 303. Due now: 301.
-    assert (w["done_count"], w["total"], w["due_count"]) == (1, 2, 1)
+    # "N of 10" is every row of the live Friday batch, maintenance included (#859): 303 done of 301,
+    # 302, 303. Due now: 301, which is one of the 10.
+    assert (w["done_count"], w["total"], w["due_count"]) == (1, 3, 1)
+    assert [(r["id"], r["section"]) for r in w["rows"]] == [(301, "ten"), (302, "ten"), (303, "ten")]
     # Pace over Avery's contacts 21, 23, 25 (quarterly, 4 each), 27 (monthly override to Dec 31: 12),
     # 30 (maintenance, the default 3) and 31 (maintenance, 2): 29 a year. Touches this year: 101
     # (call answered, 21), 103 (meeting, 23), 106 (hosted, 30), 107 (call answered, 30) = 4.
@@ -93,12 +95,12 @@ def test_the_task_buttons_on_the_fixture_seed(bd_seeded, bd_as_user, monkeypatch
     r = avery.post("/api/bd/tasks/302/done", json={})
     assert r.json() == {"ok": True, "task": {"id": 302, "batch_id": 201, "status": "done",
                                              "done_at": "2026-11-04T10:15:00-06:00"},
-                        "done_count": 2, "total": 2}
+                        "done_count": 2, "total": 3}
     # 301 is Hal's maintenance task; Hal was followed up on Aug 20 (due again Dec 18), so the task
     # is stale and comes off like any other.
     r = avery.post("/api/bd/tasks/301/snooze", json={"reason": "Not due yet"})
     assert r.json() == {"ok": True, "task": {"id": 301, "status": "snoozed", "snoozed_until": "2026-11-09"},
-                        "done_count": 2, "total": 2}
+                        "done_count": 2, "total": 3}
     r = avery.post("/api/bd/tasks/303/reopen", json={})
     assert r.json() == {"ok": True, "task": {"id": 303, "status": "open", "done_at": None, "snoozed_until": None}}
     # Blair's task is not Avery's.
@@ -106,7 +108,7 @@ def test_the_task_buttons_on_the_fixture_seed(bd_seeded, bd_as_user, monkeypatch
     assert (r.status_code, r.json()["message"]) == (403, "That task is on someone else's list.")
     w = avery.get("/api/bd/week").json()["week"]
     assert [(t["id"], t["status"]) for t in w["tasks"]] == [(301, "snoozed"), (302, "done"), (303, "open")]
-    assert (w["done_count"], w["total"], w["due_count"]) == (1, 2, 0)
+    assert (w["done_count"], w["total"], w["due_count"]) == (1, 3, 0)
 
 
 def test_not_right_person_on_the_fixture_seed(bd_seeded, bd_as_user, bd_db, monkeypatch):
@@ -141,13 +143,42 @@ def test_a_manual_run_builds_averys_next_week_from_the_fixture_seed(bd_seeded, b
         (31, "maintenance", 48), (27, "new", 68), (23, "followup", 58)]
     assert w["tasks"][0]["reasons"] == ["No follow-up logged yet", "Never contacted",
                                         "Needs confirming: still the right person?"]
-    assert (w["done_count"], w["total"], w["due_count"]) == (0, 2, 1)
+    assert (w["done_count"], w["total"], w["due_count"]) == (0, 3, 1)
     rows = {t["id"]: (t["status"], str(t["snoozed_until"]))
             for t in bd_db.execute("select id, status, snoozed_until from bd.tasks where batch_id = 201")}
     assert rows == {301: ("snoozed", "2026-11-09"), 302: ("snoozed", "2026-11-09"), 303: ("done", "None")}
     # Once a week: a second run is refused.
     r = bd_as_user(EMERY).post("/api/bd/admin/weekly/run", json={"owner": AVERY})
     assert (r.status_code, r.json()["message"]) == (409, "A Friday batch already exists for Avery Quill that week.")
+
+
+def test_a_forced_run_keeps_the_maintenance_row_inside_the_10(bd_seeded, bd_as_user, bd_db):
+    """An admin's forced re-run is a hand-made rebuild of the week: it must count like the Friday
+    batch (#859). Nora (31) is due maintenance on both builds, so her row holds the replaced batch's
+    task (snoozed by the re-run) and the live batch's task. The row is in the 10 because one of its
+    tasks is on the live batch, so the headline, the buttons' answer and friday_counts all say 3."""
+    from bd.routers.week import friday_counts
+
+    first = bd_as_user(EMERY).post("/api/bd/admin/weekly/run", json={"owner": AVERY}).json()["batches"][0]
+    r = bd_as_user(EMERY).post("/api/bd/admin/weekly/run", json={"owner": AVERY, "force": True})
+    assert r.status_code == 200, r.text
+    live = r.json()["batches"][0]
+    w = bd_as_user(AVERY).get("/api/bd/week?week_start=2026-11-09").json()["week"]
+    live_tasks = [t["id"] for t in w["tasks"] if t["batch_id"] == live["id"]]
+    first_nora = [t["id"] for t in w["tasks"] if t["batch_id"] == first["id"] and t["contact"]["id"] == 31]
+    assert len(live_tasks) == 3 and len(first_nora) == 1
+    nora_ids = {t["id"] for t in w["tasks"] if t["contact"]["id"] == 31}
+    nora = [x for x in w["rows"] if x["kind"] == "maintenance"]
+    assert [(x["section"], x["status"], sorted(x["task_ids"])) for x in nora] == [
+        ("ten", "open", sorted(first_nora + [t for t in live_tasks if t in nora_ids]))]
+    assert [x["kind"] for x in w["rows"] if x["section"] == "ten"] == ["maintenance", "new", "followup"]
+    assert (w["done_count"], w["total"], w["due_count"]) == (0, 3, 1)
+    assert friday_counts(bd_db, AVERY, dt.date(2026, 11, 9)) == {"done_count": 0, "total": 3}
+    bd_task = next(t for t in live_tasks if t not in nora_ids)
+    r = bd_as_user(AVERY).post("/api/bd/tasks/%d/done" % bd_task, json={})
+    assert r.status_code == 200 and (r.json()["done_count"], r.json()["total"]) == (1, 3)
+    w = bd_as_user(AVERY).get("/api/bd/week?week_start=2026-11-09").json()["week"]
+    assert (w["done_count"], w["total"]) == (1, 3)
 
 
 # ── helpers for hand-built data ──────────────────────────────────────────────────────────────
@@ -319,35 +350,41 @@ def _contact_of(db, task_id):
     return db.execute("select contact_id from bd.tasks where id = %s", (task_id,)).fetchone()["contact_id"]
 
 
-def test_counts_leave_maintenance_out(team, bd_as_user, bd_db):
-    """done_count and total are the live Friday batch's BD tasks: the maintenance ones, done or
-    not, are not part of 'N of 10'; the buttons answer with the same BD-only numbers."""
+def test_counts_take_in_the_maintenance_rows_of_the_10(team, bd_as_user, bd_db):
+    """done_count and total are every row of the live Friday batch, maintenance included (#859: the
+    week is at most 10 rows, maintenance inside them); the buttons answer with the same numbers. A
+    maintenance follow-up on a list of its own (built directly: a company move made one before
+    2026-12-02, #859) is under "Due now", outside the 10, and so is a Give Me 10 More row."""
     from bd.routers.week import friday_counts
 
     ids = _maintenance_week(bd_db, team)
     sam = as_(bd_as_user, team["sam"])
     w = sam.get("/api/bd/week").json()["week"]
-    assert (w["done_count"], w["total"]) == (1, 3)                      # BD only: 1 done of 3
-    assert [t["kind"] for t in w["tasks"]].count("maintenance") == 3    # but they are all listed
+    assert (w["done_count"], w["total"]) == (2, 5)                      # m_done and bd_done of 5
+    assert [(r["id"], r["section"], r["kind"]) for r in w["rows"]] == [
+        (ids["m_open"], "ten", "maintenance"), (ids["m_done"], "ten", "maintenance"),
+        (ids["bd_done"], "ten", "followup"), (ids["bd_snoozed"], "ten", "followup"),
+        (ids["bd_open"], "ten", "followup"), (ids["more_m_open"], "due", "maintenance"),
+        (ids["more_bd_open"], "more", "followup")]
     r = sam.post("/api/bd/tasks/%d/done" % ids["bd_open"], json={})
-    assert r.status_code == 200 and (r.json()["done_count"], r.json()["total"]) == (2, 3)
+    assert r.status_code == 200 and (r.json()["done_count"], r.json()["total"]) == (3, 5)
     r = sam.post("/api/bd/tasks/%d/snooze" % ids["more_bd_open"], json={})
-    assert (r.json()["done_count"], r.json()["total"]) == (2, 3)        # a ten_more task: same
+    assert (r.json()["done_count"], r.json()["total"]) == (3, 5)        # a ten_more task: same
     r = sam.post("/api/bd/tasks/%d/reopen" % ids["bd_open"], json={})
     assert r.status_code == 200
-    assert friday_counts(bd_db, team["sam"]["id"], dt.date(2026, 11, 2)) == {"done_count": 1, "total": 3}
-    # Only maintenance tasks on the live Friday batch: 0 of 0.
+    assert friday_counts(bd_db, team["sam"]["id"], dt.date(2026, 11, 2)) == {"done_count": 2, "total": 5}
+    # Only a maintenance task on the live Friday batch, done: 1 of 1.
     sue = team["sue"]["id"]
     fri = mk_batch(bd_db, sue)
     mk_task(bd_db, fri, mk_contact(bd_db, sue, category="maintenance", frequency=3), "done", kind="maintenance")
     w = as_(bd_as_user, team["sue"]).get("/api/bd/week").json()["week"]
-    assert (w["done_count"], w["total"], w["due_count"]) == (0, 0, 0)
+    assert (w["done_count"], w["total"], w["due_count"]) == (1, 1, 0)
     assert len(w["tasks"]) == 1
 
 
 def test_due_count(team, bd_as_user, bd_db):
-    """due_count = open maintenance tasks on the week's lists, any batch; done, snoozed, another week
-    and another owner do not count."""
+    """due_count = open maintenance rows on the week's lists, in the 10 or not; done, snoozed, another
+    week and another owner do not count."""
     db = bd_db
     ids = _maintenance_week(db, team)
     sam = as_(bd_as_user, team["sam"])
@@ -375,7 +412,8 @@ def test_due_count(team, bd_as_user, bd_db):
     r = sam.post("/api/bd/contacts/%d/interactions" % cid, json={"kind": "email", "summary": "Sent the update."})
     assert r.status_code == 200 and r.json()["task"]["id"] == ids["more_m_open"]
     w = sam.get("/api/bd/week").json()["week"]
-    assert w["due_count"] == 0 and (w["done_count"], w["total"]) == (1, 3)
+    # m_open was closed by "Not the right person", so 3 of the 10's 5 rows are done
+    assert w["due_count"] == 0 and (w["done_count"], w["total"]) == (3, 5)
     # Reopen is unchanged: a done maintenance task can be reopened and is due again.
     assert sam.post("/api/bd/tasks/%d/reopen" % ids["m_done"], json={}).status_code == 200
     assert sam.get("/api/bd/week").json()["week"]["due_count"] == 1
@@ -444,7 +482,8 @@ def test_a_stale_maintenance_task_can_be_taken_off(team, bd_as_user, bd_db):
 
 def test_changing_the_owner_keeps_the_pin_on_one_list(team, bd_as_user, bd_db):
     """A contact with an open maintenance task changes hands. The old owner's task is snoozed; the
-    new owner gets the pin from Give Me 10 More, so one list shows it and one task is open."""
+    new owner's Give Me 10 More never adds it (#859), and her next week's build does, so one list
+    shows it and one task is open."""
     db = bd_db
     ids = _maintenance_week(db, team)
     sam, sue, ada = (as_(bd_as_user, team[k]) for k in ("sam", "sue", "ada"))
@@ -456,13 +495,17 @@ def test_changing_the_owner_keeps_the_pin_on_one_list(team, bd_as_user, bd_db):
     assert db.execute("select status from bd.tasks where id = %s", (ids["more_m_open"],)).fetchone()["status"] == "open"
     assert sam.get("/api/bd/week").json()["week"]["due_count"] == 1
     r = sue.post("/api/bd/week/ten-more", json={})
+    assert r.status_code == 409, r.text
+    assert sue.get("/api/bd/week").json()["week"]["due_count"] == 0
+    r = ada.post("/api/bd/admin/weekly/run", json={"owner": team["sue"]["id"]})
     assert r.status_code == 200, r.text
-    w = r.json()["week"]
+    w = sue.get("/api/bd/week?week_start=2026-11-09").json()["week"]
     assert w["due_count"] == 1 and w["tasks"][0]["kind"] == "maintenance" and w["tasks"][0]["contact"]["id"] == cid
+    assert w["rows"][0]["section"] == "ten"
     assert db.execute("select count(*) as n from bd.tasks where contact_id = %s and kind = 'maintenance'"
                       " and status = 'open'", (cid,)).fetchone()["n"] == 1
     assert ada.patch("/api/bd/contacts/%d" % cid, json={"owner_id": team["sue"]["id"]}).status_code == 200
-    assert sue.get("/api/bd/week").json()["week"]["due_count"] == 1
+    assert sue.get("/api/bd/week?week_start=2026-11-09").json()["week"]["due_count"] == 1
 
 
 def test_who_may_see_which_week(team, bd_as_user, bd_db):
