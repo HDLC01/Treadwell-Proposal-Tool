@@ -35,7 +35,8 @@ bd/priority.py's rules (confirmed people, quarterly cadence: interval 365 / 4 = 
   JKL Steel         Kim Lowe, Toby Vance's (the other salesperson): never on RJ's list.
 
   RJ's batch, in order: Quinn (maintenance 40), Rae (maintenance 40), Jim (followup 60), Ann (new 50),
-  Pat (new 40). Four rows: QRS under Due now, then ABC, DEF, XYZ: "0 of 3 done", "Due now: 1".
+  Pat (new 40). Four rows, all of them the 10 (#859: maintenance rows are inside it): QRS, then ABC,
+  DEF, XYZ: "0 of 4 done", "Due now: 1".
 """
 from __future__ import annotations
 
@@ -188,11 +189,11 @@ def test_the_week_shows_one_row_per_company(built, bd_as_user):
     w = get_week(as_(bd_as_user, built, "rj"))
     co, p, t = built["co"], built["p"], built["t"]
     assert [(r["company"]["name"], r["section"], r["kind"], r["status"], r["task_ids"]) for r in w["rows"]] == [
-        ("QRS Foods", "due", "maintenance", "open", [t["quinn"], t["rae"]]),
+        ("QRS Foods", "ten", "maintenance", "open", [t["quinn"], t["rae"]]),
         ("ABC Construction", "ten", "followup", "open", [t["jim"]]),
         ("DEF Supply", "ten", "new", "open", [t["ann"]]),
         ("XYZ Builders", "ten", "new", "open", [t["pat"]])]
-    assert headline(w) == (0, 3, 1)
+    assert headline(w) == (0, 4, 1)
     abc = row_of(w, co["abc"])
     assert abc["id"] == t["jim"] and abc["batch_id"] == built["batch"]
     assert (abc["score"], abc["reason"], abc["misses"]) == (60, "Never contacted. Key account.", 0)
@@ -252,24 +253,24 @@ def test_misses_count_for_the_company_and_a_live_talk_resets_them(built, bd_as_u
     out = log("jim", "voicemail")
     assert out["task"]["id"] == t["jim"] and out["task"]["status"] == "done"
     w = get_week(rj)
-    assert row_of(w, co["abc"])["status"] == "done" and headline(w) == (1, 3, 1)
+    assert row_of(w, co["abc"])["status"] == "done" and headline(w) == (1, 4, 1)
     # A call nobody answered with Sue the same day: the row stays closed, the count stays at 1, and
     # ABC has 2 misses since Sue's live talk in June.
     assert log("sue", "call", "no_answer")["task"] is None
     w = get_week(rj)
-    assert headline(w) == (1, 3, 1)
+    assert headline(w) == (1, 4, 1)
     assert row_of(w, co["abc"])["misses"] == 2
     # A voicemail on Pat at XYZ is XYZ's miss, never ABC's.
     log("pat", "voicemail")
     w = get_week(rj)
     assert (row_of(w, co["abc"])["misses"], row_of(w, co["xyz"])["misses"]) == (2, 1)
-    assert headline(w) == (2, 3, 1)
+    assert headline(w) == (2, 4, 1)
     # A live talk with either one sets ABC back to 0.
     log("sue", "call", "answered")
     w = get_week(rj)
     assert row_of(w, co["abc"])["misses"] == 0
     assert row_of(w, co["abc"])["last_live_at"] == "2026-11-30T10:00:00-06:00"
-    assert headline(w) == (2, 3, 1)
+    assert headline(w) == (2, 4, 1)
 
 
 def test_misses_are_counted_by_their_central_date(built, bd_db, bd_as_user, bd_today):
@@ -295,7 +296,7 @@ def test_each_closing_kind_with_anyone_there_closes_the_row(built, bd_as_user, m
     assert r.status_code == 200, r.text
     assert r.json()["task"]["id"] == built["t"]["jim"]
     w = get_week(rj)
-    assert row_of(w, built["co"]["abc"])["status"] == "done" and headline(w) == (1, 3, 1)
+    assert row_of(w, built["co"]["abc"])["status"] == "done" and headline(w) == (1, 4, 1)
 
 
 @pytest.mark.parametrize("kind", ["email", "sms", "note"])
@@ -384,19 +385,20 @@ def test_a_legacy_week_half_done_before_the_deploy_stays_done(world, bd_db, bd_a
 
 def test_a_merge_of_an_open_row_into_a_done_one_keeps_it_done(built, bd_db, bd_as_user, monkeypatch):
     """#811's merge after #828: Pat's voicemail closed XYZ's row (1 of 3). An admin then merges ABC
-    (Jim's row, open) into XYZ. Both tasks sit on one XYZ row now, which stays done: 1 of 2, never 0."""
+    (Jim's row, open) into XYZ. Both tasks sit on one XYZ row now, which stays done: 1 of 3 (QRS is one
+    of the 10, #859), never 0."""
     monkeypatch.setenv("BD_NOW", "2026-11-30T10:00:00-06:00")
     co, p, t = built["co"], built["p"], built["t"]
     rj = as_(bd_as_user, built, "rj")
     assert rj.post("/api/bd/contacts/%d/interactions" % p["pat"], json={"kind": "voicemail"}).status_code == 200
-    assert headline(get_week(rj)) == (1, 3, 1)
+    assert headline(get_week(rj)) == (1, 4, 1)
     r = as_(bd_as_user, built, "abe").post("/api/bd/contacts/accounts/%d/merge" % co["abc"],
                                            json={"into": co["xyz"], "name_from": co["xyz"]})
     assert r.status_code == 200, r.text
     w = get_week(rj)
     xyz = row_of(w, co["xyz"])
     assert (xyz["status"], sorted(xyz["task_ids"])) == ("done", sorted([t["jim"], t["pat"]]))
-    assert headline(w) == (1, 2, 1)
+    assert headline(w) == (1, 3, 1)
 
 
 def test_a_follow_up_companys_never_reached_best_person_reads_the_companys_tries(world, bd_db):
@@ -448,9 +450,9 @@ def test_a_ten_more_row_and_a_friday_row_close_together(built, bd_db, bd_as_user
     assert r.status_code == 200, r.text
     w = r.json()["week"]
     ghi = row_of(w, built["co"]["ghi"])
-    assert ghi["section"] == "more" and ghi["task_ids"] and headline(w) == (0, 3, 1)
+    assert ghi["section"] == "more" and ghi["task_ids"] and headline(w) == (0, 4, 1)
     r = rj.post("/api/bd/tasks/%d/done" % ghi["id"], json={})
-    assert (r.json()["done_count"], r.json()["total"]) == (0, 3)
+    assert (r.json()["done_count"], r.json()["total"]) == (0, 4)
 
 
 # ── Give Me 10 More ──────────────────────────────────────────────────────────────────────────
@@ -473,7 +475,7 @@ def test_give_me_10_more_adds_companies_not_on_the_lists_and_keeps_the_rest_per_
     more = bd_db.execute("select id from bd.task_batches where kind = 'ten_more'").fetchone()["id"]
     assert tasks_of(bd_db, more) == [(built["p"]["cal"], "new", 65), (wyn, "new", 40)]
     assert uma not in [c for c, _k, _s in tasks_of(bd_db, more)]
-    assert headline(r.json()["week"]) == (1, 3, 1)
+    assert headline(r.json()["week"]) == (1, 4, 1)
     # Pressed again: nobody is left (STU still rests, everyone else is on a list in some state).
     r = rj.post("/api/bd/week/ten-more", json={})
     assert (r.status_code, r.json()["message"]) == (409, "Everyone on your list is already covered this week.")
@@ -489,9 +491,72 @@ def test_give_me_10_more_counts_ten_companies(world, bd_db, bd_today, bd_as_user
     weekly.ten_more(bd_db, world["rj"], D(WEEK))
     more = bd_db.execute("select id from bd.task_batches where kind = 'ten_more'").fetchone()["id"]
     cos = companies_of(bd_db, more)
-    # QRS's two due maintenance people head the list (one company), then 9 BD companies.
+    # QRS's two people are due, but Give Me 10 More never adds a maintenance follow-up (#859): ten
+    # BD companies.
     kinds = [k for _c, k, _s in tasks_of(bd_db, more)]
-    assert kinds.count("maintenance") == 2 and len(cos) == 9 and len(set(cos)) == 9
+    assert "maintenance" not in kinds and len(cos) == 10 and len(set(cos)) == 10
+
+
+# ── at most 10 rows, up to 5 maintenance (#859) ───────────────────────────────────────────────
+def _capped_world(db, n_maint):
+    """Lee Moss: `n_maint` maintenance companies, each with one person due (never followed up, so the
+    lower id is first), 8 never-reached BD companies and 8 met a year ago."""
+    lee = mk_user(db, "Lee Moss", "salesperson")["id"]
+    maint = []
+    for k in range(n_maint):
+        c = mk_company(db, "Upkeep Co %d" % k)
+        maint.append(mk_person(db, c, lee, "Upkeep %d" % k, category="maintenance"))
+    for k in range(8):
+        mk_person(db, mk_company(db, "New Co %d" % k), lee, "New %d" % k)
+        met = mk_person(db, mk_company(db, "Old Co %d" % k), lee, "Met %d" % k)
+        mk_talk(db, met, "meeting", "2025-11-04T16:00:00Z")
+    return lee, maint
+
+
+def _rows(week):
+    return [(r["section"], r["kind"]) for r in week["rows"]]
+
+
+def test_the_friday_run_gives_five_maintenance_rows_and_five_bd_and_counts_all_ten(world, bd_db, bd_today, bd_as_user):
+    """Seven maintenance companies due: the Friday run (the worker) puts the five most overdue in
+    the 10, then BD for the other five, 3 new and 2 follow-ups. "N of 10" counts every row."""
+    lee, maint = _capped_world(bd_db, 7)
+    weekly.run_due(bd_db, now=FRIDAY_RUN)
+    batch = bd_db.execute("select id from bd.task_batches where owner_id = %s and kind = 'friday'", (lee,)).fetchone()["id"]
+    rows = tasks_of(bd_db, batch)
+    assert [c for c, k, _s in rows if k == "maintenance"] == maint[:5]
+    assert sorted(k for _c, k, _s in rows[5:]) == ["followup", "followup", "new", "new", "new"]
+    assert len(rows) == 10
+    bd_today(WEEK)
+    w = get_week(bd_as_user(mk_user(bd_db, "Ivy Admin", "admin")["email"]), lee)
+    assert len(w["rows"]) == 10
+    assert _rows(w)[:5] == [("ten", "maintenance")] * 5
+    assert (w["done_count"], w["total"], w["due_count"]) == (0, 10, 5)
+
+
+def test_a_hand_made_batch_follows_the_same_rule_and_the_rest_wait_in_order(world, bd_db, bd_today, bd_as_user):
+    """An admin's Run Friday batch now gives the same week as the worker. Once the five are followed
+    up, next week's build starts with the two that waited, in the same order."""
+    lee, maint = _capped_world(bd_db, 7)
+    admin = bd_as_user(mk_user(bd_db, "Ivy Admin", "admin")["email"])
+    r = admin.post("/api/bd/admin/weekly/run", json={"owner": lee})
+    assert r.status_code == 200, r.text
+    assert r.json()["tasks_created"] == 10
+    batch = r.json()["batches"][0]["id"]
+    rows = tasks_of(bd_db, batch)
+    assert [c for c, k, _s in rows if k == "maintenance"] == maint[:5]
+    assert sorted(k for _c, k, _s in rows[5:]) == ["followup", "followup", "new", "new", "new"]
+    # a forced re-run (the hand-made batch over the live one) is the same week again
+    again = admin.post("/api/bd/admin/weekly/run", json={"owner": lee, "force": True}).json()["batches"][0]["id"]
+    assert [c for c, _k, _s in tasks_of(bd_db, again)] == [c for c, _k, _s in rows]
+    # the five follow-ups are emailed during the week; the next build starts with the two that waited
+    for pid in maint[:5]:
+        mk_talk(bd_db, pid, "email", "2026-12-01T16:00:00Z")
+    bd_today("2026-12-04")
+    nxt = weekly.build_batch(bd_db, lee, D("2026-12-04"))
+    m = [c for c, k, _s in tasks_of(bd_db, nxt["batch"]["id"]) if k == "maintenance"]
+    assert m == maint[5:]
+    assert nxt["tasks_created"] == 10
 
 
 # ── the split is counted in companies ────────────────────────────────────────────────────────
@@ -531,12 +596,14 @@ def test_settings_split_is_in_companies(world, bd_db, bd_today):
     appsettings.store(bd_db, {"weekly": {"new_count": 2, "followup_count": 1}})
     res = weekly.build_batch(bd_db, world["rj"], D("2026-11-27"))
     p = world["p"]
+    # A week of 3 rows: QRS (one maintenance row, two people), then 2 BD shared 2 : 1, new rounded
+    # up (#859): Ann and Pat.
     assert tasks_of(bd_db, res["batch"]["id"]) == [
         (p["quinn"], "maintenance", 40), (p["rae"], "maintenance", 40),
-        (p["jim"], "followup", 60), (p["ann"], "new", 50), (p["pat"], "new", 40)]
+        (p["ann"], "new", 50), (p["pat"], "new", 40)]
     appsettings.store(bd_db, {"weekly": {"new_count": 1, "followup_count": 0}})
     res = weekly.build_batch(bd_db, world["rj"], D("2026-11-27"), week_start="2026-12-07")
-    assert [k for _c, k, _s in tasks_of(bd_db, res["batch"]["id"])] == ["maintenance", "maintenance", "new"]
+    assert [k for _c, k, _s in tasks_of(bd_db, res["batch"]["id"])] == ["maintenance", "maintenance"]
 
 
 @pytest.mark.parametrize("seed", [828, 829, 830, 831])
@@ -581,15 +648,16 @@ def test_qrs_foods_is_one_row_under_due_now_until_both_are_followed_up(built, bd
                    json={"kind": "call", "outcome": "answered"}).json()["task"]["id"] == t["quinn"]
     w = get_week(rj)
     qrs = row_of(w, co["qrs"])
-    assert qrs["status"] == "open" and headline(w) == (0, 3, 1)      # Rae is still due
+    assert qrs["status"] == "open" and headline(w) == (0, 4, 1)      # Rae is still due
     assert rj.post("/api/bd/contacts/%d/interactions" % p["rae"],
                    json={"kind": "email", "summary": "Checking in."}).json()["task"]["id"] == t["rae"]
     w = get_week(rj)
-    assert row_of(w, co["qrs"])["status"] == "done" and headline(w) == (0, 3, 0)
+    assert row_of(w, co["qrs"])["status"] == "done" and headline(w) == (1, 4, 0)
 
 
 def test_due_now_counts_companies(world, bd_db, bd_today, bd_as_user):
-    """Two maintenance companies with two due people each and one with one: Due now: 3."""
+    """Two maintenance companies with two due people each and one with one: Due now: 3, and all
+    three are rows of the 10 (#859), with ABC, DEF and XYZ."""
     bd_today("2026-11-27")
     rj = world["rj"]
     for name, n in (("TUV Dairy", 2), ("Ozark Mills", 1)):
@@ -599,10 +667,10 @@ def test_due_now_counts_companies(world, bd_db, bd_today, bd_as_user):
     weekly.run_due(bd_db, now=FRIDAY_RUN)
     bd_today(WEEK)
     w = get_week(as_(bd_as_user, world, "rj"))
-    due = [r for r in w["rows"] if r["section"] == "due"]
-    assert [(r["company"]["name"], len(r["task_ids"])) for r in due] == [
-        ("QRS Foods", 2), ("TUV Dairy", 2), ("Ozark Mills", 1)]
-    assert headline(w) == (0, 3, 3)
+    due = [r for r in w["rows"] if r["kind"] == "maintenance"]
+    assert [(r["company"]["name"], len(r["task_ids"]), r["section"]) for r in due] == [
+        ("QRS Foods", 2, "ten"), ("TUV Dairy", 2, "ten"), ("Ozark Mills", 1, "ten")]
+    assert headline(w) == (0, 6, 3)
 
 
 # ── not the right person ─────────────────────────────────────────────────────────────────────
@@ -624,7 +692,7 @@ def test_not_the_right_person_keeps_the_row_open_while_someone_else_can_be_calle
     assert r.status_code == 200 and r.json()["task"]["status"] == "done"
     assert r.json()["contact"]["id"] == p["sue"]
     w = get_week(rj)
-    assert row_of(w, co["abc"])["status"] == "done" and headline(w) == (1, 3, 1)
+    assert row_of(w, co["abc"])["status"] == "done" and headline(w) == (1, 4, 1)
     kinds = bd_db.execute("select kind, contact_id from bd.events order by id").fetchall()
     assert [(e["kind"], e["contact_id"]) for e in kinds] == [("unconfirmed", p["jim"]), ("unconfirmed", p["sue"])]
 
@@ -633,7 +701,7 @@ def test_not_the_right_person_with_nobody_else_closes_the_row(built, bd_as_user)
     rj = as_(bd_as_user, built, "rj")
     r = rj.post("/api/bd/tasks/%d/not-right-person" % built["t"]["pat"], json={})
     assert r.json()["task"]["status"] == "done"
-    assert headline(get_week(rj)) == (1, 3, 1)
+    assert headline(get_week(rj)) == (1, 4, 1)
 
 
 def test_someone_with_no_phone_is_nobody_left_to_call(built, bd_db, bd_as_user):

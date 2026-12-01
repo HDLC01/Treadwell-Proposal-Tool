@@ -282,7 +282,7 @@ The one person at an account a salesperson has starred as the one to reach first
 _Avoid_: Main contact, primary contact, key contact (that is the importance level)
 
 **Give Me 10 More**:
-The This Week button that adds up to ten more companies, the next by score in the same order as the Weekly 10 (ties in that week's random order), to this week's list, after the Weekly 10. It never changes "N of 10 done", and it never adds a company already on this week's lists in any state, or one where anyone was tried in the last 3 days. A company made a Maintenance account can also leave a small list of the same kind on This Week holding only pinned maintenance follow-ups; that list is not a Give Me 10 More, and its follow-ups show under "Due now".
+The This Week button that adds up to ten more companies, the next by score in the same order as the Weekly 10 (ties in that week's random order), to this week's list, after the Weekly 10. It never changes "N of 10 done", and it never adds a company already on this week's lists in any state, one where anyone was tried in the last 3 days, or a Maintenance follow-up (those wait for a later Weekly 10). A company made a Maintenance account can also leave a small list of the same kind on This Week holding only pinned maintenance follow-ups; that list is not a Give Me 10 More, and its follow-ups show under "Due now".
 _Avoid_: Extra 10, ten more, refill
 
 **Maintenance follow-up**:

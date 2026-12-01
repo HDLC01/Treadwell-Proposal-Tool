@@ -41,8 +41,8 @@ one category throughout) and nothing else, and takes effect at once:
     10, logged calls still count and the list is never refilled. A person whose maintenance
     follow-up is due by BD's rule (contacts_summary.maintenance_due: 120 days or more since the last
     follow-up, or never followed up) gets the pinned maintenance follow-up on their owner's list at
-    once, made by the Friday batch's own rules (bd/weekly.py pin_due_maintenance, which says which
-    list it goes on).
+    once, made by the Friday batch's own rules (bd/weekly.py pin_due_maintenance: on a small list of
+    its own, never on the 10, which holds at most 10 rows, #859).
   * to BD: each person's open pinned maintenance follow-up comes off (snoozed), and nothing is added.
   * the stored frequency becomes the new category's default, as a contact edit's category flip does.
   * ONE event, kind "company_moved", actor_id = who: {"company_id", "to", "people", and the ids

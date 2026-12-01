@@ -16,7 +16,9 @@ THE MAIN CASE, built by `tallgrass()`: a made-up company, Tallgrass Millwork, wi
 plus six made-up fillers, each at a dental office of its own with an open BD call on Avery's list, so
 her Friday list holds exactly 10 BD calls (302, 303, p1, p2 and the six), 2 of them done. Since #828
 This Week shows one row per company, and p1 and p2 are both at Tallgrass (a list built before #828
-could hold both): her headline counts 9 company rows, Tallgrass done since p2's call is.
+could hold both): her headline counts 10 company rows, Hal's Kaw Valley maintenance row among them
+(#859: maintenance rows are inside the 10), Tallgrass done since p2's call is. A follow-up the move
+pins never goes on the 10: it goes on a small list of its own, under "Due now".
 A maintenance follow-up comes due 120 days after the last one, on day 120 itself (BD's rule).
 Everything is made up: example.com emails, 555-01xx phones.
 """
@@ -123,9 +125,9 @@ def test_making_a_company_maintenance_moves_every_person_and_nothing_else(bd_see
 def test_the_open_bd_calls_come_off_and_the_list_is_never_refilled(bd_seeded, bd_as_user, bd_db):
     t = tallgrass(bd_db)
     week_before = bd_as_user(AVERY).get("/api/bd/week").json()["week"]
-    # 9 rows: Tallgrass (p2's call is done, so the row is done though p1's is open), 302, 303 (done)
-    # and the six; due: Hal's 301. The headline never drops on deploy: 2 done, as before #828.
-    assert (week_before["done_count"], week_before["total"], week_before["due_count"]) == (2, 9, 1)
+    # 10 rows: Hal's 301 (maintenance, one of the 10 since #859), Tallgrass (p2's call is done, so the
+    # row is done though p1's is open), 302, 303 (done) and the six. 2 done.
+    assert (week_before["done_count"], week_before["total"], week_before["due_count"]) == (2, 10, 1)
     avery_calls, blair_calls = bd_calls(bd_db, AVERY), bd_calls(bd_db, BLAIR)
     move(bd_as_user(AVERY), t["company"], "maintenance")
     status = {r["id"]: r["status"] for r in bd_calls(bd_db, AVERY)}
@@ -142,7 +144,8 @@ def test_the_open_bd_calls_come_off_and_the_list_is_never_refilled(bd_seeded, bd
     assert snoozed_until == NEXT_MONDAY
     week = bd_as_user(AVERY).get("/api/bd/week").json()["week"]
     # Logged calls still count, no refill: p1's call is off and p2's is done, so Tallgrass is done.
-    assert (week["done_count"], week["total"]) == (2, 9)
+    # The pins for p1 and p4 are on a list of their own, so the 10 does not grow.
+    assert (week["done_count"], week["total"]) == (2, 10)
 
 
 @pytest.mark.parametrize("p2_status", ["open", "done"])
@@ -174,20 +177,22 @@ def test_a_due_person_gets_the_pinned_follow_up_at_once(bd_seeded, bd_as_user, b
     # p1 (200 days), p3 (never followed up) and p4 (150 days) are due; p2 (30) and p5 (95) are not.
     assert sorted(by_person) == sorted([t["p1"], t["p3"], t["p4"]])
     assert all(p["status"] == "open" and p["ws"] == "2026-11-02" for p in pins)
-    # p4 had no task on Avery's Friday list, so the pin goes there; p1's call that came off is on
-    # it, and p3's on Blair's, so theirs go on a small list of their own for this week.
-    assert by_person[t["p4"]]["batch_id"] == AVERYS_LIST
+    # Every pin goes on a small list of its own for this week, never on the 10 (#859), one per owner:
+    # p1's and p4's on Avery's, p3's on Blair's.
     new_batches = bd_db.execute("select id, owner_id, kind, week_start::text as ws from bd.task_batches"
                                 " where id <> all(%s) order by id", (batches_before,)).fetchall()
     assert [(b["owner_id"], b["kind"], b["ws"]) for b in new_batches] == [(AVERY, "ten_more", "2026-11-02"),
                                                                           (BLAIR, "ten_more", "2026-11-02")]
-    assert by_person[t["p1"]]["batch_id"] == new_batches[0]["id"]
+    assert by_person[t["p1"]]["batch_id"] == by_person[t["p4"]]["batch_id"] == new_batches[0]["id"]
     assert by_person[t["p3"]]["batch_id"] == new_batches[1]["id"]
     assert by_person[t["p1"]]["reasons"][0] == "Follow-up was due Sun, Aug 16"         # Apr 18 + 120
     assert by_person[t["p3"]]["reasons"][0] == "No follow-up logged yet"
     week = bd_as_user(AVERY).get("/api/bd/week").json()["week"]
-    # Due now is per company (#828): Kaw Valley (Hal's 301) and Tallgrass (p1, p4).
-    assert week["due_count"] == 2 and (week["done_count"], week["total"]) == (2, 9)
+    # Due now is per company (#828): Kaw Valley (Hal's 301, one of the 10) and Tallgrass (p1, p4, on
+    # their own list, outside the 10).
+    assert week["due_count"] == 2 and (week["done_count"], week["total"]) == (2, 10)
+    sections = {r["company"]["id"]: r["section"] for r in week["rows"] if r["kind"] == "maintenance"}
+    assert sections[t["company"]] == "due"
     blair = bd_as_user(BLAIR).get("/api/bd/week").json()["week"]
     assert blair["due_count"] == 1
     # A pinned follow-up cannot be taken off by hand while the person is due.
@@ -208,7 +213,8 @@ def test_day_120_is_due_and_day_119_is_not(bd_seeded, bd_as_user, bd_db, last, d
 
 
 def test_after_the_friday_run_the_pin_and_the_calls_are_on_next_weeks_list(bd_seeded, bd_as_user, bd_db, bd_today):
-    """Saturday: the Friday run has made next week's list, so that is the list the move works on."""
+    """Saturday: the Friday run has made next week's list, so that is the list the move works on: the
+    call there comes off, and the pin goes on a small list of its own for that week, not on the 10."""
     bd_today("2026-11-07")
     co = company(bd_db, "Prairie Lark Bakery")
     due, other = person(bd_db, co, "Gus Hemmer", AVERY), person(bd_db, co, "Ivy Hemmer", AVERY)
@@ -221,8 +227,12 @@ def test_after_the_friday_run_the_pin_and_the_calls_are_on_next_weeks_list(bd_se
     rows = {r["id"]: r for r in bd_db.execute("select id, batch_id, contact_id, kind, status from bd.tasks"
                                                " where batch_id = %s", (nxt,)).fetchall()}
     assert rows[call]["status"] == "snoozed" and rows[filler]["status"] == "open"
-    assert [(r["contact_id"], r["kind"], r["status"]) for r in rows.values() if r["kind"] == "maintenance"] == [
-        (due, "maintenance", "open")]
+    assert [r for r in rows.values() if r["kind"] == "maintenance"] == []
+    pins = bd_db.execute("select t.contact_id, t.status, b.kind, b.week_start::text as ws from bd.tasks t"
+                         " join bd.task_batches b on b.id = t.batch_id where t.kind = 'maintenance'"
+                         " and t.contact_id = %s", (due,)).fetchall()
+    assert [(p["contact_id"], p["status"], p["kind"], p["ws"]) for p in pins] == [
+        (due, "open", "ten_more", NEXT_MONDAY)]
 
 
 def test_archived_people_move_too_but_are_not_counted(bd_seeded, bd_as_user, bd_db):
@@ -283,7 +293,7 @@ def test_moving_back_to_bd_removes_the_pin_and_adds_nothing(bd_seeded, bd_as_use
     assert len(after["tasks"]) == tasks_before and after["task_batches"] == before["task_batches"]
     assert [r for r in after["tasks"] if r["id"] != 301] == [r for r in before["tasks"] if r["id"] != 301]
     week = bd_as_user(AVERY).get("/api/bd/week").json()["week"]
-    assert week["due_count"] == 0 and (week["done_count"], week["total"]) == (1, 2)
+    assert week["due_count"] == 0 and (week["done_count"], week["total"]) == (1, 3)
     ev = events(bd_db)[-1]
     assert ev["data"] == {"company_id": 17, "to": "bd", "people": 2, "contacts": [[30, 3, 4], [31, 2, 4]],
                           "tasks_off": [301], "pins": [], "batches": []}

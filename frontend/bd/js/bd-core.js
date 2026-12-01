@@ -27,15 +27,19 @@
  *              (maintenance: + 120 days)
  *   score      the priority table; attempted in the last 3 days or already in a batch = skipped.
  *              A promised or next-step date on or before the last live talk is already met.
- *   weekly     5 new (never had a live talk) + 5 follow-ups, short side filled from the other.
- *              An unconfirmed contact keeps its kind; it only gets +8 and a "Not confirmed" chip.
+ *   weekly     at most 10 rows (#859): (#860's Starred accounts first, once built), then up to
+ *              MAX_MAINTENANCE (5) due maintenance contacts, then BD for the room left, split
+ *              between new (never had a live talk) and follow-ups as the settings' 5 : 5 says (bdSplit:
+ *              new takes the odd slot), short side filled from the other. An unconfirmed contact
+ *              keeps its kind; it only gets +8 and a "Not confirmed" chip.
  *   ties       equal scores go in a random order that is the same all week (Hanz, 2026-12-02):
  *              tieKey(week_start, owner, contact), keyed on "co:<company id>", else
  *              "p:<contact id>", then the contact id. A new week reshuffles; a higher score always
  *              comes first.
  *   maintenance  a maintenance contact is on the list ONLY when due, and then it is pinned at the top
- *              as a "maintenance" task (most overdue first, never followed up first), outside the
- *              5 + 5 split, which is about the BD contacts only. A not-due one is excluded.
+ *              as a "maintenance" task (most overdue first, never followed up first), inside the 10:
+ *              at most 5 a week, the rest wait for a later week in the same order. Give Me 10 More
+ *              never adds one. A not-due one is excluded.
  */
 (function () {
   "use strict";
@@ -43,6 +47,7 @@
   var MS_DAY = 86400000;
   var MAINTENANCE_TOUCH_DAYS = 120;
   var MAINTENANCE_TOUCHES = 3;
+  var MAX_MAINTENANCE = 5;           // due maintenance rows a week holds at most (#859); weekly.MAX_MAINTENANCE
   var DEFAULT_FREQUENCY_BD = 4;
   var DEFAULT_BD_CADENCE = "quarterly";
   var CADENCE_FREQ = { weekly: 52, monthly: 12, quarterly: 4 };
@@ -586,20 +591,34 @@
     return out;
   }
 
-  /** The Friday batch: every due maintenance contact first (most overdue first), then nNew "new"
-   *  + nFollow "followup" BD tasks, best first. When one BD side is short the other fills the gap,
-   *  so the BD part reaches nNew + nFollow whenever enough people are left; the maintenance ones
-   *  are on top of that, so more than 10 due makes the batch longer. `openTaskContactIds` (ids
-   *  already in a batch this week) and anyone tried in the last 3 days are left out.
-   *  `interactions` may be null to trust the contacts' derived fields. The picks keep the
-   *  ranking's order (rankContacts: best first, equal scores by the tie key of weekStart and
-   *  ownerId): the first takeNew "new" and the first takeFollow "followup" of it.
-   *  Returns [{contact_id, contact, kind, score, reason, reasons}]. */
+  /** How the `room` BD rows a week has left are shared: in the proportion of the settings'
+   *  wantNew : wantFollow, the new side rounded up (5 : 5 is half each, new taking the odd one).
+   *  Returns [new, follow-ups]. */
+  function bdSplit(room, wantNew, wantFollow) {
+    var total = wantNew + wantFollow;
+    if (room <= 0 || total <= 0) return [0, 0];
+    var n = Math.floor((room * wantNew + total - 1) / total);
+    return [n, room - n];
+  }
+
+  /** The Friday batch: THE WEEK, at most nNew + nFollow rows (10). (#860's Starred accounts will
+   *  come first.) Then the first MAX_MAINTENANCE due maintenance contacts (most overdue first; the
+   *  rest wait for a later week, still first in the same order), then BD for the room left, shared
+   *  by bdSplit, best first. When one BD side is short the other fills the gap, so the week reaches
+   *  its 10 whenever enough people are left. `openTaskContactIds` (ids already in a batch this
+   *  week) and anyone tried in the last 3 days are left out. `interactions` may be null to trust
+   *  the contacts' derived fields. The picks keep the ranking's order (rankContacts: best first,
+   *  equal scores by the tie key of weekStart and ownerId): the first takeNew "new" and the first
+   *  takeFollow "followup" of it. Returns [{contact_id, contact, kind, score, reason, reasons}]. */
   function pickWeekly(contacts, interactions, openTaskContactIds, todayISO, nNew, nFollow, bdCadence, weekStart, ownerId) {
     var wantNew = nNew == null ? 5 : nNew;
     var wantFollow = nFollow == null ? 5 : nFollow;
+    var cap = Math.max(wantNew + wantFollow, 0);
     var ranked = rankContacts(contacts, interactions, openTaskContactIds, todayISO, bdCadence, weekStart, ownerId);
-    var pinned = ranked.filter(function (r) { return r.kind === "maintenance"; });
+    var pinned = ranked.filter(function (r) { return r.kind === "maintenance"; }).slice(0, Math.min(MAX_MAINTENANCE, cap));
+    var split = bdSplit(cap - pinned.length, wantNew, wantFollow);
+    wantNew = split[0];
+    wantFollow = split[1];
     var news = ranked.filter(function (r) { return r.kind === "new"; });
     var follows = ranked.filter(function (r) { return r.kind === "followup"; });
     var takeNew = Math.min(wantNew, news.length);
@@ -616,10 +635,12 @@
     return pinned.concat(picked).map(toTask);
   }
 
-  /** "Give Me 10 More": the next n of the same ranking (the same week's tie order), whatever their
-   *  kind. A maintenance contact that came due mid-week heads the list as a maintenance task. */
+  /** "Give Me 10 More": the next n BD picks of the same ranking (the same week's tie order). It never
+   *  adds a maintenance follow-up (#859): those come only through the week's build, at most
+   *  MAX_MAINTENANCE a week. */
   function pickNext(contacts, interactions, excludeIds, todayISO, n, bdCadence, weekStart, ownerId) {
     return rankContacts(contacts, interactions, excludeIds, todayISO, bdCadence, weekStart, ownerId)
+      .filter(function (r) { return r.kind !== "maintenance"; })
       .slice(0, n == null ? 10 : n).map(toTask);
   }
 
@@ -632,6 +653,7 @@
     CADENCE_FREQ: CADENCE_FREQ,
     MAINTENANCE_TOUCH_DAYS: MAINTENANCE_TOUCH_DAYS,
     MAINTENANCE_TOUCHES: MAINTENANCE_TOUCHES,
+    MAX_MAINTENANCE: MAX_MAINTENANCE,
     ATTEMPT_COOLDOWN_DAYS: ATTEMPT_COOLDOWN_DAYS,
     dayNum: dayNum,
     addDays: addDays,
@@ -666,6 +688,7 @@
     taskKind: taskKind,
     maintenanceDueReason: maintenanceDueReason,
     rankContacts: rankContacts,
+    bdSplit: bdSplit,
     pickWeekly: pickWeekly,
     pickNext: pickNext,
     tieHash: tieHash,

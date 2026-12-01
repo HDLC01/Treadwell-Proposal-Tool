@@ -23,7 +23,7 @@ const L = require("./_lib");
 const [corePath, casesPath] = process.argv.slice(2);
 const src = L.read(corePath);
 const cases = JSON.parse(fs.readFileSync(casesPath, "utf8"));
-const out = { results: {}, vm_disagrees: [], lifted: [], consts: [] };
+const out = { results: {}, vm_disagrees: [], lifted: [], consts: [], const_values: {} };
 
 // ── lift every function and constant by name ─────────────────────────────────────────────
 const fnNames = [];
@@ -40,6 +40,7 @@ const deps = {};
 constNames.forEach((name) => {
   const text = L.grabConst(src, name, { indent: "  ", where: "bd-core.js" });
   deps[name] = new Function(text + "\nreturn " + name + ";")();
+  out.const_values[name] = deps[name];
 });
 const registry = {};
 fnNames.forEach((name) => {
