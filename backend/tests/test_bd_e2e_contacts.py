@@ -312,8 +312,9 @@ def test_the_menu_opens_from_the_button_by_keyboard_and_from_a_right_click(page_
     expect(more).to_be_focused()
     pg.get_by_role("tab", name=re.compile("Maintenance")).click()
     acct(pg, 17).locator("[data-more]").click()
-    assert menu_acts(pg) == ["to-bd"]
-    expect(pg.locator(".menu .menu-item")).to_have_text("Move back to BD")
+    # Avery owns Kaw Valley Cold Storage: its Start week (#866) is hers to set, before the move
+    assert menu_acts(pg) == ["start-week", "to-bd"]
+    expect(pg.locator(".menu .menu-item")).to_have_text(["Set first follow-up week", "Move back to BD"])
 
 
 # ── delete for good (#853) ────────────────────────────────────────────────────────────────────────
@@ -616,6 +617,81 @@ def test_the_whole_move_works_from_the_keyboard(page_as, expect):
     expect(toasts(pg)).to_contain_text("Cedar Creek Concrete is a maintenance account.")
     expect(pg.locator("#ct-tab-maintenance")).to_have_text(re.compile(r"Maintenance\s*2"))
     expect(acct(pg, 14)).to_have_count(0)
+
+
+# ── the start week (#866) ─────────────────────────────────────────────────────────────────────────
+START_FLAG = ".ct-flags .ct-start"
+
+
+def start_week_box(pg):
+    return pg.locator(".dialog.is-open")
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_the_owner_sets_the_first_follow_up_week_and_the_row_says_so(page_as, expect, viewport):
+    """Avery sets Kaw Valley Cold Storage's start week by a Wednesday, Dec 16: the server keeps its
+    Monday, Dec 14. Until then nobody there is due, so "Due now" goes and Hal's open follow-up 301 comes
+    off this week's list; the row says "First follow-up: week of Dec 14"; so does Nora's contact page."""
+    _, pg = page_as("/bd/contacts.html?tab=maintenance", AVERY, viewport)
+    expect(acct(pg, 17).locator(".ct-flags")).to_contain_text("Due now")
+    expect(acct(pg, 17).locator(START_FLAG)).to_have_count(0)
+    acct(pg, 17).locator("[data-more]").click()
+    pg.locator('.menu [data-act="start-week"]').click()
+    box = start_week_box(pg)
+    expect(box.locator(".dialog-title")).to_have_text("First follow-up for Kaw Valley Cold Storage")
+    expect(box.locator("#ct-sw-date")).to_be_focused()
+    expect(box.locator("#ct-sw-date")).to_have_value("2026-11-09")          # next Monday to start from
+    expect(box.get_by_role("button", name="Clear start week")).to_have_count(0)
+    assert sideways(pg) <= 1
+    box.locator("#ct-sw-date").fill("2026-12-16")
+    box.get_by_role("button", name="Save").click()
+    said = "Kaw Valley Cold Storage's first follow-up comes up the week of Dec 14. 1 follow-up came off the list."
+    expect(toasts(pg)).to_contain_text(said)
+    expect(pg.locator("#bd-live")).to_have_text(said)
+    expect(acct(pg, 17).locator(START_FLAG)).to_have_text("First follow-up: week of Dec 14")
+    expect(acct(pg, 17).locator(".ct-flags")).not_to_contain_text("Due now")
+    expect(acct(pg, 17).locator(".ct-acct-toggle")).to_be_focused()
+    week = api(pg, "/api/bd/week?owner=1")["week"]
+    assert [t["status"] for t in week["tasks"] if t["id"] == 301] == ["snoozed"]
+    assert sideways(pg) <= 1
+    _, nora = page_as("/bd/contact.html?id=31", AVERY, viewport, wait="#cd-cadence")
+    expect(nora.locator("#cd-cadence p.cd-cad-line")).to_have_text("First follow-up: week of Dec 14.")
+
+
+def test_clearing_the_start_week_brings_due_now_back_and_cancel_changes_nothing(env, page_as, expect):
+    run_sql(env[1], "update companies set start_week = '2026-12-07' where id = 17")
+    _, pg = page_as("/bd/contacts.html?tab=maintenance", EMERY)
+    expect(acct(pg, 17).locator(START_FLAG)).to_have_text("First follow-up: week of Dec 7")
+    acct(pg, 17).locator("[data-more]").click()
+    expect(pg.locator('.menu [data-act="start-week"]')).to_have_text("Change first follow-up week")
+    pg.locator('.menu [data-act="start-week"]').click()
+    box = start_week_box(pg)
+    expect(box.locator("#ct-sw-date")).to_have_value("2026-12-07")
+    box.get_by_role("button", name="Cancel").click()
+    expect(box).to_have_count(0)
+    expect(acct(pg, 17).locator("[data-more]")).to_be_focused()
+    assert run_sql(env[1], "select start_week::text as w from companies where id = 17") == [{"w": "2026-12-07"}]
+    acct(pg, 17).locator("[data-more]").click()
+    pg.locator('.menu [data-act="start-week"]').click()
+    start_week_box(pg).get_by_role("button", name="Clear start week").click()
+    expect(toasts(pg)).to_contain_text("Kaw Valley Cold Storage has no start week now. Its follow-ups come due as usual.")
+    expect(acct(pg, 17).locator(START_FLAG)).to_have_count(0)
+    expect(acct(pg, 17).locator(".ct-flags")).to_contain_text("Due now")
+
+
+def test_a_start_week_that_has_come_shows_nothing(env, page_as, expect):
+    run_sql(env[1], "update companies set start_week = '2026-11-02' where id = 17")
+    _, pg = page_as("/bd/contacts.html?tab=maintenance", AVERY)
+    expect(acct(pg, 17).locator(".ct-flags")).to_contain_text("Due now")
+    expect(acct(pg, 17).locator(START_FLAG)).to_have_count(0)
+
+
+@pytest.mark.parametrize("who, acts", [(EMERY, ["start-week", "to-bd"]), (FRANKIE, ["start-week", "to-bd"]),
+                                       (DEVON, ["to-bd"])], ids=["admin", "super admin", "manager"])
+def test_only_the_owner_and_the_bd_admins_get_the_start_week_item(page_as, who, acts):
+    _, pg = page_as("/bd/contacts.html?tab=maintenance", who)
+    acct(pg, 17).locator("[data-more]").click()
+    assert menu_acts(pg) == acts
 
 
 def test_the_assistant_has_no_menu_and_a_right_click_is_the_browsers(page_as, expect):

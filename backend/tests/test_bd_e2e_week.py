@@ -1952,3 +1952,45 @@ def test_back_to_call_outcomes_from_the_email_or_text_tiles(page_as, expect):
     expect(sh.locator('[data-act="msg-mode"]')).to_be_focused()
     sh.locator('[data-act="close"]').click()
     expect(toasts(pg)).to_contain_text("Nothing saved.")
+
+
+# ── the start week (#866) ─────────────────────────────────────────────────────────────────────────
+def set_start_week(pg, week):
+    return pg.evaluate("w => BDApi.put('/api/bd/contacts/accounts/17/start-week', {start_week: w})", week)
+
+
+def test_an_account_is_not_on_this_week_before_its_start_week(page_as, expect):
+    """Kaw Valley Cold Storage's start week set to Mon, Nov 16, through the page's BDApi, as Avery owns
+    it: Hal's due row comes off this week's list at once ("Due now" is gone, "N of 10 done" keeps the
+    slot), and the admin's run of next week's list (Nov 9) leaves the account out, though Nora was never
+    followed up. Nothing else on the week moves."""
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    expect(node(pg, HAL)).to_be_visible()
+    expect(pg.locator("#wk-due-line")).to_have_text(DUE_ONE)
+    assert set_start_week(pg, "2026-11-16")["calls_off"] == 1
+    reload_week(pg)
+    expect(pg.locator("#main .wk-maint[data-task]")).to_have_count(0)
+    expect(pg.locator("#wk-due-line")).to_have_count(0)
+    _, admin = page_as("/bd/?owner=1", EMERY)
+    wait_week(admin)
+    assert post_status(admin, "/api/bd/admin/weekly/run", {"owner": 1}) == {"ok": True}
+    nxt = week_json(admin, owner=1, week_start="2026-11-09")["tasks"]
+    assert nxt and not {t["contact"]["id"] for t in nxt} & {HAL_C, NORA_C}
+    assert "maintenance" not in [t["kind"] for t in nxt]
+
+
+def test_the_start_weeks_own_list_has_it(page_as, expect):
+    """Start week Mon, Nov 9 (next week): this week's row comes off, and next week's list, built by the
+    admin's run on Wednesday, pins Nora's follow-up first, light green in the next week's preview."""
+    _, pg = page_as("/bd/?owner=1", EMERY)
+    wait_week(pg)
+    assert set_start_week(pg, "2026-11-09")["calls_off"] == 1
+    assert post_status(pg, "/api/bd/admin/weekly/run", {"owner": 1}) == {"ok": True}
+    nxt = week_json(pg, owner=1, week_start="2026-11-09")["tasks"]
+    assert [(t["contact"]["id"], t["kind"]) for t in nxt][:1] == [(NORA_C, "maintenance")]
+    reload_week(pg)
+    pg.locator('[data-act="next-week"]').click()
+    rows = pg.locator("#wk-preview [data-preview-task]")
+    expect(rows.first).to_be_visible()
+    assert MAINT_PILL in visible_pills(rows.first)

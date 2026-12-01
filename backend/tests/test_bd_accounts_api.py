@@ -26,7 +26,7 @@ AVERY, BLAIR, CASEY, DEVON, EMERY, FRANKIE = 1, 2, 3, 4, 5, 6
 URL = "/api/bd/contacts/accounts"
 BD_ORDER = [16, 14, 15, 12, 13, 18, 10, 11]          # the name in lower case, byte by byte
 ACCOUNT_KEYS = {"id", "name", "city", "industry", "category", "people_count", "owner", "other_owners",
-                "last_live_at", "last_connection_at", "people"}
+                "last_live_at", "last_connection_at", "start_week", "people"}
 PERSON_KEYS = {"id", "name", "title", "phone", "phone_e164", "email", "category", "confirmed", "importance",
                "owner", "duplicate_of", "lead_source", "last_live_at", "last_followup_at", "last_connection_at",
                "cadence_status", "cadence", "cadence_source", "cadence_override_until", "maintenance_due",

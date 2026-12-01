@@ -5,6 +5,8 @@ Maintenance tabs (#810).
     GET  /api/bd/contacts/search?q=                      account names, people's names, phones, emails
     POST /api/bd/contacts/accounts/{id}/move             {"to": "maintenance" | "bd"}: every person at it
     POST /api/bd/contacts/accounts/moves/{id}/undo       puts back exactly what that one move changed
+    PUT  /api/bd/contacts/accounts/{id}/start-week       {"start_week": "YYYY-MM-DD" | null}: a Maintenance
+                                                         account's Start week (#866), set or cleared
 
 A "BD account" is a companies row (the table keeps its name, Q19). Its people are its contacts that are
 not archived; a person is on the BD tab or the Maintenance tab by their own `category` column, so an
@@ -32,6 +34,20 @@ THE ACCOUNT ROW (Q19, Q33, Q34, Q41):
                    who is not archived, BD or maintenance (Q34), dated on or before today (Central).
   * last_connection_at  the Last connection (#858) with anyone there who is not archived: the latest
                    of their own (company_facts.CONNECTION_AT_COMPANY).
+  * start_week     the account's Start week (#866): the Monday of the week its first maintenance
+                   follow-up comes up, or null. Stored on the companies row; read only for its
+                   maintenance people (the contacts_summary view, migration 011, holds the rule).
+
+THE START WEEK (#866, GLOSSARY.md). The account's owner (the salesperson the Maintenance tab names, as
+above) or a BD admin sets or clears it; any other salesperson is 403, every other role is 403 at the
+door. Only an account with a maintenance person who is not archived has one (else 409, as a move to BD
+says). A date that is not a Monday is stored as the Monday of its week. The account is on no list before
+its start week: each open maintenance follow-up of its people on this week's list, or on a later one
+before the start week (next week's, once the Friday run has made it), comes off as "Not this week" does;
+nothing is added to any list mid-week (#859), so clearing it or moving it earlier waits for a Friday
+list. Locks as a company move does (the company, its people, then weekly.lock_lists). One event, kind
+"start_week_set", by the caller, no contact: {"company_id", "from", "to" (dates or null), "tasks_off":
+[task ids]}; the week it already has changes nothing and logs nothing.
 
 MOVING A COMPANY (2026-11-20, Q1-Q11). Salesperson, manager and admins; never the assistant (Q5). It
 changes every person of the other category at that company (archived people too, so the company is
@@ -74,6 +90,7 @@ from typing import Any
 from fastapi import Body, Depends, Path, Request
 
 from .. import appsettings, auth, bizdate, company_facts, db, errors, paging, serialize, web, weekly
+from ..bizdate import iso_date
 from ..contacts_service import COMPANY_NOT_FOUND, FIX, default_frequency, lock_companies, too_long
 from ..events import log_event
 from ..normalize import normalize_company
@@ -97,6 +114,11 @@ TOO_LATE = "It's too late to undo this move."
 CHANGED_SINCE = "Something changed since this move, so it can't be undone."
 NOBODY_TO_MOVE = {"maintenance": "Nobody at this company is a BD contact.",
                   "bd": "Nobody at this company is a maintenance contact."}
+START_WEEK_ROLES = ("salesperson",)            # and admins; a salesperson only on the account they own
+START_WEEK_SET = "start_week_set"
+START_WEEK_FIX = "Use a date (YYYY-MM-DD), or null to clear it."
+NOT_MAINTENANCE = "Nobody at this company is a maintenance contact."   # no start week for a BD account
+NOT_YOUR_ACCOUNT = "Only the account's owner or a BD admin can set its start week."
 
 # How each sort orders the accounts (only these fixed strings reach the SQL); ties by id.
 SORTS = {
@@ -135,12 +157,23 @@ def _accounts(conn, category: str, sort: str, limit: int, offset: int) -> tuple:
     total = conn.execute("select count(*) as n from (" + acc + ") a", params).fetchone()["n"]
     rows = conn.execute(
         "with acc as (" + acc + ")"
-        " select co.id, co.name, co.city, co.industry, acc.people, live.last_live_at, conn.last_connection_at"
+        " select co.id, co.name, co.city, co.industry, co.start_week, acc.people, live.last_live_at,"
+        " conn.last_connection_at"
         " from acc join companies co on co.id = acc.company_id"
         " left join lateral (" + company_facts.LIVE_AT_COMPANY + ") live on true"
         " left join lateral (" + company_facts.CONNECTION_AT_COMPANY + ") conn on true"
         " order by " + SORTS[sort] + " limit %(limit)s offset %(offset)s", params).fetchall()
-    ids = [r["id"] for r in rows]
+    owners = _owners(conn, [r["id"] for r in rows], category)
+    items = []
+    for r in rows:
+        owner, others, people = owners[r["id"]]
+        items.append(serialize.account(r, category, owner, others, people))
+    return int(total), items
+
+
+def _owners(conn, ids: list, category: str) -> dict:
+    """{company id: (owner UserRef or None, other_owners, [contacts_summary row])}: each account's people
+    on the `category` tab (not archived, by name, then id) and who owns the account (_pick_owner)."""
     people: dict = {i: [] for i in ids}
     talks: dict = {i: {} for i in ids}
     if ids:
@@ -157,11 +190,11 @@ def _accounts(conn, category: str, sort: str, limit: int, offset: int) -> tuple:
     owners = sorted({p["owner_id"] for ps in people.values() for p in ps if p["owner_id"] is not None})
     sellers = {u["id"] for u in conn.execute(
         "select id from users where id = any(%s) and role = 'salesperson'", (owners,)).fetchall()} if owners else set()
-    items = []
-    for r in rows:
-        owner, others = _pick_owner(people[r["id"]], talks[r["id"]], sellers)
-        items.append(serialize.account(r, category, owner, others, people[r["id"]]))
-    return int(total), items
+    out = {}
+    for i in ids:
+        owner, others = _pick_owner(people[i], talks[i], sellers)
+        out[i] = (owner, others, people[i])
+    return out
 
 
 @router.get("/api/bd/contacts/accounts")
@@ -240,14 +273,16 @@ def _lock_company(conn, company_id) -> dict:
     return lock_companies(conn, [company_id])[company_id]
 
 
-def _take_off(conn, contact_ids: list, kinds: tuple, today) -> list:
-    """Each open task of `kinds` for these people on this week's list or a later one comes off, as
-    "Not this week" does (snoozed until the Monday after its week). Returns their ids."""
+def _take_off(conn, contact_ids: list, kinds: tuple, today, before=None) -> list:
+    """Each open task of `kinds` for these people on this week's list or a later one (with `before`, a
+    Monday: only on the lists of weeks before it) comes off, as "Not this week" does (snoozed until the
+    Monday after its week). Returns their ids."""
     rows = conn.execute(
         "update tasks t set status = 'snoozed', snoozed_until = b.week_start + 7"
         " from task_batches b where b.id = t.batch_id and t.contact_id = any(%s) and t.status = 'open'"
-        " and t.kind = any(%s) and b.week_start >= %s returning t.id",
-        (contact_ids, list(kinds), bizdate.week_start(today))).fetchall()
+        " and t.kind = any(%s) and b.week_start >= %s and (%s::date is null or b.week_start < %s::date)"
+        " returning t.id",
+        (contact_ids, list(kinds), bizdate.week_start(today), before, before)).fetchall()
     return sorted(r["id"] for r in rows)
 
 
@@ -302,6 +337,52 @@ def move_account(company_id: str = Path(alias="id"), body: Any = Body(None),
         at = conn.execute("select at from events where id = %s", (event_id,)).fetchone()["at"]
     return {"ok": True, "move": serialize.account_move(event_id, company, to, people, len(off), due,
                                                         at, UNDO_SECONDS)}
+
+
+# ── the start week (#866) ────────────────────────────────────────────────────────────────────
+def _start_week_body(body) -> Any:
+    """The Monday to store (a date), or None to clear it. 400 unless the body is
+    {"start_week": "YYYY-MM-DD" | null}; a date that is not a Monday becomes its week's Monday."""
+    data = paging.json_object(body)
+    value = data.get("start_week", "")
+    if value is None:
+        return None
+    day = bizdate.exact_date(value)
+    if day is None:
+        raise errors.bad_request(FIX, {"start_week": START_WEEK_FIX})
+    return bizdate.week_start(day)
+
+
+@router.put("/api/bd/contacts/accounts/{id}/start-week")
+def set_start_week(company_id: str = Path(alias="id"), body: Any = Body(None),
+                   me: dict = Depends(auth.require_role(*START_WEEK_ROLES))):
+    cid = paging.path_id(company_id, COMPANY_NOT_FOUND)
+    week = _start_week_body(body)
+    today = bizdate.today_central()
+    with db.connect() as conn:
+        company = _lock_company(conn, cid)
+        ids = [r["id"] for r in conn.execute("select id from contacts where company_id = %s and category = 'maintenance'"
+                                             " order by id for update", (cid,)).fetchall()]
+        owner, _others, people = _owners(conn, [cid], "maintenance")[cid]
+        if not people:
+            raise errors.conflict(NOT_MAINTENANCE)
+        if not auth.is_admin(me) and (owner is None or owner["id"] != me["id"]):
+            raise errors.forbidden(NOT_YOUR_ACCOUNT)
+        before = conn.execute("select start_week from companies where id = %s", (cid,)).fetchone()["start_week"]
+        if before == week:
+            return {"ok": True, "company": serialize.company_ref(company["id"], company["name"]),
+                    "start_week": iso_date(week), "calls_off": 0}
+        # The lists these people may be on, locked first, as a company move does: a build running now
+        # finishes first (and its follow-ups come off below), and one starting now reads the new week.
+        weekly.lock_lists(conn, ids, today)
+        conn.execute("update companies set start_week = %s where id = %s", (week, cid))
+        # Not on a list before its start week: an open follow-up on this week's list, or a later one
+        # before that week, comes off. Nothing is ever added mid-week (#859).
+        off = _take_off(conn, ids, ("maintenance",), today, before=week) if week is not None else []
+        log_event(conn, START_WEEK_SET, actor=me,
+                  data={"company_id": cid, "from": iso_date(before), "to": iso_date(week), "tasks_off": off})
+    return {"ok": True, "company": serialize.company_ref(company["id"], company["name"]),
+            "start_week": iso_date(week), "calls_off": len(off)}
 
 
 def _ids(value) -> list:

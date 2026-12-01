@@ -148,6 +148,7 @@ server from interactions (the `contacts_summary` view) and are read-only.
   "cadence_status": "on_track",
   "maintenance_due_date": null,
   "maintenance_due": false,
+  "start_week": null,
   "duplicate_of": null,
   "source": "workbook",
   "tags": ["food-safe"],
@@ -184,8 +185,9 @@ server from interactions (the `contacts_summary` view) and are read-only.
 | `touches_this_year` | int | *derived* touches in the current Central calendar year. |
 | `next_due_date` | date\|null | *derived* `last_live_at` (its Central date) + `floor(365 / frequency)` days (4 a year: + 91, 12: + 30, 52: + 7), where `frequency` is the derived `frequency_per_year`; maintenance: + 120 days. Null if never reached. |
 | `cadence_status` | string | *derived* `never` (no touch ever) → `complete` (touches this year ≥ frequency; **maintenance: ≥ 3, whatever its frequency**) → `behind` (`next_due_date` is before today) → else `on_track`. Checked in that order. |
-| `maintenance_due_date` | date\|null | *derived* maintenance only: the Central date of `last_followup_at` + 120 days. `null` for BD and for a maintenance contact never followed up. |
-| `maintenance_due` | bool | *derived* `true` for a maintenance contact never followed up, or whose `maintenance_due_date` is today or earlier; always `false` for BD. An email or text clears it as a call does. |
+| `maintenance_due_date` | date\|null | *derived* maintenance only: the day the follow-up is (or was) due, the **later** of the account's `start_week` and the Central date of `last_followup_at` + 120 days. `null` for BD and for a maintenance contact never followed up whose account has no start week. |
+| `maintenance_due` | bool | *derived* `true` for a maintenance contact whose account's `start_week` has come (none, or this week's Monday or earlier) and who was never followed up or whose `last_followup_at` + 120 days is today or earlier; always `false` for BD. So before its start week a contact is never due, whatever its history, and once a follow-up is logged the next is due 120 days after it. An email or text clears it as a call does. A Friday batch reads it for the week it builds: an account whose start week is that week is due on that list (scored as of Friday). |
+| `start_week` | date\|null | *derived* the **Start week** of the contact's account (#866, GLOSSARY.md), a Monday, or `null`. Stored on the company and read only for maintenance contacts; set with `PUT /api/bd/contacts/accounts/{id}/start-week`. |
 | `duplicate_of` | object\|null | `{contact_id, name, company, reason}`. A flag, not a block. Set when a contact is added, or when an edit changes its company, email or phone to match another; cleared by the assistant or an admin (`PATCH {"duplicate_of": null}`) or by a merge. |
 | `source` | string | `workbook` \| `manual` \| `proposal_tool` \| `import`. |
 | `tags` | string[] | Free text chips. |
@@ -334,8 +336,8 @@ the rules leave out (archived, already on this week's list, tried in the last 3 
 **maintenance contact that is not due yet**, reason "maintenance, not due yet", checked last) are
 dropped, in a Friday batch and in Give Me 10 More alike, so a maintenance contact is on a list only
 when due. The rest are ranked in two tiers: first the **due maintenance** contacts, most overdue
-first (`maintenance_due_date` ascending, a contact never followed up before any date, then contact
-id), then everyone else (business development) by score, highest first; **equal scores come in a
+first (a contact never followed up before anyone followed up, whatever its account's `start_week`;
+then `maintenance_due_date` ascending, no date before any date; then contact id), then everyone else (business development) by score, highest first; **equal scores come in a
 random order that is fixed for the week**, then by contact id. The tie key (`weekly.tie_key`,
 `BDCore.tieKey`) is FNV-1a 32-bit over the UTF-8 bytes of `"<week_start>:<owner id>:co:<company id>"`
 (`"...:p:<contact id>"` for a contact with no company, so company 5000 and contact 5000 never share a
@@ -1145,6 +1147,7 @@ seed on its day, Wednesday 2026-11-04.
 | `other_owners` | int | the "+N": how many other salespeople own someone there |
 | `last_live_at` | timestamp or null | the latest live touch (the one counting rule: a call where someone talked, a meeting, a hosted event) with **anyone** at the account who is not archived, BD or maintenance (Q34), dated on or before today |
 | `last_connection_at` | timestamp or null | the Last connection (#858) with **anyone** at the account who is not archived, BD or maintenance: the latest of their own `last_connection_at`. The page's LAST CONNECTION column |
+| `start_week` | date or null | the account's **Start week** (#866): the Monday of the week its first maintenance follow-up comes up, or `null`. The Maintenance tab shows "First follow-up: week of Dec 14" while it is later than this week |
 | `people` | [AccountPerson] | that tab's people, by name (any case), then id |
 
 **AccountPerson**: `id` (the contact page is `/bd/contact.html?id=`), `name`, `title`, `phone`,
@@ -1170,7 +1173,7 @@ it has read (it reads every page); this route's `last_live_at` sort still orders
     {
       "id": 16, "name": "Bluestem Logistics", "city": "Lenexa", "industry": "Warehousing", "category": "bd",
       "people_count": 3, "owner": { "id": 1, "name": "Avery Quill" }, "other_owners": 1, "last_live_at": null,
-      "last_connection_at": null,
+      "last_connection_at": null, "start_week": null,
       "people": [
         { "id": 29, "name": "Ines Varga", "title": "Purchasing", "phone": "913-555-0109", "phone_e164": "+19135550109",
           "email": "ines.varga@bluestem.example.com", "category": "bd", "confirmed": false, "importance": 1,
@@ -1258,6 +1261,51 @@ minutes after it); 409 `"Something changed since this move, so it can't be undon
 the company, a person's category or follow-ups a year changed by hand, or a call it took off put back
 or marked done). A call logged or a task closed at the same moment as the
 Undo is either seen (409) or waits until the Undo is done.
+
+#### `PUT /api/bd/contacts/accounts/{id}/start-week` (salesperson; only the account's owner, or an admin)
+
+Sets or clears a Maintenance account's **Start week** (#866, GLOSSARY.md): the Monday-to-Sunday week
+from which its first follow-up comes up on This Week. Body `{ "start_week": "YYYY-MM-DD" }` to set it,
+`{ "start_week": null }` to clear it; anything else (no key, not exactly a date) is 400 `fields.start_week`
+`"Use a date (YYYY-MM-DD), or null to clear it."`. A date that is not a Monday is stored as the Monday
+of its week (Wed Dec 16 is the week of Mon Dec 14). Any week is taken, a past one too (it then holds
+nothing back, as no start week does).
+
+What it does, for the account's maintenance people (BD people at the same company never read it):
+before that week none of them is due (`maintenance_due` false, `maintenance_due_date` the start week),
+whatever their history, so the account is on no Weekly 10; from that week the normal rule (due when
+never followed up, or 120 days after the last follow-up); and once a follow-up is logged the next is
+due 120 days after it, or in the start week if that is later still (a start week still ahead keeps
+holding the account back until that week). The Friday batch for the start week's own list
+already takes it. Cleared, the account behaves as one that never had one.
+
+Lists already made: the account is on none before its start week, so each open `maintenance` task of
+its people on this week's list, or on a later list of a week before the start week (next week's once
+the Friday run has made it), comes off as "Not this week" does (`snoozed` until the Monday after its
+week); `calls_off` counts them. Nothing is ever added mid-week (#859): a start week cleared, or moved
+to this week or earlier, waits for a Friday list. It takes the weekly builds' lock of those lists first,
+as a company move does.
+
+Who: the account's **owner** (the salesperson the Maintenance tab names, `owner` of its Account row)
+or a BD admin. Any other salesperson is 403 `"Only the account's owner or a BD admin can set its start
+week."`; the assistant and the manager are 403 at the door. Refused, nothing changes. An unknown
+company is 404 `"That company does not exist."`; one with no maintenance person who is not archived is
+409 `"Nobody at this company is a maintenance contact."`. One event, `start_week_set`, by the caller,
+with no contact: `{ "company_id", "from", "to", "tasks_off" }` (the dates before and after, or `null`,
+and the ids of the tasks that came off). The week the account already has (or `null` when it has none)
+changes nothing and logs no event; the answer is the same with `calls_off` 0.
+
+The start week stays with the account when it goes back to the BD tab (a move to `bd`): made a
+Maintenance account again, a start week still ahead holds it back again, and its row says so
+("First follow-up: week of ..."). A past one holds nothing back.
+
+```json
+{ "start_week": "2026-12-16" }
+```
+
+```json
+{ "ok": true, "company": { "id": 17, "name": "Kaw Valley Cold Storage" }, "start_week": "2026-12-14", "calls_off": 1 }
+```
 
 ### Likely duplicate BD accounts (#811)
 

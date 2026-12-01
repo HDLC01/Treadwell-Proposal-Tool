@@ -254,8 +254,12 @@ Erasing a BD contact, for example a duplicate person at a company, with everythi
 _Avoid_: Archive (that keeps the history and can be undone), remove, trash
 
 **Maintenance account**:
-A company Treadwell already works for, kept in touch with a follow-up every 120 days instead of the weekly BD calls. A whole BD account becomes one, or goes back, with every person at it. Made one mid-week, it adds nothing to This Week: its due follow-ups come up on a later Friday's Weekly 10, within the three maintenance rows, most overdue first. The code and its event log call this a company move (company_moved, move_company), the database table's word; a company move moves a BD account.
+A company Treadwell already works for, kept in touch with a follow-up every 120 days instead of the weekly BD calls. A whole BD account becomes one, or goes back, with every person at it. Made one mid-week, it adds nothing to This Week: its due follow-ups come up on a later Friday's Weekly 10, within the three maintenance rows, most overdue first. It can be given a Start week, so a batch of new Maintenance accounts does not all fall due at once. The code and its event log call this a company move (company_moved, move_company), the database table's word; a company move moves a BD account.
 _Avoid_: maintenance contact (that is one person at it), customer
+
+**Start week**:
+The Monday-to-Sunday week from which a Maintenance account's first follow-up comes up on This Week. Before that week nobody there is due, whatever their history, and the account is on no list; from that week the usual rule applies, so the Weekly 10 built the Friday before already takes it. Once a follow-up is logged, the next one is due 120 days later; a start week still ahead keeps holding it back until that week. The account's owner or a BD admin sets or clears it from the account's menu on the Maintenance tab, which shows "First follow-up: week of Dec 14" while it is ahead; any day picked counts as its week's Monday. Setting a later week takes the account's follow-ups off this week's list; clearing it adds nothing mid-week. It stays with the account if the account goes back to BD, so made a Maintenance account again, a start week still ahead holds it back again, and the row says so. An account with no start week behaves as before.
+_Avoid_: Start date (it is a week, kept as its Monday), snooze (that takes one task off for a week), due date (that is the 120-day date)
 
 **This Week**:
 A salesperson's BD home page: their Weekly 10, their Maintenance follow-ups that are due, any companies from Give Me 10 More, and their pace for the year. It shows one row per company, which opens to the people there that the salesperson owns, with the person to call first on top. A BD manager or admin chooses whose week to look at; an assistant's BD home is Contacts instead.
@@ -286,7 +290,7 @@ The This Week button that adds up to ten more companies, the next by score in th
 _Avoid_: Extra 10, ten more, refill
 
 **Maintenance follow-up**:
-A task on This Week for one person at a Maintenance account whose follow-up is due. The follow-ups of one company are one row, shown in light green, and at most three maintenance rows go into a Weekly 10, most overdue first; the others wait for a later week in the same order. They come only with a Weekly 10: nothing adds one mid-week, not even making a company a Maintenance account. Each stays until a call, meeting, email or text is logged for that person, and the row stays while anyone on it is still due.
+A task on This Week for one person at a Maintenance account whose follow-up is due. The follow-ups of one company are one row, shown in light green, and at most three maintenance rows go into a Weekly 10, most overdue first, anyone never followed up first whatever their Start week; the others wait for a later week in the same order. They come only with a Weekly 10: nothing adds one mid-week, not even making a company a Maintenance account. None comes before the account's Start week. Each stays until a call, meeting, email or text is logged for that person, and the row stays while anyone on it is still due.
 _Avoid_: Pinned task, maintenance task
 
 **Miss**:
