@@ -395,10 +395,9 @@
   function flags(a) {
     var ps = a.people || [];
     var dup = ps.filter(function (p) { return !!p.duplicate_of; }).length;
-    var conf = ps.filter(function (p) { return p.confirmed === false; }).length;
     var out = [];
+    // No "N to confirm" here (Hanz, 2026-12-02): the Needs confirming filter and the tidy count them.
     if (dup) out.push(BD.pill("warn", plural(dup, "possible duplicate")));
-    if (conf) out.push(BD.pill("warn", conf + " to confirm"));
     if (ps.some(function (p) { return p.importance === 3; })) out.push(BD.pill("info", "Key account"));
     if (ps.some(function (p) { return p.category === "maintenance" && p.maintenance_due; })) out.push(BD.pill("warn", "Due now"));
     return out.length ? '<span class="ct-flags">' + out.join("") + "</span>" : "";
@@ -418,7 +417,7 @@
       '<span class="who-sub ct-p-sub-phone">' + (phone ? esc(phone) : "No phone") + "</span></span></div>" +
       '<div class="ct-p-phone">' + (tel ? '<a href="' + esc(tel) + '">' + esc(phone) + "</a>" : '<span class="ct-none">No phone</span>') + "</div>" +
       '<div class="ct-p-email">' + (mail ? '<a href="' + esc(mail) + '" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" : '<span class="ct-none">No email</span>') + "</div>" +
-      '<div class="ct-p-status">' + BD.statusPill(p) + cadPill(p) + "</div>" +
+      '<div class="ct-p-status">' + BD.statusPill(p, null, false, true) + cadPill(p) + "</div>" +
       '<div class="ct-p-last">' + (p.last_live_at ? esc(lastWords(p.last_live_at)) : '<span class="ct-none">Never</span>') + "</div>" +
       '<div class="ct-p-call">' + (tel ? '<a class="btn-call" href="' + esc(tel) + '" aria-label="Call ' + esc(p.name) + ", " +
         esc(phone) + '">' + ico("phone", 18) + "</a>" : "") + "</div></div>";
