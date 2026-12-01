@@ -56,6 +56,12 @@ THE API (#806), on the proposal tool's app, every route under /api/bd/:
              BD_WEEKLY_ENABLED and BD_ENABLED on, never under pytest
   recorder   the Call recorder (#846): recorder keys (kept as a hash), call intents, the heartbeat,
              how a recorded call went, its transcript, and filing it on a contact or as unmatched
+  call_summary  the call summary (#848): Claude's two or three lines on a recorded call and its next
+             step (on the contact when it has none ahead, else a pending suggestion), retried with
+             backoff on a failure (call_summary_runs)
+  call_summary_worker  its thread, started from main.py's startup hooks (which hand it the Claude CLI
+             runner: BD never imports main.py) with BD_ENABLED and BD_CALL_SUMMARY_ENABLED on, never
+             under pytest
 
 The pure rules have a JavaScript twin, frontend/bd/js/bd-core.js; tests/test_bd_core_js.py is
 the shared table both must answer.

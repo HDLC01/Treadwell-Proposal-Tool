@@ -37,6 +37,10 @@ The defaults (#805, #806):
   BD_WEEKLY_ENABLED           off     the Friday batch
   BD_WEEKLY_HOUR              16      hour (0-23, Central) from which the Friday batch may run,
                                       when BD's own settings hold no hour
+  BD_CALL_SUMMARY_ENABLED     on      the call summary (#848): Claude summarises each recorded call
+                                      and names its next step. Runs only with BD_ENABLED on too
+  BD_CALL_SUMMARY_MODEL       sonnet  the Claude CLI's --model for the call summary (haiku if the
+                                      subscription's allowance gets tight)
   BD_SUPER_ADMIN_EMAIL        empty   BD's sign-in bootstrap: the one super admin
   BD_ADMIN_EMAILS             empty   BD's sign-in bootstrap: comma-separated admins
   BD_TELEPHONY_PROVIDER       unset   read only by the telephony status panel
@@ -98,6 +102,9 @@ def reload() -> None:
     # ── the Friday batch ──
     g["BD_WEEKLY_ENABLED"] = _bool("BD_WEEKLY_ENABLED", False)
     g["BD_WEEKLY_HOUR"] = _int("BD_WEEKLY_HOUR", 16, lo=0, hi=23)
+    # ── the call summary (#848) ──
+    g["BD_CALL_SUMMARY_ENABLED"] = _bool("BD_CALL_SUMMARY_ENABLED", True)
+    g["BD_CALL_SUMMARY_MODEL"] = _str("BD_CALL_SUMMARY_MODEL") or "sonnet"
 
 
 # Declared for readers and linters; reload() below fills them in.
@@ -113,6 +120,8 @@ BD_QUO_API_KEY: str
 BD_QUO_WEBHOOK_SECRET: str
 BD_WEEKLY_ENABLED: bool
 BD_WEEKLY_HOUR: int
+BD_CALL_SUMMARY_ENABLED: bool
+BD_CALL_SUMMARY_MODEL: str
 
 reload()
 

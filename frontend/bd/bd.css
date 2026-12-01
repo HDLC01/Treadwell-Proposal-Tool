@@ -1300,6 +1300,7 @@
 .bd-app .cd-actions .btn-tertiary { padding: 0 10px; font-weight: 600; }
 .bd-app .cd-suggest { margin-top: 10px; }
 .bd-app .cd-suggest .cd-step-title { margin-top: 0; }
+.bd-app .cd-next-sug { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--bd-line); }
 .bd-app .cd-call-host + .cd-actions { margin-top: 12px; }
 @media (max-width: 767px) {
   /* Call lives in the pinned bar on a phone: Change and Clear sit flush under the date */

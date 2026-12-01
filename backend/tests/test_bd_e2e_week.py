@@ -23,8 +23,9 @@ are worked by hand from the seed, never read back from the page's own rules:
 What it proves, for the ticket: the week draws and acts (done, Not this week, reopen, not the right
 person, ten more); a call logged from the call sheet shows in that contact's history; a call's
 outcome changed after a touch saves; the wrong-person fallback with no task confirms the contact;
-each task's contact detail loads (the done line's outcome and the tray); the recommendation and
-follow-up buttons meet the 503 placeholders and say "not built yet"; a BD admin runs the weekly
+each task's contact detail loads (the done line's outcome and the tray); a suggested step's Confirm
+saves it; asking for a new suggestion and the follow-up buttons meet the 503 placeholders and say "not
+built yet"; a BD admin runs the weekly
 batch from This Week; a name opens the contact page (#808), and no role's view (menus included) links
 to a BD page that has not moved (MOVED_PAGES, not "the server answers 200"); the assistant lands on the
 Contacts-is-coming page, which links to Add contact; desktop and phone width, where a row with no phone
@@ -309,11 +310,13 @@ def test_a_call_logged_from_this_week_shows_in_the_contacts_history(page_as, exp
     expect(done.locator(".wk-outcome")).to_have_text("Talked · Wed, Nov 4")
     expect(pg.locator("#week-count")).to_have_text("All 2 done")
     expect(pg.locator("#pace-caption")).to_have_text("5 of 29 this year · 8 weeks left")
-    # The suggested step's Confirm meets the 503 placeholder and says so, as BD does today.
+    # The suggested step's Confirm makes it her next step (#848) and closes the sheet.
     expect(sheet(pg).locator("[data-rec]")).to_contain_text("Usual rule")
     sheet(pg).locator('.call-bar [data-act="rec-confirm"]').click()
-    expect(sheet(pg).locator(".call-bar-err")).to_have_text(NOT_BUILT)
-    expect(sheet(pg)).to_be_visible()
+    expect(toasts(pg)).to_contain_text("Next step saved")
+    expect(sheet(pg)).to_be_hidden()
+    d = api(pg, "/api/bd/contacts/%d" % DANA_C)
+    assert d["pending_recommendation"] is None and d["contact"]["next_step"], d
 
 
 def test_changing_a_calls_outcome_after_a_touch_saves(page_as, expect):

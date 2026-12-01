@@ -7,6 +7,9 @@
     is never warned;
   * a recorded call (sent by a curl-shaped client with a recorder key, as the Windows recorder will)
     shows in the contact's History, its words under the Transcript toggle;
+  * its call summary (#848, the worker run in this process with Claude faked) shows on top of the call,
+    over the Transcript toggle; the next step is set on a contact with none ahead, and under a person's
+    own step ahead the AI's shows as a suggestion;
   * the BD Admin page: the super admin makes a key and sees it once, and turns it off; a plain admin
     sees the list only.
 
@@ -270,6 +273,87 @@ def test_a_recorded_call_shows_in_history_with_its_transcript(env, page_as, expe
     assert box.inner_text() == ("Avery: Hi Marisa, it's Avery at Treadwell.\n"
                                 "Marisa: Hi Avery. Send me the sealer spec sheet.\n"
                                 "Avery: Will do today.")
+
+
+# ── the call summary (#848) on the contact page ──────────────────────────────────────────────────
+def record_call(base, contact, phone, call_id, them):
+    status, body = http(base, "POST", "/api/bd/contacts/%d/call-intents" % contact, {"phone": phone},
+                        headers={"Authorization": "Bearer test:" + AVERY})
+    assert status == 200, body
+    upload = {
+        "recorder_call_id": call_id, "intent_id": body["call_intent"]["id"],
+        "started_at": "2026-11-04T00:05:09-06:00", "ended_at": "2026-11-04T00:07:44-06:00",
+        "segments": [
+            {"speaker": "me", "start": 0.4, "end": 3.0, "text": "Hi, it's Avery at Treadwell."},
+            {"speaker": "them", "start": 3.2, "end": 12.0, "text": them},
+        ],
+        "speech_seconds": {"me": 2.6, "them": 8.8},
+    }
+    status, filed = http(base, "POST", "/api/bd/recorder/calls", upload, headers={"Authorization": "Bearer " + KEY})
+    assert status == 200 and filed["result"] == "interaction_created", filed
+    return filed["interaction_id"]
+
+
+def summarize(url, reply, monkeypatch):
+    """The summary worker's one step, in this process, on the live app's database, with Claude faked at
+    the runner boundary (main.py hands the worker the CLI; here a function answers its JSON)."""
+    import _bd_db
+    from bd import call_summary
+    from bd import db as dbmod
+    from bd.ops import fixture_seed
+
+    monkeypatch.setenv("BD_TODAY", fixture_seed.FIXTURE_TODAY)
+    previous = dbmod.configure(_bd_db.app_login_url(url))
+    try:
+        return call_summary.run_one(lambda user_input, system_prompt, model: reply, "sonnet")
+    finally:
+        dbmod.configure(previous)
+
+
+def test_a_recorded_calls_summary_shows_above_its_transcript_and_its_step_is_set(env, page_as, expect, monkeypatch):
+    base, url, _b = env
+    add_key(url)
+    iid = record_call(base, MARISA, "816.555.0103", "E2E-SUM-1", "Send me the sealer spec sheet. Call me after the 15th.")
+    done = summarize(url, {"summary": "Marisa wants the sealer spec sheet.\nCall her after the 15th.",
+                           "outcome": "answered",
+                           "next_step": {"action": "Call Marisa about the sealer", "date": "2026-11-16"}}, monkeypatch)
+    assert done["result"] == "summarized" and done["step"] == "confirmed", done
+    pg = page_as("/bd/contact.html?id=%d" % MARISA, AVERY, wait="#cd-title")
+    item = pg.locator('[data-interaction="%d"]' % iid)
+    expect(item.locator(".cd-tl-text")).to_have_text("Marisa wants the sealer spec sheet.\nCall her after the 15th.")
+    text = item.inner_text()
+    assert text.index("Marisa wants the sealer spec sheet.") < text.index("Transcript"), "the summary sits on top"
+    expect(item.locator(".cd-tl-transcript")).to_be_hidden()
+    nxt = pg.locator("#cd-next")
+    expect(nxt.locator(".cd-step-title")).to_have_text("Call Marisa about the sealer")
+    expect(nxt).to_contain_text("Mon, Nov 16")
+
+
+def test_a_persons_step_ahead_stays_with_the_ai_step_shown_under_it_as_a_suggestion(env, page_as, expect, monkeypatch):
+    base, url, _b = env
+    add_key(url)
+    record_call(base, DANA, "913-555-0101", "E2E-SUM-2", "Send the sample board and call me next Thursday.")
+    done = summarize(url, {"summary": "Dana wants the sample board.", "outcome": "answered",
+                           "next_step": {"action": "Call Dana about the sample board", "date": "2026-11-12"}},
+                     monkeypatch)
+    assert done["step"] == "pending", done
+    pg = page_as("/bd/contact.html?id=%d" % DANA, AVERY, wait="#cd-title")
+    nxt = pg.locator("#cd-next")
+    own = nxt.locator("[data-own-step]")
+    expect(own).to_be_visible()
+    expect(own.locator(".cd-step-title")).to_have_text("Send the epoxy sample board")
+    sug = nxt.locator("[data-rec]")
+    expect(sug).to_be_visible()
+    expect(sug).to_contain_text("AI suggestion")
+    expect(sug).to_contain_text("Call Dana about the sample board")
+    expect(sug.get_by_role("button", name="Dismiss")).to_be_visible()
+    box = own.bounding_box(), sug.bounding_box()
+    assert box[0]["y"] < box[1]["y"], "the person's step on top, the suggestion under it"
+    expect(own.locator('[data-act="step-change"]')).to_be_visible()
+    # Dismiss sets it aside: no older suggestion comes back, and her step stays.
+    sug.get_by_role("button", name="Dismiss").click()
+    expect(nxt.locator("[data-rec]")).to_have_count(0)
+    expect(nxt.locator(".cd-step-title")).to_have_text("Send the epoxy sample board")
 
 
 # ── the BD Admin page ────────────────────────────────────────────────────────────────────────────

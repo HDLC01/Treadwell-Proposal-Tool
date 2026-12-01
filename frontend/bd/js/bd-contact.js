@@ -3,7 +3,8 @@
  *
  * The redesign (the apply plan, section 2.3; the Contact artboard): a big avatar header with the
  * Log menu and the Email / Text links, then two columns. Main: the "Next step" card (the confirmed
- * step with Call / Change / Clear, a pending suggestion with Confirm / Change / Dismiss, the
+ * step with Call / Change / Clear, a pending suggestion with Confirm / Change / Dismiss (under the
+ * person's own step when they set one that is still ahead, the call summary's Option B, #848), the
  * missed-call follow-up, or "No next step yet." with the rule-based "Suggest one"), then History
  * (a note composer and the timeline with icons and "Live talk" pills). Side: This year, Follow-up
  * cadence, Details (one "Edit details" drawer), Others at the company, Archive. On a phone: one
@@ -38,7 +39,8 @@
  * THE CALL RECORDER (#846). The Call button's click also records a call intent (BD.recorder.called:
  * POST /api/bd/contacts/{id}/call-intents) and the Next step card warns "Recorder is off: this call
  * won't be recorded" while the person's recorder is off (GET /api/bd/me/recorder). A recorded call is
- * an ordinary logged call in History, its words under the Transcript toggle.
+ * an ordinary logged call in History, its words under the Transcript toggle and, once Claude has read
+ * it (the call summary, #848), its two or three lines on top as the entry's text.
  *
  * Counting rule (api-contract.md): only a live call, a meeting or a hosted event counts. Emails and
  * texts are logged as "Not a live talk". AI and the usual rule only suggest; a person confirms.
@@ -321,9 +323,22 @@
         onCancel: function () { S.stepEdit = false; mountNext(); focusOn(e.returnTo || '[data-act="step-change"]', "#cd-next-h"); },
       });
     } else if (state === "pending") {
+      // A step a person set stays on top and the suggestion shows under it (the call summary's
+      // Option B, #848: the AI never replaces a person's step that is still ahead). Their step keeps
+      // its own Change and Clear while a suggestion waits under it.
+      var host = body;
+      if (hasStep()) {
+        body.innerHTML = '<div class="cd-own-step" data-own-step>' +
+          '<p class="cd-step-title">' + esc(c.next_step || "Get in touch with " + first()) + "</p>" +
+          whenHtml(c.next_step_date, c.promised_date && c.promised_date === c.next_step_date ? first() + " asked for this date" : "") +
+          '<div class="cd-actions"><button type="button" class="btn btn-tertiary" data-act="step-change">Change</button>' +
+          '<button type="button" class="btn btn-tertiary" data-act="step-clear">Clear</button></div>' +
+          '</div><div class="cd-next-sug" data-next-sug></div>';
+        host = body.querySelector("[data-next-sug]");
+      }
       // The follow-up for a missed call is drawn once, by mountFollowup() under the card's actions,
       // so decide gets no `missed`; the call itself still words "After a voicemail on Mon, Nov 2".
-      drawDecide(callHost(body, "decide"), {
+      drawDecide(callHost(host, "decide"), {
         contact: c, recommendation: S.rec, missed: null, interaction: interactionOf(S.missed ? S.missed.interaction_id : S.rec.interaction_id),
         aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange, size: "lg",
       });

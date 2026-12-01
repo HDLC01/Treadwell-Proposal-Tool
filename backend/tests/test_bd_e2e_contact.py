@@ -32,7 +32,7 @@ possible-duplicate warning; each BD section a role can use works and the others 
 role's view of either page links to a BD page that has not moved; desktop and phone width.
 
 BD's own contact-page tests are carried over below, renamed where the seed's people differ from BD's
-mock. The few that are not (the suggestion and follow-up routes are Phase 5 placeholders, and BD's own
+mock. The few that are not (the follow-up routes are Phase 5 placeholders, and BD's own
 phone top bar and tab bar are gone) are listed, one reason each, in the #808 PR.
 
 Runs in the browser job of ci.yml (tests/_bd_browser.py: the live app on a seeded BD test database,
@@ -131,7 +131,7 @@ def history_item(pg, words):
 
 def dismiss_suggestion(url):
     """Dana's pending AI suggestion put aside (as a decided one), so her card shows the step itself.
-    Deciding a suggestion from the page is a Phase 5 placeholder, so the test arranges it."""
+    The test arranges it; deciding one from the page is tested on its own below."""
     run_sql(url, "update ai_recommendations set status = 'dismissed' where id = 401")
 
 
@@ -277,9 +277,9 @@ def test_a_never_reached_contact_gets_no_suggest_one(page_as, expect):
     expect(pg.locator("#cd-year")).to_contain_text("No live talk yet.")
 
 
-def test_a_pending_suggestion_shows_and_deciding_it_meets_not_built_yet(page_as, expect):
-    """The suggestion reads as BD's (AI and the usual rule only suggest). Confirm and Dismiss are the
-    recommendation routes, Phase 5 placeholders: the page says so and the step stays as it was."""
+def test_a_pending_suggestion_shows_under_her_step_and_confirm_makes_it_the_step(page_as, expect):
+    """The suggestion reads as BD's (AI and the usual rule only suggest), under the person's own step,
+    which keeps its Change and Clear. Confirm makes it the contact's step (#848)."""
     _, pg = page_as(contact_path(DANA), AVERY)
     card = pg.locator("#cd-next")
     panel = card.locator("[data-rec]")
@@ -288,12 +288,28 @@ def test_a_pending_suggestion_shows_and_deciding_it_meets_not_built_yet(page_as,
     expect(panel).to_contain_text("Asked for it on the call.")
     for act in ("rec-confirm", "rec-change", "rec-dismiss"):
         expect(panel.locator('[data-act="%s"]' % act)).to_be_visible()
+    own = card.locator("[data-own-step]")
+    for act in ("step-change", "step-clear"):
+        expect(own.locator('[data-act="%s"]' % act)).to_be_visible()
     expect(card.locator('[data-act="call"]')).to_have_count(1)
     panel.locator('[data-act="rec-confirm"]').click()
-    expect(card).to_contain_text(NOT_BUILT)
+    expect(toasts(pg)).to_contain_text("Next step saved: Send the spring schedule")
     d = contact(pg, DANA)
-    assert d["pending_recommendation"]["id"] == 401
+    assert d["pending_recommendation"] is None
+    assert (d["contact"]["next_step"], d["contact"]["next_step_date"]) == ("Send the spring schedule", "2026-11-06")
+
+
+def test_dismissing_a_pending_suggestion_keeps_her_step(page_as, expect):
+    _, pg = page_as(contact_path(DANA), AVERY)
+    card = pg.locator("#cd-next")
+    card.locator('[data-rec] [data-act="rec-dismiss"]').click()
+    expect(card.locator("[data-rec]")).to_have_count(0)
+    d = contact(pg, DANA)
+    assert d["pending_recommendation"] is None
     assert d["contact"]["next_step"] == "Send the epoxy sample board"
+    pg.reload()
+    expect(pg.locator('#cd-next [data-act="step-change"]')).to_be_visible()
+    expect(pg.locator("#cd-next [data-rec]")).to_have_count(0)
 
 
 def test_a_missed_call_follow_up_meets_not_built_yet_and_is_never_a_live_talk(page_as, expect):
