@@ -213,6 +213,10 @@ _Avoid_: Account manager, main contact (that is a person at the company)
 The latest call where someone talked, meeting or hosted event with anyone at a BD account, BD or maintenance contact. Voicemails, missed calls, emails, texts and notes never count.
 _Avoid_: Last contact, last touch, last activity
 
+**Last connection**:
+The latest live talk, meeting or hosted event with a contact, or the latest email or text they sent us: the last time something moved forward. Emails and texts we sent, voicemails, calls nobody answered and notes never count. This Week shows it on every row, the Contacts page on every person and the contact page beside its details, as a date.
+_Avoid_: Last contact, last touch, last activity (the Last live talk is a different date, used by the score)
+
 **Possible duplicate**:
 A BD contact who may be the same person as one already in the BD CRM, because they share a company name (once cleaned of endings such as LLC), an email or a phone number. Add contact warns about them before saving; the new contact is saved anyway, flagged with the first match, and an assistant or BD admin clears the flag.
 _Avoid_: Duplicate contact, likely duplicate (that is two BD accounts that may be one company)
@@ -262,19 +266,27 @@ The BD CRM page that lists BD accounts on two tabs, BD and Maintenance, each com
 _Avoid_: Contact list, people list, address book
 
 **Weekly 10**:
-The ten companies a salesperson is given to call in one Monday-to-Sunday week, five new and five follow-ups, best score first. Companies with the same score come in a random order that stays the same all week and changes the next week, so a list imported A to Z is not worked from the A's down. A company takes at most one of the ten, led by its best-scoring person, and it is new only while nobody there has had a live talk. A row is done once a call, voicemail, meeting or hosted event is logged with anyone there. "N of 10 done" counts these ten companies only, and the list never refills itself when one is done or taken off.
+The ten rows a salesperson is given to call in one Monday-to-Sunday week: their Starred accounts first, then up to three due Maintenance follow-ups (most overdue first), then BD companies by score to fill the ten, split as evenly as the room allows between new and follow-up (new takes the odd one). Companies with the same score come in a random order that stays the same all week and changes the next week, so a list imported A to Z is not worked from the A's down. A company takes at most one row, led by its best-scoring person, and it is new only while nobody there has had a live talk. A row is done once a call, voicemail, meeting or hosted event is logged with anyone there. "N of 10 done" counts every row, maintenance included, and the list never refills itself when one is done or taken off.
 _Avoid_: The 10, weekly list, weekly-10, Troy's list
 
 **Friday batch**:
-How a Weekly 10 is made: every Friday at 4 PM the BD CRM builds each salesperson's list for the next week, with their due Maintenance follow-ups above it, and closes what was left open on this week's list. A BD admin can also make one by hand from This Week. A salesperson has one Friday batch a week.
+How a Weekly 10 is made: every Friday at 4 PM the BD CRM builds each salesperson's list for the next week, its Starred accounts and due Maintenance follow-ups inside the ten, and closes what was left open on this week's list. A BD admin can also make one by hand from This Week. A salesperson has one Friday batch a week.
 _Avoid_: Weekly run (that is the job that makes it), weekly list
+
+**Starred account**:
+A BD account, or now and then a maintenance account, a salesperson has starred, so that it is on This Week every week, at the top of the Weekly 10, until the star is taken off. A salesperson stars at most five; the account's owner or a BD admin stars and unstars it. The star overrides the score, the 3-day rest and the Weekly 10's split; it is the salesperson's own choice, not a score.
+_Avoid_: Pinned account (a pinned task is a Maintenance follow-up), key account (that only raises the score), favourite
+
+**Starred contact**:
+The one person at an account a salesperson has starred as the one to reach first: whenever the account is on This Week, its row leads with them, ahead of whoever scores best. Starring someone else there moves the star. It does not put the account on This Week; a Starred account does that.
+_Avoid_: Main contact, primary contact, key contact (that is the importance level)
 
 **Give Me 10 More**:
 The This Week button that adds up to ten more companies, the next by score in the same order as the Weekly 10 (ties in that week's random order), to this week's list, after the Weekly 10. It never changes "N of 10 done", and it never adds a company already on this week's lists in any state, or one where anyone was tried in the last 3 days. A company made a Maintenance account can also leave a small list of the same kind on This Week holding only pinned maintenance follow-ups; that list is not a Give Me 10 More, and its follow-ups show under "Due now".
 _Avoid_: Extra 10, ten more, refill
 
 **Maintenance follow-up**:
-A task on This Week for one person at a Maintenance account whose follow-up is due. The follow-ups of one company are one row under "Due now", above the Weekly 10 and outside it, and "Due now: N" counts companies. Each stays until a call, meeting, email or text is logged for that person, and the row stays while anyone on it is still due.
+A task on This Week for one person at a Maintenance account whose follow-up is due. The follow-ups of one company are one row, shown in light green, and at most three maintenance rows go into a Weekly 10, most overdue first; the others wait for a later week in the same order. Each stays until a call, meeting, email or text is logged for that person, and the row stays while anyone on it is still due.
 _Avoid_: Pinned task, maintenance task
 
 **Miss**:

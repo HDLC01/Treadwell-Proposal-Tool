@@ -1489,3 +1489,25 @@ def test_nothing_scrolls_sideways(page_as, viewport):
         _, pg = page_as(path, AVERY, viewport, wait=wait)
         pg.evaluate("() => document.fonts.ready.then(() => true)")
         assert sideways(pg) <= 1, (path, viewport)
+
+
+# ── Last connection (#858) ───────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_the_contact_page_shows_the_last_connection_beside_the_details(page_as, expect, viewport):
+    """Dana: answered call Tue Oct 20, then she emails us on Tue Nov 3 (her Last connection moves, the
+    This year card's live talks do not). Wes: nothing logged."""
+    _, pg = page_as(contact_path(WES), EMERY, viewport)
+    expect(pg.locator("#cd-conn")).to_have_text("No connection yet")
+    _, pg = page_as(contact_path(DANA), AVERY, viewport)
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Oct 20, 2026")
+    expect(pg.locator("#cd-conn")).to_be_visible()
+    year = pg.locator("#cd-year").inner_text()
+    pg.evaluate("([cid, b]) => BDApi.post(BDApi.path('contacts', cid, 'interactions'), b)",
+                [DANA, {"kind": "email", "direction": "in", "occurred_at": "2026-11-03T09:15:00-06:00",
+                        "summary": "Made-up test reply."}])
+    pg.reload()
+    pg.locator("#cd-title").wait_for(timeout=15000)
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Nov 3, 2026")
+    assert pg.locator("#cd-year").inner_text() == year
+    pg.evaluate("() => document.fonts.ready.then(() => true)")
+    assert sideways(pg) <= 1

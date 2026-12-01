@@ -1737,3 +1737,49 @@ def test_the_banner_is_absent_while_the_next_list_loads_and_on_its_load_error(pa
     pg.select_option("#owner-pick", "1")
     expect(pg.locator("#lists")).to_contain_text("not answering", timeout=15000)
     expect(pg.locator(banner)).to_be_hidden()
+
+
+# ── Last connection (#858) ───────────────────────────────────────────────────────────────────────
+# The company's latest live talk, meeting or hosted event, or email or text someone there sent us, as
+# an exact date. On the seed: Kaw Valley (Next up) Hal's answered call Thu Aug 20; Prairie Ridge LLC
+# Dana's answered call Tue Oct 20; Give Me 10 More's Bluestem Logistics only an email WE sent (Lena),
+# so nothing; Cottonwood & Sons Paving Marisa's meeting Mon Jun 15.
+def log_at(pg, cid, kind, direction, at="2026-11-03T09:15:00-06:00"):
+    """Log a made-up entry with a direction and a time, through the page's own BDApi."""
+    body = {"kind": kind, "direction": direction, "occurred_at": at, "summary": "Made-up test entry."}
+    return pg.evaluate("([cid, b]) => BDApi.post(BDApi.path('contacts', cid, 'interactions'), b)", [cid, body])
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_next_up_and_every_row_show_the_companys_last_connection(page_as, expect, viewport):
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    expect(pg.locator("#wk-next .wk-next-conn")).to_have_text("Last connection Aug 20, 2026")
+    expect(pg.locator("#wk-next .wk-next-conn")).to_be_visible()
+    dana = node(pg, DANA).locator(".wk-co-conn")
+    expect(dana).to_have_text("Last connection Oct 20, 2026")
+    expect(dana).to_be_visible()
+    settled(pg)
+    assert sideways(pg) <= 1
+    card = pg.locator("#wk-rest .card").bounding_box()
+    b = dana.bounding_box()
+    assert b["x"] + b["width"] <= card["x"] + card["width"] + 0.5, b
+    if viewport is DESKTOP:
+        pg.locator("#ten-more-btn").click()
+        extra = pg.locator(".wk-extra")
+        expect(extra.locator('[data-company="16"] .wk-co-conn')).to_have_text("No connection yet")
+        expect(extra.locator('[data-company="12"] .wk-co-conn')).to_have_text("Last connection Jun 15, 2026")
+
+
+def test_a_text_from_anyone_at_the_company_moves_its_last_connection_and_one_we_sent_does_not(page_as, expect):
+    """Nora (Kaw Valley, never talked live) texts us on Tue Nov 3: Next up reads Nov 3, though it leads
+    with Hal. A text we send Dana on Nov 3 leaves Prairie Ridge on her Oct 20 call; the score's Last
+    live talk beside Next up stays on Hal's call."""
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    log_at(pg, NORA_C, "sms", "in")
+    log_at(pg, DANA_C, "sms", "out")
+    reload_week(pg)
+    expect(pg.locator("#wk-next .wk-next-conn")).to_have_text("Last connection Nov 3, 2026")
+    expect(pg.locator("#wk-next .wk-next-side")).to_contain_text("Thu, Aug 20")
+    expect(node(pg, DANA).locator(".wk-co-conn")).to_have_text("Last connection Oct 20, 2026")

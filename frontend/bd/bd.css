@@ -723,6 +723,7 @@
 .bd-app .wk-next-when { font-size: 13px; font-weight: 600; color: var(--bd-ink); }
 .bd-app .wk-next-sum { margin-top: 4px; font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-next-fact { margin-top: 2px; font-size: 13px; color: var(--bd-ink-2); overflow-wrap: anywhere; }
+.bd-app .wk-next-conn { margin-top: 4px; font-size: 13px; font-weight: 500; color: var(--bd-ink); overflow-wrap: anywhere; }
 /* the others at Next up's company (#828), under the card */
 .bd-app .wk-next-also { grid-column: 1 / -1; min-width: 0; padding-top: 12px; border-top: 1px solid var(--bd-line); }
 .bd-app .wk-next-also .wk-people { margin-top: 4px; }
@@ -756,6 +757,7 @@
 .bd-app .wk-co-main { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }
 .bd-app .wk-co-first { font-size: 13px; line-height: 1.4; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .wk-co-misses { font-size: 12.5px; font-weight: 600; line-height: 1.4; color: var(--bd-warn); }
+.bd-app .wk-co-conn { font-size: 12.5px; line-height: 1.4; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .wk-co-toggle > .bd-co-chev { align-self: center; }
 .bd-app .wk-co-body { padding: 4px 16px 12px 68px; background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
 .bd-app .wk-co-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
@@ -1301,6 +1303,7 @@
 .bd-app .cd-sub { font-size: 14px; line-height: 1.45; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .cd-company { color: var(--bd-ink-2); }
 .bd-app .cd-score { font-size: 12px; font-weight: 500; color: var(--bd-ink-2); }
+.bd-app .cd-conn { margin-top: 2px; font-size: 13px; font-weight: 500; color: var(--bd-ink); overflow-wrap: anywhere; }
 .bd-app .cd-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bd-app .cd-log { padding: 0 12px 0 14px; }
 .bd-app .cd-log .tw-ico:last-child { width: 16px; height: 16px; color: var(--bd-ink-2); }

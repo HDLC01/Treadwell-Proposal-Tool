@@ -141,6 +141,7 @@ server from interactions (the `contacts_summary` view) and are read-only.
   "last_live_at": "2026-10-22T11:20:00-05:00",
   "last_attempt_at": "2026-10-22T11:20:00-05:00",
   "last_followup_at": "2026-10-22T11:20:00-05:00",
+  "last_connection_at": "2026-10-29T14:05:00-05:00",
   "attempts_since_live": 0,
   "touches_this_year": 4,
   "next_due_date": "2026-11-21",
@@ -178,6 +179,7 @@ server from interactions (the `contacts_summary` view) and are read-only.
 | `last_live_at` | timestamp\|null | *derived* latest touch. |
 | `last_attempt_at` | timestamp\|null | *derived* latest call or voicemail, any outcome. |
 | `last_followup_at` | timestamp\|null | *derived* latest logged follow-up: a call (any outcome), voicemail, meeting, hosted event, email or text, dated today or earlier. **A note is not one.** |
+| `last_connection_at` | timestamp\|null | *derived* the **Last connection** (#858, GLOSSARY.md), dated today or earlier: the latest touch (a call where someone talked, a meeting, a hosted event) **or an email or text the contact sent us** (`kind` `email` or `sms`, `direction` `in`). Emails and texts we sent, voicemails, calls nobody answered and notes never count. Shown only: `last_live_at`, the cadence fields and the score never read it. In the example, the contact emailed back a week after the last live talk. |
 | `attempts_since_live` | int | *derived* calls/voicemails with no live talk since `last_live_at`. |
 | `touches_this_year` | int | *derived* touches in the current Central calendar year. |
 | `next_due_date` | date\|null | *derived* `last_live_at` (its Central date) + `floor(365 / frequency)` days (4 a year: + 91, 12: + 30, 52: + 7), where `frequency` is the derived `frequency_per_year`; maintenance: + 120 days. Null if never reached. |
@@ -457,6 +459,7 @@ week built before it can hold two people at one company, and they are one row al
   "company": { "id": 2, "name": "Kestrelwood Gear Co." },
   "misses": 2,
   "last_live_at": "2026-06-01T10:00:00-05:00",
+  "last_connection_at": "2026-06-01T10:00:00-05:00",
   "people": [
     {
       "id": 2,
@@ -468,6 +471,7 @@ week built before it can hold two people at one company, and they are one row al
       "confirmed": true,
       "last_live_at": null,
       "attempts_since_live": 1,
+      "last_connection_at": null,
       "promised_date": null,
       "next_step": null,
       "next_step_date": null,
@@ -484,6 +488,7 @@ week built before it can hold two people at one company, and they are one row al
       "confirmed": true,
       "last_live_at": "2026-06-01T10:00:00-05:00",
       "attempts_since_live": 1,
+      "last_connection_at": "2026-06-01T10:00:00-05:00",
       "promised_date": "2027-01-15",
       "next_step": "Send the floor samples",
       "next_step_date": "2027-01-20",
@@ -511,12 +516,15 @@ week built before it can hold two people at one company, and they are one row al
   owns them, as of today (Central): the misses since the last live talk with anyone there. The page
   words it "Never reached after N tries" when `last_live_at` is null, else "N tries since the last
   live talk".
+- `last_connection_at` is the **company's** Last connection (#858): the latest of the
+  `last_connection_at` of everyone there who is not archived, whoever owns them. The row and the Next
+  up card show it as "Last connection Mar 11, 2026", or "No connection yet" when it is null.
 - `people`: the people the row's tasks are for first, in task order (the first is the person to call
   first), then the other people **the week's owner** owns at the company on the row's tab
   (maintenance for a `due` row, else BD) who are not archived, by name; anyone marked not the right
   person on this row goes last, so the first person (whom the row's Call dials) can still be the right
   one. Each person's
-  `last_live_at` and `attempts_since_live` are their own; `task_id` is this row's task for them, or
+  `last_live_at`, `attempts_since_live` and `last_connection_at` are their own; `task_id` is this row's task for them, or
   null; `not_right_person` is true once they were marked not the right person on this row.
 
 ### Recommendation
@@ -817,8 +825,8 @@ The Contacts page (#810) reads `import` (Import: the workbook import, BD's pract
 `add_contact` (Add contact, and "Add someone here" in an opened account), `admin_area` (To tidy this
 Friday with the unknown calls, and "Past imports" in the Import menu, a link to the Admin page, which
 opens for exactly these people), `clear_duplicate` (the Possible duplicates chip), `week` without
-`pick_owner` (a salesperson working their own list: BD's chips and sorts for them, with no "Last live
-talk" sort) and one more (tests/test_bd_accounts_roles.py checks it against its route, person by person):
+`pick_owner` (a salesperson working their own list: BD's chips and sorts for them, with no "Last
+connection" sort) and one more (tests/test_bd_accounts_roles.py checks it against its route, person by person):
 
 - `move_company`: `POST /api/bd/contacts/accounts/{id}/move` and undoing your own move (Q5: salesperson,
   manager, admins; never the assistant). A company row's "..." menu offers **Make maintenance account**
@@ -1110,19 +1118,22 @@ seed on its day, Wednesday 2026-11-04.
 | `owner` | UserRef or null | the **salesperson** who owns the most of those people (Q33; people owned by a manager, an admin or nobody count in `people_count` only). **A tie** goes to the tied owner who logged the most recent live talk at the account (Q41), else to the tied owner first by name. `null` when no salesperson owns any of them |
 | `other_owners` | int | the "+N": how many other salespeople own someone there |
 | `last_live_at` | timestamp or null | the latest live touch (the one counting rule: a call where someone talked, a meeting, a hosted event) with **anyone** at the account who is not archived, BD or maintenance (Q34), dated on or before today |
+| `last_connection_at` | timestamp or null | the Last connection (#858) with **anyone** at the account who is not archived, BD or maintenance: the latest of their own `last_connection_at`. The page's LAST CONNECTION column |
 | `people` | [AccountPerson] | that tab's people, by name (any case), then id |
 
 **AccountPerson**: `id` (the contact page is `/bd/contact.html?id=`), `name`, `title`, `phone`,
 `phone_e164`, `email`, `category`, `owner` (UserRef or null), `lead_source`, and what the status and
 cadence pills read: `confirmed`, `importance`, `duplicate_of` (as on a Contact), `cadence_status`,
 `cadence`, `cadence_source`, `cadence_override_until`, `maintenance_due`, `maintenance_due_date`,
-`last_live_at`, `last_followup_at` (each as on a Contact).
+`last_live_at`, `last_followup_at`, `last_connection_at` (each as on a Contact).
 
 #### `GET /api/bd/contacts/accounts` (any BD role)
 
 Query: `category` (`bd`, the default, or `maintenance`), `sort` (`name`, the default; `people`, most
 first; `last_live_at`, latest first and never-talked last; ties by name, then id; an unknown one is 400
 `"Unknown sort."`), `limit`, `offset`. `{ "ok": true, "category", "total": N, "items": [Account] }`.
+The page's "Last connection" sort (#858) is drawn in the browser by `last_connection_at` over the rows
+it has read (it reads every page); this route's `last_live_at` sort still orders by the Last live talk.
 
 ```json
 {
@@ -1133,11 +1144,12 @@ first; `last_live_at`, latest first and never-talked last; ties by name, then id
     {
       "id": 16, "name": "Bluestem Logistics", "city": "Lenexa", "industry": "Warehousing", "category": "bd",
       "people_count": 3, "owner": { "id": 1, "name": "Avery Quill" }, "other_owners": 1, "last_live_at": null,
+      "last_connection_at": null,
       "people": [
         { "id": 29, "name": "Ines Varga", "title": "Purchasing", "phone": "913-555-0109", "phone_e164": "+19135550109",
           "email": "ines.varga@bluestem.example.com", "category": "bd", "confirmed": false, "importance": 1,
           "owner": { "id": 4, "name": "Devon Hale" }, "duplicate_of": null, "lead_source": "Other/Misc",
-          "last_live_at": null, "last_followup_at": null, "cadence_status": "never", "cadence": "quarterly",
+          "last_live_at": null, "last_followup_at": null, "last_connection_at": null, "cadence_status": "never", "cadence": "quarterly",
           "cadence_source": "global", "cadence_override_until": null, "maintenance_due": false,
           "maintenance_due_date": null }
       ]

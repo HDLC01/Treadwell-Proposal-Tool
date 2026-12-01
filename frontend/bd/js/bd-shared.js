@@ -58,6 +58,12 @@
     return d.toLocaleDateString("en-US", o);
   }
 
+  /** The Last connection (#858, GLOSSARY.md) of a person or a company, in words: "Last connection
+   *  Mar 11, 2026" (its Central date, the year always shown), or "No connection yet". */
+  function connWords(v) {
+    return toDate(v) ? "Last connection " + fmtBizDate(v) : "No connection yet";
+  }
+
   /** "Nov 4, 2026, 10:05 AM CST". */
   function fmtBizDateTime(v) {
     var d = toDate(v);
@@ -1461,6 +1467,7 @@
     money: money,
     fmtBizDate: fmtBizDate,
     fmtBizDateTime: fmtBizDateTime,
+    connWords: connWords,
     fmtBizTime: fmtBizTime,
     bizDateOf: bizDateOf,
     bizToday: bizToday,

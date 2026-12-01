@@ -235,7 +235,8 @@
       '<div class="cd-who">' + BD.avatarHTML(c.name, "xl") +
       '<div class="cd-id"><div class="cd-name-row"><h1 class="page-title cd-name" id="cd-title" tabindex="-1">' + esc(c.name) + "</h1>" +
       pillsHtml(c) + "</div>" +
-      '<p class="cd-sub">' + subHtml(c) + "</p>" + score + "</div></div>" +
+      '<p class="cd-sub">' + subHtml(c) + "</p>" +
+      '<p class="cd-conn" id="cd-conn">' + esc(BD.connWords(c.last_connection_at)) + "</p>" + score + "</div></div>" +
       (actions ? '<div class="cd-head-actions">' + actions + "</div>" : "") +
       "</header>";
   }

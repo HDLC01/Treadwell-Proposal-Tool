@@ -57,8 +57,8 @@ DEVON = {"id": 4, "name": "Devon Hale"}
 def person(pid, name, owner, **kw):
     p = {"id": pid, "name": name, "title": "", "phone": None, "phone_e164": None, "email": None, "category": "bd",
          "confirmed": True, "importance": 1, "owner": owner, "duplicate_of": None, "lead_source": "Other/Misc",
-         "last_live_at": None, "last_followup_at": None, "cadence_status": "never", "cadence": "quarterly",
-         "cadence_source": "global", "cadence_override_until": None, "maintenance_due": False,
+         "last_live_at": None, "last_followup_at": None, "last_connection_at": None, "cadence_status": "never",
+         "cadence": "quarterly", "cadence_source": "global", "cadence_override_until": None, "maintenance_due": False,
          "maintenance_due_date": None}
     p.update(kw)
     return p
@@ -74,15 +74,17 @@ BLUESTEM = {"id": 16, "name": "Bluestem Logistics", "city": "Lenexa", "industry"
                        email="sam.achebe@bluestem.example.com")]}
 PRAIRIE = {"id": 10, "name": "Prairie Ridge <b>Builders</b> LLC", "city": "Overland Park",
            "industry": "General contractor", "category": "bd", "people_count": 1, "owner": AVERY, "other_owners": 0,
-           "last_live_at": "2026-10-20T10:00:00-05:00", "people": [
+           "last_live_at": "2026-10-20T10:00:00-05:00", "last_connection_at": "2026-10-20T10:00:00-05:00", "people": [
                person(21, "Dana Whitlow", AVERY, title="Project Manager", phone="913-555-0101",
                       phone_e164="+19135550101", email="dana.whitlow@prairieridge.example.com",
-                      last_live_at="2026-10-20T10:00:00-05:00", cadence_status="on_track")]}
+                      last_live_at="2026-10-20T10:00:00-05:00", last_connection_at="2026-10-20T10:00:00-05:00",
+                      cadence_status="on_track")]}
 KAW = {"id": 17, "name": "Kaw Valley Cold Storage", "city": "Lawrence", "industry": "Cold storage",
        "category": "maintenance", "people_count": 2, "owner": AVERY, "other_owners": 0,
-       "last_live_at": "2026-08-20T10:00:00-05:00", "people": [
+       "last_live_at": "2026-08-20T10:00:00-05:00", "last_connection_at": "2026-08-20T10:00:00-05:00", "people": [
            person(30, "Hal Brecken", AVERY, category="maintenance", maintenance_due_date="2026-12-18",
-                  last_followup_at="2026-08-20T10:00:00-05:00", last_live_at="2026-08-20T10:00:00-05:00"),
+                  last_followup_at="2026-08-20T10:00:00-05:00", last_live_at="2026-08-20T10:00:00-05:00",
+                  last_connection_at="2026-08-20T10:00:00-05:00"),
            person(31, "Nora Lindqvist", AVERY, category="maintenance", maintenance_due=True)]}
 
 CALL = {"id": 801, "from_e164": "+19135550199", "direction": "in", "occurred_at": "2026-11-03T16:42:00-06:00",
@@ -226,7 +228,7 @@ def inner(html, cls):
 
 
 def rows(out):
-    """([(account id, tab)], [(name, people, owner and +N, last live talk)]) for each company row, in order."""
+    """([(account id, tab)], [(name, people, owner and +N, last connection)]) for each company row, in order."""
     html = markup(out, "ct-list")
     found = re.findall(r'<div class="ct-acct[^"]*" data-acct="(\d+)" data-tab="(\w+)">', html)
     words = []
@@ -237,12 +239,12 @@ def rows(out):
     return [(int(a), t) for a, t in found], words
 
 
-def test_the_bd_tab_lists_each_account_with_its_people_owner_and_last_live_talk(tmp_path):
+def test_the_bd_tab_lists_each_account_with_its_people_owner_and_last_connection(tmp_path):
     out = run(tmp_path, me("salesperson"))
     ids, words = rows(out)
     assert ids == [(10, "bd"), (16, "bd")], "the server's order (by name)"
     assert words == [
-        ("Prairie Ridge <b>Builders</b> LLC", "1 person", "Avery Quill", "Tue, Oct 20"),
+        ("Prairie Ridge <b>Builders</b> LLC", "1 person", "Avery Quill", "Oct 20, 2026"),
         ("Bluestem Logistics", "3 people", "Avery Quill +1", "Never"),
     ]
     assert "<b>Builders</b>" not in markup(out, "ct-list"), "a company name goes in as text"

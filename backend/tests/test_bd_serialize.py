@@ -110,7 +110,7 @@ CONTACT_SPEC = {
     "next_due_date": opt(is_date), "cadence_status": is_str, "duplicate_of": opt(is_dict),
     "source": is_str, "tags": is_str_list, "notes": is_str, "created_at": opt(is_ts),
     "cadence": opt(is_str), "cadence_source": opt(is_str), "cadence_override": opt(is_str),
-    "cadence_override_until": opt(is_date), "last_followup_at": opt(is_ts),
+    "cadence_override_until": opt(is_date), "last_followup_at": opt(is_ts), "last_connection_at": opt(is_ts),
     "maintenance_due_date": opt(is_date), "maintenance_due": is_bool,
 }
 CONTACT_COMPACT_SPEC = {
@@ -134,14 +134,14 @@ TASK_SPEC = {"id": is_int, "batch_id": is_int, "contact": opt(is_dict), "kind": 
 WEEK_ROW_PERSON_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "phone": opt(is_str), "phone_e164": opt(is_str),
     "email": opt(is_str), "confirmed": is_bool, "last_live_at": opt(is_ts), "attempts_since_live": is_int,
-    "promised_date": opt(is_date), "next_step": opt(is_str), "next_step_date": opt(is_date),
+    "last_connection_at": opt(is_ts), "promised_date": opt(is_date), "next_step": opt(is_str), "next_step_date": opt(is_date),
     "task_id": opt(is_int), "not_right_person": is_bool,
 }
 WEEK_ROW_SPEC = {
     "id": is_int, "section": is_str, "batch_id": is_int, "task_ids": lambda v: type(v) is list and all(map(is_int, v)),
     "kind": is_str, "status": is_str, "done_at": opt(is_ts), "snoozed_until": opt(is_date), "reason": is_str,
     "reasons": is_str_list, "score": is_int, "company": is_dict, "misses": is_int, "last_live_at": opt(is_ts),
-    "people": lambda v: type(v) is list,
+    "last_connection_at": opt(is_ts), "people": lambda v: type(v) is list,
 }
 RECOMMENDATION_SPEC = {
     "id": is_int, "contact_id": is_int, "interaction_id": opt(is_int), "action": is_str,
@@ -254,7 +254,7 @@ def contact_row(**kw):
         "created_at": utc(2026, 1, 12, 15, 0), "last_live_at": utc(2026, 10, 22, 16, 20),
         "last_attempt_at": utc(2026, 10, 22, 16, 20), "attempts_since_live": 0, "touches_this_year": 4,
         "last_followup_at": utc(2026, 10, 23, 14, 5), "maintenance_due_date": None, "maintenance_due": False,
-        "effective_frequency": 4, "touches_needed": 4, "cadence_interval_days": 91,
+        "last_connection_at": utc(2026, 10, 29, 19, 5), "effective_frequency": 4, "touches_needed": 4, "cadence_interval_days": 91,
         "next_due_date": dt.date(2027, 1, 21), "cadence_status": "complete", "as_of": dt.date(2026, 11, 4),
     }
     row.update(kw)
@@ -527,7 +527,7 @@ FULL_CONTACT = {
     # a lapsed override is still shown as stored; cadence_source says it no longer applies
     "cadence": "quarterly", "cadence_source": "global", "cadence_override": "monthly",
     "cadence_override_until": "2026-10-31", "last_followup_at": "2026-10-23T09:05:00-05:00",
-    "maintenance_due_date": None, "maintenance_due": False,
+    "last_connection_at": "2026-10-29T14:05:00-05:00", "maintenance_due_date": None, "maintenance_due": False,
 }
 
 
@@ -553,8 +553,8 @@ def test_contact_minimal_row_every_optional_column_absent():
         "source": "workbook", "tags": [], "notes": "", "created_at": None, "last_live_at": None,
         "last_attempt_at": None, "attempts_since_live": 0, "touches_this_year": 0, "next_due_date": None,
         "cadence_status": "complete", "cadence": None, "cadence_source": None, "cadence_override": None,
-        "cadence_override_until": None, "last_followup_at": None, "maintenance_due_date": None,
-        "maintenance_due": False,
+        "cadence_override_until": None, "last_followup_at": None, "last_connection_at": None,
+        "maintenance_due_date": None, "maintenance_due": False,
     }
 
 
