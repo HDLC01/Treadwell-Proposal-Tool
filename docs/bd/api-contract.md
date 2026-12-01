@@ -823,24 +823,22 @@ the assistant opens the page from the Contacts page's "Attach to a contact" link
 - `merge_companies`: the "Same account?" section (#811, on Admin since 2026-12-02): the likely duplicate
   BD accounts with Merge and Keep separate, and Recently merged with an Undo each, from
   `GET /api/bd/contacts/accounts/duplicates` and the three routes after it ("Likely duplicate BD
-  accounts", below). The page asks for the pairs only for this person; its count is the pairs.
+  accounts", below). The page asks for the pairs only for this person; its count is the pairs. Q21,
+  Q36: the assistant, the BD admin, the super admin (tests/test_bd_account_merge_roles.py checks it
+  against the merge route, person by person).
 
 The Contacts page (#810) reads `import` (Import: the workbook import, BD's practice run first),
 `add_contact` (Add contact, and "Add someone here" in an opened account), `admin_area` (To tidy this
 Friday with the unknown calls, and "Past imports" in the Import menu, a link to the Admin page, which
-opens for exactly these people), `clear_duplicate` (no longer read here: the Contacts page dropped its
-Possible duplicates chip, Hanz, 2026-12-02), `week` without
-`pick_owner` (a salesperson working their own list: BD's chips and sorts for them, with no "Last
-connection" sort) and one more (tests/test_bd_accounts_roles.py checks it against its route, person by person):
+opens for exactly these people), `week` without `pick_owner` (a salesperson working their own list:
+BD's chips and sorts for them, with no "Last connection" sort) and one more
+(tests/test_bd_accounts_roles.py checks it against its route, person by person):
 
 - `move_company`: `POST /api/bd/contacts/accounts/{id}/move` and undoing your own move (Q5: salesperson,
   manager, admins; never the assistant). A company row's "..." menu offers **Make maintenance account**
   or **Move back to BD** only to this person.
-- `merge_companies`: the likely duplicate BD accounts (#811): `GET /api/bd/contacts/accounts/duplicates`,
-  Merge, Undo and Keep separate (Q21, Q36: the assistant, the BD admin, the super admin;
-  tests/test_bd_account_merge_roles.py checks it against the merge route, person by person). Since
-  2026-12-02 the Contacts page no longer shows the Possible duplicates filter or its account pairs and
-  never asks for them (Hanz); they are the Admin page's "Same account?" section, which reads this key.
+
+Since 2026-12-02 (Hanz) the Contacts page reads neither `clear_duplicate` nor `merge_companies`.
 
 #### `GET /api/bd/settings` (any BD role)
 

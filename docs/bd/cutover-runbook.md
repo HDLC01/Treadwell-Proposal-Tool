@@ -105,8 +105,8 @@ and the reverse copy cannot run without it:
 6. Exit 6: the connection dropped during the commit, so it is unknown whether schema `bd` holds the
    copy. The record is kept. Do not restart the old app yet. Run `check`: if it refuses with
    `bd.<table> holds rows`, the copy landed, the record proves it, and the cut-over goes on (the
-   likely duplicate pairs show under Possible duplicates on the BD Contacts page instead of the
-   printed list). If schema `bd` is still empty, nothing was kept: move the record aside (it proves
+   likely duplicate pairs show in the "Same account?" section of the BD Admin page
+   (/bd/admin.html#ad-s-dupes) instead of the printed list). If schema `bd` is still empty, nothing was kept: move the record aside (it proves
    nothing) and treat it like the next point.
 7. Any other exit code: nothing was kept in schema `bd`. Stop the cut-over and restart the old app
    (#814). Do not run `forward` again without finding the cause.

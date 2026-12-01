@@ -70,8 +70,8 @@ a self-reference (contacts.duplicate_of) set once every contact is in, the seque
 when the proof holds does it read the one-time list of likely duplicate BD accounts (in the same
 transaction), write the cut-over record (PATH, a new file: the source's per-table counts and checksums
 and the time, names and numbers only) and commit. Then it prints the list for Hanz, by the Likely
-duplicate accounts rule (bd/account_pairs_service.py, the pairs the Contacts page's Possible duplicates
-filter shows), as account ids, names and the kind of hint. Nothing is merged.
+duplicate accounts rule (bd/account_pairs_service.py, the pairs BD's Admin page shows in "Same account?"),
+as account ids, names and the kind of hint. Nothing is merged.
 When the commit fails, the record is deleted only when the server clearly refused it; when the
 connection dropped during the commit, the commit may have landed, so the record stays and the command
 exits 6 (run check: "bd.<table> holds rows" means the copy is in).

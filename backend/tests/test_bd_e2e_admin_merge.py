@@ -43,7 +43,7 @@ import re
 import pytest
 
 from _bd_browser import (DESKTOP, PHONE, Page, api, browser, focus_is_on_the_page, live_app_db, require_playwright,
-                         reseed, sideways, toasts)
+                         reseed, run_sql, sideways, toasts)
 
 AVERY = "avery.quill@example.com"         # salesperson
 CASEY = "casey.moret@example.com"         # assistant
@@ -439,12 +439,38 @@ def test_with_no_pairs_left_the_section_says_so(page_as, expect):
     _, pg = open_section(page_as, EMERY)
     for k in ("10-11", "12-13"):
         pg.locator("#ad-keep-" + k).click()
-        pg.locator(".dialog[role=alertdialog] [data-act='yes']").click()
+        # the open one: the first pair's dialog stays in the page for a moment after it closes
+        pg.locator(".dialog[role=alertdialog].is-open [data-act='yes']").click()
         expect(live_toast(pg)).to_contain_text("Kept as two accounts:")
     expect(pairs(pg)).to_have_count(0)
     expect(pg.locator("#ad-dupes .ad-pairs-none")).to_have_text("No two accounts look like the same company.")
     expect(pg.locator("#ad-dupes-count .count")).to_have_text("0")
     expect(pg.locator("#ad-h-dupes")).to_be_focused()
+
+
+def test_a_name_with_markup_goes_in_as_text_in_the_note_merge_and_the_dialog(env, page_as, expect):
+    """A company name is the server's words, never markup. Both Prairie Ridge accounts renamed with a tag
+    still clean to one name, so they are still a pair; the tag shows as text in the note, on Merge, in the
+    Merge dialog (each name and the line above Merge) and in Recently merged, and no <b> element is made."""
+    run_sql(env[1], "update companies set name = %s where id = 10", ("Prairie Ridge <b>Builders</b> LLC",))
+    run_sql(env[1], "update companies set name = %s where id = 11", ("Prairie Ridge <b>Builders</b>, Inc.",))
+    _, pg = open_section(page_as, EMERY)
+    assert notes(pg)[1] == ("Same account? \u201cPrairie Ridge <b>Builders</b> LLC\u201d (1 person) and "
+                            "\u201cPrairie Ridge <b>Builders</b>, Inc.\u201d (2 people). "
+                            "Both use the email domain prairieridge.example.com.")
+    expect(pg.locator("#ad-merge-10-11")).to_have_text("Merge into Prairie Ridge <b>Builders</b>, Inc.")
+    pg.locator("#ad-merge-10-11").click()
+    expect(dialog(pg)).to_be_visible()
+    expect(dialog(pg).locator(".ad-merge-opt-name")).to_have_text(
+        ["Prairie Ridge <b>Builders</b> LLC", "Prairie Ridge <b>Builders</b>, Inc."])
+    expect(pg.locator("#ad-merge-line")).to_have_text(
+        "Move 1 person from Prairie Ridge <b>Builders</b> LLC into Prairie Ridge <b>Builders</b>, Inc.?")
+    expect(pg.locator("#ad-dupes b, .ad-merge-dlg b")).to_have_count(0)
+    dialog(pg).locator('[data-act="yes"]').click()
+    expect(pg.locator("#ad-dupes .ad-merged-what")).to_have_text(
+        ["Prairie Ridge <b>Builders</b> LLC into Prairie Ridge <b>Builders</b>, Inc."])
+    expect(live_toast(pg)).to_contain_text("Merged. Prairie Ridge <b>Builders</b>, Inc. now has 3 people.")
+    expect(pg.locator("#ad-dupes b, #bd-toasts b")).to_have_count(0)
 
 
 # ── widths ────────────────────────────────────────────────────────────────────────────────────────

@@ -99,10 +99,12 @@ RESPONSES = {
 }
 
 
-def run(tmp_path, page, ids, bd_me, name="s"):
+def run(tmp_path, page, ids, bd_me, name="s", responses=None):
+    """`responses` replaces the answers of the routes it names; the rest are RESPONSES'."""
     require_node()
     sc = {"scripts": ["js/crm-core.js"] + page_scripts(page), "token": "tok", "ready": True, "bdMe": bd_me,
-          "now": MORNING, "ids": ids, "responses": RESPONSES, "search": "", "pathname": "/bd/" + page}
+          "now": MORNING, "ids": ids, "responses": dict(RESPONSES, **(responses or {})), "search": "",
+          "pathname": "/bd/" + page}
     f = tmp_path / ("%s.json" % name)
     f.write_text(json.dumps(sc), encoding="utf-8")
     proc = run_node(HARNESS, FRONTEND, f)
@@ -184,6 +186,92 @@ def test_same_account_shows_the_pairs_with_a_count(tmp_path, role):
     assert "Same account?" in body and 'id="ad-merge-10-11"' in body and 'id="ad-keep-10-11"' in body
     assert "Merge into Prairie Ridge Builders, Inc." in htmlmod.unescape(body)
     assert "prairieridge.example.com" in body
+
+
+# The notes, Merge and Recently merged, word for word: Contacts' #811 checks, ported with the view.
+# Company names come from the server and may hold markup, so each one must go in as text.
+PAIR_COTTON = {"a": {"id": 12, "name": "Cottonwood & Sons Paving", "city": "Olathe", "people_count": 1},
+               "b": {"id": 13, "name": "Cottonwood Sons Paving Co.", "city": "Olathe", "people_count": 1},
+               "hints": {"phones": [], "email_domains": ["cottonwoodpaving.example.com"]}}
+PAIR_PRAIRIE = {"a": {"id": 10, "name": "Prairie Ridge <b>Builders</b> LLC", "city": "Overland Park", "people_count": 1},
+                "b": {"id": 11, "name": "Prairie Ridge Builders, <i>Inc.</i>", "city": "Overland Park",
+                      "people_count": 2},
+                "hints": {"phones": ["+19135550101"], "email_domains": ["prairieridge.example.com"]}}
+MERGE_41 = {"id": 41, "account": {"id": 13, "name": "Cottonwood Sons <b>Paving</b> Co."},
+            "into": {"id": 12, "name": "Cottonwood & Sons Paving"}, "name_before": "Cottonwood & Sons Paving",
+            "people": 1, "at": "2026-11-04T10:30:00-06:00", "by": {"id": 3, "name": "Casey Moret"}}
+# A merge that kept the merged-away account's name, so the survivor was renamed.
+MERGE_40 = {"id": 40, "account": {"id": 19, "name": "Kaw-Point Electric LLC"},
+            "into": {"id": 20, "name": "Kaw-Point Electric LLC"}, "name_before": "Kaw Point Electric",
+            "people": 2, "at": "2026-11-03T15:00:00-06:00", "by": {"id": 5, "name": "Emery Stoll"}}
+
+
+def dupes(items, merges=()):
+    return {"GET /api/bd/contacts/accounts/duplicates": ok({"total": len(items), "items": list(items),
+                                                           "merges": list(merges)})}
+
+
+def words_of(fragment):
+    return " ".join(htmlmod.unescape(re.sub(r"<[^>]+>", " ", fragment)).split())
+
+
+def notes(out):
+    """The words of each "Same account?" note, in order."""
+    return [words_of(m) for m in re.findall(r'<p class="ad-pair-text">(.*?)</p>', out["els"]["ad-dupes"]["html"], re.S)]
+
+
+def buttons(out, act):
+    """The visible words of each data-act=`act` button (screen-reader-only words cut)."""
+    html = re.sub(r'<span class="sr-only">.*?</span>', "", out["els"]["ad-dupes"]["html"])
+    return [words_of(m) for m in re.findall(r'<button[^>]*data-act="%s"[^>]*>(.*?)</button>' % act, html, re.S)]
+
+
+def test_each_pair_is_a_same_account_note_with_the_names_as_text(tmp_path):
+    """Both names, each one's people and the hint, worked by hand; the phone is written as a person
+    reads it. Merge offers the account with more people (Prairie Ridge Builders, <i>Inc.</i>, 2 people),
+    the first on a tie (Cottonwood). The markup in a name is shown, never made: no <b> or <i> element,
+    in the note, on Merge, or in Keep separate's screen-reader words."""
+    out = run(tmp_path, "admin.html", ADMIN_IDS, me("assistant"), responses=dupes([PAIR_COTTON, PAIR_PRAIRIE]))
+    assert notes(out) == [
+        "Same account? \u201cCottonwood & Sons Paving\u201d (1 person) and \u201cCottonwood Sons Paving Co.\u201d "
+        "(1 person). Both use the email domain cottonwoodpaving.example.com.",
+        "Same account? \u201cPrairie Ridge <b>Builders</b> LLC\u201d (1 person) and "
+        "\u201cPrairie Ridge Builders, <i>Inc.</i>\u201d (2 people). "
+        "Both have the phone 913-555-0101 and use the email domain prairieridge.example.com.",
+    ]
+    assert buttons(out, "merge") == ["Merge into Cottonwood & Sons Paving", "Merge into Prairie Ridge Builders, <i>Inc.</i>"]
+    assert buttons(out, "keep") == ["Keep separate", "Keep separate"]
+    html = out["els"]["ad-dupes"]["html"]
+    assert [htmlmod.unescape(m) for m in re.findall(r'data-act="keep">Keep separate<span class="sr-only">(.*?)</span>', html)] == [
+        ": Cottonwood & Sons Paving and Cottonwood Sons Paving Co.",
+        ": Prairie Ridge <b>Builders</b> LLC and Prairie Ridge Builders, <i>Inc.</i>"]
+    assert "<b>" not in html and "<i>" not in html, "a company name goes in as text"
+    assert "Cottonwood &amp; Sons Paving" in html
+    assert 'aria-label="2 pairs"' in out["els"]["ad-dupes-count"]["html"]
+
+
+def test_a_pair_with_no_hint_says_so(tmp_path):
+    bare = dict(PAIR_COTTON, hints={"phones": [], "email_domains": []})
+    out = run(tmp_path, "admin.html", ADMIN_IDS, me("admin"), responses=dupes([bare]))
+    assert notes(out) == ["Same account? \u201cCottonwood & Sons Paving\u201d (1 person) and "
+                          "\u201cCottonwood Sons Paving Co.\u201d (1 person). No shared phone or email domain."]
+
+
+def test_recently_merged_lists_each_merge_with_its_undo(tmp_path):
+    """The merges the route lists, newest first, each with an Undo naming it. Kaw-Point's merge kept
+    the merged-away account's name, so its survivor is "now named" that. Names go in as text."""
+    out = run(tmp_path, "admin.html", ADMIN_IDS, me("super_admin"), responses=dupes([PAIR_PRAIRIE], [MERGE_41, MERGE_40]))
+    html = out["els"]["ad-dupes"]["html"]
+    assert ">Recently merged</h3>" in html
+    merged = [words_of(m) for m in re.findall(r'<li class="ad-merged-row">(.*?)</li>', html, re.S)]
+    assert merged == [
+        "Cottonwood Sons <b>Paving</b> Co. into Cottonwood & Sons Paving 1 person moved \u00b7 Wed, Nov 4 by Casey Moret "
+        "Undo merging Cottonwood Sons <b>Paving</b> Co. into Cottonwood & Sons Paving",
+        "Kaw-Point Electric LLC into Kaw Point Electric, now named Kaw-Point Electric LLC 2 people moved \u00b7 Tue, Nov 3 "
+        "by Emery Stoll Undo merging Kaw-Point Electric LLC into Kaw Point Electric",
+    ]
+    assert re.findall(r'data-act="unmerge" data-id="(\d+)"', html) == ["41", "40"]
+    assert "<b>" not in html and "<i>" not in html, "a company name goes in as text"
 
 
 def test_a_plain_admin_is_offered_no_admin_role_and_the_super_admin_is(tmp_path):

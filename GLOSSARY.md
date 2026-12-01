@@ -294,7 +294,7 @@ A call to someone at a BD account that reached nobody: a voicemail, or a call no
 _Avoid_: Missed call (that is the "Send follow-up" card on one contact), attempt, try (in the rules a try is any call or voicemail, answered or not: what the 3-day rest counts)
 
 **BD Admin page**:
-The BD CRM's own Admin page, where a BD admin sets each person's BD login and BD role and the BD settings, and an assistant or BD admin handles Unmatched calls and sees past Workbook imports. It is separate from the proposal tool's Admin page: neither changes what the other holds. Only a BD admin has it in the sidebar; an assistant reaches it from the Contacts page.
+The BD CRM's own Admin page, where a BD admin sets each person's BD login and BD role and the BD settings, and an assistant or BD admin handles Unmatched calls, sees past Workbook imports, merges Likely duplicate accounts or keeps them separate, and undoes a merge ("Same account?"). It is separate from the proposal tool's Admin page: neither changes what the other holds. Only a BD admin has it in the sidebar; an assistant reaches it from the Contacts page.
 _Avoid_: Admin (on its own, that is the proposal tool's), settings page
 
 **Workbook import**:
