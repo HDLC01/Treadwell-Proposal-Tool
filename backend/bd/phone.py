@@ -31,7 +31,6 @@ import re
 from typing import Any
 
 _NOT_DIGIT = re.compile(r"[^0-9]")
-_PLUS_FIRST = re.compile(r"[ \t]*\+")
 
 
 def digits(phone: Any) -> str:
@@ -41,7 +40,7 @@ def digits(phone: Any) -> str:
 def to_e164(phone: Any) -> str | None:
     """"+1XXXXXXXXXX" for a US number, "+" and 8 to 15 digits for a number typed with + and another
     country code, else None."""
-    if phone is not None and _PLUS_FIRST.match(str(phone)):
+    if phone is not None and str(phone).lstrip(" \t").startswith("+"):   # no regex: linear on any input
         d = digits(phone)
         if d[:1] == "1":
             return "+" + d if len(d) == 11 else None
