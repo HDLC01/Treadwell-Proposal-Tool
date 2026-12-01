@@ -30,6 +30,8 @@ THE ACCOUNT ROW (Q19, Q33, Q34, Q41):
   * last_live_at   the latest live touch (BD's one counting rule, interactions.counts_as_touch: a
                    call where someone talked, a meeting, a hosted event) with ANYONE at the account
                    who is not archived, BD or maintenance (Q34), dated on or before today (Central).
+  * last_connection_at  the Last connection (#858) with anyone there who is not archived: the latest
+                   of their own (company_facts.CONNECTION_AT_COMPANY).
 
 MOVING A COMPANY (2026-11-20, Q1-Q11). Salesperson, manager and admins; never the assistant (Q5). It
 changes every person of the other category at that company (archived people too, so the company is
@@ -131,9 +133,10 @@ def _accounts(conn, category: str, sort: str, limit: int, offset: int) -> tuple:
     total = conn.execute("select count(*) as n from (" + acc + ") a", params).fetchone()["n"]
     rows = conn.execute(
         "with acc as (" + acc + ")"
-        " select co.id, co.name, co.city, co.industry, acc.people, live.last_live_at"
+        " select co.id, co.name, co.city, co.industry, acc.people, live.last_live_at, conn.last_connection_at"
         " from acc join companies co on co.id = acc.company_id"
         " left join lateral (" + company_facts.LIVE_AT_COMPANY + ") live on true"
+        " left join lateral (" + company_facts.CONNECTION_AT_COMPANY + ") conn on true"
         " order by " + SORTS[sort] + " limit %(limit)s offset %(offset)s", params).fetchall()
     ids = [r["id"] for r in rows]
     people: dict = {i: [] for i in ids}

@@ -177,6 +177,7 @@ def contact(row: Row) -> dict:
         "last_live_at": ts(row.get("last_live_at")),
         "last_attempt_at": ts(row.get("last_attempt_at")),
         "last_followup_at": ts(row.get("last_followup_at")),
+        "last_connection_at": ts(row.get("last_connection_at")),
         "attempts_since_live": int(row.get("attempts_since_live") or 0),
         "touches_this_year": int(row.get("touches_this_year") or 0),
         "next_due_date": iso_date(row.get("next_due_date")),
@@ -238,6 +239,7 @@ def account_person(row: Row) -> dict:
         "lead_source": row.get("lead_source"),
         "last_live_at": ts(row.get("last_live_at")),
         "last_followup_at": ts(row.get("last_followup_at")),
+        "last_connection_at": ts(row.get("last_connection_at")),
         "cadence_status": row["cadence_status"],
         "cadence": row.get("cadence"),
         "cadence_source": row.get("cadence_source"),
@@ -249,7 +251,8 @@ def account_person(row: Row) -> dict:
 
 def account(row: Row, category: str, owner: dict | None, other_owners: int, people: list) -> dict:
     """An account row of one tab (`category`): the company, its people on that tab, the owner,
-    how many other people own someone there ("+N") and the last live talk with anyone there."""
+    how many other people own someone there ("+N"), and the last live talk and the Last connection
+    with anyone there."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -260,6 +263,7 @@ def account(row: Row, category: str, owner: dict | None, other_owners: int, peop
         "owner": owner,
         "other_owners": int(other_owners),
         "last_live_at": ts(row.get("last_live_at")),
+        "last_connection_at": ts(row.get("last_connection_at")),
         "people": [account_person(p) for p in people],
     }
 
@@ -377,8 +381,8 @@ def task(row: Row, contact: Any = None) -> dict:
 
 def week_row_person(row: Row, task_id: Any, not_right_person: bool) -> dict:
     """One person on a This Week company row (#828), from a contacts_summary row: how to reach them,
-    their own last live talk and tries, any promised call or next step, the task this row holds for
-    them (or None) and whether they were marked not the right person on this row."""
+    their own last live talk, tries and Last connection, any promised call or next step, the task
+    this row holds for them (or None) and whether they were marked not the right person on this row."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -389,6 +393,7 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool) -> dict:
         "confirmed": bool(row["confirmed"]),
         "last_live_at": ts(row.get("last_live_at")),
         "attempts_since_live": int(row.get("attempts_since_live") or 0),
+        "last_connection_at": ts(row.get("last_connection_at")),
         "promised_date": iso_date(row.get("promised_date")),
         "next_step": row.get("next_step"),
         "next_step_date": iso_date(row.get("next_step_date")),
@@ -419,6 +424,7 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
         "company": company,
         "misses": int(facts.get("misses") or 0),
         "last_live_at": ts(facts.get("last_live_at")),
+        "last_connection_at": ts(facts.get("last_connection_at")),
         "people": people,
     }
 

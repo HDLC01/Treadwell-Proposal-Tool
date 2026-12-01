@@ -15,7 +15,8 @@
  * Two tabs, BD and Maintenance, each a list of companies ("BD accounts", Q19; the Maintenance tab is
  * grouped by company too since 2026-11-20, Q6). A company row says how many of that tab's people work
  * there, who owns them (the salesperson who owns the most, plus "+N" other salespeople; a tie goes to
- * whoever had the latest live talk there, Q33 and Q41), and the last live talk with anyone there (Q34). The server
+ * whoever had the latest live talk there, Q33 and Q41), and the Last connection with anyone there (#858: an exact
+ * date, the account's last_connection_at; each person's own under it; "Never" when there is none). The server
  * works all of that out (GET /api/bd/contacts/accounts); the page only draws it. A row opens to its
  * people: name, title, phone, email, the status pill, and a link to each one's contact page.
  *
@@ -61,7 +62,7 @@
  *   merge_companies the "Same account?" notes, Merge, Undo, Keep separate and Recently merged, and the
  *                   pairs in To tidy's Duplicates count (Q21, Q36: never a salesperson or the manager)
  *   week without pick_owner (a salesperson, working their own list): BD's chips and sorts for them,
- *                   All and Mine and no "Last live talk" sort (BD's "no overdue pile" rule)
+ *                   All and Mine and no "Last connection" sort (BD's "no overdue pile" rule)
  *   delete_contact  the trash icon beside a person's name: an admin's on everyone, anyone else's only on
  *                   the people they own (BD.mayDeleteContact, the route's own rule)
  *
@@ -82,7 +83,7 @@
 
   var TABS = ["bd", "maintenance"];
   var TAB_NAME = { bd: "BD", maintenance: "Maintenance" };
-  var SORTS = [["name", "Account A-Z"], ["people", "Most people"], ["last", "Last live talk"]];
+  var SORTS = [["name", "Account A-Z"], ["people", "Most people"], ["last", "Last connection"]];
   var CALLS_SHOWN = 3;            // the unknown calls To tidy shows; the rest are on Admin
   var UNDO_MS = 10000;            // the toast's Undo; the server allows two minutes
   var UNDO_WINDOW_MS = 120000;    // the server's two minutes: the page's own Undo (#ct-moved) lasts this long
@@ -234,7 +235,8 @@
     name: function (a, b) { return a._i - b._i; },
     people: function (a, b) { return (b.a.people_count - a.a.people_count) || (a._i - b._i); },
     last: function (a, b) {
-      var x = a.a.last_live_at ? Date.parse(a.a.last_live_at) : null, y = b.a.last_live_at ? Date.parse(b.a.last_live_at) : null;
+      var x = a.a.last_connection_at ? Date.parse(a.a.last_connection_at) : null;
+      var y = b.a.last_connection_at ? Date.parse(b.a.last_connection_at) : null;
       if (x === y) return a._i - b._i;
       if (x === null) return 1;
       if (y === null) return -1;
@@ -398,7 +400,8 @@
     return "";
   }
 
-  function lastWords(iso) { return iso ? BD.fmtDay(iso, S.today) : "Never"; }
+  /** The LAST CONNECTION cell: the exact date ("Mar 11, 2026"), or "Never". */
+  function lastWords(iso) { return iso ? BD.fmtBizDate(iso) : "Never"; }
 
   /** The row's flags: what needs a look at that account, at a glance. */
   function flags(a) {
@@ -430,7 +433,7 @@
       '<div class="ct-p-phone">' + (tel ? '<a href="' + esc(tel) + '">' + esc(phone) + "</a>" : '<span class="ct-none">No phone</span>') + "</div>" +
       '<div class="ct-p-email">' + (mail ? '<a href="' + esc(mail) + '" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" : '<span class="ct-none">No email</span>') + "</div>" +
       '<div class="ct-p-status">' + BD.statusPill(p, null, false, true) + cadPill(p) + "</div>" +
-      '<div class="ct-p-last">' + (p.last_live_at ? esc(lastWords(p.last_live_at)) : '<span class="ct-none">Never</span>') + "</div>" +
+      '<div class="ct-p-last">' + (p.last_connection_at ? esc(lastWords(p.last_connection_at)) : '<span class="ct-none">Never</span>') + "</div>" +
       '<div class="ct-p-call">' + (tel ? '<a class="btn-call" href="' + esc(tel) + '" aria-label="Call ' + esc(p.name) + ", " +
         esc(phone) + '">' + ico("phone", 18) + "</a>" : "") + "</div></div>";
   }
@@ -456,7 +459,7 @@
       flags(a) + "</span>" +
       '<span class="ct-c-people">' + esc(peopleWord(n)) + "</span>" +
       '<span class="ct-c-owner">' + owner + "</span>" +
-      '<span class="ct-c-last">' + esc(lastWords(a.last_live_at)) + "</span>" +
+      '<span class="ct-c-last">' + esc(lastWords(a.last_connection_at)) + "</span>" +
       BD.coChevHTML() + "</button>" +
       (S.can.move_company === true
         ? '<button type="button" class="btn btn-icon btn-sm ct-more" id="ct-m-' + tab + "-" + esc(a.id) + '" data-more aria-label="More for ' +
@@ -523,7 +526,7 @@
         : emptyHtml("check-circle", "All tidy here. No account matches this filter.", "show-all", "Show every account");
     } else {
       html = '<div class="ct-colhead" aria-hidden="true"><span></span><span>Account</span><span>People</span><span>Owner</span>' +
-        "<span>Last live talk</span><span></span></div>" +
+        "<span>Last connection</span><span></span></div>" +
         '<div class="ct-accts">' + list.map(function (a) { return accountHtml(a, S.tab); }).join("") + "</div>";
     }
     box.innerHTML = html;

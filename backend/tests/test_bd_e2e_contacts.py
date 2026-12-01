@@ -25,7 +25,7 @@ expected values are worked by hand from the seed, never read back from the page'
   a practice run on Thu, Oct 1.
   Avery Quill (salesperson), Casey Moret (assistant), Devon Hale (manager), Emery Stoll (admin).
 
-What it proves, for the ticket: the BD tab's rows (people, owner and "+N", last live talk); a row opens
+What it proves, for the ticket: the BD tab's rows (people, owner and "+N", Last connection); a row opens
 to its people, each linking to their contact page; the Maintenance tab is grouped by company (Q6);
 ?company= opens that account; search by name, phone in any format and email in any case opens the
 account on the right tab with the person highlighted, and says so; the "..." menu and a right-click open
@@ -133,7 +133,7 @@ def search(pg, words):
 
 
 # ── the BD tab ────────────────────────────────────────────────────────────────────────────────────
-def test_the_bd_tab_lists_each_account_with_its_people_owner_and_last_live_talk(page_as, expect):
+def test_the_bd_tab_lists_each_account_with_its_people_owner_and_last_connection(page_as, expect):
     _, pg = page_as("/bd/contacts.html", CASEY)
     expect(accounts(pg)).to_have_count(8)
     assert names(pg) == BD_NAMES
@@ -141,8 +141,8 @@ def test_the_bd_tab_lists_each_account_with_its_people_owner_and_last_live_talk(
     expect(pg.locator("#ct-tab-bd")).to_have_text(re.compile(r"BD accounts\s*8"))
     expect(pg.locator("#ct-tab-maintenance")).to_have_text(re.compile(r"Maintenance\s*1"))
     assert cells(acct(pg, 16)) == ["3 people", "Avery Quill +1", "Never"]
-    assert cells(acct(pg, 10)) == ["1 person", "Avery Quill", "Tue, Oct 20"]
-    assert cells(acct(pg, 12)) == ["1 person", "Avery Quill", "Mon, Jun 15"]
+    assert cells(acct(pg, 10)) == ["1 person", "Avery Quill", "Oct 20, 2026"]
+    assert cells(acct(pg, 12)) == ["1 person", "Avery Quill", "Jun 15, 2026"]
     assert cells(acct(pg, 11)) == ["2 people", "Blair Fenn", "Never"]
     assert cells(acct(pg, 18)) == ["1 person", "No owner", "Never"]
     assert pg.locator("#ct-list .ct-person").count() == 0, "every account starts shut"
@@ -184,7 +184,7 @@ def test_the_maintenance_tab_lists_companies_with_their_people(page_as, expect):
     expect(pg.locator("#ct-tab-maintenance")).to_have_attribute("aria-selected", "true")
     expect(accounts(pg)).to_have_count(1)
     assert names(pg) == ["Kaw Valley Cold Storage"]
-    assert cells(acct(pg, 17)) == ["2 people", "Avery Quill", "Thu, Aug 20"]
+    assert cells(acct(pg, 17)) == ["2 people", "Avery Quill", "Aug 20, 2026"]
     expect(acct(pg, 17).locator(".ct-flags")).to_contain_text("Due now")
     acct(pg, 17).locator(".ct-acct-toggle").click()
     assert opened_people(acct(pg, 17)) == ["Hal Brecken", "Nora Lindqvist"]
@@ -1331,3 +1331,25 @@ def test_at_1280_many_pages_fit_one_line_in_dejavu_sans(env, page_as, expect):
     ys = nav.locator(".ct-pages > .btn").evaluate_all("els => els.map(e => Math.round(e.getBoundingClientRect().top))")
     assert len(set(ys)) == 1, ys
     assert sideways(pg) <= 1
+
+
+# ── Last connection (#858) ───────────────────────────────────────────────────────────────────────
+def test_the_last_connection_column_shows_exact_dates_for_accounts_and_people(page_as, expect):
+    """Kaw Valley: Hal's answered call Thu Aug 20, nothing with Nora. Nora texts us on Tue Nov 3: the
+    account and Nora read Nov 3, Hal keeps Aug 20. The admin's sort reads Last connection."""
+    _, pg = page_as("/bd/contacts.html?company=17", EMERY, wait='.ct-acct.is-open[data-acct="17"]')
+    head = [" ".join(t.split()) for t in pg.locator("#ct-list .ct-colhead span").all_text_contents()]
+    assert "Last connection" in head and "Last live talk" not in head, head
+    assert pg.locator('#ct-sort option[value="last"]').text_content() == "Last connection"
+    row = acct(pg, 17)
+    expect(row.locator(".ct-c-last")).to_have_text("Aug 20, 2026")
+    expect(row.locator('.ct-person[data-contact="30"] .ct-p-last')).to_have_text("Aug 20, 2026")
+    expect(row.locator('.ct-person[data-contact="31"] .ct-p-last')).to_have_text("Never")
+    pg.evaluate("([cid, b]) => BDApi.post(BDApi.path('contacts', cid, 'interactions'), b)",
+                [31, {"kind": "sms", "direction": "in", "occurred_at": "2026-11-03T09:15:00-06:00",
+                      "summary": "Made-up test reply."}])
+    _, pg = page_as("/bd/contacts.html?company=17", EMERY, wait='.ct-acct.is-open[data-acct="17"]')
+    row = acct(pg, 17)
+    expect(row.locator(".ct-c-last")).to_have_text("Nov 3, 2026")
+    expect(row.locator('.ct-person[data-contact="31"] .ct-p-last')).to_have_text("Nov 3, 2026")
+    expect(row.locator('.ct-person[data-contact="30"] .ct-p-last')).to_have_text("Aug 20, 2026")

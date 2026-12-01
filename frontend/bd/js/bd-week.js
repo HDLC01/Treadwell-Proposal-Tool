@@ -30,7 +30,8 @@
  *
  * ONE ROW PER COMPANY (#828). The page draws the WeekView's `rows` (WeekRow: one company's tasks on
  * one list), never one row per task. A row closed shows the company, the person to call first, the
- * reason chip and the company's misses; opened (its toggle: a button, so click, Enter or Space, with
+ * reason chip, the company's misses and its Last connection (#858: "Last connection Mar 11, 2026" or
+ * "No connection yet", the row's last_connection_at; Next up shows the same line); opened (its toggle: a button, so click, Enter or Space, with
  * aria-expanded) it shows every person on the row with their title, phone, Call, last live talk,
  * tries and any promised call or next step. Calling someone opens the call sheet on THAT person (it
  * logs on them; logging with anyone there closes the row). "Not the right person" is per person (its
@@ -782,7 +783,8 @@
     var main = BD.coIconHTML() +
       '<span class="wk-co-main"><span class="wk-co-name bd-co-name">' + esc(companyName(r)) + "</span>" +
       '<span class="wk-co-first">' + esc(firstLine) + "</span>" +
-      (misses ? '<span class="wk-co-misses">' + esc(misses) + "</span>" : "") + "</span>";
+      (misses ? '<span class="wk-co-misses">' + esc(misses) + "</span>" : "") +
+      '<span class="wk-co-conn">' + esc(BD.connWords(r.last_connection_at)) + "</span></span>";
     var opened = !o.preview && !!S.open[r.id];
     var toggle = o.preview ? '<span class="wk-co-toggle is-static">' + main + "</span>"
       : '<button type="button" class="wk-co-toggle" data-act="toggle" id="wk-t-' + esc(r.id) + '" aria-expanded="' + opened +
@@ -854,6 +856,7 @@
       (c.title ? "<span>" + esc(c.title) + "</span>" : "") + "</p></div></div>" +
       (reason ? '<p class="wk-next-reason">' + icon("calendar", 18) + "<span>" + esc(reason) + "</span></p>" : "") +
       '<p class="wk-next-line">' + line + "</p>" +
+      '<p class="wk-next-conn">' + esc(BD.connWords(r.last_connection_at)) + "</p>" +
       more.map(function (l) { return '<p class="wk-next-fact">' + esc(l) + "</p>"; }).join("") +
       acts + "</div>" +
       '<div class="wk-next-side"><p class="wk-next-label2">Last live talk</p>' + side +

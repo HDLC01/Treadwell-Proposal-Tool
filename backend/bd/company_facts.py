@@ -6,12 +6,13 @@ company, the 3-day rest kept by the company, one row per company on This Week. A
 are still their contacts_summary row; this module adds the company's:
 
     load(conn, company_ids) -> {company_id: Facts}    ONE query, as of the session's bd_today()
-    Facts = {"last_live_at", "last_attempt_at", "misses"}
+    Facts = {"last_live_at", "last_attempt_at", "misses", "last_connection_at"}
 
 over EVERY person at the company who is not archived, whoever owns them and whichever tab they are on
 (BD or maintenance), dated on or before today (Central): the people #810's Contacts page counts for an
 account's last live talk (LIVE_AT_COMPANY is that query; bd/routers/accounts.py lists the accounts
-with it).
+with it). last_connection_at (#858) is the company's Last connection, the latest of those people's own
+(CONNECTION_AT_COMPANY); it is shown on the rows and never read by the picks or the score.
 
 HANZ'S ANSWERS TO #828'S OPEN POINTS (2026-11-23), one name each:
 
@@ -83,10 +84,18 @@ LIVE_AT_COMPANY = (
     " where c2.company_id = co.id and c2.archived_at is null and i.counts_as_touch"
     " and bd_date(i.occurred_at) <= bd_today()")
 
+# The Last connection (#858, GLOSSARY.md) with someone at company `co` who is not archived: the latest
+# of their own contacts_summary.last_connection_at (migration 010 holds the one counting rule).
+CONNECTION_AT_COMPANY = (
+    "select max(cs.last_connection_at) as last_connection_at from contacts_summary cs"
+    " where cs.company_id = co.id and cs.archived_at is null")
+
 _FACTS_SQL = (
-    "select co.id as company_id, live.last_live_at, tries.last_attempt_at, coalesce(tries.misses, 0)::integer as misses"
+    "select co.id as company_id, live.last_live_at, tries.last_attempt_at, coalesce(tries.misses, 0)::integer as misses,"
+    " conn.last_connection_at"
     " from companies co"
     " left join lateral (" + LIVE_AT_COMPANY + ") live on true"
+    " left join lateral (" + CONNECTION_AT_COMPANY + ") conn on true"
     " left join lateral ("
     "   select max(i.occurred_at) filter (where " + TRY_SQL + ") as last_attempt_at,"
     "   count(*) filter (where " + MISS_SQL + " and (live.last_live_at is null or i.occurred_at > live.last_live_at))"
@@ -96,7 +105,7 @@ _FACTS_SQL = (
     " ) tries on true"
     " where co.id = any(%s)")
 
-EMPTY = {"last_live_at": None, "last_attempt_at": None, "misses": 0}
+EMPTY = {"last_live_at": None, "last_attempt_at": None, "misses": 0, "last_connection_at": None}
 
 # Marked "not the right person" on a task: the unconfirmed event not-right-person logs, which carries
 # the task id (data->>'task_id', compared as TEXT, so no event's data is ever cast). Over events `e`.
@@ -110,7 +119,7 @@ CALLABLE_SQL = "coalesce(btrim(p.phone), '') <> '' and not " + NOT_RIGHT_PERSON_
 
 
 def load(conn: Any, company_ids: Any) -> dict:
-    """{company_id: {"last_live_at", "last_attempt_at", "misses"}} for these companies, as of the
+    """{company_id: {"last_live_at", "last_attempt_at", "misses", "last_connection_at"}} for these companies, as of the
     connection's bd_today(). A company with nobody left, or no interactions, gets EMPTY's values."""
     ids = sorted({int(i) for i in (company_ids or []) if i is not None})
     if not ids:
@@ -118,7 +127,7 @@ def load(conn: Any, company_ids: Any) -> dict:
     out = {i: dict(EMPTY) for i in ids}
     for r in conn.execute(_FACTS_SQL, (ids,)).fetchall():
         out[int(r["company_id"])] = {"last_live_at": r["last_live_at"], "last_attempt_at": r["last_attempt_at"],
-                                     "misses": int(r["misses"] or 0)}
+                                     "misses": int(r["misses"] or 0), "last_connection_at": r["last_connection_at"]}
     return out
 
 

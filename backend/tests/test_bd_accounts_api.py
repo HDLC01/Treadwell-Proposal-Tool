@@ -26,10 +26,11 @@ AVERY, BLAIR, CASEY, DEVON, EMERY, FRANKIE = 1, 2, 3, 4, 5, 6
 URL = "/api/bd/contacts/accounts"
 BD_ORDER = [16, 14, 15, 12, 13, 18, 10, 11]          # the name in lower case, byte by byte
 ACCOUNT_KEYS = {"id", "name", "city", "industry", "category", "people_count", "owner", "other_owners",
-                "last_live_at", "people"}
+                "last_live_at", "last_connection_at", "people"}
 PERSON_KEYS = {"id", "name", "title", "phone", "phone_e164", "email", "category", "confirmed", "importance",
-               "owner", "duplicate_of", "lead_source", "last_live_at", "last_followup_at", "cadence_status",
-               "cadence", "cadence_source", "cadence_override_until", "maintenance_due", "maintenance_due_date"}
+               "owner", "duplicate_of", "lead_source", "last_live_at", "last_followup_at", "last_connection_at",
+               "cadence_status", "cadence", "cadence_source", "cadence_override_until", "maintenance_due",
+               "maintenance_due_date"}
 AVERY_REF = {"id": AVERY, "name": "Avery Quill"}
 BLAIR_REF = {"id": BLAIR, "name": "Blair Fenn"}
 GALE, GALE_REF = 7, {"id": 7, "name": "Gale Ward"}
@@ -92,6 +93,7 @@ def test_an_account_row_and_its_people(bd_seeded, bd_as_user):
         "phone_e164": "+19135550101", "email": "dana.whitlow@prairieridge.example.com", "category": "bd",
         "confirmed": True, "importance": 3, "owner": AVERY_REF, "duplicate_of": None, "lead_source": "Referral",
         "last_live_at": "2026-10-20T10:00:00-05:00", "last_followup_at": "2026-11-02T10:00:00-06:00",
+        "last_connection_at": "2026-10-20T10:00:00-05:00",
         "cadence_status": "on_track", "cadence": "quarterly", "cadence_source": "global",
         "cadence_override_until": None, "maintenance_due": False, "maintenance_due_date": None}]
 
