@@ -1101,6 +1101,7 @@
 .bd-app .ct-acct-meta { font-size: 12px; color: var(--bd-ink-2); }
 .bd-app .ct-phone-only { display: none; }
 .bd-app .ct-flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.bd-app .ct-sw-hint { margin: 6px 0 0; font-size: 12px; color: var(--bd-ink-2); }
 .bd-app .ct-c-people, .bd-app .ct-c-last { font-size: 13px; }
 .bd-app .ct-c-owner { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
 .bd-app .ct-owner { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -21,7 +21,8 @@
  *              quarterly 4 (CADENCE_FREQ). A maintenance contact's stays its stored number.
  *   follow-up  last_followup_at = the latest call, voicemail, meeting, hosted event, email or text
  *              (any outcome, never a note) dated on or before today. A maintenance contact is
- *              due once that + 120 days has come, or when it was never followed up.
+ *              due once that + 120 days has come, or when it was never followed up; never before
+ *              its account's Start week (start_week, #866), from which week the same rule holds.
  *   cadence    never -> complete (touches this year >= frequency; maintenance: >= 3) -> behind
  *              (due before today) -> on_track; due = last live + 365/frequency days
  *              (maintenance: + 120 days)
@@ -211,17 +212,28 @@
     return best;
   }
 
-  /** A maintenance contact's follow-up date: the day of the last follow-up + 120 days; null for BD
-   *  and for a maintenance contact never followed up. */
+  /** A maintenance contact's follow-up date, the day it is (or was) due: the later of its account's
+   *  Start week (c.start_week, a Monday, #866) and the day of the last follow-up + 120 days. Null for
+   *  BD, and for a maintenance contact never followed up whose account has no start week. The
+   *  server's copy is contacts_summary.maintenance_due_date (migration 011). */
   function maintenanceDueDate(c, lastFollowup) {
-    if (!c || c.category !== "maintenance" || !lastFollowup) return null;
-    return addDays(bizDateOf(lastFollowup), MAINTENANCE_TOUCH_DAYS);
+    if (!c || c.category !== "maintenance") return null;
+    var start = c.start_week ? bizDateOf(c.start_week) : null;
+    var after = lastFollowup ? addDays(bizDateOf(lastFollowup), MAINTENANCE_TOUCH_DAYS) : null;
+    if (!after) return start;
+    return start && start > after ? start : after;
   }
 
-  /** Maintenance, and never followed up or the follow-up date has come (today counts). */
-  function isMaintenanceDue(c, lastFollowup, todayISO) {
+  /** Maintenance, its account's start week has come, and never followed up or the last follow-up
+   *  + 120 days has come (today counts). Before its start week a contact is never due, whatever its
+   *  history. "Come" is for the week whose list is looked at or built: `listWeek` (a Monday; default
+   *  todayISO's), so the Friday build of next week's list takes an account starting that week, as
+   *  the server's bd_list_week() does (migration 011). */
+  function isMaintenanceDue(c, lastFollowup, todayISO, listWeek) {
     if (!c || c.category !== "maintenance") return false;
-    return !lastFollowup || maintenanceDueDate(c, lastFollowup) <= todayISO;
+    var start = c.start_week ? bizDateOf(c.start_week) : null;
+    if (start && start > (listWeek || mondayOf(todayISO))) return false;
+    return !lastFollowup || addDays(bizDateOf(lastFollowup), MAINTENANCE_TOUCH_DAYS) <= todayISO;
   }
 
   // ── pace and weekly progress ────────────────────────────────────────────────────────────────
@@ -298,9 +310,10 @@
    *  contacts_summary view does the same). `bdCadence` is the global setting (weekly | monthly |
    *  quarterly; anything else is quarterly). Besides the touch fields it sets the cadence fields
    *  (cadence, cadence_source), the DERIVED frequency_per_year of a BD contact, and the follow-up
-   *  clock (last_followup_at, maintenance_due_date, maintenance_due). Returns a NEW object; the
-   *  input is not touched. */
-  function deriveContact(contact, interactions, todayISO, bdCadence) {
+   *  clock (start_week, last_followup_at, maintenance_due_date, maintenance_due). `listWeek` is the
+   *  Monday of the week whose list is being built (default todayISO's; see isMaintenanceDue).
+   *  Returns a NEW object; the input is not touched. */
+  function deriveContact(contact, interactions, todayISO, bdCadence, listWeek) {
     var year = String(todayISO).slice(0, 4);
     var mine = (interactions || []).filter(function (i) {
       return i.contact_id === contact.id && bizDateOf(i.occurred_at) <= todayISO;
@@ -324,9 +337,10 @@
     out.cadence = cad.cadence;
     out.cadence_source = cad.source;
     out.frequency_per_year = effectiveFrequency(contact, bdCadence, todayISO);
+    out.start_week = contact.start_week || null;
     out.last_followup_at = followup;
     out.maintenance_due_date = maintenanceDueDate(contact, followup);
-    out.maintenance_due = isMaintenanceDue(contact, followup, todayISO);
+    out.maintenance_due = isMaintenanceDue(contact, followup, todayISO, listWeek);
     out.last_live_at = lastLive;
     out.last_attempt_at = lastAttempt;
     out.attempts_since_live = since;
@@ -578,7 +592,7 @@
     (excludeIds || []).forEach(function (id) { skip[id] = true; });
     var out = [];
     (contacts || []).forEach(function (raw) {
-      var c = interactions ? deriveContact(raw, interactions, todayISO, bdCadence) : raw;
+      var c = interactions ? deriveContact(raw, interactions, todayISO, bdCadence, week) : raw;
       var s = scoreContact(c, { has_open_task: !!skip[c.id] }, todayISO);
       if (s.excluded) return;
       var kind = taskKind(c);

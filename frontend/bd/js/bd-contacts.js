@@ -25,6 +25,12 @@
  * on, open, with the people who matched highlighted, says what it found (BD.announce), and offers the
  * other tab's hits. The term stays in the address (?q=), so Back from a contact comes back to it.
  *
+ * THE START WEEK (#866). A Maintenance account whose Start week is later than this week says "First
+ * follow-up: week of Dec 14" among its row's flags. Its owner (the salesperson the row names) and the BD
+ * admins get "Set first follow-up week" (or "Change ...") in the row's "..." menu: a box with a date
+ * (any day; the server keeps that week's Monday), Save, Cancel, and "Clear start week" when one is set.
+ * PUT /api/bd/contacts/accounts/{id}/start-week; then both tabs again, a toast, focus on the row.
+ *
  * MAKE MAINTENANCE ACCOUNT / MOVE BACK TO BD (2026-11-20, Q1-Q11). Each company row has a "..." button,
  * and a right-click on the row opens the same menu. One item: "Make maintenance account" on the BD tab,
  * "Move back to BD" on the Maintenance tab. A one-line confirm names the company and how many people
@@ -60,7 +66,8 @@
  *
  * Routes (docs/bd/api-contract.md): GET /api/bd/contacts/accounts (both tabs, paged at 500),
  * GET /api/bd/contacts/search, POST /api/bd/contacts/accounts/{id}/move,
- * POST /api/bd/contacts/accounts/moves/{id}/undo, GET /api/bd/admin/unmatched-calls,
+ * POST /api/bd/contacts/accounts/moves/{id}/undo, PUT /api/bd/contacts/accounts/{id}/start-week,
+ * GET /api/bd/admin/unmatched-calls,
  * POST /api/bd/admin/unmatched-calls/{id}/dismiss, GET /api/bd/admin/imports, POST /api/bd/admin/import,
   * DELETE /api/bd/contacts/{id}.
  * Dates are Central, from /api/bd/me's today (never the PC clock).
@@ -350,7 +357,107 @@
     // filter still finds the people to confirm.
     if (ps.some(function (p) { return p.importance === 3; })) out.push(BD.pill("info", "Key account"));
     if (ps.some(function (p) { return p.category === "maintenance" && p.maintenance_due; })) out.push(BD.pill("warn", "Due now"));
+    if (startAhead(a)) out.push('<span class="pill pill-neutral ct-start">' + esc(startWords(a.start_week)) + "</span>");
     return out.length ? '<span class="ct-flags">' + out.join("") + "</span>" : "";
+  }
+
+  // ── the start week (#866) ──────────────────────────────────────────────────────────────────
+  /** "First follow-up: week of Dec 14". */
+  function startWords(week) { return "First follow-up: week of " + BD.fmtMonthDay(week, S.today); }
+
+  /** A Maintenance account whose start week is later than this week (Central, /api/bd/me's today). */
+  function startAhead(a) {
+    return !!(a && a.category === "maintenance" && a.start_week && a.start_week > BD.bizWeekStart(S.today));
+  }
+
+  /** May the signed-in person set or clear account `a`'s start week? The route's own rule: a BD admin,
+   *  or the salesperson who owns the account (its row's owner). */
+  function mayStartWeek(a) {
+    if (!a || a.category !== "maintenance") return false;
+    if (S.can.admin === true) return true;
+    return !!(a.owner && S.me && S.me.role === "salesperson" && a.owner.id === S.me.id);
+  }
+
+  /** The Monday after this week's (the first week a new start week can hold anything back). */
+  function nextMonday() {
+    var d = new Date(BD.bizWeekStart(S.today) + "T12:00:00Z");
+    d.setUTCDate(d.getUTCDate() + 7);
+    return d.toISOString().slice(0, 10);
+  }
+
+  /** The start week box: a date (any day of the week; the server keeps its Monday), Save, Cancel, and
+   *  Clear when one is set. Resolves {week: "YYYY-MM-DD"}, {week: null} (Clear) or null (Cancel,
+   *  Escape, a scrim click). */
+  function startWeekDialog(a) {
+    return new Promise(function (resolve) {
+      var el = document.createElement("div");
+      el.className = "dialog";
+      var tid = "ct-sw-title", fid = "ct-sw-date", hid = "ct-sw-hint";
+      el.setAttribute("aria-labelledby", tid);
+      el.innerHTML = '<h2 class="dialog-title" id="' + tid + '">First follow-up for ' + esc(a.name) + "</h2>" +
+        '<p class="dialog-text">Pick the week its first maintenance follow-up comes up on This Week. Until then nobody there is due.</p>' +
+        '<div class="field dialog-field"><label for="' + fid + '">Week of</label>' +
+        '<input class="input" type="date" id="' + fid + '" aria-describedby="' + hid + '" value="' +
+        esc(a.start_week || nextMonday()) + '" /><p class="ct-sw-hint" id="' + hid + '">Any day works: it counts as that Monday-to-Sunday week.</p></div>' +
+        '<div class="dialog-actions">' +
+        (a.start_week ? '<button type="button" class="btn" data-act="clear">Clear start week</button>' : "") +
+        '<button type="button" class="btn" data-act="no">Cancel</button>' +
+        '<button type="button" class="btn btn-primary" data-act="save">Save</button></div>';
+      var input = el.querySelector("#" + fid);
+      var answer = null;
+      var save = function () {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(input.value)) { input.focus(); return; }
+        answer = { week: input.value };
+        BD.sheet.close(el, "save");
+      };
+      input.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        save();
+      });
+      el.addEventListener("click", function (e) {
+        var b = e.target.closest && e.target.closest("[data-act]");
+        if (!b) return;
+        var act = b.getAttribute("data-act");
+        if (act === "save") return save();
+        answer = act === "clear" ? { week: null } : null;
+        BD.sheet.close(el, act);
+      });
+      BD.sheet.open(el, {
+        initialFocus: input,
+        onClose: function () {
+          setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
+          resolve(answer);
+        },
+      });
+    });
+  }
+
+  function startWeek(btn) {
+    var row = btn.closest(".ct-acct");
+    var tab = row && row.getAttribute("data-tab");
+    var a = row && account(tab, row.getAttribute("data-acct"));
+    if (!a) return;
+    startWeekDialog(a).then(function (got) {
+      if (!got) return;
+      BD.setBusy(btn, true);
+      Api.put(Api.path("contacts", "accounts", a.id, "start-week"), { start_week: got.week }).then(function (r) {
+        var words = r.start_week
+          ? a.name + "'s first follow-up comes up the week of " + BD.fmtMonthDay(r.start_week, S.today) + "." +
+            (r.calls_off ? " " + plural(r.calls_off, "follow-up") + " came off this week's list." : "")
+          : a.name + " has no start week now. Its follow-ups come due as usual.";
+        var here = "ct-a-" + tab + "-" + a.id;
+        var said = function () {
+          focusId($(here) ? here : "ct-tab-" + S.tab);
+          BD.toast(words, { kind: "ok" });
+          BD.announce(words);
+        };
+        return reload().then(said, said);
+      }, function (e) {
+        BD.setBusy(btn, false);
+        BD.toast(errText(e), { kind: "error" });
+      });
+    });
   }
 
   function personHtml(p, tab, hit) {
@@ -399,7 +506,7 @@
       '<span class="ct-c-owner">' + owner + "</span>" +
       '<span class="ct-c-last">' + esc(lastWords(a.last_connection_at)) + "</span>" +
       BD.coChevHTML() + "</button>" +
-      (S.can.move_company === true
+      (S.can.move_company === true || mayStartWeek(a)
         ? '<button type="button" class="btn btn-icon btn-sm ct-more" id="ct-m-' + tab + "-" + esc(a.id) + '" data-more aria-label="More for ' +
           esc(a.name) + '" aria-haspopup="menu" aria-expanded="false">' + ico("more", 20) + "</button>"
         : '<span class="ct-more-gap" aria-hidden="true"></span>') +
@@ -598,9 +705,18 @@
     var row = btn.closest(".ct-acct");
     if (!row) return;
     var tab = row.getAttribute("data-tab");
-    BD.menu(btn, [tab === "bd"
-      ? { act: "to-maintenance", label: "Make maintenance account", icon: "arrow-right" }
-      : { act: "to-bd", label: "Move back to BD", icon: "arrow-left" }]);
+    var a = account(tab, row.getAttribute("data-acct"));
+    var items = [];
+    if (tab === "maintenance" && mayStartWeek(a)) {
+      items.push({ act: "start-week", label: a.start_week ? "Change first follow-up week" : "Set first follow-up week",
+        icon: "calendar" });
+    }
+    if (S.can.move_company === true) {
+      items.push(tab === "bd"
+        ? { act: "to-maintenance", label: "Make maintenance account", icon: "arrow-right" }
+        : { act: "to-bd", label: "Move back to BD", icon: "arrow-left" });
+    }
+    BD.menu(btn, items);
   }
 
   /** The page's own Undo for move `m` of account `a`, under the tabs, until the server's window shuts
@@ -884,6 +1000,7 @@
       list.addEventListener("bd-menu", function (e) {
         var d = e.detail || {};
         if (d.act === "to-maintenance" || d.act === "to-bd") move(d.anchor);
+        if (d.act === "start-week") startWeek(d.anchor);
       });
     }
 

@@ -184,6 +184,7 @@ def contact(row: Row) -> dict:
         "cadence_status": row["cadence_status"],
         "maintenance_due_date": iso_date(row.get("maintenance_due_date")),
         "maintenance_due": bool(row.get("maintenance_due")),
+        "start_week": iso_date(row.get("start_week")),
     }
     if row.get("archived_at") is not None:
         out["archived_at"] = ts(row["archived_at"])
@@ -251,8 +252,8 @@ def account_person(row: Row) -> dict:
 
 def account(row: Row, category: str, owner: dict | None, other_owners: int, people: list) -> dict:
     """An account row of one tab (`category`): the company, its people on that tab, the owner,
-    how many other people own someone there ("+N"), and the last live talk and the Last connection
-    with anyone there."""
+    how many other people own someone there ("+N"), the last live talk and the Last connection
+    with anyone there, and its Start week (#866; null when it has none)."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -264,6 +265,7 @@ def account(row: Row, category: str, owner: dict | None, other_owners: int, peop
         "other_owners": int(other_owners),
         "last_live_at": ts(row.get("last_live_at")),
         "last_connection_at": ts(row.get("last_connection_at")),
+        "start_week": iso_date(row.get("start_week")),
         "people": [account_person(p) for p in people],
     }
 

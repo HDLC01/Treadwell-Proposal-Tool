@@ -27,7 +27,7 @@ EXPECTED_TABLES = {"users", "companies", "contacts", "interactions", "task_batch
                    "unmatched_calls", "settings", "events", "imports", "schema_migrations",
                    "account_pairs_kept"}
 EXPECTED_FUNCTIONS = {"bd_today", "bd_now", "bd_date", "bd_e164", "bd_cadence_frequency",
-                      "contacts_default_frequency"}
+                      "contacts_default_frequency", "bd_list_week"}
 
 
 @pytest.fixture

@@ -107,7 +107,9 @@ WHOSE WEEK (the routes' owner rules: This Week's routes and the admin's run shar
 `owner` is a users row/dict with "id", or a bare id. `today` is a Central date (or "YYYY-MM-DD").
 contacts_summary derives last_live_at, attempts_since_live ... as of the SQL bd_today(); when
 `today` is not the connection's business date, these functions set it for their own transaction
-only (set_config(..., true)) and put it back.
+only (set_config(..., true)) and put it back. A Friday build also sets bd.list_week, the Monday of
+the list it builds, for its own transaction: an account's Start week (#866) has come when it is that
+week or earlier (contacts_summary.maintenance_due, migration 011), so the list of the start week takes it.
 
 THE FACTS (priority.py's second argument), loaded by load_facts in one query:
     Friday batch      has_open_task = the contact has an OPEN task in the TARGET week (any batch:
@@ -432,16 +434,23 @@ def _day(today: Any) -> _dt.date:
 
 
 @contextlib.contextmanager
-def _transaction(conn: Any, today: _dt.date) -> Iterator[None]:
-    """One transaction (a savepoint inside the caller's) in which bd_today() is `today`."""
+def _transaction(conn: Any, today: _dt.date, list_week: Any = None) -> Iterator[None]:
+    """One transaction (a savepoint inside the caller's) in which bd_today() is `today` and, when
+    given, bd_list_week() is `list_week`: the Monday of the list being built, so an account whose
+    Start week (#866) is that week is due on it (migration 011)."""
     with conn.transaction():
-        row = conn.execute("select bd_today() as d, current_setting('bd.today', true) as raw").fetchone()
+        row = conn.execute("select bd_today() as d, current_setting('bd.today', true) as raw,"
+                           " current_setting('bd.list_week', true) as week").fetchone()
         moved = row["d"] != today
         if moved:
             conn.execute("select set_config('bd.today', %s, true)", (today.isoformat(),))
+        if list_week is not None:
+            conn.execute("select set_config('bd.list_week', %s, true)", (bizdate.parse_date(list_week).isoformat(),))
         yield
         if moved:
             conn.execute("select set_config('bd.today', %s, true)", (row["raw"] or "",))
+        if list_week is not None:
+            conn.execute("select set_config('bd.list_week', %s, true)", (row["week"] or "",))
 
 
 def _lock_owner(conn: Any, owner_id: Any) -> None:
@@ -579,7 +588,7 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
     ws = bizdate.add_days(bizdate.week_start(day), 7) if week_start is None else bizdate.parse_date(week_start)
     if ws.weekday() != 0:
         raise ValueError("week_start must be a Monday")
-    with _transaction(conn, day):
+    with _transaction(conn, day, ws):
         _lock_owner(conn, owner_id)
         if settings is None:
             settings = appsettings.load(conn)

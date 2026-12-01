@@ -765,6 +765,8 @@
         line = "Follow-up due now.";
         pill = '<span class="pill pill-warn">Due now</span>';
         if (!c.last_followup_at) sub = "No follow-up logged yet. " + sub;
+      } else if (c.start_week && c.maintenance_due_date === c.start_week && c.start_week > BD.bizWeekStart(S.today)) {
+        line = "First follow-up: week of " + monDay(c.start_week) + ".";      // the account's Start week (#866)
       } else if (c.maintenance_due_date) line = "Next follow-up due " + monDay(c.maintenance_due_date) + ".";
       else line = "No follow-up logged yet.";
     } else if (overrideActive(c)) {
