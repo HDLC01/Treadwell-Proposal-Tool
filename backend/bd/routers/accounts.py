@@ -5,6 +5,10 @@ Maintenance tabs (#810).
     GET  /api/bd/contacts/search?q=                      account names, people's names, phones, emails
     POST /api/bd/contacts/accounts/{id}/move             {"to": "maintenance" | "bd"}: every person at it
     POST /api/bd/contacts/accounts/moves/{id}/undo       puts back exactly what that one move changed
+    PUT  /api/bd/contacts/accounts/{id}/start-week       {"start_week": "YYYY-MM-DD" | null}: a Maintenance
+                                                         account's Start week (#866), set or cleared
+    PUT  /api/bd/contacts/accounts/{id}/star             a Starred account (#860): star it
+    DELETE /api/bd/contacts/accounts/{id}/star           take the star off
 
 A "BD account" is a companies row (the table keeps its name, Q19). Its people are its contacts that are
 not archived; a person is on the BD tab or the Maintenance tab by their own `category` column, so an
@@ -30,22 +34,62 @@ THE ACCOUNT ROW (Q19, Q33, Q34, Q41):
   * last_live_at   the latest live touch (BD's one counting rule, interactions.counts_as_touch: a
                    call where someone talked, a meeting, a hosted event) with ANYONE at the account
                    who is not archived, BD or maintenance (Q34), dated on or before today (Central).
+  * last_connection_at  the Last connection (#858) with anyone there who is not archived: the latest
+                   of their own (company_facts.CONNECTION_AT_COMPANY).
+  * start_week     the account's Start week (#866): the Monday of the week its first maintenance
+                   follow-up comes up, or null. Stored on the companies row; read only for its
+                   maintenance people (the contacts_summary view, migration 011, holds the rule).
+  * starred        the account is a Starred account (#860): someone's star is on it (companies.starred_by,
+                   migration 012). The same on both tabs.
+  * starred_by     whose star it is (UserRef), or null (#860; a previous owner's when it changed hands).
+  * account_owner  whose star it is or would be (UserRef or null, contacts_service.star_owners): on the
+                   BD tab the row's `owner`; on the Maintenance tab the BD tab's owner when the account
+                   has BD people too. The page offers the star to this person, the holder and the admins.
+
+THE STAR (#860, GLOSSARY.md "Starred account"). A starred account is on its owner's This Week every
+week, at the top of the 10 (bd/weekly.py). The star belongs to THE ACCOUNT'S OWNER
+(contacts_service.account_owner: the owner the BD tab names, or the Maintenance tab's when nobody there
+is on the BD tab), whoever pressed it, and is stored as companies.starred_by (one owner, so at most one
+star an account). Who: that owner or a BD admin; any other salesperson is 403; the assistant and the
+manager are 403 at the door. Taking it off is also open to the salesperson whose star it still is (the
+account changed hands since). A merged-away account cannot be starred (409), nor one nobody owns (409:
+it has no list to be on), whoever asks; both are checked before who is asking. At
+most MAX_STARS per salesperson, counted over their stars on accounts not merged away: the sixth is 409
+with TOO_MANY_STARS, under a lock of that salesperson's users row, so two stars at once cannot both be
+the fifth. Starring a starred account, or taking a star off an account without one, changes nothing
+and logs nothing. Nothing on any list changes: a star counts from the next Friday list (Hanz,
+2026-12-02: a star added mid-week does not reshuffle this week's 10), and a star taken off leaves the
+week's row where it is. One event, "account_starred" / "account_unstarred", by the caller, no contact:
+{"company_id", "owner_id"}. The answer: {"ok", "company", "starred", "owner" (UserRef: whose star),
+"stars" (how many that salesperson has now)}.
+
+THE START WEEK (#866, GLOSSARY.md). The account's owner (the salesperson the Maintenance tab names, as
+above) or a BD admin sets or clears it; any other salesperson is 403, every other role is 403 at the
+door. Only an account with a maintenance person who is not archived has one (else 409, as a move to BD
+says). A date that is not a Monday is stored as the Monday of its week. The account is on no list before
+its start week: each open maintenance follow-up of its people on this week's list, or on a later one
+before the start week (next week's, once the Friday run has made it), comes off as "Not this week" does;
+nothing is added to any list mid-week (#859), so clearing it or moving it earlier waits for a Friday
+list. Locks as a company move does (the company, its people, then weekly.lock_lists). One event, kind
+"start_week_set", by the caller, no contact: {"company_id", "from", "to" (dates or null), "tasks_off":
+[task ids]}; the week it already has changes nothing and logs nothing.
 
 MOVING A COMPANY (2026-11-20, Q1-Q11). Salesperson, manager and admins; never the assistant (Q5). It
 changes every person of the other category at that company (archived people too, so the company is
 one category throughout) and nothing else, and takes effect at once:
   * to maintenance: each person's open BD call on this week's list (or on next week's, once the Friday
-    run has made it) comes off, as a "Not this week" does (status snoozed). Nothing is added to the
-    10, logged calls still count and the list is never refilled. A person whose maintenance
-    follow-up is due by BD's rule (contacts_summary.maintenance_due: 120 days or more since the last
-    follow-up, or never followed up) gets the pinned maintenance follow-up on their owner's list at
-    once, made by the Friday batch's own rules (bd/weekly.py pin_due_maintenance, which says which
-    list it goes on).
+    run has made it) comes off, as a "Not this week" does (status snoozed). Nothing is added to any
+    list mid-week (Hanz, 2026-12-02, #859): logged calls still count and the list is never refilled. A
+    person whose maintenance follow-up is due by BD's rule (contacts_summary.maintenance_due: 120 days
+    or more since the last follow-up, or never followed up) waits for the next Friday batch, where
+    they join the maintenance queue within its 3 a week, most overdue first (bd/weekly.py
+    pick_weekly), so the week never goes past 10 rows. The answer's `due` counts those people (owned
+    by an active salesperson, the only owner with a weekly list) for the page to say so.
   * to BD: each person's open pinned maintenance follow-up comes off (snoozed), and nothing is added.
   * the stored frequency becomes the new category's default, as a contact edit's category flip does.
   * ONE event, kind "company_moved", actor_id = who: {"company_id", "to", "people", and the ids
-    needed to undo it: "contacts" [[id, the frequency before, the frequency it gave]], "tasks_off",
-    "pins", "batches"}. Ids and counts only: no name, phone, email or note.
+    needed to undo it: "contacts" [[id, the frequency before, the frequency it gave]], "tasks_off"}.
+    Ids and counts only: no name, phone, email or note.
   * Before it changes a person or a task it takes the weekly builds' lock of every list those people
     may be on (weekly.lock_lists), as a build does before its rollover, so a build and a move never
     cross: a call a running build adds still comes off, and a build that starts later reads the
@@ -57,11 +101,12 @@ name the table keeps. A company move moves a BD account.
 
 UNDO (Q3). Only the person who made the move, within UNDO_SECONDS of it, and only while it is the
 company's latest move and everything it changed is still as it left it (each person still in the new
-category with the frequency it gave, each call it took off still off, each follow-up it pinned still
-open). Then it puts back exactly what was there before, the calls it took off included, and writes
-one "company_move_undone" event. A stale undo is 409 and changes nothing. It locks the people, their
-lists and the tasks before it checks them, so a call logged or a task closed at the same moment is
-either seen (409) or waits for it.
+category with the frequency it gave, each call it took off still off). Then it puts back exactly
+what was there before, the calls it took off included, and writes one "company_move_undone" event.
+It changes no list the move did not change: a Friday list built since the move keeps what it took. A
+stale undo is 409 and changes nothing. It locks the people, their lists and the tasks before it
+checks them, so a call logged or a task closed at the same moment is either seen (409) or waits for
+it.
 """
 from __future__ import annotations
 
@@ -70,10 +115,13 @@ from typing import Any
 from fastapi import Body, Depends, Path, Request
 
 from .. import appsettings, auth, bizdate, company_facts, db, errors, paging, serialize, web, weekly
-from ..contacts_service import COMPANY_NOT_FOUND, FIX, default_frequency, lock_companies, too_long
+from ..bizdate import iso_date
+from ..contacts_service import (ALREADY_MERGED, COMPANY_NOT_FOUND, FIX, account_owner, account_owners,
+                                default_frequency, lock_companies, star_owners, too_long)
 from ..events import log_event
 from ..normalize import normalize_company
 from ..phone import digits as phone_digits
+from ..phone import to_e164
 
 router = web.make_router()
 
@@ -92,6 +140,17 @@ TOO_LATE = "It's too late to undo this move."
 CHANGED_SINCE = "Something changed since this move, so it can't be undone."
 NOBODY_TO_MOVE = {"maintenance": "Nobody at this company is a BD contact.",
                   "bd": "Nobody at this company is a maintenance contact."}
+START_WEEK_ROLES = ("salesperson",)            # and admins; a salesperson only on the account they own
+START_WEEK_SET = "start_week_set"
+START_WEEK_FIX = "Use a date (YYYY-MM-DD), or null to clear it."
+NOT_MAINTENANCE = "Nobody at this company is a maintenance contact."   # no start week for a BD account
+NOT_YOUR_ACCOUNT = "Only the account's owner or a BD admin can set its start week."
+STAR_ROLES = ("salesperson",)                  # and admins; a salesperson only on the account they own
+MAX_STARS = 5                                  # Starred accounts a salesperson has at most (#860)
+TOO_MANY_STARS = "You can star up to 5 companies. Take a star off first."
+NOT_YOUR_STAR = "Only the account's owner or a BD admin can star it."
+NO_OWNER_TO_STAR = "Nobody owns anyone at this company yet, so it has no list to be on."
+STARRED, UNSTARRED = "account_starred", "account_unstarred"
 
 # How each sort orders the accounts (only these fixed strings reach the SQL); ties by id.
 SORTS = {
@@ -101,28 +160,6 @@ SORTS = {
 }
 
 # ── the account list ─────────────────────────────────────────────────────────────────────────
-def _pick_owner(people: list, talks: dict, sellers: set) -> tuple:
-    """(owner UserRef or None, other_owners) of one account's people (contacts_summary rows). Only
-    salespeople own an account (Q33): `sellers` is the ids of the salespeople among the owners.
-    `talks` is {user_id: latest live talk they logged at the account}."""
-    counts: dict = {}
-    names: dict = {}
-    for p in people:
-        if p["owner_id"] in sellers:
-            counts[p["owner_id"]] = counts.get(p["owner_id"], 0) + 1
-            names[p["owner_id"]] = p["owner_name"]
-    if not counts:
-        return None, 0
-    top = max(counts.values())
-    tied = [uid for uid, n in counts.items() if n == top]
-    talked = [uid for uid in tied if talks.get(uid) is not None]
-    if talked:
-        owner = max(talked, key=lambda uid: (talks[uid], -uid))
-    else:
-        owner = min(tied, key=lambda uid: (str(names[uid] or "").lower(), uid))
-    return serialize.user_ref(owner, names[owner]), len(counts) - 1
-
-
 def _accounts(conn, category: str, sort: str, limit: int, offset: int) -> tuple:
     params = {"cat": category, "limit": limit, "offset": offset}
     acc = ("select c.company_id, count(*)::integer as people from contacts c"
@@ -130,31 +167,19 @@ def _accounts(conn, category: str, sort: str, limit: int, offset: int) -> tuple:
     total = conn.execute("select count(*) as n from (" + acc + ") a", params).fetchone()["n"]
     rows = conn.execute(
         "with acc as (" + acc + ")"
-        " select co.id, co.name, co.city, co.industry, acc.people, live.last_live_at"
-        " from acc join companies co on co.id = acc.company_id"
+        " select co.id, co.name, co.city, co.industry, co.start_week, co.starred_by, su.name as starred_by_name,"
+        " acc.people, live.last_live_at, conn.last_connection_at"
+        " from acc join companies co on co.id = acc.company_id left join users su on su.id = co.starred_by"
         " left join lateral (" + company_facts.LIVE_AT_COMPANY + ") live on true"
+        " left join lateral (" + company_facts.CONNECTION_AT_COMPANY + ") conn on true"
         " order by " + SORTS[sort] + " limit %(limit)s offset %(offset)s", params).fetchall()
     ids = [r["id"] for r in rows]
-    people: dict = {i: [] for i in ids}
-    talks: dict = {i: {} for i in ids}
-    if ids:
-        for p in conn.execute(
-                serialize.CONTACT_SELECT + " where cs.company_id = any(%s) and cs.archived_at is null"
-                " and cs.category = %s order by lower(cs.name) collate \"C\", cs.id", (ids, category)).fetchall():
-            people[p["company_id"]].append(p)
-        for t in conn.execute(
-                "select c.company_id, i.user_id, max(i.occurred_at) as at from interactions i"
-                " join contacts c on c.id = i.contact_id where c.company_id = any(%s) and c.archived_at is null"
-                " and i.counts_as_touch and i.user_id is not null and bd_date(i.occurred_at) <= bd_today()"
-                " group by c.company_id, i.user_id", (ids,)).fetchall():
-            talks[t["company_id"]][t["user_id"]] = t["at"]
-    owners = sorted({p["owner_id"] for ps in people.values() for p in ps if p["owner_id"] is not None})
-    sellers = {u["id"] for u in conn.execute(
-        "select id from users where id = any(%s) and role = 'salesperson'", (owners,)).fetchall()} if owners else set()
+    owners = account_owners(conn, ids, category)
+    star_owner = star_owners(conn, ids)
     items = []
     for r in rows:
-        owner, others = _pick_owner(people[r["id"]], talks[r["id"]], sellers)
-        items.append(serialize.account(r, category, owner, others, people[r["id"]]))
+        owner, others, people = owners[r["id"]]
+        items.append(serialize.account(r, category, owner, others, people, star_owner[r["id"]]))
     return int(total), items
 
 
@@ -197,8 +222,12 @@ def search(request: Request, user: dict = Depends(auth.current_user)):
         params["cleaned"] = cleaned
     phone_hit = "false"
     nums = phone_digits(needle)
-    if len(nums) >= 10:
-        phone_hit = "coalesce(right(c.phone_e164, 10) = %(tel)s, false)"
+    plus_tel = to_e164(needle) if needle.startswith("+") else None
+    if plus_tel:                         # typed with + : that exact number, any country
+        phone_hit = "coalesce(c.phone_e164 = %(tel)s, false)"
+        params["tel"] = plus_tel
+    elif len(nums) >= 10:                # otherwise US numbers, on their last ten digits
+        phone_hit = "coalesce(c.phone_e164 like '+1%%' and right(c.phone_e164, 10) = %(tel)s, false)"
         params["tel"] = nums[-10:]
     person_hit = ("(strpos(lower(c.name), %(n)s) > 0 or coalesce(strpos(c.email_lower, %(n)s) > 0, false)"
                   " or " + phone_hit + ")")
@@ -230,15 +259,27 @@ def _lock_company(conn, company_id) -> dict:
     return lock_companies(conn, [company_id])[company_id]
 
 
-def _take_off(conn, contact_ids: list, kinds: tuple, today) -> list:
-    """Each open task of `kinds` for these people on this week's list or a later one comes off, as
-    "Not this week" does (snoozed until the Monday after its week). Returns their ids."""
+def _take_off(conn, contact_ids: list, kinds: tuple, today, before=None) -> list:
+    """Each open task of `kinds` for these people on this week's list or a later one (with `before`, a
+    Monday: only on the lists of weeks before it) comes off, as "Not this week" does (snoozed until the
+    Monday after its week). Returns their ids."""
     rows = conn.execute(
         "update tasks t set status = 'snoozed', snoozed_until = b.week_start + 7"
         " from task_batches b where b.id = t.batch_id and t.contact_id = any(%s) and t.status = 'open'"
-        " and t.kind = any(%s) and b.week_start >= %s returning t.id",
-        (contact_ids, list(kinds), bizdate.week_start(today))).fetchall()
+        " and t.kind = any(%s) and b.week_start >= %s and (%s::date is null or b.week_start < %s::date)"
+        " returning t.id",
+        (contact_ids, list(kinds), bizdate.week_start(today), before, before)).fetchall()
     return sorted(r["id"] for r in rows)
+
+
+def _due_for_a_friday_list(conn, contact_ids: list) -> int:
+    """How many of these people, not archived, have a maintenance follow-up due now (BD's rule,
+    contacts_summary.maintenance_due) and an active salesperson as owner, the only owner a Friday
+    batch is built for: the follow-ups that will come up on a Friday list."""
+    return conn.execute(
+        "select count(*) as n from contacts_summary cs join users u on u.id = cs.owner_id"
+        " where cs.id = any(%s) and cs.archived_at is null and cs.maintenance_due"
+        " and u.role = 'salesperson' and u.active", (contact_ids,)).fetchone()["n"]
 
 
 def _move_body(body) -> str:
@@ -269,18 +310,118 @@ def move_account(company_id: str = Path(alias="id"), body: Any = Body(None),
         freq = default_frequency(appsettings.load(conn), to)
         conn.execute("update contacts set category = %s, frequency_per_year = %s where id = any(%s)", (to, freq, ids))
         if to == "maintenance":
+            # Nothing is added mid-week (#859): a due follow-up waits for the next Friday batch.
             off = _take_off(conn, ids, ("new", "followup"), today)
-            pins, batches = weekly.pin_due_maintenance(conn, ids, today)
+            due = _due_for_a_friday_list(conn, ids)
         else:
             off = _take_off(conn, ids, ("maintenance",), today)
-            pins, batches = [], []
+            due = 0
         event_id = log_event(conn, MOVED, actor=me, data={
             "company_id": cid, "to": to, "people": people,
             "contacts": [[r["id"], r["frequency_per_year"], freq] for r in rows],
-            "tasks_off": off, "pins": pins, "batches": batches})
+            "tasks_off": off})
         at = conn.execute("select at from events where id = %s", (event_id,)).fetchone()["at"]
-    return {"ok": True, "move": serialize.account_move(event_id, company, to, people, len(off), len(pins),
+    return {"ok": True, "move": serialize.account_move(event_id, company, to, people, len(off), due,
                                                         at, UNDO_SECONDS)}
+
+
+# ── the start week (#866) ────────────────────────────────────────────────────────────────────
+def _start_week_body(body) -> Any:
+    """The Monday to store (a date), or None to clear it. 400 unless the body is
+    {"start_week": "YYYY-MM-DD" | null}; a date that is not a Monday becomes its week's Monday."""
+    data = paging.json_object(body)
+    value = data.get("start_week", "")
+    if value is None:
+        return None
+    day = bizdate.exact_date(value)
+    if day is None:
+        raise errors.bad_request(FIX, {"start_week": START_WEEK_FIX})
+    return bizdate.week_start(day)
+
+
+@router.put("/api/bd/contacts/accounts/{id}/start-week")
+def set_start_week(company_id: str = Path(alias="id"), body: Any = Body(None),
+                   me: dict = Depends(auth.require_role(*START_WEEK_ROLES))):
+    cid = paging.path_id(company_id, COMPANY_NOT_FOUND)
+    week = _start_week_body(body)
+    today = bizdate.today_central()
+    with db.connect() as conn:
+        company = _lock_company(conn, cid)
+        ids = [r["id"] for r in conn.execute("select id from contacts where company_id = %s and category = 'maintenance'"
+                                             " order by id for update", (cid,)).fetchall()]
+        owner, _others, people = account_owners(conn, [cid], "maintenance")[cid]
+        if not people:
+            raise errors.conflict(NOT_MAINTENANCE)
+        if not auth.is_admin(me) and (owner is None or owner["id"] != me["id"]):
+            raise errors.forbidden(NOT_YOUR_ACCOUNT)
+        before = conn.execute("select start_week from companies where id = %s", (cid,)).fetchone()["start_week"]
+        if before == week:
+            return {"ok": True, "company": serialize.company_ref(company["id"], company["name"]),
+                    "start_week": iso_date(week), "calls_off": 0}
+        # The lists these people may be on, locked first, as a company move does: a build running now
+        # finishes first (and its follow-ups come off below), and one starting now reads the new week.
+        weekly.lock_lists(conn, ids, today)
+        conn.execute("update companies set start_week = %s where id = %s", (week, cid))
+        # Not on a list before its start week: an open follow-up on this week's list, or a later one
+        # before that week, comes off. Nothing is ever added mid-week (#859).
+        off = _take_off(conn, ids, ("maintenance",), today, before=week) if week is not None else []
+        log_event(conn, START_WEEK_SET, actor=me,
+                  data={"company_id": cid, "from": iso_date(before), "to": iso_date(week), "tasks_off": off})
+    return {"ok": True, "company": serialize.company_ref(company["id"], company["name"]),
+            "start_week": iso_date(week), "calls_off": len(off)}
+
+
+# ── the star (#860) ──────────────────────────────────────────────────────────────────────────
+def _star_count(conn, user_id) -> int:
+    return conn.execute("select count(*) as n from companies where starred_by = %s and merged_into is null",
+                        (user_id,)).fetchone()["n"]
+
+
+def _star_answer(company, starred: bool, owner, conn) -> dict:
+    return {"ok": True, "company": serialize.company_ref(company["id"], company["name"]), "starred": starred,
+            "owner": owner, "stars": _star_count(conn, owner["id"]) if owner else 0}
+
+
+@router.put("/api/bd/contacts/accounts/{id}/star")
+def star_account(company_id: str = Path(alias="id"), me: dict = Depends(auth.require_role(*STAR_ROLES))):
+    cid = paging.path_id(company_id, COMPANY_NOT_FOUND)
+    with db.connect() as conn:
+        company = _lock_company(conn, cid)
+        owner = account_owner(conn, cid)
+        if company["merged_into"] is not None:
+            raise errors.conflict(ALREADY_MERGED)
+        if owner is None:
+            raise errors.conflict(NO_OWNER_TO_STAR)
+        if not auth.is_admin(me) and owner["id"] != me["id"]:
+            raise errors.forbidden(NOT_YOUR_STAR)
+        # The owner's row, locked: two stars of one salesperson take turns, so both cannot be the fifth.
+        conn.execute("select id from users where id = %s for update", (owner["id"],))
+        if company["starred_by"] == owner["id"]:
+            return _star_answer(company, True, owner, conn)
+        if _star_count(conn, owner["id"]) >= MAX_STARS:
+            raise errors.conflict(TOO_MANY_STARS)
+        conn.execute("update companies set starred_by = %s, starred_at = bd_now() where id = %s", (owner["id"], cid))
+        log_event(conn, STARRED, actor=me, data={"company_id": cid, "owner_id": owner["id"]})
+        return _star_answer(company, True, owner, conn)
+
+
+@router.delete("/api/bd/contacts/accounts/{id}/star")
+def unstar_account(company_id: str = Path(alias="id"), me: dict = Depends(auth.require_role(*STAR_ROLES))):
+    cid = paging.path_id(company_id, COMPANY_NOT_FOUND)
+    with db.connect() as conn:
+        company = _lock_company(conn, cid)
+        owner = account_owner(conn, cid)
+        held = company["starred_by"]
+        mine = owner is not None and owner["id"] == me["id"]
+        if not auth.is_admin(me) and not mine and held != me["id"]:
+            raise errors.forbidden(NOT_YOUR_STAR)
+        whose = owner
+        if held is not None:
+            row = conn.execute("select id, name from users where id = %s", (held,)).fetchone()
+            whose = serialize.user_ref(row["id"], row["name"])
+            conn.execute("update companies set starred_by = null, starred_at = null where id = %s", (cid,))
+            log_event(conn, UNSTARRED, actor=me, data={"company_id": cid, "owner_id": held})
+        return _star_answer(company, False, whose, conn)
 
 
 def _ids(value) -> list:
@@ -313,22 +454,20 @@ def undo_move(move_id: str = Path(alias="id"), body: Any = Body(None),
         moved = [(int(p[0]), int(p[1]), int(p[2])) for p in data.get("contacts") or []
                  if isinstance(p, list) and len(p) == 3]
         ids = [p[0] for p in moved]
-        off, pins, batches = _ids(data.get("tasks_off")), _ids(data.get("pins")), _ids(data.get("batches"))
+        off = _ids(data.get("tasks_off"))
         # Lock what Undo changes before looking at it (people, their lists, then the tasks), so a call
         # logged or a task closed meanwhile is either seen here or waits until Undo is done.
         conn.execute("select id from contacts where id = any(%s) order by id for update", (ids,))
-        weekly.lock_lists(conn, ids, bizdate.today_central(), off + pins)
-        conn.execute("select id from tasks where id = any(%s) order by id for update", (off + pins,))
+        weekly.lock_lists(conn, ids, bizdate.today_central(), off)
+        conn.execute("select id from tasks where id = any(%s) order by id for update", (off,))
         later = conn.execute("select 1 from events where kind = %s and id > %s and (data->>'company_id')::bigint = %s",
                              (MOVED, mid, company["id"])).fetchone()
         state = conn.execute(
             "select (select count(*) from contacts c join unnest(%(ids)s::bigint[], %(freq)s::integer[]) as p(id, freq)"
             " on p.id = c.id where c.category = %(to)s and c.frequency_per_year = p.freq) as moved,"
-            " (select count(*) from tasks where id = any(%(off)s) and status = 'snoozed') as off,"
-            " (select count(*) from tasks where id = any(%(pins)s) and status = 'open') as pins",
-            {"ids": ids, "freq": [p[2] for p in moved], "to": to, "off": off, "pins": pins}).fetchone()
-        if later or to not in CATEGORIES or (state["moved"], state["off"], state["pins"]) != (
-                len(ids), len(off), len(pins)):
+            " (select count(*) from tasks where id = any(%(off)s) and status = 'snoozed') as off",
+            {"ids": ids, "freq": [p[2] for p in moved], "to": to, "off": off}).fetchone()
+        if later or to not in CATEGORIES or (state["moved"], state["off"]) != (len(ids), len(off)):
             raise errors.conflict(CHANGED_SINCE)
         back = "bd" if to == "maintenance" else "maintenance"
         conn.execute("update contacts c set category = %s, frequency_per_year = p.freq"
@@ -337,11 +476,8 @@ def undo_move(move_id: str = Path(alias="id"), body: Any = Body(None),
         # Guarded as well as locked: a task no longer as the move left it is never changed.
         reopened = conn.execute("update tasks set status = 'open', snoozed_until = null where id = any(%s)"
                                 " and status = 'snoozed'", (off,)).rowcount
-        removed = conn.execute("delete from tasks where id = any(%s) and status = 'open'", (pins,)).rowcount
-        if (reopened, removed) != (len(off), len(pins)):
+        if reopened != len(off):
             raise errors.conflict(CHANGED_SINCE)
-        conn.execute("delete from task_batches b where b.id = any(%s)"
-                     " and not exists (select 1 from tasks t where t.batch_id = b.id)", (batches,))
         log_event(conn, UNDONE, actor=me, data={"move_id": mid, "company_id": company["id"], "to": to,
                                                 "people": data.get("people")})
     return {"ok": True, "undone": {"id": mid, "company": serialize.company_ref(company["id"], company["name"]),

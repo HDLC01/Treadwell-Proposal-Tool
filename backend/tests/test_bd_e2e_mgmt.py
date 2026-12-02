@@ -48,7 +48,8 @@ FRANKIE = "frankie.oduya@example.com"     # super admin
 
 REVIEW_NOT_BUILT = "This part is not built yet (Phase 6)."
 ANALYTICS_NOT_BUILT = "This part is not built yet (Phase 7)."
-ADMIN_ONLY_ROUTES = ("/api/bd/admin/users", "/api/bd/admin/telephony", "/api/bd/settings")
+ADMIN_ONLY_ROUTES = ("/api/bd/admin/users", "/api/bd/admin/telephony", "/api/bd/settings",
+                     "/api/bd/admin/recorder-keys")
 
 CAD_HINT = "Every BD contact follows this unless you give one an override."
 MAINT_HINT = ("A maintenance follow-up comes due 120 days after the last call, meeting, email or text, "
@@ -115,8 +116,9 @@ def role_options(pg, uid):
 # ── Admin: who sees what ──────────────────────────────────────────────────────────────────────────
 def test_admin_nav_lists_every_section_for_an_admin(page_as, expect):
     _, pg = admin(page_as, EMERY)
-    expect(pg.locator("#ad-nav a")).to_have_count(6)
-    assert nav_names(pg) == ["People", "Friday list", "Goals", "Pick lists", "Phone", "Imports"]
+    expect(pg.locator("#ad-nav a")).to_have_count(8)
+    assert nav_names(pg) == ["People", "Friday list", "Goals", "Pick lists", "Phone", "Recorders", "Imports",
+                             "Same account?"]
     expect(pg.locator("#ad-nav a[aria-current]")).to_have_count(1)
     expect(pg.locator("#ad-s-users tr.ad-user")).to_have_count(7)
     pg.click('#ad-nav a[data-sec="ad-s-imports"]')
@@ -128,16 +130,18 @@ def test_admin_nav_lists_every_section_for_an_admin(page_as, expect):
 def test_admin_nav_on_a_phone_shows_every_section(page_as, expect):
     _, pg = admin(page_as, EMERY, PHONE)
     links = pg.locator("#ad-nav a")
-    expect(links).to_have_count(6)
-    for i in range(6):
+    expect(links).to_have_count(8)
+    for i in range(8):
         bb = links.nth(i).bounding_box()
         assert bb["x"] >= 0 and bb["x"] + bb["width"] <= PHONE["width"] + 0.5, "a section is off screen"
 
 
-def test_the_assistant_keeps_admin_with_her_two_sections(page_as, expect):
+def test_the_assistant_keeps_admin_with_her_three_sections(page_as, expect):
+    """Unknown calls, imports and, since 2026-12-02, the likely duplicate accounts (can.merge_companies:
+    Q21, Q36), which moved here from Contacts (test_bd_e2e_admin_merge)."""
     p, pg = admin(page_as, CASEY)
     expect(pg.locator("#ad-s-imports tbody tr")).to_have_count(1)
-    assert nav_names(pg) == ["Phone", "Imports"]
+    assert nav_names(pg) == ["Phone", "Imports", "Same account?"]
     for sec in ("#ad-s-users", "#ad-s-friday", "#ad-s-rules", "#ad-s-lists"):
         expect(pg.locator(sec)).to_be_hidden()
     expect(pg.locator("#ad-h-phone")).to_have_text("Unknown calls")

@@ -613,7 +613,8 @@ def test_an_unknown_provider_is_not_connected(bd_seeded, bd_as_user, phone):
 # ── GET /api/bd/admin/unmatched-calls ────────────────────────────────────────────────────────
 SEEDED_CALL = {"id": 801, "provider": "quo", "external_id": "QX-0002", "direction": "in",
                "from_e164": "+19135550199", "occurred_at": "2026-11-03T16:42:00-06:00", "duration_s": 95,
-               "summary": "Caller asked about a quote for a shop floor.", "status": "open"}
+               "summary": "Caller asked about a quote for a shop floor.", "status": "open",
+               "user": None, "outcome": None, "transcript_preview": None}   # a phone-system call: no recorder facts
 
 
 def test_the_unmatched_calls_default_to_open(bd_seeded, bd_as_user):
@@ -773,6 +774,15 @@ def test_attaching_copies_the_transcript_and_recording(bd_seeded, bd_as_user, bd
     i = ok(bd_as_user(CASEY).post("/api/bd/admin/unmatched-calls/%d/attach" % cid,
                                   json={"contact_id": WES}))["interaction"]
     assert (i["transcript"], i["recording_url"]) == ("Hello.", "https://example.com/r/1")
+
+
+def test_save_number_keeps_another_countrys_number_whole(bd_seeded, bd_as_user, bd_db):
+    """A UK caller (fictional drama range) is saved as +44..., never cut to a US-looking 207-946-0958."""
+    cid = add_unmatched(bd_db, external_id="UK1", from_e164="+442079460958")
+    ok(bd_as_user(CASEY).post("/api/bd/admin/unmatched-calls/%d/attach" % cid,
+                              json={"contact_id": WES, "save_number": True}))
+    s = summary(bd_db, WES)
+    assert (s["phone"], s["phone_e164"]) == ("+442079460958", "+442079460958")
 
 
 def test_save_number_with_no_usable_number_keeps_the_phone(bd_seeded, bd_as_user, bd_db):

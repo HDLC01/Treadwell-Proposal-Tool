@@ -10,6 +10,7 @@ checks, and making a contact (#808).
     cs.company_by_id(conn, id) -> the account a person given that id joins (404 when unknown)
     cs.lock_companies(conn, ids) -> {id: row}, locked FOR UPDATE in id order (404 when one is unknown)
     cs.create_contact(conn, actor, body, source="manual") -> (Contact dict, possible_duplicates)
+    cs.erase_contact(conn, contact_id) -> the ids of their unused Call clicks (#853, delete for good)
 
 Ported from BD's routers/contacts.py, where these lived; here because no BD router imports another
 (tests/test_bd_app_shell.py), so bd/routers/companies.py cannot take them from the contacts router.
@@ -237,11 +238,12 @@ def _accounts_named(conn, normalized_name: str) -> list:
 
 def lock_companies(conn, ids) -> dict:
     """Lock these companies FOR UPDATE, in id order (so two callers never wait on each other in a
-    ring), and return them by id: {id, name, normalized_name, merged_into, merged_at}. 404 when one
-    does not exist. A company move and a merge, Undo or Keep separate (#810, #811) take it first."""
+    ring), and return them by id: {id, name, normalized_name, merged_into, merged_at, starred_by,
+    starred_at}. 404 when one does not exist. A company move and a merge, Undo or Keep separate (#810,
+    #811) take it first, and so do star and unstar (#860)."""
     want = sorted(set(ids))
-    rows = conn.execute("select id, name, normalized_name, merged_into, merged_at from companies"
-                        " where id = any(%s) order by id for update", (want,)).fetchall()
+    rows = conn.execute("select id, name, normalized_name, merged_into, merged_at, starred_by, starred_at"
+                        " from companies where id = any(%s) order by id for update", (want,)).fetchall()
     if len(rows) != len(want):
         raise errors.not_found(COMPANY_NOT_FOUND)
     return {r["id"]: r for r in rows}
@@ -415,3 +417,124 @@ def create_contact(conn, actor, body: dict, source: str = "manual"):
               data={"source": source, "company_id": co["id"]})
     return serialize.fetch_contact(conn, row["id"]), dups
 
+
+# ── delete for good (#853) ────────────────────────────────────────────────────────────────────
+# The kind of the one audit line a delete leaves (events.kind). recorder.py finds a deleted contact's
+# unused Call clicks by it.
+CONTACT_DELETED_KIND = "contact_deleted"
+CLEARED_WITH_SOMEONE_DELETED = "Was flagged with a contact who was later deleted"
+
+
+def erase_contact(conn, contact_id: int) -> list:
+    """Erase a contact and everything that belongs only to them, on the caller's connection and in its
+    transaction (DELETE /api/bd/contacts/{id} holds the locks, checks who may, and writes the audit
+    line). Children first: the unknown calls attached to their calls (those hold the call's words), their
+    missed-call drafts, suggestions, tasks (on any week's list), timeline events, call intents and calls
+    (a call's summary bookkeeping goes with it, ON DELETE CASCADE), then the contact. Anyone flagged as
+    their possible duplicate loses the flag. The company stays, even with nobody left: its counts and
+    dates are worked out from the people at it whenever they are read, so nothing is stored to
+    recompute. An upload's integration event stays with its call link nulled by the schema: it holds no
+    word of the call and keeps a resend from being filed again.
+
+    The audit line names them beside their id, so nothing else may lead back to them by id or name: the
+    audit rows that carry them only in data.contact_id (a call deleted earlier, a next step the call
+    summary set) go too, and a "Not a duplicate" line on someone else's timeline keeps its event but
+    loses their name and id.
+
+    Returns the ids of their Call clicks not used yet, read before the erase, for the audit line."""
+    params = {"contact_id": contact_id, "contact_id_text": str(contact_id),
+              "cleared": CLEARED_WITH_SOMEONE_DELETED}
+    unused_intent_ids = [r["id"] for r in conn.execute(
+        "select id from call_intents where contact_id = %(contact_id)s and used_at is null order by id",
+        params).fetchall()]
+    conn.execute("delete from unmatched_calls where attached_interaction_id in"
+                 " (select id from interactions where contact_id = %(contact_id)s)", params)
+    conn.execute("delete from followup_drafts where contact_id = %(contact_id)s", params)
+    conn.execute("delete from ai_recommendations where contact_id = %(contact_id)s", params)
+    conn.execute("delete from tasks where contact_id = %(contact_id)s", params)
+    conn.execute("delete from events where contact_id = %(contact_id)s", params)
+    conn.execute("delete from events where contact_id is null and data->>'contact_id' = %(contact_id_text)s",
+                 params)
+    conn.execute("update events set detail = %(cleared)s, data = data - 'duplicate_of'"
+                 " where kind = 'duplicate_cleared' and data->>'duplicate_of' = %(contact_id_text)s", params)
+    conn.execute("delete from call_intents where contact_id = %(contact_id)s", params)
+    conn.execute("delete from interactions where contact_id = %(contact_id)s", params)
+    conn.execute("update contacts set duplicate_of = null, duplicate_reason = null"
+                 " where duplicate_of = %(contact_id)s", params)
+    conn.execute("delete from contacts where id = %(contact_id)s", params)
+    return unused_intent_ids
+
+
+# ── who owns an account (#810 Q33, Q41; the star's owner, #860) ─────────────────────────────────
+def pick_owner(people: list, talks: dict, sellers: set) -> tuple:
+    """(owner UserRef or None, other_owners) of one account's people (contacts_summary rows). Only
+    salespeople own an account (Q33): `sellers` is the ids of the salespeople among the owners.
+    `talks` is {user_id: latest live talk they logged at the account}."""
+    counts: dict = {}
+    names: dict = {}
+    for p in people:
+        if p["owner_id"] in sellers:
+            counts[p["owner_id"]] = counts.get(p["owner_id"], 0) + 1
+            names[p["owner_id"]] = p["owner_name"]
+    if not counts:
+        return None, 0
+    top = max(counts.values())
+    tied = [uid for uid, n in counts.items() if n == top]
+    talked = [uid for uid in tied if talks.get(uid) is not None]
+    if talked:
+        owner = max(talked, key=lambda uid: (talks[uid], -uid))
+    else:
+        owner = min(tied, key=lambda uid: (str(names[uid] or "").lower(), uid))
+    return serialize.user_ref(owner, names[owner]), len(counts) - 1
+
+
+def account_owners(conn, ids: list, category: str) -> dict:
+    """{company id: (owner UserRef or None, other_owners, [contacts_summary row])}: each account's people
+    on the `category` tab (not archived, by name, then id) and who owns the account (pick_owner)."""
+    people: dict = {i: [] for i in ids}
+    talks: dict = {i: {} for i in ids}
+    if ids:
+        for p in conn.execute(
+                serialize.CONTACT_SELECT + " where cs.company_id = any(%s) and cs.archived_at is null"
+                " and cs.category = %s order by lower(cs.name) collate \"C\", cs.id", (ids, category)).fetchall():
+            people[p["company_id"]].append(p)
+        for t in conn.execute(
+                "select c.company_id, i.user_id, max(i.occurred_at) as at from interactions i"
+                " join contacts c on c.id = i.contact_id where c.company_id = any(%s) and c.archived_at is null"
+                " and i.counts_as_touch and i.user_id is not null and bd_date(i.occurred_at) <= bd_today()"
+                " group by c.company_id, i.user_id", (ids,)).fetchall():
+            talks[t["company_id"]][t["user_id"]] = t["at"]
+    owners = sorted({p["owner_id"] for ps in people.values() for p in ps if p["owner_id"] is not None})
+    sellers = {u["id"] for u in conn.execute(
+        "select id from users where id = any(%s) and role = 'salesperson'", (owners,)).fetchall()} if owners else set()
+    out = {}
+    for i in ids:
+        owner, others = pick_owner(people[i], talks[i], sellers)
+        out[i] = (owner, others, people[i])
+    return out
+
+
+def star_owners(conn, ids) -> dict:
+    """{company id: the account's owner as a UserRef, or None}: whose star the account's is or would be
+    (#860). The owner its BD tab row names, or its Maintenance tab row's when nobody there (not
+    archived) is on the BD tab (pick_owner). The star route, This Week's rows, the Contacts rows and the
+    contact page all read it here, so the page offers the star exactly to whom the route lets star."""
+    ids = sorted(set(ids))
+    bd = account_owners(conn, ids, "bd")
+    maintenance = account_owners(conn, [i for i in ids if not bd[i][2]], "maintenance")
+    return {i: bd[i][0] if bd[i][2] else maintenance[i][0] for i in ids}
+
+
+def star_holders(conn, ids) -> dict:
+    """{company id: the salesperson whose star is on it, as a UserRef, or None} (#860,
+    companies.starred_by). Usually the account's owner; a previous owner's when the account changed
+    hands since, who may still take it off."""
+    rows = conn.execute("select c.id, c.starred_by, u.name from companies c left join users u on u.id = c.starred_by"
+                        " where c.id = any(%s)", (sorted(set(ids)),)).fetchall()
+    return {r["id"]: serialize.user_ref(r["starred_by"], r["name"]) if r["starred_by"] is not None else None
+            for r in rows}
+
+
+def account_owner(conn, company_id) -> dict | None:
+    """The account's owner as a UserRef, or None (star_owners). The star is theirs."""
+    return star_owners(conn, [company_id])[company_id]

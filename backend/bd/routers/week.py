@@ -19,7 +19,7 @@ checks run in its order:
                            any list (the contract names no task owner here; review finding C5)
 
 ONE ROW PER COMPANY (#828). The week's tasks are shown as company rows (WeekView `rows`): the tasks of
-one owner's week at one company (the contact's company now) in one place, which is the "Due now"
+one owner's week at one company (the contact's company now) in one place, which is the maintenance
 group for `maintenance` tasks (any batch) and the batch for the others. A row built after #828 holds
 one task (a due maintenance company: one per due person); a week built before it can hold two people
 at one company, and is shown as one row all the same. The task buttons act on the WHOLE row of the
@@ -27,10 +27,27 @@ task named in the path: done, "Not this week" and Reopen change every task of th
 status is company_facts.row_status of its tasks. "Not the right person" marks one person (body
 `contact_id`, default the task's) and keeps the row open while someone else on it can be called.
 
-`done_count` / `total` are the LIVE Friday batch's BUSINESS-DEVELOPMENT ROWS only (the "did I do
-my 10?" headline: the latest Friday batch of the week, without its `maintenance` tasks; one a
-forced re-run replaced is still listed but no longer counted); a "Give Me 10 More" batch never
-moves them. `due_count` is the number of OPEN "Due now" rows, one per company ("Due now: N"). A
+THE 10 HOLDS MAINTENANCE (#859). The week's build puts up to 3 due maintenance rows inside the 10
+(bd/weekly.py pick_weekly), so a maintenance row on the live Friday batch is section "ten" like any
+row of the 10; a maintenance row on any other list is section "due", outside the 10. Since
+2026-12-02 nothing puts one there (a company made a maintenance account mid-week waits for the next
+Friday batch); the section stays for the small pin-only lists such a move made before then.
+
+STARRED ACCOUNTS (#860). The Friday build puts the owner's Starred accounts at the top of the 10, one
+task each, with a BD kind ("new" / "followup") even at a maintenance account, so a starred row is done
+as any BD row is (a call, voicemail, meeting or hosted event there this week) and is no "Due now" row.
+Each row says `starred` and `starred_by` (the company is a Starred account NOW, and whose star it is,
+so a star taken off mid-week shows at once, and one added shows on its row though the list is not
+rebuilt), `account_owner` (whose star it would be: the account's owner, contacts_service.star_owners,
+who is not always the week's owner) and `category`, its tab (row_tab): the "Due now" group is
+maintenance, and so is a row the Friday build made for a starred maintenance account (the page draws
+it light green, and it lists the owner's maintenance people there); every other row is "bd", even when
+its first person moved to maintenance mid-week (#870: a mid-week move changes nothing on the week).
+
+`done_count` / `total` are EVERY ROW of the LIVE Friday batch, maintenance included (the "did I do
+my 10?" headline: the latest Friday batch of the week; one a forced re-run replaced is still listed
+but no longer counted); a "Give Me 10 More" batch never moves them. `due_count` is the number of
+OPEN maintenance rows, in the 10 or not, one per company ("Due now: N"). A
 maintenance row with a person still due cannot be snoozed or marked done by hand (409): it leaves
 the list when a call, meeting, email or text is logged and nobody on it is due any more; a stale one
 can be taken off like any row. Every date is Central (bd_today(), bd_now()).
@@ -50,6 +67,7 @@ from fastapi import Body, Depends, Path, Query
 from .. import appsettings, bizdate, company_facts, db, errors, paging, serialize, web, weekly
 from .. import pace as pacemod
 from ..auth import current_user, has_role, is_admin, require_role
+from ..contacts_service import star_holders, star_owners
 from ..events import log_event
 
 router = web.make_router()
@@ -71,50 +89,56 @@ def _parse_week_start(value) -> _dt.date:
 MAINTENANCE_STAYS = "A maintenance follow-up stays on the list until you log a call, meeting, email or text."
 
 
-def _refuse_if_pinned(conn, row) -> None:
-    """409 for a maintenance row with a person STILL due: it cannot be taken off by hand. A row whose
-    maintenance people are no longer due (a stale one: reopened after its follow-up, or the contact
-    became a BD contact) is not pinned and can be skipped or marked done like any other, so nothing is
-    ever stuck on the list."""
+def _refuse_if_pinned(conn, row, week_start) -> None:
+    """409 for a maintenance row with a person STILL due on its list (the week `week_start`; read for
+    that week, weekly.due_on_list, so a Start week, #866, that has come for that list counts): it
+    cannot be taken off by hand. A row whose maintenance people are no longer due (a stale one:
+    reopened after its follow-up, or the contact became a BD contact) is not pinned and can be skipped
+    or marked done like any other, so nothing is ever stuck on the list."""
     ids = [t["contact_id"] for t in row if t["kind"] == "maintenance"]
-    if ids and conn.execute("select 1 from contacts_summary where id = any(%s) and maintenance_due limit 1",
-                            (ids,)).fetchone():
+    if ids and weekly.due_on_list(conn, ids, week_start):
         raise errors.conflict(MAINTENANCE_STAYS)
 
 
 def friday_counts(conn, owner_id, week_start) -> dict:
-    """{"done_count", "total"} of the owner's live Friday batch that week, in COMPANY ROWS (#828), its
-    business-development tasks only (kind <> 'maintenance': the pinned maintenance follow-ups are not
-    part of the 10) (BDCore.weeklyProgress over the rows; api.js fridayTasks: the latest one, which is
-    the one a forced re-run has not replaced)."""
+    """{"done_count", "total"} of the owner's live Friday batch that week, in COMPANY ROWS (#828), every
+    row of it, its maintenance rows included (#859: they are inside the 10) (BDCore.weeklyProgress over
+    the rows; api.js fridayTasks: the latest one, which is the one a forced re-run has not replaced)."""
     rows = conn.execute(
         "select t.kind, t.batch_id, t.status, c.company_id from tasks t join task_batches b on b.id = t.batch_id"
         " join contacts c on c.id = t.contact_id"
         " where b.owner_id = %s and b.week_start = %s and b.kind = 'friday' and b.replaced_at is null"
-        " and t.kind <> 'maintenance' order by t.id",
+        " order by t.id",
         (owner_id, week_start)).fetchall()
     groups: dict = {}
     for r in rows:
-        groups.setdefault(_row_key(r["kind"], r["batch_id"], r["company_id"]), []).append(r["status"])
-    p = pacemod.weekly_progress([{"status": company_facts.row_status(s)} for s in groups.values()])
+        groups.setdefault(_row_key(r["kind"], r["batch_id"], r["company_id"]), []).append(r)
+    p = pacemod.weekly_progress([{"status": company_facts.row_status((t["status"] for t in g),
+                                                                    due=g[0]["kind"] == "maintenance")}
+                                 for g in groups.values()])
     return {"done_count": p["done"], "total": p["total"]}
 
 
 # ── company rows (#828) ──────────────────────────────────────────────────────────────────────
 def _row_key(kind, batch_id, company_id) -> tuple:
-    """THE ROW: which row a task is on. The "Due now" group for a maintenance task, else its batch;
+    """THE ROW: which row a task is on. The maintenance group for a maintenance task, else its batch;
     then its company (its person's company now). week_rows and friday_counts group by it, _row_tasks
     finds the same tasks in SQL. (Logging a call closes more than one row on purpose: every open BD
     row at the company this week, interactions_service.close_current_task.)"""
     return ("due", company_id) if kind == "maintenance" else (batch_id, company_id)
 
 
-def _section(task, live, batch_kinds) -> str:
-    """due ("Due now") | ten (the live Friday 10) | more (Give Me 10 More) | replaced (an old Friday)."""
+def _section(row, live, batch_kinds) -> str:
+    """ten (the live Friday 10, its maintenance rows included, #859) | due (a maintenance row on any
+    other list: "Due now", outside the 10) | more (Give Me 10 More) | replaced (an old Friday).
+    A maintenance row groups its company's tasks of every batch of the week, so it is in the 10 when
+    ANY of them is on the live batch: after a forced re-run its first task is on the replaced batch
+    (#859 review), and friday_counts still counts the row."""
+    if any(t["batch_id"] == live for t in row):
+        return "ten"
+    task = row[0]
     if task["kind"] == "maintenance":
         return "due"
-    if task["batch_id"] == live:
-        return "ten"
     return "more" if batch_kinds.get(task["batch_id"]) == "ten_more" else "replaced"
 
 
@@ -127,14 +151,24 @@ def load_row_people(conn, owner_id, company_ids, contact_ids) -> list:
         (sorted(company_ids), owner_id, sorted(contact_ids))).fetchall()
 
 
-def row_people(people, owner_id, company_id, maintenance, task_contact_ids) -> list:
+def row_tab(due: bool, first_reasons, first_person) -> str:
+    """The tab a row is on: "maintenance" for a "Due now" row (`due`) and for the row a Friday build made
+    for a starred maintenance account (#860: its first task's first reason is weekly.STARRED_REASON and
+    its first person, a contacts_summary row or None, is a maintenance contact); else "bd". Any other
+    row stays "bd" when its first person moved to maintenance mid-week (#870)."""
+    if due:
+        return "maintenance"
+    star = bool(first_reasons) and list(first_reasons)[0] == weekly.STARRED_REASON
+    return "maintenance" if star and first_person and first_person.get("category") == "maintenance" else "bd"
+
+
+def row_people(people, owner_id, company_id, tab, task_contact_ids) -> list:
     """The people a row shows (`people` from load_row_people): the row's task people first, in task
     order (the first is the person to call first), then the owner's other people at the company on
-    the row's tab (maintenance for a "Due now" row, else BD), by name. (week_rows then moves anyone
-    marked not the right person on the row to the end.)"""
+    the row's tab (`tab`, row_tab), by name. (week_rows then moves anyone marked not the right person
+    on the row to the end.)"""
     by_id = {p["id"]: p for p in people}
     first = [by_id[c] for c in dict.fromkeys(task_contact_ids) if c in by_id]
-    tab = "maintenance" if maintenance else "bd"
     seen = {p["id"] for p in first}
     return first + [p for p in people if p["company_id"] == company_id and p["owner_id"] == owner_id
                     and p["category"] == tab and p["archived_at"] is None and p["id"] not in seen]
@@ -152,22 +186,28 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
     if not groups:
         return []
     company_ids = {key[1] for key in groups}
-    facts = company_facts.load(conn, company_ids)
+    facts = company_facts.load(conn, company_ids, with_connection=True)
     people = load_row_people(conn, owner_id, company_ids, {t["contact"]["id"] for t in tasks})
+    by_id = {p["id"]: p for p in people}
     flagged = company_facts.flagged(conn, [t["id"] for t in tasks])
+    held = star_holders(conn, company_ids)
+    star_owner = star_owners(conn, company_ids)
     out = []
     for (place, company_id), row in groups.items():
         task_of: dict = {}
         for t in row:
             task_of.setdefault(t["contact"]["id"], t["id"])
+        tab = row_tab(place == "due", row[0]["reasons"], by_id.get(row[0]["contact"]["id"]))
         persons = [serialize.week_row_person(p, task_of.get(p["id"]), any((p["id"], t["id"]) in flagged for t in row))
-                   for p in row_people(people, owner_id, company_id, place == "due", [t["contact"]["id"] for t in row])]
+                   for p in row_people(people, owner_id, company_id, tab, [t["contact"]["id"] for t in row])]
         # Someone marked not the right person on this row goes last (a stable sort): the row's first
         # person, whom its Call and Next up's Call dial, is someone who may still be the right one.
         persons.sort(key=lambda x: x["not_right_person"])
-        out.append(serialize.week_row(_section(row[0], live, kinds), row,
+        out.append(serialize.week_row(_section(row, live, kinds), row,
                                       company_facts.row_status((t["status"] for t in row), due=place == "due"),
-                                      row[0]["contact"]["company"], facts.get(company_id), persons))
+                                      row[0]["contact"]["company"], facts.get(company_id), persons,
+                                      starred_by=held.get(company_id), account_owner=star_owner.get(company_id),
+                                      category=tab))
     return out
 
 
@@ -194,12 +234,12 @@ def week_view(conn, owner: dict, week_start: _dt.date) -> dict:
         (owner["id"], week_start)).fetchall()]
     tasks = serialize.fetch_tasks(conn, sql.SQL("b.owner_id = %s and b.week_start = %s"),
                                   (owner["id"], week_start), "batch", serialize.MAX_LIMIT)
-    # One row per company (#828). The headline counts the live Friday batch's BD rows only: the
-    # latest batch (a forced re-run's replaced one is still listed, not counted), without the pinned
-    # maintenance follow-ups. "Due now": the open maintenance rows, one per company, any batch.
+    # One row per company (#828). The headline counts every row of the live Friday batch, its
+    # maintenance rows included (#859): the latest batch (a forced re-run's replaced one is still
+    # listed, not counted). "Due now": the open maintenance rows, one per company, any batch.
     rows = week_rows(conn, owner["id"], tasks, batches)
     progress = pacemod.weekly_progress([r for r in rows if r["section"] == "ten"])
-    due_count = sum(1 for r in rows if r["section"] == "due" and r["status"] == "open")
+    due_count = sum(1 for r in rows if r["kind"] == "maintenance" and r["status"] == "open")
 
     settings = appsettings.load(conn)
     system = list(settings.get("system_lead_sources") or ["DSBC Sales", "Website Lead"])
@@ -348,7 +388,7 @@ def task_done(task_id: str = Path(alias="id"), body: Any = Body(None), me: dict 
         task = _salesperson_task(conn, me, task_id)
         paging.json_object(body)
         tasks = _row_tasks(conn, task)
-        _refuse_if_pinned(conn, tasks)
+        _refuse_if_pinned(conn, tasks, task["week_start"])
         if _row_status(tasks) == "done":
             raise errors.conflict("That task is already done.")
         conn.execute(
@@ -368,7 +408,7 @@ def task_snooze(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
         task = _salesperson_task(conn, me, task_id)
         reason = _body_text(body, "reason", MAX_REASON, "reason")
         tasks = _row_tasks(conn, task)
-        _refuse_if_pinned(conn, tasks)
+        _refuse_if_pinned(conn, tasks, task["week_start"])
         if _row_status(tasks) != "open":
             raise errors.conflict("Only an open task can be skipped.")
         # Back on the next week's Monday: the company is simply scored again on Friday.
@@ -425,9 +465,10 @@ def task_not_right_person(task_id: str = Path(alias="id"), body: Any = Body(None
         company_id = conn.execute("select company_id from contacts where id = %s",
                                   (task["contact_id"],)).fetchone()["company_id"]
         task_people = [t["contact_id"] for t in tasks]
-        on_row = [p["id"] for p in row_people(
-            load_row_people(conn, task["owner_id"], [company_id], task_people), task["owner_id"], company_id,
-            task["kind"] == "maintenance", task_people)]
+        loaded = load_row_people(conn, task["owner_id"], [company_id], task_people)
+        tab = row_tab(task["kind"] == "maintenance", tasks[0]["reasons"],
+                      next((p for p in loaded if p["id"] == tasks[0]["contact_id"]), None))
+        on_row = [p["id"] for p in row_people(loaded, task["owner_id"], company_id, tab, task_people)]
         who = _row_person(body, on_row, task)
         contact = conn.execute(
             "update contacts set confirmed = false,"

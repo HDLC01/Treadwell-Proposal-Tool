@@ -68,7 +68,9 @@ def test_danas_page(bd_seeded, bd_as_user):
     r = bd_as_user(DEVON).get("/api/bd/contacts/21")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body) == {"ok", "contact", "open_task", "pending_recommendation", "missed_call"}
+    assert set(body) == {"ok", "contact", "open_task", "pending_recommendation", "missed_call", "account"}
+    assert body["account"] == {"id": 10, "starred": False, "owner": {"id": 1, "name": "Avery Quill"},
+                               "starred_by": None}   # #860
     c = body["contact"]
     assert (c["id"], c["name"], c["company"], c["owner"]) == (
         21, "Dana Whitlow", {"id": 10, "name": "Prairie Ridge Builders LLC"}, {"id": AVERY, "name": "Avery Quill"})
@@ -739,6 +741,17 @@ def test_duplicates_is_never_read_as_a_contact_id(bd_seeded, bd_as_user):
 ARI = {"company": {"name": "  Juniper Hollow  Dental "}, "name": " Ari Mendel ", "title": "Office Manager",
        "email": " ari@juniperhollow.example.com", "phone": "913.555.0113", "lead_source": "Referral",
        "notes": "Met at the dental expo."}
+
+
+def test_a_number_from_another_country_is_kept_with_its_country_code(bd_seeded, bd_as_user):
+    """Hanz, 2026-12-01: any country, typed with + and its country code (fictional UK drama range)."""
+    r = bd_as_user(BLAIR).post("/api/bd/contacts", json=dict(ARI, phone="+44 20 7946 0958"))
+    assert r.status_code == 201, r.text
+    c = r.json()["contact"]
+    assert (c["phone"], c["phone_e164"]) == ("+44 20 7946 0958", "+442079460958")
+    r = bd_as_user(BLAIR).patch("/api/bd/contacts/%d" % c["id"], json={"phone": "+44 20 7946 0123"})
+    assert r.status_code == 200, r.text
+    assert bd_as_user(BLAIR).get("/api/bd/contacts/%d" % c["id"]).json()["contact"]["phone_e164"] == "+442079460123"
 
 
 def count(bd_db, table):

@@ -213,16 +213,20 @@ _Avoid_: Account manager, main contact (that is a person at the company)
 The latest call where someone talked, meeting or hosted event with anyone at a BD account, BD or maintenance contact. Voicemails, missed calls, emails, texts and notes never count.
 _Avoid_: Last contact, last touch, last activity
 
+**Last connection**:
+The latest live talk, meeting or hosted event with a contact, or the latest email or text they sent us: the last time something moved forward. Emails and texts we sent, voicemails, calls nobody answered and notes never count. This Week shows it on every row, the Contacts page on every person and the contact page beside its details, as a date.
+_Avoid_: Last contact, last touch, last activity (the Last live talk is a different date, used by the score)
+
 **Possible duplicate**:
 A BD contact who may be the same person as one already in the BD CRM, because they share a company name (once cleaned of endings such as LLC), an email or a phone number. Add contact warns about them before saving; the new contact is saved anyway, flagged with the first match, and an assistant or BD admin clears the flag.
 _Avoid_: Duplicate contact, likely duplicate (that is two BD accounts that may be one company)
 
 **Likely duplicate accounts**:
-Two BD accounts whose names are the same once cleaned of endings such as LLC, of punctuation and of short forms such as "Const.", so they may be one company. An assistant or BD admin merges them into one, or keeps them separate for good. A phone or email domain they share is shown as a hint, but never makes a pair on its own.
+Two BD accounts whose names are the same once cleaned of endings such as LLC, of punctuation and of short forms such as "Const.", so they may be one company. An assistant or BD admin merges them into one, or keeps them separate for good, in the "Same account?" section of BD's Admin page (since 2026-12-02; the Contacts page shows none of it). A phone or email domain they share is shown as a hint, but never makes a pair on its own.
 _Avoid_: Possible duplicate (that is one person), duplicate company
 
 **Merged account**:
-A BD account whose people were all moved into another BD account by a merge, each keeping their owner. It is kept, marked with who merged it and when, and hidden from the Contacts page, its search and Add contact, and nobody can edit it. Every merge can be undone, which brings it back as it was. The code and its event log call this a company merge (company_merged, merge_companies), the database table's word.
+A BD account whose people were all moved into another BD account by a merge, each keeping their owner. It is kept, marked with who merged it and when, and hidden from the Contacts page, its search and Add contact, and nobody can edit it. Every merge can be undone, with no time limit, which brings it back as it was: from the merge's toast, or from Recently merged in the "Same account?" section of BD's Admin page, where Merge and Keep separate are too (moved there from the Contacts page's Possible duplicates filter on 2026-12-02). The code and its event log call this a company merge (company_merged, merge_companies), the database table's word.
 _Avoid_: Deleted account, duplicate account
 
 **Cut-over copy**:
@@ -238,16 +242,24 @@ What the proposal tool knows about BD accounts that the old BD CRM has no place 
 _Avoid_: Backup, leftover data
 
 **Logged entry**:
-A call, voicemail, meeting, hosted event, email, text or note in a BD contact's history. The person who logged it can change its words; a BD admin can change or delete any.
+A call, voicemail, meeting, hosted event, email, text or note in a BD contact's history. An email or text is logged as "I sent it" (the default) or "They sent it"; only one they sent moves their Last connection, and the history says which ("Email from Dana", "Email to Dana"). The person who logged it can change its words, and who sent an email or text; a BD admin can change or delete any.
 _Avoid_: Activity, interaction (the API's word for it), log
 
 **Archived contact**:
-A BD contact taken off every list, the Weekly 10 included, with their history kept. Restoring them puts back what the archive closed on this week's list or a later one.
+A BD contact taken off every list, the Weekly 10 included, with their history kept. Restoring them puts back what the archive closed on this week's list or a later one. Archive is the choice that can be undone; Delete for good is the one that cannot.
 _Avoid_: Deleted contact, inactive contact
 
+**Delete for good**:
+Erasing a BD contact, for example a duplicate person at a company, with everything that was only theirs: their logged entries, recorded-call transcripts, suggestions, This Week task and duplicate flags. Only the salesperson who owns them or a BD admin can do it, from the trash icon beside their name on the Contacts page or the contact page's Delete for good button, after a confirm. Their company stays, even with nobody left. One activity-log line stays, saying who deleted whom, at which company, on which day. It cannot be undone; Archive can.
+_Avoid_: Archive (that keeps the history and can be undone), remove, trash
+
 **Maintenance account**:
-A company Treadwell already works for, kept in touch with a follow-up every 120 days instead of the weekly BD calls. A whole BD account becomes one, or goes back, with every person at it. The code and its event log call this a company move (company_moved, move_company), the database table's word; a company move moves a BD account.
+A company Treadwell already works for, kept in touch with a follow-up every 120 days instead of the weekly BD calls. A whole BD account becomes one, or goes back, with every person at it. Made one mid-week, it adds nothing to This Week: its due follow-ups come up on a later Friday's Weekly 10, within the three maintenance rows, most overdue first. It can be given a Start week, so a batch of new Maintenance accounts does not all fall due at once. The code and its event log call this a company move (company_moved, move_company), the database table's word; a company move moves a BD account.
 _Avoid_: maintenance contact (that is one person at it), customer
+
+**Start week**:
+The Monday-to-Sunday week from which a Maintenance account's first follow-up comes up on This Week. Before that week nobody there is due, whatever their history, and the account is on no list; from that week the usual rule applies, so the Weekly 10 built the Friday before already takes it. Once a follow-up is logged, the next one is due 120 days later; a start week still ahead keeps holding it back until that week. The account's owner or a BD admin sets or clears it from the account's menu on the Maintenance tab, which shows "First follow-up: week of Dec 14" while it is ahead; any day picked counts as its week's Monday. Setting a later week takes the account's follow-ups off this week's list; clearing it adds nothing mid-week. It stays with the account if the account goes back to BD, so made a Maintenance account again, a start week still ahead holds it back again, and the row says so. An account with no start week behaves as before.
+_Avoid_: Start date (it is a week, kept as its Monday), snooze (that takes one task off for a week), due date (that is the 120-day date)
 
 **This Week**:
 A salesperson's BD home page: their Weekly 10, their Maintenance follow-ups that are due, any companies from Give Me 10 More, and their pace for the year. It shows one row per company, which opens to the people there that the salesperson owns, with the person to call first on top. A BD manager or admin chooses whose week to look at; an assistant's BD home is Contacts instead.
@@ -258,19 +270,27 @@ The BD CRM page that lists BD accounts on two tabs, BD and Maintenance, each com
 _Avoid_: Contact list, people list, address book
 
 **Weekly 10**:
-The ten companies a salesperson is given to call in one Monday-to-Sunday week, five new and five follow-ups, best score first. A company takes at most one of the ten, led by its best-scoring person, and it is new only while nobody there has had a live talk. A row is done once a call, voicemail, meeting or hosted event is logged with anyone there. "N of 10 done" counts these ten companies only, and the list never refills itself when one is done or taken off.
+The ten rows a salesperson is given to call in one Monday-to-Sunday week: their Starred accounts first, then up to three due Maintenance follow-ups (most overdue first), then BD companies by score to fill the ten, split as evenly as the room allows between new and follow-up (new takes the odd one). Companies with the same score come in a random order that stays the same all week and changes the next week, so a list imported A to Z is not worked from the A's down. A company takes at most one row, led by its best-scoring person, and it is new only while nobody there has had a live talk. A row is done once a call, voicemail, meeting or hosted event is logged with anyone there. "N of 10 done" counts every row, maintenance included, and the list never refills itself when one is done or taken off.
 _Avoid_: The 10, weekly list, weekly-10, Troy's list
 
 **Friday batch**:
-How a Weekly 10 is made: every Friday at 4 PM the BD CRM builds each salesperson's list for the next week, with their due Maintenance follow-ups above it, and closes what was left open on this week's list. A BD admin can also make one by hand from This Week. A salesperson has one Friday batch a week.
+How a Weekly 10 is made: every Friday at 4 PM the BD CRM builds each salesperson's list for the next week, its Starred accounts and due Maintenance follow-ups inside the ten, and closes what was left open on this week's list. A BD admin can also make one by hand from This Week. A salesperson has one Friday batch a week.
 _Avoid_: Weekly run (that is the job that makes it), weekly list
 
+**Starred account**:
+A BD account, or now and then a maintenance account, a salesperson has starred, so that it is on This Week every week, at the top of the Weekly 10, until the star is taken off. A salesperson stars at most five ("You can star up to 5 companies. Take a star off first."); the account's owner or a BD admin stars and unstars it (a salesperson whose old star is on an account that changed hands may still take it off), and the star is the owner's whoever pressed it. The star overrides the score, the 3-day rest and the Weekly 10's split; it is the salesperson's own choice, not a score. A starred maintenance account counts as a star, not as one of the three Maintenance follow-ups, and stays light green. Its row is done once a call, voicemail, meeting or hosted event is logged there that week, and is back the next week; a star never ends on its own. A star added or taken off mid-week changes nothing on this week's list: it counts from the next Friday batch. One where the salesperson owns nobody is skipped. Give Me 10 More never takes one.
+_Avoid_: Pinned account (a pinned task is a Maintenance follow-up), key account (that only raises the score), favourite
+
+**Starred contact**:
+The one person at an account a salesperson has starred as the one to reach first: whenever the account is on This Week, its row leads with them, ahead of whoever scores best. Starring someone else there moves the star. It does not put the account on This Week; a Starred account does that.
+_Avoid_: Main contact, primary contact, key contact (that is the importance level)
+
 **Give Me 10 More**:
-The This Week button that adds up to ten more companies, the next by score, to this week's list, after the Weekly 10. It never changes "N of 10 done", and it never adds a company already on this week's lists in any state, or one where anyone was tried in the last 3 days. A company made a Maintenance account can also leave a small list of the same kind on This Week holding only pinned maintenance follow-ups; that list is not a Give Me 10 More, and its follow-ups show under "Due now".
+The This Week button that adds up to ten more companies, the next by score in the same order as the Weekly 10 (ties in that week's random order), to this week's list, after the Weekly 10. It never changes "N of 10 done", and it never adds a company already on this week's lists in any state, one where anyone was tried in the last 3 days, or a Maintenance follow-up (those wait for a later Weekly 10). Stars play no part in it: a Starred account is already on the week, and one starred mid-week waits for the next Weekly 10.
 _Avoid_: Extra 10, ten more, refill
 
 **Maintenance follow-up**:
-A task on This Week for one person at a Maintenance account whose follow-up is due. The follow-ups of one company are one row under "Due now", above the Weekly 10 and outside it, and "Due now: N" counts companies. Each stays until a call, meeting, email or text is logged for that person, and the row stays while anyone on it is still due.
+A task on This Week for one person at a Maintenance account whose follow-up is due. The follow-ups of one company are one row, shown in light green, and at most three maintenance rows go into a Weekly 10, most overdue first, anyone never followed up first whatever their Start week; the others wait for a later week in the same order. They come only with a Weekly 10: nothing adds one mid-week, not even making a company a Maintenance account. None comes before the account's Start week. Each stays until a call, meeting, email or text is logged for that person, and the row stays while anyone on it is still due.
 _Avoid_: Pinned task, maintenance task
 
 **Miss**:
@@ -278,7 +298,7 @@ A call to someone at a BD account that reached nobody: a voicemail, or a call no
 _Avoid_: Missed call (that is the "Send follow-up" card on one contact), attempt, try (in the rules a try is any call or voicemail, answered or not: what the 3-day rest counts)
 
 **BD Admin page**:
-The BD CRM's own Admin page, where a BD admin sets each person's BD login and BD role and the BD settings, and an assistant or BD admin handles Unmatched calls and sees past Workbook imports. It is separate from the proposal tool's Admin page: neither changes what the other holds. Only a BD admin has it in the sidebar; an assistant reaches it from the Contacts page.
+The BD CRM's own Admin page, where a BD admin sets each person's BD login and BD role and the BD settings, and an assistant or BD admin handles Unmatched calls, sees past Workbook imports, merges Likely duplicate accounts or keeps them separate, and undoes a merge ("Same account?"). It is separate from the proposal tool's Admin page: neither changes what the other holds. Only a BD admin has it in the sidebar; an assistant reaches it from the Contacts page.
 _Avoid_: Admin (on its own, that is the proposal tool's), settings page
 
 **Workbook import**:
@@ -288,6 +308,30 @@ _Avoid_: Upload, sync, dry run (the API's word for a practice run)
 **Unmatched call**:
 A call or text the phone system recorded whose number matched no BD contact. An assistant or BD admin puts it on a BD contact's history or dismisses it. The pages call them Unknown calls, as BD's did (the Contacts page shows the newest three and links to the BD Admin page to attach them); the API and the code say unmatched.
 _Avoid_: Missed call (that is one nobody answered), Not linked (that is a job with no Raken project)
+
+**Call recorder**:
+The small app on a salesperson's computer that records a call they start from a BD Call button, turns both sides into a transcript on that computer, deletes the audio and sends the words to the BD CRM. It records only after a Call intent, so a call nobody started from the CRM is never recorded. When it has not checked in for about 30 seconds, the Call button warns "Recorder is off: this call won't be recorded" and the call still goes through.
+_Avoid_: Dialer, phone system (that is a calling service such as Quo), call logger
+
+**Call intent**:
+One click of a BD Call button: this person is calling this contact now. The Call recorder records only after one from the last 2 minutes, and each recording uses up exactly one, so clicking Call again makes a second recording. A double click is one Call intent, and a click made before a recording was filed is never recorded afterwards.
+_Avoid_: Call click (in talk about the rules), dial request
+
+**Recorder key**:
+What one person's Call recorder signs in with. Only the super admin makes one, on the BD Admin page, where it is shown once, and only the super admin turns one off. It lets the recorder send that person's calls and nothing else.
+_Avoid_: Token, password, API key
+
+**Recorder status**:
+How a person's Call recorder is doing, shown in a chip at the top of every BD page for the person who calls: **Recorder connected** (it checked in within about 30 seconds), **Recorder not connected** (they have a Recorder key but it has not checked in lately; it says when it was last seen, or "never connected") or **Recorder not set up** (they have no Recorder key that is on). Clicking the chip says what to do and names the computer it runs on or last checked in from. BD Admin shows each Recorder key's status: Connected, Installed, not running (last seen ...), Never connected: not installed yet, or Turned off, with the computer's name. The recorder reports that name on each check-in; the CRM keeps only a short, printable one and never logs it.
+_Avoid_: recorder online, heartbeat (that is how it checks in, not what the person sees)
+
+**Recorded call**:
+A call the Call recorder sent in, filed on the contact its Call intent named, with its transcript (who said what, in order) and its length. How it went is decided from the other person's opening words: the other person talked (a live talk), a voicemail, or no answer; a person can change it, and what they pick in the after-a-call box wins. One Call click is one call: if the salesperson also logs that call in the after-a-call box, before or after the recording arrives, the two become one entry and one touch. One with no usable Call intent becomes an Unmatched call, which says who recorded it and how it went. No audio is ever kept.
+_Avoid_: Recording (no audio is kept), call log
+
+**Call summary**:
+The two or three plain lines Claude writes on top of a Recorded call from its transcript, with the next step. When the contact has no next step ahead, Claude's step goes on This Week by itself; when a person set one that is still ahead, theirs stays and Claude's shows under it as a suggestion. When Claude cannot be reached, the transcript stays and the summary is tried again later. The transcript stays under it.
+_Avoid_: Notes, recap (that is a follow-up email), AI summary
 
 **Potential BD Contacts**:
 The monthly review of people on the proposal tool's recent Direct quotes who are not BD contacts yet, each added to the BD CRM or set aside. The page is in the BD CRM; the review itself is not built yet.

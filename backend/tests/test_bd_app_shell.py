@@ -33,6 +33,7 @@ from bd import config as bd_config
 from bd import db as bd_dbmod
 from bd import errors, web
 from bd.routers import pending
+from bd.routers import recorder as bd_recorder
 
 BACKEND = pathlib.Path(__file__).resolve().parents[1]
 TODAY = "2026-11-04"            # the fixture seed's day (bd/ops/fixture_seed.py FIXTURE_TODAY)
@@ -139,6 +140,13 @@ def test_every_bd_route_refuses_a_caller_without_a_token(tool_client, monkeypatc
         # Public by design (the provider will sign it); not built yet, so 503 rather than 401.
         assert r.status_code == 503 and r.json() == {
             "ok": False, "error": "unavailable", "message": pending.message_for(pending.PENDING[(method, path)])}
+        return
+    if path in bd_recorder.RECORDER_PATHS:
+        # Past the tool's gate by design (#846): BD's own door asks for the recorder key, before any
+        # database work.
+        assert r.status_code == 401 and r.json() == {
+            "ok": False, "error": "unauthenticated", "message": bd_recorder.NO_KEY}, r.text
+        assert no_bd_database == []
         return
     assert is_tool_refusal(r, 401), (method, path, r.status_code, r.text)
     assert no_bd_database == []
@@ -266,19 +274,19 @@ def test_with_the_bd_database_stopped_the_tool_stays_fast_and_bd_answers_503_in_
 CAN = {
     "salesperson": {"send": True, "analytics": False, "admin": False, "admin_area": False, "import": True,
                     "run_batch": False, "week": True, "pick_owner": False,
-                    "add_contact": True, "edit_contact": True, "clear_duplicate": False, "cadence": True, "manage_entries": False, "manage_admins": False, "move_company": True, "merge_companies": False},
+                    "add_contact": True, "edit_contact": True, "clear_duplicate": False, "cadence": True, "manage_entries": False, "manage_admins": False, "move_company": True, "merge_companies": False, "delete_contact": True, "star_account": True},
     "assistant": {"send": False, "analytics": False, "admin": False, "admin_area": True, "import": True,
                   "run_batch": False, "week": False, "pick_owner": False,
-                  "add_contact": True, "edit_contact": True, "clear_duplicate": True, "cadence": True, "manage_entries": False, "manage_admins": False, "move_company": False, "merge_companies": True},
+                  "add_contact": True, "edit_contact": True, "clear_duplicate": True, "cadence": True, "manage_entries": False, "manage_admins": False, "move_company": False, "merge_companies": True, "delete_contact": False, "star_account": False},
     "manager": {"send": False, "analytics": True, "admin": False, "admin_area": False, "import": False,
                 "run_batch": False, "week": True, "pick_owner": True,
-                "add_contact": False, "edit_contact": False, "clear_duplicate": False, "cadence": True, "manage_entries": False, "manage_admins": False, "move_company": True, "merge_companies": False},
+                "add_contact": False, "edit_contact": False, "clear_duplicate": False, "cadence": True, "manage_entries": False, "manage_admins": False, "move_company": True, "merge_companies": False, "delete_contact": False, "star_account": False},
     "admin": {"send": True, "analytics": True, "admin": True, "admin_area": True, "import": True,
               "run_batch": True, "week": True, "pick_owner": True,
-              "add_contact": True, "edit_contact": True, "clear_duplicate": True, "cadence": True, "manage_entries": True, "manage_admins": False, "move_company": True, "merge_companies": True},
+              "add_contact": True, "edit_contact": True, "clear_duplicate": True, "cadence": True, "manage_entries": True, "manage_admins": False, "move_company": True, "merge_companies": True, "delete_contact": True, "star_account": True},
     "super_admin": {"send": True, "analytics": True, "admin": True, "admin_area": True, "import": True,
                     "run_batch": True, "week": True, "pick_owner": True,
-                    "add_contact": True, "edit_contact": True, "clear_duplicate": True, "cadence": True, "manage_entries": True, "manage_admins": True, "move_company": True, "merge_companies": True},
+                    "add_contact": True, "edit_contact": True, "clear_duplicate": True, "cadence": True, "manage_entries": True, "manage_admins": True, "move_company": True, "merge_companies": True, "delete_contact": True, "star_account": True},
 }
 SEED_PEOPLE = [
     (1, "Avery Quill", "avery.quill@example.com", "salesperson"),
@@ -359,8 +367,8 @@ def test_a_turned_off_login_is_refused_everywhere(bd_seeded, bd_as_user):
 def test_a_signed_in_staffer_with_no_bd_login_is_403_on_every_bd_route(bd_seeded, bd_client):
     headers = bd_token_headers("new.hire@example.com")
     for method, path in every_bd_route():
-        if path == pending.WEBHOOK_PATH:
-            continue
+        if path == pending.WEBHOOK_PATH or path in bd_recorder.RECORDER_PATHS:
+            continue                       # no sign-in: the webhook's signature, the recorder's key
         r = bd_client.request(method, concrete(path), json={} if method == "POST" else None, headers=headers)
         assert r.status_code == 403, (method, path, r.text)
         assert r.json() == {"ok": False, "error": "forbidden", "message": bd_auth.NO_BD_ROLE}

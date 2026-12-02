@@ -1,10 +1,11 @@
 """Who may call what under /api/bd/: the role matrix (#809, BD's test_authz_matrix moved onto the tool).
 
   A. CLASSIFICATION. Every /api/bd/ route the app registers is written down once, in
-     tests/_bd_routes.py (ROUTE_ROLES, or WEBHOOK). A route with no line fails with a pointer to
+     tests/_bd_routes.py (ROUTE_ROLES, WEBHOOK, or RECORDER). A route with no line fails with a pointer to
      docs/bd/api-contract.md, and so does a line for a route that is gone; the role words of the
      contract's heading and the table must say the same thing; bd/routers/pending.py lets in the same
-     roles; and the tool's gate (main._auth_is_public) opens exactly the webhook.
+     roles; and the tool's gate (main._auth_is_public) opens exactly the webhook and the Call recorder's
+     two routes (their recorder key is BD's own door: tests/test_bd_recorder_api.py).
   B. THE DOORS IN FRONT OF EVERY ROUTE, route by route: the BD switch off is 503 "not turned on"; no
      sign-in is the tool's 401; a signed-in staffer with no BD login is 403 "You don't have a BD
      role."; a turned-off BD login is 403 "Your BD login is turned off.".
@@ -37,6 +38,7 @@ from _bd_conftest import bd_token_headers
 from _bd_routes import (
     ALL_ROLES,
     OWNERSHIP_GATED,
+    RECORDER,
     ROLES,
     ROUTE_ROLES,
     WEBHOOK,
@@ -90,7 +92,7 @@ def test_every_registered_bd_route_is_classified_exactly_once():
     assert not missing, (
         "These /api/bd/ routes have no door written down: %r. Document each in docs/bd/api-contract.md "
         "(its heading names who may call it), then add ONE line for it in tests/_bd_routes.py: "
-        "ROUTE_ROLES with its roles, or WEBHOOK if it takes no sign-in." % (missing,))
+        "ROUTE_ROLES with its roles, or WEBHOOK / RECORDER if it takes no sign-in." % (missing,))
     twice = sorted(k for k in real_routes() if "+" in (classify(*k) or ""))
     assert not twice, "routes classified in more than one table: %r" % (twice,)
 
@@ -103,12 +105,12 @@ def test_the_self_check_names_a_route_with_no_row():
 
 
 def test_no_stale_line_in_the_route_tables():
-    stale = sorted((set(ROUTE_ROLES) | WEBHOOK) - real_routes())
+    stale = sorted((set(ROUTE_ROLES) | WEBHOOK | RECORDER) - real_routes())
     assert not stale, "tests/_bd_routes.py lists routes the app no longer serves: %r (delete the lines)" % (stale,)
 
 
 def test_the_route_tables_are_well_formed():
-    assert len(ROUTE_ROLES) == len(real_routes()) - len(WEBHOOK) >= 45
+    assert len(ROUTE_ROLES) == len(real_routes()) - len(WEBHOOK) - len(RECORDER) >= 45
     for key, roles in ROUTE_ROLES.items():
         assert roles <= ALL_ROLES, key
         assert {"admin", "super_admin"} <= roles, "%s: an admin passes every role check" % (key,)
@@ -125,6 +127,8 @@ def test_the_contract_heading_and_the_table_say_the_same_thing(method, path):
         assert ROUTE_ROLES[key] == kind[1], "%s %s: heading says %r -> %s, ROUTE_ROLES says %s" % (
             method, path, who, sorted(kind[1]), sorted(ROUTE_ROLES[key]))
         assert key not in OWNERSHIP_GATED
+    elif kind[0] == "recorder":
+        assert key in RECORDER, "%s %s takes a recorder key in the contract but is not in RECORDER" % key
     elif kind[0] == "person":
         assert key in OWNERSHIP_GATED, "%s %s: heading names a person, so list it in OWNERSHIP_GATED" % key
         assert ROUTE_ROLES[key] == ALL_ROLES
@@ -140,6 +144,7 @@ def test_the_heading_reader():
     assert heading_roles("manager; not built yet") == ("roles", _open("manager"))
     assert heading_roles("whoever logged it; admin") == ("person",)
     assert heading_roles("public: the provider's signature, once built; not built yet") == ("public",)
+    assert heading_roles("recorder key; no sign-in") == ("recorder",)
     with pytest.raises(ValueError):
         heading_roles("everyone")
 
@@ -154,10 +159,10 @@ def test_the_pending_placeholders_open_the_same_doors_as_the_table():
                     method, path, who, sorted(ROUTE_ROLES[(method, path)])))
 
 
-def test_the_gate_opens_exactly_the_webhook():
+def test_the_gate_opens_exactly_the_webhook_and_the_recorder_routes():
     """main._auth_is_public (the tool's list of doors with no sign-in), for every /api/bd/ route."""
     for method, path in sorted(real_routes()):
-        assert main._auth_is_public(concrete(path), method) == ((method, path) in WEBHOOK), (method, path)
+        assert main._auth_is_public(concrete(path), method) == ((method, path) in WEBHOOK | RECORDER), (method, path)
 
 
 # ══ B. THE DOORS IN FRONT OF EVERY ROUTE ═════════════════════════════════════════════════════════
@@ -253,6 +258,8 @@ def test_the_webhook_takes_no_sign_in_and_is_not_built(bd_seeded, bd_client, mon
     "/api/bd/me/", "/api/bd//me", "/api/bd/./me", "/API/bd/me", "/api/BD/me", "/api/bd/me%20", "/api/bd/%6De",
     "/api/bd/me;x=1", "/api/bd/me/.", "/api/bd/me%00", "/api/bd/webhooks/telephony/quo/../../me",
     "/api/bd/webhooks/telephony/quo%2F..%2F..%2Fme", "/api/bd/webhooks/telephony/../../me", "/api/bd", "/api/bd/",
+    "/api/bd/recorder/intent/../../me", "/api/bd/recorder/intent%2F..%2F..%2Fme", "/api/bd/recorder/../me",
+    "/api/bd/recorder/intent/", "/api/bd/recorder/intent;x=1", "/api/bd/recorder/calls/../../admin/recorder-keys",
 ], ids=lambda p: p)
 def test_path_tricks_do_not_open_a_door_without_a_sign_in(bd_seeded, bd_client, monkeypatch, real_verify_identity,
                                                           path):
@@ -288,7 +295,7 @@ ALWAYS_200 = {("GET", p) for p in (
     "/api/bd/contacts/duplicates", "/api/bd/contacts/{id}", "/api/bd/contacts/{id}/interactions",
     "/api/bd/contacts/accounts", "/api/bd/contacts/accounts/duplicates",
     "/api/bd/companies", "/api/bd/companies/{id}", "/api/bd/admin/users", "/api/bd/admin/telephony",
-    "/api/bd/admin/unmatched-calls", "/api/bd/admin/imports")}
+    "/api/bd/admin/unmatched-calls", "/api/bd/admin/imports", "/api/bd/admin/recorder-keys", "/api/bd/me/recorder")}
 
 # A refusal in the route's own words (BD's), where it is not "Your role can't do that.".
 REFUSALS = {("GET", "/api/bd/week", "assistant"): "The weekly list is the salesperson's."}

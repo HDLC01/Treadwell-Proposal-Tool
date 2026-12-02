@@ -7,15 +7,16 @@
  * the list "1–25 of 256", Previous, the page numbers (with an ellipsis for a gap) and Next; on a phone
  * Previous, "Page N of M", Next. Hidden when everything fits on one page. The page rides in the address
  * (?page=, left out for page 1), so Refresh and Back keep the place; a page past the end shows the
- * last. A new tab, search, filter or sort goes back to page 1; opening a row, a move, a merge or an
- * Undo stays on the page (the last one, when that page is now empty). After a page change the top of
+ * last. A new tab, search, filter or sort goes back to page 1; opening a row, a move or an Undo stays
+ * on the page (the last one, when that page is now empty). After a page change the top of
  * the list comes into view, focus goes to its first row and "Page N of M" is said. The tab counts stay
  * the totals.
  *
  * Two tabs, BD and Maintenance, each a list of companies ("BD accounts", Q19; the Maintenance tab is
  * grouped by company too since 2026-11-20, Q6). A company row says how many of that tab's people work
  * there, who owns them (the salesperson who owns the most, plus "+N" other salespeople; a tie goes to
- * whoever had the latest live talk there, Q33 and Q41), and the last live talk with anyone there (Q34). The server
+ * whoever had the latest live talk there, Q33 and Q41), and the Last connection with anyone there (#858: an exact
+ * date, the account's last_connection_at; each person's own under it; "Never" when there is none). The server
  * works all of that out (GET /api/bd/contacts/accounts); the page only draws it. A row opens to its
  * people: name, title, phone, email, the status pill, and a link to each one's contact page.
  *
@@ -24,6 +25,21 @@
  * on, open, with the people who matched highlighted, says what it found (BD.announce), and offers the
  * other tab's hits. The term stays in the address (?q=), so Back from a contact comes back to it.
  *
+ * THE START WEEK (#866). A Maintenance account whose Start week is later than this week says "First
+ * follow-up: week of Dec 14" among its row's flags. Its owner (the salesperson the row names) and the BD
+ * admins get "Set first follow-up week" (or "Change ...") in the row's "..." menu: a box with a date
+ * (any day; the server keeps that week's Monday), Save, Cancel, and "Clear start week" when one is set.
+ * PUT /api/bd/contacts/accounts/{id}/start-week; then both tabs again, a toast, focus on the row.
+ *
+ * STARRED ACCOUNTS (#860). Each company row shows its star beside its name (BD.starHTML, the Account's
+ * `starred`): a button for whom BD.mayStar allows (a BD admin, the account's owner, the Account's
+ * `account_owner`, which on the Maintenance tab can differ from the row's `owner`, or the salesperson
+ * whose star is on it, `starred_by`), a plain star for anyone else when it is starred. Pressing it stars the account
+ * (PUT /api/bd/contacts/accounts/{id}/star) or takes the star off (DELETE); both tabs' rows of that
+ * account follow at once, focus stays on the star, and a toast says it counts from the next Friday
+ * list. The sixth star is refused with the server's words ("You can star up to 5 companies. Take a
+ * star off first.").
+ *
  * MAKE MAINTENANCE ACCOUNT / MOVE BACK TO BD (2026-11-20, Q1-Q11). Each company row has a "..." button,
  * and a right-click on the row opens the same menu. One item: "Make maintenance account" on the BD tab,
  * "Move back to BD" on the Maintenance tab. A one-line confirm names the company and how many people
@@ -31,37 +47,38 @@
  * for whoever made it: the toast offers Undo for a few seconds, and a line under the tabs (#ct-moved)
  * keeps one, focused after the move and announced, until the two minutes are up (WCAG 2.2.1).
  *
- * LIKELY DUPLICATE BD ACCOUNTS (#811, Q21, Q36). On the Possible duplicates filter (?filter=dupes), for
- * merge_companies, the mock-up's "Same account?" notes sit above the list (#ct-dupes): both names,
- * their people, the shared phone or email domain the server found (a hint only), Merge and Keep
- * separate. The list under them holds the flagged people's accounts (#810, unchanged), both accounts
- * of each pair, and the survivor of each recent merge. Merge asks which name stays, in a dialog (a
- * bottom sheet on a phone); the account whose name stays is the one that stays, so the line reads
- * "Move 1 person from X into Y?". Every merge can be undone with no time limit: the toast offers Undo,
- * and "Recently merged" (the server's latest 10 that Undo may still take) keeps one per merge; a
- * refused Undo leaves focus on that one. Keep separate is for good, so it asks first and its toast has
- * no Undo. To tidy's Duplicates card counts the pairs with the flagged people. ?filter=dupes is the
- * link to this view; no other chip is read from or written to the address.
+ * NO DUPLICATES ON THIS PAGE (Hanz, 2026-12-02). No "Possible duplicate" pill on a person, no "N
+ * possible duplicates" chip on a company row, no Possible duplicates filter, no Duplicates card in To
+ * tidy, and so none of #811's likely duplicate accounts ("Same account?", Merge, Keep separate,
+ * Recently merged) here: those moved to BD's Admin page ("Same account?", bd-admin.js), and a merge
+ * made there shows here on the next load. The server keeps the flags and its routes; the contact
+ * page still shows a person's flag as a notice with "Not a duplicate". No
+ * chip is read from the address: an old ?filter=dupes link shows the whole list.
+ *
+ * DELETE FOR GOOD (#853). A trash icon beside a person's name in an opened account, for the person who
+ * owns them and for the admins (BD.mayDeleteContact). It asks first (BD.confirmDeleteContact: "Delete
+ * <name> for good? Their calls, notes and call transcripts are erased too. This can't be undone.",
+ * Delete for good / Cancel); Cancel changes nothing. Delete takes the person off the row at once, then
+ * reads both tabs again. Archive, on the contact page, stays the choice that can be undone. A delete
+ * made on the contact page lands here and says so (BD.CONTACT_DELETED_KEY).
  *
  * WHAT A PERSON MAY DO COMES FROM can (bd/auth.py can()), never from a role name:
  *   import          Import (a workbook, BD's practice run first: BD.importWorkbook)
- *   admin_area      To tidy this Friday (possible duplicates, people to confirm, unknown calls, each
- *                   call with "Attach to a contact", a link to Admin, which opens for exactly these
- *                   people), and "Past imports" in the Import menu
+ *   admin_area      To tidy this Friday (the unknown calls, each with "Attach to a contact", a link to
+ *                   Admin, which opens for exactly these people), and "Past imports" in the Import menu
  *   add_contact     Add contact, and "Add someone here" in an opened account
- *   clear_duplicate the Possible duplicates chip
  *   move_company    the "..." menu (Q5: never the assistant)
- *   merge_companies the "Same account?" notes, Merge, Undo, Keep separate and Recently merged, and the
- *                   pairs in To tidy's Duplicates count (Q21, Q36: never a salesperson or the manager)
  *   week without pick_owner (a salesperson, working their own list): BD's chips and sorts for them,
- *                   All and Mine and no "Last live talk" sort (BD's "no overdue pile" rule)
+ *                   All and Mine and no "Last connection" sort (BD's "no overdue pile" rule)
+ *   delete_contact  the trash icon beside a person's name: an admin's on everyone, anyone else's only on
+ *                   the people they own (BD.mayDeleteContact, the route's own rule)
  *
  * Routes (docs/bd/api-contract.md): GET /api/bd/contacts/accounts (both tabs, paged at 500),
  * GET /api/bd/contacts/search, POST /api/bd/contacts/accounts/{id}/move,
- * POST /api/bd/contacts/accounts/moves/{id}/undo, GET /api/bd/admin/unmatched-calls,
+ * POST /api/bd/contacts/accounts/moves/{id}/undo, PUT /api/bd/contacts/accounts/{id}/start-week,
+ * GET /api/bd/admin/unmatched-calls,
  * POST /api/bd/admin/unmatched-calls/{id}/dismiss, GET /api/bd/admin/imports, POST /api/bd/admin/import,
- * GET /api/bd/contacts/accounts/duplicates (paged at 500), POST /api/bd/contacts/accounts/{id}/merge,
- * POST /api/bd/contacts/accounts/merges/{id}/undo, POST /api/bd/contacts/accounts/duplicates/keep.
+  * DELETE /api/bd/contacts/{id}.
  * Dates are Central, from /api/bd/me's today (never the PC clock).
  */
 (function () {
@@ -72,7 +89,7 @@
 
   var TABS = ["bd", "maintenance"];
   var TAB_NAME = { bd: "BD", maintenance: "Maintenance" };
-  var SORTS = [["name", "Account A-Z"], ["people", "Most people"], ["last", "Last live talk"]];
+  var SORTS = [["name", "Account A-Z"], ["people", "Most people"], ["last", "Last connection"]];
   var CALLS_SHOWN = 3;            // the unknown calls To tidy shows; the rest are on Admin
   var UNDO_MS = 10000;            // the toast's Undo; the server allows two minutes
   var UNDO_WINDOW_MS = 120000;    // the server's two minutes: the page's own Undo (#ct-moved) lasts this long
@@ -86,7 +103,6 @@
     open: {}, sort: "name", chip: "all",
     q: "", hits: null, seq: 0, undo: null,
     unknown: null, unknownOpen: false, lastImport: null,
-    dupes: null, dupesErr: null, merging: {}, mergeToasts: {},
   };
 
   function $(id) { return document.getElementById(id); }
@@ -123,28 +139,6 @@
     });
   }
 
-  /** The likely duplicate account pairs and the recent merges (merge_companies only), every page of
-   *  pairs; the first answer's merges. A failure is kept to say on the filter, never thrown. */
-  function loadDupes() {
-    if (S.can.merge_companies !== true) return Promise.resolve();
-    var items = [], merges = null;
-    function next() {
-      return Api.get("/api/bd/contacts/accounts/duplicates?limit=" + PAGE + "&offset=" + items.length).then(function (r) {
-        var got = r.items || [];
-        items = items.concat(got);
-        if (merges === null) merges = r.merges || [];
-        return got.length && items.length < (Number(r.total) || 0) ? next() : null;
-      });
-    }
-    return next().then(function () {
-      S.dupes = { items: items, merges: merges || [] };
-      S.dupesErr = null;
-    }, function (e) {
-      S.dupes = null;
-      S.dupesErr = e;
-    });
-  }
-
   /** To tidy's calls and the Import menu's last run: optional, so a failure is nothing. */
   function loadExtras() {
     if (S.can.admin_area !== true) return Promise.resolve();
@@ -162,7 +156,8 @@
 
   // ── the address ────────────────────────────────────────────────────────────────────────────
   // The keys this page writes. ?company= is read once on load and dropped, so a Refresh keeps the
-  // page shown rather than jumping back to the company's. Any other key (the tool's d=) is kept.
+  // page shown rather than jumping back to the company's. ?filter= is no longer written (it was the
+  // Possible duplicates view's, gone 2026-12-02) and is dropped too. Any other key (the tool's d=) is kept.
   var OWN_KEYS = ["tab", "q", "filter", "page", "company"];
 
   function syncUrl() {
@@ -177,7 +172,6 @@
     } catch (e) { p = []; }
     if (S.tab !== "bd") p.push("tab=" + S.tab);
     if (S.q) p.push("q=" + encodeURIComponent(S.q));
-    else if (S.tab === "bd" && S.chip === "dupes") p.push("filter=dupes");
     if (S.page > 1) p.push("page=" + S.page);
     try {
       window.history.replaceState(null, "", window.location.pathname + (p.length ? "?" + p.join("&") : "") +
@@ -193,38 +187,20 @@
     var out = [all, mine,
       { key: "confirm", label: "Needs confirming", test: function (p) { return p.confirmed === false; } },
       { key: "never", label: "Never reached", test: function (p) { return p.cadence_status === "never"; } }];
-    if (S.can.clear_duplicate === true) {
-      out.push({ key: "dupes", label: "Possible duplicates", test: function (p) { return !!p.duplicate_of; } });
-    }
+    // No Possible duplicates chip (Hanz, 2026-12-02); the Needs confirming chip stays.
     return out;
   }
   function chipOf(k) { return chipDefs().filter(function (d) { return d.key === k; })[0] || null; }
 
   function sortAllowed(v) { return !(v === "last" && S.ownList) && SORTS.some(function (s) { return s[0] === v; }); }
 
-  /** The "Same account?" notes show: merge_companies, on the Possible duplicates filter of the BD tab. */
-  function dupesView() {
-    return S.can.merge_companies === true && S.tab === "bd" && !S.hits && S.chip === "dupes";
-  }
-  function pairsOf() { return S.dupes ? S.dupes.items : []; }
-
-  /** {account id: true} for both accounts of each likely pair and the survivor of each recent merge:
-   *  the Possible duplicates filter lists them beside the flagged people's accounts. Nothing unless
-   *  the pairs loaded, which they do for merge_companies only (loadDupes). */
-  function dupeAccounts() {
-    var out = {};
-    if (!S.dupes) return out;
-    pairsOf().forEach(function (d) { out[d.a.id] = true; out[d.b.id] = true; });
-    S.dupes.merges.forEach(function (m) { if (m.into) out[m.into.id] = true; });
-    return out;
-  }
-
   var COMPARE = {
     // the server's order is by name already; the index keeps it for ties
     name: function (a, b) { return a._i - b._i; },
     people: function (a, b) { return (b.a.people_count - a.a.people_count) || (a._i - b._i); },
     last: function (a, b) {
-      var x = a.a.last_live_at ? Date.parse(a.a.last_live_at) : null, y = b.a.last_live_at ? Date.parse(b.a.last_live_at) : null;
+      var x = a.a.last_connection_at ? Date.parse(a.a.last_connection_at) : null;
+      var y = b.a.last_connection_at ? Date.parse(b.a.last_connection_at) : null;
       if (x === y) return a._i - b._i;
       if (x === null) return 1;
       if (y === null) return -1;
@@ -240,8 +216,7 @@
       list = list.filter(function (a) { return !!hits[a.id]; });
     } else if (S.tab === "bd" && S.chip !== "all") {
       var c = chipOf(S.chip);
-      var also = S.chip === "dupes" ? dupeAccounts() : {};
-      if (c) list = list.filter(function (a) { return !!also[a.id] || (a.people || []).some(c.test); });
+      if (c) list = list.filter(function (a) { return (a.people || []).some(c.test); });
     }
     var cmp = COMPARE[S.sort] || COMPARE.name;
     return list.map(function (a, i) { return { a: a, _i: i }; }).sort(cmp).map(function (x) { return x.a; });
@@ -286,42 +261,33 @@
 
   // ── To tidy this Friday (admin_area) ───────────────────────────────────────────────────────
   function tidyCards() {
-    var bd = [];
-    S.lists.bd.forEach(function (a) { bd = bd.concat(a.people || []); });
-    // the flagged people (#810) and the likely account pairs (#811; loaded for merge_companies only), as the mock-up counts
-    var dup = bd.filter(function (p) { return !!p.duplicate_of; }).length + pairsOf().length;
-    var conf = bd.filter(function (p) { return p.confirmed === false; }).length;
     var cards = [];
-    if (S.can.clear_duplicate === true) {
-      cards.push({ key: "dupes", n: dup, label: dup === 1 ? "Duplicate" : "Duplicates", tail: " to check", icon: "copy", tone: "warn" });
-    }
-    cards.push({ key: "confirm", n: conf, label: "To confirm", tail: "", icon: "help-circle", tone: "warn" });
+    // No "To confirm" card and no "Duplicates" card (Hanz, 2026-12-02); the Needs confirming filter
+    // chip still lists the people to confirm. The unknown calls are the one card left.
     if (S.unknown) {
       cards.push({ key: "unknown", n: S.unknown.length, label: S.unknown.length === 1 ? "Unknown call" : "Unknown calls",
-        tail: "", icon: "phone-incoming", tone: "info" });
+        icon: "phone-incoming" });
     }
     return cards;
   }
 
+  /** A card with a count above 0: renderTidy says "Nothing to tidy. Nice." instead of a card at 0. */
   function tidyCardHtml(t) {
-    var zero = t.n === 0;
-    var inner = '<span class="ct-tidy-ico" data-tone="' + (zero ? "ok" : t.tone) + '">' + ico(zero ? "check" : t.icon, 20) + "</span>" +
+    var inner = '<span class="ct-tidy-ico">' + ico(t.icon, 20) + "</span>" +
       '<span class="ct-tidy-text"><span class="ct-tidy-n">' + esc(BD.fmtCount(t.n)) + "</span> " +
-      '<span class="ct-tidy-label">' + esc(t.label) + (t.tail ? '<span class="sr-only">' + esc(t.tail) + "</span>" : "") + "</span></span>";
-    if (t.key === "unknown") {
-      return '<button type="button" class="ct-tidy-card" data-tidy="unknown" aria-controls="ct-unknown" aria-expanded="' +
-        (S.unknownOpen ? "true" : "false") + '">' + inner + "</button>";
-    }
-    return '<button type="button" class="ct-tidy-card" data-tidy="' + t.key + '" aria-pressed="' +
-      (S.tab === "bd" && !S.hits && S.chip === t.key ? "true" : "false") + '">' + inner + "</button>";
+      '<span class="ct-tidy-label">' + esc(t.label) + "</span></span>";
+    return '<button type="button" class="ct-tidy-card" data-tidy="' + esc(t.key) + '" aria-controls="ct-unknown" aria-expanded="' +
+      (S.unknownOpen ? "true" : "false") + '">' + inner + "</button>";
   }
 
   function renderTidy() {
     var box = $("ct-tidy");
     if (!box) return;
-    box.hidden = S.can.admin_area !== true;
-    if (box.hidden) return;
-    var cards = tidyCards();
+    var cards = S.can.admin_area === true ? tidyCards() : [];
+    // No card at all (the unknown calls did not load): no box, rather than an empty one or a
+    // "Nothing to tidy" the page cannot know.
+    box.hidden = !cards.length;
+    if (box.hidden) { S.unknownOpen = false; renderUnknown(); return; }
     var any = cards.some(function (t) { return t.n > 0; });
     setHtml("ct-tidy-cards", any
       ? '<div class="ct-tidy-grid">' + cards.map(tidyCardHtml).join("") + "</div>"
@@ -389,19 +355,150 @@
     return "";
   }
 
-  function lastWords(iso) { return iso ? BD.fmtDay(iso, S.today) : "Never"; }
+  /** The LAST CONNECTION cell: the exact date ("Mar 11, 2026"), or "Never". */
+  function lastWords(iso) { return iso ? BD.fmtBizDate(iso) : "Never"; }
 
   /** The row's flags: what needs a look at that account, at a glance. */
   function flags(a) {
     var ps = a.people || [];
-    var dup = ps.filter(function (p) { return !!p.duplicate_of; }).length;
-    var conf = ps.filter(function (p) { return p.confirmed === false; }).length;
     var out = [];
-    if (dup) out.push(BD.pill("warn", plural(dup, "possible duplicate")));
-    if (conf) out.push(BD.pill("warn", conf + " to confirm"));
+    // No "N to confirm" and no "N possible duplicates" here (Hanz, 2026-12-02): the Needs confirming
+    // filter still finds the people to confirm.
     if (ps.some(function (p) { return p.importance === 3; })) out.push(BD.pill("info", "Key account"));
     if (ps.some(function (p) { return p.category === "maintenance" && p.maintenance_due; })) out.push(BD.pill("warn", "Due now"));
+    if (startAhead(a)) out.push('<span class="pill pill-neutral ct-start">' + esc(startWords(a.start_week)) + "</span>");
     return out.length ? '<span class="ct-flags">' + out.join("") + "</span>" : "";
+  }
+
+  // ── the start week (#866) ──────────────────────────────────────────────────────────────────
+  /** "First follow-up: week of Dec 14". */
+  function startWords(week) { return "First follow-up: week of " + BD.fmtMonthDay(week, S.today); }
+
+  /** A Maintenance account whose start week is later than this week (Central, /api/bd/me's today). */
+  function startAhead(a) {
+    return !!(a && a.category === "maintenance" && a.start_week && a.start_week > BD.bizWeekStart(S.today));
+  }
+
+  /** May the signed-in person set or clear account `a`'s start week? The route's own rule: a BD admin,
+   *  or the salesperson who owns the account (its row's owner). */
+  function mayStartWeek(a) {
+    if (!a || a.category !== "maintenance") return false;
+    if (S.can.admin === true) return true;
+    return !!(a.owner && S.me && S.me.role === "salesperson" && a.owner.id === S.me.id);
+  }
+
+  // ── the star (#860) ────────────────────────────────────────────────────────────────────────
+  /** May the signed-in person star or unstar account `a`? The route's own rule (BD.mayStar). */
+  function mayStar(a) {
+    return !!a && BD.mayStar(S.can, S.me, a.account_owner, a.starred_by);
+  }
+
+  function star(btn) {
+    var row = btn.closest(".ct-acct");
+    var tab = row && row.getAttribute("data-tab");
+    var a = row && account(tab, row.getAttribute("data-acct"));
+    if (!a) return;
+    var on = !a.starred;
+    BD.setBusy(btn, true);
+    BD.setStar(a.id, on).then(function (r) {
+      ["bd", "maintenance"].forEach(function (t) {
+        var x = account(t, a.id);
+        if (x) { x.starred = !!r.starred; x.starred_by = r.starred ? r.owner : null; }
+      });
+      render();
+      // Focus stays on the star; when the button went away (a holder took an old star off an account
+      // that is not theirs), on the row's own toggle.
+      var sid = "ct-s-" + tab + "-" + a.id;
+      focusId($(sid) ? sid : "ct-a-" + tab + "-" + a.id);
+      var words = BD.starWords(a.name, !!r.starred, r.owner, S.me);
+      BD.toast(words, { kind: "ok" });
+      BD.announce(words);
+    }, function (e) {
+      BD.setBusy(btn, false);
+      BD.toast(errText(e), { kind: "error" });
+    });
+  }
+
+  /** The Monday after this week's (the first week a new start week can hold anything back). */
+  function nextMonday() {
+    var d = new Date(BD.bizWeekStart(S.today) + "T12:00:00Z");
+    d.setUTCDate(d.getUTCDate() + 7);
+    return d.toISOString().slice(0, 10);
+  }
+
+  /** The start week box: a date (any day of the week; the server keeps its Monday), Save, Cancel, and
+   *  Clear when one is set. Resolves {week: "YYYY-MM-DD"}, {week: null} (Clear) or null (Cancel,
+   *  Escape, a scrim click). */
+  function startWeekDialog(a) {
+    return new Promise(function (resolve) {
+      var el = document.createElement("div");
+      el.className = "dialog";
+      var tid = "ct-sw-title", fid = "ct-sw-date", hid = "ct-sw-hint";
+      el.setAttribute("aria-labelledby", tid);
+      el.innerHTML = '<h2 class="dialog-title" id="' + tid + '">First follow-up for ' + esc(a.name) + "</h2>" +
+        '<p class="dialog-text">Pick the week its first maintenance follow-up comes up on This Week. Until then nobody there is due.</p>' +
+        '<div class="field dialog-field"><label for="' + fid + '">Week of</label>' +
+        '<input class="input" type="date" id="' + fid + '" aria-describedby="' + hid + '" value="' +
+        esc(a.start_week || nextMonday()) + '" /><p class="ct-sw-hint" id="' + hid + '">Any day works: it counts as that Monday-to-Sunday week.</p></div>' +
+        '<div class="dialog-actions">' +
+        (a.start_week ? '<button type="button" class="btn" data-act="clear">Clear start week</button>' : "") +
+        '<button type="button" class="btn" data-act="no">Cancel</button>' +
+        '<button type="button" class="btn btn-primary" data-act="save">Save</button></div>';
+      var input = el.querySelector("#" + fid);
+      var answer = null;
+      var save = function () {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(input.value)) { input.focus(); return; }
+        answer = { week: input.value };
+        BD.sheet.close(el, "save");
+      };
+      input.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        save();
+      });
+      el.addEventListener("click", function (e) {
+        var b = e.target.closest && e.target.closest("[data-act]");
+        if (!b) return;
+        var act = b.getAttribute("data-act");
+        if (act === "save") return save();
+        answer = act === "clear" ? { week: null } : null;
+        BD.sheet.close(el, act);
+      });
+      BD.sheet.open(el, {
+        initialFocus: input,
+        onClose: function () {
+          setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
+          resolve(answer);
+        },
+      });
+    });
+  }
+
+  function startWeek(btn) {
+    var row = btn.closest(".ct-acct");
+    var tab = row && row.getAttribute("data-tab");
+    var a = row && account(tab, row.getAttribute("data-acct"));
+    if (!a) return;
+    startWeekDialog(a).then(function (got) {
+      if (!got) return;
+      BD.setBusy(btn, true);
+      Api.put(Api.path("contacts", "accounts", a.id, "start-week"), { start_week: got.week }).then(function (r) {
+        var words = r.start_week
+          ? a.name + "'s first follow-up comes up the week of " + BD.fmtMonthDay(r.start_week, S.today) + "." +
+            (r.calls_off ? " " + plural(r.calls_off, "follow-up") + " came off the list." : "")
+          : a.name + " has no start week now. Its follow-ups come due as usual.";
+        var here = "ct-a-" + tab + "-" + a.id;
+        var said = function () {
+          focusId($(here) ? here : "ct-tab-" + S.tab);
+          BD.toast(words, { kind: "ok" });
+          BD.announce(words);
+        };
+        return reload().then(said, said);
+      }, function (e) {
+        BD.setBusy(btn, false);
+        BD.toast(errText(e), { kind: "error" });
+      });
+    });
   }
 
   function personHtml(p, tab, hit) {
@@ -415,11 +512,14 @@
       '<span class="who"><a class="who-name ct-p-name" href="' + esc(href) + '">' + esc(p.name) + "</a>" +
       (match ? '<span class="sr-only"> (matches your search)</span>' : "") +
       (p.title ? '<span class="who-sub">' + esc(p.title) + "</span>" : "") +
-      '<span class="who-sub ct-p-sub-phone">' + (phone ? esc(phone) : "No phone") + "</span></span></div>" +
+      '<span class="who-sub ct-p-sub-phone">' + (phone ? esc(phone) : "No phone") + "</span></span>" +
+      (BD.mayDeleteContact(S.can, S.me, p) ? '<button type="button" class="btn btn-icon btn-sm ct-p-del" id="ct-del-' + tab + "-" + esc(p.id) +
+        '" data-act="delete-person" aria-label="Delete ' + esc(p.name) + ' for good" title="Delete for good">' +
+        ico("trash", 16) + "</button>" : "") + "</div>" +
       '<div class="ct-p-phone">' + (tel ? '<a href="' + esc(tel) + '">' + esc(phone) + "</a>" : '<span class="ct-none">No phone</span>') + "</div>" +
       '<div class="ct-p-email">' + (mail ? '<a href="' + esc(mail) + '" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" : '<span class="ct-none">No email</span>') + "</div>" +
       '<div class="ct-p-status">' + BD.statusPill(p) + cadPill(p) + "</div>" +
-      '<div class="ct-p-last">' + (p.last_live_at ? esc(lastWords(p.last_live_at)) : '<span class="ct-none">Never</span>') + "</div>" +
+      '<div class="ct-p-last">' + (p.last_connection_at ? esc(BD.fmtBizDate(p.last_connection_at)) : '<span class="ct-none">Never</span>') + "</div>" +
       '<div class="ct-p-call">' + (tel ? '<a class="btn-call" href="' + esc(tel) + '" aria-label="Call ' + esc(p.name) + ", " +
         esc(phone) + '">' + ico("phone", 18) + "</a>" : "") + "</div></div>";
   }
@@ -445,9 +545,10 @@
       flags(a) + "</span>" +
       '<span class="ct-c-people">' + esc(peopleWord(n)) + "</span>" +
       '<span class="ct-c-owner">' + owner + "</span>" +
-      '<span class="ct-c-last">' + esc(lastWords(a.last_live_at)) + "</span>" +
+      '<span class="ct-c-last">' + esc(lastWords(a.last_connection_at)) + "</span>" +
       BD.coChevHTML() + "</button>" +
-      (S.can.move_company === true
+      (BD.starHTML(!!a.starred, mayStar(a), a.name, "ct-s-" + tab + "-" + a.id) || '<span class="ct-star-gap" aria-hidden="true"></span>') +
+      (S.can.move_company === true || mayStartWeek(a)
         ? '<button type="button" class="btn btn-icon btn-sm ct-more" id="ct-m-' + tab + "-" + esc(a.id) + '" data-more aria-label="More for ' +
           esc(a.name) + '" aria-haspopup="menu" aria-expanded="false">' + ico("more", 20) + "</button>"
         : '<span class="ct-more-gap" aria-hidden="true"></span>') +
@@ -512,7 +613,7 @@
         : emptyHtml("check-circle", "All tidy here. No account matches this filter.", "show-all", "Show every account");
     } else {
       html = '<div class="ct-colhead" aria-hidden="true"><span></span><span>Account</span><span>People</span><span>Owner</span>' +
-        "<span>Last live talk</span><span></span></div>" +
+        "<span>Last connection</span><span></span></div>" +
         '<div class="ct-accts">' + list.map(function (a) { return accountHtml(a, S.tab); }).join("") + "</div>";
     }
     box.innerHTML = html;
@@ -646,9 +747,18 @@
     var row = btn.closest(".ct-acct");
     if (!row) return;
     var tab = row.getAttribute("data-tab");
-    BD.menu(btn, [tab === "bd"
-      ? { act: "to-maintenance", label: "Make maintenance account", icon: "arrow-right" }
-      : { act: "to-bd", label: "Move back to BD", icon: "arrow-left" }]);
+    var a = account(tab, row.getAttribute("data-acct"));
+    var items = [];
+    if (tab === "maintenance" && mayStartWeek(a)) {
+      items.push({ act: "start-week", label: a.start_week ? "Change first follow-up week" : "Set first follow-up week",
+        icon: "calendar" });
+    }
+    if (S.can.move_company === true) {
+      items.push(tab === "bd"
+        ? { act: "to-maintenance", label: "Make maintenance account", icon: "arrow-right" }
+        : { act: "to-bd", label: "Move back to BD", icon: "arrow-left" });
+    }
+    BD.menu(btn, items);
   }
 
   /** The page's own Undo for move `m` of account `a`, under the tabs, until the server's window shuts
@@ -678,11 +788,50 @@
     if (had) focusId("ct-tab-" + S.tab);
   }
 
-  /** Both tabs again (and the likely duplicate pairs, for merge_companies), after a move, a merge, an
-   *  Undo or an import; a search on show is asked again too, so its hits follow a company to the tab it
-   *  is on now. */
+  /** Both tabs again, after a move, an Undo or an import; a search on show is asked again too, so its
+   *  hits follow a company to the tab it is on now. */
   function reload() {
-    return Promise.all([loadLists(), loadDupes()]).then(function () { return S.q ? search(S.q, true) : render(); });
+    return loadLists().then(function () { return S.q ? search(S.q, true) : render(); });
+  }
+
+  // ── delete a person for good (#853) ────────────────────────────────────────────────────────
+  /** Takes person `pid` off account `aid` of `tab` in the page's own copy: the row shows them gone at
+   *  once, and an account with nobody left on this tab leaves it. */
+  function dropPerson(tab, aid, pid) {
+    var a = account(tab, aid);
+    if (!a) return;
+    var before = (a.people || []).length;
+    a.people = (a.people || []).filter(function (p) { return String(p.id) !== String(pid); });
+    if (a.people.length < before) a.people_count = Math.max(0, (Number(a.people_count) || 0) - 1);
+    if (!a.people_count) S.lists[tab] = S.lists[tab].filter(function (x) { return x !== a; });
+  }
+
+  function deletePerson(btn) {
+    var row = btn.closest(".ct-acct"), el = btn.closest(".ct-person");
+    var tab = row && row.getAttribute("data-tab");
+    var a = row && account(tab, row.getAttribute("data-acct"));
+    var id = el && el.getAttribute("data-contact");
+    var p = a && (a.people || []).filter(function (x) { return String(x.id) === String(id); })[0];
+    if (!p) return;
+    BD.confirmDeleteContact(p.name).then(function (yes) {
+      if (!yes) return;
+      BD.setBusy(btn, true);
+      var gone = function () {
+        dropPerson(tab, a.id, p.id);
+        render();
+        var here = "ct-a-" + tab + "-" + a.id;
+        focusId($(here) ? here : "ct-tab-" + tab);
+        BD.toast(p.name + " was deleted for good.", { kind: "ok" });
+        // Then both tabs again, for the account's owner and last live talk without them.
+        return reload().then(function () { focusId($(here) ? here : "ct-tab-" + S.tab); }, function () { return null; });
+      };
+      Api.del(Api.path("contacts", p.id)).then(gone, function (e) {
+        if (e && e.status === 404) return gone();              // somebody else deleted them first
+        BD.setBusy(btn, false);
+        BD.toast(errText(e), { kind: "error" });
+        return null;
+      });
+    });
   }
 
   function move(btn) {
@@ -697,10 +846,12 @@
       Api.post(Api.path("contacts", "accounts", a.id, "move"), { to: w.to }).then(function (r) {
         var m = r.move || {};
         // What came off: open BD calls going to maintenance; the pinned maintenance follow-up coming back.
+        // Nothing is added mid-week (#859): a due follow-up comes up on a Friday list.
         var off = w.to === "maintenance" ? plural(m.calls_off, "call") : plural(m.calls_off, "maintenance follow-up");
         var words = (w.to === "maintenance" ? a.name + " is a maintenance account." : a.name + " is back on the BD tab.") +
           (m.calls_off ? " " + off + " came off this week's list." : "") +
-          (m.pinned ? " " + plural(m.pinned, "follow-up") + " pinned to this week." : "");
+          (m.due ? " " + plural(m.due, "follow-up") + (m.due === 1 ? " is" : " are") +
+            " due and will come up on a Friday list." : "");
         var offer = function () {
           // Its handle rides with the move, so an Undo from either place closes the toast's Undo too.
           m.closeToast = BD.toast(words, { kind: "ok", ms: UNDO_MS,
@@ -740,241 +891,11 @@
     });
   }
 
-  // ── likely duplicate BD accounts (#811) ────────────────────────────────────────────────────
-  function quoted(s) { return "“" + s + "”"; }
-  function joinAnd(xs) { return xs.length > 1 ? xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1] : xs.join(""); }
-
-  /** What the two accounts share, as words: a hint only (a shared phone or a work email domain). */
-  function hintWords(h) {
-    var phones = ((h && h.phones) || []).map(function (p) { return BD.fmtPhone(p) || p; });
-    var domains = (h && h.email_domains) || [];
-    var ph = phones.length ? "have the " + (phones.length === 1 ? "phone " : "phones ") + joinAnd(phones) : "";
-    var dm = domains.length ? "use the email " + (domains.length === 1 ? "domain " : "domains ") + joinAnd(domains) : "";
-    if (!ph && !dm) return "No shared phone or email domain.";
-    return "Both " + (ph && dm ? ph + " and " + dm : ph || dm) + ".";
-  }
-
-  /** The side Merge offers to keep: the one with more people (fewer move), the first on a tie. */
-  function keepSide(d) { return (Number(d.b.people_count) || 0) > (Number(d.a.people_count) || 0) ? d.b : d.a; }
-
-  /** A pair's key: its two account ids, lower first, as the server orders a pair's a and b. */
-  function pairKeyOf(x, y) {
-    var a = Number(x), b = Number(y);
-    return Math.min(a, b) + "-" + Math.max(a, b);
-  }
-  function pairKey(d) { return pairKeyOf(d.a.id, d.b.id); }
-  function pairByKey(k) { return pairsOf().filter(function (d) { return pairKey(d) === k; })[0] || null; }
-
-  function pairHtml(d) {
-    var keep = keepSide(d);
-    var k = pairKey(d);
-    return '<li class="panel-warn ct-pair" data-pair="' + esc(k) + '"><span class="ct-pair-ico">' + ico("copy", 18) + "</span>" +
-      '<div class="ct-pair-main"><p class="ct-pair-text"><strong>Same account?</strong> ' +
-      esc(quoted(d.a.name)) + " (" + esc(peopleWord(Number(d.a.people_count) || 0)) + ") and " +
-      esc(quoted(d.b.name)) + " (" + esc(peopleWord(Number(d.b.people_count) || 0)) + "). " + esc(hintWords(d.hints)) + "</p>" +
-      '<div class="wrap-row ct-pair-acts">' +
-      '<button type="button" class="btn btn-sm btn-primary" id="ct-merge-' + esc(k) + '" data-act="merge">Merge into ' +
-      esc(keep.name) + "</button>" +
-      '<button type="button" class="btn btn-sm" id="ct-keep-' + esc(k) + '" data-act="keep">Keep separate' +
-      '<span class="sr-only">: ' + esc(d.a.name) + " and " + esc(d.b.name) + "</span></button>" +
-      "</div></div></li>";
-  }
-
-  /** One merge in Recently merged: what went where, who did it and when, and its Undo. */
-  function mergedHtml(m) {
-    var was = m.name_before && m.name_before !== m.into.name ? m.name_before : m.into.name;
-    var what = m.account.name + " into " + was;
-    return '<li class="ct-merged-row"><span class="ct-merged-main"><span class="ct-merged-what">' + esc(what) +
-      (was !== m.into.name ? ", now named " + esc(m.into.name) : "") + "</span>" +
-      '<span class="ct-merged-sub">' + esc(peopleWord(Number(m.people) || 0)) + " moved · " + esc(BD.fmtDay(m.at, S.today)) +
-      (m.by && m.by.name ? " by " + esc(BD.nameOf(m.by)) : "") + "</span></span>" +
-      '<button type="button" class="btn-link ct-unmerge" id="ct-unmerge-' + esc(m.id) + '" data-act="unmerge" data-id="' +
-      esc(m.id) + '">Undo<span class="sr-only"> merging ' + esc(what) + "</span></button></li>";
-  }
-
-  function renderDupes() {
-    var box = $("ct-dupes");
-    if (!box) return;
-    box.hidden = !dupesView();
-    if (box.hidden) { box.innerHTML = ""; return; }
-    if (!S.dupes) {
-      box.innerHTML = '<p class="panel-warn ct-dupes-err">' + ico("warning", 18) + "<span>" +
-        esc(S.dupesErr ? errText(S.dupesErr) : "Loading...") + "</span></p>";
-      return;
-    }
-    var pairs = pairsOf(), merges = S.dupes.merges;
-    box.innerHTML = (pairs.length
-      ? '<ul class="ct-pairs">' + pairs.map(pairHtml).join("") + "</ul>"
-      : '<p class="ct-pairs-none">' + ico("check-circle", 18) + "<span>No two accounts look like the same company.</span></p>") +
-      (merges.length
-        ? '<h2 class="eyebrow ct-merged-h" id="ct-merged-h">Recently merged</h2><ul class="ct-merged" aria-labelledby="ct-merged-h">' +
-          merges.map(mergedHtml).join("") + "</ul>"
-        : "");
-  }
-
-  /** Focus after the duplicates view redrew: the first of `ids` still there, else the filter's chip. */
-  function focusAfterDupes(ids) {
-    for (var i = 0; i < ids.length; i += 1) {
-      var el = ids[i] && $(ids[i]);
-      if (el) { el.focus(); return; }
-    }
-    var chip = document.querySelector('#ct-chips [data-chip="dupes"]');
-    if (chip) chip.focus(); else focusId("ct-tab-" + S.tab);
-  }
-
-  /** The words above Merge, for keeping `into` and moving `from`'s people. */
-  function mergeLine(from, into) {
-    var n = Number(from.people_count) || 0;
-    return n
-      ? "Move " + peopleWord(n) + " from " + from.name + " into " + into.name + "?"
-      : "Merge " + from.name + " into " + into.name + "? Nobody there needs to move.";
-  }
-
-  /** Asks which name stays (a dialog; a bottom sheet on a phone). Resolves {into, from} or null. */
-  function askMerge(d) {
-    return new Promise(function (resolve) {
-      var sides = [d.a, d.b];
-      var first = keepSide(d);
-      var el = document.createElement("div");
-      el.className = "dialog ct-merge-dlg";
-      el.setAttribute("role", "alertdialog");       // as BD.dialog's every confirm
-      el.setAttribute("aria-labelledby", "ct-merge-title");
-      el.setAttribute("aria-describedby", "ct-merge-line");
-      el.innerHTML = '<h2 class="dialog-title" id="ct-merge-title">Merge into one account?</h2>' +
-        '<fieldset class="ct-merge-pick"><legend class="ct-merge-legend">Which name stays?</legend>' +
-        sides.map(function (s) {
-          var sub = peopleWord(Number(s.people_count) || 0) + (s.city ? " · " + s.city : "");
-          return '<label class="ct-merge-opt"><input type="radio" name="ct-merge-name" value="' + esc(s.id) + '"' +
-            (s === first ? " checked" : "") + ' /><span class="ct-merge-opt-text"><span class="ct-merge-opt-name">' +
-            esc(s.name) + '</span><span class="ct-merge-opt-sub">' + esc(sub) + "</span></span></label>";
-        }).join("") + "</fieldset>" +
-        '<p class="dialog-text ct-merge-line" id="ct-merge-line" aria-live="polite"></p>' +
-        '<p class="ct-merge-small">Each person keeps their owner, history and tasks. You can undo this.</p>' +
-        '<div class="dialog-actions"><button type="button" class="btn" data-act="no">Cancel</button>' +
-        '<button type="button" class="btn btn-primary" data-act="yes">Merge</button></div>';
-      var answer = null;
-      var picked = function () {
-        var on = el.querySelector('input[name="ct-merge-name"]:checked');
-        var into = on && String(on.value) === String(d.b.id) ? d.b : d.a;
-        return { into: into, from: into === d.a ? d.b : d.a };
-      };
-      var line = function () {
-        var p = picked();
-        el.querySelector("#ct-merge-line").textContent = mergeLine(p.from, p.into);
-      };
-      line();
-      el.addEventListener("change", line);
-      el.addEventListener("click", function (e) {
-        var b = e.target.closest && e.target.closest("[data-act]");
-        if (!b) return;
-        answer = b.getAttribute("data-act") === "yes" ? picked() : null;
-        BD.sheet.close(el, answer ? "yes" : "no");
-      });
-      BD.sheet.open(el, {
-        initialFocus: 'input[name="ct-merge-name"]:checked',
-        onClose: function () {
-          setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
-          resolve(answer);
-        },
-      });
-    });
-  }
-
-  function merge(btn) {
-    var li = btn.closest(".ct-pair");
-    var d = li && pairByKey(li.getAttribute("data-pair"));
-    if (!d) return;
-    askMerge(d).then(function (p) {
-      if (!p) return;
-      BD.setBusy(btn, true);
-      // The account whose name stays is the one that stays: both choices are sent, as the route asks.
-      Api.post(Api.path("contacts", "accounts", p.from.id, "merge"), { into: p.into.id, name_from: p.into.id }).then(function (r) {
-        var m = r.merge || {};
-        var into = m.into || p.into;
-        var words = "Merged. " + into.name + " now has " + peopleWord(Number(m.people_count) || 0) + ".";
-        S.open[key("bd", into.id)] = true;
-        var offer = function () {
-          // Its handle is kept by the merge's id, so an Undo from Recently merged closes the toast's Undo too.
-          S.mergeToasts[m.id] = BD.toast(words, { kind: "ok", ms: UNDO_MS,
-            action: { label: "Undo", onClick: function () { undoMerge(m.id); } },
-            onGone: function () { delete S.mergeToasts[m.id]; } });
-          focusAfterDupes(["ct-unmerge-" + m.id]);
-          BD.announce(words + " Undo is available.");
-        };
-        // The merge is made: its Undo is offered even when the page then fails to reload.
-        return reload().then(offer, offer);
-      }, function (e) {
-        BD.setBusy(btn, false);
-        BD.toast(errText(e), { kind: "error" });
-      });
-    });
-  }
-
-  /** Undo one merge, from its toast or from Recently merged. Its Recently merged button is busy while
-   *  the request runs. Focus moves to the pair put back; when Undo is refused (409: something changed
-   *  since) or the page cannot reload, to this merge's Undo in Recently merged, else the filter's chip,
-   *  so it never drops to the page (the toast that held the focused button is gone). */
-  function undoMerge(id) {
-    if (S.merging[id]) return;
-    S.merging[id] = true;
-    var mine = "ct-unmerge-" + id;
-    var btn = $(mine);
-    if (btn) BD.setBusy(btn, true);
-    var free = function () {
-      delete S.merging[id];
-      var b = $(mine);
-      if (b) BD.setBusy(b, false);
-    };
-    if (typeof S.mergeToasts[id] === "function") S.mergeToasts[id]();
-    Api.post(Api.path("contacts", "accounts", "merges", id, "undo"), {}).then(function (r) {
-      var u = r.undone || {};
-      var words = u.account && u.into ? "Put back: " + u.account.name + " and " + u.into.name + " are two accounts again." : "Merge undone.";
-      return reload().then(function () {
-        free();
-        focusAfterDupes([u.account && u.into && "ct-merge-" + pairKeyOf(u.account.id, u.into.id)]);
-        BD.toast(words, { kind: "ok" });
-      }, function () {
-        free();
-        focusAfterDupes([mine]);
-        BD.toast(words, { kind: "ok" });
-      });
-    }, function (e) {
-      free();
-      focusAfterDupes([mine]);
-      BD.toast(errText(e), { kind: "error" });
-    });
-  }
-
-  function keepSeparate(btn) {
-    var li = btn.closest(".ct-pair");
-    var d = li && pairByKey(li.getAttribute("data-pair"));
-    if (!d) return;
-    // Kept for good: nothing on the page takes it back, so it asks first.
-    BD.dialog({ title: "Keep as two accounts?", yes: "Keep separate",
-      text: d.a.name + " and " + d.b.name + " won't be suggested as one account again." }).then(function (yes) {
-      if (!yes) return;
-      BD.setBusy(btn, true);
-      Api.post(Api.path("contacts", "accounts", "duplicates", "keep"), { accounts: [d.a.id, d.b.id] }).then(function () {
-        var pairs = pairsOf();
-        var at = pairs.indexOf(d);
-        S.dupes.items = pairs.filter(function (x) { return x !== d; });
-        render();
-        var nextPair = S.dupes.items[at] || S.dupes.items[at - 1];
-        focusAfterDupes([nextPair && "ct-merge-" + pairKey(nextPair)]);
-        BD.toast("Kept as two accounts: " + d.a.name + " and " + d.b.name + ".", { kind: "ok" });
-      }, function (e) {
-        BD.setBusy(btn, false);
-        BD.toast(errText(e), { kind: "error" });
-      });
-    });
-  }
-
   // ── drawing it all ─────────────────────────────────────────────────────────────────────────
   function render() {
     renderHead();
     renderTools();
     renderTidy();
-    renderDupes();
     renderList();
   }
 
@@ -1039,6 +960,15 @@
 
     var tabs = $("ct-tabs");
     if (tabs) {
+      // A Call from a person row (the phone icon or the number) arms the Call recorder like This
+      // Week's and the contact page's Call (#846; Hanz, 2026-12-02). The tel: link dials as before.
+      document.addEventListener("click", function (e) {
+        var a = e.target.closest && e.target.closest('.ct-person a[href^="tel:"]');
+        var row = a && a.closest(".ct-person");
+        if (!row || S.can.send !== true) return;
+        BD.recorder.called(row.getAttribute("data-contact"), a.getAttribute("href").replace(/^tel:/, ""));
+        if (BD.recorder.state() === "on") BD.toast("Recording this call. It shows up on the contact when you hang up.", { kind: "info" });
+      });
       tabs.addEventListener("click", function (e) {
         var b = e.target.closest && e.target.closest("[data-tab]");
         if (b) pickTab(b.getAttribute("data-tab"), false);
@@ -1060,19 +990,11 @@
     var tidy = $("ct-tidy");
     if (tidy) {
       tidy.addEventListener("click", function (e) {
-        var card = e.target.closest && e.target.closest("[data-tidy]");
+        var card = e.target.closest && e.target.closest('[data-tidy="unknown"]');
         if (card) {
-          var k = card.getAttribute("data-tidy");
-          if (k === "unknown") {
-            S.unknownOpen = !S.unknownOpen;
-            card.setAttribute("aria-expanded", S.unknownOpen ? "true" : "false");
-            renderUnknown();
-          } else {
-            if (S.hits) { var box = $("ct-q"); if (box) box.value = ""; S.q = ""; S.hits = null; }
-            pickChip(k);
-            var again = document.querySelector('[data-tidy="' + k + '"]');
-            if (again) again.focus();
-          }
+          S.unknownOpen = !S.unknownOpen;
+          card.setAttribute("aria-expanded", S.unknownOpen ? "true" : "false");
+          renderUnknown();
           return;
         }
         var dismiss = e.target.closest && e.target.closest('[data-act="unknown-dismiss"]');
@@ -1084,17 +1006,6 @@
       moved.addEventListener("click", function (e) {
         var b = e.target.closest && e.target.closest("#ct-moved-undo");
         if (b && S.undo && !S.undo.busy) undo(S.undo.m, S.undo.a);
-      });
-    }
-    var dupes = $("ct-dupes");
-    if (dupes) {
-      dupes.addEventListener("click", function (e) {
-        var b = e.target.closest && e.target.closest("[data-act]");
-        if (!b || b.disabled) return;
-        var act = b.getAttribute("data-act");
-        if (act === "merge") merge(b);
-        else if (act === "keep") keepSeparate(b);
-        else if (act === "unmerge") undoMerge(b.getAttribute("data-id"));
       });
     }
     var count = $("ct-count");
@@ -1118,6 +1029,8 @@
         var act = t.closest("[data-act]");
         if (act && act.getAttribute("data-act") === "clear-search") clearSearch();
         else if (act && act.getAttribute("data-act") === "show-all") pickChip("all");
+        else if (act && act.getAttribute("data-act") === "delete-person") deletePerson(act);
+        else if (act && act.getAttribute("data-act") === "star") star(act);
       });
       // A right-click on a company row opens its "..." menu (for whoever has one; else the browser's).
       list.addEventListener("contextmenu", function (e) {
@@ -1130,6 +1043,7 @@
       list.addEventListener("bd-menu", function (e) {
         var d = e.detail || {};
         if (d.act === "to-maintenance" || d.act === "to-bd") move(d.anchor);
+        if (d.act === "start-week") startWeek(d.anchor);
       });
     }
 
@@ -1190,6 +1104,14 @@
     return "ct-a-" + t + "-" + id;
   }
 
+  /** The contact page deleted someone for good and came here: say so once. */
+  function sayDeleted() {
+    var name = BD.store.get(BD.CONTACT_DELETED_KEY, { session: true });
+    if (typeof name !== "string" || !name) return;
+    BD.store.del(BD.CONTACT_DELETED_KEY, { session: true });
+    BD.toast(name + " was deleted for good.", { kind: "ok" });
+  }
+
   /** The page of the list shown now that holds account `id`, or 0 when it is not in it. */
   function pageOf(id) {
     var at = shown().map(function (a) { return String(a.id); }).indexOf(String(id));
@@ -1204,6 +1126,7 @@
     var me = res.body;
     S.can = me.can || {};
     S.me = me.user || null;
+    if (S.can.send === true) BD.recorder.watch();   // the Call recorder's state, for a row's Call (#846)
     S.today = me.today || BD.bizToday();
     S.ownList = S.can.week === true && S.can.pick_owner !== true;
     show("ct-note", false);
@@ -1213,11 +1136,10 @@
     S.q = (BD.qs("q") || "").trim();
     S.page = BD.pageParam(BD.qs("page"));
     if (BD.qs("tab") === "maintenance") S.tab = "maintenance";
-    // ?filter=dupes opens the Possible duplicates view, for whoever has that chip; nothing else is read.
-    if (S.tab === "bd" && BD.qs("filter") === "dupes" && chipOf("dupes")) S.chip = "dupes";
     var company = BD.qs("company");
     wire();
-    return Promise.all([loadLists(), loadExtras(), loadDupes()]).then(function () {
+    return Promise.all([loadLists(), loadExtras()]).then(function () {
+      sayDeleted();
       var target = company ? openCompany(company) : null;
       if (S.q) {
         return search(S.q).then(function () {

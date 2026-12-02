@@ -27,6 +27,10 @@ from BD's own migrations 001 to 004) to schema bd (the tool's 001 to 005). The t
 BD's four files placed in schema bd, so every table keeps its name and every column its name and type.
 What differs, and why bd_carry exists (below): only schema bd has companies.merged_into, merged_at and
 merged_by and the table account_pairs_kept (005, #811). The old app has no column the tool lacks.
+companies.start_week (011, #866) is tool-only too and is not carried: a rollback loses the start
+weeks (null on every account copied forward), which only means those accounts fall due as before.
+So are companies.starred_by and starred_at (012, #860): a rollback loses the stars (the old app has
+none), which only means those accounts are scored again like any other.
 Generated columns (contacts.email_lower and phone_e164, interactions.counts_as_touch) are never
 written: the database fills them. The old migrations table (public.schema_migrations) is never copied,
 and bd.schema_migrations is never written.
@@ -70,8 +74,8 @@ a self-reference (contacts.duplicate_of) set once every contact is in, the seque
 when the proof holds does it read the one-time list of likely duplicate BD accounts (in the same
 transaction), write the cut-over record (PATH, a new file: the source's per-table counts and checksums
 and the time, names and numbers only) and commit. Then it prints the list for Hanz, by the Likely
-duplicate accounts rule (bd/account_pairs_service.py, the pairs the Contacts page's Possible duplicates
-filter shows), as account ids, names and the kind of hint. Nothing is merged.
+duplicate accounts rule (bd/account_pairs_service.py, the pairs BD's Admin page shows in "Same account?"),
+as account ids, names and the kind of hint. Nothing is merged.
 When the commit fails, the record is deleted only when the server clearly refused it; when the
 connection dropped during the commit, the commit may have landed, so the record stays and the command
 exits 6 (run check: "bd.<table> holds rows" means the copy is in).
@@ -194,7 +198,8 @@ MAP: tuple = (
     Table("companies", "companies", (
         ("id", BIGINT), ("name", TEXT), ("normalized_name", TEXT), ("city", TEXT), ("industry", TEXT),
         ("created_at", TS)),
-        tool_only=(("merged_into", BIGINT), ("merged_at", TS), ("merged_by", BIGINT))),
+        tool_only=(("merged_into", BIGINT), ("merged_at", TS), ("merged_by", BIGINT), ("start_week", DATE),
+                   ("starred_by", BIGINT), ("starred_at", TS))),
     Table("contacts", "contacts", (
         ("id", BIGINT), ("company_id", BIGINT), ("name", TEXT), ("title", TEXT), ("email", TEXT),
         ("phone", TEXT), ("city", TEXT), ("industry", TEXT), ("lead_source", TEXT), ("stage", TEXT),
@@ -253,11 +258,25 @@ MAP: tuple = (
         ("possible_duplicates", INT), ("errors", JSONB))),
 )
 
-# Tables only schema bd has (#811). Never copied forward; checked for rows like every other table.
+# Tables only schema bd has (#811, #846). Never copied forward; checked for rows like every other table.
+# The Call recorder's keys and Call clicks (007, #846; the key's computer name, 009, #852) and the call
+# summary's attempts (008, #848) have no place in the old app: a rollback leaves them in schema bd,
+# where the next forward copy's preflight names them like any table holding rows.
 TOOL_ONLY_TABLES: tuple = (
     Table("", "account_pairs_kept", (
         ("account_a", BIGINT), ("account_b", BIGINT), ("decided_by", BIGINT), ("decided_at", TS)),
         key=("account_a", "account_b"), identity=False),
+    Table("", "recorder_keys", (
+        ("id", BIGINT), ("user_id", BIGINT), ("label", TEXT), ("key_hash", TEXT), ("hint", TEXT),
+        ("created_by", BIGINT), ("created_at", TS), ("last_seen_at", TS), ("turned_off_at", TS),
+        ("turned_off_by", BIGINT), ("computer_name", TEXT)), identity=False),
+    Table("", "call_intents", (
+        ("id", BIGINT), ("user_id", BIGINT), ("contact_id", BIGINT), ("phone", TEXT), ("created_at", TS),
+        ("used_at", TS), ("recorder_call_id", TEXT), ("interaction_id", BIGINT), ("merged_at", TS)),
+          identity=False),
+    Table("", "call_summary_runs", (
+        ("interaction_id", BIGINT), ("attempts", INT), ("next_at", TS), ("last_error", TEXT), ("done_at", TS),
+        ("updated_at", TS)), key=("interaction_id",), identity=False),
 )
 
 # bd_carry in the OLD database (see BD_CARRY): the BD-only state a reverse copy saves for the next

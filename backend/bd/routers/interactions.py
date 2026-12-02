@@ -10,8 +10,13 @@ Who:
     GET    any signed-in role
     POST   salesperson, admin; an assistant may log notes only ("Assistants can add notes only.")
     PATCH  the user who logged it, or an admin ("Only the person who logged this can change it.");
-           an assistant cannot turn her note into another kind
+           an assistant cannot turn her note into another kind. `direction` is "I sent it" (out)
+           or "They sent it" (in) for an email or text (#867); on any other kind it is left off
     DELETE admin
+
+One Call click, one call (#846): a call the person logs from the after-a-call sheet after the Call
+recorder already filed that call is the recorded call, changed (recorder.join_own_log), not a second
+row. The answer has the same shape either way.
 """
 from __future__ import annotations
 
@@ -21,6 +26,7 @@ from fastapi import Body, Depends
 
 from .. import auth, bizdate, db, errors, events, paging, serialize, web
 from .. import interactions_service as svc
+from .. import recorder
 
 router = web.make_router()
 
@@ -130,9 +136,12 @@ def log_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth.c
         summary = _text(body.get("summary"), "summary", svc.SUMMARY_MAX, "")
         transcript = _text(body.get("transcript"), "transcript", svc.TRANSCRIPT_MAX, None)
         direction = _direction(body.get("direction"))
-        out = svc.log_interaction(conn, cid, user, kind=kind, outcome=outcome, occurred_at=at,
-                                  direction=direction, duration_s=duration, summary=summary,
-                                  transcript=transcript)
+        out = recorder.join_own_log(conn, cid, user, kind=kind, outcome=outcome, occurred_at=at,
+                                    direction=direction, summary=summary)
+        if out is None:
+            out = svc.log_interaction(conn, cid, user, kind=kind, outcome=outcome, occurred_at=at,
+                                      direction=direction, duration_s=duration, summary=summary,
+                                      transcript=transcript)
         crow = svc.recompute_contact(conn, cid)
     t = out["task"]
     return {
@@ -163,6 +172,8 @@ def patch_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth
             if user.get("role") == "assistant" and kind != "note":
                 raise errors.forbidden(ASSISTANT_NOTES_ONLY)
             changes["kind"], changes["outcome"] = kind, outcome
+        if "direction" in body:
+            changes["direction"] = _direction(body["direction"])
         if "occurred_at" in body:
             changes["occurred_at"] = _occurred_at(body["occurred_at"])
         if "duration_s" in body:

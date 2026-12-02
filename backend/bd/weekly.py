@@ -3,7 +3,8 @@ Friday run is due. Ported from BD's weekly.py (#807) with package-relative impor
 imported where it is used (the app imports this module at start-up, and imports open nothing);
 the rules are unchanged. BD's Phase 1 mock was the reference:
 
-    BDCore.taskKind / rankContacts / pickWeekly / pickNext / toTask   frontend/bd/js/bd-core.js
+    BDCore.taskKind / rankContacts / bdSplit / pickWeekly / pickNext / toTask / tieHash / tieKey
+                                                                      frontend/bd/js/bd-core.js
     api.js runWeekly (the Friday batch + rollover), tenMore, addBatch (BD's mock, retired in #806)
 
 "api.js X" below names a function of BD's retired mock, frontend/js/api.js in the BD repository; it
@@ -16,15 +17,20 @@ NOT AI. Nothing here calls the model; the score is the rule table in priority.py
 
 PURE RULES (no database)
     task_kind(contact) -> "maintenance" | "new" | "followup"
-    rank_contacts(contacts, facts_by_id, today) -> [Pick]     best first, excluded ones left out
-    rank_companies(contacts, facts_by_id, companies, today, busy=()) -> [Pick]   one per company (#828)
+    rank_contacts(contacts, facts_by_id, today, week_start=None, owner=None, starred=()) -> [Pick]
+                                                              best first, excluded ones left out
+    rank_companies(contacts, facts_by_id, companies, today, busy=(), week_start=None, owner=None,
+                   starred=())                                -> [Pick]   one per company (#828)
     members(company picks) -> [Pick]                          the people who get the tasks
-    pick_weekly(ranked, n_new=5, n_follow=5) -> [Pick]        the Friday split
-    pick_next(ranked, n=10) -> [Pick]                         "Give Me 10 More"
+    pick_weekly(ranked, n_new=5, n_follow=5) -> [Pick]        the week: at most 10 rows (#859)
+    bd_split(room, want_new, want_follow) -> (new, follow)    how the BD room is shared
+    pick_next(ranked, n=10) -> [Pick]                         "Give Me 10 More" (never maintenance,
+                                                              never a starred company)
     should_run(now, last_run_week, run_day="friday", run_hour=16, enabled=True) -> date | None
     facts_from_ids(ids) -> {id: {"has_open_task": True}}
+    tie_hash(text) -> int, tie_key(week_start, owner, contact) -> int   the random tie-break (below)
 
-    Pick = {"contact_id", "contact", "kind", "score", "reason", "reasons"}   (BDCore toTask)
+    Pick = {"contact_id", "contact", "kind", "score", "reason", "reasons", "starred"}   (BDCore toTask)
     company Pick = a Pick of the company's person suggested first, plus "company_id" and "members"
                    (the Picks that become its tasks: that one person, or every due maintenance person)
 
@@ -36,37 +42,79 @@ of the ranking), with the company's kind ("new" only when nobody there has had a
 company_facts.company_kind) and its chip worded for the company (company_facts.reason_words). A company with a due
 maintenance person is a maintenance row: every due person there gets their own pinned task (the
 cycle is still per person) and the company takes no BD slot. pick_weekly and pick_next then work on
-these company picks unchanged, so the 5 + 5 split and "the next 10" count companies. The per-person
-rules (rank_contacts, pick_weekly, pick_next) are BDCore's and stay checked against bd-core.js.
+these company picks unchanged, so the cap of 10, the 3 maintenance and "the next 10" count companies.
+The per-person rules (rank_contacts, pick_weekly, pick_next) are BDCore's and stay checked against
+bd-core.js.
 
-THE ORDER (rankContacts), two tiers that never mix:
+THE ORDER (rankContacts), three tiers that never mix:
+    0. STARRED ACCOUNTS (#860, GLOSSARY.md "Starred account"): a person at a company in `starred` (the
+       owner's stars, companies.starred_by, migration 012). The star overrides the score, the 3-day
+       rest and the maintenance due clock: such a person is excluded only when archived or already on
+       the list being built (priority.py exclusions 1 and 2: never a company twice). Their kind is a BD
+       kind ("new" while they never had a live talk, else "followup"), never "maintenance", even at a
+       maintenance account: a starred row is done as a BD row is (a call, voicemail, meeting or hosted
+       event), and it takes none of the 3 maintenance slots. Their reasons start with "Starred
+       account". Score descending, then the week's tie key, then contact id.
     1. DUE MAINTENANCE (kind "maintenance": a maintenance contact whose follow-up is due, the
-       contacts_summary maintenance_due), most overdue first: maintenance_due_date ascending, a
-       contact never followed up (no date) before any date, then contact id ascending. A
+       contacts_summary maintenance_due), most overdue first: a contact never followed up
+       (last_followup_at null) before anyone followed up, as before the Start week (#857, #866);
+       then maintenance_due_date ascending (never followed up: no start week, so no date, before
+       the earlier start week), then contact id ascending. A
        maintenance contact that is NOT due is excluded (priority.py exclusion 4): it is on a list
        only when due, in the Friday build and in Give Me 10 More alike.
-    2. EVERYONE ELSE (business development), score descending, then contact id ascending.
-That is a total order (ids are unique), so it is deterministic. pick_weekly puts EVERY due
-maintenance contact first, then takes, from the BD contacts only, the best `n_new` "new" and the
-best `n_follow` "followup"; when one side is short the OTHER side fills the gap (new first, then
-follow-ups, as the mock does), so the BD part reaches n_new + n_follow whenever enough people are
-left. The BD picks are re-sorted by score and id. The batch is maintenance + BD (more than 10 due
-maintenance contacts simply make it longer), and that is the order its rows are inserted (task ids
-ascend: maintenance first, then BD best first). A maintenance task's score is the normal priority
-score and its reasons start with why it is due (priority.maintenance_due_reason).
+    2. EVERYONE ELSE (business development), score descending, then THE WEEK'S RANDOM TIE KEY
+       ascending, then contact id ascending.
+That is a total order (ids are unique), so it is deterministic.
+
+RANDOM AMONG TIES (Hanz, 2026-12-02). Equal scores used to go by contact id, and an A-Z import gave
+nearly everyone the same score, so every week filled from the top of the alphabet. Now equal scores
+go by tie_key(week_start, owner, contact): FNV-1a 32-bit over the UTF-8 bytes of
+"<week_start ISO>:<owner id>:co:<company id>" ("...:p:<contact id>" for a contact with no company, so
+company 5000 and contact 5000 never share a key), then murmur3's final mix, as an unsigned integer.
+The week must be a date or exactly "YYYY-MM-DD" (bizdate.parse_date), never a timestamp. A higher score
+still always comes first (promised calls, overdue follow-ups and the scores are unchanged). The key
+is fixed for one salesperson's week, so the Friday build (made the Friday before, for that week), a
+forced re-run, Give Me 10 More and a reload all agree, and the next week is a new shuffle. Keyed on
+the company, people tied at one company stay together, the lower id first, and the company picks
+come in the week's company order. The builds pass the week they build for and the owner; a pure
+call without them uses `today`'s week and no owner. bd-core.js (tieHash / tieKey) computes the same
+numbers (the tests pin them). The due maintenance tier is untouched.
+
+THE WEEK HOLDS AT MOST 10 ROWS (#859, Hanz 2026-12-02). pick_weekly makes, in order:
+    0. every starred pick (#860), best first (the server keeps a salesperson to 5 stars; the rule
+       still never goes past the cap). They count against the 10 but are no maintenance slot.
+    1. up to MAX_MAINTENANCE (3) due maintenance picks, the first of the ranking's maintenance tier
+       (most overdue first, never followed up first). The ones beyond 3 are not picked: next week
+       they are still due and still first in the same order, so they come then.
+    2. BD for the room left (n_new + n_follow, which the settings keep at 10, minus the stars and the
+       maintenance),
+       shared by bd_split in the proportion n_new : n_follow with the new side rounded up: with the
+       default 5 : 5, as even as the room allows, new taking the odd slot (6 due -> 3 + 4 new + 3
+       follow-ups; 2 due -> 2 + 4 + 4; 12 due -> 3 + 4 + 3). When one side is short the OTHER side
+       fills the gap (new first, then follow-ups, as the mock does), so the week reaches 10 whenever
+       enough people are left; with too few it is simply shorter.
+The BD picks keep the ranking's order (best first, equal scores by the tie key). That is the order a
+batch's rows are inserted (task ids ascend: maintenance first, then BD best first). The Friday worker
+(run_due) and an admin's run (build_batch, forced or not) build by these same rules, with the
+owner's stars (load_stars). pick_next ("Give Me 10 More") never adds a maintenance follow-up nor a
+starred company: ten_more ranks WITH the owner's stars too, so a starred company is a starred pick
+there and pick_next drops it. One already on the week is busy anyway, and one starred mid-week waits
+for the next Friday list as Hanz decided (2026-12-02: a star added mid-week does not reshuffle this
+week's 10; GLOSSARY.md "Give Me 10 More"). A maintenance task's score is the normal
+priority score and its reasons start with why it is due (priority.maintenance_due_reason).
 
 DATABASE (psycopg 3 connection with dict rows; every build runs in ONE transaction of its own, a
 savepoint when the caller already has one; run_due builds each owner in its own, see there)
     load_owned(conn, owner, today) -> [contacts_summary row]   the owner's contacts, not archived
     load_facts(conn, owner, week_start, any_status) -> facts_by_id   ONE query per batch
     load_busy(conn, owner, week_start, any_status) -> (facts_by_id, company ids)   the same, with companies
-    rank_owned(conn, owner, day, week_start, any_status) -> [company Pick]   what the builds rank
+    load_stars(conn, owner) -> [company id]                    the owner's Starred accounts (#860)
+    rank_owned(conn, owner, day, week_start, any_status, stars=False) -> [company Pick]   what the builds rank
     rank(conn, owner, today, facts_by_id=None) -> [Pick]
     build_batch(conn, owner, today, kind="friday", week_start=None, force=False, settings=None)
     ten_more(conn, owner, today, n=10)
     last_friday_week(conn, owner, up_to=None) -> date | None
     lock_lists(conn, contact_ids, today, task_ids=()) -> [owner id]   another writer of these lists
-    pin_due_maintenance(conn, contact_ids, today) -> (task ids, batch ids)   a company made maintenance
     run_due(conn, now=None, commit=False, failed=None) -> [result]   what the worker calls
 
 WHOSE WEEK (the routes' owner rules: This Week's routes and the admin's run share them)
@@ -77,7 +125,9 @@ WHOSE WEEK (the routes' owner rules: This Week's routes and the admin's run shar
 `owner` is a users row/dict with "id", or a bare id. `today` is a Central date (or "YYYY-MM-DD").
 contacts_summary derives last_live_at, attempts_since_live ... as of the SQL bd_today(); when
 `today` is not the connection's business date, these functions set it for their own transaction
-only (set_config(..., true)) and put it back.
+only (set_config(..., true)) and put it back. A Friday build also sets bd.list_week, the Monday of
+the list it builds, for its own transaction: an account's Start week (#866) has come when it is that
+week or earlier (contacts_summary.maintenance_due, migration 011), so the list of the start week takes it.
 
 THE FACTS (priority.py's second argument), loaded by load_facts in one query:
     Friday batch      has_open_task = the contact has an OPEN task in the TARGET week (any batch:
@@ -122,6 +172,12 @@ RUN_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", 
 ALLOWED_RUN_DAYS = ("friday", "saturday", "sunday")
 DEFAULT_NEW = 5
 DEFAULT_FOLLOW = 5
+MAX_MAINTENANCE = 3       # due maintenance rows a week holds at most (#859); BDCore.MAX_MAINTENANCE
+STARRED_REASON = "Starred account"     # the first reason of a starred pick (#860); BDCore.STARRED_REASON
+# The exclusions a star overrides (priority.py's own constants, so a reworded reason cannot silently
+# stop a star): the 3-day rest and the maintenance due clock. Archived and "already in this week's
+# list" still hold: a company is never on the list twice.
+STAR_OVERRIDES = (priority.TRIED_RECENTLY, priority.NOT_DUE_YET)
 DEFAULT_RUN_DAY = "friday"
 DEFAULT_RUN_HOUR = 16
 TEN_MORE_COUNT = 10
@@ -168,45 +224,120 @@ def _facts_for(facts_by_id: Any, cid: Any) -> dict:
     return f
 
 
-def _rank_key(r: dict) -> tuple:
-    """BDCore.rankOrder: due maintenance first (earliest follow-up date first, "" = never followed
-    up before any date, then id), then the rest by score descending and id."""
+_FNV_OFFSET = 0x811C9DC5
+_FNV_PRIME = 0x01000193
+_U32 = 0xFFFFFFFF
+
+
+def tie_hash(text: Any) -> int:
+    """BDCore.tieHash: FNV-1a 32-bit over the UTF-8 bytes of `text`, then murmur3's final mix
+    (fmix32: without it, ids that differ in their last digit land next to each other), as an
+    unsigned 32-bit integer. Exactly reproducible; bd-core.js gives the same number."""
+    h = _FNV_OFFSET
+    for b in str(text).encode("utf-8"):
+        h = ((h ^ b) * _FNV_PRIME) & _U32
+    h ^= h >> 16
+    h = (h * 0x85EBCA6B) & _U32
+    h ^= h >> 13
+    h = (h * 0xC2B2AE35) & _U32
+    return h ^ (h >> 16)
+
+
+def tie_key(week_start: Any, owner: Any, contact: Any) -> int:
+    """BDCore.tieKey: where a BD contact goes among equal scores (Hanz, 2026-12-02: random among
+    ties), tie_hash("<week_start ISO>:<owner id>:<item>"). The item is "co:<company id>" (so people
+    tied at one company stay together, lower id first), else "p:<contact id>" for a contact with no
+    company; the prefixes keep company 5000 and contact 5000 apart. `week_start` is a date or exactly
+    "YYYY-MM-DD" (bizdate.parse_date: anything else, a timestamp included, is a ValueError), `owner` a
+    users row, an id or None (""), `contact` a contacts row (a dict with "company_id" and/or "id")."""
+    week = bizdate.parse_date(week_start).isoformat()
+    who = "" if owner is None else str(_owner_id(owner))
+    co = (contact or {}).get("company_id")
+    item = "co:%s" % co if co is not None else "p:%s" % contact["id"]
+    return tie_hash("%s:%s:%s" % (week, who, item))
+
+
+def _rank_key(r: dict, week_start: Any, owner: Any) -> tuple:
+    """BDCore.rankOrder: starred picks first (#860: score descending, the week's tie key, id), then due
+    maintenance (never followed up before anyone followed up, whatever the start week; then the
+    earliest follow-up date, "" = no date before any date, then id), then the rest by score
+    descending, the week's tie key, and id."""
+    if r.get("starred"):
+        return (0, -r["score"], tie_key(week_start, owner, r["contact"]), "", r["contact_id"])
     if r["kind"] == "maintenance":
         due = priority._text(r["contact"].get("maintenance_due_date"))
-        return (0, str(due) if priority._truthy(due) else "", r["contact_id"])
-    return (1, -r["score"], r["contact_id"])
+        followed = 1 if priority._truthy(r["contact"].get("last_followup_at")) else 0
+        return (1, followed, 0, str(due) if priority._truthy(due) else "", r["contact_id"])
+    return (2, -r["score"], tie_key(week_start, owner, r["contact"]), "", r["contact_id"])
 
 
-def rank_contacts(contacts: Any, facts_by_id: Any, today: Any) -> list:
+def _starred(contact: Any, starred: Any) -> bool:
+    """Is this person at one of the `starred` companies (#860)? A person with no company never is."""
+    co = (contact or {}).get("company_id")
+    return co is not None and co in starred
+
+
+def rank_contacts(contacts: Any, facts_by_id: Any, today: Any, week_start: Any = None, owner: Any = None,
+                  starred: Any = ()) -> list:
     """BDCore.rankContacts over contacts whose derived fields are already as of `today`: every
-    contact that may be suggested, scored, in list order: due maintenance first (most overdue
-    first), then everyone else by score, best first (ties: lower id first). A maintenance contact
-    that is not due is left out; a due one's reasons start with why it is due."""
+    contact that may be suggested, scored, in list order: the people at the `starred` companies first
+    (#860: whatever their score, 3-day rest or due clock; a BD kind; "Starred account" first in their
+    reasons), then due maintenance (most overdue first), then everyone else by score, best first
+    (equal scores: the tie key of `week_start`, `owner` and the company, then the lower id; no
+    week_start: `today`'s week). A maintenance contact that is not due and not starred is left out; a
+    due one's reasons start with why it is due."""
+    week = bizdate.week_start(_day(today)) if week_start is None else week_start
+    stars = set(starred or ())
     out = []
     for c in contacts or []:
         cid = c["id"]
         s = priority.score(c, _facts_for(facts_by_id, cid), today)
-        if s["excluded"]:
+        star = _starred(c, stars)
+        if s["excluded"] and not (star and s["exclude_reason"] in STAR_OVERRIDES):
             continue
-        kind = task_kind(c)
         reasons = s["reasons"]
-        if kind == "maintenance":
-            reasons = [priority.maintenance_due_reason(c, today)] + reasons
+        if star:
+            kind = "followup" if priority._truthy(c.get("last_live_at")) else "new"
+            reasons = [STARRED_REASON] + reasons
+        else:
+            kind = task_kind(c)
+            if kind == "maintenance":
+                reasons = [priority.maintenance_due_reason(c, today)] + reasons
         out.append({"contact_id": cid, "contact": c, "kind": kind, "score": s["score"],
-                    "reason": priority.reason_text(reasons), "reasons": reasons})
-    out.sort(key=_rank_key)
+                    "reason": priority.reason_text(reasons), "reasons": reasons, "starred": star})
+    out.sort(key=lambda r: _rank_key(r, week, owner))
     return out
 
 
+def bd_split(room: int, want_new: int, want_follow: int) -> tuple:
+    """BDCore.bdSplit: how the `room` BD rows a week has left are shared between new and follow-up,
+    in the proportion of the settings' want_new : want_follow, the new side rounded up (with the
+    default 5 : 5 that is half each, new taking the odd one). Returns (new, follow-up)."""
+    total = want_new + want_follow
+    if room <= 0 or total <= 0:
+        return 0, 0
+    new = (room * want_new + total - 1) // total
+    return new, room - new
+
+
 def pick_weekly(ranked: list[dict], n_new: Any = None, n_follow: Any = None) -> list:
-    """BDCore.pickWeekly on an already ranked list: every due maintenance contact first (as
-    ranked), then n_new "new" + n_follow "followup" BD contacts, the short side filled from the
-    other (new first), best first. The split is about the BD contacts only."""
+    """BDCore.pickWeekly on an already ranked list: THE WEEK, at most n_new + n_follow rows (10).
+    First every starred pick (#860), as ranked (best first), up to the cap. Then the first
+    MAX_MAINTENANCE due maintenance picks as ranked (most overdue first; the rest wait for a later
+    week, still first in the same order), then BD for the room left, shared by bd_split (5 : 5 by
+    default, new taking the odd slot), the short side filled from the other (new first), best first
+    (equal scores in the ranking's order: the week's tie key). The ranking is already best first,
+    so the picks are taken from it in its own order: the first take_new "new" and the first
+    take_follow "followup" that are not stars."""
     want_new = DEFAULT_NEW if n_new is None else int(n_new)
     want_follow = DEFAULT_FOLLOW if n_follow is None else int(n_follow)
-    pinned = [r for r in ranked if r["kind"] == "maintenance"]
-    news = [r for r in ranked if r["kind"] == "new"]
-    follows = [r for r in ranked if r["kind"] == "followup"]
+    cap = max(want_new + want_follow, 0)
+    stars = [r for r in ranked if r.get("starred")][:cap]
+    rest = [r for r in ranked if not r.get("starred")]
+    pinned = [r for r in rest if r["kind"] == "maintenance"][:min(MAX_MAINTENANCE, cap - len(stars))]
+    want_new, want_follow = bd_split(cap - len(stars) - len(pinned), want_new, want_follow)
+    news = [r for r in rest if r["kind"] == "new"]
+    follows = [r for r in rest if r["kind"] == "followup"]
     take_new = min(want_new, len(news))
     take_follow = min(want_follow, len(follows))
     room = want_new + want_follow - take_new - take_follow
@@ -216,15 +347,22 @@ def pick_weekly(ranked: list[dict], n_new: Any = None, n_follow: Any = None) -> 
         room -= a
     if room > 0 and take_follow < len(follows):
         take_follow += min(room, len(follows) - take_follow)
-    picked = news[:take_new] + follows[:take_follow]
-    picked.sort(key=lambda r: (-r["score"], r["contact_id"]))
-    return pinned + picked
+    left = {"new": take_new, "followup": take_follow}
+    picked = []
+    for r in rest:
+        if left.get(r["kind"], 0) > 0:
+            left[r["kind"]] -= 1
+            picked.append(r)
+    return stars + pinned + picked
 
 
 def pick_next(ranked: list[dict], n: Any = None) -> list:
-    """BDCore.pickNext: the next n of the same ranking, whatever their kind (a maintenance contact
-    that came due mid-week heads the list as a maintenance task)."""
-    return list(ranked[:TEN_MORE_COUNT if n is None else int(n)])
+    """BDCore.pickNext: "Give Me 10 More", the next n BD picks of the same ranking. It never adds a
+    maintenance follow-up (#859): those come only through the week's own build, at most
+    MAX_MAINTENANCE a week, so one the cap held back waits for a later week. Nor a starred pick
+    (#860): stars come only through the week's own build."""
+    return [r for r in ranked if r["kind"] != "maintenance" and not r.get("starred")][
+        :TEN_MORE_COUNT if n is None else int(n)]
 
 
 def _company_key(c: Any) -> Any:
@@ -233,28 +371,44 @@ def _company_key(c: Any) -> Any:
     return co if co is not None else ("contact", c["id"])
 
 
-def rank_companies(contacts: Any, facts_by_id: Any, companies: Any, today: Any, busy: Any = ()) -> list:
-    """The company picks (#828), best first, as rank_contacts orders people: due maintenance companies
-    first (in the order of their most overdue person), then the BD companies by their best person's
-    score, then that person's id. `companies` is company_facts.load's {company_id: Facts} (a company
-    missing from it is scored on its people's own facts and takes its best person's kind); `busy` the
-    ids of companies already on the list being built (every BD person there is left out)."""
+def rank_companies(contacts: Any, facts_by_id: Any, companies: Any, today: Any, busy: Any = (),
+                   week_start: Any = None, owner: Any = None, starred: Any = ()) -> list:
+    """The company picks (#828), best first, as rank_contacts orders people: the `starred` companies
+    first (#860: each once, with its best person, whatever their score, rest or due clock; never also a
+    maintenance or BD pick), then due maintenance companies (in the order of their most overdue
+    person), then the BD companies by their best person's score, then the tie key of (`week_start`,
+    `owner`, the company), then that person's id. `companies` is company_facts.load's
+    {company_id: Facts} (a company missing from it is scored on its people's own facts and takes its
+    best person's kind); `busy` the ids of companies already on the list being built (every BD person
+    there is left out, and a starred company there whole)."""
     companies = companies or {}
     busy = set(busy or ())
+    stars = set(starred or ())
     facts: dict = {}
     for c in contacts or []:
         key = _company_key(c)
         f = company_facts.score_facts(companies.get(key), task_kind(c))
         own = _facts_for(facts_by_id, c["id"])
-        if task_kind(c) != "maintenance" and key in busy:
+        if (task_kind(c) != "maintenance" or key in stars) and key in busy:
             own["has_open_task"] = True
         f.update(own)
         facts[c["id"]] = f
     out: list = []
     groups: dict = {}
-    ranked = rank_contacts(contacts, facts, today)
+    ranked = rank_contacts(contacts, facts, today, week_start, owner, stars)
+    for r in ranked:                         # the starred companies: each once, its best person
+        if not r["starred"]:
+            continue
+        key = _company_key(r["contact"])
+        if key in groups:
+            continue
+        kind = company_facts.company_kind(companies[key]) if key in companies else r["kind"]
+        reasons = company_facts.reason_words(r["reasons"], r["contact"], companies.get(key))
+        best = dict(r, kind=kind, reasons=reasons, reason=priority.reason_text(reasons))
+        groups[key] = dict(best, company_id=key, members=[best])
+        out.append(groups[key])
     for r in ranked:                         # the due maintenance people: every one, grouped
-        if r["kind"] != "maintenance":
+        if r["starred"] or r["kind"] != "maintenance":
             continue
         key = _company_key(r["contact"])
         if key in groups:
@@ -264,7 +418,7 @@ def rank_companies(contacts: Any, facts_by_id: Any, companies: Any, today: Any, 
         out.append(groups[key])
     for r in ranked:                         # then each other company once: its best person
         key = _company_key(r["contact"])
-        if r["kind"] == "maintenance" or key in groups:
+        if r["starred"] or r["kind"] == "maintenance" or key in groups:
             continue
         kind = company_facts.company_kind(companies[key]) if key in companies else r["kind"]
         reasons = company_facts.reason_words(r["reasons"], r["contact"], companies.get(key))
@@ -341,16 +495,33 @@ def _day(today: Any) -> _dt.date:
 
 
 @contextlib.contextmanager
-def _transaction(conn: Any, today: _dt.date) -> Iterator[None]:
-    """One transaction (a savepoint inside the caller's) in which bd_today() is `today`."""
+def _transaction(conn: Any, today: Any, list_week: Any = None) -> Iterator[None]:
+    """One transaction (a savepoint inside the caller's) in which bd_today() is `today` (None: left
+    as it is) and, when given, bd_list_week() is `list_week`: the Monday of the list being built or
+    read, so an account whose Start week (#866) is that week is due on it (migration 011)."""
     with conn.transaction():
-        row = conn.execute("select bd_today() as d, current_setting('bd.today', true) as raw").fetchone()
-        moved = row["d"] != today
+        row = conn.execute("select bd_today() as d, current_setting('bd.today', true) as raw,"
+                           " current_setting('bd.list_week', true) as week").fetchone()
+        moved = today is not None and row["d"] != today
         if moved:
             conn.execute("select set_config('bd.today', %s, true)", (today.isoformat(),))
+        if list_week is not None:
+            conn.execute("select set_config('bd.list_week', %s, true)", (bizdate.parse_date(list_week).isoformat(),))
         yield
         if moved:
             conn.execute("select set_config('bd.today', %s, true)", (row["raw"] or "",))
+        if list_week is not None:
+            conn.execute("select set_config('bd.list_week', %s, true)", (row["week"] or "",))
+
+
+def due_on_list(conn: Any, contact_ids: Any, week_start: Any) -> bool:
+    """Is anyone of `contact_ids` maintenance-due ON the list of the week starting `week_start`:
+    contacts_summary.maintenance_due read with bd_list_week() set to that Monday (#866). From the
+    Friday build to Sunday, next week's list is already made, and a person whose account's Start
+    week is next week is due on it though not on this week's. The business date is unchanged."""
+    with _transaction(conn, None, week_start):
+        return conn.execute("select 1 from contacts_summary where id = any(%s) and maintenance_due limit 1",
+                            (list(contact_ids),)).fetchone() is not None
 
 
 def _lock_owner(conn: Any, owner_id: Any) -> None:
@@ -404,21 +575,34 @@ def load_busy(conn: Any, owner: Any, week_start: Any, any_status: bool) -> tuple
     return facts_from_ids(r["contact_id"] for r in rows), {r["company_id"] for r in rows}
 
 
-def rank_owned(conn: Any, owner: Any, day: _dt.date, week_start: Any, any_status: bool) -> list:
+def load_stars(conn: Any, owner: Any) -> list:
+    """The ids of the owner's Starred accounts (#860): the companies they starred (companies.starred_by,
+    migration 012) that are not merged into another. One whose people the owner does not own (or has
+    archived) gives no pick: rank_companies sees only the owner's people."""
+    return [r["id"] for r in conn.execute(
+        "select id from companies where starred_by = %s and merged_into is null order by id",
+        (_owner_id(owner),)).fetchall()]
+
+
+def rank_owned(conn: Any, owner: Any, day: _dt.date, week_start: Any, any_status: bool, stars: bool = False) -> list:
     """rank_companies over the owner's people as of `day` (call inside _transaction), with the facts
-    of the list for the week starting `week_start` (load_busy) and their companies' facts."""
+    of the list for the week starting `week_start` (load_busy) and their companies' facts. Ties go
+    by that week's and owner's tie key, so every build of one week agrees. With `stars` the owner's
+    Starred accounts (load_stars) are starred picks, first: the Friday build takes them, Give Me 10
+    More (pick_next) leaves them out."""
     people = load_owned(conn, owner, day)
     facts, busy = load_busy(conn, owner, week_start, any_status)
     companies = company_facts.load(conn, {p["company_id"] for p in people})
-    return rank_companies(people, facts, companies, day, busy)
+    starred = load_stars(conn, owner) if stars else ()
+    return rank_companies(people, facts, companies, day, busy, week_start, owner, starred)
 
 
 def rank(conn: Any, owner: Any, today: Any, facts_by_id: Any = None) -> list:
-    """rank_contacts over the owner's contacts as of `today`."""
+    """rank_contacts over the owner's contacts as of `today` (ties: `today`'s week, this owner)."""
     day = _day(today)
     with _transaction(conn, day):
         rows = load_owned(conn, owner, day)
-    return rank_contacts(rows, facts_by_id, day)
+    return rank_contacts(rows, facts_by_id, day, bizdate.week_start(day), owner)
 
 
 def _insert_tasks(conn: Any, batch_id: Any, picks: list[dict]) -> list:
@@ -469,9 +653,12 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
     friday: for the week starting `week_start` (default: the Monday after `today`'s week), scored
     as of `today`. Raises BatchExists when that week already has a live Friday batch, unless
     `force` (then that batch is marked replaced, and the open tasks of every Friday batch of
-    that week, replaced earlier or not, are snoozed). The rollover runs first, then every due
-    maintenance contact of the owner gets a task, then the BD split from settings.weekly
-    (new_count / followup_count) is made over the BD companies, one person each (rank_companies). A
+    that week, replaced earlier or not, are snoozed). The rollover runs first, then the week is
+    picked by pick_weekly over the owner's company picks (rank_companies): at most 10 rows, the
+    owner's Starred accounts first (#860, one person each), up to 3 due maintenance companies (a task
+    for each due person there), then the BD companies, one person each, shared by settings.weekly
+    (new_count / followup_count). The stars are read when the batch is built, so a star added
+    mid-week counts from the next Friday list (or a forced re-run). A
     batch with no tasks is still created when nobody is left (tasks_created 0), as the mock does.
 
     Returns {"batch": BATCH_SELECT row (serialize.task_batch makes the TaskBatch), "picks": [Pick]
@@ -486,7 +673,7 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
     ws = bizdate.add_days(bizdate.week_start(day), 7) if week_start is None else bizdate.parse_date(week_start)
     if ws.weekday() != 0:
         raise ValueError("week_start must be a Monday")
-    with _transaction(conn, day):
+    with _transaction(conn, day, ws):
         _lock_owner(conn, owner_id)
         if settings is None:
             settings = appsettings.load(conn)
@@ -506,7 +693,7 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
             {"ws": ws, "owner": owner_id, "all": [r["id"] for r in fridays]}).rowcount
         if old:
             conn.execute("update task_batches set replaced_at = bd_now() where id = any(%s)", (old,))
-        picks = members(pick_weekly(rank_owned(conn, owner_id, day, ws, any_status=False),
+        picks = members(pick_weekly(rank_owned(conn, owner_id, day, ws, any_status=False, stars=True),
                                     w["new_count"], w["followup_count"]))
         from psycopg.errors import UniqueViolation
 
@@ -520,8 +707,9 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
 
 
 def ten_more(conn: Any, owner: Any, today: Any, n: Any = TEN_MORE_COUNT) -> dict:
-    """"Give Me 10 More" (api.js tenMore): a ten_more batch for `today`'s week of the next `n`
-    COMPANIES of the ranking (due maintenance first, then by score; rank_companies), leaving out any
+    """"Give Me 10 More" (api.js tenMore): a ten_more batch for `today`'s week of the next `n` BD
+    COMPANIES of the ranking (by score, ties in this week's random order, the one the Friday build
+    used; rank_companies; never a due maintenance company, #859, nor a Starred account, #860), leaving out any
     company with someone on this week's lists in any state or still open on a later week's list (next
     week's Friday batch exists from Friday 16:00), and any company where anyone was tried in the last
     3 days. Raises NothingLeft when nobody is left. No rollover. Returns the build_batch shape."""
@@ -530,59 +718,11 @@ def ten_more(conn: Any, owner: Any, today: Any, n: Any = TEN_MORE_COUNT) -> dict
     ws = bizdate.week_start(day)
     with _transaction(conn, day):
         _lock_owner(conn, owner_id)
-        picks = members(pick_next(rank_owned(conn, owner_id, day, ws, any_status=True), n))
+        picks = members(pick_next(rank_owned(conn, owner_id, day, ws, any_status=True, stars=True), n))
         if not picks:
             raise NothingLeft(owner_id, ws)
         batch = _insert_batch(conn, owner_id, ws, "ten_more", picks)
     return {"batch": batch, "picks": picks, "tasks_created": len(picks), "snoozed": 0, "replaced": []}
-
-
-def pin_due_maintenance(conn: Any, contact_ids: Any, today: Any) -> tuple:
-    """The pinned maintenance follow-up, at once, for each of these people whose follow-up is due by
-    the Friday batch's own rules (rank_contacts), on their owner's list, when the owner is an active
-    salesperson (only a salesperson has a weekly list). A company made a maintenance account calls it
-    (bd/routers/accounts.py). Takes each owner's lock first.
-
-    The list is the one the owner works now: next week's once the Friday run has made its live Friday
-    list (the run has already closed this week's), else this week's. A pin goes on that week's live
-    Friday list when the person has no task there; otherwise (their BD call that just came off is on
-    it), or when there is no Friday list, on a small list of its own for that week: a "ten_more"
-    batch holding only pinned follow-ups, which are never part of the 10 (This Week shows the pin
-    under "Due now", not as "more to get ahead"). Returns (task ids, batch ids made)."""
-    day = _day(today)
-    rows = conn.execute(
-        "select cs.* from contacts_summary cs join users u on u.id = cs.owner_id where cs.id = any(%s)"
-        " and cs.archived_at is null and u.role = 'salesperson' and u.active order by cs.id",
-        (list(contact_ids),)).fetchall()
-    by_owner: dict = {}
-    for r in rows:
-        by_owner.setdefault(int(r["owner_id"]), []).append(r)
-    this_week = bizdate.week_start(day)
-    next_week = bizdate.add_days(this_week, 7)
-    pins, batches = [], []
-    for owner_id in sorted(by_owner):
-        _lock_owner(conn, owner_id)
-        ws = next_week if last_friday_week(conn, owner_id, up_to=next_week) == next_week else this_week
-        facts = load_facts(conn, owner_id, ws, any_status=False)
-        picks = [p for p in rank_contacts(by_owner[owner_id], facts, day) if p["kind"] == "maintenance"]
-        if not picks:
-            continue
-        friday = conn.execute("select id from task_batches where owner_id = %s and week_start = %s"
-                              " and kind = 'friday' and replaced_at is null order by id desc limit 1",
-                              (owner_id, ws)).fetchone()
-        on_friday: set = set()
-        if friday is not None:
-            on_friday = {r["contact_id"] for r in conn.execute(
-                "select contact_id from tasks where batch_id = %s", (friday["id"],)).fetchall()}
-        to_friday = [p for p in picks if friday is not None and p["contact_id"] not in on_friday]
-        own = [p for p in picks if p not in to_friday]
-        if to_friday:
-            pins += _insert_tasks(conn, friday["id"], to_friday)
-        if own:
-            batch = _new_batch(conn, owner_id, ws, "ten_more")
-            batches.append(batch)
-            pins += _insert_tasks(conn, batch, own)
-    return pins, batches
 
 
 def run_due(conn: Any, now: Any = None, commit: bool = False, failed: list | None = None) -> list:

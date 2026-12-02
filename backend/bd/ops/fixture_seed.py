@@ -40,11 +40,11 @@ MAINTENANCE_ONLY_ACCOUNT = 17
 # Every BD table, children before parents, so plain DELETEs never trip a foreign key.
 # bd.schema_migrations is never touched.
 APP_TABLES = ("events", "tasks", "task_batches", "followup_drafts", "ai_recommendations",
-              "integration_events", "unmatched_calls", "candidates", "interactions", "contacts",
-              "account_pairs_kept", "companies", "imports", "settings", "users")
+              "integration_events", "unmatched_calls", "candidates", "call_intents", "call_summary_runs", "interactions",
+              "contacts", "account_pairs_kept", "companies", "imports", "settings", "recorder_keys", "users")
 IDENTITY_TABLES = ("users", "companies", "contacts", "interactions", "task_batches", "tasks",
                    "ai_recommendations", "followup_drafts", "candidates", "unmatched_calls",
-                   "events", "imports")
+                   "events", "imports", "recorder_keys", "call_intents")
 JSON_COLUMNS = frozenset({"payload", "errors", "data", "value", "import_values"})
 
 
@@ -278,8 +278,12 @@ def _seed(conn: Any, people: list) -> dict:
         for dup, reason, cid in duplicates:
             cur.execute("update bd.contacts set duplicate_of = %s, duplicate_reason = %s where id = %s",
                         (dup, reason, cid))
+        # Only the tables the fixture fills: an empty one's sequence is already at its start, and a
+        # database at an older migration (tests/test_bd_account_merge_schema.py seeds one at 004) has no
+        # table a later migration adds.
         for table in IDENTITY_TABLES:
-            bump_sequence(cur, table)
+            if rows_by_table.get(table):
+                bump_sequence(cur, table)
         for email, name, role in people:
             cur.execute("insert into bd.users (email, name, role, active) values (%s, %s, %s, true)",
                         (email, name, role))

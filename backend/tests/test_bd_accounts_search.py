@@ -76,6 +76,16 @@ def test_a_phone_in_any_format(bd_seeded, bd_as_user, term):
     assert hits(search(bd_as_user(AVERY), term)) == [("bd", 16, False, [28])]
 
 
+def test_another_countrys_number_is_matched_whole_not_on_its_last_ten(bd_seeded, bd_as_user, bd_db):
+    """Lena gets a UK number (fictional drama range) and Ines a US one with the same last ten digits."""
+    bd_db.execute("update bd.contacts set phone = '+44 20 7946 0108' where id = 27")
+    bd_db.execute("update bd.contacts set phone = '207-946-0108' where id = 29")
+    assert hits(search(bd_as_user(AVERY), "+44 20 7946 0108")) == [("bd", 16, False, [27])]
+    assert hits(search(bd_as_user(AVERY), "+442079460108")) == [("bd", 16, False, [27])]
+    assert hits(search(bd_as_user(AVERY), "207-946-0108")) == [("bd", 16, False, [29])]
+    assert hits(search(bd_as_user(AVERY), "+1 207 946 0108")) == [("bd", 16, False, [29])]
+
+
 def test_a_phone_is_matched_on_its_last_ten_digits_only(bd_seeded, bd_as_user):
     assert search(bd_as_user(AVERY), "555-0108") == []
     assert search(bd_as_user(AVERY), "913-555-0199") == []

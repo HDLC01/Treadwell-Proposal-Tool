@@ -37,11 +37,13 @@ The rules worth knowing before changing anything here:
     integration events (`events`, added in #809 for its criterion; BD answered only the time) and
     the count of open unmatched calls. It never answers a key or a secret.
   * Attaching an unmatched call creates the interaction with the outcome the assistant gives, or,
-    without one, "answered" only from ANSWER_MIN_SECONDS (a 40-second voicemail must never count
-    as a live conversation). The interaction goes in through interactions_service.log_interaction
-    (one place for the interaction rules) WITHOUT closing this week's task or suggesting a next
-    step. counts_as_touch is a generated column (the counting rule is the database's), and the
-    contact's derived fields (last live, cadence, ...) come from the contacts_summary view.
+    without one, a recorded call's automatic outcome (#846), else "answered" only from
+    ANSWER_MIN_SECONDS (a 40-second voicemail must never count as a live conversation). A recorded
+    call is filed as the person whose recorder sent it; any other call has no person. The
+    interaction goes in through interactions_service.log_interaction (one place for the
+    interaction rules) WITHOUT closing this week's task or suggesting a next step. counts_as_touch
+    is a generated column (the counting rule is the database's), and the contact's derived fields
+    (last live, cadence, ...) come from the contacts_summary view.
 """
 from __future__ import annotations
 
@@ -55,7 +57,7 @@ from .. import appsettings, auth, bizdate, config, db, errors, interactions_serv
 from ..auth import ROLES, name_of_email, refuse_login_change, refuse_new_login, require_role
 from ..events import log_event
 from ..paging import as_id, json_object, page_or_400, path_id
-from ..phone import display, last10
+from ..phone import display, to_e164
 
 router = web.make_router()
 
@@ -398,12 +400,12 @@ def list_unmatched(request: Request, status: str = Query("open"), user: dict = D
     if status not in UNMATCHED_STATUSES:
         raise errors.bad_request("Pick open, attached, dismissed or all.",
                                  {"status": "Use open, attached, dismissed or all."})
-    where, params = ("true", []) if status == "all" else ("status = %s", [status])
+    where, params = ("true", []) if status == "all" else ("uc.status = %s", [status])
     with db.connect() as conn:
-        total = conn.execute("select count(*)::integer as n from unmatched_calls where " + where,
+        total = conn.execute("select count(*)::integer as n from unmatched_calls uc where " + where,
                              params).fetchone()["n"]
-        rows = conn.execute("select * from unmatched_calls where " + where
-                            + " order by id limit %s offset %s", params + [limit, offset]).fetchall()
+        rows = conn.execute(serialize.UNMATCHED_SELECT + " where " + where
+                            + " order by uc.id limit %s offset %s", params + [limit, offset]).fetchall()
     return {"ok": True, "items": [serialize.unmatched_call(r) for r in rows], "total": total}
 
 
@@ -447,10 +449,14 @@ def attach_unmatched(call_id: str = Path(alias="id"), body: Any = Body(None), me
         if contact is None:
             raise errors.not_found("That contact does not exist.")
 
+        # A recorded call (#846) is the recording person's, and its automatic outcome is the default.
+        recorded = conn.execute(serialize.UNMATCHED_SELECT + " where uc.id = %s", (call["id"],)).fetchone()
+        by = {"id": recorded["recorded_by_id"]} if recorded["recorded_by_id"] is not None else None
         if call["kind"] == "sms":
             kind, outcome, duration = "sms", None, None       # a text has no outcome
         else:
-            outcome = said or ("answered" if (call["duration_s"] or 0) >= ANSWER_MIN_SECONDS else "no_answer")
+            outcome = said or recorded["recorded_outcome"] or (
+                "answered" if (call["duration_s"] or 0) >= ANSWER_MIN_SECONDS else "no_answer")
             kind, duration = "call", call["duration_s"]       # call + voicemail is stored as a voicemail
         if call["external_id"] is not None and conn.execute(
                 "select 1 from interactions where provider = %s and external_id = %s",
@@ -462,7 +468,7 @@ def attach_unmatched(call_id: str = Path(alias="id"), body: Any = Body(None), me
                 # meets a kept promise (apply_touch). A maintenance task is the one exception: it
                 # closes with the due state it was pinned for.
                 logged = interactions_service.log_interaction(
-                    conn, contact_id, None, kind=kind, outcome=outcome, occurred_at=call["occurred_at"],
+                    conn, contact_id, by, kind=kind, outcome=outcome, occurred_at=call["occurred_at"],
                     direction=call["direction"], duration_s=duration, summary=call["summary"] or "",
                     transcript=call["transcript"], recording_url=call["recording_url"],
                     provider=call["provider"], external_id=call["external_id"],
@@ -472,9 +478,11 @@ def attach_unmatched(call_id: str = Path(alias="id"), body: Any = Body(None), me
         interaction_id = logged["interaction"]["id"]
 
         if save_number:
-            ten = last10(call["from_e164"])
-            if ten:
-                conn.execute("update contacts set phone = %s where id = %s", (display(ten), contact_id))
+            # The caller's number as the shared rule reads it: a US one as 816-555-0110, another
+            # country's as its E.164 (cutting it to ten digits would make a different US number).
+            e164 = to_e164(call["from_e164"])
+            if e164:
+                conn.execute("update contacts set phone = %s where id = %s", (display(e164), contact_id))
 
         conn.execute(
             "update unmatched_calls set status = 'attached', attached_interaction_id = %s,"

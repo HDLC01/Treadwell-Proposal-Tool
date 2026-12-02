@@ -3,11 +3,12 @@
  *
  * The redesign (the apply plan, section 2.3; the Contact artboard): a big avatar header with the
  * Log menu and the Email / Text links, then two columns. Main: the "Next step" card (the confirmed
- * step with Call / Change / Clear, a pending suggestion with Confirm / Change / Dismiss, the
+ * step with Call / Change / Clear, a pending suggestion with Confirm / Change / Dismiss (under the
+ * person's own step when they set one that is still ahead, the call summary's Option B, #848), the
  * missed-call follow-up, or "No next step yet." with the rule-based "Suggest one"), then History
  * (a note composer and the timeline with icons and "Live talk" pills). Side: This year, Follow-up
- * cadence, Details (one "Edit details" drawer), Others at the company, Archive. On a phone: one
- * column, Details folded, and a sticky bar with Call and Log.
+ * cadence, Details (one "Edit details" drawer), Others at the company, Archive and Delete for good. On a
+ * phone: one column, Details folded, and a sticky bar with Call and Log.
  *
  * Every call entry point opens the one call sheet (bd-call.js, window.BDCall, This Week's). The
  * suggestion panel, the step editor and the follow-up block are BDCall.decide / stepEditor / followup,
@@ -23,7 +24,13 @@
  *     call, meeting or email; Change and Clear the step), edit_contact (Edit details, a note, confirm,
  *     archive, "Not the right person"), clear_duplicate, add_contact ("Add someone"), cadence (how
  *     often to follow up; a person with cadence and no edit_contact, the manager, gets only that
- *     sheet) and manage_entries (delete any logged entry, or fix one somebody else logged).
+ *     sheet), manage_entries (delete any logged entry, or fix one somebody else logged) and
+ *     delete_contact (Delete for good, with the owner rule below).
+ *   - DELETE FOR GOOD (#853). Next to Archive, for the person who owns the contact and for the admins
+ *     (BD.mayDeleteContact, the route's own rule), archived or not. It asks first
+ *     (BD.confirmDeleteContact, as the Contacts page's trash icon does); Cancel changes nothing.
+ *     Once deleted the page goes back to Contacts (the company's account opened, when anyone is left
+ *     there), which says who was deleted.
  *   - EDIT AND DELETE AN ENTRY. BD's routes let the person who logged an entry change it and a BD
  *     admin change or delete any, but BD's page had no way to. Each logged entry in History now has
  *     Edit (its words) for the person who logged it and for manage_entries, and Delete for
@@ -35,6 +42,20 @@
  *   - BD's phone name bar was its own top bar and is gone: the tool's top bar is the only one.
  *     Toasts are BD.toast's; every route is under /api/bd/.
  *
+ * STARRED ACCOUNT (#860). The company in the header line carries its star (BD.starHTML, the answer's
+ * account.starred): a button for whom BD.mayStar allows (a BD admin, the account's owner, account.owner,
+ * or the salesperson whose star is on it, account.starred_by), a plain star for anyone else when it is
+ * starred. Pressing it stars the account
+ * (PUT /api/bd/contacts/accounts/{id}/star) or takes the star off (DELETE), re-reads the page, keeps
+ * focus on the star and says it counts from the next Friday list; the sixth star is refused with the
+ * server's words.
+ *
+ * THE CALL RECORDER (#846). The Call button's click also records a call intent (BD.recorder.called:
+ * POST /api/bd/contacts/{id}/call-intents) and the Next step card warns "Recorder is off: this call
+ * won't be recorded" while the person's recorder is off (GET /api/bd/me/recorder). A recorded call is
+ * an ordinary logged call in History, its words under the Transcript toggle and, once Claude has read
+ * it (the call summary, #848), its two or three lines on top as the entry's text.
+ *
  * Counting rule (api-contract.md): only a live call, a meeting or a hosted event counts. Emails and
  * texts are logged as "Not a live talk". AI and the usual rule only suggest; a person confirms.
  *
@@ -42,7 +63,8 @@
  * the server holds. Today is /api/bd/me's today (the server's Central date), never the PC clock.
  *
  * Routes (all in docs/bd/api-contract.md): GET /api/bd/contacts/{id} and its /interactions,
- * PATCH /api/bd/contacts/{id}, POST /api/bd/contacts/{id}/confirm | archive | interactions,
+ * PUT | DELETE /api/bd/contacts/accounts/{id}/star,
+ * PATCH | DELETE /api/bd/contacts/{id}, POST /api/bd/contacts/{id}/confirm | archive | interactions,
  * PATCH | DELETE /api/bd/interactions/{id}, POST /api/bd/tasks/{id}/snooze | reopen,
  * GET /api/bd/companies (the Edit details company list), GET /api/bd/companies/{id} (Others),
  * GET /api/bd/users, GET /api/bd/settings; the call sheet's own (bd-call.js).
@@ -71,6 +93,7 @@
     seeScore: false,      // pick_owner, as on This Week: the week's priority score
     canManage: false,     // manage_entries: delete any logged entry, or fix one somebody else logged
     canWeek: false,       // week: Back to This Week
+    can: {},              // /api/bd/me's can, for Delete for good (BD.mayDeleteContact)
     editing: null,        // the id of the logged entry being edited in History, or null
   };
   var root;
@@ -116,6 +139,7 @@
       S.task = d.open_task || null;
       S.rec = d.pending_recommendation || null;
       S.missed = d.missed_call || null;
+      S.account = d.account || null;
       S.items = r[1].items || [];
     });
   }
@@ -163,7 +187,7 @@
       else if (t.status === "done") out += '<span class="pill pill-ok">' + ico("check", 14) + "Done this week</span>";
     }
     // "Maintenance · due" already says it: only the neutral "Maintenance" status pill is dropped (it would
-    // repeat it); a warning or Key account pill still shows.
+    // repeat it); a Key account pill still shows.
     var pinned = t && t.status === "open" && t.kind === "maintenance" && !c.archived_at;
     out += BD.statusPill(c, t && t.reasons, !!pinned);
     return out;
@@ -177,11 +201,35 @@
     var company = c.company
       ? (to ? '<a class="cd-company" href="' + esc(to) + '">' : '<span class="cd-company">') + esc(c.company.name) + (to ? "</a>" : "</span>")
       : "";
+    // The account's star (#860), right after its name.
+    if (company && S.account) company += BD.starHTML(!!S.account.starred, mayStar(), c.company.name, "cd-star");
     var who = c.title ? esc(c.title) + (company ? " at " + company : "") : company;
     var parts = [];
     if (who) parts.push(who);
     if (c.city) parts.push(esc(c.city));
     return parts.join(" · ") || "No title or company yet";
+  }
+
+  /** May the signed-in person star or unstar this contact's account (#860)? The route's own rule
+   *  (BD.mayStar: a BD admin, the answer's account.owner, or account.starred_by to take it off). */
+  function mayStar() {
+    var a = S.account;
+    return !!a && BD.mayStar(S.can, S.me && S.me.user, a.owner, a.starred_by);
+  }
+
+  function starAccount(btn) {
+    var a = S.account, c = S.c;
+    if (!a || !c || !c.company) return;
+    var on = !a.starred;
+    setBusy(btn, true);
+    BD.setStar(a.id, on).then(function (r) {
+      var words = BD.starWords(c.company.name, !!r.starred, r.owner, S.me && S.me.user);
+      var said = function () { focusOn("#cd-star", "#cd-title"); BD.toast(words, { kind: "ok" }); BD.announce(words); };
+      return reload().then(said, said);
+    }, function (e) {
+      setBusy(btn, false);
+      fail(e);
+    });
   }
 
   /** The Log menu's items, filtered by role (the plan's role matrix). */
@@ -192,6 +240,7 @@
       out.push({ act: "log-call", label: "Log a call", icon: "phone" });
       out.push({ act: "log-meeting", label: "Log a meeting", icon: "users" });
       out.push({ act: "log-hosted", label: "Log a hosted event", icon: "flag" });
+      out.push({ act: "log-message", label: "Log an email or text", icon: "mail" });
     }
     if (S.canEdit) out.push({ act: "log-note", label: "Add a note", icon: "file" });
     // A due maintenance follow-up cannot be taken off by hand (the server says 409).
@@ -221,7 +270,8 @@
       '<div class="cd-who">' + BD.avatarHTML(c.name, "xl") +
       '<div class="cd-id"><div class="cd-name-row"><h1 class="page-title cd-name" id="cd-title" tabindex="-1">' + esc(c.name) + "</h1>" +
       pillsHtml(c) + "</div>" +
-      '<p class="cd-sub">' + subHtml(c) + "</p>" + score + "</div></div>" +
+      '<p class="cd-sub">' + subHtml(c) + "</p>" +
+      '<p class="cd-conn" id="cd-conn">' + esc(BD.connWords(c.last_connection_at)) + "</p>" + score + "</div></div>" +
       (actions ? '<div class="cd-head-actions">' + actions + "</div>" : "") +
       "</header>";
   }
@@ -316,9 +366,22 @@
         onCancel: function () { S.stepEdit = false; mountNext(); focusOn(e.returnTo || '[data-act="step-change"]', "#cd-next-h"); },
       });
     } else if (state === "pending") {
+      // A step a person set stays on top and the suggestion shows under it (the call summary's
+      // Option B, #848: the AI never replaces a person's step that is still ahead). Their step keeps
+      // its own Change and Clear while a suggestion waits under it.
+      var host = body;
+      if (hasStep()) {
+        body.innerHTML = '<div class="cd-own-step" data-own-step>' +
+          '<p class="cd-step-title">' + esc(c.next_step || "Get in touch with " + first()) + "</p>" +
+          whenHtml(c.next_step_date, c.promised_date && c.promised_date === c.next_step_date ? first() + " asked for this date" : "") +
+          '<div class="cd-actions"><button type="button" class="btn btn-tertiary" data-act="step-change">Change</button>' +
+          '<button type="button" class="btn btn-tertiary" data-act="step-clear">Clear</button></div>' +
+          '</div><div class="cd-next-sug" data-next-sug></div>';
+        host = body.querySelector("[data-next-sug]");
+      }
       // The follow-up for a missed call is drawn once, by mountFollowup() under the card's actions,
       // so decide gets no `missed`; the call itself still words "After a voicemail on Mon, Nov 2".
-      drawDecide(callHost(body, "decide"), {
+      drawDecide(callHost(host, "decide"), {
         contact: c, recommendation: S.rec, missed: null, interaction: interactionOf(S.missed ? S.missed.interaction_id : S.rec.interaction_id),
         aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange, size: "lg",
       });
@@ -352,6 +415,9 @@
       }
       body.innerHTML = html + (actsNone ? '<div class="cd-actions">' + actsNone + "</div>" : "");
     }
+    // The Call recorder's warning (#846), under the card's Call: shown only while the person's
+    // recorder is off (BD.recorder, bd-shared.js). The call still dials.
+    if (state !== "edit" && callLink()) body.insertAdjacentHTML("beforeend", BD.recorder.noteHTML("cd-rec-off"));
     mountFollowup();
   }
 
@@ -493,8 +559,8 @@
         if (i.outcome === "meeting_set") return "Meeting set";
         return inn ? "Incoming call" : "Call";
       case "voicemail": return inn ? "Voicemail received" : "Voicemail";
-      case "email": return inn ? "Email received" : "Email";
-      case "sms": return inn ? "Text received" : "Text";
+      // Which way it went (#867): "Email from Dana" (they sent it) or "Email to Dana" (I sent it).
+      case "email": case "sms": return BD.messageWord(i.kind, i.direction, first());
       default: return BD.LABELS.kind[i.kind] || i.kind;
     }
   }
@@ -511,9 +577,9 @@
     var when = [dayWord(i.occurred_at)];
     var dur = BD.fmtMinutes(i.duration_s);
     if (dur) when.push(dur);
-    var sent = (i.kind === "email" || i.kind === "sms") && i.direction !== "in";
+    var sent = BD.isMessageKind(i.kind);
     var pill = i.counts_as_touch ? '<span class="pill pill-ok">Live talk</span>'
-      : ((i.kind === "email" || i.kind === "sms") ? '<span class="pill pill-neutral">Not a live talk</span>' : "");
+      : (sent ? '<span class="pill pill-neutral">Not a live talk</span>' : "");
     var links = "";
     if (i.recording_url && /^https?:\/\//i.test(i.recording_url)) {
       links += '<a href="' + esc(i.recording_url) + '" target="_blank" rel="noopener">Recording</a>';
@@ -557,9 +623,11 @@
     return acts ? '<p class="cd-tl-acts">' + acts + "</p>" : "";
   }
 
-  /** The entry's words in place, with Save and Cancel (Escape cancels too). */
+  /** The entry's words in place, with Save and Cancel (Escape cancels too). An email or text also
+   *  has "Who sent it?" I sent it | They sent it (#867). */
   function entryEditorHtml(i) {
-    return '<div class="field cd-tl-edit"><label for="cd-entry-text">What happened</label>' +
+    var dir = BD.isMessageKind(i.kind) ? BD.whoSentHTML({ act: "entry-dir", dir: S.editDir, id: "cd-entry-dir", cls: "cd-tl-dir" }) : "";
+    return dir + '<div class="field cd-tl-edit"><label for="cd-entry-text">What happened</label>' +
       '<textarea class="textarea" id="cd-entry-text" rows="3">' + esc(i.summary || "") + "</textarea>" +
       '<p class="field-error" id="cd-entry-err" role="alert" hidden></p>' +
       '<div class="cd-actions"><button type="button" class="btn" data-act="entry-save" data-entry="' + esc(i.id) + '">Save</button>' +
@@ -599,6 +667,8 @@
 
   function editEntry(id) {
     S.editing = id;
+    var it = interactionOf(id);
+    S.editDir = BD.normDir(it && it.direction);
     redrawHistory();
     var ta = $("cd-entry-text");
     if (ta) { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) { /* not a text box */ } }
@@ -610,17 +680,32 @@
     focusOn('[data-act="entry-edit"][data-entry="' + id + '"]', "#cd-hist-h");
   }
 
-  /** One PATCH with the entry's new words; a note needs some. Unchanged words save nothing. */
+  /** Who sent an email or text, picked in the editor; drawn in place so the words typed stay. */
+  function pickEntryDir(btn) {
+    S.editDir = BD.normDir(btn.getAttribute("data-dir"));
+    var seg = btn.closest(".seg");
+    if (seg) {
+      Array.prototype.forEach.call(seg.querySelectorAll('[data-act="entry-dir"]'), function (b) {
+        b.setAttribute("aria-pressed", String(b.getAttribute("data-dir") === S.editDir));
+      });
+    }
+  }
+
+  /** One PATCH with the entry's new words and, for an email or text, who sent it; a note needs
+   *  some words. Nothing changed saves nothing. */
   function saveEntry(btn, id) {
     var it = interactionOf(id);
     var ta = $("cd-entry-text"), err = $("cd-entry-err");
     if (!it || !ta) return;
     var text = ta.value.trim();
     err.hidden = true;
-    if (text === String(it.summary || "").trim()) { cancelEntry(id); return; }
+    var body = {};
+    if (text !== String(it.summary || "").trim()) body.summary = text;
+    if (BD.isMessageKind(it.kind) && S.editDir !== BD.normDir(it.direction)) body.direction = S.editDir;
+    if (!Object.keys(body).length) { cancelEntry(id); return; }
     if (!text && it.kind === "note") { err.textContent = "Type the note first."; err.hidden = false; ta.focus(); return; }
     setBusy(btn, true);
-    Api.patch(Api.path("interactions", id), { summary: text }).then(function () {
+    Api.patch(Api.path("interactions", id), body).then(function () {
       return reload().then(function () {
         focusOn('[data-act="entry-edit"][data-entry="' + id + '"]', "#cd-hist-h");
         BD.toast("Entry saved.", { kind: "ok" });
@@ -632,7 +717,8 @@
   function deleteEntry(id) {
     var it = interactionOf(id);
     if (!it) return;
-    BD.dialog({ title: "Delete this " + kindWord(it).toLowerCase() + "?",
+    var what = kindWord(it);
+    BD.dialog({ title: "Delete this " + what.charAt(0).toLowerCase() + what.slice(1) + "?",
       text: "It comes off " + first() + "'s history for good. This can't be undone.",
       yes: "Delete", no: "Cancel", danger: true })
       .then(function (yes) {
@@ -713,6 +799,8 @@
         line = "Follow-up due now.";
         pill = '<span class="pill pill-warn">Due now</span>';
         if (!c.last_followup_at) sub = "No follow-up logged yet. " + sub;
+      } else if (c.start_week && c.maintenance_due_date === c.start_week && c.start_week > BD.bizWeekStart(S.today)) {
+        line = "First follow-up: week of " + monDay(c.start_week) + ".";      // the account's Start week (#866)
       } else if (c.maintenance_due_date) line = "Next follow-up due " + monDay(c.maintenance_due_date) + ".";
       else line = "No follow-up logged yet.";
     } else if (overrideActive(c)) {
@@ -794,6 +882,16 @@
     return '<button type="button" class="btn btn-tertiary cd-archive" data-act="archive">' + ico("archive", 18) + "Archive " + esc(first()) + "</button>";
   }
 
+  /** Archive and Delete for good (#853, BD.mayDeleteContact), side by side at the foot of the side
+   *  column. */
+  function leaveHtml() {
+    var del = BD.mayDeleteContact(S.can, S.me && S.me.user, S.c)
+      ? '<button type="button" class="btn btn-tertiary cd-delete" data-act="delete">' + ico("trash", 18) + "Delete for good</button>"
+      : "";
+    var both = archiveHtml() + del;
+    return both ? '<div class="cd-leave">' + both + "</div>" : "";
+  }
+
   function callbarHtml() {
     var call = callLink();
     var log = logItems().length ? logButton(" cd-callbar-log") : "";
@@ -811,7 +909,7 @@
     root.innerHTML = backHtml() + headHtml(c) +
       '<div id="cd-ask-slot">' + askHtml() + "</div>" + snoozedHtml() + noticesHtml(c) +
       '<div class="layout-2 cd-layout"><div class="cd-main">' + nextHtml() + historyHtml() + "</div>" +
-      '<aside class="cd-side" aria-label="About ' + esc(c.name) + '">' + yearHtml(c) + cadenceHtml(c) + detailsHtml(c) + othersHtml(c) + archiveHtml() + "</aside></div>" +
+      '<aside class="cd-side" aria-label="About ' + esc(c.name) + '">' + yearHtml(c) + cadenceHtml(c) + detailsHtml(c) + othersHtml(c) + leaveHtml() + "</aside></div>" +
       bar;
     Array.prototype.forEach.call(root.querySelectorAll("[data-w]"), function (el) { el.style.width = el.getAttribute("data-w") + "%"; });
     mountNext();
@@ -838,7 +936,7 @@
     root.removeAttribute("aria-busy");
     root.innerHTML = '<div class="empty empty-page"><div class="empty-ico">' + ico("user-x", 24) + "</div>" +
       '<h1 class="empty-title">That contact isn\'t here</h1>' +
-      '<p class="empty-text">It may have been merged into another contact, or the link may be wrong.</p>' +
+      '<p class="empty-text">It may have been merged into another contact or deleted for good, or the link may be wrong.</p>' +
       '<a class="btn btn-primary" href="/bd/contacts.html">Back to Contacts</a></div>';
   }
 
@@ -870,6 +968,7 @@
       case "log-call": openCall("call", { logPast: true }); break;
       case "log-meeting": openCall("meeting", { logPast: true }); break;
       case "log-hosted": openCall("meeting", { focusOutcome: "hosted", logPast: true }); break;
+      case "log-message": openCall("message", { logPast: true }); break;
       case "nrp": openCall("nrp"); break;
       case "log-note": startNote(); break;
       case "snooze": snooze(); break;
@@ -941,6 +1040,24 @@
             });
           });
         }, fail);
+      });
+  }
+
+  function deleteForGood(btn) {
+    var c = S.c;
+    BD.confirmDeleteContact(c.name)
+      .then(function (yes) {
+        if (!yes) return null;
+        setBusy(btn, true);
+        var away = function () {
+          BD.store.set(BD.CONTACT_DELETED_KEY, c.name, { session: true });
+          window.location.assign(BD.pageHref("/bd/contacts.html?company=", c.company && c.company.id));
+        };
+        return Api.del(Api.path("contacts", S.id)).then(away, function (e) {
+          if (e && e.status === 404) { away(); return; }       // already gone
+          setBusy(btn, false);
+          fail(e);
+        });
       });
   }
 
@@ -1077,6 +1194,15 @@
         }).join("") + "</select>";
     } else if (d.type === "textarea") {
       control = '<textarea class="textarea" id="' + id + '" name="' + d.key + '" rows="4"' + described + ">" + esc(v) + "</textarea>";
+    } else if (d.type === "tel") {
+      // The country picker and the number the local way (BD.composePhone puts them together).
+      var cc = BD.countryOfPhone(v);
+      var shown = BD.nationalOfPhone(v, cc);
+      // data-was: what it opened with, so an untouched box is never checked or sent.
+      control = '<div class="phone-pair"><select class="select phone-cc" id="' + id + '-cc" aria-label="Country" data-was="' + esc(cc) + '">' +
+        BD.countryOptions(cc) + "</select>" +
+        '<input class="input" id="' + id + '" name="' + d.key + '" type="tel" inputmode="tel" autocomplete="off" value="' +
+        esc(shown) + '" data-was="' + esc(shown) + '"' + described + " /></div>";
     } else {
       var type = { tel: "tel", email: "email", number: "number", date: "date" }[d.type] || "text";
       control = '<input class="input" id="' + id + '" name="' + d.key + '" type="' + type + '" value="' + esc(v) + '"' + described +
@@ -1190,7 +1316,7 @@
       f.classList.remove("has-error");
       var e = f.querySelector(".field-error");
       if (e) { e.hidden = true; e.textContent = ""; }
-      var inp = f.querySelector("input, select, textarea");
+      var inp = $("cd-f-" + f.getAttribute("data-field")) || f.querySelector("input, select, textarea");
       if (inp) { inp.removeAttribute("aria-invalid"); describeField(f, inp, false); }
     });
     var firstBad = null;
@@ -1205,7 +1331,7 @@
       wrap.classList.add("has-error");
       var e = wrap.querySelector(".field-error");
       e.textContent = errs[k]; e.hidden = false;
-      var inp = wrap.querySelector("input, select, textarea");
+      var inp = $("cd-f-" + key) || wrap.querySelector("input, select, textarea");   // the field's own box, not its picker
       if (inp) { inp.setAttribute("aria-invalid", "true"); describeField(wrap, inp, true); if (!firstBad) firstBad = inp; }
     });
     if (firstBad) firstBad.focus();
@@ -1219,12 +1345,19 @@
       if (!ctl) return;
       var v = String(ctl.value || "").trim();
       var was = d.get() == null ? "" : String(d.get()).trim();
+      if (d.key === "phone") {
+        var ccSel = $("cd-f-phone-cc"), cc = ccSel ? ccSel.value : "US";
+        if (v === String(ctl.getAttribute("data-was") || "").trim() && (!ccSel || cc === ccSel.getAttribute("data-was"))) return;
+        var bad = BD.phoneError(cc, v);
+        if (bad) { errs.phone = bad; return; }
+        v = BD.composePhone(cc, v);
+        if (v && BD.e164(v) && BD.e164(v) === BD.e164(was)) return;   // the same number, another spelling
+      }
       if (v === was) return;
       if (d.required && !v) { errs[d.key] = d.label + " can't be empty."; return; }
       if (d.key === "email" && v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { errs.email = "That doesn't look like an email address."; return; }
       if (d.future && v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) { errs[d.key] = "Pick a date."; return; }
       if (d.future && v && S.today && v < S.today) { errs[d.key] = "Pick today or a later day."; return; }
-      if (d.key === "phone" && v && !BD.e164(v)) { errs.phone = "Enter a 10-digit phone number, like 816-555-0142."; return; }
       if (d.key === "frequency_per_year") {
         var catNow = $("cd-f-category");
         if (catNow && catNow.value === "bd") return;
@@ -1310,8 +1443,15 @@
     // BDCall's pieces (every host it draws into carries data-call-root) handle their own buttons.
     if (btn.closest("[data-call-root]")) return;
     switch (act) {
-      case "call": openCall("call"); break;            // a tel: link: the dialer opens too (D14)
+      case "call":                                     // a tel: link: the dialer opens too (D14)
+        // The Call recorder's intent (#846); the dialling is not touched.
+        if (S.canSend) BD.recorder.called(S.c.id, (btn.getAttribute("href") || "").replace(/^tel:/, ""));
+        // Recorder on: it records and files the call, nothing to fill in (Hanz, 2026-12-01); else the sheet.
+        if (S.canSend && BD.recorder.state() === "on") { BD.toast("Recording this call. It shows up here when you hang up.", { kind: "info" }); break; }
+        openCall("call");
+        break;
       case "log-menu": openLogMenu(btn); break;
+      case "star": starAccount(btn); break;
       case "mail-out": S.asking = "email"; redrawAsk(); break;
       case "sms-out": S.asking = "sms"; redrawAsk(); break;
       case "log-sent": logSent(btn); break;
@@ -1338,11 +1478,13 @@
       case "edit": openEdit(btn, "details"); break;
       case "cadence": openEdit(btn, "cadence"); break;
       case "archive": archive(); break;
+      case "delete": deleteForGood(btn); break;
       case "restore": restore(btn); break;
       case "dup-clear": clearDuplicate(btn); break;
       case "entry-edit": editEntry(Number(btn.getAttribute("data-entry"))); break;
       case "entry-cancel": cancelEntry(Number(btn.getAttribute("data-entry"))); break;
       case "entry-save": saveEntry(btn, Number(btn.getAttribute("data-entry"))); break;
+      case "entry-dir": pickEntryDir(btn); break;
       case "entry-delete": deleteEntry(Number(btn.getAttribute("data-entry"))); break;
       case "retry": location.reload(); break;
       default: break;
@@ -1405,6 +1547,7 @@
     S.seeScore = c.pick_owner === true;
     S.canManage = c.manage_entries === true;
     S.canWeek = c.week === true;
+    S.can = c;
   }
 
   root = $("cd-root");
@@ -1418,6 +1561,7 @@
     S.today = me.today || BD.bizToday();
     if (window.BDCall && typeof window.BDCall.setMe === "function") window.BDCall.setMe(me);
     readCan(me.can);
+    if (S.canSend) BD.recorder.watch();
     wire();
     S.id = String(BD.qs("id") || "");
     if (!/^\d+$/.test(S.id)) { renderNotFound(); return null; }

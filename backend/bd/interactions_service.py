@@ -42,13 +42,14 @@ from __future__ import annotations
 import datetime as _dt
 import re
 
-from . import bizdate, company_facts, serialize
+from . import bizdate, company_facts, serialize, weekly
 from .events import actor_id
 
 KINDS = ("call", "voicemail", "meeting", "email", "sms", "note", "hosted")
 CALL_OUTCOMES = ("answered", "no_answer", "meeting_set")
 DIRECTIONS = ("in", "out")
 NO_DIRECTION_KINDS = ("meeting", "hosted", "note")
+MESSAGE_KINDS = ("email", "sms")          # the kinds whose direction is "who sent it" (#867)
 # The work of a weekly task: these get a suggested next step, and close the company's row
 # (company_facts.ROW_CLOSE_KINDS is the one place that says which close it).
 TASK_KINDS = ("call", "voicemail", "meeting", "hosted")
@@ -248,19 +249,26 @@ def settle_maintenance_tasks(conn, contact_id, done_at, kind, today=None) -> lis
     """Close the contact's open maintenance tasks on this week's list and on any LATER week's list
     (the Friday build makes next week's on Friday, so a follow-up logged that evening or on the
     weekend must reach it) when an interaction of `kind` can clear a follow-up (MAINTENANCE_CLOSE_KINDS)
-    AND the contact is no longer maintenance_due afterwards. A backdated or future-dated entry that
-    leaves the contact due closes nothing (the pin stays, as the due state says). Any owner's list:
-    one contact has one pin. Returns the closed tasks rows, earliest week first (this week's before a later week's), then task id."""
+    AND the contact is no longer maintenance_due ON THAT LIST afterwards (weekly.due_on_list: due is
+    read for each list's own week, so on the weekend next week's list counts an account whose Start
+    week is next week, #866). A backdated or future-dated entry that leaves the contact due closes
+    nothing (the pin stays, as the due state says). Any owner's list: one contact has one pin.
+    Returns the closed tasks rows, earliest week first (this week's before a later week's), then task id."""
     if kind not in MAINTENANCE_CLOSE_KINDS:
         return []
     ws = bizdate.week_start(today or bizdate.today_central())
-    due = conn.execute("select maintenance_due from contacts_summary where id = %s", (contact_id,)).fetchone()
-    if due is None or due["maintenance_due"]:
+    weeks = sorted({r["week_start"] for r in conn.execute(
+        "select b.week_start from tasks t join task_batches b on b.id = t.batch_id"
+        " where t.contact_id = %s and t.kind = 'maintenance' and t.status = 'open' and b.week_start >= %s",
+        (contact_id, ws)).fetchall()})
+    weeks = [w for w in weeks if not weekly.due_on_list(conn, [contact_id], w)]
+    if not weeks:
         return []
     rows = conn.execute(
         "update tasks t set status = 'done', done_at = %s from task_batches b"
         " where b.id = t.batch_id and t.contact_id = %s and t.kind = 'maintenance' and t.status = 'open'"
-        " and b.week_start >= %s returning t.*, b.week_start as list_week", (done_at, contact_id, ws)).fetchall()
+        " and b.week_start = any(%s) returning t.*, b.week_start as list_week",
+        (done_at, contact_id, weeks)).fetchall()
     rows = sorted(rows, key=lambda r: (r.pop("list_week"), r["id"]))
     return rows
 
@@ -336,13 +344,16 @@ def direction_for(kind, direction):
 
 
 def update_interaction(conn, row, changes: dict):
-    """Apply already-validated `changes` (any of kind, outcome, summary, occurred_at, duration_s,
-    transcript) to the interactions row `row`. kind/outcome are normalised together. Returns the
-    fresh INTERACTION_SELECT row; the contact's derived fields follow through the view.
+    """Apply already-validated `changes` (any of kind, outcome, direction, summary, occurred_at,
+    duration_s, transcript) to the interactions row `row`. kind/outcome are normalised together.
+    Returns the fresh INTERACTION_SELECT row; the contact's derived fields follow through the view.
 
     Two rules log_interaction applies hold here too:
       * a kind change sets the direction the contract allows for the new kind (null for a
         meeting, hosted event or note; the old one, else "out", otherwise). Review finding C2.
+        A `direction` in the changes ("They sent it", #867) is the one kept when the row ends up
+        an email or text; on a call or voicemail it is left off (calls are unchanged), and a kind
+        with no direction drops it.
       * when the edit makes the row a touch, or moves a touch to another time, that touch meets
         the contact's promised_date / next step on or before its Central date (apply_touch), as
         a newly logged touch does. Review finding C1.
@@ -354,8 +365,12 @@ def update_interaction(conn, row, changes: dict):
         new_kind = changes.get("kind") or ("call" if cur_kind == "voicemail" and changes.get("outcome") else cur_kind)
         new_outcome = changes["outcome"] if "outcome" in changes else row["outcome"]
         kind, outcome = normalize_kind(new_kind, new_outcome)
-        sets += ["kind = %s", "outcome = %s", "direction = %s"]
-        params += [kind, outcome, direction_for(kind, row.get("direction"))]
+        sets += ["kind = %s", "outcome = %s"]
+        params += [kind, outcome]
+    sent = changes.get("direction") if kind in MESSAGE_KINDS else None
+    if "kind" in changes or "outcome" in changes or sent:
+        sets.append("direction = %s")
+        params.append(direction_for(kind, sent or row.get("direction")))
     for col in ("summary", "occurred_at", "duration_s", "transcript"):
         if col in changes:
             sets.append(col + " = %s")

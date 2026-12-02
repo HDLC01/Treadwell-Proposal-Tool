@@ -314,6 +314,67 @@ WEEKLY_CASES = [
 ]
 
 
+# ── ties: random, the same all week (Hanz, 2026-12-02) ──────────────────────────────────────
+# BD contacts with EQUAL scores are put in a pseudo-random order fixed for the week, not by id (an
+# A-Z import tied by id filled every week from the top of the alphabet). The tie key is
+# tieKey(week_start, owner, contact) = tieHash("<week>:<owner>:co:<company id>"), or
+# "<week>:<owner>:p:<contact id>" for a contact with no company (the prefixes keep company 5000 and
+# contact 5000 apart): FNV-1a 32-bit over the UTF-8 bytes, then murmur3's final mix (fmix32), as an
+# unsigned integer; the contact id comes last. The values are pinned so the Python twin
+# (weekly.tie_hash / weekly.tie_key) cannot drift.
+TIE_HASH_CASES = [("empty", "", 2872998923), ("a", "a", 444641715), ("foobar", "foobar", 202221276),
+                  ("key", "2026-11-30:7:p:1001", 651594844), ("next_week", "2026-12-07:7:p:1001", 3216076542),
+                  ("other_owner", "2026-11-30:8:p:1001", 2241784959), ("no_owner", "2026-11-30::p:1001", 4273440469),
+                  ("company", "2026-11-30:7:co:1001", 2901349838), ("person_5000", "2026-11-30:7:p:5000", 756570715),
+                  ("company_5000", "2026-11-30:7:co:5000", 3589579351), ("utf8", "café:✓", 772270436)]
+# Not a week: the week must be exactly "YYYY-MM-DD" (a real date), in both languages; a timestamp is
+# refused, not cut down to its date (weekly.tie_key reads it with bizdate.parse_date).
+BAD_WEEKS = ["2026-11-30T09:00:00-06:00", "2026-11-30 10:00", "2026-11-3", "2026-02-30", "11/30/2026",
+             "", None, 20261130]
+# The published FNV-1a 32-bit test vectors: tieHash is these, through fmix32.
+FNV1A_VECTORS = {"": 0x811c9dc5, "a": 0xe40c292c, "foobar": 0xbf9cf968}
+TIE_WEEK, TIE_OWNER = "2026-11-30", 7
+# 380 made-up people, never contacted, not confirmed: 48 each. Named A to Z by id, as an A-Z import is.
+TIES = [contact(i, confirmed=False, name="%s Person %d" % (chr(65 + (i - 1) * 26 // 380), i)) for i in range(1, 381)]
+# 40 people at 20 companies, two each, all tied.
+TIES_AT_COMPANIES = [contact(i, confirmed=False, company_id=500 + (i + 1) // 2) for i in range(1, 41)]
+
+
+def fmix32(h):
+    h ^= h >> 16
+    h = (h * 0x85EBCA6B) & 0xFFFFFFFF
+    h ^= h >> 13
+    h = (h * 0xC2B2AE35) & 0xFFFFFFFF
+    return h ^ (h >> 16)
+
+
+def tie_cases():
+    cases = [{"id": "hash:" + cid, "fn": "tieHash", "args": [text]} for cid, text, _ in TIE_HASH_CASES]
+    cases.append({"id": "tiekey", "fn": "tieKey", "args": [TIE_WEEK, TIE_OWNER, {"id": 1001}]})
+    cases.append({"id": "tiekey:no_owner", "fn": "tieKey", "args": [TIE_WEEK, None, {"id": 1001}]})
+    cases.append({"id": "tiekey:company", "fn": "tieKey", "args": [TIE_WEEK, TIE_OWNER, {"id": 1, "company_id": 1001}]})
+    # contact 5000 with no company, and someone at company 5000
+    cases.append({"id": "tiekey:person_5000", "fn": "tieKey", "args": [TIE_WEEK, TIE_OWNER, {"id": 5000, "company_id": None}]})
+    cases.append({"id": "tiekey:company_5000", "fn": "tieKey", "args": [TIE_WEEK, TIE_OWNER, {"id": 1, "company_id": 5000}]})
+    for k, week in enumerate(BAD_WEEKS):
+        cases.append({"id": "tiekey:bad:%d" % k, "fn": "tieKey", "args": [week, TIE_OWNER, {"id": 1001}]})
+    cases.append({"id": "ties:timestamp_week", "fn": "rankContacts",
+                  "args": [TIES[:3], None, [], TODAY, None, "2026-11-30T09:00:00-06:00", TIE_OWNER]})
+    for i in (2, 4, 6, 8):                        # the even "new" ones of five_and_five, in TODAY's week
+        cases.append({"id": "tiekey:even:%d" % i, "fn": "tieKey", "args": ["2026-11-02", None, {"id": i}]})
+    for co in range(501, 521):
+        cases.append({"id": "tiekey:company:%d" % co, "fn": "tieKey", "args": [TIE_WEEK, TIE_OWNER, {"company_id": co}]})
+    for cid, contacts, week, owner in [("a", TIES, TIE_WEEK, TIE_OWNER), ("a_reversed", TIES[::-1], TIE_WEEK, TIE_OWNER),
+                                       ("next_week", TIES, "2026-12-07", TIE_OWNER), ("other_owner", TIES, TIE_WEEK, 8),
+                                       ("todays_week", TIES, "2026-11-02", None),
+                                       ("companies", TIES_AT_COMPANIES, TIE_WEEK, TIE_OWNER)]:
+        cases.append({"id": "ties:" + cid, "fn": "rankContacts", "args": [contacts, None, [], TODAY, None, week, owner]})
+    cases.append({"id": "ties:default_week", "fn": "rankContacts", "args": [TIES, None, [], TODAY]})
+    cases.append({"id": "ties:weekly", "fn": "pickWeekly", "args": [TIES, None, [], TODAY, 5, 5, None, TIE_WEEK, TIE_OWNER]})
+    cases.append({"id": "ties:next", "fn": "pickNext", "args": [TIES, None, [], TODAY, 10, None, TIE_WEEK, TIE_OWNER]})
+    return cases
+
+
 # ── maintenance, pinned to the top ──────────────────────────────────────────────────────────
 # A maintenance contact is on the list ONLY when due, as a "maintenance" task above the BD picks
 # (most overdue first: the earliest follow-up date, never followed up before any date, then the
@@ -385,6 +446,13 @@ RANK_CONTACTS = [
     contact(2, last_live_at="2026-10-01T10:00:00-05:00"),       # BD, a low score
     mdue(8, "2026-10-20"),                                      # same date as 9: lower id first
 ]
+
+
+# bdSplit(room, settings new, settings follow-ups) -> [new, follow-ups]: the BD room shared in the
+# settings' proportion, the new side rounded up (#859)
+BD_SPLIT_CASES = [(10, 5, 5), (9, 5, 5), (8, 5, 5), (5, 5, 5), (1, 5, 5), (0, 5, 5), (7, 6, 4), (7, 4, 6),
+                  (7, 10, 0), (7, 0, 10), (3, 3, 2), (4, 0, 0), (-1, 5, 5)]
+BD_SPLIT_WANT = [[5, 5], [5, 4], [4, 4], [3, 2], [1, 0], [0, 0], [5, 2], [3, 4], [7, 0], [0, 7], [2, 1], [0, 0], [0, 0]]
 
 
 def pick_mix(n_maintenance, n_new, n_follow):
@@ -503,14 +571,19 @@ def build_cases():
         cases.append({"id": "reason:" + cid, "fn": "maintenanceDueReason", "args": [c, today]})
     cases.append({"id": "rank:maintenance_first", "fn": "rankContacts", "args": [RANK_CONTACTS, None, [], TODAY]})
     cases.append({"id": "rank:skips_open_tasks", "fn": "rankContacts", "args": [RANK_CONTACTS, None, [3, 7, 1], TODAY]})
-    for n in (0, 3, 12):
+    for n in (0, 1, 2, 3, 5, 6, 12):
         cases.append({"id": "pickm:%d" % n, "fn": "pickWeekly", "args": [pick_mix(n, 8, 8), None, [], TODAY]})
+    cases.append({"id": "pickm:too_few", "fn": "pickWeekly", "args": [pick_mix(1, 2, 3), None, [], TODAY]})
+    for room, n_new, n_follow in BD_SPLIT_CASES:
+        cases.append({"id": "split:%d:%d:%d" % (room, n_new, n_follow), "fn": "bdSplit", "args": [room, n_new, n_follow]})
     cases.append({"id": "pickm:short_bd_side", "fn": "pickWeekly", "args": [pick_mix(4, 2, 10), None, [], TODAY]})
     cases.append({"id": "pickm:custom_split", "fn": "pickWeekly", "args": [pick_mix(2, 8, 8), None, [], TODAY, 3, 2]})
     cases.append({"id": "pickm:only_maintenance", "fn": "pickWeekly", "args": [pick_mix(3, 0, 0), None, [], TODAY]})
     cases.append({"id": "pickm:only_not_due", "fn": "pickWeekly", "args": [[mwait(1), mwait(2)], None, [], TODAY]})
     cases.append({"id": "pickm:open_task_skipped", "fn": "pickWeekly", "args": [pick_mix(3, 2, 2), None, [100, 1], TODAY]})
     cases.append({"id": "pickm:from_interactions", "fn": "pickWeekly", "args": [
+        MAINT_FROM_INTERACTIONS, MAINT_INTERACTIONS, [], TODAY]})
+    cases.append({"id": "rankm:from_interactions", "fn": "rankContacts", "args": [
         MAINT_FROM_INTERACTIONS, MAINT_INTERACTIONS, [], TODAY]})
     cases.append({"id": "pickm:next_heads_with_maintenance", "fn": "pickNext", "args": [
         pick_mix(2, 8, 8), None, [], TODAY, 10]})
@@ -520,7 +593,7 @@ def build_cases():
         pick_mix(5, 4, 4), None, [], TODAY, 3]})
     cases.append({"id": "pickm:next_from_interactions", "fn": "pickNext", "args": [
         MAINT_FROM_INTERACTIONS, MAINT_INTERACTIONS, [], TODAY, 10]})
-    return cases
+    return cases + tie_cases()
 
 
 @pytest.fixture(scope="module")
@@ -552,7 +625,8 @@ def test_file_creates_only_window_bdcore(harness):
 
 @pytest.mark.parametrize("name", ["pace", "weeklyProgress", "freqOf", "touchesNeeded", "cadenceStatus", "fallbackNextAction",
                                   "scoreContact", "pickWeekly", "pickNext", "deriveContact", "nextDueDate",
-                                  "taskKind", "rankContacts", "maintenanceDueReason"])
+                                  "taskKind", "rankContacts", "maintenanceDueReason", "tieHash", "tieKey",
+                                  "bdSplit"])
 def test_public_rules_are_exported(harness, name):
     assert name in harness["exports"]
     assert name in harness["lifted"]
@@ -674,8 +748,11 @@ def test_pick_weekly_split(harness, cid, args, total, n_new, n_follow):
 def test_pick_weekly_takes_the_best_of_each_side(harness):
     tasks = result(harness, "weekly:five_and_five")
     new_ids = {t["contact_id"] for t in tasks if t["kind"] == "new"}
-    # the odd ids are key accounts (+20), so they outrank the even ones
-    assert new_ids == {1, 3, 5, 7, 2}
+    # the odd ids are key accounts (+20), so they outrank the even ones. The fifth is one of the tied
+    # evens: it was the lowest id (2) until ties went random (2026-12-02); now it is the even with the
+    # lowest tie key of TODAY's week (no owner).
+    fifth = min((2, 4, 6, 8), key=lambda i: (result(harness, "tiekey:even:%d" % i), i))
+    assert new_ids == {1, 3, 5, 7, fifth}
 
 
 def test_pick_weekly_skips_anyone_tried_in_the_last_three_days(harness):
@@ -750,16 +827,38 @@ def test_the_reason_chip_is_the_top_two_reasons(harness):
     assert by_id[9]["reason"] == "Follow-up was due Tue, Oct 20. Never contacted."
 
 
-@pytest.mark.parametrize("n_maintenance", [0, 3, 12])
-def test_pick_weekly_maintenance_first_then_five_and_five(harness, n_maintenance):
+# (due maintenance, then maintenance, new, follow-ups picked) with 8 new and 8 follow-ups to pick from (#859)
+CAP_WANT = [(0, (0, 5, 5)), (1, (1, 5, 4)), (2, (2, 4, 4)), (3, (3, 4, 3)), (5, (3, 4, 3)), (6, (3, 4, 3)),
+            (12, (3, 4, 3))]
+
+
+@pytest.mark.parametrize("n_maintenance, want", CAP_WANT, ids=[str(c[0]) for c in CAP_WANT])
+def test_pick_weekly_is_at_most_ten_up_to_three_maintenance_then_bd(harness, n_maintenance, want):
     tasks = result(harness, "pickm:%d" % n_maintenance)
     kinds = [t["kind"] for t in tasks]
-    assert kinds[:n_maintenance] == ["maintenance"] * n_maintenance
-    bd = tasks[n_maintenance:]
-    assert [t["kind"] for t in bd].count("new") == 5 and [t["kind"] for t in bd].count("followup") == 5
-    assert len(tasks) == n_maintenance + 10, "more than 10 due makes the batch longer, never the BD part shorter"
-    scores = [t["score"] for t in bd]
+    m = want[0]
+    assert (kinds.count("maintenance"), kinds.count("new"), kinds.count("followup")) == want
+    assert len(tasks) == 10, "never more than 10 rows, and 10 whenever enough are left"
+    assert kinds[:m] == ["maintenance"] * m
+    # the most overdue come first; the ones held back are the least overdue (they wait a week)
+    assert ids_of(tasks)[:m] == ids_of(result(harness, "pickm:12"))[:m]
+    scores = [t["score"] for t in tasks[m:]]
     assert scores == sorted(scores, reverse=True), "the BD picks are best-first"
+
+
+def test_pick_weekly_with_too_few_is_simply_shorter(harness):
+    kinds = [t["kind"] for t in result(harness, "pickm:too_few")]
+    assert kinds == ["maintenance", "new", "new", "followup", "followup", "followup"]
+
+
+def test_bd_split_shares_the_room_new_rounded_up(harness):
+    for case, want in zip(BD_SPLIT_CASES, BD_SPLIT_WANT):
+        assert result(harness, "split:%d:%d:%d" % case) == want, case
+
+
+def test_the_maintenance_cap_is_three_in_both_copies(harness):
+    from bd import weekly
+    assert harness["const_values"]["MAX_MAINTENANCE"] == weekly.MAX_MAINTENANCE == 3
 
 
 def test_pick_weekly_orders_maintenance_by_due_date_then_id(harness):
@@ -768,16 +867,17 @@ def test_pick_weekly_orders_maintenance_by_due_date_then_id(harness):
     assert dates == sorted(dates)
 
 
-def test_pick_weekly_bd_split_ignores_the_maintenance_count(harness):
+def test_pick_weekly_fills_a_short_bd_side_from_the_other(harness):
     tasks = result(harness, "pickm:short_bd_side")
     kinds = [t["kind"] for t in tasks]
-    assert kinds.count("maintenance") == 4
-    assert kinds.count("new") == 2 and kinds.count("followup") == 8, "the short side is filled from the other"
+    assert kinds.count("maintenance") == 3, "4 due, 3 a week"
+    assert kinds.count("new") == 2 and kinds.count("followup") == 5, "the short side is filled from the other"
 
 
-def test_pick_weekly_custom_split_applies_to_bd_only(harness):
+def test_pick_weekly_custom_split_shares_what_maintenance_leaves(harness):
+    """3 + 2 is a week of 5: 2 maintenance leave 3, shared 3 : 2 with new rounded up."""
     kinds = [t["kind"] for t in result(harness, "pickm:custom_split")]
-    assert kinds.count("maintenance") == 2 and kinds.count("new") == 3 and kinds.count("followup") == 2
+    assert kinds.count("maintenance") == 2 and kinds.count("new") == 2 and kinds.count("followup") == 1
 
 
 def test_pick_weekly_with_only_maintenance_due(harness):
@@ -795,34 +895,107 @@ def test_pick_weekly_skips_a_maintenance_contact_already_in_a_batch(harness):
 
 
 def test_pick_weekly_derives_the_due_clock_from_the_interactions(harness):
-    tasks = result(harness, "pickm:from_interactions")
+    ranked = result(harness, "rankm:from_interactions")
     # never followed up (1, and 5: a note is not a follow-up), 6 (its email is dated tomorrow: not one
     # yet), then Sep 29 (2), then due today (3); BD last. 4 emailed on Oct 1: not due.
-    assert ids_of(tasks) == [1, 5, 6, 2, 3, 7]
-    assert [t["kind"] for t in tasks] == ["maintenance"] * 5 + ["new"]
-    assert [t["reasons"][0] for t in tasks[:5]] == ["No follow-up logged yet"] * 3 + [
+    assert [r["contact"]["id"] for r in ranked] == [1, 5, 6, 2, 3, 7]
+    assert [r["kind"] for r in ranked] == ["maintenance"] * 5 + ["new"]
+    assert [r["reasons"][0] for r in ranked[:5]] == ["No follow-up logged yet"] * 3 + [
         "Follow-up was due Tue, Sep 29", "Follow-up due today"]
+    # the week takes the 3 most overdue; 2 and 3 wait for a later week
+    tasks = result(harness, "pickm:from_interactions")
+    assert ids_of(tasks) == [1, 5, 6, 7]
+    assert [t["kind"] for t in tasks] == ["maintenance"] * 3 + ["new"]
 
 
-def test_pick_next_heads_with_the_due_maintenance_contacts(harness):
+def test_pick_next_never_adds_a_maintenance_follow_up(harness):
     tasks = result(harness, "pickm:next_heads_with_maintenance")
-    assert [t["kind"] for t in tasks[:2]] == ["maintenance", "maintenance"]
     assert len(tasks) == 10
-    assert "maintenance" not in [t["kind"] for t in tasks[2:]]
-    bd = [t["score"] for t in tasks[2:]]
+    assert "maintenance" not in [t["kind"] for t in tasks]
+    bd = [t["score"] for t in tasks]
     assert bd == sorted(bd, reverse=True)
 
 
 def test_pick_next_skips_anyone_already_on_this_weeks_list(harness):
     ids = ids_of(result(harness, "pickm:next_skips_what_is_on_the_list"))
     assert not {100, 2, 300} & set(ids)
-    assert ids[:2] == [101, 102], "the remaining due maintenance contacts still lead"
+    assert not {101, 102} & set(ids), "the due maintenance contacts are not Give Me 10 More's"
+    assert len(ids) == 6
 
 
-def test_pick_next_takes_the_top_n_even_when_all_are_maintenance(harness):
+def test_pick_next_takes_the_top_n_bd_however_many_are_due(harness):
     tasks = result(harness, "pickm:next_more_maintenance_than_n")
-    assert [t["kind"] for t in tasks] == ["maintenance"] * 3
+    assert [t["kind"] for t in tasks] == ["new"] * 3
 
 
 def test_pick_next_derives_the_due_clock_from_the_interactions(harness):
-    assert ids_of(result(harness, "pickm:next_from_interactions")) == [1, 5, 6, 2, 3, 7]
+    assert ids_of(result(harness, "pickm:next_from_interactions")) == [7]
+
+
+# ── ties: random, the same all week ─────────────────────────────────────────────────────────
+def test_tie_hash_is_fnv1a_32_then_fmix32_pinned(harness):
+    for cid, text, want in TIE_HASH_CASES:
+        assert result(harness, "hash:" + cid) == want, cid
+    pinned = {text: want for _, text, want in TIE_HASH_CASES}
+    for text, fnv in FNV1A_VECTORS.items():
+        assert fmix32(fnv) == pinned[text], repr(text)
+    assert result(harness, "tiekey") == 651594844                   # "2026-11-30:7:p:1001"
+    assert result(harness, "tiekey:no_owner") == 4273440469         # "2026-11-30::p:1001"
+    assert result(harness, "tiekey:company") == 2901349838          # "2026-11-30:7:co:1001"
+
+
+def test_tie_key_keeps_a_company_and_a_person_of_the_same_number_apart(harness):
+    """Contact 5000 with no company and company 5000 are different things: "p:5000" and "co:5000",
+    never one shared "5000"."""
+    person, company = result(harness, "tiekey:person_5000"), result(harness, "tiekey:company_5000")
+    assert person == 756570715                                      # "2026-11-30:7:p:5000"
+    assert company == 3589579351                                    # "2026-11-30:7:co:5000"
+    assert person != company
+
+
+def test_tie_key_refuses_a_week_that_is_not_exactly_a_date(harness):
+    """As weekly.tie_key (bizdate.parse_date): a timestamp is refused, not sliced to its date, and so
+    is anything else that is not a real "YYYY-MM-DD"."""
+    for k, week in enumerate(BAD_WEEKS):
+        got = harness["results"]["tiekey:bad:%d" % k]
+        assert isinstance(got, dict) and set(got) == {"error"}, (week, got)
+        assert "YYYY-MM-DD" in got["error"], (week, got)
+    got = harness["results"]["ties:timestamp_week"]
+    assert isinstance(got, dict) and set(got) == {"error"}, got
+
+
+def _tie_ids(harness, cid):
+    return [r["contact"]["id"] for r in result(harness, "ties:" + cid)]
+
+
+def test_ties_are_shuffled_not_by_id_and_not_by_name(harness):
+    ids = _tie_ids(harness, "a")
+    assert sorted(ids) == list(range(1, 381))
+    assert ids != sorted(ids) and ids != sorted(ids, reverse=True), "ties must not be in id order"
+    names = [r["contact"]["name"] for r in result(harness, "ties:a")]
+    assert names != sorted(names), "ties must not be alphabetical"
+    assert len({n[0] for n in names[:10]}) >= 4, "the first ten should mix the alphabet, not start at A"
+
+
+def test_ties_are_the_same_all_week_and_differ_next_week(harness):
+    ids = _tie_ids(harness, "a")
+    assert _tie_ids(harness, "a_reversed") == ids, "the order must not depend on the input order"
+    assert _tie_ids(harness, "next_week") != ids, "a new week reshuffles"
+    assert _tie_ids(harness, "other_owner") != ids, "each salesperson has their own shuffle"
+    # without a week, the week is today's (TODAY is Wed 2026-11-04: Monday 2026-11-02, no owner)
+    assert _tie_ids(harness, "default_week") == _tie_ids(harness, "todays_week")
+
+
+def test_ties_pick_weekly_and_pick_next_follow_the_ranking(harness):
+    ids = _tie_ids(harness, "a")
+    assert ids_of(result(harness, "ties:weekly")) == ids[:10]
+    assert ids_of(result(harness, "ties:next")) == ids[:10]
+
+
+def test_ties_at_one_company_stay_together_lower_id_first(harness):
+    ids = _tie_ids(harness, "companies")
+    pairs = [ids[k:k + 2] for k in range(0, 40, 2)]
+    assert all(b == a + 1 and a % 2 == 1 for a, b in pairs), "a company's tied people: lower id first, together"
+    companies = [500 + (a + 1) // 2 for a, _ in pairs]
+    assert companies == sorted(range(501, 521), key=lambda co: (result(harness, "tiekey:company:%d" % co), co))
+    assert companies != sorted(companies)
