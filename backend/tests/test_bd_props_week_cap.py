@@ -15,6 +15,15 @@ settings split that adds up to 10:
   * the picks keep the ranking's order;
   * Give Me 10 More never adds a maintenance follow-up and is the ranking's next BD picks.
 
+STARRED ACCOUNTS (#860) come first, before the maintenance; for every mix of stars (0 to 5, the most a
+salesperson has), due maintenance and BD:
+
+  * every star is in the week, at the top, in the ranking's order;
+  * never more than 10 rows, never more than 3 maintenance, and as many as fit up to 3;
+  * the BD room is what the stars and the maintenance leave, and the week is full whenever enough
+    people are left;
+  * one more star never adds a maintenance or BD row; Give Me 10 More never takes a star.
+
 All data is made up: a "pick" here is the minimal shape the rules read (contact_id, kind, score).
 """
 from hypothesis import given, settings
@@ -107,6 +116,46 @@ def test_one_more_due_account_never_adds_a_bd_row(w):
     before = kinds(weekly.pick_weekly(ranked(n_due, n_new, n_follow, order), new_count, 10 - new_count))
     after = kinds(weekly.pick_weekly(ranked(n_due + 1, n_new, n_follow, order), new_count, 10 - new_count))
     assert after[1] + after[2] <= before[1] + before[2]
+
+
+def with_stars(n_star, rest):
+    """A ranking as rank_companies makes one with stars: the starred picks first (ids 2000..)."""
+    return [{"contact_id": 2000 + i, "kind": "followup" if i % 2 else "new", "score": 10 - i, "starred": True}
+            for i in range(n_star)] + rest
+
+
+@FAST
+@given(WEEKS, st.integers(0, 5))
+def test_stars_first_then_at_most_three_maintenance_then_bd(w, n_star):
+    n_due, n_new, n_follow, order, new_count = w
+    r = with_stars(n_star, ranked(n_due, n_new, n_follow, order))
+    picks = weekly.pick_weekly(r, new_count, 10 - new_count)
+    assert [p["contact_id"] for p in picks[:n_star]] == [2000 + i for i in range(n_star)], "every star, at the top"
+    assert not any(p.get("starred") for p in picks[n_star:])
+    m, _, _ = kinds(picks[n_star:])
+    assert m == min(3, n_due)
+    assert [p["kind"] for p in picks[n_star:n_star + m]] == ["maintenance"] * m
+    assert len(picks) == min(10, n_star + m + n_new + n_follow), "full whenever enough are left"
+    positions = [r.index(p) for p in picks]
+    assert positions == sorted(positions), "the picks keep the ranking's order"
+
+
+@FAST
+@given(WEEKS, st.integers(0, 4))
+def test_one_more_star_never_adds_a_maintenance_or_bd_row(w, n_star):
+    n_due, n_new, n_follow, order, new_count = w
+    before = weekly.pick_weekly(with_stars(n_star, ranked(n_due, n_new, n_follow, order)), new_count, 10 - new_count)
+    after = weekly.pick_weekly(with_stars(n_star + 1, ranked(n_due, n_new, n_follow, order)), new_count, 10 - new_count)
+    assert len([p for p in after if not p.get("starred")]) <= len([p for p in before if not p.get("starred")])
+    assert kinds(after)[0] <= kinds(before)[0]
+
+
+@FAST
+@given(WEEKS, st.integers(0, 5), st.integers(0, 12))
+def test_give_me_10_more_never_takes_a_star(w, n_star, n):
+    n_due, n_new, n_follow, order, _ = w
+    more = weekly.pick_next(with_stars(n_star, ranked(n_due, n_new, n_follow, order)), n)
+    assert not any(p.get("starred") for p in more)
 
 
 @FAST

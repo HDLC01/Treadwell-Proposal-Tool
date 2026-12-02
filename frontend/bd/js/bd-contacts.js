@@ -31,6 +31,14 @@
  * (any day; the server keeps that week's Monday), Save, Cancel, and "Clear start week" when one is set.
  * PUT /api/bd/contacts/accounts/{id}/start-week; then both tabs again, a toast, focus on the row.
  *
+ * STARRED ACCOUNTS (#860). Each company row shows its star beside its name (BD.starHTML, the Account's
+ * `starred`): a button for a BD admin and for the salesperson the row names as its owner
+ * (can.star_account), a plain star for anyone else when it is starred. Pressing it stars the account
+ * (PUT /api/bd/contacts/accounts/{id}/star) or takes the star off (DELETE); both tabs' rows of that
+ * account follow at once, focus stays on the star, and a toast says it counts from the next Friday
+ * list. The sixth star is refused with the server's words ("You can star up to 5 companies. Take a
+ * star off first.").
+ *
  * MAKE MAINTENANCE ACCOUNT / MOVE BACK TO BD (2026-11-20, Q1-Q11). Each company row has a "..." button,
  * and a right-click on the row opens the same menu. One item: "Make maintenance account" on the BD tab,
  * "Move back to BD" on the Maintenance tab. A one-line confirm names the company and how many people
@@ -378,6 +386,38 @@
     return !!(a.owner && S.me && S.me.role === "salesperson" && a.owner.id === S.me.id);
   }
 
+  // ── the star (#860) ────────────────────────────────────────────────────────────────────────
+  /** May the signed-in person star or unstar account `a`? The route's own rule: a BD admin, or the
+   *  salesperson who owns the account (its row's owner). */
+  function mayStar(a) {
+    if (!a || S.can.star_account !== true) return false;
+    if (S.can.admin === true) return true;
+    return !!(a.owner && S.me && S.me.role === "salesperson" && a.owner.id === S.me.id);
+  }
+
+  function star(btn) {
+    var row = btn.closest(".ct-acct");
+    var tab = row && row.getAttribute("data-tab");
+    var a = row && account(tab, row.getAttribute("data-acct"));
+    if (!a) return;
+    var on = !a.starred;
+    BD.setBusy(btn, true);
+    BD.setStar(a.id, on).then(function (r) {
+      ["bd", "maintenance"].forEach(function (t) {
+        var x = account(t, a.id);
+        if (x) x.starred = !!r.starred;
+      });
+      render();
+      focusId("ct-s-" + tab + "-" + a.id);
+      var words = BD.starWords(a.name, !!r.starred);
+      BD.toast(words, { kind: "ok" });
+      BD.announce(words);
+    }, function (e) {
+      BD.setBusy(btn, false);
+      BD.toast(errText(e), { kind: "error" });
+    });
+  }
+
   /** The Monday after this week's (the first week a new start week can hold anything back). */
   function nextMonday() {
     var d = new Date(BD.bizWeekStart(S.today) + "T12:00:00Z");
@@ -506,6 +546,7 @@
       '<span class="ct-c-owner">' + owner + "</span>" +
       '<span class="ct-c-last">' + esc(lastWords(a.last_connection_at)) + "</span>" +
       BD.coChevHTML() + "</button>" +
+      (BD.starHTML(!!a.starred, mayStar(a), a.name, "ct-s-" + tab + "-" + a.id) || '<span class="ct-star-gap" aria-hidden="true"></span>') +
       (S.can.move_company === true || mayStartWeek(a)
         ? '<button type="button" class="btn btn-icon btn-sm ct-more" id="ct-m-' + tab + "-" + esc(a.id) + '" data-more aria-label="More for ' +
           esc(a.name) + '" aria-haspopup="menu" aria-expanded="false">' + ico("more", 20) + "</button>"
@@ -988,6 +1029,7 @@
         if (act && act.getAttribute("data-act") === "clear-search") clearSearch();
         else if (act && act.getAttribute("data-act") === "show-all") pickChip("all");
         else if (act && act.getAttribute("data-act") === "delete-person") deletePerson(act);
+        else if (act && act.getAttribute("data-act") === "star") star(act);
       });
       // A right-click on a company row opens its "..." menu (for whoever has one; else the browser's).
       list.addEventListener("contextmenu", function (e) {

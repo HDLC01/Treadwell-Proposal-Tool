@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 from . import appsettings, bizdate, errors, paging, serialize
 from .events import log_event
 from .normalize import clean_name, lock_company_name, normalize_company
@@ -463,3 +464,61 @@ def erase_contact(conn, contact_id: int) -> list:
     conn.execute("delete from contacts where id = %(contact_id)s", params)
     return unused_intent_ids
 
+
+# ── who owns an account (#810 Q33, Q41; the star's owner, #860) ─────────────────────────────────
+def pick_owner(people: list, talks: dict, sellers: set) -> tuple:
+    """(owner UserRef or None, other_owners) of one account's people (contacts_summary rows). Only
+    salespeople own an account (Q33): `sellers` is the ids of the salespeople among the owners.
+    `talks` is {user_id: latest live talk they logged at the account}."""
+    counts: dict = {}
+    names: dict = {}
+    for p in people:
+        if p["owner_id"] in sellers:
+            counts[p["owner_id"]] = counts.get(p["owner_id"], 0) + 1
+            names[p["owner_id"]] = p["owner_name"]
+    if not counts:
+        return None, 0
+    top = max(counts.values())
+    tied = [uid for uid, n in counts.items() if n == top]
+    talked = [uid for uid in tied if talks.get(uid) is not None]
+    if talked:
+        owner = max(talked, key=lambda uid: (talks[uid], -uid))
+    else:
+        owner = min(tied, key=lambda uid: (str(names[uid] or "").lower(), uid))
+    return serialize.user_ref(owner, names[owner]), len(counts) - 1
+
+
+def account_owners(conn, ids: list, category: str) -> dict:
+    """{company id: (owner UserRef or None, other_owners, [contacts_summary row])}: each account's people
+    on the `category` tab (not archived, by name, then id) and who owns the account (pick_owner)."""
+    people: dict = {i: [] for i in ids}
+    talks: dict = {i: {} for i in ids}
+    if ids:
+        for p in conn.execute(
+                serialize.CONTACT_SELECT + " where cs.company_id = any(%s) and cs.archived_at is null"
+                " and cs.category = %s order by lower(cs.name) collate \"C\", cs.id", (ids, category)).fetchall():
+            people[p["company_id"]].append(p)
+        for t in conn.execute(
+                "select c.company_id, i.user_id, max(i.occurred_at) as at from interactions i"
+                " join contacts c on c.id = i.contact_id where c.company_id = any(%s) and c.archived_at is null"
+                " and i.counts_as_touch and i.user_id is not null and bd_date(i.occurred_at) <= bd_today()"
+                " group by c.company_id, i.user_id", (ids,)).fetchall():
+            talks[t["company_id"]][t["user_id"]] = t["at"]
+    owners = sorted({p["owner_id"] for ps in people.values() for p in ps if p["owner_id"] is not None})
+    sellers = {u["id"] for u in conn.execute(
+        "select id from users where id = any(%s) and role = 'salesperson'", (owners,)).fetchall()} if owners else set()
+    out = {}
+    for i in ids:
+        owner, others = pick_owner(people[i], talks[i], sellers)
+        out[i] = (owner, others, people[i])
+    return out
+
+
+def account_owner(conn, company_id) -> Any:
+    """The account's owner as a UserRef, or None: the owner its BD tab row names, or its Maintenance tab
+    row's when nobody there (not archived) is on the BD tab (pick_owner). The star is theirs."""
+    for category in ("bd", "maintenance"):
+        owner, _others, people = account_owners(conn, [company_id], category)[company_id]
+        if people:
+            return owner
+    return None

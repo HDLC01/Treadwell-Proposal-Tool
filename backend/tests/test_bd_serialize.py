@@ -141,7 +141,7 @@ WEEK_ROW_SPEC = {
     "id": is_int, "section": is_str, "batch_id": is_int, "task_ids": lambda v: type(v) is list and all(map(is_int, v)),
     "kind": is_str, "status": is_str, "done_at": opt(is_ts), "snoozed_until": opt(is_date), "reason": is_str,
     "reasons": is_str_list, "score": is_int, "company": is_dict, "misses": is_int, "last_live_at": opt(is_ts),
-    "last_connection_at": opt(is_ts), "people": lambda v: type(v) is list,
+    "last_connection_at": opt(is_ts), "starred": is_bool, "category": is_str, "people": lambda v: type(v) is list,
 }
 RECOMMENDATION_SPEC = {
     "id": is_int, "contact_id": is_int, "interaction_id": opt(is_int), "action": is_str,
@@ -900,8 +900,12 @@ def test_week_row_takes_the_first_task_and_the_companys_facts():
     assert (out["done_at"], out["snoozed_until"]) == ("2026-11-04T10:00:00-06:00", "2026-11-09")
     assert (out["misses"], out["last_live_at"]) == (2, "2026-06-01T10:00:00-05:00")
     assert out["people"] is people and out["company"] == {"id": 10, "name": "Prairiefold Foods"}
+    assert (out["starred"], out["category"]) == (False, "bd")
     out = serialize.week_row("due", [serialize.task(task_row())], "open", serialize.company_ref(10, "X"), None, [])
     assert (out["misses"], out["last_live_at"], out["done_at"], out["snoozed_until"]) == (0, None, None, None)
+    out = serialize.week_row("ten", [first], "open", serialize.company_ref(10, "X"), None, [],
+                             starred=True, category="maintenance")
+    assert (out["starred"], out["category"]) == (True, "maintenance")       # #860
 
 
 @pytest.mark.parametrize("key", ["id", "batch_id", "kind", "status"])

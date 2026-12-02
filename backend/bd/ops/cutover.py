@@ -29,6 +29,8 @@ What differs, and why bd_carry exists (below): only schema bd has companies.merg
 merged_by and the table account_pairs_kept (005, #811). The old app has no column the tool lacks.
 companies.start_week (011, #866) is tool-only too and is not carried: a rollback loses the start
 weeks (null on every account copied forward), which only means those accounts fall due as before.
+So are companies.starred_by and starred_at (012, #860): a rollback loses the stars (the old app has
+none), which only means those accounts are scored again like any other.
 Generated columns (contacts.email_lower and phone_e164, interactions.counts_as_touch) are never
 written: the database fills them. The old migrations table (public.schema_migrations) is never copied,
 and bd.schema_migrations is never written.
@@ -196,7 +198,8 @@ MAP: tuple = (
     Table("companies", "companies", (
         ("id", BIGINT), ("name", TEXT), ("normalized_name", TEXT), ("city", TEXT), ("industry", TEXT),
         ("created_at", TS)),
-        tool_only=(("merged_into", BIGINT), ("merged_at", TS), ("merged_by", BIGINT), ("start_week", DATE))),
+        tool_only=(("merged_into", BIGINT), ("merged_at", TS), ("merged_by", BIGINT), ("start_week", DATE),
+                   ("starred_by", BIGINT), ("starred_at", TS))),
     Table("contacts", "contacts", (
         ("id", BIGINT), ("company_id", BIGINT), ("name", TEXT), ("title", TEXT), ("email", TEXT),
         ("phone", TEXT), ("city", TEXT), ("industry", TEXT), ("lead_source", TEXT), ("stage", TEXT),

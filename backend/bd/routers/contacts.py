@@ -30,9 +30,10 @@ from fastapi import Body, Depends, Request
 
 from .. import appsettings, auth, bizdate, company_facts, db, errors, interactions_service, paging, serialize, web, weekly
 from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_DELETED_KIND, CONTACT_NOT_FOUND,
-                                DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, as_int, check_date,
-                                check_tags, check_text, company_spec_ok, create_contact, default_frequency,
-                                erase_contact, find_duplicates, resolve_company, tags, too_long, user_exists)
+                                DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, account_owner, as_int,
+                                check_date, check_tags, check_text, company_spec_ok, create_contact,
+                                default_frequency, erase_contact, find_duplicates, resolve_company, tags, too_long,
+                                user_exists)
 from ..events import log_event
 from ..normalize import normalize_company
 from ..phone import digits as phone_digits
@@ -215,6 +216,14 @@ def _missed_call(conn, summary_row):
     return {"interaction_id": i["id"], "occurred_at": serialize.ts(i["occurred_at"]), "followup_sent": False}
 
 
+def _account(conn, company_id) -> dict:
+    """The contact's account, for its star (#860): {"id", "starred", "owner" (the account's owner, whose
+    star it would be, or None)}. The contact page shows the star control to that owner and the admins."""
+    row = conn.execute("select starred_by from companies where id = %s", (company_id,)).fetchone()
+    return {"id": company_id, "starred": row is not None and row["starred_by"] is not None,
+            "owner": account_owner(conn, company_id)}
+
+
 @router.get("/api/bd/contacts/{id}")
 def get_contact(id: str, user: dict = Depends(auth.current_user)):
     cid = paging.path_id(id, CONTACT_NOT_FOUND)
@@ -224,7 +233,7 @@ def get_contact(id: str, user: dict = Depends(auth.current_user)):
             raise errors.not_found(CONTACT_NOT_FOUND)
         return {"ok": True, "contact": serialize.contact(row), "open_task": _open_task(conn, cid),
                 "pending_recommendation": _pending_recommendation(conn, cid),
-                "missed_call": _missed_call(conn, row)}
+                "missed_call": _missed_call(conn, row), "account": _account(conn, row["company_id"])}
 
 
 EDITABLE = ("name", "title", "email", "phone", "city", "industry", "lead_source", "stage", "category",

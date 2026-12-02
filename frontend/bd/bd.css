@@ -612,6 +612,13 @@
 .bd-app .bd-co-chev { display: inline-flex; flex: none; color: var(--bd-ink-2); transition: transform .15s var(--bd-ease); }
 .bd-app [aria-expanded="true"] > .bd-co-chev { color: var(--bd-link); transform: rotate(90deg); }
 
+/* The star of a Starred account (#860, bd-shared.js BD.starHTML): an outline star, filled and bronze
+   when on; the same control on This Week, Contacts and the contact page. */
+.bd-app .bd-star { flex: none; color: var(--bd-ink-2); }
+.bd-app .bd-star .tw-ico { fill: none; }
+.bd-app .bd-star.is-on { color: var(--bd-warn); }
+.bd-app .bd-star.is-on .tw-ico { fill: currentColor; }
+.bd-app .bd-star.is-static { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; }
 /* == end: components == */
 
 /* == page: week == */
@@ -696,6 +703,10 @@
 /* ── Next up ────────────────────────────────────────────────────────────────────────────── */
 .bd-app .wk-next { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 16px; border: 1.5px solid rgba(200, 16, 46, .25); }
 /* Maintenance accounts on This Week: a light green ground and a green edge (Hanz, 2026-12-02). */
+/* On a This Week row the star (#860) heads the pill cell, a little smaller (32px, still well over the
+   24px a target needs) so the row keeps its height. */
+.bd-app .wk-pill .bd-star.btn-icon, .bd-app .wk-pill .bd-star.is-static { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
+.bd-app .wk-pill .bd-star { vertical-align: middle; margin-right: 4px; }
 .bd-app .wk-next.wk-maint { background: var(--bd-ok-bg); border-color: rgba(15, 123, 52, .35); }
 .bd-app .wk-list .wk-row.wk-co.wk-maint { background: var(--bd-ok-bg); box-shadow: inset 3px 0 0 var(--bd-ok); }
 .bd-app .wk-next-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -1235,6 +1246,13 @@
   .bd-app .add-grid { margin-top: 16px; gap: 12px; }
   .bd-app .add-actions .btn-primary { flex: 1 1 auto; }
 }
+/* A company row's star (#860) sits between its toggle and its "...": a same-width gap where there is
+   none, so the columns line up. */
+.bd-app .ct-acct-head .bd-star.is-static, .bd-app .ct-star-gap { flex: none; width: 36px; }
+@media (max-width: 767px) {
+  .bd-app .ct-acct-head .bd-star.is-static { width: var(--bd-hit); }
+  .bd-app .ct-star-gap { display: none; }
+}
 /* == end: contacts == */
 
 /* == page: contact == */
@@ -1437,6 +1455,8 @@
   .bd-app.cd-has-callbar .cd-page { padding-bottom: calc(var(--bd-hit) + 48px); }
   .bd-app.cd-has-callbar #bd-toasts { bottom: calc(var(--bd-hit) + 32px); }
 }
+/* The account's star (#860), right after the company's name in the header line. */
+.bd-app .cd-sub .bd-star { vertical-align: middle; margin-left: 4px; }
 /* == end: contact == */
 
 /* == page: mgmt == */

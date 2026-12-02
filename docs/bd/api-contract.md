@@ -365,20 +365,33 @@ every due person there gets their own `maintenance` task (the follow-up is still
 company takes no BD slot.
 
 **A Friday batch is at most 10 rows (#859; `weekly.pick_weekly`, `BDCore.pickWeekly`).** In order:
-(the Starred accounts of #860 will come first, once built), then **up to 3 due maintenance rows**
+the salesperson's **Starred accounts** first (#860, at most 5, `companies.starred_by`; best first by
+score, then the week's tie key), then **up to 3 due maintenance rows**
 (`weekly.MAX_MAINTENANCE`), the most overdue first as ranked, each with one `maintenance` task per
 due person there; the ones beyond 3 wait for a later week, still first in the same order. Then BD
 companies by score for the room left (`new_count + followup_count`, always 10, minus the maintenance
-rows), shared between `new` and `followup` in the settings' proportion with the new side rounded up
+rows and the stars), shared between `new` and `followup` in the settings' proportion with the new side rounded up
 (`weekly.bd_split`, `BDCore.bdSplit`): with the default 5 : 5 that is as even as the room allows, new
 taking the odd slot (6 due: 3 maintenance + 4 new + 3 follow-ups; 2 due: 2 + 4 + 4; 12 due: 3 + 4 +
 3). When one side is short the other fills its slots (new first), and the BD picks are listed best
-first. So the batch is the maintenance tasks followed by the BD picks (task ids ascend in that
-order), never more than 10 rows; with too few companies the week is simply shorter. The Friday
+first. So the batch is the stars, then the maintenance tasks, then the BD picks (task ids ascend in
+that order), never more than 10 rows and never a company twice; with too few companies the week is
+simply shorter.
+
+A **Starred account** (GLOSSARY.md) is on the list whatever its score, its 3-day rest or its people's
+due clock: only an archived person, or a company already on the list being built, is left out. It
+takes one row, its best person, with a BD `kind` (`new` while nobody there has had a live talk, else
+`followup`), never `maintenance`, even at a maintenance account: a starred maintenance account counts
+as a star, not as one of the 3 maintenance rows, its due people take no maintenance task that week,
+and its row is done as a BD row is (a call, voicemail, meeting or hosted event there this week). Its
+`reasons` start with `"Starred account"`. A star where the salesperson owns nobody (or only archived
+people) is skipped. Stars are read when the batch is built: one added or taken off mid-week changes
+nothing on this week's list and counts from the next Friday batch (or a forced re-run). The Friday
 worker and an admin's run (`POST /api/bd/admin/weekly/run`, forced or not) build it by the same
 rules. "Give Me 10 More" takes the next `n` **BD** companies of the same ranking: it **never adds a
 `maintenance` task**, so a follow-up the cap held back, or one that fell due mid-week, waits for the
-next week's build. A batch is made even when nobody is left
+next week's build. It ranks without stars: a starred company is already on the week, and one starred
+mid-week is an ordinary company to it. A batch is made even when nobody is left
 (`tasks_created: 0`). There is one Friday batch per salesperson and week; a forced re-run keeps the
 old one (still listed, no longer counted in `done_count`/`total`) and adds the new one after it.
 
@@ -474,6 +487,8 @@ week built before it can hold two people at one company, and they are one row al
   "misses": 2,
   "last_live_at": "2026-06-01T10:00:00-05:00",
   "last_connection_at": "2026-06-01T10:00:00-05:00",
+  "starred": false,
+  "category": "bd",
   "people": [
     {
       "id": 2,
@@ -535,9 +550,16 @@ week built before it can hold two people at one company, and they are one row al
 - `last_connection_at` is the **company's** Last connection (#858): the latest of the
   `last_connection_at` of everyone there who is not archived, whoever owns them. The row and the Next
   up card show it as "Last connection Mar 11, 2026", or "No connection yet" when it is null.
+- `starred` (#860): the company is a **Starred account** now (someone's star is on it). It is read
+  live, so a star added or taken off mid-week shows on the row at once, though the list itself is not
+  rebuilt. This Week draws the open starred rows of the 10 first, under the Next up card, with a filled
+  star.
+- `category` (#860): the row's tab, `maintenance` for a maintenance row and for a starred maintenance
+  account's row (its `kind` is a BD kind; the page still draws it light green), else `bd`: the first
+  task person's category.
 - `people`: the people the row's tasks are for first, in task order (the first is the person to call
   first), then the other people **the week's owner** owns at the company on the row's tab
-  (maintenance for a maintenance row, else BD) who are not archived, by name; anyone marked not the right
+  (`category`) who are not archived, by name; anyone marked not the right
   person on this row goes last, so the first person (whom the row's Call dials) can still be the right
   one. Each person's
   `last_live_at`, `attempts_since_live` and `last_connection_at` are their own; `task_id` is this row's task for them, or
@@ -786,7 +808,7 @@ BD route serves that path with another method.
   "user": { "id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": true, "last_seen_at": "2026-11-04T08:12:00-06:00" },
   "can": { "send": true, "analytics": false, "admin": false, "admin_area": false, "import": true, "run_batch": false, "week": true, "pick_owner": false,
            "add_contact": true, "edit_contact": true, "clear_duplicate": false, "cadence": true, "manage_entries": false,
-           "manage_admins": false, "move_company": true, "merge_companies": false, "delete_contact": true },
+           "manage_admins": false, "move_company": true, "merge_companies": false, "delete_contact": true, "star_account": true },
   "today": "2026-11-04",
   "timezone": "America/Chicago"
 }
@@ -794,13 +816,13 @@ BD route serves that path with another method.
 
 `can` per BD role:
 
-| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies | delete_contact |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | | yes |
-| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes | |
-| manager | | yes | | | | | yes | yes | | | | yes | | | yes | | |
-| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes | yes |
-| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies | delete_contact | star_account |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | | yes | yes |
+| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes | | |
+| manager | | yes | | | | | yes | yes | | | | yes | | | yes | | | |
+| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes | yes | yes |
+| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 
 `pick_owner`: may look at any salesperson's week (`GET /api/bd/week?owner=`); This Week shows the
 "Whose week?" picker. A salesperson sees only their own week. This Week and the contact page show
@@ -853,6 +875,11 @@ BD's chips and sorts for them, with no "Last connection" sort) and one more
 - `move_company`: `POST /api/bd/contacts/accounts/{id}/move` and undoing your own move (Q5: salesperson,
   manager, admins; never the assistant). A company row's "..." menu offers **Make maintenance account**
   or **Move back to BD** only to this person.
+- `star_account`: `PUT` / `DELETE /api/bd/contacts/accounts/{id}/star` (#860: salesperson and admins).
+  The star control shows on a company row of Contacts, on This Week's rows and on the contact page to a
+  person with this key who is a BD admin or the account's owner (the row's `owner`; on This Week, the
+  week's owner; on the contact page, the answer's `account.owner`), so it is there exactly when the
+  route would star.
 
 Since 2026-12-02 (Hanz) the Contacts page reads neither `clear_duplicate` nor `merge_companies`.
 
@@ -1063,7 +1090,10 @@ says `"confirmed": true`. The size limits are PATCH's.
 
 `{ "ok": true, "contact": Contact, "open_task": Task | null, "pending_recommendation":
 Recommendation | null, "missed_call": { "interaction_id", "occurred_at", "followup_sent": false } |
-null }`. `open_task` is this week's latest task for the contact, in any state. `missed_call` is the
+null, "account": { "id", "starred", "owner" } }`. `account` is the contact's company for its star
+(#860): `starred` whether it is a Starred account, `owner` the account's owner (UserRef or null, the
+salesperson whose star it would be: see `PUT /api/bd/contacts/accounts/{id}/star`). The contact page
+shows the star control to that owner and the BD admins. `open_task` is this week's latest task for the contact, in any state. `missed_call` is the
 latest voicemail or no-answer call when nobody has talked live since, it is at most 14 Central days
 old and nobody has sent a follow-up for it.
 
@@ -1148,6 +1178,7 @@ seed on its day, Wednesday 2026-11-04.
 | `last_live_at` | timestamp or null | the latest live touch (the one counting rule: a call where someone talked, a meeting, a hosted event) with **anyone** at the account who is not archived, BD or maintenance (Q34), dated on or before today |
 | `last_connection_at` | timestamp or null | the Last connection (#858) with **anyone** at the account who is not archived, BD or maintenance: the latest of their own `last_connection_at`. The page's LAST CONNECTION column |
 | `start_week` | date or null | the account's **Start week** (#866): the Monday of the week its first maintenance follow-up comes up, or `null`. The Maintenance tab shows "First follow-up: week of Dec 14" while it is later than this week |
+| `starred` | bool | a **Starred account** (#860): someone's star is on it. The same on both tabs. The row's star control shows it |
 | `people` | [AccountPerson] | that tab's people, by name (any case), then id |
 
 **AccountPerson**: `id` (the contact page is `/bd/contact.html?id=`), `name`, `title`, `phone`,
@@ -1173,7 +1204,7 @@ it has read (it reads every page); this route's `last_live_at` sort still orders
     {
       "id": 16, "name": "Bluestem Logistics", "city": "Lenexa", "industry": "Warehousing", "category": "bd",
       "people_count": 3, "owner": { "id": 1, "name": "Avery Quill" }, "other_owners": 1, "last_live_at": null,
-      "last_connection_at": null, "start_week": null,
+      "last_connection_at": null, "start_week": null, "starred": false,
       "people": [
         { "id": 29, "name": "Ines Varga", "title": "Purchasing", "phone": "913-555-0109", "phone_e164": "+19135550109",
           "email": "ines.varga@bluestem.example.com", "category": "bd", "confirmed": false, "importance": 1,
@@ -1305,6 +1336,46 @@ Maintenance account again, a start week still ahead holds it back again, and its
 
 ```json
 { "ok": true, "company": { "id": 17, "name": "Kaw Valley Cold Storage" }, "start_week": "2026-12-14", "calls_off": 1 }
+```
+
+#### `PUT /api/bd/contacts/accounts/{id}/star` (salesperson; only the account's owner, or an admin)
+
+Stars the account (#860, GLOSSARY.md **Starred account**): from the next Friday batch it is on its
+owner's This Week every week, at the top of the 10, until the star is taken off. No body (one is
+ignored). The star belongs to **the account's owner**, whoever pressed it: the salesperson the BD tab's
+row names as `owner`, or the Maintenance tab's when nobody there is on the BD tab. It is stored on the
+company (`companies.starred_by`, `starred_at`, migration 012): one owner, so one star an account.
+
+Who: that owner or a BD admin. Any other salesperson is 403 `"Only the account's owner or a BD admin can
+star it."`; the assistant and the manager are 403 at the door. An unknown company is 404 `"That company
+does not exist."`; a merged-away one 409 `"This account is already merged into another."`; one where no
+salesperson owns anyone (not archived) 409 `"Nobody owns anyone at this company yet, so it has no list to
+be on."`. **A salesperson has at most 5 stars** (over accounts not merged away): the sixth is 409 `"You
+can star up to 5 companies. Take a star off first."`, for an admin too, checked under a lock of that
+salesperson's row so two stars at once cannot both be the fifth. Refused, nothing changes.
+
+An account already starred by its owner changes nothing and logs nothing; one still starred by a
+previous owner moves to the current owner (and counts against their 5). Nothing on any list changes:
+the star counts from the next Friday batch. One event, `account_starred`, by the caller, no contact:
+`{ "company_id", "owner_id" }`.
+
+```json
+{ "ok": true, "company": { "id": 16, "name": "Bluestem Logistics" }, "starred": true, "owner": { "id": 1, "name": "Avery Quill" }, "stars": 1 }
+```
+
+`owner` is whose star it is; `stars` how many that salesperson has now.
+
+#### `DELETE /api/bd/contacts/accounts/{id}/star` (salesperson; the account's owner, whose star it is, or an admin)
+
+Takes the star off. Who: the account's owner, the salesperson whose star it still is (the account changed
+hands since), or a BD admin; any other salesperson is 403 `"Only the account's owner or a BD admin can
+star it."`, the assistant and the manager 403 at the door; an unknown company 404. An account without a
+star changes nothing and logs nothing. Nothing on any list changes: this week's row stays where it is
+(its `starred` reads false) and the next Friday batch scores the company like any other. One event,
+`account_unstarred`, by the caller, no contact: `{ "company_id", "owner_id" }` (whose star it was).
+
+```json
+{ "ok": true, "company": { "id": 16, "name": "Bluestem Logistics" }, "starred": false, "owner": { "id": 1, "name": "Avery Quill" }, "stars": 0 }
 ```
 
 ### Likely duplicate BD accounts (#811)
