@@ -202,6 +202,11 @@ def can(user) -> dict:
         # Makes a whole company a maintenance account, or moves it back to BD, and undoes that move
         # (#810, Q5): the Contacts page's "..." menu item. Never the assistant.
         "move_company": a or role in ("salesperson", "manager"),
+        # Stars and unstars a BD account (#860): the account's owner and the admins (and whoever holds an
+        # old star, to take it off). The pages show the star control by this key and then BD.mayStar (the
+        # payloads' account_owner / account.owner and starred_by), so it is there exactly when the route
+        # would star or unstar.
+        "star_account": a or role == "salesperson",
         # Lists likely duplicate BD accounts, merges two into one, undoes a merge and keeps a pair
         # separate (#811, Q21, Q36): BD's Admin page's "Same account?" section (Contacts' until 2026-12-02).
         "merge_companies": a or role == "assistant",

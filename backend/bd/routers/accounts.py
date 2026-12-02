@@ -7,6 +7,8 @@ Maintenance tabs (#810).
     POST /api/bd/contacts/accounts/moves/{id}/undo       puts back exactly what that one move changed
     PUT  /api/bd/contacts/accounts/{id}/start-week       {"start_week": "YYYY-MM-DD" | null}: a Maintenance
                                                          account's Start week (#866), set or cleared
+    PUT  /api/bd/contacts/accounts/{id}/star             a Starred account (#860): star it
+    DELETE /api/bd/contacts/accounts/{id}/star           take the star off
 
 A "BD account" is a companies row (the table keeps its name, Q19). Its people are its contacts that are
 not archived; a person is on the BD tab or the Maintenance tab by their own `category` column, so an
@@ -37,6 +39,29 @@ THE ACCOUNT ROW (Q19, Q33, Q34, Q41):
   * start_week     the account's Start week (#866): the Monday of the week its first maintenance
                    follow-up comes up, or null. Stored on the companies row; read only for its
                    maintenance people (the contacts_summary view, migration 011, holds the rule).
+  * starred        the account is a Starred account (#860): someone's star is on it (companies.starred_by,
+                   migration 012). The same on both tabs.
+  * starred_by     whose star it is (UserRef), or null (#860; a previous owner's when it changed hands).
+  * account_owner  whose star it is or would be (UserRef or null, contacts_service.star_owners): on the
+                   BD tab the row's `owner`; on the Maintenance tab the BD tab's owner when the account
+                   has BD people too. The page offers the star to this person, the holder and the admins.
+
+THE STAR (#860, GLOSSARY.md "Starred account"). A starred account is on its owner's This Week every
+week, at the top of the 10 (bd/weekly.py). The star belongs to THE ACCOUNT'S OWNER
+(contacts_service.account_owner: the owner the BD tab names, or the Maintenance tab's when nobody there
+is on the BD tab), whoever pressed it, and is stored as companies.starred_by (one owner, so at most one
+star an account). Who: that owner or a BD admin; any other salesperson is 403; the assistant and the
+manager are 403 at the door. Taking it off is also open to the salesperson whose star it still is (the
+account changed hands since). A merged-away account cannot be starred (409), nor one nobody owns (409:
+it has no list to be on), whoever asks; both are checked before who is asking. At
+most MAX_STARS per salesperson, counted over their stars on accounts not merged away: the sixth is 409
+with TOO_MANY_STARS, under a lock of that salesperson's users row, so two stars at once cannot both be
+the fifth. Starring a starred account, or taking a star off an account without one, changes nothing
+and logs nothing. Nothing on any list changes: a star counts from the next Friday list (Hanz,
+2026-12-02: a star added mid-week does not reshuffle this week's 10), and a star taken off leaves the
+week's row where it is. One event, "account_starred" / "account_unstarred", by the caller, no contact:
+{"company_id", "owner_id"}. The answer: {"ok", "company", "starred", "owner" (UserRef: whose star),
+"stars" (how many that salesperson has now)}.
 
 THE START WEEK (#866, GLOSSARY.md). The account's owner (the salesperson the Maintenance tab names, as
 above) or a BD admin sets or clears it; any other salesperson is 403, every other role is 403 at the
@@ -91,7 +116,8 @@ from fastapi import Body, Depends, Path, Request
 
 from .. import appsettings, auth, bizdate, company_facts, db, errors, paging, serialize, web, weekly
 from ..bizdate import iso_date
-from ..contacts_service import COMPANY_NOT_FOUND, FIX, default_frequency, lock_companies, too_long
+from ..contacts_service import (ALREADY_MERGED, COMPANY_NOT_FOUND, FIX, account_owner, account_owners,
+                                default_frequency, lock_companies, star_owners, too_long)
 from ..events import log_event
 from ..normalize import normalize_company
 from ..phone import digits as phone_digits
@@ -119,6 +145,12 @@ START_WEEK_SET = "start_week_set"
 START_WEEK_FIX = "Use a date (YYYY-MM-DD), or null to clear it."
 NOT_MAINTENANCE = "Nobody at this company is a maintenance contact."   # no start week for a BD account
 NOT_YOUR_ACCOUNT = "Only the account's owner or a BD admin can set its start week."
+STAR_ROLES = ("salesperson",)                  # and admins; a salesperson only on the account they own
+MAX_STARS = 5                                  # Starred accounts a salesperson has at most (#860)
+TOO_MANY_STARS = "You can star up to 5 companies. Take a star off first."
+NOT_YOUR_STAR = "Only the account's owner or a BD admin can star it."
+NO_OWNER_TO_STAR = "Nobody owns anyone at this company yet, so it has no list to be on."
+STARRED, UNSTARRED = "account_starred", "account_unstarred"
 
 # How each sort orders the accounts (only these fixed strings reach the SQL); ties by id.
 SORTS = {
@@ -128,28 +160,6 @@ SORTS = {
 }
 
 # ── the account list ─────────────────────────────────────────────────────────────────────────
-def _pick_owner(people: list, talks: dict, sellers: set) -> tuple:
-    """(owner UserRef or None, other_owners) of one account's people (contacts_summary rows). Only
-    salespeople own an account (Q33): `sellers` is the ids of the salespeople among the owners.
-    `talks` is {user_id: latest live talk they logged at the account}."""
-    counts: dict = {}
-    names: dict = {}
-    for p in people:
-        if p["owner_id"] in sellers:
-            counts[p["owner_id"]] = counts.get(p["owner_id"], 0) + 1
-            names[p["owner_id"]] = p["owner_name"]
-    if not counts:
-        return None, 0
-    top = max(counts.values())
-    tied = [uid for uid, n in counts.items() if n == top]
-    talked = [uid for uid in tied if talks.get(uid) is not None]
-    if talked:
-        owner = max(talked, key=lambda uid: (talks[uid], -uid))
-    else:
-        owner = min(tied, key=lambda uid: (str(names[uid] or "").lower(), uid))
-    return serialize.user_ref(owner, names[owner]), len(counts) - 1
-
-
 def _accounts(conn, category: str, sort: str, limit: int, offset: int) -> tuple:
     params = {"cat": category, "limit": limit, "offset": offset}
     acc = ("select c.company_id, count(*)::integer as people from contacts c"
@@ -157,44 +167,20 @@ def _accounts(conn, category: str, sort: str, limit: int, offset: int) -> tuple:
     total = conn.execute("select count(*) as n from (" + acc + ") a", params).fetchone()["n"]
     rows = conn.execute(
         "with acc as (" + acc + ")"
-        " select co.id, co.name, co.city, co.industry, co.start_week, acc.people, live.last_live_at,"
-        " conn.last_connection_at"
-        " from acc join companies co on co.id = acc.company_id"
+        " select co.id, co.name, co.city, co.industry, co.start_week, co.starred_by, su.name as starred_by_name,"
+        " acc.people, live.last_live_at, conn.last_connection_at"
+        " from acc join companies co on co.id = acc.company_id left join users su on su.id = co.starred_by"
         " left join lateral (" + company_facts.LIVE_AT_COMPANY + ") live on true"
         " left join lateral (" + company_facts.CONNECTION_AT_COMPANY + ") conn on true"
         " order by " + SORTS[sort] + " limit %(limit)s offset %(offset)s", params).fetchall()
-    owners = _owners(conn, [r["id"] for r in rows], category)
+    ids = [r["id"] for r in rows]
+    owners = account_owners(conn, ids, category)
+    star_owner = star_owners(conn, ids)
     items = []
     for r in rows:
         owner, others, people = owners[r["id"]]
-        items.append(serialize.account(r, category, owner, others, people))
+        items.append(serialize.account(r, category, owner, others, people, star_owner[r["id"]]))
     return int(total), items
-
-
-def _owners(conn, ids: list, category: str) -> dict:
-    """{company id: (owner UserRef or None, other_owners, [contacts_summary row])}: each account's people
-    on the `category` tab (not archived, by name, then id) and who owns the account (_pick_owner)."""
-    people: dict = {i: [] for i in ids}
-    talks: dict = {i: {} for i in ids}
-    if ids:
-        for p in conn.execute(
-                serialize.CONTACT_SELECT + " where cs.company_id = any(%s) and cs.archived_at is null"
-                " and cs.category = %s order by lower(cs.name) collate \"C\", cs.id", (ids, category)).fetchall():
-            people[p["company_id"]].append(p)
-        for t in conn.execute(
-                "select c.company_id, i.user_id, max(i.occurred_at) as at from interactions i"
-                " join contacts c on c.id = i.contact_id where c.company_id = any(%s) and c.archived_at is null"
-                " and i.counts_as_touch and i.user_id is not null and bd_date(i.occurred_at) <= bd_today()"
-                " group by c.company_id, i.user_id", (ids,)).fetchall():
-            talks[t["company_id"]][t["user_id"]] = t["at"]
-    owners = sorted({p["owner_id"] for ps in people.values() for p in ps if p["owner_id"] is not None})
-    sellers = {u["id"] for u in conn.execute(
-        "select id from users where id = any(%s) and role = 'salesperson'", (owners,)).fetchall()} if owners else set()
-    out = {}
-    for i in ids:
-        owner, others = _pick_owner(people[i], talks[i], sellers)
-        out[i] = (owner, others, people[i])
-    return out
 
 
 @router.get("/api/bd/contacts/accounts")
@@ -363,7 +349,7 @@ def set_start_week(company_id: str = Path(alias="id"), body: Any = Body(None),
         company = _lock_company(conn, cid)
         ids = [r["id"] for r in conn.execute("select id from contacts where company_id = %s and category = 'maintenance'"
                                              " order by id for update", (cid,)).fetchall()]
-        owner, _others, people = _owners(conn, [cid], "maintenance")[cid]
+        owner, _others, people = account_owners(conn, [cid], "maintenance")[cid]
         if not people:
             raise errors.conflict(NOT_MAINTENANCE)
         if not auth.is_admin(me) and (owner is None or owner["id"] != me["id"]):
@@ -383,6 +369,59 @@ def set_start_week(company_id: str = Path(alias="id"), body: Any = Body(None),
                   data={"company_id": cid, "from": iso_date(before), "to": iso_date(week), "tasks_off": off})
     return {"ok": True, "company": serialize.company_ref(company["id"], company["name"]),
             "start_week": iso_date(week), "calls_off": len(off)}
+
+
+# ── the star (#860) ──────────────────────────────────────────────────────────────────────────
+def _star_count(conn, user_id) -> int:
+    return conn.execute("select count(*) as n from companies where starred_by = %s and merged_into is null",
+                        (user_id,)).fetchone()["n"]
+
+
+def _star_answer(company, starred: bool, owner, conn) -> dict:
+    return {"ok": True, "company": serialize.company_ref(company["id"], company["name"]), "starred": starred,
+            "owner": owner, "stars": _star_count(conn, owner["id"]) if owner else 0}
+
+
+@router.put("/api/bd/contacts/accounts/{id}/star")
+def star_account(company_id: str = Path(alias="id"), me: dict = Depends(auth.require_role(*STAR_ROLES))):
+    cid = paging.path_id(company_id, COMPANY_NOT_FOUND)
+    with db.connect() as conn:
+        company = _lock_company(conn, cid)
+        owner = account_owner(conn, cid)
+        if company["merged_into"] is not None:
+            raise errors.conflict(ALREADY_MERGED)
+        if owner is None:
+            raise errors.conflict(NO_OWNER_TO_STAR)
+        if not auth.is_admin(me) and owner["id"] != me["id"]:
+            raise errors.forbidden(NOT_YOUR_STAR)
+        # The owner's row, locked: two stars of one salesperson take turns, so both cannot be the fifth.
+        conn.execute("select id from users where id = %s for update", (owner["id"],))
+        if company["starred_by"] == owner["id"]:
+            return _star_answer(company, True, owner, conn)
+        if _star_count(conn, owner["id"]) >= MAX_STARS:
+            raise errors.conflict(TOO_MANY_STARS)
+        conn.execute("update companies set starred_by = %s, starred_at = bd_now() where id = %s", (owner["id"], cid))
+        log_event(conn, STARRED, actor=me, data={"company_id": cid, "owner_id": owner["id"]})
+        return _star_answer(company, True, owner, conn)
+
+
+@router.delete("/api/bd/contacts/accounts/{id}/star")
+def unstar_account(company_id: str = Path(alias="id"), me: dict = Depends(auth.require_role(*STAR_ROLES))):
+    cid = paging.path_id(company_id, COMPANY_NOT_FOUND)
+    with db.connect() as conn:
+        company = _lock_company(conn, cid)
+        owner = account_owner(conn, cid)
+        held = company["starred_by"]
+        mine = owner is not None and owner["id"] == me["id"]
+        if not auth.is_admin(me) and not mine and held != me["id"]:
+            raise errors.forbidden(NOT_YOUR_STAR)
+        whose = owner
+        if held is not None:
+            row = conn.execute("select id, name from users where id = %s", (held,)).fetchone()
+            whose = serialize.user_ref(row["id"], row["name"])
+            conn.execute("update companies set starred_by = null, starred_at = null where id = %s", (cid,))
+            log_event(conn, UNSTARRED, actor=me, data={"company_id": cid, "owner_id": held})
+        return _star_answer(company, False, whose, conn)
 
 
 def _ids(value) -> list:

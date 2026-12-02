@@ -68,7 +68,9 @@ def test_danas_page(bd_seeded, bd_as_user):
     r = bd_as_user(DEVON).get("/api/bd/contacts/21")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body) == {"ok", "contact", "open_task", "pending_recommendation", "missed_call"}
+    assert set(body) == {"ok", "contact", "open_task", "pending_recommendation", "missed_call", "account"}
+    assert body["account"] == {"id": 10, "starred": False, "owner": {"id": 1, "name": "Avery Quill"},
+                               "starred_by": None}   # #860
     c = body["contact"]
     assert (c["id"], c["name"], c["company"], c["owner"]) == (
         21, "Dana Whitlow", {"id": 10, "name": "Prairie Ridge Builders LLC"}, {"id": AVERY, "name": "Avery Quill"})

@@ -250,10 +250,13 @@ def account_person(row: Row) -> dict:
     }
 
 
-def account(row: Row, category: str, owner: dict | None, other_owners: int, people: list) -> dict:
+def account(row: Row, category: str, owner: dict | None, other_owners: int, people: list,
+            account_owner: dict | None = None) -> dict:
     """An account row of one tab (`category`): the company, its people on that tab, the owner,
     how many other people own someone there ("+N"), the last live talk and the Last connection
-    with anyone there, and its Start week (#866; null when it has none)."""
+    with anyone there, its Start week (#866; null when it has none), whether it is a Starred
+    account and whose star it is (#860: row["starred_by"], row["starred_by_name"]) and the account's
+    owner, whose star it would be (`account_owner`, contacts_service.star_owners)."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -266,6 +269,10 @@ def account(row: Row, category: str, owner: dict | None, other_owners: int, peop
         "last_live_at": ts(row.get("last_live_at")),
         "last_connection_at": ts(row.get("last_connection_at")),
         "start_week": iso_date(row.get("start_week")),
+        "starred": row.get("starred_by") is not None,
+        "starred_by": (user_ref(row["starred_by"], row.get("starred_by_name"))
+                       if row.get("starred_by") is not None else None),
+        "account_owner": account_owner,
         "people": [account_person(p) for p in people],
     }
 
@@ -405,10 +412,15 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool) -> dict:
     }
 
 
-def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, people: list) -> dict:
+def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, people: list,
+             starred_by: dict | None = None, account_owner: dict | None = None, category: str = "bd") -> dict:
     """A company row of This Week (#828). `tasks` are the row's Task objects in list order (the first
     is the person suggested first: the row's id, kind, reason and score are its), `company` a
-    company_ref, `facts` company_facts.load's Facts, `people` serialised WeekRowPersons."""
+    company_ref, `facts` company_facts.load's Facts, `people` serialised WeekRowPersons, `starred_by`
+    whose star is on the company now (#860; a UserRef, or None: `starred` says whether there is one),
+    `account_owner` the account's owner, whose star it would be (not always the week's owner), and
+    `category` the row's tab ("maintenance" or "bd": the row a Friday build made for a starred
+    maintenance account is "maintenance" though its kind is a BD kind)."""
     first = tasks[0]
     facts = facts or {}
     return {
@@ -428,6 +440,10 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
         "misses": int(facts.get("misses") or 0),
         "last_live_at": ts(facts.get("last_live_at")),
         "last_connection_at": ts(facts.get("last_connection_at")),
+        "starred": starred_by is not None,
+        "starred_by": starred_by,
+        "account_owner": account_owner,
+        "category": category,
         "people": people,
     }
 

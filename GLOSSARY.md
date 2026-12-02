@@ -278,7 +278,7 @@ How a Weekly 10 is made: every Friday at 4 PM the BD CRM builds each salesperson
 _Avoid_: Weekly run (that is the job that makes it), weekly list
 
 **Starred account**:
-A BD account, or now and then a maintenance account, a salesperson has starred, so that it is on This Week every week, at the top of the Weekly 10, until the star is taken off. A salesperson stars at most five; the account's owner or a BD admin stars and unstars it. The star overrides the score, the 3-day rest and the Weekly 10's split; it is the salesperson's own choice, not a score.
+A BD account, or now and then a maintenance account, a salesperson has starred, so that it is on This Week every week, at the top of the Weekly 10, until the star is taken off. A salesperson stars at most five ("You can star up to 5 companies. Take a star off first."); the account's owner or a BD admin stars and unstars it (a salesperson whose old star is on an account that changed hands may still take it off), and the star is the owner's whoever pressed it. The star overrides the score, the 3-day rest and the Weekly 10's split; it is the salesperson's own choice, not a score. A starred maintenance account counts as a star, not as one of the three Maintenance follow-ups, and stays light green. Its row is done once a call, voicemail, meeting or hosted event is logged there that week, and is back the next week; a star never ends on its own. A star added or taken off mid-week changes nothing on this week's list: it counts from the next Friday batch. One where the salesperson owns nobody is skipped. Give Me 10 More never takes one.
 _Avoid_: Pinned account (a pinned task is a Maintenance follow-up), key account (that only raises the score), favourite
 
 **Starred contact**:
@@ -286,7 +286,7 @@ The one person at an account a salesperson has starred as the one to reach first
 _Avoid_: Main contact, primary contact, key contact (that is the importance level)
 
 **Give Me 10 More**:
-The This Week button that adds up to ten more companies, the next by score in the same order as the Weekly 10 (ties in that week's random order), to this week's list, after the Weekly 10. It never changes "N of 10 done", and it never adds a company already on this week's lists in any state, one where anyone was tried in the last 3 days, or a Maintenance follow-up (those wait for a later Weekly 10).
+The This Week button that adds up to ten more companies, the next by score in the same order as the Weekly 10 (ties in that week's random order), to this week's list, after the Weekly 10. It never changes "N of 10 done", and it never adds a company already on this week's lists in any state, one where anyone was tried in the last 3 days, or a Maintenance follow-up (those wait for a later Weekly 10). Stars play no part in it: a Starred account is already on the week, and one starred mid-week waits for the next Weekly 10.
 _Avoid_: Extra 10, ten more, refill
 
 **Maintenance follow-up**:

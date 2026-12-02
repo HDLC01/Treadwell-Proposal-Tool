@@ -66,6 +66,10 @@ from typing import Any
 
 from . import bizdate
 
+# Two exclusion reasons, named because weekly.STAR_OVERRIDES (#860) lets a star past exactly these.
+TRIED_RECENTLY = "tried in the last 3 days"
+NOT_DUE_YET = "maintenance, not due yet"
+
 ATTEMPT_COOLDOWN_DAYS = 3
 MAINTENANCE_TOUCH_DAYS = 120
 MAINTENANCE_TOUCHES = 3
@@ -296,9 +300,9 @@ def score(contact: Any, facts: Any = None, today: Any = None) -> dict:
     elif _truthy(c.get("last_attempt_at")):
         gap = days_between(c.get("last_attempt_at"), today_iso)
         if gap is not None and gap < ATTEMPT_COOLDOWN_DAYS:
-            excluded, why = True, "tried in the last 3 days"
+            excluded, why = True, TRIED_RECENTLY
     if not excluded and c.get("category") == "maintenance" and not _truthy(c.get("maintenance_due")):
-        excluded, why = True, "maintenance, not due yet"
+        excluded, why = True, NOT_DUE_YET
     return {"score": _plain(total), "reasons": reasons, "excluded": excluded, "exclude_reason": why}
 
 

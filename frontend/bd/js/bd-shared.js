@@ -352,6 +352,53 @@
   function coIconHTML() { return '<span class="bd-co-ico" aria-hidden="true">' + icon("building", 18) + "</span>"; }
   function coChevHTML() { return '<span class="bd-co-chev" aria-hidden="true">' + icon("chev-right", 18) + "</span>"; }
 
+  /** The star of a Starred account (#860), the same on This Week, Contacts and the contact page
+   *  (bd.css .bd-star). A toggle button (data-act="star", aria-pressed, a filled star when on) for a
+   *  person who may star the account; else, when it is starred, a plain filled star with its words;
+   *  else nothing. `name` is the company's name, for the button's label ("Star Bluestem Logistics").
+   *  `id` is an optional id for the button (a page puts focus back on it after a redraw). */
+  function starHTML(on, may, name, id) {
+    if (!may) {
+      return on ? '<span class="bd-star is-on is-static" role="img" aria-label="Starred" title="Starred">' + icon("star", 16) + "</span>" : "";
+    }
+    return '<button type="button" class="btn btn-icon btn-sm bd-star' + (on ? " is-on" : "") + '"' + (id ? ' id="' + esc(id) + '"' : "") +
+      ' data-act="star" aria-pressed="' + (on ? "true" : "false") + '" aria-label="' + esc("Star " + (name || "this company")) +
+      '" title="' + (on ? "Starred: on your list every week. Click to take the star off." : "Star it: on your list every week") + '">' +
+      icon("star", 18) + "</button>";
+  }
+
+  /** Star (on) or take the star off (off) account `companyId` (#860): PUT or DELETE
+   *  /api/bd/contacts/accounts/{id}/star. Resolves the server's answer ({starred, owner, stars}). */
+  function setStar(companyId, on) {
+    var Api = window.BDApi;
+    if (on) return Api.put(Api.path("contacts", "accounts", companyId, "star"));
+    return Api.del(Api.path("contacts", "accounts", companyId, "star"));
+  }
+
+  /** May the signed-in person (`me`, /api/bd/me's user) star or unstar an account (#860)? The rule PUT
+   *  and DELETE /api/bd/contacts/accounts/{id}/star apply, in one place for the three pages:
+   *  can.star_account, then a BD admin on any account, else the account's owner (`owner`, a UserRef:
+   *  the Account's or WeekRow's account_owner, the contact answer's account.owner) or the salesperson
+   *  whose star is on it (`holder`, starred_by: they may take an old star off). */
+  function mayStar(can, me, owner, holder) {
+    if (!can || can.star_account !== true) return false;
+    if (can.admin === true) return true;
+    if (!me || me.id == null) return false;
+    return !!((owner && owner.id === me.id) || (holder && holder.id === me.id));
+  }
+
+  /** What the page says after a star (#860): starring counts from the next Friday list (this week's is
+   *  not rebuilt); taking it off leaves this week's list as it is. `owner` (the answer's owner, whose
+   *  star it is) and `me` are optional: an admin who stars someone else's account is told whose list it
+   *  goes on. */
+  function starWords(name, on, owner, me) {
+    if (on && owner && owner.name && !(me && owner.id === me.id)) {
+      return name + " is starred for " + owner.name + ". It comes up at the top of their list every week, from the next Friday list.";
+    }
+    return on ? name + " is starred. It comes up at the top of your list every week, from the next Friday list."
+      : name + " is no longer starred. This week's list stays as it is.";
+  }
+
   /** "Good morning" / "Good afternoon" / "Good evening" from the wall-clock hour of a Central ISO
    *  timestamp (pages pass BD.bizNowISO(); tests pass a fixed string). */
   function greeting(nowISO) {
@@ -1511,6 +1558,10 @@
     avatarHTML: avatarHTML,
     coIconHTML: coIconHTML,
     coChevHTML: coChevHTML,
+    starHTML: starHTML,
+    setStar: setStar,
+    starWords: starWords,
+    mayStar: mayStar,
     greeting: greeting,
     plural: plural,
     fmtCount: fmtCount,

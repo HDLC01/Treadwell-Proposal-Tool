@@ -42,6 +42,14 @@
  *   - BD's phone name bar was its own top bar and is gone: the tool's top bar is the only one.
  *     Toasts are BD.toast's; every route is under /api/bd/.
  *
+ * STARRED ACCOUNT (#860). The company in the header line carries its star (BD.starHTML, the answer's
+ * account.starred): a button for whom BD.mayStar allows (a BD admin, the account's owner, account.owner,
+ * or the salesperson whose star is on it, account.starred_by), a plain star for anyone else when it is
+ * starred. Pressing it stars the account
+ * (PUT /api/bd/contacts/accounts/{id}/star) or takes the star off (DELETE), re-reads the page, keeps
+ * focus on the star and says it counts from the next Friday list; the sixth star is refused with the
+ * server's words.
+ *
  * THE CALL RECORDER (#846). The Call button's click also records a call intent (BD.recorder.called:
  * POST /api/bd/contacts/{id}/call-intents) and the Next step card warns "Recorder is off: this call
  * won't be recorded" while the person's recorder is off (GET /api/bd/me/recorder). A recorded call is
@@ -55,6 +63,7 @@
  * the server holds. Today is /api/bd/me's today (the server's Central date), never the PC clock.
  *
  * Routes (all in docs/bd/api-contract.md): GET /api/bd/contacts/{id} and its /interactions,
+ * PUT | DELETE /api/bd/contacts/accounts/{id}/star,
  * PATCH | DELETE /api/bd/contacts/{id}, POST /api/bd/contacts/{id}/confirm | archive | interactions,
  * PATCH | DELETE /api/bd/interactions/{id}, POST /api/bd/tasks/{id}/snooze | reopen,
  * GET /api/bd/companies (the Edit details company list), GET /api/bd/companies/{id} (Others),
@@ -130,6 +139,7 @@
       S.task = d.open_task || null;
       S.rec = d.pending_recommendation || null;
       S.missed = d.missed_call || null;
+      S.account = d.account || null;
       S.items = r[1].items || [];
     });
   }
@@ -191,11 +201,35 @@
     var company = c.company
       ? (to ? '<a class="cd-company" href="' + esc(to) + '">' : '<span class="cd-company">') + esc(c.company.name) + (to ? "</a>" : "</span>")
       : "";
+    // The account's star (#860), right after its name.
+    if (company && S.account) company += BD.starHTML(!!S.account.starred, mayStar(), c.company.name, "cd-star");
     var who = c.title ? esc(c.title) + (company ? " at " + company : "") : company;
     var parts = [];
     if (who) parts.push(who);
     if (c.city) parts.push(esc(c.city));
     return parts.join(" · ") || "No title or company yet";
+  }
+
+  /** May the signed-in person star or unstar this contact's account (#860)? The route's own rule
+   *  (BD.mayStar: a BD admin, the answer's account.owner, or account.starred_by to take it off). */
+  function mayStar() {
+    var a = S.account;
+    return !!a && BD.mayStar(S.can, S.me && S.me.user, a.owner, a.starred_by);
+  }
+
+  function starAccount(btn) {
+    var a = S.account, c = S.c;
+    if (!a || !c || !c.company) return;
+    var on = !a.starred;
+    setBusy(btn, true);
+    BD.setStar(a.id, on).then(function (r) {
+      var words = BD.starWords(c.company.name, !!r.starred, r.owner, S.me && S.me.user);
+      var said = function () { focusOn("#cd-star", "#cd-title"); BD.toast(words, { kind: "ok" }); BD.announce(words); };
+      return reload().then(said, said);
+    }, function (e) {
+      setBusy(btn, false);
+      fail(e);
+    });
   }
 
   /** The Log menu's items, filtered by role (the plan's role matrix). */
@@ -1417,6 +1451,7 @@
         openCall("call");
         break;
       case "log-menu": openLogMenu(btn); break;
+      case "star": starAccount(btn); break;
       case "mail-out": S.asking = "email"; redrawAsk(); break;
       case "sms-out": S.asking = "sms"; redrawAsk(); break;
       case "log-sent": logSent(btn); break;
