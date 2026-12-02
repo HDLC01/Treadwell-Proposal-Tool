@@ -1238,8 +1238,11 @@
         });
       });
       renderMain();
-      // The pressed button was disabled while it waited, which took focus off it: put it back.
-      focusLater('#main [data-task="' + r.id + '"] [data-act="star"]');
+      // The pressed button was disabled while it waited, which took focus off it: put it back. When it
+      // went away (a holder took an old star off an account that is not theirs), the row's own toggle,
+      // or the Next up card, takes focus.
+      var sel = '#main [data-task="' + r.id + '"] [data-act="star"]';
+      focusLater($(sel) ? sel : ($("#wk-t-" + r.id) ? "#wk-t-" + r.id : "#wk-next"));
       var words = BD.starWords(companyName(r), !!res.starred, res.owner, S.me && S.me.user);
       toast(words, { kind: "ok" });
       BD.announce(words);

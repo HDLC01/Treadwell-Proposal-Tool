@@ -1533,4 +1533,5 @@ def test_the_star_follows_the_accounts_owner_and_whoever_holds_it(env, page_as, 
     star_of(blair, 16).click()
     expect(toasts(blair)).to_contain_text("Bluestem Logistics is no longer starred.")
     expect(star_of(blair, 16)).to_have_count(0)
+    expect(blair.locator("#ct-a-bd-16")).to_be_focused()     # the button went away: focus goes to its row
     assert run_sql(env[1], "select starred_by from companies where id = 16")[0]["starred_by"] is None

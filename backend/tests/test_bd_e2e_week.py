@@ -2103,6 +2103,7 @@ def test_on_blairs_week_the_star_follows_the_accounts_owner(env, page_as, expect
     star_btn(pg, 305).click()
     expect(toasts(pg)).to_contain_text("Bluestem Logistics is no longer starred.")
     expect(pg.locator('#main [data-task="305"] .bd-star')).to_have_count(0)
+    expect(pg.locator("#wk-t-305")).to_be_focused()     # the button went away: focus goes to its row
 
 
 def test_an_admin_starring_on_someone_elses_week_is_told_whose_list_it_goes_on(env, page_as, expect):

@@ -406,7 +406,10 @@
         if (x) { x.starred = !!r.starred; x.starred_by = r.starred ? r.owner : null; }
       });
       render();
-      focusId("ct-s-" + tab + "-" + a.id);
+      // Focus stays on the star; when the button went away (a holder took an old star off an account
+      // that is not theirs), on the row's own toggle.
+      var sid = "ct-s-" + tab + "-" + a.id;
+      focusId($(sid) ? sid : "ct-a-" + tab + "-" + a.id);
       var words = BD.starWords(a.name, !!r.starred, r.owner, S.me);
       BD.toast(words, { kind: "ok" });
       BD.announce(words);
