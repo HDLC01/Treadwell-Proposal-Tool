@@ -58,8 +58,9 @@
  * before any maintenance row, and the other open ones sit in a "Starred" group above "Due now". A
  * starred maintenance account's row (WeekRow.category "maintenance") is light green, though it is a
  * BD-kind row that goes done as any BD row does. Every row, and Next up, shows the company's star
- * (BD.starHTML) from WeekRow.starred, read live: a button for a BD admin and for the salesperson whose
- * week it is (can.star_account), a plain star for anyone else when it is starred. Pressing it stars or
+ * (BD.starHTML) from WeekRow.starred, read live: a button for whom BD.mayStar allows (a BD admin, the
+ * account's owner, WeekRow.account_owner, who is not always the week's owner, or the salesperson whose
+ * star is on it, WeekRow.starred_by), a plain star for anyone else when it is starred. Pressing it stars or
  * takes the star off (PUT / DELETE /api/bd/contacts/accounts/{id}/star) and says it counts from the
  * next Friday list; the sixth star is refused with the server's words. The dots get a "Starred"
  * group, first.
@@ -224,10 +225,11 @@
   function isStarPick(r) { return !isMaint(r) && !!(r.reasons && r.reasons[0] === STARRED_REASON); }
   /** Light green: a maintenance row, or a starred maintenance account's row (WeekRow.category, #860). */
   function isGreen(r) { return isMaint(r) || r.category === "maintenance"; }
-  /** May the person looking star or unstar this week's companies? A BD admin, or the salesperson
-   *  whose week it is (the route's own rule: the account's owner, whose list this is). */
-  function mayStar() { return S.canStar === true && (S.isAdmin === true || own()); }
-  function starOf(r, id) { return BD.starHTML(!!r.starred, mayStar(), companyName(r), id); }
+  /** May the person looking star or unstar row `r`'s company? The route's own rule (BD.mayStar): a BD
+   *  admin, the account's owner (WeekRow.account_owner, not the week's owner: a row on Blair's week can
+   *  be Avery's account) or the salesperson whose star is on it (WeekRow.starred_by). */
+  function mayStar(r) { return BD.mayStar(S.can, S.me && S.me.user, r.account_owner, r.starred_by); }
+  function starOf(r, id) { return BD.starHTML(!!r.starred, mayStar(r), companyName(r), id); }
 
   /** "Due now": the open "Due now" rows, companies. The server's WeekView due_count when it sent
    *  one (applyRow keeps it current), else counted here. */
@@ -1231,12 +1233,14 @@
     BD.setBusy(btn, true);
     BD.setStar(co.id, on).then(function (res) {
       [S.week, S.nextWeek].forEach(function (w) {
-        rowsOf(w).forEach(function (x) { if (x.company && x.company.id === co.id) x.starred = !!res.starred; });
+        rowsOf(w).forEach(function (x) {
+          if (x.company && x.company.id === co.id) { x.starred = !!res.starred; x.starred_by = res.starred ? res.owner : null; }
+        });
       });
       renderMain();
       // The pressed button was disabled while it waited, which took focus off it: put it back.
       focusLater('#main [data-task="' + r.id + '"] [data-act="star"]');
-      var words = BD.starWords(companyName(r), !!res.starred);
+      var words = BD.starWords(companyName(r), !!res.starred, res.owner, S.me && S.me.user);
       toast(words, { kind: "ok" });
       BD.announce(words);
     }, function (e) {
@@ -1768,8 +1772,7 @@
       }
       S.canRun = me.can.run_batch === true;
       S.canPick = me.can.pick_owner === true;
-      S.canStar = me.can.star_account === true;      // the star control (#860), with mayStar()
-      S.isAdmin = me.can.admin === true;
+      S.can = me.can;                                  // the star control (#860): mayStar(r)
       // ai_enabled only shows or hides "Suggest from my note", and the run day and hour only word the
       // empty week: a failure is just "off" and the default. A week drawn before they answer is
       // drawn again.

@@ -43,8 +43,9 @@
  *     Toasts are BD.toast's; every route is under /api/bd/.
  *
  * STARRED ACCOUNT (#860). The company in the header line carries its star (BD.starHTML, the answer's
- * account.starred): a button for a BD admin and for the account's owner (account.owner, with
- * can.star_account), a plain star for anyone else when it is starred. Pressing it stars the account
+ * account.starred): a button for whom BD.mayStar allows (a BD admin, the account's owner, account.owner,
+ * or the salesperson whose star is on it, account.starred_by), a plain star for anyone else when it is
+ * starred. Pressing it stars the account
  * (PUT /api/bd/contacts/accounts/{id}/star) or takes the star off (DELETE), re-reads the page, keeps
  * focus on the star and says it counts from the next Friday list; the sixth star is refused with the
  * server's words.
@@ -209,13 +210,11 @@
     return parts.join(" · ") || "No title or company yet";
   }
 
-  /** May the signed-in person star or unstar this contact's account (#860)? The route's own rule: a
-   *  BD admin, or the account's owner (the answer's account.owner). */
+  /** May the signed-in person star or unstar this contact's account (#860)? The route's own rule
+   *  (BD.mayStar: a BD admin, the answer's account.owner, or account.starred_by to take it off). */
   function mayStar() {
-    var me = S.me && S.me.user, a = S.account;
-    if (!a || !S.can || S.can.star_account !== true) return false;
-    if (S.can.admin === true) return true;
-    return !!(me && a.owner && a.owner.id === me.id);
+    var a = S.account;
+    return !!a && BD.mayStar(S.can, S.me && S.me.user, a.owner, a.starred_by);
   }
 
   function starAccount(btn) {
@@ -224,7 +223,7 @@
     var on = !a.starred;
     setBusy(btn, true);
     BD.setStar(a.id, on).then(function (r) {
-      var words = BD.starWords(c.company.name, !!r.starred);
+      var words = BD.starWords(c.company.name, !!r.starred, r.owner, S.me && S.me.user);
       var said = function () { focusOn("#cd-star", "#cd-title"); BD.toast(words, { kind: "ok" }); BD.announce(words); };
       return reload().then(said, said);
     }, function (e) {

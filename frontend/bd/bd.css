@@ -702,11 +702,11 @@
 
 /* ── Next up ────────────────────────────────────────────────────────────────────────────── */
 .bd-app .wk-next { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 16px; border: 1.5px solid rgba(200, 16, 46, .25); }
-/* Maintenance accounts on This Week: a light green ground and a green edge (Hanz, 2026-12-02). */
 /* On a This Week row the star (#860) heads the pill cell, a little smaller (32px, still well over the
    24px a target needs) so the row keeps its height. */
 .bd-app .wk-pill .bd-star.btn-icon, .bd-app .wk-pill .bd-star.is-static { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
 .bd-app .wk-pill .bd-star { vertical-align: middle; margin-right: 4px; }
+/* Maintenance accounts on This Week: a light green ground and a green edge (Hanz, 2026-12-02). */
 .bd-app .wk-next.wk-maint { background: var(--bd-ok-bg); border-color: rgba(15, 123, 52, .35); }
 .bd-app .wk-list .wk-row.wk-co.wk-maint { background: var(--bd-ok-bg); box-shadow: inset 3px 0 0 var(--bd-ok); }
 .bd-app .wk-next-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

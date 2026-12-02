@@ -25,7 +25,7 @@ PURE RULES (no database)
     pick_weekly(ranked, n_new=5, n_follow=5) -> [Pick]        the week: at most 10 rows (#859)
     bd_split(room, want_new, want_follow) -> (new, follow)    how the BD room is shared
     pick_next(ranked, n=10) -> [Pick]                         "Give Me 10 More" (never maintenance,
-                                                              never a star)
+                                                              never a starred company)
     should_run(now, last_run_week, run_day="friday", run_hour=16, enabled=True) -> date | None
     facts_from_ids(ids) -> {id: {"has_open_task": True}}
     tie_hash(text) -> int, tie_key(week_start, owner, contact) -> int   the random tie-break (below)
@@ -96,10 +96,11 @@ THE WEEK HOLDS AT MOST 10 ROWS (#859, Hanz 2026-12-02). pick_weekly makes, in or
 The BD picks keep the ranking's order (best first, equal scores by the tie key). That is the order a
 batch's rows are inserted (task ids ascend: maintenance first, then BD best first). The Friday worker
 (run_due) and an admin's run (build_batch, forced or not) build by these same rules, with the
-owner's stars (load_stars). pick_next ("Give Me 10 More") never adds a maintenance follow-up and is
-ranked without stars: a starred company is already on the week (its company is busy), and one
-starred mid-week waits for the next Friday list as Hanz decided (2026-12-02: a star added mid-week
-does not reshuffle this week's 10). A maintenance task's score is the normal
+owner's stars (load_stars). pick_next ("Give Me 10 More") never adds a maintenance follow-up nor a
+starred company: ten_more ranks WITH the owner's stars too, so a starred company is a starred pick
+there and pick_next drops it. One already on the week is busy anyway, and one starred mid-week waits
+for the next Friday list as Hanz decided (2026-12-02: a star added mid-week does not reshuffle this
+week's 10; GLOSSARY.md "Give Me 10 More"). A maintenance task's score is the normal
 priority score and its reasons start with why it is due (priority.maintenance_due_reason).
 
 DATABASE (psycopg 3 connection with dict rows; every build runs in ONE transaction of its own, a
@@ -173,9 +174,10 @@ DEFAULT_NEW = 5
 DEFAULT_FOLLOW = 5
 MAX_MAINTENANCE = 3       # due maintenance rows a week holds at most (#859); BDCore.MAX_MAINTENANCE
 STARRED_REASON = "Starred account"     # the first reason of a starred pick (#860); BDCore.STARRED_REASON
-# The exclusions a star overrides (priority.py's words): the 3-day rest and the maintenance due clock.
-# Archived and "already in this week's list" still hold: a company is never on the list twice.
-STAR_OVERRIDES = ("tried in the last 3 days", "maintenance, not due yet")
+# The exclusions a star overrides (priority.py's own constants, so a reworded reason cannot silently
+# stop a star): the 3-day rest and the maintenance due clock. Archived and "already in this week's
+# list" still hold: a company is never on the list twice.
+STAR_OVERRIDES = (priority.TRIED_RECENTLY, priority.NOT_DUE_YET)
 DEFAULT_RUN_DAY = "friday"
 DEFAULT_RUN_HOUR = 16
 TEN_MORE_COUNT = 10
@@ -585,8 +587,9 @@ def load_stars(conn: Any, owner: Any) -> list:
 def rank_owned(conn: Any, owner: Any, day: _dt.date, week_start: Any, any_status: bool, stars: bool = False) -> list:
     """rank_companies over the owner's people as of `day` (call inside _transaction), with the facts
     of the list for the week starting `week_start` (load_busy) and their companies' facts. Ties go
-    by that week's and owner's tie key, so every build of one week agrees. With `stars` (the Friday
-    build) the owner's Starred accounts (load_stars) come first; Give Me 10 More ranks without them."""
+    by that week's and owner's tie key, so every build of one week agrees. With `stars` the owner's
+    Starred accounts (load_stars) are starred picks, first: the Friday build takes them, Give Me 10
+    More (pick_next) leaves them out."""
     people = load_owned(conn, owner, day)
     facts, busy = load_busy(conn, owner, week_start, any_status)
     companies = company_facts.load(conn, {p["company_id"] for p in people})
@@ -706,7 +709,7 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
 def ten_more(conn: Any, owner: Any, today: Any, n: Any = TEN_MORE_COUNT) -> dict:
     """"Give Me 10 More" (api.js tenMore): a ten_more batch for `today`'s week of the next `n` BD
     COMPANIES of the ranking (by score, ties in this week's random order, the one the Friday build
-    used; rank_companies; never a due maintenance company, #859), leaving out any
+    used; rank_companies; never a due maintenance company, #859, nor a Starred account, #860), leaving out any
     company with someone on this week's lists in any state or still open on a later week's list (next
     week's Friday batch exists from Friday 16:00), and any company where anyone was tried in the last
     3 days. Raises NothingLeft when nobody is left. No rollover. Returns the build_batch shape."""
@@ -715,7 +718,7 @@ def ten_more(conn: Any, owner: Any, today: Any, n: Any = TEN_MORE_COUNT) -> dict
     ws = bizdate.week_start(day)
     with _transaction(conn, day):
         _lock_owner(conn, owner_id)
-        picks = members(pick_next(rank_owned(conn, owner_id, day, ws, any_status=True), n))
+        picks = members(pick_next(rank_owned(conn, owner_id, day, ws, any_status=True, stars=True), n))
         if not picks:
             raise NothingLeft(owner_id, ws)
         batch = _insert_batch(conn, owner_id, ws, "ten_more", picks)

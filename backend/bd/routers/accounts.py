@@ -41,14 +41,19 @@ THE ACCOUNT ROW (Q19, Q33, Q34, Q41):
                    maintenance people (the contacts_summary view, migration 011, holds the rule).
   * starred        the account is a Starred account (#860): someone's star is on it (companies.starred_by,
                    migration 012). The same on both tabs.
+  * starred_by     whose star it is (UserRef), or null (#860; a previous owner's when it changed hands).
+  * account_owner  whose star it is or would be (UserRef or null, contacts_service.star_owners): on the
+                   BD tab the row's `owner`; on the Maintenance tab the BD tab's owner when the account
+                   has BD people too. The page offers the star to this person, the holder and the admins.
 
 THE STAR (#860, GLOSSARY.md "Starred account"). A starred account is on its owner's This Week every
 week, at the top of the 10 (bd/weekly.py). The star belongs to THE ACCOUNT'S OWNER
 (contacts_service.account_owner: the owner the BD tab names, or the Maintenance tab's when nobody there
 is on the BD tab), whoever pressed it, and is stored as companies.starred_by (one owner, so at most one
-star an account). Who: that owner or a BD admin; any other salesperson is 403; the assistant and the manager are 403 at the door. Taking
-it off is also open to the salesperson whose star it still is (the account changed hands since). An
-account nobody owns cannot be starred (409: it has no list to be on), nor a merged-away one (409). At
+star an account). Who: that owner or a BD admin; any other salesperson is 403; the assistant and the
+manager are 403 at the door. Taking it off is also open to the salesperson whose star it still is (the
+account changed hands since). A merged-away account cannot be starred (409), nor one nobody owns (409:
+it has no list to be on), whoever asks; both are checked before who is asking. At
 most MAX_STARS per salesperson, counted over their stars on accounts not merged away: the sixth is 409
 with TOO_MANY_STARS, under a lock of that salesperson's users row, so two stars at once cannot both be
 the fifth. Starring a starred account, or taking a star off an account without one, changes nothing
@@ -112,7 +117,7 @@ from fastapi import Body, Depends, Path, Request
 from .. import appsettings, auth, bizdate, company_facts, db, errors, paging, serialize, web, weekly
 from ..bizdate import iso_date
 from ..contacts_service import (ALREADY_MERGED, COMPANY_NOT_FOUND, FIX, account_owner, account_owners,
-                                default_frequency, lock_companies, too_long)
+                                default_frequency, lock_companies, star_owners, too_long)
 from ..events import log_event
 from ..normalize import normalize_company
 from ..phone import digits as phone_digits
@@ -162,17 +167,19 @@ def _accounts(conn, category: str, sort: str, limit: int, offset: int) -> tuple:
     total = conn.execute("select count(*) as n from (" + acc + ") a", params).fetchone()["n"]
     rows = conn.execute(
         "with acc as (" + acc + ")"
-        " select co.id, co.name, co.city, co.industry, co.start_week, co.starred_by, acc.people,"
-        " live.last_live_at, conn.last_connection_at"
-        " from acc join companies co on co.id = acc.company_id"
+        " select co.id, co.name, co.city, co.industry, co.start_week, co.starred_by, su.name as starred_by_name,"
+        " acc.people, live.last_live_at, conn.last_connection_at"
+        " from acc join companies co on co.id = acc.company_id left join users su on su.id = co.starred_by"
         " left join lateral (" + company_facts.LIVE_AT_COMPANY + ") live on true"
         " left join lateral (" + company_facts.CONNECTION_AT_COMPANY + ") conn on true"
         " order by " + SORTS[sort] + " limit %(limit)s offset %(offset)s", params).fetchall()
-    owners = account_owners(conn, [r["id"] for r in rows], category)
+    ids = [r["id"] for r in rows]
+    owners = account_owners(conn, ids, category)
+    star_owner = star_owners(conn, ids)
     items = []
     for r in rows:
         owner, others, people = owners[r["id"]]
-        items.append(serialize.account(r, category, owner, others, people))
+        items.append(serialize.account(r, category, owner, others, people, star_owner[r["id"]]))
     return int(total), items
 
 
@@ -381,16 +388,15 @@ def star_account(company_id: str = Path(alias="id"), me: dict = Depends(auth.req
     with db.connect() as conn:
         company = _lock_company(conn, cid)
         owner = account_owner(conn, cid)
-        if not auth.is_admin(me) and (owner is None or owner["id"] != me["id"]):
-            raise errors.forbidden(NOT_YOUR_STAR)
         if company["merged_into"] is not None:
             raise errors.conflict(ALREADY_MERGED)
         if owner is None:
             raise errors.conflict(NO_OWNER_TO_STAR)
+        if not auth.is_admin(me) and owner["id"] != me["id"]:
+            raise errors.forbidden(NOT_YOUR_STAR)
         # The owner's row, locked: two stars of one salesperson take turns, so both cannot be the fifth.
         conn.execute("select id from users where id = %s for update", (owner["id"],))
-        held = conn.execute("select starred_by from companies where id = %s", (cid,)).fetchone()["starred_by"]
-        if held == owner["id"]:
+        if company["starred_by"] == owner["id"]:
             return _star_answer(company, True, owner, conn)
         if _star_count(conn, owner["id"]) >= MAX_STARS:
             raise errors.conflict(TOO_MANY_STARS)
@@ -405,7 +411,7 @@ def unstar_account(company_id: str = Path(alias="id"), me: dict = Depends(auth.r
     with db.connect() as conn:
         company = _lock_company(conn, cid)
         owner = account_owner(conn, cid)
-        held = conn.execute("select starred_by from companies where id = %s", (cid,)).fetchone()["starred_by"]
+        held = company["starred_by"]
         mine = owner is not None and owner["id"] == me["id"]
         if not auth.is_admin(me) and not mine and held != me["id"]:
             raise errors.forbidden(NOT_YOUR_STAR)

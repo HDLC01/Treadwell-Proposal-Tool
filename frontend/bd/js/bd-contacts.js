@@ -32,8 +32,9 @@
  * PUT /api/bd/contacts/accounts/{id}/start-week; then both tabs again, a toast, focus on the row.
  *
  * STARRED ACCOUNTS (#860). Each company row shows its star beside its name (BD.starHTML, the Account's
- * `starred`): a button for a BD admin and for the salesperson the row names as its owner
- * (can.star_account), a plain star for anyone else when it is starred. Pressing it stars the account
+ * `starred`): a button for whom BD.mayStar allows (a BD admin, the account's owner, the Account's
+ * `account_owner`, which on the Maintenance tab can differ from the row's `owner`, or the salesperson
+ * whose star is on it, `starred_by`), a plain star for anyone else when it is starred. Pressing it stars the account
  * (PUT /api/bd/contacts/accounts/{id}/star) or takes the star off (DELETE); both tabs' rows of that
  * account follow at once, focus stays on the star, and a toast says it counts from the next Friday
  * list. The sixth star is refused with the server's words ("You can star up to 5 companies. Take a
@@ -387,12 +388,9 @@
   }
 
   // ── the star (#860) ────────────────────────────────────────────────────────────────────────
-  /** May the signed-in person star or unstar account `a`? The route's own rule: a BD admin, or the
-   *  salesperson who owns the account (its row's owner). */
+  /** May the signed-in person star or unstar account `a`? The route's own rule (BD.mayStar). */
   function mayStar(a) {
-    if (!a || S.can.star_account !== true) return false;
-    if (S.can.admin === true) return true;
-    return !!(a.owner && S.me && S.me.role === "salesperson" && a.owner.id === S.me.id);
+    return !!a && BD.mayStar(S.can, S.me, a.account_owner, a.starred_by);
   }
 
   function star(btn) {
@@ -405,11 +403,11 @@
     BD.setStar(a.id, on).then(function (r) {
       ["bd", "maintenance"].forEach(function (t) {
         var x = account(t, a.id);
-        if (x) x.starred = !!r.starred;
+        if (x) { x.starred = !!r.starred; x.starred_by = r.starred ? r.owner : null; }
       });
       render();
       focusId("ct-s-" + tab + "-" + a.id);
-      var words = BD.starWords(a.name, !!r.starred);
+      var words = BD.starWords(a.name, !!r.starred, r.owner, S.me);
       BD.toast(words, { kind: "ok" });
       BD.announce(words);
     }, function (e) {

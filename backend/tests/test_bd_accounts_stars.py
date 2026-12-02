@@ -28,6 +28,9 @@ NOT_YOURS = "Only the account's owner or a BD admin can star it."
 TOO_MANY = "You can star up to 5 companies. Take a star off first."
 NO_OWNER = "Nobody owns anyone at this company yet, so it has no list to be on."
 AVERY_REF = {"id": AVERY, "name": "Avery Quill"}
+BLAIR_REF = {"id": BLAIR, "name": "Blair Fenn"}
+MERGE_URL = "/api/bd/contacts/accounts/%s/merge"
+UNDO_URL = "/api/bd/contacts/accounts/merges/%s/undo"
 
 
 def star(client, company):
@@ -119,10 +122,11 @@ def test_a_merged_away_account_is_refused(bd_seeded, bd_as_user, bd_db):
     assert r.status_code == 409 and r.json()["message"] == "This account is already merged into another."
 
 
-def test_an_account_nobody_owns_cannot_be_starred(bd_seeded, bd_as_user, bd_db):
-    r = star(bd_as_user(EMERY), OSAGE)
+@pytest.mark.parametrize("who", [EMERY, AVERY])
+def test_an_account_nobody_owns_cannot_be_starred(bd_seeded, bd_as_user, bd_db, who):
+    """The contract's 409 for a salesperson too, not a 403 that says only the owner may (review #6)."""
+    r = star(bd_as_user(who), OSAGE)
     assert r.status_code == 409 and r.json()["message"] == NO_OWNER
-    assert star(bd_as_user(AVERY), OSAGE).status_code == 403
     assert stored(bd_db, OSAGE) == (None, False)
 
 
@@ -168,13 +172,17 @@ def test_a_star_changes_nothing_on_this_weeks_list(bd_seeded, bd_as_user, bd_db)
 
 
 # ── `starred` in the payloads ────────────────────────────────────────────────────────────────
-def test_the_contact_answer_says_whether_the_account_is_starred_and_whose_it_is(bd_seeded, bd_as_user):
+def test_the_contact_answer_says_whether_the_account_is_starred_and_whose_it_is(bd_seeded, bd_as_user, bd_db):
     avery = bd_as_user(AVERY)
     got = avery.get("/api/bd/contacts/27").json()
-    assert got["account"] == {"id": BLUESTEM, "starred": False, "owner": AVERY_REF}
+    assert got["account"] == {"id": BLUESTEM, "starred": False, "owner": AVERY_REF, "starred_by": None}
     assert star(avery, BLUESTEM).status_code == 200
     assert avery.get("/api/bd/contacts/27").json()["account"]["starred"] is True
-    assert bd_as_user(CASEY).get("/api/bd/contacts/32").json()["account"] == {"id": OSAGE, "starred": False, "owner": None}
+    assert avery.get("/api/bd/contacts/27").json()["account"]["starred_by"] == AVERY_REF
+    assert bd_as_user(CASEY).get("/api/bd/contacts/32").json()["account"] == {
+        "id": OSAGE, "starred": False, "owner": None, "starred_by": None}
+    bd_db.execute("update bd.companies set starred_by = %s where id = %s", (BLAIR, BLUESTEM))
+    assert avery.get("/api/bd/contacts/27").json()["account"]["starred_by"] == BLAIR_REF
 
 
 def test_this_weeks_rows_say_starred_and_the_account_tab(bd_seeded, bd_as_user):
@@ -183,6 +191,50 @@ def test_this_weeks_rows_say_starred_and_the_account_tab(bd_seeded, bd_as_user):
     rows = {r["company"]["id"]: r for r in avery.get("/api/bd/week").json()["week"]["rows"]}
     assert {co: r["starred"] for co, r in rows.items()} == {KAW: False, PRAIRIE: False, CEDAR: True}
     assert {co: r["category"] for co, r in rows.items()} == {KAW: "maintenance", PRAIRIE: "bd", CEDAR: "bd"}
+
+
+def test_a_week_row_names_the_accounts_owner_not_the_weeks_owner(bd_seeded, bd_as_user, bd_db):
+    """Review #1 and #2. Blair's week holds Bluestem (Sam 28), but Bluestem is Avery's account: its star
+    would be Avery's, so the row says so (`account_owner`) and the page offers Blair no button. A star
+    Blair still holds there (the account changed hands) is his to take off: the row says whose star it
+    is (`starred_by`)."""
+    blair = bd_as_user(BLAIR)
+
+    def rows():
+        return {r["company"]["id"]: r for r in blair.get("/api/bd/week").json()["week"]["rows"]}
+
+    got = rows()
+    assert (got[BLUESTEM]["account_owner"], got[BLUESTEM]["starred_by"]) == (AVERY_REF, None)
+    assert got[BLAIRS]["account_owner"] == BLAIR_REF
+    assert star(blair, BLUESTEM).status_code == 403
+    bd_db.execute("update bd.companies set starred_by = %s, starred_at = bd_now() where id = %s", (BLAIR, BLUESTEM))
+    assert rows()[BLUESTEM]["starred_by"] == BLAIR_REF
+    assert unstar(blair, BLUESTEM).status_code == 200
+
+
+def test_an_account_row_names_whose_star_it_would_be_and_whose_it_is(bd_seeded, bd_as_user, bd_db):
+    """Review #2 and #5. Nora (31) moves to Kaw Valley's BD tab as Blair's: the BD tab now names Blair,
+    so the star would be Blair's on both tabs, though the Maintenance tab's row still names Avery as its
+    `owner`. A star Avery still holds there is his to take off."""
+    bd_db.execute("update bd.contacts set category = 'bd', owner_id = %s where id = 31", (BLAIR,))
+    avery = bd_as_user(AVERY)
+    maint = account_row(avery, KAW, "maintenance")
+    assert (maint["owner"], maint["account_owner"], maint["starred_by"]) == (AVERY_REF, BLAIR_REF, None)
+    assert account_row(avery, KAW)["account_owner"] == BLAIR_REF
+    assert account_row(avery, PRAIRIE)["account_owner"] == AVERY_REF
+    assert star(avery, KAW).status_code == 403
+    bd_db.execute("update bd.companies set starred_by = %s, starred_at = bd_now() where id = %s", (AVERY, KAW))
+    assert account_row(avery, KAW, "maintenance")["starred_by"] == AVERY_REF
+    assert account_row(avery, KAW)["starred_by"] == AVERY_REF
+    assert unstar(avery, KAW).status_code == 200
+
+
+def test_a_bd_row_whose_person_moved_to_maintenance_mid_week_stays_a_bd_row(bd_seeded, bd_as_user, bd_db):
+    """Review #7 (#870: a move mid-week changes nothing on the week). Only a row the build put there for
+    a star takes its first person's tab; Dana's Prairie Ridge row stays a BD row."""
+    bd_db.execute("update bd.contacts set category = 'maintenance' where id = 21")
+    rows = {r["company"]["id"]: r for r in bd_as_user(AVERY).get("/api/bd/week").json()["week"]["rows"]}
+    assert rows[PRAIRIE]["category"] == "bd"
 
 
 def test_a_starred_maintenance_account_row_shows_its_maintenance_people(bd_seeded, bd_as_user, bd_db, bd_today):
@@ -206,3 +258,52 @@ def test_can_star_account_is_true_exactly_when_the_route_lets_the_person_in(bd_s
     assert client.get("/api/bd/me").json()["can"]["star_account"] is can
     # The door: only a salesperson and the admins get past it (Blair then is refused as not the owner).
     assert (star(client, BLUESTEM).json().get("message") != "Your role can't do that.") is can
+
+
+# ── a merge carries the star (review #4: "a star never ends on its own") ──────────────────────────
+def starred_at(db, company):
+    return db.execute("select starred_at from bd.companies where id = %s", (company,)).fetchone()["starred_at"]
+
+
+def merge(client, loser, into):
+    r = client.post(MERGE_URL % loser, json={"into": into, "name_from": into})
+    assert r.status_code == 200, r.text
+    return r.json()["merge"]["id"]
+
+
+def undo(client, merge_id):
+    r = client.post(UNDO_URL % merge_id)
+    assert r.status_code == 200, r.text
+
+
+def test_a_merge_carries_the_star_to_the_account_kept_and_undo_puts_it_back(bd_seeded, bd_as_user, bd_db):
+    avery, casey = bd_as_user(AVERY), bd_as_user(CASEY)
+    assert star(avery, PRAIRIE).status_code == 200
+    at = starred_at(bd_db, PRAIRIE)
+    mid = merge(casey, PRAIRIE, COTTONWOOD)
+    assert stored(bd_db, COTTONWOOD) == (AVERY, True) and starred_at(bd_db, COTTONWOOD) == at
+    assert stored(bd_db, PRAIRIE) == (None, False)
+    assert weekly.load_stars(bd_db, AVERY) == [COTTONWOOD]
+    assert star(avery, CEDAR).json()["stars"] == 2, "the star moved; it was not lost nor doubled"
+    undo(casey, mid)
+    assert stored(bd_db, PRAIRIE) == (AVERY, True) and starred_at(bd_db, PRAIRIE) == at
+    assert stored(bd_db, COTTONWOOD) == (None, False)
+    assert weekly.load_stars(bd_db, AVERY) == [PRAIRIE, CEDAR]
+
+
+def test_a_merge_into_a_starred_account_keeps_that_star(bd_seeded, bd_as_user, bd_db):
+    avery, casey = bd_as_user(AVERY), bd_as_user(CASEY)
+    assert star(avery, PRAIRIE).status_code == 200 and star(avery, COTTONWOOD).status_code == 200
+    mid = merge(casey, PRAIRIE, COTTONWOOD)
+    assert weekly.load_stars(bd_db, AVERY) == [COTTONWOOD]
+    undo(casey, mid)
+    assert weekly.load_stars(bd_db, AVERY) == [PRAIRIE, COTTONWOOD]
+
+
+def test_undo_leaves_a_star_off_that_was_taken_off_since(bd_seeded, bd_as_user, bd_db):
+    avery, casey = bd_as_user(AVERY), bd_as_user(CASEY)
+    assert star(avery, PRAIRIE).status_code == 200
+    mid = merge(casey, PRAIRIE, COTTONWOOD)
+    assert unstar(avery, COTTONWOOD).status_code == 200
+    undo(casey, mid)
+    assert stored(bd_db, PRAIRIE) == (None, False) and stored(bd_db, COTTONWOOD) == (None, False)

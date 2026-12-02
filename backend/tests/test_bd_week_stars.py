@@ -334,3 +334,11 @@ def test_give_me_ten_more_ignores_the_stars(bd_seeded, bd_db):
     _star(bd_db, [PRIYA_CO])
     res = weekly.ten_more(bd_db, AVERY, "2026-11-04")
     assert [p["contact_id"] for p in res["picks"]] == [27, 23]
+
+
+def test_give_me_ten_more_never_takes_a_company_starred_mid_week(bd_seeded, bd_db):
+    """Review #3 (GLOSSARY.md "Give Me 10 More": one starred mid-week waits for the next Weekly 10):
+    Bluestem, starred on Wednesday, is not added (Lena 27); Marisa 23 still is."""
+    _star(bd_db, [BLUESTEM])
+    res = weekly.ten_more(bd_db, AVERY, "2026-11-04")
+    assert [p["contact_id"] for p in res["picks"]] == [23]

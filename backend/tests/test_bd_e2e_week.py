@@ -2078,3 +2078,38 @@ def test_the_star_fits_the_row(page_as, expect, vp):
     box = btn.bounding_box()
     assert box["width"] >= 24 and box["height"] >= 24
     assert not sideways(pg)
+
+
+def reopen_sam(url):
+    """Sam's Bluestem task (305, Blair's, taken off in the seed) back on Blair's list, open."""
+    run_sql(url, "update tasks set status = 'open', snoozed_until = null, snooze_reason = null where id = 305")
+
+
+def test_on_blairs_week_the_star_follows_the_accounts_owner(env, page_as, expect):
+    """Review #1 and #2. Sam's Bluestem row (305) is on Blair's week, but Bluestem is Avery's account, so
+    Blair gets no star button there (the route would refuse him); Rory's row (304) is his own account.
+    Once Blair holds an old star on Bluestem (the account changed hands), the button is there for him to
+    take it off, and then it is gone. (Sam's row is put back on the list first: a taken-off row has no
+    star.)"""
+    reopen_sam(env[1])
+    _, pg = page_as("/bd/", "blair.fenn@example.com")
+    wait_week(pg)
+    expect(pg.locator('#main [data-task="305"]').first).to_be_attached()
+    expect(pg.locator('#main [data-task="305"] [data-act="star"]')).to_have_count(0)
+    expect(star_btn(pg, 304)).to_have_attribute("aria-pressed", "false")
+    star_companies(env[1], [16], owner=2)
+    reload_week(pg)
+    expect(star_btn(pg, 305)).to_have_attribute("aria-pressed", "true")
+    star_btn(pg, 305).click()
+    expect(toasts(pg)).to_contain_text("Bluestem Logistics is no longer starred.")
+    expect(pg.locator('#main [data-task="305"] .bd-star')).to_have_count(0)
+
+
+def test_an_admin_starring_on_someone_elses_week_is_told_whose_list_it_goes_on(env, page_as, expect):
+    """Review #1: the star is the account's owner's, whoever pressed it. The admin on Blair's week stars
+    Bluestem (Avery's account), and the toast names Avery."""
+    reopen_sam(env[1])
+    _, pg = page_as("/bd/?owner=2", EMERY)
+    wait_week(pg)
+    star_btn(pg, 305).click()
+    expect(toasts(pg)).to_contain_text("Bluestem Logistics is starred for Avery Quill.")

@@ -363,6 +363,23 @@ def test_may_delete_contact_is_the_flag_and_then_an_admin_on_anyone_else_the_own
     assert got == [want for *_, want in cases]
 
 
+def test_may_star_is_the_flag_and_then_an_admin_the_accounts_owner_or_whoever_holds_the_star():
+    """BD.mayStar (#860), the star control on This Week, Contacts and the contact page: can.star_account,
+    then can.admin on any account, else the account's owner (whose star it would be) or the salesperson
+    whose star it still is (to take it off), the rule PUT / DELETE .../star apply (review #1, #2, #5)."""
+    me, avery, blair = {"id": 1}, {"id": 1}, {"id": 2}
+    seller, admin, other = {"star_account": True}, {"star_account": True, "admin": True}, {"star_account": False}
+    cases = [
+        (seller, me, avery, None, True), (seller, me, blair, None, False), (seller, me, None, None, False),
+        (seller, me, blair, avery, True), (seller, me, None, avery, True), (seller, me, blair, blair, False),
+        (seller, None, avery, None, False), (seller, {"id": "1"}, avery, None, False),
+        (admin, me, blair, None, True), (admin, me, None, None, True),
+        (other, me, avery, avery, False), ({"admin": True}, me, avery, None, False), (None, me, avery, None, False),
+    ]
+    got = call(*[("mayStar", [can, who, owner, holder]) for can, who, owner, holder, _ in cases])
+    assert got == [want for *_, want in cases]
+
+
 @pytest.mark.parametrize("raw,want", [
     ("2", 2), ("11", 11), ("999999", 999999), (None, 1), ("", 1), ("0", 1), ("-3", 1), ("2.5", 1), ("abc", 1),
     ("02", 1), ("1000000", 1), (" 3", 1),

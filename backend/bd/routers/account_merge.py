@@ -22,8 +22,13 @@ and recommendations point at the person, so they follow. The survivor takes the 
 picked, from either account (`name_from`); which account survives (`into`) is a separate choice. The
 other account is not deleted: merged_into / merged_at / merged_by mark it, and the account list,
 search and the type-ahead never show it, nor does Add contact or the import ever put a person on it
-(bd/contacts_service.live_company). One event, `company_merged`, no contact, ids and account names
-only: {company_id, into, name_from, name_before, name_after, contacts: [ids], people}. One transaction.
+(bd/contacts_service.live_company). THE STAR (#860, "a star never ends on its own"): when the
+merged-away account is a Starred account and the survivor is not, the star moves to the survivor
+(same salesperson, same starred_at), so it stays on their list and in their count of 5; when both are
+starred the survivor keeps its own, and the other stays on the merged-away account, where nothing
+reads it. One event, `company_merged`, no contact, ids and account names only: {company_id, into,
+name_from, name_before, name_after, contacts: [ids], people}, plus "star": {"by", "at"} when a star
+moved. One transaction.
 The answer and each row of Recently merged are one shape, serialize.account_merge. Recently merged
 leaves out a merge already undone and one whose survivor was merged on since (Undo would refuse it).
 
@@ -33,7 +38,9 @@ clears the mark; people added to the survivor since stay where they are. It is r
 nothing, when it can no longer put back exactly what was there: the merge was undone already (which
 is also the case when the account was merged again since), a moved person is no longer at the
 survivor (they moved company, or the survivor was merged on with them), the survivor was renamed after
-the merge renamed it, or the account's mark is no longer this merge's. One event, `company_merge_undone`.
+the merge renamed it, or the account's mark is no longer this merge's. A star the merge moved goes
+back to the account when the survivor still has that very star; when it was taken off since, the
+account comes back without it. One event, `company_merge_undone`.
 
 The words differ on purpose, as in #810: the page and GLOSSARY.md say "BD account"; the table, the
 event kinds and the can key say "company", the name the table keeps.
@@ -145,9 +152,14 @@ def merge_account(company_id: str = Path(alias="id"), body: Any = Body(None),
         conn.execute("update companies set merged_into = %s, merged_at = bd_now(), merged_by = %s where id = %s",
                      (into_id, me["id"], loser_id))
         people = sum(1 for r in moved if r["archived_at"] is None)
-        event_id = log_event(conn, MERGED, actor=me, data={
-            "company_id": loser_id, "into": into_id, "name_from": name_from, "name_before": into["name"],
-            "name_after": name_after, "contacts": sorted(r["id"] for r in moved), "people": people})
+        data = {"company_id": loser_id, "into": into_id, "name_from": name_from, "name_before": into["name"],
+                "name_after": name_after, "contacts": sorted(r["id"] for r in moved), "people": people}
+        if loser["starred_by"] is not None and into["starred_by"] is None:
+            conn.execute("update companies set starred_by = %s, starred_at = %s where id = %s",
+                         (loser["starred_by"], loser["starred_at"], into_id))
+            conn.execute("update companies set starred_by = null, starred_at = null where id = %s", (loser_id,))
+            data["star"] = {"by": loser["starred_by"], "at": loser["starred_at"].isoformat()}
+        event_id = log_event(conn, MERGED, actor=me, data=data)
         at = conn.execute("select at from events where id = %s", (event_id,)).fetchone()["at"]
         people_count = _people(conn, into_id)
     return {"ok": True, "merge": serialize.account_merge(
@@ -193,6 +205,13 @@ def undo_merge(merge_id: str = Path(alias="id"), body: Any = Body(None),
                          (name, normalize.normalize_company(name), into_id))
         conn.execute("update companies set merged_into = null, merged_at = null, merged_by = null where id = %s",
                      (loser_id,))
+        star = data.get("star") if isinstance(data.get("star"), dict) else {}
+        if _body_id(star.get("by")) is not None and star.get("at") and conn.execute(
+                "update companies set starred_by = null, starred_at = null"
+                " where id = %s and starred_by = %s and starred_at = %s::timestamptz returning id",
+                (into_id, _body_id(star["by"]), star["at"])).fetchone():
+            conn.execute("update companies set starred_by = %s, starred_at = %s::timestamptz where id = %s",
+                         (_body_id(star["by"]), star["at"], loser_id))
         log_event(conn, UNDONE, actor=me, data={"merge_id": mid, "company_id": loser_id, "into": into_id,
                                                 "people": data.get("people")})
     return {"ok": True, "undone": serialize.merge_undone(mid, serialize.company_ref(loser_id, loser["name"]),

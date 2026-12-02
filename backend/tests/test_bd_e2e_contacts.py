@@ -1515,3 +1515,22 @@ def test_someone_else_sees_the_star_but_has_no_button(env, page_as, expect):
     _, admin = page_as("/bd/contacts.html", EMERY)
     expect(star_of(admin, 16)).to_have_attribute("aria-pressed", "true")
     expect(star_of(admin, 18)).to_have_count(1)
+
+
+def test_the_star_follows_the_accounts_owner_and_whoever_holds_it(env, page_as, expect):
+    """Review #2 and #5. Nora (31) moves to Kaw Valley's BD tab as Blair's, so the account's star would
+    be Blair's: Avery's Maintenance row for Kaw Valley offers her none. Blair holds an old star on
+    Bluestem (Avery's account): his Contacts row offers it to him, and once he takes it off it is gone."""
+    run_sql(env[1], "update contacts set category = 'bd', owner_id = 2 where id = 31")
+    run_sql(env[1], "update companies set starred_by = 2, starred_at = bd_now() where id = 16")
+    _, pg = page_as("/bd/contacts.html", AVERY)
+    expect(star_of(pg, 16)).to_have_attribute("aria-pressed", "true")
+    pg.get_by_role("tab", name=re.compile("Maintenance")).click()
+    expect(acct(pg, 17)).to_be_visible()
+    expect(star_of(pg, 17)).to_have_count(0)
+    _, blair = page_as("/bd/contacts.html", "blair.fenn@example.com")
+    expect(star_of(blair, 16)).to_have_attribute("aria-pressed", "true")
+    star_of(blair, 16).click()
+    expect(toasts(blair)).to_contain_text("Bluestem Logistics is no longer starred.")
+    expect(star_of(blair, 16)).to_have_count(0)
+    assert run_sql(env[1], "select starred_by from companies where id = 16")[0]["starred_by"] is None

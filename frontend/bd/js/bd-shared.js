@@ -375,9 +375,26 @@
     return Api.del(Api.path("contacts", "accounts", companyId, "star"));
   }
 
+  /** May the signed-in person (`me`, /api/bd/me's user) star or unstar an account (#860)? The rule PUT
+   *  and DELETE /api/bd/contacts/accounts/{id}/star apply, in one place for the three pages:
+   *  can.star_account, then a BD admin on any account, else the account's owner (`owner`, a UserRef:
+   *  the Account's or WeekRow's account_owner, the contact answer's account.owner) or the salesperson
+   *  whose star is on it (`holder`, starred_by: they may take an old star off). */
+  function mayStar(can, me, owner, holder) {
+    if (!can || can.star_account !== true) return false;
+    if (can.admin === true) return true;
+    if (!me || me.id == null) return false;
+    return !!((owner && owner.id === me.id) || (holder && holder.id === me.id));
+  }
+
   /** What the page says after a star (#860): starring counts from the next Friday list (this week's is
-   *  not rebuilt); taking it off leaves this week's list as it is. */
-  function starWords(name, on) {
+   *  not rebuilt); taking it off leaves this week's list as it is. `owner` (the answer's owner, whose
+   *  star it is) and `me` are optional: an admin who stars someone else's account is told whose list it
+   *  goes on. */
+  function starWords(name, on, owner, me) {
+    if (on && owner && owner.name && !(me && owner.id === me.id)) {
+      return name + " is starred for " + owner.name + ". It comes up at the top of their list every week, from the next Friday list.";
+    }
     return on ? name + " is starred. It comes up at the top of your list every week, from the next Friday list."
       : name + " is no longer starred. This week's list stays as it is.";
   }
@@ -1544,6 +1561,7 @@
     starHTML: starHTML,
     setStar: setStar,
     starWords: starWords,
+    mayStar: mayStar,
     greeting: greeting,
     plural: plural,
     fmtCount: fmtCount,

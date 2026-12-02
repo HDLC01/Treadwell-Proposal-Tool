@@ -390,8 +390,9 @@ nothing on this week's list and counts from the next Friday batch (or a forced r
 worker and an admin's run (`POST /api/bd/admin/weekly/run`, forced or not) build it by the same
 rules. "Give Me 10 More" takes the next `n` **BD** companies of the same ranking: it **never adds a
 `maintenance` task**, so a follow-up the cap held back, or one that fell due mid-week, waits for the
-next week's build. It ranks without stars: a starred company is already on the week, and one starred
-mid-week is an ordinary company to it. A batch is made even when nobody is left
+next week's build. It **never adds a Starred account** either: one already on the week is there, and
+one starred mid-week waits for the next Friday batch (GLOSSARY.md "Give Me 10 More"). A batch is made
+even when nobody is left
 (`tasks_created: 0`). There is one Friday batch per salesperson and week; a forced re-run keeps the
 old one (still listed, no longer counted in `done_count`/`total`) and adds the new one after it.
 
@@ -488,6 +489,8 @@ week built before it can hold two people at one company, and they are one row al
   "last_live_at": "2026-06-01T10:00:00-05:00",
   "last_connection_at": "2026-06-01T10:00:00-05:00",
   "starred": false,
+  "starred_by": null,
+  "account_owner": { "id": 1, "name": "Avery Quill" },
   "category": "bd",
   "people": [
     {
@@ -554,9 +557,15 @@ week built before it can hold two people at one company, and they are one row al
   live, so a star added or taken off mid-week shows on the row at once, though the list itself is not
   rebuilt. This Week draws the open starred rows of the 10 first, under the Next up card, with a filled
   star.
-- `category` (#860): the row's tab, `maintenance` for a maintenance row and for a starred maintenance
-  account's row (its `kind` is a BD kind; the page still draws it light green), else `bd`: the first
-  task person's category.
+- `starred_by` (#860): whose star it is (UserRef), or `null`. Usually the account's owner; a previous
+  owner's when the account changed hands since, who may still take it off.
+- `account_owner` (#860): the account's owner (UserRef or `null`), whose star it is or would be (see
+  `PUT /api/bd/contacts/accounts/{id}/star`). It is not always the week's owner: a row on Blair's week
+  may be at an account Avery owns.
+- `category` (#860): the row's tab, `maintenance` for a maintenance row and for the row a Friday build
+  made for a starred maintenance account (its first reason is `"Starred account"`; its `kind` is a BD
+  kind; the page still draws it light green), else `bd`, even when the row's first person moved to the
+  maintenance tab mid-week (a mid-week move changes nothing on the week).
 - `people`: the people the row's tasks are for first, in task order (the first is the person to call
   first), then the other people **the week's owner** owns at the company on the row's tab
   (`category`) who are not archived, by name; anyone marked not the right
@@ -877,9 +886,10 @@ BD's chips and sorts for them, with no "Last connection" sort) and one more
   or **Move back to BD** only to this person.
 - `star_account`: `PUT` / `DELETE /api/bd/contacts/accounts/{id}/star` (#860: salesperson and admins).
   The star control shows on a company row of Contacts, on This Week's rows and on the contact page to a
-  person with this key who is a BD admin or the account's owner (the row's `owner`; on This Week, the
-  week's owner; on the contact page, the answer's `account.owner`), so it is there exactly when the
-  route would star.
+  person with this key who is a BD admin, the account's owner (the Account's and the WeekRow's
+  `account_owner`, the contact answer's `account.owner`) or the salesperson whose star is on it
+  (`starred_by`, to take it off), so it is there exactly when the route would star or unstar
+  (`BD.mayStar`). Anyone else sees a plain star when the account is starred.
 
 Since 2026-12-02 (Hanz) the Contacts page reads neither `clear_duplicate` nor `merge_companies`.
 
@@ -1090,10 +1100,11 @@ says `"confirmed": true`. The size limits are PATCH's.
 
 `{ "ok": true, "contact": Contact, "open_task": Task | null, "pending_recommendation":
 Recommendation | null, "missed_call": { "interaction_id", "occurred_at", "followup_sent": false } |
-null, "account": { "id", "starred", "owner" } }`. `account` is the contact's company for its star
-(#860): `starred` whether it is a Starred account, `owner` the account's owner (UserRef or null, the
-salesperson whose star it would be: see `PUT /api/bd/contacts/accounts/{id}/star`). The contact page
-shows the star control to that owner and the BD admins. `open_task` is this week's latest task for the contact, in any state. `missed_call` is the
+null, "account": { "id", "starred", "owner", "starred_by" } }`. `account` is the contact's company for
+its star (#860): `starred` whether it is a Starred account, `owner` the account's owner (UserRef or
+null, the salesperson whose star it would be: see `PUT /api/bd/contacts/accounts/{id}/star`),
+`starred_by` whose star is on it (UserRef or null). The contact page shows the star control to that
+owner, to the holder and to the BD admins. `open_task` is this week's latest task for the contact, in any state. `missed_call` is the
 latest voicemail or no-answer call when nobody has talked live since, it is at most 14 Central days
 old and nobody has sent a follow-up for it.
 
@@ -1179,6 +1190,8 @@ seed on its day, Wednesday 2026-11-04.
 | `last_connection_at` | timestamp or null | the Last connection (#858) with **anyone** at the account who is not archived, BD or maintenance: the latest of their own `last_connection_at`. The page's LAST CONNECTION column |
 | `start_week` | date or null | the account's **Start week** (#866): the Monday of the week its first maintenance follow-up comes up, or `null`. The Maintenance tab shows "First follow-up: week of Dec 14" while it is later than this week |
 | `starred` | bool | a **Starred account** (#860): someone's star is on it. The same on both tabs. The row's star control shows it |
+| `starred_by` | UserRef or null | whose star it is (#860); a previous owner's when the account changed hands since |
+| `account_owner` | UserRef or null | the account's owner, whose star it is or would be (#860): on the BD tab the same as `owner`; on the Maintenance tab the BD tab's owner when the account has BD people too |
 | `people` | [AccountPerson] | that tab's people, by name (any case), then id |
 
 **AccountPerson**: `id` (the contact page is `/bd/contact.html?id=`), `name`, `title`, `phone`,
@@ -1204,7 +1217,8 @@ it has read (it reads every page); this route's `last_live_at` sort still orders
     {
       "id": 16, "name": "Bluestem Logistics", "city": "Lenexa", "industry": "Warehousing", "category": "bd",
       "people_count": 3, "owner": { "id": 1, "name": "Avery Quill" }, "other_owners": 1, "last_live_at": null,
-      "last_connection_at": null, "start_week": null, "starred": false,
+      "last_connection_at": null, "start_week": null, "starred": false, "starred_by": null,
+      "account_owner": { "id": 1, "name": "Avery Quill" },
       "people": [
         { "id": 29, "name": "Ines Varga", "title": "Purchasing", "phone": "913-555-0109", "phone_e164": "+19135550109",
           "email": "ines.varga@bluestem.example.com", "category": "bd", "confirmed": false, "importance": 1,
@@ -1346,11 +1360,12 @@ ignored). The star belongs to **the account's owner**, whoever pressed it: the s
 row names as `owner`, or the Maintenance tab's when nobody there is on the BD tab. It is stored on the
 company (`companies.starred_by`, `starred_at`, migration 012): one owner, so one star an account.
 
-Who: that owner or a BD admin. Any other salesperson is 403 `"Only the account's owner or a BD admin can
-star it."`; the assistant and the manager are 403 at the door. An unknown company is 404 `"That company
-does not exist."`; a merged-away one 409 `"This account is already merged into another."`; one where no
-salesperson owns anyone (not archived) 409 `"Nobody owns anyone at this company yet, so it has no list to
-be on."`. **A salesperson has at most 5 stars** (over accounts not merged away): the sixth is 409 `"You
+Who: that owner or a BD admin. The assistant and the manager are 403 at the door. An unknown company is
+404 `"That company does not exist."`; a merged-away one 409 `"This account is already merged into
+another."`; one where no salesperson owns anyone (not archived) 409 `"Nobody owns anyone at this company
+yet, so it has no list to be on."`, to a salesperson too (these two are checked before who is asking).
+Any other salesperson is 403 `"Only the account's owner or a BD admin can star it."`. **A salesperson
+has at most 5 stars** (over accounts not merged away): the sixth is 409 `"You
 can star up to 5 companies. Take a star off first."`, for an admin too, checked under a lock of that
 salesperson's row so two stars at once cannot both be the fifth. Refused, nothing changes.
 
@@ -1457,8 +1472,12 @@ import never put a person on it: its name or id leads to the account it was merg
 can edit it (`PATCH /api/bd/companies/{id}` is 409). When the survivor takes `{id}`'s name, its old
 name still leads to it (Add contact above). One event,
 `company_merged`, by the caller, with no contact: `{ "company_id", "into", "name_from", "name_before",
-"name_after", "contacts": [ids moved], "people" }`. Ids and account names only, never a person's name,
-phone or email.
+"name_after", "contacts": [ids moved], "people" }`, plus `"star": { "by", "at" }` when a star moved.
+Ids and account names only, never a person's name, phone or email.
+
+**A star moves with the merge (#860).** When `{id}` is a Starred account and `into` is not, the star
+moves to `into` (the same salesperson, the same `starred_at`), so it stays on their list and in their
+count of 5. When both are starred, `into` keeps its own.
 
 ```json
 { "into": 11, "name_from": 10 }
@@ -1483,6 +1502,8 @@ exist."`; 409 `"This merge is already undone."` (a second press, and so too once
 again after an undo); 409 `"Something changed since this merge, so it can't be undone."` (a person it
 moved is no longer at the survivor, because they moved company or the survivor was merged on with them;
 the survivor was renamed after the merge renamed it; or the account's mark is no longer this merge's).
+A star the merge moved goes back to `{id}` when the survivor still has that very star; when it was
+taken off since, `{id}` comes back without it.
 
 #### `POST /api/bd/contacts/accounts/duplicates/keep` (assistant)
 

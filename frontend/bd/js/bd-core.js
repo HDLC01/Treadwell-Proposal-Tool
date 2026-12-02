@@ -52,8 +52,10 @@
   var MAINTENANCE_TOUCHES = 3;
   var MAX_MAINTENANCE = 3;           // due maintenance rows a week holds at most (#859); weekly.MAX_MAINTENANCE
   var STARRED_REASON = "Starred account";   // a starred pick's first reason (#860); weekly.STARRED_REASON
-  // The exclusions a star overrides (scoreContact's words): the 3-day rest and the due clock (#860).
-  var STAR_OVERRIDES = ["tried in the last 3 days", "maintenance, not due yet"];
+  // Two of scoreContact's exclusion reasons, named because a star overrides exactly these (#860: the
+  // 3-day rest and the due clock; rankContacts); priority.TRIED_RECENTLY / NOT_DUE_YET.
+  var TRIED_RECENTLY = "tried in the last 3 days";
+  var NOT_DUE_YET = "maintenance, not due yet";
   var DEFAULT_FREQUENCY_BD = 4;
   var DEFAULT_BD_CADENCE = "quarterly";
   var CADENCE_FREQ = { weekly: 52, monthly: 12, quarterly: 4 };
@@ -500,10 +502,10 @@
     if (c.archived_at) { excluded = true; why = "archived"; }
     else if (c.has_open_task) { excluded = true; why = "already in this week's list"; }
     else if (c.last_attempt_at && daysBetween(c.last_attempt_at, todayISO) < ATTEMPT_COOLDOWN_DAYS) {
-      excluded = true; why = "tried in the last 3 days";
+      excluded = true; why = TRIED_RECENTLY;
     }
     else if (c.category === "maintenance" && !c.maintenance_due) {
-      excluded = true; why = "maintenance, not due yet";
+      excluded = true; why = NOT_DUE_YET;
     }
     return { score: score, reasons: reasons, excluded: excluded, exclude_reason: why };
   }
@@ -611,7 +613,8 @@
       var c = interactions ? deriveContact(raw, interactions, todayISO, bdCadence, week) : raw;
       var s = scoreContact(c, { has_open_task: !!skip[c.id] }, todayISO);
       var star = c.company_id != null && !!stars[c.company_id];
-      if (s.excluded && !(star && STAR_OVERRIDES.indexOf(s.exclude_reason) !== -1)) return;
+      // weekly.STAR_OVERRIDES: a star overrides the 3-day rest and the due clock, nothing else.
+      if (s.excluded && !(star && (s.exclude_reason === TRIED_RECENTLY || s.exclude_reason === NOT_DUE_YET))) return;
       var kind, reasons;
       if (star) {
         kind = c.last_live_at ? "followup" : "new";
