@@ -594,7 +594,7 @@
    *  (Budgeted hours the tick, Projected total hours the fill). Budgeted hours are the job's own
    *  (#877, from its estimate), so they show whether or not it is linked to Raken; `shown` when
    *  there are any. Projected total hours need a linked row whose Raken side carries a
-   *  projection (#878: Actual hours + the Workdays after today on the job's bars x Crew size x the
+   *  projection (#878: Actual hours + the Workdays from today on the job's bars x Crew size x the
    *  hours a day, worked out on the server); they show with or without Budgeted hours. Over/under
    *  and the bar (`projection`) need both. `note` is budgetNote's; `change` when the estimate was
    *  matched by name, where the list offers an admin Change beside the note. */

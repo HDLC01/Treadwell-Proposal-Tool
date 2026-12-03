@@ -160,6 +160,7 @@ def test_the_budget_pair_reads_budgeted_hours_from_the_estimate_and_raken_insigh
     r = p["raken"]
     assert r["state"] == "linked"
     assert r["budget"] == "shown" and r["budgeted_hours"] == 1200
+    # #878: 16 Actual hours + Wed (today), Thu and Fri x 3 x 8 = 88; 1200 - 88 = 1112.
     assert r["projected_total_hours"] == 88 and r["over_under"] == 1112, "#878's projection"
     assert p["statuses"] == ["on_plan"]
     assert fake.insight_calls == [], "Raken's production insights are no longer read"
@@ -206,6 +207,7 @@ def test_the_budget_totals_add_up_budgeted_hours_and_the_projections(
                    estimate("d-2", "Example Depot", "26.502", 50)]
     b = refresh(client)["summary"]["budget"]
     assert b["budgeted_hours"] == 150 and b["jobs"] == 2 and b["linked_jobs"] == 2
+    # #878: the Clinic 16 + 3 days x 3 x 8 = 88, the Depot 16 + 3 days x 2 x 8 = 64.
     assert b["projected_total_hours"] == 88 + 64 and b["over_under"] == 150 - 152
 
 

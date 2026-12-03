@@ -84,9 +84,8 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     day), budget or not. Actual hours stop at yesterday, so today is one of the days ahead. A read
     from an earlier day stops before yesterday, so the plan of each Workday after its last day and
     before today (the day-by-day's own figure) is added too: those days are in neither Actual hours
-    nor the days ahead. A read that did cover today (never the morning run) counts today's hours
-    in Actual hours and takes today's plan out of the days ahead, so today counts once.
-    Over/under = Budgeted - Projected, in hours, only with Budgeted hours shown; Over budget when it is below zero;
+    nor the days ahead. Over/under = Budgeted - Projected, in hours, only with Budgeted hours
+    shown; Over budget when it is below zero;
   * last_week_hours (#788): every hour the row's Raken projects' time cards put on last_week()'s
     Monday to Friday, booked or not; None when the read does not cover all five days;
   * statuses are flags: ["not_linked"] alone; else "behind" when days clocked in < days booked and
@@ -576,14 +575,11 @@ def last_week(today: _dt.date) -> Tuple[_dt.date, _dt.date]:
 
 
 def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict[str, Any]]],
-         lo: _dt.date, hi: _dt.date, week: Tuple[_dt.date, _dt.date],
-         read_today: Optional[_dt.date] = None) -> Tuple[Dict[str, Any], List[str], Set[str]]:
+         lo: _dt.date, hi: _dt.date,
+         week: Tuple[_dt.date, _dt.date]) -> Tuple[Dict[str, Any], List[str], Set[str]]:
     """(the row's Raken side, its statuses, the Raken projects it took). `week` is last_week()'s
     Monday and Friday: the side's last_week_hours are every hour its Raken projects' time cards
-    put on those five days, booked or not, or None when the read does not cover all five.
-    `read_today` is today when the read covered it: today's hours then count in Actual hours
-    (and today's plan leaves the days ahead, _budget), while days booked and clocked still stop
-    at yesterday, so a half-finished today never makes a job Behind."""
+    put on those five days, booked or not, or None when the read does not cover all five."""
     number, found, linked = _link(row, index)
     if not number:
         return {"state": STATE_NOT_LINKED, "reason": REASON_NO_JOB_NUMBER}, [STATUS_NOT_LINKED], set()
@@ -598,16 +594,9 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
     hours: Dict[str, float] = {}
     workers: Dict[str, Set[str]] = {}
     lo_s, hi_s = lo.isoformat(), hi.isoformat()
-    today_s = read_today.isoformat() if read_today else None
-    today_hours = 0.0
     for u in uuids:
         for day, slot in (days.get(u) or {}).items():
-            if not isinstance(slot, dict):
-                continue
-            if day == today_s:
-                today_hours += float(slot.get("h") or 0)
-                continue
-            if not (lo_s <= day <= hi_s):
+            if not (lo_s <= day <= hi_s) or not isinstance(slot, dict):
                 continue
             hours[day] = hours.get(day, 0.0) + float(slot.get("h") or 0)
             workers.setdefault(day, set()).update(slot.get("w") or [])
@@ -615,7 +604,7 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
     clocked = sorted(d for d in booked if hours.get(d, 0) > 0)
     avg = (round(sum(len(workers.get(d, ())) for d in clocked) / len(clocked), 1)
            if clocked else None)
-    actual = round(sum(hours.values()) + today_hours, 2)
+    actual = round(sum(hours.values()), 2)
     _fill_days(row, hours, workers, lo_s, hi_s)
     mon, fri = week
     in_week = (round(sum(h for d, h in hours.items() if mon.isoformat() <= d <= fri.isoformat()), 2)
@@ -623,7 +612,7 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
     side = {"state": STATE_LINKED, "projects": [_public(p) for p in linked],
             "days_booked": len(booked), "days_clocked": len(clocked), "avg_on_site": avg,
             "actual_hours": actual, "last_week_hours": in_week, "through": hi_s}
-    side.update(_budget(row, actual, hi_s, today_s))
+    side.update(_budget(row, actual, hi_s))
     statuses = []
     if len(clocked) < len(booked):
         statuses.append(STATUS_BEHIND)
@@ -690,42 +679,26 @@ def _planned_not_read(row: Dict[str, Any], through: str) -> float:
     return total
 
 
-def _planned_on(row: Dict[str, Any], day: Optional[str]) -> float:
-    """The day-by-day's planned hours on `day` (0 when it has none, or no Crew size)."""
-    for entry in row.get("day_by_day") or []:
-        if isinstance(entry, dict) and day and entry.get("date") == day:
-            planned = _number(entry.get("planned_hours"))
-            return max(planned, 0.0) if planned is not None else 0.0
-    return 0.0
-
-
-def projected_total(actual: float, ahead: Any, not_read: float = 0.0,
-                    read_today: float = 0.0) -> Optional[float]:
+def projected_total(actual: float, ahead: Any, not_read: float = 0.0) -> Optional[float]:
     """Projected total hours (#878): Actual hours so far plus the hours still to come on the job's
     calendar bars: those ahead from today (the plan side's row["planned_hours_ahead"],
     plan_vs_actual.hours_ahead) and `not_read`, the plan of any day the Raken read stopped short of
-    (_planned_not_read). `read_today` is today's plan when the read covered today, whose hours are
-    then in `actual`: it leaves the days ahead, so today counts once. No figure when the row
-    carries no hours ahead."""
+    (_planned_not_read). No figure when the row carries no hours ahead."""
     more = _number(ahead)
-    if more is None:
-        return None
-    return round(actual + max(more - read_today, 0.0) + not_read, 2)
+    return None if more is None else round(actual + max(more, 0.0) + not_read, 2)
 
 
-def _budget(row: Dict[str, Any], actual: float, through: str,
-            read_today: Optional[str] = None) -> Dict[str, Any]:
+def _budget(row: Dict[str, Any], actual: float, through: str) -> Dict[str, Any]:
     """A linked row's Budget pair (#877, #878): Budgeted hours from the row's own budget
     (row["budget"], pva_budget's): shown when an estimate was found; none when none was, or one was
     only suggested; not read when the estimates could not be read, or the row carries no budget at
     all. Projected total hours are Treadwell's own (projected_total), with or without a budget;
     Over/under = Budgeted - Projected, in hours, only when Budgeted hours are shown. `through` is
-    the Raken read's last day used for days booked (never later than yesterday); `read_today` is
-    today's date when the read covered today, whose hours are then in `actual`."""
+    the Raken read's last day."""
     b = row.get("budget") if isinstance(row.get("budget"), dict) else {}
     hours = _number(b.get("budgeted_hours"))
     projected = projected_total(actual, row.get("planned_hours_ahead"),
-                                _planned_not_read(row, through), _planned_on(row, read_today))
+                                _planned_not_read(row, through))
     out: Dict[str, Any] = {"budget": BUDGET_NONE, "budgeted_hours": None,
                            "projected_total_hours": projected, "over_under": None}
     if b.get("state") == pva_budget.STATE_FOUND and hours is not None:
@@ -778,15 +751,9 @@ def apply(rows: List[Dict[str, Any]], today: _dt.date,
         return _without_numbers(rows, block)
 
     yesterday = today - _DAY
-    read_today = False
     try:
         lo = _dt.date.fromisoformat(result["read_from"])
-        through = _dt.date.fromisoformat(result["through"])
-        hi = min(through, yesterday)
-        # A read that covered today (never the morning run, which reads through yesterday) puts
-        # today's hours in Actual hours, so the projection takes today's plan out of the days
-        # ahead: today counts once (#878).
-        read_today = through >= today and lo <= today
+        hi = min(_dt.date.fromisoformat(result["through"]), yesterday)
     except (KeyError, TypeError, ValueError):
         lo, hi = yesterday, yesterday - _DAY      # an unreadable result reads as nothing
     block.update(as_of=result.get("as_of"), through=hi.isoformat(), read_from=lo.isoformat(),
@@ -801,8 +768,7 @@ def apply(rows: List[Dict[str, Any]], today: _dt.date,
     week = last_week(today)
     for r in rows:
         _clear_days(r)
-        r["raken"], r["statuses"], used = _row(r, result, index, lo, hi, week,
-                                               today if read_today else None)
+        r["raken"], r["statuses"], used = _row(r, result, index, lo, hi, week)
         taken |= used
         for m in [r] + list(r.get("mobilizations") or []) + list(r.get("punches") or []):
             n = job_number(m.get("job_number"))

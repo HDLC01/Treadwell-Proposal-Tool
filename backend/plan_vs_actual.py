@@ -51,10 +51,10 @@ cards against a full planned day):
     the row says "Crew size missing" (crew_size_missing) rather than counting it as nobody on site;
   * Planned hours ahead (#878, hours_ahead): over every Mobilization and Punch, the Workdays FROM
     today up to its own last day x its Crew size x the hours a day (today is in no Raken read, so
-    it is one of the days ahead and counts once). raken_actuals adds them to
-    Actual hours for Projected total hours; a job whose bars have all ended has none ahead, so it is
-    projected at its Actual hours. The calendar is read READ_AHEAD_DAYS ahead so that a later phase
-    of a job is in its projection, and in its Deadline, long before it comes into the window;
+    it is one of the days ahead and counts once). raken_actuals adds them to Actual hours for
+    Projected total hours; a job whose bars have all ended has none ahead, so it is projected at
+    its Actual hours. The calendar is read READ_AHEAD_DAYS ahead so that a later phase of a job is
+    in its projection, and in its Deadline, long before it comes into the window;
   * the Crew pair's plan figure: the Crew size of the Mobilization running today, else the most
     recent one to have started, else the first one still to come;
   * Workdays left: Monday to Friday from today through the Deadline while the job runs; a job not
@@ -593,14 +593,13 @@ def hours_ahead(bars: Iterable[Dict[str, Any]], today: _dt.date, hours: int) -> 
     """The labor hours still ahead on a job's calendar bars (#878): for each bar, its Workdays
     FROM TODAY up to its own last day x its Crew size x `hours` (the hours a day), added up.
     Actual hours stop at yesterday (a Raken read never covers today), so today is one of the days
-    ahead and counts exactly once; should a read ever cover today, raken_actuals counts today as
-    Actual hours and takes its plan back out of these. A bar with no Crew size adds nothing (the
-    row says "Crew size missing"); a bar that has ended adds nothing, so a job whose bars have all ended is
-    projected at its Actual hours. Every bar counts, phases and Punches included: one job. The
-    calendar is read READ_AHEAD_DAYS (120) after today, so only a phase starting later than that is
-    left out until it comes within reach (a bar that started inside the read counts to its own last
-    day, however far ahead). raken_actuals adds the plan of any day between its last read and today
-    (a read from an earlier day), so no Workday falls between the two."""
+    ahead and counts exactly once. A bar with no Crew size adds nothing (the row says "Crew size
+    missing"); a bar that has ended adds nothing, so a job whose bars have all ended is projected
+    at its Actual hours. Every bar counts, phases and Punches included: one job. The calendar is
+    read READ_AHEAD_DAYS (120) after today, so only a phase starting later than that is left out
+    until it comes within reach (a bar that started inside the read counts to its own last day,
+    however far ahead). raken_actuals adds the plan of any day between its last read and today (a
+    read from an earlier day), so no Workday falls between the two."""
     total = 0
     for m in bars:
         crew = m.get("crew_size")

@@ -7,8 +7,8 @@ the last Raken read and the calendar (GLOSSARY.md, Projected total hours):
                             + for each of the job's calendar bars, the Workdays from today up to
                               that bar's last day x its Crew size x the hours a day
 
-  * today counts exactly once: Raken is read through yesterday, so today is one of the days ahead;
-    a read that did cover today (never the morning run) counts today as Actual hours, not ahead;
+  * today counts exactly once: Raken is read through yesterday, never today, so today is one of
+    the days ahead;
   * every bar with the job's Job number counts, phases and Punches included: one job;
   * a job whose bars have all ended is projected at its Actual hours;
   * a bar with no Crew size adds nothing (the row already says "Crew size missing");
@@ -76,42 +76,22 @@ def test_a_running_job_is_projected_at_its_actual_hours_plus_the_workdays_from_t
     assert "projection_below_actual" not in r, "the projection never falls below Actual hours"
 
 
-def test_a_read_that_covers_today_counts_today_as_actual_hours_not_ahead(
+def test_a_raken_read_never_reads_past_yesterday_even_late_in_the_day(
         client, google, drafts, fake, monkeypatch):
-    """The morning run never reads today, but should a read ever cover it (a "Refresh now" late in
-    the day reading today's time cards), today is counted once, as Actual hours: 16 + 5 today =
-    21 Actual hours, then Thu and Fri ahead: 21 + 2 x 3 x 8 = 69. Today's plan is not added on top.
-    Days booked and clocked still stop at yesterday, so a half-finished today never makes a job
-    Behind."""
+    """The projection counts today once, at its plan, because Actual hours stop at yesterday. That
+    holds only while no Raken read covers today: a "Refresh now" at 11:30 PM Central, with today's
+    time card already in Raken, still asks for time cards only up to yesterday (Central).
+    16 Actual hours + Wed (today), Thu and Fri x 3 x 8 = 88."""
     google.events = [JOB]
     clinic(fake, ON_TIME + [card("r-1", "2026-11-18", "w-1", 5)])
     drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 100)]
-    span = raken_actuals.span
-    monkeypatch.setattr(raken_actuals, "span",
-                        lambda listed, today, keep_last=False: (span(listed, today, keep_last)[0],
-                                                                today))
-    p = by_key(refresh(client))["job:26.501"]
-    r = p["raken"]
-    assert max(b for _a, b, _o in fake.card_calls) == "2026-11-18", "the read covered today"
-    assert r["actual_hours"] == 21
-    assert r["projected_total_hours"] == 69, "today counted once, as Actual hours"
-    assert r["over_under"] == 31
-    assert (r["days_booked"], r["days_clocked"]) == (2, 2)
-    assert p["statuses"] == ["on_plan"]
-
-
-def test_a_read_that_covers_today_with_no_hours_yet_still_counts_today_once(
-        client, google, drafts, fake, monkeypatch):
-    """Read late in the day, but nobody's time card for today is in yet: today counts as its 0
-    Actual hours, not at its plan as well. 16 + 2 x 3 x 8 = 64."""
-    google.events = [JOB]
-    clinic(fake)
-    span = raken_actuals.span
-    monkeypatch.setattr(raken_actuals, "span",
-                        lambda listed, today, keep_last=False: (span(listed, today, keep_last)[0],
-                                                                today))
+    monkeypatch.setattr(raken_actuals, "now_utc",
+                        lambda: dt.datetime(2026, 11, 19, 5, 30, tzinfo=dt.timezone.utc))
     r = by_key(refresh(client))["job:26.501"]["raken"]
-    assert r["actual_hours"] == 16 and r["projected_total_hours"] == 64
+    assert fake.card_calls, "Raken was read"
+    assert max(b for _a, b, _o in fake.card_calls) == "2026-11-17", "the read ends at yesterday"
+    assert r["through"] == "2026-11-17"
+    assert r["actual_hours"] == 16 and r["projected_total_hours"] == 88
 
 
 def test_every_bar_with_the_job_number_counts_phases_and_punches_included(
