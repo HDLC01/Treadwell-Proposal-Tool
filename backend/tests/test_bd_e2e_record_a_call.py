@@ -11,8 +11,14 @@ app on the fixture seed.
   * Stop Recording uploads the audio first and the call is filed on the contact as a Recorded call with
     its length (3 min 12 s), no transcript yet; it is in History with Play, and Play plays the saved
     audio, for the salesperson and for someone else who can see the history;
-  * a failed upload keeps the recording on the page with "Upload failed · Try again", and Try again
-    saves that same recording once;
+  * a failed upload keeps the recording on the page with "Upload failed · Try again · Download", and
+    Try again saves that same recording once;
+  * a recording the server refuses (an nginx 413, say) or one over the 24 MB cap (never sent) can't be
+    tried again: the bar offers Download (the browser's own file, named for the contact and the Central
+    day) and Discard;
+  * the bar sits under the tool's top bar and pushes the page down, so the bell and the menu stay in
+    reach while recording;
+  * Play fetches the address the server gives for the recording;
   * desktop and phone width, with no sideways scroll.
 
 The seed (backend/bd/ops/fixture_seed.py), its server day pinned to Wed 2026-11-04: Avery Quill
@@ -39,6 +45,9 @@ CONTACT = "/bd/contact.html?id=%d" % DANA
 # The page's clock: the seed's Wednesday, early, so the CRM's clock is never behind it.
 T0 = "2026-11-04T06:00:00-06:00"
 BAR = "#bd-recbar"
+# Where the bar sits: the tool's top bar is 52px, then the page starts after the body's own 8px margin.
+# Scrolled, it sticks right under the top bar.
+AT_REST, STUCK = 52 + 8, 52
 LEAVE = "Stop and save this recording?"
 
 
@@ -131,7 +140,7 @@ def test_record_then_stop_saves_the_audio_and_files_the_call_with_play(env, page
     expect(pg.locator(BAR + " [data-rec-time]")).to_have_text("03:12")
     assert bar_text(pg) == "Recording Dana Whitlow · 03:12 · Stop Recording"
     box = pg.locator(BAR).bounding_box()
-    assert box["y"] == 0 and box["width"] <= viewport["width"], "a bar along the top of the window"
+    assert box["y"] == AT_REST and box["width"] <= viewport["width"], "a bar along the top, under the tool's top bar"
     assert sideways(pg) <= 1
     assert recorded_calls(url) == [], "nothing is sent while recording"
     pg.locator(BAR + ' [data-rec-act="stop"]').click()
@@ -243,7 +252,7 @@ def test_a_failed_upload_keeps_the_recording_and_try_again_saves_it_once(env, pa
     pg.locator(BAR + ' [data-rec-act="stop"]').click()
     retry = pg.locator(BAR + ' [data-rec-act="retry"]')
     expect(retry).to_be_visible(timeout=15000)
-    assert bar_text(pg) == "Recording of Dana Whitlow not saved · Upload failed · Try again"
+    assert bar_text(pg) == "Recording of Dana Whitlow not saved · Upload failed · Try again · Download"
     assert recorded_calls(url) == []
     retry.click()
     expect(pg.locator(BAR)).to_be_hidden(timeout=15000)
@@ -251,3 +260,128 @@ def test_a_failed_upload_keeps_the_recording_and_try_again_saves_it_once(env, pa
     assert len(calls) == 1 and calls[0]["duration_s"] == 65
     assert len(sent) == 2 and sent[0] == sent[1], "the same recording, under the same id, sent again"
     expect(pg.locator('[data-interaction="%d"] [data-act="play"]' % calls[0]["id"])).to_be_visible()
+
+
+EBML = b"\x1a\x45\xdf\xa3"
+# The page's clock is T0, so the recording's Central day is the seed's Wednesday.
+DOWNLOAD_NAME = "Recorded call - Dana Whitlow - 2026-11-04.webm"
+TOO_BIG = "That recording is too big to save. The limit is 24 MB, about 2 hours."
+
+
+def download_and_discard(pg, expect, url):
+    """The refused bar: Download saves the browser's own recording, the bar stays; Discard asks, then
+    the recording is gone and Record a Call is back."""
+    assert bar_text(pg) == "Recording of Dana Whitlow can't be saved · Download · Discard"
+    assert pg.locator(BAR + ' [data-rec-act="retry"]').count() == 0, "trying again can never work"
+    with pg.expect_download(timeout=15000) as got:
+        pg.locator(BAR + ' [data-rec-act="download"]').click()
+    dl = got.value
+    assert dl.suggested_filename == DOWNLOAD_NAME
+    with open(dl.path(), "rb") as f:
+        data = f.read()
+    assert data[:4] == EBML and len(data) > 4, "the browser's own WebM"
+    expect(pg.locator(BAR)).to_be_visible()
+    assert "/bd/contact.html" in pg.url
+    pg.locator(BAR + ' [data-rec-act="discard"]').click()
+    dialog = pg.locator(".dialog")
+    expect(dialog.locator(".dialog-title")).to_have_text("Discard this recording?")
+    expect(dialog.locator('[data-act="yes"]')).to_have_text("Discard")
+    dialog.locator('[data-act="yes"]').click()
+    expect(pg.locator(BAR)).to_be_hidden()
+    expect(pg.locator('[data-act="record"]')).to_be_enabled()
+    assert recorded_calls(url) == []
+
+
+def test_a_recording_the_server_refuses_can_be_downloaded_then_discarded(env, page_as, expect):
+    _base, url, _b = env
+    _p, pg = page_as(AVERY)
+    sent = []
+
+    def refuse(route):
+        sent.append(route.request.url)
+        # What nginx answers past its body limit: HTML, not the API's JSON.
+        route.fulfill(status=413, content_type="text/html",
+                      body="<html><head><title>413 Request Entity Too Large</title></head><body></body></html>")
+    pg.route(lambda u: "/api/bd/contacts/%d/recordings?" % DANA in u, refuse)
+    start(pg, expect)
+    pg.clock.run_for(65_000)
+    pg.locator(BAR + ' [data-rec-act="stop"]').click()
+    expect(pg.locator(BAR + ' [data-rec-act="download"]')).to_be_visible(timeout=15000)
+    download_and_discard(pg, expect, url)
+    assert len(sent) == 1
+
+
+def test_a_recording_over_the_cap_is_never_sent_and_can_be_downloaded(env, page_as, expect):
+    _base, url, _b = env
+    _p, pg = page_as(AVERY)
+    sent = []
+    pg.route(lambda u: "/api/bd/contacts/%d/recordings?" % DANA in u, lambda r: (sent.append(1), r.continue_()))
+    start(pg, expect)
+    pg.clock.run_for(5_000)
+    # The recording's Blob says it is one byte over 24 MB; its bytes are the fake microphone's own.
+    pg.evaluate("""() => {
+      const real = Object.getOwnPropertyDescriptor(Blob.prototype, "size").get;
+      Object.defineProperty(Blob.prototype, "size", { configurable: true, get() {
+        return String(this.type).indexOf("audio/") === 0 ? 24 * 1024 * 1024 + 1 : real.call(this); } });
+    }""")
+    pg.locator(BAR + ' [data-rec-act="stop"]').click()
+    expect(pg.locator(BAR + ' [data-rec-act="download"]')).to_be_visible(timeout=15000)
+    expect(pg.locator("#bd-toasts")).to_contain_text(TOO_BIG)
+    assert sent == [], "a recording over the cap is never sent"
+    download_and_discard(pg, expect, url)
+
+
+# ── the bar and the tool's top bar ───────────────────────────────────────────────────────────────
+REACHABLE = """sel => { const el = document.querySelector(sel); if (!el) return null;
+  const b = el.getBoundingClientRect(); if (!b.width) return null;
+  const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+  return !!hit && !!hit.closest(sel); }"""
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["desktop", "phone"])
+def test_the_bar_sits_under_the_tools_top_bar_and_pushes_the_page_down(page_as, expect, viewport):
+    _p, pg = page_as(AVERY, viewport)
+    title_y = pg.locator("#cd-title").bounding_box()["y"]
+    start(pg, expect)
+    top = pg.locator("#tw-topbar").bounding_box()
+    bar = pg.locator(BAR).bounding_box()
+    assert (top["y"], top["height"]) == (0, 52), "the tool's top bar does not move"
+    assert bar["y"] == AT_REST, "the red bar starts where the page did, under the tool's top bar"
+    assert pg.locator("#cd-title").bounding_box()["y"] == title_y + bar["height"], "the page moves down, uncovered"
+    assert pg.evaluate(REACHABLE, "#tw-bell") is True, "the bell is in reach"
+    if viewport is PHONE:
+        assert pg.evaluate(REACHABLE, "#tw-burger") is True, "the menu is in reach"
+    assert sideways(pg) <= 1
+    pg.evaluate("document.getElementById('main').style.paddingBottom = '2000px'")   # room to scroll
+    pg.evaluate("window.scrollTo(0, 400)")
+    assert pg.evaluate("window.scrollY") == 400
+    assert pg.locator(BAR).bounding_box()["y"] == STUCK, "scrolled, it stays at the top"
+    assert pg.evaluate(REACHABLE, "#tw-bell") is True
+    pg.locator(BAR + ' [data-rec-act="stop"]').click()
+    expect(pg.locator(BAR)).to_be_hidden(timeout=15000)
+
+
+def test_play_fetches_the_address_the_server_gives(env, page_as, expect):
+    _base, url, _b = env
+    _p, pg = page_as(AVERY)
+    start(pg, expect)
+    pg.clock.run_for(5_000)
+    pg.locator(BAR + ' [data-rec-act="stop"]').click()
+    expect(pg.locator(BAR)).to_be_hidden(timeout=15000)
+    iid = recorded_calls(url)[0]["id"]
+    served = "/api/bd/interactions/%d/recording" % iid
+    probe = served + "?probe=1"
+
+    def rewrite(route):
+        resp = route.fetch()
+        text = resp.text()
+        route.fulfill(response=resp, body=text.replace('"%s"' % served, '"%s"' % probe))
+    pg.route(lambda u: "/api/bd/" in u and "/recording" not in u, rewrite)
+    asked = []
+    pg.on("request", lambda req: "/recording" in req.url and asked.append(req.url.split("/api/bd/", 1)[1]))
+    pg.reload()
+    entry = pg.locator('[data-interaction="%d"]' % iid)
+    entry.locator('[data-act="play"]').click()
+    pg.wait_for_function("a => a.src.startsWith('blob:') && a.readyState >= 1 && !a.error",
+                         arg=entry.locator(".cd-tl-audio audio").element_handle(), timeout=15000)
+    assert asked == ["interactions/%d/recording?probe=1" % iid]

@@ -3377,8 +3377,8 @@ set local search_path = bd, pg_catalog;
 --   * format: what the browser recorded: webm (Chrome, Edge, Firefox), ogg (Firefox) or mp4 (Safari).
 --   * size_bytes, duration_s: the file's size and the call's length (the page's own timer, the same
 --     length the call carries).
---   * dropbox_path, dropbox_copied_at: for #887, the copy kept for good in Hanz's own Dropbox folder;
---     null until it is made (a copied time always has its path).
+--   * dropbox_path, dropbox_copied_at: for #887, the copy kept for good in the private Dropbox archive
+--     (GLOSSARY.md "Record a Call"); null until it is made (a copied time always has its path).
 --   * audio_deleted_at: for #887's 90-day cleanup, when the server copy was deleted. Play then says the
 --     recording is no longer on the server.
 -- Deleting the call deletes its row (on delete cascade); the routes that delete a call or a contact

@@ -232,6 +232,34 @@ def test_a_declared_length_over_24_mb_is_refused_before_a_byte_is_read(bd_seeded
     assert got == 200 and taken == [len(WEBM)]
 
 
+def test_the_tools_nginx_lets_a_full_recording_through():
+    """BD is served on the tool's own host (/api/bd/), behind the tool's nginx block. nginx's own
+    default body limit is 1 MB, which would refuse every call over about 6 minutes, so the block must
+    allow more than the cap (the staging and prod blocks on the VPS are checked against this one)."""
+    import re
+    from bd import recordings
+    script = (pathlib.Path(__file__).resolve().parents[2] / "deploy" / "install-vps.sh").read_text(encoding="utf-8")
+    limits = re.findall(r"client_max_body_size\s+(\d+)M;", script)
+    assert limits and all(int(m) * MB > recordings.MAX_BYTES for m in limits), limits
+
+
+def test_the_formats_agree_in_the_table_the_page_and_the_check():
+    """One list of formats, kept in three places that cannot share code: recordings.FORMATS, the
+    table's check (migration 013) and the page's TYPES (bd-record.js)."""
+    import re
+    from bd import recordings
+    root = pathlib.Path(__file__).resolve().parents[2]
+    sql = (root / "backend" / "bd" / "migrations" / "013_call_recordings.sql").read_text(encoding="utf-8")
+    js = (root / "frontend" / "bd" / "js" / "bd-record.js").read_text(encoding="utf-8")
+    checked = re.search(r"check \(format in \(([^)]*)\)\)", sql).group(1)
+    assert sorted(re.findall(r"'(\w+)'", checked)) == sorted(recordings.FORMATS)
+    types = re.search(r"var TYPES = \[([^\]]*)\]", js).group(1)
+    offered = {t.split(";")[0] for t in re.findall(r'"([^"]+)"', types)}
+    assert offered == {f.media_type for f in recordings.FORMATS.values()}
+    assert re.search(r"var MAX_BYTES = 24 \* 1024 \* 1024;", js) and recordings.MAX_BYTES == 24 * MB, \
+        "the page checks the server's own cap"
+
+
 def test_the_cap_is_24_mb(bd_app):
     from bd import recordings
 

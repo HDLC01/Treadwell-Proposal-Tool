@@ -9,7 +9,9 @@
  * THE FLOW. start() asks the browser for the microphone (the browser asks the person once and
  * remembers), records it with MediaRecorder in the first format the browser offers of TYPES (Opus in
  * WebM on Chrome, Edge and Firefox; MP4 on Safari) at about 24 kbit/s, so two hours fit under the
- * server's 24 MB, and shows the red bar fixed at the top of the window:
+ * server's 24 MB, and shows the red bar at the top of the page, under the tool's top bar (in the
+ * page's flow, so it pushes the page down and never covers the bell or the menu; it stays there as
+ * the page scrolls):
  *     Recording Dana Whitlow · 03:12 · Stop Recording
  * The timer is the page's own clock (Date.now, a tick each second). Stop Recording ends it and the
  * audio is uploaded FIRST (POST /api/bd/contacts/{id}/recordings, the body the audio itself, its
@@ -19,14 +21,19 @@
  *
  * NOTHING IS LOST. Until the upload has been answered the recording stays in the page:
  *   * a failed upload turns the bar into "Recording of Dana Whitlow not saved · Upload failed · Try
- *     again", and Try again sends the same recording under the same id (the server files it once);
+ *     again · Download", and Try again sends the same recording under the same id (the server files
+ *     it once);
+ *   * a recording that can never be saved (over MAX_BYTES, which is never sent, or one the server
+ *     refuses: a 4xx such as nginx's own 413 or a 415) turns it into "Recording of Dana Whitlow can't
+ *     be saved · Download · Discard": Download saves the browser's own file ("Recorded call - Dana
+ *     Whitlow - 2026-11-04.webm", the Central day it began), Discard asks and lets it go;
  *   * leaving the page while recording asks "Stop and save this recording?": a link on the page gets
  *     BD's own dialog (Keep recording | Stop and save, which saves and then goes), and closing the tab
  *     or going elsewhere gets the browser's own question (beforeunload). While it is being saved the
  *     link waits for the save; while it waits to be saved again, the dialog asks before leaving it.
  *
  * Every change of state is announced on document as a "bd:recording" event ({detail: {state,
- * contactId}}: recording | saving | failed | idle), so a page can redraw its button.
+ * contactId}}: recording | saving | failed | refused | idle), so a page can redraw its button.
  */
 (function () {
   "use strict";
@@ -38,10 +45,12 @@
   var BITS = 24000;                 // about 10.8 MB an hour: two hours under the server's 24 MB
   var MAX_SECONDS = 2 * 60 * 60;    // stopped and saved by itself here
   var SLICE_MS = 1000;              // a chunk a second, so a stop never waits for one long chunk
+  var MAX_BYTES = 24 * 1024 * 1024; // the server's cap (bd/recordings.py MAX_BYTES): over it, never sent
+  var TOO_BIG = "That recording is too big to save. The limit is 24 MB, about 2 hours.";
   var LEAVE = "Stop and save this recording?";
 
   var cur = null;   // {contactId, name, onFiled, id, mime, stream, rec, chunks, startedAt, startedISO,
-                    //  timer, state, blob, duration, thenGo}
+                    //  timer, state, blob, url (its object URL, for Download), duration, thenGo}
 
   function supported() {
     return !!(window.navigator && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function" &&
@@ -76,6 +85,26 @@
 
   function elapsed() { return cur ? Date.now() - cur.startedAt : 0; }
 
+  /** Let the recording go (saved, discarded or left), with its object URL. */
+  function drop() {
+    if (cur && cur.url) { try { URL.revokeObjectURL(cur.url); } catch (e) { /* already gone */ } }
+    cur = null;
+  }
+
+  /** Download's address: the recording itself, made once. */
+  function fileUrl(c) {
+    if (!c.url) c.url = URL.createObjectURL(c.blob);
+    return c.url;
+  }
+
+  /** "Recorded call - Dana Whitlow - 2026-11-04.webm": the contact and the Central day it began. */
+  function fileName(c) {
+    var type = String((c.blob && c.blob.type) || c.mime || "");
+    var ext = /mp4/i.test(type) ? "mp4" : /ogg/i.test(type) ? "ogg" : "webm";
+    var who = String(c.name).replace(/[\\\/:*?"<>|]+/g, "").trim() || "contact";
+    return "Recorded call - " + who + " - " + BD.bizDateOf(c.startedISO) + "." + ext;
+  }
+
   function emit() {
     try {
       document.dispatchEvent(new CustomEvent("bd:recording", {
@@ -98,8 +127,11 @@
         var act = b.getAttribute("data-rec-act");
         if (act === "stop") stop();
         else if (act === "retry") upload();
+        else if (act === "discard") discard();
+        // "download" is a plain download link: the browser saves the file.
       });
-      document.body.appendChild(el);
+      // First in the page's flow, so it pushes the page down (bd.css keeps it under the tool's top bar).
+      document.body.insertBefore(el, document.body.firstChild);
     }
     return el;
   }
@@ -109,29 +141,32 @@
     if (!cur || cur.state === "starting") {
       el.hidden = true;
       el.innerHTML = "";
-      document.body.classList.remove("bd-recording");
       return;
     }
     var name = "<strong>" + esc(cur.name) + "</strong>";
     var dot = '<span class="bd-recbar-dot" aria-hidden="true"></span>';
+    var sep = '<span class="bd-recbar-sep" aria-hidden="true">·</span>';
     var html;
     if (cur.state === "recording") {
       html = dot + '<span class="bd-recbar-text">Recording ' + name + ' <span aria-hidden="true">·</span> ' +
         '<span class="bd-recbar-time" data-rec-time>' + clock(elapsed()) + "</span></span>" +
         '<span class="bd-recbar-sep" aria-hidden="true">·</span>' +
         '<button type="button" class="bd-recbar-btn" data-rec-act="stop">Stop Recording</button>';
-    } else if (cur.state === "failed") {
-      html = '<span class="bd-recbar-text">Recording of ' + name + " not saved " +
-        '<span aria-hidden="true">·</span> Upload failed</span>' +
-        '<span class="bd-recbar-sep" aria-hidden="true">·</span>' +
-        '<button type="button" class="bd-recbar-btn" data-rec-act="retry">Try again</button>';
+    } else if (cur.state === "failed" || cur.state === "refused") {
+      var download = '<a class="bd-recbar-btn" data-rec-act="download" href="' + esc(fileUrl(cur)) + '" download="' +
+        esc(fileName(cur)) + '">Download</a>';
+      html = cur.state === "failed"
+        ? '<span class="bd-recbar-text">Recording of ' + name + " not saved " +
+          '<span aria-hidden="true">·</span> Upload failed</span>' + sep +
+          '<button type="button" class="bd-recbar-btn" data-rec-act="retry">Try again</button>' + sep + download
+        : '<span class="bd-recbar-text">Recording of ' + name + " can't be saved</span>" + sep + download + sep +
+          '<button type="button" class="bd-recbar-btn" data-rec-act="discard">Discard</button>';
     } else {
       html = '<span class="bd-recbar-text">Saving the recording of ' + name + "…</span>";
     }
     el.className = "bd-recbar is-" + cur.state;
     el.innerHTML = html;
     el.hidden = false;
-    document.body.classList.add("bd-recording");
   }
 
   function tick() {
@@ -145,8 +180,9 @@
   function start(o) {
     o = o || {};
     if (cur) {
-      BD.toast(cur.state === "failed" ? "Save or leave the last recording first." : "You are already recording " + cur.name + ".",
-        { kind: "error" });
+      BD.toast(cur.state === "failed" ? "Save or leave the last recording first."
+        : cur.state === "refused" ? "Download or discard the last recording first."
+        : "You are already recording " + cur.name + ".", { kind: "error" });
       return Promise.resolve(false);
     }
     if (!supported()) {
@@ -174,7 +210,7 @@
       return true;
     }).catch(function (e) {
       if (mine.stream) stopTracks(mine.stream);
-      cur = null;
+      drop();
       draw();
       emit();
       var blocked = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
@@ -214,16 +250,48 @@
       "&duration_s=" + encodeURIComponent(c.duration) + "&started_at=" + encodeURIComponent(c.startedISO);
   }
 
+  /** A refusal that sending the same recording again can never get past: any 4xx but a lapsed sign-in
+   *  (401), a timeout (408) or too many requests (429). Network failures (0) and 5xx can be tried again. */
+  function refusedBy(e) {
+    var s = e && e.status;
+    return s >= 400 && s < 500 && s !== 401 && s !== 408 && s !== 429;
+  }
+
+  /** The recording can't be saved: keep it for Download (or Discard) and say why. */
+  function refuse(c, why) {
+    c.state = "refused";
+    c.thenGo = null;
+    draw();
+    emit();
+    BD.toast(why + " Download it to keep it.", { kind: "error" });
+    return null;
+  }
+
+  /** Discard a recording that can't be saved, after asking. */
+  function discard() {
+    var c = cur;
+    if (!c || c.state !== "refused") return Promise.resolve(false);
+    return BD.dialog({ title: "Discard this recording?", text: "Only a copy you downloaded will be left.",
+                       yes: "Discard", no: "Keep it", danger: true }).then(function (yes) {
+      if (!yes || cur !== c) return false;
+      drop();
+      draw();
+      emit();
+      return true;
+    });
+  }
+
   /** Send the saved audio (again, after a failure). The recording stays here until it is answered. */
   function upload() {
     var c = cur;
     if (!c || !c.blob || (c.state !== "saving" && c.state !== "failed")) return Promise.resolve(null);
+    if (c.blob.size > MAX_BYTES) return Promise.resolve(refuse(c, TOO_BIG));
     c.state = "saving";
     draw();
     emit();
     return Api.post(uploadPath(c), c.blob).then(function (r) {
       var go = c.thenGo;
-      cur = null;
+      drop();
       draw();
       emit();
       var first = BD.firstName(c.name) || c.name;
@@ -234,6 +302,7 @@
       if (go) window.location.assign(go);
       return r;
     }, function (e) {
+      if (refusedBy(e)) return refuse(c, BD.errText(e));
       c.state = "failed";
       c.thenGo = null;
       draw();
@@ -270,11 +339,13 @@
     e.stopPropagation();
     var c = cur;
     if (c.state === "saving") { c.thenGo = href; return; }
-    if (c.state === "failed") {
-      BD.dialog({ title: "Leave without saving this recording?", text: "The upload failed. Stay to try again.",
+    if (c.state === "failed" || c.state === "refused") {
+      BD.dialog({ title: "Leave without saving this recording?",
+                  text: c.state === "failed" ? "The upload failed. Stay to try again, or download it first."
+                    : "It can't be saved. Download it first to keep it.",
                   yes: "Leave without saving", no: "Stay", danger: true }).then(function (yes) {
         if (!yes || cur !== c) return;
-        cur = null;
+        drop();
         draw();
         emit();
         window.location.assign(href);

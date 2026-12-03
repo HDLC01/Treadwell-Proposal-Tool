@@ -318,7 +318,7 @@ The small app on a computer (today used for testing) that records a call started
 _Avoid_: Dialer, phone system (that is a calling service such as Quo), call logger
 
 **Record a Call**:
-The button on a BD contact (the contact page, This Week's Next up and each row's menu) that records a call made on a separate phone held on speaker, through the computer's microphone in the browser, until Stop Recording. The audio is saved first; Whisper then turns it into a transcript on that computer, and the call is filed on the contact as a Recorded call, with the after-a-call box opening on the outcome it heard. The audio stays playable on the contact for 90 days, and a copy is kept for good in the owner's own Dropbox folder. Salespeople and BD admins use it.
+The button on a BD contact that records a call made on a separate phone held on speaker, through the computer's microphone in the browser, until Stop Recording. The call is filed on the contact as a Recorded call; once its transcript is made, the after-a-call box opens on the outcome it heard. The audio stays playable on the contact for 90 days, and a copy is kept for good in a private Dropbox archive. Salespeople and BD admins use it.
 _Avoid_: Recorder (that is the Call recorder app), dictation
 
 **Call intent**:

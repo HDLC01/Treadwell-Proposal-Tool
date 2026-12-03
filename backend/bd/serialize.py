@@ -338,15 +338,19 @@ INTERACTION_SELECT = (
 )
 
 
+def recording_url(interaction_id) -> str:
+    """Play's address for a call's recording (GET /api/bd/interactions/{id}/recording). The page plays
+    what it is given here and never builds it."""
+    return "/api/bd/interactions/%d/recording" % int(interaction_id)
+
+
 def recording(row: Row) -> dict | None:
     """A call's recording made with Record a Call (#884), from INTERACTION_SELECT's recording_* columns:
     {url (Play's address, null once the server copy is deleted), format, duration_s, size_bytes}, or
     None for a call with no recording (every other entry)."""
     if not row.get("recording_format"):
         return None
-    from .recordings import url_of
-
-    return {"url": None if row.get("recording_deleted_at") is not None else url_of(row["id"]),
+    return {"url": None if row.get("recording_deleted_at") is not None else recording_url(row["id"]),
             "format": row["recording_format"], "duration_s": row.get("recording_duration_s"),
             "size_bytes": row.get("recording_size")}
 

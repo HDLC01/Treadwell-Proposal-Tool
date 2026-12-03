@@ -96,9 +96,10 @@
   /* The recorder chip's help (#852), dropping from the top bar: over the bell panel (10000), under an
      open sheet's scrim (10010), so a sheet still covers it. */
   --bd-z-pop: 10002;
-  /* Record a Call's bar (#884), along the top of the window while a call is recorded: over the tool's
-     top bar and the recorder chip's help, under an open sheet's scrim (its leave dialog covers it). */
-  --bd-z-recbar: 10005;
+  /* Record a Call's bar (#884), at the top of the page under the tool's top bar (9995) while a call is
+     recorded: under that bar, the corner menu button (9996), the drawer's backdrop (9997), the bell's
+     panel (10000), the recorder chip's help and an open sheet's scrim, so none of them is covered. */
+  --bd-z-recbar: 9994;
 
   --bd-gutter: 28px;
   /* The side column beside a page's main one (This Week's tray, a contact's side cards): 320px up to a
@@ -623,17 +624,20 @@
 .bd-app .bd-star.is-on .tw-ico { fill: currentColor; }
 .bd-app .bd-star.is-static { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; }
 
-/* Record a Call's bar (#884, bd-record.js): fixed along the top of the window while a call is recorded
-   ("Recording Dana Whitlow · 03:12 · Stop Recording"), while it is saved, and after a failed upload
-   ("... Upload failed · Try again"). It is appended to <body>, outside <main>, so it sets its own box
-   sizing. White on signal-red is 5.9:1; on oxblood (saving, failed) 8.9:1. */
+/* Record a Call's bar (#884, bd-record.js) while a call is recorded ("Recording Dana Whitlow · 03:12 ·
+   Stop Recording"), while it is saved, after a failed upload ("... Upload failed · Try again ·
+   Download") and for one that can't be saved ("... can't be saved · Download · Discard"). It is the
+   first thing in <body>, outside <main>, so it sets its own box sizing. Sticky, not fixed: in the
+   page's flow it pushes the page down instead of covering it, and it sticks under the tool's 52px top
+   bar (as .ad-navbar does), so the bell and the menu stay in reach. White on signal-red is 5.9:1; on
+   oxblood (saving, failed, refused) 8.9:1. */
 .bd-app .bd-recbar {
-  position: fixed; top: 0; left: 0; right: 0; z-index: var(--bd-z-recbar); box-sizing: border-box;
+  position: sticky; top: 52px; z-index: var(--bd-z-recbar); box-sizing: border-box;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 12px;
   min-height: 52px; padding: 6px 16px; background: var(--bd-red); color: var(--bd-white);
   font: 500 15px/1.35 var(--bd-font); font-variant-numeric: tabular-nums; box-shadow: var(--bd-shadow-menu);
 }
-.bd-app .bd-recbar.is-saving, .bd-app .bd-recbar.is-failed { background: var(--bd-red-hover); }
+.bd-app .bd-recbar.is-saving, .bd-app .bd-recbar.is-failed, .bd-app .bd-recbar.is-refused { background: var(--bd-red-hover); }
 .bd-app .bd-recbar *, .bd-app .bd-recbar *::before, .bd-app .bd-recbar *::after { box-sizing: border-box; }
 .bd-app .bd-recbar-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--bd-white);
   animation: bd-recbar-pulse 1.4s ease-in-out infinite; }
@@ -642,7 +646,8 @@
 .bd-app .bd-recbar-text strong { font-weight: 700; }
 .bd-app .bd-recbar-time { font-weight: 700; }
 .bd-app .bd-recbar-btn {
-  flex: none; min-height: 36px; padding: 0 16px; border: 0; border-radius: var(--bd-r-pill); cursor: pointer;
+  flex: none; display: inline-flex; align-items: center; min-height: 36px; padding: 0 16px; border: 0;
+  border-radius: var(--bd-r-pill); cursor: pointer; text-decoration: none;
   background: var(--bd-white); color: var(--bd-red-hover); font: 700 14px/1 var(--bd-font);
 }
 .bd-app .bd-recbar-btn:hover { background: var(--bd-danger-bg); }

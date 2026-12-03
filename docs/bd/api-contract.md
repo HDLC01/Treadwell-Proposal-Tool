@@ -1977,6 +1977,13 @@ too big to save. The limit is 24 MB, about 2 hours."`; a contact that does not e
 body is saved, counted as it streams (413 past 24 MB), and must start like its format (else 415); an
 empty one is 400 `"The recording is empty."`. Nothing is filed or kept when any of these fails.
 
+The tool's nginx sits in front with its own body limit (`client_max_body_size 25M` in
+`deploy/install-vps.sh`; the staging and prod blocks on the VPS must match it, since nginx's default of
+1 MB would refuse any call over about 6 minutes). Past it the answer is nginx's HTML 413, not this JSON.
+The page treats any refusal that sending again cannot fix (a 4xx other than 401, 408 and 429, nginx's
+included) and a recording over 24 MB, which it never sends, the same way: the recording stays on the
+page with Download (the browser's own file) and Discard.
+
 The call is filed like a logged call: `kind` `call`, `direction` `out`, `outcome` `no_answer` (until
 the transcript says how it went, #885: it never counts as a live talk or moves `last_connection_at`
 before then), `occurred_at` `started_at`, `duration_s`, `transcript` and `summary` `null`, `provider`

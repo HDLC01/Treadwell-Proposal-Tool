@@ -59,8 +59,8 @@
  * RECORD A CALL (#884). Beside Log, for a person with can.send on a contact that is not archived, when
  * the browser can record (window.BDRecord, bd-record.js: the red bar, the leave guard, the upload).
  * A call it filed shows in History as a "Recorded call" until its transcript says how it went (#885),
- * with Play: the audio is fetched with the person's sign-in (BDApi.blob, GET
- * /api/bd/interactions/{id}/recording) and played from the page in a plain audio player.
+ * with Play: the audio is fetched with the person's sign-in (BDApi.blob of the address the server
+ * gives, i.recording.url) and played from the page in a plain audio player.
  *
  * Counting rule (api-contract.md): only a live call, a meeting or a hosted event counts. Emails and
  * texts are logged as "Not a live talk". AI and the usual rule only suggest; a person confirms.
@@ -338,7 +338,7 @@
     };
     if (audioUrls[id]) { show(audioUrls[id]); return; }
     setBusy(btn, true);
-    Api.blob(Api.path("interactions", id, "recording")).then(function (blob) {
+    Api.blob(btn.getAttribute("data-src")).then(function (blob) {
       setBusy(btn, false);
       audioUrls[id] = URL.createObjectURL(blob);
       show(audioUrls[id]);
@@ -661,7 +661,8 @@
     var playable = !!(i.recording && i.recording.url);
     if (playable) {
       links += '<button type="button" class="btn-link cd-tl-play" data-act="play" data-entry="' + esc(i.id) +
-        '" aria-expanded="false" aria-controls="cd-audio-' + esc(i.id) + '">' + ico("play", 16) + "Play</button>";
+        '" data-src="' + esc(i.recording.url) + '" aria-expanded="false" aria-controls="cd-audio-' + esc(i.id) + '">' +
+        ico("play", 16) + "Play</button>";
     }
     if (i.transcript) {
       links += '<button type="button" class="btn-link cd-tl-tx" data-act="transcript" aria-expanded="false" aria-controls="cd-tx-' + i.id + '">Transcript</button>';

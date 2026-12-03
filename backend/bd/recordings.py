@@ -24,6 +24,13 @@ another contact is a conflict.
 NEVER LOGGED: a byte of the audio, or the contact. The router logs one line per call filed (its
 id, the caller's id, the format, the size and the length).
 
+THE BODY LIMIT IN FRONT. BD is served on the tool's own host (/api/bd/), so an upload passes the
+tool's nginx block first. nginx's default body limit is 1 MB (about 6 minutes of a call), so that
+block must allow more than MAX_BYTES: deploy/install-vps.sh sets client_max_body_size 25M, and the
+staging and prod blocks on the VPS must say the same (`sudo nginx -T | grep client_max_body_size`;
+tests/test_bd_record_a_call_api.py holds the script to it). Past nginx's limit the answer is nginx's
+own HTML 413; the page treats it like this module's 413 and offers the recording as a download.
+
 ON DISK. BD_RECORDINGS_DIR (bd/config.py), a folder on the tool's data volume, outside the repo, made
 when the first recording arrives. Part files start with ".part-" and are removed on any failure. When
 a call is deleted (DELETE /api/bd/interactions/{id}) or its contact is deleted for good, its file is
@@ -37,21 +44,35 @@ import os
 import pathlib
 import re
 import secrets
+from typing import NamedTuple
 
-from . import config
+from . import config, interactions_service
 
 log = logging.getLogger("bd.recordings")
 
 PROVIDER = "record-a-call"
-MAX_BYTES = 24 * 1024 * 1024          # about 2 hours at the page's 24 kbit/s; nginx allows 25 MB
+MAX_BYTES = 24 * 1024 * 1024          # about 2 hours at the page's 24 kbit/s; the tool's nginx allows 25 MB
 LONGEST_CALL_S = 24 * 60 * 60
 RECORDING_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 PART_PREFIX = ".part-"
 
-# What a browser's MediaRecorder makes, by its Content-Type (without the codecs).
-FORMATS = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "mp4"}
-MEDIA_TYPES = {fmt: kind for kind, fmt in FORMATS.items()}
-SNIFF_BYTES = 12
+
+class Format(NamedTuple):
+    """A format a browser's MediaRecorder makes: its Content-Type (without the codecs) and the bytes
+    every such file has at `at`."""
+    media_type: str
+    at: int
+    magic: bytes
+
+
+# The one list of formats. The table's check (migration 013) and the page's TYPES (bd-record.js) say
+# the same; tests/test_bd_record_a_call_api.py holds them to it.
+FORMATS = {
+    "webm": Format("audio/webm", 0, b"\x1a\x45\xdf\xa3"),    # the EBML signature (Chrome, Edge, Firefox)
+    "ogg": Format("audio/ogg", 0, b"OggS"),                  # Firefox
+    "mp4": Format("audio/mp4", 4, b"ftyp"),                  # an "ftyp" box first (Safari)
+}
+SNIFF_BYTES = max(f.at + len(f.magic) for f in FORMATS.values())
 
 TOO_BIG = "That recording is too big to save. The limit is 24 MB, about 2 hours."
 BAD_FORMAT = "That recording's format can't be saved. Record it in Chrome, Edge, Firefox or Safari."
@@ -76,19 +97,13 @@ class Empty(Exception):
 def format_of(content_type) -> str | None:
     """"audio/webm;codecs=opus" -> "webm"; None for anything a browser's recorder does not make."""
     base = str(content_type or "").split(";", 1)[0].strip().lower()
-    return FORMATS.get(base)
+    return next((fmt for fmt, f in FORMATS.items() if f.media_type == base), None)
 
 
 def looks_like(fmt: str, head: bytes) -> bool:
-    """Does a file start the way `fmt` always starts? WebM: the EBML signature; Ogg: "OggS"; MP4: an
-    "ftyp" box first."""
-    if fmt == "webm":
-        return head[:4] == b"\x1a\x45\xdf\xa3"
-    if fmt == "ogg":
-        return head[:4] == b"OggS"
-    if fmt == "mp4":
-        return head[4:8] == b"ftyp"
-    return False
+    """Does a file start the way `fmt` always starts (its Format's magic bytes, at their place)?"""
+    f = FORMATS.get(fmt)
+    return f is not None and head[f.at:f.at + len(f.magic)] == f.magic
 
 
 def folder() -> pathlib.Path:
@@ -101,10 +116,6 @@ def file_name(interaction_id: int, fmt: str) -> str:
 
 def event_key(user_id, recording_id) -> str:
     return "%s:%s" % (user_id, recording_id)
-
-
-def url_of(interaction_id) -> str:
-    return "/api/bd/interactions/%d/recording" % int(interaction_id)
 
 
 class Upload:
@@ -173,8 +184,6 @@ def file_call(conn, person: dict, contact_id: int, *, recording_id: str, started
               upload: Upload) -> int:
     """File the recorded call and its recording row in the caller's transaction, and give the saved file
     its name. Returns the interaction id. The caller has locked the contact and checked existing_call."""
-    from . import interactions_service
-
     logged = interactions_service.log_interaction(
         conn, contact_id, person, kind="call", outcome="no_answer", occurred_at=started_at, direction="out",
         duration_s=duration_s, summary=None, transcript=None, provider=PROVIDER,
