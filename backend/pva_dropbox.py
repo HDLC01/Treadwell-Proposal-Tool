@@ -34,18 +34,25 @@ KEPT CHEAP (the box is 1 vCPU / 1.9 GB):
     tried for FAIL_BACKOFF_S.
 
 THE WORKBOOK. An estimate workbook is a .xlsx or .xlsm whose name says "estimate", never a proposal,
-a takeoff, Excel's "~$" lock file, a copy ("(1)", "- Copy", Dropbox's "conflicted copy") or the
-blank template the folder was copied from ("$ estimate sheet - 5.7.xlsx": a version for a name, and
-the template's own sample figures inside). The NEWEST is the one last saved by whoever edited it
-(Dropbox's client_modified, then server_modified, then the name). Read with openpyxl read-only and
-data_only: the figure Excel saved, never a formula. The man-hours are the "Man Hour Budget (Raken)"
-cell of the job's Work type's sheet (WORK_TYPE_SHEETS: the man_hours cells of estimate-review.js's
-TOTAL_CELLS, Epoxy F73, Polish F67, Seal F67, Gyp G72; tests/test_pva_dropbox.py holds the two
-together), its label in the cell to its right. When the label is not beside that cell (an older
-layout), the cell left of the first "Man Hour Budget" label on the sheet is read instead. Gyp has
-five sheets of one layout, of which an estimate fills one: the first, in the workbook's order, whose
+a takeoff, Excel's "~$" lock file or a copy ("(1)", "- Copy", Dropbox's "conflicted copy"). The
+NEWEST is the one last saved by whoever edited it (Dropbox's client_modified, then server_modified,
+then the name). Read with openpyxl read-only and data_only: the figure Excel saved, never a formula.
+The man-hours are the "Man Hour Budget (Raken)" cell of the job's Work type's sheet
+(WORK_TYPE_SHEETS: the man_hours cells of estimate-review.js's TOTAL_CELLS, Epoxy F73, Polish F67,
+Seal F67, Gyp G72; tests/test_pva_dropbox.py holds the two together), its label in the cell to its
+right. When the label is not beside that cell (an older layout), the cell left of the first "Man
+Hour Budget" label on the sheet is read instead. Gyp has five sheets of one layout and Seal two
+("Seal", "Seal (+Jnts)"), of which an estimate fills one: the first, in the workbook's order, whose
 figure is above zero. A workbook without the sheet, without the cell, or with no number above zero
-in it, is skipped with a plain sentence (SKIP_SENTENCES), and the next newest is read.
+in it, is skipped with a plain sentence (SKIP_SENTENCES), and the next newest is read; the newest's
+sentence still shows beside the figure an older one gives, so the page says why it is named.
+THE BLANK TEMPLATE a project folder is copied from ("$ estimate sheet - 5.7.xlsx") holds sample
+figures (120 man-hours on its Epoxy sheet) but no job, and in a folder made by hand it is very
+likely the file Kyle typed the job into (dropbox_client's To Dropbox never deletes it for that
+reason). So it is told by what is in it, never by its name nor by its figures: a workbook with every
+sheet the job's own cells sit on (_JOB_FIELDS, by estimate_writer's names: project name, dates,
+address, square and linear feet) and all of them still blank is the untouched template, skipped
+(SKIP_TEMPLATE); one with anything typed there is read as any estimate is.
 
 LOGS carry counts and exception class names only: never a folder, a file name, a name or a figure.
 """
@@ -78,7 +85,7 @@ SCAN_COLS = 12
 
 class WorkTypeSheet(NamedTuple):
     """Where a Work type's man-hours are: the sheet titled `title` (or, with `variants`, every
-    sheet whose title starts with it: Gyp's five), at `cell`."""
+    sheet whose title starts with it: Gyp's five, Seal's two), at `cell`."""
     title: str
     cell: str
     variants: bool = False
@@ -92,7 +99,7 @@ class WorkTypeSheet(NamedTuple):
 WORK_TYPE_SHEETS: Dict[str, WorkTypeSheet] = {
     "Epoxy": WorkTypeSheet("Epoxy", "F73"),
     "Polish": WorkTypeSheet("Polish", "F67"),
-    "Seal": WorkTypeSheet("Seal", "F67"),
+    "Seal": WorkTypeSheet("Seal", "F67", variants=True),
     "Gyp": WorkTypeSheet("Gyp", "G72", variants=True),
 }
 _WORK_TYPE_ALIASES = {"epoxy": "Epoxy", "polish": "Polish", "seal": "Seal", "sealer": "Seal",
@@ -106,6 +113,7 @@ SKIP_NOT_NUMBER = "not_number"
 SKIP_ZERO = "zero"
 SKIP_UNREADABLE = "unreadable"
 SKIP_TOO_BIG = "too_big"
+SKIP_TEMPLATE = "template"
 SKIP_SENTENCES = {
     SKIP_NO_SHEET: "“{file}” was skipped: it has no {sheet} sheet.",
     SKIP_NO_CELL: "“{file}” was skipped: its {sheet} sheet has no Man Hour Budget cell.",
@@ -114,26 +122,49 @@ SKIP_SENTENCES = {
     SKIP_ZERO: "“{file}” was skipped: the Man Hour Budget on its {sheet} sheet is zero.",
     SKIP_UNREADABLE: "“{file}” was skipped: it could not be opened.",
     SKIP_TOO_BIG: "“{file}” was skipped: it is too large to read.",
+    SKIP_TEMPLATE: ("“{file}” was skipped: it is the blank estimate template, with no job typed"
+                    " into it."),
 }
+# After the newest workbook's skip sentence, when an older one gave the figure.
+USING_OLDER_SENTENCE = " The man-hours are from “{file}”."
 NO_WORKBOOK_SENTENCE = "No estimate workbook in the Dropbox folder “{folder}”."
+TEMPLATE_ONLY_SENTENCE = "Only the blank estimate template is in the Dropbox folder “{folder}”."
 NO_WORK_TYPE_SENTENCE = "The job has no Work type, so the sheet to read is not known."
 
 # What View.look says of a folder, for a job of one Work type.
-LOOK_FOUND = "found"              # the newest workbook with a figure
+LOOK_FOUND = "found"              # the newest workbook with a figure (and why newer ones gave none)
 LOOK_SKIPPED = "skipped"          # workbooks, none with a figure
-LOOK_NO_WORKBOOK = "no_workbook"  # no estimate workbook in it
+LOOK_NO_WORKBOOK = "no_workbook"  # no estimate workbook in it, or only the blank template
 LOOK_NO_WORK_TYPE = "no_work_type"  # the job has no Work type, so nothing is read
 LOOK_UNKNOWN = "unknown"          # not read yet (and now wanted)
 GIVES_NO_FIGURE = (LOOK_SKIPPED, LOOK_NO_WORKBOOK, LOOK_NO_WORK_TYPE)
 
-ID_PREFIX = "dropbox:"
+
+# ─── a Dropbox folder as an estimate id ───────────────────────────────────────
+# A folder stands where an estimate's draft id does (a budget's estimates, a confirmed link) as
+# "dropbox:" + its Dropbox id. These three are the only code that knows that spelling.
+_ID_PREFIX = "dropbox:"
+
+
+def estimate_id(folder_id: str) -> str:
+    """The estimate id a project folder is known by."""
+    return _ID_PREFIX + folder_id
+
+
+def is_folder_id(estimate_id_: Any) -> bool:
+    """Whether an estimate id names a Dropbox folder (not a draft in the tool)."""
+    return isinstance(estimate_id_, str) and estimate_id_.startswith(_ID_PREFIX)
+
+
+def folder_id_of(estimate_id_: Any) -> Optional[str]:
+    """The Dropbox id of the folder an estimate id names, or None (a draft in the tool)."""
+    return estimate_id_[len(_ID_PREFIX):] if is_folder_id(estimate_id_) else None
 
 
 class Want(NamedTuple):
-    """A read the rules asked for: a project folder, for a job of a Work type (None: its files
-    only)."""
+    """A read the rules asked for: a project folder, for a job of a Work type."""
     folder_id: str
-    work_type: Optional[str]
+    work_type: str
 
 
 def _read_key(f: Dict[str, Any]) -> Tuple[str, str]:
@@ -187,16 +218,11 @@ class ReadOnlyDropbox:
                 close()
 
 
-def configured() -> bool:
-    """Whether Dropbox is set up. Tests replace this (and make_client)."""
-    return dropbox_client.is_configured()
-
-
-def make_client() -> Any:
-    """The Dropbox SDK client, or None when Dropbox is not set up. Tests replace this."""
-    if not configured():
-        return None
-    return dropbox_client.build_client()
+# THE ONE SEAM to Dropbox, which tests replace (tests/conftest.py, tests/test_pva_dropbox.py):
+# whether it is set up, and the SDK client, the one To Dropbox uses, which this module wraps in
+# ReadOnlyDropbox before any call.
+configured: Callable[[], bool] = dropbox_client._is_configured
+make_client: Callable[[], Any] = dropbox_client._build_client
 
 
 # ─── folder and file names ────────────────────────────────────────────────────
@@ -206,9 +232,6 @@ _STATUS_MARK = re.compile(r"[\s!]+$")
 # "(Pat's conflicted copy 2026-07-03)".
 _COPY = re.compile(r"conflicted copy|[\s_-]copy(?:\s*\(\d+\))?\.xls[xm]$|\s\(\d+\)\.xls[xm]$",
                    re.IGNORECASE)
-# The blank template a project folder is copied from: a version for a name ("estimate sheet -
-# 5.7.xlsx"), and the template's own sample figures inside, never a job's.
-_TEMPLATE = re.compile(r"estimate sheet\s*-\s*\d+(?:\.\d+)+\s*\.xls[xm]$", re.IGNORECASE)
 
 
 def folder_label(name: str) -> str:
@@ -228,10 +251,11 @@ def folder_date(name: str) -> str:
 
 def is_estimate_workbook(name: str) -> bool:
     """Whether a file is an estimate workbook a job's man-hours are read from (the module's
-    THE WORKBOOK)."""
+    THE WORKBOOK). The blank template's name passes too: whether it is still blank is told by
+    what is in it (read_figures)."""
     low = (name or "").lower()
     return (low.endswith((".xlsx", ".xlsm")) and "estimate" in low and not low.startswith("~$")
-            and not _COPY.search(low) and not _TEMPLATE.search(low))
+            and not _COPY.search(low))
 
 
 def work_type_key(value: Any) -> Optional[str]:
@@ -288,9 +312,55 @@ def _all_skipped(skip: str) -> Dict[str, Dict[str, Any]]:
     return {wt: {"hours": None, "skip": skip, "sheet": wt} for wt in WORK_TYPE_SHEETS}
 
 
+# The cells every estimate fills and the blank template leaves blank (module docstring, THE BLANK
+# TEMPLATE), by estimate_writer's field names; tests/test_pva_dropbox.py checks they are blank in
+# backend/templates' copy of the template.
+_JOB_FIELDS = frozenset({
+    "project_name", "bid_date", "address", "city_state", "approx_start_date", "architect",
+    "drawings_dated", "system_1_sf", "system_2_sf", "cove_1_lf", "cove_2_lf",
+    "patch_material_sf", "floor_material_lf", "gyp_soft_sf", "gyp_hard_sf", "gyp_corridor_sf"})
+_JOB_CELLS: Dict[str, List[Tuple[int, int]]] = {}
+
+
+def _job_cells() -> Dict[str, List[Tuple[int, int]]]:
+    """{sheet title: [(row, column), ...]} of _JOB_FIELDS, from estimate_writer's cell maps."""
+    if not _JOB_CELLS:
+        import estimate_writer as ew
+        maps = [("Epoxy", ew.EPOXY_CELL_MAP), ("Polish", ew.POLISH_CELL_MAP),
+                (ew.GYP_SHEET, ew.GYP_CELL_MAP)] + [(s, ew.GYP_SF_MAP) for s in ew.GYP_SHEETS]
+        cells: Dict[str, List[Tuple[int, int]]] = {}
+        for sheet, cell_map in maps:
+            cells.setdefault(sheet, []).extend(
+                _cell(addr) for field, addr in cell_map.items() if field in _JOB_FIELDS)
+        _JOB_CELLS.update(cells)
+    return _JOB_CELLS
+
+
+def _blank(v: Any) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip()) or _number(v) == 0
+
+
+def is_untouched_template(wb: Any) -> bool:
+    """Whether an open workbook (openpyxl, read-only) is the blank template with no job typed into
+    it: every sheet the job's own cells sit on is there, and every one of those cells is blank."""
+    titles = set(wb.sheetnames)
+    cells = _job_cells()
+    if not set(cells) <= titles:
+        return False
+    for sheet, at in cells.items():
+        rows = max(r for r, _ in at)
+        grid = list(wb[sheet].iter_rows(min_row=1, max_row=rows, max_col=max(c for _, c in at),
+                                        values_only=True))
+        for r, c in at:
+            if r <= len(grid) and c <= len(grid[r - 1]) and not _blank(grid[r - 1][c - 1]):
+                return False
+    return True
+
+
 def read_figures(data: bytes) -> Dict[str, Dict[str, Any]]:
     """Every Work type's man-hours in one workbook: {work type: {"hours", "skip", "sheet"}}; a
-    workbook that cannot be opened gives every Work type SKIP_UNREADABLE."""
+    workbook that cannot be opened gives every Work type SKIP_UNREADABLE, the untouched blank
+    template SKIP_TEMPLATE."""
     import openpyxl
 
     out: Dict[str, Dict[str, Any]] = {}
@@ -299,6 +369,11 @@ def read_figures(data: bytes) -> Dict[str, Dict[str, Any]]:
     except Exception:  # noqa: BLE001 - any file that is not a workbook
         return _all_skipped(SKIP_UNREADABLE)
     try:
+        try:
+            if is_untouched_template(wb):
+                return _all_skipped(SKIP_TEMPLATE)
+        except Exception:  # noqa: BLE001 - an odd workbook is read as any estimate is
+            pass
         titles = list(wb.sheetnames)
         for wt, where in WORK_TYPE_SHEETS.items():
             mine = [t for t in titles if where.holds(t)]
@@ -386,11 +461,16 @@ class View:
         self._listings, self._reads, self._now = listings, reads, now
         self.wanted: Set[Want] = set()
         self._stale = tree_stale
-        self._used = False
+        self._tree_used = False
+
+    def note_tree_used(self) -> None:
+        """Say a rule looked at the tree (the project folders, or a folder by its id), so an old
+        or missing one is read again (want_tree). The rules call it; reading never does."""
+        self._tree_used = True
 
     @property
     def want_tree(self) -> bool:
-        return self._used and self._stale
+        return self._tree_used and self._stale
 
     @property
     def tree_read(self) -> bool:
@@ -400,23 +480,20 @@ class View:
     def project_folders(self) -> List[Dict[str, Any]]:
         """The project folders, [] while the tree is not read: {"id", "name", "path", "label",
         "date"}."""
-        self._used = True
         return list(self.folders or [])
 
-    def folder(self, estimate_id: Any) -> Optional[Dict[str, Any]]:
-        """The project folder an estimate id ("dropbox:" + the folder's Dropbox id) names, or None
-        (not a Dropbox id, or not in the tree read)."""
-        s = str(estimate_id or "")
-        if not s.startswith(ID_PREFIX):
-            return None
-        self._used = True
-        return self.by_id.get(s[len(ID_PREFIX):])
+    def folder(self, estimate_id_: Any) -> Optional[Dict[str, Any]]:
+        """The project folder an estimate id names (folder_id_of), or None (a draft in the tool,
+        or not in the tree read)."""
+        folder_id = folder_id_of(estimate_id_)
+        return self.by_id.get(folder_id) if folder_id is not None else None
 
     def look(self, folder: Dict[str, Any], work_type: Any) -> Dict[str, Any]:
         """The folder's estimate for a job of `work_type`, {"state": a LOOK_*} with:
-          LOOK_FOUND         "estimate" (the newest workbook with a figure);
+          LOOK_FOUND         "estimate" (the newest workbook with a figure), and "skipped" (why the
+                             newest workbook gave none) when it is an older one;
           LOOK_SKIPPED       "estimate" (the newest workbook) and "skipped" (why);
-          LOOK_NO_WORKBOOK   "skipped";
+          LOOK_NO_WORKBOOK   "skipped" (none in it, or only the blank template);
           LOOK_NO_WORK_TYPE  "skipped";
           LOOK_UNKNOWN       nothing: not read yet, and now wanted."""
         wt = work_type_key(work_type)
@@ -433,7 +510,7 @@ class View:
         if not files:
             return {"state": LOOK_NO_WORKBOOK,
                     "skipped": NO_WORKBOOK_SENTENCE.format(folder=folder["label"])}
-        newest: Optional[Tuple[Dict[str, Any], Dict[str, Any]]] = None
+        skips: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []  # newest first
         for f in files[:MAX_WORKBOOKS]:
             figures = self._reads.get(_read_key(f))
             if figures is None:
@@ -441,11 +518,19 @@ class View:
                 return {"state": LOOK_UNKNOWN}
             got = figures[wt]
             if got["hours"] is not None:
-                return {"state": LOOK_FOUND, "estimate": self._estimate(folder, f, got["hours"])}
-            newest = newest or (f, got)
-        f, got = newest  # files is not empty, so the loop saw at least one
+                out = {"state": LOOK_FOUND, "estimate": self._estimate(folder, f, got["hours"])}
+                if skips:
+                    out["skipped"] = (_skip_sentence(*skips[0])
+                                      + USING_OLDER_SENTENCE.format(file=f["name"]))
+                return out
+            skips.append((f, got))
+        real = [(f, got) for f, got in skips if got["skip"] != SKIP_TEMPLATE]
+        if not real:
+            return {"state": LOOK_NO_WORKBOOK,
+                    "skipped": TEMPLATE_ONLY_SENTENCE.format(folder=folder["label"])}
+        f, got = real[0]
         return {"state": LOOK_SKIPPED, "estimate": self._estimate(folder, f, None),
-                "skipped": SKIP_SENTENCES[got["skip"]].format(file=f["name"], sheet=got["sheet"])}
+                "skipped": _skip_sentence(f, got)}
 
     def usable(self, folder: Dict[str, Any]) -> bool:
         """Whether any workbook read from the folder gave a figure, for any Work type: what a Yes
@@ -460,9 +545,13 @@ class View:
     @staticmethod
     def _estimate(folder: Dict[str, Any], f: Dict[str, Any],
                   hours: Optional[float]) -> Dict[str, Any]:
-        return {"id": ID_PREFIX + folder["id"], "name": folder["label"], "job_number": "",
+        return {"id": estimate_id(folder["id"]), "name": folder["label"], "job_number": "",
                 "man_hours": hours, "source": "dropbox", "file": f["name"],
                 "updated_at": f.get("modified_central") or folder.get("date") or ""}
+
+
+def _skip_sentence(f: Dict[str, Any], got: Dict[str, Any]) -> str:
+    return SKIP_SENTENCES[got["skip"]].format(file=f["name"], sheet=got["sheet"])
 
 
 def view() -> Optional[View]:
@@ -545,7 +634,7 @@ def _run() -> None:
                 if client is None:
                     return
             read = bool(want_tree and _read_tree(client))
-            for w in sorted(wanted, key=lambda w: (w.folder_id, w.work_type or "")):
+            for w in sorted(wanted):
                 _serve(client, w)
                 served.add(w)
                 read = True
@@ -638,8 +727,6 @@ def _serve(client: ReadOnlyDropbox, want: Want) -> None:
         with _LOCK:
             _STATE["listings"][want.folder_id] = listing
             _STATE["listing_failed"].pop(want.folder_id, None)
-    if want.work_type is None:
-        return
     for f in listing["files"][:MAX_WORKBOOKS]:
         key = _read_key(f)
         with _LOCK:

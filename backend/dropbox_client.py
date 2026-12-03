@@ -423,17 +423,6 @@ def _is_configured() -> bool:
     )
 
 
-def is_configured() -> bool:
-    """Whether Dropbox is set up (_is_configured), for callers outside this module."""
-    return _is_configured()
-
-
-def build_client():
-    """The SDK client (_build_client), for callers outside this module. Project Analytics wraps it
-    in a read-only surface (pva_dropbox.ReadOnlyDropbox) before any call."""
-    return _build_client()
-
-
 def _build_client():
     """Construct a `dropbox.Dropbox` from whichever env-var combo is set,
     rebound to the team-root namespace so folder writes land in
