@@ -831,10 +831,19 @@
   line-height: 1.4; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .wk-p-flag { display: block; margin-top: 2px; }
 .bd-app .wk-p-acts { grid-area: acts; display: flex; align-items: center; gap: 4px; }
+/* the trash icon beside a person on an opened row (#904): quiet until pointed at, red then, as on Contacts.
+   Its own cell after More on a wide screen; on a phone it sits under More, at the end of the facts line. */
+.bd-app .wk-person.has-del { grid-template-columns: 32px 32px minmax(0, 1fr) minmax(0, 1.2fr) auto auto;
+  grid-template-areas: "star av who facts acts del"; }
+.bd-app .wk-p-del { grid-area: del; flex: none; margin-left: -8px; color: var(--bd-ink-2); }
+.bd-app .wk-p-del:hover, .bd-app .wk-p-del:focus-visible { background: var(--bd-danger-bg); color: var(--bd-danger); }
 @media (max-width: 767px) {
   .bd-app .wk-co-body { padding: 4px 12px 12px; }
   .bd-app .wk-person { grid-template-columns: 32px 32px minmax(0, 1fr) auto;
     grid-template-areas: "star av who acts" "star av facts facts"; align-items: start; }
+  .bd-app .wk-person.has-del { grid-template-columns: 32px 32px minmax(0, 1fr) auto;
+    grid-template-areas: "star av who acts" "star av facts del"; }
+  .bd-app .wk-p-del { justify-self: end; margin-left: 0; }
   .bd-app .wk-co-toggle { gap: 10px; }
   .bd-app .wk-co-toggle > .bd-co-ico { width: 32px; height: 32px; }
   .bd-app .wk-who > .bd-star, .bd-app .wk-who > .wk-star-gap { margin-top: 0; }

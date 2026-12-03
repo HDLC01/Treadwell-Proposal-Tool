@@ -289,7 +289,8 @@ def test_names_open_the_contact_page_and_so_does_the_menu(page_as, expect):
     expect(pg.locator("#wk-next .wk-next-open")).to_have_text("Open Hal Brecken")
     pg.locator('#wk-rest [data-task="%d"] .wk-co-head [data-act="more"]' % DANA).click()
     acts = menu_acts(pg)
-    assert acts == ["snooze", "log-meeting", "log-message", "nrp", "done", "open"], acts
+    # Avery owns the account, so the menu ends with its delete for good (#904).
+    assert acts == ["snooze", "log-meeting", "log-message", "nrp", "done", "open", "delete-company"], acts
     assert pg.locator(".menu a").get_attribute("href") == "/bd/contact.html?id=%d&from=week" % DANA_C
     pg.locator(".menu a").click()
     pg.wait_for_url(re.compile(r".*/bd/contact\.html\?id=%d&from=week$" % DANA_C))

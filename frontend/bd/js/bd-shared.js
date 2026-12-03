@@ -938,6 +938,55 @@
       yes: "Delete for good", no: "Cancel", danger: true });
   }
 
+  // ── delete a BD account and everyone at it for good (#904): This Week's row menu ──────────────
+  /** May the signed-in person delete an account and its people? /api/bd/me's `can` and `user` (`me`),
+   *  and the account's owner (`owner`, a UserRef: the WeekRow's account_owner): can.delete_company, and
+   *  then an admin on any account, anyone else only on an account they own. The route's own rule
+   *  (bd/auth.py may_delete_company), so the menu offers it exactly when the delete would work. */
+  function mayDeleteCompany(can, me, owner) {
+    if (!can || can.delete_company !== true) return false;
+    if (can.admin === true) return true;
+    return !!(owner && owner.id != null && me && owner.id === me.id);
+  }
+
+  /** "A", "A and B", "A, B and C". */
+  function andList(names) {
+    var n = (names || []).filter(Boolean);
+    if (n.length < 2) return n.join("");
+    return n.slice(0, -1).join(", ") + " and " + n[n.length - 1];
+  }
+
+  /** The words of the dialog before an account's delete: it names the account and every person at it
+   *  ("Delete Accent Controls and 1 person: Scott Miller?"). `names` is GET .../people's names. */
+  function companyDeleteWords(company, names) {
+    var n = (names || []).length;
+    return {
+      title: "Delete " + company + (n ? " and " + plural(n, "person", "people") + ": " + andList(names) : "") + "?",
+      text: (n ? "Their history goes too. " : "") + "This can't be undone.",
+      yes: "Delete for good",
+    };
+  }
+
+  /** Asks before an account's delete. Resolves true for Delete for good, false for Cancel. */
+  function confirmDeleteCompany(company, names) {
+    var w = companyDeleteWords(company, names);
+    return dialog({ title: w.title, text: w.text, yes: w.yes, no: "Cancel", danger: true });
+  }
+
+  /** Who an account's delete would take (GET /api/bd/contacts/accounts/{id}/people): resolves
+   *  {company, people: [{id, name}]}. */
+  function companyPeople(companyId) {
+    var Api = window.BDApi;
+    return Api.get(Api.path("contacts", "accounts", companyId, "people"));
+  }
+
+  /** Delete account `companyId` and the `people` people the dialog named (DELETE
+   *  /api/bd/contacts/accounts/{id}?people=N; the server refuses when that number is no longer right). */
+  function deleteCompany(companyId, people) {
+    var Api = window.BDApi;
+    return Api.del(Api.path("contacts", "accounts", companyId) + "?people=" + encodeURIComponent(people));
+  }
+
   var openMenu = null;
 
   /** An href a menu item may carry: a same-site path ("/bd/...": one leading slash, not two, and no
@@ -1643,6 +1692,12 @@
     CONTACT_DELETED_KEY: CONTACT_DELETED_KEY,
     mayDeleteContact: mayDeleteContact,
     confirmDeleteContact: confirmDeleteContact,
+    mayDeleteCompany: mayDeleteCompany,
+    andList: andList,
+    companyDeleteWords: companyDeleteWords,
+    confirmDeleteCompany: confirmDeleteCompany,
+    companyPeople: companyPeople,
+    deleteCompany: deleteCompany,
     menu: menu,
     safeHref: safeHref,
     pageHref: pageHref,

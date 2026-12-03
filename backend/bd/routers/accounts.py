@@ -9,6 +9,8 @@ Maintenance tabs (#810).
                                                          account's Start week (#866), set or cleared
     PUT  /api/bd/contacts/accounts/{id}/star             a Starred account (#860): star it
     DELETE /api/bd/contacts/accounts/{id}/star           take the star off
+    GET  /api/bd/contacts/accounts/{id}/people           everyone at the account: whom its delete takes (#904)
+    DELETE /api/bd/contacts/accounts/{id}?people=N       delete the account and everyone at it for good (#904)
 
 A "BD account" is a companies row (the table keeps its name, Q19). Its people are its contacts that are
 not archived; a person is on the BD tab or the Maintenance tab by their own `category` column, so an
@@ -107,6 +109,25 @@ It changes no list the move did not change: a Friday list built since the move k
 stale undo is 409 and changes nothing. It locks the people, their lists and the tasks before it
 checks them, so a call logged or a task closed at the same moment is either seen (409) or waits for
 it.
+
+DELETING AN ACCOUNT FOR GOOD (#904, GLOSSARY.md "Delete for good"). This Week's row menu, "Delete
+<account>...", one account at a time: the route takes one id and never a list, and nothing deletes in
+bulk. WHO: the account's owner (contacts_service.account_owner, as for its star) or a BD admin, by
+auth.may_delete_company; any other salesperson is 403 (ONLY_YOUR_OWN_ACCOUNTS), the assistant and the
+manager are 403 at the door, and an account nobody owns is the admins'. Unknown, or deleted already:
+404. Merged into another: 409 (it holds nobody; its survivor is the one to delete). The page asks first,
+naming everyone at the account (GET .../people: archived and maintenance people too, whoever owns
+them, by name), and the delete carries how many it named (?people=N, a plain count, once): a different
+number is 409 PEOPLE_CHANGED and changes nothing, so nobody the person was not shown is deleted. WHAT
+GOES, in ONE transaction (contacts_service.erase_company): every person at it, each as a contact
+deleted for good goes (#853: their history, tasks on any list, suggestions, call intents), any account
+merged into it, its kept pairs and its own id-only audit rows; then the account. Locks as a company
+move does: the account, the accounts merged into it, its people, then weekly.lock_lists. One audit line,
+kind "company_deleted", no contact: "<who> deleted <account> and <N people> on <Mon D, YYYY>" (just
+"<who> deleted <account> on ..." when nobody was there), data {"company_id", "contacts": [ids],
+"merged": [ids], "call_intents": [their unused Call clicks]}: ids only, no person's name, so a recording
+of one of those clicks that arrives later is dropped (recorder.py). Their Record a Call audio files go
+once it has committed (#884). Answer: {"ok", "deleted": id, "people": N}.
 """
 from __future__ import annotations
 
@@ -114,10 +135,11 @@ from typing import Any
 
 from fastapi import Body, Depends, Path, Request
 
-from .. import appsettings, auth, bizdate, company_facts, db, errors, paging, serialize, web, weekly
+from .. import appsettings, auth, bizdate, company_facts, db, errors, paging, recordings, serialize, web, weekly
 from ..bizdate import iso_date
-from ..contacts_service import (ALREADY_MERGED, COMPANY_NOT_FOUND, FIX, account_owner, account_owners,
-                                default_frequency, lock_companies, star_owners, too_long)
+from ..contacts_service import (ALREADY_MERGED, COMPANY_DELETED_KIND, COMPANY_NOT_FOUND, FIX, account_owner,
+                                account_owners, default_frequency, erase_company, lock_companies, merged_family,
+                                people_at, star_owners, too_long)
 from ..events import log_event
 from ..normalize import normalize_company
 from ..phone import digits as phone_digits
@@ -151,6 +173,10 @@ TOO_MANY_STARS = "You can star up to 5 companies. Take a star off first."
 NOT_YOUR_STAR = "Only the account's owner or a BD admin can star it."
 NO_OWNER_TO_STAR = "Nobody owns anyone at this company yet, so it has no list to be on."
 STARRED, UNSTARRED = "account_starred", "account_unstarred"
+DELETE_ROLES = ("salesperson",)                # and admins; a salesperson only on the account they own (#904)
+ONLY_YOUR_OWN_ACCOUNTS = "You can delete only your own accounts."
+PEOPLE_CHANGED = "Someone was added to or taken off this account since you looked. Look again before you delete it."
+SAY_HOW_MANY = "Say how many people the dialog named."
 
 # How each sort orders the accounts (only these fixed strings reach the SQL); ties by id.
 SORTS = {
@@ -482,3 +508,63 @@ def undo_move(move_id: str = Path(alias="id"), body: Any = Body(None),
                                                 "people": data.get("people")})
     return {"ok": True, "undone": {"id": mid, "company": serialize.company_ref(company["id"], company["name"]),
                                    "to": to, "people": data.get("people")}}
+
+
+# ── delete an account and its people for good (#904) ─────────────────────────────────────────
+def _plural(n: int, one: str, many: str) -> str:
+    return "%d %s" % (n, one if n == 1 else many)
+
+
+def _people_named(request: Request) -> int:
+    """?people=N, how many people the page's dialog named: one plain count, else 400."""
+    given = request.query_params.getlist("people")
+    if len(given) != 1 or not given[0].isascii() or not given[0].isdigit() or len(given[0]) > 6:
+        raise errors.bad_request(FIX, {"people": SAY_HOW_MANY})
+    return int(given[0])
+
+
+@router.get("/api/bd/contacts/accounts/{id}/people")
+def account_people(company_id: str = Path(alias="id"), me: dict = Depends(auth.require_role(*DELETE_ROLES))):
+    """Everyone at the account and at any account merged into it: whom its delete would take, for the
+    dialog to name. {"ok", "company": CompanyRef, "people": [{id, name}]}."""
+    cid = paging.path_id(company_id, COMPANY_NOT_FOUND)
+    with db.connect() as conn:
+        company = conn.execute("select id, name from companies where id = %s", (cid,)).fetchone()
+        if company is None:
+            raise errors.not_found(COMPANY_NOT_FOUND)
+        people = people_at(conn, merged_family(conn, cid))
+    return {"ok": True, "company": serialize.company_ref(company["id"], company["name"]), "people": people}
+
+
+@router.delete("/api/bd/contacts/accounts/{id}")
+def delete_account(request: Request, company_id: str = Path(alias="id"),
+                   me: dict = Depends(auth.require_role(*DELETE_ROLES))):
+    cid = paging.path_id(company_id, COMPANY_NOT_FOUND)
+    named = _people_named(request)
+    today = bizdate.today_central()
+    with db.connect() as conn:
+        company = _lock_company(conn, cid)
+        if company["merged_into"] is not None:
+            raise errors.conflict(ALREADY_MERGED)
+        owner = account_owner(conn, cid)
+        if not auth.may_delete_company(me, owner["id"] if owner else None):
+            raise errors.forbidden(ONLY_YOUR_OWN_ACCOUNTS)
+        # The account is locked, so nothing merges into it now: the accounts merged into it are fixed.
+        family = merged_family(conn, cid)
+        conn.execute("select id from companies where id = any(%s) order by id for update", (family[1:],))
+        people = people_at(conn, family, lock=True)
+        if len(people) != named:
+            raise errors.conflict(PEOPLE_CHANGED)
+        ids = sorted(p["id"] for p in people)
+        # Every list these people may be on, locked before anything changes, as a company move does.
+        weekly.lock_lists(conn, ids, today)
+        audio = [f for i in ids for f in recordings.files_of_contact(conn, i)]
+        unused = erase_company(conn, family, people)
+        who = me.get("name") or "Someone"
+        gone = company["name"] + (" and " + _plural(len(ids), "person", "people") if ids else "")
+        log_event(conn, COMPANY_DELETED_KIND, actor=me, contact_id=None,
+                  detail="%s deleted %s on %s %d, %d" % (who, gone, today.strftime("%b"), today.day, today.year),
+                  data={"company_id": cid, "contacts": ids, "merged": family[1:], "call_intents": unused})
+    # Their Record a Call audio (#884) goes too, once the delete has committed.
+    recordings.remove(audio)
+    return {"ok": True, "deleted": cid, "people": len(ids)}

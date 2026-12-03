@@ -262,7 +262,8 @@ A BD contact taken off every list, the Weekly 10 included, with their history ke
 _Avoid_: Deleted contact, inactive contact
 
 **Delete for good**:
-Erasing a BD contact, for example a duplicate person at a company, with everything that was only theirs: their logged entries, recorded-call transcripts, suggestions, This Week task and duplicate flags. Only the salesperson who owns them or a BD admin can do it, from the trash icon beside their name on the Contacts page or the contact page's Delete for good button, after a confirm. Their company stays, even with nobody left. One activity-log line stays, saying who deleted whom, at which company, on which day. It cannot be undone; Archive can.
+Erasing a BD contact, for example a duplicate person at a company, with everything that was only theirs: their logged entries, recorded-call transcripts, suggestions, This Week task and duplicate flags. Only the salesperson who owns them or a BD admin can do it, from the trash icon beside their name on the Contacts page, on an opened This Week row or the contact page's Delete for good button, after a confirm. Their company stays, even with nobody left. One activity-log line stays, saying who deleted whom, at which company, on which day. It cannot be undone; Archive can.
+A whole BD account can be deleted for good too, from "Delete <account>..." at the bottom of its This Week row's "..." menu: the account and every person at it go, each as above, and the row leaves This Week. The dialog names the account and everyone there ("Delete Accent Controls and 1 person: Scott Miller?"), and if someone is added or taken off before Delete is pressed, nothing is deleted. Only the account's owner or a BD admin can do it, one account at a time, never several at once. One activity-log line stays, saying who deleted which account, how many people, on which day.
 _Avoid_: Archive (that keeps the history and can be undone), remove, trash
 
 **Maintenance account**:

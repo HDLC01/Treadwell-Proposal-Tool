@@ -11,6 +11,9 @@ checks, and making a contact (#808).
     cs.lock_companies(conn, ids) -> {id: row}, locked FOR UPDATE in id order (404 when one is unknown)
     cs.create_contact(conn, actor, body, source="manual") -> (Contact dict, possible_duplicates)
     cs.erase_contact(conn, contact_id) -> the ids of their unused Call clicks (#853, delete for good)
+    cs.merged_family(conn, id) -> [id, the ids of the accounts merged into it] (#904)
+    cs.people_at(conn, ids, lock=False) -> [{id, name}] of everyone at those accounts (#904)
+    cs.erase_company(conn, family, people) -> their unused Call clicks (#904, an account deleted for good)
 
 Ported from BD's routers/contacts.py, where these lived; here because no BD router imports another
 (tests/test_bd_app_shell.py), so bd/routers/companies.py cannot take them from the contacts router.
@@ -464,6 +467,52 @@ def erase_contact(conn, contact_id: int) -> list:
                  " where duplicate_of = %(contact_id)s", params)
     conn.execute("delete from contacts where id = %(contact_id)s", params)
     return unused_intent_ids
+
+
+# ── delete an account and its people for good (#904) ─────────────────────────────────────────
+# The kind of the one audit line an account's delete leaves. recorder.py reads it beside a contact's.
+COMPANY_DELETED_KIND = "company_deleted"
+
+
+def merged_family(conn, company_id: int) -> list:
+    """[company_id] and then the ids of every account merged into it, directly or through another account
+    merged into one of those (a merged-away account holds nobody since its merge), in id order. Read
+    while the account is locked, so no merge into it or Undo of one can change the answer."""
+    rows = conn.execute(
+        "with recursive fam(id) as (select %s::bigint union select c.id from companies c join fam f"
+        " on c.merged_into = f.id) select id from fam order by id <> %s, id", (company_id, company_id)).fetchall()
+    return [r["id"] for r in rows]
+
+
+def people_at(conn, company_ids: list, lock: bool = False) -> list:
+    """Everyone at these accounts, archived and maintenance people too, whoever owns them: [{id, name}],
+    by name, then id. With `lock`, FOR UPDATE, so an edit, move or delete of one of them waits."""
+    return [{"id": r["id"], "name": r["name"]} for r in conn.execute(
+        "select id, name from contacts where company_id = any(%s) order by lower(name) collate \"C\", id"
+        + (" for update" if lock else ""), (list(company_ids),)).fetchall()]
+
+
+def erase_company(conn, family: list, people: list) -> list:
+    """Erase an account (family[0]), the accounts merged into it (the rest of `family`) and every person
+    at them (`people`, people_at's rows), on the caller's connection and in its transaction
+    (DELETE /api/bd/contacts/accounts/{id} holds the locks, checks who may and writes the audit line).
+    Each person goes as a contact deleted for good does (erase_contact). Then what is the accounts' own:
+    their kept "not a duplicate" pairs, and the audit rows with no contact that name one of them by id
+    (data.company_id or data.into: its merges and their Undo, its moves, stars and start weeks), so a
+    merge's renamed-away name never leads Add contact to an account that is gone. The audit lines of
+    earlier deletes stay: each is the record of that delete. Returns the ids of the people's Call clicks
+    not used yet, for the audit line."""
+    unused = []
+    for person in people:
+        unused += erase_contact(conn, person["id"])
+    ids = [str(i) for i in family]
+    conn.execute("delete from account_pairs_kept where account_a = any(%(f)s) or account_b = any(%(f)s)",
+                 {"f": list(family)})
+    conn.execute("delete from events where contact_id is null and kind <> all(%(keep)s)"
+                 " and (data->>'company_id' = any(%(ids)s) or data->>'into' = any(%(ids)s))",
+                 {"keep": [CONTACT_DELETED_KIND, COMPANY_DELETED_KIND], "ids": ids})
+    conn.execute("delete from companies where id = any(%s)", (list(family),))
+    return sorted(unused)
 
 
 # ── who owns an account (#810 Q33, Q41; the star's owner, #860) ─────────────────────────────────

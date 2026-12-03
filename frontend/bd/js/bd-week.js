@@ -77,6 +77,22 @@
  * order is the truth, also after a star comes off) and focus stays on that person's star. It moves no
  * row and adds none.
  *
+ * Delete for good (#904, GLOSSARY.md), the Contacts page's rules on This Week:
+ *   - A PERSON: the trash icon beside each person on an opened row (and under Next up's "Also at"), for
+ *     whom BD.mayDeleteContact allows (a BD admin, or the person's owner, WeekRow.people[].owner). It
+ *     asks first (BD.confirmDeleteContact); Cancel changes nothing. Delete (DELETE /api/bd/contacts/{id})
+ *     takes them off the row at once (and the row, when nobody is left on it), then reads the week again.
+ *     The company stays.
+ *   - AN ACCOUNT: "Delete <account>..." in red at the bottom of a row's "..." menu (and Next up's), for
+ *     whom BD.mayDeleteCompany allows (a BD admin, or the row's account_owner). On a phone, where a row
+ *     has no "..." button, the opened row's foot has the same button. It first asks the server who is at
+ *     the account (GET /api/bd/contacts/accounts/{id}/people, archived and maintenance people too) and
+ *     names them all in the dialog (BD.confirmDeleteCompany: "Delete Accent Controls and 1 person: Scott
+ *     Miller?"); Cancel sends nothing. Delete sends how many people it named (DELETE
+ *     /api/bd/contacts/accounts/{id}?people=N; the server refuses, changing nothing, when someone was
+ *     added or taken off since). Every row of that account leaves this week's and next week's lists at
+ *     once, then the week is read again. One account at a time: there is no multi-select.
+ *
  * The maintenance banner (#wk-due-banner, under the page header, above the progress card): while the
  * list being looked at has open "Due now" rows it says "N maintenance account(s) due this week" (the
  * same count as the "Due now" line, dueNow()) and offers Show, which only moves focus (and scrolls)
@@ -96,6 +112,7 @@
  * Routes (all in docs/bd/api-contract.md): GET /api/bd/week (?owner=, ?week_start=),
  * GET /api/bd/users, GET /api/bd/settings, GET /api/bd/contacts/{id},
  * GET /api/bd/contacts/{id}/interactions, POST /api/bd/tasks/{id}/done | snooze | reopen,
+ * DELETE /api/bd/contacts/{id}, GET /api/bd/contacts/accounts/{id}/people, DELETE /api/bd/contacts/accounts/{id},
  * POST /api/bd/recommendations/{id}/confirm, POST /api/bd/week/ten-more,
  * POST /api/bd/admin/weekly/run. The week is drawn from what GET /api/bd/week answers: the page keeps
  * no list of its own.
@@ -247,6 +264,11 @@
   function mayStarPerson(p) { return BD.mayStarPerson(S.can, S.me && S.me.user, p && p.owner); }
   /** Person `p`'s star on row `r` (#861), with id `id`; "" when there is none to show. */
   function pStarOf(r, p, id) { return BD.personStarHTML(p, mayStarPerson(p), companyName(r), id); }
+  /** May the person looking delete person `p` for good (#853's rule: a BD admin, or p's owner)? */
+  function mayDeletePerson(p) { return BD.mayDeleteContact(S.can, S.me && S.me.user, p); }
+  /** May the person looking delete row `r`'s account and everyone at it (#904: a BD admin, or the
+   *  account's owner, WeekRow.account_owner)? */
+  function mayDeleteCompany(r) { return !!r && BD.mayDeleteCompany(S.can, S.me && S.me.user, r.account_owner); }
 
   /** "Due now": the open "Due now" rows, companies. The server's WeekView due_count when it sent
    *  one (applyRow keeps it current), else counted here. */
@@ -783,16 +805,21 @@
     var sub = [c.title, phoneOf(c)].filter(Boolean).join(" · ");
     // No "Needs confirming" flag (Hanz, 2026-12-02): only "Not the right person", what this week found.
     var flag = p.not_right_person ? BD.pill("warn", "Not the right person") : "";
+    // The trash icon (#904), as on the Contacts page: the person's owner and the BD admins. Its own grid
+    // cell (bd.css .wk-person.has-del): after More on a wide screen, under it on a phone, so the name keeps
+    // its room at 320.
+    var del = S.canAct && mayDeletePerson(p) ? '<button type="button" class="btn btn-icon btn-sm wk-p-del" data-act="delete-person" aria-label="' +
+      esc("Delete " + c.name + " for good") + '" title="Delete for good">' + icon("trash", 16) + "</button>" : "";
     var acts = S.canAct ? '<div class="wk-p-acts">' + callBtnHTML(c) + moreBtnHTML("More for " + c.name, "wk-p-more") + "</div>" : "";
     // The person's star (#861) left of their avatar and name, as the company's star sits on the row:
     // a button for who may star them, else a plain star, else a same-width gap so the names line up.
     var star = pStarOf(r, p, "wk-ps-" + r.id + "-" + p.id) || '<span class="wk-pstar-gap" aria-hidden="true"></span>';
-    return '<div class="wk-person" role="listitem" data-person="' + esc(p.id) + '">' + star + BD.avatarHTML(c.name || "", "sm") +
+    return '<div class="wk-person' + (del ? " has-del" : "") + '" role="listitem" data-person="' + esc(p.id) + '">' + star + BD.avatarHTML(c.name || "", "sm") +
       '<div class="wk-p-who">' + (href ? '<a class="wk-p-name" href="' + esc(href) + '">' + esc(c.name) + "</a>" :
         '<span class="wk-p-name">' + esc(c.name) + "</span>") +
       (sub ? '<span class="wk-p-sub">' + esc(sub) + "</span>" : "") + "</div>" +
       '<div class="wk-p-facts">' + personFacts(p).map(function (l) { return "<span>" + esc(l) + "</span>"; }).join("") +
-      (flag ? '<span class="wk-p-flag">' + flag + "</span>" : "") + "</div>" + acts + "</div>";
+      (flag ? '<span class="wk-p-flag">' + flag + "</span>" : "") + "</div>" + acts + del + "</div>";
   }
 
   /** An opened row: everyone on it, then the row's own buttons (a "Due now" row says what clears it). */
@@ -803,6 +830,11 @@
         '<button type="button" class="btn btn-sm" data-act="done">' + icon("check", 16) + "Done, nothing to log</button></div>";
     } else if (isMaint(r) && isOpen(r)) {
       foot = '<p class="wk-co-note">Stays on your list until you log a call, meeting, email or text with each person due here.</p>';
+    }
+    // A phone has no "..." button on a row: the account's delete (#904) sits in the opened row instead.
+    if (S.canAct && mayDeleteCompany(r)) {
+      foot += '<div class="wk-co-foot wk-co-del-foot show-phone"><button type="button" class="btn btn-sm btn-danger" data-act="delete-company">' +
+        icon("trash", 16) + esc("Delete " + companyName(r) + "…") + "</button></div>";
     }
     return '<div class="wk-co-body" id="wk-p-' + esc(r.id) + '"' + (S.open[r.id] ? "" : " hidden") + ">" +
       '<div class="wk-people" role="list" aria-label="' + esc("People at " + companyName(r)) + '">' +
@@ -1318,6 +1350,82 @@
     });
   }
 
+  /** Take deleted people (and, for an account, every row of it) off this week's and next week's lists at
+   *  once, and a row nobody is left on; the week read again after it brings the server's own rows. */
+  function dropFromWeek(companyId, personIds) {
+    [S.week, S.nextWeek].forEach(function (w) {
+      if (!w || !w.rows) return;
+      w.rows = w.rows.filter(function (x) {
+        if (companyId != null && x.company && x.company.id === companyId) return false;
+        x.people = (x.people || []).filter(function (y) { return personIds.indexOf(y.id) === -1; });
+        return x.people.length > 0;
+      });
+    });
+    if (S.week) setWeek(S.week);
+  }
+
+  /** Delete a person on a row for good (#904, #853's rule and words): ask first; Cancel changes nothing. */
+  function deletePerson(r, btn) {
+    var host = btn.closest("[data-person]");
+    var pid = host ? Number(host.getAttribute("data-person")) : NaN;
+    var p = (r.people || []).filter(function (x) { return x.id === pid; })[0];
+    if (!p) return;
+    BD.confirmDeleteContact(p.name).then(function (yes) {
+      if (!yes) return;
+      BD.setBusy(btn, true);
+      var gone = function () {
+        dropFromWeek(null, [pid]);
+        renderAll();
+        focusShown(["#wk-t-" + r.id, '#wk-next[data-task="' + r.id + '"]']);
+        var words = p.name + " was deleted for good.";
+        toast(words, { kind: "ok" });
+        BD.announce(words);
+        return refreshAll();
+      };
+      BDApi.del(BDApi.path("contacts", pid)).then(gone, function (e) {
+        if (e && e.status === 404) return gone();              // somebody else deleted them first
+        BD.setBusy(btn, false);
+        fail(e);
+        return null;
+      });
+    });
+  }
+
+  /** Delete row `r`'s account and everyone at it for good (#904): the dialog names them all, from the
+   *  server; Cancel sends nothing; the delete carries how many it named. */
+  function deleteCompany(r, btn) {
+    var co = r.company || {};
+    if (btn) BD.setBusy(btn, true);
+    BD.companyPeople(co.id).then(function (res) {
+      if (btn) BD.setBusy(btn, false);
+      var people = res.people || [];
+      var name = (res.company && res.company.name) || companyName(r);
+      return BD.confirmDeleteCompany(name, people.map(function (x) { return x.name; })).then(function (yes) {
+        if (!yes) return null;
+        if (btn) BD.setBusy(btn, true);
+        var gone = function () {
+          dropFromWeek(co.id, people.map(function (x) { return x.id; }));
+          renderAll();
+          focusShown([]);
+          var words = people.length ? name + " and " + BD.plural(people.length, "person", "people") + " were deleted for good."
+            : name + " was deleted for good.";
+          toast(words, { kind: "ok" });
+          BD.announce(words);
+          return refreshAll();
+        };
+        return BD.deleteCompany(co.id, people.length).then(gone, function (e) {
+          if (e && e.status === 404) return gone();            // somebody else deleted it first
+          if (btn) BD.setBusy(btn, false);
+          fail(e);
+          return refreshAll();
+        });
+      });
+    }, function (e) {
+      if (btn) BD.setBusy(btn, false);
+      fail(e);
+    });
+  }
+
   function rowOf(el) {
     var host = el && el.closest ? el.closest("[data-task]") : null;
     return host ? S.byId[Number(host.getAttribute("data-task"))] || null : null;
@@ -1581,6 +1689,10 @@
     if (who && contactHref(who)) {
       items.push({ act: "open", label: named ? "Open " + named + "'s contact" : "Open contact", icon: "arrow-right", href: contactHref(who) });
     }
+    // Last, in red (#904): the whole account and everyone at it, for its owner and the BD admins.
+    if (where !== "person" && mayDeleteCompany(r)) {
+      items.push({ act: "delete-company", label: "Delete " + companyName(r) + "…", icon: "trash", danger: true });
+    }
     return items;
   }
 
@@ -1643,6 +1755,8 @@
     if (!r || !S.canAct) return;
     if (act === "star") return toggleStar(r, btn);
     if (act === "star-person") return togglePersonStar(r, btn);
+    if (act === "delete-person") return deletePerson(r, btn);
+    if (act === "delete-company") return deleteCompany(r, btn);
     if (act === "more") {
       var inPerson = btn.closest("[data-person]");
       BD.menu(btn, menuItems(r, inPerson ? "person" : (btn.closest("#wk-next") ? "next" : "row"), personOf(btn, r)));
@@ -1665,6 +1779,7 @@
     else if (d.act === "log-meeting") openCall(r, personOf(d.anchor, r), "meeting");
     else if (d.act === "log-message") openCall(r, personOf(d.anchor, r), "message");
     else if (d.act === "nrp") openCall(r, personOf(d.anchor, r), "nrp");
+    else if (d.act === "delete-company") deleteCompany(r, null);
   });
 
   // Hovering or focusing a company's row rings its dot in the tracker.
