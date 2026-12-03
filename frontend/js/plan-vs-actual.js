@@ -351,12 +351,19 @@
       + "</tr>" + noteRowHtml(p);
   }
 
-  /** Claude's note on a Behind or Over budget job (#880), a row of its own under the job's. */
+  /** Claude's note on a Behind or Over budget job (#880), a row of its own under the job's,
+   *  spanning every column the list's header has. */
   function noteRowHtml(p) {
     const note = P.jobNote(p);
     if (!note) return "";
-    return '<tr class="pva-note"><td colspan="10"><span class="pva-note-by">Claude</span> '
+    return '<tr class="pva-note"><td colspan="' + listColumns() + '">'
+      + '<span class="pva-note-by">Claude</span> '
       + '<span class="pva-note-text">' + esc(note) + "</span></td></tr>";
+  }
+
+  function listColumns() {
+    const head = $("pva-body").closest("table").tHead;
+    return head && head.rows.length ? head.rows[0].cells.length : 1;
   }
 
   function onlyRowHtml(x) {

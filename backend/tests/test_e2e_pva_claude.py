@@ -41,6 +41,8 @@ def test_a_flagged_jobs_note_shows_under_its_row(open_as):  # noqa: F811
     assert after.count() == 1, "right under its own row"
     assert after.locator(".pva-note-by").text_content() == "Claude"
     assert after.locator(".pva-note-text").inner_text() == NOTE
+    columns = pg.locator("table:has(#pva-body) thead th").count()
+    assert after.locator("td").get_attribute("colspan") == str(columns), "spans the whole row"
     assert pg.locator('#pva-body tr[data-key="job:26.502"] + tr.pva-note').count() == 0
     assert p.errors == []
 

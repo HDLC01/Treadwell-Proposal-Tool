@@ -8394,8 +8394,8 @@ def _start_pva_refresh() -> None:
 
 # Project Analytics' Claude runner (#880, backend/pva_claude.py): the one runner above, with no
 # tools, no MCP servers and a scrubbed environment, the payload (a job's figures, or a tie's names)
-# on stdin, and the reply kept out of the log. A note call covers every flagged job at once, so it
-# gets two minutes, as the BD call summary does.
+# on stdin, and the reply kept out of the log. A note call covers up to pva_claude.NOTES_PER_CALL
+# flagged jobs at once, so it gets two minutes, as the BD call summary does.
 _PVA_CLAUDE_TIMEOUT_S = 120
 
 

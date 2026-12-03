@@ -69,10 +69,12 @@ THE RULES (find, pure; tests/test_pva_budget_rules.py):
   5. Nothing found: STATE_NONE, REASON_NO_ESTIMATE, Budgeted hours no figure (never 0).
   A TIE (#880): when rule 3 or 4 leaves a suggestion with another candidate within TIE_MARGIN of
   it, the budget also carries "tie": the best and every one within TIE_MARGIN of it, at most
-  TIE_MAX, best first (each as the suggestion is, with the day it was last updated). Rule 4 offers
+  TIE_MAX, best first (each as the suggestion is, with the Central day it was last updated). Rule 4
+  offers
   only folders whose workbook was read with a figure. backend/pva_claude.py takes it off on every
-  GET and asks Claude which one, in the background; Claude's pick, with its reason, becomes the
-  suggestion, still a suggestion an admin confirms. Nothing here changes for it.
+  response and, after a refresh, asks Claude which one, in the background; Claude's pick, with its
+  reason, becomes the suggestion, still a suggestion an admin confirms. Nothing here changes for
+  it.
 
 THE CONFIRMED LINKS are kept on the data volume (LINKS_FILE, through atomic_json.write_json, as
 raken_actuals keeps its read), so a restart and every refresh keep them: {"version": 1, "links":
@@ -98,6 +100,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
+import project_calendar as pc
 import pva_dropbox
 from atomic_json import write_json
 
@@ -260,15 +263,31 @@ def _result(key: str, state: str, how: Optional[str] = None,
 
 def _tie(close: List[Tuple[Dict[str, Any], float]]) -> Optional[List[Dict[str, Any]]]:
     """A tie (#880) from (estimate, score) pairs, best first: the best and every one within
-    TIE_MARGIN of it, at most TIE_MAX, as the suggestion is with the day each was last updated;
-    None unless that is two or more."""
+    TIE_MARGIN of it, at most TIE_MAX, as the suggestion is with the Central day each was last
+    updated; None unless that is two or more."""
     if not close:
         return None
     best = close[0][1]
     near = [(e, s) for e, s in close[:TIE_MAX] if s > best - TIE_MARGIN and s >= SUGGEST_SCORE]
     if len(near) < 2:
         return None
-    return [dict(_public(e), score=s, updated=str(e.get("updated_at") or "")[:10]) for e, s in near]
+    return [dict(_public(e), score=s, updated=central_day(e.get("updated_at"))) for e, s in near]
+
+
+def central_day(value: Any) -> str:
+    """A saved-at time as its day in Central, "YYYY-MM-DD" ("" when it is none). The tool's
+    estimates are saved in UTC, so a bid saved at 9 PM Central is still that day; a Dropbox date is
+    already Central, and a bare date is taken as one."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        when = _dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if when.tzinfo is not None:
+        when = when.astimezone(pc.CENTRAL)
+    return when.date().isoformat()
 
 
 def not_read(row: Dict[str, Any]) -> Dict[str, Any]:

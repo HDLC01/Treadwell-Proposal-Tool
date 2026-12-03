@@ -149,7 +149,8 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     first, last = read_window(today)
     numbers = list(numbers)
     pva_budget.apply(projects, numbers)
-    # Claude's pick of a tie (#880), when it has answered: still a suggestion, never a budget.
+    # Claude's pick of a tie (#880), when it has answered: still a suggestion, never a budget. A
+    # tie with no answer waits for the next refresh: a page view never asks Claude.
     pva_claude.apply_ties(projects)
     try:
         side = raken_actuals.apply(projects, today, numbers)
@@ -789,6 +790,9 @@ def _refresh_locked() -> Dict[str, Any]:
     body = _response(connected, today, projects, hours=hours, **meta)
     calendar_good = _calendar_good(connected, meta)
     _snapshot(body, today, read, calendar_good)
+    # Ties among close estimates (#880) are asked about after a refresh, in the background, never
+    # because someone opened the page.
+    pva_claude.ask_waiting_ties()
     return body
 
 
@@ -799,12 +803,15 @@ def _snapshot(body: Dict[str, Any], today: _dt.date, read: bool, calendar_good: 
     that read did. Never raises."""
     if not (read and calendar_good) or body["raken"].get("state") != raken_actuals.STATE_CONNECTED:
         return
+    as_of, hours = body["raken"].get("as_of"), body["hours_per_workday"]
+
+    def keep(rows: List[Dict[str, Any]]) -> None:
+        pva_snapshots.write(rows, today, as_of, hours)
+
     try:
-        pva_snapshots.write(body["projects"], today, body["raken"].get("as_of"),
-                            body["hours_per_workday"])
+        keep(body["projects"])
     except Exception as exc:  # noqa: BLE001 - a snapshot never fails the refresh
         log.warning("plan vs actual: snapshot not kept (%s)", type(exc).__name__)
-    # The new numbers' notes (#880): written in the background, one Claude call, and the snapshot
-    # kept again with them. The refresh never waits for it.
-    pva_claude.schedule_notes(body["projects"], today, body["raken"].get("as_of"),
-                              body["hours_per_workday"])
+    # The new numbers' notes (#880): written in the background, and the day's snapshot kept again
+    # with them, through keep(). The refresh never waits for it.
+    pva_claude.schedule_notes(body["projects"], keep)

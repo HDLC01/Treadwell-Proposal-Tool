@@ -61,13 +61,19 @@ def test_the_runner_never_logs_the_reply(argv, caplog):
 
 
 def test_the_startup_hook_hands_pva_claude_this_runner(monkeypatch):
-    monkeypatch.setattr(pva_claude, "_RUNNER", None)
+    handed = []
+    monkeypatch.setattr(pva_claude, "install", handed.append)
     main._start_pva_claude()
-    assert pva_claude._RUNNER is None, "never the real runner under pytest"
-    monkeypatch.setattr(pva_claude, "_under_pytest", lambda: False)
-    monkeypatch.setenv("PVA_CLAUDE_ENABLED", "off")
-    main._start_pva_claude()
-    assert pva_claude._RUNNER is None, "switched off"
+    assert handed == [main._pva_claude_via_cli]
+
+
+def test_install_never_takes_the_real_runner_under_pytest():
+    assert pva_claude.install(main._pva_claude_via_cli) is False
+
+
+def test_the_switch_turns_it_off(monkeypatch):
+    for off in ("off", "0", "false", "no", " OFF "):
+        monkeypatch.setenv("PVA_CLAUDE_ENABLED", off)
+        assert pva_claude.enabled() is False
     monkeypatch.delenv("PVA_CLAUDE_ENABLED")
-    main._start_pva_claude()
-    assert pva_claude._RUNNER is main._pva_claude_via_cli
+    assert pva_claude.enabled() is True

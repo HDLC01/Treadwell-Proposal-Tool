@@ -107,7 +107,7 @@ A Monday to Friday day inside a Duration. Weekends are never workdays.
 _Avoid_: Business day, working day
 
 **Budgeted hours**:
-The labor hours a job is allowed: the man-hours of its estimate, added up when several proposals share its Job number. The estimate is found by Job number, else by its project name in the tool, else in the job's Dropbox folder (the newest estimate workbook there with man-hours on the sheet of the job's Work type); a match by name says so, and an unsure one waits for an admin to confirm it. When two or three estimates are about equally close, Claude suggests one of them with a short plain reason; that is still only a suggestion for an admin to confirm, and an admin's choice always wins. A job with no estimate found has no Budgeted hours.
+The labor hours a job is allowed: the man-hours of its estimate, added up when several proposals share its Job number. The estimate is found by Job number, else by its project name in the tool, else in the job's Dropbox folder (the newest estimate workbook there with man-hours on the sheet of the job's Work type); a match by name says so, and an unsure one waits for an admin to confirm it. When two or three estimates are about equally close, Claude suggests one of them with a short plain reason after the next refresh (never just because someone opened the page); that is still only a suggestion for an admin to confirm, and an admin's choice always wins. A job with no estimate found has no Budgeted hours.
 _Avoid_: Labor budget (the budget report's dollar column), allotted hours
 
 **Planned hours**:
@@ -146,7 +146,7 @@ _Avoid_: In the red, overrun
 A job linked to Raken that is neither Behind nor Over budget. A job with no Budgeted hours can be On plan; whether it is Over budget is then unknown. A job whose estimates could not be read is not On plan: whether it has Budgeted hours is not known.
 
 **Job note**:
-One plain line from Claude under a job that is Behind or Over budget, explaining it from that job's own numbers only, such as "Crew averaged 3 a day against 6 planned; 2 booked days missed and about 60 hours over budget." Written after a refresh that read Raken. It never changes a number, uses no number that is not the job's own, and shows only while the job's numbers are still the ones it was written from. When Claude cannot be reached, the job simply has no note.
+One plain line from Claude under a job that is Behind or Over budget, explaining it from that job's own numbers only, such as "Crew averaged 3 a day against 6 planned; 2 booked days missed and about 60 hours over budget." Written after a refresh that read Raken, for every flagged job. Claude writes the words and the tool puts in every number, from the job's own figures, so a note never changes a number or uses one that is not the job's, and a number of hours or days always reads as hours or days. It shows only while the job's numbers are still the ones it was written from. When Claude cannot be reached, the job simply has no note.
 _Avoid_: Comment, AI summary, explanation
 
 **Not linked**:
