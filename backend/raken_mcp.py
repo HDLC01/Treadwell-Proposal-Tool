@@ -25,7 +25,10 @@ the endpoints, the refresh token encrypted with RAKEN_TOKEN_KEY, and who connect
 access token is kept in memory only. Raken's MCP rotates refresh tokens, so the one from EVERY token
 response is written before its access token is used, under _RENEW_LOCK (one uvicorn worker, as
 raken.py says). A refused refresh token (invalid_grant) marks the sign-in expired and the page says
-raken.EXPIRED_MESSAGE until an admin connects again.
+raken.EXPIRED_MESSAGE until an admin connects again. Right after a sign-in the tool asks Raken
+once which account it is (get_user_info) and keeps its name, or its email when it has no name, as
+signed_in_as for the Connect Raken line; never its user or company uuid. A failed ask leaves no
+name and never undoes the sign-in; nothing asks again until the next sign-in.
 
 THE CLIENT speaks MCP's streamable HTTP: JSON-RPC POSTs to MCP_URL (initialize, then
 notifications/initialized, then tools/call), the answer either plain JSON or an SSE stream whose
@@ -80,7 +83,10 @@ TOKEN_FILE = _DATA_DIR / "raken_mcp_signin.json"
 
 # The only tools this module will ever call. Raken's MCP also has write tools (create_project,
 # update_project, update_project_assignments, create_worker_employee, update_employee): never.
-READ_TOOLS = frozenset({"list_projects", "get_project", "list_time_cards", "list_work_logs"})
+# get_user_info is the signed-in Raken account's own profile, asked once per sign-in (signed_in_as).
+READ_TOOLS = frozenset({"list_projects", "get_project", "list_time_cards", "list_work_logs",
+                        "get_user_info"})
+_NAME_MAX = 100
 
 CALL_PAUSE_S = 0.5
 _TOKEN_SLACK_S = 120
@@ -191,7 +197,8 @@ def signin_state() -> str:
 
 def status() -> Dict[str, Any]:
     """The MCP sign-in for the Connect Raken control, from the file alone: never a call to Raken
-    (the daily allowance is the company's). Who connected it and when, in Central."""
+    (the daily allowance is the company's). Who connected it and when, in Central, and which Raken
+    account it is signed in as (signed_in_as, None when get_user_info could not say)."""
     if not is_configured():
         return {"configured": False, "state": STATE_NOT_CONNECTED, "message": raken.NOT_SET_UP_MESSAGE}
     state = signin_state()
@@ -202,9 +209,11 @@ def status() -> Dict[str, Any]:
         out["message"] = raken.NOT_CONNECTED_MESSAGE
     else:
         data = _read_file()
+        who = data.get("signed_in_as")
         out.update(message="Connected to Raken's MCP.",
                    connected_by=str(data.get("connected_by") or "") or None,
-                   connected_at=str(data.get("connected_at") or "") or None)
+                   connected_at=str(data.get("connected_at") or "") or None,
+                   signed_in_as=who if isinstance(who, str) and who else None)
     return out
 
 
@@ -393,11 +402,50 @@ def finish_sign_in(code: str, state: str, admin_email: str) -> None:
             # Without a refresh token the 5:00 AM run could not read Raken tomorrow.
             log.warning("raken mcp: the sign-in answered without a refresh token")
             raise raken.RakenError(raken.CODE_REFUSED_MESSAGE, 400)
-        data = dict(data, expired=False, refresh_token=_encrypt(str(refresh)),
+        # A new sign-in may be another Raken account: the last one's name never carries over.
+        # signin_id tells this sign-in from a later one (the refresh token rotates, so it cannot).
+        signin_id = secrets.token_hex(8)
+        data = {k: v for k, v in data.items() if k != "signed_in_as"}
+        data = dict(data, expired=False, refresh_token=_encrypt(str(refresh)), signin_id=signin_id,
                     connected_by=(admin_email or "").strip().lower(), connected_at=_central_now())
         _write_file(data)                              # saved BEFORE the access token is used
         _keep_access(body)
     log.info("raken mcp: connected")
+    _remember_who(signin_id)                           # outside the lock: call_tool takes it
+
+
+def account_name(profile: Any) -> Optional[str]:
+    """The Raken account's first and last name from get_user_info's answer, else its email, else
+    None. Only those three fields are read: never the user's uuid (`sub`) or the company's."""
+    if not isinstance(profile, dict):
+        return None
+
+    def text(key: str) -> str:
+        v = profile.get(key)
+        return " ".join(v.split()) if isinstance(v, str) else ""
+    name = " ".join(p for p in (text("firstName"), text("lastName")) if p) or text("email")
+    return name[:_NAME_MAX] or None
+
+
+def _remember_who(signin_id: str) -> None:
+    """Ask Raken once, right after a sign-in, which account it is (get_user_info) and keep the
+    name with the sign-in, so the Connect Raken line can say it without another call. Any failure
+    (a refusal, a 429, an odd answer, the file) is logged by kind only and leaves no name: it never
+    undoes the sign-in, and nothing asks again until the next sign-in."""
+    try:
+        name = account_name(call_tool("get_user_info", {}))
+        if not name:
+            log.warning("raken mcp: get_user_info answered without a name or an email")
+            return
+        with _RENEW_LOCK:
+            data = _read_file()
+            # Only onto the sign-in that asked: not one that expired or was replaced meanwhile.
+            if data.get("expired") or data.get("signin_id") != signin_id:
+                return
+            _write_file(dict(data, signed_in_as=name))
+    except Exception as exc:  # noqa: BLE001 - the sign-in stands without the name
+        log.warning("raken mcp: the signed-in Raken account could not be named (%s)",
+                    type(exc).__name__)
 
 
 def _renew() -> str:

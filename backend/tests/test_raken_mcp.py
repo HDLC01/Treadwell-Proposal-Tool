@@ -10,8 +10,10 @@ something when they are wrong:
   * THE SIGN-IN is MCP OAuth with PKCE (S256) and a dynamically registered client; the refresh token
     is stored encrypted, the rotated one saved before its access token is used, and a refused one
     means an admin must Connect Raken again.
-  * ONLY READ TOOLS. list_projects, get_project, list_time_cards and list_work_logs; any other name
-    (a write tool) is refused before anything is sent.
+  * ONLY READ TOOLS. list_projects, get_project, list_time_cards, list_work_logs and get_user_info;
+    any other name (a write tool) is refused before anything is sent.
+  * WHO RAKEN IS SIGNED IN AS. get_user_info once per sign-in, its name (or email) kept with the
+    sign-in; a failed ask never blocks the sign-in or a refresh.
   * ONE CALL AT A TIME with a pause; a rate-limit or daily-allowance answer stops the refresh at
     once (never retried), the last good numbers stay, and the page says so.
   * TIME CARDS in pieces of at most 31 days, every page read; a partial read is never kept.
@@ -81,6 +83,11 @@ class FakeMcp:
         self.stateless = False          # hand back no session id (sessions are optional in MCP)
         self.drop_next = False          # send pages without nextOffset, totalElements kept
         self.mcp_headers = []           # (method, Mcp-Session-Id, MCP-Protocol-Version) per POST
+        # get_user_info's answer, shaped as Raken's MCP answers it (a flat object as text).
+        self.user = {"sub": "made-up-user-uuid", "email": "pat.example@example.test",
+                     "firstName": "Pat", "lastName": "Example", "role": "ROLE_ACCOUNT_ADMIN",
+                     "companyUuid": "made-up-company-uuid"}
+        self.user_fails = None          # "error" | "429" | "garbage": get_user_info fails that way
 
     # The browser's half: the admin presses Allow on Raken's page, Raken mints a code.
     def approve(self, start_url):
@@ -221,6 +228,17 @@ class FakeMcp:
         if self.tool_error is not None:
             return self._answer(msg["id"], {"isError": True,
                                             "content": [{"type": "text", "text": self.tool_error}]})
+        if name == "get_user_info":
+            if self.user_fails == "429":
+                return httpx.Response(429, text="Too Many Requests")
+            if self.user_fails == "error":
+                return self._answer(msg["id"], {"isError": True, "content": [
+                    {"type": "text", "text": "made-up profile failure"}]})
+            if self.user_fails == "garbage":
+                return self._answer(msg["id"], {"content": [{"type": "text", "text": "not json"}]})
+            return self._answer(msg["id"], {"content": [{"type": "text",
+                                                         "text": json.dumps(self.user)}],
+                                            "isError": False})
         if name == "list_projects":
             return self._answer(msg["id"], self._page(self.projects, args))
         if name == "list_time_cards":
@@ -366,14 +384,86 @@ def test_the_sign_in_round_trip_stores_the_refresh_token_encrypted_and_says_who(
     r = connect(client, mcp)
     assert r.status_code == 200, r.text
     assert "made-up-mcp-refresh" not in raken_mcp.TOKEN_FILE.read_text(encoding="utf-8")
-    assert stored_refresh_token() == "made-up-mcp-refresh-%d" % (mcp.n)
+    assert stored_refresh_token() in mcp.valid_refresh
+    rpc = list(mcp.rpc)
     m = status(client)["mcp"]
     assert m["state"] == "connected"
     assert m["connected_by"] == ADMIN
     at = dt.datetime.fromisoformat(m["connected_at"])
     assert at.utcoffset() in (dt.timedelta(hours=-6), dt.timedelta(hours=-5)), "in Central"
     # The status line never calls Raken: the daily allowance is the company's.
-    assert mcp.rpc == []
+    assert mcp.rpc == rpc
+
+
+def other_calls(mcp):
+    """Every tools/call but the one get_user_info the sign-in makes."""
+    return [(n, a) for n, a in mcp.tool_calls if n != "get_user_info"]
+
+
+# ── who Raken is signed in as (spec #875, user story 3) ───────────────────────
+def test_the_connect_raken_line_names_the_raken_account(client, google, mcp):
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    connect(client, mcp)
+    m = status(client)["mcp"]
+    assert m["signed_in_as"] == "Pat Example"
+    assert [n for n, _a in mcp.tool_calls] == ["get_user_info"], "asked once, after the sign-in"
+    # Never the user's or the company's uuid, on the line or in the stored sign-in.
+    blob = raken_mcp.TOKEN_FILE.read_text(encoding="utf-8")
+    for uuid in ("made-up-user-uuid", "made-up-company-uuid"):
+        assert uuid not in json.dumps(status(client)) and uuid not in blob
+    # Kept with the sign-in: a refresh, a GET and a restart never ask again.
+    refresh(client)
+    later_refresh(client, 30)
+    client.get(URL)
+    raken_mcp.reset_for_tests()
+    assert status(client)["mcp"]["signed_in_as"] == "Pat Example"
+    assert [n for n, _a in mcp.tool_calls].count("get_user_info") == 1
+
+
+@pytest.mark.parametrize("user, shown", [
+    ({"email": "pat.example@example.test", "firstName": "", "lastName": None,
+      "sub": "made-up-user-uuid", "companyUuid": "made-up-company-uuid"}, "pat.example@example.test"),
+    ({"email": "pat.example@example.test", "firstName": "Pat", "sub": "made-up-user-uuid"}, "Pat"),
+    ({"sub": "made-up-user-uuid", "companyUuid": "made-up-company-uuid"}, None),
+])
+def test_without_a_name_the_line_shows_the_email_and_never_a_uuid(client, mcp, user, shown):
+    mcp.user = user
+    connect(client, mcp)
+    assert status(client)["mcp"]["signed_in_as"] == shown
+
+
+@pytest.mark.parametrize("how", ["error", "429", "garbage"])
+def test_a_failed_get_user_info_never_blocks_the_sign_in_or_the_refresh(
+        client, google, mcp, how):
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    mcp.user_fails = how
+    r = connect(client, mcp)
+    assert r.status_code == 200, r.text
+    m = status(client)["mcp"]
+    assert m["state"] == "connected" and m["signed_in_as"] is None
+    body = refresh(client)
+    assert body["raken"]["state"] == "connected" and body["raken"]["source"] == "mcp"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+    assert [n for n, _a in mcp.tool_calls].count("get_user_info") == 1, "never asked again"
+
+
+def test_signing_in_again_replaces_the_name_and_a_failed_ask_leaves_none(client, mcp):
+    connect(client, mcp)
+    assert status(client)["mcp"]["signed_in_as"] == "Pat Example"
+    mcp.user = dict(mcp.user, firstName="Sam", lastName="Sample")
+    connect(client, mcp)
+    assert status(client)["mcp"]["signed_in_as"] == "Sam Sample"
+    mcp.user_fails = "error"
+    connect(client, mcp)
+    assert status(client)["mcp"]["signed_in_as"] is None, "never the last account's name"
+
+
+def test_get_user_info_is_the_only_tool_added_to_the_read_only_list():
+    assert raken_mcp.READ_TOOLS == frozenset({"list_projects", "get_project", "list_time_cards",
+                                              "list_work_logs", "get_user_info"})
 
 
 def test_a_state_from_another_admin_or_tampered_is_refused_and_nothing_is_exchanged(
@@ -411,8 +501,8 @@ def test_every_renewal_saves_the_rotated_refresh_token_before_its_access_token_i
     connect(client, mcp)
     for _ in range(3):
         raken_mcp.call_tool("list_projects", {"limit": 10})
-    assert len(mcp.refresh_sent) == 3
-    assert len(set(mcp.refresh_sent)) == 3, "each renewal sent the newest refresh token once"
+    assert len(mcp.refresh_sent) == 4, "the sign-in's get_user_info, then three calls"
+    assert len(set(mcp.refresh_sent)) == 4, "each renewal sent the newest refresh token once"
     for token, stored in seen:
         assert token.replace("access", "refresh") == stored
     assert all(f.get("resource") == MCP for f in mcp.token_forms)
@@ -447,7 +537,7 @@ def test_a_write_tool_is_refused_before_anything_is_sent(client, mcp):
     with pytest.raises(raken_mcp.ToolRefused):
         raken_mcp.list_all("create_project", {})
     assert mcp.requests == sent, "nothing was sent for a refused tool"
-    assert mcp.tool_calls == []
+    assert other_calls(mcp) == []
 
 
 def test_a_read_tool_opens_a_session_and_reads_json_or_an_sse_stream(client, mcp):
@@ -493,7 +583,7 @@ def test_a_rate_limit_answer_stops_at_once_and_is_never_retried(client, mcp, how
     with pytest.raises(raken.RakenError) as e:
         raken_mcp.call_tool("list_projects", {})
     assert e.value.status == 429 and e.value.message == raken.RATE_LIMITED_MESSAGE
-    assert len(mcp.tool_calls) == 1, "never retried"
+    assert len(other_calls(mcp)) == 1, "never retried"
 
 
 @pytest.mark.parametrize("how", ["http", "tool"])
@@ -507,7 +597,7 @@ def test_a_used_up_daily_allowance_says_try_again_tomorrow(client, mcp, how):
     with pytest.raises(raken.RakenError) as e:
         raken_mcp.call_tool("list_projects", {})
     assert e.value.message == raken.QUOTA_MESSAGE
-    assert len(mcp.tool_calls) == 1
+    assert len(other_calls(mcp)) == 1
 
 
 # ── Project Analytics reads Raken through the MCP ─────────────────────────────
@@ -545,7 +635,8 @@ def test_the_refresh_fills_days_crew_and_actual_hours_through_the_mcp(client, go
     assert body["raken"]["source"] == "mcp"
     assert body["raken"]["as_of"] == "2026-11-18T09:05:00-06:00"
     # Only read tools were called, projects of both statuses; never a write tool.
-    assert {n for n, _a in mcp.tool_calls} == {"list_projects", "list_time_cards"}
+    assert {n for n, _a in mcp.tool_calls} == {"get_user_info", "list_projects", "list_time_cards"}
+    assert [n for n, _a in mcp.tool_calls].count("get_user_info") == 1, "the sign-in's, only"
     assert all(a.get("statuses") == ["ACTIVE", "INACTIVE"]
                for n, a in mcp.tool_calls if n == "list_projects")
     # A GET afterwards never calls Raken.
@@ -619,7 +710,7 @@ def test_a_used_up_daily_allowance_stops_the_refresh_and_says_try_tomorrow(clien
     connect(client, mcp)
     mcp.tool_error = "Made-up: daily allowance used up, resets at 00:00 UTC"
     body = refresh(client)
-    assert len(mcp.tool_calls) == 1
+    assert len(other_calls(mcp)) == 1
     assert body["raken"]["message"] == raken.QUOTA_MESSAGE
     assert by_key(body)["job:26.501"]["raken"]["state"] == "unreachable"
 
@@ -657,7 +748,9 @@ def test_nothing_read_from_raken_reaches_the_log(client, google, mcp, caplog):
     mcp.projects = [project("r-made-up-uuid-1", "26.501", "Example Clinic Secretname"),
                     project("r-made-up-uuid-3", "26.777", "Example Hidden Name")]
     mcp.cards = [card("r-made-up-uuid-3", "2026-11-16", "w-made-up-worker", 8)]
+    mcp.user = dict(mcp.user, firstName="Secretfirst", email="secret.mail@example.test")
     connect(client, mcp)
+    assert status(client)["mcp"]["signed_in_as"] == "Secretfirst Example"
     refresh(client)
     mcp.tool_error = "made-up tool error text Leakyword"
     with pytest.raises(raken.RakenError):
@@ -667,7 +760,8 @@ def test_nothing_read_from_raken_reaches_the_log(client, google, mcp, caplog):
     assert "raken mcp: connected" in text
     for leak in ("Secretname", "Hidden Name", "26.777", "r-made-up-uuid", "w-made-up-worker",
                  "made-up-mcp-access", "made-up-mcp-refresh", "made-up-mcp-code", "Leakyword",
-                 "made-up-session"):
+                 "made-up-session", "Secretfirst", "secret.mail", "made-up-user-uuid",
+                 "made-up-company-uuid"):
         assert leak not in text, leak
 
 
@@ -702,7 +796,7 @@ def test_the_public_api_is_used_when_it_answers_and_the_mcp_is_not_asked(
     body = refresh(client)
     assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
     assert body["raken"]["source"] == "public_api"
-    assert mcp.tool_calls == []
+    assert other_calls(mcp) == []
 
 
 def test_the_mcp_is_used_when_the_public_api_is_not_turned_on(client, google, mcp, public):
@@ -753,7 +847,7 @@ def test_a_rate_limited_public_api_never_falls_back_to_the_mcp(client, google, m
     connect(client, mcp)
     body = refresh(client)
     assert body["raken"]["message"] == raken.RATE_LIMITED_MESSAGE
-    assert mcp.tool_calls == []
+    assert other_calls(mcp) == []
 
 
 def test_an_expired_mcp_sign_in_is_shown_when_the_public_api_is_not_turned_on(
@@ -836,10 +930,10 @@ def test_a_server_without_sessions_is_initialized_once_and_told_the_protocol_ver
     connect(client, mcp)
     for _ in range(3):
         raken_mcp.call_tool("list_projects", {})
-    assert mcp.rpc == ["initialize", "notifications/initialized"] + ["tools/call"] * 3
+    assert mcp.rpc == ["initialize", "notifications/initialized"] + ["tools/call"] * 4
     assert all(sid is None for _m, sid, _v in mcp.mcp_headers), "no session id is made up"
     assert [v for m, _s, v in mcp.mcp_headers if m != "initialize"] == \
-        [raken_mcp.PROTOCOL_VERSION] * 4
+        [raken_mcp.PROTOCOL_VERSION] * 5
 
 
 def test_a_session_id_and_the_protocol_version_go_on_every_request_after_initialize(client, mcp):
@@ -847,7 +941,7 @@ def test_a_session_id_and_the_protocol_version_go_on_every_request_after_initial
     raken_mcp.call_tool("list_projects", {})
     raken_mcp.call_tool("list_projects", {})
     after = [(s, v) for m, s, v in mcp.mcp_headers if m != "initialize"]
-    assert len(after) == 3
+    assert len(after) == 4, "initialized, the sign-in's get_user_info, then two calls"
     assert all(s and s.startswith("made-up-session-") for s, _v in after)
     assert all(v == raken_mcp.PROTOCOL_VERSION for _s, v in after)
 

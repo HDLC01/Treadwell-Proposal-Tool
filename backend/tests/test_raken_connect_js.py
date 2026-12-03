@@ -221,7 +221,8 @@ def test_connect_starts_the_mcp_sign_in_and_follows_only_rakens_own_pages():
 
 MCP_CONNECTED = {"configured": True, "state": "connected", "message": "Connected to Raken's MCP.",
                  "connected_by": "tester@wetreadwell.com",
-                 "connected_at": "2026-12-03T08:15:00-06:00"}
+                 "connected_at": "2026-12-03T08:15:00-06:00",
+                 "signed_in_as": "Pat Example"}
 
 
 def test_the_mcp_line_says_who_signed_in_and_when_raken_was_last_read():
@@ -233,12 +234,23 @@ def test_the_mcp_line_says_who_signed_in_and_when_raken_was_last_read():
   R.statusLine({ state: "connected", message: "made-up", mcp: %s,
                  last_read: { as_of: "2026-12-03T17:40:00-06:00", source: "public_api" } }),
 ])""" % (json.dumps(MCP_CONNECTED), json.dumps(MCP_CONNECTED), json.dumps(MCP_CONNECTED)))
-    assert got[0] == {"text": "Raken is connected through its MCP, signed in by "
+    assert got[0] == {"text": "Signed in to Raken as Pat Example. Connected through Raken's MCP by "
                               "tester@wetreadwell.com on Dec 3, 2026. Last read Raken Dec 3, "
                               "5:02 AM (Central), through its MCP.", "tone": "ok"}
-    assert got[1]["text"] == ("Raken is connected through its MCP, signed in by "
+    assert got[1]["text"] == ("Signed in to Raken as Pat Example. Connected through Raken's MCP by "
                               "tester@wetreadwell.com on Dec 3, 2026. Raken has not been read yet.")
     assert got[2]["text"].endswith("Last read Raken Dec 3, 5:40 PM (Central), through its Public API.")
+
+
+@pytest.mark.parametrize("signed_in_as", [None, "", 7])
+def test_without_the_raken_account_name_the_line_just_says_signed_in_to_raken(signed_in_as):
+    """A failed get_user_info leaves no name: the line still reads, and never says "as null"."""
+    mcp = dict(MCP_CONNECTED, signed_in_as=signed_in_as)
+    got = run("""out(R.statusLine({ state: "not_provisioned", message: "made-up", mcp: %s,
+                 last_read: null }))""" % json.dumps(mcp))
+    assert got == {"text": "Signed in to Raken. Connected through Raken's MCP by "
+                           "tester@wetreadwell.com on Dec 3, 2026. Raken has not been read yet.",
+                   "tone": "ok"}
 
 
 def test_an_expired_mcp_sign_in_warns_the_admin():

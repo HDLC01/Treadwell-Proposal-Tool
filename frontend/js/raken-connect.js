@@ -18,7 +18,9 @@
  *
  * Raken through its MCP (#876). "Connect Raken" now signs in to Raken's MCP (GET
  * /api/raken/connect?via=mcp; the same callback finishes it), since Raken has not turned its Public
- * API on for Treadwell. The line then says who signed in, when, and when Raken was last read and
+ * API on for Treadwell. The line then says which Raken account it is signed in as (the name, or
+ * email, the server got from Raken's get_user_info at sign-in), who connected it, when, and when
+ * Raken was last read and
  * through which; an expired MCP sign-in is a warning. A second button, "Connect the Public API",
  * appears only while the server can use the Public API and it is not signed in. Only an https page
  * on rakenapp.com (or a subdomain) is ever followed, and by that second button only the Public
@@ -103,8 +105,10 @@
         : "Raken sign-in has expired. An admin must Connect Raken again.", tone: "warn" };
     }
     if (mcp.state !== "connected") return null;
-    let text = "Raken is connected through its MCP";
-    if (typeof mcp.connected_by === "string" && mcp.connected_by) text += ", signed in by " + mcp.connected_by;
+    // Which Raken account (get_user_info, asked once at sign-in), then which admin connected it.
+    const who = typeof mcp.signed_in_as === "string" && mcp.signed_in_as ? mcp.signed_in_as : "";
+    let text = "Signed in to Raken" + (who ? " as " + who : "") + ". Connected through Raken's MCP";
+    if (typeof mcp.connected_by === "string" && mcp.connected_by) text += " by " + mcp.connected_by;
     const on = dayText(mcp.connected_at);
     text += (on ? " on " + on : "") + ".";
     const last = body.last_read && typeof body.last_read === "object" ? body.last_read : null;
