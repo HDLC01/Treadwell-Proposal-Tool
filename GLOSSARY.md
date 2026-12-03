@@ -158,7 +158,7 @@ The Monday to Friday of the week before this one, in Central time. Plan vs Actua
 _Avoid_: Past 7 days, the last five workdays
 
 **Summary strip**:
-The row above the Plan vs Actual list: how many jobs are On plan, Behind, Over budget and Not linked (a job Behind and Over budget is counted under both), Last week's hours, and the Budgeted hours and Projected total hours added up over the linked jobs with a Raken budget. Pressing a count shows only its jobs. Until Raken is read, the counts are not known.
+The row above the Plan vs Actual list: how many jobs are On plan, Behind, Over budget and Not linked (a job Behind and Over budget is counted under both), Last week's hours, and the Budgeted hours and Projected total hours added up over the linked jobs with Budgeted hours. Pressing a count shows only its jobs. Until Raken is read, the counts are not known.
 _Avoid_: Dashboard, KPI bar, scorecard
 
 **Daily refresh**:

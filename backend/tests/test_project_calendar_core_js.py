@@ -538,15 +538,15 @@ def test_the_footer_and_the_empty_list_word_the_servers_numbers():
     assert got == [
         "Counts so far run through yesterday, Tue, Nov 17, 2026. Planned hours = Workdays so far"
         " × Crew size × 8. Days clocked in, On site and Actual hours come from Raken time cards;"
-        " Budgeted hours and Projected total hours from Raken's production insights.",
+        " Budgeted hours from each job's estimate in the tool.",
         "No jobs are running, finished in the last 14 days, or starting in the next 14 days.",
         "Counts so far run through yesterday, Tue, Nov 17, 2026. Planned hours = Workdays so far"
         " × Crew size × 10. Days clocked in, On site and Actual hours come from Raken time cards;"
-        " Budgeted hours and Projected total hours from Raken's production insights.",
+        " Budgeted hours from each job's estimate in the tool.",
         "No jobs are running, finished in the last 21 days, or starting in the next 21 days.",
         "Planned hours = Workdays so far × Crew size × the hours in a workday."
         " Days clocked in, On site and Actual hours come from Raken time cards;"
-        " Budgeted hours and Projected total hours from Raken's production insights.",
+        " Budgeted hours from each job's estimate in the tool.",
         "No jobs are running, finished lately, or starting soon.",
     ]
     js = _pva_js()
@@ -638,17 +638,19 @@ def test_the_page_has_two_tabs_with_plan_vs_actual_selected_and_the_schedule_hid
     assert i < html.index('id="toolbar"') < j
 
 
-def test_the_plan_vs_actual_script_loads_after_the_core_and_its_one_write_is_refresh_now():
-    """Plan vs Actual reads only, with one exception: "Refresh now" (#782) POSTs to
-    /api/project-analytics/refresh, which reads Raken and keeps the result. Nothing else on the
-    page writes, and that POST changes nothing in Google Calendar or Raken."""
+def test_the_plan_vs_actual_script_loads_after_the_core_and_its_two_writes():
+    """Plan vs Actual reads only, with two exceptions: "Refresh now" (#782) POSTs to
+    /api/project-analytics/refresh, which reads Raken and keeps the result, and an admin's estimate
+    choice (#877) POSTs to /api/project-analytics/budget-link. Nothing else on the page writes, and
+    neither changes anything in Google Calendar or Raken."""
     html, js = _page(), _pva_js()
     assert html.index('src="/js/project-calendar-core.js"') < html.index('src="/js/plan-vs-actual.js"')
     for verb in ('"PATCH"', '"PUT"', '"DELETE"'):
         assert verb not in js, "the read-only page sends a write: %s" % verb
-    assert js.count("method:") == 1 and js.count('"POST"') == 1
-    i = js.index('method: "POST"')
-    assert '"/api/project-analytics/refresh"' in js[i - 200:i], "the one POST is Refresh now"
+    assert js.count("method:") == 2 and js.count('"POST"') == 2
+    posts = [m.start() for m in re.finditer('method: "POST"', js)]
+    assert '"/api/project-analytics/refresh"' in js[posts[0] - 200:posts[0]], "Refresh now"
+    assert '"/api/project-analytics/budget-link"' in js[posts[1] - 200:posts[1]], "the estimate"
     assert '"/api/project-analytics"' in js
     assert ">Refresh now<" in html
 
@@ -811,9 +813,11 @@ def test_the_page_has_the_refresh_button_the_as_of_line_and_the_raken_only_secti
         assert not re.search(r"(?<![A-Za-z])%s(?![A-Za-z])" % word, html, re.I), word
 
 
-# ── #783: the Budget pair, Over budget and On plan ──────────────────────────────────────────────
+# ── #783: the Budget pair, Over budget and On plan; #877: Budgeted hours from the estimate ──────
 BUDGETED = """
-const budgeted = (o, st) => pr({workdays_so_far:5, planned_hours:160,
+const budgeted = (o, st, b) => pr({workdays_so_far:5, planned_hours:160,
+  budget: b === undefined ? {state:"found", how:"job_number", budgeted_hours:1200, key:"job:26.501",
+    estimates:[{id:"d-1", name:"Example Clinic", job_number:"26.501", man_hours:1200}]} : b,
   raken: Object.assign({state:"linked", projects:[], days_booked:5, days_clocked:5,
     avg_on_site:4, actual_hours:150, through:"2026-11-17", budget:"shown", budgeted_hours:1200,
     projected_total_hours:1330, over_under:-130, projection_below_actual:false}, o || {}),
@@ -862,38 +866,109 @@ def test_the_hours_bar_is_planned_hours_against_actual_hours_for_a_linked_row_on
 
 
 def test_the_budget_pair_reads_projected_total_against_budgeted_with_over_under():
-    got = run(PROJECTS + BUDGETED + 'const b = (o) => P.budgetCells(budgeted(o));'
-              'out([b(), b({budgeted_hours:1180, projected_total_hours:1050.4, over_under:129.6}),'
-              ' b({projected_total_hours:140, budgeted_hours:180, over_under:40,'
-              '    projection_below_actual:true})])')
-    assert got[0] == {"shown": True, "projected": "1,330", "budgeted": "1,200",
-                      "over_under": "−130 h", "over": True, "note": "",
+    """Budgeted hours are the job's own (#877, p.budget); the projection is the Raken side's, and
+    with one the pair reads as before."""
+    got = run(PROJECTS + BUDGETED + 'const b = (o, bb) => P.budgetCells(budgeted(o, null, bb));'
+              'out([b(), b({projected_total_hours:1050.4, over_under:149.6}),'
+              ' b({}, {state:"found", how:"name", budgeted_hours:180})])')
+    assert got[0] == {"shown": True, "projection": True, "projected": "1,330",
+                      "budgeted": "1,200", "over_under": "−130 h", "over": True, "note": "",
                       "bar": {"fill": 100, "tick": 90.2, "over": True}}
-    assert got[1]["projected"] == "1,050" and got[1]["budgeted"] == "1,180"
-    assert got[1]["over_under"] == "+130 h" and got[1]["over"] is False
-    assert got[2]["note"] == "Raken's projection covers only the work in its budget"
-    assert got[2]["bar"] == {"fill": 77.8, "tick": 100, "over": False}
+    assert got[1]["projected"] == "1,050" and got[1]["over_under"] == "+150 h"
+    assert got[1]["over"] is False
+    assert got[2]["budgeted"] == "180" and got[2]["note"] == "Matched by name"
 
 
-def test_no_raken_budget_or_a_budget_not_read_shows_dashes_and_says_which():
+def test_budgeted_hours_show_without_a_projection_and_without_raken():
+    """Until #878 projects each job, the Raken side carries no projection: Budgeted hours show, the
+    projection and Over/under are dashes, and there is no bar. A job not linked to Raken, or with
+    Raken not read, still shows its Budgeted hours."""
     dash = "—"
-    got = run(PROJECTS + BUDGETED + 'const nb = {budget:"none", budgeted_hours:null,'
-              ' projected_total_hours:null, over_under:null, projection_below_actual:false};'
-              'out([P.budgetCells(budgeted(nb, ["on_plan"])),'
-              ' P.budgetCells(budgeted(Object.assign({}, nb, {budget:"not_read"}), ["on_plan"])),'
-              ' P.budgetCells(budgeted({budget:undefined, budgeted_hours:undefined,'
-              '   projected_total_hours:undefined, over_under:undefined}, [])),'
-              ' P.budgetCells(PROJECTS[0]),'
-              ' P.budgetCells(pr({raken:{state:"not_linked", reason:"no_job_number"}})),'
+    got = run(PROJECTS + BUDGETED +
+              'const noProj = {projected_total_hours:null, over_under:null};'
+              'const b = {state:"found", how:"confirmed", budgeted_hours:64.4};'
+              'out([P.budgetCells(budgeted(noProj)),'
+              ' P.budgetCells(pr({budget:b, raken:{state:"not_linked", reason:"no_raken_project"}})),'
+              ' P.budgetCells(pr({budget:b, raken:{state:"not_connected"}}))])')
+    for g in got:
+        assert g["shown"] is True and g["projection"] is False
+        assert (g["projected"], g["over_under"], g["bar"], g["over"]) == (dash, dash, None, False)
+    assert got[0]["budgeted"] == "1,200" and got[1]["budgeted"] == "64" == got[2]["budgeted"]
+
+
+def test_no_budgeted_hours_shows_dashes_and_says_why():
+    dash = "—"
+    got = run(PROJECTS + BUDGETED +
+              'const c = (b) => P.budgetCells(budgeted({budget:"none", budgeted_hours:null,'
+              ' projected_total_hours:null, over_under:null}, ["on_plan"], b));'
+              'out([c({state:"none", reason:"no_estimate"}),'
+              ' c({state:"none", reason:"no_man_hours"}), c({state:"suggested",'
+              '   suggestion:{id:"d-1", name:"Example Clinic Annex", man_hours:90}}),'
+              ' c({state:"not_read"}), c(null), c({state:"found", budgeted_hours:null}),'
               ' P.budgetCells(null)])')
-    empty = {"shown": False, "projected": dash, "budgeted": dash, "over_under": dash,
-             "over": False, "bar": None}
-    assert got[0] == dict(empty, note="No Raken budget")
-    assert got[1] == dict(empty, note="Raken's budget not read")
-    assert got[2] == dict(empty, note="Raken's budget not read"), "a read from before #783"
-    assert got[3] == dict(empty, note="")
-    assert got[4] == dict(empty, note="")
-    assert got[5] == dict(empty, note="")
+    empty = {"shown": False, "projection": False, "projected": dash, "budgeted": dash,
+             "over_under": dash, "over": False, "bar": None}
+    assert got[0] == dict(empty, note="No estimate found")
+    assert got[1] == dict(empty, note="Estimate has no man-hours")
+    assert got[2] == dict(empty, note="Estimate to confirm"), "a suggestion is no budget yet"
+    assert got[3] == dict(empty, note="Budget not read")
+    assert got[4] == dict(empty, note="Budget not read"), "a row with no budget at all"
+    assert got[5]["shown"] is False
+    assert got[6] == dict(empty, note="Budget not read")
+
+
+def test_the_page_and_the_server_name_the_same_budget_states():
+    import pva_budget as pb
+    got = run("out([P.EST, P.EST_HOW, P.EST_REASON])")
+    assert sorted(got[0].values()) == sorted(pb.STATES) and all(k == v for k, v in got[0].items())
+    assert got[1] == {"confirmed": pb.HOW_CONFIRMED, "job_number": pb.HOW_JOB_NUMBER,
+                      "name": pb.HOW_NAME}
+    assert got[2] == {"no_estimate": pb.REASON_NO_ESTIMATE, "no_man_hours": pb.REASON_NO_MAN_HOURS}
+
+
+ESTIMATE_BOX = """
+const ests = [{id:"d-1", name:"Example Clinic Base", job_number:"26.501", man_hours:120},
+  {id:"d-2", name:"Example Clinic Alternate", job_number:"26.501", man_hours:40.4}];
+const box = (b, admin) => P.estimateBox(pr({budget: Object.assign({key:"job:26.501"}, b)}), admin);
+"""
+
+
+def test_the_estimate_box_says_where_the_budget_came_from_and_offers_an_admin_change():
+    got = run(PROJECTS + ESTIMATE_BOX +
+              'out([box({state:"found", how:"job_number", estimates:ests}, true),'
+              ' box({state:"found", how:"job_number", estimates:[ests[0]]}, false),'
+              ' box({state:"found", how:"name", estimates:[ests[0]]}, true),'
+              ' box({state:"found", how:"confirmed", estimates:[ests[1]]}, true)])')
+    assert got[0]["line"] == "From 2 estimates with this Job number, added up"
+    assert got[0]["estimates"] == [
+        {"id": "d-1", "name": "Example Clinic Base", "job_number": "26.501",
+         "hours": "120 man-hours"},
+        {"id": "d-2", "name": "Example Clinic Alternate", "job_number": "26.501",
+         "hours": "40 man-hours"}]
+    assert got[0]["actions"] == ["change"] and got[0]["key"] == "job:26.501"
+    assert got[1]["line"] == "From the estimate with this Job number"
+    assert got[1]["actions"] == [], "only an admin changes it"
+    assert got[2]["line"] == "Matched by name" and got[2]["actions"] == ["change"]
+    assert got[3]["line"] == "Confirmed by an admin"
+
+
+def test_the_estimate_box_asks_an_admin_to_confirm_a_suggestion_or_pick_one():
+    got = run(PROJECTS + ESTIMATE_BOX +
+              'const s = {state:"suggested", suggestion:{id:"d-9", name:"Example Clinic Annex",'
+              ' job_number:"", man_hours:90, score:0.82}};'
+              'out([box(s, true), box(s, false), box({state:"none", reason:"no_estimate"}, true),'
+              ' box({state:"none", reason:"no_man_hours"}, false), box({state:"not_read"}, true)])')
+    assert got[0]["line"] == "Is this the estimate?"
+    assert got[0]["suggestion"] == {"id": "d-9", "name": "Example Clinic Annex",
+                                    "job_number": "", "hours": "90 man-hours"}
+    assert got[0]["actions"] == ["confirm", "pick"] and got[0]["pick_label"] == "Pick another"
+    assert got[1]["line"] == "An estimate waits for an admin to confirm it."
+    assert got[1]["actions"] == []
+    assert got[2]["line"] == "No estimate found"
+    assert got[2]["actions"] == ["pick"] and got[2]["pick_label"] == "Pick one"
+    assert got[3]["line"] == "Estimate has no man-hours" and got[3]["actions"] == []
+    assert got[4]["line"] == "The estimates could not be read just now."
+    assert got[4]["actions"] == []
 
 
 def test_the_status_chips_are_on_plan_behind_over_budget_and_not_linked():
@@ -1363,8 +1438,8 @@ def test_the_strip_says_why_the_counts_fall_short_or_are_not_known():
               ' P.countsNote(data({unflagged: 2})),'
               ' P.countsNote(data({raken_read: false, counts: null, unflagged: null})),'
               ' P.countsNote({summary: null})])')
-    assert got == ["", "1 job is in no count: its Raken budget was not read.",
-                   "2 jobs are in no count: their Raken budgets were not read.",
+    assert got == ["", "1 job is in no count: its budget could not be read.",
+                   "2 jobs are in no count: their budgets could not be read.",
                    "Raken has not been read, so the counts are not known.", ""]
 
 
@@ -1417,11 +1492,11 @@ def test_the_budget_totals_say_how_many_jobs_they_cover():
               ' linked_jobs: 0}, {raken_read: false, last_week: null}), P.budgetTile(null),'
               ' bt({}, {last_week: {raken: "not_read"}})])')
     assert got[0] == {"budgeted": "1,200", "projected": "1,330", "over_under": "−130 h",
-                      "over": True, "note": "2 of 4 linked jobs have a Raken budget read"}
+                      "over": True, "note": "2 of 4 linked jobs have Budgeted hours"}
     assert got[1]["over_under"] == "+12 h" and got[1]["over"] is False
     assert got[2] == {"budgeted": "—", "projected": "—", "over_under": "—",
-                      "over": False, "note": "No linked job has a Raken budget read."}
-    assert got[3]["note"] == "1 of 1 linked job has a Raken budget read"
+                      "over": False, "note": "No linked job has Budgeted hours."}
+    assert got[3]["note"] == "1 of 1 linked job has Budgeted hours"
     assert got[4]["note"] == "Raken has not been read."
     assert got[5] is None
     assert got[6]["note"] == got[0]["note"], "last week's state is not the Budget tile's"
@@ -1597,4 +1672,4 @@ def test_the_download_is_a_get_and_keeps_refresh_now_the_pages_one_write():
     assert "export.xlsx" not in html and 'setAttribute("href"' not in js
     assert "btn.disabled = true;" in js and "btn.disabled = false;" in js
     assert "P.downloadHref(" in js and "api(downloadPath())" in js
-    assert js.count("method:") == 1 and js.count('"POST"') == 1, "the download is not a write"
+    assert js.count("method:") == 2 and js.count('"POST"') == 2, "the download is not a write"

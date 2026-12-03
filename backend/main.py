@@ -96,6 +96,7 @@ import profiles
 import project_calendar
 import plan_vs_actual
 import plan_vs_actual_xlsx
+import pva_budget
 import pva_refresh_worker
 import proposal_fonts
 import raken
@@ -1084,6 +1085,33 @@ def api_project_analytics_xlsx(q: str = "", status: str = "", work_type: str = "
 @app.post("/api/project-analytics/refresh")
 def api_project_analytics_refresh() -> Dict[str, Any]:
     return plan_vs_actual.refresh()
+
+
+# Budgeted hours (#877): each job's budget is its estimate's man-hours, found by Job number, else by
+# name (backend/pva_budget.py). An admin confirms a suggested estimate, or picks another, and that
+# link is kept and wins from then on. Both routes are admin-only; a failure is a plain sentence.
+class BudgetLinkIn(BaseModel):
+    key: str = ""
+    draft_id: str = ""
+
+
+@app.get("/api/project-analytics/estimates")
+def api_project_analytics_estimates(request: Request, name: str = "", q: str = "") -> Dict[str, Any]:
+    _require_admin(request)
+    try:
+        return {"ok": True, "estimates": pva_budget.picker(name, q)}
+    except pva_budget.BudgetError as exc:
+        raise HTTPException(exc.status, exc.message)
+
+
+@app.post("/api/project-analytics/budget-link")
+def api_project_analytics_budget_link(request: Request, body: BudgetLinkIn) -> Dict[str, Any]:
+    prof = _require_admin(request)
+    try:
+        pva_budget.confirm(body.key, body.draft_id, str(prof.get("email") or _user_email(request) or ""))
+    except pva_budget.BudgetError as exc:
+        raise HTTPException(exc.status, exc.message)
+    return plan_vs_actual.fetch()
 
 
 # ── Connect Raken (#781) ──────────────────────────────────────────────────────

@@ -61,8 +61,11 @@ class _DraftsQuery:
     def __init__(self, db):
         self.db = db
         self.wanted = None
+        self.cols = ""
+        self.span = None
 
     def select(self, cols):
+        self.cols = cols
         return self
 
     def is_(self, k, v):
@@ -72,7 +75,26 @@ class _DraftsQuery:
         self.wanted = list(vals)
         return self
 
+    def order(self, k):
+        return self
+
+    def range(self, lo, hi):
+        self.span = (lo, hi)
+        return self
+
     def execute(self):
+        if "man_hours" in self.cols:
+            # Budgeted hours (#877): the estimates' projection, page by page.
+            self.db.estimate_queries += 1
+            if self.db.fail_estimates:
+                raise RuntimeError("made-up drafts outage")
+            rows = [{"id": r["id"], "updated_at": r.get("updated_at") or r["created_at"],
+                     "job_number": r.get("job_number"), "name": r.get("project_name"),
+                     "man_hours": r.get("man_hours"), "split_failed": r.get("split_failed")}
+                    for r in self.db.rows if not r.get("deleted")]
+            rows.sort(key=lambda r: r["id"])
+            lo, hi = self.span or (0, len(rows))
+            return type("R", (), {"data": rows[lo:hi + 1]})()
         self.db.queries += 1
         rows = [{"id": r["id"], "created_at": r["created_at"], "job_number": r["job_number"],
                  "project_name": r["project_name"], "archived": None}
@@ -84,6 +106,8 @@ class FakeDrafts:
     def __init__(self):
         self.rows = []
         self.queries = 0
+        self.estimate_queries = 0
+        self.fail_estimates = False
 
     def table(self, name):
         assert name == "drafts", name

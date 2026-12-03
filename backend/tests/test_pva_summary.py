@@ -5,16 +5,17 @@ Exercised THROUGH THE HTTP API with test_raken_actuals' fake Google calendar and
 claims that cost something when they are wrong:
 
   * The four counts follow each row's own flags. A job Behind AND Over budget counts under both, so
-    the counts can add up to more than the jobs. A job whose Raken budget was not read carries no
-    flag (it could be Over budget), so it is counted under none; a job with no Raken budget is never
-    Over budget. With Raken not read, the counts are no figure, never four zeros.
+    the counts can add up to more than the jobs. A job whose budget was not read carries no flag (it
+    could be Over budget), so it is counted under none (test_pva_budget.py); a job with no Budgeted
+    hours is never Over budget. With Raken not read, the counts are no figure, never four zeros.
+    (Until #878 projects each job's hours, no job is Over budget.)
   * Last week is the previous Monday to Friday in Central: Planned hours from each booked Workday
     that week (that day's planned crew x 8, the day-by-day's own figure), Actual hours from that
     week's time cards, both summed over LINKED jobs. A weekend adds nothing to either. With Raken
     not read, the planned figure still shows and Actual hours are no figure, never 0. A day with
     no Crew size is flagged, never quietly short.
-  * The Budget totals add up only the jobs whose Budget pair was read with a Raken budget, and say
-    how many jobs that is.
+  * The Budget totals add up the Budgeted hours (#877, from the jobs' estimates) of the linked jobs
+    that have them, and say how many jobs that is.
 
 "Today" is Wednesday 2026-11-18 (Central), so last week is Mon 2026-11-09 to Fri 2026-11-13. PUBLIC
 REPO: every job, project, number and id below is made up.
@@ -26,9 +27,9 @@ import project_calendar as pc
 import raken
 import raken_actuals
 from test_plan_vs_actual import TODAY, mob
+from test_pva_budget import drafts, estimate  # noqa: F401
 from test_raken_actuals import (_clean, card, client, fake, get, google,  # noqa: F401
                                 project, refresh)
-from test_raken_budget import division
 
 
 def summary(body):
@@ -36,7 +37,7 @@ def summary(body):
 
 
 # Five jobs running this week, Mon Nov 16 to Fri Nov 20, two people each; booked so far Mon, Tue.
-def five_jobs(google, fake):
+def five_jobs(google, fake, drafts=None):
     google.events = [mob(k, "26.50%d, Example Job %d (2)" % (n, n), "2026-11-16", "2026-11-20")
                      for k, n in (("a", 1), ("b", 2), ("c", 3), ("d", 4), ("e", 5))]
     # 26.503 has no Raken project: Not linked.
@@ -46,25 +47,25 @@ def five_jobs(google, fake):
                   + [card("r-2", "2026-11-16", "w-2", 8)]            # Tuesday missed: Behind
                   + [card("r-4", d, "w-4", 8) for d in both_days]
                   + [card("r-5", d, "w-5", 8) for d in both_days])
-    fake.insights = {"r-1": [division("01", 100, 90)],              # under: On plan
-                     "r-2": [division("01", 100, 130)],             # over: Over budget, and Behind
-                     "r-4": [division("01", 100, 90)]}              # its read fails: not read
-    fake.insight_fail = {"r-4"}
-    # r-5 has no Raken budget: never Over budget.
+    if drafts is not None:
+        # 26.501 and 26.502 have an estimate; 26.504 two proposals; 26.505 none (never Over budget).
+        drafts.rows = [estimate("d-1", "Example Job 1", "26.501", 100),
+                       estimate("d-2", "Example Job 2", "26.502", 100),
+                       estimate("d-4a", "Example Job 4", "26.504", 60),
+                       estimate("d-4b", "Example Job 4 Alternate", "26.504", 40)]
 
 
 # ── the four counts ───────────────────────────────────────────────────────────
-def test_the_counts_follow_each_jobs_flags_and_a_job_with_two_counts_under_both(
-        client, google, fake):
-    five_jobs(google, fake)
+def test_the_counts_follow_each_jobs_flags(client, google, fake, drafts):
+    five_jobs(google, fake, drafts)
     body = refresh(client)
     flags = {p["job_number"]: p["statuses"] for p in body["projects"]}
-    assert flags == {"26.501": ["on_plan"], "26.502": ["behind", "over_budget"],
-                     "26.503": ["not_linked"], "26.504": [], "26.505": ["on_plan"]}
+    assert flags == {"26.501": ["on_plan"], "26.502": ["behind"],
+                     "26.503": ["not_linked"], "26.504": ["on_plan"], "26.505": ["on_plan"]}
     s = summary(body)
-    assert s["counts"] == {"on_plan": 2, "behind": 1, "over_budget": 1, "not_linked": 1}
+    assert s["counts"] == {"on_plan": 3, "behind": 1, "over_budget": 0, "not_linked": 1}
     assert s["raken_read"] is True
-    assert s["unflagged"] == 1, "26.504, its budget not read, is in no count: the strip says so"
+    assert s["unflagged"] == 0
     assert s["jobs"] == 5
     assert summary(get(client)) == s, "the GET carries the same strip"
 
@@ -202,20 +203,21 @@ def test_a_kept_read_that_stops_short_of_last_week_gives_no_actual_figure(
 
 
 # ── the Budget totals ─────────────────────────────────────────────────────────
-def test_the_budget_totals_add_up_only_the_jobs_with_a_raken_budget_read(client, google, fake):
-    """26.501 (100 budgeted, 90 projected) and 26.502 (100, 130) have both. 26.504's budget was
-    not read, 26.505 has no Raken budget and 26.503 is Not linked: none of them is added."""
-    five_jobs(google, fake)
+def test_the_budget_totals_add_up_only_the_linked_jobs_with_budgeted_hours(
+        client, google, fake, drafts):
+    """26.501 (100), 26.502 (100) and 26.504 (60 + 40) have Budgeted hours. 26.505 has no estimate
+    and 26.503 is Not linked: neither is added. No job has Projected total hours yet (#878)."""
+    five_jobs(google, fake, drafts)
     b = summary(refresh(client))["budget"]
-    assert b["budgeted_hours"] == 200 and b["projected_total_hours"] == 220
-    assert b["over_under"] == -20
-    assert b["jobs"] == 2, "how many jobs the totals cover"
+    assert b["budgeted_hours"] == 300
+    assert b["projected_total_hours"] is None and b["over_under"] is None
+    assert b["jobs"] == 3, "how many jobs the totals cover"
     assert b["linked_jobs"] == 4
 
 
-def test_with_no_raken_budget_read_the_totals_are_no_figure(client, google, fake):
+def test_with_raken_not_read_the_totals_are_no_figure(client, google, fake, drafts):
     raken.TOKEN_FILE.unlink()
-    five_jobs(google, fake)
+    five_jobs(google, fake, drafts)
     b = summary(refresh(client))["budget"]
     assert b == {"budgeted_hours": None, "projected_total_hours": None, "over_under": None,
                  "jobs": 0, "linked_jobs": 0}
