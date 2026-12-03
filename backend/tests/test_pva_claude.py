@@ -197,14 +197,16 @@ def test_new_candidates_are_asked_again(client, google, drafts, claude):  # noqa
     assert b["suggestion"]["id"] == "d-1"
 
 
-@pytest.mark.parametrize("changed", [
+@pytest.mark.parametrize("changed, sent", [
     # North's man-hours, which Claude saw and a reason may cite ("the larger bid")
-    estimate("d-1", "Example Depot North", "", 120, updated_at="2026-09-01T17:00:00+00:00"),
-    # North's day last updated (now the newer of the two)
-    estimate("d-1", "Example Depot North", "", 90, updated_at="2026-11-02T17:00:00+00:00"),
+    (estimate("d-1", "Example Depot North", "", 120, updated_at="2026-09-01T17:00:00+00:00"),
+     (120, "2026-09-01")),
+    # North's day last updated (now the newer of the two): 17:00 UTC is 11 AM Central (CST)
+    (estimate("d-1", "Example Depot North", "", 90, updated_at="2026-11-02T17:00:00+00:00"),
+     (90, "2026-11-02")),
 ])
 def test_a_candidate_whose_figures_change_is_asked_again_and_the_old_reason_is_not_shown(
-        client, google, drafts, claude, changed):  # noqa: F811
+        client, google, drafts, claude, changed, sent):  # noqa: F811
     google.events = [mob_for("k", DEPOT)]
     drafts.rows = [NORTH, SOUTH]
     claude.reply = pick_north
@@ -219,7 +221,7 @@ def test_a_candidate_whose_figures_change_is_asked_again_and_the_old_reason_is_n
     assert len(claude.calls) == 2, "the same estimates with new figures: asked again"
     north = claude.calls[1]["jobs"]["1"]["estimates"][letter_of(claude.calls[1],
                                                                 "Example Depot North")]
-    assert (north["man_hours"], north["last_updated"]) != (90, "2026-09-01")
+    assert (north["man_hours"], north["last_updated"]) == sent
     assert b["suggestion"]["id"] == "d-2" and b["suggestion"]["reason"] == "The other bid"
 
 
@@ -409,13 +411,14 @@ def test_one_call_covers_every_flagged_job_and_an_on_plan_job_is_not_sent(
             "booked_days_missed": 1, "crew_size_planned": 2, "average_on_site_a_day": 1,
             "planned_hours_so_far": 32, "actual_hours_so_far": 8, "projected_total_hours": 56,
             "workdays_left": 3}
-    claude.reply = {"1": TEMPLATE, "2": "Monday was missed: {days_clocked_in} of "
+    claude.reply = {"1": TEMPLATE, "2": "Booked days went unworked: {days_clocked_in} of "
                                         "{workdays_booked_so_far} booked days clocked in."}
     _body, after = refreshed(client)
     assert claude.calls == [{"jobs": {"1": FACTS, "2": hall}}]
     rows = by_key(after)
     assert rows["job:26.501"]["note"] == LINE
-    assert rows["job:26.503"]["note"] == "Monday was missed: 1 of 2 booked days clocked in."
+    assert rows["job:26.503"]["note"] == ("Booked days went unworked: 1 of 2 booked days "
+                                          "clocked in.")
     assert rows["job:26.502"]["statuses"] == ["on_plan"] and "note" not in rows["job:26.502"]
 
 
@@ -470,6 +473,32 @@ def test_a_punch_listed_on_its_own_row_gets_a_note_where_its_flag_is(
     "Half the crew on site; {hours_over_budget} hours over budget.",
     "About a dozen hours lost; {hours_over_budget} hours over budget.",
     "About a week behind; {hours_over_budget} hours over budget.",
+    # "a" or "an" before a day or an hour counts one, unless it is a crew's "a day"
+    "Crew started a day late and is {hours_over_budget} hours over budget.",
+    "About an hour a day over; {hours_over_budget} hours over budget.",
+    "Crew missed {booked_days_missed} days, a day more than last time.",
+    "Crew lost a full day; {hours_over_budget} hours over budget.",
+    "Crew averaged {average_on_site_a_day}, a day short; {hours_over_budget} hours over budget.",
+    # a percent is a new number
+    "{booked_days_missed} days missed, {hours_over_budget}% hours over budget.",
+    "{booked_days_missed} booked days missed; {hours_over_budget} hours, a big percentage.",
+    # a day or a date the figures do not have
+    "Nobody clocked in on Monday; {booked_days_missed} booked days missed.",
+    "Nobody clocked in on Tuesday; {booked_days_missed} booked days missed.",
+    "Nobody clocked in on Wednesday; {booked_days_missed} booked days missed.",
+    "Nobody clocked in on Thursday; {booked_days_missed} booked days missed.",
+    "Nobody clocked in on Friday; {booked_days_missed} booked days missed.",
+    "Nobody clocked in on Saturday; {booked_days_missed} booked days missed.",
+    "Nobody clocked in on Sunday; {booked_days_missed} booked days missed.",
+    "Nobody clocked in on Mon; {booked_days_missed} booked days missed.",
+    "Nobody clocked in yesterday; {booked_days_missed} booked days missed.",
+    "Nobody clocked in today; {booked_days_missed} booked days missed.",
+    "Crew is due back tomorrow; {booked_days_missed} booked days missed.",
+    "Crew is due back tonight; {booked_days_missed} booked days missed.",
+    "Behind since November; {booked_days_missed} booked days missed.",
+    "Behind since May; {booked_days_missed} booked days missed.",
+    "Behind since Nov; {booked_days_missed} booked days missed.",
+    "Crew missed the {booked_days_missed}th booked day.",
     "Crew averaged {average_on_site_a_day} a day; {days_late} days late.",   # no such figure
     "About {hours_over_budget} over budget.",                      # hours without "hours"
     "{booked_days_missed} missed; {hours_over_budget} hours over budget.",  # days without "days"

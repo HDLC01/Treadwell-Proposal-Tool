@@ -29,11 +29,12 @@ another, so no job is left out. Each job goes as its own figures only (note_fact
 number, no Raken worker, no time card), keyed "1", "2", ... Claude never writes a number: it writes
 each one as its figure's name in braces ("{hours_over_budget} hours over budget"), and the tool puts
 the figure in, rounded its own way (_shown). The reply must be strict JSON keyed by those ids; a
-line is kept only when it is one line with no digit and no word that says or adds a number ("two",
-"once", "both", "a couple", "first", "a week" ...), every name in braces is one of that job's
+line is kept only when it is one line with no digit, no "%", no word that says or adds a number
+("two", "once", "both", "a couple", "first", "a week", "percent" ...), no day or date (a weekday,
+"yesterday", "today", "tomorrow", "tonight", a month), no "a day" or "an hour" (an article counts
+one) except a crew's "a day" right after its figure, every name in braces is one of that job's
 figures, every hours or days figure is followed by its own unit and never the other's (a crew by
-neither, though it may be "a day"), and the filled line is at most NOTE_MAX characters
-(checked_note). Anything else is dropped, and a job without a good line has no note. A note is kept
+neither), and the filled line is at most NOTE_MAX characters (checked_note). Anything else is dropped, and a job without a good line has no note. A note is kept
 with the digest of the figures it was written from (note_digest) and shown under the job's row only
 while the job's figures are still those, so a note never contradicts the numbers beside it; the
 next good run writes a new one. When a row gains a note its snapshot was kept without, the caller's
@@ -112,7 +113,11 @@ NOTE_PROMPT = (
     "total hours are above the budgeted hours. For each job write ONE sentence of at most 25 "
     "words, in plain words a foreman would use, saying why it is flagged. Never write a number, "
     "in digits or in words, nor a word that counts (once, both, a couple, several, a few, first, "
-    "half, a week): write each number as the figure's name in curly braces, exactly as given, and "
+    "half, a week), nor a percent (no % and no \"percent\"), nor a day or a date (no weekday, "
+    "month, date, yesterday, today, tomorrow or tonight). Never write \"a\" or \"an\" before a "
+    "day, an hour or a week (\"a day late\", \"an hour a day\"): that counts one. The only "
+    "\"a day\" allowed is a crew's, straight after its figure: \"{crew_size_planned} a day\". "
+    "Write each number as the figure's name in curly braces, exactly as given, and "
     "the tool puts the figure in. Always put the unit right after a figure: hours after an hours "
     "figure, days after a days figure. For example: \"Crew averaged "
     "{average_on_site_a_day} a day against {crew_size_planned} planned; {booked_days_missed} "
@@ -253,8 +258,20 @@ _NUMBER_WORDS = re.compile(
     r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|"
     r"twentieth|thirtieth|hundredth|"
     r"once|twice|thrice|single|singles|couple|pair|several|few|both|"
-    r"half|halves|quarter|quarters|double|doubled|triple|tripled|percent|"
-    r"weeks?|fortnight|months?|years?)\b", re.IGNORECASE)
+    r"half|halves|quarter|quarters|double|doubled|triple|tripled|percent|percents|"
+    r"percentages?|pct|weeks?|fortnight|months?|years?)\b", re.IGNORECASE)
+# Words that give a day or a date the job's figures do not have: weekdays, "yesterday" and its
+# kind, and months, in any case; "May" and the short names only capitalised, since "may", "sat"
+# and "wed" are ordinary words.
+_DATE_WORDS = re.compile(
+    r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|yesterday|today|tomorrow|"
+    r"tonight|january|february|march|april|june|july|august|september|october|november|"
+    r"december)\b", re.IGNORECASE)
+_DATE_SHORT = re.compile(r"\b(May|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|Mon|Tue|Tues|"
+                         r"Wed|Thu|Thur|Thurs|Fri|Sat|Sun)\b")
+# "a day", "an hour", "a full week": an article before a span counts one.
+_ARTICLES = {"a", "an"}
+_SPANS = {"day", "days", "workday", "workdays", "hour", "hours", "week", "weeks"}
 _WORD = re.compile(r"[A-Za-z]+|[;:,.!?]|\{[a-z_]+\}")
 _PER = {"a", "per", "each", "every"}
 # A figure followed only by these and another figure of its unit shares that figure's unit:
@@ -323,20 +340,47 @@ def _units_agree(template: str) -> bool:
     return True
 
 
+def _no_counted_span(template: str) -> bool:
+    """No "a" or "an" within two words before a day, an hour or a week ("a day late", "an hour a
+    day", "a full day"): the article counts one. The one place it may stand is a crew's per-day
+    wording, "a day" right after the crew figure: "{crew_size_planned} a day"."""
+    tokens = _WORD.findall(template)
+    for i, tok in enumerate(tokens):
+        if tok.lower() not in _ARTICLES:
+            continue
+        ahead: List[str] = []
+        for t in tokens[i + 1:i + 3]:
+            if not t[0].isalpha():
+                break
+            ahead.append(t.lower())
+        if not _SPANS.intersection(ahead):
+            continue
+        after_crew = (i > 0 and tokens[i - 1].startswith("{")
+                      and _UNIT_OF.get(tokens[i - 1][1:-1]) == _PEOPLE)
+        if not (after_crew and tok.lower() == "a" and ahead[:1] == ["day"]):
+            return False
+    return True
+
+
 def checked_note(value: Any, facts: Dict[str, Any]) -> Optional[str]:
     """A reply's line for a job, filled with the job's own figures, or None. Kept only when it is
-    one line with no digit and no number in words (_NUMBER_WORDS), every name in braces is one of
-    the job's figures, every figure reads as its own unit (_units_agree), and the filled line is at
-    most NOTE_MAX characters."""
+    one line with no digit, no "%", no number in words (_NUMBER_WORDS), no day or date
+    (_DATE_WORDS, _DATE_SHORT), no counted span (_no_counted_span), every name in braces is one of
+    the job's figures and stands as a word of its own ("{x}th" is a date), every figure reads as
+    its own unit (_units_agree), and the filled line is at most NOTE_MAX characters."""
     template = _one_line(value, 4 * NOTE_MAX)
-    if template is None or re.search(r"\d", template) or _NUMBER_WORDS.search(template):
+    if template is None or re.search(r"[\d%]", template) or _NUMBER_WORDS.search(template):
+        return None
+    if _DATE_WORDS.search(template) or _DATE_SHORT.search(template):
         return None
     names = _PLACEHOLDER.findall(template)
     if any(n not in _UNIT_OF or n not in facts for n in names):
         return None
     if "{" in _PLACEHOLDER.sub("", template) or "}" in _PLACEHOLDER.sub("", template):
         return None
-    if not _units_agree(template):
+    if re.search(r"\}[A-Za-z]", template):
+        return None
+    if not _units_agree(template) or not _no_counted_span(template):
         return None
     line = _PLACEHOLDER.sub(lambda m: _shown(m.group(1), facts[m.group(1)]), template)
     return _one_line(line, NOTE_MAX)

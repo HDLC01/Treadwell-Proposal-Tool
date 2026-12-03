@@ -277,8 +277,7 @@ def _updated_day(value: Any) -> str:
     """When an estimate was last updated, as its day in Central ("" when it is none): the tool's
     are saved in UTC, so a bid saved at 9 PM Central is still that day; a Dropbox time is already
     Central, as project_calendar reads a time with no zone."""
-    when = pc._to_central(value, None)  # noqa: SLF001 - the calendar's one Central reading
-    return when.date().isoformat() if when is not None else ""
+    return pc.central_day(value)
 
 
 def not_read(row: Dict[str, Any]) -> Dict[str, Any]:
