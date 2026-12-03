@@ -9,8 +9,8 @@ when they are wrong:
 
   * a job's Budgeted hours are the man-hours of every estimate with its Job number, added up, and
     show before Raken is ever connected;
-  * Raken's production insights are never read; Projected total hours stay no figure until #878, so
-    no job is Over budget, and a job with no Budgeted hours can still be On plan;
+  * Raken's production insights are never read; Projected total hours are Treadwell's own (#878,
+    test_pva_projection.py), and a job with no Budgeted hours can still be On plan;
   * the estimates not read is "not read", never "No estimate found";
   * an admin's Yes, or pick, is kept on the data volume and wins over every later match, after a
     refresh and after a restart; only an admin can make one, and the picker is theirs too;
@@ -160,8 +160,9 @@ def test_the_budget_pair_reads_budgeted_hours_from_the_estimate_and_raken_insigh
     r = p["raken"]
     assert r["state"] == "linked"
     assert r["budget"] == "shown" and r["budgeted_hours"] == 1200
-    assert r["projected_total_hours"] is None and r["over_under"] is None, "#878 works it out"
-    assert p["statuses"] == ["on_plan"], "never Over budget without a projection"
+    # #878: 16 Actual hours + Wed (today), Thu and Fri x 3 x 8 = 88; 1200 - 88 = 1112.
+    assert r["projected_total_hours"] == 88 and r["over_under"] == 1112, "#878's projection"
+    assert p["statuses"] == ["on_plan"]
     assert fake.insight_calls == [], "Raken's production insights are no longer read"
 
 
@@ -184,8 +185,8 @@ def test_a_suggestion_is_no_budget_yet(client, google, drafts, fake):
 
 
 def test_estimates_not_read_leave_a_linked_job_unflagged(client, google, drafts, fake):
-    """Its budget is not known, so it is not called On plan (it could be Over budget once #878
-    projects it): the summary counts it under none."""
+    """Its budget is not known, so it is not called On plan (it could be Over budget): the summary
+    counts it under none."""
     google.events = [JOB]
     linked(fake)
     drafts.fail_estimates = True
@@ -195,7 +196,7 @@ def test_estimates_not_read_leave_a_linked_job_unflagged(client, google, drafts,
     assert body["summary"]["unflagged"] == 1
 
 
-def test_the_budget_totals_add_up_budgeted_hours_and_leave_the_projection_unknown(
+def test_the_budget_totals_add_up_budgeted_hours_and_the_projections(
         client, google, drafts, fake):
     google.events = [JOB, mob_for("k", "26.502, Example Depot (2) (Lee)")]
     fake.projects = [project("r-1", "26.501", "Example Clinic"),
@@ -206,7 +207,8 @@ def test_the_budget_totals_add_up_budgeted_hours_and_leave_the_projection_unknow
                    estimate("d-2", "Example Depot", "26.502", 50)]
     b = refresh(client)["summary"]["budget"]
     assert b["budgeted_hours"] == 150 and b["jobs"] == 2 and b["linked_jobs"] == 2
-    assert b["projected_total_hours"] is None and b["over_under"] is None
+    # #878: the Clinic 16 + 3 days x 3 x 8 = 88, the Depot 16 + 3 days x 2 x 8 = 64.
+    assert b["projected_total_hours"] == 88 + 64 and b["over_under"] == 150 - 152
 
 
 # ── confirmed links ───────────────────────────────────────────────────────────

@@ -200,9 +200,10 @@ def test_the_response_names_the_hours_in_a_workday_and_the_window_the_page_words
 
 
 # ── reading a year in pieces ──────────────────────────────────────────────────
-def test_a_year_back_and_two_weeks_ahead_is_read_in_pieces_of_at_most_120_days(
+def test_a_year_back_and_120_days_ahead_is_read_in_pieces_of_at_most_120_days(
         client, google, monkeypatch):
-    """365 days before today to 14 days after, every day once, never more than the reader's cap per
+    """365 days before today to 120 days after (#878: far enough for a job's later phases to count
+    in its projection), every day once, never more than the reader's cap per
     request, and only ever the configured calendar. The pieces sit on a fixed grid, so the next
     day asks for the same pieces (and finds the same cache entries) unless the year has reached a
     new one."""
@@ -218,9 +219,9 @@ def test_a_year_back_and_two_weeks_ahead_is_read_in_pieces_of_at_most_120_days(
         return body, days, list(google.calls)
 
     body, days, calls = read_days()
-    assert body["read_from"] == "2025-11-18" and body["read_to"] == "2026-12-02"
+    assert body["read_from"] == "2025-11-18" and body["read_to"] == "2027-03-18"
     assert days == sorted(set(days)), "a day was read twice"
-    assert days[0] <= dt.date(2025, 11, 18) and days[-1] >= dt.date(2026, 12, 2)
+    assert days[0] <= dt.date(2025, 11, 18) and days[-1] >= dt.date(2027, 3, 18)
     assert days == [days[0] + dt.timedelta(days=i) for i in range(len(days))], "a day was skipped"
     assert len(calls) <= 5
 
@@ -587,11 +588,15 @@ def test_the_page_route_is_hide_only_like_every_tab(client, google, tmp_path, mo
 def test_a_fault_building_the_list_is_a_plain_error_not_a_500(client, google, monkeypatch):
     import plan_vs_actual
 
-    def boom(events, today):
+    called = []
+
+    def boom(events, today, hours):
+        called.append(hours)
         raise ValueError("unexpected event shape")
 
     monkeypatch.setattr(plan_vs_actual, "build", boom)
     google.events = [ACME_2]
     body = get(client)
+    assert called, "the fault is the build's own, not a call that never reached it"
     assert body["ok"] is True and body["projects"] == []
     assert body["error"] == "Plan vs Actual could not be worked out just now."

@@ -235,7 +235,8 @@ def job_row(p: Dict[str, Any]) -> List[Any]:
         _num(p.get("planned_hours")),
         _num(r.get("actual_hours")) if linked else None,
         budgeted,
-        _num(r.get("projected_total_hours")) if shown and budgeted is not None else None,
+        # The projection is the job's, budget or not (#878); Over/under needs Budgeted hours.
+        _num(r.get("projected_total_hours")) if linked else None,
         _num(r.get("over_under")) if shown and budgeted is not None else None,
         _statuses(p) or None,
         "; ".join(n for n in notes if n) or None,

@@ -593,25 +593,27 @@
   /** The Budget pair: Projected total hours against Budgeted hours, with Over/under and its bar
    *  (Budgeted hours the tick, Projected total hours the fill). Budgeted hours are the job's own
    *  (#877, from its estimate), so they show whether or not it is linked to Raken; `shown` when
-   *  there are any. Projected total hours and Over/under (`projection`) need a linked row whose
-   *  Raken side carries a projection (none until #878). `note` is budgetNote's; `change` when the
-   *  estimate was matched by name, where the list offers an admin Change beside the note. */
+   *  there are any. Projected total hours need a linked row whose Raken side carries a
+   *  projection (#878: Actual hours + the Workdays from today on the job's bars x Crew size x the
+   *  hours a day, worked out on the server); they show with or without Budgeted hours. Over/under
+   *  and the bar (`projection`) need both. `note` is budgetNote's; `change` when the estimate was
+   *  matched by name, where the list offers an admin Change beside the note. */
   function budgetCells(p) {
     var b = budgetOf(p);
     var r = rakenOf(p);
     var out = { shown: false, projection: false, projected: "—", budgeted: "—", over_under: "—",
       over: false, note: budgetNote(p), change: b.state === EST.found && b.how === EST_HOW.name,
       bar: null };
+    var proj = r.state === RAKEN.linked && typeof r.projected_total_hours === "number"
+      && isFinite(r.projected_total_hours) ? r.projected_total_hours : null;
+    if (proj !== null) out.projected = numLabel(proj);
     var hours = b.state === EST.found && typeof b.budgeted_hours === "number"
       && isFinite(b.budgeted_hours) ? b.budgeted_hours : null;
     if (hours === null) return out;
     out.shown = true;
     out.budgeted = numLabel(hours);
-    var proj = r.projected_total_hours;
-    if (r.state !== RAKEN.linked || r.budget !== BUDGET.shown || typeof proj !== "number"
-        || !isFinite(proj)) return out;
+    if (proj === null || r.budget !== BUDGET.shown) return out;
     out.projection = true;
-    out.projected = numLabel(proj);
     out.over_under = overUnderLabel(r.over_under);
     out.over = typeof r.over_under === "number" && r.over_under < 0;
     out.bar = pairBar(hours, proj);
@@ -1102,13 +1104,15 @@
     return typeof n === "number" && isFinite(n) && n > 0 ? n : null;
   }
 
-  /** The line under the list. The hours in a workday are the server's (`hours_per_workday`). */
+  /** The line under the list. The hours in a workday are the server's (`hours_per_workday`, an
+   *  admin's setting, #878), the same in Planned hours and Projected total hours. */
   function pvaFootText(data) {
     var through = dayLong(data && data.so_far_through);
-    var hours = serverCount(data, "hours_per_workday");
+    var n = serverCount(data, "hours_per_workday");
+    var hours = n == null ? "the hours in a workday" : String(n);
     return (through ? "Counts so far run through yesterday, " + through + ". " : "")
-      + "Planned hours = Workdays so far × Crew size × "
-      + (hours == null ? "the hours in a workday" : hours)
+      + "Planned hours = Workdays so far × Crew size × " + hours
+      + ". Projected total hours = Actual hours + Workdays from today × Crew size × " + hours
       + ". Days clocked in, On site and Actual hours come from Raken time cards;"
       + " Budgeted hours from each job's estimate in the tool.";
   }

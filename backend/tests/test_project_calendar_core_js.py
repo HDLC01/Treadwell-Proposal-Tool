@@ -321,12 +321,20 @@ def test_the_page_loads_the_bid_calendar_engine_before_its_own():
 
 
 def test_the_page_is_read_only():
-    """No write verb, and no create, edit or delete control, anywhere on the page."""
+    """No write verb, and no create, edit or delete control, anywhere on the page. The one Save is
+    the admin's hours a day under Plan vs Actual (#878, js/plan-vs-actual.js), which changes a
+    setting of the tool, never the calendar."""
     js, html = _page_js(), _page()
     for verb in ('"POST"', '"PATCH"', '"PUT"', '"DELETE"', "method:"):
         assert verb not in js, "the read-only page sends a write: %s" % verb
     for word in ("draggable", "contenteditable", "+ Add", ">Delete<", ">Save<", ">Edit<"):
-        assert word not in html and word not in js, "a write control appeared: %s" % word
+        assert word not in js, "a write control appeared: %s" % word
+        if word == ">Save<":
+            assert html.count(word) == 1
+            box = html[html.index('id="pva-hours"'):]
+            assert word in box[:box.index("</p>")], "the Save is the hours a day's"
+        else:
+            assert word not in html, "a write control appeared: %s" % word
     assert "/api/project-calendar?start=" in js
 
 
@@ -529,24 +537,28 @@ def test_the_raken_side_says_why_it_has_no_numbers():
 
 
 def test_the_footer_and_the_empty_list_word_the_servers_numbers():
-    """Planned hours' "x 8" and the window's "14 days" come from the response, so changing either
-    on the server can never leave the page's wording wrong."""
+    """Planned hours' and Projected total hours' "x 8" (the admin's hours a day, #878) and the
+    window's "14 days" come from the response, so changing either on the server can never leave
+    the page's wording wrong."""
     got = run('const d = {so_far_through:"2026-11-17", hours_per_workday:8, window_days:14};'
               'const e = {so_far_through:"2026-11-17", hours_per_workday:10, window_days:21};'
               'out([P.pvaFootText(d), P.pvaEmptyText(d), P.pvaFootText(e), P.pvaEmptyText(e),'
               ' P.pvaFootText({}), P.pvaEmptyText(null)])')
     assert got == [
         "Counts so far run through yesterday, Tue, Nov 17, 2026. Planned hours = Workdays so far"
-        " × Crew size × 8. Days clocked in, On site and Actual hours come from Raken time cards;"
-        " Budgeted hours from each job's estimate in the tool.",
+        " × Crew size × 8. Projected total hours = Actual hours + Workdays from today × Crew"
+        " size × 8. Days clocked in, On site and Actual hours"
+        " come from Raken time cards; Budgeted hours from each job's estimate in the tool.",
         "No jobs are running, finished in the last 14 days, or starting in the next 14 days.",
         "Counts so far run through yesterday, Tue, Nov 17, 2026. Planned hours = Workdays so far"
-        " × Crew size × 10. Days clocked in, On site and Actual hours come from Raken time cards;"
-        " Budgeted hours from each job's estimate in the tool.",
+        " × Crew size × 10. Projected total hours = Actual hours + Workdays from today × Crew"
+        " size × 10. Days clocked in, On site and Actual hours"
+        " come from Raken time cards; Budgeted hours from each job's estimate in the tool.",
         "No jobs are running, finished in the last 21 days, or starting in the next 21 days.",
         "Planned hours = Workdays so far × Crew size × the hours in a workday."
-        " Days clocked in, On site and Actual hours come from Raken time cards;"
-        " Budgeted hours from each job's estimate in the tool.",
+        " Projected total hours = Actual hours + Workdays from today × Crew size × the hours in"
+        " a workday. Days clocked in, On site and Actual hours"
+        " come from Raken time cards; Budgeted hours from each job's estimate in the tool.",
         "No jobs are running, finished lately, or starting soon.",
     ]
     js = _pva_js()
@@ -639,16 +651,18 @@ def test_the_page_has_two_tabs_with_plan_vs_actual_selected_and_the_schedule_hid
 
 
 def test_the_plan_vs_actual_script_loads_after_the_core_and_its_writes():
-    """Plan vs Actual reads only, with two exceptions: "Refresh now" (#782) POSTs to
-    /api/project-analytics/refresh, which reads Raken and keeps the result, and an admin's estimate
+    """Plan vs Actual reads only, with three exceptions: "Refresh now" (#782) POSTs to
+    /api/project-analytics/refresh, which reads Raken and keeps the result; an admin's estimate
     choice (#877) POSTs to /api/project-analytics/budget-link, or DELETEs it there ("Use the
-    automatic match"). Nothing else on the page writes, and none changes anything in Google
-    Calendar or Raken."""
+    automatic match"); and an admin's hours a day (#878) PUTs to /api/project-analytics/settings.
+    Nothing else on the page writes, and none changes anything in Google Calendar or Raken."""
     html, js = _page(), _pva_js()
     assert html.index('src="/js/project-calendar-core.js"') < html.index('src="/js/plan-vs-actual.js"')
-    for verb in ('"PATCH"', '"PUT"'):
-        assert verb not in js, "the read-only page sends a write: %s" % verb
-    assert js.count("method:") == 3 and js.count('"POST"') == 2 and js.count('"DELETE"') == 1
+    assert '"PATCH"' not in js, "the read-only page sends a write: PATCH"
+    assert js.count("method:") == 4 and js.count('"POST"') == 2 and js.count('"DELETE"') == 1
+    assert js.count('"PUT"') == 1
+    put = js.index('method: "PUT"')
+    assert '"/api/project-analytics/settings"' in js[put - 200:put], "the hours a day"
     posts = [m.start() for m in re.finditer('method: "POST"', js)]
     assert '"/api/project-analytics/refresh"' in js[posts[0] - 200:posts[0]], "Refresh now"
     assert '"/api/project-analytics/budget-link"' in js[posts[1] - 200:posts[1]], "the estimate"
@@ -837,7 +851,7 @@ const budgeted = (o, st, b) => pr({workdays_so_far:5, planned_hours:160,
     estimates:[{id:"d-1", name:"Example Clinic", job_number:"26.501", man_hours:1200}]} : b,
   raken: Object.assign({state:"linked", projects:[], days_booked:5, days_clocked:5,
     avg_on_site:4, actual_hours:150, through:"2026-11-17", budget:"shown", budgeted_hours:1200,
-    projected_total_hours:1330, over_under:-130, projection_below_actual:false}, o || {}),
+    projected_total_hours:1330, over_under:-130}, o || {}),
   statuses: st || ["over_budget"]});
 """
 
@@ -912,6 +926,22 @@ def test_budgeted_hours_show_without_a_projection_and_without_raken():
         assert g["shown"] is True and g["projection"] is False
         assert (g["projected"], g["over_under"], g["bar"], g["over"]) == (dash, dash, None, False)
     assert got[0]["budgeted"] == "1,200" and got[1]["budgeted"] == "64" == got[2]["budgeted"]
+
+
+def test_a_linked_job_with_no_budgeted_hours_still_shows_its_projection():
+    """The projection is the job's, budget or not (#878): a linked row with no estimate shows its
+    Projected total hours, and Over/under and the bar stay empty without Budgeted hours."""
+    dash = "—"
+    got = run(PROJECTS + BUDGETED +
+              'const c = (b, o) => P.budgetCells(budgeted(Object.assign({budget:"none",'
+              ' budgeted_hours:null, projected_total_hours:64, over_under:null}, o || {}),'
+              ' ["on_plan"], b));'
+              'out([c({state:"none", reason:"no_estimate"}), c({state:"not_read"},'
+              ' {budget:"not_read"})])')
+    assert got[0] == {"shown": False, "projection": False, "projected": "64", "budgeted": dash,
+                      "over_under": dash, "over": False, "note": "No estimate found",
+                      "change": False, "bar": None}
+    assert got[1]["projected"] == "64" and got[1]["note"] == "Budget not read"
 
 
 def test_no_budgeted_hours_shows_dashes_and_says_why():
@@ -1705,5 +1735,6 @@ def test_the_download_is_a_get_and_keeps_refresh_now_the_pages_one_write():
     assert "export.xlsx" not in html and 'setAttribute("href"' not in js
     assert "btn.disabled = true;" in js and "btn.disabled = false;" in js
     assert "P.downloadHref(" in js and "api(downloadPath())" in js
-    assert js.count("method:") == 3 and js.count('"POST"') == 2, "the download is not a write"
+    assert js.count("method:") == 4 and js.count('"POST"') == 2, "the download is not a write"
+    assert js.count('"PUT"') == 1, "the download is not a write (the PUT is the hours a day)"
     assert js.count('"DELETE"') == 1, "the download is not a write"
