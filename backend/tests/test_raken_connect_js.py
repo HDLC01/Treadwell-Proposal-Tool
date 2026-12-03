@@ -281,6 +281,30 @@ def test_a_second_button_connects_the_public_api_only_when_it_is_not_signed_in(p
         assert got["texts"][1:] == ["Connect Raken"]
 
 
+def test_the_public_api_button_follows_only_the_public_apis_own_allow_page():
+    """The MCP's Allow page comes from Raken's published metadata, so "Connect Raken" follows any
+    https page on rakenapp.com; the Public API's is fixed, so its button follows that one only."""
+    got = run("""
+(async () => {
+  const results = [];
+  for (const url of ["https://app.rakenapp.com/oauth/authorize?state=z",
+                     "https://mcp.rakenapp.com/authorize?state=z",
+                     "https://app.rakenapp.com/oauth/other?state=z",
+                     "http://app.rakenapp.com/oauth/authorize?state=z"]) {
+    const w = world({ user: { role: "admin" }, responses: {
+      "GET /api/raken/status": { status: 200, body: { ok: true, configured: true,
+                                 state: "not_connected", message: "made-up", mcp: %s } },
+      "GET /api/raken/connect": { status: 200, body: { ok: true, url } } } });
+    const box = await R.boot(w.env);
+    await box.children[2].listeners.click();
+    results.push(w.went);
+  }
+  out(results);
+})();
+""" % json.dumps(MCP_CONNECTED))
+    assert got == [["https://app.rakenapp.com/oauth/authorize?state=z"], [], [], []]
+
+
 def test_the_public_api_button_is_not_offered_when_the_server_cannot_use_it():
     got = run("""
 (async () => {

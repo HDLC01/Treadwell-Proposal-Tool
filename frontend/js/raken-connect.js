@@ -21,7 +21,8 @@
  * API on for Treadwell. The line then says who signed in, when, and when Raken was last read and
  * through which; an expired MCP sign-in is a warning. A second button, "Connect the Public API",
  * appears only while the server can use the Public API and it is not signed in. Only an https page
- * on rakenapp.com (or a subdomain) is ever followed.
+ * on rakenapp.com (or a subdomain) is ever followed, and by that second button only the Public
+ * API's own Allow page.
  *
  * Styling is classes only: .btn, and .raken-connect / .raken-status / .raken-ok|warn|muted from the
  * page's own stylesheet, on its colour tokens. Never an inline style attribute (the nginx CSP).
@@ -31,6 +32,7 @@
   "use strict";
 
   const ADMIN_ROLES = ["admin", "super_admin"];
+  const PUBLIC_API_AUTHORIZE = "https://app.rakenapp.com/oauth/authorize";   // raken.AUTHORIZE_URL
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   function isAdmin(user) {
@@ -57,11 +59,15 @@
     return String(pathname || "/") + (rest ? "?" + rest : "") + String(hash || "");
   }
 
-  /** Follow only Raken's own pages: https on rakenapp.com or a subdomain of it, no credentials. */
-  function isRakenAllowPage(url) {
+  /** Follow only Raken's own pages: https on rakenapp.com or a subdomain of it, no credentials.
+   *  With `exact`, only that one page (the Public API's Allow page is fixed; the MCP's comes from
+   *  Raken's published metadata, so "Connect Raken" takes any page on rakenapp.com). */
+  function isRakenAllowPage(url, exact) {
     let u;
     try { u = new URL(String(url || "")); } catch (e) { return false; }
     const host = u.hostname.toLowerCase();
+    if (exact) return u.protocol === "https:" && !u.username && !u.password &&
+      u.origin + u.pathname === exact;
     return u.protocol === "https:" && !u.username && !u.password &&
       (host === "rakenapp.com" || host.slice(-".rakenapp.com".length) === ".rakenapp.com");
   }
@@ -191,7 +197,7 @@
           publicBtn.type = "button";
           publicBtn.className = "btn";
           publicBtn.textContent = "Connect the Public API";
-          wire(publicBtn, "/api/raken/connect");
+          wire(publicBtn, "/api/raken/connect", PUBLIC_API_AUTHORIZE);
           box.appendChild(publicBtn);
         }
       } catch (e) {
@@ -199,14 +205,14 @@
       }
     }
 
-    /** A button that asks `route` for Raken's Allow page and goes there. */
-    function wire(button, route) {
+    /** A button that asks `route` for Raken's Allow page and goes there (only `exact`, if given). */
+    function wire(button, route, exact) {
       button.addEventListener("click", async () => {
         button.disabled = true;
         try {
           const r = await env.fetch(env.base() + route, { headers: headers() });
           const body = await r.json().catch(() => null);
-          if (r.ok && body && isRakenAllowPage(body.url)) { env.go(body.url); return; }
+          if (r.ok && body && isRakenAllowPage(body.url, exact)) { env.go(body.url); return; }
           say({ text: (body && typeof body.detail === "string" && body.detail) || "Couldn't start the Raken sign-in.",
                 tone: "warn" });
         } catch (e) {

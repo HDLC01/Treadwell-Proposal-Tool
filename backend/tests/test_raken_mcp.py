@@ -78,6 +78,9 @@ class FakeMcp:
         self.on_tool = None             # a hook run on each tools/call (sees the token used)
         self.in_flight = 0
         self.max_in_flight = 0
+        self.stateless = False          # hand back no session id (sessions are optional in MCP)
+        self.drop_next = False          # send pages without nextOffset, totalElements kept
+        self.mcp_headers = []           # (method, Mcp-Session-Id, MCP-Protocol-Version) per POST
 
     # The browser's half: the admin presses Allow on Raken's page, Raken mints a code.
     def approve(self, start_url):
@@ -189,6 +192,8 @@ class FakeMcp:
         msg = json.loads(request.content)
         method = msg.get("method")
         self.rpc.append(method)
+        self.mcp_headers.append((method, request.headers.get("mcp-session-id"),
+                                 request.headers.get("mcp-protocol-version")))
         if method == "initialize":
             with self.lock:
                 self.n += 1
@@ -197,9 +202,10 @@ class FakeMcp:
             resp = self._answer(msg["id"], {"protocolVersion": msg["params"]["protocolVersion"],
                                             "capabilities": {"tools": {}},
                                             "serverInfo": {"name": "fake-raken", "version": "0"}})
-            resp.headers["mcp-session-id"] = sid
+            if not self.stateless:
+                resp.headers["mcp-session-id"] = sid
             return resp
-        if request.headers.get("mcp-session-id") not in self.sessions:
+        if not self.stateless and request.headers.get("mcp-session-id") not in self.sessions:
             return httpx.Response(404, json={"error": "unknown session"})
         if method == "notifications/initialized":
             return httpx.Response(202)
@@ -231,7 +237,7 @@ class FakeMcp:
         offset = int(args.get("offset") or 0)
         limit = min(int(args.get("limit") or 20), self.page_size)
         chunk = items[offset:offset + limit]
-        nxt = offset + limit if offset + limit < len(items) else None
+        nxt = offset + limit if offset + limit < len(items) and not self.drop_next else None
         env = {"page": {"offset": offset, "limit": limit, "totalElements": len(items),
                         "next": None if nxt is None else "made-up-next",
                         "nextOffset": None if nxt is None else str(nxt)},
@@ -672,10 +678,13 @@ def public(monkeypatch, mcp):
     from test_raken_actuals import CLIENT_ID, CLIENT_SECRET, SEED_REFRESH
     f = FakeRaken()
     f.data_calls = []                   # every Public API data call, refused ones included
+    f.answer_status = None              # answer every data call with this bare HTTP status
 
     def handle(request):
         if request.url.host == "developer.rakenapp.com":
             f.data_calls.append(request.url.path)
+            if f.answer_status is not None:
+                return httpx.Response(f.answer_status, json={"message": "made-up failure"})
         return f.handle(request)
     monkeypatch.setenv("RAKEN_CLIENT_ID", CLIENT_ID)
     monkeypatch.setenv("RAKEN_CLIENT_SECRET", CLIENT_SECRET)
@@ -717,3 +726,172 @@ def test_without_the_mcp_the_public_api_refusal_still_says_raken_must_turn_it_on
     body = refresh(client)
     assert body["raken"]["state"] == "not_provisioned"
     assert mcp.requests == []
+
+
+@pytest.mark.parametrize("how", ["down", 500, 503])
+def test_the_mcp_is_used_when_the_public_api_cannot_be_reached(client, google, mcp, public, how):
+    """Public API first when it answers, the MCP otherwise: a Public API that is down or answers
+    5xx is not an answer."""
+    google.events = [JOB]
+    if how == "down":
+        public.down = True
+    else:
+        public.answer_status = how
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    connect(client, mcp)
+    body = refresh(client)
+    assert body["raken"]["source"] == "mcp"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+
+
+def test_a_rate_limited_public_api_never_falls_back_to_the_mcp(client, google, mcp, public):
+    """Raken's rate limit is the whole company's: a 429 stops the refresh, whichever way."""
+    google.events = [JOB]
+    public.answer_status = 429
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    connect(client, mcp)
+    body = refresh(client)
+    assert body["raken"]["message"] == raken.RATE_LIMITED_MESSAGE
+    assert mcp.tool_calls == []
+
+
+def test_an_expired_mcp_sign_in_is_shown_when_the_public_api_is_not_turned_on(
+        client, google, mcp, public):
+    """Staging's setup: the Public API is signed in but Raken has not turned it on, so the MCP is
+    what is read. When the MCP sign-in expires, everyone's page says so, not "connected"."""
+    google.events = [JOB]
+    public.refuse = {"code": "API_KEY_NOT_FOUND", "message": "made-up not provisioned"}
+    mcp.access_expires_in = 0
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    connect(client, mcp)
+    assert refresh(client)["raken"]["source"] == "mcp"
+    mcp.valid_refresh.clear()            # the MCP sign-in is refused at its next renewal
+    later_refresh(client, 30)
+    body = client.get(URL).json()
+    assert body["raken"]["state"] == "expired"
+    assert body["raken"]["message"] == raken.EXPIRED_MESSAGE
+    assert connect(client, mcp).status_code == 200
+    assert client.get(URL).json()["raken"]["state"] == "connected"
+
+
+def test_an_mcp_sign_in_that_expires_before_the_first_read_is_shown_too(
+        client, google, mcp, public):
+    google.events = [JOB]
+    public.refuse = {"code": "API_KEY_NOT_FOUND"}
+    mcp.access_expires_in = 0
+    connect(client, mcp)
+    mcp.valid_refresh.clear()
+    refresh(client)
+    body = client.get(URL).json()
+    assert body["raken"]["state"] == "expired"
+    assert body["raken"]["message"] == raken.EXPIRED_MESSAGE
+
+
+def test_while_the_public_api_answers_an_expired_mcp_sign_in_does_not_hide_the_numbers(
+        client, google, mcp, public):
+    google.events = [JOB]
+    public.projects = [project("r-1", "26.501", "Example Clinic")]
+    public.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    mcp.access_expires_in = 0
+    connect(client, mcp)
+    mcp.valid_refresh.clear()
+    with pytest.raises(raken.SignInExpired):
+        raken_mcp.call_tool("list_projects", {})
+    body = refresh(client)
+    assert body["raken"]["state"] == "connected" and body["raken"]["source"] == "public_api"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+
+
+def test_a_server_without_sessions_is_initialized_once_and_told_the_protocol_version(client, mcp):
+    """Sessions are optional in MCP: a server that hands back no session id is initialized once,
+    not before every call, and every request after initialize names the protocol version."""
+    mcp.stateless = True
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    connect(client, mcp)
+    for _ in range(3):
+        raken_mcp.call_tool("list_projects", {})
+    assert mcp.rpc == ["initialize", "notifications/initialized"] + ["tools/call"] * 3
+    assert all(sid is None for _m, sid, _v in mcp.mcp_headers), "no session id is made up"
+    assert [v for m, _s, v in mcp.mcp_headers if m != "initialize"] == \
+        [raken_mcp.PROTOCOL_VERSION] * 4
+
+
+def test_a_session_id_and_the_protocol_version_go_on_every_request_after_initialize(client, mcp):
+    connect(client, mcp)
+    raken_mcp.call_tool("list_projects", {})
+    raken_mcp.call_tool("list_projects", {})
+    after = [(s, v) for m, s, v in mcp.mcp_headers if m != "initialize"]
+    assert len(after) == 3
+    assert all(s and s.startswith("made-up-session-") for s, _v in after)
+    assert all(v == raken_mcp.PROTOCOL_VERSION for _s, v in after)
+
+
+def test_pressing_connect_again_leaves_the_stored_sign_in_alone(client, mcp, monkeypatch):
+    connect(client, mcp)
+    before = raken_mcp.TOKEN_FILE.read_bytes()
+    writes = []
+    real = raken_mcp._write_file
+    monkeypatch.setattr(raken_mcp, "_write_file", lambda d: (writes.append(1), real(d))[1])
+    start(client)
+    assert writes == [], "nothing changed, so nothing is written"
+    assert raken_mcp.TOKEN_FILE.read_bytes() == before
+
+
+def test_connect_never_writes_back_a_refresh_token_a_renewal_has_just_replaced(
+        client, mcp, monkeypatch):
+    """Connect Raken registers again when the redirect address changed. A renewal that rotates the
+    refresh token meanwhile must not be undone, or the next renewal would be refused."""
+    mcp.access_expires_in = 0
+    connect(client, mcp)
+    real = raken_mcp._register
+
+    def register_while_a_renewal_runs(endpoints, redirect):
+        raken_mcp.call_tool("list_projects", {})          # renews: the refresh token rotates
+        return real(endpoints, redirect)
+    monkeypatch.setattr(raken_mcp, "_register", register_while_a_renewal_runs)
+    monkeypatch.setenv("RAKEN_REDIRECT_URI", "https://tool.example.test/api/raken/callback-2")
+    start(client)
+    assert stored_refresh_token() in mcp.valid_refresh
+    blob = json.loads(raken_mcp.TOKEN_FILE.read_text(encoding="utf-8"))
+    assert blob["client"]["redirect_uri"] == "https://tool.example.test/api/raken/callback-2"
+
+
+def test_a_listing_that_stops_short_of_its_total_is_never_taken_as_whole(
+        client, google, mcp, public):
+    """A page without nextOffset ends the paging, but when the envelope's totalElements says more
+    records exist, the listing is partial: never a complete read, through either way in."""
+    mcp.page_size, mcp.drop_next = 2, True
+    mcp.projects = [project("r-%d" % i, "26.%03d" % (700 + i), "Example %d" % i) for i in range(5)]
+    connect(client, mcp)
+    with pytest.raises(raken.RakenError):
+        raken_mcp.list_all("list_projects", {}, whole=True)
+    public.page_size, public.projects_next = 2, ""
+    public.projects = list(mcp.projects)
+    with pytest.raises(raken.RakenError):
+        raken.list_all("/projects", {}, whole=True)
+    # Nothing short is kept: the page shows no numbers from it.
+    google.events = [JOB]
+    public.refuse = {"code": "API_KEY_NOT_FOUND"}
+    body = refresh(client)
+    assert body["raken"]["state"] == "unreachable" and body["raken"]["as_of"] is None
+
+
+def test_a_listing_that_reaches_its_total_is_whole(client, mcp):
+    mcp.page_size = 2
+    mcp.projects = [project("r-%d" % i, "26.%03d" % (700 + i), "Example %d" % i) for i in range(5)]
+    connect(client, mcp)
+    assert len(raken_mcp.list_all("list_projects", {}, whole=True)) == 5
+
+
+@pytest.mark.parametrize("text, kind", [
+    ("Made-up: your daily tool-call allowance is used up; it resets at 00:00 UTC", "quota"),
+    ("Made-up: daily limit reached", "quota"),
+    ("Made-up: 429 Too Many Requests", "rate"),
+    ("Made-up: rate limit exceeded", "rate"),
+    ("Made-up: limit must be between 1 and 100 for the daily report list", None),
+    ("Made-up: fromDate is required", None),
+])
+def test_only_a_limit_answer_reads_as_a_limit(text, kind):
+    assert raken_mcp._limit_kind(text) == kind

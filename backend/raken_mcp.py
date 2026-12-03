@@ -29,8 +29,9 @@ raken.EXPIRED_MESSAGE until an admin connects again.
 
 THE CLIENT speaks MCP's streamable HTTP: JSON-RPC POSTs to MCP_URL (initialize, then
 notifications/initialized, then tools/call), the answer either plain JSON or an SSE stream whose
-event carries the JSON-RPC answer. The session id Raken hands back on initialize goes on every later
-POST; a 404 for it starts a new session once.
+event carries the JSON-RPC answer. initialize runs once per access token: the session id Raken
+hands back on it, if any (sessions are optional in MCP), and the agreed protocol version go on every
+later POST; a 404 for a session id starts a new session once.
   * ONLY READ TOOLS (READ_TOOLS). Any other name, Raken's write tools included, is refused with
     ToolRefused before anything is sent: nothing on this page can ever change Raken.
   * ONE CALL AT A TIME under _CALL_LOCK, with CALL_PAUSE_S between two requests. Raken's own rules:
@@ -55,6 +56,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -305,7 +307,12 @@ def start_url(admin_email: str) -> str:
         endpoints, client = _discover(), None
     if not client or client.get("redirect_uri") != redirect or not client.get("id"):
         client = _register(endpoints, redirect)
-    _write_file(dict(data, endpoints=endpoints, client=client))
+    if endpoints != data.get("endpoints") or client != data.get("client"):
+        # Merged into the file as it is NOW, under the renewal lock: a renewal may have rotated
+        # the refresh token while Raken was asked above, and writing back `data` would save the
+        # dead one. Nothing changed, nothing is written.
+        with _RENEW_LOCK:
+            _write_file(dict(_read_file(), endpoints=endpoints, client=client))
     verifier = secrets.token_urlsafe(48)
     query = {"response_type": "code", "client_id": client["id"], "redirect_uri": redirect,
              "code_challenge": _challenge(verifier), "code_challenge_method": "S256",
@@ -356,7 +363,7 @@ def _keep_access(body: Dict[str, Any]) -> str:
         lifetime = 0.0
     _ACCESS["token"] = str(body["access_token"])
     _ACCESS["until"] = monotonic() + lifetime - _TOKEN_SLACK_S
-    _SESSION["id"] = None
+    _SESSION.update(id=None, ready=False, version=None)    # a new token starts a new session
     return _ACCESS["token"]
 
 
@@ -432,7 +439,8 @@ def access_token() -> str:
 _CALL_LOCK = threading.Lock()
 _LAST_CALL: Dict[str, float] = {"at": float("-inf")}
 _CALLS: Dict[str, int] = {"n": 0}
-_SESSION: Dict[str, Any] = {"id": None, "ready": False}
+_SESSION: Dict[str, Any] = {"id": None, "ready": False, "version": None}
+_VERSION_SHAPE = re.compile(r"\d{4}-\d{2}-\d{2}")      # MCP's protocol versions are dates
 _IDS: Dict[str, int] = {"n": 0}
 
 
@@ -450,11 +458,17 @@ class _Http(Exception):
         self.quota = quota
 
 
+_QUOTA_WORDS = re.compile(r"\bdaily\s+(?:tool[- ]call\s+|request\s+|usage\s+)?"
+                          r"(?:allowance|limit|quota)\b")
+
+
 def _limit_kind(text: str) -> Optional[str]:
     """"quota" when a refusal says the daily allowance is used up, "rate" when it says the rate
     limit was hit, else None. Only these words are looked for; the text itself goes nowhere."""
     t = (text or "").lower()
-    if "daily" in t and ("allowance" in t or "limit" in t or "quota" in t):
+    # "daily" right before the word, so a validation error that merely holds both words (a
+    # "limit" argument on a daily report list) is never read as the allowance being used up.
+    if _QUOTA_WORDS.search(t):
         return "quota"
     if "429" in t or "rate limit" in t or "rate-limit" in t or "too many requests" in t:
         return "rate"
@@ -498,7 +512,8 @@ def _post(token: str, body: Dict[str, Any]):
                "Accept": "application/json, text/event-stream"}
     if _SESSION.get("id"):
         headers["Mcp-Session-Id"] = str(_SESSION["id"])
-        headers["MCP-Protocol-Version"] = PROTOCOL_VERSION
+    if _SESSION.get("version"):
+        headers["MCP-Protocol-Version"] = str(_SESSION["version"])
     try:
         with _http() as http:
             resp = http.post(MCP_URL, json=body, headers=headers)
@@ -542,9 +557,15 @@ def _rpc(token: str, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _open_session(token: str) -> None:
-    _SESSION["id"] = None
-    _rpc(token, "initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
-                               "clientInfo": {"name": CLIENT_NAME, "version": "1"}})
+    """initialize, then notifications/initialized. Sessions are optional in MCP: a server that
+    hands back no session id is still initialized once, not before every call. Every request after
+    initialize names the protocol version the server agreed to (ours when its answer is odd)."""
+    _SESSION.update(id=None, ready=False, version=None)
+    result = _rpc(token, "initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
+                                        "clientInfo": {"name": CLIENT_NAME, "version": "1"}})
+    agreed = result.get("protocolVersion")
+    _SESSION["version"] = agreed if isinstance(agreed, str) and _VERSION_SHAPE.fullmatch(agreed) \
+        else PROTOCOL_VERSION
     _post(token, {"jsonrpc": "2.0", "method": "notifications/initialized"})
     _SESSION["ready"] = True
 
@@ -589,7 +610,7 @@ def call_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Any:
         while True:   # bounded: at most one renewal and one new session, then it raises
             token = access_token()
             try:
-                if not _SESSION.get("ready") or not _SESSION.get("id"):
+                if not _SESSION.get("ready"):
                     _open_session(token)
                 _CALLS["n"] += 1
                 result = _rpc(token, "tools/call", {"name": name, "arguments": dict(arguments or {})})
@@ -620,7 +641,8 @@ def list_all(name: str, arguments: Optional[Dict[str, Any]] = None, *,
     """Every item of a paged tool's answer, page after page (limit _PAGE_SIZE, offset paging),
     never in parallel, at most _PAGE_CAP pages. With `stop_at_calls`, no page is asked for once
     calls_made() has reached it; with `whole`, reaching _PAGE_CAP raises too. Either raises
-    raken.ListingTooLong rather than answer with part of the listing."""
+    raken.ListingTooLong rather than answer with part of the listing. With `whole`, a last page
+    whose totalElements is more than was read raises raken.RakenError (raken.ends_short)."""
     items: List[Dict[str, Any]] = []
     offset = 0
     for _ in range(_PAGE_CAP):
@@ -631,6 +653,9 @@ def list_all(name: str, arguments: Optional[Dict[str, Any]] = None, *,
         got, nxt = raken.read_page(body, offset)
         items.extend(got)
         if nxt is None:
+            if whole and raken.ends_short(body, len(items)):
+                log.warning("raken mcp: a listing ended short of its total")
+                raise raken.RakenError(raken.UNREACHABLE_MESSAGE)
             return items
         offset = nxt
     log.warning("raken mcp: a listing stopped after %d pages", _PAGE_CAP)
@@ -644,4 +669,4 @@ def reset_for_tests() -> None:
     _ACCESS["token"], _ACCESS["until"] = None, 0.0
     _LAST_CALL["at"] = float("-inf")
     _CALLS["n"] = 0
-    _SESSION.update(id=None, ready=False)
+    _SESSION.update(id=None, ready=False, version=None)

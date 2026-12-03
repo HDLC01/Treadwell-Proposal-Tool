@@ -40,7 +40,8 @@ with CALL_PAUSE_S between them; a 429 waits BACKOFF_S[i] and is retried at most 
 fails with a plain RakenError. A 429 that says the daily quota is used up is not retried at all.
 Nothing loops: paging stops at _PAGE_CAP pages. A caller that must have every page (whole=True) or
 may only spend so many calls (stop_at_calls, against calls_made()) gets ListingTooLong instead of
-part of a listing.
+part of a listing; one whose last page names a totalElements larger than what was read gets
+RakenError(UNREACHABLE_MESSAGE), since paging trusts nextOffset alone otherwise.
 
 SECRETS. The client id, client secret, redirect address and key come only from the environment
 (RAKEN_CLIENT_ID, RAKEN_CLIENT_SECRET, RAKEN_REDIRECT_URI, RAKEN_TOKEN_KEY). No token, code, secret,
@@ -538,7 +539,8 @@ def list_all(path: str, params: Optional[Dict[str, Any]] = None, *,
     page after page, never in parallel, at most _PAGE_CAP pages. With `stop_at_calls`, no page is
     asked for once calls_made() has reached it (a page's own 429 retries can still pass it by at
     most len(BACKOFF_S) + 1); with `whole`, reaching _PAGE_CAP raises too. Either raises
-    ListingTooLong rather than answer with part of the listing."""
+    ListingTooLong rather than answer with part of the listing. With `whole`, a last page whose
+    totalElements is more than was read raises RakenError(UNREACHABLE_MESSAGE) (#876)."""
     items: List[Dict[str, Any]] = []
     offset = 0
     for _ in range(_PAGE_CAP):
@@ -549,12 +551,24 @@ def list_all(path: str, params: Optional[Dict[str, Any]] = None, *,
         got, nxt = read_page(body, offset)
         items.extend(got)
         if nxt is None:
+            if whole and ends_short(body, len(items)):
+                log.warning("raken: GET %s ended short of its total", _path_name(path))
+                raise RakenError(UNREACHABLE_MESSAGE)
             return items
         offset = nxt
     log.warning("raken: GET %s stopped after %d pages", _path_name(path), _PAGE_CAP)
     if whole:
         raise ListingTooLong()
     return items
+
+
+def _whole_number(v: Any) -> Optional[int]:
+    """A count or offset from Raken's envelope: an int, or a string of ASCII digits (Raken's docs
+    show nextOffset as "10"). "²".isdigit() is True but int("²") raises, hence isascii()."""
+    if isinstance(v, str):
+        text = v.strip()
+        v = int(text) if text.isascii() and text.isdigit() else None
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
 
 
 def read_page(body: Any, offset: int) -> Tuple[List[Dict[str, Any]], Optional[int]]:
@@ -564,15 +578,18 @@ def read_page(body: Any, offset: int) -> Tuple[List[Dict[str, Any]], Optional[in
     coll = body.get("collection") if isinstance(body, dict) else None
     items = [x for x in (coll if isinstance(coll, list) else []) if isinstance(x, dict)]
     page = body.get("page") if isinstance(body, dict) else None
-    nxt = page.get("nextOffset") if isinstance(page, dict) else None
-    # Raken's docs show nextOffset as a string ("nextOffset": "10"); a number is taken too.
-    # ASCII digits only: "²".isdigit() is True but int("²") raises.
-    if isinstance(nxt, str):
-        text = nxt.strip()
-        nxt = int(text) if text.isascii() and text.isdigit() else None
-    if isinstance(nxt, bool) or not isinstance(nxt, int) or nxt <= offset:
+    nxt = _whole_number(page.get("nextOffset") if isinstance(page, dict) else None)
+    if nxt is None or nxt <= offset:
         return items, None
     return items, nxt
+
+
+def ends_short(body: Any, count: int) -> bool:
+    """True when a listing's last page says it holds more records (page.totalElements) than the
+    `count` read: the paging stopped early, so the listing is partial. No total, no claim."""
+    page = body.get("page") if isinstance(body, dict) else None
+    total = _whole_number(page.get("totalElements") if isinstance(page, dict) else None)
+    return total is not None and count < total
 
 
 # ─── status, for the Connect Raken control ────────────────────────────────────

@@ -36,8 +36,11 @@ Raken again (plan_vs_actual.refresh), since the daily allowance is the whole com
   two listings can be read through Raken's MCP instead (backend/raken_mcp.py: its own sign-in, the
   read tools list_projects and list_time_cards with the same arguments, one call at a time, a
   rate-limit or daily-allowance answer stopping the refresh at once). The Public API is asked first
-  whenever it is signed in; when it refuses (not turned on, or its sign-in expired) and the MCP is
-  signed in, the MCP is read, and the kept read says which ("source", shown on the page).
+  whenever it is signed in; when it gives no answer (not turned on, its sign-in expired, unreachable
+  or an error, but never a 429: the limits are the company's) and the MCP is signed in, the MCP is
+  read, and the kept read says which ("source", on the admin's Connect Raken line). When Raken
+  last said the Public API is not turned on ("public_api_off"), an expired MCP sign-in shows as
+  expired on everyone's page, since nothing else can be read.
   The paging envelope is {"page": {..., "nextOffset": "10"}, "collection": [...]}; the docs' example
   gives nextOffset as a STRING. These field names come from the docs and their example responses;
   they are NOT yet checked against a live response, because Raken has not turned its Public API on
@@ -312,7 +315,9 @@ def _central_stamp() -> str:
 
 
 def load() -> Dict[str, Any]:
-    """{"result": {...} or None, "failure": {...} or None}: memory first, else the file."""
+    """{"result": {...} or None, "failure": {...} or None, "public_api_off": bool}: memory first,
+    else the file. public_api_off: the last time the Public API was asked, Raken answered that it
+    is not turned on (#876), so the MCP is what is read."""
     with _LOCK:
         if _MEMO["loaded"]:
             return dict(_MEMO["store"])
@@ -324,7 +329,8 @@ def load() -> Dict[str, Any]:
         log.warning("raken actuals: the kept result is unreadable (%s)", type(exc).__name__)
         data = {}
     store = {"result": data.get("result") if isinstance(data, dict) else None,
-             "failure": data.get("failure") if isinstance(data, dict) else None}
+             "failure": data.get("failure") if isinstance(data, dict) else None,
+             "public_api_off": isinstance(data, dict) and data.get("public_api_off") is True}
     if not isinstance(store["result"], dict):
         store["result"] = None
     if not isinstance(store["failure"], dict):
@@ -353,17 +359,20 @@ def read_and_keep(first: _dt.date, last: _dt.date) -> bool:
     raises.
 
     The source (#876): the Public API when it is signed in and answers; Raken's MCP when the Public
-    API is not signed in, or refuses (not turned on, or its sign-in expired) and the MCP is signed
-    in."""
+    API is not signed in, or gives no answer (not turned on, its sign-in expired, unreachable or an
+    error; never a 429) and the MCP is signed in."""
     before = {SOURCE_PUBLIC_API: raken.calls_made(), SOURCE_MCP: raken_mcp.calls_made()}
     store = load()
     source = SOURCE_PUBLIC_API
     try:
-        source, projects, stop_at = _projects_from_first_source()
+        source, projects, stop_at = _projects_from_first_source(store)
         days = read_time_cards(first, last, stop_at, source)
     except raken.SignInExpired:
         # raken.py has marked the stored sign-in expired; the page reads that from the file, so no
         # failure is recorded here (it would outlive a new Connect Raken). The last numbers stay.
+        # What the Public API answered is kept, so connection() knows which sign-in is in use.
+        if bool(store.get("public_api_off")) != bool(load().get("public_api_off")):
+            _save(dict(store, public_api_off=bool(store.get("public_api_off"))))
         log.warning("raken actuals: refresh stopped, the sign-in has expired")
         return False
     except raken.NotProvisioned:
@@ -388,7 +397,8 @@ def read_and_keep(first: _dt.date, last: _dt.date) -> bool:
     result = {"as_of": _central_stamp(), "read_from": first.isoformat(),
               "through": last.isoformat(), "projects": projects, "days": days,
               "source": source}
-    _save({"result": result, "failure": None})
+    _save({"result": result, "failure": None,
+           "public_api_off": bool(store.get("public_api_off"))})
     # Counts of pieces and calls only: nothing derived from the response is logged.
     log.info("raken actuals: refresh through %s read %d pieces in %d calls",
              "the MCP" if source == SOURCE_MCP else "the Public API",
@@ -408,16 +418,31 @@ def _mcp_signed_in() -> bool:
     return raken_mcp.is_configured() and raken_mcp.signin_state() == raken_mcp.STATE_CONNECTED
 
 
-def _projects_from_first_source() -> Tuple[str, List[Dict[str, Any]], int]:
+def _no_answer(exc: raken.RakenError) -> bool:
+    """The Public API gave no answer to read: Raken has not turned it on, its sign-in expired, or
+    it could not be reached or answered with an error. Never a 429 (the rate limit and the daily
+    quota are the whole company's, so the MCP must not be asked instead) nor a listing too long."""
+    if isinstance(exc, (raken.NotProvisioned, raken.SignInExpired)):
+        return True
+    return (not isinstance(exc, raken.ListingTooLong) and exc.status != 429
+            and exc.message == raken.UNREACHABLE_MESSAGE)
+
+
+def _projects_from_first_source(store: Dict[str, Any]) -> Tuple[str, List[Dict[str, Any]], int]:
     """(the source, its Raken projects, the call count its refresh stops at). The Public API first
-    when it is signed in; when it refuses because Raken has not turned it on, or its own sign-in
-    has expired, the MCP is read instead if it is signed in. Otherwise the refusal stands."""
+    when it is signed in; when it gives no answer (_no_answer), the MCP is read instead if it is
+    signed in. Otherwise the refusal stands. Notes in `store["public_api_off"]` whether Raken
+    answered that its Public API is not turned on, for connection()."""
     if _public_signed_in() or not _mcp_signed_in():
         stop_at = raken.calls_made() + CALL_CAP
         try:
-            return SOURCE_PUBLIC_API, read_projects(stop_at, SOURCE_PUBLIC_API), stop_at
-        except (raken.NotProvisioned, raken.SignInExpired):
-            if not _mcp_signed_in():
+            projects = read_projects(stop_at, SOURCE_PUBLIC_API)
+            store["public_api_off"] = False
+            return SOURCE_PUBLIC_API, projects, stop_at
+        except raken.RakenError as exc:
+            if isinstance(exc, raken.NotProvisioned):
+                store["public_api_off"] = True
+            if not _no_answer(exc) or not _mcp_signed_in():
                 raise
             log.info("raken actuals: the Public API did not answer; reading through Raken's MCP")
     stop_at = raken_mcp.calls_made() + CALL_CAP
@@ -451,7 +476,8 @@ def last_read() -> Optional[Dict[str, Any]]:
 
 def _fail(store: Dict[str, Any], state: str, message: str) -> None:
     _save({"result": store.get("result"),
-           "failure": {"state": state, "message": message, "at": _central_stamp()}})
+           "failure": {"state": state, "message": message, "at": _central_stamp()},
+           "public_api_off": bool(store.get("public_api_off"))})
 
 
 def reset_for_tests() -> None:
@@ -464,9 +490,13 @@ def reset_for_tests() -> None:
 def connection() -> Tuple[str, Optional[str]]:
     """(state, message) of the sign-ins, from the server's own files: never a call to Raken.
     Connected when either the Public API or the MCP (#876) is signed in; else expired when either
-    sign-in has expired; else not connected (or not set up, when neither can be)."""
+    sign-in has expired; else not connected (or not set up, when neither can be). One exception:
+    when Raken last answered that the Public API is not turned on, the MCP is what is read, so an
+    expired MCP sign-in is expired for everyone, however signed in the Public API is."""
     public = raken.signin_state() if raken.is_configured() else None
     mcp = raken_mcp.signin_state() if raken_mcp.is_configured() else None
+    if mcp == STATE_EXPIRED and public == STATE_CONNECTED and load().get("public_api_off"):
+        return STATE_EXPIRED, raken.EXPIRED_MESSAGE
     if STATE_CONNECTED in (public, mcp):
         return STATE_CONNECTED, None
     if STATE_EXPIRED in (public, mcp):
