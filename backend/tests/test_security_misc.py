@@ -88,7 +88,7 @@ def test_upload_failure_message_is_generic(monkeypatch):
     def boom():
         raise RuntimeError(secret_detail)
 
-    monkeypatch.setattr(dropbox_client, "_build_client", boom)
+    monkeypatch.setattr(dropbox_client, "build_client", boom)
     out = dropbox_client.upload_project_files(
         project_name="X", xlsx_bytes=b"", docx_bytes=b"")
     assert out["configured"] is False

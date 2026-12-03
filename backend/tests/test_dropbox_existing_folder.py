@@ -290,7 +290,7 @@ def test_commercial_listing_descends_into_the_star_folder_not_the_sync_twin(monk
     is the only way Kyle's folders are reachable; descending into the twin would
     file into a ghost."""
     dbx = _commercial_dbx()
-    monkeypatch.setattr(dc, "_build_client", lambda: dbx)
+    monkeypatch.setattr(dc, "build_client", lambda: dbx)
     got = dc.list_project_folders(COMMERCIAL, include_owner_subfolders=True)
 
     by_path = {f["path"]: f for f in got}
@@ -305,7 +305,7 @@ def test_commercial_listing_descends_into_the_star_folder_not_the_sync_twin(monk
 
 def test_listing_does_not_descend_unless_asked(monkeypatch):
     dbx = _commercial_dbx()
-    monkeypatch.setattr(dc, "_build_client", lambda: dbx)
+    monkeypatch.setattr(dc, "build_client", lambda: dbx)
     got = dc.list_project_folders(COMMERCIAL)
     assert [f["name"] for f in got] == ["*Kyle", "_Kyle", "*RJ"]
     assert not any(c[0] == "list_folder" and c[1] != COMMERCIAL for c in dbx.calls)
@@ -313,7 +313,7 @@ def test_listing_does_not_descend_unless_asked(monkeypatch):
 
 def test_listing_is_cached_per_base_path_and_flag(monkeypatch):
     dbx = _commercial_dbx()
-    monkeypatch.setattr(dc, "_build_client", lambda: dbx)
+    monkeypatch.setattr(dc, "build_client", lambda: dbx)
     dc.list_project_folders(COMMERCIAL, include_owner_subfolders=True)
     n = len(dbx.calls)
     dc.list_project_folders(COMMERCIAL, include_owner_subfolders=True)
@@ -487,7 +487,7 @@ def test_existing_folder_path_wins_over_base_path(monkeypatch):
         seen.update(kw)
         return {"configured": True, "existing": True}
 
-    monkeypatch.setattr(dc, "_build_client", lambda: FakeDbx())
+    monkeypatch.setattr(dc, "build_client", lambda: FakeDbx())
     monkeypatch.setattr(dc, "_file_into_existing_folder", spy)
     monkeypatch.setattr(dc, "_file_into_bid_template",
                         lambda *a, **k: pytest.fail("created a folder anyway"))

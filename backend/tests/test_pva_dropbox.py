@@ -13,9 +13,10 @@ Kyle's template file directly. The claims that cost something when they are wron
     person's "*" folder or one without a date prefix, never in a "_" twin; the NEWEST estimate
     workbook in it is read, never a proposal, a takeoff or an Excel lock file;
   * the man-hours come from the job's own Work type's sheet (Epoxy F73, Polish F67, Seal F67 on
-    "Seal" or "Seal (+Jnts)", Gyp G72, the first Gyp sheet with a figure); a workbook without that
-    cell, or with no number in it, is skipped with a plain sentence, and the next newest is read,
-    the newest's sentence still shown beside the figure;
+    "Seal" or "Seal (+Jnts)", Gyp G72 on one of five), of Seal's and Gyp's the one the job's square
+    feet were typed on, never another's sample figure; a workbook without that cell, or with no
+    number in it, is skipped with a plain sentence, and the next newest is read, the newest's
+    sentence still shown beside the figure;
   * the file name travels with the Budgeted hours; strong, unsure and confirmed behave as for an
     estimate in the tool (a suggestion until an admin says Yes or picks, a Yes kept after a
     restart, and never lost to a name match, even with Dropbox not to be had);
@@ -26,8 +27,10 @@ Kyle's template file directly. The claims that cost something when they are wron
   * one folder is never two jobs' budget; a folder that gives no figure never hides the next
     closest; a copy is never read, nor the blank template while nothing is typed into it (whatever
     its name), but the template file a job was typed into is; a confirmed folder wins after a
-    restart too, before Dropbox is read again;
-  * a folder that can never be the job's is never read, nor more than a few folders a job;
+    restart too, before Dropbox is read again, and while part of the Estimating tree cannot be
+    listed; one gone from Estimating is said to be;
+  * a folder that can never be the job's is never read (by the picker either, until searched
+    for), nor more than a few folders a job;
     forty jobs against eight hundred folders are scored once per tree read; the cells read are
     the estimate page's;
   * no name, figure or file name reaches the log.
@@ -40,7 +43,6 @@ import io
 import logging
 import re
 import threading
-import time
 from pathlib import Path
 
 import openpyxl
@@ -89,6 +91,7 @@ class FakeDropbox:
         self.files = {}         # path -> (bytes, client_modified)
         self.calls = []
         self.fail = False
+        self.fail_paths = set()  # folders whose listing fails (one person's folder, say)
         self.gate = None        # a threading.Event every call waits on, when set up
         self._n = 0
 
@@ -101,6 +104,12 @@ class FakeDropbox:
     def file(self, path, data, modified):
         self.folder(path.rsplit("/", 1)[0])
         self.files[path] = (data, modified)
+
+    def remove(self, path):
+        """A folder and everything in it, gone (moved out of Estimating, say)."""
+        inside = path.lower() + "/"
+        self.folders = {p for p in self.folders if p != path and not p.lower().startswith(inside)}
+        self.files = {p: v for p, v in self.files.items() if not p.lower().startswith(inside)}
 
     def _id(self, path):
         return "id:" + format(abs(hash(path.lower())) % 10 ** 12, "012d")
@@ -128,6 +137,8 @@ class FakeDropbox:
 
     def files_list_folder(self, path, recursive=False, **_kw):
         self._enter("files_list_folder")
+        if path in self.fail_paths:
+            raise ConnectionError("this folder could not be listed (made up)")
         base = path.rstrip("/")
         found = sorted(p for p in (self.folders | set(self.files))
                        if p.lower().startswith(base.lower() + "/")
@@ -408,21 +419,63 @@ def test_the_picker_offers_dropbox_workbooks_with_their_file_names(
     assert b["how"] == "confirmed" and b["budgeted_hours"] == 30
 
 
-@pytest.mark.parametrize("sheets, hours", [
-    ({"Seal (+Jnts)": {"F67": 33, "G67": LABEL}}, 33),
-    ({"Seal": {"F67": 0, "G67": LABEL}, "Seal (+Jnts)": {"F67": 41, "G67": LABEL}}, 41),
-    ({"Seal": {"F67": 18, "G67": LABEL}, "Seal (+Jnts)": {"F67": 41, "G67": LABEL}}, 18),
-], ids=["joints-sheet-only", "joints-sheet-filled", "first-sheet-filled"])
-def test_a_sealer_estimate_is_read_on_either_of_the_templates_seal_sheets(
-        client, google, dbx, as_admin, sheets, hours):  # noqa: F811
-    """Kyle's template has two Sealer sheets of one layout, "Seal" and "Seal (+Jnts)": an estimate
-    fills one, and its man-hours are those of the first, in the workbook's order, with a figure.
-    Through the picker, which is asked with the job's Work type (no calendar colour says Sealer)."""
-    dbx.file(KYLE + "/26.04.01 Sample Shop/$ estimate sheet - Sample Shop.xlsx", book(sheets),
+# Kyle's template's two Sealer sheets hold a figure with no job typed in: crew x days of its sample
+# crew, 12 man-hours on "Seal" and 28 on "Seal (+Jnts)" (as Excel saves them).
+SEAL_DEFAULTS = (("Seal", "F67", 12), ("Seal (+Jnts)", "F67", 28))
+SHOP_NAME = (("Epoxy", "B1", "Sample Shop"),)
+
+
+@pytest.mark.parametrize("typed, hours", [
+    (SEAL_DEFAULTS + SHOP_NAME + (("Seal (+Jnts)", "E18", 4200), ("Seal (+Jnts)", "F67", 52)), 52),
+    # Typed on "Seal": "Seal (+Jnts)" mirrors its square feet (='Seal'!E18), so both are priced,
+    # and the first in the workbook's order is read.
+    (SHOP_NAME + (("Seal", "E18", 4200), ("Seal", "F67", 36),
+                  ("Seal (+Jnts)", "E18", 4200), ("Seal (+Jnts)", "F67", 52)), 36),
+], ids=["job-on-the-joints-sheet", "job-on-the-seal-sheet"])
+def test_a_sealer_estimate_is_read_on_the_seal_sheet_the_job_was_priced_on(
+        client, google, dbx, as_admin, typed, hours):  # noqa: F811
+    """Kyle's template has two Sealer sheets of one layout, "Seal" and "Seal (+Jnts)", each with a
+    figure before any job is typed in: the man-hours are those of the sheet the job's square feet
+    were typed on, never the other's sample figure. Through the picker, which is asked with the
+    job's Work type (no calendar colour says Sealer)."""
+    dbx.file(KYLE + "/26.04.01 Sample Shop/$ estimate sheet - 5.7.xlsx", typed_template(*typed),
              day(4, 1))
     got = pick(client, {"name": "Example Depot", "work_type": "Sealer", "q": "shop"})
-    assert [(e["file"], e["man_hours"]) for e in got] == [
-        ("$ estimate sheet - Sample Shop.xlsx", hours)]
+    assert [(e["file"], e["man_hours"]) for e in got] == [("$ estimate sheet - 5.7.xlsx", hours)]
+
+
+def test_the_seal_sheets_sample_figures_alone_are_not_an_estimate(client, google, dbx, as_admin):  # noqa: F811
+    """The template with only its sample Seal figures (12 and 28) is the blank template: the picker
+    offers nothing from it."""
+    dbx.file(KYLE + "/26.04.01 Sample Shop/$ estimate sheet - 5.7.xlsx",
+             typed_template(*SEAL_DEFAULTS), day(4, 1))
+    assert settled(client, {"name": "Example Depot", "work_type": "Sealer", "q": "shop"}) == []
+    assert dbx.downloads() == 1
+
+
+def test_a_gyp_estimate_is_read_on_the_gyp_sheet_its_square_feet_are_on(client, google, dbx):  # noqa: F811
+    """Five Gyp sheets of one layout: the man-hours are those of the sheet the job's square feet
+    were typed on, never an earlier sheet's figure."""
+    google.events = [mob_for("w", "26.520, Example Lofts (4) (Lee)")]
+    google.events[0]["colorId"] = "10"
+    dbx.file(GYP + "/26.08.14 Example Lofts/$ estimate sheet - Example Lofts.xlsx",
+             book({'Gyp (USG 1-8")': {"G72": 40, "H72": LABEL},
+                   "Gyp (FR)": {"G9": 5200, "G72": 64, "H72": LABEL}}), day(8, 14))
+    b = by_key(look(client))["job:26.520"]["budget"]
+    assert (b["state"], b["budgeted_hours"]) == ("found", 64)
+
+
+def test_the_picker_reads_no_folder_too_far_from_the_job_unless_searched_for(
+        client, google, dbx, as_admin):  # noqa: F811
+    """Opened with no search, the picker looks only into folders close enough to be suggested;
+    a far folder is read once the admin searches for it."""
+    dbx.file(KYLE + "/26.04.01 Sample Shop/$ estimate sheet - Sample Shop.xlsx", epoxy(30), day(4, 1))
+    params = {"name": "Example Depot", "work_type": "Epoxy"}
+    assert pva_budget.score("Example Depot", "Sample Shop") < pva_budget.SUGGEST_SCORE
+    assert settled(client, params) == []
+    assert dbx.downloads() == 0
+    got = pick(client, dict(params, q="shop"))
+    assert [(e["name"], e["man_hours"]) for e in got] == [("Sample Shop", 30)]
 
 
 # ── the tool first, Dropbox only read, cheap, and never in the way ────────────
@@ -464,10 +517,11 @@ def test_the_page_never_waits_for_a_slow_dropbox(client, google, dbx):  # noqa: 
     google.events = [JOB]
     dbx.file(CLINIC + "/$ estimate sheet - Example Clinic.xlsx", epoxy(412), day(6, 20))
     dbx.gate = threading.Event()
-    started = time.monotonic()
     b = by_key(get(client))["job:26.501"]["budget"]
     b = by_key(get(client))["job:26.501"]["budget"]
-    assert time.monotonic() - started < 5 and b["state"] == "none"
+    assert b["state"] == "none"
+    assert not dbx.gate.is_set() and not pva_dropbox.wait_idle(0.05), \
+        "both GETs answered while the Dropbox read still waits at the gate"
     dbx.gate.set()
     assert pva_dropbox.wait_idle(10)
     assert by_key(get(client))["job:26.501"]["budget"]["budgeted_hours"] == 412
@@ -591,7 +645,7 @@ def test_a_folder_holding_only_the_blank_template_has_no_estimate(client, google
 
 @pytest.mark.parametrize("color, typed, hours", [
     ("11", (("Epoxy", "B1", "Example Clinic"), ("Epoxy", "F73", 120)), 120),
-    ("10", (('Gyp (USG 1-8")', "G9", 5200), ("Gyp (FR)", "G72", 64)), 64),
+    ("10", (("Gyp (FR)", "G9", 5200), ("Gyp (FR)", "G72", 64)), 64),
 ], ids=["epoxy-as-many-hours-as-the-template", "gyp-square-feet-only"])
 def test_the_template_file_a_job_was_typed_into_is_read(client, google, dbx, color, typed, hours):  # noqa: F811
     """Kyle (2026-08-19): in a folder copied from the bid template, the "$ estimate sheet - 5.7.xlsx"
@@ -615,6 +669,15 @@ def pick(client, params):  # noqa: F811
             return [e for e in got if e.get("file")]
         assert pva_dropbox.wait_idle(10)
     raise AssertionError("the picker never listed the Dropbox workbook")
+
+
+def settled(client, params):  # noqa: F811
+    """The picker's list once every Dropbox read it asked for, and the ones they lead to, are
+    done."""
+    for _ in range(3):
+        got = client.get(PICK, params=params).json()["estimates"]
+        assert pva_dropbox.wait_idle(10)
+    return got
 
 
 def test_a_confirmed_dropbox_folder_wins_even_before_dropbox_is_read_after_a_restart(
@@ -664,6 +727,54 @@ def test_a_confirmed_dropbox_folder_never_loses_to_a_name_match_when_dropbox_is_
     assert b["estimates"] == [] and b["suggestion"] is None
 
 
+RJ_SHOP = RJ + "/Sample Shop"
+
+
+def _confirm_rjs_shop(client, drafts):  # noqa: F811
+    """A job whose name matches an estimate in the tool, for which an admin picked a workbook in
+    RJ's folder instead."""
+    drafts.rows = [estimate("d-1", "Example Depot", "", 50)]
+    assert by_key(look(client))["job:26.502"]["budget"]["budgeted_hours"] == 50
+    shop = pick(client, {"name": "Example Depot", "work_type": "Epoxy", "q": "shop"})[0]
+    assert client.post(LINK, json={"key": "job:26.502", "draft_id": shop["id"]}).status_code == 200
+
+
+def test_a_confirmed_folder_never_loses_to_a_name_match_while_part_of_estimating_is_unlisted(
+        client, google, drafts, dbx, as_admin, monkeypatch):  # noqa: F811
+    """After a restart RJ's folder cannot be listed: the confirmed folder in it is not gone, only
+    not seen, so the job has no estimate found (confirmed), never the name match in the tool; the
+    tree is listed again after the wait a failure costs, and the folder's figure shows."""
+    google.events = [mob_for("k", "26.502, Example Depot (2) (Lee)")]
+    dbx.file(RJ_SHOP + "/$ estimate sheet - Sample Shop.xlsx", epoxy(30), day(4, 1))
+    _confirm_rjs_shop(client, drafts)
+    pva_budget.reset_for_tests()
+    pva_dropbox.reset_for_tests()
+    dbx.fail_paths.add(RJ)
+    b = by_key(look(client))["job:26.502"]["budget"]
+    assert (b["state"], b["how"], b["budgeted_hours"]) == ("none", "confirmed", None)
+    assert b["suggestion"] is None
+    dbx.fail_paths.clear()
+    monkeypatch.setattr(pva_dropbox, "FAIL_BACKOFF_S", 0)
+    b = by_key(look(client))["job:26.502"]["budget"]
+    b = by_key(look(client))["job:26.502"]["budget"]
+    assert (b["how"], b["budgeted_hours"]) == ("confirmed", 30)
+
+
+def test_a_confirmed_folder_gone_from_estimating_is_said_to_be(
+        client, google, drafts, dbx, as_admin):  # noqa: F811
+    """The folder an admin picked is no longer in Estimating (every part of it listed): the rules
+    find the job's budget again, and the page says why the confirmed one is not used."""
+    google.events = [mob_for("k", "26.502, Example Depot (2) (Lee)")]
+    dbx.file(RJ_SHOP + "/$ estimate sheet - Sample Shop.xlsx", epoxy(30), day(4, 1))
+    _confirm_rjs_shop(client, drafts)
+    dbx.remove(RJ_SHOP)
+    pva_budget.reset_for_tests()
+    pva_dropbox.reset_for_tests()
+    b = by_key(look(client))["job:26.502"]["budget"]
+    assert (b["state"], b["how"], b["budgeted_hours"]) == ("found", "name", 50)
+    assert b["skipped"] == "The confirmed Dropbox folder is no longer in Estimating."
+
+
 def test_a_dropbox_that_cannot_be_reached_is_not_tried_on_every_look(
         client, google, dbx, monkeypatch):  # noqa: F811
     """A token that will not refresh: Dropbox is tried once, then left alone for a while, and the
@@ -686,7 +797,8 @@ def test_forty_jobs_against_eight_hundred_folders_are_scored_once_per_tree_read(
         client, google, dbx, monkeypatch):  # noqa: F811
     """The box is one slow CPU: a job's name is scored against the folders once per tree read, so
     once Dropbox is read, a GET of forty jobs with no estimate in the tool, against eight hundred
-    project folders, scores no name again. Counted, never timed (a busy CI shard is slow)."""
+    project folders, scores no name again. Counted, never timed (a busy CI shard is slow): with no
+    estimate in the tool, every name compared is a job's against a folder's."""
     google.events = [mob_for("m%d" % i, "26.%03d, Sample Works %d (3) (Lee)" % (700 + i, i))
                      for i in range(40)]
     for i in range(800):
@@ -701,7 +813,7 @@ def test_forty_jobs_against_eight_hundred_folders_are_scored_once_per_tree_read(
 
     monkeypatch.setattr(pva_budget, "_score_words", counted)
     look(client)
-    assert 0 < len(scored) <= 40 * 800, "each name against each folder, once"
+    assert len(scored) == 40 * 800, "each job's name against each folder's, once"
     scored.clear()
     get(client)
     assert scored == [], "a GET once the tree is read scores nothing again"
@@ -767,13 +879,18 @@ def test_the_job_cells_are_estimate_writers_and_blank_in_the_template():
     import estimate_writer as ew
     named = set(ew.EPOXY_CELL_MAP) | set(ew.POLISH_CELL_MAP) | set(ew.GYP_CELL_MAP) | set(
         ew.GYP_SF_MAP)
-    assert pva_dropbox._JOB_FIELDS <= named, sorted(pva_dropbox._JOB_FIELDS - named)
+    cells = pva_dropbox.job_cells()
+    fields = set().union(*cells.values())
+    assert fields <= named, sorted(fields - named)
+    assert cells["Seal"] == cells["Seal (+Jnts)"] == {"patch_material_sf": "E18",
+                                                      "floor_material_lf": "E19"}, \
+        "the Seal sheets are laid out as Polish: square and linear feet at E18 and E19"
     wb = openpyxl.load_workbook(TEMPLATE, read_only=True, data_only=True)
     try:
         assert pva_dropbox.is_untouched_template(wb)
-        cells = pva_dropbox._job_cells()
-        assert sum(len(at) for at in cells.values()) == 11 + 2 + 7 + 3 * len(ew.GYP_SHEETS), \
-            "Epoxy's eleven, Polish's two, the base Gyp sheet's seven, every Gyp sheet's three"
+        assert sum(len(at) for at in cells.values()) == 11 + 2 + 2 * 2 + 7 + 3 * len(
+            ew.GYP_SHEETS), ("Epoxy's eleven, Polish's two, each Seal sheet's two, the base Gyp"
+                             " sheet's seven, every Gyp sheet's three")
     finally:
         wb.close()
     got = pva_dropbox.read_figures(TEMPLATE.read_bytes())

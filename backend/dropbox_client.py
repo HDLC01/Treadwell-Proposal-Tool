@@ -27,7 +27,7 @@ log = logging.getLogger("proposal_tool.dropbox_client")
 
 # Treadwell's Estimating category folders (the "To Dropbox" step-5 destinations).
 # Paths are within the Team root namespace (the client rebinds to it in
-# _build_client) and were verified against the live Dropbox via a read-only
+# build_client) and were verified against the live Dropbox via a read-only
 # files_list_folder — including the `$` prefixes and spacing. Commercial files
 # into the CATEGORY folder itself (Hanz 2026-07-14: not into the per-person
 # `*Kyle` sub-folder).
@@ -128,10 +128,10 @@ def list_estimating_folders() -> dict[str, Any]:
     if _FOLDER_CACHE["data"] is not None and (now - _FOLDER_CACHE["at"]) < _FOLDER_TTL_S:
         return _FOLDER_CACHE["data"]
 
-    # _build_client() returns the client ALONE (see its other caller) — unpacking
+    # build_client() returns the client ALONE (see its other caller) — unpacking
     # it as a pair raised "cannot unpack non-iterable Dropbox object" live.
     from dropbox.files import FolderMetadata
-    dbx = _build_client()
+    dbx = build_client()
 
     def _subfolders(path: str) -> list[str]:
         out = []
@@ -227,9 +227,9 @@ def list_project_folders(base_path: str, *,
     if hit and (now - hit["at"]) < _PROJECT_FOLDER_TTL_S:
         return hit["data"]
 
-    # _build_client() returns the client ALONE (see list_estimating_folders).
+    # build_client() returns the client ALONE (see list_estimating_folders).
     from dropbox.files import FolderMetadata
-    dbx = _build_client()
+    dbx = build_client()
 
     def _child_folders(path: str) -> list[str]:
         out: list[str] = []
@@ -410,7 +410,7 @@ class DropboxNotConfigured(RuntimeError):
     """Raised when DROPBOX_ACCESS_TOKEN isn't set."""
 
 
-def _is_configured() -> bool:
+def is_configured() -> bool:
     """Either a long-lived access token (legacy) OR the refresh-token
     triple (App Key + App Secret + Refresh Token, modern) counts as
     configured."""
@@ -423,7 +423,7 @@ def _is_configured() -> bool:
     )
 
 
-def _build_client():
+def build_client():
     """Construct a `dropbox.Dropbox` from whichever env-var combo is set,
     rebound to the team-root namespace so folder writes land in
     *Treadwell Dropbox*, not the signed-in user's personal namespace.
@@ -946,7 +946,7 @@ def upload_project_files(
         { "configured": False, "error": "..." }
     The caller falls back to direct-download mode in that case.
     """
-    if not _is_configured():
+    if not is_configured():
         return {
             "configured": False,
             "error": "DROPBOX_ACCESS_TOKEN not set; files available as direct downloads only.",
@@ -960,7 +960,7 @@ def upload_project_files(
 
         # Pick the right auth flow — refresh-token if all 3 vars are set,
         # otherwise fall back to the legacy single-token constructor.
-        dbx = _build_client()
+        dbx = build_client()
 
         # Kyle's own folder, chosen in the picker (or the one we filed into last
         # time) — file into it and create nothing. Checked BEFORE base_path so a

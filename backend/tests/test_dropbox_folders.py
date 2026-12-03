@@ -63,8 +63,8 @@ def test_owner_folder_falls_back_to_the_constants(monkeypatch):
 
 
 def test_listing_calls_the_client_the_way_the_rest_of_the_module_does(monkeypatch):
-    """Regression: this called `dbx, FolderMetadata = _build_client()`, but
-    _build_client returns the client ALONE — it blew up with "cannot unpack
+    """Regression: this called `dbx, FolderMetadata = build_client()`, but
+    build_client returns the client ALONE — it blew up with "cannot unpack
     non-iterable Dropbox object" the first time it hit real Dropbox. The existing
     tests only ever stubbed list_estimating_folders, so nothing exercised the call."""
     from dropbox.files import FolderMetadata      # real type: the filter is an isinstance check
@@ -82,7 +82,7 @@ def test_listing_calls_the_client_the_way_the_rest_of_the_module_does(monkeypatc
             return _Res(["$Gyp Estimates", "$Commercial Sales Estimates"] if path.endswith("Estimating")
                         else ["*Kyle", "*Hanz"])
 
-    monkeypatch.setattr(dropbox_client, "_build_client", lambda: _Client())
+    monkeypatch.setattr(dropbox_client, "build_client", lambda: _Client())
     dropbox_client._FOLDER_CACHE.update(at=0.0, data=None)      # bypass the TTL cache
     try:
         d = dropbox_client.list_estimating_folders()
@@ -106,7 +106,7 @@ def _stub_live(monkeypatch, cats, owners):
         def files_list_folder(self, path):
             return _Res(cats if path.endswith("Estimating") else owners)
 
-    monkeypatch.setattr(dropbox_client, "_build_client", lambda: _Client())
+    monkeypatch.setattr(dropbox_client, "build_client", lambda: _Client())
     dropbox_client._FOLDER_CACHE.update(at=0.0, data=None)
 
 
