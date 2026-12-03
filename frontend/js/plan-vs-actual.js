@@ -306,7 +306,7 @@
     const change = bc.change && isAdmin()
       ? ' · <button type="button" class="est-change" data-est-change="' + esc(p.key) + '">'
         + "Change</button>" : "";
-    const note = bc.note ? '<small class="why">' + esc(bc.note) + change + "</small>" : "";
+    const note = bc.note && !bc.quiet ? '<small class="why">' + esc(bc.note) + change + "</small>" : "";
     return "<b>" + esc(bc.projected) + "</b>" + figures + note;
   }
 

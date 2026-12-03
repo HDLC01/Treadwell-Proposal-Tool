@@ -171,12 +171,14 @@
        (.pd-pair / .pd-two, below), only sized here. A tile's status is its 3px LEFT border, the
        app's status channel; pressed reads like .seg/.tab selected (Oxblood text, no Signal Red),
        which keeps the red focus ring the only red. */
-    .sum { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 12px; }
+    /* align-items: the count tiles keep their own short height instead of stretching to the
+       Last week / Budget tiles beside them (Hanz, 2026-12-04: smaller). */
+    .sum { display:flex; flex-wrap:wrap; align-items:flex-start; gap:10px; margin:0 0 12px; }
     .sum-tile { flex:1 1 120px; display:flex; flex-direction:column; align-items:flex-start;
-      gap:2px; min-height:64px; padding:10px 12px; text-align:left; cursor:pointer;
+      gap:0; min-height:0; padding:6px 10px; text-align:left; cursor:pointer;
       background:var(--card); color:var(--ink); border:1px solid var(--line);
       border-left:3px solid var(--line); border-radius:12px; box-shadow:var(--shadow); font:inherit; }
-    .sum-tile b { font:600 22px/1.1 system-ui; font-variant-numeric:tabular-nums; }
+    .sum-tile b { font:600 20px/1.1 system-ui; font-variant-numeric:tabular-nums; }
     .sum-tile span { font:600 12px system-ui; color:var(--ink-v); }
     .sum-tile:hover:not(:disabled) { background:var(--surf-low); }
     .sum-tile[aria-pressed="true"] { background:var(--surf-low); color:var(--red-dark);
@@ -240,10 +242,10 @@
        tile's corner: a tap shows the label without pressing the count, and while the counts are
        not known (the tile disabled) it is the keyboard's way to the label. */
     .sum-cell { flex:1 1 120px; position:relative; display:flex; }
-    .sum-cell > .sum-tile { flex:1 1 auto; padding-right:36px; }
-    .tip.sum-i { position:absolute; top:6px; right:6px; width:24px; height:24px;
+    .sum-cell > .sum-tile { flex:1 1 auto; padding-right:30px; }
+    .tip.sum-i { position:absolute; top:5px; right:5px; width:20px; height:20px;
       display:grid; place-items:center; border:1px solid var(--line); border-radius:50%;
-      background:var(--card); color:var(--ink-v); font:600 12px/1 system-ui; }
+      background:var(--card); color:var(--ink-v); font:600 11px/1 system-ui; }
     .tip.sum-i:hover { background:var(--surf-low); }
     .tip-pop { position:fixed; left:0; top:0; z-index:60; box-sizing:border-box;
       width:max-content; max-width:min(320px, calc(100vw - 32px)); padding:10px 12px;

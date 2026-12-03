@@ -229,7 +229,7 @@ def test_the_budget_cell_shows_budgeted_hours_from_the_estimate_and_says_how(ope
     assert budget_cell(pg, "job:26.501") == ["—", "of 1,200 budgeted"], \
         "Raken not connected: Budgeted hours still show; no projection yet"
     assert budget_cell(pg, "job:26.502") == ["—", "Estimate to confirm"]
-    assert budget_cell(pg, "job:26.503") == ["—", "No estimate found"]
+    assert budget_cell(pg, "job:26.503") == ["—"], "no estimate found: nothing under it (Hanz, 2026-12-04)"
     assert budget_cell(pg, "job:26.504") == ["—", "of 64 budgeted", "Matched by name"]
     assert p.errors == []
 
@@ -534,7 +534,7 @@ def test_a_linked_job_with_no_budgeted_hours_still_shows_its_projection(open_as)
     next(r for r in d["projects"] if r["key"] == "job:26.503").update(
         raken=side, statuses=["on_plan"])
     p, _fake = open_as(MEMBER, data=d)
-    assert budget_cell(p.page, "job:26.503") == ["32", "No estimate found"]
+    assert budget_cell(p.page, "job:26.503") == ["32"], "no estimate found: just the projection"
     assert p.errors == []
 
 
@@ -579,3 +579,20 @@ def test_at_phone_width_the_hours_a_day_box_never_scrolls_the_page_sideways(open
     p, _fake = open_as(ADMIN, PHONE)
     assert p.page.is_visible("#pva-hours")
     assert sideways(p.page) == 0
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_the_count_tiles_are_short_and_never_stretch_to_the_figure_tiles(open_as, viewport):
+    """Hanz, 2026-12-04: the summary strip's count tiles are small: they keep their own height
+    (a number over a word, at most 56px) instead of stretching to the Last week / Budget tiles."""
+    p, _fake = open_as(MEMBER, viewport, data=linked_data())
+    pg = p.page
+    pg.wait_for_selector("#pva-sum .sum-tile", timeout=15000)
+    got = pg.evaluate("""() => ({
+      tiles: [...document.querySelectorAll('#pva-sum .sum-tile')].map(t => t.getBoundingClientRect().height),
+      pairs: [...document.querySelectorAll('#pva-sum .pd-pair')].map(t => t.getBoundingClientRect().height)})""")
+    assert got["tiles"] and max(got["tiles"]) <= 56, got
+    if got["pairs"]:
+        assert max(got["tiles"]) < min(got["pairs"]), got
+    assert sideways(pg) <= 1
+    assert p.errors == []
