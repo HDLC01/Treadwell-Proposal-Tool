@@ -18,6 +18,8 @@ Logistics (305, Sam, taken off; Bluestem is Avery's account). People added here 
 
 Runs in the browser job of ci.yml (tests/_bd_browser.py).
 """
+import re
+
 import pytest
 
 from _bd_browser import (DESKTOP, PHONE, Page, api, browser, live_app_db, menu_acts, require_playwright, reseed,
@@ -85,6 +87,19 @@ def trash(pg, task, cid):
 
 def deletes_sent(p):
     return [s for s in p.sent if s.startswith("DELETE ")]
+
+
+def toggles_on_show(pg):
+    """The ids of the row toggles on show in the lists, top to bottom."""
+    return pg.evaluate("() => Array.from(document.querySelectorAll('#lists .wk-co-toggle'))"
+                       ".filter(n => n.getClientRects().length > 0).map(n => n.id)")
+
+
+def focus_after(ids, gone):
+    """Where focus belongs once row `gone` is deleted: the next row on show, else the one before it, else
+    Next up."""
+    i = ids.index(gone)
+    return (ids[i + 1:] or ids[:i][-1:] or ["wk-next"])[0]
 
 
 # ── a person ──────────────────────────────────────────────────────────────────────────────────────
@@ -199,7 +214,7 @@ def test_deleting_an_account_names_everyone_cancel_sends_nothing_and_delete_take
         toggle = pg.locator("#wk-t-%d" % DANA)
         if toggle.get_attribute("aria-expanded") != "true":
             toggle.click()
-        foot = row(pg, DANA).locator('.wk-co-del-foot [data-act="delete-company"]')
+        foot = row(pg, DANA).locator('.wk-co-foot [data-act="delete-company"]')
         if viewport is PHONE:
             expect(row(pg, DANA).locator('.wk-co-head [data-act="more"]:visible')).to_have_count(0)
             expect(foot).to_have_text("Delete Prairie Ridge Builders LLC…")
@@ -222,18 +237,24 @@ def test_deleting_an_account_names_everyone_cancel_sends_nothing_and_delete_take
     assert run_sql(url, "select count(*) as n from contacts where company_id = %s", (PRAIRIE,)) == [{"n": 3}]
 
     dlg = ask()
+    want = focus_after(toggles_on_show(pg), "wk-t-%d" % DANA)
     dlg.get_by_role("button", name="Delete for good").click()
     expect(toasts(pg)).to_contain_text("Prairie Ridge Builders LLC and 3 people were deleted for good.")
     expect(row(pg, DANA)).to_have_count(0)
     expect(pg.locator("#main")).not_to_contain_text("Prairie Ridge Builders LLC")
-    assert deletes_sent(p) == ["DELETE /api/bd/contacts/accounts/%d?people=3" % PRAIRIE]
+    sent = deletes_sent(p)
+    assert len(sent) == 1 and re.fullmatch(r"DELETE /api/bd/contacts/accounts/%d\?people=3&check=[0-9a-f]{32}" % PRAIRIE,
+                                           sent[0]), sent
     assert run_sql(url, "select count(*) as n from companies where id = %s", (PRAIRIE,)) == [{"n": 0}]
     assert run_sql(url, "select count(*) as n from contacts where id in (%s, %s, %s)", (DANA_C, sue, ola)) == [{"n": 0}]
     assert run_sql(url, "select detail from events where kind = 'company_deleted'") == \
         [{"detail": "Avery Quill deleted Prairie Ridge Builders LLC and 3 people on Nov 4, 2026"}]
-    # The other rows are as they were, and nothing scrolls sideways.
+    # The other rows are as they were, focus is on the row that came after it (the week read again
+    # keeps it there), and nothing scrolls sideways.
     expect(row(pg, HAL)).to_have_count(1)
-    assert pg.evaluate("() => document.activeElement && document.activeElement !== document.body")
+    expect(pg.locator("#" + want)).to_be_focused()
+    pg.wait_for_load_state("networkidle")
+    expect(pg.locator("#" + want)).to_be_focused()
     assert sideways(pg) <= 1
     pg.reload()
     pg.wait_for_selector("#summary .wk-progress-in", timeout=15000)

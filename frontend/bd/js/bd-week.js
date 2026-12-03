@@ -86,12 +86,14 @@
  *   - AN ACCOUNT: "Delete <account>..." in red at the bottom of a row's "..." menu (and Next up's), for
  *     whom BD.mayDeleteCompany allows (a BD admin, or the row's account_owner). On a phone, where a row
  *     has no "..." button, the opened row's foot has the same button. It first asks the server who is at
- *     the account (GET /api/bd/contacts/accounts/{id}/people, archived and maintenance people too) and
- *     names them all in the dialog (BD.confirmDeleteCompany: "Delete Accent Controls and 1 person: Scott
- *     Miller?"); Cancel sends nothing. Delete sends how many people it named (DELETE
- *     /api/bd/contacts/accounts/{id}?people=N; the server refuses, changing nothing, when someone was
- *     added or taken off since). Every row of that account leaves this week's and next week's lists at
- *     once, then the week is read again. One account at a time: there is no multi-select.
+ *     the account (GET /api/bd/contacts/accounts/{id}/people, archived and maintenance people too, and
+ *     any account merged into it) and names them all in the dialog (BD.confirmDeleteCompany: "Delete
+ *     Accent Controls and 1 person: Scott Miller?"); Cancel sends nothing. Delete sends how many people
+ *     it named and the GET's check of who they were (BD.deleteCompany: ?people=N&check=C; the server
+ *     refuses, changing nothing, when anyone was added, taken off or swapped since). Every row of that
+ *     account leaves this week's and next week's lists at once, focus goes to the row that came after it
+ *     (else the one before, else Next up), then the week is read again. One account at a time: there is
+ *     no multi-select.
  *
  * The maintenance banner (#wk-due-banner, under the page header, above the progress card): while the
  * list being looked at has open "Due now" rows it says "N maintenance account(s) due this week" (the
@@ -833,7 +835,7 @@
     }
     // A phone has no "..." button on a row: the account's delete (#904) sits in the opened row instead.
     if (S.canAct && mayDeleteCompany(r)) {
-      foot += '<div class="wk-co-foot wk-co-del-foot show-phone"><button type="button" class="btn btn-sm btn-danger" data-act="delete-company">' +
+      foot += '<div class="wk-co-foot show-phone"><button type="button" class="btn btn-sm btn-danger" data-act="delete-company">' +
         icon("trash", 16) + esc("Delete " + companyName(r) + "…") + "</button></div>";
     }
     return '<div class="wk-co-body" id="wk-p-' + esc(r.id) + '"' + (S.open[r.id] ? "" : " hidden") + ">" +
@@ -1353,15 +1355,27 @@
   /** Take deleted people (and, for an account, every row of it) off this week's and next week's lists at
    *  once, and a row nobody is left on; the week read again after it brings the server's own rows. */
   function dropFromWeek(companyId, personIds) {
+    var without = function (x) {
+      return Object.assign({}, x, { people: (x.people || []).filter(function (y) { return personIds.indexOf(y.id) === -1; }) });
+    };
+    var left = function (x) { return !(companyId != null && x.company && x.company.id === companyId) && x.people.length > 0; };
     [S.week, S.nextWeek].forEach(function (w) {
-      if (!w || !w.rows) return;
-      w.rows = w.rows.filter(function (x) {
-        if (companyId != null && x.company && x.company.id === companyId) return false;
-        x.people = (x.people || []).filter(function (y) { return personIds.indexOf(y.id) === -1; });
-        return x.people.length > 0;
-      });
+      if (w && w.rows) w.rows = w.rows.map(without).filter(left);
     });
     if (S.week) setWeek(S.week);
+  }
+
+  /** Where focus goes once the rows of account `companyId` are gone (#904), read before they go: the
+   *  next row on show after them, else the one before them, else Next up; never <body>. */
+  function focusAfterCompany(companyId) {
+    var toggles = Array.prototype.filter.call(document.querySelectorAll("#lists .wk-co-toggle"), function (n) {
+      return n.getClientRects().length > 0;
+    });
+    var mine = function (n) { var x = rowOf(n); return !!(x && x.company && x.company.id === companyId); };
+    var at = toggles.map(mine), first = at.indexOf(true), last = at.lastIndexOf(true);
+    var after = last < 0 ? toggles[0] : toggles.slice(last + 1).filter(function (n) { return !mine(n); })[0];
+    var before = first < 0 ? null : toggles.slice(0, first).filter(function (n) { return !mine(n); }).pop();
+    return [after, before].filter(Boolean).map(function (n) { return "#" + n.id; }).concat(["#wk-next"]);
   }
 
   /** Delete a person on a row for good (#904, #853's rule and words): ask first; Cancel changes nothing. */
@@ -1373,7 +1387,7 @@
     BD.confirmDeleteContact(p.name).then(function (yes) {
       if (!yes) return;
       BD.setBusy(btn, true);
-      var gone = function () {
+      BD.deleteContact(pid).then(function () {
         dropFromWeek(null, [pid]);
         renderAll();
         focusShown(["#wk-t-" + r.id, '#wk-next[data-task="' + r.id + '"]']);
@@ -1381,9 +1395,7 @@
         toast(words, { kind: "ok" });
         BD.announce(words);
         return refreshAll();
-      };
-      BDApi.del(BDApi.path("contacts", pid)).then(gone, function (e) {
-        if (e && e.status === 404) return gone();              // somebody else deleted them first
+      }, function (e) {
         BD.setBusy(btn, false);
         fail(e);
         return null;
@@ -1392,7 +1404,7 @@
   }
 
   /** Delete row `r`'s account and everyone at it for good (#904): the dialog names them all, from the
-   *  server; Cancel sends nothing; the delete carries how many it named. */
+   *  server; Cancel sends nothing; the delete carries how many it named and who they were. */
   function deleteCompany(r, btn) {
     var co = r.company || {};
     if (btn) BD.setBusy(btn, true);
@@ -1400,20 +1412,22 @@
       if (btn) BD.setBusy(btn, false);
       var people = res.people || [];
       var name = (res.company && res.company.name) || companyName(r);
-      return BD.confirmDeleteCompany(name, people.map(function (x) { return x.name; })).then(function (yes) {
+      var merged = (res.merged || []).map(function (x) { return x.name; });
+      return BD.confirmDeleteCompany(name, people.map(function (x) { return x.name; }), merged).then(function (yes) {
         if (!yes) return null;
         if (btn) BD.setBusy(btn, true);
         var gone = function () {
+          var next = focusAfterCompany(co.id);
           dropFromWeek(co.id, people.map(function (x) { return x.id; }));
           renderAll();
-          focusShown([]);
+          focusShown(next);
           var words = people.length ? name + " and " + BD.plural(people.length, "person", "people") + " were deleted for good."
             : name + " was deleted for good.";
           toast(words, { kind: "ok" });
           BD.announce(words);
           return refreshAll();
         };
-        return BD.deleteCompany(co.id, people.length).then(gone, function (e) {
+        return BD.deleteCompany(co.id, res).then(gone, function (e) {
           if (e && e.status === 404) return gone();            // somebody else deleted it first
           if (btn) BD.setBusy(btn, false);
           fail(e);

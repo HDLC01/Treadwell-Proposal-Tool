@@ -938,6 +938,17 @@
       yes: "Delete for good", no: "Cancel", danger: true });
   }
 
+  /** Delete contact `contactId` for good (DELETE /api/bd/contacts/{id}), the one call This Week, Contacts
+   *  and the contact page make: resolves {ok} once they are gone, also when somebody else deleted them
+   *  first (a 404: {ok, gone_already}); rejects with any other error. */
+  function deleteContact(contactId) {
+    var Api = window.BDApi;
+    return Api.del(Api.path("contacts", contactId)).then(null, function (e) {
+      if (e && e.status === 404) return { ok: true, gone_already: true };
+      throw e;
+    });
+  }
+
   // ── delete a BD account and everyone at it for good (#904): This Week's row menu ──────────────
   /** May the signed-in person delete an account and its people? /api/bd/me's `can` and `user` (`me`),
    *  and the account's owner (`owner`, a UserRef: the WeekRow's account_owner): can.delete_company, and
@@ -949,42 +960,47 @@
     return !!(owner && owner.id != null && me && owner.id === me.id);
   }
 
-  /** "A", "A and B", "A, B and C". */
+  /** "A", "A and B", "A, B and C"; blanks are left out. The one list-of-names helper (the recorder chip's
+   *  computer names use it too). */
   function andList(names) {
     var n = (names || []).filter(Boolean);
     if (n.length < 2) return n.join("");
     return n.slice(0, -1).join(", ") + " and " + n[n.length - 1];
   }
 
-  /** The words of the dialog before an account's delete: it names the account and every person at it
-   *  ("Delete Accent Controls and 1 person: Scott Miller?"). `names` is GET .../people's names. */
-  function companyDeleteWords(company, names) {
-    var n = (names || []).length;
+  /** The words of the dialog before an account's delete: it names the account, every person at it
+   *  ("Delete Accent Controls and 1 person: Scott Miller?") and any account merged into it, which goes
+   *  too. `names` and `merged` are GET .../people's people's and merged accounts' names. */
+  function companyDeleteWords(company, names, merged) {
+    var n = (names || []).length, m = (merged || []).filter(Boolean);
     return {
       title: "Delete " + company + (n ? " and " + plural(n, "person", "people") + ": " + andList(names) : "") + "?",
-      text: (n ? "Their history goes too. " : "") + "This can't be undone.",
+      text: (m.length ? andList(m) + (m.length === 1 ? " was merged into it and goes too. " : " were merged into it and go too. ") : "") +
+        (n ? "Their history goes too. " : "") + "This can't be undone.",
       yes: "Delete for good",
     };
   }
 
   /** Asks before an account's delete. Resolves true for Delete for good, false for Cancel. */
-  function confirmDeleteCompany(company, names) {
-    var w = companyDeleteWords(company, names);
+  function confirmDeleteCompany(company, names, merged) {
+    var w = companyDeleteWords(company, names, merged);
     return dialog({ title: w.title, text: w.text, yes: w.yes, no: "Cancel", danger: true });
   }
 
   /** Who an account's delete would take (GET /api/bd/contacts/accounts/{id}/people): resolves
-   *  {company, people: [{id, name}]}. */
+   *  {company, merged: [CompanyRef], people: [{id, name}], check}. */
   function companyPeople(companyId) {
     var Api = window.BDApi;
     return Api.get(Api.path("contacts", "accounts", companyId, "people"));
   }
 
-  /** Delete account `companyId` and the `people` people the dialog named (DELETE
-   *  /api/bd/contacts/accounts/{id}?people=N; the server refuses when that number is no longer right). */
-  function deleteCompany(companyId, people) {
+  /** Delete account `companyId` and exactly whom `asked` (companyPeople's answer, what the dialog named)
+   *  holds: DELETE /api/bd/contacts/accounts/{id}?people=N&check=C. The server refuses, changing
+   *  nothing, when anyone was added, taken off or swapped since. */
+  function deleteCompany(companyId, asked) {
     var Api = window.BDApi;
-    return Api.del(Api.path("contacts", "accounts", companyId) + "?people=" + encodeURIComponent(people));
+    return Api.del(Api.path("contacts", "accounts", companyId) + "?people=" + encodeURIComponent((asked.people || []).length) +
+      "&check=" + encodeURIComponent(asked.check || ""));
   }
 
   var openMenu = null;
@@ -1362,12 +1378,6 @@
     recorderChipShow();
   }
 
-  /** "A", "A and B", "A, B and C". */
-  function andList(items) {
-    if (items.length < 3) return items.join(" and ");
-    return items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
-  }
-
   /** The chip's words for a recorder state ({state, last_seen_at, computer_names}): {cls, label,
    *  sub, sub_short, help}. `sub_short` is `sub` as a phone shows it (no year, no time zone); `help`
    *  is the sentences shown when the chip is clicked. Pure (no DOM, no clock). */
@@ -1692,6 +1702,7 @@
     CONTACT_DELETED_KEY: CONTACT_DELETED_KEY,
     mayDeleteContact: mayDeleteContact,
     confirmDeleteContact: confirmDeleteContact,
+    deleteContact: deleteContact,
     mayDeleteCompany: mayDeleteCompany,
     andList: andList,
     companyDeleteWords: companyDeleteWords,

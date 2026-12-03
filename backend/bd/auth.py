@@ -239,11 +239,8 @@ def may_delete_contact(user, owner_id=_THEIR_OWN) -> bool:
 
 
 def may_delete_company(user, owner_id=_THEIR_OWN) -> bool:
-    """Who may delete a BD account and everyone at it for good (#904), the one rule: DELETE
-    /api/bd/contacts/accounts/{id} asks it with the account's owner (contacts_service.account_owner, the
-    owner the Contacts page names), and can()'s delete_company without one (an account of their own).
-    A contact's rule, asked about the account: any admin or the super admin; else the salesperson who
-    owns the account, whoever owns its people. An account nobody owns is the admins' to delete."""
+    """Who may delete a BD account and everyone at it (#904): may_delete_contact, asked with the
+    account's owner (contacts_service.account_owner) instead of a person's."""
     return may_delete_contact(user, owner_id)
 
 

@@ -1,7 +1,8 @@
 """Delete a BD account (a company) and its people for good, from This Week's row menu (#904).
 
     GET    /api/bd/contacts/accounts/{id}/people        who the dialog names: everyone at the account
-    DELETE /api/bd/contacts/accounts/{id}?people=N      the delete; N is how many people the dialog named
+    DELETE /api/bd/contacts/accounts/{id}?people=N&check=C   the delete; N is how many people the dialog
+                                                        named, C the GET's check (who they were)
 
 Hanz's decisions (2026-12-04), each tested here:
   * WHO. The account's owner (contacts_service.account_owner, the owner the Contacts page names) or a BD
@@ -10,12 +11,16 @@ Hanz's decisions (2026-12-04), each tested here:
     at a time: the route takes one id and no list.
   * WHAT GOES, in one transaction: the account, every person at it (archived and maintenance people too,
     whoever owns them) with everything that was only theirs (the #853 erase, person by person), an
-    account merged into it (it held nobody since the merge), its kept "not a duplicate" pairs, and the
-    account-level audit rows that name it by id (its merges, moves, stars, start weeks). Their Record a
-    Call audio files go after the commit (#884).
+    account merged into it (it held nobody since the merge; the dialog names it), its kept "not a
+    duplicate" pairs, and the account-level audit rows that name only it and those accounts by id (its
+    merges, moves, stars, start weeks). A merge record that names another account still there (a merge
+    undone) stays. Their Record a Call audio files go after the commit (#884).
   * THE DIALOG'S GUARD. The page asks first, naming every person; Cancel sends nothing. The delete
-    carries how many people the dialog named, and is refused (409, nothing changes) when the account
-    has gained or lost someone since, so nobody the person was not shown is deleted.
+    carries how many people the dialog named and the GET's check, made from who they were; it is
+    refused (409, nothing changes) when anyone was added, taken off or swapped for someone else since,
+    so nobody the person was not shown is deleted.
+  * LOCKS, in the order every other writer takes them: the accounts in id order, then the people's
+    lists (weekly.lock_lists, as DELETE /api/bd/contacts/{id} does first), then the people.
   * ONE RECORD STAYS: one audit line, kind company_deleted, no contact: "<who> deleted <account> and
     <N people> on <date>", its data ids only. No log line names a person.
   * Only the named account changes: every other account, person, call and list stays as it was.
@@ -30,11 +35,16 @@ emails, 555-01xx phones.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import logging
 import pathlib
+import re
+import tempfile
 
 import pytest
 
+from _bd_pages import CRM_CORE_JS, SHARED_JS
+from _node import last_json_line, require_node, run_node
 from bd import auth as bd_auth
 from bd import bizdate
 from bd import config as bd_config
@@ -50,16 +60,31 @@ NOT_FOUND = "That company does not exist."
 ALREADY_MERGED = "This account is already merged into another."
 CHANGED = "Someone was added to or taken off this account since you looked. Look again before you delete it."
 SAY_HOW_MANY = "Say how many people the dialog named."
+LOOK_FIRST = "Ask who is at the account before you delete it."
+ZERO = "0" * 32                   # a well-formed check that matches no account (the refusals before it)
 RECORDER = "treadwell-recorder"
 WEBM = b"\x1aE\xdf\xa3" + b"MADE-UP-AUDIO" * 20
 
 
-def url(cid, people=None):
-    return "/api/bd/contacts/accounts/%s" % cid + ("" if people is None else "?people=%s" % people)
+def url(cid, people=None, check=ZERO):
+    return "/api/bd/contacts/accounts/%s" % cid + ("" if people is None else "?people=%s&check=%s" % (people, check))
 
 
 def people_url(cid):
     return "/api/bd/contacts/accounts/%s/people" % cid
+
+
+def shown(client, cid):
+    """What the dialog names (GET .../people): {company, merged, people, check}."""
+    r = client.get(people_url(cid))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def go(client, cid):
+    """The page's delete: ask who is there, then delete with that count and that check."""
+    s = shown(client, cid)
+    return client.delete(url(cid, len(s["people"]), s["check"]))
 
 
 def count(db, sql, params=()):
@@ -123,9 +148,26 @@ def test_the_people_route_names_everyone_at_the_account_archived_and_maintenance
                          " %s, 'maintenance') returning id", (INC, AVERY)).fetchone()["id"]
     r = bd_as_user(BLAIR).get(people_url(INC))
     assert r.status_code == 200, r.text
-    assert r.json() == {"ok": True, "company": {"id": INC, "name": "Prairie Ridge Builders, Inc."},
-                        "people": [{"id": DUPE, "name": "D. Whitlow"}, {"id": nell, "name": "Nell Brandt"},
-                                   {"id": RORY, "name": "Rory Sandell"}]}
+    body = r.json()
+    check = body.pop("check")
+    assert body == {"ok": True, "company": {"id": INC, "name": "Prairie Ridge Builders, Inc."}, "merged": [],
+                    "people": [{"id": DUPE, "name": "D. Whitlow"}, {"id": nell, "name": "Nell Brandt"},
+                               {"id": RORY, "name": "Rory Sandell"}]}
+    assert len(check) == 32 and set(check) <= set("0123456789abcdef"), check
+
+
+def test_the_check_says_who_is_there_not_how_many(bd_seeded, bd_as_user, bd_db):
+    """The same people give the same check, whatever else changed about them; one swapped for another
+    (the count the same) gives another."""
+    blair = bd_as_user(BLAIR)
+    first = shown(blair, INC)["check"]
+    bd_db.execute("update bd.contacts set title = 'Made-up title' where id = %s", (RORY,))
+    assert shown(blair, INC)["check"] == first
+    bd_db.execute("update bd.contacts set company_id = %s where id = %s", (BLUESTEM, DUPE))
+    bd_db.execute("insert into bd.contacts (company_id, name, owner_id, category) values (%s, 'Nell Brandt', %s,"
+                  " 'bd')", (INC, BLAIR))
+    again = shown(blair, INC)
+    assert len(again["people"]) == 2 and again["check"] != first
 
 
 def test_the_people_route_is_404_for_an_unknown_account_and_closed_to_the_assistant(bd_seeded, bd_as_user):
@@ -143,7 +185,7 @@ def test_the_owner_deletes_the_account_its_people_and_their_history(bd_seeded, b
     events_kept = count(bd_db, "bd.events where contact_id is null and data->>'contact_id' is null")
     caplog.set_level(logging.DEBUG)
 
-    r = bd_as_user(BLAIR).delete(url(INC, 2))
+    r = go(bd_as_user(BLAIR), INC)
 
     assert (r.status_code, r.json()) == (200, {"ok": True, "deleted": INC, "people": 2}), r.text
     assert count(bd_db, "bd.companies where id = %s", (INC,)) == 0
@@ -171,7 +213,7 @@ def test_the_owner_deletes_the_account_its_people_and_their_history(bd_seeded, b
 
 def test_after_the_delete_the_account_and_its_people_are_nowhere(bd_seeded, bd_as_user):
     blair = bd_as_user(BLAIR)
-    assert blair.delete(url(INC, 2)).status_code == 200
+    assert go(blair, INC).status_code == 200
     assert blair.get("/api/bd/companies/%d" % INC).status_code == 404
     assert blair.get("/api/bd/contacts/%d" % RORY).status_code == 404
     assert blair.get(people_url(INC)).status_code == 404
@@ -191,7 +233,7 @@ def test_an_account_owner_deletes_people_other_salespeople_own(bd_seeded, bd_as_
     """Bluestem is Avery's account: deleting it takes Sam (Blair's) and Ines (Devon's) with Lena."""
     items = bd_as_user(AVERY).get("/api/bd/contacts/accounts?limit=500").json()["items"]
     assert [a["account_owner"]["id"] for a in items if a["id"] == BLUESTEM] == [AVERY]
-    r = bd_as_user(AVERY).delete(url(BLUESTEM, 3))
+    r = go(bd_as_user(AVERY), BLUESTEM)
     assert (r.status_code, r.json()) == (200, {"ok": True, "deleted": BLUESTEM, "people": 3}), r.text
     assert count(bd_db, "bd.contacts where id in (%s, %s, %s)", (LENA, SAM, INES)) == 0
     assert count(bd_db, "bd.tasks where id = 305") == 0
@@ -201,7 +243,7 @@ def test_an_account_owner_deletes_people_other_salespeople_own(bd_seeded, bd_as_
 
 def test_an_account_with_nobody_left_is_deleted_with_no_people(bd_seeded, bd_as_user, bd_db):
     assert bd_as_user(AVERY).delete("/api/bd/contacts/%d" % DANA).status_code == 200
-    r = bd_as_user(EMERY).delete(url(PRAIRIE, 0))
+    r = go(bd_as_user(EMERY), PRAIRIE)
     assert (r.status_code, r.json()) == (200, {"ok": True, "deleted": PRAIRIE, "people": 0}), r.text
     assert bd_db.execute("select detail, data from bd.events where kind = 'company_deleted'").fetchone() == {
         "detail": "Emery Stoll deleted Prairie Ridge Builders LLC on Nov 4, 2026",
@@ -214,28 +256,54 @@ def test_an_account_with_nobody_left_is_deleted_with_no_people(bd_seeded, bd_as_
 @pytest.mark.parametrize("people", [1, 3, 0], ids=["one too few", "one too many", "nobody"])
 def test_a_delete_naming_another_number_of_people_is_refused_and_changes_nothing(bd_seeded, bd_as_user, bd_db,
                                                                                  people):
+    check = shown(bd_as_user(BLAIR), INC)["check"]
     before = snapshot_others(bd_db, [], [])
-    r = bd_as_user(BLAIR).delete(url(INC, people))
+    r = bd_as_user(BLAIR).delete(url(INC, people, check))
     assert (r.status_code, r.json()["message"]) == (409, CHANGED), r.text
     assert snapshot_others(bd_db, [], []) == before
     assert count(bd_db, "bd.events where kind = 'company_deleted'") == 0
 
 
 def test_someone_added_after_the_dialog_opened_stops_the_delete(bd_seeded, bd_as_user, bd_db):
-    shown = bd_as_user(BLAIR).get(people_url(INC)).json()["people"]
+    s = shown(bd_as_user(BLAIR), INC)
     bd_db.execute("insert into bd.contacts (company_id, name, owner_id, category) values (%s, 'Nell Brandt', %s,"
                   " 'bd')", (INC, BLAIR))
-    r = bd_as_user(BLAIR).delete(url(INC, len(shown)))
+    r = bd_as_user(BLAIR).delete(url(INC, len(s["people"]), s["check"]))
     assert (r.status_code, r.json()["message"]) == (409, CHANGED), r.text
     assert count(bd_db, "bd.contacts where company_id = %s", (INC,)) == 3
+
+
+def test_someone_swapped_for_another_after_the_dialog_opened_stops_the_delete(bd_seeded, bd_as_user, bd_db):
+    """The dialog named Rory and D. Whitlow. D. Whitlow then moves to Bluestem and Nell Brandt (made up) joins:
+    still 2 people, but Nell was never named, so nothing is deleted."""
+    s = shown(bd_as_user(BLAIR), INC)
+    bd_db.execute("update bd.contacts set company_id = %s where id = %s", (BLUESTEM, DUPE))
+    nell = bd_db.execute("insert into bd.contacts (company_id, name, owner_id, category) values (%s, 'Nell Brandt',"
+                         " %s, 'bd') returning id", (INC, BLAIR)).fetchone()["id"]
+    before = snapshot_others(bd_db, [], [])
+    r = bd_as_user(BLAIR).delete(url(INC, len(s["people"]), s["check"]))
+    assert (r.status_code, r.json()["message"]) == (409, CHANGED), r.text
+    assert snapshot_others(bd_db, [], []) == before
+    assert count(bd_db, "bd.contacts where id in (%s, %s)", (RORY, nell)) == 2
+    assert count(bd_db, "bd.events where kind = 'company_deleted'") == 0
 
 
 @pytest.mark.parametrize("q", ["", "?people=", "?people=abc", "?people=-1", "?people=1.5", "?people=2&people=2"],
                          ids=["none", "empty", "text", "negative", "fraction", "twice"])
 def test_a_delete_without_a_plain_count_is_400_and_changes_nothing(bd_seeded, bd_as_user, bd_db, q):
-    r = bd_as_user(BLAIR).delete(url(INC) + q)
+    r = bd_as_user(BLAIR).delete(url(INC) + q + ("&" if q else "?") + "check=" + ZERO)
     assert r.status_code == 400, r.text
     assert r.json()["fields"] == {"people": SAY_HOW_MANY}, r.text
+    assert count(bd_db, "bd.contacts where company_id = %s", (INC,)) == 2
+
+
+@pytest.mark.parametrize("q", ["", "&check=", "&check=abc", "&check=" + "G" * 32, "&check=%s&check=%s" % (ZERO, ZERO),
+                               "&check=" + "0" * 33],
+                         ids=["none", "empty", "short", "not hex", "twice", "long"])
+def test_a_delete_without_the_gets_check_is_400_and_changes_nothing(bd_seeded, bd_as_user, bd_db, q):
+    r = bd_as_user(BLAIR).delete(url(INC) + "?people=2" + q)
+    assert r.status_code == 400, r.text
+    assert r.json()["fields"] == {"check": LOOK_FIRST}, r.text
     assert count(bd_db, "bd.contacts where company_id = %s", (INC,)) == 2
 
 
@@ -253,7 +321,7 @@ def test_anyone_but_the_accounts_owner_and_the_admins_is_refused_and_nothing_cha
 
 @pytest.mark.parametrize("who", [EMERY, FRANKIE], ids=["admin", "super admin"])
 def test_an_admin_deletes_anyones_account(bd_seeded, bd_as_user, bd_db, who):
-    assert bd_as_user(who).delete(url(INC, 2)).status_code == 200
+    assert go(bd_as_user(who), INC).status_code == 200
     name = bd_db.execute("select name from bd.users where id = %s", (who,)).fetchone()["name"]
     assert bd_db.execute("select actor_id, detail from bd.events where kind = 'company_deleted'").fetchone() == {
         "actor_id": who, "detail": name + " deleted Prairie Ridge Builders, Inc. and 2 people on Nov 4, 2026"}
@@ -261,8 +329,8 @@ def test_an_admin_deletes_anyones_account(bd_seeded, bd_as_user, bd_db, who):
 
 def test_an_account_nobody_owns_is_the_admins_to_delete(bd_seeded, bd_as_user):
     """Osage Plains Brewing: only Wes Calder, whom nobody owns, so the account has no owner."""
-    assert bd_as_user(AVERY).delete(url(OSAGE, 1)).status_code == 403
-    assert bd_as_user(EMERY).delete(url(OSAGE, 1)).status_code == 200
+    assert go(bd_as_user(AVERY), OSAGE).status_code == 403
+    assert go(bd_as_user(EMERY), OSAGE).status_code == 200
 
 
 def test_the_owner_is_the_accounts_not_the_persons(bd_seeded, bd_as_user):
@@ -278,8 +346,9 @@ def test_an_unknown_account_is_404(bd_seeded, bd_as_user, cid):
 
 
 def test_a_second_delete_is_404_and_logs_nothing_more(bd_seeded, bd_as_user, bd_db):
-    assert bd_as_user(BLAIR).delete(url(INC, 2)).status_code == 200
-    r = bd_as_user(BLAIR).delete(url(INC, 2))
+    s = shown(bd_as_user(BLAIR), INC)
+    assert bd_as_user(BLAIR).delete(url(INC, 2, s["check"])).status_code == 200
+    r = bd_as_user(BLAIR).delete(url(INC, 2, s["check"]))
     assert (r.status_code, r.json()["message"]) == (404, NOT_FOUND)
     assert count(bd_db, "bd.events where kind = 'company_deleted'") == 1
 
@@ -295,9 +364,45 @@ def test_the_delete_is_one_transaction(bd_seeded, bd_as_user, bd_db, monkeypatch
     give_rory_a_history(bd_db)
     before = snapshot_others(bd_db, [], [])
     monkeypatch.setattr(accounts, "log_event", broken)
-    r = bd_as_user(BLAIR).delete(url(INC, 2))
+    r = go(bd_as_user(BLAIR), INC)
     assert r.status_code == 500
     assert snapshot_others(bd_db, [], []) == before
+
+
+def test_the_locks_go_accounts_then_lists_then_people(bd_seeded, bd_as_user, monkeypatch):
+    """The order DELETE /api/bd/contacts/{id} (lists, then the person) and merge and Undo (accounts in id
+    order) take them, so two requests on the same person or account wait for each other instead of
+    deadlocking. The Inc. (11) has the LLC (10, a lower id) merged into it: both are locked in one call,
+    in id order, before anything else."""
+    from bd import weekly
+    from bd.routers import accounts
+    assert bd_as_user(CASEY).post("/api/bd/contacts/accounts/%d/merge" % PRAIRIE,
+                                  json={"into": INC, "name_from": INC}).status_code == 200
+    seen = []
+    real_companies, real_lists, real_people = accounts.lock_companies, weekly.lock_lists, accounts.people_at
+
+    def companies(conn, ids):
+        seen.append(("accounts", sorted(ids)))
+        return real_companies(conn, ids)
+
+    def lists(conn, ids, today, *a, **k):
+        seen.append(("lists", sorted(ids)))
+        return real_lists(conn, ids, today, *a, **k)
+
+    def people(conn, ids, lock=False):
+        seen.append(("people locked" if lock else "people read", sorted(ids)))
+        return real_people(conn, ids, lock=lock)
+
+    monkeypatch.setattr(accounts, "lock_companies", companies)
+    monkeypatch.setattr(weekly, "lock_lists", lists)
+    monkeypatch.setattr(accounts, "people_at", people)
+    s = shown(bd_as_user(EMERY), INC)
+    seen.clear()
+    r = bd_as_user(EMERY).delete(url(INC, len(s["people"]), s["check"]))
+    assert r.status_code == 200, r.text
+    locks = [x for x in seen if x[0] != "people read"]
+    assert locks == [("accounts", [PRAIRIE, INC]), ("lists", sorted([DANA, RORY, DUPE])),
+                     ("people locked", [PRAIRIE, INC])], seen
 
 
 # ── merges, kept pairs and the account's own audit rows ───────────────────────────────────────────
@@ -308,9 +413,13 @@ def test_an_account_merged_into_it_goes_with_it_and_its_name_leads_nowhere(bd_se
     r = bd_as_user(CASEY).post("/api/bd/contacts/accounts/%d/merge" % PRAIRIE, json={"into": INC, "name_from": PRAIRIE})
     assert r.status_code == 200, r.text
     assert bd_as_user(AVERY).delete(url(PRAIRIE, 0)).json()["message"] == ALREADY_MERGED
-    assert [p["id"] for p in bd_as_user(EMERY).get(people_url(INC)).json()["people"]] == [DUPE, DANA, RORY]
+    s = shown(bd_as_user(EMERY), INC)
+    assert [p["id"] for p in s["people"]] == [DUPE, DANA, RORY]
+    # The dialog names the account merged into it too: it goes with it.
+    assert s["company"] == {"id": INC, "name": "Prairie Ridge Builders LLC"}
+    assert s["merged"] == [{"id": PRAIRIE, "name": "Prairie Ridge Builders LLC"}]
 
-    r = bd_as_user(EMERY).delete(url(INC, 3))
+    r = go(bd_as_user(EMERY), INC)
     assert (r.status_code, r.json()) == (200, {"ok": True, "deleted": INC, "people": 3}), r.text
     assert count(bd_db, "bd.companies where id in (%s, %s)", (PRAIRIE, INC)) == 0
     assert count(bd_db, "bd.contacts where id in (%s, %s, %s)", (DANA, RORY, DUPE)) == 0
@@ -324,6 +433,23 @@ def test_an_account_merged_into_it_goes_with_it_and_its_name_leads_nowhere(bd_se
         made = bd_as_user(AVERY).post("/api/bd/contacts", json={"name": "Made-up Person", "company": {"name": name}})
         assert made.status_code == 201, made.text
         assert made.json()["contact"]["company"]["id"] not in (PRAIRIE, INC)
+
+
+@pytest.mark.parametrize("loser,into", [(PRAIRIE, INC), (INC, PRAIRIE)], ids=["merged into it", "it merged into"])
+def test_an_undone_merge_with_an_account_still_there_keeps_its_record(bd_seeded, bd_as_user, bd_db, loser, into):
+    """A merge between the Inc. and the LLC, undone: the LLC is still there, so the merge and its Undo are
+    its history too, and deleting the Inc. leaves both rows."""
+    casey = bd_as_user(CASEY)
+    r = casey.post("/api/bd/contacts/accounts/%d/merge" % loser, json={"into": into, "name_from": into})
+    assert r.status_code == 200, r.text
+    assert casey.post("/api/bd/contacts/accounts/merges/%d/undo" % r.json()["merge"]["id"]).status_code == 200
+    kept = [dict(x) for x in bd_db.execute("select * from bd.events where kind in ('company_merged',"
+                                           " 'company_merge_undone') order by id").fetchall()]
+    assert len(kept) == 2
+    assert go(bd_as_user(EMERY), INC).status_code == 200
+    assert count(bd_db, "bd.companies where id = %s", (PRAIRIE,)) == 1
+    assert [dict(x) for x in bd_db.execute("select * from bd.events where kind in ('company_merged',"
+                                           " 'company_merge_undone') order by id").fetchall()] == kept
 
 
 def test_a_merged_away_account_is_409_and_unchanged(bd_seeded, bd_as_user, bd_db):
@@ -346,7 +472,7 @@ def test_its_kept_pairs_and_account_rows_go_and_other_accounts_keep_theirs(bd_se
     for to in ("maintenance", "bd"):
         r = bd_as_user(BLAIR).post("/api/bd/contacts/accounts/%d/move" % INC, json={"to": to})
         assert r.status_code == 200, r.text
-    assert bd_as_user(BLAIR).delete(url(INC, 2)).status_code == 200
+    assert go(bd_as_user(BLAIR), INC).status_code == 200
     pairs = bd_db.execute("select account_a, account_b from bd.account_pairs_kept order by 1").fetchall()
     assert [tuple(p.values()) for p in pairs] == [(12, 13)]
     assert count(bd_db, "bd.events where kind = 'company_moved'") == 0
@@ -374,7 +500,7 @@ def test_the_recordings_of_its_peoples_calls_go_with_them(bd_seeded, bd_as_user,
     dana_call = bd_db.execute("select interaction_id from bd.call_recordings r join bd.interactions i"
                               " on i.id = r.interaction_id where i.contact_id = %s", (DANA,)).fetchone()["interaction_id"]
     assert len(files(rec_dir)) == 3
-    assert blair.delete(url(INC, 2)).status_code == 200
+    assert go(blair, INC).status_code == 200
     assert files(rec_dir) == ["%d.webm" % dana_call], "only the other account's recording is left"
     assert count(bd_db, "bd.call_recordings") == 1
 
@@ -387,7 +513,7 @@ def test_a_recording_of_an_unused_call_click_that_arrives_after_the_delete_is_no
     r = bd_as_user(BLAIR).post("/api/bd/contacts/%d/call-intents" % RORY, json={"phone": "913-555-0102"})
     assert r.status_code == 200, r.text
     intent = r.json()["call_intent"]["id"]
-    assert bd_as_user(BLAIR).delete(url(INC, 2)).status_code == 200
+    assert go(bd_as_user(BLAIR), INC).status_code == 200
     unmatched = count(bd_db, "bd.unmatched_calls")
     now = bizdate.now_central().replace(microsecond=0)
     body = {"recorder_call_id": "PC2-904", "intent_id": intent,
@@ -435,9 +561,11 @@ def test_the_menu_item_shows_exactly_when_the_route_lets_the_person_delete(bd_se
     me = c.get("/api/bd/me").json()
     items = c.get("/api/bd/contacts/accounts?limit=500").json()["items"]
     owner = [a["account_owner"] for a in items if a["id"] == company][0]
-    shown = run_bd_helper("mayDeleteCompany", me["can"], me["user"], owner)
-    r = c.delete(url(company, people))
-    assert r.status_code == (200 if shown else 403), (role, company, r.text)
+    offered = run_bd_helper("mayDeleteCompany", me["can"], me["user"], owner)
+    asked = c.get(people_url(company))
+    check = asked.json()["check"] if asked.status_code == 200 else ZERO
+    r = c.delete(url(company, people, check))
+    assert r.status_code == (200 if offered else 403), (role, company, r.text)
 
 
 # ── the dialog's words ────────────────────────────────────────────────────────────────────────────
@@ -452,3 +580,66 @@ def test_the_dialog_names_the_account_and_every_person(names, title):
     assert words["title"] == title
     assert words["text"] == ("Their history goes too. This can't be undone." if names else "This can't be undone.")
     assert words["yes"] == "Delete for good"
+
+
+@pytest.mark.parametrize("merged,text", [
+    (["Accent Ctrls"], "Accent Ctrls was merged into it and goes too. Their history goes too. This can't be undone."),
+    (["Accent Ctrls", "Accent Inc"],
+     "Accent Ctrls and Accent Inc were merged into it and go too. Their history goes too. This can't be undone."),
+])
+def test_the_dialog_names_the_accounts_merged_into_it(merged, text):
+    words = run_bd_helper("companyDeleteWords", "Accent Controls", ["Scott Miller"], merged)
+    assert words["title"] == "Delete Accent Controls and 1 person: Scott Miller?"
+    assert words["text"] == text
+
+
+def test_bd_shared_has_one_and_list_and_it_skips_blanks():
+    """One "A, B and C" helper in bd-shared.js (a second declaration in the same scope would silently win)."""
+    src = SHARED_JS.read_text(encoding="utf-8")
+    assert len(re.findall(r"function andList\(", src)) == 1
+    assert run_bd_helper("andList", ["Scott Miller", "", None, "Ana Ruiz"]) == "Scott Miller and Ana Ruiz"
+    assert run_bd_helper("andList", ["A", "B", "C"]) == "A, B and C"
+    assert run_bd_helper("andList", ["A"]) == "A"
+    assert run_bd_helper("andList", []) == ""
+
+
+# ── one delete of a contact, shared by This Week, Contacts and the contact page ───────────────────
+DELETE_RUNNER = """
+const fs = require("fs"), vm = require("vm");
+const ctx = {}; ctx.window = ctx; vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx);
+vm.runInContext(fs.readFileSync(process.argv[3], "utf8"), ctx);
+const sent = [];
+const answer = (status) => ({
+  path: (...a) => "/api/bd/" + a.map(String).join("/"),
+  del: (p) => { sent.push("DELETE " + p); return status === 200 ? Promise.resolve({ ok: true }) : Promise.reject({ status }); },
+});
+(async () => {
+  const out = [];
+  for (const status of [200, 404, 500]) {
+    ctx.BDApi = answer(status);
+    try { out.push({ status, ok: await ctx.BD.deleteContact(7) }); } catch (e) { out.push({ status, error: e.status }); }
+  }
+  console.log(JSON.stringify({ out, sent }));
+})();
+"""
+
+
+def test_bd_delete_contact_deletes_once_and_takes_404_as_gone_already():
+    require_node()
+    with tempfile.TemporaryDirectory() as tmp:
+        js = pathlib.Path(tmp) / "run.js"
+        js.write_text(DELETE_RUNNER, encoding="utf-8")
+        proc = run_node(js, CRM_CORE_JS, SHARED_JS)
+    assert proc.returncode == 0, proc.stderr[-3000:]
+    res = last_json_line(proc.stdout)
+    assert res["sent"] == ["DELETE /api/bd/contacts/7"] * 3
+    assert res["out"] == [{"status": 200, "ok": {"ok": True}}, {"status": 404, "ok": {"ok": True, "gone_already": True}},
+                          {"status": 500, "error": 500}]
+
+
+@pytest.mark.parametrize("page", ["bd-week.js", "bd-contacts.js", "bd-contact.js"])
+def test_every_page_deletes_a_contact_through_bd_delete_contact(page):
+    src = (SHARED_JS.parent / page).read_text(encoding="utf-8")
+    assert "BD.deleteContact(" in src, page
+    assert not re.search(r"""\.del\(\s*B?D?Api\.path\(\s*"contacts"\s*,\s*[^,"()]+\)\s*\)""", src), page

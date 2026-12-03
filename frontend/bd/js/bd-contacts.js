@@ -869,8 +869,7 @@
         // Then both tabs again, for the account's owner and last live talk without them.
         return reload().then(function () { focusId($(here) ? here : "ct-tab-" + S.tab); }, function () { return null; });
       };
-      Api.del(Api.path("contacts", p.id)).then(gone, function (e) {
-        if (e && e.status === 404) return gone();              // somebody else deleted them first
+      BD.deleteContact(p.id).then(gone, function (e) {      // a 404 (deleted already) resolves too
         BD.setBusy(btn, false);
         BD.toast(errText(e), { kind: "error" });
         return null;

@@ -13,6 +13,7 @@ checks, and making a contact (#808).
     cs.erase_contact(conn, contact_id) -> the ids of their unused Call clicks (#853, delete for good)
     cs.merged_family(conn, id) -> [id, the ids of the accounts merged into it] (#904)
     cs.people_at(conn, ids, lock=False) -> [{id, name}] of everyone at those accounts (#904)
+    cs.delete_check(family, people) -> the check an account's delete must carry: who the dialog named (#904)
     cs.erase_company(conn, family, people) -> their unused Call clicks (#904, an account deleted for good)
 
 Ported from BD's routers/contacts.py, where these lived; here because no BD router imports another
@@ -23,6 +24,7 @@ inside its transaction.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 from decimal import ROUND_HALF_UP, Decimal
 from . import appsettings, bizdate, errors, paging, serialize
@@ -476,8 +478,8 @@ COMPANY_DELETED_KIND = "company_deleted"
 
 def merged_family(conn, company_id: int) -> list:
     """[company_id] and then the ids of every account merged into it, directly or through another account
-    merged into one of those (a merged-away account holds nobody since its merge), in id order. Read
-    while the account is locked, so no merge into it or Undo of one can change the answer."""
+    merged into one of those (a merged-away account holds nobody since its merge), in id order. Only
+    once they are all locked can no merge into one of them, or Undo of one, change the answer."""
     rows = conn.execute(
         "with recursive fam(id) as (select %s::bigint union select c.id from companies c join fam f"
         " on c.merged_into = f.id) select id from fam order by id <> %s, id", (company_id, company_id)).fetchall()
@@ -492,16 +494,27 @@ def people_at(conn, company_ids: list, lock: bool = False) -> list:
         + (" for update" if lock else ""), (list(company_ids),)).fetchall()]
 
 
+def delete_check(family: list, people: list) -> str:
+    """Who an account's delete takes, as one short token: the accounts (`family`, merged_family's) and
+    the people (people_at's rows), by id. GET .../people hands it to the dialog and the DELETE must carry
+    it back, so someone swapped for someone else (the count the same) stops the delete. Not a secret:
+    anyone who may delete may ask for it."""
+    who = "%s|%s" % (",".join(str(i) for i in sorted(family)), ",".join(str(p["id"]) for p in sorted(
+        people, key=lambda p: p["id"])))
+    return hashlib.sha256(who.encode("ascii")).hexdigest()[:32]
+
+
 def erase_company(conn, family: list, people: list) -> list:
     """Erase an account (family[0]), the accounts merged into it (the rest of `family`) and every person
     at them (`people`, people_at's rows), on the caller's connection and in its transaction
     (DELETE /api/bd/contacts/accounts/{id} holds the locks, checks who may and writes the audit line).
     Each person goes as a contact deleted for good does (erase_contact). Then what is the accounts' own:
     their kept "not a duplicate" pairs, and the audit rows with no contact that name one of them by id
-    (data.company_id or data.into: its merges and their Undo, its moves, stars and start weeks), so a
-    merge's renamed-away name never leads Add contact to an account that is gone. The audit lines of
-    earlier deletes stay: each is the record of that delete. Returns the ids of the people's Call clicks
-    not used yet, for the audit line."""
+    and no account outside them (data.company_id and data.into: its merges and their Undo, its moves,
+    stars and start weeks), so a merge's renamed-away name never leads Add contact to an account that is
+    gone. A row that also names an account still there (a merge with it, undone) is that account's
+    history too and stays. The audit lines of earlier deletes stay: each is the record of that delete.
+    Returns the ids of the people's Call clicks not used yet, for the audit line."""
     unused = []
     for person in people:
         unused += erase_contact(conn, person["id"])
@@ -509,8 +522,9 @@ def erase_company(conn, family: list, people: list) -> list:
     conn.execute("delete from account_pairs_kept where account_a = any(%(f)s) or account_b = any(%(f)s)",
                  {"f": list(family)})
     conn.execute("delete from events where contact_id is null and kind <> all(%(keep)s)"
-                 " and (data->>'company_id' = any(%(ids)s) or data->>'into' = any(%(ids)s))",
-                 {"keep": [CONTACT_DELETED_KIND, COMPANY_DELETED_KIND], "ids": ids})
+                 " and (data->>'company_id' = any(%(ids)s) or data->>'into' = any(%(ids)s))"
+                 " and coalesce(data->>'company_id', %(me)s) = any(%(ids)s) and coalesce(data->>'into', %(me)s) = any(%(ids)s)",
+                 {"keep": [CONTACT_DELETED_KIND, COMPANY_DELETED_KIND], "ids": ids, "me": ids[0]})
     conn.execute("delete from companies where id = any(%s)", (list(family),))
     return sorted(unused)
 

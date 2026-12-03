@@ -1163,8 +1163,7 @@
           BD.store.set(BD.CONTACT_DELETED_KEY, c.name, { session: true });
           window.location.assign(BD.pageHref("/bd/contacts.html?company=", c.company && c.company.id));
         };
-        return Api.del(Api.path("contacts", S.id)).then(away, function (e) {
-          if (e && e.status === 404) { away(); return; }       // already gone
+        return BD.deleteContact(S.id).then(away, function (e) {   // a 404 (deleted already) resolves too
           setBusy(btn, false);
           fail(e);
         });
