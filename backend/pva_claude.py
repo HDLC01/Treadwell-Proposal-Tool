@@ -13,8 +13,10 @@ the page never asks Claude: the next refresh does (ask_waiting_ties, from the 5:
 building name and the newest bid"). The answer replaces the rules' own suggestion (with "reason"
 added), still STATE_SUGGESTED: no Budgeted hours until an admin says Yes or picks another, exactly
 as before. A confirmed link wins as it always has (the rules never get as far as a tie for a
-confirmed job). The answer is kept per job and candidate set (tie_signature: the job's link key and
-the candidates' ids), on the data volume, so a job is not asked again until its candidates change.
+confirmed job). The answer is kept per job and candidate set as Claude saw them (tie_signature: the
+job's link key, and everything sent about the job and each candidate: its id, man-hours, day,
+name ...), on the data volume, so a job is not asked again until one of those changes, and a reason
+is never shown beside figures it was not given.
 A failed call, or a reply that is not one of the candidates with one short line, leaves the rules'
 suggestion; the same tie is not asked again for TIE_RETRY_S. At most TIES_PER_CALL jobs go in one
 call. Each candidate's day is its Central day (pva_budget works it out).
@@ -27,14 +29,17 @@ another, so no job is left out. Each job goes as its own figures only (note_fact
 number, no Raken worker, no time card), keyed "1", "2", ... Claude never writes a number: it writes
 each one as its figure's name in braces ("{hours_over_budget} hours over budget"), and the tool puts
 the figure in, rounded its own way (_shown). The reply must be strict JSON keyed by those ids; a
-line is kept only when it is one line with no digit and no number in words, every name in braces is
-one of that job's figures, no figure is followed by another figure's unit (hours, days), and the
-filled line is at most NOTE_MAX characters (checked_note). Anything else is dropped, and a job
-without a good line has no note. A note is kept with the digest of the figures it was written from
-(note_digest) and shown under the job's row only while the job's figures are still those, so a
-note never contradicts the numbers beside it; the next good run writes a new one. Once the notes
-come, the caller's on_noted (plan_vs_actual keeps the day's snapshot again with them) gets the
-rows, unless a newer run has been asked for meanwhile. The refresh never waits for any of it.
+line is kept only when it is one line with no digit and no word that says or adds a number ("two",
+"once", "both", "a couple", "first", "a week" ...), every name in braces is one of that job's
+figures, every hours or days figure is followed by its own unit and never the other's (a crew by
+neither, though it may be "a day"), and the filled line is at most NOTE_MAX characters
+(checked_note). Anything else is dropped, and a job without a good line has no note. A note is kept
+with the digest of the figures it was written from (note_digest) and shown under the job's row only
+while the job's figures are still those, so a note never contradicts the numbers beside it; the
+next good run writes a new one. When a row gains a note its snapshot was kept without, the caller's
+on_noted gets the rows; plan_vs_actual keeps the day's snapshot again with them only while that
+run is still its newest, so the newest refresh's snapshot always wins. The refresh never waits for
+any of it.
 
 THE RUNNER. main.py hands its one Claude runner in at startup (install(main._pva_claude_via_cli):
 `claude -p` with no tools, no MCP servers, a scrubbed environment, the payload on stdin, and its
@@ -61,7 +66,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 import pva_budget
 import raken_actuals
@@ -106,9 +111,10 @@ NOTE_PROMPT = (
     "Behind means booked workdays passed with nobody clocked in; Over budget means the projected "
     "total hours are above the budgeted hours. For each job write ONE sentence of at most 25 "
     "words, in plain words a foreman would use, saying why it is flagged. Never write a number, "
-    "in digits or in words: write each number as the figure's name in curly braces, exactly as "
-    "given, and the tool puts the figure in. Put the unit right after a figure: hours after an "
-    "hours figure, days after a days figure. For example: \"Crew averaged "
+    "in digits or in words, nor a word that counts (once, both, a couple, several, a few, first, "
+    "half, a week): write each number as the figure's name in curly braces, exactly as given, and "
+    "the tool puts the figure in. Always put the unit right after a figure: hours after an hours "
+    "figure, days after a days figure. For example: \"Crew averaged "
     "{average_on_site_a_day} a day against {crew_size_planned} planned; {booked_days_missed} "
     "booked days missed and about {hours_over_budget} hours over budget.\" Use only the figures "
     "given; never work out a new number, a percentage or a date. Reply with JSON only, no prose "
@@ -131,10 +137,24 @@ _UNIT_WORDS = {_HOURS: {"hour", "hours"}, _DAYS: {"day", "days", "workday", "wor
 
 @dataclass
 class _NotesRun:
-    """One good refresh's rows, waiting for their notes. `gen` tells a newer run from this one."""
-    gen: int
+    """One good refresh's rows, waiting for their notes. `number` tells a newer run from this
+    one."""
+    number: int
     rows: List[Dict[str, Any]]
     on_noted: Callable[[List[Dict[str, Any]]], None]
+
+
+class _WaitingTie(NamedTuple):
+    """A tie noted on a response, waiting for the next refresh to ask about it."""
+    job: Dict[str, Any]
+    tie: List[Dict[str, Any]]
+
+
+class _NoteAsk(NamedTuple):
+    """One flagged job a note is asked for: its row key, the figures sent, and their digest."""
+    key: str
+    facts: Dict[str, Any]
+    digest: str
 
 
 @dataclass
@@ -145,16 +165,15 @@ class _State:
     ties: Dict[str, Dict[str, str]] = field(default_factory=dict)
     notes: Dict[str, Dict[str, str]] = field(default_factory=dict)
     tie_failed: Dict[str, float] = field(default_factory=dict)
-    ties_waiting: Dict[str, Tuple[Dict[str, Any], List[Dict[str, Any]]]] = field(
-        default_factory=dict)
+    ties_waiting: Dict[str, _WaitingTie] = field(default_factory=dict)
     notes_run: Optional[_NotesRun] = None
-    notes_gen: int = 0
+    newest_notes_run: int = 0
     thread: Optional[threading.Thread] = None
 
 
 _RUNNER: Optional[Callable[[str, str], Any]] = None
 _LOCK = threading.Lock()
-_S = _State()
+_state = _State()
 
 
 # ─── the runner ───────────────────────────────────────────────────────────────
@@ -207,30 +226,40 @@ def _read_store() -> Tuple[Dict[str, Any], Dict[str, Any]]:
 
 def _ensure_loaded() -> None:
     """Read the kept answers and notes once, the file read outside _LOCK. Not under _LOCK."""
-    if _S.loaded:
+    if _state.loaded:
         return
     ties, notes = _read_store()
     with _LOCK:
-        if not _S.loaded:
-            _S.ties, _S.notes, _S.loaded = ties, notes, True
+        if not _state.loaded:
+            _state.ties, _state.notes, _state.loaded = ties, notes, True
 
 
 def _save() -> None:
     """Write what is kept back to the data volume. Under _LOCK. A failure keeps it in memory."""
     try:
-        write_json(STORE_FILE, {"version": 1, "ties": _S.ties, "notes": _S.notes})
+        write_json(STORE_FILE, {"version": 1, "ties": _state.ties, "notes": _state.notes})
     except OSError as exc:
         log.warning("pva claude: the kept answers were not saved (%s)", type(exc).__name__)
 
 
 # ─── checking what comes back ─────────────────────────────────────────────────
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
+# Words that say a number, or add one the job's figures do not have: spelled numbers, ordinals,
+# counts ("once", "a couple", "both"), parts ("half"), and spans no figure is in (a week).
 _NUMBER_WORDS = re.compile(
     r"\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
     r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|"
-    r"ninety|hundred|thousand|dozen|half|twice|double|triple|percent)\b", re.IGNORECASE)
+    r"ninety|hundreds?|thousands?|millions?|dozens?|"
+    r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|"
+    r"twentieth|thirtieth|hundredth|"
+    r"once|twice|thrice|single|singles|couple|pair|several|few|both|"
+    r"half|halves|quarter|quarters|double|doubled|triple|tripled|percent|"
+    r"weeks?|fortnight|months?|years?)\b", re.IGNORECASE)
 _WORD = re.compile(r"[A-Za-z]+|[;:,.!?]|\{[a-z_]+\}")
 _PER = {"a", "per", "each", "every"}
+# A figure followed only by these and another figure of its unit shares that figure's unit:
+# "{days_clocked_in} of {workdays_booked_so_far} booked days".
+_JOINS = {"of", "out", "to", "and", "or"}
 
 
 def _one_line(value: Any, cap: int) -> Optional[str]:
@@ -253,35 +282,52 @@ def _shown(name: str, value: float) -> str:
     return "{:,}".format(whole)
 
 
+def _words_after(tokens: List[str], i: int) -> List[str]:
+    """The (at most three) words after the figure at tokens[i], before punctuation or another
+    figure; past "of" (or "to", "and", "or") and another figure of the same unit, the words after
+    that one."""
+    unit = _UNIT_OF[tokens[i][1:-1]]
+    words: List[str] = []
+    for t in tokens[i + 1:]:
+        if t.startswith("{"):
+            if _UNIT_OF[t[1:-1]] == unit and words and all(w in _JOINS for w in words):
+                words = []
+                continue
+            break
+        if not t[0].isalpha() or len(words) == 3:
+            break
+        words.append(t.lower())
+    return words
+
+
 def _units_agree(template: str) -> bool:
-    """No figure is followed (within three words, before the next figure or punctuation) by
-    another figure's unit: hours after an hours figure, days after a days figure, and a crew only
-    "a day"."""
+    """Every figure reads as its own unit: an hours figure is followed (within three words) by
+    "hours" and a days figure by "days" (or "workdays"), never by the other; a crew by neither,
+    but it may be "a day"."""
     tokens = _WORD.findall(template)
     for i, tok in enumerate(tokens):
         if not tok.startswith("{"):
             continue
         unit = _UNIT_OF[tok[1:-1]]
-        after = []
-        for t in tokens[i + 1:i + 4]:
-            if t.startswith("{") or not t[0].isalpha():
-                break
-            after.append(t.lower())
+        after = _words_after(tokens, i)
+        named: Set[str] = set()
         for j, word in enumerate(after):
             for other, words in _UNIT_WORDS.items():
-                if word not in words or other == unit:
+                if word not in words:
                     continue
                 if unit == _PEOPLE and other == _DAYS and j > 0 and after[j - 1] in _PER:
                     continue
-                return False
+                named.add(other)
+        if named != (set() if unit == _PEOPLE else {unit}):
+            return False
     return True
 
 
 def checked_note(value: Any, facts: Dict[str, Any]) -> Optional[str]:
     """A reply's line for a job, filled with the job's own figures, or None. Kept only when it is
-    one line with no digit and no number in words, every name in braces is one of the job's
-    figures, no figure is followed by another figure's unit, and the filled line is at most
-    NOTE_MAX characters."""
+    one line with no digit and no number in words (_NUMBER_WORDS), every name in braces is one of
+    the job's figures, every figure reads as its own unit (_units_agree), and the filled line is at
+    most NOTE_MAX characters."""
     template = _one_line(value, 4 * NOTE_MAX)
     if template is None or re.search(r"\d", template) or _NUMBER_WORDS.search(template):
         return None
@@ -303,29 +349,37 @@ def _untrusted(value: Any) -> str:
     return " ".join(s.split())[:NAME_MAX]
 
 
-def tie_signature(key: Any, tie: List[Dict[str, Any]]) -> str:
-    """A job and its candidates, as the answer is kept: changes when either does."""
-    ids = sorted(str(c.get("id") or "") for c in tie)
-    raw = json.dumps([str(key or ""), ids])
+def _sent_job(row: Dict[str, Any]) -> Dict[str, str]:
+    """A tie's job as Claude sees it: its name, Job number and Work type."""
+    return {k: _untrusted(row.get(k)) for k in ("name", "job_number", "work_type")}
+
+
+def _sent_estimate(c: Dict[str, Any]) -> Dict[str, Any]:
+    """A tie's candidate as Claude sees it: everything its reason could cite."""
+    in_dropbox = c.get("source") == "dropbox"
+    e = {"name": _untrusted(c.get("name")), "job_number": _untrusted(c.get("job_number")),
+         "man_hours": c.get("man_hours"), "last_updated": _untrusted(c.get("updated")),
+         "name_closeness": round(float(c.get("score") or 0), 2),
+         "where": "Dropbox workbook" if in_dropbox else "estimate in the tool"}
+    if in_dropbox:
+        e["file"] = _untrusted(c.get("file"))
+    return e
+
+
+def tie_signature(key: Any, row: Dict[str, Any], tie: List[Dict[str, Any]]) -> str:
+    """A job and its candidates as Claude saw them, as the answer is kept: changes when the job's
+    link key or anything sent about it changes, or any candidate's id or anything sent about it
+    (its man-hours, its day, its name ...), so a reason is never shown beside other figures."""
+    sent = sorted(([str(c.get("id") or ""), _sent_estimate(c)] for c in tie), key=lambda p: p[0])
+    raw = json.dumps([str(key or ""), _sent_job(row), sent], sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
 def _tie_job(row: Dict[str, Any], tie: List[Dict[str, Any]]) -> Dict[str, Any]:
     """One job of a tie-break call: the job's name, Job number and Work type, and its candidates
     by letter, best first."""
-    estimates = {}
-    for letter, c in zip(_LETTERS, tie):
-        e = {"name": _untrusted(c.get("name")), "job_number": _untrusted(c.get("job_number")),
-             "man_hours": c.get("man_hours"), "last_updated": _untrusted(c.get("updated")),
-             "name_closeness": round(float(c.get("score") or 0), 2),
-             "where": "Dropbox workbook" if c.get("source") == "dropbox" else "estimate in the tool"}
-        if c.get("source") == "dropbox":
-            e["file"] = _untrusted(c.get("file"))
-        estimates[letter] = e
-    return {"job": {"name": _untrusted(row.get("name")),
-                    "job_number": _untrusted(row.get("job_number")),
-                    "work_type": _untrusted(row.get("work_type"))},
-            "estimates": estimates}
+    return {"job": _sent_job(row),
+            "estimates": {letter: _sent_estimate(c) for letter, c in zip(_LETTERS, tie)}}
 
 
 def _as_suggestion(candidate: Dict[str, Any], reason: str) -> Dict[str, Any]:
@@ -354,18 +408,18 @@ def apply_ties(rows: List[Dict[str, Any]]) -> None:
                 if not isinstance(tie, list) or b.get("state") != pva_budget.STATE_SUGGESTED:
                     continue
                 tie = tie[:len(_LETTERS)]
-                sig = tie_signature(b.get("key"), tie)
-                answer = _S.ties.get(sig)
+                job = {k: r.get(k) for k in ("name", "job_number", "work_type")}
+                sig = tie_signature(b.get("key"), job, tie)
+                answer = _state.ties.get(sig)
                 if answer is not None:
                     chosen = next((c for c in tie if c.get("id") == answer["pick"]), None)
                     if chosen is not None:
                         b["suggestion"] = _as_suggestion(chosen, answer["reason"])
                     continue
-                failed = _S.tie_failed.get(sig)
+                failed = _state.tie_failed.get(sig)
                 if failed is not None and _clock() - failed < TIE_RETRY_S:
                     continue
-                _S.ties_waiting.setdefault(
-                    sig, ({k: r.get(k) for k in ("name", "job_number", "work_type")}, tie))
+                _state.ties_waiting.setdefault(sig, _WaitingTie(job, tie))
     except Exception as exc:  # noqa: BLE001 - the list shows the rules' suggestion
         log.warning("pva claude: ties not looked at (%s)", type(exc).__name__)
         for r in rows:
@@ -374,34 +428,32 @@ def apply_ties(rows: List[Dict[str, Any]]) -> None:
                 b.pop("tie", None)
 
 
-def ask_waiting_ties() -> bool:
+def ask_waiting_ties() -> None:
     """After a refresh (the daily run or "Refresh now"): ask about the ties waiting, in the
-    background. True when there were some. Never raises."""
+    background. Never raises."""
     try:
         with _LOCK:
-            waiting = _RUNNER is not None and bool(_S.ties_waiting)
+            waiting = _RUNNER is not None and bool(_state.ties_waiting)
         if waiting:
             _wake_worker()
-        return waiting
     except Exception as exc:  # noqa: BLE001 - a tie-break never fails the refresh
         log.warning("pva claude: ties not asked about (%s)", type(exc).__name__)
-        return False
 
 
-def _break_ties(waiting: Dict[str, Tuple[Dict[str, Any], List[Dict[str, Any]]]]) -> None:
+def _break_ties(waiting: Dict[str, _WaitingTie]) -> None:
     """One Claude call for up to TIES_PER_CALL ties; each good answer kept, each other one waits
     out TIE_RETRY_S."""
-    run = _RUNNER
-    if run is None:
+    runner = _RUNNER
+    if runner is None:
         return
-    ids = {}
+    ids: Dict[str, Tuple[str, List[Dict[str, Any]]]] = {}
     payload: Dict[str, Any] = {"jobs": {}}
-    for n, (sig, (row, tie)) in enumerate(waiting.items(), start=1):
-        ids[str(n)] = (sig, tie)
-        payload["jobs"][str(n)] = _tie_job(row, tie)
+    for n, (sig, waiting_tie) in enumerate(waiting.items(), start=1):
+        ids[str(n)] = (sig, waiting_tie.tie)
+        payload["jobs"][str(n)] = _tie_job(waiting_tie.job, waiting_tie.tie)
     reply: Any = None
     try:
-        reply = run(json.dumps(payload), TIE_PROMPT)
+        reply = runner(json.dumps(payload), TIE_PROMPT)
     except Exception as exc:  # noqa: BLE001 - the rules' suggestion stands
         log.warning("pva claude: tie-break not answered for %d job(s) (%s)", len(ids),
                     type(exc).__name__)
@@ -413,13 +465,13 @@ def _break_ties(waiting: Dict[str, Tuple[Dict[str, Any], List[Dict[str, Any]]]])
             reason = _one_line(got.get("reason"), REASON_MAX) if isinstance(got, dict) else None
             letters = _LETTERS[:len(tie)]
             if isinstance(pick, str) and len(pick) == 1 and pick in letters and reason:
-                _S.ties[sig] = {"pick": tie[letters.index(pick)]["id"], "reason": reason}
-                _S.tie_failed.pop(sig, None)
+                _state.ties[sig] = {"pick": tie[letters.index(pick)]["id"], "reason": reason}
+                _state.tie_failed.pop(sig, None)
                 good += 1
             else:
-                _S.tie_failed[sig] = _clock()
-        while len(_S.ties) > TIES_KEPT:
-            _S.ties.pop(next(iter(_S.ties)))
+                _state.tie_failed[sig] = _clock()
+        while len(_state.ties) > TIES_KEPT:
+            _state.ties.pop(next(iter(_state.ties)))
         if good:
             _save()
     log.info("pva claude: %d of %d tie(s) answered", good, len(ids))
@@ -478,7 +530,7 @@ def apply_notes(rows: List[Dict[str, Any]]) -> None:
             return
         _ensure_loaded()
         with _LOCK:
-            notes = dict(_S.notes)
+            notes = dict(_state.notes)
         for r in rows:
             facts = note_facts(r) if isinstance(r, dict) else None
             kept = notes.get(str(r.get("key") or "")) if facts else None
@@ -489,47 +541,48 @@ def apply_notes(rows: List[Dict[str, Any]]) -> None:
 
 
 def schedule_notes(projects: List[Dict[str, Any]],
-                   on_noted: Callable[[List[Dict[str, Any]]], None]) -> bool:
+                   on_noted: Callable[[List[Dict[str, Any]]], None]) -> None:
     """After a good refresh (its snapshot just kept): ask, in the background, for a note on each
-    flagged job whose figures have none yet; then hand on_noted the rows, each carrying its note,
-    so the caller keeps them (plan_vs_actual keeps the day's snapshot again). True when a run was
-    asked for. Never raises."""
+    flagged job whose figures have none yet; then, when any row gains a note it was not kept with,
+    hand on_noted the rows, each carrying its note, so the caller keeps them again. A run a newer
+    one has replaced still hands its rows on: the CALLER keeps only its newest run's (plan_vs_actual
+    does, under one lock with its own snapshot write), which is what makes the newest refresh's
+    snapshot win whatever order the notes come in. Never raises."""
     try:
         if _RUNNER is None:
-            return False
+            return
         rows = [dict(p) for p in projects if isinstance(p, dict) and p.get("key")]
         with _LOCK:
-            _S.notes_gen += 1
-            _S.notes_run = _NotesRun(_S.notes_gen, rows, on_noted)
+            _state.newest_notes_run += 1
+            _state.notes_run = _NotesRun(_state.newest_notes_run, rows, on_noted)
     except Exception as exc:  # noqa: BLE001 - a note never fails the refresh
         log.warning("pva claude: notes not asked for (%s)", type(exc).__name__)
-        return False
+        return
     _wake_worker()
-    return True
 
 
 def _superseded(run: _NotesRun) -> bool:
     with _LOCK:
-        return _S.notes_gen != run.gen
+        return _state.newest_notes_run != run.number
 
 
 def _ask_notes(runner: Callable[[str, str], Any],
-               chunk: List[Tuple[str, Dict[str, Any], str]]) -> Dict[str, Dict[str, str]]:
+               chunk: List[_NoteAsk]) -> Dict[str, Dict[str, str]]:
     """One Claude call for up to NOTES_PER_CALL jobs: {key: {"line", "digest"}} for each good
     line."""
     ids = {str(n): job for n, job in enumerate(chunk, start=1)}
     reply: Any = None
     try:
-        reply = runner(json.dumps({"jobs": {i: facts for i, (_k, facts, _d) in ids.items()}}),
+        reply = runner(json.dumps({"jobs": {i: job.facts for i, job in ids.items()}}),
                        NOTE_PROMPT)
     except Exception as exc:  # noqa: BLE001 - no note, the numbers stand
         log.warning("pva claude: notes not written for %d job(s) (%s)", len(ids),
                     type(exc).__name__)
     out: Dict[str, Dict[str, str]] = {}
-    for job_id, (key, facts, digest) in ids.items():
-        line = checked_note(reply.get(job_id), facts) if isinstance(reply, dict) else None
+    for job_id, job in ids.items():
+        line = checked_note(reply.get(job_id), job.facts) if isinstance(reply, dict) else None
         if line is not None:
-            out[key] = {"line": line, "digest": digest}
+            out[job.key] = {"line": line, "digest": job.digest}
     return out
 
 
@@ -539,19 +592,19 @@ def _write_notes(run: _NotesRun) -> None:
         return
     _ensure_loaded()
     with _LOCK:
-        kept = dict(_S.notes)
+        kept_notes = dict(_state.notes)
     notes: Dict[str, Dict[str, str]] = {}
-    ask: List[Tuple[str, Dict[str, Any], str]] = []
+    ask: List[_NoteAsk] = []
     for r in run.rows:
         facts = note_facts(r)
         if facts is None:
             continue
-        key, digest = str(r["key"]), note_digest(facts)
-        old = kept.get(key)
-        if old is not None and old["digest"] == digest:
-            notes[key] = old
+        job = _NoteAsk(str(r["key"]), facts, note_digest(facts))
+        old = kept_notes.get(job.key)
+        if old is not None and old["digest"] == job.digest:
+            notes[job.key] = old
         else:
-            ask.append((key, facts, digest))
+            ask.append(job)
     asked = 0
     for start in range(0, len(ask), NOTES_PER_CALL):
         if _superseded(run):
@@ -560,22 +613,24 @@ def _write_notes(run: _NotesRun) -> None:
         notes.update(_ask_notes(runner, chunk))
         asked += len(chunk)
     if ask:
-        written = sum(1 for key, _f, _d in ask if key in notes)
+        written = sum(1 for job in ask if job.key in notes)
         log.info("pva claude: %d of %d note(s) written, %d left to a newer run", written,
                  len(ask), len(ask) - asked)
     with _LOCK:
-        superseded = _S.notes_gen != run.gen
+        superseded = _state.newest_notes_run != run.number
         if not superseded or ask:
             # A newer run keeps what it carries; this one's notes still serve it when its figures
             # are the same, so they are kept either way.
-            _S.notes = dict(kept, **notes) if superseded else notes
+            _state.notes = dict(kept_notes, **notes) if superseded else notes
             _save()
-    if superseded or not any(notes[k] != kept.get(k) for k in notes):
-        return
+    # Against the rows as their snapshot was kept, not against the notes kept here: a run whose
+    # notes another run wrote meanwhile (with the same figures) still has its snapshot to fill.
     rows = []
     for r in run.rows:
         n = notes.get(str(r["key"]))
         rows.append(dict(r, note=n["line"]) if n is not None else r)
+    if all(new.get("note") == old.get("note") for new, old in zip(rows, run.rows)):
+        return
     try:
         run.on_noted(rows)
     except Exception as exc:  # noqa: BLE001
@@ -586,26 +641,26 @@ def _write_notes(run: _NotesRun) -> None:
 def _wake_worker() -> None:
     """Start the background thread when none is running."""
     with _LOCK:
-        if _S.thread is not None:
+        if _state.thread is not None:
             return
         t = threading.Thread(target=_work_until_done, name="pva-claude", daemon=True)
-        _S.thread = t
+        _state.thread = t
     t.start()
 
 
 def _work_until_done() -> None:
     """One Claude call at a time: the notes asked for, then the ties waiting, until none is left.
-    The thread clears _S.thread itself as it ends, so a waker never starts a second one."""
+    The thread clears _state.thread itself as it ends, so a waker never starts a second one."""
     try:
         while True:
             with _LOCK:
-                notes_run, _S.notes_run = _S.notes_run, None
-                ties: Dict[str, Any] = {}
+                notes_run, _state.notes_run = _state.notes_run, None
+                ties: Dict[str, _WaitingTie] = {}
                 if notes_run is None:
-                    for sig in list(_S.ties_waiting)[:TIES_PER_CALL]:
-                        ties[sig] = _S.ties_waiting.pop(sig)
+                    for sig in list(_state.ties_waiting)[:TIES_PER_CALL]:
+                        ties[sig] = _state.ties_waiting.pop(sig)
                 if notes_run is None and not ties:
-                    _S.thread = None
+                    _state.thread = None
                     return
             if notes_run is not None:
                 _write_notes(notes_run)
@@ -615,8 +670,8 @@ def _work_until_done() -> None:
         log.warning("pva claude: the background call stopped (%s)", type(exc).__name__)
     finally:
         with _LOCK:
-            if _S.thread is threading.current_thread():
-                _S.thread = None
+            if _state.thread is threading.current_thread():
+                _state.thread = None
 
 
 # ─── for tests ────────────────────────────────────────────────────────────────
@@ -626,7 +681,7 @@ def wait_idle(timeout: float = 10.0) -> bool:
     end = _clock() + timeout
     while _clock() < end:
         with _LOCK:
-            t = _S.thread
+            t = _state.thread
         if t is None:
             return True
         t.join(0.05)
@@ -636,7 +691,7 @@ def wait_idle(timeout: float = 10.0) -> bool:
 def reset_for_tests() -> None:
     """Forget everything held in memory, as a restart does (after the thread finishes). The file
     stays, and so does the runner."""
-    global _S
+    global _state
     wait_idle(10)
     with _LOCK:
-        _S = _State()
+        _state = _State()

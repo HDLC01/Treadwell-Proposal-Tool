@@ -70,11 +70,10 @@ THE RULES (find, pure; tests/test_pva_budget_rules.py):
   A TIE (#880): when rule 3 or 4 leaves a suggestion with another candidate within TIE_MARGIN of
   it, the budget also carries "tie": the best and every one within TIE_MARGIN of it, at most
   TIE_MAX, best first (each as the suggestion is, with the Central day it was last updated). Rule 4
-  offers
-  only folders whose workbook was read with a figure. backend/pva_claude.py takes it off on every
-  response and, after a refresh, asks Claude which one, in the background; Claude's pick, with its
-  reason, becomes the suggestion, still a suggestion an admin confirms. Nothing here changes for
-  it.
+  offers only folders whose workbook was read with a figure. backend/pva_claude.py takes it off on
+  every response and, after a refresh, asks Claude which one, in the background; Claude's pick,
+  with its reason, becomes the suggestion, still a suggestion an admin confirms. Nothing here
+  changes for it.
 
 THE CONFIRMED LINKS are kept on the data volume (LINKS_FILE, through atomic_json.write_json, as
 raken_actuals keeps its read), so a restart and every refresh keep them: {"version": 1, "links":
@@ -271,23 +270,15 @@ def _tie(close: List[Tuple[Dict[str, Any], float]]) -> Optional[List[Dict[str, A
     near = [(e, s) for e, s in close[:TIE_MAX] if s > best - TIE_MARGIN and s >= SUGGEST_SCORE]
     if len(near) < 2:
         return None
-    return [dict(_public(e), score=s, updated=central_day(e.get("updated_at"))) for e, s in near]
+    return [dict(_public(e), score=s, updated=_updated_day(e.get("updated_at"))) for e, s in near]
 
 
-def central_day(value: Any) -> str:
-    """A saved-at time as its day in Central, "YYYY-MM-DD" ("" when it is none). The tool's
-    estimates are saved in UTC, so a bid saved at 9 PM Central is still that day; a Dropbox date is
-    already Central, and a bare date is taken as one."""
-    text = str(value or "").strip()
-    if not text:
-        return ""
-    try:
-        when = _dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        return ""
-    if when.tzinfo is not None:
-        when = when.astimezone(pc.CENTRAL)
-    return when.date().isoformat()
+def _updated_day(value: Any) -> str:
+    """When an estimate was last updated, as its day in Central ("" when it is none): the tool's
+    are saved in UTC, so a bid saved at 9 PM Central is still that day; a Dropbox time is already
+    Central, as project_calendar reads a time with no zone."""
+    when = pc._to_central(value, None)  # noqa: SLF001 - the calendar's one Central reading
+    return when.date().isoformat() if when is not None else ""
 
 
 def not_read(row: Dict[str, Any]) -> Dict[str, Any]:

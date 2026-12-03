@@ -197,6 +197,32 @@ def test_new_candidates_are_asked_again(client, google, drafts, claude):  # noqa
     assert b["suggestion"]["id"] == "d-1"
 
 
+@pytest.mark.parametrize("changed", [
+    # North's man-hours, which Claude saw and a reason may cite ("the larger bid")
+    estimate("d-1", "Example Depot North", "", 120, updated_at="2026-09-01T17:00:00+00:00"),
+    # North's day last updated (now the newer of the two)
+    estimate("d-1", "Example Depot North", "", 90, updated_at="2026-11-02T17:00:00+00:00"),
+])
+def test_a_candidate_whose_figures_change_is_asked_again_and_the_old_reason_is_not_shown(
+        client, google, drafts, claude, changed):  # noqa: F811
+    google.events = [mob_for("k", DEPOT)]
+    drafts.rows = [NORTH, SOUTH]
+    claude.reply = pick_north
+    assert by_key(settled(client))["job:26.502"]["budget"]["suggestion"]["reason"] == REASON
+    drafts.rows = [changed, SOUTH]
+    pva_budget.reset_for_tests()
+    b = by_key(get(client))["job:26.502"]["budget"]
+    assert "reason" not in b["suggestion"], "a reason given about other figures"
+    claude.reply = lambda payload: {"1": {"pick": letter_of(payload, "Example Depot South"),
+                                          "reason": "The other bid"}}
+    b = by_key(settled(client))["job:26.502"]["budget"]
+    assert len(claude.calls) == 2, "the same estimates with new figures: asked again"
+    north = claude.calls[1]["jobs"]["1"]["estimates"][letter_of(claude.calls[1],
+                                                                "Example Depot North")]
+    assert (north["man_hours"], north["last_updated"]) != (90, "2026-09-01")
+    assert b["suggestion"]["id"] == "d-2" and b["suggestion"]["reason"] == "The other bid"
+
+
 def test_a_confirmed_link_still_wins_and_ends_the_tie(
         client, google, drafts, claude, as_admin):  # noqa: F811
     google.events = [mob_for("k", DEPOT)]
@@ -413,10 +439,40 @@ def test_every_flagged_job_gets_a_note_even_past_one_calls_worth(
     assert rows["job:26.503"]["note"] == "1 booked day missed."
 
 
+def test_a_punch_listed_on_its_own_row_gets_a_note_where_its_flag_is(
+        client, google, drafts, fake, claude):  # noqa: F811
+    """A note goes wherever the flag does (GLOSSARY "Job note"): a Punch whose job is not on the
+    calendar is its own row, flagged on its own, so it gets its own note."""
+    from test_raken_actuals import mob
+    google.events = [mob("p", "26.777, Example Annex Punch (2) (Lee)", "2026-11-16", "2026-11-20",
+                         "11")]
+    fake.projects = [project("r-7", "26.777", "Example Annex Punch")]
+    fake.cards = [card("r-7", "2026-11-17", "w-7", 8)]
+    claude.reply = {"1": "{booked_days_missed} booked day missed."}
+    _body, after = refreshed(client)
+    row = by_key(after)["punch:job:26.777"]
+    assert row["is_punch"] and "behind" in row["statuses"]
+    assert row["note"] == "1 booked day missed."
+
+
 @pytest.mark.parametrize("line", [
     "Crew averaged 1 a day; about 60 hours over budget.",          # a digit: the tool's job
     "Crew averaged {average_on_site_a_day} a day; two booked days missed.",  # a number in words
+    # words that add a figure the job does not have
+    "Crew clocked in once in {workdays_booked_so_far} booked days.",
+    "A single worker on site; {hours_over_budget} hours over budget.",
+    "Only a couple of people on site; {hours_over_budget} hours over budget.",
+    "Several booked days missed; {hours_over_budget} hours over budget.",
+    "A few booked days missed; {hours_over_budget} hours over budget.",
+    "Both booked days missed; {hours_over_budget} hours over budget.",
+    "The first {booked_days_missed} booked days were missed.",
+    "Missed the second booked day; {hours_over_budget} hours over budget.",
+    "Half the crew on site; {hours_over_budget} hours over budget.",
+    "About a dozen hours lost; {hours_over_budget} hours over budget.",
+    "About a week behind; {hours_over_budget} hours over budget.",
     "Crew averaged {average_on_site_a_day} a day; {days_late} days late.",   # no such figure
+    "About {hours_over_budget} over budget.",                      # hours without "hours"
+    "{booked_days_missed} missed; {hours_over_budget} hours over budget.",  # days without "days"
     "About {crew_size_planned} days late.",                        # the crew size as days
     "About {hours_over_budget} days late.",                        # hours as days
     "{booked_days_missed} hours lost.",                            # days as hours
@@ -495,6 +551,40 @@ def test_unchanged_numbers_are_not_sent_again_and_keep_their_note(
     _body, after = refreshed(client)
     assert len(claude.calls) == 1, "the same numbers: the note stands, Claude is not asked"
     assert by_key(after)["job:26.501"]["note"] == LINE
+
+
+def test_the_newest_refresh_keeps_the_days_snapshot_with_its_note_whatever_order_notes_come(
+        client, google, drafts, fake, claude, fake_supabase, monkeypatch):  # noqa: F811
+    """Refresh A's note call is still out when refresh B (an hour later) reads Raken and keeps the
+    day's snapshot. When A's note comes, it must never be written over B's snapshot, and the day
+    must end on B's run with the note on it (A wrote it, and B's figures are the same)."""
+    import pva_snapshots
+    snaps = fake_supabase()
+    monkeypatch.setattr(pva_snapshots, "get_client", lambda: snaps)
+    written = []
+    write = pva_snapshots.write
+
+    def recording(rows, snap_date, ran_at, hours_per_workday=None):
+        written.append(ran_at)
+        return write(rows, snap_date, ran_at, hours_per_workday)
+
+    monkeypatch.setattr(pva_snapshots, "write", recording)
+    google.events = [JOB]
+    flagged(fake, drafts)
+    claude.reply = {"1": TEMPLATE}
+    claude.gate = threading.Event()
+    a = refresh(client)["raken"]["as_of"]
+    assert claude.entered.wait(10), "A's note call is out"
+    later(monkeypatch, 60)
+    b = refresh(client)["raken"]["as_of"]
+    assert a != b and written == [a, b]
+    claude.gate.set()
+    assert pva_claude.wait_idle(10)
+    assert a not in written[written.index(b):], "an older run's note was written over a newer one"
+    kept = snaps.store["pva_snapshots"]
+    assert len(kept) == 1 and kept[0]["ran_at"] == b
+    assert kept[0]["figures"]["note"] == LINE, "the newest run's snapshot never got the note"
+    assert len(claude.calls) == 1
 
 
 def test_a_refresh_that_did_not_read_raken_writes_no_note(

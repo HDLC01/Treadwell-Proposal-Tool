@@ -89,7 +89,7 @@ import datetime as _dt
 import logging
 import re
 import threading
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import project_calendar as pc
 import pva_budget
@@ -805,13 +805,44 @@ def _snapshot(body: Dict[str, Any], today: _dt.date, read: bool, calendar_good: 
         return
     as_of, hours = body["raken"].get("as_of"), body["hours_per_workday"]
 
-    def keep(rows: List[Dict[str, Any]]) -> None:
-        pva_snapshots.write(rows, today, as_of, hours)
+    def write(rows: List[Dict[str, Any]]) -> None:
+        try:
+            pva_snapshots.write(rows, today, as_of, hours)
+        except Exception as exc:  # noqa: BLE001 - a snapshot never fails the refresh
+            log.warning("plan vs actual: snapshot not kept (%s)", type(exc).__name__)
 
-    try:
-        keep(body["projects"])
-    except Exception as exc:  # noqa: BLE001 - a snapshot never fails the refresh
-        log.warning("plan vs actual: snapshot not kept (%s)", type(exc).__name__)
+    keep_with_notes = _SNAPSHOTS.keep_newest(write, body["projects"])
     # The new numbers' notes (#880): written in the background, and the day's snapshot kept again
-    # with them, through keep(). The refresh never waits for it.
-    pva_claude.schedule_notes(body["projects"], keep)
+    # with them, through keep_with_notes, while this run is still the newest. The refresh never
+    # waits for it.
+    pva_claude.schedule_notes(body["projects"], keep_with_notes)
+
+
+class _SnapshotRuns:
+    """The day's snapshot has two writers: a good run as it ends, and a little later its notes
+    (#880), from the background. One write at a time, and the newest run's rows always win: a
+    run's notes are kept only while no newer run has kept its own snapshot since, so an older
+    run's notes can never be written over a newer run's figures."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._newest = 0
+
+    def keep_newest(self, write: Callable[[List[Dict[str, Any]]], None],
+                    rows: List[Dict[str, Any]]) -> Callable[[List[Dict[str, Any]]], None]:
+        """Keep a new run's rows now, as the newest run's; answer how to keep its rows again
+        (with their notes), which does nothing once a newer run has kept its own."""
+        with self._lock:
+            self._newest += 1
+            run = self._newest
+            write(rows)
+
+        def again(noted: List[Dict[str, Any]]) -> None:
+            with self._lock:
+                if run == self._newest:
+                    write(noted)
+
+        return again
+
+
+_SNAPSHOTS = _SnapshotRuns()
