@@ -1135,24 +1135,21 @@ def api_project_analytics_budget_unlink(request: Request, key: str = "") -> Dict
     return plan_vs_actual.fetch()
 
 
-# The Hours a day (#878, #896): how many hours a crew member's Workday counts for in Planned hours
-# and Projected total hours, a range (a low and a high), 8 to 10 until an admin changes it
-# (backend/pva_settings.py). Admin-only; answers the whole list worked out with the new range, as
-# the budget-link routes do. Everyone reads the range in the GET's "hours_a_day" ({"low", "high"}).
-# Each end is taken as sent (Any), so a wrong type gets the same plain sentence as a wrong number,
-# never a validation error's wording; a low above the high is refused with its own sentence.
+# The hours a day (#878): how many hours a crew member's Workday counts for in Planned hours and
+# Projected total hours, 8 until an admin changes it (backend/pva_settings.py). Admin-only; answers
+# the whole list worked out with the new number, as the budget-link routes do. Everyone reads the
+# number in the GET's "hours_per_workday". The value is taken as sent (Any), so a wrong type gets
+# the same plain sentence as a wrong number, never a validation error's wording.
 class PvaSettingsIn(BaseModel):
-    hours_a_day_low: Any = None
-    hours_a_day_high: Any = None
+    hours_per_workday: Any = None
 
 
 @app.put("/api/project-analytics/settings")
 def api_project_analytics_settings(request: Request, body: PvaSettingsIn) -> Dict[str, Any]:
     prof = _require_admin(request)
     try:
-        pva_settings.save_hours_a_day(
-            body.hours_a_day_low, body.hours_a_day_high,
-            str(prof.get("email") or _user_email(request) or ""))
+        pva_settings.save_hours_per_workday(
+            body.hours_per_workday, str(prof.get("email") or _user_email(request) or ""))
     except pva_settings.SettingsError as exc:
         raise HTTPException(exc.status, exc.message)
     return plan_vs_actual.fetch()

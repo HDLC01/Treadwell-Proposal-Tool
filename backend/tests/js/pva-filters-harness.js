@@ -49,7 +49,7 @@ if (SCENARIO === "escape") PROJECTS[31].foreman = ODD_FOREMAN;
 const COUNTS_KNOWN = SCENARIO !== "unknown-counts";
 const DATA = {
   ok: true, connected: true, stale: false, today: "2026-11-18", so_far_through: "2026-11-17",
-  hours_a_day: { low: 8, high: 10 }, window_days: 14,
+  hours_per_workday: 8, window_days: 14,
   work_types: [{ name: "Epoxy", color_id: "11", color: "#d50000" },
     { name: "Polish", color_id: "9", color: "#3f51b5" }, { name: "Gyp", color_id: "10", color: "#0b8043" }],
   raken: { state: "not_connected" }, raken_only: [], projects: PROJECTS,

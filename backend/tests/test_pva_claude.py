@@ -442,10 +442,10 @@ def test_every_flagged_job_gets_a_note_even_past_one_calls_worth(
     assert rows["job:26.503"]["note"] == "1 booked day missed."
 
 
-def test_a_punch_listed_on_its_own_row_gets_a_note_where_its_flag_is(
+def test_a_punch_on_its_own_is_left_out_so_claude_is_never_asked_about_it(
         client, google, drafts, fake, claude):  # noqa: F811
-    """A note goes wherever the flag does (GLOSSARY "Job note"): a Punch whose job is not on the
-    calendar is its own row, flagged on its own, so it gets its own note."""
+    """A job with a Punch is left out of Plan vs Actual (Hanz, 2026-12-04): a Punch whose job is
+    not on the calendar has no row, so no flag and no note, and Claude is never asked."""
     from test_raken_actuals import mob
     google.events = [mob("p", "26.777, Example Annex Punch (2) (Lee)", "2026-11-16", "2026-11-20",
                          "11")]
@@ -453,9 +453,9 @@ def test_a_punch_listed_on_its_own_row_gets_a_note_where_its_flag_is(
     fake.cards = [card("r-7", "2026-11-17", "w-7", 8)]
     claude.reply = {"1": "{booked_days_missed} booked day missed."}
     _body, after = refreshed(client)
-    row = by_key(after)["punch:job:26.777"]
-    assert row["is_punch"] and "behind" in row["statuses"]
-    assert row["note"] == "1 booked day missed."
+    assert after["projects"] == [] and after["punch_alone_left_out"] == 1
+    assert after["punch_left_out"] == 0, "a Punch on its own is no job"
+    assert claude.calls == []
 
 
 @pytest.mark.parametrize("line", [
@@ -593,9 +593,9 @@ def test_the_newest_refresh_keeps_the_days_snapshot_with_its_note_whatever_order
     written = []
     write = pva_snapshots.write
 
-    def recording(rows, snap_date, ran_at, hours_a_day=None):
+    def recording(rows, snap_date, ran_at, hours_per_workday=None):
         written.append(ran_at)
-        return write(rows, snap_date, ran_at, hours_a_day)
+        return write(rows, snap_date, ran_at, hours_per_workday)
 
     monkeypatch.setattr(pva_snapshots, "write", recording)
     google.events = [JOB]

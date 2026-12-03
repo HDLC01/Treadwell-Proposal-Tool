@@ -4,15 +4,13 @@ Actual hours, and the Budget totals, built on the server in the same response as
 Exercised THROUGH THE HTTP API with test_raken_actuals' fake Google calendar and fake Raken. The
 claims that cost something when they are wrong:
 
-  * The five counts follow each row's own flags. A job Behind AND Over budget (or Behind and Might
-    go over, #896: test_pva_hours_range.py) counts under both, so the counts can add up to more
-    than the jobs. A job whose budget was not read carries no flag (it
+  * The four counts follow each row's own flags. A job Behind AND Over budget counts under both, so
+    the counts can add up to more than the jobs. A job whose budget was not read carries no flag (it
     could be Over budget), so it is counted under none (test_pva_budget.py); a job with no Budgeted
-    hours is never Over budget. With Raken not read, the counts are no figure, never zeros.
+    hours is never Over budget. With Raken not read, the counts are no figure, never four zeros.
     (#878 projects each job's hours: test_pva_projection.py has Over budget.)
   * Last week is the previous Monday to Friday in Central: Planned hours from each booked Workday
-    that week (that day's planned crew x the low end of the Hours a day, 8, the day-by-day's own
-    figure; the high end is test_pva_hours_range.py), Actual hours from that
+    that week (that day's planned crew x 8, the day-by-day's own figure), Actual hours from that
     week's time cards, both summed over LINKED jobs. A weekend adds nothing to either. With Raken
     not read, the planned figure still shows and Actual hours are no figure, never 0. A day with
     no Crew size is flagged, never quietly short.
@@ -57,7 +55,7 @@ def five_jobs(google, fake, drafts=None):
                        estimate("d-4b", "Example Job 4 Alternate", "26.504", 40)]
 
 
-# ── the five counts ───────────────────────────────────────────────────────────
+# ── the four counts ───────────────────────────────────────────────────────────
 def test_the_counts_follow_each_jobs_flags(client, google, fake, drafts):
     five_jobs(google, fake, drafts)
     body = refresh(client)
@@ -65,8 +63,7 @@ def test_the_counts_follow_each_jobs_flags(client, google, fake, drafts):
     assert flags == {"26.501": ["on_plan"], "26.502": ["behind"],
                      "26.503": ["not_linked"], "26.504": ["on_plan"], "26.505": ["on_plan"]}
     s = summary(body)
-    assert s["counts"] == {"on_plan": 3, "behind": 1, "over_budget": 0, "might_go_over": 0,
-                           "not_linked": 1}
+    assert s["counts"] == {"on_plan": 3, "behind": 1, "over_budget": 0, "not_linked": 1}
     assert s["raken_read"] is True
     assert s["unflagged"] == 0
     assert s["jobs"] == 5
@@ -77,17 +74,17 @@ def test_the_counts_follow_each_jobs_flags(client, google, fake, drafts):
 # Example Gym, linked to Raken project r-6:
 #   1st Mob Thu Nov 5 to Tue Nov 10, 3 people: last week Mon Nov 9 and Tue Nov 10 = 2 x 3 x 8 = 48;
 #   its Thu/Fri belong to the week before, and the weekend between adds nothing;
-#   a Punch Wed Nov 11, 1 person = 8;
+#   Wed Nov 11 is booked on no bar (a job with a Punch is left out of Plan vs Actual, so this one has
+#   none), yet its time card is still last week's hours: booked or not;
 #   2nd Mob Thu Nov 12 to Mon Nov 16, 5 people (the Crew size changed): Thu, Fri = 2 x 5 x 8 = 80;
 #   Sat Nov 14 and Sun Nov 15 add nothing; Mon Nov 16 is this week.
-# Planned last week: 48 + 8 + 80 = 136.
+# Planned last week: 48 + 80 = 128.
 GYM = [mob("g1", "26.601, Example Gym (3) (Pat)", "2026-11-05", "2026-11-10"),
-       mob("gp", "26.601, Example Gym Punch (1) (Lee)", "2026-11-11", "2026-11-11"),
        mob("g2", "26.601, Example Gym - 2nd Mob (5) (Pat)", "2026-11-12", "2026-11-16")]
 GYM_CARDS = [card("r-6", "2026-11-06", "w-1", 8),        # the week before: not counted
              card("r-6", "2026-11-09", "w-1", 8), card("r-6", "2026-11-09", "w-2", 7.5),
              card("r-6", "2026-11-10", "w-1", 8),
-             card("r-6", "2026-11-11", "w-3", 4),        # the Punch
+             card("r-6", "2026-11-11", "w-3", 4),        # a day no bar booked
              card("r-6", "2026-11-13", "w-1", 9),
              card("r-6", "2026-11-14", "w-1", 6),        # a Saturday: not Monday to Friday
              card("r-6", "2026-11-16", "w-1", 8)]        # this week: not counted
@@ -121,7 +118,7 @@ def test_last_week_sets_planned_against_actual_hours_over_linked_jobs(client, go
     gym_depot_annex(google, fake)
     w = summary(refresh(client))["last_week"]
     assert (w["from"], w["to"]) == ("2026-11-09", "2026-11-13"), "the previous Monday to Friday"
-    assert w["planned_hours"] == 136 + 48, "the Not linked job's 160 planned hours left out"
+    assert w["planned_hours"] == 128 + 48, "the Not linked job's 160 planned hours left out"
     # Gym: 8 + 7.5 + 8 + 4 + 9 = 36.5; Depot: 8 + 3 = 11.
     assert w["actual_hours"] == 47.5
     assert w["jobs"] == 2
@@ -137,7 +134,7 @@ def test_with_raken_not_read_last_week_shows_the_plan_and_no_actual_figure(clien
         s = summary(body)
         assert s["last_week"]["raken"] == "not_read"
         assert s["last_week"]["actual_hours"] is None
-        assert s["last_week"]["planned_hours"] == 136 + 48 + 160
+        assert s["last_week"]["planned_hours"] == 128 + 48 + 160
         assert s["last_week"]["jobs"] == 3
         assert s["raken_read"] is False
         assert s["counts"] is None, "unknown, never four zeros"
@@ -152,7 +149,7 @@ def test_with_raken_not_read_a_job_with_no_job_number_adds_no_plan(client, googl
     gym_depot_annex(google, fake)
     google.events = google.events + [mob("s1", "Example Shed (2)", "2026-11-09", "2026-11-13")]
     w = summary(refresh(client))["last_week"]
-    assert w["planned_hours"] == 136 + 48 + 160 and w["jobs"] == 3
+    assert w["planned_hours"] == 128 + 48 + 160 and w["jobs"] == 3
 
 
 # Example Kiln, linked to r-8, Mon Nov 9 to Fri Nov 13, its title gives no Crew size.
@@ -166,7 +163,7 @@ def test_a_workday_last_week_with_no_crew_size_is_flagged_never_quietly_short(
     google.events = google.events + [KILN]
     fake.projects = fake.projects + [project("r-8", "26.604", "Example Kiln")]
     w = summary(refresh(client))["last_week"]
-    assert w["planned_hours"] == 136 + 48 and w["crew_size_missing"] is True
+    assert w["planned_hours"] == 128 + 48 and w["crew_size_missing"] is True
 
 
 def test_with_no_crew_size_known_all_last_week_planned_hours_are_no_figure(
@@ -188,7 +185,7 @@ def test_raken_not_turned_on_yet_is_not_read_too(client, google, fake):
     gym_depot_annex(google, fake)
     w = summary(refresh(client))["last_week"]
     assert w["raken"] == "not_read" and w["actual_hours"] is None
-    assert w["planned_hours"] == 136 + 48 + 160
+    assert w["planned_hours"] == 128 + 48 + 160
 
 
 def test_a_kept_read_that_stops_short_of_last_week_gives_no_actual_figure(
@@ -202,7 +199,7 @@ def test_a_kept_read_that_stops_short_of_last_week_gives_no_actual_figure(
     pc.cache_clear()
     w = summary(get(client))["last_week"]
     assert w["raken"] == "not_covered" and w["actual_hours"] is None
-    assert w["planned_hours"] == 136 + 48 and w["jobs"] == 2
+    assert w["planned_hours"] == 128 + 48 and w["jobs"] == 2
 
 
 # ── the Budget totals ─────────────────────────────────────────────────────────
@@ -223,9 +220,8 @@ def test_with_raken_not_read_the_totals_are_no_figure(client, google, fake, draf
     raken.TOKEN_FILE.unlink()
     five_jobs(google, fake, drafts)
     b = summary(refresh(client))["budget"]
-    assert b == {"budgeted_hours": None, "projected_total_hours": None,
-                 "projected_total_hours_high": None, "over_under": None,
-                 "over_under_high": None, "jobs": 0, "linked_jobs": 0}
+    assert b == {"budgeted_hours": None, "projected_total_hours": None, "over_under": None,
+                 "jobs": 0, "linked_jobs": 0}
 
 
 # ── never a 500 ───────────────────────────────────────────────────────────────

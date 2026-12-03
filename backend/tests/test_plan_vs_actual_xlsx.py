@@ -8,14 +8,13 @@ downloaded workbook with openpyxl and reading it back. The claims that cost some
   * THE SAME LIST AS THE SCREEN. The page's status filter (a pressed count) and its search box go
     to the server as `status` and `q`, and the server filters with the page's own rule
     (plan_vs_actual.visible_projects, the twin of js/project-calendar-core.js visibleProjects). A
-    test runs both on the same inputs and checks they agree. Punch rows and Not linked rows are in.
+    test runs both on the same inputs and checks they agree. Not linked rows are in; a job with a
+    Punch never is (it is left out of the list).
   * THE SCREEN'S COLUMNS: Job number, name, Work type, Foreman, Deadline, Workdays left, the four
     pairs (Workdays booked so far / Days clocked in, Crew size / On site, Planned hours / Actual
     hours, Budgeted hours / Projected total hours), Over/under, the statuses as words, and notes.
-    Planned, Projected and Over/under are two columns each, at 8 and at 10 hours a day (#896, the
-    default Hours a day; the range itself is test_pva_hours_range.py). A figure nobody knows is a
-    blank cell, never 0.
-  * THE SUMMARY FIGURES on their own sheet: the five counts, Last week, the Budget totals.
+    A figure nobody knows is a blank cell, never 0.
+  * THE SUMMARY FIGURES on their own sheet: the four counts, Last week, the Budget totals.
   * DATES ARE CENTRAL and real Excel dates; the file name carries the day it was made, in Central.
   * NO FORMULA INJECTION. Job names are typed by hand in Google: a text cell starting with = + - @
     is written as text, so a job name can never run as a formula.
@@ -50,29 +49,22 @@ from test_raken_actuals import (JOB, _clean, card, client, fake, get, google,  #
 XLSX = "/api/project-analytics/export.xlsx"
 SHEET = "Plan vs Actual"
 SUMMARY = "Summary"
-
-
-def headers_at(low, high):
-    """The list sheet's headings when the Hours a day are `low` to `high`."""
-    return ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
-            "Workdays booked so far", "Days clocked in", "Crew size", "On site (average a day)",
-            "Planned (%d h)" % low, "Planned (%d h)" % high, "Actual hours", "Budgeted hours",
-            "Projected (%d h)" % low, "Projected (%d h)" % high, "Over/under (%d h)" % low,
-            "Over/under (%d h)" % high, "Statuses", "Notes"]
-
-
-HEADERS = headers_at(8, 10)
+HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
+           "Workdays booked so far", "Days clocked in", "Crew size", "On site (average a day)",
+           "Planned hours", "Actual hours", "Budgeted hours", "Projected total hours",
+           "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
+           "Notes"]
 
 # A list with every kind of row the screen can show. Sorted as the server sorts it: Deadline, name.
 DEPOT = mob("b", "26.502, Example Depot (4) (Sam)", "2026-11-16", "2026-11-20", "2")
 ANNEX = mob("c", "26.503, Example Annex (2) (Lee)", "2026-11-09", "2026-11-13")     # finished
-SHOP_PUNCH = mob("d", "Example Shop Punch - (1) (Lee)", "2026-11-17", "2026-11-17")  # its own row
+SHOP = mob("d", "Example Shop (1) (Lee)", "2026-11-17", "2026-11-17")           # no Job number
 GYM = mob("e", "26.505, Example Gym (Pat)", "2026-11-30", "2026-12-04")              # not started
 
 
 @pytest.fixture
 def world(google, fake, drafts):
-    google.events = [JOB, DEPOT, ANNEX, SHOP_PUNCH, GYM]
+    google.events = [JOB, DEPOT, ANNEX, SHOP, GYM]
     fake.projects = [project("r-1", "26.501", "Example Clinic"),
                      project("r-2", "26.502", "Example Depot"),
                      project("r-5", "26.505", "Example Gym")]
@@ -93,10 +85,10 @@ def download(client, **params):
     return r, openpyxl.load_workbook(io.BytesIO(r.content))
 
 
-def rows(wb, low=8, high=10):
+def rows(wb):
     ws = wb[SHEET]
     header = [c.value for c in ws[1]]
-    assert header == headers_at(low, high)
+    assert header == HEADERS
     return [dict(zip(header, (c.value for c in row))) for row in ws.iter_rows(min_row=2)
             if any(c.value is not None for c in row)]
 
@@ -124,10 +116,10 @@ def test_the_workbook_holds_every_row_of_the_list_with_the_screens_columns(clien
     assert wb.sheetnames == [SHEET, SUMMARY]
     got = rows(wb)
     assert [(x["Job number"], x["Name"]) for x in got] == [
-        ("26.503", "Example Annex"), (None, "Example Shop Punch"), ("26.501", "Example Clinic"),
+        ("26.503", "Example Annex"), (None, "Example Shop"), ("26.501", "Example Clinic"),
         ("26.502", "Example Depot"), ("26.505", "Example Gym")], \
-        "the server's order, Punch and Not linked rows included"
-    annex, punch, clinic, depot, gym = got
+        "the server's order, Not linked rows included"
+    annex, shop, clinic, depot, gym = got
 
     api = {p["key"]: p for p in get(client)["projects"]}
     assert clinic["Work type"] == api["job:26.501"]["work_type"]
@@ -136,24 +128,25 @@ def test_the_workbook_holds_every_row_of_the_list_with_the_screens_columns(clien
     assert clinic["Workdays left"] == 3, "Wednesday to Friday"
     assert (clinic["Workdays booked so far"], clinic["Days clocked in"]) == (2, 2)
     assert (clinic["Crew size"], clinic["On site (average a day)"]) == (3, 1.5)
-    assert (clinic["Planned (8 h)"], clinic["Planned (10 h)"], clinic["Actual hours"]) == (
-        48, 60, 24), "Mon and Tue x 3 people"
-    assert (clinic["Budgeted hours"], clinic["Projected (8 h)"], clinic["Projected (10 h)"],
-            clinic["Over/under (8 h)"], clinic["Over/under (10 h)"]) == (100, 96, 114, 4, -14), \
-        "24 Actual hours + Wed (today), Thu and Fri x 3 x 8 (#878), or x 10 (#896)"
-    assert clinic["Statuses"] == "Might go over", "under budget at 8 hours a day, over at 10"
+    assert (clinic["Planned hours"], clinic["Actual hours"]) == (48, 24)
+    assert (clinic["Budgeted hours"], clinic["Projected total hours"], clinic["Over/under"]) \
+        == (100, 96, 4), "24 Actual hours + Wed (today), Thu and Fri x 3 x 8 (#878)"
+    assert clinic["Statuses"] == "On plan"
 
     assert depot["Statuses"] == "Behind, Over budget", "8 + 3 x 4 x 8 = 104 of 100"
     assert depot["Budgeted hours"] == 100 and depot["Days clocked in"] == 1
-    assert (depot["Projected (8 h)"], depot["Projected (10 h)"], depot["Over/under (8 h)"],
-            depot["Over/under (10 h)"]) == (104, 128, -4, -28)
+    assert (depot["Projected total hours"], depot["Over/under"]) == (104, -4)
+    assert (depot["Behind %"], depot["Behind h"], depot["Over budget %"],
+            depot["Over budget h"]) == (50, 32, 4, 4), \
+        "1 of 2 booked days missed, at 4 x 8; 104 - 100 = 4, 4 of 100"
+    assert (clinic["Behind %"], clinic["Over budget %"]) == (None, None), "On plan"
 
     assert annex["Workdays left"] == "Finished"
     assert annex["Statuses"] == "Not linked"
     assert "No Raken project carries Job number 26.503" in annex["Notes"]
 
-    assert punch["Statuses"] == "Not linked"
-    assert "Punch" in punch["Notes"] and "No Job number on the calendar" in punch["Notes"]
+    assert shop["Statuses"] == "Not linked"
+    assert "No Job number on the calendar" in shop["Notes"]
 
     assert gym["Workdays left"] == "Starts Mon, Nov 30, 2026"
     assert "Crew size missing" in gym["Notes"] and "No estimate found" in gym["Notes"]
@@ -163,15 +156,13 @@ def test_a_figure_nobody_knows_is_a_blank_cell_never_zero(client, world):
     refresh(client)
     _r, wb = download(client)
     by = {x["Name"]: x for x in rows(wb)}
-    for name in ("Example Annex", "Example Shop Punch"):          # Not linked: no Raken side
+    for name in ("Example Annex", "Example Shop"):          # Not linked: no Raken side
         for col in ("Days clocked in", "On site (average a day)", "Actual hours",
-                    "Budgeted hours", "Projected (8 h)", "Projected (10 h)", "Over/under (8 h)",
-                    "Over/under (10 h)"):
+                    "Budgeted hours", "Projected total hours", "Over/under"):
             assert by[name][col] is None, (name, col)
     gym = by["Example Gym"]
     assert gym["Crew size"] is None, "no Crew size in the title is not nobody on site"
-    assert gym["Budgeted hours"] is None and gym["Over/under (8 h)"] is None, "no estimate found"
-    assert gym["Over/under (10 h)"] is None
+    assert gym["Budgeted hours"] is None and gym["Over/under"] is None, "no estimate found"
     assert gym["On site (average a day)"] is None, "nobody was due on site yet"
 
 
@@ -182,8 +173,7 @@ def test_before_raken_is_read_every_raken_cell_and_every_count_is_blank(client, 
         assert x["Statuses"] in (None, "")
         assert x["Workdays booked so far"] is not None, "the calendar side still shows"
     s = summary(wb)
-    for label in ("On plan", "Behind", "Over budget", "Might go over", "Not linked",
-                  "Last week Actual hours"):
+    for label in ("On plan", "Behind", "Over budget", "Not linked", "Last week Actual hours"):
         assert s[label] is None, label
 
 
@@ -194,13 +184,11 @@ def test_the_status_filter_and_the_search_box_pick_the_rows(client, world):
     assert names(download(client, q="pat")[1]) == [("26.501", "Example Clinic"),
                                                    ("26.505", "Example Gym")]
     assert names(download(client, q="example", status="not_linked")[1]) == [
-        ("26.503", "Example Annex"), (None, "Example Shop Punch")]
+        ("26.503", "Example Annex"), (None, "Example Shop")]
     assert names(download(client, q="nothing like it")[1]) == []
-    assert names(download(client, status="might_go_over")[1]) == [("26.501", "Example Clinic")]
     s = summary(download(client, q="pat", status="on_plan")[1])
     assert (s["Status filter"], s["Search"]) == ("On plan", "pat")
-    assert (s["Jobs in the list"], s["Jobs in this file"]) == (5, 1), \
-        "the Gym; the Clinic Might go over, so it is not On plan"
+    assert (s["Jobs in the list"], s["Jobs in this file"]) == (5, 2)
 
 
 NODE = shutil.which("node")
@@ -220,8 +208,7 @@ def _page_rows(data, q, status):
     return [tuple(x) for x in json.loads(proc.stdout.strip().splitlines()[-1])]
 
 
-INPUTS = [("", ""), ("", "behind"), ("", "over_budget"), ("", "might_go_over"), ("", "on_plan"),
-          ("", "not_linked"),
+INPUTS = [("", ""), ("", "behind"), ("", "over_budget"), ("", "on_plan"), ("", "not_linked"),
           ("PAT", ""), ("  example   clinic ", ""), ("work type unknown", ""), ("26.50", "behind"),
           ("lee", "not_linked"), ("punch", ""), ("zzz", "on_plan"), ("", "made_up_status"),
           ("pat" + " " * 300 + "zzz", "")]   # past 200 characters: neither side reads the zzz
@@ -247,25 +234,19 @@ def test_the_summary_sheet_carries_the_strips_figures(client, world):
     s_api = data["summary"]
     _r, wb = download(client, status="behind")
     s = summary(wb)
-    assert (s["On plan"], s["Behind"], s["Over budget"], s["Might go over"],
-            s["Not linked"]) == (1, 1, 1, 1, 2), \
+    assert (s["On plan"], s["Behind"], s["Over budget"], s["Not linked"]) == (2, 1, 1, 2), \
         "the counts are over the whole list, as on screen, whatever the filter"
     assert s["Jobs in no count"] == s_api["unflagged"] == 0
-    assert s["Hours a day"] == "8 to 10"
-    assert (s["Budgeted hours"], s["Projected total hours (8 h)"], s["Over/under (8 h)"]) == (
-        200, 200, 0), "the Clinic 24 + 72 and the Depot 8 + 96 (#878)"
-    assert (s["Projected total hours (10 h)"], s["Over/under (10 h)"]) == (242, -42), \
-        "the Clinic 24 + 90 and the Depot 8 + 120 (#896)"
+    assert (s["Budgeted hours"], s["Projected total hours"], s["Over/under"]) == (200, 200, 0), \
+        "the Clinic 24 + 72 and the Depot 8 + 96 (#878)"
     assert (s["Jobs with Budgeted hours"], s["Linked jobs"]) == (2, 3)
     lw = s_api["last_week"]
     assert s["Last week from"] == dt.datetime(2026, 11, 9)
     assert s["Last week to"] == dt.datetime(2026, 11, 13)
-    assert s["Last week Planned hours (8 h)"] == lw["planned_hours"]
-    assert s["Last week Planned hours (10 h)"] == lw["planned_hours_high"]
+    assert s["Last week Planned hours"] == lw["planned_hours"]
     assert s["Last week Actual hours"] == lw["actual_hours"]
     assert (s["Status filter"], s["Search"]) == ("Behind", None)
-    assert "Last week Planned hours (8 h)" not in caveats(wb), \
-        "every Workday last week had a Crew size"
+    assert "Last week Planned hours" not in caveats(wb), "every Workday last week had a Crew size"
 
 
 BARN = mob("g", "26.507, Example Barn (Lee)", "2026-11-10", "2026-11-12")   # no Crew size
@@ -288,9 +269,8 @@ def test_the_summary_sheet_says_when_last_weeks_planned_hours_are_short(
     lw = get(client)["summary"]["last_week"]
     assert lw["crew_size_missing"] is True and lw["planned_hours"] == planned
     _r, wb = download(client)
-    assert summary(wb)["Last week Planned hours (8 h)"] == planned
-    assert summary(wb)["Last week Planned hours (10 h)"] == lw["planned_hours_high"]
-    assert caveats(wb)["Last week Planned hours (8 h)"] == caveat
+    assert summary(wb)["Last week Planned hours"] == planned
+    assert caveats(wb)["Last week Planned hours"] == caveat
 
 
 # ── dates and the file name ───────────────────────────────────────────────────
@@ -308,27 +288,6 @@ def test_dates_are_central_and_the_file_name_carries_the_day_it_was_made(client,
     deadline = next(c for c in ws[2] if isinstance(c.value, dt.datetime))
     assert deadline.is_date and "y" in deadline.number_format
 
-
-
-def test_each_range_column_keeps_its_number_format_at_both_ends(client, world):
-    """The formats ride with the columns themselves (plan_vs_actual_xlsx.columns), never read back
-    from the heading's words: each end of Planned, Projected and Over/under is formatted alike."""
-    refresh(client)
-    _r, wb = download(client)
-    ws = wb[SHEET]
-    heads = [c.value for c in ws[1]]
-    x = plan_vs_actual_xlsx
-    want = {"Planned (8 h)": x.WHOLE_FMT, "Planned (10 h)": x.WHOLE_FMT,
-            "Projected (8 h)": x.TENTH_FMT, "Projected (10 h)": x.TENTH_FMT,
-            "Over/under (8 h)": x.SIGNED_FMT, "Over/under (10 h)": x.SIGNED_FMT}
-    seen = set()
-    for row in ws.iter_rows(min_row=2):
-        for head, fmt in want.items():
-            c = row[heads.index(head)]
-            if isinstance(c.value, (int, float)):
-                assert c.number_format == fmt, head
-                seen.add(head)
-    assert seen == set(want), "every range column has a figure in the made-up world"
 
 # ── formula injection ─────────────────────────────────────────────────────────
 def test_a_job_name_that_looks_like_a_formula_is_written_as_text(client, google, fake):
@@ -398,8 +357,8 @@ def test_signed_out_the_download_is_refused(client, world, monkeypatch, real_ver
     assert not r.content.startswith(b"PK"), "no workbook"
 
 
-def test_a_status_that_is_not_one_of_the_five_counts_filters_nothing(client, world):
-    """Only the five counts filter, on the server as on the page (P.statusFilter): anything else
+def test_a_status_that_is_not_one_of_the_four_counts_filters_nothing(client, world):
+    """Only the four counts filter, on the server as on the page (P.statusFilter): anything else
     is no filter, and the Summary never repeats it."""
     refresh(client)
     for status in ("made_up_status", "BEHIND", "<b>x</b>"):
@@ -502,12 +461,12 @@ def test_the_caveat_beside_last_weeks_planned_hours_is_the_tiles_own(client, wor
 # ── the Work type and Foreman filters (#819) ──────────────────────────────────
 # Two more jobs, both Polish (Google colour 9): the Hall has no Foreman, the Yard's is "pat" in lower
 # case. With them the list holds Epoxy (the Clinic), Polish (Hall, Yard) and Work type unknown (the
-# rest), and Foremen Pat (Clinic, Gym, Yard), Sam (Depot), Lee (Annex, the Shop Punch) and none.
+# rest), and Foremen Pat (Clinic, Gym, Yard), Sam (Depot), Lee (Annex, the Shop) and none.
 HALL = mob("h", "26.506, Example Hall (2)", "2026-11-16", "2026-11-20", "9")
 YARD = mob("y", "26.507, Example Yard (3) (pat)", "2026-11-16", "2026-11-19", "9")
 
 CLINIC_ROW, DEPOT_ROW = ("26.501", "Example Clinic"), ("26.502", "Example Depot")
-ANNEX_ROW, PUNCH_ROW = ("26.503", "Example Annex"), (None, "Example Shop Punch")
+ANNEX_ROW, SHOP_ROW = ("26.503", "Example Annex"), (None, "Example Shop")
 GYM_ROW, HALL_ROW, YARD_ROW = ("26.505", "Example Gym"), ("26.506", "Example Hall"), \
     ("26.507", "Example Yard")
 
@@ -522,15 +481,15 @@ def crews(world):
 def test_the_work_type_and_foreman_filters_pick_the_rows(client, crews):
     """Worked out by hand from the events above, in the server's order (Deadline, then name)."""
     refresh(client)
-    every = [ANNEX_ROW, PUNCH_ROW, YARD_ROW, CLINIC_ROW, DEPOT_ROW, HALL_ROW, GYM_ROW]
+    every = [ANNEX_ROW, SHOP_ROW, YARD_ROW, CLINIC_ROW, DEPOT_ROW, HALL_ROW, GYM_ROW]
     assert names(download(client)[1]) == every
     assert names(download(client, work_type="Polish")[1]) == [YARD_ROW, HALL_ROW]
     assert names(download(client, work_type="polish")[1]) == [YARD_ROW, HALL_ROW]
     assert names(download(client, work_type="Epoxy")[1]) == [CLINIC_ROW]
     assert names(download(client, work_type="Work type unknown")[1]) == [
-        ANNEX_ROW, PUNCH_ROW, DEPOT_ROW, GYM_ROW]
+        ANNEX_ROW, SHOP_ROW, DEPOT_ROW, GYM_ROW]
     assert names(download(client, foreman="Pat")[1]) == [YARD_ROW, CLINIC_ROW, GYM_ROW]
-    assert names(download(client, foreman=" LEE ")[1]) == [ANNEX_ROW, PUNCH_ROW]
+    assert names(download(client, foreman=" LEE ")[1]) == [ANNEX_ROW, SHOP_ROW]
     assert names(download(client, foreman="(none)")[1]) == [HALL_ROW]
     assert names(download(client, work_type="Polish", foreman="PAT")[1]) == [YARD_ROW]
     assert names(download(client, work_type="Polish", status="not_linked")[1]) == [
@@ -538,7 +497,7 @@ def test_the_work_type_and_foreman_filters_pick_the_rows(client, crews):
     assert names(download(client, work_type="Work type unknown", status="behind")[1]) == [
         DEPOT_ROW]
     assert names(download(client, q="example", work_type="Work type unknown",
-                          foreman="Lee")[1]) == [ANNEX_ROW, PUNCH_ROW]
+                          foreman="Lee")[1]) == [ANNEX_ROW, SHOP_ROW]
     # A value the page does not offer filters nothing there, so nothing here.
     assert names(download(client, work_type="Combo")[1]) == every
     assert names(download(client, work_type="Polish", foreman="Juan")[1]) == [YARD_ROW, HALL_ROW]
