@@ -25,15 +25,20 @@ THE RULES (find, pure; tests/test_pva_budget_rules.py):
      added up (several proposals, one job). Estimates with the number but no man-hours: no budget,
      REASON_NO_MAN_HOURS, and no name match is tried (the number did find the job's estimates).
   3. BY NAME, when no estimate carries the number: the row's name against the names of the
-     estimates that carry NO Job number (one carrying another number is another job's budget, such
-     as Phase 1's for Phase 2) and have man-hours, compared after cleaning (clean_name: "$", "!",
-     "Phase 2", "Punch", "LLC", punctuation, case and spacing). score() is difflib's ratio on the
-     cleaned names, the better of as written and with the words sorted. The best estimate:
-       * STRONG (score >= STRONG_SCORE, and no other within TIE_MARGIN of it): linked, how "name";
-         the page says "matched by name" with Change;
-       * UNSURE (score >= SUGGEST_SCORE, or a strong one with another as close): a SUGGESTION only,
-         with no Budgeted hours, until an admin says Yes or picks another. Of estimates scoring
-         the same, the most recently updated is suggested;
+     estimates with man-hours, compared after cleaning (clean_name: "$", "!", "Phase 2", "Ph 2",
+     "Punch", "LLC", punctuation, case and spacing). A row WITH a Job number is compared only with
+     estimates carrying none (one carrying another number is another job's budget, such as Phase
+     1's for Phase 2). A row with NONE (a won job's copied draft drops its number) is compared with
+     those and with numbered estimates too, except those whose number is another job's on the
+     calendar (`taken`). score() is difflib's ratio on the cleaned names, the better of as written
+     and with the words sorted. The best estimate:
+       * STRONG (score >= STRONG_SCORE, no other within TIE_MARGIN of it, and same_words: the same
+         number words, and every word with a close twin, so "North Elementary" never links "South
+         Elementary" nor "Bldg 1" "Bldg 2"): linked, how "name"; the page says "Matched by name"
+         with Change;
+       * UNSURE (score >= SUGGEST_SCORE, or a strong one with another as close or other words):
+         a SUGGESTION only, with no Budgeted hours, until an admin says Yes or picks another. Of
+         estimates scoring the same, the most recently updated is suggested;
        * below SUGGEST_SCORE: no estimate found.
   4. Nothing found: STATE_NONE, REASON_NO_ESTIMATE, Budgeted hours no figure (never 0).
   The Dropbox estimate workbook (#879) and Claude's tie-break (#880) come later.
@@ -41,8 +46,10 @@ THE RULES (find, pure; tests/test_pva_budget_rules.py):
 THE CONFIRMED LINKS are kept on the data volume (LINKS_FILE, through atomic_json.write_json, as
 raken_actuals keeps its read), so a restart and every refresh keep them: {"version": 1, "links":
 {link key: {"draft_ids": [...], "by": the admin's email, "at": when, in Central}}}. Admin data the
-size of a few hundred lines, written by one admin action at a time; the drafts table is the store
-for estimates, not for Project Analytics' own settings.
+size of a few hundred lines, written under one lock (_WRITE_LOCK) from read to write; the drafts
+table is the store for estimates, not for Project Analytics' own settings. An admin removes a link
+with "Use the automatic match" (unlink, DELETE /api/project-analytics/budget-link), and the rules
+above apply again: how a Change on a budget adding up several proposals is undone.
 
 LOGS carry counts and exception class names only, never a name, a Job number or a figure.
 """
@@ -93,15 +100,25 @@ NOT_READ_MESSAGE = "The estimates could not be read just now. Try again in a min
 
 
 # ─── the rules ────────────────────────────────────────────────────────────────
-_PHASE = re.compile(r"\bphase\b\s*(?:\d+|[ivx]+\b|one|two|three|four|five)?", re.IGNORECASE)
+# A phase number: "2", "2B", "II", "Two", and lists of them ("1 & 2", "1-2", "1, 2 and 3").
+_PHASE_NO = r"(?:\d+[a-z]?\b|[ivx]+\b|one\b|two\b|three\b|four\b|five\b)"
+_PHASE_LIST = _PHASE_NO + r"(?:\s*(?:&|and\b|,|-|/)\s*" + _PHASE_NO + r")*"
+# "Phase", with or without its number ("Phase-2", "Phase 1 & 2"); "Ph" only with one ("Ph. 3").
+_PHASE = re.compile(r"\bphase\b[\s\-.:#]*(?:" + _PHASE_LIST + r")?|\bph\b[\s\-.:#]*" + _PHASE_LIST,
+                    re.IGNORECASE)
 _DROP_WORDS = re.compile(r"\b(?:punch|llc)\b", re.IGNORECASE)
 _APOSTROPHE = re.compile(r"['’]")
 _NOT_WORD = re.compile(r"[^0-9a-z]+")
+_DIGIT = re.compile(r"\d")
+# Two words are twins (one a spelling slip of the other) at this difflib ratio or above: "Clinik"
+# for "Clinic" (0.83), never "West" for "East" (0.75).
+WORD_TWIN = 0.8
 
 
 def clean_name(text: Any) -> str:
-    """A project name as compared: lower case, "Phase N", "Punch" and "LLC" removed, apostrophes
-    dropped, every other mark ("$", "!", commas, dashes, brackets) a space, spaces collapsed."""
+    """A project name as compared: lower case, "Phase N" (and "Ph N"), "Punch" and "LLC" removed,
+    apostrophes dropped, every other mark ("$", "!", commas, dashes, brackets) a space, spaces
+    collapsed."""
     s = str(text or "").lower()
     s = _PHASE.sub(" ", s)
     s = _DROP_WORDS.sub(" ", s)
@@ -128,6 +145,25 @@ def score(a: Any, b: Any) -> float:
         return 1.0
     return round(max(difflib.SequenceMatcher(None, x, y).ratio(),
                      difflib.SequenceMatcher(None, sx, sy).ratio()), 4)
+
+
+def same_words(a: Any, b: Any) -> bool:
+    """Whether two names that score high can name the same job, so a strong score may link by
+    itself: after cleaning, the same number words (a building, store or phase: "Bldg 1" is not
+    "Bldg 2", "1234" not "1235", "14" not "41"), and every word on each side with a twin on the
+    other (a spelling slip, WORD_TWIN or closer: "Clinik" for "Clinic", never "North" for
+    "South"). Names equal once their spaces are dropped ("HyVee", "Hy Vee") always are."""
+    x, y = clean_name(a).split(), clean_name(b).split()
+    if "".join(x) == "".join(y):
+        return True
+    if sorted(w for w in x if _DIGIT.search(w)) != sorted(w for w in y if _DIGIT.search(w)):
+        return False
+
+    def twinned(words: List[str], others: List[str]) -> bool:
+        return all(any(w == o or difflib.SequenceMatcher(None, w, o).ratio() >= WORD_TWIN
+                       for o in others) for w in words)
+
+    return twinned(x, y) and twinned(y, x)
 
 
 def link_key(row: Dict[str, Any]) -> str:
@@ -176,9 +212,11 @@ def _ranked(name: Any, pool: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def find(row: Dict[str, Any], estimates: List[Dict[str, Any]],
-         links: Dict[str, Any]) -> Dict[str, Any]:
+         links: Dict[str, Any], taken: Iterable[Any] = ()) -> Dict[str, Any]:
     """The row's budget: {"state", "how", "budgeted_hours", "estimates" (the ones added up),
-    "suggestion" (an unsure match, with its score), "reason" (why none), "key" (its link key)}."""
+    "suggestion" (an unsure match, with its score), "reason" (why none), "key" (its link key)}.
+    `taken` are the Job numbers on the calendar: a row with no Job number is never matched by
+    name to an estimate carrying one of them (that is the other job's budget)."""
     key = link_key(row)
     by_id = {e["id"]: e for e in estimates}
 
@@ -199,14 +237,18 @@ def find(row: Dict[str, Any], estimates: List[Dict[str, Any]],
                 return _result(key, STATE_FOUND, HOW_JOB_NUMBER, with_hours)
             return _result(key, STATE_NONE, reason=REASON_NO_MAN_HOURS)
 
-    pool = [e for e in estimates
-            if not job_key(e.get("job_number")) and man_hours(e.get("man_hours"))]
-    ranked = _ranked(row.get("name"), pool)
+    if number:
+        pool = [e for e in estimates if not job_key(e.get("job_number"))]
+    else:
+        busy = {job_key(n) for n in taken} - {""}
+        pool = [e for e in estimates if job_key(e.get("job_number")) not in busy]
+    ranked = _ranked(row.get("name"), [e for e in pool if man_hours(e.get("man_hours"))])
     best = ranked[0] if ranked else None
     if best is None or best["_score"] < SUGGEST_SCORE:
         return _result(key, STATE_NONE, reason=REASON_NO_ESTIMATE)
     close = len(ranked) > 1 and ranked[1]["_score"] > best["_score"] - TIE_MARGIN
-    if best["_score"] >= STRONG_SCORE and not close:
+    if (best["_score"] >= STRONG_SCORE and not close
+            and same_words(row.get("name"), best.get("name"))):
         return _result(key, STATE_FOUND, HOW_NAME, [best])
     return _result(key, STATE_SUGGESTED, suggestion=dict(_public(best), score=best["_score"]))
 
@@ -256,8 +298,42 @@ def read_estimates() -> List[Dict[str, Any]]:
     return out
 
 
+# Every GET of the page sets every row's budget, and the page polls every few seconds while Raken is
+# being read, so the list keeps a good read of the estimates for ESTIMATES_TTL_S: one read of the
+# drafts table for a minute of GETs, however many people have the page open. A failed read is never
+# kept. A confirm or an unlink forgets it, so the answer to either is worked out afresh.
+ESTIMATES_TTL_S = 45.0
+_EST_LOCK = threading.Lock()
+_EST_MEMO: Dict[str, Any] = {"at": None, "estimates": None}
+
+
+def _clock() -> float:
+    import time
+    return time.monotonic()
+
+
+def _estimates_for_list() -> List[Dict[str, Any]]:
+    """read_estimates, kept for ESTIMATES_TTL_S after a good read. Raises as it does."""
+    with _EST_LOCK:
+        at, kept = _EST_MEMO["at"], _EST_MEMO["estimates"]
+        if kept is not None and at is not None and _clock() - at < ESTIMATES_TTL_S:
+            return kept
+    estimates = read_estimates()
+    with _EST_LOCK:
+        _EST_MEMO["at"], _EST_MEMO["estimates"] = _clock(), estimates
+    return estimates
+
+
+def _forget_estimates() -> None:
+    with _EST_LOCK:
+        _EST_MEMO["at"], _EST_MEMO["estimates"] = None, None
+
+
 # ─── the confirmed links ──────────────────────────────────────────────────────
 _LOCK = threading.Lock()
+# Held by a confirm or an unlink from reading the links through writing them back and setting the
+# memo, so two admins saving at once never write back a list missing the other's link.
+_WRITE_LOCK = threading.Lock()
 _MEMO: Dict[str, Any] = {"loaded": False, "links": {}}
 
 
@@ -282,9 +358,11 @@ def load_links() -> Dict[str, Any]:
 
 
 def reset_for_tests() -> None:
-    """Forget what is held in memory, as a restart does. The file stays."""
+    """Forget what is held in memory (the links and the kept estimates), as a restart does. The
+    file stays."""
     with _LOCK:
         _MEMO["loaded"], _MEMO["links"] = False, {}
+    _forget_estimates()
 
 
 class BudgetError(Exception):
@@ -314,16 +392,40 @@ def confirm(key: Any, draft_id: Any, email: str) -> None:
         raise BudgetError(503, NOT_READ_MESSAGE)
     if not any(e["id"] == draft_id and e["man_hours"] for e in estimates):
         raise BudgetError(404, NOT_FOUND_MESSAGE)
-    links = load_links()
-    links[key] = {"draft_ids": [draft_id], "by": email, "at": _central_stamp()}
-    try:
-        write_json(LINKS_FILE, {"version": 1, "links": links})
-    except OSError as exc:
-        log.warning("pva budget: the confirmed link was not saved (%s)", type(exc).__name__)
-        raise BudgetError(503, NOT_SAVED_MESSAGE)
-    with _LOCK:
-        _MEMO["loaded"], _MEMO["links"] = True, links
-    log.info("pva budget: a confirmed link was saved (%d kept)", len(links))
+    _save_link(key, {"draft_ids": [draft_id], "by": email, "at": _central_stamp()})
+    log.info("pva budget: a confirmed link was saved")
+
+
+def unlink(key: Any) -> None:
+    """An admin's "Use the automatic match": the job whose link key is `key` loses its confirmed
+    link, so the Job number, then the name, find its budget again. No link there is no error.
+    Raises BudgetError: 400 for a bad key, 503 when the file cannot be written."""
+    key = str(key or "").strip()
+    if not key or len(key) > KEY_MAX:
+        raise BudgetError(400, NOT_FOUND_MESSAGE)
+    _save_link(key, None)
+    log.info("pva budget: a confirmed link was removed")
+
+
+def _save_link(key: str, link: Optional[Dict[str, Any]]) -> None:
+    """Set (or, with None, remove) one confirmed link and write them all back, under _WRITE_LOCK
+    from the read to the memo. Raises BudgetError 503 when the file cannot be written."""
+    with _WRITE_LOCK:
+        links = load_links()
+        if link is None:
+            if key not in links:
+                return
+            links.pop(key)
+        else:
+            links[key] = link
+        try:
+            write_json(LINKS_FILE, {"version": 1, "links": links})
+        except OSError as exc:
+            log.warning("pva budget: the confirmed links were not saved (%s)", type(exc).__name__)
+            raise BudgetError(503, NOT_SAVED_MESSAGE)
+        with _LOCK:
+            _MEMO["loaded"], _MEMO["links"] = True, links
+        _forget_estimates()
 
 
 def picker(name: Any, q: Any = "") -> List[Dict[str, Any]]:
@@ -338,20 +440,29 @@ def picker(name: Any, q: Any = "") -> List[Dict[str, Any]]:
 
 
 # ─── setting the budget on every row ──────────────────────────────────────────
-def apply(rows: List[Dict[str, Any]]) -> None:
-    """Set row["budget"] on every row. One read of the estimates for the whole list; when it fails,
-    every row's budget is "not read". Never raises."""
+def apply(rows: List[Dict[str, Any]], numbers: Iterable[Any] = ()) -> None:
+    """Set row["budget"] on every row. One read of the estimates for the whole list (kept for
+    ESTIMATES_TTL_S); when it fails, every row's budget is "not read". `numbers` are the Job numbers
+    of every job on the calendar read; with the rows' own (and their Punches') they are `taken`,
+    for find(). Never raises."""
     if not rows:
         return
     try:
-        estimates: Optional[List[Dict[str, Any]]] = read_estimates()
+        estimates: Optional[List[Dict[str, Any]]] = _estimates_for_list()
     except Exception as exc:  # noqa: BLE001 - the list must still show
         log.warning("pva budget: estimates not read (%s)", type(exc).__name__)
         estimates = None
     links = load_links() if estimates is not None else {}
+    taken = {job_key(n) for n in numbers}
+    for r in rows:
+        taken.add(job_key(r.get("job_number")))
+        for p in r.get("punches") or []:
+            if isinstance(p, dict):
+                taken.add(job_key(p.get("job_number")))
+    taken.discard("")
     for r in rows:
         try:
-            r["budget"] = not_read(r) if estimates is None else find(r, estimates, links)
+            r["budget"] = not_read(r) if estimates is None else find(r, estimates, links, taken)
         except Exception as exc:  # noqa: BLE001 - one odd row never costs the others theirs
             log.warning("pva budget: a row's budget not worked out (%s)", type(exc).__name__)
             r["budget"] = not_read(r)

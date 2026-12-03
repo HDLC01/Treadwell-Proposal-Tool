@@ -1114,6 +1114,18 @@ def api_project_analytics_budget_link(request: Request, body: BudgetLinkIn) -> D
     return plan_vs_actual.fetch()
 
 
+# "Use the automatic match": the job's confirmed link is removed, so its Job number, then its name,
+# find its budget again (how a Change on a budget adding up several proposals is undone).
+@app.delete("/api/project-analytics/budget-link")
+def api_project_analytics_budget_unlink(request: Request, key: str = "") -> Dict[str, Any]:
+    _require_admin(request)
+    try:
+        pva_budget.unlink(key)
+    except pva_budget.BudgetError as exc:
+        raise HTTPException(exc.status, exc.message)
+    return plan_vs_actual.fetch()
+
+
 # ── Connect Raken (#781) ──────────────────────────────────────────────────────
 # An admin signs the tool in to Raken once; backend/raken.py keeps that sign-in encrypted on the
 # data volume and renews it. Start, finish and status are admin-only. The GET callback is the one

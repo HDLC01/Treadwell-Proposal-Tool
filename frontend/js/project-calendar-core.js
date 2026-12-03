@@ -594,12 +594,14 @@
    *  (Budgeted hours the tick, Projected total hours the fill). Budgeted hours are the job's own
    *  (#877, from its estimate), so they show whether or not it is linked to Raken; `shown` when
    *  there are any. Projected total hours and Over/under (`projection`) need a linked row whose
-   *  Raken side carries a projection (none until #878). `note` is budgetNote's. */
+   *  Raken side carries a projection (none until #878). `note` is budgetNote's; `change` when the
+   *  estimate was matched by name, where the list offers an admin Change beside the note. */
   function budgetCells(p) {
     var b = budgetOf(p);
     var r = rakenOf(p);
     var out = { shown: false, projection: false, projected: "—", budgeted: "—", over_under: "—",
-      over: false, note: budgetNote(p), bar: null };
+      over: false, note: budgetNote(p), change: b.state === EST.found && b.how === EST_HOW.name,
+      bar: null };
     var hours = b.state === EST.found && typeof b.budgeted_hours === "number"
       && isFinite(b.budgeted_hours) ? b.budgeted_hours : null;
     if (hours === null) return out;
@@ -630,25 +632,34 @@
 
   /** The job detail's Estimate box (#877): where the Budgeted hours come from, and what an admin
    *  (`admin`) can do about it. `actions` are "confirm" (Yes, this is the estimate), "pick" (Pick
-   *  another / Pick one) and "change". Only an admin gets any; everyone else reads the line.
+   *  another / Pick one), "change" and "unlink" (Use the automatic match: the confirmed link is
+   *  removed and the Job number, then the name, find the budget again). Only an admin gets any;
+   *  everyone else reads the line. `warn` is what the picker says first when Change would replace
+   *  several estimates added up with the one picked.
    *    found by Job number   the estimates added up; Change
    *    found by name         "Matched by name"; Change
-   *    confirmed             "Confirmed by an admin"; Change
+   *    confirmed             "Confirmed by an admin"; Change, Use the automatic match
    *    suggested             "Is this the estimate?" and the suggestion; Yes, Pick another
-   *    none                  "No estimate found" (or no man-hours); Pick one
+   *    none                  "No estimate found" (or no man-hours); Pick one (and, when an admin
+   *                          confirmed it, Use the automatic match)
    *    not read              "The estimates could not be read just now." */
   function estimateBox(p, admin) {
     var b = budgetOf(p);
     var out = { key: String(b.key || ""), line: "", estimates: [], suggestion: null, actions: [],
-      pick_label: "" };
+      pick_label: "", warn: "" };
     var list = Array.isArray(b.estimates) ? b.estimates : [];
+    var confirmed = b.how === EST_HOW.confirmed;
     if (b.state === EST.found) {
       out.estimates = list.map(estimateLine);
       if (b.how === EST_HOW.name) out.line = "Matched by name";
-      else if (b.how === EST_HOW.confirmed) out.line = "Confirmed by an admin";
+      else if (confirmed) out.line = "Confirmed by an admin";
       else out.line = list.length === 1 ? "From the estimate with this Job number"
         : "From " + list.length + " estimates with this Job number, added up";
-      if (admin) out.actions = ["change"];
+      if (admin) out.actions = confirmed ? ["change", "unlink"] : ["change"];
+      if (admin && !confirmed && list.length > 1) {
+        out.warn = "Picking an estimate replaces the " + list.length + " added up now with that"
+          + " one. Use the automatic match brings them back.";
+      }
     } else if (b.state === EST.suggested) {
       out.suggestion = b.suggestion ? estimateLine(b.suggestion) : null;
       out.line = admin ? "Is this the estimate?" : "An estimate waits for an admin to confirm it.";
@@ -656,7 +667,10 @@
     } else if (b.state === EST.none) {
       out.estimates = list.map(estimateLine);
       out.line = budgetNote(p);
-      if (admin) { out.actions = ["pick"]; out.pick_label = "Pick one"; }
+      if (admin) {
+        out.actions = confirmed ? ["pick", "unlink"] : ["pick"];
+        out.pick_label = "Pick one";
+      }
     } else {
       out.line = "The estimates could not be read just now.";
     }

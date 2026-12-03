@@ -143,7 +143,7 @@ A job whose Projected total hours are above its Budgeted hours, so its Over/unde
 _Avoid_: In the red, overrun
 
 **On plan**:
-A job linked to Raken that is neither Behind nor Over budget. A job with no Budgeted hours can be On plan; whether it is Over budget is then unknown.
+A job linked to Raken that is neither Behind nor Over budget. A job with no Budgeted hours can be On plan; whether it is Over budget is then unknown. A job whose estimates could not be read is not On plan: whether it has Budgeted hours is not known.
 
 **Not linked**:
 A job on the calendar with no Raken project carrying its Job number, so there is nothing to compare its plan with.

@@ -27,9 +27,12 @@
 //
 // THE ESTIMATE (#877), in the job detail: where its Budgeted hours come from (P.estimateBox). An
 // admin can say Yes to a suggested estimate, or pick another (or one, when none was found, or
-// Change one found): the picker lists the estimates closest to the job's name first, with a
-// search box (GET /api/project-analytics/estimates), and a choice is saved on the server
-// (POST /api/project-analytics/budget-link), which answers with the whole list, as the GET does.
+// Change one found, also from the list's "Matched by name · Change"): the picker lists the
+// estimates closest to the job's name first, with a search box (GET
+// /api/project-analytics/estimates), and a choice is saved on the server (POST
+// /api/project-analytics/budget-link), which answers with the whole list, as the GET does. A
+// confirmed choice can be taken back ("Use the automatic match", DELETE on the same route), so a
+// Change on a budget adding up several proposals is never for good; the picker warns first.
 //
 // THE JOB DETAIL (#789). A row's name is a button: it opens that job's detail in place of the list
 // (a view inside the page, not a new page): the four pairs larger, the status chips, the day-by-day
@@ -67,7 +70,7 @@
 // `foreman`; never the page) as an Excel file, a GET built on the server.
 //
 // READ ONLY, with TWO writes: "Refresh now" POSTs /api/project-analytics/refresh, which reads Raken
-// and keeps the result on the server, and an admin's estimate choice (above). Nothing in Google
+// and keeps the result on the server, and an admin's estimate choice, or taking it back (above). Nothing in Google
 // Calendar or Raken is ever changed. Every
 // text value is escaped, and every colour is set through element.style once the markup is in
 // place, never as a style attribute.
@@ -273,7 +276,11 @@
       + (bc.projection
         ? '<small class="ou' + (bc.over ? " over" : "") + '">' + esc(bc.over_under) + "</small>" : "")
       + barHtml(bc.bar, true);
-    const note = bc.note ? '<small class="why">' + esc(bc.note) + "</small>" : "";
+    // A match by name says so, and an admin gets Change right there (the job's picker, #877).
+    const change = bc.change && isAdmin()
+      ? ' · <button type="button" class="est-change" data-est-change="' + esc(p.key) + '">'
+        + "Change</button>" : "";
+    const note = bc.note ? '<small class="why">' + esc(bc.note) + change + "</small>" : "";
     return "<b>" + esc(bc.projected) + "</b>" + figures + note;
   }
 
@@ -768,7 +775,7 @@
         + "Use this estimate</button>" : "") + "</li>";
   }
 
-  const ACTION_LABEL = { confirm: "Yes", change: "Change" };
+  const ACTION_LABEL = { confirm: "Yes", change: "Change", unlink: "Use the automatic match" };
   /** The job detail's Estimate box: P.estimateBox's line, estimates and an admin's buttons, and
    *  the picker when it is open for this job. */
   function paintEstimate(p) {
@@ -788,6 +795,8 @@
     $("pd-est-options").innerHTML = open
       ? PICK.list.map((e) => estimateHtml(P.estimateLine(e), true)).join("") : "";
     $("pd-est-pmsg").textContent = open ? PICK.msg : "";
+    $("pd-est-warn").textContent = open ? box.warn : "";
+    $("pd-est-warn").hidden = !open || !box.warn;
     $("pd-est-msg").textContent = EST_MSG;
     $("pd-est-msg").hidden = !EST_MSG;
   }
@@ -842,19 +851,34 @@
   }
 
   /** An admin's Yes, or their pick: saved on the server, which answers with the whole list. */
-  async function saveEstimate(key, draftId) {
-    if (SAVING || !key || !draftId) return;
+  function saveEstimate(key, draftId) {
+    if (!key || !draftId) return;
+    sendEstimate("/api/project-analytics/budget-link", { method: "POST",
+      headers: Object.assign({ "Content-Type": "application/json" }, TW.authHeaders()),
+      body: JSON.stringify({ key: key, draft_id: draftId }) },
+    "Saved. This estimate is the job's budget from now on.");
+  }
+
+  /** "Use the automatic match": the confirmed link is removed on the server, which answers with
+   *  the whole list, the job's budget found again by its Job number, then its name. */
+  function removeEstimate(key) {
+    if (!key) return;
+    sendEstimate("/api/project-analytics/budget-link?key=" + encodeURIComponent(key),
+      { method: "DELETE", headers: TW.authHeaders() },
+      "Done. The job's budget is found by its Job number, then its name, again.");
+  }
+
+  async function sendEstimate(url, init, done) {
+    if (SAVING) return;
     SAVING = true;
     EST_MSG = "Saving…";
     paint();
     try {
-      const r = await api("/api/project-analytics/budget-link", { method: "POST",
-        headers: Object.assign({ "Content-Type": "application/json" }, TW.authHeaders()),
-        body: JSON.stringify({ key: key, draft_id: draftId }) });
+      const r = await api(url, init);
       if (r.ok) {
         await take(r);
         PICK = null;
-        EST_MSG = "Saved. This estimate is the job's budget from now on.";
+        EST_MSG = done;
       } else {
         const body = await r.json().catch(() => null);
         EST_MSG = body && typeof body.detail === "string" ? body.detail
@@ -875,6 +899,7 @@
       const p = DETAIL && rowByKey(DETAIL.key);
       const key = p ? P.estimateBox(p, true).key : "";
       if (act.dataset.estAct === "confirm") saveEstimate(key, act.dataset.estId || "");
+      else if (act.dataset.estAct === "unlink") removeEstimate(key);
       else openPick();
       return;
     }
@@ -924,6 +949,12 @@
   });
   $("pva-body").addEventListener("click", (e) => {
     if (e.target.closest("a")) return;
+    const change = e.target.closest("[data-est-change]");
+    if (change) {
+      openDetail(change.dataset.estChange, "pva", "");
+      openPick();
+      return;
+    }
     const tr = e.target.closest("tr[data-key]");
     if (tr) openDetail(tr.dataset.key, "pva", "");
   });

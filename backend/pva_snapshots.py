@@ -45,6 +45,9 @@ ROW_FIGURES = ("job_number", "name", "is_punch", "work_type", "foreman", "start"
 RAKEN_FIGURES = ("state", "reason", "days_booked", "days_clocked", "avg_on_site", "actual_hours",
                  "last_week_hours", "budget", "budgeted_hours", "projected_total_hours",
                  "over_under", "projection_below_actual", "through")
+# Of the row's own budget (#877, backend/pva_budget.py), linked to Raken or not: how its estimate
+# was found and its Budgeted hours. Never the estimates' names or the suggestion.
+BUDGET_FIGURES = ("state", "how", "budgeted_hours", "reason")
 
 _LOCK = threading.Lock()
 _MISSING_LOGGED = {"done": False}
@@ -55,6 +58,8 @@ def figures(row: Dict[str, Any]) -> Dict[str, Any]:
     out = {k: row.get(k) for k in ROW_FIGURES}
     side = row.get("raken") if isinstance(row.get("raken"), dict) else {}
     out["raken"] = {k: side[k] for k in RAKEN_FIGURES if k in side}
+    budget = row.get("budget") if isinstance(row.get("budget"), dict) else {}
+    out["budget"] = {k: budget.get(k) for k in BUDGET_FIGURES} if budget else None
     return out
 
 

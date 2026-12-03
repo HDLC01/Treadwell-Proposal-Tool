@@ -100,6 +100,42 @@ def test_a_strong_name_match_says_so_and_an_unsure_one_is_a_suggestion(client, g
     assert s["suggestion"]["id"] == "d-2"
 
 
+def by_name(body):
+    return {p["name"]: p for p in body["projects"]}
+
+
+def test_a_job_with_no_number_finds_its_won_estimate_by_name_unless_the_number_is_on_the_calendar(
+        client, google, drafts):
+    """A won job's copied draft drops its Job number, so its calendar bar often has none while the
+    estimate has one. A numbered estimate whose number is another job on the calendar stays that
+    job's budget."""
+    google.events = [JOB, mob_for("w", "Sample Storage Yard (2) (Lee)"),
+                     mob_for("h", "Example Hall (2) (Lee)")]
+    drafts.rows = [estimate("d-1", "Sample Storage Yard", "26.101", 210),
+                   estimate("d-2", "Example Hall", "26.501", 50)]
+    rows = by_name(get(client))
+    w = rows["Sample Storage Yard"]["budget"]
+    assert w["state"] == "found" and w["how"] == "name" and w["budgeted_hours"] == 210
+    assert rows["Example Hall"]["budget"]["state"] == "none", "26.501 is Example Clinic's"
+    assert rows["Example Clinic"]["budget"]["budgeted_hours"] == 50
+
+
+def test_the_estimates_are_read_once_for_a_minute_of_gets_and_again_after_a_save(
+        client, google, drafts, as_admin):
+    """Every GET, polling during a refresh included, would otherwise read every draft. A read that
+    failed is not kept."""
+    google.events = [JOB]
+    drafts.fail_estimates = True
+    get(client)
+    drafts.fail_estimates = False
+    drafts.rows = [estimate("d-1", "Example Clinic Annex", "", 300)]
+    get(client)
+    get(client)
+    assert drafts.estimate_queries == 2, "the failed read, then one good read for both GETs"
+    assert client.post(LINK, json={"key": "job:26.501", "draft_id": "d-1"}).status_code == 200
+    assert by_key(get(client))["job:26.501"]["budget"]["how"] == "confirmed"
+
+
 def test_no_estimate_found_has_no_figure(client, google, drafts):
     google.events = [JOB]
     b = by_key(get(client))["job:26.501"]["budget"]
@@ -199,11 +235,70 @@ def test_a_confirmed_link_survives_a_refresh(client, google, drafts, fake, as_ad
     assert p["budget"]["how"] == "confirmed" and p["raken"]["budgeted_hours"] == 77
 
 
+def test_an_admin_puts_back_the_automatic_match_and_the_sum_returns(
+        client, google, drafts, as_admin):
+    """Change on a budget adding up two proposals saves one estimate; "Use the automatic match"
+    removes that link, so the Job number's sum comes back, after a restart too."""
+    google.events = [JOB]
+    drafts.rows = [estimate("d-1", "Example Clinic Base", "26.501", 120),
+                   estimate("d-2", "Example Clinic Alternate", "26.501", 40),
+                   estimate("d-3", "Made-up Old Estimate", "", 70)]
+    assert client.post(LINK, json={"key": "job:26.501", "draft_id": "d-3"}).status_code == 200
+    r = client.delete(LINK, params={"key": "job:26.501"})
+    assert r.status_code == 200, r.text
+    b = by_key(r.json())["job:26.501"]["budget"]
+    assert b["how"] == "job_number" and b["budgeted_hours"] == 160
+    pva_budget.reset_for_tests()
+    assert by_key(get(client))["job:26.501"]["budget"]["how"] == "job_number"
+    assert client.delete(LINK, params={"key": "job:26.501"}).status_code == 200, \
+        "nothing to remove is not an error"
+
+
+def test_two_admins_saving_at_once_both_keep_their_link(drafts, monkeypatch):
+    """Each save reads the kept links, adds one and writes them all back: without one lock across
+    the three steps, two saves at once would each write back a list missing the other's."""
+    import threading
+    import time
+    drafts.rows = [estimate("d-%d" % i, "Example %d" % i, "", 10) for i in range(6)]
+    real_write = pva_budget.write_json
+
+    def slow_write(path, data):
+        time.sleep(0.05)
+        real_write(path, data)
+
+    monkeypatch.setattr(pva_budget, "write_json", slow_write)
+    threads = [threading.Thread(target=pva_budget.confirm,
+                                args=("job:26.50%d" % i, "d-%d" % i, "pat.admin@example.com"))
+               for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    pva_budget.reset_for_tests()
+    assert sorted(pva_budget.load_links()) == ["job:26.50%d" % i for i in range(6)]
+
+
+def test_a_snapshot_keeps_each_jobs_own_budget_linked_to_raken_or_not(
+        client, google, drafts, fake, monkeypatch, fake_supabase):
+    import pva_snapshots
+    snaps = fake_supabase()
+    monkeypatch.setattr(pva_snapshots, "get_client", lambda: snaps)
+    google.events = [JOB]
+    fake.projects = [project("r-9", "26.999", "Sample Depot")]
+    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 120)]
+    p = by_key(refresh(client))["job:26.501"]
+    assert p["statuses"] == ["not_linked"]
+    kept = snaps.store["pva_snapshots"][0]["figures"]
+    assert kept["budget"] == {"state": "found", "how": "job_number", "budgeted_hours": 120,
+                              "reason": None}
+
+
 def test_only_an_admin_confirms_or_opens_the_picker(client, google, drafts):
     google.events = [JOB]
     drafts.rows = [estimate("d-1", "Example Clinic", "", 300)]
     assert client.post(LINK, json={"key": "job:26.501", "draft_id": "d-1"}).status_code == 403
     assert client.get(PICK, params={"name": "Example Clinic"}).status_code == 403
+    assert client.delete(LINK, params={"key": "job:26.501"}).status_code == 403
     assert not pva_budget.LINKS_FILE.exists()
 
 

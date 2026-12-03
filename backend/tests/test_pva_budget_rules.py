@@ -40,6 +40,14 @@ def row(name, job_number=None, key=None):
     ("Example Clinic Punch", "example clinic"),
     ("Example Clinic (Bldg. A)", "example clinic bldg a"),
     ("O'Neil Depot", "oneil depot"),
+    ("Example Clinic Phase-2", "example clinic"),
+    ("Example Clinic Phase 1 & 2", "example clinic"),
+    ("Example Clinic Phase 1-2", "example clinic"),
+    ("Example Clinic Phase 2B", "example clinic"),
+    ("Example Clinic Ph 2", "example clinic"),
+    ("Example Clinic Ph. 3", "example clinic"),
+    ("Phaser Labs", "phaser labs"),
+    ("Example Pharmacy", "example pharmacy"),
     ("", ""),
     (None, ""),
 ])
@@ -116,6 +124,43 @@ def test_an_unsure_name_match_is_only_a_suggestion_with_no_budgeted_hours():
     assert pb.SUGGEST_SCORE <= b["suggestion"]["score"] < pb.STRONG_SCORE
 
 
+def test_a_name_just_above_the_suggestion_line_is_still_a_suggestion():
+    """Pins SUGGEST_SCORE from below: this pair scores between 0.6 and 0.7."""
+    ests = [est("d-1", "Example Clinic Parking Deck", "", 75)]
+    assert pb.SUGGEST_SCORE <= pb.score("Example Clinic", "Example Clinic Parking Deck") < 0.7
+    b = pb.find(row("Example Clinic", "26.501"), ests, {})
+    assert b["state"] == "suggested" and b["suggestion"]["id"] == "d-1"
+
+
+@pytest.mark.parametrize("job_name, estimate_name", [
+    ("South Elementary School", "North Elementary School"),
+    ("Example Apts Bldg 2", "Example Apts Bldg 1"),
+    ("Example Market 1235", "Example Market 1234"),
+    ("Example Store 14", "Example Store 41"),
+    ("Example Hall East", "Example Hall West"),
+    ("Example Hall Bldg A", "Example Hall Bldg B"),
+])
+def test_names_alike_but_naming_another_job_are_only_a_suggestion(job_name, estimate_name):
+    """A strong score is not enough when the names differ in a number (a building, a store, a
+    phase) or in a word with no close twin on the other side ("North" for "South"): those are
+    other jobs, and nothing uncertain becomes a budget by itself."""
+    assert pb.score(job_name, estimate_name) >= pb.STRONG_SCORE
+    b = pb.find(row(job_name, "26.501"), [est("d-1", estimate_name, "", 500)], {})
+    assert b["state"] == "suggested" and b["budgeted_hours"] is None
+    assert b["suggestion"]["id"] == "d-1"
+
+
+@pytest.mark.parametrize("job_name, estimate_name", [
+    ("Example Clinic", "Example Clinik"),
+    ("Example Warehouse", "Example Warehous"),
+    ("Example Store 12", "Store 12 Example"),
+    ("Example Hy Vee", "Example HyVee"),
+])
+def test_a_spelling_slip_or_words_run_together_still_links_by_name(job_name, estimate_name):
+    b = pb.find(row(job_name, "26.501"), [est("d-1", estimate_name, "", 500)], {})
+    assert b["state"] == "found" and b["how"] == "name" and b["budgeted_hours"] == 500
+
+
 def test_two_estimates_as_close_as_each_other_are_a_tie_and_only_a_suggestion():
     """Two estimates both cleaning to the job's name (a re-bid, or two phases): nothing is guessed.
     The newer one is suggested."""
@@ -138,6 +183,22 @@ def test_estimates_carrying_another_job_number_are_never_matched_by_name():
     ests = [est("d-1", "Example Clinic Phase 1", "26.401", 300)]
     b = pb.find(row("Example Clinic Phase 2", "26.402"), ests, {})
     assert b["state"] == "none" and b["reason"] == "no_estimate"
+
+
+def test_a_job_with_no_job_number_finds_a_numbered_estimate_by_name():
+    """A won job's copied draft drops its Job number, so the calendar job often has none while its
+    estimate has one: the name still finds it."""
+    ests = [est("d-1", "Example Warehouse", "26.101", 210)]
+    b = pb.find(row("Example Warehouse"), ests, {})
+    assert b["state"] == "found" and b["how"] == "name" and b["budgeted_hours"] == 210
+
+
+def test_a_numbered_estimate_whose_number_is_another_calendar_jobs_is_not_matched_by_name():
+    ests = [est("d-1", "Example Warehouse", "26.101", 210)]
+    b = pb.find(row("Example Warehouse"), ests, {}, taken={"26.101"})
+    assert b["state"] == "none" and b["reason"] == "no_estimate"
+    b = pb.find(row("Example Warehouse"), ests, {}, taken={" g26.101 "})
+    assert b["state"] == "found", "another number entirely: still matched"
 
 
 def test_estimates_without_man_hours_are_never_matched_by_name():

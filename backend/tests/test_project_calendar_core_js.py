@@ -638,19 +638,22 @@ def test_the_page_has_two_tabs_with_plan_vs_actual_selected_and_the_schedule_hid
     assert i < html.index('id="toolbar"') < j
 
 
-def test_the_plan_vs_actual_script_loads_after_the_core_and_its_two_writes():
+def test_the_plan_vs_actual_script_loads_after_the_core_and_its_writes():
     """Plan vs Actual reads only, with two exceptions: "Refresh now" (#782) POSTs to
     /api/project-analytics/refresh, which reads Raken and keeps the result, and an admin's estimate
-    choice (#877) POSTs to /api/project-analytics/budget-link. Nothing else on the page writes, and
-    neither changes anything in Google Calendar or Raken."""
+    choice (#877) POSTs to /api/project-analytics/budget-link, or DELETEs it there ("Use the
+    automatic match"). Nothing else on the page writes, and none changes anything in Google
+    Calendar or Raken."""
     html, js = _page(), _pva_js()
     assert html.index('src="/js/project-calendar-core.js"') < html.index('src="/js/plan-vs-actual.js"')
-    for verb in ('"PATCH"', '"PUT"', '"DELETE"'):
+    for verb in ('"PATCH"', '"PUT"'):
         assert verb not in js, "the read-only page sends a write: %s" % verb
-    assert js.count("method:") == 2 and js.count('"POST"') == 2
+    assert js.count("method:") == 3 and js.count('"POST"') == 2 and js.count('"DELETE"') == 1
     posts = [m.start() for m in re.finditer('method: "POST"', js)]
     assert '"/api/project-analytics/refresh"' in js[posts[0] - 200:posts[0]], "Refresh now"
     assert '"/api/project-analytics/budget-link"' in js[posts[1] - 200:posts[1]], "the estimate"
+    gone = js.index('method: "DELETE"')
+    assert '"/api/project-analytics/budget-link?key="' in js[gone - 200:gone], "taking it back"
     assert '"/api/project-analytics"' in js
     assert ">Refresh now<" in html
 
@@ -873,10 +876,11 @@ def test_the_budget_pair_reads_projected_total_against_budgeted_with_over_under(
               ' b({}, {state:"found", how:"name", budgeted_hours:180})])')
     assert got[0] == {"shown": True, "projection": True, "projected": "1,330",
                       "budgeted": "1,200", "over_under": "−130 h", "over": True, "note": "",
-                      "bar": {"fill": 100, "tick": 90.2, "over": True}}
+                      "change": False, "bar": {"fill": 100, "tick": 90.2, "over": True}}
     assert got[1]["projected"] == "1,050" and got[1]["over_under"] == "+150 h"
     assert got[1]["over"] is False
     assert got[2]["budgeted"] == "180" and got[2]["note"] == "Matched by name"
+    assert got[2]["change"] is True, "a match by name offers an admin Change in the list"
 
 
 def test_budgeted_hours_show_without_a_projection_and_without_raken():
@@ -907,7 +911,7 @@ def test_no_budgeted_hours_shows_dashes_and_says_why():
               ' c({state:"not_read"}), c(null), c({state:"found", budgeted_hours:null}),'
               ' P.budgetCells(null)])')
     empty = {"shown": False, "projection": False, "projected": dash, "budgeted": dash,
-             "over_under": dash, "over": False, "bar": None}
+             "over_under": dash, "over": False, "change": False, "bar": None}
     assert got[0] == dict(empty, note="No estimate found")
     assert got[1] == dict(empty, note="Estimate has no man-hours")
     assert got[2] == dict(empty, note="Estimate to confirm"), "a suggestion is no budget yet"
@@ -946,10 +950,25 @@ def test_the_estimate_box_says_where_the_budget_came_from_and_offers_an_admin_ch
         {"id": "d-2", "name": "Example Clinic Alternate", "job_number": "26.501",
          "hours": "40 man-hours"}]
     assert got[0]["actions"] == ["change"] and got[0]["key"] == "job:26.501"
+    assert got[0]["warn"] == ("Picking an estimate replaces the 2 added up now with that one."
+                              " Use the automatic match brings them back.")
     assert got[1]["line"] == "From the estimate with this Job number"
     assert got[1]["actions"] == [], "only an admin changes it"
+    assert got[1]["warn"] == ""
     assert got[2]["line"] == "Matched by name" and got[2]["actions"] == ["change"]
+    assert got[2]["warn"] == ""
     assert got[3]["line"] == "Confirmed by an admin"
+    assert got[3]["actions"] == ["change", "unlink"], "a confirmed link can be taken back"
+
+
+def test_a_confirmed_estimate_without_man_hours_can_be_taken_back_too():
+    got = run(PROJECTS + ESTIMATE_BOX +
+              'out([box({state:"none", how:"confirmed", reason:"no_man_hours",'
+              ' estimates:[ests[0]]}, true), box({state:"none", how:"confirmed",'
+              ' reason:"no_man_hours"}, false)])')
+    assert got[0]["line"] == "Estimate has no man-hours"
+    assert got[0]["actions"] == ["pick", "unlink"]
+    assert got[1]["actions"] == []
 
 
 def test_the_estimate_box_asks_an_admin_to_confirm_a_suggestion_or_pick_one():
@@ -1672,4 +1691,5 @@ def test_the_download_is_a_get_and_keeps_refresh_now_the_pages_one_write():
     assert "export.xlsx" not in html and 'setAttribute("href"' not in js
     assert "btn.disabled = true;" in js and "btn.disabled = false;" in js
     assert "P.downloadHref(" in js and "api(downloadPath())" in js
-    assert js.count("method:") == 2 and js.count('"POST"') == 2, "the download is not a write"
+    assert js.count("method:") == 3 and js.count('"POST"') == 2, "the download is not a write"
+    assert js.count('"DELETE"') == 1, "the download is not a write"

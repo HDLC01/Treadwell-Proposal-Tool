@@ -287,6 +287,10 @@
     .pd-est-search label { font:600 12px system-ui; color:var(--ink-v); }
     .pd-est-search .tw-search { flex:1 1 200px; width:auto; max-width:360px; }
     .pd-est-msg { margin:8px 0 0; font-size:12.5px; color:var(--ink-v); }
+    .pd-est-warn { margin:0 0 8px; font-size:12.5px; color:var(--late); }
+    .est-change { border:0; background:none; padding:0; font:inherit; font-weight:600;
+      color:var(--red-dark); cursor:pointer; text-decoration:underline; }
+    .est-change:focus-visible { outline:2px solid var(--red); outline-offset:2px; }
 
     /* ── the grid: one row per week, bars span day columns ── */
     /* On a phone seven day columns cannot fit 375px, so the weeks scroll sideways INSIDE their
@@ -540,6 +544,7 @@
                   autocomplete="off" placeholder="Name or Job number" />
                 <button type="button" id="pd-est-cancel" class="btn">Cancel</button>
               </div>
+              <p id="pd-est-warn" class="pd-est-warn" hidden></p>
               <ul id="pd-est-options" class="pd-est-list" aria-label="Estimates"></ul>
               <p id="pd-est-pmsg" class="pd-est-msg" role="status"></p>
             </div>

@@ -1,7 +1,10 @@
 """Budgeted hours from estimates (#877) on the Project Analytics page, in a real Chromium.
 
 The page (project-calendar.html, js/plan-vs-actual.js, js/project-calendar-core.js) is served by the
-live app (tests/_bd_browser.py: sign-in faked only inside the test process). The Project Analytics
+live app (tests/_bd_browser.py: sign-in faked only inside the test process). That harness is the
+repo's one live-server-plus-Chromium harness, and it starts the app on a fresh BD test database
+because the app it serves is the whole app (the BD routes included); this test only borrows it to
+serve the page, so it needs BD_TEST_DATABASE_URL like every other browser test in CI's group. The Project Analytics
 routes are answered INSIDE THE TEST'S BROWSER CONTEXT with made-up rows, so what is checked is the
 page: what it shows and what it sends. The server's side of the same routes is test_pva_budget.py.
 
@@ -10,7 +13,10 @@ What it proves:
     by name", "Estimate to confirm" or "No estimate found" (with a dash) under it;
   * in a job's detail an admin sees where the budget came from and can say Yes to a suggestion,
     which POSTs that estimate for that job, or pick another from a searchable list;
-  * a Change on a budget found by name opens the same picker;
+  * a Change on a budget found by name opens the same picker, from the detail or, for an admin,
+    straight from the list's "Matched by name · Change";
+  * a Change on a budget adding up several estimates warns first, and a confirmed choice can be
+    taken back ("Use the automatic match", a DELETE for that job);
   * someone who is not an admin reads the same lines and gets no buttons;
   * at phone width the open picker never scrolls the page sideways.
 
@@ -82,6 +88,7 @@ class FakeApi:
         self.data = copy.deepcopy(DATA)
         self.searches = []          # the (name, q) of every picker search
         self.posts = []             # the body of every budget-link POST
+        self.deletes = []           # the key of every budget-link DELETE
         self.refuse = None          # a sentence: answer every budget-link POST 503 with it
 
     def handle(self, route):
@@ -112,6 +119,13 @@ class FakeApi:
                                    "estimates": [{k: chosen[k] for k in
                                                   ("id", "name", "job_number", "man_hours")}],
                                    "suggestion": None, "reason": None, "key": body["key"]}
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps(self.data))
+        if url.path == "/api/project-analytics/budget-link" and req.method == "DELETE":
+            self.deletes.append(qs.get("key"))
+            for p, first in zip(self.data["projects"], DATA["projects"]):
+                if p["budget"]["key"] == qs.get("key"):
+                    p["budget"] = copy.deepcopy(first["budget"])
             return route.fulfill(status=200, content_type="application/json",
                                  body=json.dumps(self.data))
         if url.path == "/api/project-analytics":
@@ -182,7 +196,7 @@ def test_an_admin_says_yes_to_a_suggested_estimate(open_as):
                          " === 'Confirmed by an admin'")
     assert fake.posts == [{"key": "job:26.502", "draft_id": "d-9"}]
     assert "Saved." in pg.inner_text("#pd-est-msg")
-    assert lines(pg, "#pd-est-actions button") == ["Change"]
+    assert lines(pg, "#pd-est-actions button") == ["Change", "Use the automatic match"]
     pg.click("#pd-back")
     assert budget_cell(pg, "job:26.502") == ["—", "of 90 budgeted"]
     assert p.errors == []
@@ -243,6 +257,41 @@ def test_change_on_a_name_match_opens_the_picker_and_cancel_closes_it(open_as):
     assert p.errors == []
 
 
+def test_an_admin_changes_a_name_match_straight_from_the_list(open_as):
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    assert budget_cell(pg, "job:26.504") == ["—", "of 64 budgeted", "Matched by name · Change"]
+    pg.click('#pva-body [data-est-change="job:26.504"]')
+    pg.wait_for_selector("#pd-est-options [data-est-use]")
+    assert "Example Gym" in pg.inner_text("#pd-title")
+    assert pg.evaluate("document.activeElement.id") == "pd-est-q"
+    assert fake.searches[0] == ("Example Gym", "")
+    assert p.errors == []
+
+
+def test_a_change_on_estimates_added_up_warns_and_use_the_automatic_match_brings_them_back(open_as):
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    open_detail(pg, "job:26.501")
+    pg.click('#pd-est-actions [data-est-act="change"]')
+    pg.wait_for_selector("#pd-est-options [data-est-use]")
+    assert pg.inner_text("#pd-est-warn") == ("Picking an estimate replaces the 2 added up now with"
+                                             " that one. Use the automatic match brings them back.")
+    pg.click('#pd-est-options [data-est-use="d-8"]')
+    pg.wait_for_function("document.getElementById('pd-est-line').textContent"
+                         " === 'Confirmed by an admin'")
+    assert lines(pg, "#pd-est-actions button") == ["Change", "Use the automatic match"]
+    pg.click('#pd-est-actions [data-est-act="unlink"]')
+    pg.wait_for_function("document.getElementById('pd-est-line').textContent"
+                         " === 'From 2 estimates with this Job number, added up'")
+    assert fake.deletes == ["job:26.501"]
+    assert "Done." in pg.inner_text("#pd-est-msg")
+    assert lines(pg, "#pd-est-actions button") == ["Change"]
+    pg.click("#pd-back")
+    assert budget_cell(pg, "job:26.501") == ["—", "of 1,200 budgeted"]
+    assert p.errors == []
+
+
 def test_someone_who_is_not_an_admin_reads_the_lines_and_gets_no_buttons(open_as):
     p, fake = open_as(MEMBER)
     pg = p.page
@@ -253,6 +302,7 @@ def test_someone_who_is_not_an_admin_reads_the_lines_and_gets_no_buttons(open_as
     assert pg.inner_text("#pd-est-line") == "From 2 estimates with this Job number, added up"
     assert lines(pg, "#pd-est-list li .pd-est-hours") == ["1,000 man-hours", "200 man-hours"]
     assert pg.is_hidden("#pd-est-actions")
+    assert pg.locator("#pva-body [data-est-change]").count() == 0, "no Change in the list"
     assert fake.searches == [] and fake.posts == []
 
 

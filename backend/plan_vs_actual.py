@@ -132,7 +132,8 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     estimates in the tool, whatever the state of Raken; the Raken side reads it back. `numbers`
     are the Job numbers of every job read from the calendar."""
     first, last = read_window(today)
-    pva_budget.apply(projects)
+    numbers = list(numbers)
+    pva_budget.apply(projects, numbers)
     try:
         side = raken_actuals.apply(projects, today, numbers)
     except Exception as exc:  # noqa: BLE001 - the calendar side must still show
