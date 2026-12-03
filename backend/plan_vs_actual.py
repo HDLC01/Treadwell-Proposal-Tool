@@ -242,7 +242,7 @@ def _budget_totals(linked: List[Dict[str, Any]]) -> Dict[str, Any]:
     if shown:
         budgeted = round(sum(r["budgeted_hours"] for r in shown), 2)
         out["budgeted_hours"] = budgeted
-        for end in ("", "_high"):
+        for end in raken_actuals.ENDS:
             projections = [r.get("projected_total_hours" + end) for r in shown]
             if all(isinstance(n, (int, float)) for n in projections):
                 projected = round(sum(projections), 2)
@@ -592,9 +592,10 @@ def _day_by_day(every: List[Dict[str, Any]], today: _dt.date,
     """One entry per Workday of the Project's Mobilizations, Punches included, in date order: the
     plan that day (the Crew sizes booked that day added up, and that times `hours`, the Hours a day:
     planned_hours at the low end, planned_hours_high at the high end; None when no Mobilization
-    booked that day has a Crew size, with crew_size_missing set when any has none) and whether the day is today or later ("future": the plan only). The Raken side of
-    each entry (on_site, hours, missed) stays empty here: raken_actuals.apply fills it for a linked
-    row, from the kept read, up to yesterday.
+    booked that day has a Crew size, with crew_size_missing set when any has none) and whether the
+    day is today or later ("future": the plan only). The Raken side of each entry (on_site, hours,
+    missed) stays empty here: raken_actuals.apply fills it for a linked row, from the kept read, up
+    to yesterday.
 
     Each Mobilization's days are clamped first, from the read's first day to DAY_BY_DAY_AHEAD_DAYS
     after today: a mistyped end year (2062 for 2026) still overlaps the year read, and unclamped it
@@ -718,12 +719,9 @@ def _project(g: Dict[str, Any], today: _dt.date,
 
 
 def build(events: Iterable[Dict[str, Any]], today: _dt.date,
-          hours: Any = pva_settings.DEFAULT) -> List[Dict[str, Any]]:
-    """The listed Projects, Deadline first, then name. `hours` is the Hours a day (pva_settings): a
-    (low, high) pair, or one whole number for both ends."""
-    pair = pva_settings.HoursADay(hours, hours) if isinstance(hours, int) \
-        else pva_settings.HoursADay(*hours)
-    out = [p for p in (_project(g, today, pair) for g in _group(events)) if p is not None]
+          hours: pva_settings.HoursADay) -> List[Dict[str, Any]]:
+    """The listed Projects, Deadline first, then name. `hours` is the Hours a day (pva_settings)."""
+    out = [p for p in (_project(g, today, hours) for g in _group(events)) if p is not None]
     out.sort(key=lambda p: (p["deadline"], p["name"].lower(), p["key"]))
     return out
 

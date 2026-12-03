@@ -173,3 +173,14 @@ def test_the_page_wires_the_ranges_the_chip_and_the_two_hours_boxes():
     assert "hours_a_day_low" in js and "hours_a_day_high" in js
     assert "P.hoursAtText(DATA)" in js
     assert json.dumps("hours_per_workday") not in js and "hours_per_workday" not in js
+
+
+def test_the_might_go_over_chip_and_tile_use_only_the_pages_colour_tokens():
+    """PRODUCT.md: no new colour palette. The Might go over rules draw with the :root tokens."""
+    import re
+    from test_project_calendar_core_js import FRONTEND
+    page = (FRONTEND / "project-calendar.html").read_text(encoding="utf-8")
+    rules = re.findall(r"\.(?:chip|sum-tile)\.st-might_go_over\s*\{[^}]*\}", page)
+    assert len(rules) == 2
+    for rule in rules:
+        assert not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", rule), rule

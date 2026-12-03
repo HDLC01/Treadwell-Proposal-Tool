@@ -280,13 +280,13 @@
     $("pva-count").textContent = "";
   }
 
-  /** A pair's small bar (P.pairBar): empty spans carrying the widths as data, set through the
-   *  CSSOM by paintBars() once the markup is in place. "" when there is no bar. */
   /** Over/under's colour: Over budget (`over`), else Might go over (`might`, softer), else none. */
   function ouClass(x) {
     return x.over ? " over" : (x.might ? " might" : "");
   }
 
+  /** A pair's small bar (P.pairBar): empty spans carrying the widths as data, set through the
+   *  CSSOM by paintBars() once the markup is in place. "" when there is no bar. */
   function barHtml(bar, colourOver) {
     if (!bar) return "";
     return '<span class="pbar' + (colourOver && bar.over ? " over" : "") + '" aria-hidden="true">'
@@ -541,7 +541,9 @@
     let html = tiles.map(countTileHtml).join("");
     if (tiles.length && note) html += '<p id="pva-sum-note" class="sum-note">' + esc(note) + "</p>";
     if (tiles.length && lw) {
-      html += pairHtml({ label: "Last week", sub: lw.range, plan: lw.planned,
+      // Its Planned hours are a range too, so the range is named beside its dates (#896).
+      const lwSub = [lw.range, P.hoursAtText(DATA)].filter(Boolean).join(" · ");
+      html += pairHtml({ label: "Last week", sub: lwSub, plan: lw.planned,
         planSub: "Planned hours", actual: lw.actual, actualSub: "Actual hours", note: lw.note });
     }
     if (tiles.length && bt) {

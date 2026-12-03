@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import io
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
@@ -61,36 +61,39 @@ ERR_BUILD = "The download could not be built just now. Try again in a minute."
 NOT_CONNECTED = "The Treadwell Projects calendar is not connected yet."
 
 
-def headers(hours: pva_settings.HoursADay) -> List[str]:
-    """The list sheet's headings. Planned, Projected and Over/under are two columns each, headed with
-    the hours a day each was worked out at: "Projected (8 h)", "Projected (10 h)"."""
-    lo, hi = hours
-
-    def two(name: str) -> List[str]:
-        return ["%s (%d h)" % (name, lo), "%s (%d h)" % (name, hi)]
-
-    return (["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
-             "Workdays booked so far", "Days clocked in", "Crew size", "On site (average a day)"]
-            + two("Planned") + ["Actual hours", "Budgeted hours"] + two("Projected")
-            + two("Over/under") + ["Statuses", "Notes"])
-
-
-_WIDTHS = [12, 36, 14, 14, 13, 18, 12, 11, 10, 12, 11, 11, 11, 12, 12, 12, 12, 12, 22, 48]
-
 DATE_FMT = "ddd, mmm d, yyyy"
 STAMP_FMT = "mmm d, yyyy h:mm AM/PM"
 WHOLE_FMT = "#,##0"
 TENTH_FMT = "#,##0.0"
 SIGNED_FMT = "+#,##0.0;-#,##0.0;0"
-_FMT = {"Deadline": DATE_FMT, "Workdays booked so far": WHOLE_FMT, "Days clocked in": WHOLE_FMT,
-        "Crew size": WHOLE_FMT, "On site (average a day)": TENTH_FMT, "Planned": WHOLE_FMT,
-        "Actual hours": TENTH_FMT, "Budgeted hours": TENTH_FMT, "Projected": TENTH_FMT,
-        "Over/under": SIGNED_FMT, "Workdays left": WHOLE_FMT}
 
 
-def _fmt(header: str) -> Optional[str]:
-    """A column's number format, by its heading ("Projected (8 h)" is a Projected column)."""
-    return _FMT.get(header.split(" (")[0] if header.endswith(" h)") else header)
+def columns(hours: pva_settings.HoursADay) -> List[Tuple[str, Optional[str]]]:
+    """The list sheet's columns, in job_row()'s order: (heading, number format or None). Planned,
+    Projected and Over/under are two columns each, headed with the hours a day each was worked out
+    at: "Projected (8 h)", "Projected (10 h)". Both columns stay when the two ends are equal, so a
+    column is always the same figure whatever the setting."""
+    lo, hi = hours
+
+    def two(name: str, fmt: str) -> List[Tuple[str, Optional[str]]]:
+        return [("%s (%d h)" % (name, lo), fmt), ("%s (%d h)" % (name, hi), fmt)]
+
+    return ([("Job number", None), ("Name", None), ("Work type", None), ("Foreman", None),
+             ("Deadline", DATE_FMT), ("Workdays left", WHOLE_FMT),
+             ("Workdays booked so far", WHOLE_FMT), ("Days clocked in", WHOLE_FMT),
+             ("Crew size", WHOLE_FMT), ("On site (average a day)", TENTH_FMT)]
+            + two("Planned", WHOLE_FMT)
+            + [("Actual hours", TENTH_FMT), ("Budgeted hours", TENTH_FMT)]
+            + two("Projected", TENTH_FMT) + two("Over/under", SIGNED_FMT)
+            + [("Statuses", None), ("Notes", None)])
+
+
+def headers(hours: pva_settings.HoursADay) -> List[str]:
+    """The list sheet's headings (columns())."""
+    return [heading for heading, _fmt in columns(hours)]
+
+
+_WIDTHS = [12, 36, 14, 14, 13, 18, 12, 11, 10, 12, 11, 11, 11, 12, 12, 12, 12, 12, 22, 48]
 
 
 def hours_of(data: Dict[str, Any]) -> pva_settings.HoursADay:
@@ -103,7 +106,7 @@ def hours_of(data: Dict[str, Any]) -> pva_settings.HoursADay:
 
 
 def range_text(hours: pva_settings.HoursADay) -> str:
-    """"8 to 10", or "8" when both ends are the same (the page's hoursRangeText, without words)."""
+    """"8 to 10", or "8" when both ends are the same (the page's hoursText, without words)."""
     return str(hours.low) if hours.low == hours.high else "%d to %d" % hours
 
 # The screen's words for each status, in the screen's order (P.STATUS_LABELS).
@@ -302,8 +305,8 @@ def _put(ws: Any, row: int, col: int, value: Any, fmt: Optional[str] = None) -> 
 def _list_sheet(ws: Any, rows: List[Dict[str, Any]], hours: pva_settings.HoursADay,
                 message: str = "") -> None:
     ws.title = SHEET
-    heads = headers(hours)
-    for i, h in enumerate(heads, start=1):
+    cols = columns(hours)
+    for i, (h, _fmt) in enumerate(cols, start=1):
         _put(ws, 1, i, h).font = Font(bold=True)
         ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = _WIDTHS[i - 1]
     ws.freeze_panes = "C2"
@@ -312,9 +315,9 @@ def _list_sheet(ws: Any, rows: List[Dict[str, Any]], hours: pva_settings.HoursAD
         return
     for n, p in enumerate(rows, start=2):
         for i, value in enumerate(job_row(p), start=1):
-            _put(ws, n, i, value, _fmt(heads[i - 1]))
+            _put(ws, n, i, value, cols[i - 1][1])
     if rows:
-        ws.auto_filter.ref = "A1:%s%d" % (ws.cell(row=1, column=len(heads)).column_letter,
+        ws.auto_filter.ref = "A1:%s%d" % (ws.cell(row=1, column=len(cols)).column_letter,
                                           len(rows) + 1)
 
 

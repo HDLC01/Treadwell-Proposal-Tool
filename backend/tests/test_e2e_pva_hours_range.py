@@ -146,3 +146,16 @@ def test_at_phone_width_the_ranges_the_strip_and_the_detail_never_scroll_sideway
     assert "144 to 168" in pg.inner_text("#pd-pairs")
     assert sideways(pg) == 0
     assert p.errors == []
+
+
+def test_the_last_week_tile_names_the_range_its_planned_hours_were_worked_out_at(open_as):
+    """Spec story 19: the range is named next to the figures. Last week's Planned hours are a
+    range, so its tile names it beside its dates, as the Budget tile does."""
+    p, _fake = open_as(MEMBER, data=range_data())
+    pg = p.page
+    heads = pg.locator("#pva-sum .pd-pair h3").all_inner_texts()
+    assert len(heads) == 2
+    last_week = " ".join(heads[0].split())
+    assert "Mon, Nov 9" in last_week and "Fri, Nov 13" in last_week
+    assert last_week.endswith("at 8 to 10 hours a day"), last_week
+    assert p.errors == []

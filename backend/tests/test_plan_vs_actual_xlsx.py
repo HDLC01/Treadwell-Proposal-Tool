@@ -309,6 +309,27 @@ def test_dates_are_central_and_the_file_name_carries_the_day_it_was_made(client,
     assert deadline.is_date and "y" in deadline.number_format
 
 
+
+def test_each_range_column_keeps_its_number_format_at_both_ends(client, world):
+    """The formats ride with the columns themselves (plan_vs_actual_xlsx.columns), never read back
+    from the heading's words: each end of Planned, Projected and Over/under is formatted alike."""
+    refresh(client)
+    _r, wb = download(client)
+    ws = wb[SHEET]
+    heads = [c.value for c in ws[1]]
+    x = plan_vs_actual_xlsx
+    want = {"Planned (8 h)": x.WHOLE_FMT, "Planned (10 h)": x.WHOLE_FMT,
+            "Projected (8 h)": x.TENTH_FMT, "Projected (10 h)": x.TENTH_FMT,
+            "Over/under (8 h)": x.SIGNED_FMT, "Over/under (10 h)": x.SIGNED_FMT}
+    seen = set()
+    for row in ws.iter_rows(min_row=2):
+        for head, fmt in want.items():
+            c = row[heads.index(head)]
+            if isinstance(c.value, (int, float)):
+                assert c.number_format == fmt, head
+                seen.add(head)
+    assert seen == set(want), "every range column has a figure in the made-up world"
+
 # ── formula injection ─────────────────────────────────────────────────────────
 def test_a_job_name_that_looks_like_a_formula_is_written_as_text(client, google, fake):
     evil = ['=HYPERLINK("http://evil.example","Example")', "@SUM(1+1) Example Hall",

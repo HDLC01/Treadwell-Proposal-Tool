@@ -536,7 +536,7 @@
   function hoursText(data) {
     var h = hoursADay(data);
     if (!h) return "";
-    return (h.low === h.high ? h.low : h.low + " to " + h.high) + " hours a day";
+    return rangeLabel(h.low, h.high, String) + " hours a day";
   }
 
   /** The range the figures were worked out at, named beside them: "at 8 to 10 hours a day". */

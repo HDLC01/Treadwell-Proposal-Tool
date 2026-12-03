@@ -167,6 +167,12 @@ STATUS_NOT_LINKED = "not_linked"
 STATUSES = (STATUS_BEHIND, STATUS_OVER_BUDGET, STATUS_MIGHT_GO_OVER, STATUS_ON_PLAN,
             STATUS_NOT_LINKED)
 
+# The two ends of the Hours a day (#896) as key suffixes: a figure worked out at the low end goes
+# under its plain key ("over_under"), the same figure at the high end under "_high"
+# ("over_under_high"). The one place the suffixes are spelt; plan_vs_actual uses it too.
+LOW, HIGH = "", "_high"
+ENDS = (LOW, HIGH)
+
 # A linked row's Budget pair (#783, #877): shown (Budgeted hours from the job's estimate); none (no
 # estimate found, or only a suggestion); not read (the estimates could not be read).
 BUDGET_SHOWN = "shown"
@@ -676,11 +682,12 @@ def _link(row: Dict[str, Any], index: Dict[str, List[Dict[str, Any]]]
     return number, found, linked
 
 
-def _planned_not_read(row: Dict[str, Any], through: str, end: str = "") -> float:
+def _planned_not_read(row: Dict[str, Any], through: str, end: str = LOW) -> float:
     """The plan of the row's Workdays after `through` (the read's last day) and before today: the
     day-by-day's own planned hours, which a read from an earlier day left out of Actual hours, and
-    which are not ahead either. A day with no Crew size adds nothing, as it does ahead. `end` is ""
-    for the low end of the Hours a day, "_high" for the high end (a day without it reads its low)."""
+    which are not ahead either. A day with no Crew size adds nothing, as it does ahead. `end` is one
+    of ENDS: LOW for the low end of the Hours a day, HIGH for the high end (a day without a high end
+    reads its low)."""
     total = 0.0
     for entry in row.get("day_by_day") or []:
         if not isinstance(entry, dict) or entry.get("future"):
@@ -712,14 +719,14 @@ def _budget(row: Dict[str, Any], actual: float, through: str) -> Dict[str, Any]:
     b = row.get("budget") if isinstance(row.get("budget"), dict) else {}
     hours = _number(b.get("budgeted_hours"))
     out: Dict[str, Any] = {"budget": BUDGET_NONE, "budgeted_hours": None}
-    for end in ("", "_high"):
+    for end in ENDS:
         ahead = row.get("planned_hours_ahead" + end, row.get("planned_hours_ahead"))
         out["projected_total_hours" + end] = projected_total(
             actual, ahead, _planned_not_read(row, through, end))
         out["over_under" + end] = None
     if b.get("state") == pva_budget.STATE_FOUND and hours is not None:
         out.update(budget=BUDGET_SHOWN, budgeted_hours=round(hours, 2))
-        for end in ("", "_high"):
+        for end in ENDS:
             projected = out["projected_total_hours" + end]
             if projected is not None:
                 out["over_under" + end] = round(hours - projected, 2)
