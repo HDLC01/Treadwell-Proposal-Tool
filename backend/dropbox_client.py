@@ -270,14 +270,35 @@ _NON_PROJECT_WORDS = re.compile(r"\b(archive|archives|not bidding|measuresquare|
                                 r"measure square|stack|template)\b")
 
 
-def _parses_as_date(text: str) -> bool:
+def _parse_date(text: str) -> Optional[datetime]:
     for fmt in _DATE_PREFIX_FORMATS:
         try:
-            datetime.strptime(text, fmt)
-            return True
+            return datetime.strptime(text, fmt)
         except ValueError:
             continue
-    return False
+    return None
+
+
+def _parses_as_date(text: str) -> bool:
+    return _parse_date(text) is not None
+
+
+def date_prefix(name: str):
+    """The date a folder name starts with ("26.06.12 Trabon" -> 2026-06-12), or None: a bare
+    number group ("2101 Broadway") is not a date."""
+    m = _DATE_PREFIX_RE.match((name or "").strip())
+    got = _parse_date(m.group(1)) if m else None
+    return got.date() if got else None
+
+
+def strip_date_prefix(name: str) -> str:
+    """The folder name without its date prefix, as written otherwise ("26.06.12 Trabon Office
+    Polish" -> "Trabon Office Polish"; "2101 Broadway" stays whole)."""
+    s = (name or "").strip()
+    m = _DATE_PREFIX_RE.match(s)
+    if m and _parses_as_date(m.group(1)):
+        s = s[m.end():]
+    return s.strip(" _.,-")
 
 
 def folder_match_key(name: str) -> str:
@@ -288,10 +309,7 @@ def folder_match_key(name: str) -> str:
         "2101 Broadway"                 -> "2101 broadway"   (NOT a date)
         "8036 Metcalf Apts"             -> "8036 metcalf apts"
     """
-    s = (name or "").strip()
-    m = _DATE_PREFIX_RE.match(s)
-    if m and _parses_as_date(m.group(1)):
-        s = s[m.end():]
+    s = strip_date_prefix(name)
     s = re.sub(r"[^a-z0-9]+", " ", s.lower())
     return re.sub(r"\s+", " ", s).strip()
 

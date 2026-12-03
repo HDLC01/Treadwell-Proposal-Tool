@@ -1091,18 +1091,21 @@ def api_project_analytics_refresh() -> Dict[str, Any]:
 
 
 # Budgeted hours (#877): each job's budget is its estimate's man-hours, found by Job number, else by
-# name (backend/pva_budget.py). An admin confirms a suggested estimate, or picks another, and that
-# link is kept and wins from then on. Both routes are admin-only; a failure is a plain sentence.
+# name (backend/pva_budget.py), else in the job's Dropbox estimate workbook (#879,
+# backend/pva_dropbox.py: only ever read). An admin confirms a suggested estimate, or picks another,
+# and that link is kept and wins from then on. Both routes are admin-only; a failure is a plain
+# sentence. The picker's `work_type` (the job's) says which sheet a Dropbox workbook is read on.
 class BudgetLinkIn(BaseModel):
     key: str = ""
     draft_id: str = ""
 
 
 @app.get("/api/project-analytics/estimates")
-def api_project_analytics_estimates(request: Request, name: str = "", q: str = "") -> Dict[str, Any]:
+def api_project_analytics_estimates(request: Request, name: str = "", q: str = "",
+                                    work_type: str = "") -> Dict[str, Any]:
     _require_admin(request)
     try:
-        return {"ok": True, "estimates": pva_budget.picker(name, q)}
+        return {"ok": True, "estimates": pva_budget.picker(name, q, work_type[:40])}
     except pva_budget.BudgetError as exc:
         raise HTTPException(exc.status, exc.message)
 

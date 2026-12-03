@@ -1,0 +1,452 @@
+"""Budgeted hours from the job's Dropbox estimate workbook (#879, spec #875), THROUGH THE HTTP API.
+
+A calendar job with no estimate in the tool finds its estimate in Dropbox: its project folder in the
+Estimating tree, matched by the same cleaned-name rules as the estimates in the tool
+(test_pva_budget_rules.py), then the newest estimate workbook in it, and the man-hours on the job's
+Work type's sheet. With a FAKE Dropbox (FakeDropbox below: never the real one, because staging's To
+Dropbox writes into Kyle's real folders) holding workbooks made up here with openpyxl, and
+test_pva_budget's fake Google calendar and drafts table. The claims that cost something when they
+are wrong:
+
+  * the folder is found by its cleaned name, a date prefix and a "(Polish)" tag aside, in a
+    person's "*" folder or one without a date prefix, never in a "_" twin; the NEWEST estimate
+    workbook in it is read, never a proposal, a takeoff or an Excel lock file;
+  * the man-hours come from the job's own Work type's sheet (Epoxy F73, Polish F67, Gyp G72, the
+    first Gyp sheet with a figure); a workbook without that cell, or with no number in it, is
+    skipped with a plain sentence, and the next newest is read;
+  * the file name travels with the Budgeted hours; strong, unsure and confirmed behave as for an
+    estimate in the tool (a suggestion until an admin says Yes or picks, a Yes kept after a
+    restart);
+  * an estimate in the tool wins, and then Dropbox is not even read;
+  * Dropbox is only ever READ, the page never waits for it, a second look costs no second read,
+    and a Dropbox failure is nothing worse than "No estimate found";
+  * no name, figure or file name reaches the log.
+
+"Today" is Wednesday 2026-11-18 (Central). PUBLIC REPO: every job, folder and figure is made up.
+"""
+import datetime as dt
+import io
+import logging
+import threading
+import time
+
+import openpyxl
+import pytest
+from dropbox.files import FileMetadata, FolderMetadata
+
+import pva_budget
+import pva_dropbox
+from test_pva_budget import LINK, PICK, as_admin, drafts, estimate, mob_for  # noqa: F401
+from test_raken_actuals import JOB, _clean, by_key, client, get, google  # noqa: F401
+
+ROOT = "/2023 Treadwell Team Folder/Estimating"
+COMMERCIAL = ROOT + "/$Commercial Sales Estimates"
+KYLE = COMMERCIAL + "/*Kyle"
+RJ = COMMERCIAL + "/*RJ"
+GYP = ROOT + "/$Gyp Estimates"
+PLANS = ROOT + "/$Plans Specs Estimates"
+LABEL = "Man Hour Budget (Raken)"
+READS = {"files_list_folder", "files_list_folder_continue", "files_download"}
+
+
+# ── a made-up Dropbox ─────────────────────────────────────────────────────────
+class _Listing:
+    def __init__(self, entries, has_more, cursor):
+        self.entries, self.has_more, self.cursor = entries, has_more, cursor
+
+
+class _Download:
+    def __init__(self, content):
+        self.content = content
+
+    def close(self):
+        pass
+
+
+class FakeDropbox:
+    """Folders and files by path. Every call is recorded in `.calls` by name, reads and anything
+    else alike (any other method answers, and is recorded, through __getattr__), so a test can say
+    which calls were made. Listings come PAGE entries at a time, so the cursor is followed."""
+
+    PAGE = 3
+
+    def __init__(self):
+        self.folders = {ROOT, COMMERCIAL, KYLE, RJ, GYP, PLANS, ROOT + "/$$ Bid Template",
+                        COMMERCIAL + "/_Kyle", COMMERCIAL + "/_RJ"}
+        self.files = {}         # path -> (bytes, client_modified)
+        self.calls = []
+        self.fail = False
+        self.gate = None        # a threading.Event every call waits on, when set up
+        self._n = 0
+
+    def folder(self, path):
+        while path and path not in self.folders:
+            self.folders.add(path)
+            path = path.rsplit("/", 1)[0]
+        return path
+
+    def file(self, path, data, modified):
+        self.folder(path.rsplit("/", 1)[0])
+        self.files[path] = (data, modified)
+
+    def _id(self, path):
+        return "id:" + format(abs(hash(path.lower())) % 10 ** 12, "012d")
+
+    def _meta(self, path):
+        name = path.rsplit("/", 1)[-1]
+        if path in self.folders:
+            return FolderMetadata(name=name, id=self._id(path), path_lower=path.lower(),
+                                  path_display=path)
+        data, modified = self.files[path]
+        return FileMetadata(name=name, id=self._id(path), client_modified=modified,
+                            server_modified=modified, rev="0123456789" + format(len(data), "x"),
+                            size=len(data), path_lower=path.lower(), path_display=path)
+
+    def _enter(self, name):
+        self.calls.append(name)
+        if self.gate is not None:
+            assert self.gate.wait(10), "the test never opened the gate"
+        if self.fail:
+            raise ConnectionError("Dropbox is down (made up)")
+
+    def _page(self, entries, at):
+        nxt = at + self.PAGE
+        return _Listing(entries[at:nxt], nxt < len(entries), "%d|%d" % (id(entries), nxt))
+
+    def files_list_folder(self, path, recursive=False, **_kw):
+        self._enter("files_list_folder")
+        base = path.rstrip("/")
+        found = sorted(p for p in (self.folders | set(self.files))
+                       if p.lower().startswith(base.lower() + "/")
+                       and (recursive or "/" not in p[len(base) + 1:]))
+        entries = [self._meta(p) for p in found]
+        self._pages = getattr(self, "_pages", {})
+        self._pages[id(entries)] = entries
+        return self._page(entries, 0)
+
+    def files_list_folder_continue(self, cursor):
+        self._enter("files_list_folder_continue")
+        key, at = cursor.split("|")
+        return self._page(self._pages[int(key)], int(at))
+
+    def files_download(self, path):
+        self._enter("files_download")
+        hit = next(p for p in self.files if p.lower() == path.lower())
+        return self._meta(hit), _Download(self.files[hit][0])
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+
+        def anything(*_a, **_kw):
+            self.calls.append(name)
+        return anything
+
+    def downloads(self):
+        return self.calls.count("files_download")
+
+
+def book(sheets):
+    """A made-up workbook: {sheet name: {cell: value}} as an .xlsx's bytes. Values are stored as
+    values (a cached figure, as Excel leaves one); a "=..." string is a formula with no cached
+    figure, as a workbook openpyxl saved has."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for name, cells in sheets.items():
+        ws = wb.create_sheet(name)
+        for addr, v in cells.items():
+            ws[addr] = v
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def epoxy(hours):
+    return book({"Epoxy": {"F73": hours, "G73": LABEL, "F67": 7}, "Polish": {"F67": 9, "G67": LABEL}})
+
+
+def day(m, d, y=2026):
+    return dt.datetime(y, m, d, 15, 0)
+
+
+@pytest.fixture
+def dbx(drafts, monkeypatch):  # noqa: F811
+    fake = FakeDropbox()
+    monkeypatch.setattr(pva_dropbox, "configured", lambda: True)
+    monkeypatch.setattr(pva_dropbox, "make_client", lambda: fake)
+    pva_dropbox.reset_for_tests()
+    yield fake
+    if fake.gate is not None:
+        fake.gate.set()
+    pva_dropbox.reset_for_tests()
+
+
+def look(client):  # noqa: F811
+    """A GET, Dropbox read in the background, then the GET that shows what was read."""
+    get(client)
+    assert pva_dropbox.wait_idle(10), "the Dropbox read never finished"
+    return get(client)
+
+
+CLINIC = KYLE + "/26.06.12 Example Clinic, LLC"
+
+
+# ── found by name, the newest workbook, the file name ─────────────────────────
+def test_a_job_with_no_estimate_in_the_tool_reads_the_newest_estimate_workbook_in_its_folder(
+        client, google, dbx):  # noqa: F811
+    google.events = [JOB]
+    n = CLINIC + "/Numbers 8.10.26"
+    dbx.file(n + "/$ estimate sheet - Example Clinic.xlsx", epoxy(412), day(6, 20))
+    dbx.file(n + "/$ estimate sheet - Example Clinic REV.xlsx", epoxy(455.5), day(7, 2))
+    dbx.file(n + "/07.10 TREADWELL EPOXY PROPOSAL - New Direct.docx", b"not a workbook", day(7, 10))
+    dbx.file(n + "/Example Clinic takeoff.xlsx", epoxy(999), day(7, 11))
+    dbx.file(n + "/~$estimate sheet - Example Clinic REV.xlsx", b"lock", day(7, 12))
+    first = by_key(get(client))["job:26.501"]["budget"]
+    assert first["state"] == "none" and first["reason"] == "no_estimate", \
+        "the page never waits for Dropbox"
+    assert pva_dropbox.wait_idle(10)
+    b = by_key(get(client))["job:26.501"]["budget"]
+    assert b["state"] == "found" and b["how"] == "name" and b["budgeted_hours"] == 455.5
+    assert [(e["name"], e["file"], e["man_hours"], e["source"]) for e in b["estimates"]] == [
+        ("Example Clinic, LLC", "$ estimate sheet - Example Clinic REV.xlsx", 455.5, "dropbox")]
+    assert dbx.downloads() == 1, "only the newest estimate workbook is read"
+
+
+def test_a_folder_with_no_date_prefix_in_a_persons_folder_is_found_and_twins_are_not_read(
+        client, google, dbx):  # noqa: F811
+    """*RJ's folders carry no date. "_RJ" is Dropbox's Windows-sync twin of "*RJ": never read, or
+    the same job would be found twice and only suggested."""
+    google.events = [mob_for("p", "Sample Yard (2) (Lee)")]
+    google.events[0]["colorId"] = "9"
+    dbx.file(RJ + "/Sample Yard (Polish) !/$ estimate sheet - Sample Yard.xlsx",
+             book({"Polish": {"F67": 96, "G67": LABEL}}), day(5, 4))
+    dbx.file(COMMERCIAL + "/_RJ/Sample Yard/$ estimate sheet - Sample Yard.xlsx",
+             book({"Polish": {"F67": 999, "G67": LABEL}}), day(9, 4))
+    dbx.file(ROOT + "/$$ Bid Template/Sample Yard/$ estimate sheet - 5.7.xlsx",
+             book({"Polish": {"F67": 144, "G67": LABEL}}), day(9, 5))
+    p = next(iter(look(client)["projects"]))
+    assert p["budget"]["state"] == "found" and p["budget"]["budgeted_hours"] == 96
+    assert p["budget"]["estimates"][0]["name"] == "Sample Yard"
+
+
+@pytest.mark.parametrize("color, hours", [("11", 120), ("9", 144), ("10", 64)])
+def test_the_man_hours_come_from_the_work_types_own_sheet(client, google, dbx, color, hours):  # noqa: F811
+    """Epoxy F73, Polish F67, Gyp G72 on the first Gyp sheet with a figure (the five Gyp sheets are
+    the same layout; a Gyp estimate fills one of them). The decoys sit at the other sheets' cells."""
+    google.events = [mob_for("w", "26.520, Example Lofts (4) (Lee)")]
+    google.events[0]["colorId"] = color
+    dbx.file(GYP + "/26.08.14 Example Lofts/Numbers/$ estimate sheet - Example Lofts.xlsx",
+             book({"Epoxy": {"F73": 120, "G73": LABEL, "F67": 7},
+                   "Polish": {"F67": 144, "G67": LABEL, "F73": 9},
+                   'Gyp (USG 1-8")': {"G72": 0, "H72": LABEL, "F72": 5},
+                   "Gyp (FR)": {"G72": 64, "H72": LABEL}}), day(8, 14))
+    b = by_key(look(client))["job:26.520"]["budget"]
+    assert b["state"] == "found" and b["budgeted_hours"] == hours
+
+
+# ── skipped workbooks ─────────────────────────────────────────────────────────
+HALL = PLANS + "/26.09.01 Example Hall"
+HALL_JOB = "26.530, Example Hall (3) (Lee)"
+
+
+def test_a_workbook_without_the_man_hours_cell_is_skipped_and_the_next_newest_is_read(
+        client, google, dbx):  # noqa: F811
+    google.events = [mob_for("h", HALL_JOB)]
+    google.events[0]["colorId"] = "11"
+    dbx.file(HALL + "/$ estimate sheet - Example Hall v2.xlsx",
+             book({"Epoxy": {"F73": 512}}), day(9, 20))          # no Man Hour Budget there
+    dbx.file(HALL + "/$ estimate sheet - Example Hall.xlsx", epoxy(300), day(9, 2))
+    b = by_key(look(client))["job:26.530"]["budget"]
+    assert b["state"] == "found" and b["budgeted_hours"] == 300
+    assert b["estimates"][0]["file"] == "$ estimate sheet - Example Hall.xlsx"
+
+
+def test_an_older_layout_has_its_man_hours_found_by_their_label(client, google, dbx):  # noqa: F811
+    google.events = [mob_for("h", HALL_JOB)]
+    google.events[0]["colorId"] = "11"
+    dbx.file(HALL + "/$ estimate sheet - Example Hall.xlsx",
+             book({"Epoxy": {"F73": 512, "F70": 233, "G70": "Man Hour Budget"}}), day(9, 2))
+    assert by_key(look(client))["job:26.530"]["budget"]["budgeted_hours"] == 233
+
+
+@pytest.mark.parametrize("newest, older, sentence", [
+    (book({"Epoxy": {"F73": "=A47*B47", "G73": LABEL}}), book({"Polish": {"F67": 9}}),
+     "“$ estimate sheet - Example Hall v2.xlsx” was skipped: the Man Hour Budget on its"
+     " Epoxy sheet is not a number."),
+    (book({"Epoxy": {"F73": 0, "G73": LABEL}}), book({"Epoxy": {"F73": "none", "G73": LABEL}}),
+     "“$ estimate sheet - Example Hall v2.xlsx” was skipped: the Man Hour Budget on its"
+     " Epoxy sheet is zero."),
+    (book({"Polish": {"F67": 50, "G67": LABEL}}), b"not a workbook at all",
+     "“$ estimate sheet - Example Hall v2.xlsx” was skipped: it has no Epoxy sheet."),
+], ids=["no-figure-saved", "zero", "no-sheet"])
+def test_when_every_workbook_is_skipped_the_job_says_why_and_has_no_budgeted_hours(
+        client, google, dbx, newest, older, sentence):  # noqa: F811
+    google.events = [mob_for("h", HALL_JOB)]
+    google.events[0]["colorId"] = "11"
+    dbx.file(HALL + "/$ estimate sheet - Example Hall v2.xlsx", newest, day(9, 20))
+    dbx.file(HALL + "/$ estimate sheet - Example Hall.xlsx", older, day(9, 2))
+    b = by_key(look(client))["job:26.530"]["budget"]
+    assert b["state"] == "none" and b["budgeted_hours"] is None
+    assert b["reason"] == "no_man_hours" and b["skipped"] == sentence
+    assert [e["file"] for e in b["estimates"]] == ["$ estimate sheet - Example Hall v2.xlsx"]
+
+
+def test_a_folder_with_no_estimate_workbook_says_so(client, google, dbx):  # noqa: F811
+    google.events = [mob_for("h", HALL_JOB)]
+    google.events[0]["colorId"] = "11"
+    dbx.file(HALL + "/09.01 TREADWELL EPOXY PROPOSAL - New Direct.pdf", b"%PDF", day(9, 2))
+    b = by_key(look(client))["job:26.530"]["budget"]
+    assert b["state"] == "none" and b["reason"] == "no_estimate"
+    assert b["skipped"] == "No estimate workbook in the Dropbox folder “Example Hall”."
+
+
+def test_a_job_with_no_work_type_reads_no_workbook_and_says_why(client, google, dbx):  # noqa: F811
+    google.events = [mob_for("h", HALL_JOB)]
+    google.events[0].pop("colorId", None)
+    dbx.file(HALL + "/$ estimate sheet - Example Hall.xlsx", epoxy(300), day(9, 2))
+    b = by_key(look(client))["job:26.530"]["budget"]
+    assert b["state"] == "none" and b["budgeted_hours"] is None
+    assert b["skipped"] == "The job has no Work type, so the sheet to read is not known."
+    assert dbx.downloads() == 0
+
+
+# ── unsure, confirmed, picked ─────────────────────────────────────────────────
+DEPOT = KYLE + "/26.05.01 Example Depot Annex"
+
+
+def test_an_unsure_folder_is_a_suggestion_an_admin_confirms_and_it_holds_after_a_restart(
+        client, google, dbx, as_admin):  # noqa: F811
+    google.events = [mob_for("k", "26.502, Example Depot (2) (Lee)")]
+    google.events[0]["colorId"] = "11"
+    dbx.file(DEPOT + "/$ estimate sheet - Example Depot Annex.xlsx", epoxy(90), day(5, 1))
+    b = by_key(look(client))["job:26.502"]["budget"]
+    assert b["state"] == "suggested" and b["budgeted_hours"] is None
+    s = b["suggestion"]
+    assert (s["name"], s["file"], s["man_hours"], s["score"]) == (
+        "Example Depot Annex", "$ estimate sheet - Example Depot Annex.xlsx", 90, 0.8125)
+    r = client.post(LINK, json={"key": "job:26.502", "draft_id": s["id"]})
+    assert r.status_code == 200, r.text
+    b = by_key(r.json())["job:26.502"]["budget"]
+    assert b["state"] == "found" and b["how"] == "confirmed" and b["budgeted_hours"] == 90
+    assert b["estimates"][0]["file"] == "$ estimate sheet - Example Depot Annex.xlsx"
+    pva_budget.reset_for_tests()
+    pva_dropbox.reset_for_tests()
+    b = by_key(look(client))["job:26.502"]["budget"]
+    assert b["how"] == "confirmed" and b["budgeted_hours"] == 90, "kept on the data volume"
+
+
+def test_a_confirmed_dropbox_folder_reads_its_newest_workbook_again(
+        client, google, dbx, as_admin, monkeypatch):  # noqa: F811
+    google.events = [mob_for("k", "26.502, Example Depot (2) (Lee)")]
+    google.events[0]["colorId"] = "11"
+    dbx.file(DEPOT + "/$ estimate sheet - Example Depot Annex.xlsx", epoxy(90), day(5, 1))
+    s = by_key(look(client))["job:26.502"]["budget"]["suggestion"]
+    assert client.post(LINK, json={"key": "job:26.502", "draft_id": s["id"]}).status_code == 200
+    dbx.file(DEPOT + "/$ estimate sheet - Example Depot Annex REV.xlsx", epoxy(110), day(6, 1))
+    monkeypatch.setattr(pva_dropbox, "FOLDER_TTL_S", 0)
+    b = by_key(look(client))["job:26.502"]["budget"]
+    assert b["how"] == "confirmed" and b["budgeted_hours"] == 110
+    assert b["estimates"][0]["file"] == "$ estimate sheet - Example Depot Annex REV.xlsx"
+
+
+def test_a_folder_that_is_not_in_dropbox_is_refused_plainly(client, google, dbx, as_admin):  # noqa: F811
+    google.events = [JOB]
+    look(client)
+    r = client.post(LINK, json={"key": "job:26.501", "draft_id": "dropbox:id:000000000000"})
+    assert r.status_code == 404 and r.json()["detail"] == pva_budget.NOT_FOUND_MESSAGE
+    assert not pva_budget.LINKS_FILE.exists()
+
+
+def test_the_picker_offers_dropbox_workbooks_with_their_file_names(
+        client, google, dbx, as_admin):  # noqa: F811
+    google.events = [mob_for("k", "26.502, Example Depot (2) (Lee)")]
+    google.events[0]["colorId"] = "11"
+    dbx.file(DEPOT + "/$ estimate sheet - Example Depot Annex.xlsx", epoxy(90), day(5, 1))
+    dbx.file(KYLE + "/26.04.01 Sample Shop/$ estimate sheet - Sample Shop.xlsx", epoxy(30), day(4, 1))
+    look(client)
+    picked = {"name": "Example Depot", "work_type": "Epoxy", "q": "shop"}
+    client.get(PICK, params=picked)
+    assert pva_dropbox.wait_idle(10)
+    got = client.get(PICK, params=picked).json()["estimates"]
+    assert [(e["name"], e["file"], e["man_hours"]) for e in got] == [
+        ("Sample Shop", "$ estimate sheet - Sample Shop.xlsx", 30)]
+    r = client.post(LINK, json={"key": "job:26.502", "draft_id": got[0]["id"]})
+    b = by_key(r.json())["job:26.502"]["budget"]
+    assert b["how"] == "confirmed" and b["budgeted_hours"] == 30
+
+
+# ── the tool first, Dropbox only read, cheap, and never in the way ────────────
+def test_an_estimate_in_the_tool_wins_and_dropbox_is_not_read(client, google, drafts, dbx):  # noqa: F811
+    google.events = [JOB]
+    dbx.file(CLINIC + "/$ estimate sheet - Example Clinic.xlsx", epoxy(412), day(6, 20))
+    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 120)]
+    b = by_key(look(client))["job:26.501"]["budget"]
+    assert b["how"] == "job_number" and b["budgeted_hours"] == 120
+    assert dbx.calls == []
+
+
+def test_dropbox_is_only_ever_read(client, google, dbx, as_admin):  # noqa: F811
+    """Through every route that touches it: the list, the picker, a Yes and a Use the automatic
+    match. The read-only surface offers nothing else to call."""
+    google.events = [JOB, mob_for("k", "26.502, Example Depot (2) (Lee)")]
+    dbx.file(CLINIC + "/$ estimate sheet - Example Clinic.xlsx", epoxy(412), day(6, 20))
+    dbx.file(DEPOT + "/$ estimate sheet - Example Depot Annex.xlsx", epoxy(90), day(5, 1))
+    s = by_key(look(client))["job:26.502"]["budget"]["suggestion"]
+    client.get(PICK, params={"name": "Example Depot", "work_type": "Epoxy"})
+    client.post(LINK, json={"key": "job:26.502", "draft_id": s["id"]})
+    client.delete(LINK, params={"key": "job:26.502"})
+    assert pva_dropbox.wait_idle(10)
+    assert dbx.calls and set(dbx.calls) <= READS, sorted(set(dbx.calls) - READS)
+    surface = [n for n in dir(pva_dropbox.ReadOnlyDropbox) if not n.startswith("_")]
+    assert sorted(surface) == ["download", "list_folder"]
+
+
+def test_a_second_look_reads_nothing_again(client, google, dbx):  # noqa: F811
+    google.events = [JOB]
+    dbx.file(CLINIC + "/$ estimate sheet - Example Clinic.xlsx", epoxy(412), day(6, 20))
+    look(client)
+    before = list(dbx.calls)
+    assert by_key(look(client))["job:26.501"]["budget"]["budgeted_hours"] == 412
+    assert dbx.calls == before, "the tree, the folder and the workbook are kept"
+
+
+def test_the_page_never_waits_for_a_slow_dropbox(client, google, dbx):  # noqa: F811
+    google.events = [JOB]
+    dbx.file(CLINIC + "/$ estimate sheet - Example Clinic.xlsx", epoxy(412), day(6, 20))
+    dbx.gate = threading.Event()
+    started = time.monotonic()
+    b = by_key(get(client))["job:26.501"]["budget"]
+    b = by_key(get(client))["job:26.501"]["budget"]
+    assert time.monotonic() - started < 5 and b["state"] == "none"
+    dbx.gate.set()
+    assert pva_dropbox.wait_idle(10)
+    assert by_key(get(client))["job:26.501"]["budget"]["budgeted_hours"] == 412
+
+
+def test_a_dropbox_failure_is_no_estimate_found_and_the_tool_still_works(
+        client, google, drafts, dbx):  # noqa: F811
+    google.events = [JOB, mob_for("h", HALL_JOB)]
+    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 120)]
+    dbx.file(HALL + "/$ estimate sheet - Example Hall.xlsx", epoxy(300), day(9, 2))
+    dbx.fail = True
+    rows = by_key(look(client))
+    assert rows["job:26.501"]["budget"]["budgeted_hours"] == 120
+    hall = rows["job:26.530"]["budget"]
+    assert hall["state"] == "none" and hall["reason"] == "no_estimate"
+    assert "skipped" not in hall
+
+
+def test_no_name_figure_or_file_name_reaches_the_log(client, google, dbx, as_admin, caplog):  # noqa: F811
+    caplog.set_level(logging.DEBUG)
+    google.events = [mob_for("h", "26.530, Secret Made-up Hall (3) (Lee)")]
+    google.events[0]["colorId"] = "11"
+    folder = PLANS + "/26.09.01 Secret Made-up Hall"
+    dbx.file(folder + "/$ estimate sheet - Secret Made-up Hall v2.xlsx",
+             book({"Epoxy": {"F73": "=A1", "G73": LABEL}}), day(9, 20))
+    dbx.file(folder + "/$ estimate sheet - Secret Made-up Hall.xlsx", epoxy(4321), day(9, 2))
+    look(client)
+    dbx.fail = True
+    pva_dropbox.reset_for_tests()
+    look(client)
+    for secret in ("Secret Made-up Hall", "4321", "estimate sheet", "Plans Specs"):
+        assert secret not in caplog.text
