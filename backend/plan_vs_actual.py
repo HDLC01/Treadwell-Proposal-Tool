@@ -68,8 +68,9 @@ THE SUMMARY STRIP (#788), in the same response ("summary"), worked out once the 
     cards, over the LINKED rows. With Raken not read, the plan of every row with a Job number and
     no Actual figure. "crew_size_missing" when a day that week has no Crew size (Planned hours are
     short, or no figure when no day has one);
-  * the Budget totals: Budgeted hours and Projected total hours added up over the linked rows whose
-    Budget pair was read with a Raken budget, and how many rows that is.
+  * the Budget totals: Budgeted hours (#877, from the jobs' estimates) added up over the linked
+    rows whose Budget pair shows them, and how many rows that is. Projected total hours, and so
+    Over/under, are no figure until every such row has one (#878 works them out).
 
 NEVER A 500. Not connected answers connected:false; a Google failure with nothing saved answers
 ok:true, no projects and the plain error; a stale copy is served with stale:true.
@@ -83,6 +84,7 @@ import threading
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import project_calendar as pc
+import pva_budget
 import pva_snapshots
 import raken_actuals
 
@@ -126,8 +128,12 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     """The whole response. The Raken side of every row, the response's Raken block (its state, one
     plain message, the "as of" time in Central, and whether a "Refresh now" is running) and the
     Raken-only list come from the last "Refresh now", set beside the rows here; Raken itself is
-    never called from a GET. `numbers` are the Job numbers of every job read from the calendar."""
+    never called from a GET. Each row's budget (#877, row["budget"]) is set first, from the
+    estimates in the tool, whatever the state of Raken; the Raken side reads it back. `numbers`
+    are the Job numbers of every job read from the calendar."""
     first, last = read_window(today)
+    numbers = list(numbers)
+    pva_budget.apply(projects, numbers)
     try:
         side = raken_actuals.apply(projects, today, numbers)
     except Exception as exc:  # noqa: BLE001 - the calendar side must still show
@@ -192,17 +198,20 @@ def summarise(projects: List[Dict[str, Any]], raken_block: Dict[str, Any],
 
 def _budget_totals(linked: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Total Budgeted hours against total Projected total hours over the linked rows whose Budget
-    pair was read with a Raken budget (raken_actuals.BUDGET_SHOWN), and how many rows that is. A row
-    with no Raken budget, or whose budget was not read, is left out of both totals; with none left,
-    the totals are no figure."""
+    pair shows Budgeted hours (raken_actuals.BUDGET_SHOWN), and how many rows that is. A row with no
+    estimate found, or whose estimates were not read, is left out; with none left, the totals are no
+    figure. Projected total hours and Over/under are no figure while any of those rows has no
+    projection (all of them until #878)."""
     shown = [p["raken"] for p in linked if p["raken"].get("budget") == raken_actuals.BUDGET_SHOWN]
     out: Dict[str, Any] = {"budgeted_hours": None, "projected_total_hours": None,
                            "over_under": None, "jobs": len(shown), "linked_jobs": len(linked)}
     if shown:
         budgeted = round(sum(r["budgeted_hours"] for r in shown), 2)
-        projected = round(sum(r["projected_total_hours"] for r in shown), 2)
-        out.update(budgeted_hours=budgeted, projected_total_hours=projected,
-                   over_under=round(budgeted - projected, 2))
+        out["budgeted_hours"] = budgeted
+        projections = [r.get("projected_total_hours") for r in shown]
+        if all(isinstance(n, (int, float)) for n in projections):
+            projected = round(sum(projections), 2)
+            out.update(projected_total_hours=projected, over_under=round(budgeted - projected, 2))
     return out
 
 
@@ -725,8 +734,7 @@ def _refresh_locked() -> Dict[str, Any]:
                 # last time, so the numbers on screen never shrink during an outage.
                 calendar_failed = not connected or (not projects and bool(meta.get("error")))
                 first, last = raken_actuals.span(projects, today, keep_last=calendar_failed)
-                read = raken_actuals.read_and_keep(first, last, rows=projects,
-                                                   keep_last=calendar_failed)
+                read = raken_actuals.read_and_keep(first, last)
         except Exception as exc:  # noqa: BLE001 - "Refresh now" must never 500 the page
             log.warning("plan vs actual: Raken not refreshed (%s)", type(exc).__name__)
     finally:

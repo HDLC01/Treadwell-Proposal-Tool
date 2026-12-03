@@ -347,6 +347,16 @@ def _pva_snapshots_in_memory(monkeypatch):
     monkeypatch.setattr(pva_snapshots, "get_client", lambda: FakeClient())
 
 
+@pytest.fixture(autouse=True)
+def _pva_budget_forgets_between_tests():
+    """pva_budget.py keeps a good read of the estimates for a minute (#877) and the confirmed links
+    in memory: forget both around every test, so one test's fake drafts never answer another's."""
+    import pva_budget
+    pva_budget.reset_for_tests()
+    yield
+    pva_budget.reset_for_tests()
+
+
 # ── module-global state that could leak between tests ─────────────────────────
 @pytest.fixture(autouse=True)
 def _reset_basisboard_breaker():

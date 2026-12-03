@@ -269,6 +269,28 @@
     .pd-events .pd-when { font-variant-numeric:tabular-nums; }
     .pd-events .pd-crew { color:var(--ink-v); }
     .pd-events a { margin-left:auto; font-weight:600; color:var(--red-dark); }
+    /* The estimate behind Budgeted hours (#877, js/plan-vs-actual.js paintEstimate). */
+    .btn.primary { background:var(--red); border-color:var(--red); color:#fff; }
+    .btn.primary:hover { background:var(--red-dark); }
+    .btn.primary:disabled { color:var(--ink-mut); background:var(--surf-low); border-color:var(--line); }
+    .pd-est-line { font-weight:600; margin:0 0 6px; }
+    .pd-est-list { list-style:none; margin:0 0 8px; padding:0; }
+    .pd-est-list li { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; padding:8px 0;
+      border-top:1px solid var(--line-soft); font-size:13px; }
+    .pd-est-list li:first-child { border-top:0; }
+    .pd-est-name { font-weight:600; overflow-wrap:anywhere; }
+    .pd-est-hours { color:var(--ink-v); font-variant-numeric:tabular-nums; }
+    .pd-est-list .btn { margin-left:auto; }
+    .pd-est-actions { display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 0; }
+    .pd-est-pick { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
+    .pd-est-search { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 8px; }
+    .pd-est-search label { font:600 12px system-ui; color:var(--ink-v); }
+    .pd-est-search .tw-search { flex:1 1 200px; width:auto; max-width:360px; }
+    .pd-est-msg { margin:8px 0 0; font-size:12.5px; color:var(--ink-v); }
+    .pd-est-warn { margin:0 0 8px; font-size:12.5px; color:var(--late); }
+    .est-change { border:0; background:none; padding:0; font:inherit; font-weight:600;
+      color:var(--red-dark); cursor:pointer; text-decoration:underline; }
+    .est-change:focus-visible { outline:2px solid var(--red); outline-offset:2px; }
 
     /* ── the grid: one row per week, bars span day columns ── */
     /* On a phone seven day columns cannot fit 375px, so the weeks scroll sideways INSIDE their
@@ -508,6 +530,26 @@
         <div id="pd-chips" class="pd-chips"></div>
         <div id="pd-body">
           <div id="pd-pairs" class="pd-pairs"></div>
+          <section id="pd-est" class="pd-card" aria-labelledby="pd-est-title">
+            <h3 id="pd-est-title" class="pd-h3">Budgeted hours: the estimate</h3>
+            <p class="note">The man-hours of the job's estimate in the tool, found by its Job
+              number, else by its name.</p>
+            <p id="pd-est-line" class="pd-est-line"></p>
+            <ul id="pd-est-list" class="pd-est-list"></ul>
+            <div id="pd-est-actions" class="pd-est-actions" hidden></div>
+            <div id="pd-est-pick" class="pd-est-pick" hidden>
+              <div class="pd-est-search">
+                <label for="pd-est-q">Find an estimate</label>
+                <input id="pd-est-q" class="tw-search" type="search" maxlength="200"
+                  autocomplete="off" placeholder="Name or Job number" />
+                <button type="button" id="pd-est-cancel" class="btn">Cancel</button>
+              </div>
+              <p id="pd-est-warn" class="pd-est-warn" hidden></p>
+              <ul id="pd-est-options" class="pd-est-list" aria-label="Estimates"></ul>
+              <p id="pd-est-pmsg" class="pd-est-msg" role="status"></p>
+            </div>
+            <p id="pd-est-msg" class="pd-est-msg" role="status" hidden></p>
+          </section>
           <section class="pd-card" aria-labelledby="pd-chart-title">
             <h3 id="pd-chart-title" class="pd-h3">Day by day</h3>
             <p class="note">One column per Workday the calendar booked, Punches included. Under

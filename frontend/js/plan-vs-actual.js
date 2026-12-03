@@ -18,10 +18,21 @@
 // section; the read's "as of" time is shown in Central, and when Raken cannot be read the server's
 // one plain sentence goes in the notice. A GET never reads Raken; "Refresh now" does.
 //
-// THE BUDGET PAIR (#783): Projected total hours against Budgeted hours, both Raken's, with
-// Over/under signed ("+12 h", "−130 h"). The Hours and Budget pairs each carry a small bar, the plan
-// a tick and Raken the fill, its widths set through the CSSOM. Statuses are flags: On plan, or any of
-// Behind and Over budget (both when both), or Not linked alone.
+// THE BUDGET PAIR (#783): Projected total hours against Budgeted hours, with Over/under signed
+// ("+12 h", "−130 h"). Budgeted hours (#877) are the job's own, from its estimate in the tool, so they
+// show whether or not Raken is read; the cell says "Matched by name", "Estimate to confirm" or "No
+// estimate found" under them. The Hours and Budget pairs each carry a small bar, the plan a tick and
+// Raken the fill, its widths set through the CSSOM. Statuses are flags: On plan, or any of Behind and
+// Over budget (both when both), or Not linked alone.
+//
+// THE ESTIMATE (#877), in the job detail: where its Budgeted hours come from (P.estimateBox). An
+// admin can say Yes to a suggested estimate, or pick another (or one, when none was found, or
+// Change one found, also from the list's "Matched by name · Change"): the picker lists the
+// estimates closest to the job's name first, with a search box (GET
+// /api/project-analytics/estimates), and a choice is saved on the server (POST
+// /api/project-analytics/budget-link), which answers with the whole list, as the GET does. A
+// confirmed choice can be taken back ("Use the automatic match", DELETE on the same route), so a
+// Change on a budget adding up several proposals is never for good; the picker warns first.
 //
 // THE JOB DETAIL (#789). A row's name is a button: it opens that job's detail in place of the list
 // (a view inside the page, not a new page): the four pairs larger, the status chips, the day-by-day
@@ -58,8 +69,9 @@
 // pressed count and the Work type and Foreman filters go as `q`, `status`, `work_type` and
 // `foreman`; never the page) as an Excel file, a GET built on the server.
 //
-// READ ONLY, with ONE write: "Refresh now" POSTs /api/project-analytics/refresh, which reads Raken
-// and keeps the result on the server. Nothing in Google Calendar or Raken is ever changed. Every
+// READ ONLY, with TWO writes: "Refresh now" POSTs /api/project-analytics/refresh, which reads Raken
+// and keeps the result on the server, and an admin's estimate choice, or taking it back (above). Nothing in Google
+// Calendar or Raken is ever changed. Every
 // text value is escaped, and every colour is set through element.style once the markup is in
 // place, never as a style attribute.
 (function () {
@@ -88,6 +100,11 @@
   let FOLLOW = 0;                      // the timer polling while the server is refreshing
   let DETAIL = null;                   // {key, origin, barKey} while a job's detail is open
   let SCROLLED_FOR = "";               // the detail whose chart was last scrolled to today
+  // The estimate picker (#877) while it is open in a job's detail: {row, key, name, q, list, msg}.
+  let PICK = null;
+  let EST_MSG = "";                    // the estimate box's last word: saving, saved, or why not
+  let SAVING = false;
+  let PICK_SEQ = 0;                    // only the latest picker search is shown
 
   // ── tabs ──────────────────────────────────────────────────────────
   function showTab(id, focus) {
@@ -256,9 +273,14 @@
   function budgetHtml(p) {
     const bc = P.budgetCells(p);
     const figures = !bc.shown ? "" : "<small>of " + esc(bc.budgeted) + " budgeted</small>"
-      + '<small class="ou' + (bc.over ? " over" : "") + '">' + esc(bc.over_under) + "</small>"
+      + (bc.projection
+        ? '<small class="ou' + (bc.over ? " over" : "") + '">' + esc(bc.over_under) + "</small>" : "")
       + barHtml(bc.bar, true);
-    const note = bc.note ? '<small class="why">' + esc(bc.note) + "</small>" : "";
+    // A match by name says so, and an admin gets Change right there (the job's picker, #877).
+    const change = bc.change && isAdmin()
+      ? ' · <button type="button" class="est-change" data-est-change="' + esc(p.key) + '">'
+        + "Change</button>" : "";
+    const note = bc.note ? '<small class="why">' + esc(bc.note) + change + "</small>" : "";
     return "<b>" + esc(bc.projected) + "</b>" + figures + note;
   }
 
@@ -486,7 +508,7 @@
 
   function paint() {
     paintButton();
-    const sig = JSON.stringify([VIEW, LOAD_ERR, DATA, DETAIL]);
+    const sig = JSON.stringify([VIEW, LOAD_ERR, DATA, DETAIL, PICK, EST_MSG, SAVING]);
     if (sig === LAST_SIG) return;
     LAST_SIG = sig;
     paintList();
@@ -579,6 +601,8 @@
     if (key == null) return;
     DETAIL = { key: String(key), origin: origin === "schedule" ? "schedule" : "pva",
       barKey: barKey ? String(barKey) : "" };
+    PICK = null;
+    EST_MSG = "";
     if (DETAIL.origin === "schedule") showTab("pva", false);
     paint();
     $("pd-title").focus();
@@ -590,6 +614,7 @@
     if (!DETAIL) return;
     const was = DETAIL;
     DETAIL = null;
+    PICK = null;
     paint();
     if (P.detailBack(was.origin).tab === "schedule") {
       showTab("schedule", false);
@@ -681,6 +706,7 @@
     const pairs = $("pd-pairs");
     pairs.innerHTML = P.detailPairs(p).map(pairHtml).join("");
     paintBars(pairs);
+    paintEstimate(p);
 
     const chart = P.dayChart(p.day_by_day);
     const box = $("pd-chart");
@@ -726,12 +752,168 @@
     $("pd-foot").hidden = !foot;
   }
 
-  /** Esc closes the detail, only while it is in view: never from the Schedule, and never under
-   *  the Schedule's details panel, which handles its own Esc. */
+  // ── the estimate behind Budgeted hours (#877) ─────────────────────
+  const ADMIN_ROLES = ["admin", "super_admin"];
+  /** Whether the person signed in is an admin: only they confirm or pick an estimate (the server
+   *  refuses anyone else anyway). */
+  function isAdmin() {
+    try {
+      const u = window.TWAuth && window.TWAuth.user ? window.TWAuth.user() : null;
+      return !!u && ADMIN_ROLES.indexOf(String(u.role || "")) !== -1;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /** One estimate as a list item: its name, Job number and man-hours, and in the picker a button
+   *  that chooses it. */
+  function estimateHtml(e, choose) {
+    return '<li><span class="pd-est-name">' + esc(e.name) + "</span>"
+      + (e.job_number ? '<span class="jn">' + esc(e.job_number) + "</span>" : "")
+      + '<span class="pd-est-hours">' + esc(e.hours) + "</span>"
+      + (choose ? '<button type="button" class="btn" data-est-use="' + esc(e.id) + '">'
+        + "Use this estimate</button>" : "") + "</li>";
+  }
+
+  const ACTION_LABEL = { confirm: "Yes", change: "Change", unlink: "Use the automatic match" };
+  /** The job detail's Estimate box: P.estimateBox's line, estimates and an admin's buttons, and
+   *  the picker when it is open for this job. */
+  function paintEstimate(p) {
+    const box = P.estimateBox(p, isAdmin());
+    $("pd-est-line").textContent = box.line;
+    const list = box.suggestion ? [box.suggestion] : box.estimates;
+    $("pd-est-list").innerHTML = list.map((e) => estimateHtml(e, false)).join("");
+    $("pd-est-list").hidden = !list.length;
+    $("pd-est-actions").innerHTML = box.actions.map((a) => '<button type="button" class="btn'
+      + (a === "confirm" ? " primary" : "") + '" data-est-act="' + esc(a) + '"'
+      + (a === "confirm" && box.suggestion ? ' data-est-id="' + esc(box.suggestion.id) + '"' : "")
+      + (SAVING ? " disabled" : "") + ">"
+      + esc(a === "pick" ? box.pick_label : ACTION_LABEL[a]) + "</button>").join("");
+    $("pd-est-actions").hidden = !box.actions.length;
+    const open = !!PICK && PICK.row === p.key && PICK.key === box.key;
+    $("pd-est-pick").hidden = !open;
+    $("pd-est-options").innerHTML = open
+      ? PICK.list.map((e) => estimateHtml(P.estimateLine(e), true)).join("") : "";
+    $("pd-est-pmsg").textContent = open ? PICK.msg : "";
+    $("pd-est-warn").textContent = open ? box.warn : "";
+    $("pd-est-warn").hidden = !open || !box.warn;
+    $("pd-est-msg").textContent = EST_MSG;
+    $("pd-est-msg").hidden = !EST_MSG;
+  }
+
+  /** The picker's list for its search, closest to the job's name first. Only the latest search
+   *  is shown when several are on their way. */
+  async function loadPick() {
+    if (!PICK) return;
+    const seq = ++PICK_SEQ;
+    const want = PICK;
+    const qs = "?name=" + encodeURIComponent(want.name) + "&q=" + encodeURIComponent(want.q);
+    let list = [];
+    let msg = "";
+    try {
+      const r = await api("/api/project-analytics/estimates" + qs);
+      const body = await r.json().catch(() => null);
+      if (r.ok && body && Array.isArray(body.estimates)) {
+        list = body.estimates.filter((e) => e && typeof e === "object");
+        msg = list.length ? "" : "No estimate matches.";
+      } else {
+        msg = body && typeof body.detail === "string" ? body.detail
+          : "Couldn't load the estimates just now.";
+      }
+    } catch (err) {
+      msg = "Couldn't reach the server.";
+    }
+    if (seq !== PICK_SEQ || PICK !== want) return;
+    PICK = Object.assign({}, want, { list: list, msg: msg });
+    paint();
+  }
+
+  /** "Pick another", "Pick one" or "Change": open the picker for the job in the detail. */
+  function openPick() {
+    const p = DETAIL && rowByKey(DETAIL.key);
+    if (!p) return;
+    const box = P.estimateBox(p, true);
+    PICK = { row: p.key, key: box.key, name: String(p.name || ""), q: "", list: [],
+      msg: "Loading estimates…" };
+    EST_MSG = "";
+    $("pd-est-q").value = "";
+    paint();
+    $("pd-est-q").focus();
+    loadPick();
+  }
+
+  function closePick() {
+    if (!PICK) return;
+    PICK = null;
+    paint();
+    const first = $("pd-est-actions").querySelector("[data-est-act]");
+    if (first) first.focus();
+  }
+
+  /** An admin's Yes, or their pick: saved on the server, which answers with the whole list. */
+  function saveEstimate(key, draftId) {
+    if (!key || !draftId) return;
+    sendEstimate("/api/project-analytics/budget-link", { method: "POST",
+      headers: Object.assign({ "Content-Type": "application/json" }, TW.authHeaders()),
+      body: JSON.stringify({ key: key, draft_id: draftId }) },
+    "Saved. This estimate is the job's budget from now on.");
+  }
+
+  /** "Use the automatic match": the confirmed link is removed on the server, which answers with
+   *  the whole list, the job's budget found again by its Job number, then its name. */
+  function removeEstimate(key) {
+    if (!key) return;
+    sendEstimate("/api/project-analytics/budget-link?key=" + encodeURIComponent(key),
+      { method: "DELETE", headers: TW.authHeaders() },
+      "Done. The job's budget is found by its Job number, then its name, again.");
+  }
+
+  async function sendEstimate(url, init, done) {
+    if (SAVING) return;
+    SAVING = true;
+    EST_MSG = "Saving…";
+    paint();
+    try {
+      const r = await api(url, init);
+      if (r.ok) {
+        await take(r);
+        PICK = null;
+        EST_MSG = done;
+      } else {
+        const body = await r.json().catch(() => null);
+        EST_MSG = body && typeof body.detail === "string" ? body.detail
+          : "Couldn't save just now. Try again in a minute.";
+      }
+    } catch (err) {
+      EST_MSG = "Couldn't reach the server.";
+    }
+    SAVING = false;
+    paint();
+    const first = $("pd-est-actions").querySelector("[data-est-act]");
+    (first || $("pd-title")).focus();
+  }
+
+  function onEstimateClick(e) {
+    const act = e.target.closest("[data-est-act]");
+    if (act && !act.disabled) {
+      const p = DETAIL && rowByKey(DETAIL.key);
+      const key = p ? P.estimateBox(p, true).key : "";
+      if (act.dataset.estAct === "confirm") saveEstimate(key, act.dataset.estId || "");
+      else if (act.dataset.estAct === "unlink") removeEstimate(key);
+      else openPick();
+      return;
+    }
+    const use = e.target.closest("[data-est-use]");
+    if (use && PICK) saveEstimate(PICK.key, use.dataset.estUse || "");
+  }
+
+  /** Esc closes the picker when it is open, else the detail, only while it is in view: never
+   *  from the Schedule, and never under the Schedule's details panel, which handles its own Esc. */
   function onEscape(e) {
     if (e.key !== "Escape" || !DETAIL || $("dlg").open || $("panel-pva").hidden) return;
     e.preventDefault();
-    closeDetail();
+    if (PICK) closePick();
+    else closeDetail();
   }
 
   /** The Schedule's one question (js/project-calendar.js), by a bar's event id: open that job's
@@ -767,10 +949,25 @@
   });
   $("pva-body").addEventListener("click", (e) => {
     if (e.target.closest("a")) return;
+    const change = e.target.closest("[data-est-change]");
+    if (change) {
+      openDetail(change.dataset.estChange, "pva", "");
+      openPick();
+      return;
+    }
     const tr = e.target.closest("tr[data-key]");
     if (tr) openDetail(tr.dataset.key, "pva", "");
   });
   $("pd-back").addEventListener("click", closeDetail);
+  $("pd-est").addEventListener("click", onEstimateClick);
+  $("pd-est-cancel").addEventListener("click", closePick);
+  let PICK_TIMER = 0;
+  $("pd-est-q").addEventListener("input", (e) => {
+    if (!PICK) return;
+    PICK = Object.assign({}, PICK, { q: String(e.target.value || "").slice(0, 200) });
+    clearTimeout(PICK_TIMER);
+    PICK_TIMER = setTimeout(loadPick, 250);
+  });
   document.addEventListener("keydown", onEscape);
   $("pva-q").value = VIEW.q;
   $("pva-q").addEventListener("input", (e) => setView({ q: e.target.value || "" }));

@@ -11,9 +11,10 @@ THE WORKBOOK. Two sheets:
     screen's columns: Job number, name, Work type, Foreman, Deadline, Workdays left, the four pairs
     (Workdays booked so far against Days clocked in, Crew size against On site, Planned hours
     against Actual hours, Budgeted hours against Projected total hours), Over/under, the statuses
-    in words and a Notes column for what the screen says in small print. A figure nobody knows (a
-    Raken figure for a job not linked, a Budget pair with no Raken budget, a missing Crew size) is
-    a blank cell, never 0.
+    in words and a Notes column for what the screen says in small print. Budgeted hours (#877) are
+    the job's own, from its estimate, so they show for a job not linked too. A figure nobody knows
+    (a Raken figure for a job not linked, no estimate found, a missing Crew size) is a blank cell,
+    never 0.
   * "Summary": when it was made and how fresh Raken's figures are, the filter and search it was
     made with, and the summary strip's figures (the four counts over the whole list, as on screen;
     Last week; the Budget totals).
@@ -46,6 +47,7 @@ from openpyxl.styles import Alignment, Font
 
 import plan_vs_actual as pva
 import project_calendar as pc
+import pva_budget
 import raken_actuals as ra
 
 SHEET = "Plan vs Actual"
@@ -178,6 +180,27 @@ def _raken_note(p: Dict[str, Any], r: Dict[str, Any]) -> str:
             ra.STATE_NOT_REFRESHED: "Press Refresh now"}.get(st, "")
 
 
+def budget_note(p: Dict[str, Any]) -> str:
+    """What the page says under a job's Budgeted hours (#877, P.budgetCells' note): how the estimate
+    was found, or why there is none."""
+    b = p.get("budget") if isinstance(p.get("budget"), dict) else {}
+    st = b.get("state")
+    if st == pva_budget.STATE_FOUND:
+        return "Matched by name" if b.get("how") == pva_budget.HOW_NAME else ""
+    if st == pva_budget.STATE_SUGGESTED:
+        return "Estimate to confirm"
+    if st == pva_budget.STATE_NONE:
+        return ("Estimate has no man-hours" if b.get("reason") == pva_budget.REASON_NO_MAN_HOURS
+                else "No estimate found")
+    return "Budget not read"
+
+
+def _budgeted(p: Dict[str, Any]) -> Optional[float]:
+    """The job's Budgeted hours: its own (row["budget"]), linked to Raken or not."""
+    b = p.get("budget") if isinstance(p.get("budget"), dict) else {}
+    return _num(b.get("budgeted_hours")) if b.get("state") == pva_budget.STATE_FOUND else None
+
+
 def job_row(p: Dict[str, Any]) -> List[Any]:
     """One job's cells, in HEADERS' order."""
     r = p.get("raken") if isinstance(p.get("raken"), dict) else {}
@@ -196,12 +219,8 @@ def job_row(p: Dict[str, Any]) -> List[Any]:
             through = _day_long(_day(r.get("through")))
             notes.append("Days clocked in are out of %d booked days%s" % (
                 booked, " through " + through if through else ""))
-        if r.get("budget") == ra.BUDGET_NONE:
-            notes.append("No Raken budget")
-        elif r.get("budget") != ra.BUDGET_SHOWN:
-            notes.append("Raken's budget not read")
-        elif r.get("projection_below_actual") is True:
-            notes.append("Raken's projection covers only the work in its budget")
+    notes.append(budget_note(p))
+    budgeted = _budgeted(p)
     return [
         p.get("job_number") or None,
         p.get("name") or "Untitled",
@@ -215,9 +234,9 @@ def job_row(p: Dict[str, Any]) -> List[Any]:
         _num(r.get("avg_on_site")) if linked else None,
         _num(p.get("planned_hours")),
         _num(r.get("actual_hours")) if linked else None,
-        _num(r.get("budgeted_hours")) if shown else None,
-        _num(r.get("projected_total_hours")) if shown else None,
-        _num(r.get("over_under")) if shown else None,
+        budgeted,
+        _num(r.get("projected_total_hours")) if shown and budgeted is not None else None,
+        _num(r.get("over_under")) if shown and budgeted is not None else None,
         _statuses(p) or None,
         "; ".join(n for n in notes if n) or None,
     ]
@@ -354,11 +373,11 @@ def build(data: Dict[str, Any], q: str, status: str, today: _dt.date, work_type:
          _num(lw.get("actual_hours")) if lw.get("raken") == pva.LAST_WEEK_READ else None,
          TENTH_FMT),
         (None,),
-        ("Budget (linked jobs with a Raken budget read)",),
+        ("Budget (linked jobs with Budgeted hours)",),
         ("Budgeted hours", _num(bt.get("budgeted_hours")), TENTH_FMT),
         ("Projected total hours", _num(bt.get("projected_total_hours")), TENTH_FMT),
         ("Over/under", _num(bt.get("over_under")), SIGNED_FMT),
-        ("Jobs with a Raken budget read", _num(bt.get("jobs")) if s.get("raken_read") else None,
+        ("Jobs with Budgeted hours", _num(bt.get("jobs")) if s.get("raken_read") else None,
          WHOLE_FMT),
         ("Linked jobs", _num(bt.get("linked_jobs")) if s.get("raken_read") else None, WHOLE_FMT),
     ]

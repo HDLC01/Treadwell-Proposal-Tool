@@ -60,10 +60,11 @@ def test_the_shards_and_the_browser_job_cover_every_test_file_exactly_once(mod, 
 
 def test_the_browser_suites_run_in_the_browser_job_and_in_no_shard(mod, matrix, browser_files):
     """A browser suite in a shard would find no Chromium there and fail; one in neither would never
-    run. Every test_bd_e2e_*.py file is the browser job's, and nothing else is."""
+    run. Every test_bd_e2e_*.py and test_e2e_*.py file is the browser job's, and nothing else is."""
     names = _names()
-    e2e = [n for n in names if n.startswith("test_bd_e2e_")]
+    e2e = [n for n in names if n.startswith(("test_bd_e2e_", "test_e2e_"))]
     assert e2e, "vacuity: no BD browser suite in the tests folder"
+    assert any(n.startswith("test_e2e_") for n in e2e), "vacuity: no tool page browser suite"
     assert browser_files == e2e
     assert all(mod.is_browser(n) for n in e2e) and not any(mod.is_heavy(n) for n in e2e)
     for group, shard, total, _ in matrix:
@@ -79,7 +80,7 @@ def test_every_bd_test_file_lands_in_exactly_one_shard(mod, matrix, browser_file
     bd = [n for n in _names() if n.startswith("test_bd_")]
     assert len(bd) >= 16, bd   # the files #805 moved here; fewer means the glob looks elsewhere
     assert not list(TESTS.glob("*/test_bd_*.py")), "a BD test file in a sub-folder runs in no shard"
-    landed = {n: [("browser", 1)] for n in browser_files}
+    landed = {n: [("browser", 1)] for n in browser_files if n.startswith("test_bd_")}
     for group, shard, total, _ in matrix:
         for n in mod.shard_files(_names(), group, shard, total):
             if n.startswith("test_bd_"):

@@ -1,0 +1,320 @@
+"""Budgeted hours from estimates (#877) on the Project Analytics page, in a real Chromium.
+
+The page (project-calendar.html, js/plan-vs-actual.js, js/project-calendar-core.js) is served by the
+live app (tests/_bd_browser.py: sign-in faked only inside the test process). That harness is the
+repo's one live-server-plus-Chromium harness, and it starts the app on a fresh BD test database
+because the app it serves is the whole app (the BD routes included); this test only borrows it to
+serve the page, so it needs BD_TEST_DATABASE_URL like every other browser test in CI's group. The Project Analytics
+routes are answered INSIDE THE TEST'S BROWSER CONTEXT with made-up rows, so what is checked is the
+page: what it shows and what it sends. The server's side of the same routes is test_pva_budget.py.
+
+What it proves:
+  * the Budget cell shows a job's Budgeted hours from its estimate, Raken or not, and says "Matched
+    by name", "Estimate to confirm" or "No estimate found" (with a dash) under it;
+  * in a job's detail an admin sees where the budget came from and can say Yes to a suggestion,
+    which POSTs that estimate for that job, or pick another from a searchable list;
+  * a Change on a budget found by name opens the same picker, from the detail or, for an admin,
+    straight from the list's "Matched by name · Change";
+  * a Change on a budget adding up several estimates warns first, and a confirmed choice can be
+    taken back ("Use the automatic match", a DELETE for that job);
+  * someone who is not an admin reads the same lines and gets no buttons;
+  * at phone width the open picker never scrolls the page sideways.
+
+PUBLIC REPO: every job, estimate and person below is made up.
+"""
+import copy
+import json
+import urllib.parse
+
+import pytest
+
+from _bd_browser import DESKTOP, PHONE, Page, browser, live_app, sideways
+
+ADMIN = "pat.admin@example.com"
+MEMBER = "sam.member@example.com"
+PAGE = "/project-calendar.html"
+
+
+def job(key, number, name, budget):
+    return {"key": key, "job_number": number, "name": name, "is_punch": False, "label": None,
+            "work_type": "Epoxy", "color": None, "foreman": "Lee", "start": "2026-11-16",
+            "deadline": "2026-11-20", "timing": "running", "workdays_left": 3,
+            "workdays_so_far": 2, "crew_size": 4, "planned_hours": 64, "crew_size_missing": False,
+            "prevailing_wage": False, "night_work": False, "project": None, "mobilizations": [],
+            "punches": [], "day_by_day": [], "raken": {"state": "not_connected"},
+            "statuses": [], "budget": dict(budget, key=key)}
+
+
+CLINIC_ESTS = [{"id": "d-1", "name": "Example Clinic Base", "job_number": "26.501", "man_hours": 1000},
+               {"id": "d-2", "name": "Example Clinic Alternate", "job_number": "26.501",
+                "man_hours": 200}]
+ANNEX = {"id": "d-9", "name": "Example Depot Annex", "job_number": "", "man_hours": 90}
+OPTIONS = [dict(ANNEX, score=0.82),
+           {"id": "d-7", "name": "Example Depot Old", "job_number": "25.410", "man_hours": 75,
+            "score": 0.7},
+           {"id": "d-8", "name": "Sample Shop", "job_number": "", "man_hours": 30, "score": 0.2}]
+PROJECTS = [
+    job("job:26.501", "26.501", "Example Clinic",
+        {"state": "found", "how": "job_number", "budgeted_hours": 1200, "estimates": CLINIC_ESTS,
+         "suggestion": None, "reason": None}),
+    job("job:26.502", "26.502", "Example Depot",
+        {"state": "suggested", "how": None, "budgeted_hours": None, "estimates": [],
+         "suggestion": dict(ANNEX, score=0.82), "reason": None}),
+    job("job:26.503", "26.503", "Example Hall",
+        {"state": "none", "how": None, "budgeted_hours": None, "estimates": [],
+         "suggestion": None, "reason": "no_estimate"}),
+    job("job:26.504", "26.504", "Example Gym",
+        {"state": "found", "how": "name", "budgeted_hours": 64,
+         "estimates": [{"id": "d-4", "name": "Example Gym, LLC", "job_number": "",
+                        "man_hours": 64}], "suggestion": None, "reason": None}),
+]
+DATA = {"ok": True, "connected": True, "stale": False, "fetched_at": None, "error": None,
+        "notice": None, "today": "2026-11-18", "so_far_through": "2026-11-17",
+        "read_from": "2025-11-18", "read_to": "2026-12-02", "hours_per_workday": 8,
+        "window_days": 14,
+        "work_types": [{"name": "Epoxy", "color_id": "11", "color": "#d50000"}],
+        "raken": {"state": "not_connected", "message": "Raken is not connected.", "as_of": None,
+                  "through": None, "read_from": None, "stale": False, "refreshing": False},
+        "raken_only": [],
+        "summary": {"jobs": 4, "raken_read": False, "counts": None, "unflagged": None,
+                    "last_week": None, "budget": None},
+        "projects": PROJECTS}
+
+
+class FakeApi:
+    """The Project Analytics routes, answered in the test's browser context."""
+
+    def __init__(self):
+        self.data = copy.deepcopy(DATA)
+        self.searches = []          # the (name, q) of every picker search
+        self.posts = []             # the body of every budget-link POST
+        self.deletes = []           # the key of every budget-link DELETE
+        self.refuse = None          # a sentence: answer every budget-link POST 503 with it
+
+    def handle(self, route):
+        req = route.request
+        url = urllib.parse.urlsplit(req.url)
+        qs = dict(urllib.parse.parse_qsl(url.query, keep_blank_values=True))
+        if url.path == "/api/project-analytics/estimates":
+            self.searches.append((qs.get("name"), qs.get("q")))
+            words = (qs.get("q") or "").strip().lower()
+            got = [e for e in OPTIONS if not words or words in e["name"].lower()
+                   or words in e["job_number"].lower()]
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps({"ok": True, "estimates": got}))
+        if url.path == "/api/project-analytics/budget-link" and req.method == "POST":
+            body = json.loads(req.post_data or "{}")
+            self.posts.append(body)
+            if self.refuse:
+                return route.fulfill(status=503, content_type="application/json",
+                                     body=json.dumps({"detail": self.refuse}))
+            chosen = next((e for e in OPTIONS if e["id"] == body.get("draft_id")), None)
+            if chosen is None:
+                return route.fulfill(status=404, content_type="application/json",
+                                     body=json.dumps({"detail": "That estimate was not found."}))
+            for p in self.data["projects"]:
+                if p["budget"]["key"] == body["key"]:
+                    p["budget"] = {"state": "found", "how": "confirmed",
+                                   "budgeted_hours": chosen["man_hours"],
+                                   "estimates": [{k: chosen[k] for k in
+                                                  ("id", "name", "job_number", "man_hours")}],
+                                   "suggestion": None, "reason": None, "key": body["key"]}
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps(self.data))
+        if url.path == "/api/project-analytics/budget-link" and req.method == "DELETE":
+            self.deletes.append(qs.get("key"))
+            for p, first in zip(self.data["projects"], DATA["projects"]):
+                if p["budget"]["key"] == qs.get("key"):
+                    p["budget"] = copy.deepcopy(first["budget"])
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps(self.data))
+        if url.path == "/api/project-analytics":
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps(self.data))
+        return route.fulfill(status=404, content_type="application/json", body="{}")
+
+
+@pytest.fixture(scope="module")
+def env():
+    with live_app({ADMIN: "admin"}) as base, browser() as b:
+        yield base, b
+
+
+@pytest.fixture
+def open_as(env):
+    base, b = env
+    opened = []
+
+    def _open(email, viewport=DESKTOP):
+        p = Page(b, base, viewport, email=email)
+        opened.append(p)
+        fake = FakeApi()
+        p.page.route("**/api/project-analytics**", fake.handle)
+        p.open_signed_in(PAGE)
+        p.page.wait_for_selector('#pva-body tr[data-key="job:26.501"]', timeout=15000)
+        return p, fake
+
+    yield _open
+    for p in opened:
+        p.close()
+
+
+def budget_cell(pg, key):
+    return pg.inner_text('#pva-body tr[data-key="%s"] td:nth-child(9)' % key).split("\n")
+
+
+def open_detail(pg, key):
+    pg.click('#pva-body .jlink[data-key="%s"]' % key)
+    pg.wait_for_selector("#pva-detail:not([hidden])")
+
+
+def lines(pg, sel):
+    return [t.strip() for t in pg.locator(sel).all_inner_texts()]
+
+
+def test_the_budget_cell_shows_budgeted_hours_from_the_estimate_and_says_how(open_as):
+    p, _fake = open_as(MEMBER)
+    pg = p.page
+    assert budget_cell(pg, "job:26.501") == ["—", "of 1,200 budgeted"], \
+        "Raken not connected: Budgeted hours still show; no projection yet"
+    assert budget_cell(pg, "job:26.502") == ["—", "Estimate to confirm"]
+    assert budget_cell(pg, "job:26.503") == ["—", "No estimate found"]
+    assert budget_cell(pg, "job:26.504") == ["—", "of 64 budgeted", "Matched by name"]
+    assert p.errors == []
+
+
+def test_an_admin_says_yes_to_a_suggested_estimate(open_as):
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    open_detail(pg, "job:26.502")
+    assert pg.inner_text("#pd-est-line") == "Is this the estimate?"
+    assert lines(pg, "#pd-est-list li .pd-est-name") == ["Example Depot Annex"]
+    assert lines(pg, "#pd-est-list li .pd-est-hours") == ["90 man-hours"]
+    assert lines(pg, "#pd-est-actions button") == ["Yes", "Pick another"]
+    pg.click('#pd-est-actions [data-est-act="confirm"]')
+    pg.wait_for_function("document.getElementById('pd-est-line').textContent"
+                         " === 'Confirmed by an admin'")
+    assert fake.posts == [{"key": "job:26.502", "draft_id": "d-9"}]
+    assert "Saved." in pg.inner_text("#pd-est-msg")
+    assert lines(pg, "#pd-est-actions button") == ["Change", "Use the automatic match"]
+    pg.click("#pd-back")
+    assert budget_cell(pg, "job:26.502") == ["—", "of 90 budgeted"]
+    assert p.errors == []
+
+
+def test_a_refused_save_says_the_servers_sentence_and_changes_nothing(open_as):
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    fake.refuse = "The estimate could not be saved just now. Try again in a minute."
+    open_detail(pg, "job:26.502")
+    pg.click('#pd-est-actions [data-est-act="confirm"]')
+    pg.wait_for_function("document.getElementById('pd-est-msg').textContent.indexOf('could not')"
+                         " >= 0")
+    assert pg.inner_text("#pd-est-msg") == fake.refuse
+    assert pg.inner_text("#pd-est-line") == "Is this the estimate?"
+    assert lines(pg, "#pd-est-actions button") == ["Yes", "Pick another"], "and they work again"
+    assert pg.evaluate("document.activeElement.dataset.estAct") == "confirm"
+
+
+def test_an_admin_picks_an_estimate_from_the_searchable_list(open_as):
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    open_detail(pg, "job:26.503")
+    assert pg.inner_text("#pd-est-line") == "No estimate found"
+    assert lines(pg, "#pd-est-actions button") == ["Pick one"]
+    pg.click('#pd-est-actions [data-est-act="pick"]')
+    pg.wait_for_selector("#pd-est-options [data-est-use]")
+    assert pg.evaluate("document.activeElement.id") == "pd-est-q"
+    assert fake.searches[0] == ("Example Hall", "")
+    assert lines(pg, "#pd-est-options .pd-est-name") == [
+        "Example Depot Annex", "Example Depot Old", "Sample Shop"], "the server's order"
+    pg.fill("#pd-est-q", "25.410")
+    pg.wait_for_function("document.querySelectorAll('#pd-est-options [data-est-use]').length === 1")
+    assert fake.searches[-1] == ("Example Hall", "25.410")
+    pg.click('#pd-est-options [data-est-use="d-7"]')
+    pg.wait_for_function("document.getElementById('pd-est-line').textContent"
+                         " === 'Confirmed by an admin'")
+    assert fake.posts == [{"key": "job:26.503", "draft_id": "d-7"}]
+    assert pg.is_hidden("#pd-est-pick")
+    assert p.errors == []
+
+
+def test_change_on_a_name_match_opens_the_picker_and_cancel_closes_it(open_as):
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    open_detail(pg, "job:26.504")
+    assert pg.inner_text("#pd-est-line") == "Matched by name"
+    assert lines(pg, "#pd-est-list li .pd-est-name") == ["Example Gym, LLC"]
+    pg.click('#pd-est-actions [data-est-act="change"]')
+    pg.wait_for_selector("#pd-est-options [data-est-use]")
+    pg.click("#pd-est-cancel")
+    assert pg.is_hidden("#pd-est-pick") and fake.posts == []
+    pg.click('#pd-est-actions [data-est-act="change"]')
+    pg.wait_for_selector("#pd-est-options [data-est-use]")
+    pg.keyboard.press("Escape")
+    assert pg.is_hidden("#pd-est-pick"), "Esc closes the picker first"
+    assert pg.is_visible("#pva-detail"), "and leaves the detail open"
+    assert p.errors == []
+
+
+def test_an_admin_changes_a_name_match_straight_from_the_list(open_as):
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    assert budget_cell(pg, "job:26.504") == ["—", "of 64 budgeted", "Matched by name · Change"]
+    pg.click('#pva-body [data-est-change="job:26.504"]')
+    pg.wait_for_selector("#pd-est-options [data-est-use]")
+    assert "Example Gym" in pg.inner_text("#pd-title")
+    assert pg.evaluate("document.activeElement.id") == "pd-est-q"
+    assert fake.searches[0] == ("Example Gym", "")
+    assert p.errors == []
+
+
+def test_a_change_on_estimates_added_up_warns_and_use_the_automatic_match_brings_them_back(open_as):
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    open_detail(pg, "job:26.501")
+    pg.click('#pd-est-actions [data-est-act="change"]')
+    pg.wait_for_selector("#pd-est-options [data-est-use]")
+    assert pg.inner_text("#pd-est-warn") == ("Picking an estimate replaces the 2 added up now with"
+                                             " that one. Use the automatic match brings them back.")
+    pg.click('#pd-est-options [data-est-use="d-8"]')
+    pg.wait_for_function("document.getElementById('pd-est-line').textContent"
+                         " === 'Confirmed by an admin'")
+    assert lines(pg, "#pd-est-actions button") == ["Change", "Use the automatic match"]
+    pg.click('#pd-est-actions [data-est-act="unlink"]')
+    pg.wait_for_function("document.getElementById('pd-est-line').textContent"
+                         " === 'From 2 estimates with this Job number, added up'")
+    assert fake.deletes == ["job:26.501"]
+    assert "Done." in pg.inner_text("#pd-est-msg")
+    assert lines(pg, "#pd-est-actions button") == ["Change"]
+    pg.click("#pd-back")
+    assert budget_cell(pg, "job:26.501") == ["—", "of 1,200 budgeted"]
+    assert p.errors == []
+
+
+def test_someone_who_is_not_an_admin_reads_the_lines_and_gets_no_buttons(open_as):
+    p, fake = open_as(MEMBER)
+    pg = p.page
+    open_detail(pg, "job:26.502")
+    assert pg.inner_text("#pd-est-line") == "An estimate waits for an admin to confirm it."
+    assert pg.is_hidden("#pd-est-actions")
+    open_detail_from_list(pg, "job:26.501")
+    assert pg.inner_text("#pd-est-line") == "From 2 estimates with this Job number, added up"
+    assert lines(pg, "#pd-est-list li .pd-est-hours") == ["1,000 man-hours", "200 man-hours"]
+    assert pg.is_hidden("#pd-est-actions")
+    assert pg.locator("#pva-body [data-est-change]").count() == 0, "no Change in the list"
+    assert fake.searches == [] and fake.posts == []
+
+
+def test_at_phone_width_the_open_picker_never_scrolls_the_page_sideways(open_as):
+    p, _fake = open_as(ADMIN, PHONE)
+    pg = p.page
+    open_detail(pg, "job:26.502")
+    pg.click('#pd-est-actions [data-est-act="pick"]')
+    pg.wait_for_selector("#pd-est-options [data-est-use]")
+    assert sideways(pg) == 0
+
+
+def open_detail_from_list(pg, key):
+    pg.click("#pd-back")
+    open_detail(pg, key)
