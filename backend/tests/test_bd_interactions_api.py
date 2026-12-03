@@ -136,7 +136,7 @@ def test_logging_a_voicemail_for_rory(bd_seeded, bd_as_user, bd_db, monkeypatch)
                  "kind": "voicemail", "direction": "out", "counts_as_touch": False,
                  "occurred_at": "2026-11-04T10:05:00-06:00", "duration_s": 40, "outcome": "voicemail",
                  "summary": "Left a voicemail about the dock coating.", "transcript": None,
-                 "recording_url": None, "provider": "manual", "external_id": None,
+                 "recording_url": None, "recording": None, "provider": "manual", "external_id": None,
                  "user": {"id": BLAIR, "name": "Blair Fenn"}}
     c = got["contact"]
     assert (c["id"], c["last_attempt_at"], c["attempts_since_live"], c["last_live_at"], c["cadence_status"]) == (

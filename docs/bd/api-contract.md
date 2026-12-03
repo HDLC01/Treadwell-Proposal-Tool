@@ -232,6 +232,7 @@ newest first.
   "summary": "Spring bid list is out in January. Wants us on three bids.",
   "transcript": "Troy: Hi Megan, it's Troy at Treadwell. You said to check on the spring bid list.\nMegan: Yes, thanks for calling. The list goes out in January.",
   "recording_url": "https://example.com/recordings/AC002701.mp3",
+  "recording": null,
   "provider": "quo",
   "external_id": "AC002701",
   "user": { "id": 1, "name": "Troy" }
@@ -246,6 +247,7 @@ newest first.
 | `counts_as_touch` | server-set, see the counting rule |
 | `duration_s` | seconds or `null` |
 | `transcript`, `recording_url` | from the phone provider, else `null` |
+| `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted) and `format` `webm` \| `ogg` \| `mp4`; `null` for every other entry |
 | `provider` | `manual` (typed in) \| `workbook` (imported) \| `quo` \| `resend` \| other provider names later |
 | `external_id` | the provider's id; `(provider, external_id)` is unique so replays never double-log |
 
@@ -1953,6 +1955,47 @@ JSON above, or writing the reply fails) nothing is written on the call or the co
 again later, after 2, 10, 30, 60 and 180 minutes, then every 6 hours (`call_summary_runs`, migration
 008). A person's words written while Claude ran win. The logs name the call by id and a failure by its
 kind, and never hold a word of the call or of the reply.
+
+### Record a Call (#884)
+
+A salesperson records a call made on their own phone, held on speaker, through the computer's
+microphone in the browser (GLOSSARY.md "Record a Call"). On Stop the page uploads the audio first; the
+call is filed on the contact as a Recorded call. The audio is kept on the tool's data volume
+(`BD_RECORDINGS_DIR`), named by the call's id; its details are in `call_recordings` (migration 013).
+
+#### `POST /api/bd/contacts/{id}/recordings` (salesperson)
+
+The body is the audio itself, `Content-Type` `audio/webm`, `audio/ogg` or `audio/mp4` (codecs
+allowed, e.g. `audio/webm;codecs=opus`); the query carries `recording_id` (the page's own id for this
+recording, 1 to 64 letters, digits, `-` or `_`), `duration_s` (the call's length in whole seconds, at
+most a day) and `started_at` (ISO 8601, at most 5 minutes ahead of the CRM's clock). In this order,
+before a byte of the body is read: a role that may not record is 403 (an assistant, a manager); a bad
+field is 400 with `fields`; any other format is 415 `"That recording's format can't be saved. Record
+it in Chrome, Edge, Firefox or Safari."`; a `Content-Length` over **24 MB** is 413 `"That recording is
+too big to save. The limit is 24 MB, about 2 hours."`; a contact that does not exist is 404. Then the
+body is saved, counted as it streams (413 past 24 MB), and must start like its format (else 415); an
+empty one is 400 `"The recording is empty."`. Nothing is filed or kept when any of these fails.
+
+The call is filed like a logged call: `kind` `call`, `direction` `out`, `outcome` `no_answer` (until
+the transcript says how it went, #885: it never counts as a live talk or moves `last_connection_at`
+before then), `occurred_at` `started_at`, `duration_s`, `transcript` and `summary` `null`, `provider`
+`record-a-call`, `external_id` `"<user id>:<recording_id>"`, `user` the caller, and `recording` set. It
+closes this week's company row as a call does. **Idempotent** on (`record-a-call`, the caller,
+`recording_id`): the same recording sent again answers the call it was filed as, with `"duplicate":
+true`, and keeps no second copy; the same `recording_id` on another contact is 409 `"That recording was
+already saved on another contact."`. Nothing about the audio or the contact is logged.
+
+```json
+{ "ok": true, "duplicate": false, "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": false, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "no_answer", "summary": null, "transcript": null, "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632 }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } } }
+```
+
+#### `GET /api/bd/interactions/{id}/recording` (any BD role)
+
+Play: the saved audio, `Content-Type` its format's (`audio/webm`, `audio/ogg`, `audio/mp4`), never
+stored by a cache, for anyone who can see the contact's history. A `Range` request is answered 206 with
+that part, so the player can seek. A call with no recording (or no such call) is 404 `"That call has
+no recording."`; one whose server copy was deleted, or whose file is missing, is 404 `"This recording
+is no longer on the server."`.
 
 ### Deciding a suggested next step (#848)
 

@@ -205,6 +205,9 @@ def test_no_bd_code_is_async():
     runs after the role check, takes no connection and no slot, and hands the plain-def endpoint
     bytes. The Call recorder's upload reader (#846), recorder.py's read_call_body with its own capped
     wrapper, is the same: it runs after the recorder key is checked and hands the endpoint bytes.
+    So is Record a Call's (#884), recordings.py's receive_audio: it runs after the role, the fields and
+    the contact are checked, takes no connection and no slot, writes the body to a part file through
+    the threadpool, and hands the plain-def endpoint the saved file.
     Every BD endpoint itself is checked below."""
     import ast
     import inspect
@@ -212,7 +215,8 @@ def test_no_bd_code_is_async():
     from bd import api as bd_api
 
     allowed = {("web.py", "bd_handler"), ("imports.py", "read_upload"), ("imports.py", "capped"),
-               ("recorder.py", "read_call_body"), ("recorder.py", "capped")}
+               ("recorder.py", "read_call_body"), ("recorder.py", "capped"),
+               ("recordings.py", "receive_audio")}
     found = []
     for path in sorted((_bd_db.BACKEND / "bd").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))

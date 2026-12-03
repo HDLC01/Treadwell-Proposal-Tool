@@ -675,7 +675,7 @@ def test_attaching_puts_the_call_on_the_contact_and_saves_the_number(bd_seeded, 
         "contact_id": WES, "kind": "call", "direction": "in", "counts_as_touch": True,
         "occurred_at": "2026-11-03T16:42:00-06:00", "duration_s": 95, "outcome": "answered",
         "summary": "Caller asked about a quote for a shop floor.", "transcript": None, "recording_url": None,
-        "provider": "quo", "external_id": "QX-0002", "user": None}
+        "recording": None, "provider": "quo", "external_id": "QX-0002", "user": None}
     assert i["contact"] == {"id": WES, "name": "Wes Calder", "company": {"id": 18, "name": "Osage Plains Brewing"}}
     after = summary(bd_db, WES)
     assert (after["phone"], after["phone_e164"]) == ("913-555-0199", "+19135550199")
