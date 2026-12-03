@@ -4,13 +4,15 @@ Actual hours, and the Budget totals, built on the server in the same response as
 Exercised THROUGH THE HTTP API with test_raken_actuals' fake Google calendar and fake Raken. The
 claims that cost something when they are wrong:
 
-  * The four counts follow each row's own flags. A job Behind AND Over budget counts under both, so
-    the counts can add up to more than the jobs. A job whose budget was not read carries no flag (it
+  * The five counts follow each row's own flags. A job Behind AND Over budget (or Behind and Might
+    go over, #896: test_pva_hours_range.py) counts under both, so the counts can add up to more
+    than the jobs. A job whose budget was not read carries no flag (it
     could be Over budget), so it is counted under none (test_pva_budget.py); a job with no Budgeted
-    hours is never Over budget. With Raken not read, the counts are no figure, never four zeros.
+    hours is never Over budget. With Raken not read, the counts are no figure, never zeros.
     (#878 projects each job's hours: test_pva_projection.py has Over budget.)
   * Last week is the previous Monday to Friday in Central: Planned hours from each booked Workday
-    that week (that day's planned crew x 8, the day-by-day's own figure), Actual hours from that
+    that week (that day's planned crew x the low end of the Hours a day, 8, the day-by-day's own
+    figure; the high end is test_pva_hours_range.py), Actual hours from that
     week's time cards, both summed over LINKED jobs. A weekend adds nothing to either. With Raken
     not read, the planned figure still shows and Actual hours are no figure, never 0. A day with
     no Crew size is flagged, never quietly short.
@@ -55,7 +57,7 @@ def five_jobs(google, fake, drafts=None):
                        estimate("d-4b", "Example Job 4 Alternate", "26.504", 40)]
 
 
-# ── the four counts ───────────────────────────────────────────────────────────
+# ── the five counts ───────────────────────────────────────────────────────────
 def test_the_counts_follow_each_jobs_flags(client, google, fake, drafts):
     five_jobs(google, fake, drafts)
     body = refresh(client)
@@ -63,7 +65,8 @@ def test_the_counts_follow_each_jobs_flags(client, google, fake, drafts):
     assert flags == {"26.501": ["on_plan"], "26.502": ["behind"],
                      "26.503": ["not_linked"], "26.504": ["on_plan"], "26.505": ["on_plan"]}
     s = summary(body)
-    assert s["counts"] == {"on_plan": 3, "behind": 1, "over_budget": 0, "not_linked": 1}
+    assert s["counts"] == {"on_plan": 3, "behind": 1, "over_budget": 0, "might_go_over": 0,
+                           "not_linked": 1}
     assert s["raken_read"] is True
     assert s["unflagged"] == 0
     assert s["jobs"] == 5
@@ -220,8 +223,9 @@ def test_with_raken_not_read_the_totals_are_no_figure(client, google, fake, draf
     raken.TOKEN_FILE.unlink()
     five_jobs(google, fake, drafts)
     b = summary(refresh(client))["budget"]
-    assert b == {"budgeted_hours": None, "projected_total_hours": None, "over_under": None,
-                 "jobs": 0, "linked_jobs": 0}
+    assert b == {"budgeted_hours": None, "projected_total_hours": None,
+                 "projected_total_hours_high": None, "over_under": None,
+                 "over_under_high": None, "jobs": 0, "linked_jobs": 0}
 
 
 # ── never a 500 ───────────────────────────────────────────────────────────────

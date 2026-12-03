@@ -317,6 +317,17 @@ def test_a_timed_event_across_the_autumn_dst_change(client, source):
     assert (ev["start"], ev["last_day"], ev["workdays"]) == ("2026-10-30", "2026-11-02", 2)
 
 
+@pytest.mark.parametrize("value, day", [
+    ("2026-10-02T02:00:00+00:00", "2026-10-01"),   # 9 PM Central (CDT) the evening before
+    ("2026-11-02T17:00:00Z", "2026-11-02"),        # 11 AM Central (CST)
+    ("2026-10-01T23:30:00", "2026-10-01"),         # no zone: read as Central
+    (" 2026-10-01T08:00:00-05:00 ", "2026-10-01"),
+    (None, ""), ("", ""), ("   ", ""), ("not a time", ""), (20261001, ""),
+])
+def test_central_day_is_the_central_day_of_a_time_or_blank(value, day):
+    assert pc.central_day(value) == day
+
+
 # ── colours and deadlines ─────────────────────────────────────────────────────
 def test_red_is_epoxy_and_its_last_day_is_the_deadline(client, source):
     ev = one(client, source, allday("e1", "26.125, Acme Clinic Psych (6) (Pat)",

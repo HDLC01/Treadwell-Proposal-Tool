@@ -1,7 +1,7 @@
 """Plan vs Actual snapshots (#784): one row per listed row (a Project, or its Punch) per Central
 day, after a good run.
 
-After every GOOD refresh (the 5:00 AM daily run or "Refresh now": the calendar read without an
+After every GOOD refresh (the 8:00 AM daily run or "Refresh now": the calendar read without an
 error or a stale copy, and Raken read and kept), plan_vs_actual hands its listed rows to write(),
 which keeps each row's figures in the `pva_snapshots` table of the data store, so
 trends can be shown later (showing them is not part of #784). The words are GLOSSARY.md's.
@@ -15,9 +15,13 @@ trends can be shown later (showing them is not part of #784). The words are GLOS
     (an upsert on the primary key), so a day keeps its last good figures.
   * ran_at is when Raken was read (raken_actuals' "as of", Central with its offset).
   * figures are the row's computed figures, the plan and the Raken side with its statuses: never the
-    day-by-day, the Mobilizations, or the Raken projects' names. They also keep the hours a day
-    (#878, "hours_per_workday") the planned figures and the projection were built with, since an
-    admin can change it.
+    day-by-day, the Mobilizations, or the Raken projects' names. Planned hours, Planned hours
+    ahead, Projected total hours and Over/under are kept at both ends of the Hours a day (#896: the
+    plain key the low end, "_high" the high end), with the range they were built with
+    ("hours_a_day": {"low", "high"}), since an admin can change it. A snapshot kept before #896
+    has one number, "hours_per_workday", and no "_high" figures. They also keep Claude's note on a
+    Behind or Over budget job (#880, "note"), which comes a little after the run: the day's rows
+    are written again with it.
 
 The DDL is backend/ops/pva_snapshots.sql (also in supabase_schema.sql and staging/schema_pg.sql),
 applied by hand on each database. Until it is, write() logs one fixed line, once, and the page
@@ -43,10 +47,11 @@ ON_CONFLICT = "project_key,snap_date"
 # A row's figures that a snapshot keeps, and of its Raken side the same.
 ROW_FIGURES = ("job_number", "name", "is_punch", "work_type", "foreman", "start", "deadline",
                "timing", "workdays_left", "workdays_so_far", "crew_size", "planned_hours",
-               "planned_hours_ahead", "crew_size_missing", "statuses")
+               "planned_hours_high", "planned_hours_ahead", "planned_hours_ahead_high",
+               "crew_size_missing", "statuses")
 RAKEN_FIGURES = ("state", "reason", "days_booked", "days_clocked", "avg_on_site", "actual_hours",
                  "last_week_hours", "budget", "budgeted_hours", "projected_total_hours",
-                 "over_under", "through")
+                 "projected_total_hours_high", "over_under", "over_under_high", "through")
 # Of the row's own budget (#877, backend/pva_budget.py), linked to Raken or not: how its estimate
 # was found and its Budgeted hours. Never the estimates' names or the suggestion.
 BUDGET_FIGURES = ("state", "how", "budgeted_hours", "reason")
@@ -55,36 +60,42 @@ _LOCK = threading.Lock()
 _MISSING_LOGGED = {"done": False}
 
 
-def figures(row: Dict[str, Any], hours_per_workday: Optional[int] = None) -> Dict[str, Any]:
-    """The figures one snapshot keeps for one listed row, with the hours a day they were built
-    with."""
+def figures(row: Dict[str, Any],
+            hours_a_day: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
+    """The figures one snapshot keeps for one listed row, with the Hours a day they were built
+    with ({"low", "high"})."""
     out = {k: row.get(k) for k in ROW_FIGURES}
-    out["hours_per_workday"] = hours_per_workday
+    out["hours_a_day"] = dict(hours_a_day) if isinstance(hours_a_day, dict) else None
     side = row.get("raken") if isinstance(row.get("raken"), dict) else {}
     out["raken"] = {k: side[k] for k in RAKEN_FIGURES if k in side}
     budget = row.get("budget") if isinstance(row.get("budget"), dict) else {}
     out["budget"] = {k: budget.get(k) for k in BUDGET_FIGURES} if budget else None
+    # Claude's one line on a Behind or Over budget job (#880, backend/pva_claude.py), when it has
+    # written one: the run keeps the day's snapshot again once it comes.
+    note = row.get("note")
+    out["note"] = note if isinstance(note, str) and note else None
     return out
 
 
 def rows_for(projects: Iterable[Dict[str, Any]], snap_date: _dt.date,
-             ran_at: Optional[str], hours_per_workday: Optional[int] = None) -> List[Dict[str, Any]]:
+             ran_at: Optional[str],
+             hours_a_day: Optional[Dict[str, int]] = None) -> List[Dict[str, Any]]:
     """One snapshot row per listed Project with a key (the last one wins should two share it)."""
     by_key: Dict[str, Dict[str, Any]] = {}
     for p in projects:
         key = p.get("key") if isinstance(p, dict) else None
         if isinstance(key, str) and key:
             by_key[key] = {"project_key": key, "snap_date": snap_date.isoformat(),
-                           "figures": figures(p, hours_per_workday), "ran_at": ran_at}
+                           "figures": figures(p, hours_a_day), "ran_at": ran_at}
     return list(by_key.values())
 
 
 def write(projects: Iterable[Dict[str, Any]], snap_date: _dt.date, ran_at: Optional[str],
-          hours_per_workday: Optional[int] = None) -> int:
+          hours_a_day: Optional[Dict[str, int]] = None) -> int:
     """Keep today's snapshot of every listed Project, replacing any kept earlier the same day.
-    `hours_per_workday` is the hours a day the figures were built with. Answers how many rows were
+    `hours_a_day` is the Hours a day the figures were built with. Answers how many rows were
     written (0 when none could be). Never raises."""
-    batch = rows_for(projects, snap_date, ran_at, hours_per_workday)
+    batch = rows_for(projects, snap_date, ran_at, hours_a_day)
     if not batch:
         return 0
     try:

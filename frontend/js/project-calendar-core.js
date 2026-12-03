@@ -337,7 +337,8 @@
     not_linked: "not_linked",
   };
   var STATUS = {
-    behind: "behind", over_budget: "over_budget", on_plan: "on_plan", not_linked: "not_linked",
+    behind: "behind", over_budget: "over_budget", might_go_over: "might_go_over",
+    on_plan: "on_plan", not_linked: "not_linked",
   };
   // A linked row's Budget pair (#783): raken_actuals.py's BUDGET_*. Shown (Budgeted hours from the
   // job's estimate, #877); none (no estimate found, or only a suggestion); not read.
@@ -372,7 +373,8 @@
   }
 
   /** The rows carrying `status` (one of STATUS), or every row when there is none: a count in the
-   *  summary strip (#788) pressed. A row Behind and Over budget is in both lists. */
+   *  summary strip (#788) pressed. A row Behind and Over budget (or Behind and Might go over) is
+   *  in both lists. */
   function filterByStatus(projects, status) {
     var rows = (Array.isArray(projects) ? projects : []).filter(function (p) {
       return p && typeof p === "object";
@@ -495,11 +497,61 @@
     return Math.round(n).toLocaleString("en-US");
   }
 
+  // ── the Hours a day as a range (#896) ──
+  // The server works every figure that depends on the Hours a day at both ends: the plain key is
+  // the low end (planned_hours, at 8 hours a day), the same key with "_high" the high end. A
+  // response without a high end (one from before #896) reads as one figure.
+  function finite(n) {
+    return typeof n === "number" && isFinite(n);
+  }
+
+  /** "low to high" ("144 to 168"), worded by `label` (numLabel unless given): one figure when both
+   *  ends read the same or there is no high end, a dash when there is no low end. */
+  function rangeLabel(low, high, label) {
+    var word = label || numLabel;
+    if (!finite(low)) return "—";
+    var a = word(low);
+    if (!finite(high)) return a;
+    var b = word(high);
+    return a === b ? a : a + " to " + b;
+  }
+
+  /** Over/under at both ends, with one unit: "+6 to −18 h"; one figure as rangeLabel. */
+  function overUnderRange(low, high) {
+    var a = overUnderLabel(low);
+    if (!finite(low) || !finite(high)) return a;
+    var b = overUnderLabel(high);
+    return a === b ? a : a.replace(/ h$/, "") + " to " + b;
+  }
+
+  /** The server's Hours a day ({low, high}, whole numbers, low <= high), or null. */
+  function hoursADay(data) {
+    var h = data && data.hours_a_day;
+    var whole = function (n) { return finite(n) && n > 0 && Math.round(n) === n; };
+    return h && typeof h === "object" && whole(h.low) && whole(h.high) && h.low <= h.high
+      ? { low: h.low, high: h.high } : null;
+  }
+
+  /** "8 to 10 hours a day", "9 hours a day" when both ends are one number, "" when unknown. */
+  function hoursText(data) {
+    var h = hoursADay(data);
+    if (!h) return "";
+    return rangeLabel(h.low, h.high, String) + " hours a day";
+  }
+
+  /** The range the figures were worked out at, named beside them: "at 8 to 10 hours a day". */
+  function hoursAtText(data) {
+    var t = hoursText(data);
+    return t ? "at " + t : "";
+  }
+
   // ── the Raken side (#782): the server's last "Refresh now" read, set beside each row ──
   // The states, statuses and reasons are RAKEN, STATUS and REASON above.
-  // Statuses are flags (#783): a job Behind and Over budget shows both, in this order.
+  // Statuses are flags (#783): a job Behind and Over budget shows both, in this order. Might go
+  // over (#896) is over budget only at the high end of the Hours a day: never with Over budget.
   var STATUS_LABELS = [[STATUS.not_linked, "Not linked"], [STATUS.behind, "Behind"],
-    [STATUS.over_budget, "Over budget"], [STATUS.on_plan, "On plan"]];
+    [STATUS.over_budget, "Over budget"], [STATUS.might_go_over, "Might go over"],
+    [STATUS.on_plan, "On plan"]];
 
   function rakenOf(p) {
     return p && p.raken && typeof p.raken === "object" ? p.raken : {};
@@ -564,8 +616,8 @@
     return { fill: pct(raken), tick: pct(plan), over: raken > plan };
   }
 
-  /** The Hours pair's bar: Planned hours (the tick) against Actual hours (the fill). Linked
-   *  rows only. */
+  /** The Hours pair's bar: Planned hours (the tick, at the low end of the Hours a day) against
+   *  Actual hours (the fill). Linked rows only. */
   function hoursBar(p) {
     var r = rakenOf(p);
     if (r.state !== RAKEN.linked) return null;
@@ -595,18 +647,21 @@
    *  (#877, from its estimate), so they show whether or not it is linked to Raken; `shown` when
    *  there are any. Projected total hours need a linked row whose Raken side carries a
    *  projection (#878: Actual hours + the Workdays from today on the job's bars x Crew size x the
-   *  hours a day, worked out on the server); they show with or without Budgeted hours. Over/under
-   *  and the bar (`projection`) need both. `note` is budgetNote's; `change` when the estimate was
-   *  matched by name, where the list offers an admin Change beside the note. */
+   *  Hours a day, worked out on the server); they show with or without Budgeted hours. Over/under
+   *  and the bar (`projection`) need both. Projected total hours and Over/under read at both ends
+   *  of the Hours a day (#896, "144 to 168", "+6 to −18 h"); `over` when Over/under is below zero
+   *  at the low end (Over budget), `might` when only at the high end (Might go over), never both.
+   *  The bar is the low end against the budget. `note` is budgetNote's; `change` when the
+   *  estimate was matched by name, where the list offers an admin Change beside the note. */
   function budgetCells(p) {
     var b = budgetOf(p);
     var r = rakenOf(p);
     var out = { shown: false, projection: false, projected: "—", budgeted: "—", over_under: "—",
-      over: false, note: budgetNote(p), change: b.state === EST.found && b.how === EST_HOW.name,
-      bar: null };
-    var proj = r.state === RAKEN.linked && typeof r.projected_total_hours === "number"
-      && isFinite(r.projected_total_hours) ? r.projected_total_hours : null;
-    if (proj !== null) out.projected = numLabel(proj);
+      over: false, might: false, note: budgetNote(p),
+      change: b.state === EST.found && b.how === EST_HOW.name, bar: null };
+    var proj = r.state === RAKEN.linked && finite(r.projected_total_hours)
+      ? r.projected_total_hours : null;
+    if (proj !== null) out.projected = rangeLabel(proj, r.projected_total_hours_high);
     var hours = b.state === EST.found && typeof b.budgeted_hours === "number"
       && isFinite(b.budgeted_hours) ? b.budgeted_hours : null;
     if (hours === null) return out;
@@ -614,8 +669,9 @@
     out.budgeted = numLabel(hours);
     if (proj === null || r.budget !== BUDGET.shown) return out;
     out.projection = true;
-    out.over_under = overUnderLabel(r.over_under);
-    out.over = typeof r.over_under === "number" && r.over_under < 0;
+    out.over_under = overUnderRange(r.over_under, r.over_under_high);
+    out.over = finite(r.over_under) && r.over_under < 0;
+    out.might = !out.over && finite(r.over_under_high) && r.over_under_high < 0;
     out.bar = pairBar(hours, proj);
     return out;
   }
@@ -668,11 +724,13 @@
    *                          confirmed it, Use the automatic match)
    *    not read              "The estimates could not be read just now."
    *  `skipped` is the server's plain sentence when a Dropbox estimate workbook gave no figure
-   *  (#879): why it was skipped, or that the folder holds none. */
+   *  (#879): why it was skipped, or that the folder holds none. `reason` is Claude's, when it
+   *  picked the suggestion from estimates about equally close (#880): "Claude's reason: ...". */
   function estimateBox(p, admin) {
     var b = budgetOf(p);
     var out = { key: String(b.key || ""), line: "", estimates: [], suggestion: null, actions: [],
-      pick_label: "", warn: "", skipped: typeof b.skipped === "string" ? b.skipped : "" };
+      pick_label: "", warn: "", skipped: typeof b.skipped === "string" ? b.skipped : "",
+      reason: "" };
     var list = Array.isArray(b.estimates) ? b.estimates : [];
     var confirmed = b.how === EST_HOW.confirmed;
     if (b.state === EST.found) {
@@ -688,6 +746,9 @@
       }
     } else if (b.state === EST.suggested) {
       out.suggestion = b.suggestion ? estimateLine(b.suggestion) : null;
+      var why = b.suggestion && typeof b.suggestion.reason === "string"
+        ? b.suggestion.reason.trim() : "";
+      if (out.suggestion && why) out.reason = "Claude's reason: " + why;
       out.line = admin ? "Is this the estimate?" : "An estimate waits for an admin to confirm it.";
       if (admin && out.suggestion) { out.actions = ["confirm", "pick"]; out.pick_label = "Pick another"; }
     } else if (b.state === EST.none) {
@@ -703,6 +764,12 @@
     return out;
   }
 
+  /** Claude's one line on a Behind or Over budget job (#880), shown under its row; "" for none.
+   *  The server sends it only while the job's numbers are the ones it was written from. */
+  function jobNote(p) {
+    return p && typeof p.note === "string" ? p.note.trim() : "";
+  }
+
   /** The row's status flags as chips, Not linked first. Only flags the page knows. */
   function statusChips(p) {
     var st = p && Array.isArray(p.statuses) ? p.statuses : [];
@@ -714,8 +781,9 @@
   }
 
   // ── the summary strip (#788): the server's counts and figures, worded ──
-  // The order the strip shows its four counts in.
-  var SUMMARY_COUNTS = [STATUS.on_plan, STATUS.behind, STATUS.over_budget, STATUS.not_linked];
+  // The order the strip shows its five counts in.
+  var SUMMARY_COUNTS = [STATUS.on_plan, STATUS.behind, STATUS.over_budget, STATUS.might_go_over,
+    STATUS.not_linked];
   // Last week's Actual hours: read, Raken not read, or the kept read stops before the week ends.
   // backend/plan_vs_actual.py's LAST_WEEK_*; tests/test_project_calendar_core_js.py holds the two.
   var LAST_WEEK = { read: "read", not_read: "not_read", not_covered: "not_covered" };
@@ -748,8 +816,9 @@
     return "";
   }
 
-  /** The four count tiles, On plan, Behind, Over budget, Not linked: the server's counts (a job
-   *  Behind and Over budget is counted under both), and which one is filtering the list (`active`).
+  /** The five count tiles, On plan, Behind, Over budget, Might go over, Not linked: the server's
+   *  counts (a job Behind and Over budget, or Behind and Might go over, is counted under both),
+   *  and which one is filtering the list (`active`).
    *  With Raken not read each count is null (the page draws a dash) and the tile is disabled.
    *  [] when the response has no summary: no strip rather than a row of zeros. */
   function countTiles(data, active) {
@@ -758,12 +827,12 @@
     var known = countsKnown(s);
     return SUMMARY_COUNTS.map(function (id) {
       return { id: id, label: statusLabel(id), count: known ? jobCount(s.counts[id]) : null,
-        pressed: known && active === id, disabled: !known };
+        pressed: known && active === id, disabled: !known, help: "count_" + id };
     });
   }
 
   /** The count filtering the list: the one pressed, or none while the counts are not known (no row
-   *  carries a status then, so it would empty the list). Only the four counts filter
+   *  carries a status then, so it would empty the list). Only the five counts filter
    *  (plan_vs_actual.status_filter is the same rule on the server). */
   function statusFilter(data, status) {
     return countsKnown(summaryOf(data)) && SUMMARY_COUNTS.indexOf(status) >= 0 ? status : "";
@@ -782,7 +851,7 @@
   }
 
   /** The status filter after a count is pressed: that count, or none when it was already the one
-   *  pressed. Only the four counts filter. */
+   *  pressed. Only the five counts filter. */
   function toggleStatus(active, id) {
     if (SUMMARY_COUNTS.indexOf(id) < 0) return "";
     return active === id ? "" : id;
@@ -828,7 +897,7 @@
   var VIEW_KEYS = FILTER_KEYS.concat(["page", "per"]);
 
   /** The download's address: the list as it is filtered on screen, the pressed count (`status`,
-   *  one of the four counts), the search text (`q`) and the Work type and Foreman filters
+   *  one of the five counts), the search text (`q`) and the Work type and Foreman filters
    *  (`filters`, #819) as query parameters, each cut to SEARCH_MAX. Never the page or the page
    *  size: the file holds every matching job. The server filters with this file's own rule
    *  (plan_vs_actual.visible_projects mirrors visibleProjects). A GET: it writes nothing. */
@@ -840,7 +909,7 @@
     }
     var given = { q: q, work_type: f.work_type, foreman: f.foreman };
     FILTER_KEYS.forEach(function (k) {
-      if (k === "status") return;      // first, above: one of the four counts or nothing
+      if (k === "status") return;      // first, above: one of the five counts or nothing
       var text = String(given[k] == null ? "" : given[k]).slice(0, SEARCH_MAX);
       if (text.trim()) parts.push(k + "=" + encodeURIComponent(text));
     });
@@ -1034,7 +1103,8 @@
         + DOW_SHORT[K.dow(w.to)] + ", " + K.dayLabel(w.to, false)
       : "";
     var jobs = jobCount(w.jobs);
-    var out = { range: range, planned: numLabel(w.planned_hours), actual: "—", note: "" };
+    var out = { range: range, planned: rangeLabel(w.planned_hours, w.planned_hours_high),
+      actual: "—", note: "" };
     if (w.raken === LAST_WEEK.read) {
       out.actual = decLabel(w.actual_hours);
       out.note = jobs ? "Over the " + jobsText(jobs, "linked") + " in the list."
@@ -1054,18 +1124,21 @@
   }
 
   /** The Budget totals' figure tile: total Budgeted hours against total Projected total hours,
-   *  Over/under signed, over the linked jobs with Budgeted hours (#877), and how many of the
-   *  linked jobs that is. Whether Raken was read is the summary's own `raken_read`. null without
-   *  a summary. */
+   *  Over/under signed, both at each end of the Hours a day (#896; `over` below zero at the low
+   *  end, `might` only at the high end), over the linked jobs with Budgeted hours (#877), and how
+   *  many of the linked jobs that is. Whether Raken was read is the summary's own `raken_read`.
+   *  null without a summary. */
   function budgetTile(data) {
     var s = summaryOf(data);
     var b = s && s.budget && typeof s.budget === "object" ? s.budget : null;
     if (!b) return null;
     var jobs = jobCount(b.jobs);
     var linked = jobCount(b.linked_jobs);
-    var out = { budgeted: numLabel(b.budgeted_hours), projected: numLabel(b.projected_total_hours),
-      over_under: overUnderLabel(b.over_under),
-      over: typeof b.over_under === "number" && b.over_under < 0, note: "" };
+    var over = finite(b.over_under) && b.over_under < 0;
+    var out = { budgeted: numLabel(b.budgeted_hours),
+      projected: rangeLabel(b.projected_total_hours, b.projected_total_hours_high),
+      over_under: overUnderRange(b.over_under, b.over_under_high), over: over,
+      might: !over && finite(b.over_under_high) && b.over_under_high < 0, note: "" };
     if (s.raken_read === false) out.note = "Raken has not been read.";
     else if (!jobs) out.note = "No linked job has Budgeted hours.";
     else out.note = jobs + " of " + jobsText(linked, "linked") + (jobs === 1 ? " has" : " have")
@@ -1128,16 +1201,20 @@
     return typeof n === "number" && isFinite(n) && n > 0 ? n : null;
   }
 
-  /** The line under the list. The hours in a workday are the server's (`hours_per_workday`, an
-   *  admin's setting, #878), the same in Planned hours and Projected total hours. */
+  /** The line under the list. The Hours a day are the server's (`hours_a_day`, an admin's
+   *  setting, #878, a range since #896), the same in Planned hours and Projected total hours; with
+   *  two ends it says what each end means for the flags. */
   function pvaFootText(data) {
     var through = dayLong(data && data.so_far_through);
-    var n = serverCount(data, "hours_per_workday");
-    var hours = n == null ? "the hours in a workday" : String(n);
+    var h = hoursADay(data);
+    var hours = hoursText(data) || "the Hours a day";
+    var ends = h && h.low !== h.high
+      ? " A job over its Budgeted hours even at " + h.low + " hours a day is Over budget; one over"
+        + " only at " + h.high + " hours a day is flagged Might go over." : "";
     return (through ? "Counts so far run through yesterday, " + through + ". " : "")
       + "Planned hours = Workdays so far × Crew size × " + hours
       + ". Projected total hours = Actual hours + Workdays from today × Crew size × " + hours
-      + ". Days clocked in, On site and Actual hours come from Raken time cards;"
+      + "." + ends + " Days clocked in, On site and Actual hours come from Raken time cards;"
       + " Budgeted hours from each job's estimate, in the tool or in Dropbox.";
   }
 
@@ -1152,8 +1229,11 @@
 
   // ── the job detail (#789) ───────────────────────────────────────────
   /** The four pairs of the job detail, Plan (the calendar) against Actual (Raken), worded as the
-   *  list words them, larger. The Budget pair's plan side is Budgeted hours and its Raken side
-   *  Projected total hours, with Over/under. */
+   *  list words them, larger: Planned hours, Projected total hours and Over/under as ranges
+   *  (#896). The Budget pair's plan side is Budgeted hours and its Raken side Projected total
+   *  hours, with Over/under; `might` when the job Might go over. `help` names the HEADING_HELP
+   *  key of the pair's heading (`label`), of each figure (`plan`, `actual`) and of Over/under
+   *  (`extra`). */
   function detailPairs(p) {
     var rc = rakenCells(p);
     var bc = budgetCells(p);
@@ -1161,17 +1241,281 @@
     return [
       { id: "days", label: "Days", plan: numLabel(q.workdays_so_far),
         planSub: "Workdays booked so far", actual: rc.days, actualSub: "Days clocked in",
-        note: rc.days_note, extra: "", over: false, bar: null },
+        note: rc.days_note, extra: "", over: false, might: false, bar: null,
+        help: { label: "pair_days", plan: "workdays_so_far", actual: "days_clocked", extra: "" } },
       { id: "crew", label: "Crew", plan: numLabel(q.crew_size), planSub: "Crew size",
         actual: rc.on_site, actualSub: "On site, average a day", note: "", extra: "",
-        over: false, bar: null },
-      { id: "hours", label: "Hours so far", plan: numLabel(q.planned_hours),
+        over: false, might: false, bar: null,
+        help: { label: "pair_crew", plan: "crew_size", actual: "on_site", extra: "" } },
+      { id: "hours", label: "Hours so far", plan: rangeLabel(q.planned_hours, q.planned_hours_high),
         planSub: "Planned hours", actual: rc.hours, actualSub: "Actual hours", note: "",
-        extra: "", over: false, bar: hoursBar(p) },
+        extra: "", over: false, might: false, bar: hoursBar(p),
+        help: { label: "pair_hours", plan: "planned_hours", actual: "actual_hours", extra: "" } },
       { id: "budget", label: "Budget", plan: bc.budgeted, planSub: "Budgeted hours",
         actual: bc.projected, actualSub: "Projected total hours", note: bc.note,
-        extra: bc.projection ? bc.over_under : "", over: bc.over, bar: bc.bar },
+        extra: bc.projection ? bc.over_under : "", over: bc.over, might: bc.might, bar: bc.bar,
+        help: { label: "pair_budget", plan: "budgeted_hours", actual: "projected_total_hours",
+          extra: "over_under" } },
     ];
+  }
+
+  // ── the heading labels (Hanz, 2026-12-04) ───────────────────────────
+  // "A hover label for all the headers on where it comes from and what it does." Every figure
+  // heading on the page names one key of this table (data-help), and the page shows its two parts
+  // on hover, focus or tap: `from`, where the figure comes from, and `tells`, what it tells you.
+  // The ONE place these words live, so a heading and its label cannot drift apart:
+  // tests/test_pva_heading_help.py checks that every key the page names is here, every key here is
+  // used, and every heading in the sources names one. The words are GLOSSARY.md's, and true to
+  // backend/plan_vs_actual.py, raken_actuals.py and pva_budget.py: "so far" stops at yesterday,
+  // Actual hours at Raken's last read, Workdays are Monday to Friday, a day booked on two bars counts
+  // once, Raken is read at 8 AM Central (the Daily refresh) and on Refresh now. A figure the server
+  // works out is "worked out by Project Analytics", never "by Treadwell" (read as a person, by hand).
+  // "{hours}" is the server's Hours a day ("8 to 10 hours a day"), filled in by headingHelp().
+  var RAKEN_READ = "read each morning at 8 AM Central and whenever someone presses Refresh now";
+  var PRESS_COUNT = "Press it to show only those jobs.";
+  var COUNTED = "Counted by Project Analytics from each job's Status, once Raken has been read.";
+  var PROJECTED_FROM = "Worked out by Project Analytics: Actual hours so far, plus each Workday from"
+    + " today to each bar's last day, times its Crew size, times {hours}.";
+  var HEADING_HELP = {
+    // The list's columns (and the same figures in the job detail).
+    job: {
+      from: "From the Treadwell Projects calendar: the job's name and Job number from its bars,"
+        + " its Work type from their colour, and its Foreman.",
+      tells: "Which job the row is, and how many Punches it carries. Press the name to open the"
+        + " job's detail." },
+    deadline: {
+      from: "From the Treadwell Projects calendar: the last day of the job's last Mobilization."
+        + " Punches never move it, except on a Punch's own row, where it is the Punch's last day.",
+      tells: "When the work must be finished. With it, the Workdays left from today (Monday to"
+        + " Friday only), the day the job starts, or Finished." },
+    workdays_so_far: {
+      from: "From the Treadwell Projects calendar: each Monday to Friday the job's bars cover,"
+        + " Punches included, up to yesterday. A day booked on two bars counts once.",
+      tells: "How many days a crew was planned on site so far. Set against Days clocked in to"
+        + " tell whether the job is Behind." },
+    days_clocked: {
+      from: "From Raken time cards, " + RAKEN_READ + ".",
+      tells: "How many of the Workdays booked so far had anyone clocked in; fewer than booked"
+        + " means the job is Behind. \"2 of 3\" means 2 days clocked in of the 3 booked days"
+        + " Raken's last read covered, shown when that read stopped before yesterday." },
+    crew_size: {
+      from: "From the Treadwell Projects calendar: the crew number on the job's bar running"
+        + " today, else on the bar that started most recently, else on the next bar to start.",
+      tells: "How many people the plan puts on site each Workday. Set against On site." },
+    on_site: {
+      from: "From Raken time cards: the people with hours on each day clocked in, added up, then"
+        + " divided by the Days clocked in.",
+      tells: "How many people were on the job on an average day. Below the Crew size means"
+        + " smaller crews than planned." },
+    planned_hours: {
+      from: "Worked out from the Treadwell Projects calendar: each bar's Workdays up to"
+        + " yesterday, times its Crew size, times {hours}, added up.",
+      tells: "The labor hours the schedule called for so far, low to high. Set against Actual"
+        + " hours; a bar with no Crew size adds nothing." },
+    actual_hours: {
+      from: "From Raken time cards on the Raken project with the job's Job number (and one with"
+        + " a Punch's own Job number), up to Raken's last read: yesterday, unless a morning read"
+        + " failed.",
+      tells: "The labor hours really recorded on the job so far, on any day, booked or not. Set"
+        + " against Planned hours." },
+    projected_total: {
+      from: PROJECTED_FROM + " Budgeted hours come from the job's estimate, in the tool or in"
+        + " its Dropbox folder.",
+      tells: "How many hours the job is on track to take in all, low to high, against its"
+        + " Budgeted hours. Over/under below zero even at the low end is Over budget; below zero"
+        + " only at the high end is Might go over." },
+    status: {
+      from: "Worked out by Project Analytics from the row's own figures, once Raken has been read.",
+      tells: "On plan, or each flag that fits: Behind (a booked day was missed), Over budget,"
+        + " Might go over (over only at the high end) or Not linked (no Job number, no Raken"
+        + " project carrying it, or two). A job whose estimates could not be read gets none." },
+
+    // The summary strip.
+    count_on_plan: { from: COUNTED,
+      tells: "Jobs linked to Raken that are not Behind, Over budget or Might go over; a job whose"
+        + " estimates could not be read is in no count. " + PRESS_COUNT },
+    count_behind: { from: COUNTED,
+      tells: "Jobs where crews clocked in on fewer days than the calendar booked so far; one also"
+        + " over budget is counted under both. " + PRESS_COUNT },
+    count_over_budget: { from: COUNTED,
+      tells: "Jobs projected past their Budgeted hours even at the low end of the Hours a day. "
+        + PRESS_COUNT },
+    count_might_go_over: { from: COUNTED,
+      tells: "Jobs within budget at the low end of the Hours a day but over at the high end. "
+        + PRESS_COUNT },
+    count_not_linked: { from: COUNTED,
+      tells: "Jobs with nothing to compare: no Job number, no Raken project carrying it, or two"
+        + " carrying it. " + PRESS_COUNT },
+    last_week: {
+      from: "From the Treadwell Projects calendar and Raken time cards, for the latest Monday to"
+        + " Friday that is over, in Central time: on a Saturday or Sunday, the week just ended.",
+      tells: "Last week's planned hours against the hours really recorded, added up over the"
+        + " jobs linked to Raken." },
+    last_week_planned: {
+      from: "Worked out from the calendar: each Workday booked that week, times its Crew size,"
+        + " times {hours}, over the jobs linked to Raken (before Raken is read, every job with a"
+        + " Job number).",
+      tells: "The hours the schedule called for last week, low to high. Short when a day has no"
+        + " Crew size." },
+    last_week_actual: {
+      from: "From Raken time cards: every hour recorded that Monday to Friday on the linked"
+        + " jobs, booked day or not.",
+      tells: "The hours really recorded last week, to set against the plan." },
+    budget_totals: {
+      from: "Added up over the jobs linked to Raken that have Budgeted hours.",
+      tells: "Whether those jobs, taken together, are on track to finish within the hours they"
+        + " are allowed." },
+    sum_budgeted: {
+      from: "From each job's estimate, in the tool or in its Dropbox folder: its man-hours,"
+        + " added up over these jobs.",
+      tells: "The labor hours these jobs are allowed in all." },
+    sum_projected: {
+      from: "Worked out by Project Analytics for each of these jobs (Actual hours so far, plus the"
+        + " Workdays ahead times Crew size times {hours}), then added up.",
+      tells: "The hours these jobs are on track to take in all, low to high." },
+    over_under: {
+      from: "Worked out by Project Analytics: Budgeted hours minus Projected total hours, at both"
+        + " ends of the Hours a day.",
+      tells: "Above zero leaves hours to spare. Below zero even at the low end is Over budget;"
+        + " below zero only at the high end is Might go over." },
+
+    // The job detail.
+    pair_days: {
+      from: "From the calendar's booked Workdays, beside Raken's time cards.",
+      tells: "Whether crews showed up on every day the plan booked." },
+    pair_crew: {
+      from: "From the calendar's Crew size, beside the people on Raken time cards.",
+      tells: "Whether the crews on site are the size the plan called for." },
+    pair_hours: {
+      from: "From the calendar's Planned hours up to yesterday, beside Raken's Actual hours up"
+        + " to its last read.",
+      tells: "Whether the job used more or fewer hours than the schedule called for so far." },
+    pair_budget: {
+      from: "From the job's estimate, beside the projection Project Analytics works out from"
+        + " Raken and the calendar.",
+      tells: "Whether the job is on track to finish within the hours it is allowed." },
+    budgeted_hours: {
+      from: "From the job's estimate: its man-hours in the tool, found by Job number, else by"
+        + " name, else the newest estimate workbook in the job's Dropbox folder. Several"
+        + " estimates with one Job number are added up.",
+      tells: "The labor hours the job is allowed; none when no estimate is found. A name match"
+        + " that is not sure is only a suggestion, with none until an admin confirms it, and an"
+        + " admin's pick always wins." },
+    projected_total_hours: {
+      from: PROJECTED_FROM,
+      tells: "How many hours the job is on track to take in all, low to high. A job whose bars"
+        + " have all ended is projected at its Actual hours." },
+    sec_estimate: {
+      from: "From the job's estimate in the tool, found by Job number, else by name, else the"
+        + " newest estimate workbook in its Dropbox folder.",
+      tells: "Which estimate the Budgeted hours come from. An admin can confirm a suggested one"
+        + " or pick another." },
+    sec_day_by_day: {
+      from: "From the calendar's booked Workdays, Punches included, up to two weeks past today,"
+        + " with Raken time cards for each day up to Raken's last read.",
+      tells: "How many people were planned and clocked in each day, and the hours; a booked day"
+        + " nobody clocked in is marked. From today on, and on every day of a job not linked to"
+        + " Raken, only the plan shows." },
+    // The Day by day chart's key.
+    key_crew_planned: {
+      from: "From the Treadwell Projects calendar: the Crew sizes of the bars booked that day,"
+        + " added up.",
+      tells: "How many people the plan puts on site that day, drawn as the line across the"
+        + " day's column." },
+    key_clocked_in: {
+      from: "From Raken time cards: the people with hours on the job that day.",
+      tells: "How many people really clocked in, drawn as the bar. A bar past the line means"
+        + " more people than planned." },
+    key_missed: {
+      from: "From the calendar and Raken time cards: a booked Workday, up to Raken's last read,"
+        + " with no hours on it.",
+      tells: "A day the plan booked that nobody clocked in to. Any such day makes the job"
+        + " Behind." },
+    key_future: {
+      from: "From the Treadwell Projects calendar: each booked Workday from today to two weeks"
+        + " ahead.",
+      tells: "Raken has no hours for these days yet, so only the plan shows." },
+    key_crew_missing: {
+      from: "From the Treadwell Projects calendar: a bar booked that day with no crew number in"
+        + " its title.",
+      tells: "That day's plan is short, or unknown when no bar that day has a Crew size." },
+    sec_events: {
+      from: "From the Treadwell Projects calendar: every bar of this job.",
+      tells: "Each Mobilization and Punch with its dates, Crew size and Foreman, and a link to"
+        + " it in Google Calendar." },
+    fact_job_number: {
+      from: "From the Treadwell Projects calendar: the number at the start of the bar's title.",
+      tells: "The job's number. It is how the job's Raken project and estimate are found." },
+    fact_work_type: {
+      from: "From the colour of the job's bar on the Treadwell Projects calendar.",
+      tells: "What kind of work the job is, such as Epoxy or Polish." },
+    fact_foreman: {
+      from: "From the Treadwell Projects calendar: the name in the last brackets of the bar's"
+        + " title, as in \"(Pat)\".",
+      tells: "Who runs the job on site." },
+    fact_start: {
+      from: "From the Treadwell Projects calendar: the first day of the job's first Mobilization"
+        + " (on a Punch's own row, its first Punch day).",
+      tells: "When the work begins." },
+    fact_marked: {
+      from: "From the Treadwell Projects calendar: words in the bar's title, such as PW or Night"
+        + " Work.",
+      tells: "Anything special about the work, such as Prevailing wage or Night work." },
+
+    // The admin's Hours a day, under the list.
+    hours_a_day: {
+      from: "From an admin's setting here, the same for everyone: the fewest and the most hours"
+        + " one person works a day.",
+      tells: "Planned hours, Projected total hours and Over/under are worked out at both ends;"
+        + " the same number twice gives one figure." },
+
+    // In Raken, not on the calendar.
+    sec_raken_only: {
+      from: "From Raken time cards in the last two weeks, and the Job numbers on the Treadwell"
+        + " Projects calendar.",
+      tells: "Raken projects with hours whose Job number matches no job on the calendar: work"
+        + " the schedule does not show. They are never counted with the jobs." },
+    only_project: {
+      from: "From Raken: the project's Job number and name.",
+      tells: "Which Raken project has hours but no job on the calendar." },
+    only_actual: {
+      from: "From Raken time cards: every hour on that project since the date under the heading,"
+        + " up to yesterday.",
+      tells: "How much work went into it with no job on the calendar to set it against." },
+    only_last_day: {
+      from: "From Raken time cards: the latest day in the last two weeks with hours on that"
+        + " project.",
+      tells: "When crews last clocked in to it." },
+
+    // The Schedule's details panel: one bar.
+    bar_dates: {
+      from: "From the Treadwell Projects calendar: this bar's first and last day.",
+      tells: "The days this bar books, its Duration." },
+    bar_workdays: {
+      from: "Counted from this bar's dates on the Treadwell Projects calendar.",
+      tells: "How many Monday to Friday days the bar books. Weekends never count." },
+    bar_workdays_left: {
+      from: "Counted from this bar's dates and today's date in Central time.",
+      tells: "How many of the bar's Workdays are left, today included." },
+    bar_deadline: {
+      from: "From the Treadwell Projects calendar: the last day of this bar.",
+      tells: "When this bar's work must be finished, and how far off that is." },
+    bar_crew_size: {
+      from: "From the Treadwell Projects calendar: the crew number in the bar's title.",
+      tells: "How many people this bar puts on site each Workday." },
+  };
+
+  /** The label of heading `key`: {from, tells}, with "{hours}" worded as the server's Hours a day
+   *  ("8 to 10 hours a day", hoursText) or "the Hours a day" when the response has none. null for
+   *  a key the table does not hold. */
+  function headingHelp(key, data) {
+    if (typeof key !== "string" || !Object.prototype.hasOwnProperty.call(HEADING_HELP, key)) {
+      return null;
+    }
+    var h = HEADING_HELP[key];
+    var hours = hoursText(data) || "the Hours a day";
+    var fill = function (s) { return s.split("{hours}").join(hours); };
+    return { from: fill(h.from), tells: fill(h.tells) };
   }
 
   /** A whole number of people, or null: what a day's planned crew or people on site may be. */
@@ -1196,7 +1540,9 @@
    *    kind     "clocked" or "missed" (a past day Raken read), "future" (today on: the plan only)
    *             or "plan" (a past day with no Raken figure: a Not linked job, Raken not read)
    *    actual   the day's Actual hours, "" when there is no Raken figure
-   *    planned  the day's Planned hours, a dash when its Crew size is missing
+   *    planned  the day's Planned hours at the low end of the Hours a day (a column is too narrow
+   *             for a range; the chart says so, and `label` words both ends), a dash when its
+   *             Crew size is missing
    *    week     "Nov 16" on the first column of each week, else ""
    *    label    the column in words, for a screen reader. One day's people are "clocked in":
    *             On site is the GLOSSARY's average a day, which the Crew pair shows. */
@@ -1230,7 +1576,8 @@
         if (onSite != null) words.push(onSite + " clocked in");
         if (hasHours) {
           words.push(decLabel(e.hours) + (people(e.planned_hours) != null
-            ? " of " + decLabel(e.planned_hours) : "") + " hours");
+            ? " of " + rangeLabel(e.planned_hours, e.planned_hours_high, decLabel) : "")
+            + " hours");
         }
       }
       return {
@@ -1411,16 +1758,19 @@
     filtersActive: filtersActive, settleView: settleView, viewFilters: viewFilters,
     filterOptions: filterOptions,
     numLabel: numLabel, rakenLabel: rakenLabel, TIMING: TIMING,
+    rangeLabel: rangeLabel, overUnderRange: overUnderRange, hoursADay: hoursADay,
+    hoursText: hoursText, hoursAtText: hoursAtText,
     RAKEN_NOT_CONNECTED: RAKEN_NOT_CONNECTED, pvaFootText: pvaFootText, pvaEmptyText: pvaEmptyText,
     RAKEN: RAKEN, STATUS: STATUS, REASON: REASON, rakenRefreshing: rakenRefreshing,
     decLabel: decLabel, rakenCells: rakenCells, BUDGET: BUDGET, overUnderLabel: overUnderLabel,
     pairBar: pairBar, hoursBar: hoursBar, budgetCells: budgetCells,
     EST: EST, EST_HOW: EST_HOW, EST_REASON: EST_REASON, budgetNote: budgetNote,
     estimateBox: estimateBox, estimateLine: estimateLine, manHoursLabel: manHoursLabel,
-    budgetFile: budgetFile, dropboxFileLabel: dropboxFileLabel,
+    budgetFile: budgetFile, dropboxFileLabel: dropboxFileLabel, jobNote: jobNote,
     statusChips: statusChips, notLinkedNote: notLinkedNote, asOfText: asOfText,
     rakenMessage: rakenMessage, rakenOnlyName: rakenOnlyName,
-    detailPairs: detailPairs, dayChart: dayChart, rowForEvent: rowForEvent, pvaLookup: pvaLookup,
+    detailPairs: detailPairs, HEADING_HELP: HEADING_HELP, headingHelp: headingHelp,
+    dayChart: dayChart, rowForEvent: rowForEvent, pvaLookup: pvaLookup,
     notInPvaLine: notInPvaLine, detailBack: detailBack, projectHref: projectHref,
     projectFoot: projectFoot,
     httpsLink: httpsLink, detailEvents: detailEvents, detailFlags: detailFlags,

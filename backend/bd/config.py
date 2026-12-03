@@ -41,6 +41,10 @@ The defaults (#805, #806):
                                       and names its next step. Runs only with BD_ENABLED on too
   BD_CALL_SUMMARY_MODEL       sonnet  the Claude CLI's --model for the call summary (haiku if the
                                       subscription's allowance gets tight)
+  BD_RECORDINGS_DIR           /app/data/bd_recordings
+                                      where Record a Call's audio is kept (#884): a folder on the
+                                      tool's data volume, outside the repo, one file per recorded
+                                      call named by its id. Made when the first recording arrives
   BD_SUPER_ADMIN_EMAIL        empty   BD's sign-in bootstrap: the one super admin
   BD_ADMIN_EMAILS             empty   BD's sign-in bootstrap: comma-separated admins
   BD_TELEPHONY_PROVIDER       unset   read only by the telephony status panel
@@ -105,6 +109,8 @@ def reload() -> None:
     # ── the call summary (#848) ──
     g["BD_CALL_SUMMARY_ENABLED"] = _bool("BD_CALL_SUMMARY_ENABLED", True)
     g["BD_CALL_SUMMARY_MODEL"] = _str("BD_CALL_SUMMARY_MODEL") or "sonnet"
+    # ── Record a Call's audio (#884) ──
+    g["BD_RECORDINGS_DIR"] = _str("BD_RECORDINGS_DIR") or "/app/data/bd_recordings"
 
 
 # Declared for readers and linters; reload() below fills them in.
@@ -122,6 +128,7 @@ BD_WEEKLY_ENABLED: bool
 BD_WEEKLY_HOUR: int
 BD_CALL_SUMMARY_ENABLED: bool
 BD_CALL_SUMMARY_MODEL: str
+BD_RECORDINGS_DIR: str
 
 reload()
 

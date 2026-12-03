@@ -96,6 +96,10 @@
   /* The recorder chip's help (#852), dropping from the top bar: over the bell panel (10000), under an
      open sheet's scrim (10010), so a sheet still covers it. */
   --bd-z-pop: 10002;
+  /* Record a Call's bar (#884), at the top of the page under the tool's top bar (9995) while a call is
+     recorded: under that bar, the corner menu button (9996), the drawer's backdrop (9997), the bell's
+     panel (10000), the recorder chip's help and an open sheet's scrim, so none of them is covered. */
+  --bd-z-recbar: 9994;
 
   --bd-gutter: 28px;
   /* The side column beside a page's main one (This Week's tray, a contact's side cards): 320px up to a
@@ -220,7 +224,7 @@
   cursor: pointer; white-space: nowrap;
   transition: background-color 120ms var(--bd-ease), border-color 120ms var(--bd-ease), color 120ms var(--bd-ease);
 }
-.bd-app .btn .tw-ico { width: 18px; height: 18px; }
+.bd-app .btn .tw-ico { flex: none; width: 18px; height: 18px; }
 .bd-app .btn:hover { border-color: var(--bd-link); color: var(--bd-link); }
 .bd-app .btn-secondary { background: var(--bd-card); }
 .bd-app .btn-primary { background: var(--bd-red); border-color: var(--bd-red); color: var(--bd-white); font-size: 16px; padding: 0 20px; }
@@ -251,10 +255,11 @@
 .bd-app .btn-block { width: 100%; }
 .bd-app .btn-lg { min-height: 48px; padding: 0 20px; font-size: 16px; }
 .bd-app .btn-sm { min-height: 36px; padding: 0 12px; font-size: 14px; }
-.bd-app .btn-icon.btn-sm { width: 36px; min-width: 36px; }
+/* An icon button stays square: no side padding, or .btn-sm's 12px a side leaves its glyph 10px wide. */
+.bd-app .btn-icon.btn-sm { width: 36px; min-width: 36px; padding: 0; }
 @media (max-width: 767px) {
   .bd-app .btn-sm { min-height: var(--bd-hit); }
-  .bd-app .btn-icon.btn-sm { width: var(--bd-hit); min-width: var(--bd-hit); }
+  .bd-app .btn-icon.btn-sm { width: var(--bd-hit); min-width: var(--bd-hit); padding: 0; }
 }
 .bd-app .btn-group { display: inline-flex; flex-wrap: wrap; gap: 8px; }
 .bd-app .btn:disabled, .bd-app .btn[aria-disabled="true"], .bd-app .btn-link:disabled { opacity: .5; cursor: default; pointer-events: none; }
@@ -619,6 +624,39 @@
 .bd-app .bd-star.is-on { color: var(--bd-warn); }
 .bd-app .bd-star.is-on .tw-ico { fill: currentColor; }
 .bd-app .bd-star.is-static { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; }
+
+/* Record a Call's bar (#884, bd-record.js) while a call is recorded ("Recording Dana Whitlow · 03:12 ·
+   Stop Recording"), while it is saved, after a failed upload ("... Upload failed · Try again ·
+   Download") and for one that can't be saved ("... can't be saved · Download · Discard"). It is the
+   first thing in <body>, outside <main>, so it sets its own box sizing. Sticky, not fixed: in the
+   page's flow it pushes the page down instead of covering it, and it sticks under the tool's 52px top
+   bar (as .ad-navbar does), so the bell and the menu stay in reach. White on signal-red is 5.9:1; on
+   oxblood (saving, failed, refused) 8.9:1. */
+.bd-app .bd-recbar {
+  position: sticky; top: 52px; z-index: var(--bd-z-recbar); box-sizing: border-box;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 12px;
+  min-height: 52px; padding: 6px 16px; background: var(--bd-red); color: var(--bd-white);
+  font: 500 15px/1.35 var(--bd-font); font-variant-numeric: tabular-nums; box-shadow: var(--bd-shadow-menu);
+}
+.bd-app .bd-recbar.is-saving, .bd-app .bd-recbar.is-failed, .bd-app .bd-recbar.is-refused { background: var(--bd-red-hover); }
+.bd-app .bd-recbar *, .bd-app .bd-recbar *::before, .bd-app .bd-recbar *::after { box-sizing: border-box; }
+.bd-app .bd-recbar-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--bd-white);
+  animation: bd-recbar-pulse 1.4s ease-in-out infinite; }
+@keyframes bd-recbar-pulse { 50% { opacity: .35; } }
+.bd-app .bd-recbar-text { min-width: 0; text-align: center; overflow-wrap: anywhere; }
+.bd-app .bd-recbar-text strong { font-weight: 700; }
+.bd-app .bd-recbar-time { font-weight: 700; }
+.bd-app .bd-recbar-btn {
+  flex: none; display: inline-flex; align-items: center; min-height: 36px; padding: 0 16px; border: 0;
+  border-radius: var(--bd-r-pill); cursor: pointer; text-decoration: none;
+  background: var(--bd-white); color: var(--bd-red-hover); font: 700 14px/1 var(--bd-font);
+}
+.bd-app .bd-recbar-btn:hover { background: var(--bd-danger-bg); }
+.bd-app .bd-recbar-btn:focus-visible { outline: 2px solid var(--bd-white); outline-offset: 2px; }
+@media (max-width: 767px) {
+  .bd-app .bd-recbar { font-size: 14px; padding: 6px 12px; }
+  .bd-app .bd-recbar-btn { min-height: 40px; }
+}
 /* == end: components == */
 
 /* == page: week == */
@@ -702,10 +740,12 @@
 
 /* ── Next up ────────────────────────────────────────────────────────────────────────────── */
 .bd-app .wk-next { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 16px; border: 1.5px solid rgba(200, 16, 46, .25); }
-/* On a This Week row the star (#860) heads the pill cell, a little smaller (32px, still well over the
-   24px a target needs) so the row keeps its height. */
-.bd-app .wk-pill .bd-star.btn-icon, .bd-app .wk-pill .bd-star.is-static { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
-.bd-app .wk-pill .bd-star { vertical-align: middle; margin-right: 4px; }
+/* On a This Week row the star (#860) sits left of the company's icon and name, as on Contacts, a little
+   smaller (32px, still well over the 24px a target needs) so the row keeps its height; a same-width gap
+   where there is none. Level with the 40px company icon (32px on a phone), centred once the row is. */
+.bd-app .wk-who { grid-area: who; display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+.bd-app .wk-who > .bd-star, .bd-app .wk-who > .wk-star-gap { flex: none; width: 32px; min-width: 32px; height: 32px; min-height: 32px;
+  margin-top: 4px; }
 /* Maintenance accounts on This Week: a light green ground and a green edge (Hanz, 2026-12-02). */
 .bd-app .wk-next.wk-maint { background: var(--bd-ok-bg); border-color: rgba(15, 123, 52, .35); }
 .bd-app .wk-list .wk-row.wk-co.wk-maint { background: var(--bd-ok-bg); box-shadow: inset 3px 0 0 var(--bd-ok); }
@@ -761,7 +801,7 @@
   grid-template-areas: "who call" "pill call" "reason call";
   align-items: start; gap: 4px 12px; min-height: 64px; padding: 12px 16px;
 }
-.bd-app .wk-co-toggle { grid-area: who; display: flex; align-items: flex-start; gap: 12px; min-width: 0; min-height: var(--bd-hit);
+.bd-app .wk-co-toggle { flex: 1 1 auto; display: flex; align-items: flex-start; gap: 12px; min-width: 0; min-height: var(--bd-hit);
   padding: 0; border: 0; background: none; color: var(--bd-ink); font: inherit; text-align: left; cursor: pointer; }
 .bd-app .wk-co-toggle.is-static { cursor: default; }
 .bd-app .wk-co-toggle:focus-visible { outline-offset: 2px; }
@@ -770,7 +810,7 @@
 .bd-app .wk-co-misses { font-size: 12.5px; font-weight: 600; line-height: 1.4; color: var(--bd-warn); }
 .bd-app .wk-co-conn { font-size: 12.5px; line-height: 1.4; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .wk-co-toggle > .bd-co-chev { align-self: center; }
-.bd-app .wk-co-body { padding: 4px 16px 12px 68px; background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
+.bd-app .wk-co-body { padding: 4px 16px 12px 104px; background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
 .bd-app .wk-co-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
 .bd-app .wk-co-note { padding-top: 10px; font-size: 13px; color: var(--bd-ink-2); }
 /* a person on a row (opened, or under Next up) */
@@ -793,6 +833,7 @@
     align-items: start; }
   .bd-app .wk-co-toggle { gap: 10px; }
   .bd-app .wk-co-toggle > .bd-co-ico { width: 32px; height: 32px; }
+  .bd-app .wk-who > .bd-star, .bd-app .wk-who > .wk-star-gap { margin-top: 0; }
   .bd-app .wk-co-foot .btn { flex: 1 1 auto; }
 }
 .bd-app .wk-reason { grid-area: reason; min-width: 0; font-size: 13px; font-weight: 400; color: var(--bd-ink-2); line-height: 20px; text-wrap: pretty; }
@@ -820,15 +861,16 @@
   .bd-app .wk-row-nophone .wk-row-more { grid-area: call; }
 }
 /* A middle column (520-719: beside the tray, or a tablet): the company on the left, the pill over
-   the reason on the right, two lines a row instead of four. The company side takes 1.8 parts so a
-   name like "Prairie Ridge Builders LLC" stays on one line in Linux's wider DejaVu Sans too. */
+   the reason on the right, two lines a row instead of four. The company side takes 2.4 parts (1.8 before
+   the star moved in beside the name) so a name like "Prairie Ridge Builders LLC" stays on one line in
+   Linux's wider DejaVu Sans too. */
 @container wk-main (min-width: 520px) and (max-width: 719.98px) {
   .bd-app .wk-co-head {
-    grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) 44px 44px;
+    grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) 44px 44px;
     grid-template-areas: "who pill call more" "who reason call more";
     align-items: center; gap: 2px 12px; padding: 10px 16px;
   }
-  .bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) minmax(104px, auto);
+  .bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(104px, auto);
     grid-template-areas: "who pill call" "who reason call"; }
   .bd-app .wk-pill { align-self: end; }
   .bd-app .wk-reason { align-self: start; }
@@ -852,6 +894,8 @@
   .bd-app .wk-reason { line-height: 1.4; }
   .bd-app .wk-pill .pill { margin: 0; }
   .bd-app .wk-co-toggle { align-items: center; }
+  .bd-app .wk-who { align-items: center; }
+  .bd-app .wk-who > .bd-star, .bd-app .wk-who > .wk-star-gap { margin-top: 0; }
 }
 /* A wide main column (1000 and up: a big screen once the page fills it, #837): the company and the
    Next up card keep a readable width and the room left goes to the reason and LAST LIVE TALK, so
@@ -1098,14 +1142,14 @@
 
 .bd-app .ct-colhead, .bd-app .ct-acct-toggle { display: grid; grid-template-columns: 38px minmax(0, 1fr) 96px 200px 112px 18px;
   gap: 14px; align-items: center; }
-.bd-app .ct-colhead { padding: 0 58px 6px 15px; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+.bd-app .ct-colhead { padding: 0 49px 6px var(--ct-lead); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
   color: var(--bd-ink-2); }
 .bd-app .ct-acct { margin-bottom: 8px; background: var(--bd-card); border: 1px solid var(--bd-line); border-radius: var(--bd-r-card);
   overflow: hidden; }
 .bd-app .ct-acct.is-open { border-color: var(--bd-line-strong); }
-.bd-app .ct-acct-head { display: flex; align-items: center; gap: 4px; padding-right: 8px; }
+.bd-app .ct-acct-head { display: flex; align-items: center; gap: 4px; padding: 0 8px; }
 .bd-app .ct-acct-head:hover { background: var(--bd-row-hover); }
-.bd-app .ct-acct-toggle { flex: 1 1 auto; min-width: 0; min-height: 62px; padding: 12px 0 12px 14px; color: var(--bd-ink); text-align: left;
+.bd-app .ct-acct-toggle { flex: 1 1 auto; min-width: 0; min-height: 62px; padding: 12px 0 12px 6px; color: var(--bd-ink); text-align: left;
   background: none; border: 0; cursor: pointer; }
 .bd-app .ct-acct-toggle:focus-visible { outline-offset: -2px; }
 .bd-app .ct-acct-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -1138,7 +1182,7 @@
   .bd-app .ct-colhead { padding-right: 49px; }
 }
 
-.bd-app .ct-people { padding: 4px 14px 4px 66px; background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
+.bd-app .ct-people { padding: 4px 14px 4px calc(var(--ct-lead) + 51px); background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
 .bd-app .ct-person { display: grid; grid-template-columns: minmax(0, 1.4fr) 116px minmax(0, 1.3fr) minmax(0, 1fr) 96px 40px; gap: 12px;
   align-items: center; padding: 9px 0; font-size: 13px; }
 /* 1440 and up: Status and Last live talk sit under their headings (the widths are worked out above) */
@@ -1159,7 +1203,7 @@
 .bd-app .ct-p-email { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-app .ct-p-status { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .bd-app .ct-people-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 8px 14px 10px 66px; font-size: 13px; color: var(--bd-ink-2); background: var(--bd-paper); }
+  padding: 8px 14px 10px calc(var(--ct-lead) + 51px); font-size: 13px; color: var(--bd-ink-2); background: var(--bd-paper); }
 
 /* The pager under the list (25 account rows a page; Plan vs Actual's, #819): "1–25 of 256", Previous, the
    page numbers, Next. The page shown reads like a selected tab there: oxblood text on raised paper, no
@@ -1173,7 +1217,13 @@
   box-shadow: inset 0 0 0 1px var(--bd-ink-2); }
 .bd-app .ct-pg-gap { padding: 0 4px; color: var(--bd-ink-2); }
 .bd-app .ct-pg-of { display: none; }
-@media (max-width: 767px) {
+/* The account rows stack (name, then people and phone; no columns) when the LIST is narrow, not the
+   window: a container query on #ct-list, as This Week does on .wk-main. A phone is always under it; so
+   is a tablet with the sidebar open (the list is about 520px there, where the columns would squeeze the
+   company's name to nothing). The columns need about 760px: 534 for the fixed ones, the row's star,
+   "..." and padding, and room for a name. */
+.bd-app #ct-list { container: ct-list / inline-size; }
+@container ct-list (max-width: 759.98px) {
   .bd-app .ct-colhead { display: none; }
   .bd-app .ct-acct-toggle { grid-template-columns: 38px minmax(0, 1fr) 18px; gap: 2px 12px; padding: 10px 0 10px 12px; }
   .bd-app .ct-c-people, .bd-app .ct-c-owner, .bd-app .ct-c-last { display: none; }
@@ -1185,6 +1235,10 @@
   .bd-app .ct-p-status { grid-column: 1; grid-row: 2; }
   .bd-app .ct-p-call { grid-column: 2; grid-row: 1 / span 2; }
   .bd-app .ct-p-sub-phone { display: block; }
+  /* #ct-list: the star's own width rule comes later in this file */
+  .bd-app #ct-list .ct-acct-head .bd-star.is-static, .bd-app #ct-list .ct-star-gap { width: var(--bd-hit); }
+}
+@media (max-width: 767px) {
   .bd-app .ct-search { max-width: none; }
   .bd-app .ct-tidy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* a phone: the range on its own line, then Previous, "Page N of M" and Next across the width */
@@ -1246,13 +1300,12 @@
   .bd-app .add-grid { margin-top: 16px; gap: 12px; }
   .bd-app .add-actions .btn-primary { flex: 1 1 auto; }
 }
-/* A company row's star (#860) sits between its toggle and its "...": a same-width gap where there is
-   none, so the columns line up. */
+/* A company row's star (#860) heads the row, left of the company's name: a same-width gap where there
+   is none, so the names line up. --ct-lead is where the company icon starts, measured from the list's
+   edge (the card's 1px border, the row's 8px padding, the 36px star, its 4px gap and the toggle's 6px),
+   so the column headings and an open account's people line up with it. */
+.bd-app #ct-list { --ct-lead: 55px; }
 .bd-app .ct-acct-head .bd-star.is-static, .bd-app .ct-star-gap { flex: none; width: 36px; }
-@media (max-width: 767px) {
-  .bd-app .ct-acct-head .bd-star.is-static { width: var(--bd-hit); }
-  .bd-app .ct-star-gap { display: none; }
-}
 /* == end: contacts == */
 
 /* == page: contact == */
@@ -1457,6 +1510,14 @@
 }
 /* The account's star (#860), right after the company's name in the header line. */
 .bd-app .cd-sub .bd-star { vertical-align: middle; margin-left: 4px; }
+/* Record a Call (#884): the header's button, its microphone in the one red; Play under a recorded call
+   and its player. */
+.bd-app .cd-record { padding: 0 14px; }
+.bd-app .cd-record .tw-ico { color: var(--bd-red); }
+.bd-app .cd-record:disabled .tw-ico { color: inherit; }
+.bd-app .cd-tl-links .cd-tl-play { display: inline-flex; align-items: center; gap: 4px; }
+.bd-app .cd-tl-audio { margin-top: 8px; }
+.bd-app .cd-tl-audio audio { display: block; width: 100%; max-width: 420px; height: 40px; }
 /* == end: contact == */
 
 /* == page: mgmt == */
@@ -1707,6 +1768,6 @@
   .bd-app :where(main, .scrim, .sheet, .dialog, .menu, #bd-toasts) *,
   .bd-app :where(main, .scrim, .sheet, .dialog, .menu, #bd-toasts) *::before,
   .bd-app :where(main, .scrim, .sheet, .dialog, .menu, #bd-toasts) *::after { transition: none !important; scroll-behavior: auto !important; }
-  .bd-app .skeleton { animation: none; }
+  .bd-app .skeleton, .bd-app .bd-recbar-dot { animation: none; }
   .bd-app .spinner, .bd-app .btn.is-busy::after, .bd-app .choice-tile.is-busy .choice-ico::after { animation-duration: 1.6s; }
 }
