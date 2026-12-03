@@ -127,7 +127,7 @@ How many people Raken time cards put on a job on an average day clocked in: the 
 _Avoid_: Headcount, guys, crew on site
 
 **Projected total hours**:
-The labor hours a job is projected to take in all, worked out by Treadwell every morning: its Actual hours so far, plus the Workdays still ahead (after today) on its calendar bars, each up to that bar's own last day, times that bar's Crew size times the hours in a workday (8 unless an admin changes it; the same number counts for Planned hours). A job past its deadline is projected at its Actual hours. All bars with one Job number, phases and punch included, count as one job. A short note from Claude explains a job that is Behind or Over budget; it never changes the numbers.
+The labor hours a job is projected to take in all, worked out by Treadwell every morning: its Actual hours so far, plus the Workdays still ahead (after today) on its calendar bars, each up to that bar's own last day, times that bar's Crew size times the hours in a workday (8 unless an admin changes it; the same number counts for Planned hours). A Workday before today that Raken has not been read for yet counts at its plan until it is. A job past its deadline is projected at its Actual hours. All bars with one Job number, phases and punch included, count as one job. A short note from Claude explains a job that is Behind or Over budget; it never changes the numbers.
 _Avoid_: Forecast, estimated hours
 
 **Over/under**:
