@@ -60,7 +60,7 @@ read only touches.
 | Role | Who | May |
 |---|---|---|
 | `salesperson` | Troy (Greg as co-owner) | Own week and tasks, log interactions, confirm next actions, send follow-ups, add and edit contacts, import a workbook (everything it adds is theirs). |
-| `assistant` | Marisol | Add, edit and import contacts, resolve duplicates (clear a duplicate flag, merge), review candidates, attach unmatched calls (her part of the Admin page: unmatched calls and import history). Logs notes. **No** weekly list, **no** sending, **no** analytics, **no** batches. |
+| `assistant` | Marisol | Add, edit and import contacts, resolve duplicates (clear a duplicate flag, merge), review candidates, attach unmatched calls (her part of the Admin page: unmatched calls, import history and the likely duplicate accounts). Logs notes. **No** weekly list, **no** sending, **no** analytics, **no** batches. |
 | `manager` | Will, Kyle | Read everything, analytics, see any owner's week, and change how often a contact is followed up (a BD contact's cadence override, a maintenance contact's frequency). Nothing else on a contact. |
 | `admin` | Hanz | Everything, plus users, settings, run the batch, telephony. (`super_admin` is an admin who can also add and change other admins; Hanz is the super admin.) |
 
@@ -141,12 +141,14 @@ server from interactions (the `contacts_summary` view) and are read-only.
   "last_live_at": "2026-10-22T11:20:00-05:00",
   "last_attempt_at": "2026-10-22T11:20:00-05:00",
   "last_followup_at": "2026-10-22T11:20:00-05:00",
+  "last_connection_at": "2026-10-29T14:05:00-05:00",
   "attempts_since_live": 0,
   "touches_this_year": 4,
   "next_due_date": "2026-11-21",
   "cadence_status": "on_track",
   "maintenance_due_date": null,
   "maintenance_due": false,
+  "start_week": null,
   "duplicate_of": null,
   "source": "workbook",
   "tags": ["food-safe"],
@@ -158,8 +160,8 @@ server from interactions (the `contacts_summary` view) and are read-only.
 | Field | Type | Notes |
 |---|---|---|
 | `company` | `{id, name}` | Required. |
-| `phone` | string\|null | As typed or imported (`816.555.0110`, `913-555-0117`). |
-| `phone_e164` | string\|null | *derived* `+1XXXXXXXXXX`; used to match calls. |
+| `phone` | string\|null | As typed or imported (`816.555.0110`, `913-555-0117`, `+44 20 7946 0958`). |
+| `phone_e164` | string\|null | *derived*: `+1XXXXXXXXXX` for a US number (10 digits, or 11 starting with 1); `+` and 8 to 15 digits for a number typed with `+` and another country's code; else `null`. Used to match calls and dial. |
 | `industry` | string\|null | One of `settings.industries`. |
 | `lead_source` | string | `Current Account` \| `DSBC Sales` \| `Website Lead` \| `Other/Misc`. |
 | `stage` | string\|null | `Meeting Set` \| `Met` \| `Proposal` \| `Won` (workbook values). |
@@ -178,12 +180,14 @@ server from interactions (the `contacts_summary` view) and are read-only.
 | `last_live_at` | timestamp\|null | *derived* latest touch. |
 | `last_attempt_at` | timestamp\|null | *derived* latest call or voicemail, any outcome. |
 | `last_followup_at` | timestamp\|null | *derived* latest logged follow-up: a call (any outcome), voicemail, meeting, hosted event, email or text, dated today or earlier. **A note is not one.** |
+| `last_connection_at` | timestamp\|null | *derived* the **Last connection** (#858, GLOSSARY.md), dated today or earlier: the latest touch (a call where someone talked, a meeting, a hosted event) **or an email or text the contact sent us** (`kind` `email` or `sms`, `direction` `in`). Emails and texts we sent, voicemails, calls nobody answered and notes never count. Shown only: `last_live_at`, the cadence fields and the score never read it. In the example, the contact emailed back a week after the last live talk. |
 | `attempts_since_live` | int | *derived* calls/voicemails with no live talk since `last_live_at`. |
 | `touches_this_year` | int | *derived* touches in the current Central calendar year. |
 | `next_due_date` | date\|null | *derived* `last_live_at` (its Central date) + `floor(365 / frequency)` days (4 a year: + 91, 12: + 30, 52: + 7), where `frequency` is the derived `frequency_per_year`; maintenance: + 120 days. Null if never reached. |
 | `cadence_status` | string | *derived* `never` (no touch ever) → `complete` (touches this year ≥ frequency; **maintenance: ≥ 3, whatever its frequency**) → `behind` (`next_due_date` is before today) → else `on_track`. Checked in that order. |
-| `maintenance_due_date` | date\|null | *derived* maintenance only: the Central date of `last_followup_at` + 120 days. `null` for BD and for a maintenance contact never followed up. |
-| `maintenance_due` | bool | *derived* `true` for a maintenance contact never followed up, or whose `maintenance_due_date` is today or earlier; always `false` for BD. An email or text clears it as a call does. |
+| `maintenance_due_date` | date\|null | *derived* maintenance only: the day the follow-up is (or was) due, the **later** of the account's `start_week` and the Central date of `last_followup_at` + 120 days. `null` for BD and for a maintenance contact never followed up whose account has no start week. |
+| `maintenance_due` | bool | *derived* `true` for a maintenance contact whose account's `start_week` has come (none, or this week's Monday or earlier) and who was never followed up or whose `last_followup_at` + 120 days is today or earlier; always `false` for BD. So before its start week a contact is never due, whatever its history, and once a follow-up is logged the next is due 120 days after it. An email or text clears it as a call does. A Friday batch reads it for the week it builds: an account whose start week is that week is due on that list (scored as of Friday). |
+| `start_week` | date\|null | *derived* the **Start week** of the contact's account (#866, GLOSSARY.md), a Monday, or `null`. Stored on the company and read only for maintenance contacts; set with `PUT /api/bd/contacts/accounts/{id}/start-week`. |
 | `duplicate_of` | object\|null | `{contact_id, name, company, reason}`. A flag, not a block. Set when a contact is added, or when an edit changes its company, email or phone to match another; cleared by the assistant or an admin (`PATCH {"duplicate_of": null}`) or by a merge. |
 | `source` | string | `workbook` \| `manual` \| `proposal_tool` \| `import`. |
 | `tags` | string[] | Free text chips. |
@@ -237,7 +241,7 @@ newest first.
 | Field | Values |
 |---|---|
 | `kind` | `call` \| `voicemail` \| `meeting` \| `email` \| `sms` \| `note` \| `hosted` |
-| `direction` | `out` \| `in` \| `null` (meetings, hosted, notes) |
+| `direction` | `out` \| `in` \| `null` (meetings, hosted, notes). For an email or text it is who sent it (#867): `out` "I sent it" (the default when none is given), `in` "They sent it", the one that moves the contact's `last_connection_at`. A meeting, hosted event or note drops any direction it is sent |
 | `outcome` | calls: `answered` \| `no_answer` \| `meeting_set`; voicemails: `voicemail`; everything else `null` |
 | `counts_as_touch` | server-set, see the counting rule |
 | `duration_s` | seconds or `null` |
@@ -285,8 +289,9 @@ suggested first there, the company comes from that person, and This Week shows t
   contact gets +8 points and a "Needs confirming" reason instead (`BDCore.taskKind`, and the
   `unconfirmed_with_live_talk_is_followup` case in `backend/tests/test_bd_core_js.py`).
 - **A maintenance task is pinned.** It is on the list only while the contact's follow-up is due
-  (`maintenance_due`); it is made first in every Friday batch, sits above the business-development
-  picks, is **not** one of the 10 (see WeekView `done_count`/`total`/`due_count`), and **cannot be
+  (`maintenance_due`); it is made first in a Friday batch, sits above the business-development
+  picks, is **one of the 10** (#859: a week holds at most 10 rows, up to 3 of them maintenance; see
+  WeekView `done_count`/`total`/`due_count`), and **cannot be
   taken off by hand** while the contact is still due: the task's snooze and done routes
   answer `409` on it. It closes when a call (any outcome), voicemail,
   meeting, hosted event, **email or text** is logged for the contact (a note does not) **and that
@@ -297,7 +302,7 @@ suggested first there, the company comes from that person, and This Week shows t
   contact became a BD contact) is not pinned and can be skipped or marked done like any task. When a
   contact changes hands (an edit with a new `owner_id`) the previous owner's open
   maintenance tasks for it are snoozed to the following Monday, so the pin sits on one list; the new
-  owner gets it at the next Friday build or from Give Me 10 More. The rollover still snoozes last
+  owner gets it at the next Friday build (Give Me 10 More never adds one). The rollover still snoozes last
   week's open one, and the next Friday's build makes a new one while the contact is still due. `not-right-person`, archiving and
   `reopen` work on it as on any task. Its `score` is the normal priority score; its `reasons` start
   with why it is due, then the scored reasons: `No follow-up logged yet` (never followed up) |
@@ -319,10 +324,11 @@ suggested first there, the company comes from that person, and This Week shows t
   week), not on Monday. `done` tasks never change.
 
 TaskBatch: `{ "id": 41, "kind": "friday", "owner": {"id": 1, "name": "Troy"}, "week_start": "2026-11-02", "generated_at": "2026-10-30T16:00:00-05:00" }`.
-`kind`: `friday` | `ten_more`. A `ten_more` batch is normally a "Give Me 10 More" list. Since #810 a
-company made a maintenance account can also make one that holds **only pinned `maintenance` tasks**
-(see `POST /api/bd/contacts/accounts/{id}/move`): it is not a "Give Me 10 More" list, holds no BD
-call, and This Week shows its tasks under "Due now", never as "N more (to get ahead)".
+`kind`: `friday` | `ten_more`. A `ten_more` batch is a "Give Me 10 More" list. From #810 until #859
+(2026-12-02) a company made a maintenance account also made one that holds **only pinned
+`maintenance` tasks**; a move no longer adds anything mid-week, but such lists already made stay: one
+is not a "Give Me 10 More" list, holds no BD call, and This Week shows its tasks under "Due now",
+outside the 10, never as "N more (to get ahead)".
 
 How a batch is filled (not AI; `BDCore.rankContacts` / `pickWeekly` / `pickNext`, ported to
 `backend/weekly.py`): every contact the salesperson owns and has not archived is scored; the ones
@@ -330,8 +336,17 @@ the rules leave out (archived, already on this week's list, tried in the last 3 
 **maintenance contact that is not due yet**, reason "maintenance, not due yet", checked last) are
 dropped, in a Friday batch and in Give Me 10 More alike, so a maintenance contact is on a list only
 when due. The rest are ranked in two tiers: first the **due maintenance** contacts, most overdue
-first (`maintenance_due_date` ascending, a contact never followed up before any date, then contact
-id), then everyone else (business development) by score, highest first, then by contact id.
+first (a contact never followed up before anyone followed up, whatever its account's `start_week`;
+then `maintenance_due_date` ascending, no date before any date; then contact id), then everyone else (business development) by score, highest first; **equal scores come in a
+random order that is fixed for the week**, then by contact id. The tie key (`weekly.tie_key`,
+`BDCore.tieKey`) is FNV-1a 32-bit over the UTF-8 bytes of `"<week_start>:<owner id>:co:<company id>"`
+(`"...:p:<contact id>"` for a contact with no company, so company 5000 and contact 5000 never share a
+key), then murmur3's final mix, compared as an unsigned integer; the week must be exactly
+`YYYY-MM-DD`, never a timestamp. It is keyed on the week the
+list is for and its salesperson, so the Friday batch (built the Friday before), a forced re-run and
+Give Me 10 More agree all week, people tied at one company stay together (lower id first), and a new
+week reshuffles. A higher score always comes first. (Hanz, 2026-12-02: ties used to go by contact id,
+which filled every week from the top of an A-Z import.)
 
 **The Weekly 10 is ten companies (#828; `weekly.rank_companies`, the rules in
 `backend/bd/company_facts.py`).** Each BD person is scored with their **company's** tries and 3-day
@@ -344,17 +359,40 @@ per company) is left out whole. Each company then takes **one** pick: its best p
 order above. Its `kind` is the company's: `new` only while nobody there has had a live talk, else
 `followup`, whatever the person's own history. Its reason is worded for the company: at a `followup`
 company, a best person who never talked live reads "N tries since the last live talk" (as the row's
-misses line does), not "Never reached after N tries". The 5 + 5 split and Give Me 10 More's `n` count these
-company picks. A company with a due maintenance person is a maintenance row: every due person there
-gets their own `maintenance` task (the follow-up is still per person) and the company takes no BD slot.
+misses line does), not "Never reached after N tries". The week's cap, its split and Give Me 10
+More's `n` count these company picks. A company with a due maintenance person is a maintenance row:
+every due person there gets their own `maintenance` task (the follow-up is still per person) and the
+company takes no BD slot.
 
-A Friday batch makes one `maintenance` task per due maintenance contact first, **then** the BD split:
-the best `weekly.new_count` `new` and the best `weekly.followup_count` `followup` among the BD
-companies only; when one side is short the other fills its slots (new first), and the BD picks are
-listed best first. So the batch is the maintenance tasks followed by the BD picks (task ids ascend in
-that order), and with more than 10 maintenance contacts due the batch simply grows (maintenance count
-plus the BD picks). "Give Me 10 More" takes the top `n` companies of the same ranking, so a contact
-that fell due mid-week heads the extra 10 as a `maintenance` task. A batch is made even when nobody is left
+**A Friday batch is at most 10 rows (#859; `weekly.pick_weekly`, `BDCore.pickWeekly`).** In order:
+the salesperson's **Starred accounts** first (#860, at most 5, `companies.starred_by`; best first by
+score, then the week's tie key), then **up to 3 due maintenance rows**
+(`weekly.MAX_MAINTENANCE`), the most overdue first as ranked, each with one `maintenance` task per
+due person there; the ones beyond 3 wait for a later week, still first in the same order. Then BD
+companies by score for the room left (`new_count + followup_count`, always 10, minus the maintenance
+rows and the stars), shared between `new` and `followup` in the settings' proportion with the new side rounded up
+(`weekly.bd_split`, `BDCore.bdSplit`): with the default 5 : 5 that is as even as the room allows, new
+taking the odd slot (6 due: 3 maintenance + 4 new + 3 follow-ups; 2 due: 2 + 4 + 4; 12 due: 3 + 4 +
+3). When one side is short the other fills its slots (new first), and the BD picks are listed best
+first. So the batch is the stars, then the maintenance tasks, then the BD picks (task ids ascend in
+that order), never more than 10 rows and never a company twice; with too few companies the week is
+simply shorter.
+
+A **Starred account** (GLOSSARY.md) is on the list whatever its score, its 3-day rest or its people's
+due clock: only an archived person, or a company already on the list being built, is left out. It
+takes one row, its best person, with a BD `kind` (`new` while nobody there has had a live talk, else
+`followup`), never `maintenance`, even at a maintenance account: a starred maintenance account counts
+as a star, not as one of the 3 maintenance rows, its due people take no maintenance task that week,
+and its row is done as a BD row is (a call, voicemail, meeting or hosted event there this week). Its
+`reasons` start with `"Starred account"`. A star where the salesperson owns nobody (or only archived
+people) is skipped. Stars are read when the batch is built: one added or taken off mid-week changes
+nothing on this week's list and counts from the next Friday batch (or a forced re-run). The Friday
+worker and an admin's run (`POST /api/bd/admin/weekly/run`, forced or not) build it by the same
+rules. "Give Me 10 More" takes the next `n` **BD** companies of the same ranking: it **never adds a
+`maintenance` task**, so a follow-up the cap held back, or one that fell due mid-week, waits for the
+next week's build. It **never adds a Starred account** either: one already on the week is there, and
+one starred mid-week waits for the next Friday batch (GLOSSARY.md "Give Me 10 More"). A batch is made
+even when nobody is left
 (`tasks_created: 0`). There is one Friday batch per salesperson and week; a forced re-run keeps the
 old one (still listed, no longer counted in `done_count`/`total`) and adds the new one after it.
 
@@ -392,22 +430,23 @@ What the This Week page draws.
 ```
 
 - `batch` is the latest batch this week; `batches` is every batch this week (the Friday one, then each
-  `ten_more`: a "Give Me 10 More", or a list made by a company move that holds only pinned maintenance
-  follow-ups). `batch` can therefore be such a pin-only list; a page that wants the Friday list or the
+  `ten_more`: a "Give Me 10 More", or a list a company move made before #859 that holds only pinned
+  maintenance follow-ups). `batch` can therefore be such a pin-only list; a page that wants the Friday list or the
   last "Give Me 10 More" looks in `batches` by `kind` and by whether a batch holds a BD task. `tasks`
   holds the tasks of **all** of them in that order (the example leaves it empty to keep it short; it
   holds Task objects).
 - `rows` is the week as **company rows** (#828), the WeekRow objects below, in the order of each row's
   first task: what This Week draws. `tasks` still lists every task.
-- `done_count`/`total` are the **live Friday batch's business-development ROWS only** (`section`
-  `ten`: the latest Friday batch of the week, leaving out its `maintenance` tasks; one a forced re-run
-  replaced is still listed but not counted): the headline "did I do my 10?", counted in companies.
+- `done_count`/`total` are **every ROW of the live Friday batch** (`section` `ten`: the latest Friday
+  batch of the week, its maintenance rows included since #859; one a forced re-run replaced is still
+  listed but not counted): the headline "did I do my 10?", counted in companies. A maintenance row is
+  done once nobody on it is still due.
   Asking for more never makes the 10 look half done; each `ten_more` batch's count is worked out by the
   page from its own rows. A snoozed row stays in `total` (a slot is never refilled). `task_done`/
-  `task_snooze` answer with the same BD-only numbers. `tasks` still lists the maintenance tasks, so it
-  can hold more than `total`.
-- `due_count` is the number of **open "Due now" rows** (`section` `due`), one per company (the
-  "Due now: N" line beside the headline). It drops when a call, meeting, email or text is logged for
+  `task_snooze` answer with the same numbers. A follow-up pinned on a list of its own (a company move
+  made before #859) is not one of the 10, so `tasks` can hold more than `total`.
+- `due_count` is the number of **open maintenance rows** (`kind` `maintenance`, in the 10 or not), one
+  per company (the "Due now: N" line beside the headline). It drops when a call, meeting, email or text is logged for
   the last due person there (or the row is closed with "not the right person"). It is `0` before the
   first batch.
 - Before the first Friday batch exists, `batch` is `null`, `batches`, `tasks` and `rows` are `[]`,
@@ -428,8 +467,8 @@ What the This Week page draws.
 ### WeekRow
 
 One company on This Week (#828): the tasks of the owner's week at one company (its people's company
-now) in one place, which is "Due now" for `maintenance` tasks (any batch) and the batch for the
-others. A list built since #828 has one task per BD row (one per due person on a "Due now" row); a
+now) in one place, which is one maintenance row for `maintenance` tasks (any batch) and the batch for
+the others. A list built since #828 has one task per BD row (one per due person on a maintenance row); a
 week built before it can hold two people at one company, and they are one row all the same.
 
 ```json
@@ -448,6 +487,11 @@ week built before it can hold two people at one company, and they are one row al
   "company": { "id": 2, "name": "Kestrelwood Gear Co." },
   "misses": 2,
   "last_live_at": "2026-06-01T10:00:00-05:00",
+  "last_connection_at": "2026-06-01T10:00:00-05:00",
+  "starred": false,
+  "starred_by": null,
+  "account_owner": { "id": 1, "name": "Avery Quill" },
+  "category": "bd",
   "people": [
     {
       "id": 2,
@@ -459,6 +503,7 @@ week built before it can hold two people at one company, and they are one row al
       "confirmed": true,
       "last_live_at": null,
       "attempts_since_live": 1,
+      "last_connection_at": null,
       "promised_date": null,
       "next_step": null,
       "next_step_date": null,
@@ -475,6 +520,7 @@ week built before it can hold two people at one company, and they are one row al
       "confirmed": true,
       "last_live_at": "2026-06-01T10:00:00-05:00",
       "attempts_since_live": 1,
+      "last_connection_at": "2026-06-01T10:00:00-05:00",
       "promised_date": "2027-01-15",
       "next_step": "Send the floor samples",
       "next_step_date": "2027-01-20",
@@ -487,27 +533,45 @@ week built before it can hold two people at one company, and they are one row al
 
 - `id` is the row's first task: the task buttons take it (any of `task_ids` works) and act on the
   **whole row**. `task_ids` are all its tasks, in list order.
-- `section`: `due` (a "Due now" row: maintenance follow-ups, above the 10 and outside it) | `ten` (the
-  live Friday batch's 10) | `more` (a Give Me 10 More list) | `replaced` (a Friday batch a forced
-  re-run replaced).
+- `section`: `ten` (the live Friday batch's 10, its maintenance rows included since #859) | `due` (a
+  maintenance row whose tasks are on another list: a follow-up a company move made before #859 pinned
+  on a list of its own, outside the 10) | `more` (a Give Me 10 More list) | `replaced` (a Friday batch a forced re-run
+  replaced). The page draws every open maintenance row (`kind` `maintenance`) at the top, under "Due
+  now", whichever its section.
 - `kind`, `reason`, `reasons`, `score`, `batch_id` are the first task's: the person suggested first.
   `kind` is the company's (`new` only while nobody there has had a live talk). `score` is shown to
   managers only.
-- `status`: a BD row (`ten`, `more`, `replaced`) is `done` once any of its tasks is done (someone
-  there was reached), else `open` while any is open, else `snoozed` (taken off); a `due` row is `open`
-  while any task is open (someone there is still due), else `done` when any is done, else `snoozed`.
+- `status`: a BD row is `done` once any of its tasks is done (someone there was reached), else `open`
+  while any is open, else `snoozed` (taken off); a maintenance row is `open` while any task is open
+  (someone there is still due), else `done` when any is done, else `snoozed`.
   A row of several tasks comes from a week built before #828, a #810 move or a #811 merge.
   `done_at` / `snoozed_until` are the first of its tasks that has one.
 - `misses` and `last_live_at` are the **company's**, over everyone there who is not archived, whoever
   owns them, as of today (Central): the misses since the last live talk with anyone there. The page
   words it "Never reached after N tries" when `last_live_at` is null, else "N tries since the last
   live talk".
+- `last_connection_at` is the **company's** Last connection (#858): the latest of the
+  `last_connection_at` of everyone there who is not archived, whoever owns them. The row and the Next
+  up card show it as "Last connection Mar 11, 2026", or "No connection yet" when it is null.
+- `starred` (#860): the company is a **Starred account** now (someone's star is on it). It is read
+  live, so a star added or taken off mid-week shows on the row at once, though the list itself is not
+  rebuilt. This Week draws the open starred rows of the 10 first, under the Next up card, with a filled
+  star.
+- `starred_by` (#860): whose star it is (UserRef), or `null`. Usually the account's owner; a previous
+  owner's when the account changed hands since, who may still take it off.
+- `account_owner` (#860): the account's owner (UserRef or `null`), whose star it is or would be (see
+  `PUT /api/bd/contacts/accounts/{id}/star`). It is not always the week's owner: a row on Blair's week
+  may be at an account Avery owns.
+- `category` (#860): the row's tab, `maintenance` for a maintenance row and for the row a Friday build
+  made for a starred maintenance account (its first reason is `"Starred account"`; its `kind` is a BD
+  kind; the page still draws it light green), else `bd`, even when the row's first person moved to the
+  maintenance tab mid-week (a mid-week move changes nothing on the week).
 - `people`: the people the row's tasks are for first, in task order (the first is the person to call
   first), then the other people **the week's owner** owns at the company on the row's tab
-  (maintenance for a `due` row, else BD) who are not archived, by name; anyone marked not the right
+  (`category`) who are not archived, by name; anyone marked not the right
   person on this row goes last, so the first person (whom the row's Call dials) can still be the right
   one. Each person's
-  `last_live_at` and `attempts_since_live` are their own; `task_id` is this row's task for them, or
+  `last_live_at`, `attempts_since_live` and `last_connection_at` are their own; `task_id` is this row's task for them, or
   null; `not_right_person` is true once they were marked not the right person on this row.
 
 ### Recommendation
@@ -534,6 +598,13 @@ it is confirmed.
 `source`: `ai` | `fallback`. `status`: `pending` | `confirmed` (accepted as is) | `changed` (accepted
 with an edited action or date) | `dismissed`. Fallback table: live call, meeting or hosted event → +105
 days; voicemail or no answer → +7 days; "call me next month" / "in N weeks" in the summary → that date.
+
+The call summary (#848, below) is the one writer of `source: "ai"` today. It writes its step
+`confirmed` with `decided_by: null` (nobody decided: it went on the contact by itself because the
+contact had no step ahead) or `pending` (a person's step is ahead), and it sets every other `pending`
+Recommendation on the contact to `dismissed` with `decided_by: null` (only the newest suggestion
+waits, and none is left under a step it just set). A person decides a pending one with `POST
+/api/bd/recommendations/{id}/confirm` or `/dismiss` (below).
 
 ### FollowupDraft
 
@@ -626,7 +697,7 @@ Will's metric list, for a date range and optionally one owner.
 
 | Metric | Definition |
 |---|---|
-| `weekly_tasks` | The **live Friday batch's BD tasks only** (the latest of each salesperson and week, without its `maintenance` tasks; the same "did I do my 10?" as This Week's headline; Give Me 10 More work shows in the activity counts): `done`/`total` summed over every week that overlaps the range, plus one row per such week. A range with no weekly list gives `0`/`0` and `weeks: []`. |
+| `weekly_tasks` | The **live Friday batch's rows** (the latest of each salesperson and week, its maintenance rows included since #859; the same "did I do my 10?" as This Week's headline; Give Me 10 More work shows in the activity counts): `done`/`total` summed over every week that overlaps the range, plus one row per such week. A range with no weekly list gives `0`/`0` and `weeks: []`. |
 | `live_conversations` | Touches in the range (calls answered or meeting set + meetings + hosted). |
 | `call_attempts` | Calls and voicemails in the range, any outcome. |
 | `live_conversation_rate` | Calls answered or meeting set ÷ `call_attempts` (0–1, two decimals). |
@@ -708,10 +779,13 @@ One workbook (or `.csv`) import, a dry run or a real one, as the import routes r
 
 ### UnmatchedCall
 
-A call or text whose number matched no contact, as the unmatched-calls list returns it:
+A call or text whose number matched no contact, as the unmatched-calls list returns it. A call the
+Call recorder sent (#846) also says who recorded it (`user`) and how it went by the recorder's rule
+(`outcome`); a phone-system call has `null` for both. `transcript_preview` is the first 200 characters
+of its transcript, or `null`.
 
 ```json
-{ "ok": true, "items": [{ "id": 61, "provider": "quo", "external_id": "AC990011", "direction": "in", "from_e164": "+19135550199", "occurred_at": "2026-11-03T16:42:00-06:00", "duration_s": 95, "summary": "Caller asked about a quote for a shop floor.", "status": "open" }], "total": 1 }
+{ "ok": true, "items": [{ "id": 61, "provider": "quo", "external_id": "AC990011", "direction": "in", "from_e164": "+19135550199", "occurred_at": "2026-11-03T16:42:00-06:00", "duration_s": 95, "summary": "Caller asked about a quote for a shop floor.", "status": "open", "user": null, "outcome": null, "transcript_preview": null }, { "id": 62, "provider": "treadwell-recorder", "external_id": "1:PC1-2026-11-04-0009", "direction": "out", "from_e164": "+19135550101", "occurred_at": "2026-11-04T10:12:00-06:00", "duration_s": 72, "summary": null, "status": "open", "user": { "id": 1, "name": "Avery Quill" }, "outcome": "voicemail", "transcript_preview": "Them: You've reached Dana. Leave a message after the tone.\nAvery: Hi Dana, Avery at Treadwell." }], "total": 2 }
 ```
 
 ## Routes
@@ -722,16 +796,16 @@ Every BD route, one heading each, in the one form the tests read:
 
 `who` names the BD roles the route lets in (`any BD role`, or roles such as `salesperson, assistant`;
 BD admins and super admins pass every role check), `whoever logged it` for the one route an entry's
-author owns, or `public` for the telephony webhook. Words after a `;` qualify the door ("an assistant
-logs notes only") and may let a role in for part of the route ("a manager the cadence only"). A route
-that answers 503 says `not built yet`. A new BD route gets its heading here and its line in
-`backend/tests/_bd_routes.py` in the same change.
+author owns, `public` for the telephony webhook, or `recorder key` for the Call recorder's two routes.
+Words after a `;` qualify the door ("an assistant logs notes only") and may let a role in for part of
+the route ("a manager the cadence only"). A route that answers 503 says `not built yet`. A new BD
+route gets its heading here and its line in `backend/tests/_bd_routes.py` in the same change.
 
 Every route below answers 503 `"The BD CRM is not turned on."` while `BD_ENABLED` is off, before any
-other check. Every route but the telephony webhook needs the proposal tool's sign-in (401, the tool's
-shape) and an active BD login (403 `"You don't have a BD role. Ask a BD admin to add you."`, or
-`"Your BD login is turned off. ..."`). A proposal-tool admin has no BD role unless BD's people table
-gives them one. A database behind the code answers 503 `"The BD CRM's database is not up to date. ..."`.
+other check. Every route but the telephony webhook and the Call recorder's two routes (a recorder key
+instead) needs the proposal tool's sign-in (401, the tool's shape) and an active BD login (403 `"You
+don't have a BD role. Ask a BD admin to add you."`, or `"Your BD login is turned off. ..."`). A
+proposal-tool admin has no BD role unless BD's people table gives them one. A database behind the code answers 503 `"The BD CRM's database is not up to date. ..."`.
 Any other path under `/api/bd/` is 404 `not_found`, or 400 `"<METHOD> is not allowed on <path>."` when a
 BD route serves that path with another method.
 
@@ -743,7 +817,7 @@ BD route serves that path with another method.
   "user": { "id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": true, "last_seen_at": "2026-11-04T08:12:00-06:00" },
   "can": { "send": true, "analytics": false, "admin": false, "admin_area": false, "import": true, "run_batch": false, "week": true, "pick_owner": false,
            "add_contact": true, "edit_contact": true, "clear_duplicate": false, "cadence": true, "manage_entries": false,
-           "manage_admins": false, "move_company": true, "merge_companies": false },
+           "manage_admins": false, "move_company": true, "merge_companies": false, "delete_contact": true, "star_account": true },
   "today": "2026-11-04",
   "timezone": "America/Chicago"
 }
@@ -751,13 +825,13 @@ BD route serves that path with another method.
 
 `can` per BD role:
 
-| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | |
-| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes |
-| manager | | yes | | | | | yes | yes | | | | yes | | | yes | |
-| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes |
-| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies | delete_contact | star_account |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | | yes | yes |
+| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes | | |
+| manager | | yes | | | | | yes | yes | | | | yes | | | yes | | | |
+| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes | yes | yes |
+| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 
 `pick_owner`: may look at any salesperson's week (`GET /api/bd/week?owner=`); This Week shows the
 "Whose week?" picker. A salesperson sees only their own week. This Week and the contact page show
@@ -772,37 +846,52 @@ against its route, person by person):
 - `edit_contact`: `PATCH /api/bd/contacts/{id}` with any field, confirm, archive, a note, "Not the right
   person". The contact page's Edit details, the note box, the "Still the right person?" switch and
   Archive.
-- `clear_duplicate`: `PATCH {"duplicate_of": null}`. "Not a duplicate" on the contact page; Add contact
-  clears the flag it just made only for this person.
+- `clear_duplicate`: `PATCH {"duplicate_of": null}`. Only "Not a duplicate" on the contact page; Add
+  contact clears the flag it just made only for this person.
 - `cadence`: how often to follow up (a manager's only edit). A person with `cadence` and no
   `edit_contact` (the manager) gets the cadence sheet alone.
 - `manage_entries`: `DELETE /api/bd/interactions/{id}`, and `PATCH` of an entry somebody else logged.
   Each logged entry's Delete, and its Edit when it is not this person's own.
+- `delete_contact`: `DELETE /api/bd/contacts/{id}` (#853), with the owner rule: an admin (`admin`)
+  deletes any contact, anyone else only a contact they own (`owner.id` is `user.id`). The Contacts page
+  shows the trash icon beside a person's name, and the contact page shows **Delete for good** next to
+  Archive, exactly when both hold (tests/test_bd_contact_delete.py checks the rule against the route,
+  person by person).
 
 BD's Admin page (#809) reads `admin` (People, the Friday list, goals, pick lists, the phone status),
 `admin_area` (the page itself, BD's page gate, and the unmatched calls), `import` (the workbook import and
-past imports, for whoever the page opens for) and one more (tests/test_bd_admin_roles.py checks each key
-against its route, person by person). The sidebar's Admin section is `admin`'s alone, as BD's rail had it;
+past imports, for whoever the page opens for), `merge_companies` (the "Same account?" section, below) and
+one more (tests/test_bd_admin_roles.py checks each key against its route, person by person). The sidebar's Admin section is `admin`'s alone, as BD's rail had it;
 the assistant opens the page from the Contacts page's "Attach to a contact" links (#810):
 
 - `manage_admins`: `POST /api/bd/admin/users` with an admin role, and `PATCH /api/bd/admin/users/{id}`
   of an admin's login or to an admin role (Q29, the super admin alone). The People table offers the
   admin roles, and unlocks an admin's row, only to this person; a plain admin's locked row says why.
+- `merge_companies`: the "Same account?" section (#811, on Admin since 2026-12-02): the likely duplicate
+  BD accounts with Merge and Keep separate, and Recently merged with an Undo each, from
+  `GET /api/bd/contacts/accounts/duplicates` and the three routes after it ("Likely duplicate BD
+  accounts", below). The page asks for the pairs only for this person; its count is the pairs. Q21,
+  Q36: the assistant, the BD admin, the super admin (tests/test_bd_account_merge_roles.py checks it
+  against the merge route, person by person).
 
 The Contacts page (#810) reads `import` (Import: the workbook import, BD's practice run first),
 `add_contact` (Add contact, and "Add someone here" in an opened account), `admin_area` (To tidy this
 Friday with the unknown calls, and "Past imports" in the Import menu, a link to the Admin page, which
-opens for exactly these people), `clear_duplicate` (the Possible duplicates chip), `week` without
-`pick_owner` (a salesperson working their own list: BD's chips and sorts for them, with no "Last live
-talk" sort) and one more (tests/test_bd_accounts_roles.py checks it against its route, person by person):
+opens for exactly these people), `week` without `pick_owner` (a salesperson working their own list:
+BD's chips and sorts for them, with no "Last connection" sort) and one more
+(tests/test_bd_accounts_roles.py checks it against its route, person by person):
 
 - `move_company`: `POST /api/bd/contacts/accounts/{id}/move` and undoing your own move (Q5: salesperson,
   manager, admins; never the assistant). A company row's "..." menu offers **Make maintenance account**
   or **Move back to BD** only to this person.
-- `merge_companies`: the likely duplicate BD accounts (#811): `GET /api/bd/contacts/accounts/duplicates`,
-  Merge, Undo and Keep separate (Q21, Q36: the assistant, the BD admin, the super admin). The Possible
-  duplicates filter shows the account pairs only to this person (tests/test_bd_account_merge_roles.py
-  checks it against the merge route, person by person).
+- `star_account`: `PUT` / `DELETE /api/bd/contacts/accounts/{id}/star` (#860: salesperson and admins).
+  The star control shows on a company row of Contacts, on This Week's rows and on the contact page to a
+  person with this key who is a BD admin, the account's owner (the Account's and the WeekRow's
+  `account_owner`, the contact answer's `account.owner`) or the salesperson whose star is on it
+  (`starred_by`, to take it off), so it is there exactly when the route would star or unstar
+  (`BD.mayStar`). Anyone else sees a plain star when the account is starred.
+
+Since 2026-12-02 (Hanz) the Contacts page reads neither `clear_duplicate` nor `merge_companies`.
 
 #### `GET /api/bd/settings` (any BD role)
 
@@ -830,8 +919,8 @@ salesperson 404 `"<name> has no weekly list. Only salespeople do."`; an assistan
 
 #### `POST /api/bd/week/ten-more` (salesperson)
 
-Body `{ "owner"? }`. A `ten_more` batch of this week with the next 10 **companies** by the ranking
-(due maintenance first, then by score; one task per BD company), leaving out any company with someone
+Body `{ "owner"? }`. A `ten_more` batch of this week with the next 10 **BD companies** by the ranking
+(by score; one task per BD company; never a `maintenance` task, #859), leaving out any company with someone
 on this week's lists in any state or still open on a later week's list, and any company where anyone
 was tried in the last 3 days. It never changes `done_count`/`total`. Answers `{ "ok": true, "week": WeekView }` for the week it was built in. A
 salesperson asks on their own list only (403 `"You can ask for more only on your own list."`); nobody
@@ -887,6 +976,9 @@ The contact's timeline, newest first: `{ "ok": true, "items": [{ "type": "intera
 #### `POST /api/bd/contacts/{id}/interactions` (salesperson; an assistant logs notes only)
 
 Body `{ "kind", "outcome"?, "occurred_at"?, "direction"?, "duration_s"?, "summary"?, "transcript"? }`.
+`direction` is `out` (the default) or `in`; anything else is 400 `{"direction": "Use in or out."}`. An
+email or text the contact sent us is logged with `in` ("They sent it", #867): it moves the contact's
+`last_connection_at` (the Last live talk, the cadence and the score never read the direction).
 `occurred_at` defaults to now and may not be after today (Central). A call (any outcome), voicemail,
 meeting or hosted event closes the contact's **company row** (#828): every open new or follow-up task
 this week of anyone at the contact's company, any list, so a second call to someone else there the same
@@ -898,8 +990,13 @@ null, "missed_call": bool }`. A manager is 403; an assistant logging anything bu
 
 #### `PATCH /api/bd/interactions/{id}` (whoever logged it; admin)
 
-Any of `kind`, `outcome`, `occurred_at`, `duration_s`, `summary`, `transcript`. Someone else's entry
-is 403 `"Only the person who logged this can change it."`. Answers `{ "ok": true, "interaction": Interaction }`.
+Any of `kind`, `outcome`, `direction`, `occurred_at`, `duration_s`, `summary`, `transcript`. Someone
+else's entry is 403 `"Only the person who logged this can change it."`. `direction` (`out` | `in`, else
+400 `{"direction": "Use in or out."}`) turns an email or text into "I sent it" or "They sent it" (#867),
+so its Last connection follows; left out (or `null`), the direction is kept. It is for an email or text
+only: sent for a call or voicemail it is left off and the call keeps its own direction. A kind change
+keeps the direction (for an email or text the one sent, else the old one, else `out`) unless the new
+kind has none (meeting, hosted event, note): then it is `null`. Answers `{ "ok": true, "interaction": Interaction }`.
 
 #### `DELETE /api/bd/interactions/{id}` (admin)
 
@@ -1003,7 +1100,11 @@ says `"confirmed": true`. The size limits are PATCH's.
 
 `{ "ok": true, "contact": Contact, "open_task": Task | null, "pending_recommendation":
 Recommendation | null, "missed_call": { "interaction_id", "occurred_at", "followup_sent": false } |
-null }`. `open_task` is this week's latest task for the contact, in any state. `missed_call` is the
+null, "account": { "id", "starred", "owner", "starred_by" } }`. `account` is the contact's company for
+its star (#860): `starred` whether it is a Starred account, `owner` the account's owner (UserRef or
+null, the salesperson whose star it would be: see `PUT /api/bd/contacts/accounts/{id}/star`),
+`starred_by` whose star is on it (UserRef or null). The contact page shows the star control to that
+owner, to the holder and to the BD admins. `open_task` is this week's latest task for the contact, in any state. `missed_call` is the
 latest voicemail or no-answer call when nobody has talked live since, it is at most 14 Central days
 old and nobody has sent a follow-up for it.
 
@@ -1038,6 +1139,34 @@ characters: 400 `"Keep this to 200 characters or fewer."`) or `restored` event i
 { "ok": true, "contact": { "id": 21, "archived_at": "2026-11-04T10:30:00-06:00" } }
 ```
 
+#### `DELETE /api/bd/contacts/{id}` (salesperson; only the contact's owner, or an admin)
+
+**Delete for good** (#853): the contact and everything that belongs only to them go, in one
+transaction: their logged calls and notes (a recorded call's transcript and its summary bookkeeping
+with them), their AI and usual-rule suggestions, their tasks on any week's list, their call intents,
+missed-call drafts and timeline events, and an unknown call that was attached to one of their calls.
+Anyone flagged as their possible duplicate loses the flag. The company stays, even with nobody left,
+and its other people are untouched; its people count and last live talk are worked out from the
+people who are left. An upload's integration event stays, no longer pointing at a call (it holds no
+word of the call). One audit row is logged, kind `contact_deleted`, with no contact: detail
+`"<who> deleted <name> (<company>) on <Mon D, YYYY>"` (the Central date) and data
+`{ "contact_id", "company_id", "call_intents" }` (`call_intents`: the ids of their Call clicks not used
+yet). Nothing else about the person is kept, and nothing is logged with their name. As that line holds
+their id, the audit rows that carried them only by id (`interaction_deleted`, `next_step_set_by_ai`:
+any event with no contact whose `data.contact_id` is theirs) go too, and a `duplicate_cleared` line on
+someone else's timeline that named them keeps its event with the detail `"Was flagged with a contact
+who was later deleted"` and no `data.duplicate_of`. A recording uploaded later for one of those unused
+Call clicks is dropped (`POST /api/bd/recorder/calls` answers `result` `ignored`). A company merge that
+moved them can still be undone. Archive stays the reversible choice.
+
+A salesperson who does not own the contact (or a contact with no owner) is 403
+`"You can delete only your own contacts."`; the assistant and the manager are 403 at the door. An
+unknown contact, or one already deleted, is 404 `"That contact does not exist."`.
+
+```json
+{ "ok": true, "deleted": 21 }
+```
+
 ### BD accounts (#810)
 
 The Contacts page lists **BD accounts**: the `companies` rows, under the page's name for them (the table
@@ -1058,19 +1187,26 @@ seed on its day, Wednesday 2026-11-04.
 | `owner` | UserRef or null | the **salesperson** who owns the most of those people (Q33; people owned by a manager, an admin or nobody count in `people_count` only). **A tie** goes to the tied owner who logged the most recent live talk at the account (Q41), else to the tied owner first by name. `null` when no salesperson owns any of them |
 | `other_owners` | int | the "+N": how many other salespeople own someone there |
 | `last_live_at` | timestamp or null | the latest live touch (the one counting rule: a call where someone talked, a meeting, a hosted event) with **anyone** at the account who is not archived, BD or maintenance (Q34), dated on or before today |
+| `last_connection_at` | timestamp or null | the Last connection (#858) with **anyone** at the account who is not archived, BD or maintenance: the latest of their own `last_connection_at`. The page's LAST CONNECTION column |
+| `start_week` | date or null | the account's **Start week** (#866): the Monday of the week its first maintenance follow-up comes up, or `null`. The Maintenance tab shows "First follow-up: week of Dec 14" while it is later than this week |
+| `starred` | bool | a **Starred account** (#860): someone's star is on it. The same on both tabs. The row's star control shows it |
+| `starred_by` | UserRef or null | whose star it is (#860); a previous owner's when the account changed hands since |
+| `account_owner` | UserRef or null | the account's owner, whose star it is or would be (#860): on the BD tab the same as `owner`; on the Maintenance tab the BD tab's owner when the account has BD people too |
 | `people` | [AccountPerson] | that tab's people, by name (any case), then id |
 
 **AccountPerson**: `id` (the contact page is `/bd/contact.html?id=`), `name`, `title`, `phone`,
 `phone_e164`, `email`, `category`, `owner` (UserRef or null), `lead_source`, and what the status and
 cadence pills read: `confirmed`, `importance`, `duplicate_of` (as on a Contact), `cadence_status`,
 `cadence`, `cadence_source`, `cadence_override_until`, `maintenance_due`, `maintenance_due_date`,
-`last_live_at`, `last_followup_at` (each as on a Contact).
+`last_live_at`, `last_followup_at`, `last_connection_at` (each as on a Contact).
 
 #### `GET /api/bd/contacts/accounts` (any BD role)
 
 Query: `category` (`bd`, the default, or `maintenance`), `sort` (`name`, the default; `people`, most
 first; `last_live_at`, latest first and never-talked last; ties by name, then id; an unknown one is 400
 `"Unknown sort."`), `limit`, `offset`. `{ "ok": true, "category", "total": N, "items": [Account] }`.
+The page's "Last connection" sort (#858) is drawn in the browser by `last_connection_at` over the rows
+it has read (it reads every page); this route's `last_live_at` sort still orders by the Last live talk.
 
 ```json
 {
@@ -1081,11 +1217,13 @@ first; `last_live_at`, latest first and never-talked last; ties by name, then id
     {
       "id": 16, "name": "Bluestem Logistics", "city": "Lenexa", "industry": "Warehousing", "category": "bd",
       "people_count": 3, "owner": { "id": 1, "name": "Avery Quill" }, "other_owners": 1, "last_live_at": null,
+      "last_connection_at": null, "start_week": null, "starred": false, "starred_by": null,
+      "account_owner": { "id": 1, "name": "Avery Quill" },
       "people": [
         { "id": 29, "name": "Ines Varga", "title": "Purchasing", "phone": "913-555-0109", "phone_e164": "+19135550109",
           "email": "ines.varga@bluestem.example.com", "category": "bd", "confirmed": false, "importance": 1,
           "owner": { "id": 4, "name": "Devon Hale" }, "duplicate_of": null, "lead_source": "Other/Misc",
-          "last_live_at": null, "last_followup_at": null, "cadence_status": "never", "cadence": "quarterly",
+          "last_live_at": null, "last_followup_at": null, "last_connection_at": null, "cadence_status": "never", "cadence": "quarterly",
           "cadence_source": "global", "cadence_override_until": null, "maintenance_due": false,
           "maintenance_due_date": null }
       ]
@@ -1126,20 +1264,18 @@ takes effect at once:
 
 - **To maintenance.** Each person's open BD call (`new` or `followup`) on this week's list, or on next
   week's once the Friday run has made it, comes off as "Not this week" does (`snoozed` until the Monday
-  after its week). Nothing is added to the 10: calls already logged still count, the list is never
-  refilled, and it never holds more than 10 BD calls. A person whose maintenance follow-up is due (120
-  days or more since their last follow-up, or never followed up: `maintenance_due`) gets the pinned
-  maintenance follow-up on their owner's list at once, made by the Friday batch's rules, when the owner
-  is an active salesperson. It goes on the owner's live Friday list of that week when the person has no
-  task there; otherwise on a list of its own for that week (a `ten_more` batch holding only pinned
-  follow-ups, which are never part of the 10).
+  after its week). Nothing is added to any list mid-week (Hanz, 2026-12-02, #859): calls already
+  logged still count, the list is never refilled, and the week never goes past 10 rows. A person whose
+  maintenance follow-up is due (120 days or more since their last follow-up, or never followed up:
+  `maintenance_due`) waits for the next Friday batch, where they join the maintenance queue within its
+  3 a week, most overdue first (a company with more due than that waits a later Friday in the same
+  order).
 - **To BD.** Each person's open pinned maintenance follow-up comes off (`snoozed`), and nothing is added
   to any list: they wait for Friday's batch like everyone else.
 - Each person's stored `frequency_per_year` becomes the new category's default, as a contact edit's
   category change sets it.
 - One event, `company_moved`, by the caller, with no contact: `{ "company_id", "to", "people", "contacts":
-  [[id, frequency before, frequency after]], "tasks_off": [task ids], "pins": [task ids], "batches":
-  [batch ids] }`. Ids and counts only, never a name, phone, email or note. "Company" in the event kinds
+  [[id, frequency before, frequency after]], "tasks_off": [task ids] }`. Ids and counts only, never a name, phone, email or note. "Company" in the event kinds
   and in `can.move_company` is the table's word; the page says BD account (GLOSSARY.md).
 - A move takes the weekly builds' per-owner lock of every list the people may be on before it changes
   anything, so it waits for a Friday run or a Give Me 10 More of those lists that is running.
@@ -1149,26 +1285,120 @@ takes effect at once:
 ```
 
 ```json
-{ "ok": true, "move": { "id": 9, "company": { "id": 16, "name": "Bluestem Logistics" }, "to": "maintenance", "people": 3, "calls_off": 0, "pinned": 1, "undo_until": "2026-11-04T10:32:00-06:00" } }
+{ "ok": true, "move": { "id": 9, "company": { "id": 16, "name": "Bluestem Logistics" }, "to": "maintenance", "people": 3, "calls_off": 0, "due": 1, "undo_until": "2026-11-04T10:32:00-06:00" } }
 ```
 
-`people` counts the people who are not archived, `calls_off` the calls that came off, `pinned` the
-follow-ups pinned; `undo_until` is two minutes after the move.
+`people` counts the people who are not archived, `calls_off` the calls that came off, `due` the
+people moved to maintenance whose follow-up is due now and whose owner is an active salesperson (the
+only owner with a weekly list): the follow-ups that will come up on a Friday list, which the page says
+("1 follow-up is due and will come up on a Friday list."). It is 0 for a move to BD. `undo_until` is
+two minutes after the move.
 
 #### `POST /api/bd/contacts/accounts/moves/{id}/undo` (salesperson, manager; your own move only)
 
 `{id}` is the move's `id`. Puts back exactly what that one move changed: each person's category and
-frequency, each call it took off (open again) and each follow-up it pinned (gone, with any list made
-for them). `{ "ok": true, "undone": { "id", "company": { "id", "name" }, "to", "people" } }`, and one
+frequency, and each call it took off (open again). It changes no list the move did not change: a
+Friday batch built since the move keeps what it took. `{ "ok": true, "undone": { "id", "company": { "id", "name" }, "to", "people" } }`, and one
 `company_move_undone` event `{ "move_id", "company_id", "to", "people" }`. Refused, changing nothing:
 404 `"That move does not exist."`; 403 `"Only the person who made this move can undo it."` (an admin
 too); 409 `"This move is already undone."`; 409 `"It's too late to undo this move."` (more than two
 minutes after it); 409 `"Something changed since this move, so it can't be undone."` (a later move of
-the company, a person's category or follow-ups a year changed by hand, a call it took off put back or
-marked done, or a follow-up it pinned done). A call logged or a task closed at the same moment as the
+the company, a person's category or follow-ups a year changed by hand, or a call it took off put back
+or marked done). A call logged or a task closed at the same moment as the
 Undo is either seen (409) or waits until the Undo is done.
 
+#### `PUT /api/bd/contacts/accounts/{id}/start-week` (salesperson; only the account's owner, or an admin)
+
+Sets or clears a Maintenance account's **Start week** (#866, GLOSSARY.md): the Monday-to-Sunday week
+from which its first follow-up comes up on This Week. Body `{ "start_week": "YYYY-MM-DD" }` to set it,
+`{ "start_week": null }` to clear it; anything else (no key, not exactly a date) is 400 `fields.start_week`
+`"Use a date (YYYY-MM-DD), or null to clear it."`. A date that is not a Monday is stored as the Monday
+of its week (Wed Dec 16 is the week of Mon Dec 14). Any week is taken, a past one too (it then holds
+nothing back, as no start week does).
+
+What it does, for the account's maintenance people (BD people at the same company never read it):
+before that week none of them is due (`maintenance_due` false, `maintenance_due_date` the start week),
+whatever their history, so the account is on no Weekly 10; from that week the normal rule (due when
+never followed up, or 120 days after the last follow-up); and once a follow-up is logged the next is
+due 120 days after it, or in the start week if that is later still (a start week still ahead keeps
+holding the account back until that week). The Friday batch for the start week's own list
+already takes it. Cleared, the account behaves as one that never had one.
+
+Lists already made: the account is on none before its start week, so each open `maintenance` task of
+its people on this week's list, or on a later list of a week before the start week (next week's once
+the Friday run has made it), comes off as "Not this week" does (`snoozed` until the Monday after its
+week); `calls_off` counts them. Nothing is ever added mid-week (#859): a start week cleared, or moved
+to this week or earlier, waits for a Friday list. It takes the weekly builds' lock of those lists first,
+as a company move does.
+
+Who: the account's **owner** (the salesperson the Maintenance tab names, `owner` of its Account row)
+or a BD admin. Any other salesperson is 403 `"Only the account's owner or a BD admin can set its start
+week."`; the assistant and the manager are 403 at the door. Refused, nothing changes. An unknown
+company is 404 `"That company does not exist."`; one with no maintenance person who is not archived is
+409 `"Nobody at this company is a maintenance contact."`. One event, `start_week_set`, by the caller,
+with no contact: `{ "company_id", "from", "to", "tasks_off" }` (the dates before and after, or `null`,
+and the ids of the tasks that came off). The week the account already has (or `null` when it has none)
+changes nothing and logs no event; the answer is the same with `calls_off` 0.
+
+The start week stays with the account when it goes back to the BD tab (a move to `bd`): made a
+Maintenance account again, a start week still ahead holds it back again, and its row says so
+("First follow-up: week of ..."). A past one holds nothing back.
+
+```json
+{ "start_week": "2026-12-16" }
+```
+
+```json
+{ "ok": true, "company": { "id": 17, "name": "Kaw Valley Cold Storage" }, "start_week": "2026-12-14", "calls_off": 1 }
+```
+
+#### `PUT /api/bd/contacts/accounts/{id}/star` (salesperson; only the account's owner, or an admin)
+
+Stars the account (#860, GLOSSARY.md **Starred account**): from the next Friday batch it is on its
+owner's This Week every week, at the top of the 10, until the star is taken off. No body (one is
+ignored). The star belongs to **the account's owner**, whoever pressed it: the salesperson the BD tab's
+row names as `owner`, or the Maintenance tab's when nobody there is on the BD tab. It is stored on the
+company (`companies.starred_by`, `starred_at`, migration 012): one owner, so one star an account.
+
+Who: that owner or a BD admin. The assistant and the manager are 403 at the door. An unknown company is
+404 `"That company does not exist."`; a merged-away one 409 `"This account is already merged into
+another."`; one where no salesperson owns anyone (not archived) 409 `"Nobody owns anyone at this company
+yet, so it has no list to be on."`, to a salesperson too (these two are checked before who is asking).
+Any other salesperson is 403 `"Only the account's owner or a BD admin can star it."`. **A salesperson
+has at most 5 stars** (over accounts not merged away): the sixth is 409 `"You
+can star up to 5 companies. Take a star off first."`, for an admin too, checked under a lock of that
+salesperson's row so two stars at once cannot both be the fifth. Refused, nothing changes.
+
+An account already starred by its owner changes nothing and logs nothing; one still starred by a
+previous owner moves to the current owner (and counts against their 5). Nothing on any list changes:
+the star counts from the next Friday batch. One event, `account_starred`, by the caller, no contact:
+`{ "company_id", "owner_id" }`.
+
+```json
+{ "ok": true, "company": { "id": 16, "name": "Bluestem Logistics" }, "starred": true, "owner": { "id": 1, "name": "Avery Quill" }, "stars": 1 }
+```
+
+`owner` is whose star it is; `stars` how many that salesperson has now.
+
+#### `DELETE /api/bd/contacts/accounts/{id}/star` (salesperson; the account's owner, whose star it is, or an admin)
+
+Takes the star off. Who: the account's owner, the salesperson whose star it still is (the account changed
+hands since), or a BD admin; any other salesperson is 403 `"Only the account's owner or a BD admin can
+star it."`, the assistant and the manager 403 at the door; an unknown company 404. An account without a
+star changes nothing and logs nothing. Nothing on any list changes: this week's row stays where it is
+(its `starred` reads false) and the next Friday batch scores the company like any other. One event,
+`account_unstarred`, by the caller, no contact: `{ "company_id", "owner_id" }` (whose star it was).
+
+```json
+{ "ok": true, "company": { "id": 16, "name": "Bluestem Logistics" }, "starred": false, "owner": { "id": 1, "name": "Avery Quill" }, "stars": 0 }
+```
+
 ### Likely duplicate BD accounts (#811)
+
+Since 2026-12-02 the Admin page calls these routes, in its "Same account?" section (/bd/admin.html#ad-s-dupes),
+for `can.merge_companies`: the pairs with Merge and Keep separate, and Recently merged with an Undo each.
+The Contacts page dropped the Possible duplicates filter and To tidy's Duplicates card that used to lead
+to them, and never calls them; a merge shows on Contacts the next time it loads its accounts (Hanz).
 
 Two BD accounts that are one company are merged into one, or kept apart for good (#802 Q21, Q33, Q36).
 All four routes are the assistant's, the BD admin's and the super admin's (`can.merge_companies`);
@@ -1242,8 +1472,12 @@ import never put a person on it: its name or id leads to the account it was merg
 can edit it (`PATCH /api/bd/companies/{id}` is 409). When the survivor takes `{id}`'s name, its old
 name still leads to it (Add contact above). One event,
 `company_merged`, by the caller, with no contact: `{ "company_id", "into", "name_from", "name_before",
-"name_after", "contacts": [ids moved], "people" }`. Ids and account names only, never a person's name,
-phone or email.
+"name_after", "contacts": [ids moved], "people" }`, plus `"star": { "by", "at" }` when a star moved.
+Ids and account names only, never a person's name, phone or email.
+
+**A star moves with the merge (#860).** When `{id}` is a Starred account and `into` is not, the star
+moves to `into` (the same salesperson, the same `starred_at`), so it stays on their list and in their
+count of 5. When both are starred, `into` keeps its own.
 
 ```json
 { "into": 11, "name_from": 10 }
@@ -1260,13 +1494,16 @@ Prairie Ridge Builders LLC now has 3 people.").
 
 `{id}` is the merge's `id`. Every merge can be undone, with no time limit, by anyone who may merge. It
 moves back exactly the people that merge moved, restores the survivor's name if the merge changed it,
-and clears the mark; anyone added to the survivor since stays there. `{ "ok": true, "undone": { "id",
+and clears the mark; anyone added to the survivor since stays there, and anyone it moved who was
+deleted for good since (#853) is simply not there to move back. `{ "ok": true, "undone": { "id",
 "account": { "id", "name" }, "into": { "id", "name" }, "people" } }`, and one `company_merge_undone` event
 `{ "merge_id", "company_id", "into", "people" }`. Refused, changing nothing: 404 `"That merge does not
 exist."`; 409 `"This merge is already undone."` (a second press, and so too once the account was merged
 again after an undo); 409 `"Something changed since this merge, so it can't be undone."` (a person it
 moved is no longer at the survivor, because they moved company or the survivor was merged on with them;
 the survivor was renamed after the merge renamed it; or the account's mark is no longer this merge's).
+A star the merge moved goes back to `{id}` when the survivor still has that very star; when it was
+taken off since, `{id}` comes back without it.
 
 #### `POST /api/bd/contacts/accounts/duplicates/keep` (assistant)
 
@@ -1425,11 +1662,13 @@ Calls and texts whose number matched no contact, as UnmatchedCall, in id order. 
 #### `POST /api/bd/admin/unmatched-calls/{id}/attach` (assistant, admin)
 
 Puts the call on a contact's timeline (and, with `"save_number": true`, stores the number on the
-contact). `contact_id` is required (400 `"Pick a contact."`; an unknown one is 404 `"That contact does
+contact: a US number as `816-555-0110`, another country's whole, as its E.164 `+442079460958`). `contact_id` is required (400 `"Pick a contact."`; an unknown one is 404 `"That contact does
 not exist."`). `outcome` (optional): how the call went, `answered` | `voicemail` | `no_answer`, as the
-assistant says (400 `"Pick how the call went."` otherwise). Without it, a call counts as `answered`
-only when it lasted **60 seconds or more**, else `no_answer`: a 40-second voicemail must never count
-as a live conversation. A text keeps no outcome. The attach closes no weekly task and suggests no next
+assistant says (400 `"Pick how the call went."` otherwise). Without it, a recorded call (#846) takes
+the outcome the recorder's rule gave it, and any other call counts as `answered` only when it lasted
+**60 seconds or more**, else `no_answer`: a 40-second voicemail must never count as a live
+conversation. A recorded call is filed as the person whose recorder sent it (`user`); any other is
+filed with no person. A text keeps no outcome. The attach closes no weekly task and suggests no next
 step, except that a due maintenance contact's pinned task closes with the follow-up. An unknown call
 is 404 `"That call does not exist."`; one already attached or dismissed is 409 `"That call was already
 handled."`; one the phone system has already put on a timeline is 409 `"That call is already on a
@@ -1487,6 +1726,271 @@ Import }`; only a real run keeps the contacts and interactions it adds.
 
 `{ "ok": true, "items": [Import], "total": N }`, newest first, paged by `limit` and `offset`.
 
+### Call recorder (#846)
+
+A small app on a salesperson's computer (the **Call recorder**, #847) records a call they started from
+the CRM's **Call** button, turns it into a transcript on that computer, deletes the audio and sends
+the transcript here. Only calls started from a Call button are recorded: each Call click records a
+**call intent**, and the recorder records only after one from the last **2 minutes**. Each recording
+uses up exactly one intent, so clicking Call again (after a ring-out, say) makes a second recording.
+A double click (the same number within 3 seconds) is one intent, and an intent made before one of the
+person's recordings was filed (the first of two clicks, or one made while the recorder was busy) is
+never handed out afterwards. Audio never reaches the CRM.
+
+**One Call click, one call.** The after-a-call sheet still opens on a Call click. Whether the person
+saves it before or after the recording arrives, the timeline gets one call and the weekly count one
+touch: a recording that arrives second joins the call the person logged on that contact since the
+click (it gains the transcript, the measured `duration_s`, `provider` and `external_id`; the person's
+outcome and words stay), and a sheet saved second, within 30 minutes of the recording, changes the
+recorded call to the person's outcome and words instead of adding a row (`POST
+/api/bd/contacts/{id}/interactions` answers with that call). This happens once per intent. An entry
+dated before the click is another call.
+
+The recorder signs its two routes with a **recorder key** (`Authorization: Bearer <key>`), not a
+Google sign-in: `main._AUTH_PUBLIC_PATHS` opens exactly `/api/bd/recorder/intent` and
+`/api/bd/recorder/calls` past the proposal tool's gate, and BD checks the key itself. A key acts as its
+person on those two routes only; on any other route it is a bad sign-in (the tool's 401). Without a
+key, or with a malformed header, it is 401 `"Send the recorder key."`; an unknown key 401 `"That
+recorder key is not valid."`; a turned-off one 401 `"That recorder key is turned off. Ask the BD admin
+for a new one."`; a key whose person's BD login is off 403 `"Your BD login is turned off. ..."`. Every
+good request marks the key as seen: the recorder's **heartbeat**. Nothing logs a key or a word of a
+call.
+
+**The computer's name (#852).** The recorder may name its computer on either route with
+`X-Recorder-Computer: <name>` (the Windows recorder sends Windows' computer name on every request).
+The CRM keeps the latest name per key when it is 1 to **64 plain printable characters** (ASCII, after
+trimming); a missing, longer or unprintable name is ignored, keeps the name already kept, and never
+fails the request. The name is never logged. It is what the BD header's recorder chip and BD Admin's
+Call recorders list show.
+
+RecorderKey (never the key or its hash; `hint` is its first characters, to tell keys apart):
+
+```json
+{ "id": 3, "user": { "id": 1, "name": "Avery Quill" }, "label": "Avery's office PC", "hint": "twrec_Q2xk", "active": true, "created_at": "2026-11-04T09:00:00-06:00", "last_seen_at": "2026-11-04T10:05:12-06:00", "turned_off_at": null, "status": "connected", "computer_name": "AVERY-PC" }
+```
+
+`status` (#852) is how its recorder is doing: `connected` (seen in the last 30 seconds),
+`not_running` (seen before, not lately: installed, not running), `never_connected` (never seen: not
+installed yet) or `turned_off` (the key is off, whenever it was last seen). `computer_name` is the
+latest name its recorder reported (`X-Recorder-Computer`), or `null` when it never sent one.
+
+CallIntent:
+
+```json
+{ "id": 41, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "phone": "913-555-0101", "created_at": "2026-11-04T10:05:00-06:00" }
+```
+
+#### `GET /api/bd/admin/recorder-keys` (admin)
+
+Every recorder key, turned-off ones too, in id order, as RecorderKey. Paged by `limit` and `offset`.
+
+#### `POST /api/bd/admin/recorder-keys` (admin; only the super admin makes one)
+
+`{ "user_id", "label" }`: whose recorder, and a name for the computer (1 to 120 characters). Bad fields
+are 400 for any admin (`{"user_id": "Pick a person."}`, `{"label": "Name the computer, e.g. Avery's
+office PC."}`); then anyone but the super admin is 403 `"Only the super admin can make or turn off a
+recorder key."`; an unknown person is 404 `"That user does not exist."` and a turned-off login 400
+`{"user_id": "<Name>'s BD login is turned off."}`. The answer carries the **key itself, once**; only
+its SHA-256 is stored, so it can never be shown again (make a new one and turn the old one off).
+
+```json
+{ "user_id": 1, "label": "Avery's office PC" }
+```
+
+```json
+{ "ok": true, "key": "twrec_Q2xkM3VtYmVyLXRoaXMtaXMtbWFkZS11cC1rZXktdGV4dA", "recorder_key": { "id": 3, "user": { "id": 1, "name": "Avery Quill" }, "label": "Avery's office PC", "hint": "twrec_Q2xk", "active": true, "created_at": "2026-11-04T09:00:00-06:00", "last_seen_at": null, "turned_off_at": null, "status": "never_connected", "computer_name": null } }
+```
+
+#### `POST /api/bd/admin/recorder-keys/{id}/turn-off` (admin; only the super admin turns one off)
+
+The key stops working at once (its row is kept). An unknown key is 404 `"That recorder key does not
+exist."`, then anyone but the super admin 403 as above. Turning off a key that is off changes nothing.
+Answers `{ "ok": true, "recorder_key": RecorderKey }`.
+
+#### `POST /api/bd/contacts/{id}/call-intents` (salesperson)
+
+A Call click on This Week or the contact page, sent beside the `tel:` link (which dials as before):
+"the signed-in person is calling this contact now". Body `{ "phone"? }`, the number dialled (text, at
+most 40 characters; without it, the contact's own). An unknown contact is 404. The answer carries the
+person's recorder state too, so the page can warn at once.
+
+```json
+{ "ok": true, "call_intent": { "id": 41, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "phone": "913-555-0101", "created_at": "2026-11-04T10:05:00-06:00" }, "recorder": { "state": "off", "last_seen_at": "2026-11-04T09:12:40-06:00", "computer_names": ["AVERY-PC"] } }
+```
+
+#### `GET /api/bd/me/recorder` (any BD role)
+
+Is the signed-in person's recorder running, and on which computer? `state` is `none` (no key that is
+on: nothing to warn about), `on` (one of their keys was seen in the last 30 seconds) or `off` (the Call
+button shows "Recorder is off: this call won't be recorded"; the call still dials). `last_seen_at` is
+when one of their keys that is on was last seen (`null` when none ever was). `computer_names` (#852):
+when `on`, the names of the computers it runs on (their keys seen in the last 30 seconds), latest
+first; when `off`, the name of the newest key's computer that reported one (a key whose recorder
+never sent a name is skipped); `[]` when `none` or when no recorder of theirs ever sent a name. The pages read it when they start, every 20 seconds while the tab is shown
+and the person has a key (on a page with the recorder chip, also while the state is `none`, so a key
+made and a recorder set up while the page is open turn the chip green), when the tab is shown again,
+and in every Call click's answer.
+
+The BD header's **recorder chip** (#852, every BD page, for a person with `can.send`) is drawn from
+it: **Recorder connected** (`on`), **Recorder not connected** (`off`, with "last seen <date, time>" or
+"never connected") or **Recorder not set up** (`none`). Clicking it says what to do, naming the
+computer when one is known.
+
+```json
+{ "ok": true, "recorder": { "state": "on", "last_seen_at": "2026-11-04T10:05:12-06:00", "computer_names": ["AVERY-PC"] } }
+```
+
+#### `GET /api/bd/recorder/intent` (recorder key; no sign-in)
+
+The recorder's poll and its heartbeat, every few seconds **all the time it runs**: while it is idle,
+and also while it records a call and while it transcribes one. It records a new `call_intent` while it
+transcribes an earlier call (calls placed back to back are each recorded), and ignores one only while
+it records a call whose sound it has already heard; a new intent before any call sound ends that
+recording as a no-answer with no words and records the new one. A recorder that stops polling while
+busy reads as off after 30 seconds, and the Call button warns. Answers the key's person and their **latest unused call intent from the last 2 minutes** that
+no later-filed recording has retired, or `null`. Another person's click is never theirs.
+
+```json
+{ "ok": true, "user": { "id": 1, "name": "Avery Quill" }, "call_intent": { "id": 41, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "phone": "913-555-0101", "created_at": "2026-11-04T10:05:00-06:00" } }
+```
+
+#### `POST /api/bd/recorder/calls` (recorder key; no sign-in)
+
+A finished call. `recorder_call_id` (the recorder's own id for it, 1 to 200 characters; never reuse
+one on that computer, a UUID is best), `intent_id` (the call intent it was recorded for, or `null`),
+`started_at` and `ended_at` (ISO 8601; the end not before the start, at most a day later, and neither
+more than 5 minutes ahead of the CRM's clock: 400 `"That time is in the future. Check the computer's
+clock."` in `fields`, which the recorder retries rather than drops, as the same call is taken once the
+clock is right), `segments` (at most 2,000: `speaker` `me` or `them`, `start` and `end` in seconds from the
+start, `text` of at most 1,000 characters) and `speech_seconds` (`{ "me", "them" }`; read from the
+segments when it is left out). Anything malformed is 400 with `fields` and files nothing. The body is
+read only after the key is checked, and at most **3 MB** of it: a bigger one is 413 (`"That call is
+too big to send. The limit is 3 MB."`); a body that is not JSON is 400 `"The request body is not
+valid JSON."`.
+
+**Idempotent** on (`treadwell-recorder`, the key's person and `recorder_call_id`) through
+`integration_events` (event id `"<user id>:<recorder_call_id>"`): the same call sent again by the same
+person answers what the first did, with `"duplicate": true`; another person's recorder may use the
+same id. With a **usable intent** (the key's person's, not used yet) the call is filed on the intent's
+contact as an Interaction: `kind` `call` (or `voicemail`), `direction` `out`, `duration_s` from the two
+times, `provider` `treadwell-recorder`, `external_id` `"<user id>:<recorder_call_id>"`, `user` the
+key's person, `summary` `null` (the call summary, #848, writes it), `recording_url` `null`, and
+`transcript` one line per turn, in time order, labelled with first names (`"Avery: ...\nDana: ..."`).
+It counts and closes this week's row as a logged call does, and uses the intent up. When the person
+already logged that call from the after-a-call sheet, the recording joins it instead (see "One Call
+click, one call" above; `result` `interaction_updated`, `outcome` the person's). Without a usable
+intent it lands in the **unmatched calls** (`provider` `treadwell-recorder`, direction `out`, the other
+side labelled `Them`, `from_e164` the number of the intent it named when that intent was the person's
+own, used up or too old), keeping who recorded it and its outcome so it can be attached.
+
+How the call went is decided here from the other side's **opening** (what they said before the
+salesperson first spoke, or their first turn when the salesperson said "Hello?" first; a "voicemail"
+or "not available" said later in a back-and-forth is part of the talk), and a person changes it with
+`PATCH /api/bd/interactions/{id}`:
+- a voicemail greeting in their opening ("leave a message", "after the tone", "voicemail", "mailbox")
+  while they spoke under 45 seconds: **voicemail** when the salesperson spoke after it, else
+  **no_answer**;
+- the network in their opening saying the call did not get through ("not available", "not in
+  service"): **no_answer**;
+- otherwise **answered** (a touch) when the other side spoke 3 seconds or more, else **no_answer** (a
+  call that drops after a "Hello?").
+
+```json
+{ "recorder_call_id": "PC1-2026-11-04-0007", "intent_id": 41, "started_at": "2026-11-04T10:05:09-06:00", "ended_at": "2026-11-04T10:06:44-06:00", "segments": [{ "speaker": "me", "start": 0.5, "end": 3.0, "text": "Hi Dana, it's Avery at Treadwell." }, { "speaker": "them", "start": 3.2, "end": 9.0, "text": "Oh hi Avery. Call me after the 15th." }], "speech_seconds": { "me": 12.0, "them": 31.6 } }
+```
+
+```json
+{ "ok": true, "result": "interaction_created", "duplicate": false, "outcome": "answered", "interaction_id": 1102, "unmatched_call_id": null }
+```
+
+`result`: `interaction_created` | `interaction_updated` (joined to the person's own log) | `unmatched` |
+`ignored` (the intent was a Call click, not used yet, on a contact deleted for good since, #853: the
+call is dropped, with no unknown call and no words kept; the integration event keeps its result, so a
+resend answers the same).
+
+### The call summary (#848; no route)
+
+Claude reads a recorded call's transcript and writes the call's `summary` and its next step. Nothing
+calls a route for it: a worker in the app (`backend/bd/call_summary_worker.py`, started from
+`main.py`'s startup hooks, the rules in `backend/bd/call_summary.py`) picks, one at a time and oldest
+first, every call with `provider` `treadwell-recorder`, a transcript and no `summary` (a person's own
+words on the call are its summary, so it is never asked about), and runs the container's Claude CLI
+through the tool's one Claude runner (no tools, no MCP servers, a scrubbed environment, the transcript
+on stdin as data). The model is `BD_CALL_SUMMARY_MODEL` (default `sonnet`); `BD_CALL_SUMMARY_ENABLED`
+(default on, and only with `BD_ENABLED`) turns the worker off. A call's summary shows within a minute
+or so of its upload.
+
+The reply is strict JSON, and anything else is a failure:
+
+```json
+{ "summary": "Marisa wants the sealer spec sheet.\nShe is busy until mid-month.", "outcome": "answered", "next_step": { "action": "Call Marisa about the sealer", "date": "2026-11-16", "contact_asked_for_date": true, "why": "She asked for a call after the 15th." } }
+```
+
+`summary` is two or three short lines (cut at 600 characters). `outcome` (`answered` | `voicemail` |
+`no_answer`) is only checked against the call's own outcome: a disagreement is logged, and the call's
+outcome never changes (a person changes it with `PATCH /api/bd/interactions/{id}`). `next_step` is
+`null` (nothing is written for the step) or an `action` with a `date` (`YYYY-MM-DD`, Central, worked
+out from the call's Central date; a day before today becomes today; `null` for no day).
+
+What is written, in one transaction:
+- the call's `summary`. The contact page shows it as the call's text, on top of its Transcript toggle;
+- **Option B** for the step. When the contact has no step ahead (no `next_step`, a `next_step_date`
+  that is past, or one a touch already met and cleared, and no `promised_date` ahead), the step
+  becomes the contact's `next_step` and `next_step_date` (and `promised_date` when
+  `contact_asked_for_date`), which This Week ranks on, with a Recommendation `source: "ai"`, `status:
+  "confirmed"`, `decided_by: null`. When a person set a step or a promise that is still ahead, theirs
+  stays and the step is a Recommendation `status: "pending"`: `GET /api/bd/contacts/{id}`'s
+  `pending_recommendation`, shown under the person's step on the contact page and among This Week's
+  next steps waiting to be confirmed, with Use it and Dismiss. A step the AI set itself is not a
+  person's: the contact's next recorded call replaces it. A `promised_date` already past is cleared
+  when the AI sets the step (a no-answer call is not a touch, so nothing else clears it), and never
+  makes the AI's own step count as a person's. Every other `pending` Recommendation on the contact is
+  set to `dismissed`, `decided_by: null`. The Recommendation's `reason` is the reply's `why`, else `"From the
+  recorded call on Wed, Nov 4."`.
+
+On a failure (the CLI errors or times out, no sign-in token, a limit reached, a reply that is not the
+JSON above, or writing the reply fails) nothing is written on the call or the contact: the transcript stays, and the call is tried
+again later, after 2, 10, 30, 60 and 180 minutes, then every 6 hours (`call_summary_runs`, migration
+008). A person's words written while Claude ran win. The logs name the call by id and a failure by its
+kind, and never hold a word of the call or of the reply.
+
+### Deciding a suggested next step (#848)
+
+A pending Recommendation (the call summary's step under a person's step, or the usual rule's after a
+logged call) is decided once, by a person: Use it (confirm) or Dismiss. Both answer the full
+Recommendation (the examples show the fields that change). A suggestion that is no longer `pending` is
+409 `"That suggestion was already decided."`; an unknown one is 404 `"That suggestion does not exist."`.
+
+#### `POST /api/bd/recommendations/{id}/confirm` (salesperson)
+
+Accept as is (`{}`) or with changes. Sets the contact's `next_step` / `next_step_date`; if the customer
+asked for a date, send `"promised": true` to also set `promised_date`. Without it, a promise that went
+with the step being replaced (the same day) or is already past is cleared; any other promise stays.
+`status` is `confirmed` when taken as it is, `changed` when the action or the date was edited. Every
+other suggestion still pending on the contact is set to `dismissed` with `decided_by: null`, so none is
+left to show under the step just chosen. 400 with `fields` for an empty or too long `action` (at most
+500 characters), a `due_date` that is not `YYYY-MM-DD`, or a `promised` that is not a boolean.
+
+```json
+{ "action": "Call about the clean room quote", "due_date": "2027-01-06", "promised": true }
+```
+
+```json
+{
+  "ok": true,
+  "recommendation": { "id": 73, "status": "changed", "due_date": "2027-01-06", "decided_at": "2026-11-04T10:50:00-06:00", "decided_by": { "id": 1, "name": "Avery Quill" } },
+  "contact": { "id": 25, "next_step": "Call about the clean room quote", "next_step_date": "2027-01-06", "promised_date": "2027-01-06" }
+}
+```
+
+#### `POST /api/bd/recommendations/{id}/dismiss` (salesperson)
+
+Sets the suggestion aside. The contact's step stays as it was.
+
+```json
+{ "ok": true, "recommendation": { "id": 74, "status": "dismissed", "decided_at": "2026-11-04T10:52:00-06:00", "decided_by": { "id": 1, "name": "Avery Quill" } } }
+```
+
 ### Not built yet (503 after the role check)
 
 These routes come over from BD as placeholders (#802, Q1, Q32): each checks the caller's access
@@ -1520,29 +2024,6 @@ fallback table. Never fails just because the AI is down: it answers `source: "fa
 
 ```json
 { "ok": true, "recommendation": { "id": 73, "contact_id": 25, "interaction_id": 104, "action": "Call about the clean room quote", "due_date": "2027-01-11", "reason": "Priya said the quote is in their January budget. Call early in January.", "source": "ai", "status": "pending", "created_at": "2026-11-03T12:06:00-06:00", "decided_at": null, "decided_by": null } }
-```
-
-#### `POST /api/bd/recommendations/{id}/confirm` (salesperson; not built yet)
-
-Accept as is (`{}`) or with changes. Sets the contact's `next_step` / `next_step_date`; if the customer
-asked for a date, send `"promised": true` to also set `promised_date`.
-
-```json
-{ "action": "Call about the clean room quote", "due_date": "2027-01-06", "promised": true }
-```
-
-```json
-{
-  "ok": true,
-  "recommendation": { "id": 73, "status": "changed", "due_date": "2027-01-06", "decided_at": "2026-11-04T10:50:00-06:00", "decided_by": { "id": 1, "name": "Avery Quill" } },
-  "contact": { "id": 25, "next_step": "Call about the clean room quote", "next_step_date": "2027-01-06", "promised_date": "2027-01-06" }
-}
-```
-
-#### `POST /api/bd/recommendations/{id}/dismiss` (salesperson; not built yet)
-
-```json
-{ "ok": true, "recommendation": { "id": 74, "status": "dismissed", "decided_at": "2026-11-04T10:52:00-06:00", "decided_by": { "id": 1, "name": "Avery Quill" } } }
 ```
 
 #### `POST /api/bd/interactions/{id}/draft-followup` (salesperson; not built yet)
@@ -1643,7 +2124,8 @@ frequency, touches this year, last live, cadence status, confirmed. Not JSON.
 The one BD route with no sign-in, at this exact path only (`main._AUTH_PUBLIC_PATHS` lists it; nothing
 else under `/api/bd/webhooks/` is public). Body is the provider's own payload (Quo first). Once built,
 the server verifies the signature (a bad one is 401), stores the event once (`integration_events`,
-keyed on provider + event id), matches the number by its last 10 digits, and creates or updates the
+keyed on provider + event id), matches the number (a US one by its last 10 digits, any other country's
+on its whole `phone_e164`, so a UK caller never lands on a US contact sharing those digits), and creates or updates the
 interaction on `(provider, external_id)`. A later transcript or summary event updates the same row.
 Unknown numbers go to the unmatched calls.
 

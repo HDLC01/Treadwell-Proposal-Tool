@@ -1,0 +1,12 @@
+# The Windows Call recorder (#847). Python 3.11 or 3.12, 64-bit Windows.
+# Capture (proven by the Windows test app on 2026-12-01)
+PyAudioWPatch>=0.2.12
+numpy>=1.26
+pycaw>=20240210
+comtypes>=1.4
+psutil>=5.9
+# Words, on this PC
+faster-whisper>=1.1,<2
+# The tray icon
+pystray>=0.19.5
+Pillow>=10.0

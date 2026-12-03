@@ -20,12 +20,12 @@ expected values are worked by hand from the seed, never read back from the page'
     11 Prairie Ridge Builders, Inc.  D. Whitlow 33 (a possible duplicate of Dana) and Rory 22, both Blair's
   Maintenance tab: 17 Kaw Valley Cold Storage, Hal 30 and Nora 31 (Avery's); Nora never followed up, so
     her follow-up is due ("Due now"); Hal's answered call Thu, Aug 20 is its last live talk.
-  Every BD person but Dana needs confirming (the column's default): To confirm 10. One possible
-  duplicate (D. Whitlow). One unknown call, 801, from 913-555-0199, Tue, Nov 3, 4:42 PM. One past import,
-  a practice run on Thu, Oct 1.
+  Every BD person but Dana needs confirming (the column's default). One possible duplicate (D. Whitlow),
+  never shown as a badge, a filter or a card (Hanz, 2026-12-02). One unknown call, 801, from
+  913-555-0199, Tue, Nov 3, 4:42 PM. One past import, a practice run on Thu, Oct 1.
   Avery Quill (salesperson), Casey Moret (assistant), Devon Hale (manager), Emery Stoll (admin).
 
-What it proves, for the ticket: the BD tab's rows (people, owner and "+N", last live talk); a row opens
+What it proves, for the ticket: the BD tab's rows (people, owner and "+N", Last connection); a row opens
 to its people, each linking to their contact page; the Maintenance tab is grouped by company (Q6);
 ?company= opens that account; search by name, phone in any format and email in any case opens the
 account on the right tab with the person highlighted, and says so; the "..." menu and a right-click open
@@ -59,6 +59,19 @@ BD_NAMES = ["Bluestem Logistics", "Cedar Creek Concrete", "Cedar Crest Concrete"
             "Cottonwood Sons Paving Co.", "Osage Plains Brewing", "Prairie Ridge Builders LLC",
             "Prairie Ridge Builders, Inc."]
 CSV = "Company,Name,Email\nTallgrass Dental,Rae Lindgren,rae.lindgren@tallgrass.example.com\n"
+
+
+# The Call recorder's call on Dana (21), by SQL as the recorder would file it: the call with its words,
+# the Call click it used up, its summary bookkeeping and a suggestion from it. Made-up words only.
+RECORDED_CALL = (
+    "with i as (insert into interactions (contact_id, kind, direction, outcome, occurred_at, duration_s, summary,"
+    " transcript, provider, external_id, user_id) values (21, 'call', 'out', 'answered', '2026-11-03 15:00:00+00',"
+    " 240, 'Made-up summary.', 'Avery: hello. Dana: hi.', 'treadwell-recorder', '1:rc-853', 1) returning id),"
+    " ci as (insert into call_intents (user_id, contact_id, phone, created_at, used_at, recorder_call_id,"
+    " interaction_id) select 1, 21, '913-555-0101', '2026-11-03 14:59:00+00', '2026-11-03 15:05:00+00', 'rc-853',"
+    " id from i), cs as (insert into call_summary_runs (interaction_id, attempts, done_at) select id, 1, bd_now()"
+    " from i) insert into ai_recommendations (contact_id, interaction_id, action, due_date, reason, source)"
+    " select 21, id, 'Send the made-up price', '2026-11-09', 'Asked on the call.', 'ai' from i")
 
 
 @pytest.fixture(scope="module")
@@ -120,7 +133,7 @@ def search(pg, words):
 
 
 # ── the BD tab ────────────────────────────────────────────────────────────────────────────────────
-def test_the_bd_tab_lists_each_account_with_its_people_owner_and_last_live_talk(page_as, expect):
+def test_the_bd_tab_lists_each_account_with_its_people_owner_and_last_connection(page_as, expect):
     _, pg = page_as("/bd/contacts.html", CASEY)
     expect(accounts(pg)).to_have_count(8)
     assert names(pg) == BD_NAMES
@@ -128,8 +141,8 @@ def test_the_bd_tab_lists_each_account_with_its_people_owner_and_last_live_talk(
     expect(pg.locator("#ct-tab-bd")).to_have_text(re.compile(r"BD accounts\s*8"))
     expect(pg.locator("#ct-tab-maintenance")).to_have_text(re.compile(r"Maintenance\s*1"))
     assert cells(acct(pg, 16)) == ["3 people", "Avery Quill +1", "Never"]
-    assert cells(acct(pg, 10)) == ["1 person", "Avery Quill", "Tue, Oct 20"]
-    assert cells(acct(pg, 12)) == ["1 person", "Avery Quill", "Mon, Jun 15"]
+    assert cells(acct(pg, 10)) == ["1 person", "Avery Quill", "Oct 20, 2026"]
+    assert cells(acct(pg, 12)) == ["1 person", "Avery Quill", "Jun 15, 2026"]
     assert cells(acct(pg, 11)) == ["2 people", "Blair Fenn", "Never"]
     assert cells(acct(pg, 18)) == ["1 person", "No owner", "Never"]
     assert pg.locator("#ct-list .ct-person").count() == 0, "every account starts shut"
@@ -147,7 +160,8 @@ def test_an_account_opens_to_its_people_and_a_name_opens_the_contact(page_as, ex
     expect(sam.locator(".ct-p-phone a")).to_have_attribute("href", "tel:+19135550108")
     expect(sam.locator(".ct-p-phone")).to_have_text("913-555-0108")
     expect(sam.locator(".ct-p-email a")).to_have_attribute("href", "mailto:sam.achebe@bluestem.example.com")
-    expect(sam.locator(".ct-p-status")).to_have_text("Needs confirming")
+    expect(sam.locator(".ct-p-status")).to_have_text("")          # no "Needs confirming" on the list
+    expect(row.locator(".ct-flags")).not_to_contain_text("to confirm")
     expect(row.locator('.ct-person[data-contact="27"] .ct-p-status')).to_contain_text("Monthly until Dec 31")
     expect(row.locator(".ct-people-foot")).to_contain_text("3 people at Bluestem Logistics")
     expect(row.get_by_role("link", name="Add someone here")).to_have_attribute("href", "/bd/add.html?company=16")
@@ -170,14 +184,14 @@ def test_the_maintenance_tab_lists_companies_with_their_people(page_as, expect):
     expect(pg.locator("#ct-tab-maintenance")).to_have_attribute("aria-selected", "true")
     expect(accounts(pg)).to_have_count(1)
     assert names(pg) == ["Kaw Valley Cold Storage"]
-    assert cells(acct(pg, 17)) == ["2 people", "Avery Quill", "Thu, Aug 20"]
+    assert cells(acct(pg, 17)) == ["2 people", "Avery Quill", "Aug 20, 2026"]
     expect(acct(pg, 17).locator(".ct-flags")).to_contain_text("Due now")
     acct(pg, 17).locator(".ct-acct-toggle").click()
     assert opened_people(acct(pg, 17)) == ["Hal Brecken", "Nora Lindqvist"]
     expect(acct(pg, 17).locator('.ct-person[data-contact="31"] .ct-p-status')).to_contain_text("Due now")
-    # Hal: not due (next on Dec 18), and, like everyone the seed did not confirm, "Needs confirming",
-    # which outranks the plain "Maintenance" pill (BD's one status pill)
-    assert acct(pg, 17).locator('.ct-person[data-contact="30"] .ct-p-status').inner_text().strip() == "Needs confirming"
+    # Hal: not due (next on Dec 18). The list shows no "Needs confirming" (Hanz, 2026-12-02), so his
+    # one status pill is the plain "Maintenance"
+    assert acct(pg, 17).locator('.ct-person[data-contact="30"] .ct-p-status').inner_text().strip() == "Maintenance"
     assert "tab=maintenance" in pg.url
     # arrow keys move between the tabs
     pg.locator("#ct-tab-maintenance").press("ArrowLeft")
@@ -188,7 +202,10 @@ def test_the_maintenance_tab_lists_companies_with_their_people(page_as, expect):
 def test_a_company_link_opens_that_account(page_as, expect):
     _, pg = page_as("/bd/contacts.html?company=11", EMERY, wait='.ct-acct.is-open[data-acct="11"]')
     assert opened_people(acct(pg, 11)) == ["D. Whitlow", "Rory Sandell"]
-    expect(acct(pg, 11).locator('.ct-person[data-contact="33"] .ct-p-status')).to_have_text("Possible duplicate")
+    # D. Whitlow is flagged a possible duplicate: no pill for it, and no "possible duplicate" chip on the
+    # row (Hanz, 2026-12-02); she is no key account, so she has no status pill at all.
+    expect(acct(pg, 11).locator('.ct-person[data-contact="33"] .ct-p-status')).to_have_text("")
+    expect(acct(pg, 11).locator(".ct-flags")).to_have_count(0)
     assert pg.locator("#ct-list .ct-acct.is-open").count() == 1
     _, pg = page_as("/bd/contacts.html?company=17", EMERY, wait='.ct-acct.is-open[data-acct="17"]')
     expect(pg.locator("#ct-tab-maintenance")).to_have_attribute("aria-selected", "true")
@@ -295,8 +312,109 @@ def test_the_menu_opens_from_the_button_by_keyboard_and_from_a_right_click(page_
     expect(more).to_be_focused()
     pg.get_by_role("tab", name=re.compile("Maintenance")).click()
     acct(pg, 17).locator("[data-more]").click()
-    assert menu_acts(pg) == ["to-bd"]
-    expect(pg.locator(".menu .menu-item")).to_have_text("Move back to BD")
+    # Avery owns Kaw Valley Cold Storage: its Start week (#866) is hers to set, before the move
+    assert menu_acts(pg) == ["start-week", "to-bd"]
+    expect(pg.locator(".menu .menu-item")).to_have_text(["Set first follow-up week", "Move back to BD"])
+
+
+# ── delete for good (#853) ────────────────────────────────────────────────────────────────────────
+def trash(pg, cid):
+    return pg.locator('#ct-list .ct-person[data-contact="%d"] .ct-p-who .ct-p-del' % cid)
+
+
+@pytest.mark.parametrize("who,shown", [
+    (AVERY, [27]),                    # a salesperson: her own person only (Lena), not Devon's Ines or Blair's Sam
+    (EMERY, [27, 28, 29]),            # an admin: everyone
+    (FRANKIE, [27, 28, 29]),          # the super admin: everyone
+    (CASEY, []),                      # the assistant: nobody
+    (DEVON, []),                      # the manager: nobody, not even Ines, whom he owns
+], ids=["salesperson", "admin", "super admin", "assistant", "manager"])
+def test_the_trash_icon_sits_beside_the_name_for_the_owner_and_the_admins_only(page_as, expect, who, shown):
+    _, pg = page_as("/bd/contacts.html", who)
+    acct(pg, 16).locator(".ct-acct-toggle").click()
+    expect(acct(pg, 16).locator(".ct-person")).to_have_count(3)
+    for cid, name in ((29, "Ines Varga"), (27, "Lena Ortiz"), (28, "Sam Achebe")):
+        if cid in shown:
+            expect(trash(pg, cid)).to_have_count(1)
+            expect(trash(pg, cid)).to_have_attribute("aria-label", "Delete %s for good" % name)
+            # beside the name: in the name's own cell, just after it, on the same line
+            nb = pg.locator('.ct-person[data-contact="%d"] .ct-p-name' % cid).bounding_box()
+            tb = trash(pg, cid).bounding_box()
+            assert tb["x"] >= nb["x"] + nb["width"] - 1 and tb["y"] < nb["y"] + nb["height"] and \
+                tb["y"] + tb["height"] > nb["y"], (nb, tb)
+        else:
+            expect(trash(pg, cid)).to_have_count(0)
+    if not shown:
+        expect(pg.locator(".ct-p-del")).to_have_count(0)
+
+
+def test_delete_asks_first_cancel_keeps_them_and_delete_takes_them_off_everywhere(env, page_as, expect):
+    """Dana (21) with a recorded call, her open follow-up 302 on Avery's list and the pending suggestion 401;
+    D. Whitlow (33) is flagged as her duplicate. Avery owns her."""
+    _base, url, _b = env
+    run_sql(url, RECORDED_CALL)
+    _, pg = page_as("/bd/contacts.html?company=10", AVERY)
+    row = acct(pg, 10)
+    expect(row.locator(".ct-person")).to_have_count(1)
+    trash(pg, 21).click()
+    dlg = pg.locator(".dialog.is-open")
+    expect(dlg.locator(".dialog-title")).to_have_text("Delete Dana Whitlow for good?")
+    expect(dlg.locator(".dialog-text")).to_have_text(
+        "Their calls, notes and call transcripts are erased too. This can't be undone.")
+    expect(dlg.get_by_role("button", name="Delete for good")).to_be_visible()
+    dlg.get_by_role("button", name="Cancel").click()
+    expect(pg.locator(".dialog")).to_have_count(0)
+    expect(row.locator('.ct-person[data-contact="21"]')).to_have_count(1)
+    expect(trash(pg, 21)).to_be_focused()
+    assert api(pg, "/api/bd/contacts/21")["contact"]["name"] == "Dana Whitlow", "Cancel changes nothing"
+    assert run_sql(url, "select count(*) as n from interactions where contact_id = 21") == [{"n": 3}]
+
+    trash(pg, 21).click()
+    pg.locator(".dialog.is-open").get_by_role("button", name="Delete for good").click()
+    # Off the row at once: she was the only one there, so the account leaves the BD tab.
+    expect(acct(pg, 10)).to_have_count(0)
+    expect(accounts(pg)).to_have_count(7)
+    expect(toasts(pg)).to_contain_text("Dana Whitlow was deleted for good.")
+    assert run_sql(url, "select (select count(*) from contacts where id = 21) + (select count(*) from interactions"
+                        " where contact_id = 21) + (select count(*) from tasks where contact_id = 21)"
+                        " + (select count(*) from ai_recommendations where contact_id = 21)"
+                        " + (select count(*) from call_intents where contact_id = 21) as n") == [{"n": 0}]
+    assert run_sql(url, "select count(*) as n from companies where id = 10") == [{"n": 1}], "the company stays"
+    assert run_sql(url, "select detail from events where kind = 'contact_deleted'") == \
+        [{"detail": "Avery Quill deleted Dana Whitlow (Prairie Ridge Builders LLC) on Nov 4, 2026"}]
+
+    # A reload shows her nowhere: Contacts, its search, the duplicates, This Week, the company.
+    pg.reload()
+    accounts(pg).first.wait_for()
+    assert "Prairie Ridge Builders LLC" not in names(pg)
+    search(pg, "Whitlow")
+    expect(pg.locator("#ct-list .ct-person.is-match")).to_have_count(1)        # D. Whitlow, not Dana
+    expect(pg.locator('#ct-list .ct-person[data-contact="21"]')).to_have_count(0)
+    expect(pg.locator("#ct-list")).not_to_contain_text("Dana Whitlow")
+    assert api(pg, "/api/bd/companies/10")["contacts"] == []
+    assert api(pg, "/api/bd/contacts?duplicates=true")["total"] == 0
+    _, week = page_as("/bd/", AVERY, wait="#summary .wk-progress-in")
+    week.wait_for_function("() => !document.querySelector('#main .skeleton')", timeout=15000)
+    expect(week.locator("#main")).not_to_contain_text("Dana Whitlow")
+    expect(week.locator("#main")).to_contain_text("Hal Brecken")
+    # Her duplicate flag went with Dana. The two likely account pairs stay on BD Admin (the Duplicates card
+    # left Contacts on 2026-12-02); the empty Prairie Ridge Builders LLC still pairs with the Inc., whose
+    # people are left (#811's rule).
+    _, admin = page_as("/bd/admin.html", CASEY, wait="#ad-dupes")
+    expect(admin.locator("#ad-dupes .ad-pair")).to_have_count(2)
+    expect(admin.locator("#main")).not_to_contain_text("Dana Whitlow")
+
+
+def test_a_failed_delete_keeps_the_person_and_says_why(page_as, expect):
+    """The server refuses (here: Blair took Lena over meanwhile, so she is not Avery's to delete any more)."""
+    p, pg = page_as("/bd/contacts.html?company=16", AVERY)
+    pg.evaluate("() => BDApi.patch('/api/bd/contacts/27', {owner_id: 2})")
+    trash(pg, 27).click()
+    pg.locator(".dialog.is-open").get_by_role("button", name="Delete for good").click()
+    expect(toasts(pg)).to_contain_text("You can delete only your own contacts.")
+    expect(acct(pg, 16).locator('.ct-person[data-contact="27"]')).to_have_count(1)
+    assert api(pg, "/api/bd/contacts/27")["contact"]["name"] == "Lena Ortiz"
+    p.errors.clear()                 # the refused DELETE is the console's one 403, on purpose
 
 
 def test_make_maintenance_account_then_undo(page_as, expect):
@@ -433,6 +551,23 @@ def test_a_manager_moves_a_company_back_to_bd(page_as, expect):
     expect(pg.locator("#ct-tab-bd")).to_have_text(re.compile(r"BD accounts\s*9"))
 
 
+def test_a_due_follow_up_is_said_to_come_up_on_a_friday_list(page_as, expect):
+    """Hanz, 2026-12-02 (#859): Bluestem Logistics made a maintenance account. Sam Achebe (Blair's) was
+    never followed up, so he is due; Lena's email was Oct 28, and Ines is the manager's, who has no
+    weekly list. Nothing is pinned to this week any more: the page says his follow-up will come up on
+    a Friday list."""
+    _, pg = page_as("/bd/contacts.html", AVERY)
+    acct(pg, 16).locator("[data-more]").click()
+    pg.locator('.menu [data-act="to-maintenance"]').click()
+    pg.locator(".dialog.is-open").get_by_role("button", name="Make maintenance account").click()
+    said = "Bluestem Logistics is a maintenance account. 1 follow-up is due and will come up on a Friday list."
+    expect(toasts(pg)).to_contain_text(said)
+    expect(pg.locator("#ct-moved")).to_contain_text(said)
+    expect(pg.locator("#bd-live")).to_have_text(said + " Undo is available.")
+    expect(toasts(pg)).not_to_contain_text("pinned")
+    expect(pg.locator("#ct-moved")).not_to_contain_text("pinned")
+
+
 def test_move_back_to_bd_says_which_follow_up_came_off_and_undo_puts_it_back(page_as, expect):
     """Q3 both ways. Kaw Valley Cold Storage back to BD: Hal's open maintenance follow-up 301 on Avery's
     list comes off (snoozed), and the toast calls it a maintenance follow-up, not a BD call. Undo puts
@@ -456,11 +591,13 @@ def test_move_back_to_bd_says_which_follow_up_came_off_and_undo_puts_it_back(pag
 
 
 def test_the_whole_move_works_from_the_keyboard(page_as, expect):
-    """Tab to the row's "..." button, Enter opens the menu on its item, Enter asks, Escape cancels and
-    puts focus back on the row's button; then Space, Enter and Enter make the move."""
+    """Tab to the row's "..." button (past its star, #860), Enter opens the menu on its item, Enter asks,
+    Escape cancels and puts focus back on the row's button; then Space, Enter and Enter make the move."""
     p, pg = page_as("/bd/contacts.html", EMERY)
     more = acct(pg, 14).locator("[data-more]")
     acct(pg, 14).locator(".ct-acct-toggle").focus()
+    pg.keyboard.press("Tab")
+    expect(acct(pg, 14).locator('[data-act="star"]')).to_be_focused()
     pg.keyboard.press("Tab")
     expect(more).to_be_focused()
     pg.keyboard.press("Enter")
@@ -482,6 +619,81 @@ def test_the_whole_move_works_from_the_keyboard(page_as, expect):
     expect(toasts(pg)).to_contain_text("Cedar Creek Concrete is a maintenance account.")
     expect(pg.locator("#ct-tab-maintenance")).to_have_text(re.compile(r"Maintenance\s*2"))
     expect(acct(pg, 14)).to_have_count(0)
+
+
+# ── the start week (#866) ─────────────────────────────────────────────────────────────────────────
+START_FLAG = ".ct-flags .ct-start"
+
+
+def start_week_box(pg):
+    return pg.locator(".dialog.is-open")
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_the_owner_sets_the_first_follow_up_week_and_the_row_says_so(page_as, expect, viewport):
+    """Avery sets Kaw Valley Cold Storage's start week by a Wednesday, Dec 16: the server keeps its
+    Monday, Dec 14. Until then nobody there is due, so "Due now" goes and Hal's open follow-up 301 comes
+    off this week's list; the row says "First follow-up: week of Dec 14"; so does Nora's contact page."""
+    _, pg = page_as("/bd/contacts.html?tab=maintenance", AVERY, viewport)
+    expect(acct(pg, 17).locator(".ct-flags")).to_contain_text("Due now")
+    expect(acct(pg, 17).locator(START_FLAG)).to_have_count(0)
+    acct(pg, 17).locator("[data-more]").click()
+    pg.locator('.menu [data-act="start-week"]').click()
+    box = start_week_box(pg)
+    expect(box.locator(".dialog-title")).to_have_text("First follow-up for Kaw Valley Cold Storage")
+    expect(box.locator("#ct-sw-date")).to_be_focused()
+    expect(box.locator("#ct-sw-date")).to_have_value("2026-11-09")          # next Monday to start from
+    expect(box.get_by_role("button", name="Clear start week")).to_have_count(0)
+    assert sideways(pg) <= 1
+    box.locator("#ct-sw-date").fill("2026-12-16")
+    box.get_by_role("button", name="Save").click()
+    said = "Kaw Valley Cold Storage's first follow-up comes up the week of Dec 14. 1 follow-up came off the list."
+    expect(toasts(pg)).to_contain_text(said)
+    expect(pg.locator("#bd-live")).to_have_text(said)
+    expect(acct(pg, 17).locator(START_FLAG)).to_have_text("First follow-up: week of Dec 14")
+    expect(acct(pg, 17).locator(".ct-flags")).not_to_contain_text("Due now")
+    expect(acct(pg, 17).locator(".ct-acct-toggle")).to_be_focused()
+    week = api(pg, "/api/bd/week?owner=1")["week"]
+    assert [t["status"] for t in week["tasks"] if t["id"] == 301] == ["snoozed"]
+    assert sideways(pg) <= 1
+    _, nora = page_as("/bd/contact.html?id=31", AVERY, viewport, wait="#cd-cadence")
+    expect(nora.locator("#cd-cadence p.cd-cad-line")).to_have_text("First follow-up: week of Dec 14.")
+
+
+def test_clearing_the_start_week_brings_due_now_back_and_cancel_changes_nothing(env, page_as, expect):
+    run_sql(env[1], "update companies set start_week = '2026-12-07' where id = 17")
+    _, pg = page_as("/bd/contacts.html?tab=maintenance", EMERY)
+    expect(acct(pg, 17).locator(START_FLAG)).to_have_text("First follow-up: week of Dec 7")
+    acct(pg, 17).locator("[data-more]").click()
+    expect(pg.locator('.menu [data-act="start-week"]')).to_have_text("Change first follow-up week")
+    pg.locator('.menu [data-act="start-week"]').click()
+    box = start_week_box(pg)
+    expect(box.locator("#ct-sw-date")).to_have_value("2026-12-07")
+    box.get_by_role("button", name="Cancel").click()
+    expect(box).to_have_count(0)
+    expect(acct(pg, 17).locator("[data-more]")).to_be_focused()
+    assert run_sql(env[1], "select start_week::text as w from companies where id = 17") == [{"w": "2026-12-07"}]
+    acct(pg, 17).locator("[data-more]").click()
+    pg.locator('.menu [data-act="start-week"]').click()
+    start_week_box(pg).get_by_role("button", name="Clear start week").click()
+    expect(toasts(pg)).to_contain_text("Kaw Valley Cold Storage has no start week now. Its follow-ups come due as usual.")
+    expect(acct(pg, 17).locator(START_FLAG)).to_have_count(0)
+    expect(acct(pg, 17).locator(".ct-flags")).to_contain_text("Due now")
+
+
+def test_a_start_week_that_has_come_shows_nothing(env, page_as, expect):
+    run_sql(env[1], "update companies set start_week = '2026-11-02' where id = 17")
+    _, pg = page_as("/bd/contacts.html?tab=maintenance", AVERY)
+    expect(acct(pg, 17).locator(".ct-flags")).to_contain_text("Due now")
+    expect(acct(pg, 17).locator(START_FLAG)).to_have_count(0)
+
+
+@pytest.mark.parametrize("who, acts", [(EMERY, ["start-week", "to-bd"]), (FRANKIE, ["start-week", "to-bd"]),
+                                       (DEVON, ["to-bd"])], ids=["admin", "super admin", "manager"])
+def test_only_the_owner_and_the_bd_admins_get_the_start_week_item(page_as, who, acts):
+    _, pg = page_as("/bd/contacts.html?tab=maintenance", who)
+    acct(pg, 17).locator("[data-more]").click()
+    assert menu_acts(pg) == acts
 
 
 def test_the_assistant_has_no_menu_and_a_right_click_is_the_browsers(page_as, expect):
@@ -549,24 +761,29 @@ def test_the_import_menu_lists_upload_and_past_imports(page_as, expect):
     expect(pg.locator(".menu")).to_have_count(0)
 
 
-def test_to_tidy_counts_and_its_cards_filter_the_list(page_as, expect):
-    """Duplicates counts D. Whitlow (a flagged person, #810) and the seed's two likely account pairs
-    (#811: Cottonwood, Prairie Ridge): 3. Its filter lists both accounts of each pair with D. Whitlow's."""
-    _, pg = page_as("/bd/contacts.html", CASEY)
+def test_to_tidy_has_only_the_unknown_calls_card(page_as, expect):
+    """No To confirm card (#855) and no Duplicates card (Hanz, 2026-12-02): this replaces #811's test of
+    the Duplicates card and the "Same account?" notes it opened. The Needs confirming filter stays."""
+    p, pg = page_as("/bd/contacts.html", CASEY)
     expect(pg.locator("#ct-tidy")).to_be_visible()
-    expect(pg.locator('[data-tidy="dupes"] .ct-tidy-n')).to_have_text("3")
-    expect(pg.locator('[data-tidy="confirm"] .ct-tidy-n')).to_have_text("10")
+    expect(pg.locator("[data-tidy]")).to_have_count(1)
     expect(pg.locator('[data-tidy="unknown"] .ct-tidy-n')).to_have_text("1")
-    pg.locator('[data-tidy="dupes"]').click()
-    expect(pg.locator('[data-tidy="dupes"]')).to_have_attribute("aria-pressed", "true")
-    expect(pg.locator('#ct-chips [data-chip="dupes"]')).to_have_attribute("aria-pressed", "true")
-    expect(pg.locator("#ct-dupes .ct-pair")).to_have_count(2)
-    assert names(pg) == ["Cottonwood & Sons Paving", "Cottonwood Sons Paving Co.", "Prairie Ridge Builders LLC",
-                         "Prairie Ridge Builders, Inc."]
-    pg.locator('[data-tidy="dupes"]').click()                       # pressed again: lets go
-    expect(accounts(pg)).to_have_count(8)
-    pg.locator('[data-tidy="confirm"]').click()
+    assert pg.locator("#ct-dupes").count() == 0
+    assert not any("/api/bd/contacts/accounts/duplicates" in r for r in p.requests), p.requests
+    pg.locator('#ct-chips [data-chip="confirm"]').click()          # the filter still finds them
     expect(accounts(pg)).to_have_count(7)                          # every BD account but Dana's
+
+
+@pytest.mark.parametrize("email", [CASEY, EMERY, FRANKIE], ids=["assistant", "admin", "super_admin"])
+def test_the_old_possible_duplicates_link_is_the_whole_list(page_as, expect, email):
+    """?filter=dupes opened #811's likely duplicate accounts; the view is gone (2026-12-02), so the link
+    shows every BD account under All, with no "Same account?" note and no request for the pairs."""
+    p, pg = page_as("/bd/contacts.html?filter=dupes", email)
+    expect(accounts(pg)).to_have_count(8)
+    expect(pg.locator('#ct-chips [data-chip="all"]')).to_have_attribute("aria-pressed", "true")
+    assert pg.locator("#ct-chips [data-chip=\"dupes\"]").count() == 0
+    assert pg.get_by_text("Same account?").count() == 0
+    assert not any("/api/bd/contacts/accounts/duplicates" in r for r in p.requests), p.requests
 
 
 def test_the_unknown_call_card_opens_its_calls_with_attach_and_dismiss(page_as, expect):
@@ -585,7 +802,10 @@ def test_the_unknown_call_card_opens_its_calls_with_attach_and_dismiss(page_as, 
     expect(dlg).to_contain_text("The call from 913-555-0199 on Tue, Nov 3, 4:42 PM leaves this list for good.")
     dlg.get_by_role("button", name="Dismiss call").click()
     expect(toasts(pg)).to_contain_text("Call dismissed.")
-    expect(pg.locator('[data-tidy="unknown"] .ct-tidy-n')).to_have_text("0")
+    # The unknown calls are To tidy's one card since the Duplicates card went (2026-12-02): with none
+    # left there is nothing to tidy, and focus goes to the section's heading.
+    expect(pg.locator("#ct-tidy-cards")).to_have_text("Nothing to tidy. Nice.")
+    expect(pg.locator("#ct-tidy-h")).to_be_focused()
     items = api(pg, "/api/bd/admin/unmatched-calls?status=all")["items"]
     assert [(c["id"], c["status"]) for c in items] == [(801, "dismissed")]
 
@@ -625,10 +845,10 @@ def test_a_person_carries_one_cadence_pill_and_only_when_it_says_something(page_
     statuses = {int(pid): " ".join(t.split()) for pid, t in zip(
         acct(pg, 16).locator(".ct-person").evaluate_all("els => els.map(e => e.dataset.contact)"),
         acct(pg, 16).locator(".ct-p-status").all_inner_texts())}
-    assert statuses == {29: "Needs confirming", 27: "Needs confirming Monthly until Dec 31", 28: "Needs confirming"}
+    assert statuses == {29: "", 27: "Key account Monthly until Dec 31", 28: ""}
     _, pg = page_as("/bd/contacts.html?company=17", CASEY, wait='.ct-acct.is-open[data-acct="17"]')
     statuses = [" ".join(t.split()) for t in acct(pg, 17).locator(".ct-p-status").all_inner_texts()]
-    assert statuses == ["Needs confirming", "Needs confirming Due now"]
+    assert statuses == ["Maintenance", "Maintenance Due now"]
 
 
 def test_a_cadence_change_on_the_contact_shows_on_its_row(page_as, expect):
@@ -639,11 +859,12 @@ def test_a_cadence_change_on_the_contact_shows_on_its_row(page_as, expect):
     pg.evaluate("""() => BDApi.post("/api/bd/contacts/31/interactions", { kind: "email", summary: "Sent the price sheet." })""")
     pg.goto(pg.url.split("/bd/")[0] + "/bd/contacts.html?company=16")
     acct(pg, 16).locator(".ct-person").first.wait_for(timeout=15000)
-    expect(acct(pg, 16).locator('.ct-person[data-contact="27"] .ct-p-status')).to_have_text("Needs confirming")
+    expect(acct(pg, 16).locator('.ct-person[data-contact="27"] .ct-p-status')).to_have_text("Key account")
     pg.goto(pg.url.split("/bd/")[0] + "/bd/contacts.html?company=17")
     acct(pg, 17).locator(".ct-person").first.wait_for(timeout=15000)
-    expect(acct(pg, 17).locator('.ct-person[data-contact="31"] .ct-p-status')).to_have_text("Needs confirming")
-    expect(acct(pg, 17).locator(".ct-flags")).not_to_contain_text("Due now")
+    expect(acct(pg, 17).locator('.ct-person[data-contact="31"] .ct-p-status')).to_have_text("Maintenance")
+    # Nothing left to flag at that company (no "to confirm" either, since 2026-12-02): no flags at all
+    expect(acct(pg, 17).locator(".ct-flags")).to_have_count(0)
 
 
 # ── Add a contact (the second half of BD's test_e2e_contacts) ─────────────────────────────────────
@@ -683,6 +904,10 @@ def test_the_assistant_adds_someone_new_at_a_company_with_people(page_as, expect
     pg.fill("#add-phone", "913-555-0182")
     expect(pg.locator("#add-city")).to_have_value("Lenexa")       # the company's city
     expect(pg.locator("#add-pills")).to_contain_text("Owner Avery Quill")
+    # The Needs confirming switch starts on, but the summary wears no "Needs confirming" pill (Hanz,
+    # 2026-12-02): the switch's own label says it.
+    expect(pg.locator("#add-confirm")).to_have_attribute("aria-checked", "true")
+    expect(pg.locator("#add-pills")).not_to_contain_text("Needs confirming")
     pg.click("#add-submit")
     expect(toasts(pg)).to_contain_text("Mia Thornton added.")
     assert added(pg, "Mia")["duplicate_of"] is None, "Yes, someone new clears a same-company flag for the assistant"
@@ -693,15 +918,65 @@ def test_the_assistant_adds_someone_new_at_a_company_with_people(page_as, expect
     expect(dupe).to_contain_text("Mia Thornton")
 
 
-def test_maybe_keeps_the_flag_for_friday(page_as, expect):
+def test_maybe_keeps_the_flag(page_as, expect):
+    """Maybe keeps the server's flag (the contact page's notice shows it). Add contact shows no "Possible
+    duplicate" pill for it any more (Hanz, 2026-12-02)."""
     _, pg = open_add(page_as, CASEY)
     pick_bluestem(pg, expect)
     pg.click('#add-dupe [data-dup="same"]')
-    expect(pg.locator("#add-pills")).to_contain_text("Possible duplicate")
+    expect(pg.locator('#add-dupe [data-dup="same"]')).to_have_attribute("aria-checked", "true")
+    expect(pg.locator("#add-pills")).not_to_contain_text("Possible duplicate")
     pg.fill("#add-name", "Mia Thornton")
     pg.click("#add-submit")
     expect(toasts(pg)).to_contain_text("Mia Thornton added.")
     assert added(pg, "Mia")["duplicate_of"] is not None
+
+
+def test_a_number_from_another_country_saves_with_its_country_code(page_as, expect):
+    """Hanz, 2026-12-01: "+ country code". The number without its + is still turned away."""
+    _, pg = open_add(page_as, CASEY)
+    pg.fill("#add-company", "Brightwater Cider House")
+    pg.fill("#add-name", "Thaddeus Calloway")
+    pg.fill("#add-phone", "020 7946 0958")
+    pg.locator("#add-email").focus()
+    expect(pg.locator("#add-phone-err")).to_contain_text("pick the number's country")
+    pg.fill("#add-phone", "+44 20 7946 0958")
+    pg.locator("#add-email").focus()
+    expect(pg.locator("#add-phone-err")).to_have_text("")
+    pg.click("#add-submit")
+    expect(toasts(pg)).to_contain_text("Thaddeus Calloway added.")
+    assert added(pg, "Thaddeus")["phone_e164"] == "+442079460958"
+
+
+def test_a_picked_country_turns_a_local_number_into_its_international_one(page_as, expect):
+    """Hanz, 2026-12-01: pick the country, type the number the local way."""
+    _, pg = open_add(page_as, CASEY)
+    expect(pg.locator("#add-phone-cc")).to_have_value("US")         # the default, as before
+    pg.fill("#add-company", "Brightwater Cider House")
+    pg.fill("#add-name", "Odile Fairbanks")
+    pg.select_option("#add-phone-cc", "GB")
+    pg.fill("#add-phone", "020 7946 0958")
+    pg.locator("#add-email").focus()
+    expect(pg.locator("#add-phone-err")).to_have_text("")
+    pg.click("#add-submit")
+    expect(toasts(pg)).to_contain_text("Odile Fairbanks added.")
+    c = added(pg, "Odile")
+    assert (c["phone"], c["phone_e164"]) == ("+44 20 7946 0958", "+442079460958")
+
+
+def test_a_plus_one_number_keeps_a_picked_plus_one_country(page_as, expect):
+    _, pg = open_add(page_as, CASEY)
+    pg.select_option("#add-phone-cc", "CA")
+    pg.fill("#add-phone", "+1 613 555 0142")
+    pg.locator("#add-email").focus()
+    expect(pg.locator("#add-phone-cc")).to_have_value("CA")
+
+
+def test_typing_a_plus_number_shows_its_country(page_as, expect):
+    _, pg = open_add(page_as, CASEY)
+    pg.fill("#add-phone", "+44 20 7946 0958")
+    pg.locator("#add-email").focus()
+    expect(pg.locator("#add-phone-cc")).to_have_value("GB")
 
 
 def test_a_known_phone_keeps_the_flag_whatever_the_choice(page_as, expect):
@@ -740,7 +1015,8 @@ def test_a_bad_phone_is_caught_and_nothing_is_saved(page_as, expect):
     _, pg = open_add(page_as, CASEY)
     pg.fill("#add-phone", "555-01")
     pg.locator("#add-email").focus()
-    expect(pg.locator("#add-phone-err")).to_have_text("Enter a 10-digit phone number")
+    expect(pg.locator("#add-phone-err")).to_have_text(
+        "Enter a 10-digit US number, like 816-555-0142, or pick the number's country")
     pg.fill("#add-company", "Brightwater Cider House")
     pg.fill("#add-name", "Test Person")
     pg.click("#add-submit")
@@ -884,14 +1160,14 @@ def test_a_created_maintenance_contact_keeps_the_number_typed(page_as, expect):
 # ── each role ─────────────────────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("email, chips, sorts, add, imp, tidy", [
     (AVERY, ["all", "mine"], ["name", "people"], True, True, False),
-    (CASEY, ["all", "mine", "confirm", "never", "dupes"], ["name", "people", "last"], True, True, True),
+    (CASEY, ["all", "mine", "confirm", "never"], ["name", "people", "last"], True, True, True),
     (DEVON, ["all", "mine", "confirm", "never"], ["name", "people", "last"], False, False, False),
-    (EMERY, ["all", "mine", "confirm", "never", "dupes"], ["name", "people", "last"], True, True, True),
-    (FRANKIE, ["all", "mine", "confirm", "never", "dupes"], ["name", "people", "last"], True, True, True),
+    (EMERY, ["all", "mine", "confirm", "never"], ["name", "people", "last"], True, True, True),
+    (FRANKIE, ["all", "mine", "confirm", "never"], ["name", "people", "last"], True, True, True),
 ], ids=["salesperson", "assistant", "manager", "admin", "super_admin"])
 def test_each_role_gets_its_chips_sorts_and_buttons(page_as, expect, email, chips, sorts, add, imp, tidy):
     """BD's rules, read from can: a salesperson working their own list gets All and Mine and no "Last
-    live talk" sort (BD's no-overdue-pile rule); Possible duplicates for whoever clears one."""
+    live talk" sort (BD's no-overdue-pile rule). No Possible duplicates chip for anyone (2026-12-02)."""
     _, pg = page_as("/bd/contacts.html", email)
     assert pg.locator("#ct-chips [data-chip]").evaluate_all("els => els.map(e => e.dataset.chip)") == chips
     assert pg.locator("#ct-sort option").evaluate_all("els => els.map(e => e.value)") == sorts
@@ -1169,3 +1445,93 @@ def test_at_1280_many_pages_fit_one_line_in_dejavu_sans(env, page_as, expect):
     ys = nav.locator(".ct-pages > .btn").evaluate_all("els => els.map(e => Math.round(e.getBoundingClientRect().top))")
     assert len(set(ys)) == 1, ys
     assert sideways(pg) <= 1
+
+
+# ── Last connection (#858) ───────────────────────────────────────────────────────────────────────
+def test_the_last_connection_column_shows_exact_dates_for_accounts_and_people(page_as, expect):
+    """Kaw Valley: Hal's answered call Thu Aug 20, nothing with Nora. Nora texts us on Tue Nov 3: the
+    account and Nora read Nov 3, Hal keeps Aug 20. The admin's sort reads Last connection."""
+    _, pg = page_as("/bd/contacts.html?company=17", EMERY, wait='.ct-acct.is-open[data-acct="17"]')
+    head = [" ".join(t.split()) for t in pg.locator("#ct-list .ct-colhead span").all_text_contents()]
+    assert "Last connection" in head and "Last live talk" not in head, head
+    assert pg.locator('#ct-sort option[value="last"]').text_content() == "Last connection"
+    row = acct(pg, 17)
+    expect(row.locator(".ct-c-last")).to_have_text("Aug 20, 2026")
+    expect(row.locator('.ct-person[data-contact="30"] .ct-p-last')).to_have_text("Aug 20, 2026")
+    expect(row.locator('.ct-person[data-contact="31"] .ct-p-last')).to_have_text("Never")
+    pg.evaluate("([cid, b]) => BDApi.post(BDApi.path('contacts', cid, 'interactions'), b)",
+                [31, {"kind": "sms", "direction": "in", "occurred_at": "2026-11-03T09:15:00-06:00",
+                      "summary": "Made-up test reply."}])
+    _, pg = page_as("/bd/contacts.html?company=17", EMERY, wait='.ct-acct.is-open[data-acct="17"]')
+    row = acct(pg, 17)
+    expect(row.locator(".ct-c-last")).to_have_text("Nov 3, 2026")
+    expect(row.locator('.ct-person[data-contact="31"] .ct-p-last')).to_have_text("Nov 3, 2026")
+    expect(row.locator('.ct-person[data-contact="30"] .ct-p-last')).to_have_text("Aug 20, 2026")
+
+
+# ── Starred accounts (#860) ───────────────────────────────────────────────────────────────────────
+TOO_MANY = "You can star up to 5 companies. Take a star off first."
+
+
+def star_of(pg, cid):
+    return acct(pg, cid).locator('[data-act="star"]')
+
+
+def test_the_owner_stars_an_account_on_both_tabs_and_the_sixth_is_refused(env, page_as, expect):
+    run_sql(env[1], "update contacts set owner_id = 1 where id = 32")       # Osage Plains is Avery's too
+    _, pg = page_as("/bd/contacts.html", AVERY)
+    expect(accounts(pg)).to_have_count(8)
+    btn = star_of(pg, 16)
+    expect(btn).to_have_attribute("aria-pressed", "false")
+    expect(btn).to_have_accessible_name("Star Bluestem Logistics")
+    btn.click()
+    expect(star_of(pg, 16)).to_have_attribute("aria-pressed", "true")
+    expect(star_of(pg, 16)).to_be_focused()
+    expect(toasts(pg)).to_contain_text("Bluestem Logistics is starred.")
+    for cid in (10, 12, 14):
+        star_of(pg, cid).click()
+        expect(star_of(pg, cid)).to_have_attribute("aria-pressed", "true")
+    pg.get_by_role("tab", name=re.compile("Maintenance")).click()
+    star_of(pg, 17).click()
+    expect(star_of(pg, 17)).to_have_attribute("aria-pressed", "true")
+    pg.get_by_role("tab", name=re.compile("BD accounts")).click()
+    star_of(pg, 18).click()
+    expect(toasts(pg)).to_contain_text(TOO_MANY)
+    expect(star_of(pg, 18)).to_have_attribute("aria-pressed", "false")
+    star_of(pg, 16).click()
+    expect(star_of(pg, 16)).to_have_attribute("aria-pressed", "false")
+    star_of(pg, 18).click()
+    expect(star_of(pg, 18)).to_have_attribute("aria-pressed", "true")
+    got = run_sql(env[1], "select id from companies where starred_by = 1 order by id")
+    assert [r["id"] for r in got] == [10, 12, 14, 17, 18]
+
+
+def test_someone_else_sees_the_star_but_has_no_button(env, page_as, expect):
+    run_sql(env[1], "update companies set starred_by = 1, starred_at = bd_now() where id = 16")
+    _, pg = page_as("/bd/contacts.html", CASEY)
+    expect(accounts(pg)).to_have_count(8)
+    expect(acct(pg, 16).locator(".bd-star.is-static")).to_be_visible()
+    expect(pg.locator('#ct-list [data-act="star"]')).to_have_count(0)
+    _, admin = page_as("/bd/contacts.html", EMERY)
+    expect(star_of(admin, 16)).to_have_attribute("aria-pressed", "true")
+    expect(star_of(admin, 18)).to_have_count(1)
+
+
+def test_the_star_follows_the_accounts_owner_and_whoever_holds_it(env, page_as, expect):
+    """Review #2 and #5. Nora (31) moves to Kaw Valley's BD tab as Blair's, so the account's star would
+    be Blair's: Avery's Maintenance row for Kaw Valley offers her none. Blair holds an old star on
+    Bluestem (Avery's account): his Contacts row offers it to him, and once he takes it off it is gone."""
+    run_sql(env[1], "update contacts set category = 'bd', owner_id = 2 where id = 31")
+    run_sql(env[1], "update companies set starred_by = 2, starred_at = bd_now() where id = 16")
+    _, pg = page_as("/bd/contacts.html", AVERY)
+    expect(star_of(pg, 16)).to_have_attribute("aria-pressed", "true")
+    pg.get_by_role("tab", name=re.compile("Maintenance")).click()
+    expect(acct(pg, 17)).to_be_visible()
+    expect(star_of(pg, 17)).to_have_count(0)
+    _, blair = page_as("/bd/contacts.html", "blair.fenn@example.com")
+    expect(star_of(blair, 16)).to_have_attribute("aria-pressed", "true")
+    star_of(blair, 16).click()
+    expect(toasts(blair)).to_contain_text("Bluestem Logistics is no longer starred.")
+    expect(star_of(blair, 16)).to_have_count(0)
+    expect(blair.locator("#ct-a-bd-16")).to_be_focused()     # the button went away: focus goes to its row
+    assert run_sql(env[1], "select starred_by from companies where id = 16")[0]["starred_by"] is None

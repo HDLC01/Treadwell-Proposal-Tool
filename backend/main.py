@@ -105,9 +105,11 @@ import reference_tax
 import supabase_client
 import template_versions
 from bd import api as bd_api
+from bd import call_summary_worker as bd_call_summary_worker
 from bd import web as bd_web
 from bd import weekly_worker as bd_weekly_worker
 from bd.routers import pending as bd_pending
+from bd.routers import recorder as bd_recorder
 import verbal_intake
 
 _SUPER_ADMIN_EMAIL = (os.environ.get("SUPER_ADMIN_EMAIL") or "").strip().lower()
@@ -280,7 +282,11 @@ _AUTH_PUBLIC_PATHS = {"/healthz", "/api/public-config",
                       "/api/admin/signed-contract",
                       # The BD CRM's telephony webhook (#806): the provider will prove itself with
                       # its signature. ONE exact path; not built yet, so it answers 503.
-                      bd_pending.WEBHOOK_PATH}
+                      bd_pending.WEBHOOK_PATH,
+                      # The BD Call recorder's two routes (#846): the recorder on a salesperson's
+                      # computer signs in with its recorder key, checked by BD itself, never with a
+                      # Google sign-in. Exact paths; a key opens nothing else.
+                      *bd_recorder.RECORDER_PATHS}
 
 
 # Public for GET only. Raken sends the browser back to /api/raken/callback with no Authorization
@@ -5031,8 +5037,15 @@ def _cli_env() -> Dict[str, str]:
 
 
 def _autofill_via_cli(user_input: str,
-                      system_prompt: str = _AUTOFILL_SYSTEM_PROMPT) -> Dict[str, Any]:
+                      system_prompt: str = _AUTOFILL_SYSTEM_PROMPT, *,
+                      model: Optional[str] = None, timeout: int = 60,
+                      log_reply: bool = True) -> Dict[str, Any]:
     """Run the `claude -p` CLI subprocess and parse its JSON response.
+
+    `model` is the CLI's --model; None means AUTOFILL_MODEL (default sonnet), which is what every
+    autofill and lead-inbox caller gets. The BD call summary passes its own (BD_CALL_SUMMARY_MODEL,
+    through `_bd_call_summary_via_cli`), a longer `timeout` and `log_reply=False`: its reply restates
+    a phone call, so only the return code and the reply's length reach the log.
 
     This is the ONLY autofill path. We deliberately don't call the
     Anthropic API directly — all Claude calls go through the CLI
@@ -5090,7 +5103,7 @@ def _autofill_via_cli(user_input: str,
             # prevailing wage / remodel / taxable — affect price, so accuracy
             # matters; Opus is overkill for the 60s button, Haiku cheaper but
             # we keep Sonnet's extraction accuracy). Override via AUTOFILL_MODEL.
-            "--model", os.environ.get("AUTOFILL_MODEL", "sonnet"),
+            "--model", model or os.environ.get("AUTOFILL_MODEL", "sonnet"),
             # See SECURITY in the docstring. Order matters: `--tools` is
             # variadic, so it must be followed by a flag (not a bare value) for
             # the empty string to land as its only argument.
@@ -5102,7 +5115,7 @@ def _autofill_via_cli(user_input: str,
         input=user_input,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=timeout,
         encoding="utf-8",
         errors="replace",
         env=_cli_env(),
@@ -5110,16 +5123,21 @@ def _autofill_via_cli(user_input: str,
 
     out = (proc.stdout or "").strip()
     err = (proc.stderr or "").strip()
-    log.info("Autofill CLI returncode=%s, stdout=%r, stderr=%r",
-             proc.returncode, out[:300], err[:300])
+    if log_reply:
+        log.info("Autofill CLI returncode=%s, stdout=%r, stderr=%r",
+                 proc.returncode, out[:300], err[:300])
+    else:
+        log.info("Claude CLI returncode=%s, stdout %s chars, stderr %s chars",
+                 proc.returncode, len(out), len(err))
 
     if proc.returncode != 0:
         raise RuntimeError(
             f"claude CLI exited with code {proc.returncode}. "
-            f"stderr: {err[:200]}"
+            f"stderr: {err[:200] if log_reply else '(not shown)'}"
         )
     if not out:
-        raise ValueError(f"claude CLI returned empty stdout. stderr: {err[:200]}")
+        raise ValueError("claude CLI returned empty stdout. "
+                         f"stderr: {err[:200] if log_reply else '(not shown)'}")
 
     # Strip ```json fences
     if out.startswith("```"):
@@ -8303,6 +8321,30 @@ def _start_bd_weekly() -> None:
     BD_WEEKLY_ENABLED and BD_ENABLED on (both default off; staging keeps the batch off). The run
     day and hour come from BD's settings, in Central time. Never raises."""
     bd_weekly_worker.ensure_started()
+
+
+# The BD call summary's runner (#848). The CLI can take longer over a long call's transcript than
+# over a lead email, so it gets two minutes; a timeout is a failure the worker tries again later.
+_BD_CALL_SUMMARY_TIMEOUT_S = 120
+
+
+def _bd_call_summary_via_cli(user_input: str, system_prompt: str, model: str) -> Dict[str, Any]:
+    """The runner the BD call summary worker is handed (bd/call_summary_worker.py, #848): the one
+    Claude runner above, with no tools, no MCP servers and a scrubbed environment, the transcript on
+    stdin, the model the worker names (BD_CALL_SUMMARY_MODEL, read by bd/config.py), and the reply
+    kept out of the log. BD never imports main.py; this is passed in at startup instead."""
+    return _autofill_via_cli(user_input, system_prompt, model=model,
+                             timeout=_BD_CALL_SUMMARY_TIMEOUT_S, log_reply=False)
+
+
+@app.on_event("startup")
+def _start_bd_call_summary() -> None:
+    """The BD call summary (#848, backend/bd/call_summary_worker.py): a thread that asks Claude, one
+    call at a time, to summarise each recorded call and name its next step. Started from a startup
+    hook like the weekly batch, with the runner handed over here because BD never imports main.py.
+    Runs with BD_ENABLED and BD_CALL_SUMMARY_ENABLED (default on). Never raises."""
+    bd_call_summary_worker.set_runner(_bd_call_summary_via_cli)
+    bd_call_summary_worker.ensure_started()
 
 
 @app.on_event("startup")

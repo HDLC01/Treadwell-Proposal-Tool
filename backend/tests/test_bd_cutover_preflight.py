@@ -62,7 +62,8 @@ def test_the_ledger_and_a_migration_inserted_settings_row_count_as_empty(dbs, ca
     holding only that row and the ledger, the copy runs and the source's settings replace it."""
     with _bd_db.connect(dbs.tool) as conn:
         conn.execute("insert into bd.settings (key, value) values ('bd_cadence', '\"quarterly\"')")
-        assert conn.execute("select count(*) from bd.schema_migrations").fetchone()[0] == 5
+        files = len(list((_bd_db.BACKEND / "bd" / "migrations").glob("[0-9][0-9][0-9]_*.sql")))
+        assert conn.execute("select count(*) from bd.schema_migrations").fetchone()[0] == files
     code, out = run(dbs, capsys)
     assert code == EXIT_OK, out.err
     with _bd_db.connect(dbs.tool) as conn:

@@ -58,12 +58,26 @@
     return d.toLocaleDateString("en-US", o);
   }
 
+  /** The Last connection (#858, GLOSSARY.md) of a person or a company, in words: "Last connection
+   *  Mar 11, 2026" (its Central date, the year always shown), or "No connection yet". */
+  function connWords(v) {
+    return toDate(v) ? "Last connection " + fmtBizDate(v) : "No connection yet";
+  }
+
   /** "Nov 4, 2026, 10:05 AM CST". */
   function fmtBizDateTime(v) {
     var d = toDate(v);
     if (!d) return "";
     return d.toLocaleString("en-US", { timeZone: BIZ_TZ, year: "numeric", month: "short",
       day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  }
+
+  /** "Nov 4, 10:05 AM": fmtBizDateTime without the year and the time zone, for a tight space. */
+  function fmtBizDateTimeShort(v) {
+    var d = toDate(v);
+    if (!d) return "";
+    return d.toLocaleString("en-US", { timeZone: BIZ_TZ, month: "short", day: "numeric",
+      hour: "numeric", minute: "2-digit" });
   }
 
   /** "10:05 AM". */
@@ -158,21 +172,117 @@
     return words.join(" ");
   }
 
-  /** A US phone number as "+1XXXXXXXXXX", or null. Accepts dots, dashes, spaces, parentheses
-   *  and a leading 1 or +1 ("816.555.0110", "(913) 555-0117", "+1 816 555 0110"). */
+  /** A phone number as E.164, or null (the same rule as backend/bd/phone.py to_e164 and the
+   *  database's bd_e164). A US number is 10 digits, or 11 starting with 1, with dots, dashes,
+   *  spaces and parentheses allowed ("816.555.0110", "(913) 555-0117", "+1 816 555 0110").
+   *  Another country's number starts with + and its country code, 8 to 15 digits in all
+   *  ("+44 20 7946 0958" -> "+442079460958"); a + number starting with 1 is US, so 11 digits; a
+   *  "(0)" in another country's number ("+44 (0)20 ...") is dropped, and that number never starts
+   *  with 1. "Starts with +" = the first character after
+   *  spaces and tabs. */
   function e164(phone) {
-    var digits = String(phone == null ? "" : phone).replace(/\D/g, "");
+    var text = String(phone == null ? "" : phone);
+    var digits = text.replace(/[^0-9]/g, "");
+    if (phone != null && /^[ \t]*\+/.test(text)) {
+      if (digits.charAt(0) === "1") return digits.length === 11 ? "+" + digits : null;
+      digits = text.split("(0)").join("").replace(/[^0-9]/g, "");
+      return digits.length >= 8 && digits.length <= 15 && digits.charAt(0) !== "1" ? "+" + digits : null;
+    }
     if (digits.length === 11 && digits.charAt(0) === "1") digits = digits.slice(1);
     return digits.length === 10 ? "+1" + digits : null;
   }
 
-  /** A US phone number for DISPLAY as "816-555-0110", whatever way it was typed (the workbook
-   *  mixes "816.555.0110" and "816-555-0110"). Anything that is not a US number is shown as given.
-   *  The stored value and edit fields keep what was entered. */
+  /** A phone number for DISPLAY: a US one as "816-555-0110", whatever way it was typed (the
+   *  workbook mixes "816.555.0110" and "816-555-0110"); another country's as its E.164
+   *  ("+442079460958"). Anything else is shown as given. The stored value and edit fields keep what
+   *  was entered. */
   function fmtPhone(phone) {
     var e = e164(phone);
     if (!e) return phone == null ? "" : String(phone);
+    if (e.slice(0, 2) !== "+1" || e.length !== 12) return e;
     return e.slice(2, 5) + "-" + e.slice(5, 8) + "-" + e.slice(8);
+  }
+
+  // ── the phone fields' country picker (Hanz, 2026-12-01) ─────────────────────────────────────
+  // window.BD_COUNTRIES (js/bd-countries.js, from libphonenumber): [iso, name, calling code, the
+  // trunk digit(s) a local number starts with, 1 for the main country of its code]. Read at call
+  // time, so a page that never shows a phone field need not load the list.
+  function countries() { return window.BD_COUNTRIES || []; }
+  function countryByIso(iso) {
+    var list = countries();
+    for (var i = 0; i < list.length; i++) if (list[i][0] === iso) return list[i];
+    return ["US", "United States", "1", "1", 1];
+  }
+
+  /** The number to save, from the picked country and the number as typed: a typed + wins, and so
+   *  do the international prefixes 00 (and 011 from a +1 country); a +1 country (the US, Canada,
+   *  ...) keeps what was typed, so the US rule reads it as today; any other country drops its local
+   *  trunk digit(s) ("020 ..." in the UK, "8 ..." in Russia, "06" in Hungary; Italy has none) when the
+   *  number without them has one of the country's lengths, and puts its code in front
+   *  ("+44 20 7946 0958"). "" for nothing typed. */
+  function composePhone(iso, typed) {
+    var t = String(typed == null ? "" : typed).trim();
+    if (!t || t.charAt(0) === "+") return t;
+    var c = countryByIso(iso);
+    if (/^[^0-9]*00/.test(t)) return "+" + t.replace(/^[^0-9]*00[\s.-]*/, "");
+    if (c[2] === "1" && /^[^0-9]*011/.test(t)) return "+" + t.replace(/^[^0-9]*011[\s.-]*/, "");
+    if (c[2] === "1") return t;
+    var digits = t.replace(/[^0-9]/g, ""), trunk = c[3] || "", lengths = c[5] || [];
+    var out = t;
+    if (trunk && digits.indexOf(trunk) === 0 &&
+        (!lengths.length || lengths.indexOf(digits.length - trunk.length) !== -1)) {
+      out = "";
+      for (var i = 0, k = 0; i < t.length; i++) {
+        var ch = t.charAt(i);
+        if (k < trunk.length && ch >= "0" && ch <= "9") { k++; continue; }   // the first digits are the trunk
+        out += ch;
+      }
+    }
+    out = out.replace(/^[\s.-]+/, "").replace(/\(\s*\)/g, "").trim();
+    return "+" + c[2] + " " + out;
+  }
+
+  /** The country a saved number belongs to: "US" for a +1 number or nothing usable; else the main
+   *  country of its calling code (the longest code that starts the number). */
+  function countryOfPhone(phone) {
+    var e = e164(phone);
+    if (!e || e.slice(0, 2) === "+1") return "US";
+    var digits = e.slice(1), best = null, list = countries();
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (!c[4] || digits.indexOf(c[2]) !== 0) continue;
+      if (!best || c[2].length > best[2].length) best = c;
+    }
+    return best ? best[0] : "US";
+  }
+
+  /** What the phone box shows for a saved number with `iso` picked: a +1 number as typed; another
+   *  country's number the way it is written there, its trunk in front ("+44 20 7946 0958" ->
+   *  "02079460958"), so saving it unchanged (composePhone) gives the same number back. */
+  function nationalOfPhone(phone, iso) {
+    var c = countryByIso(iso), e = e164(phone);
+    if (!e || c[2] === "1" || e.indexOf("+" + c[2]) !== 0) return phone == null ? "" : String(phone);
+    return (c[3] || "") + e.slice(1 + c[2].length);
+  }
+
+  /** The words under a phone box, or "" when the number reads (or nothing was typed). */
+  function phoneError(iso, typed) {
+    var t = String(typed == null ? "" : typed).trim();
+    if (!t || e164(composePhone(iso, t))) return "";
+    var c = countryByIso(iso);
+    if (t.charAt(0) === "+" || c[2] === "1") return "Enter a 10-digit US number, like 816-555-0142, or pick the number's country";
+    return "That doesn't look like a " + c[1] + " number.";
+  }
+
+  /** The picker's <option>s: the United States first, a divider, then every country by name. Typing
+   *  a name with the list open jumps to it (the browser's own search of a <select>). */
+  function countryOptions(selected) {
+    var pick = selected || "US";
+    var opt = function (c) {
+      return '<option value="' + esc(c[0]) + '"' + (c[0] === pick ? " selected" : "") + ">" + esc(c[1]) + " +" + esc(c[2]) + "</option>";
+    };
+    return opt(countryByIso("US")) + '<option disabled>──────────</option>' +
+      countries().filter(function (c) { return c[0] !== "US"; }).map(opt).join("");
   }
 
   // ── small utilities ──────────────────────────────────────────────────────────────────────
@@ -242,6 +352,53 @@
   function coIconHTML() { return '<span class="bd-co-ico" aria-hidden="true">' + icon("building", 18) + "</span>"; }
   function coChevHTML() { return '<span class="bd-co-chev" aria-hidden="true">' + icon("chev-right", 18) + "</span>"; }
 
+  /** The star of a Starred account (#860), the same on This Week, Contacts and the contact page
+   *  (bd.css .bd-star). A toggle button (data-act="star", aria-pressed, a filled star when on) for a
+   *  person who may star the account; else, when it is starred, a plain filled star with its words;
+   *  else nothing. `name` is the company's name, for the button's label ("Star Bluestem Logistics").
+   *  `id` is an optional id for the button (a page puts focus back on it after a redraw). */
+  function starHTML(on, may, name, id) {
+    if (!may) {
+      return on ? '<span class="bd-star is-on is-static" role="img" aria-label="Starred" title="Starred">' + icon("star", 16) + "</span>" : "";
+    }
+    return '<button type="button" class="btn btn-icon btn-sm bd-star' + (on ? " is-on" : "") + '"' + (id ? ' id="' + esc(id) + '"' : "") +
+      ' data-act="star" aria-pressed="' + (on ? "true" : "false") + '" aria-label="' + esc("Star " + (name || "this company")) +
+      '" title="' + (on ? "Starred: on your list every week. Click to take the star off." : "Star it: on your list every week") + '">' +
+      icon("star", 18) + "</button>";
+  }
+
+  /** Star (on) or take the star off (off) account `companyId` (#860): PUT or DELETE
+   *  /api/bd/contacts/accounts/{id}/star. Resolves the server's answer ({starred, owner, stars}). */
+  function setStar(companyId, on) {
+    var Api = window.BDApi;
+    if (on) return Api.put(Api.path("contacts", "accounts", companyId, "star"));
+    return Api.del(Api.path("contacts", "accounts", companyId, "star"));
+  }
+
+  /** May the signed-in person (`me`, /api/bd/me's user) star or unstar an account (#860)? The rule PUT
+   *  and DELETE /api/bd/contacts/accounts/{id}/star apply, in one place for the three pages:
+   *  can.star_account, then a BD admin on any account, else the account's owner (`owner`, a UserRef:
+   *  the Account's or WeekRow's account_owner, the contact answer's account.owner) or the salesperson
+   *  whose star is on it (`holder`, starred_by: they may take an old star off). */
+  function mayStar(can, me, owner, holder) {
+    if (!can || can.star_account !== true) return false;
+    if (can.admin === true) return true;
+    if (!me || me.id == null) return false;
+    return !!((owner && owner.id === me.id) || (holder && holder.id === me.id));
+  }
+
+  /** What the page says after a star (#860): starring counts from the next Friday list (this week's is
+   *  not rebuilt); taking it off leaves this week's list as it is. `owner` (the answer's owner, whose
+   *  star it is) and `me` are optional: an admin who stars someone else's account is told whose list it
+   *  goes on. */
+  function starWords(name, on, owner, me) {
+    if (on && owner && owner.name && !(me && owner.id === me.id)) {
+      return name + " is starred for " + owner.name + ". It comes up at the top of their list every week, from the next Friday list.";
+    }
+    return on ? name + " is starred. It comes up at the top of your list every week, from the next Friday list."
+      : name + " is no longer starred. This week's list stays as it is.";
+  }
+
   /** "Good morning" / "Good afternoon" / "Good evening" from the wall-clock hour of a Central ISO
    *  timestamp (pages pass BD.bizNowISO(); tests pass a fixed string). */
   function greeting(nowISO) {
@@ -310,6 +467,26 @@
   /** "Marcus" from "Marcus Ebner" (or from an address or a UserRef). */
   function firstName(who) {
     return displayName(who).split(/\s+/).filter(Boolean)[0] || "";
+  }
+
+  // ── who sent an email or text (#867): one copy for the after-a-call sheet and the history ──
+  function isMessageKind(kind) { return kind === "email" || kind === "sms"; }
+  /** "in" (They sent it) or "out" (I sent it, also for anything else). */
+  function normDir(dir) { return dir === "in" ? "in" : "out"; }
+  /** "Email from Dana" (they sent it) or "Text to Dana" (I sent it). */
+  function messageWord(kind, dir, name) {
+    return (kind === "sms" ? "Text" : "Email") + (normDir(dir) === "in" ? " from " : " to ") + (name || "them");
+  }
+  /** "Who sent it?" I sent it | They sent it: two aria-pressed buttons with data-act `o.act` and
+   *  data-dir out | in, labelled by the span `o.id`; `o.cls` goes on the field. */
+  function whoSentHTML(o) {
+    var dir = normDir(o.dir);
+    var b = function (k, label) {
+      return '<button type="button" data-act="' + o.act + '" data-dir="' + k + '" aria-pressed="' + (dir === k) + '">' + label + "</button>";
+    };
+    return '<div class="field ' + o.cls + '"><span class="label" id="' + o.id + '">Who sent it?</span>' +
+      '<div class="seg' + (o.segCls ? " " + o.segCls : "") + '" role="group" aria-labelledby="' + o.id + '">' +
+      b("out", "I sent it") + b("in", "They sent it") + "</div></div>";
   }
 
   function ymd(iso) {
@@ -448,14 +625,13 @@
     return '<span class="pill pill-' + kind + '">' + ico + esc(text) + "</span>";
   }
 
-  /** The ONE status pill a person shows, most important first: Possible duplicate > Needs
-   *  confirming > Key account > Maintenance > none (""). `reasons` is a task's reasons list;
-   *  `pinned` (a due maintenance task) drops only the neutral Maintenance pill. */
+  /** The ONE status pill a person shows, most important first: Key account > Maintenance > none ("").
+   *  `reasons` is a task's reasons list; `pinned` (a due maintenance task) drops only the neutral
+   *  Maintenance pill. Never "Possible duplicate" or "Needs confirming", anywhere (Hanz, 2026-12-02):
+   *  the flag is a notice on the contact page, and confirming is its "Still the right person?" switch. */
   function statusPill(contact, reasons, pinned) {
     var c = contact || {};
     var rs = reasons || [];
-    if (c.duplicate_of) return pill("warn", "Possible duplicate");
-    if (c.confirmed === false) return pill("warn", "Needs confirming");
     var key = c.importance === 3 || rs.some(function (r) { return /^key account/i.test(String(r)); });
     if (key) return pill("info", "Key account");
     // A pinned maintenance task already wears "Maintenance · due": the neutral pill would repeat it.
@@ -468,13 +644,15 @@
    *  "Maintenance" status pill is not shown next to it). */
   function kindPill(task) {
     var k = task && task.kind;
-    if (k === "maintenance") return pill("warn", "Maintenance \u00b7 due");
+    // Green: maintenance accounts are told apart from BD by colour (Hanz, 2026-12-02).
+    if (k === "maintenance") return pill("ok", "Maintenance \u00b7 due");
     if (k !== "new" && k !== "followup") return "";
     return pill("outline", k === "new" ? "New" : "Follow-up");
   }
 
-  /** The first "why this one" reason that the status pill does not already say, without its
-   *  trailing period; "" when none. */
+  /** The first "why this one" reason, without its trailing period; "" when none. It skips "Key account"
+   *  (the status pill says it) and "Needs confirming: ...": no pill says that one any more, and the skip
+   *  keeps it off This Week's reason line too (Hanz, 2026-12-02), so it is not dead code. */
   function firstReason(task) {
     var rs = (task && task.reasons) || (task && task.reason ? [task.reason] : []);
     for (var i = 0; i < rs.length; i++) {
@@ -688,6 +866,29 @@
         },
       });
     });
+  }
+
+  // ── delete a contact for good (#853): the Contacts list's trash icon, the contact page's button ──
+  /** Where the contact page leaves the name it deleted (sessionStorage), for the Contacts page's one
+   *  toast when it lands there. */
+  var CONTACT_DELETED_KEY = "bd_contact_deleted";
+
+  /** May the signed-in person delete `contact` for good? /api/bd/me's `can` and `user` (`me`), and the
+   *  contact's owner: can.delete_contact, and then an admin on anyone, anyone else only on the people
+   *  they own. The route's own rule (bd/auth.py may_delete_contact), so a page shows the control
+   *  exactly when the delete would work. */
+  function mayDeleteContact(can, me, contact) {
+    if (!can || can.delete_contact !== true || !contact) return false;
+    if (can.admin === true) return true;
+    var owner = contact.owner;
+    return !!(owner && owner.id != null && me && owner.id === me.id);
+  }
+
+  /** Asks before a delete for good. Resolves true for Delete for good, false for Cancel. */
+  function confirmDeleteContact(name) {
+    return dialog({ title: "Delete " + name + " for good?",
+      text: "Their calls, notes and call transcripts are erased too. This can't be undone.",
+      yes: "Delete for good", no: "Cancel", danger: true });
   }
 
   var openMenu = null;
@@ -1030,6 +1231,196 @@
     });
   }
 
+  // The Call recorder (#846). A Call click on This Week or the contact page records a call intent
+  // (POST /api/bd/contacts/{id}/call-intents) beside the tel: link, which dials as before: the
+  // recorder on the person's computer records only after one. The warning "Recorder is off: this call
+  // won't be recorded" shows wherever a page put recorderNoteHTML() while the person's recorder has
+  // not been seen for about 30 s (GET /api/bd/me/recorder: "off"). A person with no recorder key
+  // ("none") is never warned. The state is read when the page starts, every REC_POLL_MS while the tab
+  // is shown (so a recorder that stops while the page stays open is warned about before the next Call
+  // click, with no reload or focus), when the person comes back to the tab, and from every intent's
+  // answer. On a page with the chip the timer runs in every state read, "none" included, so a key made
+  // and a recorder set up while the page is open turn the chip green. On a page without it, a person
+  // with no key (or whose state was never read) is not asked again on the timer. Nothing here ever
+  // stops a call.
+  //
+  // THE RECORDER CHIP (#852). Every BD page puts a chip in the tool's top bar, left of the bell, for a
+  // signed-in person who calls (/api/bd/me `can.send`): "Recorder connected" (green), "Recorder not
+  // connected" (red, with "last seen <date, time>" or "never connected") or "Recorder not set up"
+  // (grey). Clicking it says what to do (recorderView: the words, a pure function), naming the
+  // computer the recorder reported when one is known. It is drawn from the same state as the warning,
+  // read the same way (recorderWatch), so a recorder's check-in turns it green with no reload.
+  var REC_OFF = "Recorder is off: this call won't be recorded";
+  var REC_POLL_MS = 20000;
+  var recState = null;
+  var recInfo = null;
+  var recTimer = null;
+  var recWatching = false;
+  var recChip = false;          // the chip is up: the timer also runs while the state is "none"
+
+  function recorderShow(rec) {
+    if (rec && rec.state) { recState = rec.state; recInfo = rec; }
+    Array.prototype.forEach.call(document.querySelectorAll("[data-rec-off]"), function (n) {
+      n.hidden = recState !== "off";
+    });
+    recorderChipShow();
+  }
+
+  /** "A", "A and B", "A, B and C". */
+  function andList(items) {
+    if (items.length < 3) return items.join(" and ");
+    return items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
+  }
+
+  /** The chip's words for a recorder state ({state, last_seen_at, computer_names}): {cls, label,
+   *  sub, sub_short, help}. `sub_short` is `sub` as a phone shows it (no year, no time zone); `help`
+   *  is the sentences shown when the chip is clicked. Pure (no DOM, no clock). */
+  function recorderView(rec) {
+    var r = rec || {};
+    var names = (Array.isArray(r.computer_names) ? r.computer_names : []).filter(function (n) {
+      return typeof n === "string" && n;
+    });
+    var where = andList(names);
+    if (r.state === "on") {
+      return { cls: "is-on", label: "Recorder connected", sub: "", sub_short: "",
+        help: ["The Call recorder is running on " + (where || "your PC") +
+               ". Calls you start here with a Call button are recorded."] };
+    }
+    if (r.state === "off" && r.last_seen_at) {
+      var when = fmtBizDateTime(r.last_seen_at);
+      return { cls: "is-off", label: "Recorder not connected", sub: "last seen " + when,
+        sub_short: "last seen " + fmtBizDateTimeShort(r.last_seen_at),
+        help: ["Last checked in " + when + (where ? " on " + where : "") + ".",
+               "Start it on that PC: double-click Start Call Recorder, or sign out of Windows and back in."] };
+    }
+    if (r.state === "off") {
+      return { cls: "is-off", label: "Recorder not connected", sub: "never connected", sub_short: "never connected",
+        help: ["Your recorder has never connected. Install the Call recorder on this PC and paste your " +
+               "recorder key into its settings."] };
+    }
+    return { cls: "is-none", label: "Recorder not set up", sub: "", sub_short: "",
+      help: ["You don't have a recorder key yet. Ask the super admin for one, then install the Call recorder on this PC.",
+             "Calls still dial and the after-a-call box still opens."] };
+  }
+
+  /** The chip and its help, redrawn from the last state read; hidden until one has been read. */
+  function recorderChipShow() {
+    var btn = document.getElementById("bd-rec-chip");
+    var pop = document.getElementById("bd-rec-pop");
+    if (!btn || !pop || !recInfo) return;
+    var v = recorderView(recInfo);
+    btn.className = "bd-rec-chip " + v.cls;
+    // The full "last seen" on a wide screen, the short one on a phone (bd.css shows one of the two).
+    btn.innerHTML = '<span class="bd-rec-dot" aria-hidden="true"></span><span class="bd-rec-chip-text">' +
+      '<span class="bd-rec-chip-label">' + esc(v.label) + "</span>" +
+      (v.sub ? '<span class="sr-only">, </span><span class="bd-rec-chip-sub">' + esc(v.sub) + "</span>" +
+       '<span class="bd-rec-chip-sub bd-rec-chip-short">' + esc(v.sub_short) + "</span>" : "") + "</span>";
+    btn.hidden = false;
+    pop.innerHTML = '<p class="bd-rec-pop-title">' + esc(v.label) + "</p>" +
+      v.help.map(function (t) { return "<p>" + esc(t) + "</p>"; }).join("");
+  }
+
+  function recorderPopOpen(open) {
+    var btn = document.getElementById("bd-rec-chip");
+    var pop = document.getElementById("bd-rec-pop");
+    if (!btn || !pop) return;
+    pop.hidden = !open;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  /** Puts the chip in the tool's top bar, left of the bell (or the wizard header's right side). False
+   *  when the page has no top bar. Its help opens on a click and closes on a click anywhere else, a
+   *  second click on the chip, or Escape (focus back on the chip). */
+  function recorderChipMount() {
+    if (document.getElementById("bd-rec")) return true;
+    var bar = document.getElementById("tw-topbar") || document.querySelector(".tw-hdr-right");
+    if (!bar) return false;
+    var wrap = document.createElement("div");
+    wrap.className = "bd-rec";
+    wrap.id = "bd-rec";
+    wrap.innerHTML = '<button type="button" class="bd-rec-chip" id="bd-rec-chip" aria-expanded="false"' +
+      ' aria-controls="bd-rec-pop" hidden></button>' +
+      '<div class="bd-rec-pop" id="bd-rec-pop" role="dialog" aria-label="Call recorder" hidden></div>';
+    var bell = document.getElementById("tw-bell");
+    bar.insertBefore(wrap, bell && bell.parentNode === bar ? bell : null);
+    var btn = document.getElementById("bd-rec-chip");
+    btn.addEventListener("click", function () {
+      recorderPopOpen(document.getElementById("bd-rec-pop").hidden);
+    });
+    document.addEventListener("click", function (e) {
+      if (!wrap.contains(e.target)) recorderPopOpen(false);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || document.getElementById("bd-rec-pop").hidden) return;
+      recorderPopOpen(false);
+      btn.focus();
+    });
+    recorderChipShow();
+    return true;
+  }
+
+  /** Every BD page: once the tool's shell is up (TWAuth.ready: the top bar is drawn) and /api/bd/me
+   *  says this person calls, the chip goes up and the state is watched. Nothing without a document
+   *  (node) or the tool's sign-in (a page that is refused never settles TWAuth.ready). */
+  function recorderBoot() {
+    if (typeof document === "undefined") return;
+    var A = window.TWAuth;
+    if (!A || !A.ready || typeof A.bdMe !== "function") return;
+    Promise.resolve(A.ready).then(function () { return A.bdMe(); }).then(function (res) {
+      var me = res && res.body;
+      if (!me || !me.ok || !me.can || !me.can.send) return;
+      if (!recorderChipMount()) return;              // no top bar, no chip: a page's own warning still watches
+      recChip = true;
+      if (recWatching) recorderNext();               // a page's own watch may have stopped the timer at "none"
+      else recorderWatch();
+    }).catch(function () { /* no chip when the shell or /api/bd/me fails */ });
+  }
+
+  /** The warning, as markup, shown only while the recorder is off; recorderShow keeps it current. */
+  function recorderNoteHTML(extraCls) {
+    return '<p class="panel-warn bd-rec-off' + (extraCls ? " " + extraCls : "") + '" data-rec-off role="status"' +
+      (recState === "off" ? "" : " hidden") + ">" + icon("warning", 18) + "<span>" + esc(REC_OFF) + "</span></p>";
+  }
+
+  function recorderLoad() {
+    return window.BDApi.get("/api/bd/me/recorder").then(function (res) { recorderShow(res.recorder); },
+      function () { /* no warning when the state cannot be read */ });
+  }
+
+  /** The next read, REC_POLL_MS on: only while the tab is shown, and either the person is known to
+   *  have a recorder key (a state of on or off has been read) or the chip is up and "none" was read
+   *  (the chip is watched while a recorder is being set up). Nothing read yet stops it. */
+  function recorderNext() {
+    clearTimeout(recTimer);
+    recTimer = null;
+    if (document.visibilityState === "hidden") return;
+    if (recState !== "on" && recState !== "off" && !(recChip && recState === "none")) return;
+    recTimer = setTimeout(function () { recorderLoad().then(recorderNext); }, REC_POLL_MS);
+  }
+
+  /** Starts reading the state for a person who calls: now, on a timer while the tab is shown, and
+   *  each time the tab is shown again (visibilitychange; a window focus that comes with it adds
+   *  nothing). A hidden tab stops the timer. Once per page: the chip (recorderBoot) and a page's own
+   *  call both start it, and the second call changes nothing. */
+  function recorderWatch() {
+    if (recWatching) return;
+    recWatching = true;
+    recorderLoad().then(recorderNext);
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") recorderLoad().then(recorderNext);
+      else recorderNext();
+    });
+  }
+
+  /** A Call click: the intent, sent without waiting (keepalive, so leaving for the phone app does not
+   *  drop it). `phone` is the number dialled. A failure is silent: the call itself goes through. */
+  function recorderCalled(contactId, phone) {
+    if (contactId == null) return;
+    var Api = window.BDApi;
+    Api.post(Api.path("contacts", contactId, "call-intents"), { phone: phone || null }, { keepalive: true })
+      .then(function (res) { recorderShow(res.recorder); }, function () { /* the call still dials */ });
+  }
+
   // The workbook import, in a dialog: a practice run first (dry_run), then "Import now" only when the
   // practice run found something to add or change. BD drew it on Contacts; #809 put it on Admin's
   // Imports while Contacts had not moved, and #810 puts it back on Contacts. Both call this one.
@@ -1142,6 +1533,7 @@
     money: money,
     fmtBizDate: fmtBizDate,
     fmtBizDateTime: fmtBizDateTime,
+    connWords: connWords,
     fmtBizTime: fmtBizTime,
     bizDateOf: bizDateOf,
     bizToday: bizToday,
@@ -1154,6 +1546,11 @@
     normalizeCompany: normalizeCompany,
     e164: e164,
     fmtPhone: fmtPhone,
+    composePhone: composePhone,
+    countryOfPhone: countryOfPhone,
+    nationalOfPhone: nationalOfPhone,
+    phoneError: phoneError,
+    countryOptions: countryOptions,
     debounce: debounce,
     qs: qs,
     LABELS: LABELS,
@@ -1161,6 +1558,10 @@
     avatarHTML: avatarHTML,
     coIconHTML: coIconHTML,
     coChevHTML: coChevHTML,
+    starHTML: starHTML,
+    setStar: setStar,
+    starWords: starWords,
+    mayStar: mayStar,
     greeting: greeting,
     plural: plural,
     fmtCount: fmtCount,
@@ -1168,6 +1569,10 @@
     pageModel: pageModel,
     pageParam: pageParam,
     firstName: firstName,
+    isMessageKind: isMessageKind,
+    normDir: normDir,
+    messageWord: messageWord,
+    whoSentHTML: whoSentHTML,
     fmtDay: fmtDay,
     fmtMonthDay: fmtMonthDay,
     fmtRel: fmtRel,
@@ -1184,6 +1589,9 @@
     store: store,
     sheet: { open: sheetOpen, close: sheetClose },
     dialog: dialog,
+    CONTACT_DELETED_KEY: CONTACT_DELETED_KEY,
+    mayDeleteContact: mayDeleteContact,
+    confirmDeleteContact: confirmDeleteContact,
     menu: menu,
     safeHref: safeHref,
     pageHref: pageHref,
@@ -1199,5 +1607,9 @@
     callWords: callWords,
     dismissCall: dismissCall,
     importWorkbook: importWorkbook,
+    recorder: { OFF: REC_OFF, noteHTML: recorderNoteHTML, watch: recorderWatch, called: recorderCalled,
+                show: recorderShow, state: function () { return recState; }, view: recorderView },
   };
+
+  recorderBoot();
 })();

@@ -40,8 +40,6 @@ WEBHOOK_PATH = "/api/bd/webhooks/telephony/quo"
 PENDING_ROUTES = (
     ("POST", WEBHOOK_PATH, 4, PUBLIC),
     ("POST", "/api/bd/interactions/{id}/recommend", 5, SALES),
-    ("POST", "/api/bd/recommendations/{id}/confirm", 5, SALES),
-    ("POST", "/api/bd/recommendations/{id}/dismiss", 5, SALES),
     ("POST", "/api/bd/interactions/{id}/draft-followup", 5, SALES),
     ("POST", "/api/bd/interactions/{id}/send-followup", 5, SALES),
     ("GET", "/api/bd/review/candidates", 6, ("salesperson", "assistant", "manager")),

@@ -7,6 +7,7 @@ role-matrix tests (#809, BD's tests/_routes.py moved under /api/bd/).
     _bd_routes.winner(m, p)      # the module of the route that answers METHOD p (what Starlette picks)
     _bd_routes.ROUTE_ROLES       # (METHOD, path) -> the BD roles that get past its role check
     _bd_routes.WEBHOOK           # the one /api/bd/ route that takes no sign-in
+    _bd_routes.RECORDER          # the Call recorder's two routes: a recorder key, no sign-in (#846)
 
 Used by tests/test_bd_contract_routes.py (contract <-> code, both ways), tests/test_bd_contract_json.py
 (the pages call only documented routes) and tests/test_bd_authz_matrix.py (who may call what).
@@ -16,12 +17,13 @@ A ROUTE HEADING in the contract reads
     #### `METHOD /api/bd/path` (who)
 
 `who` names the BD roles the route's role check lets in ("salesperson, assistant"), or "any BD role",
-or "whoever logged it" (an ownership rule), or "public" (the telephony webhook). Words after a ";"
+or "whoever logged it" (an ownership rule), or "public" (the telephony webhook), or "recorder key" (the
+Call recorder's two routes, #846: no sign-in, a recorder key instead). Words after a ";"
 qualify the door without closing it ("salesperson; an assistant logs notes only" lets the assistant
 in). A route that answers 503 says "not built yet" in its heading.
 
 ADDING A ROUTE: write its heading in docs/bd/api-contract.md, then ONE line below, in ROUTE_ROLES (its
-roles, or ANY) or in WEBHOOK. tests/test_bd_authz_matrix.py fails until both agree, and again if the
+roles, or ANY), in WEBHOOK or in RECORDER. tests/test_bd_authz_matrix.py fails until both agree, and again if the
 line names roles the heading does not, so a BD route never ships without its door written down twice.
 
 HOW A ROLE SET READS. A route "marked salesperson is also open to admin" (the contract's Roles), and a
@@ -65,6 +67,9 @@ ADMIN_ONLY = _open()
 # ── the one door that takes no sign-in ───────────────────────────────────────────────────────────
 WEBHOOK = frozenset({("POST", "/api/bd/webhooks/telephony/quo")})     # the provider's signature, once built
 
+# ── the Call recorder's two doors: no sign-in, a recorder key (#846) ─────────────────────────────
+RECORDER = frozenset({("GET", "/api/bd/recorder/intent"), ("POST", "/api/bd/recorder/calls")})
+
 # ── every route that takes a sign-in and a BD login: who may call it ─────────────────────────────
 ROUTE_ROLES = {
     # Meta
@@ -92,12 +97,16 @@ ROUTE_ROLES = {
     ("PATCH", "/api/bd/contacts/{id}"): _open("salesperson", "assistant", "manager"),    # manager: cadence only
     ("POST", "/api/bd/contacts/{id}/confirm"): _open("salesperson", "assistant"),
     ("POST", "/api/bd/contacts/{id}/archive"): _open("salesperson", "assistant"),
+    ("DELETE", "/api/bd/contacts/{id}"): _open("salesperson"),                           # the owner only (#853)
     ("POST", "/api/bd/contacts/{id}/merge"): _open("assistant"),                         # not built yet
     # BD accounts: the Contacts page's tabs, search and company moves (#810)
     ("GET", "/api/bd/contacts/accounts"): ANY,
     ("GET", "/api/bd/contacts/search"): ANY,
     ("POST", "/api/bd/contacts/accounts/{id}/move"): _open("salesperson", "manager"),
     ("POST", "/api/bd/contacts/accounts/moves/{id}/undo"): _open("salesperson", "manager"),  # your own move only
+    ("PUT", "/api/bd/contacts/accounts/{id}/start-week"): _open("salesperson"),      # the account's owner only (#866)
+    ("PUT", "/api/bd/contacts/accounts/{id}/star"): _open("salesperson"),            # the account's owner only (#860)
+    ("DELETE", "/api/bd/contacts/accounts/{id}/star"): _open("salesperson"),         # the owner or whose star it is
     # Likely duplicate BD accounts: the list, Merge, Undo, Keep separate (#811)
     ("GET", "/api/bd/contacts/accounts/duplicates"): _open("assistant"),
     ("POST", "/api/bd/contacts/accounts/{id}/merge"): _open("assistant"),
@@ -119,10 +128,18 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/admin/unmatched-calls/{id}/dismiss"): _open("assistant"),
     ("POST", "/api/bd/admin/import"): _open("salesperson", "assistant"),
     ("GET", "/api/bd/admin/imports"): _open("salesperson", "assistant"),
-    # AI next action and missed-call follow-up (not built yet)
-    ("POST", "/api/bd/interactions/{id}/recommend"): _open("salesperson"),
+    # The Call recorder (#846): its keys (only the super admin makes or turns one off, behind the admin
+    # door), a Call click, and whether my recorder is on
+    ("GET", "/api/bd/admin/recorder-keys"): ADMIN_ONLY,
+    ("POST", "/api/bd/admin/recorder-keys"): ADMIN_ONLY,
+    ("POST", "/api/bd/admin/recorder-keys/{id}/turn-off"): ADMIN_ONLY,
+    ("POST", "/api/bd/contacts/{id}/call-intents"): _open("salesperson"),
+    ("GET", "/api/bd/me/recorder"): ANY,
+    # A suggested next step, decided by a person: Use it and Dismiss (#848)
     ("POST", "/api/bd/recommendations/{id}/confirm"): _open("salesperson"),
     ("POST", "/api/bd/recommendations/{id}/dismiss"): _open("salesperson"),
+    # AI next action and missed-call follow-up (not built yet)
+    ("POST", "/api/bd/interactions/{id}/recommend"): _open("salesperson"),
     ("POST", "/api/bd/interactions/{id}/draft-followup"): _open("salesperson"),
     ("POST", "/api/bd/interactions/{id}/send-followup"): _open("salesperson"),
     # Potential BD Contacts (not built yet)
@@ -173,12 +190,15 @@ _ROLE_WORD = re.compile(r"\b(salesperson|assistant|manager|admin)\b")
 
 
 def heading_roles(who: str):
-    """What a heading says about the door: ("roles", frozenset) | ("public",) | ("person",).
+    """What a heading says about the door: ("roles", frozenset) | ("public",) | ("person",) |
+    ("recorder",).
     Admin implies super admin. Every role word counts, after the ";" too: "a manager the cadence
     only" still means the manager gets past the role check."""
     text = who.strip().lower()
     if text.startswith("public"):
         return ("public",)
+    if text.startswith("recorder key"):
+        return ("recorder",)
     if text.startswith("any bd role"):
         return ("roles", ANY)
     if text.startswith("whoever logged it"):
@@ -250,12 +270,14 @@ def winner(method, path):
 
 
 def classify(method, path):
-    """"roles" | "webhook" | None for a route (None = not written down; "roles+webhook" = twice)."""
+    """"roles" | "webhook" | "recorder" | None for a route (None = not written down; "roles+webhook" =
+    twice)."""
     key = (method, path)
-    found = [name for name, table in (("roles", ROUTE_ROLES), ("webhook", WEBHOOK)) if key in table]
+    found = [name for name, table in (("roles", ROUTE_ROLES), ("webhook", WEBHOOK), ("recorder", RECORDER))
+             if key in table]
     return found[0] if len(found) == 1 else (None if not found else "+".join(found))
 
 
 def unclassified(keys):
-    """The routes among `keys` with no line in ROUTE_ROLES or WEBHOOK, sorted."""
+    """The routes among `keys` with no line in ROUTE_ROLES, WEBHOOK or RECORDER, sorted."""
     return sorted(k for k in keys if classify(*k) is None)

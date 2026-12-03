@@ -27,7 +27,7 @@ EXPECTED_TABLES = {"users", "companies", "contacts", "interactions", "task_batch
                    "unmatched_calls", "settings", "events", "imports", "schema_migrations",
                    "account_pairs_kept"}
 EXPECTED_FUNCTIONS = {"bd_today", "bd_now", "bd_date", "bd_e164", "bd_cadence_frequency",
-                      "contacts_default_frequency"}
+                      "contacts_default_frequency", "bd_list_week"}
 
 
 @pytest.fixture
@@ -397,6 +397,7 @@ def test_migration_004_is_idempotent(bd_owner):
     db.execute("""insert into settings (key, value) values ('bd_cadence', '"monthly"'),"""
                """ ('default_frequency', '{"maintenance": 3}')""")
     sql = migrate.read_sql(_004())
+    db.execute(sql)            # bd_owner is at the newest migration; a later one may re-create the view
     once = _snapshot(db)
     assert once["options"] == ["security_invoker=on"]
     assert any(c["conname"] == "tasks_kind_check" and "maintenance" in c["d"] for c in once["checks"])

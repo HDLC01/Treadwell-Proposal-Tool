@@ -131,8 +131,9 @@ def acts(html, act):
 
 def test_the_contact_page_runs_the_bd_shell_then_the_call_sheet_then_the_page():
     assert page_scripts("contact.html") == ["bd/js/bd-api.js", "bd/js/bd-shared.js", "bd/js/bd-core.js",
-                                            "bd/js/bd-call.js", "bd/js/bd-contact.js"]
-    assert page_scripts("add.html") == ["bd/js/bd-api.js", "bd/js/bd-shared.js", "bd/js/bd-core.js", "bd/js/bd-add.js"]
+                                            "bd/js/bd-countries.js", "bd/js/bd-call.js", "bd/js/bd-contact.js"]
+    assert page_scripts("add.html") == ["bd/js/bd-api.js", "bd/js/bd-shared.js", "bd/js/bd-core.js",
+                                        "bd/js/bd-countries.js", "bd/js/bd-add.js"]
 
 
 def test_a_salesperson_calls_logs_notes_and_edits_only_her_own_entry(tmp_path):
@@ -212,7 +213,7 @@ def test_every_request_is_under_api_bd(tmp_path):
     out, _html = contact_page(tmp_path, "salesperson")
     urls = sorted({f["url"].split("?")[0] for f in out["fetches"]})
     assert urls == ["/api/bd/companies/10", "/api/bd/contacts/21", "/api/bd/contacts/21/interactions",
-                    "/api/bd/settings"], urls
+                    "/api/bd/me/recorder", "/api/bd/settings"], urls     # me/recorder: the Call recorder's warning
     assert ("GET", "/api/bd/me") not in [(f["method"], f["url"]) for f in out["fetches"]]
 
 
@@ -248,6 +249,22 @@ def test_an_email_link_carries_the_address_and_nothing_after_it(tmp_path):
     out, html = contact_page(tmp_path, "salesperson", responses=responses)
     mailto = re.findall(r'href="(mailto:[^"]*)"', html)
     assert mailto == ["mailto:dana.whitlow@prairieridge.example.com"] * 2, mailto
+
+
+def test_the_header_has_no_possible_duplicate_or_needs_confirming_pill(tmp_path):
+    """Hanz, 2026-12-02: neither badge on the contact page. Dana is made a flagged, unconfirmed, ordinary
+    contact: her header has no status pill. The "Possible duplicate of ..." notice stays (it carries
+    the link to the other person and Not a duplicate), and so does the Still the right person? switch."""
+    responses = contact_responses()
+    c = responses["GET /api/bd/contacts/21"]["body"]["contact"]
+    c.update(importance=1, confirmed=False,
+             duplicate_of={"contact_id": 27, "name": "Lena Ortiz", "reason": "Same phone"})
+    out, html = contact_page(tmp_path, "assistant", responses=responses)
+    head = html[html.index('<header class="cd-head">'):html.index("</header>")]
+    assert "Possible duplicate" not in head and "Needs confirming" not in head
+    assert "pill-warn" not in head
+    assert "Possible duplicate of Lena Ortiz (Same phone)." in htmlmod.unescape(re.sub(r"<[^>]+>", "", html))
+    assert 'data-act="dup-clear"' in html and 'data-act="confirm-toggle"' in html
 
 
 # ── Add a contact ───────────────────────────────────────────────────────────────────────────────

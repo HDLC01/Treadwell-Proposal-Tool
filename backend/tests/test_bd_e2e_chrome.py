@@ -36,11 +36,12 @@ from _bd_browser import DESKTOP, PHONE, TABLET, Page, browser, live_app
 TOOL_ADMIN_NO_BD = "pat.tool@example.com"
 
 # The fixture seed's people who may open This Week: (email, first name, what This Week says under the
-# greeting). Avery is a salesperson with one call to go on the seed's week; the others have no weekly
+# greeting). Avery is a salesperson with two calls to go on the seed's week (Dana, and Hal's maintenance
+# row, one of the 10 since #859); the others have no weekly
 # list of their own and are asked whose week to look at.
 CHOOSE = "Choose whose week to look at."
 WEEK_PEOPLE = [
-    ("avery.quill@example.com", "Avery", "1 call to go this week."),
+    ("avery.quill@example.com", "Avery", "2 calls to go this week."),
     ("devon.hale@example.com", "Devon", CHOOSE),
     ("emery.stoll@example.com", "Emery", CHOOSE),
     ("frankie.oduya@example.com", "Frankie", CHOOSE),

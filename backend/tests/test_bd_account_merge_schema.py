@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 
 import psycopg
 import pytest
@@ -85,11 +86,22 @@ def _without_mark(table, row_json):
     return row
 
 
-def test_005_on_a_database_holding_rows_keeps_every_row(at_004):
+def _through_005(tmp_path):
+    """The migrations folder as it was when 005 was the newest file (later files are not 005's test)."""
+    upto = tmp_path / "through_005"
+    upto.mkdir()
+    for path in migrate.MIGRATIONS_DIR.glob("*.sql"):
+        if path.name <= NAME or not re.match(r"[0-9]{3}_", path.name):
+            shutil.copy(path, upto / path.name)
+    return upto
+
+
+def test_005_on_a_database_holding_rows_keeps_every_row(at_004, tmp_path):
+    upto = _through_005(tmp_path)
     before = _rows(at_004)
     assert before["companies"] and before["contacts"] and before["interactions"] and before["tasks"]
     assert "account_pairs_kept" not in before
-    assert migrate.migrate(at_004) == [NAME]
+    assert migrate.migrate(at_004, upto) == [NAME]
     after = _rows(at_004)
     assert after.pop("account_pairs_kept") == []
     assert set(after) == set(before)
@@ -97,7 +109,7 @@ def test_005_on_a_database_holding_rows_keeps_every_row(at_004):
     assert ledger_after[:-1] == ledger_before and NAME in ledger_after[-1]
     for table in before:
         assert [_without_mark(table, r) for r in after[table]] == [json.loads(r) for r in before[table]], table
-    assert migrate.migrate(at_004) == []                         # applying again changes nothing
+    assert migrate.migrate(at_004, upto) == []                   # applying again changes nothing
     assert _rows(at_004) == dict(after, account_pairs_kept=[], schema_migrations=ledger_after)
     with _bd_db.connect(at_004) as conn:
         assert [r[0] for r in conn.execute("select name from bd.schema_migrations order by name")][-1] == NAME

@@ -110,8 +110,8 @@ CONTACT_SPEC = {
     "next_due_date": opt(is_date), "cadence_status": is_str, "duplicate_of": opt(is_dict),
     "source": is_str, "tags": is_str_list, "notes": is_str, "created_at": opt(is_ts),
     "cadence": opt(is_str), "cadence_source": opt(is_str), "cadence_override": opt(is_str),
-    "cadence_override_until": opt(is_date), "last_followup_at": opt(is_ts),
-    "maintenance_due_date": opt(is_date), "maintenance_due": is_bool,
+    "cadence_override_until": opt(is_date), "last_followup_at": opt(is_ts), "last_connection_at": opt(is_ts),
+    "maintenance_due_date": opt(is_date), "maintenance_due": is_bool, "start_week": opt(is_date),
 }
 CONTACT_COMPACT_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "company": is_dict, "phone": opt(is_str),
@@ -134,14 +134,15 @@ TASK_SPEC = {"id": is_int, "batch_id": is_int, "contact": opt(is_dict), "kind": 
 WEEK_ROW_PERSON_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "phone": opt(is_str), "phone_e164": opt(is_str),
     "email": opt(is_str), "confirmed": is_bool, "last_live_at": opt(is_ts), "attempts_since_live": is_int,
-    "promised_date": opt(is_date), "next_step": opt(is_str), "next_step_date": opt(is_date),
+    "last_connection_at": opt(is_ts), "promised_date": opt(is_date), "next_step": opt(is_str), "next_step_date": opt(is_date),
     "task_id": opt(is_int), "not_right_person": is_bool,
 }
 WEEK_ROW_SPEC = {
     "id": is_int, "section": is_str, "batch_id": is_int, "task_ids": lambda v: type(v) is list and all(map(is_int, v)),
     "kind": is_str, "status": is_str, "done_at": opt(is_ts), "snoozed_until": opt(is_date), "reason": is_str,
     "reasons": is_str_list, "score": is_int, "company": is_dict, "misses": is_int, "last_live_at": opt(is_ts),
-    "people": lambda v: type(v) is list,
+    "last_connection_at": opt(is_ts), "starred": is_bool, "starred_by": opt(is_dict), "account_owner": opt(is_dict),
+    "category": is_str, "people": lambda v: type(v) is list,
 }
 RECOMMENDATION_SPEC = {
     "id": is_int, "contact_id": is_int, "interaction_id": opt(is_int), "action": is_str,
@@ -162,7 +163,8 @@ IMPORT_SPEC = {
 }
 UNMATCHED_SPEC = {"id": is_int, "provider": is_str, "external_id": opt(is_str), "direction": opt(is_str),
                   "from_e164": opt(is_str), "occurred_at": is_ts, "duration_s": opt(is_int),
-                  "summary": opt(is_str), "status": is_str}
+                  "summary": opt(is_str), "status": is_str, "user": opt(is_dict), "outcome": opt(is_str),
+                  "transcript_preview": opt(is_str)}
 
 
 # ── docs/bd/api-contract.md: the examples are the other half of the agreement ──────────────────────
@@ -253,6 +255,7 @@ def contact_row(**kw):
         "created_at": utc(2026, 1, 12, 15, 0), "last_live_at": utc(2026, 10, 22, 16, 20),
         "last_attempt_at": utc(2026, 10, 22, 16, 20), "attempts_since_live": 0, "touches_this_year": 4,
         "last_followup_at": utc(2026, 10, 23, 14, 5), "maintenance_due_date": None, "maintenance_due": False,
+        "last_connection_at": utc(2026, 10, 29, 19, 5), "start_week": None,
         "effective_frequency": 4, "touches_needed": 4, "cadence_interval_days": 91,
         "next_due_date": dt.date(2027, 1, 21), "cadence_status": "complete", "as_of": dt.date(2026, 11, 4),
     }
@@ -526,7 +529,8 @@ FULL_CONTACT = {
     # a lapsed override is still shown as stored; cadence_source says it no longer applies
     "cadence": "quarterly", "cadence_source": "global", "cadence_override": "monthly",
     "cadence_override_until": "2026-10-31", "last_followup_at": "2026-10-23T09:05:00-05:00",
-    "maintenance_due_date": None, "maintenance_due": False,
+    "last_connection_at": "2026-10-29T14:05:00-05:00", "maintenance_due_date": None, "maintenance_due": False,
+    "start_week": None,
 }
 
 
@@ -552,8 +556,8 @@ def test_contact_minimal_row_every_optional_column_absent():
         "source": "workbook", "tags": [], "notes": "", "created_at": None, "last_live_at": None,
         "last_attempt_at": None, "attempts_since_live": 0, "touches_this_year": 0, "next_due_date": None,
         "cadence_status": "complete", "cadence": None, "cadence_source": None, "cadence_override": None,
-        "cadence_override_until": None, "last_followup_at": None, "maintenance_due_date": None,
-        "maintenance_due": False,
+        "cadence_override_until": None, "last_followup_at": None, "last_connection_at": None,
+        "maintenance_due_date": None, "maintenance_due": False, "start_week": None,
     }
 
 
@@ -561,11 +565,12 @@ def test_a_maintenance_contact_carries_its_follow_up_clock_and_no_cadence():
     out = check_shape(serialize.contact(contact_row(
         category="maintenance", frequency_per_year=3, cadence=None, cadence_source=None,
         cadence_override=None, cadence_override_until=None, last_followup_at=utc(2026, 7, 3, 15, 0),
-        maintenance_due_date=dt.date(2026, 10, 31), maintenance_due=True)), CONTACT_SPEC)
+        maintenance_due_date=dt.date(2026, 10, 31), maintenance_due=True, start_week=dt.date(2026, 10, 26))),
+        CONTACT_SPEC)
     assert (out["cadence"], out["cadence_source"], out["cadence_override"], out["cadence_override_until"]) == (
         None, None, None, None)
-    assert (out["last_followup_at"], out["maintenance_due_date"], out["maintenance_due"]) == (
-        "2026-07-03T10:00:00-05:00", "2026-10-31", True)
+    assert (out["last_followup_at"], out["maintenance_due_date"], out["maintenance_due"], out["start_week"]) == (
+        "2026-07-03T10:00:00-05:00", "2026-10-31", True, "2026-10-26")
 
 
 def test_contact_all_nulls_row_matches_the_minimal_one():
@@ -896,8 +901,14 @@ def test_week_row_takes_the_first_task_and_the_companys_facts():
     assert (out["done_at"], out["snoozed_until"]) == ("2026-11-04T10:00:00-06:00", "2026-11-09")
     assert (out["misses"], out["last_live_at"]) == (2, "2026-06-01T10:00:00-05:00")
     assert out["people"] is people and out["company"] == {"id": 10, "name": "Prairiefold Foods"}
+    assert (out["starred"], out["starred_by"], out["account_owner"], out["category"]) == (False, None, None, "bd")
     out = serialize.week_row("due", [serialize.task(task_row())], "open", serialize.company_ref(10, "X"), None, [])
     assert (out["misses"], out["last_live_at"], out["done_at"], out["snoozed_until"]) == (0, None, None, None)
+    blair, avery = serialize.user_ref(2, "Blair Fenn"), serialize.user_ref(1, "Avery Quill")
+    out = serialize.week_row("ten", [first], "open", serialize.company_ref(10, "X"), None, [],
+                             starred_by=blair, account_owner=avery, category="maintenance")
+    assert (out["starred"], out["starred_by"], out["account_owner"], out["category"]) == (
+        True, blair, avery, "maintenance")       # #860
 
 
 @pytest.mark.parametrize("key", ["id", "batch_id", "kind", "status"])
@@ -1058,15 +1069,27 @@ def test_unmatched_call_exact_output():
     out = check_shape(serialize.unmatched_call(unmatched_row()), UNMATCHED_SPEC)
     assert out == {"id": 61, "provider": "quo", "external_id": "AC990011", "direction": "in",
                    "from_e164": "+19135550199", "occurred_at": "2026-11-03T16:42:00-06:00", "duration_s": 95,
-                   "summary": "Caller asked about a quote for a shop floor.", "status": "open"}
+                   "summary": "Caller asked about a quote for a shop floor.", "status": "open",
+                   "user": None, "outcome": None, "transcript_preview": None}
     for leak in ("kind", "transcript", "recording_url", "handled_by"):
         assert leak not in out
+
+
+def test_an_unmatched_recorded_call_says_who_recorded_it_and_how_it_went():
+    """UNMATCHED_SELECT's recorder columns (#846): the person, the outcome and the transcript's start."""
+    words = "Them: You've reached Dana. Leave a message after the tone. " * 10
+    out = check_shape(serialize.unmatched_call(unmatched_row(
+        provider="treadwell-recorder", transcript=words, recorded_by_id=1, recorded_by_name="Avery Quill",
+        recorded_outcome="voicemail")), UNMATCHED_SPEC)
+    assert out["user"] == {"id": 1, "name": "Avery Quill"} and out["outcome"] == "voicemail"
+    assert out["transcript_preview"] == words[:serialize.TRANSCRIPT_PREVIEW]
 
 
 def test_unmatched_call_minimal_row():
     minimal = {k: unmatched_row()[k] for k in ("id", "provider", "occurred_at", "status")}
     out = check_shape(serialize.unmatched_call(minimal), UNMATCHED_SPEC)
-    for key in ("external_id", "direction", "from_e164", "duration_s", "summary"):
+    for key in ("external_id", "direction", "from_e164", "duration_s", "summary", "user", "outcome",
+                "transcript_preview"):
         assert out[key] is None
 
 
@@ -1150,7 +1173,7 @@ SELECT_CASES = {
     "followup_draft": ("select * from followup_drafts order by id", serialize.followup_draft),
     "candidate": (serialize.CANDIDATE_SELECT + " order by k.id", serialize.candidate),
     "import_record": (serialize.IMPORT_SELECT + " order by im.id", serialize.import_record),
-    "unmatched_call": ("select * from unmatched_calls order by id", serialize.unmatched_call),
+    "unmatched_call": (serialize.UNMATCHED_SELECT + " order by uc.id", serialize.unmatched_call),
 }
 
 

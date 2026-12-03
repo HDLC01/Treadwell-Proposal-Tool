@@ -95,7 +95,7 @@ HEAD_NEAR = 16  # px: how close a contact row's cell must sit to the heading abo
 @pytest.mark.parametrize("width", [1920, 2560])
 def test_on_a_wide_window_contact_rows_sit_under_their_headings(open_page, width):
     """The heading row filling the width is not enough: an open account's contact rows are a different
-    box, so their Status and Last live talk cells must still start under Owner and Last live talk."""
+    box, so their Status and Last connection cells must still start under Owner and Last connection."""
     pg = open_page("/bd/contacts.html?company=16", CASEY, {"width": width, "height": 1080},
                    '.ct-acct.is-open[data-acct="16"] .ct-person')
     left = pg.evaluate("""() => {
@@ -103,7 +103,7 @@ def test_on_a_wide_window_contact_rows_sit_under_their_headings(open_page, width
       const head = {};
       document.querySelectorAll('.ct-colhead > span').forEach(s => { head[s.textContent] = x(s); });
       const rows = [...document.querySelectorAll('.ct-acct.is-open .ct-person')];
-      return {owner: head['Owner'], last: head['Last live talk'],
+      return {owner: head['Owner'], last: head['Last connection'],
               status: rows.map(r => x(r.querySelector('.ct-p-status'))),
               talk: rows.map(r => x(r.querySelector('.ct-p-last')))};
     }""")

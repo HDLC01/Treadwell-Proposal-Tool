@@ -418,7 +418,7 @@ def test_scanner_rules():
     assert paths_in('Api.get("/api/price");') == []                     # the tool's own routes are not BD's
     assert matches("GET", "/api/bd/analytics?" + W)
     assert matches("GET", "/api/bd/contacts/" + W)
-    assert not matches("DELETE", "/api/bd/contacts/" + W)
+    assert not matches("PUT", "/api/bd/contacts/" + W)        # DELETE is documented since #853
     assert not matches("PATCH", "/api/bd/admin/users")
     assert not matches(None, "/api/bd/nope")
     assert isinstance(tokenize("x = /a\"b/g; y = 'c';")[2], Tok)

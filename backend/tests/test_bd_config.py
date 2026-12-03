@@ -29,6 +29,8 @@ DEFAULTS = {
     "BD_DB_POOL_MAX": 5,
     "BD_WEEKLY_ENABLED": False,          # the Friday batch: off unless switched on
     "BD_WEEKLY_HOUR": 16,
+    "BD_CALL_SUMMARY_ENABLED": True,     # the call summary (#848): on, with BD on
+    "BD_CALL_SUMMARY_MODEL": "sonnet",   # the Claude CLI's --model for it
     "BD_SUPER_ADMIN_EMAIL": "",
     "BD_ADMIN_EMAILS": frozenset(),
     "BD_TELEPHONY_PROVIDER": "",

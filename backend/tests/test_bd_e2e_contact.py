@@ -32,7 +32,7 @@ possible-duplicate warning; each BD section a role can use works and the others 
 role's view of either page links to a BD page that has not moved; desktop and phone width.
 
 BD's own contact-page tests are carried over below, renamed where the seed's people differ from BD's
-mock. The few that are not (the suggestion and follow-up routes are Phase 5 placeholders, and BD's own
+mock. The few that are not (the follow-up routes are Phase 5 placeholders, and BD's own
 phone top bar and tab bar are gone) are listed, one reason each, in the #808 PR.
 
 Runs in the browser job of ci.yml (tests/_bd_browser.py: the live app on a seeded BD test database,
@@ -54,6 +54,19 @@ EMERY = "emery.stoll@example.com"         # admin
 DANA, MARISA, PRIYA, LENA, HAL, NORA, WES, DUPE = 21, 23, 25, 27, 30, 31, 32, 33
 
 MAINT_RULE = "A follow-up comes due 120 days after the last call, meeting, email or text."
+
+
+# The Call recorder's call on Dana (21), by SQL as the recorder would file it: the call with its words,
+# the Call click it used up, its summary bookkeeping and a suggestion from it. Made-up words only.
+RECORDED_CALL = (
+    "with i as (insert into interactions (contact_id, kind, direction, outcome, occurred_at, duration_s, summary,"
+    " transcript, provider, external_id, user_id) values (21, 'call', 'out', 'answered', '2026-11-03 15:00:00+00',"
+    " 240, 'Made-up summary.', 'Avery: hello. Dana: hi.', 'treadwell-recorder', '1:rc-853', 1) returning id),"
+    " ci as (insert into call_intents (user_id, contact_id, phone, created_at, used_at, recorder_call_id,"
+    " interaction_id) select 1, 21, '913-555-0101', '2026-11-03 14:59:00+00', '2026-11-03 15:05:00+00', 'rc-853',"
+    " id from i), cs as (insert into call_summary_runs (interaction_id, attempts, done_at) select id, 1, bd_now()"
+    " from i) insert into ai_recommendations (contact_id, interaction_id, action, due_date, reason, source)"
+    " select 21, id, 'Send the made-up price', '2026-11-09', 'Asked on the call.', 'ai' from i")
 
 
 @pytest.fixture(scope="module")
@@ -102,6 +115,12 @@ def interactions(pg, cid):
     return [it["interaction"] for it in items if it.get("type") == "interaction"]
 
 
+def newest(pg, cid):
+    """The contact's last-logged entry (the highest id), as a one-item list."""
+    got = interactions(pg, cid)
+    return [max(got, key=lambda i: i["id"])] if got else []
+
+
 def cad_card(pg):
     return pg.locator("#cd-cadence")
 
@@ -131,7 +150,7 @@ def history_item(pg, words):
 
 def dismiss_suggestion(url):
     """Dana's pending AI suggestion put aside (as a decided one), so her card shows the step itself.
-    Deciding a suggestion from the page is a Phase 5 placeholder, so the test arranges it."""
+    The test arranges it; deciding one from the page is tested on its own below."""
     run_sql(url, "update ai_recommendations set status = 'dismissed' where id = 401")
 
 
@@ -145,8 +164,11 @@ def test_the_still_the_right_person_switch_lives_in_details(page_as, expect):
     expect(sw).to_have_attribute("aria-checked", "false")
     assert contact(pg, DANA)["contact"]["confirmed"] is False
     expect(pg.locator("#cd-title")).to_have_text("Dana Whitlow")
-    expect(pg.locator(".cd-head")).to_contain_text("Needs confirming")
     expect(toasts(pg)).to_contain_text("Marked as needs confirming.")
+    # The switch says No; the header wears no "Needs confirming" pill (Hanz, 2026-12-02), and Dana
+    # is a key account, so Key account is her one status pill (beside her task's pills).
+    expect(pg.locator(".cd-head")).not_to_contain_text("Needs confirming")
+    expect(pg.locator(".cd-head .pill").last).to_have_text("Key account")
     sw.click()
     expect(sw).to_have_attribute("aria-checked", "true")
     assert contact(pg, DANA)["contact"]["confirmed"] is True
@@ -277,9 +299,9 @@ def test_a_never_reached_contact_gets_no_suggest_one(page_as, expect):
     expect(pg.locator("#cd-year")).to_contain_text("No live talk yet.")
 
 
-def test_a_pending_suggestion_shows_and_deciding_it_meets_not_built_yet(page_as, expect):
-    """The suggestion reads as BD's (AI and the usual rule only suggest). Confirm and Dismiss are the
-    recommendation routes, Phase 5 placeholders: the page says so and the step stays as it was."""
+def test_a_pending_suggestion_shows_under_her_step_and_confirm_makes_it_the_step(page_as, expect):
+    """The suggestion reads as BD's (AI and the usual rule only suggest), under the person's own step,
+    which keeps its Change and Clear. Confirm makes it the contact's step (#848)."""
     _, pg = page_as(contact_path(DANA), AVERY)
     card = pg.locator("#cd-next")
     panel = card.locator("[data-rec]")
@@ -288,12 +310,28 @@ def test_a_pending_suggestion_shows_and_deciding_it_meets_not_built_yet(page_as,
     expect(panel).to_contain_text("Asked for it on the call.")
     for act in ("rec-confirm", "rec-change", "rec-dismiss"):
         expect(panel.locator('[data-act="%s"]' % act)).to_be_visible()
+    own = card.locator("[data-own-step]")
+    for act in ("step-change", "step-clear"):
+        expect(own.locator('[data-act="%s"]' % act)).to_be_visible()
     expect(card.locator('[data-act="call"]')).to_have_count(1)
     panel.locator('[data-act="rec-confirm"]').click()
-    expect(card).to_contain_text(NOT_BUILT)
+    expect(toasts(pg)).to_contain_text("Next step saved: Send the spring schedule")
     d = contact(pg, DANA)
-    assert d["pending_recommendation"]["id"] == 401
+    assert d["pending_recommendation"] is None
+    assert (d["contact"]["next_step"], d["contact"]["next_step_date"]) == ("Send the spring schedule", "2026-11-06")
+
+
+def test_dismissing_a_pending_suggestion_keeps_her_step(page_as, expect):
+    _, pg = page_as(contact_path(DANA), AVERY)
+    card = pg.locator("#cd-next")
+    card.locator('[data-rec] [data-act="rec-dismiss"]').click()
+    expect(card.locator("[data-rec]")).to_have_count(0)
+    d = contact(pg, DANA)
+    assert d["pending_recommendation"] is None
     assert d["contact"]["next_step"] == "Send the epoxy sample board"
+    pg.reload()
+    expect(pg.locator('#cd-next [data-act="step-change"]')).to_be_visible()
+    expect(pg.locator("#cd-next [data-rec]")).to_have_count(0)
 
 
 def test_a_missed_call_follow_up_meets_not_built_yet_and_is_never_a_live_talk(page_as, expect):
@@ -311,7 +349,8 @@ def test_a_missed_call_follow_up_meets_not_built_yet_and_is_never_a_live_talk(pa
 def test_the_log_menu_lists_every_way_to_log(page_as, expect):
     _, pg = page_as(contact_path(DANA), AVERY)
     pg.locator('.cd-head [data-act="log-menu"]').click()
-    assert menu_acts(pg) == ["log-call", "log-meeting", "log-hosted", "log-note", "snooze", "nrp"]
+    assert menu_acts(pg) == ["log-call", "log-meeting", "log-hosted", "log-message", "log-note", "snooze", "nrp"]
+    expect(pg.locator(".menu")).to_contain_text("Log an email or text")
     expect(pg.locator(".menu")).to_contain_text("Log a hosted event")
     pg.keyboard.press("Escape")
     expect(pg.locator(".menu")).to_have_count(0)
@@ -444,7 +483,7 @@ def test_an_email_out_can_be_logged_and_is_not_a_live_talk(page_as, expect):
     ask.locator('[data-act="log-sent"]').click()
     top = history_item(pg, "Logged by Avery Quill.")
     expect(top).to_have_count(1)
-    expect(top.locator(".cd-tl-word")).to_have_text("Email")
+    expect(top.locator(".cd-tl-word")).to_have_text("Email to Dana")
     expect(top).to_contain_text("Not a live talk")
     expect(top).to_contain_text("Today")
     expect(pg.locator(".cd-ask")).to_have_count(0)
@@ -487,7 +526,7 @@ def test_a_bd_admin_deletes_a_wrong_entry_after_asking(page_as, expect):
     email = history_item(pg, "Sent the coating options.")
     email.locator('[data-act="entry-delete"]').click()
     dlg = pg.locator(".dialog")
-    expect(dlg).to_contain_text("Delete this email?")
+    expect(dlg).to_contain_text("Delete this email to Lena?")
     expect(dlg).to_contain_text("It comes off Lena's history for good.")
     dlg.locator('[data-act="no"]').click()
     expect(pg.locator(".dialog")).to_have_count(0)
@@ -524,7 +563,9 @@ def test_the_assistant_notes_edits_and_clears_a_flag_but_never_calls(page_as, ex
     pg.locator('[data-act="note-save"]').click()
     top = history_item(pg, "Front desk says this is Dana's old address.")
     expect(top.locator(".cd-tl-word")).to_have_text("Note")
-    # the duplicate flag: shown, never blocking, cleared by the assistant
+    # the duplicate flag: a notice, never blocking, cleared by the assistant; no pill in the header
+    # (Hanz, 2026-12-02)
+    expect(pg.locator(".cd-head")).not_to_contain_text("Possible duplicate")
     dupe = pg.locator(".cd-dupe")
     expect(dupe).to_contain_text("Possible duplicate of Dana Whitlow (Same email).")
     assert dupe.locator("a").get_attribute("href") == "/bd/contact.html?id=21"
@@ -608,6 +649,40 @@ def test_the_manager_still_sees_the_priority_score(page_as, expect):
 
 
 # ── details, others, archive ─────────────────────────────────────────────────────────────────────
+def test_edit_details_opens_another_countrys_number_on_its_country(page_as, expect):
+    _, pg = page_as(contact_path(MARISA), AVERY)
+    pg.evaluate("(id) => BDApi.patch('/api/bd/contacts/' + id, {phone: '+44 20 7946 0958'})", MARISA)
+    pg.reload()
+    pg.locator('#cd-details [data-act="edit"]').click()
+    sheet = pg.locator("#cd-edit-sheet")
+    expect(sheet.locator("#cd-f-phone-cc")).to_have_value("GB")
+    expect(sheet.locator("#cd-f-phone")).to_have_value("02079460958")
+    sheet.locator('[data-act="edit-save"]').click()
+    expect(toasts(pg)).to_contain_text("Nothing changed.")            # the same number, not a change
+    expect(pg.locator("#cd-edit-sheet")).to_have_count(0)
+    pg.locator('#cd-details [data-act="edit"]').click()
+    sheet.locator("#cd-f-phone-cc").select_option("US")
+    sheet.locator("#cd-f-phone").fill("816-555-0113")
+    sheet.locator('[data-act="edit-save"]').click()
+    expect(toasts(pg)).to_contain_text("Saved.")
+    assert contact(pg, MARISA)["contact"]["phone_e164"] == "+18165550113"
+
+
+def test_a_saved_number_that_does_not_read_never_blocks_another_edit(page_as, expect):
+    """An imported phone such as '555-0110 x12' (not a number the rule reads) stays as it is when only
+    the title changes."""
+    _, pg = page_as(contact_path(MARISA), AVERY)
+    pg.evaluate("(id) => BDApi.patch('/api/bd/contacts/' + id, {phone: '555-0110 x12'})", MARISA)
+    pg.reload()
+    pg.locator('#cd-details [data-act="edit"]').click()
+    sheet = pg.locator("#cd-edit-sheet")
+    sheet.locator("#cd-f-title").fill("Estimator")
+    sheet.locator('[data-act="edit-save"]').click()
+    expect(toasts(pg)).to_contain_text("Saved.")
+    c = contact(pg, MARISA)["contact"]
+    assert (c["title"], c["phone"]) == ("Estimator", "555-0110 x12")
+
+
 def test_edit_details_checks_the_phone_and_saves_one_patch(page_as, expect):
     _, pg = page_as(contact_path(MARISA), AVERY)
     pg.locator('#cd-details [data-act="edit"]').click()
@@ -616,7 +691,10 @@ def test_edit_details_checks_the_phone_and_saves_one_patch(page_as, expect):
     sheet.locator("#cd-f-phone").fill("555-01")
     sheet.locator("#cd-f-city").fill("Lenexa, KS")
     sheet.locator('[data-act="edit-save"]').click()
-    expect(sheet.locator("#cd-f-phone-err")).to_contain_text("Enter a 10-digit phone number")
+    expect(sheet.locator("#cd-f-phone-err")).to_contain_text(
+        "Enter a 10-digit US number, like 816-555-0142, or pick the number's country")
+    expect(sheet.locator("#cd-f-phone")).to_have_attribute("aria-invalid", "true")   # the box, not the picker
+    expect(sheet.locator("#cd-f-phone-cc")).not_to_have_attribute("aria-invalid", "true")
     assert contact(pg, MARISA)["contact"]["city"] is None, "nothing is saved while a field is wrong"
     sheet.locator("#cd-f-phone").fill("816-555-0113")
     sheet.locator('[data-act="edit-save"]').click()
@@ -646,6 +724,78 @@ def test_others_at_the_company_and_add_someone(page_as, expect):
     expect(others2.locator('a[href="/bd/contact.html?id=28"]')).to_have_text("Sam Achebe")
     expect(others2.locator('a[href="/bd/contact.html?id=29"]')).to_have_text("Ines Varga")
     assert others2.locator("a.btn").count() == 0, "a manager adds no one"
+
+
+@pytest.mark.parametrize("who,cid,shown", [
+    (AVERY, DANA, True), (AVERY, DUPE, False),           # a salesperson: her own contact, not Blair's
+    (EMERY, DUPE, True),                                 # an admin: anyone's
+    (CASEY, DANA, False), (DEVON, DANA, False),          # the assistant and the manager: never
+], ids=["owner", "not the owner", "admin", "assistant", "manager"])
+def test_delete_for_good_sits_next_to_archive_for_the_owner_and_the_admins(page_as, expect, who, cid, shown):
+    _, pg = page_as(contact_path(cid), who)
+    btn = pg.locator('.cd-side .cd-leave [data-act="delete"]')
+    expect(btn).to_have_count(1 if shown else 0)
+    if shown:
+        expect(btn).to_have_text("Delete for good")
+        expect(pg.locator('.cd-side .cd-leave [data-act="archive"]')).to_be_visible()
+        # The side column shifts while "Others at the company" loads: wait for it, then read both
+        # buttons in the same frame so no layout change can fall between the two readings.
+        expect(pg.locator(".cd-side .cd-skel-line")).to_have_count(0)
+        a, d = pg.evaluate("""() => ['archive', 'delete'].map(function (act) {
+            var r = document.querySelector('.cd-side .cd-leave [data-act="' + act + '"]').getBoundingClientRect();
+            return {x: r.x, y: r.y, w: r.width, h: r.height};
+        })""")
+        # Next to Archive, in the same group: beside it when the side column is wide enough, else on the
+        # line under it. CI's fonts are wider than a desktop's, so which of the two depends on the machine.
+        beside = abs(a["y"] - d["y"]) <= 2 and d["x"] >= a["x"] + a["w"]
+        under = d["y"] >= a["y"] + a["h"] and d["y"] - (a["y"] + a["h"]) <= 24
+        assert beside or under, "next to Archive, without overlapping it: %r %r" % (a, d)
+
+
+def test_delete_for_good_on_the_contact_page_then_back_to_contacts(env, page_as, expect):
+    """Dana (21): a recorded call, her open follow-up 302, the pending suggestion 401."""
+    _base, url, _b = env
+    run_sql(url, RECORDED_CALL)
+    _, pg = page_as(contact_path(DANA), AVERY)
+    btn = pg.locator('[data-act="delete"]')
+    btn.click()
+    dlg = pg.locator(".dialog.is-open")
+    expect(dlg.locator(".dialog-title")).to_have_text("Delete Dana Whitlow for good?")
+    expect(dlg.locator(".dialog-text")).to_have_text(
+        "Their calls, notes and call transcripts are erased too. This can't be undone.")
+    dlg.get_by_role("button", name="Cancel").click()
+    expect(pg.locator(".dialog")).to_have_count(0)
+    expect(btn).to_be_focused()
+    assert contact(pg, DANA)["contact"]["name"] == "Dana Whitlow", "Cancel changes nothing"
+    btn.click()
+    pg.locator(".dialog.is-open").get_by_role("button", name="Delete for good").click()
+    pg.wait_for_url(re.compile(r".*/bd/contacts\.html(\?d=[^&]*)?$"))   # nobody left at her company: the list
+    assert "company=" not in pg.url, pg.url
+    pg.locator("#ct-list .ct-acct").first.wait_for()
+    expect(toasts(pg)).to_contain_text("Dana Whitlow was deleted for good.")
+    expect(pg.locator('#ct-list .ct-acct[data-acct="10"]')).to_have_count(0)
+    assert run_sql(url, "select (select count(*) from contacts where id = 21) + (select count(*) from interactions"
+                        " where contact_id = 21) + (select count(*) from tasks where contact_id = 21)"
+                        " + (select count(*) from ai_recommendations where contact_id = 21) as n") == [{"n": 0}]
+    pg.reload()
+    pg.locator("#ct-list .ct-acct").first.wait_for()
+    # Said once: the name is gone from the tab's storage and no toast says it again.
+    assert pg.evaluate("() => sessionStorage.getItem('bd_contact_deleted')") is None
+    expect(pg.get_by_text("was deleted for good")).to_have_count(0)
+    _, gone = page_as(contact_path(DANA), AVERY, wait=None)
+    expect(gone.locator("#cd-root")).to_contain_text("That contact isn't here")
+
+
+def test_delete_for_good_goes_back_to_the_company_when_people_are_left(page_as, expect):
+    """An admin deletes Lena (27): Bluestem Logistics opens on Contacts with Ines and Sam."""
+    _, pg = page_as(contact_path(LENA), EMERY)
+    pg.locator('[data-act="delete"]').click()
+    pg.locator(".dialog.is-open").get_by_role("button", name="Delete for good").click()
+    pg.wait_for_url(re.compile(r".*/bd/contacts\.html(\?.*)?$"))
+    row = pg.locator('#ct-list .ct-acct[data-acct="16"]')
+    expect(row.locator(".ct-person")).to_have_count(2)
+    assert [t.strip() for t in row.locator(".ct-p-name").all_inner_texts()] == ["Ines Varga", "Sam Achebe"]
+    expect(toasts(pg)).to_contain_text("Lena Ortiz was deleted for good.")
 
 
 def test_archive_asks_first_then_restore_brings_them_back(page_as, expect):
@@ -864,7 +1014,7 @@ def test_a_maintenance_contact_shows_due_now_then_the_next_due_date(page_as, exp
     pill = card.locator(".pill")
     expect(pill).to_have_count(1)
     expect(pill).to_have_text("Due now")
-    assert "pill-warn" in pill.get_attribute("class")
+    assert "pill-warn" in pill.get_attribute("class")              # the cadence card's Due now stays amber
     expect(card.locator("p.cd-cad-sub")).to_have_text("No follow-up logged yet. " + MAINT_RULE)
     expect(card.locator('[data-act="cadence"]')).to_have_text("Change live talks a year")
     pg.evaluate("() => document.querySelector('[data-act=\"mail-out\"]').addEventListener('click', e => e.preventDefault())")
@@ -883,7 +1033,7 @@ def test_a_maintenance_contact_shows_due_now_then_the_next_due_date(page_as, exp
 def test_a_pinned_maintenance_contact_has_one_maintenance_pill_and_no_take_off(env, page_as, expect):
     """Hal is pinned on Avery's week: the header says "Maintenance · due" once (the neutral Maintenance
     pill gives way, a Key account pill stays), and the Log menu cannot take him off this week. He is
-    made a confirmed key account here, so his status pill is Key account, not Needs confirming."""
+    made a confirmed key account here, so his status pill is Key account."""
     run_sql(env[1], "update contacts set importance = 3, confirmed = true where id = %s", (HAL,))
     _, pg = page_as(contact_path(HAL), AVERY)
     pills = [re.sub(r"\s+", " ", t).strip() for t in pg.locator(".cd-head .pill").all_inner_texts()]
@@ -1227,7 +1377,12 @@ def test_a_phone_already_on_a_contact_is_named_and_adding_still_goes_through(pag
     match = pg.locator("#add-phone-match")
     expect(match).to_contain_text("This phone belongs to Lena Ortiz.")
     assert match.locator("a").get_attribute("href") == "/bd/contact.html?id=27"
-    expect(pg.locator("#add-pills")).to_contain_text("Possible duplicate")
+    # No "Possible duplicate" or "Needs confirming" pill on Add contact either (Hanz, 2026-12-02): the
+    # match line above says it, and the switch (still on) has its own label.
+    expect(pg.locator("#add-confirm")).to_have_attribute("aria-checked", "true")
+    expect(pg.locator("#add-pills")).to_contain_text("BD contact")
+    expect(pg.locator("#add-pills")).not_to_contain_text("Possible duplicate")
+    expect(pg.locator("#add-pills")).not_to_contain_text("Needs confirming")
     pg.locator("#add-submit").click()
     expect(toasts(pg)).to_contain_text("Rae Lindgren added.")
     made = pg.evaluate("() => BDApi.get('/api/bd/companies/16')")["contacts"]
@@ -1351,3 +1506,163 @@ def test_nothing_scrolls_sideways(page_as, viewport):
         _, pg = page_as(path, AVERY, viewport, wait=wait)
         pg.evaluate("() => document.fonts.ready.then(() => true)")
         assert sideways(pg) <= 1, (path, viewport)
+
+
+# ── Last connection (#858) ───────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_the_contact_page_shows_the_last_connection_beside_the_details(page_as, expect, viewport):
+    """Dana: answered call Tue Oct 20, then she emails us on Tue Nov 3 (her Last connection moves, the
+    This year card's live talks do not). Wes: nothing logged."""
+    _, pg = page_as(contact_path(WES), EMERY, viewport)
+    expect(pg.locator("#cd-conn")).to_have_text("No connection yet")
+    _, pg = page_as(contact_path(DANA), AVERY, viewport)
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Oct 20, 2026")
+    expect(pg.locator("#cd-conn")).to_be_visible()
+    year = pg.locator("#cd-year").inner_text()
+    pg.evaluate("([cid, b]) => BDApi.post(BDApi.path('contacts', cid, 'interactions'), b)",
+                [DANA, {"kind": "email", "direction": "in", "occurred_at": "2026-11-03T09:15:00-06:00",
+                        "summary": "Made-up test reply."}])
+    pg.reload()
+    pg.locator("#cd-title").wait_for(timeout=15000)
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Nov 3, 2026")
+    assert pg.locator("#cd-year").inner_text() == year
+    pg.evaluate("() => document.fonts.ready.then(() => true)")
+    assert sideways(pg) <= 1
+
+
+# ── They sent it (#867): an email or text logged either way, and changed after ───────────────────
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_an_email_they_sent_is_logged_from_the_log_menu_and_moves_the_last_connection(page_as, expect, viewport):
+    """Dana (last connection her Oct 20 call) texts back today: Log an email or text, "They sent it",
+    Text. History says "Text from Dana" and her Last connection is today. An email Avery sends her the
+    same day ("I sent it", the default) says "Email to Dana" and moves nothing."""
+    _, pg = page_as(contact_path(DANA), AVERY, viewport)
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Oct 20, 2026")
+
+    def log_menu():
+        btn = pg.locator('[data-act="log-menu"]:visible').first
+        btn.click()
+        pg.locator('.menu [data-act="log-message"]').click()
+        sh = pg.locator("#call-sheet")
+        expect(sh).to_be_visible()
+        return sh
+
+    sh = log_menu()
+    expect(sh.locator("#call-title")).to_have_text("Email or text")
+    assert sh.locator("[data-outcome]").evaluate_all("els => els.map(e => e.dataset.outcome)") == ["email", "sms"]
+    expect(sh.locator("#call-day")).to_have_value("2026-11-04")
+    assert sh.locator("#call-min").count() == 0, "an email or text has no minutes"
+    mine = sh.locator('[data-act="msg-dir"][data-dir="out"]')
+    theirs = sh.locator('[data-act="msg-dir"][data-dir="in"]')
+    expect(mine).to_have_text("I sent it")
+    expect(theirs).to_have_text("They sent it")
+    expect(mine).to_have_attribute("aria-pressed", "true")
+    expect(mine).to_be_focused()
+    theirs.click()
+    expect(theirs).to_have_attribute("aria-pressed", "true")
+    expect(mine).to_have_attribute("aria-pressed", "false")
+    sh.locator('[data-outcome="sms"]').click()
+    expect(sh.locator("[data-saved]")).to_contain_text("Saved as Text from Dana.")
+    sh.locator('[data-act="rec-confirm"]').click()
+    expect(sh).to_be_hidden()
+    expect(toasts(pg)).to_contain_text("Saved.")
+    expect(pg.locator("#cd-history .cd-tl-word", has_text="Text from Dana")).to_have_count(1)
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Nov 4, 2026")
+    assert [(i["kind"], i["direction"]) for i in newest(pg, DANA)] == [("sms", "in")]
+
+    sh = log_menu()
+    sh.locator('[data-outcome="email"]').click()
+    expect(sh.locator("[data-saved]")).to_contain_text("Saved as Email to Dana.")
+    sh.locator('[data-act="rec-confirm"]').click()
+    expect(sh).to_be_hidden()
+    expect(pg.locator("#cd-history .cd-tl-word", has_text="Email to Dana")).to_have_count(1)
+    assert [(i["kind"], i["direction"]) for i in newest(pg, DANA)] == [("email", "out")]
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Nov 4, 2026")
+    pg.evaluate("() => document.fonts.ready.then(() => true)")
+    assert sideways(pg) <= 1
+
+
+def test_the_sheet_changes_an_email_i_sent_into_one_they_sent(page_as, expect):
+    """Logged as "I sent it" by mistake: Change, "They sent it", the same Email tile. The one entry
+    turns into theirs (no second entry) and the Last connection follows."""
+    _, pg = page_as(contact_path(DANA), AVERY)
+    n0 = len(interactions(pg, DANA))
+    pg.locator('.cd-head [data-act="log-menu"]').click()
+    pg.locator('.menu [data-act="log-message"]').click()
+    sh = pg.locator("#call-sheet")
+    sh.locator('[data-outcome="email"]').click()
+    expect(sh.locator("[data-saved]")).to_contain_text("Saved as Email to Dana.")
+    sh.locator('[data-act="change-outcome"]').click()
+    # A saved email or text changes only into an email or text: a PATCH never opens or closes the
+    # This Week row, so turning it into a call would leave the row in the wrong state.
+    assert sh.locator("[data-outcome]").evaluate_all("els => els.map(e => e.dataset.outcome)") == ["email", "sms"]
+    assert sh.locator('[data-act="msg-mode"], [data-act="meeting-mode"]').count() == 0
+    expect(sh.locator('[data-act="msg-dir"][data-dir="out"]')).to_have_attribute("aria-pressed", "true")
+    expect(sh.locator('[data-outcome="email"]')).to_have_attribute("aria-pressed", "true")
+    sh.locator('[data-act="msg-dir"][data-dir="in"]').click()
+    sh.locator('[data-outcome="email"]').click()
+    expect(sh.locator("[data-saved]")).to_contain_text("Saved as Email from Dana.")
+    sh.locator('[data-act="rec-confirm"]').click()
+    expect(sh).to_be_hidden()
+    assert len(interactions(pg, DANA)) == n0 + 1
+    assert [(i["kind"], i["direction"]) for i in newest(pg, DANA)] == [("email", "in")]
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Nov 4, 2026")
+
+
+def test_editing_an_entry_changes_who_sent_it(page_as, expect):
+    """Blair's email to Lena (Oct 28) was really Lena's: a BD admin edits it to "They sent it". The
+    history says "Email from Lena" and her Last connection is Oct 28. A note's editor has no such
+    choice. Avery may not edit Blair's email at all (her own entries only)."""
+    _, pg = page_as(contact_path(LENA), EMERY)
+    expect(pg.locator("#cd-conn")).to_have_text("No connection yet")
+    email = history_item(pg, "Sent the coating options.")
+    expect(email.locator(".cd-tl-word")).to_have_text("Email to Lena")
+    email.locator('[data-act="entry-edit"]').click()
+    mine = pg.locator('#cd-history [data-act="entry-dir"][data-dir="out"]')
+    theirs = pg.locator('#cd-history [data-act="entry-dir"][data-dir="in"]')
+    expect(mine).to_have_text("I sent it")
+    expect(mine).to_have_attribute("aria-pressed", "true")
+    theirs.click()
+    expect(theirs).to_have_attribute("aria-pressed", "true")
+    pg.locator('[data-act="entry-save"]').click()
+    expect(toasts(pg)).to_contain_text("Entry saved.")
+    email = history_item(pg, "Sent the coating options.")
+    expect(email.locator(".cd-tl-word")).to_have_text("Email from Lena")
+    expect(pg.locator("#cd-conn")).to_have_text("Last connection Oct 28, 2026")
+    got = interactions(pg, LENA)
+    assert [(i["kind"], i["direction"], i["summary"]) for i in got] == [("email", "in", "Sent the coating options.")]
+    # and back again
+    email.locator('[data-act="entry-edit"]').click()
+    pg.locator('#cd-history [data-act="entry-dir"][data-dir="out"]').click()
+    pg.locator('[data-act="entry-save"]').click()
+    expect(history_item(pg, "Sent the coating options.").locator(".cd-tl-word")).to_have_text("Email to Lena")
+    expect(pg.locator("#cd-conn")).to_have_text("No connection yet")
+    # a note has no direction to pick
+    pg.locator("#cd-note").click()
+    pg.locator("#cd-note-text").fill("Made-up note.")
+    pg.locator('[data-act="note-save"]').click()
+    history_item(pg, "Made-up note.").locator('[data-act="entry-edit"]').click()
+    expect(pg.locator("#cd-entry-text")).to_be_visible()
+    assert pg.locator('[data-act="entry-dir"]').count() == 0
+
+
+# ── Starred accounts (#860) ───────────────────────────────────────────────────────────────────────
+def test_the_contact_page_stars_the_account(page_as, expect):
+    _, pg = page_as(contact_path(27), AVERY)
+    btn = pg.locator("#cd-star")
+    expect(btn).to_have_attribute("aria-pressed", "false")
+    expect(btn).to_have_accessible_name("Star Bluestem Logistics")
+    btn.click()
+    expect(pg.locator("#cd-star")).to_have_attribute("aria-pressed", "true")
+    expect(pg.locator("#cd-star")).to_be_focused()
+    expect(toasts(pg)).to_contain_text("Bluestem Logistics is starred.")
+    assert contact(pg, 27)["account"]["starred"] is True
+    pg.locator("#cd-star").click()
+    expect(pg.locator("#cd-star")).to_have_attribute("aria-pressed", "false")
+
+
+def test_the_assistant_sees_the_star_but_cannot_press_it(env, page_as, expect):
+    run_sql(env[1], "update companies set starred_by = 1, starred_at = bd_now() where id = 16")
+    _, pg = page_as(contact_path(27), CASEY)
+    expect(pg.locator(".cd-sub .bd-star.is-static")).to_be_visible()
+    expect(pg.locator('[data-act="star"]')).to_have_count(0)

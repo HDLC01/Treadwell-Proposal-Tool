@@ -144,18 +144,29 @@ def test_greeting(iso, want):
 
 
 def test_status_pill_precedence():
+    """Key account > Maintenance > none. No "Possible duplicate" and no "Needs confirming" pill anywhere
+    (Hanz, 2026-12-02): a flagged or unconfirmed person falls through to the next pill."""
     dup, nc, key, key_reason, maint, none = call(
         ("statusPill", [{"duplicate_of": {"contact_id": 3}, "confirmed": False, "importance": 3}, []]),
-        ("statusPill", [{"confirmed": False, "importance": 3, "category": "maintenance"}, []]),
+        ("statusPill", [{"confirmed": False, "importance": 1, "category": "maintenance"}, []]),
         ("statusPill", [{"importance": 3, "category": "maintenance"}, []]),
         ("statusPill", [{"importance": 1}, ["Key account."]]),
         ("statusPill", [{"category": "maintenance"}, []]),
         ("statusPill", [{"category": "bd", "confirmed": True}, []]))
-    assert "pill-warn" in dup and "Possible duplicate" in dup
-    assert "pill-warn" in nc and "Needs confirming" in nc
+    assert "pill-info" in dup and "Key account" in dup
+    assert "pill-neutral" in nc and "Maintenance" in nc
     assert "pill-info" in key and "Key account" in key and "Key account" in key_reason
     assert "pill-neutral" in maint and "Maintenance" in maint
     assert none == ""
+
+
+def test_status_pill_never_says_possible_duplicate_or_needs_confirming():
+    """Hanz, 2026-12-02: neither badge on the Contacts list, This Week or the contact page."""
+    dup, nc, both = call(
+        ("statusPill", [{"duplicate_of": {"contact_id": 3}, "category": "bd"}, []]),
+        ("statusPill", [{"confirmed": False, "category": "bd"}, ["Needs confirming: still the right person?"]]),
+        ("statusPill", [{"duplicate_of": {"contact_id": 3}, "confirmed": False}, []]))
+    assert (dup, nc, both) == ("", "", "")
 
 
 def test_status_pill_for_a_pinned_task_drops_only_the_neutral_maintenance_pill():
@@ -165,7 +176,7 @@ def test_status_pill_for_a_pinned_task_drops_only_the_neutral_maintenance_pill()
         ("statusPill", [{"importance": 3, "category": "maintenance"}, [], True]),
         ("statusPill", [{"category": "maintenance"}, [], True]),
         ("statusPill", [{"category": "maintenance"}, [], False]))
-    assert "Possible duplicate" in dup and "Needs confirming" in nc and "Key account" in key
+    assert dup == "" and nc == "" and "Key account" in key
     assert maint == "", "the neutral pill would repeat Maintenance . due"
     assert "pill-neutral" in plain
 
@@ -334,9 +345,82 @@ def test_page_model_counts_the_real_list_and_a_page_past_the_end_is_the_last():
     assert (fits["pages"], fits["text"]) == (1, "1–25 of 25")
 
 
+def test_may_delete_contact_is_the_flag_and_then_an_admin_on_anyone_else_the_owner():
+    """BD.mayDeleteContact (#853), the Contacts list's trash icon and the contact page's Delete for
+    good: can.delete_contact, then can.admin on anyone, else only a contact the signed-in person owns
+    (bd/auth.py may_delete_contact; test_bd_contact_delete checks it against the route)."""
+    me = {"id": 1}
+    own, theirs, nobodys, no_owner = {"owner": {"id": 1}}, {"owner": {"id": 2}}, {"owner": {"id": None}}, {}
+    seller, admin, other = {"delete_contact": True}, {"delete_contact": True, "admin": True}, {"delete_contact": False}
+    cases = [
+        (seller, me, own, True), (seller, me, theirs, False), (seller, me, nobodys, False),
+        (seller, me, no_owner, False), (seller, None, own, False),
+        (admin, me, theirs, True), (admin, me, no_owner, True),
+        (other, me, own, False), ({"admin": True}, me, own, False), (None, me, own, False), (seller, me, None, False),
+        (seller, {"id": "1"}, own, False),
+    ]
+    got = call(*[("mayDeleteContact", [can, who, contact]) for can, who, contact, _ in cases])
+    assert got == [want for *_, want in cases]
+
+
+def test_may_star_is_the_flag_and_then_an_admin_the_accounts_owner_or_whoever_holds_the_star():
+    """BD.mayStar (#860), the star control on This Week, Contacts and the contact page: can.star_account,
+    then can.admin on any account, else the account's owner (whose star it would be) or the salesperson
+    whose star it still is (to take it off), the rule PUT / DELETE .../star apply (review #1, #2, #5)."""
+    me, avery, blair = {"id": 1}, {"id": 1}, {"id": 2}
+    seller, admin, other = {"star_account": True}, {"star_account": True, "admin": True}, {"star_account": False}
+    cases = [
+        (seller, me, avery, None, True), (seller, me, blair, None, False), (seller, me, None, None, False),
+        (seller, me, blair, avery, True), (seller, me, None, avery, True), (seller, me, blair, blair, False),
+        (seller, None, avery, None, False), (seller, {"id": "1"}, avery, None, False),
+        (admin, me, blair, None, True), (admin, me, None, None, True),
+        (other, me, avery, avery, False), ({"admin": True}, me, avery, None, False), (None, me, avery, None, False),
+    ]
+    got = call(*[("mayStar", [can, who, owner, holder]) for can, who, owner, holder, _ in cases])
+    assert got == [want for *_, want in cases]
+
+
 @pytest.mark.parametrize("raw,want", [
     ("2", 2), ("11", 11), ("999999", 999999), (None, 1), ("", 1), ("0", 1), ("-3", 1), ("2.5", 1), ("abc", 1),
     ("02", 1), ("1000000", 1), (" 3", 1),
 ])
 def test_page_param_reads_a_whole_page_number_from_the_address_else_page_1(raw, want):
     assert one("pageParam", raw) == want
+
+
+# ── the recorder chip's words (#852): BD.recorder.view(rec) ──────────────────────────────────────
+def view(rec):
+    return one("recorder.view", rec)
+
+
+def test_the_recorder_chip_reads_the_state_in_plain_words():
+    on = view({"state": "on", "last_seen_at": "2026-11-04T10:05:12-06:00", "computer_names": ["QUILL-PC"]})
+    assert (on["cls"], on["label"], on["sub"], on["sub_short"]) == ("is-on", "Recorder connected", "", "")
+    assert on["help"] == ["The Call recorder is running on QUILL-PC. Calls you start here with a Call button are recorded."]
+    two = view({"state": "on", "last_seen_at": "2026-11-04T10:05:12-06:00", "computer_names": ["QUILL-LAPTOP", "QUILL-PC"]})
+    assert two["help"][0].startswith("The Call recorder is running on QUILL-LAPTOP and QUILL-PC.")
+    unnamed = view({"state": "on", "last_seen_at": "2026-11-04T10:05:12-06:00", "computer_names": []})
+    assert unnamed["help"][0].startswith("The Call recorder is running on your PC.")
+
+    seen = view({"state": "off", "last_seen_at": "2026-11-03T14:05:00-06:00", "computer_names": ["QUILL-PC"]})
+    assert (seen["cls"], seen["label"], seen["sub"]) == ("is-off", "Recorder not connected",
+                                                         "last seen Nov 3, 2026, 2:05 PM CST")
+    assert seen["sub_short"] == "last seen Nov 3, 2:05 PM", "the phone's shorter line: no year, no time zone"
+    assert seen["help"] == ["Last checked in Nov 3, 2026, 2:05 PM CST on QUILL-PC.",
+                            "Start it on that PC: double-click Start Call Recorder, or sign out of Windows and back in."]
+    seen_unnamed = view({"state": "off", "last_seen_at": "2026-11-03T14:05:00-06:00"})
+    assert seen_unnamed["help"][0] == "Last checked in Nov 3, 2026, 2:05 PM CST."
+
+    never = view({"state": "off", "last_seen_at": None, "computer_names": []})
+    assert (never["cls"], never["label"], never["sub"]) == ("is-off", "Recorder not connected", "never connected")
+    assert never["sub_short"] == "never connected"
+    assert never["help"] == ["Your recorder has never connected. Install the Call recorder on this PC and paste "
+                             "your recorder key into its settings."]
+
+    none = view({"state": "none", "last_seen_at": None, "computer_names": []})
+    assert (none["cls"], none["label"], none["sub"], none["sub_short"]) == ("is-none", "Recorder not set up", "", "")
+    assert none["help"] == ["You don't have a recorder key yet. Ask the super admin for one, then install the "
+                            "Call recorder on this PC.",
+                            "Calls still dial and the after-a-call box still opens."]
+    for v in (on, two, seen, never, none):
+        assert "\u2014" not in " ".join([v["label"], v["sub"], v["sub_short"]] + v["help"]), "no em dashes"

@@ -93,6 +93,9 @@
   --bd-z-scrim: 10010; --bd-z-sheet: 10020; --bd-z-menu: 10030; --bd-z-toast: 10040;
   /* The contact page's phone Call / Log bar: over the page, under the tool's top bar (9995) and drawer. */
   --bd-z-callbar: 9990;
+  /* The recorder chip's help (#852), dropping from the top bar: over the bell panel (10000), under an
+     open sheet's scrim (10010), so a sheet still covers it. */
+  --bd-z-pop: 10002;
 
   --bd-gutter: 28px;
   /* The side column beside a page's main one (This Week's tray, a contact's side cards): 320px up to a
@@ -172,6 +175,42 @@
 .bd-app .panel-info, .bd-app .banner-info { background: var(--bd-info-bg); color: var(--bd-info); }
 .bd-app .panel-warn .tw-ico, .bd-app .panel-ok .tw-ico, .bd-app .panel-info .tw-ico, .bd-app .banner .tw-ico { margin-top: 2px; }
 .bd-app .banner { margin-bottom: 16px; }
+/* The Call recorder's warning by the Call button (#846): "Recorder is off: this call won't be recorded" */
+.bd-app .bd-rec-off { margin-top: 12px; padding: 8px 12px; font-size: 14px; }
+.bd-app .wk-rec-off { margin: 0 0 14px; }
+/* The recorder chip in the tool's top bar, left of the bell (#852), and its help under it. */
+.bd-app .bd-rec { position: relative; display: flex; align-items: center; margin-right: 10px; min-width: 0; }
+.bd-app .bd-rec-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: 100%; padding: 0 12px;
+  border: 0; border-radius: var(--bd-r-pill); font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap;
+  cursor: pointer; background: var(--bd-neutral-bg); color: var(--bd-neutral); overflow: hidden;
+}
+.bd-app .bd-rec-chip:focus-visible { outline: 2px solid var(--bd-ink); outline-offset: 2px; }
+.bd-app .bd-rec-chip.is-on { background: var(--bd-ok-bg); color: var(--bd-ok); }
+.bd-app .bd-rec-chip.is-off { background: var(--bd-danger-bg); color: var(--bd-danger); }
+.bd-app .bd-rec-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.bd-app .bd-rec-chip-text { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.bd-app .bd-rec-chip-label { flex: none; }
+.bd-app .bd-rec-chip-sub { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.bd-app .bd-rec-chip-sub::before { content: "\00b7"; margin-right: 6px; }
+.bd-app .bd-rec-chip-short { display: none; }
+.bd-app .bd-rec-pop {
+  position: absolute; top: calc(100% + 10px); right: 0; z-index: var(--bd-z-pop); width: min(320px, calc(100vw - 32px));
+  padding: 12px 14px; background: var(--bd-card); color: var(--bd-ink); border: 1px solid var(--bd-line);
+  border-radius: var(--bd-r-card); box-shadow: var(--bd-shadow-menu); font-size: 14px; line-height: 1.45; white-space: normal;
+}
+.bd-app .bd-rec-pop p + p { margin-top: 6px; }
+.bd-app .bd-rec-pop .bd-rec-pop-title { font-weight: 600; }
+/* A phone keeps the label and, on a second line, a short "last seen Nov 3, 2:05 PM" (no year, no
+   time zone): the full one does not fit beside the bell at 390 px. */
+@media (max-width: 767px) {
+  .bd-app .bd-rec-chip { height: auto; min-height: 30px; padding-top: 5px; padding-bottom: 5px; }
+  .bd-app .bd-rec-chip-text { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .bd-app .bd-rec-chip-sub { display: none; }
+  .bd-app .bd-rec-chip-sub.bd-rec-chip-short { display: block; max-width: 100%; font-size: 12px; }
+  .bd-app .bd-rec-chip-short::before { content: none; }
+  .bd-app .bd-rec-pop { position: fixed; top: 58px; right: 16px; }
+}
 
 /* ── buttons ────────────────────────────────────────────────────────────────────────────── */
 .bd-app .btn {
@@ -391,6 +430,11 @@
 .bd-app .input-search { padding-left: 42px;
   background: var(--bd-card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='18' height='18' fill='none' stroke='%235c403f' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.6-3.6'/%3E%3C/svg%3E") no-repeat 14px 50%; }
 .bd-app .input-wrap { position: relative; display: flex; align-items: center; }
+/* A phone box with its country picker (Add contact, Edit details): the picker shows the name it
+   starts with; the number takes the rest of the row. */
+.bd-app .phone-pair { display: flex; gap: 8px; min-width: 0; }
+.bd-app .phone-pair .phone-cc { flex: 0 0 9.5rem; width: 9.5rem; min-width: 0; text-overflow: ellipsis; }
+.bd-app .phone-pair .input { flex: 1 1 auto; min-width: 0; }
 .bd-app .input-wrap .input { flex: 1; }
 .bd-app .input-lead, .bd-app .input-trail { position: absolute; top: 50%; transform: translateY(-50%); display: inline-flex; color: var(--bd-ink-2); pointer-events: none; }
 .bd-app .input-lead { left: 14px; }
@@ -568,6 +612,13 @@
 .bd-app .bd-co-chev { display: inline-flex; flex: none; color: var(--bd-ink-2); transition: transform .15s var(--bd-ease); }
 .bd-app [aria-expanded="true"] > .bd-co-chev { color: var(--bd-link); transform: rotate(90deg); }
 
+/* The star of a Starred account (#860, bd-shared.js BD.starHTML): an outline star, filled and bronze
+   when on; the same control on This Week, Contacts and the contact page. */
+.bd-app .bd-star { flex: none; color: var(--bd-ink-2); }
+.bd-app .bd-star .tw-ico { fill: none; }
+.bd-app .bd-star.is-on { color: var(--bd-warn); }
+.bd-app .bd-star.is-on .tw-ico { fill: currentColor; }
+.bd-app .bd-star.is-static { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; }
 /* == end: components == */
 
 /* == page: week == */
@@ -651,6 +702,13 @@
 
 /* ── Next up ────────────────────────────────────────────────────────────────────────────── */
 .bd-app .wk-next { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 16px; border: 1.5px solid rgba(200, 16, 46, .25); }
+/* On a This Week row the star (#860) heads the pill cell, a little smaller (32px, still well over the
+   24px a target needs) so the row keeps its height. */
+.bd-app .wk-pill .bd-star.btn-icon, .bd-app .wk-pill .bd-star.is-static { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
+.bd-app .wk-pill .bd-star { vertical-align: middle; margin-right: 4px; }
+/* Maintenance accounts on This Week: a light green ground and a green edge (Hanz, 2026-12-02). */
+.bd-app .wk-next.wk-maint { background: var(--bd-ok-bg); border-color: rgba(15, 123, 52, .35); }
+.bd-app .wk-list .wk-row.wk-co.wk-maint { background: var(--bd-ok-bg); box-shadow: inset 3px 0 0 var(--bd-ok); }
 .bd-app .wk-next-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .bd-app .wk-next-label { font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--bd-link); }
 .bd-app .wk-next-kind-top { display: none; }
@@ -676,6 +734,7 @@
 .bd-app .wk-next-when { font-size: 13px; font-weight: 600; color: var(--bd-ink); }
 .bd-app .wk-next-sum { margin-top: 4px; font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-next-fact { margin-top: 2px; font-size: 13px; color: var(--bd-ink-2); overflow-wrap: anywhere; }
+.bd-app .wk-next-conn { margin-top: 4px; font-size: 13px; font-weight: 500; color: var(--bd-ink); overflow-wrap: anywhere; }
 /* the others at Next up's company (#828), under the card */
 .bd-app .wk-next-also { grid-column: 1 / -1; min-width: 0; padding-top: 12px; border-top: 1px solid var(--bd-line); }
 .bd-app .wk-next-also .wk-people { margin-top: 4px; }
@@ -709,6 +768,7 @@
 .bd-app .wk-co-main { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }
 .bd-app .wk-co-first { font-size: 13px; line-height: 1.4; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .wk-co-misses { font-size: 12.5px; font-weight: 600; line-height: 1.4; color: var(--bd-warn); }
+.bd-app .wk-co-conn { font-size: 12.5px; line-height: 1.4; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .wk-co-toggle > .bd-co-chev { align-self: center; }
 .bd-app .wk-co-body { padding: 4px 16px 12px 68px; background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
 .bd-app .wk-co-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
@@ -926,7 +986,9 @@
 .bd-app .call-tiles .call-tile { align-items: center; justify-content: center; text-align: center; }
 .bd-app .call-err { margin-top: 10px; }
 .bd-app .call-when { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 16px; margin: 4px 0 16px; }
-.bd-app .call-links { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.bd-app .call-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 12px; }
+/* "Who sent it?" above the Email and Text tiles (#867) */
+.bd-app .call-dir { margin-bottom: 16px; }
 .bd-app .call-regrid { margin-bottom: 20px; }
 .bd-app .call-saved { align-items: center; margin-bottom: 20px; }
 .bd-app .call-saved .tw-ico { margin-top: 0; flex: none; }
@@ -1004,13 +1066,10 @@
 .bd-app .ct-tidy-card { display: flex; align-items: center; gap: 10px; min-height: var(--bd-hit); padding: 10px 12px; text-align: left;
   color: var(--bd-ink); background: var(--bd-card); border: 1px solid var(--bd-line); border-radius: var(--bd-r); cursor: pointer; }
 .bd-app .ct-tidy-card:hover { border-color: var(--bd-ink-3); }
-.bd-app .ct-tidy-card[aria-pressed="true"], .bd-app .ct-tidy-card[aria-expanded="true"] { border-color: var(--bd-ink);
+.bd-app .ct-tidy-card[aria-expanded="true"] { border-color: var(--bd-ink);
   box-shadow: inset 0 0 0 1px var(--bd-ink); }
 .bd-app .ct-tidy-ico { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px;
-  border-radius: var(--bd-r); }
-.bd-app .ct-tidy-ico[data-tone="warn"] { background: var(--bd-warn-bg); color: var(--bd-warn); }
-.bd-app .ct-tidy-ico[data-tone="info"] { background: var(--bd-info-bg); color: var(--bd-info); }
-.bd-app .ct-tidy-ico[data-tone="ok"] { background: var(--bd-ok-bg); color: var(--bd-ok); }
+  border-radius: var(--bd-r); background: var(--bd-info-bg); color: var(--bd-info); }
 .bd-app .ct-tidy-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; min-width: 0; }
 .bd-app .ct-tidy-n { font-size: 20px; font-weight: 700; line-height: 1.2; }
 .bd-app .ct-tidy-label { font-size: 13px; color: var(--bd-ink-2); }
@@ -1037,43 +1096,6 @@
 .bd-app .ct-count { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 10px; font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .ct-error { color: var(--bd-danger); }
 
-/* Likely duplicate BD accounts (#811): the mock-up's "Same account?" notes above the list on the Possible
-   duplicates filter, Recently merged under them with an Undo each, and the merge dialog's name choice. */
-.bd-app .ct-dupes { margin: 0 0 14px; }
-.bd-app .ct-pairs { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
-/* each note is a .panel-warn; only its size differs */
-.bd-app .ct-pair { padding: 10px 12px; font-size: 14px; font-weight: 400; }
-.bd-app .ct-pair-ico { flex: none; display: inline-flex; margin-top: 2px; }
-.bd-app .ct-pair-main { flex: 1 1 auto; min-width: 0; }
-.bd-app .ct-pair-text { overflow-wrap: anywhere; }
-.bd-app .ct-pair-text strong { font-weight: 700; }
-.bd-app .ct-pair-acts { gap: 8px; margin-top: 8px; }
-/* A pair's buttons carry an account name ("Merge into Prairie Ridge Builders, Inc."), wider than the note
-   on a phone in a wide font (Linux's DejaVu Sans, #827), so the label wraps inside its button rather than
-   pushing the page sideways. At desktop width it stays one line, as in the mock-up. */
-.bd-app .ct-pair-acts .btn { min-width: 0; max-width: 100%; padding-top: 6px; padding-bottom: 6px; white-space: normal;
-  overflow-wrap: anywhere; text-align: center; }
-.bd-app .ct-pairs-none { display: flex; align-items: center; gap: 8px; color: var(--bd-ok); font-size: 14px; font-weight: 500; }
-.bd-app .ct-merged-h { margin: 16px 0 8px; }                 /* an .eyebrow */
-.bd-app .ct-merged { margin: 0; padding: 0 14px; list-style: none; background: var(--bd-card); border: 1px solid var(--bd-line);
-  border-radius: var(--bd-r-card); }
-.bd-app .ct-merged-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; padding: 6px 0; }
-.bd-app .ct-merged-row + .ct-merged-row { border-top: 1px solid var(--bd-line); }
-.bd-app .ct-merged-main { display: flex; flex-direction: column; min-width: 0; }
-.bd-app .ct-merged-what { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.bd-app .ct-merged-sub { font-size: 13px; color: var(--bd-ink-2); }
-.bd-app .ct-merge-pick { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 16px 0 0; padding: 0; border: 0; }
-.bd-app .ct-merge-legend { margin-bottom: 8px; padding: 0; font-size: 14px; font-weight: 600; color: var(--bd-ink); }
-.bd-app .ct-merge-opt { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 14px; color: var(--bd-ink);
-  background: var(--bd-card); border: 1px solid var(--bd-control); border-radius: var(--bd-r); cursor: pointer; }
-.bd-app .ct-merge-opt:has(input:checked) { border-color: var(--bd-ink); box-shadow: inset 0 0 0 1px var(--bd-ink); }
-.bd-app .ct-merge-opt input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--bd-ink); }
-.bd-app .ct-merge-opt-text { display: flex; flex-direction: column; min-width: 0; }
-.bd-app .ct-merge-opt-name { font-weight: 600; overflow-wrap: anywhere; }
-.bd-app .ct-merge-opt-sub { font-size: 13px; color: var(--bd-ink-2); }
-.bd-app .ct-merge-line { margin-top: 16px; color: var(--bd-ink); font-weight: 500; overflow-wrap: anywhere; }
-.bd-app .ct-merge-small { margin-top: 4px; font-size: 13px; color: var(--bd-ink-2); }
-
 .bd-app .ct-colhead, .bd-app .ct-acct-toggle { display: grid; grid-template-columns: 38px minmax(0, 1fr) 96px 200px 112px 18px;
   gap: 14px; align-items: center; }
 .bd-app .ct-colhead { padding: 0 58px 6px 15px; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
@@ -1090,6 +1112,7 @@
 .bd-app .ct-acct-meta { font-size: 12px; color: var(--bd-ink-2); }
 .bd-app .ct-phone-only { display: none; }
 .bd-app .ct-flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.bd-app .ct-sw-hint { margin: 6px 0 0; font-size: 12px; color: var(--bd-ink-2); }
 .bd-app .ct-c-people, .bd-app .ct-c-last { font-size: 13px; }
 .bd-app .ct-c-owner { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
 .bd-app .ct-owner { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1129,6 +1152,9 @@
 .bd-app .ct-p-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .bd-app .ct-p-who .who { min-width: 0; }
 .bd-app .ct-p-name { font-weight: 600; overflow-wrap: anywhere; }
+/* the trash icon beside a person's name (#853): quiet until pointed at, red then */
+.bd-app .ct-p-del { flex: none; color: var(--bd-ink-2); }
+.bd-app .ct-p-del:hover, .bd-app .ct-p-del:focus-visible { background: var(--bd-danger-bg); color: var(--bd-danger); }
 .bd-app .ct-p-sub-phone { display: none; }
 .bd-app .ct-p-email { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-app .ct-p-status { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
@@ -1220,6 +1246,13 @@
   .bd-app .add-grid { margin-top: 16px; gap: 12px; }
   .bd-app .add-actions .btn-primary { flex: 1 1 auto; }
 }
+/* A company row's star (#860) sits between its toggle and its "...": a same-width gap where there is
+   none, so the columns line up. */
+.bd-app .ct-acct-head .bd-star.is-static, .bd-app .ct-star-gap { flex: none; width: 36px; }
+@media (max-width: 767px) {
+  .bd-app .ct-acct-head .bd-star.is-static { width: var(--bd-hit); }
+  .bd-app .ct-star-gap { display: none; }
+}
 /* == end: contacts == */
 
 /* == page: contact == */
@@ -1251,6 +1284,7 @@
 .bd-app .cd-sub { font-size: 14px; line-height: 1.45; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .cd-company { color: var(--bd-ink-2); }
 .bd-app .cd-score { font-size: 12px; font-weight: 500; color: var(--bd-ink-2); }
+.bd-app .cd-conn { margin-top: 2px; font-size: 13px; font-weight: 500; color: var(--bd-ink); overflow-wrap: anywhere; }
 .bd-app .cd-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bd-app .cd-log { padding: 0 12px 0 14px; }
 .bd-app .cd-log .tw-ico:last-child { width: 16px; height: 16px; color: var(--bd-ink-2); }
@@ -1292,6 +1326,7 @@
 .bd-app .cd-actions .btn-tertiary { padding: 0 10px; font-weight: 600; }
 .bd-app .cd-suggest { margin-top: 10px; }
 .bd-app .cd-suggest .cd-step-title { margin-top: 0; }
+.bd-app .cd-next-sug { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--bd-line); }
 .bd-app .cd-call-host + .cd-actions { margin-top: 12px; }
 @media (max-width: 767px) {
   /* Call lives in the pinned bar on a phone: Change and Clear sit flush under the date */
@@ -1336,6 +1371,7 @@
 .bd-app .cd-tl-act .tw-ico { width: 14px; height: 14px; }
 .bd-app .cd-tl-del { color: var(--bd-danger); }
 .bd-app .cd-tl-edit { margin-top: 6px; }
+.bd-app .cd-tl-dir { margin-top: 6px; }
 .bd-app .cd-tl-edit .textarea { min-height: 80px; }
 .bd-app .cd-tl-edit .cd-actions { margin-top: 2px; }
 .bd-app .cd-empty-line { margin-top: 6px; font-size: 13px; line-height: 1.45; color: var(--bd-ink-2); }
@@ -1387,6 +1423,10 @@
 .bd-app .cd-others-card .cd-skel-line { margin-top: 10px; }
 .bd-app .cd-add-someone { margin-top: 10px; }
 .bd-app .cd-archive { align-self: flex-start; padding: 0 12px; }
+/* Archive and Delete for good (#853), side by side; they wrap on a narrow column */
+.bd-app .cd-leave { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bd-app .cd-delete { padding: 0 12px; color: var(--bd-danger); }
+.bd-app .cd-delete:hover { background: var(--bd-danger-bg); color: var(--bd-danger); }
 
 /* the Edit details drawer */
 .bd-app .cd-edit-form { display: flex; flex-direction: column; gap: 14px; padding-top: 4px; }
@@ -1415,6 +1455,8 @@
   .bd-app.cd-has-callbar .cd-page { padding-bottom: calc(var(--bd-hit) + 48px); }
   .bd-app.cd-has-callbar #bd-toasts { bottom: calc(var(--bd-hit) + 32px); }
 }
+/* The account's star (#860), right after the company's name in the header line. */
+.bd-app .cd-sub .bd-star { vertical-align: middle; margin-left: 4px; }
 /* == end: contact == */
 
 /* == page: mgmt == */
@@ -1494,6 +1536,15 @@
 .bd-app .ad-add-input { flex: 1 1 auto; width: auto; min-width: 0; }
 .bd-app .ad-list-foot { padding-top: 4px; }
 .bd-app .ad-calls { margin-top: 8px; border: 0; border-radius: 0; }
+/* Call recorders (#846): a new key, shown once, then the list and the super admin's form */
+.bd-app .ad-rec-made { flex-wrap: wrap; align-items: center; margin: 12px 0; }
+.bd-app .ad-rec-made-text { flex: 1 1 260px; min-width: 0; }
+.bd-app .ad-rec-key { display: block; margin-top: 6px; font: 600 14px/1.4 ui-monospace, Consolas, monospace; color: var(--bd-ink);
+  overflow-wrap: anywhere; user-select: all; }
+.bd-app .ad-recs .list-row { justify-content: space-between; gap: 12px; }
+/* a key's status pill (#852): its long words wrap on a phone instead of pushing the row sideways */
+.bd-app .ad-rec .who-name .pill { height: auto; min-height: 26px; padding-top: 4px; padding-bottom: 4px; white-space: normal; line-height: 1.3; vertical-align: middle; }
+.bd-app .ad-add-key { margin-top: 16px; }
 .bd-app .ad-calls .list-row, .bd-app .ad-imports .list-row { align-items: flex-start; padding: 14px 0; }
 .bd-app .ad-calls .list-row:hover { background: none; }
 .bd-app .ad-call-ico { flex: none; width: 36px; height: 36px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
@@ -1505,6 +1556,42 @@
 .bd-app .ad-imports-cards { display: none; }
 .bd-app .ad-problems summary { cursor: pointer; color: var(--bd-link); font-size: 13px; font-weight: 600; }
 .bd-app .ad-errors { margin: 6px 0 0; padding-left: 18px; color: var(--bd-ink-2); font-size: 13px; }
+/* Likely duplicate BD accounts (#811, on Admin since 2026-12-02): the "Same account?" notes, Recently
+   merged under them with an Undo each, and the merge dialog's name choice. */
+.bd-app .ad-pairs { display: flex; flex-direction: column; gap: 10px; margin: 12px 0 0; padding: 0; list-style: none; }
+/* each note is a .panel-warn; only its size differs */
+.bd-app .ad-pair { padding: 10px 12px; font-size: 14px; font-weight: 400; }
+.bd-app .ad-pair-ico { flex: none; display: inline-flex; margin-top: 2px; }
+.bd-app .ad-pair-main { flex: 1 1 auto; min-width: 0; }
+.bd-app .ad-pair-text { overflow-wrap: anywhere; }
+.bd-app .ad-pair-text strong { font-weight: 700; }
+.bd-app .ad-pair-text a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.bd-app .ad-pair-acts { gap: 8px; margin-top: 8px; }
+/* A pair's buttons carry an account name ("Merge into Prairie Ridge Builders, Inc."), wider than the note
+   on a phone in a wide font (Linux's DejaVu Sans, #827), so the label wraps inside its button rather than
+   pushing the page sideways. At desktop width it stays one line. */
+.bd-app .ad-pair-acts .btn { min-width: 0; max-width: 100%; padding-top: 6px; padding-bottom: 6px; white-space: normal;
+  overflow-wrap: anywhere; text-align: center; }
+.bd-app .ad-pairs-none { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--bd-ok); font-size: 14px; font-weight: 500; }
+.bd-app .ad-merged-h { margin: 16px 0 8px; }                 /* an .eyebrow */
+.bd-app .ad-merged { margin: 0; padding: 0 14px; list-style: none; background: var(--bd-card); border: 1px solid var(--bd-line);
+  border-radius: var(--bd-r-card); }
+.bd-app .ad-merged-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; padding: 6px 0; }
+.bd-app .ad-merged-row + .ad-merged-row { border-top: 1px solid var(--bd-line); }
+.bd-app .ad-merged-main { display: flex; flex-direction: column; min-width: 0; }
+.bd-app .ad-merged-what { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.bd-app .ad-merged-sub { font-size: 13px; color: var(--bd-ink-2); }
+.bd-app .ad-merge-pick { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 16px 0 0; padding: 0; border: 0; }
+.bd-app .ad-merge-legend { margin-bottom: 8px; padding: 0; font-size: 14px; font-weight: 600; color: var(--bd-ink); }
+.bd-app .ad-merge-opt { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 14px; color: var(--bd-ink);
+  background: var(--bd-card); border: 1px solid var(--bd-control); border-radius: var(--bd-r); cursor: pointer; }
+.bd-app .ad-merge-opt:has(input:checked) { border-color: var(--bd-ink); box-shadow: inset 0 0 0 1px var(--bd-ink); }
+.bd-app .ad-merge-opt input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--bd-ink); }
+.bd-app .ad-merge-opt-text { display: flex; flex-direction: column; min-width: 0; }
+.bd-app .ad-merge-opt-name { font-weight: 600; overflow-wrap: anywhere; }
+.bd-app .ad-merge-opt-sub { font-size: 13px; color: var(--bd-ink-2); }
+.bd-app .ad-merge-line { margin-top: 16px; color: var(--bd-ink); font-weight: 500; overflow-wrap: anywhere; }
+.bd-app .ad-merge-small { margin-top: 4px; font-size: 13px; color: var(--bd-ink-2); }
 /* the attach-a-call form and the import dialog */
 .bd-app .ad-dlg { max-height: calc(100dvh - 48px); overflow-y: auto; overscroll-behavior: contain; }
 .bd-app .ad-dlg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: -10px -12px 0 0; }

@@ -31,7 +31,9 @@ Objects and the functions that make them:
     FollowupDraft      followup_draft(row)           followup_drafts row
     Candidate          candidate(row)                CANDIDATE_SELECT row
     Import             import_record(row)            IMPORT_SELECT row
-    (unmatched call)   unmatched_call(row)           unmatched_calls row
+    (unmatched call)   unmatched_call(row)           UNMATCHED_SELECT row
+    RecorderKey        recorder_key(row)             recorder.key_rows row (never the key or its hash)
+    CallIntent         call_intent(row)              CALL_INTENT_SELECT row
     Settings           appsettings.load(conn)        (already the contract's object)
 
 Fetch helpers: fetch_contact(conn, id), fetch_contacts(conn, where, params, order, limit),
@@ -175,12 +177,14 @@ def contact(row: Row) -> dict:
         "last_live_at": ts(row.get("last_live_at")),
         "last_attempt_at": ts(row.get("last_attempt_at")),
         "last_followup_at": ts(row.get("last_followup_at")),
+        "last_connection_at": ts(row.get("last_connection_at")),
         "attempts_since_live": int(row.get("attempts_since_live") or 0),
         "touches_this_year": int(row.get("touches_this_year") or 0),
         "next_due_date": iso_date(row.get("next_due_date")),
         "cadence_status": row["cadence_status"],
         "maintenance_due_date": iso_date(row.get("maintenance_due_date")),
         "maintenance_due": bool(row.get("maintenance_due")),
+        "start_week": iso_date(row.get("start_week")),
     }
     if row.get("archived_at") is not None:
         out["archived_at"] = ts(row["archived_at"])
@@ -236,6 +240,7 @@ def account_person(row: Row) -> dict:
         "lead_source": row.get("lead_source"),
         "last_live_at": ts(row.get("last_live_at")),
         "last_followup_at": ts(row.get("last_followup_at")),
+        "last_connection_at": ts(row.get("last_connection_at")),
         "cadence_status": row["cadence_status"],
         "cadence": row.get("cadence"),
         "cadence_source": row.get("cadence_source"),
@@ -245,9 +250,13 @@ def account_person(row: Row) -> dict:
     }
 
 
-def account(row: Row, category: str, owner: dict | None, other_owners: int, people: list) -> dict:
+def account(row: Row, category: str, owner: dict | None, other_owners: int, people: list,
+            account_owner: dict | None = None) -> dict:
     """An account row of one tab (`category`): the company, its people on that tab, the owner,
-    how many other people own someone there ("+N") and the last live talk with anyone there."""
+    how many other people own someone there ("+N"), the last live talk and the Last connection
+    with anyone there, its Start week (#866; null when it has none), whether it is a Starred
+    account and whose star it is (#860: row["starred_by"], row["starred_by_name"]) and the account's
+    owner, whose star it would be (`account_owner`, contacts_service.star_owners)."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -258,21 +267,28 @@ def account(row: Row, category: str, owner: dict | None, other_owners: int, peop
         "owner": owner,
         "other_owners": int(other_owners),
         "last_live_at": ts(row.get("last_live_at")),
+        "last_connection_at": ts(row.get("last_connection_at")),
+        "start_week": iso_date(row.get("start_week")),
+        "starred": row.get("starred_by") is not None,
+        "starred_by": (user_ref(row["starred_by"], row.get("starred_by_name"))
+                       if row.get("starred_by") is not None else None),
+        "account_owner": account_owner,
         "people": [account_person(p) for p in people],
     }
 
 
-def account_move(move_id: Any, company_row: Row, to: str, people: int, calls_off: int, pinned: int,
+def account_move(move_id: Any, company_row: Row, to: str, people: int, calls_off: int, due: int,
                  at: Any, undo_seconds: int) -> dict:
     """What a company move answers: its id (for Undo), the company, where it went, how many people,
-    how many calls came off this week's lists, how many follow-ups were pinned, and until when Undo works."""
+    how many calls came off this week's lists, how many follow-ups are due and will come up on a
+    Friday list (#859: nothing is added mid-week), and until when Undo works."""
     return {
         "id": move_id,
         "company": company_ref(company_row["id"], company_row["name"]),
         "to": to,
         "people": int(people),
         "calls_off": int(calls_off),
-        "pinned": int(pinned),
+        "due": int(due),
         "undo_until": ts(at + _dt.timedelta(seconds=int(undo_seconds))),
     }
 
@@ -375,8 +391,8 @@ def task(row: Row, contact: Any = None) -> dict:
 
 def week_row_person(row: Row, task_id: Any, not_right_person: bool) -> dict:
     """One person on a This Week company row (#828), from a contacts_summary row: how to reach them,
-    their own last live talk and tries, any promised call or next step, the task this row holds for
-    them (or None) and whether they were marked not the right person on this row."""
+    their own last live talk, tries and Last connection, any promised call or next step, the task
+    this row holds for them (or None) and whether they were marked not the right person on this row."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -387,6 +403,7 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool) -> dict:
         "confirmed": bool(row["confirmed"]),
         "last_live_at": ts(row.get("last_live_at")),
         "attempts_since_live": int(row.get("attempts_since_live") or 0),
+        "last_connection_at": ts(row.get("last_connection_at")),
         "promised_date": iso_date(row.get("promised_date")),
         "next_step": row.get("next_step"),
         "next_step_date": iso_date(row.get("next_step_date")),
@@ -395,10 +412,15 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool) -> dict:
     }
 
 
-def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, people: list) -> dict:
+def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, people: list,
+             starred_by: dict | None = None, account_owner: dict | None = None, category: str = "bd") -> dict:
     """A company row of This Week (#828). `tasks` are the row's Task objects in list order (the first
     is the person suggested first: the row's id, kind, reason and score are its), `company` a
-    company_ref, `facts` company_facts.load's Facts, `people` serialised WeekRowPersons."""
+    company_ref, `facts` company_facts.load's Facts, `people` serialised WeekRowPersons, `starred_by`
+    whose star is on the company now (#860; a UserRef, or None: `starred` says whether there is one),
+    `account_owner` the account's owner, whose star it would be (not always the week's owner), and
+    `category` the row's tab ("maintenance" or "bd": the row a Friday build made for a starred
+    maintenance account is "maintenance" though its kind is a BD kind)."""
     first = tasks[0]
     facts = facts or {}
     return {
@@ -417,6 +439,11 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
         "company": company,
         "misses": int(facts.get("misses") or 0),
         "last_live_at": ts(facts.get("last_live_at")),
+        "last_connection_at": ts(facts.get("last_connection_at")),
+        "starred": starred_by is not None,
+        "starred_by": starred_by,
+        "account_owner": account_owner,
+        "category": category,
         "people": people,
     }
 
@@ -510,7 +537,25 @@ def import_record(row: Row) -> dict:
     }
 
 
+# A call recorded by the Call recorder (#846) keeps who recorded it and its automatic outcome in its
+# integration event (provider 'treadwell-recorder', event_id = the unmatched call's external_id; the
+# provider is spelled out because recorder.py imports this module). Any other provider's call has
+# neither: recorded_by_id and recorded_outcome are null.
+UNMATCHED_SELECT = (
+    "select uc.*, rb.id as recorded_by_id, rb.name as recorded_by_name, e.payload->>'outcome' as recorded_outcome"
+    " from unmatched_calls uc"
+    " left join integration_events e on uc.provider = 'treadwell-recorder' and e.provider = uc.provider"
+    " and e.event_id = uc.external_id"
+    " left join users rb on rb.id = (e.payload->>'user_id')::bigint"
+)
+TRANSCRIPT_PREVIEW = 200
+
+
 def unmatched_call(row: Row) -> dict:
+    """An unmatched call as the Admin page lists it. `user` (who recorded it), `outcome` (how the call
+    went, by the recorder's rule) and `transcript_preview` (its first words) help tell a recorded
+    call apart; a phone-system call has null for the first two."""
+    text = row.get("transcript")
     return {
         "id": row["id"],
         "provider": row["provider"],
@@ -521,8 +566,49 @@ def unmatched_call(row: Row) -> dict:
         "duration_s": row.get("duration_s"),
         "summary": row.get("summary"),
         "status": row["status"],
+        "user": user_ref(row.get("recorded_by_id"), row.get("recorded_by_name")),
+        "outcome": row.get("recorded_outcome"),
+        "transcript_preview": text[:TRANSCRIPT_PREVIEW] if text else None,
     }
 
+
+
+# ── the Call recorder (#846) ─────────────────────────────────────────────────────────────────
+def recorder_key(row: Row) -> dict:
+    """A recorder key as the BD Admin page lists it: whose, which computer, seen when, and how it is
+    doing (`status`, decided by bd/recorder.py's key_status, with the `computer_name` its recorder
+    last reported). A row of recorder.key_rows. Never the key (shown once, when it is made) and
+    never its hash."""
+    return {
+        "id": row["id"],
+        "user": user_ref(row["user_id"], row["user_name"]),
+        "label": row["label"],
+        "hint": row["hint"],
+        "active": row["turned_off_at"] is None,
+        "created_at": ts(row["created_at"]),
+        "last_seen_at": ts(row["last_seen_at"]),
+        "turned_off_at": ts(row["turned_off_at"]),
+        "status": row["status"],
+        "computer_name": row.get("computer_name"),
+    }
+
+
+CALL_INTENT_SELECT = (
+    "select ci.id, ci.contact_id, c.name as contact_name, c.company_id, co.name as company_name, ci.phone,"
+    " ci.created_at from call_intents ci join contacts c on c.id = ci.contact_id"
+    " join companies co on co.id = c.company_id"
+)
+
+
+def call_intent(row: Row) -> dict:
+    return {
+        "id": row["id"],
+        "contact_id": row["contact_id"],
+        "contact": {"id": row["contact_id"], "name": row["contact_name"],
+                    "company": company_ref(row["company_id"], row["company_name"])},
+        "phone": row["phone"],
+        "created_at": ts(row["created_at"]),
+    }
 
 # ── fetch helpers ────────────────────────────────────────────────────────────────────────────
 DEFAULT_LIMIT = 500

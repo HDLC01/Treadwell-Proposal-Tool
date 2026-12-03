@@ -3,15 +3,17 @@
 Moved from BD's tests/test_weekly.py.
 
   * PURE (as in BD): task_kind, rank_contacts + pick_weekly + pick_next against bd-core.js (node)
-    on the shared WEEKLY_CASES and on random contact sets full of ties (the tie-break is score
-    desc, id asc); should_run as a table (Thursday 23:59, Friday 15:59 / 16:00, the weekend
+    on the shared WEEKLY_CASES and on random contact sets full of ties, over several weeks and
+    owners (the order is score desc, then the week's random tie key, then id asc); the tie hash
+    against pinned values; should_run as a table (Thursday 23:59, Friday 15:59 / 16:00, the weekend
     catch-up, Monday, both 2026 DST weeks, run day/hour settings).
   * BD's PARITY block ran the same calls through its in-browser mock (api.js) and compared. The
     mock is gone (#806), so those scenarios are checked here on the fixture seed
     (bd/ops/fixture_seed.py) against lists worked out by hand (below), or on data built in the test.
-  * MAINTENANCE (pinned): a due maintenance contact heads the list as a "maintenance" task, most
-    overdue first, outside the 5 + 5 split; a not-due one is never picked; the rollover re-creates
-    it each Friday; Give Me 10 More puts a contact that came due mid-week first.
+  * THE WEEK IS AT MOST 10 ROWS (#859): up to 3 due maintenance first, most overdue first (the rest
+    wait for a later week), then BD for the room left, shared new : follow-up with new taking the
+    odd slot; a not-due one is never picked; the rollover re-creates it each Friday; Give Me 10 More
+    never adds a maintenance follow-up. Random maintenance-heavy weeks are checked against bd-core.js.
   * DATABASE: the split from settings, no refill, ten_more never re-adds, the rollover, the
     unique index and a real race between two connections (the per-owner advisory lock, and the
     index alone), run_due, the business-day override.
@@ -33,9 +35,15 @@ THE FIXTURE SEED, worked by hand with bd/priority.py's rules:
     30 Hal    maintenance, followed up Aug 20: due on Aug 20 + 120 days = Fri Dec 18. Left out.
     -> 31 (maintenance) first, then the BD side by score: 21, 27, 23, 25.
   On WED NOV 4 (the seed day) Dana (Nov 2) and Priya (Nov 3) are still cooling off, and 30, 21, 25
-  are on this week's list, so Give Me 10 More finds 31 (due, first), 27 (68), 23 (58), then nobody.
-  Blair (2) owns 22, 24, 26, 28, 33, none ever reached or confirmed: 48 each, new, by id. 22 and 33
-  are both at Prairie Ridge Builders, Inc. (company 11), which takes one slot (#828): 22's.
+  are on this week's list, so Give Me 10 More finds 27 (68), 23 (58), then nobody (31 is due, but
+  Give Me 10 More never adds a maintenance follow-up, #859).
+  Blair (2) owns 22, 24, 26, 28, 33, none ever reached or confirmed: 48 each, new. 22 and 33
+  are both at Prairie Ridge Builders, Inc. (company 11), which takes one slot (#828): 22's (the
+  lower id at a company). The four companies come in the week's random tie order, not by id.
+
+RANDOM AMONG TIES (Hanz, 2026-12-02). Equal scores are ordered by weekly.tie_key(week_start, owner,
+company id, else contact id), the same all week (the Friday build, a forced re-run and Give Me 10
+More agree) and reshuffled for a new week. Tests that used to read "ties by id" say so where changed.
 """
 import datetime as dt
 import json
@@ -46,7 +54,7 @@ import pytest
 
 from bd import appsettings, bizdate, weekly
 from _node import last_json_line, run_node
-from test_bd_core_js import CORE, HARNESS, TODAY, WEEKLY_CASES, contact
+from test_bd_core_js import BAD_WEEKS, CORE, HARNESS, TIE_HASH_CASES, TIES, TODAY, WEEKLY_CASES, contact
 
 AVERY, BLAIR = 1, 2
 D = dt.date.fromisoformat
@@ -85,19 +93,39 @@ def test_task_kind(c, kind):
 
 
 def _py_pick(fn, args):
+    """The Python twin of one bd-core case: pickWeekly(contacts, interactions, skip, today, nNew,
+    nFollow, bdCadence, weekStart, ownerId), pickNext(contacts, interactions, skip, today, n,
+    bdCadence, weekStart, ownerId) or rankContacts(contacts, interactions, skip, today, bdCadence,
+    weekStart, ownerId)."""
     contacts, interactions, skip, today = args[:4]
     assert interactions is None
-    ranked = weekly.rank_contacts(contacts, weekly.facts_from_ids(skip), today)
+    rest = list(args[4:]) + [None] * 5
     if fn == "pickWeekly":
-        return weekly.pick_weekly(ranked, *(args[4:6] if len(args) > 4 else ()))
-    return weekly.pick_next(ranked, args[4] if len(args) > 4 else None)
+        n_new, n_follow, cadence, week, owner = rest[:5]
+    elif fn == "pickNext":
+        n, cadence, week, owner = rest[:4]
+    else:
+        cadence, week, owner = rest[:3]
+    assert cadence is None
+    ranked = weekly.rank_contacts(contacts, weekly.facts_from_ids(skip), today, week, owner)
+    if fn == "pickWeekly":
+        return weekly.pick_weekly(ranked, n_new, n_follow)
+    if fn == "pickNext":
+        return weekly.pick_next(ranked, n)
+    return ranked
+
+
+def _rank_slim(ranked):
+    return [(r["contact"]["id"], r["kind"], r["score"], r["reason"], r["reasons"]) for r in ranked]
 
 
 def _random_sets(n_sets=40, seed=1106):
-    """Contact sets with many ties: few distinct importances, dates on a handful of days."""
+    """Contact sets with many ties: few distinct importances, dates on a handful of days, people
+    sharing a company, and the week and owner of the tie key varied (none: today's week)."""
     rnd = random.Random(seed)
     cases = []
     days = [TODAY, "2026-11-06", "2026-03-06", "2026-03-13", "2026-10-30", "2026-11-01"]
+    weeks = [None, "2026-11-02", "2026-11-09", "2026-11-30", "2027-01-04"]
     for k in range(n_sets):
         today = rnd.choice(days)
         base = dt.date.fromisoformat(today)
@@ -118,17 +146,81 @@ def _random_sets(n_sets=40, seed=1106):
                                     importance=rnd.choice([1, 1, 2, 3]), last_live_at=live,
                                     last_attempt_at=attempt, attempts_since_live=rnd.choice([0, 0, 1, 2]),
                                     category=rnd.choice(["bd", "bd", "maintenance"]),
+                                    company_id=rnd.choice([None, None, 901, 902, 903, cid + 1000]),
                                     promised_date=rnd.choice([None, None, None, (base + dt.timedelta(days=rnd.choice([-2, 0, 5]))).isoformat()])))
         rnd.shuffle(contacts)
         ids = [c["id"] for c in contacts]
         skip = rnd.sample(ids, min(len(ids), rnd.randint(0, 6)))
         n_new = rnd.choice([None, 0, 2, 5, 7, 10])
+        week, owner = rnd.choice(weeks), rnd.choice([None, 1, 7, 380])
+        tail = [] if week is None else [None, week, owner]
         if n_new is None:
-            cases.append({"id": "w%d" % k, "fn": "pickWeekly", "args": [contacts, None, skip, today]})
+            args = [contacts, None, skip, today] + ([None, None] + tail if tail else [])
         else:
-            cases.append({"id": "w%d" % k, "fn": "pickWeekly", "args": [contacts, None, skip, today, n_new, 10 - n_new]})
-        cases.append({"id": "n%d" % k, "fn": "pickNext", "args": [contacts, None, skip, today, rnd.choice([3, 10])]})
+            args = [contacts, None, skip, today, n_new, 10 - n_new] + tail
+        cases.append({"id": "w%d" % k, "fn": "pickWeekly", "args": args})
+        cases.append({"id": "n%d" % k, "fn": "pickNext", "args": [contacts, None, skip, today, rnd.choice([3, 10])] + tail})
+        cases.append({"id": "r%d" % k, "fn": "rankContacts", "args": [contacts, None, skip, today] + tail})
     return cases
+
+
+def _random_capped_sets(n_sets=40, seed=859):
+    """Weeks with 0 to 14 DUE maintenance contacts (some never followed up, many sharing a due date),
+    a few waiting ones and up to 20 BD people, some already on the list: the cap of 10, the 5
+    maintenance and the shared BD room (#859)."""
+    rnd = random.Random(seed)
+    cases = []
+    for k in range(n_sets):
+        contacts, used = [], set()
+        def fresh():
+            while True:
+                cid = rnd.randint(1, 600)
+                if cid not in used:
+                    used.add(cid)
+                    return cid
+        for _ in range(rnd.randint(0, 14)):
+            d = rnd.choice([None, "2026-08-01", "2026-09-15", "2026-09-15", "2026-10-20", TODAY])
+            contacts.append(due(fresh(), d, company_id=rnd.choice([None, 950, 951, None])))
+        for _ in range(rnd.randint(0, 3)):
+            contacts.append(waiting(fresh()))
+        for _ in range(rnd.randint(0, 20)):
+            live = rnd.choice([None, None, "2026-01-05T10:00:00-06:00", "2026-06-01T10:00:00-05:00"])
+            contacts.append(contact(fresh(), 4, importance=rnd.choice([1, 2, 3]), last_live_at=live,
+                                    confirmed=rnd.random() < 0.6, company_id=rnd.choice([None, 960, 961])))
+        rnd.shuffle(contacts)
+        ids = [c["id"] for c in contacts]
+        skip = rnd.sample(ids, min(len(ids), rnd.randint(0, 4)))
+        n_new = rnd.choice([0, 3, 5, 6, 10])
+        tail = [None, rnd.choice(["2026-11-02", "2026-11-30"]), rnd.choice([1, 7])]
+        cases.append({"id": "cw%d" % k, "fn": "pickWeekly", "args": [contacts, None, skip, TODAY, n_new, 10 - n_new] + tail})
+        cases.append({"id": "cd%d" % k, "fn": "pickWeekly", "args": [contacts, None, skip, TODAY]})
+        cases.append({"id": "cn%d" % k, "fn": "pickNext", "args": [contacts, None, skip, TODAY, rnd.choice([3, 10])] + tail})
+    return cases
+
+
+def test_the_capped_week_matches_bd_core_js_and_never_passes_ten(tmp_path):
+    """The server's copy and the page's agree on maintenance-heavy weeks, and every week keeps the
+    rule: at most 10 rows, at most 3 maintenance and those first, Give Me 10 More never maintenance."""
+    cases = _random_capped_sets()
+    results = _harness(cases, tmp_path)
+    capped = 0
+    for case in cases:
+        got = _py_pick(case["fn"], case["args"])
+        assert _slim(got) == _slim(results[case["id"]]), case["id"]
+        kinds = _kinds(got)
+        if case["fn"] == "pickNext":
+            assert "maintenance" not in kinds, case["id"]
+            continue
+        m = kinds.count("maintenance")
+        assert len(got) <= 10 and m <= weekly.MAX_MAINTENANCE, case["id"]
+        assert kinds[:m] == ["maintenance"] * m, case["id"]
+        capped += m == weekly.MAX_MAINTENANCE
+    assert capped >= 10, "the random sets should often hit the maintenance cap"
+
+
+def test_bd_split_matches_the_pinned_table():
+    from test_bd_core_js import BD_SPLIT_CASES, BD_SPLIT_WANT
+    assert [list(weekly.bd_split(*c)) for c in BD_SPLIT_CASES] == BD_SPLIT_WANT
 
 
 def test_picks_match_bd_core_js_on_the_shared_and_random_cases(tmp_path):
@@ -136,9 +228,20 @@ def test_picks_match_bd_core_js_on_the_shared_and_random_cases(tmp_path):
     cases.append({"id": "shared:next", "fn": "pickNext",
                   "args": [WEEKLY_CASES[0][1][0], None, [1, 2], TODAY, 10]})
     cases += _random_sets()
+    # The 380 tied people of an A-Z import, ranked and picked for several weeks and owners.
+    for k in range(6):
+        week = bizdate.add_days(D("2026-11-30"), 7 * k).isoformat()
+        for owner in (7, 8):
+            tail = [None, week, owner]
+            cases.append({"id": "tw%d:%d" % (k, owner), "fn": "pickWeekly", "args": [TIES, None, [], TODAY, 5, 5] + tail})
+            cases.append({"id": "tn%d:%d" % (k, owner), "fn": "pickNext", "args": [TIES, None, [3, 4], TODAY, 10] + tail})
+            cases.append({"id": "tr%d:%d" % (k, owner), "fn": "rankContacts", "args": [TIES, None, [], TODAY] + tail})
     results = _harness(cases, tmp_path)
     ties = 0
     for case in cases:
+        if case["fn"] == "rankContacts":
+            assert _rank_slim(_py_pick(case["fn"], case["args"])) == _rank_slim(results[case["id"]]), case["id"]
+            continue
         want = _slim(results[case["id"]])
         got = _slim(_py_pick(case["fn"], case["args"]))
         assert got == want, case["id"]
@@ -200,13 +303,17 @@ def test_pick_weekly_maintenance_first():
     contacts = _bd(8, 8) + [due(500, "2026-10-01"), due(501, "2026-09-15"), waiting(502)]
     ranked = weekly.rank_contacts(contacts, {}, TODAY)
     picks = weekly.pick_weekly(ranked)
-    # the two due maintenance contacts, most overdue first, then 5 new + 5 follow-ups by score
+    # the two due maintenance contacts, most overdue first, then BD for the other 8: 4 new + 4
+    # follow-ups by score (#859: the week is at most 10 rows, maintenance inside them)
     assert _ids(picks)[:2] == [501, 500]
     assert _kinds(picks)[:2] == ["maintenance", "maintenance"]
-    assert len(picks) == 12
+    assert len(picks) == 10
     bd = picks[2:]
-    assert _kinds(bd).count("new") == 5 and _kinds(bd).count("followup") == 5
-    assert [(-p["score"], p["contact_id"]) for p in bd] == sorted((-p["score"], p["contact_id"]) for p in bd)
+    assert _kinds(bd).count("new") == 4 and _kinds(bd).count("followup") == 4
+    # Best first; equal scores keep the ranking's order (the week's random tie key; it was the
+    # contact id until 2026-12-02, when Hanz chose random among ties).
+    assert [p["score"] for p in bd] == sorted((p["score"] for p in bd), reverse=True)
+    assert _ids(bd) == [r["contact_id"] for r in ranked if r in bd]
     # the not-due one is nowhere
     assert 502 not in _ids(weekly.pick_weekly(ranked, 100, 100)) and 502 not in _ids(ranked)
     # a maintenance task: normal score, the due reason first, the top two as the chip
@@ -217,33 +324,66 @@ def test_pick_weekly_maintenance_first():
     assert first["reasons"][1:] == weekly.priority.score(first["contact"], {}, TODAY)["reasons"]
 
 
-def test_maintenance_does_not_use_up_the_bd_slots():
-    """The 5 + 5 is about BD only: BD picks are the same with or without due maintenance contacts,
-    and a short BD side is still filled from the other BD side."""
-    bd = _bd(8, 8)
-    without = weekly.pick_weekly(weekly.rank_contacts(bd, {}, TODAY))
-    with_m = weekly.pick_weekly(weekly.rank_contacts(bd + [due(500, "2026-10-01"), due(501)], {}, TODAY))
-    assert _ids(with_m)[2:] == _ids(without)
-    # 2 new + 12 follow-ups: 2 + 8 BD, after the maintenance ones
-    short = weekly.pick_weekly(weekly.rank_contacts(_bd(2, 12) + [due(500, "2026-10-01")], {}, TODAY))
-    assert _kinds(short).count("maintenance") == 1 and len(short) == 1 + 10
-    assert _kinds(short).count("new") == 2 and _kinds(short).count("followup") == 8
-    # only maintenance: just those
-    assert _kinds(weekly.pick_weekly(weekly.rank_contacts([due(1), due(2, "2026-10-01")], {}, TODAY))) == \
-        ["maintenance", "maintenance"]
-    # nobody due, only waiting ones: nothing
+def _due_many(n):
+    """n due maintenance contacts 500.., the lower id the more overdue (Jun 1, Jun 2, ...)."""
+    return [due(500 + i, "2026-%02d-%02d" % (6 + i // 20, 1 + i % 20)) for i in range(n)]
+
+
+def _split(picks):
+    k = _kinds(picks)
+    return k.count("maintenance"), k.count("new"), k.count("followup")
+
+
+# (case, due maintenance, BD new, BD follow-ups, want: maintenance, new, follow-ups) (#859)
+CAP_CASES = [
+    ("six_due", 6, 8, 8, (3, 4, 3)),               # the other 3 come next week; new takes the odd slot
+    ("two_due", 2, 8, 8, (2, 4, 4)),
+    ("twelve_due", 12, 8, 8, (3, 4, 3)),           # never more than 10 rows
+    ("none_due", 0, 8, 8, (0, 5, 5)),
+    ("three_due", 3, 8, 8, (3, 4, 3)),
+    ("one_due", 1, 8, 8, (1, 5, 4)),
+    ("short_new_side", 2, 1, 12, (2, 1, 7)),       # the short side is filled from the other
+    ("short_follow_side", 3, 12, 0, (3, 7, 0)),
+    ("too_few_companies", 1, 2, 3, (1, 2, 3)),     # the week is simply shorter
+    ("only_maintenance", 7, 0, 0, (3, 0, 0)),
+]
+
+
+@pytest.mark.parametrize("cid, n_due, n_new, n_follow, want", CAP_CASES, ids=[c[0] for c in CAP_CASES])
+def test_the_week_holds_at_most_ten_rows_up_to_three_maintenance(cid, n_due, n_new, n_follow, want):
+    picks = weekly.pick_weekly(weekly.rank_contacts(_bd(n_new, n_follow) + _due_many(n_due), {}, TODAY))
+    assert _split(picks) == want
+    assert len(picks) <= 10
+    # maintenance first, most overdue first; the ones left over are the least overdue
+    m = want[0]
+    assert _ids(picks)[:m] == [500 + i for i in range(m)]
+    assert "maintenance" not in _kinds(picks)[m:]
+
+
+def test_maintenance_left_over_waits_for_a_later_week_in_the_same_order():
+    """Six due: the 3 most overdue this week; once they are followed up (no longer due), the other 3
+    head next week's maintenance, ahead of the two that fell due since."""
+    this_week = weekly.pick_weekly(weekly.rank_contacts(_bd(8, 8) + _due_many(6), {}, TODAY))
+    assert [p for p in _ids(this_week) if p >= 500] == [500, 501, 502]
+    next_week = weekly.pick_weekly(weekly.rank_contacts(_bd(8, 8) + _due_many(6)[3:] + _due_many(8)[6:], {}, TODAY))
+    assert [p for p in _ids(next_week) if p >= 500] == [503, 504, 505]
+
+
+def test_only_waiting_maintenance_gives_nothing():
     assert weekly.pick_weekly(weekly.rank_contacts([waiting(1), waiting(2)], {}, TODAY)) == []
 
 
-def test_more_than_ten_due_grows_the_batch():
-    contacts = _bd(8, 8) + [due(500 + i, "2026-%02d-%02d" % (6 + i // 20, 1 + i % 20)) for i in range(13)]
-    picks = weekly.pick_weekly(weekly.rank_contacts(contacts, {}, TODAY))
-    assert _kinds(picks).count("maintenance") == 13
-    assert len(picks) == 13 + 10
-    assert _kinds(picks)[:13] == ["maintenance"] * 13 and "maintenance" not in _kinds(picks)[13:]
-    # a custom split still means the BD picks only
-    small = weekly.pick_weekly(weekly.rank_contacts(contacts, {}, TODAY), 2, 1)
-    assert len(small) == 13 + 3
+def test_a_custom_split_shares_the_bd_room_the_same_way():
+    """weekly.new_count / followup_count (they add up to 10) say how the BD room is shared; the room
+    is what the maintenance rows leave, the new side takes the odd slot."""
+    contacts = _bd(10, 10) + _due_many(3)
+    ranked = weekly.rank_contacts(contacts, {}, TODAY)
+    assert _split(weekly.pick_weekly(ranked, 6, 4)) == (3, 5, 2)        # room 7: 7 x 6/10 = 4.2 -> 5
+    assert _split(weekly.pick_weekly(ranked, 10, 0)) == (3, 7, 0)
+    assert _split(weekly.pick_weekly(ranked, 0, 10)) == (3, 0, 7)
+    # The settings always add up to 10; this only checks the function's maths: a total under 3
+    # caps the maintenance too.
+    assert _split(weekly.pick_weekly(weekly.rank_contacts(_bd(8, 8) + _due_many(13), {}, TODAY), 1, 1)) == (2, 0, 0)
 
 
 def test_maintenance_order_is_most_overdue_first_never_followed_up_first():
@@ -271,13 +411,108 @@ def test_maintenance_on_a_list_is_skipped():
     assert _ids(ranked) == [2, 3]
 
 
-def test_ten_more_is_the_same_ranking():
+def test_ten_more_is_the_same_ranking_and_never_adds_maintenance():
     contacts = _bd(8, 8) + [due(500, "2026-10-01"), due(501, "2026-09-15")]
     ranked = weekly.rank_contacts(contacts, {}, TODAY)
     nxt = weekly.pick_next(ranked)
-    assert _ids(nxt)[:2] == [501, 500] and len(nxt) == 10
-    assert _ids(weekly.pick_next(ranked, 1)) == [501]
-    assert _ids(weekly.pick_next(ranked, 2)) == [501, 500]
+    assert "maintenance" not in _kinds(nxt) and len(nxt) == 10
+    assert _ids(nxt) == [r["contact_id"] for r in ranked if r["kind"] != "maintenance"][:10]
+    assert _ids(weekly.pick_next(ranked, 1)) == _ids(nxt)[:1]
+    # nobody but due maintenance left: nothing
+    assert weekly.pick_next(weekly.rank_contacts([due(500), due(501, "2026-10-01")], {}, TODAY)) == []
+
+
+# ── random among ties, the same all week (Hanz, 2026-12-02) ──────────────────────────────────
+WEEK_A, PAT = "2026-11-30", 7
+
+
+def test_tie_hash_matches_the_pinned_values():
+    for cid, text, want in TIE_HASH_CASES:
+        assert weekly.tie_hash(text) == want, cid
+    assert weekly.tie_key(WEEK_A, PAT, {"id": 1001}) == 651594844                 # "2026-11-30:7:p:1001"
+    assert weekly.tie_key(D(WEEK_A), {"id": PAT}, {"id": 1001}) == 651594844      # a date and a users row too
+    assert weekly.tie_key(WEEK_A, None, {"id": 1001}) == 4273440469               # "2026-11-30::p:1001"
+    assert weekly.tie_key(WEEK_A, PAT, {"id": 1, "company_id": 1001}) == 2901349838   # "2026-11-30:7:co:1001"
+    assert all(0 <= weekly.tie_hash("x" * n) <= 0xFFFFFFFF for n in range(0, 200, 7))
+
+
+def test_a_person_without_a_company_and_a_company_of_the_same_number_get_different_keys():
+    """Contact 5000 with no company and company 5000 used to share the tie key of "...:5000"; they
+    are "p:5000" and "co:5000" now, the same numbers as bd-core.js (TIE_HASH_CASES)."""
+    person = weekly.tie_key(WEEK_A, PAT, {"id": 5000, "company_id": None})
+    company = weekly.tie_key(WEEK_A, PAT, {"id": 1, "company_id": 5000})
+    assert person == 756570715                                                   # "2026-11-30:7:p:5000"
+    assert company == 3589579351                                                 # "2026-11-30:7:co:5000"
+    assert person != company
+    assert weekly.tie_key(WEEK_A, PAT, {"id": 5000}) == person                   # no company_id at all
+
+
+def test_tie_key_refuses_a_week_that_is_not_exactly_a_date():
+    """bd-core.js's tieKey refuses the same weeks (test_bd_core_js BAD_WEEKS)."""
+    for week in BAD_WEEKS + [dt.datetime(2026, 11, 30, 9, 0)]:
+        with pytest.raises(ValueError):
+            weekly.tie_key(week, PAT, {"id": 1001})
+
+
+def test_ties_are_random_not_by_id_or_name_yet_the_same_all_week():
+    ranked = weekly.rank_contacts(TIES, {}, TODAY, WEEK_A, PAT)
+    ids = _ids(ranked)
+    assert sorted(ids) == list(range(1, 381))
+    assert ids != sorted(ids) and ids != sorted(ids, reverse=True), "ties must not be in id order"
+    names = [r["contact"]["name"] for r in ranked]
+    assert names != sorted(names), "ties must not be alphabetical"
+    assert len({n[0] for n in names[:10]}) >= 4, "the first ten should mix the alphabet, not start at A"
+    # exactly the tie key's order, then the id
+    assert ids == sorted(range(1, 381), key=lambda i: (weekly.tie_key(WEEK_A, PAT, {"id": i}), i))
+    # the same for the whole week, whatever the input order or the argument types
+    assert _ids(weekly.rank_contacts(TIES, {}, TODAY, WEEK_A, PAT)) == ids
+    assert _ids(weekly.rank_contacts(TIES[::-1], {}, TODAY, D(WEEK_A), {"id": PAT})) == ids
+    # another week, another salesperson: another shuffle
+    assert _ids(weekly.rank_contacts(TIES, {}, TODAY, "2026-12-07", PAT)) != ids
+    assert _ids(weekly.rank_contacts(TIES, {}, TODAY, WEEK_A, 8)) != ids
+    # no week given: today's week (TODAY is Wed 2026-11-04, so Monday 2026-11-02)
+    assert _ids(weekly.rank_contacts(TIES, {}, TODAY)) == _ids(weekly.rank_contacts(TIES, {}, TODAY, "2026-11-02"))
+    # eight weeks, eight different tens
+    tens = {tuple(_ids(weekly.pick_weekly(weekly.rank_contacts(TIES, {}, TODAY, bizdate.add_days(D(WEEK_A), 7 * k), PAT))))
+            for k in range(8)}
+    assert len(tens) == 8
+
+
+def test_a_higher_score_still_always_comes_first():
+    """Random only among EQUAL scores: a promised call and a key account still lead, every week."""
+    promised = contact(1001, last_live_at="2026-06-01T10:00:00-05:00", promised_date="2026-11-03")
+    key = contact(1000, confirmed=False, importance=3)                     # 40 + 20 + 8 = 68
+    for k in range(8):
+        week = bizdate.add_days(D(WEEK_A), 7 * k)
+        ranked = weekly.rank_contacts(TIES + [key, promised], {}, TODAY, week, PAT)
+        assert _ids(ranked)[:2] == [1001, 1000]
+        scores = [r["score"] for r in ranked]
+        assert scores == sorted(scores, reverse=True)
+        assert _ids(weekly.pick_weekly(ranked))[:2] == [1001, 1000]
+    for case in _random_sets(n_sets=30, seed=1202):
+        got = _py_pick(case["fn"], case["args"])
+        bd = [p["score"] for p in got if p["kind"] != "maintenance"]
+        assert bd == sorted(bd, reverse=True), case["id"]
+
+
+def test_company_picks_break_ties_by_company_at_random():
+    """rank_companies (#828): 30 made-up companies of two tied people each, and one company with a key
+    account. The key account's company leads; the rest come in the week's tie order of their company
+    ids, each led by its lower id; Give Me 10 More's next 10 and the Friday split follow that order."""
+    people = [contact(i, confirmed=False, company_id=700 + (i + 1) // 2) for i in range(1, 61)]
+    people.append(contact(61, confirmed=False, importance=3, company_id=799))
+    picks = weekly.rank_companies(people, {}, {}, TODAY, (), WEEK_A, PAT)
+    cos = [p["company_id"] for p in picks]
+    assert cos[0] == 799
+    assert cos[1:] == sorted(range(701, 731), key=lambda co: (weekly.tie_key(WEEK_A, PAT, {"company_id": co}), co))
+    assert cos[1:] != sorted(cos[1:]), "companies must not be in id order"
+    assert all(p["contact_id"] == 2 * (p["company_id"] - 700) - 1 for p in picks[1:]), "the lower id leads a company"
+    assert [p["company_id"] for p in weekly.rank_companies(people[::-1], {}, {}, TODAY, (), D(WEEK_A), PAT)] == cos
+    assert [p["company_id"] for p in weekly.rank_companies(people, {}, {}, TODAY, (), "2026-12-07", PAT)] != cos
+    assert [p["company_id"] for p in weekly.pick_weekly(picks)] == cos[:10]
+    # a busy company (already on the list) is left out; the others keep their order
+    rest = weekly.rank_companies(people, {}, {}, TODAY, set(cos[:10]), WEEK_A, PAT)
+    assert [p["company_id"] for p in weekly.pick_next(rest)] == cos[10:20]
 
 
 def test_maintenance_picks_match_bd_core_js(tmp_path):
@@ -403,8 +638,12 @@ def test_the_friday_build_on_the_fixture_seed(bd_seeded, bd_db, bd_today):
 
 def test_blairs_friday_build_on_the_fixture_seed(bd_seeded, bd_db, bd_today):
     res = weekly.build_batch(bd_db, BLAIR, bd_today("2026-11-06"))
+    # All 48: the companies come in the week's random tie order (they came by id until 2026-12-02).
+    # 22 Rory is at company 11 (with 33, the higher id), 24 at 13, 26 at 15, 28 at 16.
+    want = sorted([(22, 11), (24, 13), (26, 15), (28, 16)],
+                  key=lambda p: (weekly.tie_key("2026-11-09", BLAIR, {"company_id": p[1]}), p[0]))
     assert [(r["contact_id"], r["kind"], r["score"]) for r in _tasks(bd_db, res["batch"]["id"])] == [
-        (22, "new", 48), (24, "new", 48), (26, "new", 48), (28, "new", 48)]
+        (cid, "new", 48) for cid, _ in want]
     assert res["snoozed"] == 1                       # 304; 305 was already snoozed
 
 
@@ -451,6 +690,38 @@ def test_short_side_is_filled(bd_db, bd_today):
     assert _kind_counts(bd_db, weekly.build_batch(bd_db, pat, bd_today("2026-11-06"))["batch"]["id"]) == (2, 8)
 
 
+def test_give_me_ten_more_never_repeats_this_weeks_ten_and_follows_the_same_order(bd_db, bd_today):
+    """Hanz, 2026-12-02: random among ties, the same all week. 30 made-up companies, one person each,
+    all 40 and new, so the whole order is the tie key of (the week of Nov 9, Pat, the company). The
+    Friday build (Fri Nov 6) takes the first 10, a forced re-run on Saturday the same 10, Give Me 10
+    More on Tuesday the next 10 and on Wednesday the 10 after; next week is a new shuffle."""
+    pat = _salesperson(bd_db, 30, 0)
+    co = {r["id"]: r["company_id"] for r in bd_db.execute(
+        "select id, company_id from bd.contacts where owner_id = %s", (pat,)).fetchall()}
+
+    def order(week):
+        return sorted(co, key=lambda cid: (weekly.tie_key(week, pat, {"company_id": co[cid]}), cid))
+
+    want = order("2026-11-09")
+    assert want != sorted(want)
+    fri = weekly.build_batch(bd_db, pat, bd_today("2026-11-06"))
+    ten = [r["contact_id"] for r in _tasks(bd_db, fri["batch"]["id"])]
+    assert ten == want[:10]
+    again = weekly.build_batch(bd_db, pat, bd_today("2026-11-07"), force=True)
+    assert [r["contact_id"] for r in _tasks(bd_db, again["batch"]["id"])] == ten, "a re-run must not reshuffle"
+    more = weekly.ten_more(bd_db, pat, bd_today("2026-11-10"))
+    assert [p["contact_id"] for p in more["picks"]] == want[10:20]
+    assert [r["contact_id"] for r in _tasks(bd_db, more["batch"]["id"])] == want[10:20]
+    assert not set(ten) & {p["contact_id"] for p in more["picks"]}
+    more2 = weekly.ten_more(bd_db, pat, bd_today("2026-11-11"))
+    assert [p["contact_id"] for p in more2["picks"]] == want[20:30]
+    with pytest.raises(weekly.NothingLeft):
+        weekly.ten_more(bd_db, pat, bd_today("2026-11-11"))
+    nxt = weekly.build_batch(bd_db, pat, bd_today("2026-11-13"))
+    assert [r["contact_id"] for r in _tasks(bd_db, nxt["batch"]["id"])] == order("2026-11-16")[:10]
+    assert order("2026-11-16")[:10] != ten
+
+
 def test_the_rollover_closes_earlier_weeks_as_snoozed(bd_seeded, bd_db, bd_today):
     res = weekly.build_batch(bd_db, AVERY, bd_today("2026-11-06"))
     assert res["snoozed"] == 2
@@ -491,9 +762,9 @@ def test_not_due_maintenance_is_never_picked(bd_seeded, bd_db, bd_today):
     for d in ("2026-11-04", "2026-11-06"):
         day = bd_today(d)
         assert 30 not in {p["contact_id"] for p in weekly.rank(bd_db, AVERY, day)}
-    # Give Me 10 More on the seed day, to the end of the list: 31, 27, 23, never Hal.
+    # Give Me 10 More on the seed day, to the end of the list: 27, 23, never Hal (nor Nora: #859).
     day = bd_today("2026-11-04")
-    assert [p["contact_id"] for p in weekly.ten_more(bd_db, AVERY, day)["picks"]] == [31, 27, 23]
+    assert [p["contact_id"] for p in weekly.ten_more(bd_db, AVERY, day)["picks"]] == [27, 23]
     with pytest.raises(weekly.NothingLeft):
         weekly.ten_more(bd_db, AVERY, day)
     # Nor Friday's build.
@@ -536,32 +807,36 @@ def test_a_forced_re_run_recreates_the_maintenance_tasks(bd_seeded, bd_db, bd_to
     assert {r["status"] for r in _tasks(bd_db, first["batch"]["id"])} == {"snoozed"}
 
 
-def test_ten_more_puts_a_mid_week_due_contact_first(bd_seeded, bd_db, bd_today):
+def test_ten_more_never_adds_a_mid_week_due_contact(bd_seeded, bd_db, bd_today):
     """The week of 2026-12-14 was built on Fri 12-11 (Nora and the four BD contacts on it); Hal falls
-    due on Fri 12-18, so he is not on the list and is the extra ten's only name."""
+    due on Fri 12-18. Give Me 10 More never adds a maintenance follow-up (#859), so nobody is left;
+    the next week's build (that Friday) has him."""
     weekly.build_batch(bd_db, AVERY, bd_today("2026-12-11"))
-    res = weekly.ten_more(bd_db, AVERY, bd_today("2026-12-18"))
-    assert res["batch"]["kind"] == "ten_more" and res["batch"]["week_start"] == D("2026-12-14")
-    rows = _tasks(bd_db, res["batch"]["id"])
-    assert [(r["contact_id"], r["kind"]) for r in rows] == [(30, "maintenance")]
-    assert rows[0]["reasons"][0] == "Follow-up due today"
+    with pytest.raises(weekly.NothingLeft):
+        weekly.ten_more(bd_db, AVERY, bd_today("2026-12-18"))
+    nxt = weekly.build_batch(bd_db, AVERY, bd_today("2026-12-18"))
+    rows = _tasks(bd_db, nxt["batch"]["id"])
+    # Nora (never followed up) first, then Hal
+    assert [r["contact_id"] for r in rows if r["kind"] == "maintenance"] == [31, 30]
+    assert rows[1]["reasons"][0] == "Follow-up due today"
 
 
 def test_ten_more_on_the_seed_day_never_re_adds(bd_seeded, bd_db, bd_today):
     """Wed Nov 4: 30, 21, 25 are on this week's list (in any state); Dana and Priya also cool off.
-    The extra ten is Nora (due, first), Lena (68), Marisa (58), then nobody; the Friday 10's counts
-    never move (303 done of 302, 303)."""
+    The extra ten is Lena (68), Marisa (58), then nobody (Nora is due, but Give Me 10 More never adds
+    a maintenance follow-up, #859); the Friday 10's counts never move (303 done of 301, 302, 303:
+    the maintenance row is one of the 10)."""
     from bd.routers.week import friday_counts
 
     day = bd_today("2026-11-04")
     res = weekly.ten_more(bd_db, AVERY, day)
     assert res["batch"]["kind"] == "ten_more" and res["batch"]["week_start"] == D("2026-11-02")
     assert [(p["contact_id"], p["kind"], p["score"]) for p in res["picks"]] == [
-        (31, "maintenance", 48), (27, "new", 68), (23, "followup", 58)]
-    assert res["tasks_created"] == 3
+        (27, "new", 68), (23, "followup", 58)]
+    assert res["tasks_created"] == 2
     with pytest.raises(weekly.NothingLeft):
         weekly.ten_more(bd_db, AVERY, day)
-    assert friday_counts(bd_db, AVERY, D("2026-11-02")) == {"done_count": 1, "total": 2}
+    assert friday_counts(bd_db, AVERY, D("2026-11-02")) == {"done_count": 1, "total": 3}
 
 
 def test_force_replaces_the_batch(bd_seeded, bd_db, bd_today):

@@ -6,12 +6,14 @@ company, the 3-day rest kept by the company, one row per company on This Week. A
 are still their contacts_summary row; this module adds the company's:
 
     load(conn, company_ids) -> {company_id: Facts}    ONE query, as of the session's bd_today()
-    Facts = {"last_live_at", "last_attempt_at", "misses"}
+    Facts = {"last_live_at", "last_attempt_at", "misses"}, plus "last_connection_at" with with_connection=True
 
 over EVERY person at the company who is not archived, whoever owns them and whichever tab they are on
 (BD or maintenance), dated on or before today (Central): the people #810's Contacts page counts for an
 account's last live talk (LIVE_AT_COMPANY is that query; bd/routers/accounts.py lists the accounts
-with it).
+with it). last_connection_at (#858) is the company's Last connection, the latest of those people's own
+(CONNECTION_AT_COMPANY); it is shown on the rows and never read by the picks or the score, so only
+the This Week rows ask for it (with_connection=True) and the weekly build never pays for it.
 
 HANZ'S ANSWERS TO #828'S OPEN POINTS (2026-11-23), one name each:
 
@@ -37,7 +39,8 @@ HANZ'S ANSWERS TO #828'S OPEN POINTS (2026-11-23), one name each:
   4. ROW_CLOSE_KINDS        a company's row on the list closes when a call (any outcome), a
                             voicemail, a meeting or a hosted event is logged with anyone there.
      company_kind()         a company is "new" only when nobody there has had a live talk.
-     (weekly.rank_companies) a company's place is its best person's score, with 2 and 3 applied.
+     (weekly.rank_companies) a company's place is its best person's score, with 2 and 3 applied;
+                            equal scores in the week's random order (weekly.tie_key on the company).
      reason_words()         and its chip words the misses for the company: a follow-up company's best
                             person who never talked live reads "N tries since the last live talk"
                             (the row's misses line), not "Never reached after N tries".
@@ -82,10 +85,15 @@ LIVE_AT_COMPANY = (
     " where c2.company_id = co.id and c2.archived_at is null and i.counts_as_touch"
     " and bd_date(i.occurred_at) <= bd_today()")
 
-_FACTS_SQL = (
-    "select co.id as company_id, live.last_live_at, tries.last_attempt_at, coalesce(tries.misses, 0)::integer as misses"
-    " from companies co"
-    " left join lateral (" + LIVE_AT_COMPANY + ") live on true"
+# The Last connection (#858, GLOSSARY.md) with someone at company `co` who is not archived: the latest
+# of their own contacts_summary.last_connection_at (migration 010 holds the one counting rule).
+CONNECTION_AT_COMPANY = (
+    "select max(cs.last_connection_at) as last_connection_at from contacts_summary cs"
+    " where cs.company_id = co.id and cs.archived_at is null")
+
+_FACTS_SELECT = "select co.id as company_id, live.last_live_at, tries.last_attempt_at, coalesce(tries.misses, 0)::integer as misses"
+_FACTS_LIVE = " from companies co left join lateral (" + LIVE_AT_COMPANY + ") live on true"
+_FACTS_TRIES = (
     " left join lateral ("
     "   select max(i.occurred_at) filter (where " + TRY_SQL + ") as last_attempt_at,"
     "   count(*) filter (where " + MISS_SQL + " and (live.last_live_at is null or i.occurred_at > live.last_live_at))"
@@ -94,6 +102,9 @@ _FACTS_SQL = (
     "   where c2.company_id = co.id and c2.archived_at is null and bd_date(i.occurred_at) <= bd_today()"
     " ) tries on true"
     " where co.id = any(%s)")
+_FACTS_SQL = _FACTS_SELECT + _FACTS_LIVE + _FACTS_TRIES
+_FACTS_WITH_CONNECTION_SQL = (_FACTS_SELECT + ", conn.last_connection_at" + _FACTS_LIVE
+                              + " left join lateral (" + CONNECTION_AT_COMPANY + ") conn on true" + _FACTS_TRIES)
 
 EMPTY = {"last_live_at": None, "last_attempt_at": None, "misses": 0}
 
@@ -108,16 +119,20 @@ NOT_RIGHT_PERSON_SQL = (
 CALLABLE_SQL = "coalesce(btrim(p.phone), '') <> '' and not " + NOT_RIGHT_PERSON_SQL
 
 
-def load(conn: Any, company_ids: Any) -> dict:
+def load(conn: Any, company_ids: Any, with_connection: bool = False) -> dict:
     """{company_id: {"last_live_at", "last_attempt_at", "misses"}} for these companies, as of the
-    connection's bd_today(). A company with nobody left, or no interactions, gets EMPTY's values."""
+    connection's bd_today(), plus "last_connection_at" when `with_connection` (the This Week rows; the
+    weekly build never reads it). A company with nobody left, or no interactions, gets EMPTY's values."""
     ids = sorted({int(i) for i in (company_ids or []) if i is not None})
     if not ids:
         return {}
-    out = {i: dict(EMPTY) for i in ids}
-    for r in conn.execute(_FACTS_SQL, (ids,)).fetchall():
-        out[int(r["company_id"])] = {"last_live_at": r["last_live_at"], "last_attempt_at": r["last_attempt_at"],
-                                     "misses": int(r["misses"] or 0)}
+    empty = dict(EMPTY, last_connection_at=None) if with_connection else EMPTY
+    out = {i: dict(empty) for i in ids}
+    for r in conn.execute(_FACTS_WITH_CONNECTION_SQL if with_connection else _FACTS_SQL, (ids,)).fetchall():
+        f = {"last_live_at": r["last_live_at"], "last_attempt_at": r["last_attempt_at"], "misses": int(r["misses"] or 0)}
+        if with_connection:
+            f["last_connection_at"] = r["last_connection_at"]
+        out[int(r["company_id"])] = f
     return out
 
 

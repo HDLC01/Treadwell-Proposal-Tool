@@ -23,4 +23,4 @@ Conventions every router follows (see bd/auth.py, bd/errors.py, bd/serialize.py,
 # over GET /api/bd/contacts/{id}, which would read "accounts" as a contact id. account_merge (#811, the
 # likely duplicate accounts under /api/bd/contacts/accounts/) sits beside it, before contacts too.
 ROUTER_MODULES = ("meta", "week", "interactions", "accounts", "account_merge", "contacts", "companies", "admin",
-                  "imports")
+                  "imports", "recorder", "recommendations")
