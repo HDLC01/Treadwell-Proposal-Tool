@@ -1,5 +1,5 @@
-"""Plan vs Actual snapshots (#784): one row per listed row (a Project, or its Punch) per Central
-day, after a good run.
+"""Plan vs Actual snapshots (#784): one row per listed row (a Project) per Central day, after a
+good run. A job with a Punch is never listed (plan_vs_actual), so it is never snapshotted.
 
 After every GOOD refresh (the 8:00 AM daily run or "Refresh now": the calendar read without an
 error or a stale copy, and Raken read and kept), plan_vs_actual hands its listed rows to write(),

@@ -8,7 +8,8 @@ downloaded workbook with openpyxl and reading it back. The claims that cost some
   * THE SAME LIST AS THE SCREEN. The page's status filter (a pressed count) and its search box go
     to the server as `status` and `q`, and the server filters with the page's own rule
     (plan_vs_actual.visible_projects, the twin of js/project-calendar-core.js visibleProjects). A
-    test runs both on the same inputs and checks they agree. Punch rows and Not linked rows are in.
+    test runs both on the same inputs and checks they agree. Not linked rows are in; a job with a
+    Punch never is (it is left out of the list).
   * THE SCREEN'S COLUMNS: Job number, name, Work type, Foreman, Deadline, Workdays left, the four
     pairs (Workdays booked so far / Days clocked in, Crew size / On site, Planned hours / Actual
     hours, Budgeted hours / Projected total hours), Over/under, the statuses as words, and notes.
@@ -51,18 +52,19 @@ SUMMARY = "Summary"
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
            "Workdays booked so far", "Days clocked in", "Crew size", "On site (average a day)",
            "Planned hours", "Actual hours", "Budgeted hours", "Projected total hours",
-           "Over/under", "Statuses", "Notes"]
+           "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
+           "Notes"]
 
 # A list with every kind of row the screen can show. Sorted as the server sorts it: Deadline, name.
 DEPOT = mob("b", "26.502, Example Depot (4) (Sam)", "2026-11-16", "2026-11-20", "2")
 ANNEX = mob("c", "26.503, Example Annex (2) (Lee)", "2026-11-09", "2026-11-13")     # finished
-SHOP_PUNCH = mob("d", "Example Shop Punch - (1) (Lee)", "2026-11-17", "2026-11-17")  # its own row
+SHOP = mob("d", "Example Shop (1) (Lee)", "2026-11-17", "2026-11-17")           # no Job number
 GYM = mob("e", "26.505, Example Gym (Pat)", "2026-11-30", "2026-12-04")              # not started
 
 
 @pytest.fixture
 def world(google, fake, drafts):
-    google.events = [JOB, DEPOT, ANNEX, SHOP_PUNCH, GYM]
+    google.events = [JOB, DEPOT, ANNEX, SHOP, GYM]
     fake.projects = [project("r-1", "26.501", "Example Clinic"),
                      project("r-2", "26.502", "Example Depot"),
                      project("r-5", "26.505", "Example Gym")]
@@ -114,10 +116,10 @@ def test_the_workbook_holds_every_row_of_the_list_with_the_screens_columns(clien
     assert wb.sheetnames == [SHEET, SUMMARY]
     got = rows(wb)
     assert [(x["Job number"], x["Name"]) for x in got] == [
-        ("26.503", "Example Annex"), (None, "Example Shop Punch"), ("26.501", "Example Clinic"),
+        ("26.503", "Example Annex"), (None, "Example Shop"), ("26.501", "Example Clinic"),
         ("26.502", "Example Depot"), ("26.505", "Example Gym")], \
-        "the server's order, Punch and Not linked rows included"
-    annex, punch, clinic, depot, gym = got
+        "the server's order, Not linked rows included"
+    annex, shop, clinic, depot, gym = got
 
     api = {p["key"]: p for p in get(client)["projects"]}
     assert clinic["Work type"] == api["job:26.501"]["work_type"]
@@ -134,13 +136,17 @@ def test_the_workbook_holds_every_row_of_the_list_with_the_screens_columns(clien
     assert depot["Statuses"] == "Behind, Over budget", "8 + 3 x 4 x 8 = 104 of 100"
     assert depot["Budgeted hours"] == 100 and depot["Days clocked in"] == 1
     assert (depot["Projected total hours"], depot["Over/under"]) == (104, -4)
+    assert (depot["Behind %"], depot["Behind h"], depot["Over budget %"],
+            depot["Over budget h"]) == (50, 32, 4, 4), \
+        "1 of 2 booked days missed, at 4 x 8; 104 - 100 = 4, 4 of 100"
+    assert (clinic["Behind %"], clinic["Over budget %"]) == (None, None), "On plan"
 
     assert annex["Workdays left"] == "Finished"
     assert annex["Statuses"] == "Not linked"
     assert "No Raken project carries Job number 26.503" in annex["Notes"]
 
-    assert punch["Statuses"] == "Not linked"
-    assert "Punch" in punch["Notes"] and "No Job number on the calendar" in punch["Notes"]
+    assert shop["Statuses"] == "Not linked"
+    assert "No Job number on the calendar" in shop["Notes"]
 
     assert gym["Workdays left"] == "Starts Mon, Nov 30, 2026"
     assert "Crew size missing" in gym["Notes"] and "No estimate found" in gym["Notes"]
@@ -150,7 +156,7 @@ def test_a_figure_nobody_knows_is_a_blank_cell_never_zero(client, world):
     refresh(client)
     _r, wb = download(client)
     by = {x["Name"]: x for x in rows(wb)}
-    for name in ("Example Annex", "Example Shop Punch"):          # Not linked: no Raken side
+    for name in ("Example Annex", "Example Shop"):          # Not linked: no Raken side
         for col in ("Days clocked in", "On site (average a day)", "Actual hours",
                     "Budgeted hours", "Projected total hours", "Over/under"):
             assert by[name][col] is None, (name, col)
@@ -178,7 +184,7 @@ def test_the_status_filter_and_the_search_box_pick_the_rows(client, world):
     assert names(download(client, q="pat")[1]) == [("26.501", "Example Clinic"),
                                                    ("26.505", "Example Gym")]
     assert names(download(client, q="example", status="not_linked")[1]) == [
-        ("26.503", "Example Annex"), (None, "Example Shop Punch")]
+        ("26.503", "Example Annex"), (None, "Example Shop")]
     assert names(download(client, q="nothing like it")[1]) == []
     s = summary(download(client, q="pat", status="on_plan")[1])
     assert (s["Status filter"], s["Search"]) == ("On plan", "pat")
@@ -455,12 +461,12 @@ def test_the_caveat_beside_last_weeks_planned_hours_is_the_tiles_own(client, wor
 # ── the Work type and Foreman filters (#819) ──────────────────────────────────
 # Two more jobs, both Polish (Google colour 9): the Hall has no Foreman, the Yard's is "pat" in lower
 # case. With them the list holds Epoxy (the Clinic), Polish (Hall, Yard) and Work type unknown (the
-# rest), and Foremen Pat (Clinic, Gym, Yard), Sam (Depot), Lee (Annex, the Shop Punch) and none.
+# rest), and Foremen Pat (Clinic, Gym, Yard), Sam (Depot), Lee (Annex, the Shop) and none.
 HALL = mob("h", "26.506, Example Hall (2)", "2026-11-16", "2026-11-20", "9")
 YARD = mob("y", "26.507, Example Yard (3) (pat)", "2026-11-16", "2026-11-19", "9")
 
 CLINIC_ROW, DEPOT_ROW = ("26.501", "Example Clinic"), ("26.502", "Example Depot")
-ANNEX_ROW, PUNCH_ROW = ("26.503", "Example Annex"), (None, "Example Shop Punch")
+ANNEX_ROW, SHOP_ROW = ("26.503", "Example Annex"), (None, "Example Shop")
 GYM_ROW, HALL_ROW, YARD_ROW = ("26.505", "Example Gym"), ("26.506", "Example Hall"), \
     ("26.507", "Example Yard")
 
@@ -475,15 +481,15 @@ def crews(world):
 def test_the_work_type_and_foreman_filters_pick_the_rows(client, crews):
     """Worked out by hand from the events above, in the server's order (Deadline, then name)."""
     refresh(client)
-    every = [ANNEX_ROW, PUNCH_ROW, YARD_ROW, CLINIC_ROW, DEPOT_ROW, HALL_ROW, GYM_ROW]
+    every = [ANNEX_ROW, SHOP_ROW, YARD_ROW, CLINIC_ROW, DEPOT_ROW, HALL_ROW, GYM_ROW]
     assert names(download(client)[1]) == every
     assert names(download(client, work_type="Polish")[1]) == [YARD_ROW, HALL_ROW]
     assert names(download(client, work_type="polish")[1]) == [YARD_ROW, HALL_ROW]
     assert names(download(client, work_type="Epoxy")[1]) == [CLINIC_ROW]
     assert names(download(client, work_type="Work type unknown")[1]) == [
-        ANNEX_ROW, PUNCH_ROW, DEPOT_ROW, GYM_ROW]
+        ANNEX_ROW, SHOP_ROW, DEPOT_ROW, GYM_ROW]
     assert names(download(client, foreman="Pat")[1]) == [YARD_ROW, CLINIC_ROW, GYM_ROW]
-    assert names(download(client, foreman=" LEE ")[1]) == [ANNEX_ROW, PUNCH_ROW]
+    assert names(download(client, foreman=" LEE ")[1]) == [ANNEX_ROW, SHOP_ROW]
     assert names(download(client, foreman="(none)")[1]) == [HALL_ROW]
     assert names(download(client, work_type="Polish", foreman="PAT")[1]) == [YARD_ROW]
     assert names(download(client, work_type="Polish", status="not_linked")[1]) == [
@@ -491,7 +497,7 @@ def test_the_work_type_and_foreman_filters_pick_the_rows(client, crews):
     assert names(download(client, work_type="Work type unknown", status="behind")[1]) == [
         DEPOT_ROW]
     assert names(download(client, q="example", work_type="Work type unknown",
-                          foreman="Lee")[1]) == [ANNEX_ROW, PUNCH_ROW]
+                          foreman="Lee")[1]) == [ANNEX_ROW, SHOP_ROW]
     # A value the page does not offer filters nothing there, so nothing here.
     assert names(download(client, work_type="Combo")[1]) == every
     assert names(download(client, work_type="Polish", foreman="Juan")[1]) == [YARD_ROW, HALL_ROW]

@@ -74,17 +74,17 @@ def test_the_counts_follow_each_jobs_flags(client, google, fake, drafts):
 # Example Gym, linked to Raken project r-6:
 #   1st Mob Thu Nov 5 to Tue Nov 10, 3 people: last week Mon Nov 9 and Tue Nov 10 = 2 x 3 x 8 = 48;
 #   its Thu/Fri belong to the week before, and the weekend between adds nothing;
-#   a Punch Wed Nov 11, 1 person = 8;
+#   Wed Nov 11 is booked on no bar (a job with a Punch is left out of Plan vs Actual, so this one has
+#   none), yet its time card is still last week's hours: booked or not;
 #   2nd Mob Thu Nov 12 to Mon Nov 16, 5 people (the Crew size changed): Thu, Fri = 2 x 5 x 8 = 80;
 #   Sat Nov 14 and Sun Nov 15 add nothing; Mon Nov 16 is this week.
-# Planned last week: 48 + 8 + 80 = 136.
+# Planned last week: 48 + 80 = 128.
 GYM = [mob("g1", "26.601, Example Gym (3) (Pat)", "2026-11-05", "2026-11-10"),
-       mob("gp", "26.601, Example Gym Punch (1) (Lee)", "2026-11-11", "2026-11-11"),
        mob("g2", "26.601, Example Gym - 2nd Mob (5) (Pat)", "2026-11-12", "2026-11-16")]
 GYM_CARDS = [card("r-6", "2026-11-06", "w-1", 8),        # the week before: not counted
              card("r-6", "2026-11-09", "w-1", 8), card("r-6", "2026-11-09", "w-2", 7.5),
              card("r-6", "2026-11-10", "w-1", 8),
-             card("r-6", "2026-11-11", "w-3", 4),        # the Punch
+             card("r-6", "2026-11-11", "w-3", 4),        # a day no bar booked
              card("r-6", "2026-11-13", "w-1", 9),
              card("r-6", "2026-11-14", "w-1", 6),        # a Saturday: not Monday to Friday
              card("r-6", "2026-11-16", "w-1", 8)]        # this week: not counted
@@ -118,7 +118,7 @@ def test_last_week_sets_planned_against_actual_hours_over_linked_jobs(client, go
     gym_depot_annex(google, fake)
     w = summary(refresh(client))["last_week"]
     assert (w["from"], w["to"]) == ("2026-11-09", "2026-11-13"), "the previous Monday to Friday"
-    assert w["planned_hours"] == 136 + 48, "the Not linked job's 160 planned hours left out"
+    assert w["planned_hours"] == 128 + 48, "the Not linked job's 160 planned hours left out"
     # Gym: 8 + 7.5 + 8 + 4 + 9 = 36.5; Depot: 8 + 3 = 11.
     assert w["actual_hours"] == 47.5
     assert w["jobs"] == 2
@@ -134,7 +134,7 @@ def test_with_raken_not_read_last_week_shows_the_plan_and_no_actual_figure(clien
         s = summary(body)
         assert s["last_week"]["raken"] == "not_read"
         assert s["last_week"]["actual_hours"] is None
-        assert s["last_week"]["planned_hours"] == 136 + 48 + 160
+        assert s["last_week"]["planned_hours"] == 128 + 48 + 160
         assert s["last_week"]["jobs"] == 3
         assert s["raken_read"] is False
         assert s["counts"] is None, "unknown, never four zeros"
@@ -149,7 +149,7 @@ def test_with_raken_not_read_a_job_with_no_job_number_adds_no_plan(client, googl
     gym_depot_annex(google, fake)
     google.events = google.events + [mob("s1", "Example Shed (2)", "2026-11-09", "2026-11-13")]
     w = summary(refresh(client))["last_week"]
-    assert w["planned_hours"] == 136 + 48 + 160 and w["jobs"] == 3
+    assert w["planned_hours"] == 128 + 48 + 160 and w["jobs"] == 3
 
 
 # Example Kiln, linked to r-8, Mon Nov 9 to Fri Nov 13, its title gives no Crew size.
@@ -163,7 +163,7 @@ def test_a_workday_last_week_with_no_crew_size_is_flagged_never_quietly_short(
     google.events = google.events + [KILN]
     fake.projects = fake.projects + [project("r-8", "26.604", "Example Kiln")]
     w = summary(refresh(client))["last_week"]
-    assert w["planned_hours"] == 136 + 48 and w["crew_size_missing"] is True
+    assert w["planned_hours"] == 128 + 48 and w["crew_size_missing"] is True
 
 
 def test_with_no_crew_size_known_all_last_week_planned_hours_are_no_figure(
@@ -185,7 +185,7 @@ def test_raken_not_turned_on_yet_is_not_read_too(client, google, fake):
     gym_depot_annex(google, fake)
     w = summary(refresh(client))["last_week"]
     assert w["raken"] == "not_read" and w["actual_hours"] is None
-    assert w["planned_hours"] == 136 + 48 + 160
+    assert w["planned_hours"] == 128 + 48 + 160
 
 
 def test_a_kept_read_that_stops_short_of_last_week_gives_no_actual_figure(
@@ -199,7 +199,7 @@ def test_a_kept_read_that_stops_short_of_last_week_gives_no_actual_figure(
     pc.cache_clear()
     w = summary(get(client))["last_week"]
     assert w["raken"] == "not_covered" and w["actual_hours"] is None
-    assert w["planned_hours"] == 136 + 48 and w["jobs"] == 2
+    assert w["planned_hours"] == 128 + 48 and w["jobs"] == 2
 
 
 # ── the Budget totals ─────────────────────────────────────────────────────────

@@ -29,7 +29,7 @@ import pytest
 
 from _bd_browser import DESKTOP, PHONE, Page, sideways
 from test_e2e_pva_budget import ADMIN, MEMBER, PAGE, FakeApi, env, open_detail  # noqa: F401
-from test_e2e_pva_hours_range import range_data
+from test_e2e_pva_off_working import single_data
 
 # What a heading is, on each view, found by what it IS and never by data-help, so a heading added
 # without a label fails the walk. Each one either is, or holds, the element carrying data-help.
@@ -44,25 +44,20 @@ DAYS_CLOCKED = ("From Raken time cards, read each morning at 8 AM Central and wh
                 " 3 booked days Raken's last read covered, shown when that read stopped before"
                 " yesterday.")
 WORKDAYS = ("From the Treadwell Projects calendar: each Monday to Friday the job's bars cover,"
-            " Punches included, up to yesterday. A day booked on two bars counts once.",
+            " up to yesterday. A day booked on two bars counts once.",
             "How many days a crew was planned on site so far. Set against Days clocked in to"
             " tell whether the job is Behind.")
 PLANNED = ("Worked out from the Treadwell Projects calendar: each bar's Workdays up to yesterday,"
-           " times its Crew size, times 8 to 10 hours a day, added up.",
-           "The labor hours the schedule called for so far, low to high. Set against Actual"
-           " hours; a bar with no Crew size adds nothing.")
+           " times its Crew size, times 8 hours a day, added up.",
+           "The labor hours the schedule called for so far. Set against Actual hours; a bar with"
+           " no Crew size adds nothing.")
 
 
 def help_data():
-    """range_data's three linked jobs, one carrying a Mobilization and a flag (so the detail shows
-    its Mobilizations and its Marked line), and one Raken project with no job on the calendar."""
-    d = range_data()
-    lib = d["projects"][0]
-    lib.update(prevailing_wage=True, mobilizations=[
-        {"id": "ev-lib", "title": "26.501, Example Library (4) (Lee)", "name": "Example Library",
-         "job_number": "26.501", "start": "2026-11-16", "last_day": "2026-11-20", "workdays": 5,
-         "workdays_so_far": 2, "crew_size": 4, "mobilization": None, "foreman": "Lee",
-         "work_type": "Epoxy", "color": None, "html_link": None}])
+    """single_data's three linked jobs, each carrying a Mobilization, the Library a flag (so the
+    detail shows its Mobilizations, its Marked line and its working), and one Raken project with
+    no job on the calendar."""
+    d = single_data()
     d["raken_only"] = [{"uuid": "r-9", "name": "Sample Warehouse", "number": "26.999",
                         "actual_hours": 40, "last_day": "2026-11-16"}]
     return d
@@ -147,9 +142,13 @@ def test_hovering_a_heading_shows_its_label_and_moving_away_hides_it(open_page):
     wait_hidden(pg)
     assert pg.get_attribute(head, "aria-describedby") is None
     # A count tile is a heading too: hovering it says what the count is.
-    pg.hover('#pva-sum [data-st="might_go_over"]')
+    pg.hover('#pva-sum [data-st="over_budget"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1].startswith("Jobs within budget at the low end of the Hours a day")
+    assert shown(pg)[1].startswith("Jobs projected past their Budgeted hours.")
+    # The How far off heading, right after Status, says what it is.
+    pg.hover('.pva thead [data-help="how_far_off"]')
+    pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
+    assert shown(pg)[1].startswith("How far a Behind job is behind")
     assert p.errors == []
 
 
@@ -161,7 +160,7 @@ def test_keyboard_focus_shows_the_label_and_escape_hides_it(open_page):
     assert shown(pg) == WORKDAYS
     pg.keyboard.press("Escape")
     wait_hidden(pg)
-    # Tab to the next heading: its own label, the Hours a day the server's range.
+    # Tab to the next heading: its own label, the Hours a day the server's one number.
     keyfocus(pg, '.pva thead [data-help="on_site"]')
     pg.keyboard.press("Tab")
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
@@ -220,10 +219,11 @@ def test_every_heading_has_a_label_that_shows_the_tables_words(open_page):
     data = help_data()
     listed = walk(pg, data)
     keys = [r["key"] for r in listed]
-    assert len(keys) == 10 + 5 + 2 + 4 + 1 + 1 + 3, keys   # list, counts, pairs, figures, h2, only
+    assert len(keys) == 11 + 4 + 2 + 4 + 1 + 1 + 3, keys   # list, counts, pairs, figures, h2, only
+    assert "count_might_go_over" not in keys
     for k in ("job", "deadline", "workdays_so_far", "days_clocked", "crew_size", "on_site",
-              "planned_hours", "actual_hours", "projected_total", "status", "count_on_plan",
-              "count_behind", "count_over_budget", "count_might_go_over", "count_not_linked",
+              "planned_hours", "actual_hours", "projected_total", "status", "how_far_off",
+              "count_on_plan", "count_behind", "count_over_budget", "count_not_linked",
               "last_week", "last_week_planned", "last_week_actual", "budget_totals",
               "sum_budgeted", "sum_projected", "over_under", "sec_raken_only", "only_project",
               "only_actual", "only_last_day"):
@@ -236,7 +236,7 @@ def test_every_heading_has_a_label_that_shows_the_tables_words(open_page):
               "projected_total_hours", "over_under", "sec_estimate", "sec_day_by_day",
               "sec_events", "fact_job_number", "fact_work_type", "fact_foreman", "fact_start",
               "deadline", "fact_marked", "key_crew_planned", "key_clocked_in", "key_missed",
-              "key_future", "key_crew_missing"):
+              "key_future", "key_crew_missing", "sec_working"):
         assert k in detail, k
 
     pg.click("#pd-back")
@@ -284,7 +284,7 @@ def test_at_phone_width_a_tap_shows_the_label_on_screen_and_a_tap_elsewhere_hide
     tiles.nth(tiles.count() - 1).scroll_into_view_if_needed()
     pg.locator('#pva-sum .pd-pair [data-help="sum_projected"]').tap()
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1] == "The hours these jobs are on track to take in all, low to high."
+    assert shown(pg)[1] == "The hours these jobs are on track to take in all."
     assert inside(pg)
     assert sideways(pg) == 0
     pg.tap("h1")
@@ -363,7 +363,7 @@ def test_counts_not_known_still_explain_themselves_by_keyboard_and_tap(open_page
     assert pg.get_attribute(q, "tabindex") != "-1", "a disabled count's ? takes the focus"
     keyfocus(pg, q)
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1].startswith("Jobs linked to Raken that are not Behind")
+    assert shown(pg)[1].startswith("Jobs linked to Raken that are neither Behind nor Over")
     assert pg.get_attribute(q, "aria-describedby") == "pva-tip"
     pg.keyboard.press("Escape")
     wait_hidden(pg)

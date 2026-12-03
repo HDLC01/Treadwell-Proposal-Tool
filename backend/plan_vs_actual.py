@@ -20,7 +20,8 @@ return is cut back to the year. An event that spans two pieces comes back from b
 The calendar stays read-only and only PROJECT_CALENDAR_ID is ever read (ADR 0001): this module never
 talks to Google itself.
 
-GROUPING. Every event read is grouped into Projects, then only the Projects in the window are listed:
+GROUPING. Every event read is grouped into Projects, then only the Projects in the window are listed,
+and of those, none with a Punch (below):
   * a Mobilization that is not a Punch groups by Job number, else by its name (case and spacing
     ignored);
   * a job half relabelled (#792): a group made by name joins the Job-number group whose name
@@ -36,6 +37,16 @@ GROUPING. Every event read is grouped into Projects, then only the Projects in t
   * a Project's Start is its first non-Punch Mobilization's first day, and its Deadline the last day
     of its last non-Punch Mobilization. A Punch row's are its Punches' own.
 
+A JOB WITH A PUNCH IS LEFT OUT (Hanz, 2026-12-04: "if a project comes or is labeled as punch, do not
+include it in the project analytics... so it doesn't get mixed up"). A Project that has a Punch
+anywhere in the read (one Job number's bars, a job grouped by name, or a Punch row of its own) is
+never listed, whether its main work finished long ago or it is still running with its Punch booked
+later. So it is in no count, no total, not in Last week, the Download, the snapshots or Claude's
+notes, all of which are built from the listed rows. Its Job numbers are still "on the calendar", so
+its Raken project is never "In Raken, not on the calendar". The response says how many such jobs
+the window would have listed ("punch_left_out") and their bars' event ids ("punch_left_out_ids"),
+so the page can say so plainly and the Schedule can say why such a bar has no row.
+
 THE WINDOW. A Project is listed when today (Central) is between its Start and Deadline, its Deadline
 was in the last 14 days, its Start is in the next 14 days, or one of its Punches has a Workday within
 14 days either side of today. A listed Project's figures use EVERY Mobilization read, not only the
@@ -46,15 +57,19 @@ cards against a full planned day):
   * Workdays booked so far: the distinct Workdays (Monday to Friday) of its Mobilizations, Punches
     included, up to yesterday;
   * Planned hours: the sum over its Mobilizations of that Mobilization's Workdays so far x its Crew
-    size x the hours a day (backend/pva_settings.py: 8 until an admin changes it, #878; the
-    response states it as "hours_per_workday"). A Mobilization with no Crew size adds nothing, and
-    the row says "Crew size missing" (crew_size_missing) rather than counting it as nobody on site;
+    size x the hours a day (backend/pva_settings.py: one number, 8 until an admin changes it, #878;
+    the response states it as "hours_per_workday"). A Mobilization with no Crew size adds nothing,
+    and the row says "Crew size missing" (crew_size_missing) rather than counting it as nobody on
+    site. Each bar carries its own term ("planned_hours_so_far", None with no Crew size) and the
+    row's figure is their sum, so the job detail's working is built from the same numbers;
   * Planned hours ahead (#878, hours_ahead): over every Mobilization and Punch, the Workdays FROM
     today up to its own last day x its Crew size x the hours a day (today is in no Raken read, so
     it is one of the days ahead and counts once). raken_actuals adds them to Actual hours for
     Projected total hours; a job whose bars have all ended has none ahead, so it is projected at
     its Actual hours. The calendar is read READ_AHEAD_DAYS ahead so that a later phase of a job is
-    in its projection, and in its Deadline, long before it comes into the window;
+    in its projection, and in its Deadline, long before it comes into the window. Each bar carries
+    its own Workdays from today ("workdays_ahead") and hours ("hours_ahead", None with no Crew
+    size), and the row's figure is their sum;
   * the Crew pair's plan figure: the Crew size of the Mobilization running today, else the most
     recent one to have started, else the first one still to come;
   * Workdays left: Monday to Friday from today through the Deadline while the job runs; a job not
@@ -138,14 +153,16 @@ def _raken() -> Dict[str, str]:
 def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], *, hours: int,
               stale: bool = False, fetched_at: Optional[str] = None,
               error: Optional[str] = None, notice: Optional[str] = None,
-              numbers: Iterable[str] = ()) -> Dict[str, Any]:
+              numbers: Iterable[str] = (), punch_left_out_ids: Iterable[str] = (),
+              punch_left_out: int = 0) -> Dict[str, Any]:
     """The whole response. The Raken side of every row, the response's Raken block (its state, one
     plain message, the "as of" time in Central, and whether a "Refresh now" is running) and the
     Raken-only list come from the last "Refresh now", set beside the rows here; Raken itself is
     never called from a GET. Each row's budget (#877, row["budget"]) is set first, from the
     estimates in the tool, whatever the state of Raken; the Raken side reads it back. `numbers`
     are the Job numbers of every job read from the calendar; `hours` the hours a day the rows were
-    built with (pva_settings), stated as "hours_per_workday"."""
+    built with (pva_settings), stated as "hours_per_workday". `punch_left_out` is how many jobs with
+    a Punch the window would have listed, `punch_left_out_ids` their bars' event ids."""
     first, last = read_window(today)
     numbers = list(numbers)
     pva_budget.apply(projects, numbers)
@@ -172,6 +189,7 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
             "so_far_through": (today - _DAY).isoformat(),
             "read_from": first.isoformat(), "read_to": last.isoformat(),
             "hours_per_workday": hours, "window_days": WINDOW_DAYS,
+            "punch_left_out": punch_left_out, "punch_left_out_ids": sorted(punch_left_out_ids),
             "work_types": [dict(w) for w in pc.WORK_TYPE_LEGEND], "raken": side["raken"],
             "raken_only": side["raken_only"], "projects": projects}
 
@@ -557,11 +575,39 @@ def _plan_mob(mobs: List[Dict[str, Any]], today: _dt.date) -> Optional[Dict[str,
     return min(mobs, key=lambda m: (m["start"], m["last_day"])) if mobs else None
 
 
-def _mob_out(ev: Dict[str, Any], yesterday: _dt.date) -> Dict[str, Any]:
+def _crew(m: Dict[str, Any]) -> Optional[int]:
+    """A bar's Crew size when it counts toward planned hours: a whole number above zero."""
+    crew = m.get("crew_size")
+    return crew if isinstance(crew, int) and not isinstance(crew, bool) and crew > 0 else None
+
+
+def _bar_planned(m: Dict[str, Any], yesterday: _dt.date, hours: int) -> Optional[int]:
+    """One bar's Planned hours so far: its Workdays up to yesterday x its Crew size x `hours`.
+    None with no Crew size (it adds nothing)."""
+    crew = _crew(m)
+    return None if crew is None else _so_far(m, yesterday) * crew * hours
+
+
+def _bar_ahead(m: Dict[str, Any], today: _dt.date, hours: int) -> Tuple[int, Optional[int]]:
+    """(one bar's Workdays from today up to its own last day, those days x its Crew size x
+    `hours`). The hours are None with no Crew size (they add nothing); a bar that has ended has
+    no days ahead."""
+    days = pc.workdays(max(_day(m["start"]), today), _day(m["last_day"]))
+    crew = _crew(m)
+    return days, None if crew is None else days * crew * hours
+
+
+def _mob_out(ev: Dict[str, Any], today: _dt.date, hours: int) -> Dict[str, Any]:
+    """One bar as the row carries it, with its own share of the row's figures (the job detail's
+    working is built from them): Planned hours so far, and the Workdays and hours still ahead."""
+    yesterday = today - _DAY
+    ahead_days, ahead_hours = _bar_ahead(ev, today, hours)
     return {"id": ev["id"], "title": ev["title"], "name": ev["name"],
             "job_number": ev["job_number"], "start": ev["start"],
             "last_day": ev["last_day"], "workdays": ev["workdays"],
             "workdays_so_far": _so_far(ev, yesterday), "crew_size": ev["crew_size"],
+            "planned_hours_so_far": _bar_planned(ev, yesterday, hours),
+            "workdays_ahead": ahead_days, "hours_ahead": ahead_hours,
             "mobilization": ev["mobilization"], "foreman": ev["foreman"],
             "work_type": ev["work_type"], "color": ev["color"], "html_link": ev["html_link"]}
 
@@ -607,13 +653,7 @@ def hours_ahead(bars: Iterable[Dict[str, Any]], today: _dt.date, hours: int) -> 
     until it comes within reach (a bar that started inside the read counts to its own last day,
     however far ahead). raken_actuals adds the plan of any day between its last read and today (a
     read from an earlier day), so no Workday falls between the two."""
-    total = 0
-    for m in bars:
-        crew = m.get("crew_size")
-        if not isinstance(crew, int) or isinstance(crew, bool) or crew <= 0:
-            continue
-        total += pc.workdays(max(_day(m["start"]), today), _day(m["last_day"])) * crew * hours
-    return total
+    return sum(_bar_ahead(m, today, hours)[1] or 0 for m in bars)
 
 
 def _in_window(start: _dt.date, deadline: _dt.date, punches: List[Dict[str, Any]],
@@ -643,12 +683,10 @@ def _project(g: Dict[str, Any], today: _dt.date, hours: int) -> Optional[Dict[st
 
     every = mobs + punches
     booked = set()
-    planned = 0
     for m in every:
         if _day(m["start"]) <= yesterday:
             booked.update(_workday_dates(_day(m["start"]), min(_day(m["last_day"]), yesterday)))
-        if isinstance(m["crew_size"], int):
-            planned += _so_far(m, yesterday) * m["crew_size"] * hours
+    planned = sum(_bar_planned(m, yesterday, hours) or 0 for m in every)
 
     plan = _plan_mob(every, today)
     latest = main_work[-1]
@@ -682,8 +720,8 @@ def _project(g: Dict[str, Any], today: _dt.date, hours: int) -> Optional[Dict[st
         "prevailing_wage": any(m["prevailing_wage"] for m in every),
         "night_work": any(m["night_work"] for m in every),
         "project": None,
-        "mobilizations": [_mob_out(m, yesterday) for m in mobs],
-        "punches": [_mob_out(m, yesterday) for m in punches],
+        "mobilizations": [_mob_out(m, today, hours) for m in mobs],
+        "punches": [_mob_out(m, today, hours) for m in punches],
         "day_by_day": _day_by_day(every, today, hours),
         "raken": _raken(),
         "statuses": [],
@@ -691,10 +729,31 @@ def _project(g: Dict[str, Any], today: _dt.date, hours: int) -> Optional[Dict[st
 
 
 def build(events: Iterable[Dict[str, Any]], today: _dt.date, hours: int) -> List[Dict[str, Any]]:
-    """The listed Projects, Deadline first, then name. `hours` is the hours a day (pva_settings)."""
-    out =[p for p in (_project(g, today, hours) for g in _group(events)) if p is not None]
+    """The listed Projects, Deadline first, then name. `hours` is the hours a day (pva_settings).
+    A job with a Punch is never listed (_build)."""
+    return _build(events, today, hours)[0]
+
+
+def _build(events: Iterable[Dict[str, Any]], today: _dt.date,
+           hours: int) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """(the listed Projects, the jobs with a Punch the window would have listed). A Project with a
+    Punch in the read (its own Punch row included) is left out of the list, wherever its Punch
+    falls: Hanz, 2026-12-04."""
+    out: List[Dict[str, Any]] = []
+    left_out: List[Dict[str, Any]] = []
+    for g in _group(events):
+        p = _project(g, today, hours)
+        if p is None:
+            continue
+        (left_out if g["punches"] else out).append(p)
     out.sort(key=lambda p: (p["deadline"], p["name"].lower(), p["key"]))
-    return out
+    return out, left_out
+
+
+def _bar_ids(rows: Iterable[Dict[str, Any]]) -> List[str]:
+    """The event ids of every bar of `rows`."""
+    return sorted({str(m["id"]) for p in rows
+                   for m in list(p["mobilizations"]) + list(p["punches"]) if m.get("id")})
 
 
 # ─── the one function the route calls ─────────────────────────────────────────
@@ -711,14 +770,16 @@ def _calendar_side(today: _dt.date,
     # Every Job number on the calendar read, listed or not: none of them is Raken-only.
     numbers = sorted({ev["job_number"] for ev in got["events"] if ev.get("job_number")})
     try:
-        projects = build(got["events"], today, hours)
+        projects, punch_jobs = _build(got["events"], today, hours)
     except Exception as exc:  # noqa: BLE001 — a fault here must never 500 the page
         log.warning("plan vs actual: list not built (%s)", type(exc).__name__)
         return True, [], {"error": ERR_BUILD, "numbers": numbers}
     # One query for the tool Projects the listed Job numbers belong to, as on the Schedule.
     projects = pc.link_projects(projects)
     return True, projects, {"stale": got["stale"], "fetched_at": got["fetched_at"],
-                            "error": got["error"], "notice": got["notice"], "numbers": numbers}
+                            "error": got["error"], "notice": got["notice"], "numbers": numbers,
+                            "punch_left_out": len(punch_jobs),
+                            "punch_left_out_ids": _bar_ids(punch_jobs)}
 
 
 def fetch() -> Dict[str, Any]:

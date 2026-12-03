@@ -355,7 +355,17 @@
       + '<td class="num rk"><b>' + esc(rc.hours) + "</b>" + barHtml(P.hoursBar(p), false) + "</td>"
       + '<td class="num rk">' + budgetHtml(p) + "</td>"
       + '<td class="status">' + flags + (why ? "<small>" + esc(why) + "</small>" : "") + "</td>"
+      + '<td class="off">' + offHtml(p) + "</td>"
       + "</tr>" + noteRowHtml(p);
+  }
+
+  /** The "How far off" cell (Hanz, 2026-12-04): one line per flag, in the status chips' order,
+   *  worded by P.howFarOff from the server's own numbers; a dash for any other row. */
+  function offHtml(p) {
+    const lines = P.howFarOff(p);
+    if (!lines.length) return '<span class="off-none">—</span>';
+    return lines.map((x) => '<span class="off-' + esc(x.id) + '">' + esc(x.text) + "</span>")
+      .join("");
   }
 
   /** Claude's note on a Behind or Over budget job (#880), a row of its own under the job's,
@@ -789,6 +799,10 @@
     $("pd-events").innerHTML = events.length ? events.map(eventHtml).join("")
       : '<li class="muted">No Mobilizations read.</li>';
 
+    // How these numbers are worked out: one line per figure, from the row's own numbers.
+    $("pd-work").innerHTML = P.workingLines(p, DATA).map((line) => "<li>" + esc(line) + "</li>")
+      .join("");
+
     const flags = P.detailFlags(p).map((f) => '<span class="chip">' + esc(f) + "</span>").join("");
     $("pd-facts").innerHTML =
       fact("fact_job_number", "Job number", esc(p.job_number || ""))
@@ -1198,7 +1212,7 @@
       openDetail(found.row.key, "schedule", barKey);
       return { opened: true, line: "" };
     }
-    return { opened: false, line: found.state === "absent" ? P.notInPvaLine(DATA) : "" };
+    return { opened: false, line: found.state === "absent" ? P.notInPvaLine(DATA, id) : "" };
   }
 
   window.TWPva = { openEvent: openEvent };

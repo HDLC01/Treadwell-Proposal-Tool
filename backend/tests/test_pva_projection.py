@@ -9,7 +9,8 @@ the last Raken read and the calendar (GLOSSARY.md, Projected total hours):
 
   * today counts exactly once: Raken is read through yesterday, never today, so today is one of
     the days ahead;
-  * every bar with the job's Job number counts, phases and Punches included: one job;
+  * every bar with the job's Job number counts, phases included: one job (a job with a Punch is
+    left out of Plan vs Actual altogether);
   * a job whose bars have all ended is projected at its Actual hours;
   * a bar with no Crew size adds nothing (the row already says "Crew size missing");
   * the hours a day are an admin setting, 8 until an admin changes it, and the same number drives
@@ -94,21 +95,20 @@ def test_a_raken_read_never_reads_past_yesterday_even_late_in_the_day(
     assert r["actual_hours"] == 16 and r["projected_total_hours"] == 88
 
 
-def test_every_bar_with_the_job_number_counts_phases_and_punches_included(
-        client, google, drafts, fake):
-    """Phase 2 (Mon Nov 30 and Tue Dec 1, 2 people) and a Punch (Wed Dec 2, 1 person) carry the
-    Job number, so they are the same job: 16 + 3 x 3 x 8 + 2 x 2 x 8 + 1 x 1 x 8 = 128."""
+def test_every_bar_with_the_job_number_counts_phases_included(client, google, drafts, fake):
+    """Phase 2 (Mon Nov 30 to Wed Dec 2, 2 people) carries the Job number, so it is the same job:
+    16 + 3 x 3 x 8 + 3 x 2 x 8 = 136. (A job with a Punch is left out of Plan vs Actual
+    altogether: test_pva_punch_left_out.py.)"""
     google.events = [JOB,
-                     mob("p2", "26.501, Example Clinic Phase 2 (2) (Pat)", "2026-11-30", "2026-12-01", "11"),
-                     mob("pu", "26.501, Example Clinic Punch (1) (Pat)", "2026-12-02", "2026-12-02", "11")]
+                     mob("p2", "26.501, Example Clinic Phase 2 (2) (Pat)", "2026-11-30", "2026-12-02", "11")]
     clinic(fake)
     drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 100)]
     rows = by_key(refresh(client))
     assert list(rows) == ["job:26.501"], "one job"
     p = rows["job:26.501"]
-    assert p["planned_hours_ahead"] == 72 + 32 + 8
-    assert p["raken"]["projected_total_hours"] == 128
-    assert p["raken"]["over_under"] == -28
+    assert p["planned_hours_ahead"] == 72 + 48
+    assert p["raken"]["projected_total_hours"] == 136
+    assert p["raken"]["over_under"] == -36
     assert p["statuses"] == ["over_budget"]
 
 

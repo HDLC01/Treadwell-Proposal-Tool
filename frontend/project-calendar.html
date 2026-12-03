@@ -115,7 +115,7 @@
     /* On a phone the columns cannot fit 375px, so the list scrolls sideways INSIDE its card and
        the page itself never does. */
     .pva-scroll { overflow-x:auto; overscroll-behavior-x:contain; }
-    .pva { width:100%; min-width:1220px; border-collapse:collapse; font-size:13px; }
+    .pva { width:100%; min-width:1340px; border-collapse:collapse; font-size:13px; }
     .pva th { text-align:left; vertical-align:bottom; padding:11px 14px 9px; white-space:nowrap;
       font:700 10px system-ui; text-transform:uppercase; letter-spacing:.07em; color:var(--ink-mut);
       border-bottom:1px solid var(--line); }
@@ -139,6 +139,12 @@
     .pva .rk { background:var(--rk-wash); }
     .pva td.status { min-width:150px; }
     .pva td.status small { white-space:normal; color:var(--ink-v); }
+    /* How far off (Hanz, 2026-12-04): one line per flag, coloured as its chip. */
+    .pva td.off { white-space:nowrap; font-variant-numeric:tabular-nums; }
+    .pva td.off span { display:block; font-weight:600; }
+    .pva td.off .off-behind { color:var(--late); }
+    .pva td.off .off-over_budget { color:var(--red-dark); }
+    .pva td.off .off-none { font-weight:400; color:var(--ink-mut); }
     .chip.st-behind { background:var(--late-bg); color:var(--late); }
     .chip.st-over_budget { background:var(--red-tint); color:var(--red-dark); }
     .chip.st-on_plan { background:var(--surf-low); color:var(--calm); }
@@ -325,6 +331,10 @@
     .pd-events .pd-when { font-variant-numeric:tabular-nums; }
     .pd-events .pd-crew { color:var(--ink-v); }
     .pd-events a { margin-left:auto; font-weight:600; color:var(--red-dark); }
+    /* How these numbers are worked out: plain lines that wrap, never widen the page. */
+    .pd-work { margin:0; padding-left:18px; font-size:13px; line-height:1.5;
+      font-variant-numeric:tabular-nums; }
+    .pd-work li { overflow-wrap:anywhere; }
     /* The estimate behind Budgeted hours (#877, js/plan-vs-actual.js paintEstimate). */
     .btn.primary { background:var(--red); border-color:var(--red); color:#fff; }
     .btn.primary:hover { background:var(--red-dark); }
@@ -531,6 +541,7 @@
                   <th scope="col" class="num rk"><button type="button" class="tip" data-help="actual_hours">Actual hours<small>so far</small></button></th>
                   <th scope="col" class="num rk"><button type="button" class="tip" data-help="projected_total">Projected total hours<small>of Budgeted hours, Over/under</small></button></th>
                   <th scope="col"><button type="button" class="tip" data-help="status">Status</button></th>
+                  <th scope="col"><button type="button" class="tip" data-help="how_far_off">How far off</button></th>
                 </tr>
               </thead>
               <tbody id="pva-body"></tbody>
@@ -624,8 +635,8 @@
           </section>
           <section class="pd-card" aria-labelledby="pd-chart-title">
             <h3 id="pd-chart-title" class="pd-h3"><button type="button" class="tip" data-help="sec_day_by_day">Day by day</button></h3>
-            <p class="note">One column per Workday the calendar booked, Punches included. Under
-              each day, its Actual hours over its Planned hours.</p>
+            <p class="note">One column per Workday the calendar booked. Under each day, its
+              Actual hours over its Planned hours.</p>
             <div class="pd-chart-scroll">
               <div id="pd-chart" class="pd-chart" role="list" aria-label="Day by day"></div>
             </div>
@@ -639,12 +650,18 @@
             </p>
           </section>
           <section class="pd-card" aria-labelledby="pd-events-title">
-            <h3 id="pd-events-title" class="pd-h3"><button type="button" class="tip" data-help="sec_events">Mobilizations and Punches</button></h3>
+            <h3 id="pd-events-title" class="pd-h3"><button type="button" class="tip" data-help="sec_events">Mobilizations</button></h3>
             <ul id="pd-events" class="pd-events"></ul>
           </section>
           <section class="pd-card" aria-label="About this job">
             <dl id="pd-facts" class="facts"></dl>
             <div id="pd-foot" class="dlg-foot"></div>
+          </section>
+          <!-- How these numbers are worked out (Hanz, 2026-12-04): one line per figure, this job's
+               own numbers plugged in (P.workingLines, from the server's row only). -->
+          <section id="pd-working" class="pd-card" aria-labelledby="pd-work-title">
+            <h3 id="pd-work-title" class="pd-h3"><button type="button" class="tip" data-help="sec_working">How these numbers are worked out</button></h3>
+            <ul id="pd-work" class="pd-work"></ul>
           </section>
         </div>
       </section>

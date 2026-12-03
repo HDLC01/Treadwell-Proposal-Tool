@@ -7,17 +7,20 @@ the page's status filter, search text, and Work type and Foreman filters (#819),
 the screen hold the same rows: every matching job, never one page of them.
 
 THE WORKBOOK. Two sheets:
-  * "Plan vs Actual": one row per job listed, Punch rows and Not linked rows included, with the
-    screen's columns: Job number, name, Work type, Foreman, Deadline, Workdays left, the four pairs
-    (Workdays booked so far against Days clocked in, Crew size against On site, Planned hours
-    against Actual hours, Budgeted hours against Projected total hours), Over/under, the statuses
-    in words and a Notes column for what the screen says in small print. Budgeted hours (#877) are
+  * "Plan vs Actual": one row per job listed, Not linked rows included (a job with a Punch is
+    never listed, so it is in no row), with the screen's columns: Job number, name, Work type,
+    Foreman, Deadline, Workdays left, the four pairs (Workdays booked so far against Days clocked
+    in, Crew size against On site, Planned hours against Actual hours, Budgeted hours against
+    Projected total hours), Over/under, the statuses in words, How far off as four numbers (Behind
+    % and hours, Over budget % and hours: the server's own, raken_actuals' how_far_off, which the
+    page words as "9% behind · 48 h") and a Notes column for what the screen says in small print.
+    Every figure is single: one column each, at the one Hours a day. Budgeted hours (#877) are
     the job's own, from its estimate, so they show for a job not linked too. A figure nobody knows
     (a Raken figure for a job not linked, no estimate found, a missing Crew size) is a blank cell,
     never 0.
   * "Summary": when it was made and how fresh Raken's figures are, the filter and search it was
-    made with, and the summary strip's figures (the four counts over the whole list, as on screen;
-    Last week; the Budget totals).
+    made with, the summary strip's figures (the four counts over the whole list, as on screen;
+    Last week; the Budget totals), and how many jobs with a Punch were left out of the list.
 Dates are real Excel dates on the Central calendar; the Raken "as of" time is Central wall-clock.
 
 THE SCREEN'S WORDS. The statuses, Workdays left, the Notes and the caveat beside Last week's
@@ -58,8 +61,9 @@ NOT_CONNECTED = "The Treadwell Projects calendar is not connected yet."
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
            "Workdays booked so far", "Days clocked in", "Crew size", "On site (average a day)",
            "Planned hours", "Actual hours", "Budgeted hours", "Projected total hours",
-           "Over/under", "Statuses", "Notes"]
-_WIDTHS = [12, 36, 14, 14, 13, 18, 12, 11, 10, 12, 11, 11, 12, 13, 11, 22, 48]
+           "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
+           "Notes"]
+_WIDTHS = [12, 36, 14, 14, 13, 18, 12, 11, 10, 12, 11, 11, 12, 13, 11, 22, 10, 10, 13, 13, 48]
 
 DATE_FMT = "ddd, mmm d, yyyy"
 STAMP_FMT = "mmm d, yyyy h:mm AM/PM"
@@ -69,7 +73,8 @@ SIGNED_FMT = "+#,##0.0;-#,##0.0;0"
 _FMT = {"Deadline": DATE_FMT, "Workdays booked so far": WHOLE_FMT, "Days clocked in": WHOLE_FMT,
         "Crew size": WHOLE_FMT, "On site (average a day)": TENTH_FMT, "Planned hours": WHOLE_FMT,
         "Actual hours": TENTH_FMT, "Budgeted hours": TENTH_FMT, "Projected total hours": TENTH_FMT,
-        "Over/under": SIGNED_FMT, "Workdays left": WHOLE_FMT}
+        "Over/under": SIGNED_FMT, "Workdays left": WHOLE_FMT, "Behind %": TENTH_FMT,
+        "Behind h": TENTH_FMT, "Over budget %": TENTH_FMT, "Over budget h": TENTH_FMT}
 
 # The screen's words for each status, in the screen's order (P.STATUS_LABELS).
 STATUS_LABELS = ((ra.STATUS_NOT_LINKED, "Not linked"), (ra.STATUS_BEHIND, "Behind"),
@@ -203,6 +208,14 @@ def _budgeted(p: Dict[str, Any]) -> Optional[float]:
     return _num(b.get("budgeted_hours")) if b.get("state") == pva_budget.STATE_FOUND else None
 
 
+def _off(r: Dict[str, Any], flag: str) -> List[Optional[float]]:
+    """[percent, hours] of how far off a linked row is for `flag` ("behind" or "over_budget"), the
+    server's own numbers (raken_actuals' how_far_off); blanks when the row does not carry it."""
+    off = r.get("how_far_off") if isinstance(r.get("how_far_off"), dict) else {}
+    x = off.get(flag) if isinstance(off.get(flag), dict) else {}
+    return [_num(x.get("percent")), _num(x.get("hours"))]
+
+
 def job_row(p: Dict[str, Any]) -> List[Any]:
     """One job's cells, in HEADERS' order."""
     r = p.get("raken") if isinstance(p.get("raken"), dict) else {}
@@ -241,6 +254,8 @@ def job_row(p: Dict[str, Any]) -> List[Any]:
         _num(r.get("projected_total_hours")) if linked else None,
         _num(r.get("over_under")) if shown and budgeted is not None else None,
         _statuses(p) or None,
+        *(_off(r, "behind") if linked else [None, None]),
+        *(_off(r, "over_budget") if linked else [None, None]),
         "; ".join(n for n in notes if n) or None,
     ]
 
@@ -359,6 +374,7 @@ def build(data: Dict[str, Any], q: str, status: str, today: _dt.date, work_type:
         ("Search", str(q).strip() or None),
         ("Jobs in the list", len(projects), WHOLE_FMT),
         ("Jobs in this file", len(shown), WHOLE_FMT),
+        ("Jobs with a Punch, left out", _num(data.get("punch_left_out")) or 0, WHOLE_FMT),
         (None,),
         ("Counts (every job in the list; a job Behind and Over budget is in both)",),
         ("On plan", count(ra.STATUS_ON_PLAN), WHOLE_FMT),

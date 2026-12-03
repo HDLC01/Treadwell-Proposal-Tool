@@ -1,15 +1,17 @@
-"""Project Analytics' own settings (#878): the hours a day.
+"""Project Analytics' own settings (#878): the Hours a day, one number.
 
-GLOSSARY.md, Projected total hours and Planned hours: a crew member's Workday is counted as the
-hours a day, 8 until an admin changes it (spec #875: pending Darrin's answer on how our crews
-work). The one number drives Planned hours, each day's plan in the job detail, last week's Planned
-hours and Projected total hours, so the page never says x 8 in one place and x 10 in another.
+GLOSSARY.md, Hours a day: a crew member's Workday is counted as the Hours a day, 8 until an admin
+changes it (Hanz, 2026-12-04: Treadwell's rule is that over 8 hours a day, or 40 a week, is
+overtime). The one number drives Planned hours, each day's plan in the job detail, last week's
+Planned hours and Projected total hours, so the page never says x 8 in one place and x 10 in
+another. The 8-to-10 range of #896 is gone: every figure is single again.
 
 KEPT on the data volume (SETTINGS_FILE, through atomic_json.write_json, as pva_budget keeps its
 confirmed links): {"version": 1, "hours_per_workday": n, "by": the admin's email, "at": when, in
-Central}. A file that is missing or unreadable, or a value that is not a whole number from
-MIN_HOURS to MAX_HOURS, reads as DEFAULT_HOURS. A whole number keeps every planned figure a whole
-number of hours, as it always was.
+Central}. A file kept while the range was live ({"version": 2, "hours_a_day_low": n,
+"hours_a_day_high": m}) reads as its LOW end, n: what Treadwell aims for. A file that is missing or
+unreadable, or a value that is not a whole number from MIN_HOURS to MAX_HOURS, reads as
+DEFAULT_HOURS. A whole number keeps every planned figure a whole number of hours, as it always was.
 
 Only an admin changes it (PUT /api/project-analytics/settings); everyone reads it in the Plan vs
 Actual response ("hours_per_workday"). Logs carry exception class names only.
@@ -66,6 +68,17 @@ def _whole_hours(value: Any) -> Optional[int]:
     return None
 
 
+def _kept_hours(data: Any) -> Optional[int]:
+    """The hours a day a kept file holds: its "hours_per_workday", else (a file kept while the
+    Hours a day were a range, #896) its low end. None when it holds neither as a whole number from
+    MIN_HOURS to MAX_HOURS."""
+    if not isinstance(data, dict):
+        return None
+    if "hours_per_workday" in data:
+        return _whole_hours(data.get("hours_per_workday"))
+    return _whole_hours(data.get("hours_a_day_low"))
+
+
 def hours_per_workday() -> int:
     """The hours a day: the admin's setting, else DEFAULT_HOURS. Memory first, else the file."""
     with _LOCK:
@@ -74,7 +87,7 @@ def hours_per_workday() -> int:
     hours = DEFAULT_HOURS
     try:
         data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-        got = _whole_hours(data.get("hours_per_workday")) if isinstance(data, dict) else None
+        got = _kept_hours(data)
         hours = DEFAULT_HOURS if got is None else got
     except FileNotFoundError:
         pass

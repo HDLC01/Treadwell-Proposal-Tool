@@ -65,7 +65,9 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     number, no such project, or two of them: Not linked (reason "no_job_number", "no_raken_project"
     or "duplicate", the duplicates named). A Not linked row has no other status;
   * a Punch's hours count toward its parent: a Punch in the row that carries a Job number of its
-    own adds the one Raken project carrying that number;
+    own adds the one Raken project carrying that number. (plan_vs_actual leaves a job with a
+    Punch out of the list since 2026-12-04, so a listed row carries none; the rule stays for a
+    row built on its own);
   * days booked = the row's Workdays so far, cut to the days the read covered (so a read from an
     earlier day never counts a day it did not read as missed); days clocked in = those days with any
     hours; average on site = the distinct workers on each of those days, added up, divided by the
@@ -91,6 +93,16 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
   * statuses are flags: ["not_linked"] alone; else "behind" when days clocked in < days booked and
     "over_budget" when Over/under < 0, both when both; ["on_plan"] when neither, unless the
     Budget pair was not read (it could be Over budget): then no status at all;
+  * how far off a flagged row is (Hanz, 2026-12-04, the list's "How far off" column and the
+    Download's four numbers, "how_far_off"): for a Behind row, the booked days missed (booked and
+    not clocked in) as a percent of the days booked, and the hours those days were planned for:
+    each missed day's own plan (the day-by-day's planned crew x the hours a day), added up, with
+    the days grouped by crew for the job detail's working ("by_crew"; a missed day with no Crew
+    size adds nothing and is counted in "days_no_crew"). For an Over budget row, Projected total
+    hours minus Budgeted hours, in hours and as a percent of Budgeted hours. None for a flag the
+    row does not carry. Worked out here, once, so the page and the Download say the same;
+  * not_read_hours: the plan of the days the read stopped short of, which Projected total hours
+    adds; carried so the job detail's working is built from the server's own numbers;
   * Raken-only: Raken projects with hours in the last RECENT_DAYS of the read whose project is not
     linked to any listed row and whose number is the Job number of no job on the calendar (the
     year read, not only the listed rows).
@@ -622,7 +634,49 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
         # A Budget pair not read could be Over budget, so it is not On plan: no chip, and the
         # row's note says the budget was not read.
         statuses.append(STATUS_ON_PLAN)
+    side["how_far_off"] = {
+        "behind": (_behind_by(row, sorted(booked - set(clocked)), len(booked))
+                   if STATUS_BEHIND in statuses else None),
+        "over_budget": _over_by(side) if STATUS_OVER_BUDGET in statuses else None}
     return side, statuses, uuids
+
+
+def _behind_by(row: Dict[str, Any], missed: List[str], booked: int) -> Dict[str, Any]:
+    """How far Behind a row is: its `missed` days (booked, nobody clocked in) out of the `booked`
+    days the read covered, as a percent, and the hours those days were planned for. Each missed
+    day counts at its own plan in the day-by-day (that day's planned crew x the hours a day), never
+    at the booked days clocked in; the days are grouped by planned crew for the working. A missed
+    day with no Crew size (or none in the day-by-day) adds nothing and is counted apart."""
+    plan = {e.get("date"): e for e in row.get("day_by_day") or [] if isinstance(e, dict)}
+    groups: Dict[int, Dict[str, Any]] = {}
+    no_crew = 0
+    for day in missed:
+        e = plan.get(day) or {}
+        crew, hours = e.get("planned_crew"), _number(e.get("planned_hours"))
+        if not isinstance(crew, int) or isinstance(crew, bool) or hours is None:
+            no_crew += 1
+            continue
+        g = groups.setdefault(crew, {"days": 0, "crew": crew, "hours": 0})
+        g["days"] += 1
+        g["hours"] = round(g["hours"] + hours, 2)
+    by_crew = [groups[c] for c in sorted(groups)]
+    return {"days_missed": len(missed), "days_booked": booked,
+            "percent": round(len(missed) / booked * 100, 2) if booked else None,
+            "hours": round(sum(g["hours"] for g in by_crew), 2), "by_crew": by_crew,
+            "days_no_crew": no_crew}
+
+
+def _over_by(side: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """How far Over budget a row is: Projected total hours minus Budgeted hours, in hours and as
+    a percent of Budgeted hours. None without both figures."""
+    budgeted = _number(side.get("budgeted_hours"))
+    projected = _number(side.get("projected_total_hours"))
+    if budgeted is None or projected is None:
+        return None
+    over = projected - budgeted
+    return {"budgeted_hours": budgeted, "projected_total_hours": projected,
+            "percent": round(over / budgeted * 100, 2) if budgeted > 0 else None,
+            "hours": round(over, 2)}
 
 
 def _fill_days(row: Dict[str, Any], hours: Dict[str, float], workers: Dict[str, Set[str]],
@@ -697,10 +751,11 @@ def _budget(row: Dict[str, Any], actual: float, through: str) -> Dict[str, Any]:
     the Raken read's last day."""
     b = row.get("budget") if isinstance(row.get("budget"), dict) else {}
     hours = _number(b.get("budgeted_hours"))
-    projected = projected_total(actual, row.get("planned_hours_ahead"),
-                                _planned_not_read(row, through))
+    not_read = _planned_not_read(row, through)
+    projected = projected_total(actual, row.get("planned_hours_ahead"), not_read)
     out: Dict[str, Any] = {"budget": BUDGET_NONE, "budgeted_hours": None,
-                           "projected_total_hours": projected, "over_under": None}
+                           "projected_total_hours": projected, "over_under": None,
+                           "not_read_hours": round(not_read, 2)}
     if b.get("state") == pva_budget.STATE_FOUND and hours is not None:
         out.update(budget=BUDGET_SHOWN, budgeted_hours=round(hours, 2))
         if projected is not None:
