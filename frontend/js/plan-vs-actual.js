@@ -92,7 +92,7 @@
 // Schedule's details panel) carries data-help, the key of its words in P.HEADING_HELP, the one
 // place they live. Its label, where the figure comes from and what it tells you, shows on hover,
 // on keyboard focus and on a tap, in one box (#pva-tip, role="tooltip") tied to the heading by
-// aria-describedby; Escape hides it before it does anything else. See "the heading labels" below.
+// aria-describedby; Escape hides it first. See "the heading labels" below.
 //
 // READ ONLY, with THREE writes: "Refresh now" POSTs /api/project-analytics/refresh, which reads
 // Raken and keeps the result on the server; an admin's estimate choice, or taking it back; and an
@@ -528,13 +528,18 @@
     if (pointer && main.getBoundingClientRect().top < 0) main.scrollIntoView({ block: "start" });
   }
 
-  /** A count tile. An unknown count (Raken not read) is a dash and the tile is disabled. */
+  /** A count tile. An unknown count (Raken not read) is a dash and the tile is disabled. Beside
+   *  it, in its corner, a "?" showing the same label: a tap on the tile presses the count, so a
+   *  phone reads the label there, and a disabled tile takes no focus, so then the "?" does. While
+   *  the tile can take the focus, the "?" stays out of the Tab order (one stop per count). */
   function countTileHtml(t) {
-    return '<button type="button" class="sum-tile st-' + esc(t.id) + '" data-st="' + esc(t.id)
-      + '" data-help="' + esc(t.help) + '"'
+    return '<div class="sum-cell"><button type="button" class="sum-tile st-' + esc(t.id)
+      + '" data-st="' + esc(t.id) + '" data-help="' + esc(t.help) + '"'
       + ' aria-pressed="' + (t.pressed ? "true" : "false") + '"' + (t.disabled ? " disabled" : "")
       + ">"
-      + "<b>" + esc(t.count === null ? "—" : t.count) + "</b><span>" + esc(t.label) + "</span></button>";
+      + "<b>" + esc(t.count === null ? "—" : t.count) + "</b><span>" + esc(t.label) + "</span></button>"
+      + '<button type="button" class="tip sum-i" data-help="' + esc(t.help) + '" aria-label="About '
+      + esc(t.label) + '"' + (t.disabled ? "" : ' tabindex="-1"') + ">?</button></div>";
   }
 
   /** The strip: the five counts, a line saying why they fall short (or are not known), and two
@@ -1066,12 +1071,16 @@
   // tells you) in the one box #pva-tip:
   //   * on mouse hover, staying while the mouse is over the heading or the label itself, and going
   //     a moment after it leaves both (WCAG 1.4.13: the label can be hovered and read);
-  //   * on keyboard focus, going when the focus leaves;
-  //   * on a tap (a phone has no hover): the tap focuses the heading, or clicks it where a browser
-  //     does not focus buttons on a tap, and a tap anywhere else hides it;
-  //   * Escape hides it and does nothing else: the job detail and the Schedule's details panel stay
-  //     open until a second Escape. A heading whose label was dismissed so does not show it again
-  //     on hover until the mouse or the focus has left it.
+  //   * on keyboard focus, going when the focus leaves. Focus from a mouse click or a tap shows
+  //     nothing of its own, so a heading clicked, or a count pressed, lets its label go when the
+  //     mouse leaves (TIP.keys: a key was the last thing pressed);
+  //   * on a tap (a phone has no hover): the click shows it, and a tap anywhere else hides it. A
+  //     count tile's tap presses the count, so its label is on the "?" in the tile's corner;
+  //   * Escape hides it. With the focus on the heading, or on nothing that takes keys, it does
+  //     nothing else: the job detail and the Schedule's details panel stay open until a second
+  //     Escape. With the focus in a text box or a list (the search, the Hours a day), that box's
+  //     own Escape still runs. A heading whose label was dismissed so does not show it again on
+  //     hover until the mouse or the focus has left it.
   // The box is tied to its heading by aria-describedby while it shows. It sits under the heading,
   // above it when there is no room below, always inside the screen; inside a modal <dialog> (the
   // Schedule's details panel) it is moved into the dialog, which would otherwise cover it.
@@ -1085,7 +1094,9 @@
 
   const TIP_GAP = 8;                   // px between the heading, its label and the screen's edge
   const TIP_LEAVE_MS = 150;            // the mouse may cross the gap onto the label meanwhile
-  const TIP = { at: null, dismissed: null, timer: 0 };
+  // keys: a key, not a pointer, was the last thing pressed. byKey: the label showing came from
+  // keyboard focus, so it stays while the heading has the focus.
+  const TIP = { at: null, dismissed: null, timer: 0, keys: true, byKey: false };
 
   const tipBox = () => $("pva-tip");
   const helpOf = (node) => (node && node.closest ? node.closest("[data-help]") : null);
@@ -1103,6 +1114,7 @@
     box.querySelector(".tip-tells").textContent = words.tells;
     box.hidden = false;
     TIP.at = target;
+    TIP.byKey = false;
     TIP.dismissed = null;
     target.setAttribute("aria-describedby", "pva-tip");
     placeTip();
@@ -1112,15 +1124,16 @@
     clearTimeout(TIP.timer);
     if (TIP.at) TIP.at.removeAttribute("aria-describedby");
     TIP.at = null;
+    TIP.byKey = false;
     const box = tipBox();
     if (box) box.hidden = true;
   }
 
-  /** Hide the label a moment from now, unless the heading has the focus by then. */
+  /** Hide the label a moment from now, unless the keyboard put the focus on the heading. */
   function leaveTip() {
     clearTimeout(TIP.timer);
     TIP.timer = setTimeout(() => {
-      if (TIP.at && document.activeElement !== TIP.at) hideTip();
+      if (TIP.at && !(TIP.byKey && document.activeElement === TIP.at)) hideTip();
     }, TIP_LEAVE_MS);
   }
 
@@ -1164,9 +1177,13 @@
     if (to && (TIP.at.contains(to) || inTip(to))) return;
     leaveTip();
   });
+  window.addEventListener("keydown", () => { TIP.keys = true; }, true);
+  window.addEventListener("pointerdown", () => { TIP.keys = false; }, true);
   document.addEventListener("focusin", (e) => {
     const t = helpOf(e.target);
-    if (t && t === e.target) showTip(t);
+    if (!t || t !== e.target || !TIP.keys) return;
+    showTip(t);
+    TIP.byKey = true;
   });
   document.addEventListener("focusout", (e) => {
     if (e.target === TIP.dismissed) TIP.dismissed = null;
@@ -1180,11 +1197,16 @@
     if (TIP.at && !TIP.at.contains(e.target) && !inTip(e.target)) hideTip();
   });
   // Escape hides the label first, before the job detail's or the details panel's own Escape: the
-  // window's capture phase runs ahead of both, and preventDefault keeps the <dialog> open.
+  // window's capture phase runs ahead of both, and preventDefault keeps the <dialog> open. A text
+  // box or a list with the focus keeps its own Escape (the search box's clears it).
+  const OWN_ESCAPE = "input, select, textarea, [contenteditable]";
   window.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !TIP.at) return;
+    const a = document.activeElement;
+    const own = !!a && a !== TIP.at && a.matches(OWN_ESCAPE);
     TIP.dismissed = TIP.at;
     hideTip();
+    if (own) return;
     e.preventDefault();
     e.stopPropagation();
   }, true);

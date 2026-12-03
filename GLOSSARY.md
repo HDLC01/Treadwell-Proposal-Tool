@@ -166,7 +166,7 @@ A Raken project with time cards in the last two weeks whose Job number belongs t
 _Avoid_: Orphan, unscheduled job
 
 **Last week**:
-The Monday to Friday of the week before this one, in Central time. Plan vs Actual sets its Planned hours (a range, as always) against its Actual hours, each added up over the jobs linked to Raken: the two figures for one window across those jobs, not one job so far.
+The latest Monday to Friday that is over, in Central time: the week before this one, or on a Saturday or Sunday, the week just ended. Plan vs Actual sets its Planned hours (a range, as always) against its Actual hours, each added up over the jobs linked to Raken: the two figures for one window across those jobs, not one job so far.
 _Avoid_: Past 7 days, the last five workdays
 
 **Summary strip**:

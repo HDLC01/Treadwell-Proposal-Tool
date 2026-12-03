@@ -14,7 +14,11 @@ What it proves:
   * EVERY heading (the list, the summary strip, the job detail, the In Raken, not on the calendar
     list and the Schedule's details panel) has a label, and each shows the table's words;
   * at phone width a tap shows a label, inside the screen, and a tap elsewhere hides it; nothing
-    scrolls the page sideways.
+    scrolls the page sideways;
+  * review fixes: a heading clicked with the mouse lets its label go when the mouse leaves; Escape
+    over a hovered label leaves a text box's own Escape alone; a count's label is reachable by
+    keyboard and by a tap that does not press the count, even while the counts are not known;
+    every heading is a tap target at least 24px each way.
 
 PUBLIC REPO: every job, project and person below is made up.
 """
@@ -24,18 +28,21 @@ import urllib.parse
 import pytest
 
 from _bd_browser import DESKTOP, PHONE, Page, sideways
-from test_e2e_pva_budget import MEMBER, PAGE, FakeApi, env, open_detail  # noqa: F401
+from test_e2e_pva_budget import ADMIN, MEMBER, PAGE, FakeApi, env, open_detail  # noqa: F401
 from test_e2e_pva_hours_range import range_data
 
-# What a heading is, on each view. Each one either is, or holds, the element carrying data-help.
-HEADINGS = (".pva thead th, #pva-sum .sum-tile, .pd-pair h3, .pd-two small, .pd-pair small.ou,"
-            " #pd-facts dt, .pd-h3, .pva-h2, #dlg-facts dt")
+# What a heading is, on each view, found by what it IS and never by data-help, so a heading added
+# without a label fails the walk. Each one either is, or holds, the element carrying data-help.
+HEADINGS = ("#panel-pva th, #panel-pva h2:not(#pd-title), #panel-pva h3, #panel-pva dt,"
+            " #pva-sum .sum-tile, .pd-two small, .pd-pair small.ou,"
+            " .pd-key > span:not(#pd-scale), #pva-hours > :first-child, #dlg dt")
 
 DAYS_CLOCKED = ("From Raken time cards, read each morning at 8 AM Central and whenever someone"
                 " presses Refresh now.",
-                "How many of the Workdays booked so far had anyone clocked in to the job; fewer"
-                " than booked means the job is Behind. \"2 of 3\" means Raken's last read covered"
-                " only 3 of the booked days.")
+                "How many of the Workdays booked so far had anyone clocked in; fewer"
+                " than booked means the job is Behind. \"2 of 3\" means 2 days clocked in of the"
+                " 3 booked days Raken's last read covered, shown when that read stopped before"
+                " yesterday.")
 WORKDAYS = ("From the Treadwell Projects calendar: each Monday to Friday the job's bars cover,"
             " Punches included, up to yesterday. A day booked on two bars counts once.",
             "How many days a crew was planned on site so far. Set against Days clocked in to"
@@ -92,11 +99,11 @@ def open_page(env):  # noqa: F811
     base, b = env
     opened = []
 
-    def _open(viewport=DESKTOP, touch=False):
-        p = Page(TouchBrowser(b) if touch else b, base, viewport, email=MEMBER)
+    def _open(viewport=DESKTOP, touch=False, email=MEMBER, data=None):
+        p = Page(TouchBrowser(b) if touch else b, base, viewport, email=email)
         opened.append(p)
         fake = FakeApi()
-        fake.data = help_data()
+        fake.data = data or help_data()
         p.page.route("**/api/project-analytics**", fake.handle)
         p.page.route("**/api/project-calendar?**", calendar_handler)
         p.open_signed_in(PAGE)
@@ -117,6 +124,13 @@ def shown(pg):
 
 def wait_hidden(pg):
     pg.wait_for_selector("#pva-tip", state="hidden", timeout=3000)
+
+
+def keyfocus(pg, sel):
+    """Focus `sel` as a keyboard user's Tab would: a key first, so the page knows the keyboard is
+    in use (a mouse click's focus shows no label of its own)."""
+    pg.keyboard.press("Shift")
+    pg.focus(sel)
 
 
 def test_hovering_a_heading_shows_its_label_and_moving_away_hides_it(open_page):
@@ -142,13 +156,13 @@ def test_hovering_a_heading_shows_its_label_and_moving_away_hides_it(open_page):
 def test_keyboard_focus_shows_the_label_and_escape_hides_it(open_page):
     p = open_page()
     pg = p.page
-    pg.focus('.pva thead [data-help="workdays_so_far"]')
+    keyfocus(pg, '.pva thead [data-help="workdays_so_far"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
     assert shown(pg) == WORKDAYS
     pg.keyboard.press("Escape")
     wait_hidden(pg)
     # Tab to the next heading: its own label, the Hours a day the server's range.
-    pg.focus('.pva thead [data-help="on_site"]')
+    keyfocus(pg, '.pva thead [data-help="on_site"]')
     pg.keyboard.press("Tab")
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
     assert shown(pg) == PLANNED
@@ -159,7 +173,7 @@ def test_keyboard_focus_shows_the_label_and_escape_hides_it(open_page):
 
     # In the job detail, Escape hides the label first; only a second Escape leaves the detail.
     open_detail(pg, "job:26.501")
-    pg.focus('#pd-pairs [data-help="days_clocked"]')
+    keyfocus(pg, '#pd-pairs [data-help="days_clocked"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
     assert shown(pg) == DAYS_CLOCKED
     pg.keyboard.press("Escape")
@@ -193,6 +207,7 @@ WALK = """([sel, data]) => {
 
 
 def walk(pg, data):
+    pg.keyboard.press("Shift")                 # the walk focuses each heading as a keyboard would
     rows = pg.evaluate(WALK, [HEADINGS, data])
     bad = [r for r in rows if not r.get("key") or not r.get("ok")]
     assert not bad, bad
@@ -220,7 +235,8 @@ def test_every_heading_has_a_label_that_shows_the_tables_words(open_page):
               "pair_hours", "planned_hours", "actual_hours", "pair_budget", "budgeted_hours",
               "projected_total_hours", "over_under", "sec_estimate", "sec_day_by_day",
               "sec_events", "fact_job_number", "fact_work_type", "fact_foreman", "fact_start",
-              "deadline", "fact_marked"):
+              "deadline", "fact_marked", "key_crew_planned", "key_clocked_in", "key_missed",
+              "key_future", "key_crew_missing"):
         assert k in detail, k
 
     pg.click("#pd-back")
@@ -242,7 +258,7 @@ def test_escape_in_the_schedules_details_panel_hides_the_label_and_keeps_the_pan
     pg.wait_for_selector("#grid .bar", timeout=15000)
     pg.locator("#grid .bar").first.click()
     pg.wait_for_selector("#dlg[open]")
-    pg.focus('#dlg-facts [data-help="bar_workdays"]')
+    keyfocus(pg, '#dlg-facts [data-help="bar_workdays"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
     assert shown(pg)[1] == "How many Monday to Friday days the bar books. Weekends never count."
     pg.keyboard.press("Escape")
@@ -285,4 +301,127 @@ def test_at_phone_width_a_tap_shows_the_label_on_screen_and_a_tap_elsewhere_hide
     pg.keyboard.press("Escape")
     wait_hidden(pg)
     assert pg.is_visible("#pva-detail")
+    assert p.errors == []
+
+
+def test_the_admins_hours_a_day_has_a_label(open_page):
+    p = open_page(email=ADMIN)
+    pg = p.page
+    pg.wait_for_selector("#pva-hours", state="visible", timeout=5000)
+    keys = [r["key"] for r in walk(pg, help_data())]
+    assert "hours_a_day" in keys, keys
+    pg.hover('#pva-hours [data-help="hours_a_day"]')
+    pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
+    assert shown(pg)[1].startswith("Planned hours, Projected total hours and Over/under are")
+    assert p.errors == []
+
+
+def test_a_heading_clicked_with_the_mouse_lets_its_label_go_when_the_mouse_leaves(open_page):
+    p = open_page()
+    pg = p.page
+    head = '.pva thead [data-help="deadline"]'
+    pg.click(head)
+    pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
+    assert pg.evaluate("() => document.activeElement.dataset.help") == "deadline"
+    pg.mouse.move(2, 2)
+    wait_hidden(pg)
+    # A count pressed with the mouse keeps the focus (the strip is redrawn) but not the label.
+    pg.click('#pva-sum [data-st="behind"]')
+    assert pg.get_attribute('#pva-sum [data-st="behind"]', "aria-pressed") == "true"
+    pg.mouse.move(2, 2)
+    wait_hidden(pg)
+    assert p.errors == []
+
+
+def test_escape_over_a_hovered_label_leaves_the_search_boxs_own_escape_alone(open_page):
+    p = open_page()
+    pg = p.page
+    pg.fill("#pva-q", "Library")
+    pg.wait_for_function("() => document.querySelectorAll('#pva-body tr[data-key]').length === 1")
+    pg.hover('.pva thead [data-help="status"]')
+    pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
+    assert pg.evaluate("() => document.activeElement.id") == "pva-q"
+    pg.keyboard.press("Escape")
+    wait_hidden(pg)
+    assert pg.input_value("#pva-q") == "", "the search box's own Escape still clears it"
+    assert p.errors == []
+
+
+def unread_data():
+    """help_data with Raken not read: the counts are not known, so each count is a dash and
+    cannot be pressed."""
+    d = help_data()
+    d["summary"]["raken_read"] = False
+    return d
+
+
+def test_counts_not_known_still_explain_themselves_by_keyboard_and_tap(open_page):
+    p = open_page(data=unread_data())
+    pg = p.page
+    assert pg.is_disabled('#pva-sum [data-st="on_plan"]')
+    q = '#pva-sum .sum-i[data-help="count_on_plan"]'
+    assert pg.get_attribute(q, "tabindex") != "-1", "a disabled count's ? takes the focus"
+    keyfocus(pg, q)
+    pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
+    assert shown(pg)[1].startswith("Jobs linked to Raken that are not Behind")
+    assert pg.get_attribute(q, "aria-describedby") == "pva-tip"
+    pg.keyboard.press("Escape")
+    wait_hidden(pg)
+
+    phone = open_page(PHONE, touch=True, data=unread_data())
+    ph = phone.page
+    ph.locator('#pva-sum .sum-i[data-help="count_not_linked"]').tap()
+    ph.wait_for_selector("#pva-tip", state="visible", timeout=3000)
+    assert shown(ph)[1].startswith("Jobs with nothing to compare")
+    assert inside(ph)
+    assert p.errors == [] and phone.errors == []
+
+
+def test_at_phone_width_a_counts_question_mark_shows_its_label_without_pressing_it(open_page):
+    p = open_page(PHONE, touch=True)
+    pg = p.page
+    rows = pg.locator("#pva-body tr[data-key]").count()
+    q = '#pva-sum .sum-i[data-help="count_behind"]'
+    assert pg.get_attribute(q, "tabindex") == "-1", "the count itself takes the keyboard's focus"
+    pg.locator(q).tap()
+    pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
+    assert shown(pg)[1].startswith("Jobs where crews clocked in on fewer days")
+    assert pg.get_attribute('#pva-sum [data-st="behind"]', "aria-pressed") == "false"
+    assert pg.locator("#pva-body tr[data-key]").count() == rows
+    assert inside(pg)
+    assert sideways(pg) == 0
+    assert p.errors == []
+
+
+TARGETS = """() => {
+  const vw = document.documentElement.clientWidth, vh = window.innerHeight, out = [];
+  document.querySelectorAll("#panel-pva .tip").forEach((t) => {
+    const r = t.getBoundingClientRect();
+    if (!r.width || r.left < 14 || r.right > vw - 14 || r.top < 14 || r.bottom > vh - 14) return;
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const at = document.elementFromPoint(x, y);
+    if (!at || at.closest(".tip") !== t) return;       // under the page's sticky header
+    const miss = [[0, -11.5], [0, 11.5], [-11.5, 0], [11.5, 0]].filter(([dx, dy]) => {
+      const el = document.elementFromPoint(x + dx, y + dy);
+      return !el || el.closest(".tip") !== t;
+    }).map(([dx, dy]) => {
+      const el = document.elementFromPoint(x + dx, y + dy);
+      return dx + "," + dy + ":" + (el ? el.tagName + "." + el.className : "none");
+    });
+    out.push({key: t.dataset.help, ok: !miss.length, miss: miss});
+  });
+  return out;
+}"""
+
+
+def test_every_heading_is_a_tap_target_at_least_24px_each_way(open_page):
+    p = open_page(PHONE, touch=True)
+    pg = p.page
+    pg.locator('.pva thead [data-help="job"]').scroll_into_view_if_needed()
+    found = pg.evaluate(TARGETS)
+    pg.locator("#pva-sum").scroll_into_view_if_needed()
+    found += pg.evaluate(TARGETS)
+    assert len(found) >= 5, found
+    assert all(r["ok"] for r in found), [r for r in found if not r["ok"]]
+    assert "job" in [r["key"] for r in found], found
     assert p.errors == []

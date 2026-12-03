@@ -231,10 +231,25 @@
        under it to say a label is there. The label (.tip-pop) is one fixed box, placed under the
        heading (above it when there is no room below) and kept inside the screen by
        js/plan-vs-actual.js. Tokens only (PRODUCT.md: no new colour palette). */
-    .tip { border:0; border-bottom:1px dotted var(--ink-mut); border-radius:0; background:none;
-      padding:0; margin:0; font:inherit; color:inherit; letter-spacing:inherit;
+    .tip { position:relative; border:0; border-bottom:1px dotted var(--ink-mut); border-radius:0;
+      background:none; padding:0; margin:0; font:inherit; color:inherit; letter-spacing:inherit;
       text-transform:inherit; text-align:inherit; cursor:help; }
+    /* A tap target at least 24px each way (WCAG 2.5.8) without moving the heading: an invisible
+       box around it, 26px so the dotted border's pixel never leaves it short, and as wide or tall
+       as the heading where it is already more. */
+    .tip::after { content:""; position:absolute; top:min(0px, calc(50% - 13px));
+      bottom:min(0px, calc(50% - 13px)); left:min(0px, calc(50% - 13px));
+      right:min(0px, calc(50% - 13px)); }
     .tip:focus-visible { outline:2px solid var(--red); outline-offset:2px; }
+    /* A count tile is a button that filters the list, so its label has a "?" of its own in the
+       tile's corner: a tap shows the label without pressing the count, and while the counts are
+       not known (the tile disabled) it is the keyboard's way to the label. */
+    .sum-cell { flex:1 1 120px; position:relative; display:flex; }
+    .sum-cell > .sum-tile { flex:1 1 auto; padding-right:36px; }
+    .tip.sum-i { position:absolute; top:6px; right:6px; width:24px; height:24px;
+      display:grid; place-items:center; border:1px solid var(--line); border-radius:50%;
+      background:var(--card); color:var(--ink-v); font:600 12px/1 system-ui; }
+    .tip.sum-i:hover { background:var(--surf-low); }
     .tip-pop { position:fixed; left:0; top:0; z-index:60; box-sizing:border-box;
       width:max-content; max-width:min(320px, calc(100vw - 32px)); padding:10px 12px;
       border-radius:10px; background:var(--ink); color:var(--card); box-shadow:var(--shadow-lift);
@@ -548,7 +563,7 @@
         <!-- The Hours a day (#878), a range since #896: a low and a high. Admins only
              (js/plan-vs-actual.js shows it). -->
         <p id="pva-hours" class="pva-hours" hidden>
-          <label for="pva-hours-low">Hours a day</label>
+          <button type="button" class="tip" data-help="hours_a_day">Hours a day</button>
           <input id="pva-hours-low" type="number" inputmode="numeric" min="1" max="24" step="1"
             aria-label="Hours a day, low" />
           <span class="pva-hours-to">to</span>
@@ -633,11 +648,11 @@
               <div id="pd-chart" class="pd-chart" role="list" aria-label="Day by day"></div>
             </div>
             <p class="pd-key">
-              <span><i class="k-line"></i>Crew size planned</span>
-              <span><i class="k-bar"></i>People clocked in (Raken)</span>
-              <span><i class="k-miss"></i>Booked, nobody clocked in</span>
-              <span><i class="k-future"></i>From today on: the plan only</span>
-              <span><b class="k-warn">24</b>A Crew size is missing that day</span>
+              <span><i class="k-line"></i><button type="button" class="tip" data-help="key_crew_planned">Crew size planned</button></span>
+              <span><i class="k-bar"></i><button type="button" class="tip" data-help="key_clocked_in">People clocked in (Raken)</button></span>
+              <span><i class="k-miss"></i><button type="button" class="tip" data-help="key_missed">Booked, nobody clocked in</button></span>
+              <span><i class="k-future"></i><button type="button" class="tip" data-help="key_future">From today on: the plan only</button></span>
+              <span><b class="k-warn">24</b><button type="button" class="tip" data-help="key_crew_missing">A Crew size is missing that day</button></span>
               <span id="pd-scale"></span>
             </p>
           </section>

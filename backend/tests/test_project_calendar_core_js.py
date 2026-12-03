@@ -1168,7 +1168,8 @@ def test_a_day_with_one_crew_size_missing_says_so_and_is_marked():
     js = _pva_js()
     assert '(c.warn ? " warn" : "")' in js
     assert re.search(r"\.pd-col\.warn [^{]*\{[^}]*var\(--warn\)", _page())
-    assert "<i class=\"k-bar\"></i>People clocked in (Raken)" in _page()
+    # The key's words are a heading with a label (test_pva_heading_help.py), so a button holds them.
+    assert re.search(r'<i class="k-bar"></i>(<button [^>]*>)?People clocked in \(Raken\)', _page())
 
 
 def test_a_schedule_bar_finds_its_row_by_the_event_id():
