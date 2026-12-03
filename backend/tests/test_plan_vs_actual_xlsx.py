@@ -41,9 +41,9 @@ import supabase_client
 from test_plan_vs_actual import mob
 from test_project_calendar_core_js import CORE, FRONTEND
 from test_project_calendar_core_js import run as run_core
+from test_pva_budget import drafts, estimate  # noqa: F401
 from test_raken_actuals import (JOB, _clean, card, client, fake, get, google,  # noqa: F401
                                 project, refresh)
-from test_raken_budget import division
 
 XLSX = "/api/project-analytics/export.xlsx"
 SHEET = "Plan vs Actual"
@@ -61,7 +61,7 @@ GYM = mob("e", "26.505, Example Gym (Pat)", "2026-11-30", "2026-12-04")         
 
 
 @pytest.fixture
-def world(google, fake):
+def world(google, fake, drafts):
     google.events = [JOB, DEPOT, ANNEX, SHOP_PUNCH, GYM]
     fake.projects = [project("r-1", "26.501", "Example Clinic"),
                      project("r-2", "26.502", "Example Depot"),
@@ -69,7 +69,9 @@ def world(google, fake):
     fake.cards = [card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-1", 8),
                   card("r-1", "2026-11-17", "w-2", 8),
                   card("r-2", "2026-11-16", "w-3", 8)]          # nobody on the Depot on Tuesday
-    fake.insights = {"r-1": [division("01", 100, 90)], "r-2": [division("01", 100, 130)]}
+    # Budgeted hours (#877): the Clinic's and the Depot's estimates; none for the Gym.
+    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 100),
+                   estimate("d-2", "Example Depot", "26.502", 100)]
     return google, fake
 
 
@@ -126,11 +128,12 @@ def test_the_workbook_holds_every_row_of_the_list_with_the_screens_columns(clien
     assert (clinic["Crew size"], clinic["On site (average a day)"]) == (3, 1.5)
     assert (clinic["Planned hours"], clinic["Actual hours"]) == (48, 24)
     assert (clinic["Budgeted hours"], clinic["Projected total hours"], clinic["Over/under"]) \
-        == (100, 90, 10)
+        == (100, 96, 4), "24 Actual hours + Wed (today), Thu and Fri x 3 x 8 (#878)"
     assert clinic["Statuses"] == "On plan"
 
-    assert depot["Statuses"] == "Behind, Over budget"
-    assert depot["Over/under"] == -30 and depot["Days clocked in"] == 1
+    assert depot["Statuses"] == "Behind, Over budget", "8 + 3 x 4 x 8 = 104 of 100"
+    assert depot["Budgeted hours"] == 100 and depot["Days clocked in"] == 1
+    assert (depot["Projected total hours"], depot["Over/under"]) == (104, -4)
 
     assert annex["Workdays left"] == "Finished"
     assert annex["Statuses"] == "Not linked"
@@ -140,7 +143,7 @@ def test_the_workbook_holds_every_row_of_the_list_with_the_screens_columns(clien
     assert "Punch" in punch["Notes"] and "No Job number on the calendar" in punch["Notes"]
 
     assert gym["Workdays left"] == "Starts Mon, Nov 30, 2026"
-    assert "Crew size missing" in gym["Notes"] and "No Raken budget" in gym["Notes"]
+    assert "Crew size missing" in gym["Notes"] and "No estimate found" in gym["Notes"]
 
 
 def test_a_figure_nobody_knows_is_a_blank_cell_never_zero(client, world):
@@ -153,7 +156,7 @@ def test_a_figure_nobody_knows_is_a_blank_cell_never_zero(client, world):
             assert by[name][col] is None, (name, col)
     gym = by["Example Gym"]
     assert gym["Crew size"] is None, "no Crew size in the title is not nobody on site"
-    assert gym["Budgeted hours"] is None and gym["Over/under"] is None, "no Raken budget"
+    assert gym["Budgeted hours"] is None and gym["Over/under"] is None, "no estimate found"
     assert gym["On site (average a day)"] is None, "nobody was due on site yet"
 
 
@@ -228,8 +231,9 @@ def test_the_summary_sheet_carries_the_strips_figures(client, world):
     assert (s["On plan"], s["Behind"], s["Over budget"], s["Not linked"]) == (2, 1, 1, 2), \
         "the counts are over the whole list, as on screen, whatever the filter"
     assert s["Jobs in no count"] == s_api["unflagged"] == 0
-    assert (s["Budgeted hours"], s["Projected total hours"], s["Over/under"]) == (200, 220, -20)
-    assert (s["Jobs with a Raken budget read"], s["Linked jobs"]) == (2, 3)
+    assert (s["Budgeted hours"], s["Projected total hours"], s["Over/under"]) == (200, 200, 0), \
+        "the Clinic 24 + 72 and the Depot 8 + 96 (#878)"
+    assert (s["Jobs with Budgeted hours"], s["Linked jobs"]) == (2, 3)
     lw = s_api["last_week"]
     assert s["Last week from"] == dt.datetime(2026, 11, 9)
     assert s["Last week to"] == dt.datetime(2026, 11, 13)
@@ -388,15 +392,20 @@ def test_a_google_failure_after_a_good_read_lists_the_last_copy_and_says_when_it
 # ── the screen's words ────────────────────────────────────────────────────────
 def _variants(projects):
     """The world's rows, and each kind of row the world lacks, made from them: every Raken state,
-    every Budget pair state, and the Raken projection below Actual hours."""
+    and every way a job's budget can stand (#877)."""
+    # The day-by-day plays no part in the words, and left in it makes node's command line too
+    # long for Windows.
+    projects = [{k: v for k, v in p.items() if k != "day_by_day"} for p in projects]
     linked = next(p for p in projects if (p.get("raken") or {}).get("state") == "linked")
     out = [dict(p) for p in projects]
     for state in ("not_connected", "expired", "not_provisioned", "unreachable", "not_refreshed",
                   None):
         out.append(dict(linked, raken={"state": state} if state else {}))
-    for change in ({"budget": "not_read"}, {"budget": "none"},
-                   {"budget": "shown", "projection_below_actual": True}):
-        out.append(dict(linked, raken=dict(linked["raken"], **change)))
+    for budget in ({"state": "not_read"}, {"state": "none", "reason": "no_estimate"},
+                   {"state": "none", "reason": "no_man_hours"}, {"state": "suggested"},
+                   {"state": "found", "how": "name", "budgeted_hours": 40},
+                   {"state": "found", "how": "confirmed", "budgeted_hours": 40}, None):
+        out.append(dict(linked, budget=budget))
     return out
 
 
@@ -411,9 +420,15 @@ def test_the_workbook_words_a_row_as_the_page_does(client, world):
     rows_in = _variants(get(client)["projects"])
     got = run_core("out(%s.map((p) => [P.statusChips(p).map((c) => c.label).join(', '),"
                    " P.leftLabel(p), p.raken && p.raken.state === 'linked'"
-                   " ? P.budgetCells(p).note : P.rakenLabel(p)]))" % json.dumps(rows_in))
-    for p, (statuses, left, note) in zip(rows_in, got):
+                   " ? '' : P.rakenLabel(p), P.budgetCells(p).note, P.budgetCells(p).budgeted]))"
+                   % json.dumps(rows_in))
+    for p, (statuses, left, note, budget_note, budgeted) in zip(rows_in, got):
         row = dict(zip(HEADERS, plan_vs_actual_xlsx.job_row(p)))
+        notes = (row["Notes"] or "").split("; ")
+        # The budget's note and figure (#877) are the job's own: every row, linked or not.
+        assert (budget_note in notes) if budget_note else True, (p["name"], budget_note, notes)
+        assert budgeted == ("—" if row["Budgeted hours"] is None
+                            else "{:,}".format(round(row["Budgeted hours"]))), p["name"]
         assert (row["Statuses"] or "") == statuses, p["name"]
         n = row["Workdays left"]
         assert left == (n if isinstance(n, str) else

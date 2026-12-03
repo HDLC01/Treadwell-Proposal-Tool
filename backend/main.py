@@ -96,9 +96,13 @@ import profiles
 import project_calendar
 import plan_vs_actual
 import plan_vs_actual_xlsx
+import pva_budget
+import pva_settings
 import pva_refresh_worker
 import proposal_fonts
 import raken
+import raken_actuals
+import raken_mcp
 import proposal_writer
 import pull_window
 import reference_tax
@@ -1086,11 +1090,76 @@ def api_project_analytics_refresh() -> Dict[str, Any]:
     return plan_vs_actual.refresh()
 
 
+# Budgeted hours (#877): each job's budget is its estimate's man-hours, found by Job number, else by
+# name (backend/pva_budget.py), else in the job's Dropbox estimate workbook (#879,
+# backend/pva_dropbox.py: only ever read). An admin confirms a suggested estimate, or picks another,
+# and that link is kept and wins from then on. Both routes are admin-only; a failure is a plain
+# sentence. The picker's `work_type` (the job's) says which sheet a Dropbox workbook is read on, and
+# its `pending` says Dropbox reads for the search are under way, so the page asks again.
+class BudgetLinkIn(BaseModel):
+    key: str = ""
+    draft_id: str = ""
+
+
+@app.get("/api/project-analytics/estimates")
+def api_project_analytics_estimates(request: Request, name: str = "", q: str = "",
+                                    work_type: str = "") -> Dict[str, Any]:
+    _require_admin(request)
+    try:
+        got = pva_budget.picker(name, q, work_type)
+        return {"ok": True, "estimates": got.estimates, "pending": got.pending}
+    except pva_budget.BudgetError as exc:
+        raise HTTPException(exc.status, exc.message)
+
+
+@app.post("/api/project-analytics/budget-link")
+def api_project_analytics_budget_link(request: Request, body: BudgetLinkIn) -> Dict[str, Any]:
+    prof = _require_admin(request)
+    try:
+        pva_budget.confirm(body.key, body.draft_id, str(prof.get("email") or _user_email(request) or ""))
+    except pva_budget.BudgetError as exc:
+        raise HTTPException(exc.status, exc.message)
+    return plan_vs_actual.fetch()
+
+
+# "Use the automatic match": the job's confirmed link is removed, so its Job number, then its name,
+# find its budget again (how a Change on a budget adding up several proposals is undone).
+@app.delete("/api/project-analytics/budget-link")
+def api_project_analytics_budget_unlink(request: Request, key: str = "") -> Dict[str, Any]:
+    _require_admin(request)
+    try:
+        pva_budget.unlink(key)
+    except pva_budget.BudgetError as exc:
+        raise HTTPException(exc.status, exc.message)
+    return plan_vs_actual.fetch()
+
+
+# The hours a day (#878): how many hours a crew member's Workday counts for in Planned hours and
+# Projected total hours, 8 until an admin changes it (backend/pva_settings.py). Admin-only; answers
+# the whole list worked out with the new number, as the budget-link routes do. Everyone reads the
+# number in the GET's "hours_per_workday". The value is taken as sent (Any), so a wrong type gets
+# the same plain sentence as a wrong number, never a validation error's wording.
+class PvaSettingsIn(BaseModel):
+    hours_per_workday: Any = None
+
+
+@app.put("/api/project-analytics/settings")
+def api_project_analytics_settings(request: Request, body: PvaSettingsIn) -> Dict[str, Any]:
+    prof = _require_admin(request)
+    try:
+        pva_settings.save_hours_per_workday(
+            body.hours_per_workday, str(prof.get("email") or _user_email(request) or ""))
+    except pva_settings.SettingsError as exc:
+        raise HTTPException(exc.status, exc.message)
+    return plan_vs_actual.fetch()
+
+
 # ── Connect Raken (#781) ──────────────────────────────────────────────────────
 # An admin signs the tool in to Raken once; backend/raken.py keeps that sign-in encrypted on the
 # data volume and renews it. Start, finish and status are admin-only. The GET callback is the one
 # public step: Raken's redirect carries no identity, so it only bounces the code and state to the
-# page, which hands them to the admin-only POST.
+# page, which hands them to the admin-only POST. Raken's MCP sign-in (#876, backend/raken_mcp.py)
+# shares the callback address and both routes: ?via=mcp starts it, and its state says it is one.
 class RakenCallbackIn(BaseModel):
     code: str = ""
     state: str = ""
@@ -1102,9 +1171,11 @@ def _raken_admin_email(request: Request) -> str:
 
 
 @app.get("/api/raken/connect")
-def api_raken_connect(request: Request) -> Dict[str, Any]:
+def api_raken_connect(request: Request, via: str = "") -> Dict[str, Any]:
     email = _raken_admin_email(request)
     try:
+        if via == "mcp":
+            return {"ok": True, "url": raken_mcp.start_url(email)}
         return {"ok": True, "url": raken.start_url(email)}
     except raken.RakenError as exc:
         raise HTTPException(exc.status, exc.message)
@@ -1119,7 +1190,11 @@ def api_raken_callback_bounce(request: Request) -> Response:
 def api_raken_callback(request: Request, body: RakenCallbackIn) -> Dict[str, Any]:
     email = _raken_admin_email(request)
     try:
-        raken.finish_sign_in(body.code, body.state, email)
+        # A state that is no one's goes to whichever sign-in is set up here, to be refused plainly.
+        if raken.state_kind(body.state) == "mcp" or not raken.is_configured():
+            raken_mcp.finish_sign_in(body.code, body.state, email)
+        else:
+            raken.finish_sign_in(body.code, body.state, email)
     except raken.RakenError as exc:
         raise HTTPException(exc.status, exc.message)
     return {"ok": True, "state": raken.STATE_CONNECTED}
@@ -1127,8 +1202,10 @@ def api_raken_callback(request: Request, body: RakenCallbackIn) -> Dict[str, Any
 
 @app.get("/api/raken/status")
 def api_raken_status(request: Request) -> Dict[str, Any]:
+    """The Public API sign-in (raken.status), the MCP sign-in (who connected it and when; never a
+    call to Raken) and the last read of Raken (when, and through which)."""
     _require_admin(request)
-    return raken.status()
+    return dict(raken.status(), mcp=raken_mcp.status(), last_read=raken_actuals.last_read())
 
 
 # ── Item Library ──────────────────────────────────────────────────────────────

@@ -122,6 +122,20 @@ def _bypass_auth(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_dropbox_for_project_analytics(monkeypatch):
+    """Project Analytics reads Dropbox in a background thread (backend/pva_dropbox.py, #879). No
+    test may ever reach the real one (staging's To Dropbox files into Kyle's real folders), so it is
+    "not set up" unless a test installs a fake (tests/test_pva_dropbox.py), and what one test read
+    is forgotten before the next."""
+    import pva_dropbox
+    monkeypatch.setattr(pva_dropbox, "configured", lambda: False)
+    monkeypatch.setattr(pva_dropbox, "make_client", lambda: None)
+    pva_dropbox.reset_for_tests()
+    yield
+    pva_dropbox.reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
 def _clear_drafts_cache():
     """drafts.py keeps a module-level TTLCache for the project lists. Clear it
     around every test so a cached list built from one test's fake store can't
@@ -345,6 +359,16 @@ def _pva_snapshots_in_memory(monkeypatch):
     import pva_snapshots
     pva_snapshots.reset_for_tests()
     monkeypatch.setattr(pva_snapshots, "get_client", lambda: FakeClient())
+
+
+@pytest.fixture(autouse=True)
+def _pva_budget_forgets_between_tests():
+    """pva_budget.py keeps a good read of the estimates for a minute (#877) and the confirmed links
+    in memory: forget both around every test, so one test's fake drafts never answer another's."""
+    import pva_budget
+    pva_budget.reset_for_tests()
+    yield
+    pva_budget.reset_for_tests()
 
 
 # ── module-global state that could leak between tests ─────────────────────────

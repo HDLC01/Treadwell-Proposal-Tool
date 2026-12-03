@@ -61,8 +61,11 @@ class _DraftsQuery:
     def __init__(self, db):
         self.db = db
         self.wanted = None
+        self.cols = ""
+        self.span = None
 
     def select(self, cols):
+        self.cols = cols
         return self
 
     def is_(self, k, v):
@@ -72,7 +75,26 @@ class _DraftsQuery:
         self.wanted = list(vals)
         return self
 
+    def order(self, k):
+        return self
+
+    def range(self, lo, hi):
+        self.span = (lo, hi)
+        return self
+
     def execute(self):
+        if "man_hours" in self.cols:
+            # Budgeted hours (#877): the estimates' projection, page by page.
+            self.db.estimate_queries += 1
+            if self.db.fail_estimates:
+                raise RuntimeError("made-up drafts outage")
+            rows = [{"id": r["id"], "updated_at": r.get("updated_at") or r["created_at"],
+                     "job_number": r.get("job_number"), "name": r.get("project_name"),
+                     "man_hours": r.get("man_hours"), "split_failed": r.get("split_failed")}
+                    for r in self.db.rows if not r.get("deleted")]
+            rows.sort(key=lambda r: r["id"])
+            lo, hi = self.span or (0, len(rows))
+            return type("R", (), {"data": rows[lo:hi + 1]})()
         self.db.queries += 1
         rows = [{"id": r["id"], "created_at": r["created_at"], "job_number": r["job_number"],
                  "project_name": r["project_name"], "archived": None}
@@ -84,6 +106,8 @@ class FakeDrafts:
     def __init__(self):
         self.rows = []
         self.queries = 0
+        self.estimate_queries = 0
+        self.fail_estimates = False
 
     def table(self, name):
         assert name == "drafts", name
@@ -176,9 +200,10 @@ def test_the_response_names_the_hours_in_a_workday_and_the_window_the_page_words
 
 
 # ── reading a year in pieces ──────────────────────────────────────────────────
-def test_a_year_back_and_two_weeks_ahead_is_read_in_pieces_of_at_most_120_days(
+def test_a_year_back_and_120_days_ahead_is_read_in_pieces_of_at_most_120_days(
         client, google, monkeypatch):
-    """365 days before today to 14 days after, every day once, never more than the reader's cap per
+    """365 days before today to 120 days after (#878: far enough for a job's later phases to count
+    in its projection), every day once, never more than the reader's cap per
     request, and only ever the configured calendar. The pieces sit on a fixed grid, so the next
     day asks for the same pieces (and finds the same cache entries) unless the year has reached a
     new one."""
@@ -194,9 +219,9 @@ def test_a_year_back_and_two_weeks_ahead_is_read_in_pieces_of_at_most_120_days(
         return body, days, list(google.calls)
 
     body, days, calls = read_days()
-    assert body["read_from"] == "2025-11-18" and body["read_to"] == "2026-12-02"
+    assert body["read_from"] == "2025-11-18" and body["read_to"] == "2027-03-18"
     assert days == sorted(set(days)), "a day was read twice"
-    assert days[0] <= dt.date(2025, 11, 18) and days[-1] >= dt.date(2026, 12, 2)
+    assert days[0] <= dt.date(2025, 11, 18) and days[-1] >= dt.date(2027, 3, 18)
     assert days == [days[0] + dt.timedelta(days=i) for i in range(len(days))], "a day was skipped"
     assert len(calls) <= 5
 
@@ -563,11 +588,15 @@ def test_the_page_route_is_hide_only_like_every_tab(client, google, tmp_path, mo
 def test_a_fault_building_the_list_is_a_plain_error_not_a_500(client, google, monkeypatch):
     import plan_vs_actual
 
-    def boom(events, today):
+    called = []
+
+    def boom(events, today, hours):
+        called.append(hours)
         raise ValueError("unexpected event shape")
 
     monkeypatch.setattr(plan_vs_actual, "build", boom)
     google.events = [ACME_2]
     body = get(client)
+    assert called, "the fault is the build's own, not a call that never reached it"
     assert body["ok"] is True and body["projects"] == []
     assert body["error"] == "Plan vs Actual could not be worked out just now."

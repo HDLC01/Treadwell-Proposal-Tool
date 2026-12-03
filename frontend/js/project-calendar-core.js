@@ -339,9 +339,15 @@
   var STATUS = {
     behind: "behind", over_budget: "over_budget", on_plan: "on_plan", not_linked: "not_linked",
   };
-  // A linked row's Budget pair (#783): raken_actuals.py's BUDGET_*. Shown; none (Raken has no
-  // budget for the job); not read (its insights could not be read, or the read predates them).
+  // A linked row's Budget pair (#783): raken_actuals.py's BUDGET_*. Shown (Budgeted hours from the
+  // job's estimate, #877); none (no estimate found, or only a suggestion); not read.
   var BUDGET = { shown: "shown", none: "none", not_read: "not_read" };
+  // A row's own budget (#877, `p.budget`): backend/pva_budget.py's STATE_*, HOW_* and REASON_*.
+  // Found (by Job number, by name, or confirmed by an admin); suggested (an unsure match waiting for
+  // an admin); none (no estimate, or one without man-hours); not read (the estimates were not read).
+  var EST = { found: "found", suggested: "suggested", none: "none", not_read: "not_read" };
+  var EST_HOW = { confirmed: "confirmed", job_number: "job_number", name: "name" };
+  var EST_REASON = { no_estimate: "no_estimate", no_man_hours: "no_man_hours" };
   var REASON = {
     no_job_number: "no_job_number", no_raken_project: "no_raken_project", duplicate: "duplicate",
   };
@@ -566,25 +572,134 @@
     return pairBar(p.planned_hours, r.actual_hours);
   }
 
-  /** The Budget pair (#783): Projected total hours against Budgeted hours, with Over/under and
-   *  its bar (Budgeted hours the tick, Projected total hours the fill). Dashes unless the row is
-   *  linked and Raken has a budget; `note` says why (no Raken budget, not read) or that Raken's
-   *  projection is below the time-card Actual hours. */
+  /** A row's own budget (#877), or {} when it has none. */
+  function budgetOf(p) {
+    return p && p.budget && typeof p.budget === "object" ? p.budget : {};
+  }
+
+  /** The few words under a job's Budgeted hours (#877): how its estimate was found, or why there
+   *  is none. "" for a budget found by Job number or confirmed by an admin. The Excel download says
+   *  the same (plan_vs_actual_xlsx.budget_note). */
+  function budgetNote(p) {
+    var b = budgetOf(p);
+    if (b.state === EST.found) return b.how === EST_HOW.name ? "Matched by name" : "";
+    if (b.state === EST.suggested) return "Estimate to confirm";
+    if (b.state === EST.none) {
+      return b.reason === EST_REASON.no_man_hours ? "Estimate has no man-hours" : "No estimate found";
+    }
+    return "Budget not read";
+  }
+
+  /** The Budget pair: Projected total hours against Budgeted hours, with Over/under and its bar
+   *  (Budgeted hours the tick, Projected total hours the fill). Budgeted hours are the job's own
+   *  (#877, from its estimate), so they show whether or not it is linked to Raken; `shown` when
+   *  there are any. Projected total hours need a linked row whose Raken side carries a
+   *  projection (#878: Actual hours + the Workdays from today on the job's bars x Crew size x the
+   *  hours a day, worked out on the server); they show with or without Budgeted hours. Over/under
+   *  and the bar (`projection`) need both. `note` is budgetNote's; `change` when the estimate was
+   *  matched by name, where the list offers an admin Change beside the note. */
   function budgetCells(p) {
+    var b = budgetOf(p);
     var r = rakenOf(p);
-    var out = { shown: false, projected: "—", budgeted: "—", over_under: "—",
-      over: false, note: "", bar: null };
-    if (r.state !== RAKEN.linked) return out;
-    if (r.budget === BUDGET.none) { out.note = "No Raken budget"; return out; }
-    if (r.budget !== BUDGET.shown) { out.note = "Raken's budget not read"; return out; }
+    var out = { shown: false, projection: false, projected: "—", budgeted: "—", over_under: "—",
+      over: false, note: budgetNote(p), change: b.state === EST.found && b.how === EST_HOW.name,
+      bar: null };
+    var proj = r.state === RAKEN.linked && typeof r.projected_total_hours === "number"
+      && isFinite(r.projected_total_hours) ? r.projected_total_hours : null;
+    if (proj !== null) out.projected = numLabel(proj);
+    var hours = b.state === EST.found && typeof b.budgeted_hours === "number"
+      && isFinite(b.budgeted_hours) ? b.budgeted_hours : null;
+    if (hours === null) return out;
     out.shown = true;
-    out.projected = numLabel(r.projected_total_hours);
-    out.budgeted = numLabel(r.budgeted_hours);
+    out.budgeted = numLabel(hours);
+    if (proj === null || r.budget !== BUDGET.shown) return out;
+    out.projection = true;
     out.over_under = overUnderLabel(r.over_under);
     out.over = typeof r.over_under === "number" && r.over_under < 0;
-    out.note = r.projection_below_actual === true
-      ? "Raken's projection covers only the work in its budget" : "";
-    out.bar = pairBar(r.budgeted_hours, r.projected_total_hours);
+    out.bar = pairBar(hours, proj);
+    return out;
+  }
+
+  /** "120 man-hours", for one estimate in the job detail and the picker. */
+  function manHoursLabel(n) {
+    return typeof n === "number" && isFinite(n) ? numLabel(n) + " man-hours" : "No man-hours";
+  }
+
+  /** Where a Dropbox estimate workbook is, as the page says it: "In Dropbox: <file name>" (#879);
+   *  "" for no file. */
+  function dropboxFileLabel(file) {
+    var f = String(file || "").trim();
+    return f ? "In Dropbox: " + f : "";
+  }
+
+  /** One estimate as the job detail and the picker list it: its name, Job number and man-hours,
+   *  and, for an estimate workbook in Dropbox (#879), its `file` name and `file_label`. */
+  function estimateLine(e) {
+    var q = e && typeof e === "object" ? e : {};
+    var out = { id: String(q.id || ""), name: String(q.name || "").trim() || "Untitled estimate",
+      job_number: String(q.job_number || "").trim(), hours: manHoursLabel(q.man_hours) };
+    if (q.file) {
+      out.file = String(q.file).trim();
+      out.file_label = dropboxFileLabel(out.file);
+    }
+    return out;
+  }
+
+  /** The file name of the Dropbox estimate workbook a job's Budgeted hours were read from (#879),
+   *  shown next to them; "" when they came from an estimate in the tool, or there are none. */
+  function budgetFile(p) {
+    var b = budgetOf(p);
+    if (b.state !== EST.found || !Array.isArray(b.estimates)) return "";
+    var e = b.estimates.filter(function (x) { return x && typeof x === "object" && x.file; })[0];
+    return e ? String(e.file).trim() : "";
+  }
+
+  /** The job detail's Estimate box (#877): where the Budgeted hours come from, and what an admin
+   *  (`admin`) can do about it. `actions` are "confirm" (Yes, this is the estimate), "pick" (Pick
+   *  another / Pick one), "change" and "unlink" (Use the automatic match: the confirmed link is
+   *  removed and the Job number, then the name, find the budget again). Only an admin gets any;
+   *  everyone else reads the line. `warn` is what the picker says first when Change would replace
+   *  several estimates added up with the one picked.
+   *    found by Job number   the estimates added up; Change
+   *    found by name         "Matched by name"; Change
+   *    confirmed             "Confirmed by an admin"; Change, Use the automatic match
+   *    suggested             "Is this the estimate?" and the suggestion; Yes, Pick another
+   *    none                  "No estimate found" (or no man-hours); Pick one (and, when an admin
+   *                          confirmed it, Use the automatic match)
+   *    not read              "The estimates could not be read just now."
+   *  `skipped` is the server's plain sentence when a Dropbox estimate workbook gave no figure
+   *  (#879): why it was skipped, or that the folder holds none. */
+  function estimateBox(p, admin) {
+    var b = budgetOf(p);
+    var out = { key: String(b.key || ""), line: "", estimates: [], suggestion: null, actions: [],
+      pick_label: "", warn: "", skipped: typeof b.skipped === "string" ? b.skipped : "" };
+    var list = Array.isArray(b.estimates) ? b.estimates : [];
+    var confirmed = b.how === EST_HOW.confirmed;
+    if (b.state === EST.found) {
+      out.estimates = list.map(estimateLine);
+      if (b.how === EST_HOW.name) out.line = "Matched by name";
+      else if (confirmed) out.line = "Confirmed by an admin";
+      else out.line = list.length === 1 ? "From the estimate with this Job number"
+        : "From " + list.length + " estimates with this Job number, added up";
+      if (admin) out.actions = confirmed ? ["change", "unlink"] : ["change"];
+      if (admin && !confirmed && list.length > 1) {
+        out.warn = "Picking an estimate replaces the " + list.length + " added up now with that"
+          + " one. Use the automatic match brings them back.";
+      }
+    } else if (b.state === EST.suggested) {
+      out.suggestion = b.suggestion ? estimateLine(b.suggestion) : null;
+      out.line = admin ? "Is this the estimate?" : "An estimate waits for an admin to confirm it.";
+      if (admin && out.suggestion) { out.actions = ["confirm", "pick"]; out.pick_label = "Pick another"; }
+    } else if (b.state === EST.none) {
+      out.estimates = list.map(estimateLine);
+      out.line = budgetNote(p);
+      if (admin) {
+        out.actions = confirmed ? ["pick", "unlink"] : ["pick"];
+        out.pick_label = "Pick one";
+      }
+    } else {
+      out.line = "The estimates could not be read just now.";
+    }
     return out;
   }
 
@@ -655,15 +770,15 @@
   }
 
   /** The line under the count tiles: why they are not known, or why they add up to fewer jobs
-   *  than the list holds (a job whose Raken budget was not read is in no count). "" otherwise. */
+   *  than the list holds (a job whose budget could not be read is in no count). "" otherwise. */
   function countsNote(data) {
     var s = summaryOf(data);
     if (!s) return "";
     if (!countsKnown(s)) return "Raken has not been read, so the counts are not known.";
     var n = jobCount(s.unflagged);
     if (!n) return "";
-    return n === 1 ? "1 job is in no count: its Raken budget was not read."
-      : jobsText(n) + " are in no count: their Raken budgets were not read.";
+    return n === 1 ? "1 job is in no count: its budget could not be read."
+      : jobsText(n) + " are in no count: their budgets could not be read.";
   }
 
   /** The status filter after a count is pressed: that count, or none when it was already the one
@@ -939,7 +1054,7 @@
   }
 
   /** The Budget totals' figure tile: total Budgeted hours against total Projected total hours,
-   *  Over/under signed, over the linked jobs whose Raken budget was read, and how many of the
+   *  Over/under signed, over the linked jobs with Budgeted hours (#877), and how many of the
    *  linked jobs that is. Whether Raken was read is the summary's own `raken_read`. null without
    *  a summary. */
   function budgetTile(data) {
@@ -952,9 +1067,9 @@
       over_under: overUnderLabel(b.over_under),
       over: typeof b.over_under === "number" && b.over_under < 0, note: "" };
     if (s.raken_read === false) out.note = "Raken has not been read.";
-    else if (!jobs) out.note = "No linked job has a Raken budget read.";
+    else if (!jobs) out.note = "No linked job has Budgeted hours.";
     else out.note = jobs + " of " + jobsText(linked, "linked") + (jobs === 1 ? " has" : " have")
-      + " a Raken budget read";
+      + " Budgeted hours";
     return out;
   }
 
@@ -983,7 +1098,8 @@
   }
 
   /** "Raken as of <Central time>", what to do when Raken has not been read yet, and whether a
-   *  refresh is running. */
+   *  refresh is running. Which way Raken was read (#876) is for the admin's Connect Raken line
+   *  only: "MCP" and "Public API" mean nothing to the people reading this line. */
   function asOfText(data) {
     var r = data && data.raken && typeof data.raken === "object" ? data.raken : {};
     var at = centralStamp(r.as_of);
@@ -1012,15 +1128,17 @@
     return typeof n === "number" && isFinite(n) && n > 0 ? n : null;
   }
 
-  /** The line under the list. The hours in a workday are the server's (`hours_per_workday`). */
+  /** The line under the list. The hours in a workday are the server's (`hours_per_workday`, an
+   *  admin's setting, #878), the same in Planned hours and Projected total hours. */
   function pvaFootText(data) {
     var through = dayLong(data && data.so_far_through);
-    var hours = serverCount(data, "hours_per_workday");
+    var n = serverCount(data, "hours_per_workday");
+    var hours = n == null ? "the hours in a workday" : String(n);
     return (through ? "Counts so far run through yesterday, " + through + ". " : "")
-      + "Planned hours = Workdays so far × Crew size × "
-      + (hours == null ? "the hours in a workday" : hours)
+      + "Planned hours = Workdays so far × Crew size × " + hours
+      + ". Projected total hours = Actual hours + Workdays from today × Crew size × " + hours
       + ". Days clocked in, On site and Actual hours come from Raken time cards;"
-      + " Budgeted hours and Projected total hours from Raken's production insights.";
+      + " Budgeted hours from each job's estimate, in the tool or in Dropbox.";
   }
 
   /** What an empty list says. The window is the server's (`window_days`). */
@@ -1052,7 +1170,7 @@
         extra: "", over: false, bar: hoursBar(p) },
       { id: "budget", label: "Budget", plan: bc.budgeted, planSub: "Budgeted hours",
         actual: bc.projected, actualSub: "Projected total hours", note: bc.note,
-        extra: bc.shown ? bc.over_under : "", over: bc.over, bar: bc.bar },
+        extra: bc.projection ? bc.over_under : "", over: bc.over, bar: bc.bar },
     ];
   }
 
@@ -1297,6 +1415,9 @@
     RAKEN: RAKEN, STATUS: STATUS, REASON: REASON, rakenRefreshing: rakenRefreshing,
     decLabel: decLabel, rakenCells: rakenCells, BUDGET: BUDGET, overUnderLabel: overUnderLabel,
     pairBar: pairBar, hoursBar: hoursBar, budgetCells: budgetCells,
+    EST: EST, EST_HOW: EST_HOW, EST_REASON: EST_REASON, budgetNote: budgetNote,
+    estimateBox: estimateBox, estimateLine: estimateLine, manHoursLabel: manHoursLabel,
+    budgetFile: budgetFile, dropboxFileLabel: dropboxFileLabel,
     statusChips: statusChips, notLinkedNote: notLinkedNote, asOfText: asOfText,
     rakenMessage: rakenMessage, rakenOnlyName: rakenOnlyName,
     detailPairs: detailPairs, dayChart: dayChart, rowForEvent: rowForEvent, pvaLookup: pvaLookup,

@@ -88,7 +88,10 @@ context loaded.
 - **SUPERSEDED — `To Dropbox` is live again (2026-08-20).** Step 5 copies the `$$ Bid Template`
   into Kyle's real Estimating folders, and the estimator picks the destination folder from a
   browser of the live tree. Commercial jobs live inside `*Kyle`; `*RJ` has no date prefix. The
-  paragraph below describes the 2026-06-09 download-only period and is kept for history.
+  paragraph below describes the 2026-06-09 download-only period and is kept for history: today
+  `dropbox_client.py` and the `DROPBOX_*` env vars are LIVE, for To Dropbox and for Project
+  Analytics' Budgeted hours (#879, `backend/pva_dropbox.py`), which only ever READS the Estimating
+  tree, in the background, for jobs with no estimate in the tool.
 - **(Historic) Download-only — NO Dropbox folder (changed 2026-06-09).** `/api/generate`
   fills the xlsx + docx and returns download links; it no longer creates or
   uploads a Dropbox project folder. The estimator downloads + files them
