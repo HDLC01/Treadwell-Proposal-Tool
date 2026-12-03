@@ -45,13 +45,16 @@ Seal F67, Gyp G72; tests/test_pva_dropbox.py holds the two together), its label 
 right. When the label is not beside that cell (an older layout), the cell left of the first "Man
 Hour Budget" label on the sheet is read instead. Gyp has five sheets of one layout and Seal two
 ("Seal", "Seal (+Jnts)"), and the template gives some a figure before any job is typed in (crew
-times days of its sample crew: 12 on "Seal", 28 on "Seal (+Jnts)"). So the sheet read is the one
-the job was PRICED ON, whose square or linear feet (_QUANTITY_FIELDS, at estimate_writer's cells;
-the Seal sheets are laid out as Polish) are filled in: of several (the tool writes Gyp's square
-feet to all five, and "Seal (+Jnts)" mirrors "Seal"'s), the first in the workbook's order with a
-figure, and never a sheet with none filled while another has some. Only when no sheet of the Work
-type has its feet filled is the first with a figure read. A workbook without the sheet, without
-the cell, or with no number above zero
+times days of its sample crew: 12 on "Seal", 28 on "Seal (+Jnts)"). So of several sheets, those
+whose square or linear feet (_QUANTITY_FIELDS, at estimate_writer's cells; the Seal sheets are laid
+out as Polish) hold something are read, the first in the workbook's order with a figure, and never
+a sheet with none while another has some. GYP: each sheet has its own takeoff, so this finds the
+sheet the job was priced on (the tool writes Gyp's square feet to all five, and then the first with
+a figure is read). SEAL: "Seal (+Jnts)" copies its feet from "Seal" by formula (='Seal'!E18), so a
+job typed on "Seal" fills both and "Seal" is read; "Seal (+Jnts)" is read only when it alone holds
+the feet (typed over the formula), or when "Seal" gives no figure. Only when no sheet of the Work
+type holds feet is the first with a figure read. A workbook without the sheet, without the cell,
+or with no number above zero
 in it, is skipped with a plain sentence (SKIP_SENTENCES), and the next newest is read; the newest's
 sentence still shows beside the figure an older one gives, so the page says why it is named.
 THE BLANK TEMPLATE a project folder is copied from ("$ estimate sheet - 5.7.xlsx") holds sample
@@ -142,35 +145,39 @@ NO_WORK_TYPE_SENTENCE = "The job has no Work type, so the sheet to read is not k
 # A confirmed folder no longer in a tree listed whole: the rules find the job's budget again.
 FOLDER_GONE_SENTENCE = "The confirmed Dropbox folder is no longer in Estimating."
 
-# What View.look says of a folder, for a job of one Work type.
-LOOK_FOUND = "found"              # the newest workbook with a figure (and why newer ones gave none)
-LOOK_SKIPPED = "skipped"          # workbooks, none with a figure
-LOOK_NO_WORKBOOK = "no_workbook"  # no estimate workbook in it, or only the blank template
-LOOK_NO_WORK_TYPE = "no_work_type"  # the job has no Work type, so nothing is read
-LOOK_UNKNOWN = "unknown"          # not read yet (and now wanted)
+# What View.look says of a folder, for a job of one Work type. Only Look reads these; its callers
+# ask its properties.
+_LOOK_FOUND = "found"              # the newest workbook with a figure (and why newer gave none)
+_LOOK_SKIPPED = "skipped"          # workbooks, none with a figure
+_LOOK_NO_WORKBOOK = "no_workbook"  # no estimate workbook in it, or only the blank template
+_LOOK_NO_WORK_TYPE = "no_work_type"  # the job has no Work type, so nothing is read
+_LOOK_UNKNOWN = "unknown"          # not read yet (and now wanted)
 
 
-class Look(NamedTuple):
-    """What View.look says of a folder, for a job of one Work type: `state` (a LOOK_*), with
-      LOOK_FOUND         `estimate` (the newest workbook with a figure), and `skipped` (why the
+class Look:
+    """What View.look says of a folder, for a job of one Work type. Asked through its properties
+    (found, unknown, gives_no_figure, workbooks_skipped), with
+      found              `estimate` (the newest workbook with a figure), and `skipped` (why the
                          newest workbook gave none) when it is an older one;
-      LOOK_SKIPPED       `estimate` (the newest workbook) and `skipped` (why);
-      LOOK_NO_WORKBOOK   `skipped` (none in it, or only the blank template);
-      LOOK_NO_WORK_TYPE  `skipped`;
-      LOOK_UNKNOWN       nothing: not read yet, and now wanted."""
-    state: str
-    estimate: Optional[Dict[str, Any]] = None
-    skipped: Optional[str] = None
+      workbooks_skipped  `estimate` (the newest workbook) and `skipped` (why);
+      otherwise read     `skipped` (none in it, only the blank template, or no Work type);
+      unknown            nothing: not read yet, and now wanted."""
+
+    __slots__ = ("_state", "estimate", "skipped")
+
+    def __init__(self, state: str, estimate: Optional[Dict[str, Any]] = None,
+                 skipped: Optional[str] = None):
+        self._state, self.estimate, self.skipped = state, estimate, skipped
 
     @property
     def found(self) -> bool:
         """A workbook in the folder gave the figure."""
-        return self.state == LOOK_FOUND
+        return self._state == _LOOK_FOUND
 
     @property
     def unknown(self) -> bool:
         """Not read yet: Dropbox has not answered."""
-        return self.state == LOOK_UNKNOWN
+        return self._state == _LOOK_UNKNOWN
 
     @property
     def gives_no_figure(self) -> bool:
@@ -180,7 +187,7 @@ class Look(NamedTuple):
     @property
     def workbooks_skipped(self) -> bool:
         """Estimate workbooks in it, every one skipped (`estimate` is the newest)."""
-        return self.state == LOOK_SKIPPED
+        return self._state == _LOOK_SKIPPED
 
 
 # ─── a Dropbox folder as an estimate id ───────────────────────────────────────
@@ -416,7 +423,8 @@ def is_untouched_template(wb: Any) -> bool:
 
 
 def _priced_on(wb: Any, title: str) -> bool:
-    """Whether the job was priced on this sheet: its square or linear feet are filled in."""
+    """Whether this sheet's square or linear feet hold something: typed there, or (on "Seal
+    (+Jnts)") copied from "Seal" by formula. The module docstring says which sheet that picks."""
     feet = [a for f, a in job_cells().get(title, {}).items() if f in _QUANTITY_FIELDS]
     try:
         return _any_filled(wb[title], feet)
@@ -447,7 +455,8 @@ def read_figures(data: bytes) -> Dict[str, Dict[str, Any]]:
             if not mine:
                 out[wt] = {"hours": None, "skip": SKIP_NO_SHEET, "sheet": wt}
                 continue
-            # The sheets the job was priced on, else (none has its feet filled) every one.
+            # The sheets whose feet hold something, else (none does) every one; of those, the
+            # first in the workbook's order with a figure ("Seal" before "Seal (+Jnts)").
             priced = [t for t in mine if _priced_on(wb, t)] if len(mine) > 1 else mine
             first: Optional[Dict[str, Any]] = None
             for title in priced or mine:
@@ -565,36 +574,36 @@ class View:
         """The folder's estimate for a job of `work_type` (Look); when not read yet, now wanted."""
         wt = work_type_key(work_type)
         if wt is None:
-            return Look(LOOK_NO_WORK_TYPE, skipped=NO_WORK_TYPE_SENTENCE)
+            return Look(_LOOK_NO_WORK_TYPE, skipped=NO_WORK_TYPE_SENTENCE)
         want = Want(folder["id"], wt)
         listing = self._listings.get(folder["id"])
         if listing is None:
             self.wanted.add(want)
-            return Look(LOOK_UNKNOWN)
+            return Look(_LOOK_UNKNOWN)
         if self._now - listing["at"] >= FOLDER_TTL_S:
             self.wanted.add(want)
         files = listing["files"]
         if not files:
-            return Look(LOOK_NO_WORKBOOK,
+            return Look(_LOOK_NO_WORKBOOK,
                         skipped=NO_WORKBOOK_SENTENCE.format(folder=folder["label"]))
         skips: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []  # newest first
         for f in files[:MAX_WORKBOOKS]:
             figures = self._reads.get(_read_key(f))
             if figures is None:
                 self.wanted.add(want)
-                return Look(LOOK_UNKNOWN)
+                return Look(_LOOK_UNKNOWN)
             got = figures[wt]
             if got["hours"] is not None:
                 why = (_skip_sentence(*skips[0]) + USING_OLDER_SENTENCE.format(file=f["name"])
                        if skips else None)
-                return Look(LOOK_FOUND, self._estimate(folder, f, got["hours"]), why)
+                return Look(_LOOK_FOUND, self._estimate(folder, f, got["hours"]), why)
             skips.append((f, got))
         real = [(f, got) for f, got in skips if got["skip"] != SKIP_TEMPLATE]
         if not real:
-            return Look(LOOK_NO_WORKBOOK,
+            return Look(_LOOK_NO_WORKBOOK,
                         skipped=TEMPLATE_ONLY_SENTENCE.format(folder=folder["label"]))
         f, got = real[0]
-        return Look(LOOK_SKIPPED, self._estimate(folder, f, None), _skip_sentence(f, got))
+        return Look(_LOOK_SKIPPED, self._estimate(folder, f, None), _skip_sentence(f, got))
 
     def usable(self, folder: Dict[str, Any]) -> bool:
         """Whether any workbook read from the folder gave a figure, for any Work type: what a Yes
@@ -640,29 +649,31 @@ def _worth_reading(wants: Iterable[Want], now: float) -> Set[Want]:
     return {w for w in wants if not _backing_off(failed.get(w.folder_id), now)}
 
 
-def schedule(v: Optional[View], rematch: Optional[Callable[[View], Set[Want]]] = None) -> None:
+def schedule(v: Optional[View], rematch: Optional[Callable[[View], Set[Want]]] = None) -> bool:
     """Hand what `v` asked for to the background thread (started when none is running). `rematch`
     re-runs the rules on a newer View and says what that one wants; the thread runs it after each
-    read. Nothing is handed over while Dropbox cannot be reached (FAIL_BACKOFF_S)."""
+    read. Nothing is handed over while Dropbox cannot be reached (FAIL_BACKOFF_S), nor a read
+    waiting out its own failure. True when a read `v` asked for is now under way."""
     if v is None:
-        return
+        return False
     with _LOCK:
         if rematch is not None:
             _STATE["rematch"] = rematch
         now = _clock()
         if _backing_off(_STATE["client_failed_at"], now):
-            return
+            return False
         wanted = _worth_reading(v.wanted, now)
         if not (wanted or v.want_tree):
-            return
+            return False
         _STATE["wanted"] |= wanted
         _STATE["want_tree"] = _STATE["want_tree"] or v.want_tree
         t = _STATE["thread"]
         if t is not None and t.is_alive():
-            return
+            return True
         t = threading.Thread(target=_run, name="pva-dropbox", daemon=True)
         _STATE["thread"] = t
     t.start()
+    return True
 
 
 def _client() -> Optional[ReadOnlyDropbox]:
@@ -759,7 +770,8 @@ def _read_tree(client: ReadOnlyDropbox) -> bool:
         _STATE["tree"], _STATE["tree_at"], _STATE["tree_failed_at"] = folders, _clock(), None
         _STATE["tree_whole"] = not unlisted
         _STATE["tree_version"] = next(_TREE_VERSIONS)
-    log.info("pva dropbox: %d project folders listed, %d folders not", len(folders), unlisted)
+    log.info("pva dropbox: %d project folders listed; %d people's folders could not be listed",
+             len(folders), unlisted)
     return True
 
 

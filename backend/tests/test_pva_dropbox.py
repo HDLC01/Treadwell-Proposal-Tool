@@ -13,8 +13,9 @@ Kyle's template file directly. The claims that cost something when they are wron
     person's "*" folder or one without a date prefix, never in a "_" twin; the NEWEST estimate
     workbook in it is read, never a proposal, a takeoff or an Excel lock file;
   * the man-hours come from the job's own Work type's sheet (Epoxy F73, Polish F67, Seal F67 on
-    "Seal" or "Seal (+Jnts)", Gyp G72 on one of five), of Seal's and Gyp's the one the job's square
-    feet were typed on, never another's sample figure; a workbook without that cell, or with no
+    "Seal" or "Seal (+Jnts)", Gyp G72 on one of five): of Gyp's, the one the job's square feet were
+    typed on; of Seal's, "Seal" unless only "Seal (+Jnts)" holds the feet (it copies Seal's by
+    formula); never another sheet's sample figure; a workbook without that cell, or with no
     number in it, is skipped with a plain sentence, and the next newest is read, the newest's
     sentence still shown beside the figure;
   * the file name travels with the Budgeted hours; strong, unsure and confirmed behave as for an
@@ -30,7 +31,8 @@ Kyle's template file directly. The claims that cost something when they are wron
     restart too, before Dropbox is read again, and while part of the Estimating tree cannot be
     listed; one gone from Estimating is said to be;
   * a folder that can never be the job's is never read (by the picker either, until searched
-    for), nor more than a few folders a job;
+    for), nor more than a few folders a job; the picker says while the Dropbox reads it asked for
+    are under way (`pending`), so the page can ask again and show a folder once it is read;
     forty jobs against eight hundred folders are scored once per tree read; the cells read are
     the estimate page's;
   * no name, figure or file name reaches the log.
@@ -427,17 +429,18 @@ SHOP_NAME = (("Epoxy", "B1", "Sample Shop"),)
 
 @pytest.mark.parametrize("typed, hours", [
     (SEAL_DEFAULTS + SHOP_NAME + (("Seal (+Jnts)", "E18", 4200), ("Seal (+Jnts)", "F67", 52)), 52),
-    # Typed on "Seal": "Seal (+Jnts)" mirrors its square feet (='Seal'!E18), so both are priced,
-    # and the first in the workbook's order is read.
+    # Typed on "Seal": "Seal (+Jnts)" copies its square feet by formula (='Seal'!E18), so both
+    # hold feet, and "Seal", first in the workbook's order, is read.
     (SHOP_NAME + (("Seal", "E18", 4200), ("Seal", "F67", 36),
                   ("Seal (+Jnts)", "E18", 4200), ("Seal (+Jnts)", "F67", 52)), 36),
 ], ids=["job-on-the-joints-sheet", "job-on-the-seal-sheet"])
-def test_a_sealer_estimate_is_read_on_the_seal_sheet_the_job_was_priced_on(
+def test_a_sealer_estimate_is_read_on_seal_unless_only_the_joints_sheet_holds_the_feet(
         client, google, dbx, as_admin, typed, hours):  # noqa: F811
     """Kyle's template has two Sealer sheets of one layout, "Seal" and "Seal (+Jnts)", each with a
-    figure before any job is typed in: the man-hours are those of the sheet the job's square feet
-    were typed on, never the other's sample figure. Through the picker, which is asked with the
-    job's Work type (no calendar colour says Sealer)."""
+    figure before any job is typed in. "Seal (+Jnts)" copies Seal's square feet by formula, so a
+    job typed on "Seal" fills both and "Seal" is read; only when "Seal (+Jnts)" alone holds the
+    feet (typed over the formula) is it read, and never the other's sample figure. Through the
+    picker, which is asked with the job's Work type (no calendar colour says Sealer)."""
     dbx.file(KYLE + "/26.04.01 Sample Shop/$ estimate sheet - 5.7.xlsx", typed_template(*typed),
              day(4, 1))
     got = pick(client, {"name": "Example Depot", "work_type": "Sealer", "q": "shop"})
@@ -476,6 +479,31 @@ def test_the_picker_reads_no_folder_too_far_from_the_job_unless_searched_for(
     assert dbx.downloads() == 0
     got = pick(client, dict(params, q="shop"))
     assert [(e["name"], e["man_hours"]) for e in got] == [("Sample Shop", 30)]
+
+
+def test_the_picker_says_dropbox_reads_are_pending_until_the_searched_folder_is_read(
+        client, google, dbx, as_admin, monkeypatch):  # noqa: F811
+    """A search for a folder not read yet answers at once without it, and says Dropbox reads are
+    pending, so the page asks again (js/plan-vs-actual.js loadPick) rather than leave the admin
+    with nothing until they retype. Once the folder is read the same search lists it and says
+    nothing is pending; a search that matches no folder says nothing is pending."""
+    dbx.file(KYLE + "/26.04.01 Sample Shop/$ estimate sheet - Sample Shop.xlsx", epoxy(30), day(4, 1))
+    params = {"name": "Example Depot", "work_type": "Epoxy", "q": "shop"}
+    first = client.get(PICK, params=params).json()
+    assert first["estimates"] == [] and first["pending"] is True
+    answers = []
+    for _ in range(5):
+        assert pva_dropbox.wait_idle(10)
+        answers.append(client.get(PICK, params=params).json())
+        if not answers[-1]["pending"]:
+            break
+    assert [a["pending"] for a in answers[:-1]] == [True] * (len(answers) - 1)
+    assert answers[-1]["pending"] is False
+    assert [(e["name"], e["man_hours"]) for e in answers[-1]["estimates"]] == [("Sample Shop", 30)]
+    nowhere = client.get(PICK, params=dict(params, q="no such folder")).json()
+    assert (nowhere["estimates"], nowhere["pending"]) == ([], False)
+    monkeypatch.setattr(pva_dropbox, "configured", lambda: False)
+    assert client.get(PICK, params=params).json()["pending"] is False, "no Dropbox, nothing to wait"
 
 
 # ── the tool first, Dropbox only read, cheap, and never in the way ────────────
@@ -672,12 +700,15 @@ def pick(client, params):  # noqa: F811
 
 
 def settled(client, params):  # noqa: F811
-    """The picker's list once every Dropbox read it asked for, and the ones they lead to, are
-    done."""
-    for _ in range(3):
-        got = client.get(PICK, params=params).json()["estimates"]
+    """The picker's list once it says no Dropbox read is pending: a search can take a few rounds
+    (the tree, then the folder, then its workbook), each asked for by the answer before. Bounded,
+    so a picker that never settles fails the test."""
+    for _ in range(6):
+        body = client.get(PICK, params=params).json()
+        if not body["pending"]:
+            return body["estimates"]
         assert pva_dropbox.wait_idle(10)
-    return got
+    raise AssertionError("the picker still says Dropbox reads are pending")
 
 
 def test_a_confirmed_dropbox_folder_wins_even_before_dropbox_is_read_after_a_restart(

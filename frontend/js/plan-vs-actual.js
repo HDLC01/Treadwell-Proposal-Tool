@@ -112,6 +112,10 @@
   let EST_MSG = "";                    // the estimate box's last word: saving, saved, or why not
   let SAVING = false;
   let PICK_SEQ = 0;                    // only the latest picker search is shown
+  // While the server says Dropbox reads for the picker's search are pending (#879), the same
+  // search is asked again after each of these waits; a new search, or closing the picker, stops it.
+  const PICK_RETRY_MS = [1000, 2000, 3000, 4000];
+  let PICK_RETRY = 0;                  // the timer of the next ask
 
   // ── tabs ──────────────────────────────────────────────────────────
   function showTab(id, focus) {
@@ -862,9 +866,12 @@
   }
 
   /** The picker's list for its search, closest to the job's name first. Only the latest search
-   *  is shown when several are on their way. */
-  async function loadPick() {
+   *  is shown when several are on their way. While the server says Dropbox is still being read
+   *  for it, the same search is asked again (`tries` made so far), at most PICK_RETRY_MS.length
+   *  times, so a folder read meanwhile shows without retyping. */
+  async function loadPick(tries) {
     if (!PICK) return;
+    const done = typeof tries === "number" ? tries : 0;
     const seq = ++PICK_SEQ;
     const want = PICK;
     // The job's Work type says which sheet a Dropbox estimate workbook is read on (#879).
@@ -872,12 +879,16 @@
       + "&work_type=" + encodeURIComponent(want.work_type || "");
     let list = [];
     let msg = "";
+    let again = false;
     try {
       const r = await api("/api/project-analytics/estimates" + qs);
       const body = await r.json().catch(() => null);
       if (r.ok && body && Array.isArray(body.estimates)) {
         list = body.estimates.filter((e) => e && typeof e === "object");
-        msg = list.length ? "" : "No estimate matches.";
+        again = body.pending === true && done < PICK_RETRY_MS.length;
+        msg = again ? "Looking in Dropbox…"
+          : body.pending === true ? "Dropbox is still being read. Search again in a minute."
+            : list.length ? "" : "No estimate matches.";
       } else {
         msg = body && typeof body.detail === "string" ? body.detail
           : "Couldn't load the estimates just now.";
@@ -888,6 +899,10 @@
     if (seq !== PICK_SEQ || PICK !== want) return;
     PICK = Object.assign({}, want, { list: list, msg: msg });
     paint();
+    if (again) {
+      clearTimeout(PICK_RETRY);
+      PICK_RETRY = setTimeout(() => loadPick(done + 1), PICK_RETRY_MS[done]);
+    }
   }
 
   /** "Pick another", "Pick one" or "Change": open the picker for the job in the detail. */
@@ -895,6 +910,7 @@
     const p = DETAIL && rowByKey(DETAIL.key);
     if (!p) return;
     const box = P.estimateBox(p, true);
+    clearTimeout(PICK_RETRY);
     PICK = { row: p.key, key: box.key, name: String(p.name || ""),
       work_type: String(p.work_type || ""), q: "", list: [], msg: "Loading estimates…" };
     EST_MSG = "";
@@ -906,6 +922,7 @@
 
   function closePick() {
     if (!PICK) return;
+    clearTimeout(PICK_RETRY);
     PICK = null;
     paint();
     const first = $("pd-est-actions").querySelector("[data-est-act]");
@@ -1031,6 +1048,7 @@
   $("pd-est-q").addEventListener("input", (e) => {
     if (!PICK) return;
     PICK = Object.assign({}, PICK, { q: String(e.target.value || "").slice(0, 200) });
+    clearTimeout(PICK_RETRY);
     clearTimeout(PICK_TIMER);
     PICK_TIMER = setTimeout(loadPick, 250);
   });

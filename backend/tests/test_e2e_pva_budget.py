@@ -27,7 +27,10 @@ What it proves:
   * a budget read from a Dropbox estimate workbook (#879) shows the workbook's file name next to the
     Budgeted hours, in the list and in the detail, and a skipped workbook's plain sentence; a Dropbox
     workbook in the picker shows its file name, and the picker asks for the job's Work type (the
-    sheet the workbook is read on); long file names never scroll a phone sideways.
+    sheet the workbook is read on); long file names never scroll a phone sideways;
+  * a search for a Dropbox folder not read yet shows it once it is read, without retyping: while
+    the server says reads are pending the page asks again a few times, and stops when the picker
+    closes or after its last try.
 
 PUBLIC REPO: every job, estimate and person below is made up.
 """
@@ -118,6 +121,8 @@ class FakeApi:
         self.deletes = []           # the key of every budget-link DELETE
         self.refuse = None          # a sentence: answer every budget-link POST 503 with it
         self.puts = []              # the body of every settings PUT (the hours a day, #878)
+        self.pending = 0            # this many picker answers say Dropbox is still being read,
+                                    # and leave its workbooks out
 
     def handle(self, route):
         req = route.request
@@ -129,8 +134,13 @@ class FakeApi:
             words = (qs.get("q") or "").strip().lower()
             got = [e for e in self.options if not words or words in e["name"].lower()
                    or words in e["job_number"].lower()]
+            waiting = self.pending > 0
+            if waiting:
+                self.pending -= 1
+                got = [e for e in got if e.get("source") != "dropbox"]
             return route.fulfill(status=200, content_type="application/json",
-                                 body=json.dumps({"ok": True, "estimates": got}))
+                                 body=json.dumps({"ok": True, "estimates": got,
+                                                  "pending": waiting}))
         if url.path == "/api/project-analytics/budget-link" and req.method == "POST":
             body = json.loads(req.post_data or "{}")
             self.posts.append(body)
@@ -401,6 +411,51 @@ def test_the_picker_shows_a_dropbox_workbooks_file_name_and_asks_for_the_work_ty
     pg.wait_for_function("document.getElementById('pd-est-line').textContent"
                          " === 'Confirmed by an admin'")
     assert fake.posts == [{"key": "job:26.503", "draft_id": "dropbox:id:yard"}]
+    assert p.errors == []
+
+
+def test_a_dropbox_folder_searched_for_shows_once_it_is_read_without_retyping(open_as):
+    """The first answers to a search say Dropbox is still being read and leave its folder out; the
+    page asks again by itself and lists the folder when the server has it."""
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    fake.options = OPTIONS + [DROPBOX_OPTION]
+    open_detail(pg, "job:26.503")
+    pg.click('#pd-est-actions [data-est-act="pick"]')
+    pg.wait_for_selector("#pd-est-options [data-est-use]")
+    fake.pending = 2
+    pg.fill("#pd-est-q", "yard")
+    pg.wait_for_function("document.getElementById('pd-est-pmsg').textContent"
+                         " === 'Looking in Dropbox\u2026'")
+    pg.wait_for_selector('#pd-est-options [data-est-use="dropbox:id:yard"]', timeout=15000)
+    assert fake.searches[1:] == [("Example Hall", "yard")] * 3, "asked again, never retyped"
+    assert pg.inner_text("#pd-est-pmsg") == ""
+    assert p.errors == []
+
+
+def test_the_picker_stops_asking_again_when_closed_and_after_its_last_try(open_as):
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    fake.options = OPTIONS + [DROPBOX_OPTION]
+    fake.pending = 1000
+    open_detail(pg, "job:26.503")
+    pg.click('#pd-est-actions [data-est-act="pick"]')
+    pg.wait_for_function("document.getElementById('pd-est-pmsg').textContent"
+                         " === 'Looking in Dropbox\u2026'")
+    pg.click("#pd-est-cancel")
+    asked = len(fake.searches)
+    pg.wait_for_timeout(2500)
+    assert len(fake.searches) == asked, "a closed picker asks nothing more"
+    pg.click('#pd-est-actions [data-est-act="pick"]')
+    pg.fill("#pd-est-q", "yard")
+    pg.wait_for_function("document.getElementById('pd-est-pmsg').textContent.indexOf("
+                         "'still being read') >= 0", timeout=20000)
+    yard = fake.searches.count(("Example Hall", "yard"))
+    assert 2 <= yard <= 6, "asked again a few times, then stopped"
+    pg.wait_for_timeout(2500)
+    assert fake.searches.count(("Example Hall", "yard")) == yard
+    assert pg.inner_text("#pd-est-pmsg") == ("Dropbox is still being read. Search again in a"
+                                             " minute.")
     assert p.errors == []
 
 

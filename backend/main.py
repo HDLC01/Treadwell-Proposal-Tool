@@ -1094,7 +1094,8 @@ def api_project_analytics_refresh() -> Dict[str, Any]:
 # name (backend/pva_budget.py), else in the job's Dropbox estimate workbook (#879,
 # backend/pva_dropbox.py: only ever read). An admin confirms a suggested estimate, or picks another,
 # and that link is kept and wins from then on. Both routes are admin-only; a failure is a plain
-# sentence. The picker's `work_type` (the job's) says which sheet a Dropbox workbook is read on.
+# sentence. The picker's `work_type` (the job's) says which sheet a Dropbox workbook is read on, and
+# its `pending` says Dropbox reads for the search are under way, so the page asks again.
 class BudgetLinkIn(BaseModel):
     key: str = ""
     draft_id: str = ""
@@ -1105,7 +1106,8 @@ def api_project_analytics_estimates(request: Request, name: str = "", q: str = "
                                     work_type: str = "") -> Dict[str, Any]:
     _require_admin(request)
     try:
-        return {"ok": True, "estimates": pva_budget.picker(name, q, work_type)}
+        got = pva_budget.picker(name, q, work_type)
+        return {"ok": True, "estimates": got.estimates, "pending": got.pending}
     except pva_budget.BudgetError as exc:
         raise HTTPException(exc.status, exc.message)
 

@@ -291,10 +291,11 @@ def _find(row: Dict[str, Any], estimates: List[Dict[str, Any]], links: Dict[str,
         return _Found(confirmed, bool(folder_ids))
     found = _find_unconfirmed(row, key, estimates, links, taken, dropbox, claims)
     if folder_ids:
-        # _find_confirmed passed the link over: its folders are gone from Estimating. Said.
+        # _find_confirmed passed the link over: its folders are gone from Estimating. Said, on a
+        # copy of the budget the rules below gave (they build it in a dozen places).
         b = found.budget
-        b["skipped"] = " ".join(s for s in (pva_dropbox.FOLDER_GONE_SENTENCE, b.get("skipped"))
-                                if s)
+        gone = " ".join(s for s in (pva_dropbox.FOLDER_GONE_SENTENCE, b.get("skipped")) if s)
+        return found._replace(budget=dict(b, skipped=gone))
     return found
 
 
@@ -728,7 +729,15 @@ def _save_link(key: str, link: Optional[Dict[str, Any]]) -> None:
         _forget_estimates()
 
 
-def picker(name: Any, q: Any = "", work_type: Any = "") -> List[Dict[str, Any]]:
+class Picked(NamedTuple):
+    """The picker's answer: `estimates`, closest first, and `pending`, whether Dropbox reads this
+    search asked for are under way (the tree, or a folder it lists, not read yet), so the page asks
+    again shortly and shows the folder once it is read (js/plan-vs-actual.js loadPick)."""
+    estimates: List[Dict[str, Any]]
+    pending: bool
+
+
+def picker(name: Any, q: Any = "", work_type: Any = "") -> Picked:
     """The picker's list (candidates) from the estimates in the tool and, for a job of a known
     `work_type`, the Dropbox workbooks already read (dropbox_candidates), closest first. Raises
     BudgetError 503 when the estimates in the tool cannot be read."""
@@ -739,25 +748,30 @@ def picker(name: Any, q: Any = "", work_type: Any = "") -> List[Dict[str, Any]]:
         raise BudgetError(503, NOT_READ_MESSAGE)
     name, q, work_type = str(name or "")[:200], str(q or "")[:200], str(work_type or "")[:40]
     out = candidates(name, estimates, q)
+    pending = False
     v = _dropbox_view()
     if v is not None and pva_dropbox.work_type_key(work_type):
+        waiting = False
         try:
-            out += dropbox_candidates(name, v, q, work_type)
+            offered, waiting = dropbox_candidates(name, v, q, work_type)
+            out += offered
         except Exception as exc:  # noqa: BLE001 - the tool's estimates still show
             log.warning("pva budget: Dropbox not offered in the picker (%s)", type(exc).__name__)
-        _schedule(v)
+        # Pending only when what is missing is being read: never while Dropbox is down.
+        pending = _schedule(v) and waiting
         out.sort(key=lambda e: e["score"], reverse=True)
-    return out[:PICKER_LIMIT]
+    return Picked(out[:PICKER_LIMIT], pending)
 
 
 def dropbox_candidates(name: Any, dropbox: "pva_dropbox.View", q: Any = "",
-                       work_type: Any = "") -> List[Dict[str, Any]]:
+                       work_type: Any = "") -> Tuple[List[Dict[str, Any]], bool]:
     """The PICKER_DROPBOX Dropbox folders closest to `name`, as the picker lists estimates, each
     with its newest workbook's file name and man-hours for `work_type`; a folder not read yet is
     asked for and left out until it is. With no search, only folders close enough to be suggested
     (SUGGEST_SCORE) are looked into, as the rules do, so opening the picker never downloads a
     workbook of a folder that cannot be the job's; with a search `q`, those whose name contains
-    it, however far: the admin named them."""
+    it, however far: the admin named them. Also says whether anything was left out for not being
+    read yet (the tree itself, or one of those folders)."""
     words = str(q or "").strip().lower()
     if words:
         dropbox.note_tree_used()
@@ -766,19 +780,23 @@ def dropbox_candidates(name: Any, dropbox: "pva_dropbox.View", q: Any = "",
     else:
         closest = _folders_ranked(name, dropbox)
     out = []
+    waiting = dropbox.folders is None
     for f in closest[:PICKER_DROPBOX]:
         answer = dropbox.look(dropbox.by_id[f["id"]], work_type)
         if answer.found:
             out.append(dict(_public(answer.estimate), score=f["_score"]))
-    return out
+        waiting = waiting or answer.unknown
+    return out, waiting
 
 
-def _schedule(v: "pva_dropbox.View", rematch: Any = None) -> None:
-    """Hand what `v` still wants to Dropbox's background read. Never raises."""
+def _schedule(v: "pva_dropbox.View", rematch: Any = None) -> bool:
+    """Hand what `v` still wants to Dropbox's background read; True when a read it asked for is
+    under way. Never raises."""
     try:
-        pva_dropbox.schedule(v, rematch)
+        return pva_dropbox.schedule(v, rematch)
     except Exception as exc:  # noqa: BLE001 - the answer already stands without it
         log.warning("pva budget: the Dropbox read not started (%s)", type(exc).__name__)
+        return False
 
 
 def _dropbox_view() -> Optional["pva_dropbox.View"]:
