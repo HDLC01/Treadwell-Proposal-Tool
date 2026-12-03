@@ -831,10 +831,25 @@
   line-height: 1.4; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .wk-p-flag { display: block; margin-top: 2px; }
 .bd-app .wk-p-acts { grid-area: acts; display: flex; align-items: center; gap: 4px; }
+/* the trash icon at the end of a person's line (#904): quiet until pointed at, red then, as on Contacts.
+   Its own last column after Call and More, 36px on every line that has actions (.has-del; an empty
+   .wk-p-del-gap where the viewer may not delete that person, .no-del), so the icons line up down the
+   row. On a phone it sits under More, at the line's right edge, so the name keeps its room. */
+.bd-app .wk-person.has-del { grid-template-columns: 32px 32px minmax(0, 1fr) minmax(0, 1.2fr) auto 36px;
+  grid-template-areas: "star av who facts acts del"; }
+.bd-app .wk-p-del, .bd-app .wk-p-del-gap { grid-area: del; }
+.bd-app .wk-p-del-gap { width: 36px; }
+.bd-app .wk-p-del { flex: none; color: var(--bd-ink-2); }
+.bd-app .wk-p-del:hover, .bd-app .wk-p-del:focus-visible { background: var(--bd-danger-bg); color: var(--bd-danger); }
 @media (max-width: 767px) {
   .bd-app .wk-co-body { padding: 4px 12px 12px; }
   .bd-app .wk-person { grid-template-columns: 32px 32px minmax(0, 1fr) auto;
     grid-template-areas: "star av who acts" "star av facts facts"; align-items: start; }
+  .bd-app .wk-person.has-del { grid-template-columns: 32px 32px minmax(0, 1fr) auto;
+    grid-template-areas: "star av who acts" "star av facts del"; }
+  .bd-app .wk-person.has-del.no-del { grid-template-areas: "star av who acts" "star av facts facts"; }
+  .bd-app .wk-p-del-gap { display: none; }
+  .bd-app .wk-p-del { justify-self: end; }
   .bd-app .wk-co-toggle { gap: 10px; }
   .bd-app .wk-co-toggle > .bd-co-ico { width: 32px; height: 32px; }
   .bd-app .wk-who > .bd-star, .bd-app .wk-who > .wk-star-gap { margin-top: 0; }
@@ -909,6 +924,7 @@
   .bd-app .wk-co-head { grid-template-columns: minmax(0, 460px) minmax(0, 1fr) 180px 44px 44px; }
   .bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 460px) minmax(0, 1fr) 180px minmax(104px, auto); }
   .bd-app .wk-person { grid-template-columns: 32px 32px minmax(0, 380px) minmax(0, 1fr) auto; }
+  .bd-app .wk-person.has-del { grid-template-columns: 32px 32px minmax(0, 380px) minmax(0, 1fr) auto 36px; }
 }
 
 /* done and taken off */
@@ -1176,9 +1192,10 @@
    ending 15px from the card's edge, with a 40px call button and 12px gaps) can line their Status and
    Last live talk cells up under the Owner and Last live talk headings. Measured from the card's right
    edge: the headings and the account row end 49px in (1px border, 8px padding, the 36px "more" button
-   and its 4px gap), then the 18px chevron and a 14px gap; the contact row ends 15px in, then the 40px
-   call button and a 12px gap. So the row's last column is 14px wider than the heading's, and its status
-   column is 2px wider than Owner (a 12px gap against 14px). */
+   and its 4px gap), then the 18px chevron and a 14px gap; the contact row ends 15px in, then the trash
+   column (--ct-w-del, 36px), a 12px gap, the 40px call button and a 12px gap. So the row's Last live
+   talk column is (14 - 36 - 12 =) 34px narrower than the heading's, and its status column is 2px wider
+   than Owner (a 12px gap against 14px). */
 @media (min-width: 1440px) {
   .bd-app #ct-list { --ct-w-people: max(96px, 8vw); --ct-w-owner: max(200px, 16vw); --ct-w-last: max(112px, 11vw); }
   .bd-app .ct-colhead, .bd-app .ct-acct-toggle {
@@ -1187,12 +1204,20 @@
 }
 
 .bd-app .ct-people { padding: 4px 14px 4px calc(var(--ct-lead) + 51px); background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
-.bd-app .ct-person { display: grid; grid-template-columns: minmax(0, 1.4fr) 116px minmax(0, 1.3fr) minmax(0, 1fr) 96px 40px; gap: 12px;
+/* A person's row ends with Call, then the trash (#853) in a column of its own, the same width on every row
+   (an empty cell where the viewer may not delete that person), so the trash icons line up down the list. */
+.bd-app #ct-list { --ct-w-del: 36px; }
+@media (max-width: 767px) {
+  .bd-app #ct-list { --ct-w-del: var(--bd-hit); }
+}
+.bd-app .ct-person { display: grid;
+  grid-template-columns: minmax(0, 1.4fr) 116px minmax(0, 1.3fr) minmax(0, 1fr) 96px 40px var(--ct-w-del); gap: 12px;
   align-items: center; padding: 9px 0; font-size: 13px; }
 /* 1440 and up: Status and Last live talk sit under their headings (the widths are worked out above) */
 @media (min-width: 1440px) {
   .bd-app .ct-person {
-    grid-template-columns: minmax(0, 1.4fr) 116px minmax(0, 1.3fr) calc(var(--ct-w-owner) + 2px) calc(var(--ct-w-last) + 14px) 40px; }
+    grid-template-columns: minmax(0, 1.4fr) 116px minmax(0, 1.3fr) calc(var(--ct-w-owner) + 2px)
+      calc(var(--ct-w-last) + 2px - var(--ct-w-del)) 40px var(--ct-w-del); }
 }
 .bd-app .ct-person + .ct-person { border-top: 1px dashed var(--bd-line); }
 .bd-app .ct-person.is-match { margin: 0 -10px; padding: 9px 10px; border-radius: var(--bd-r); background: var(--bd-warn-bg); }
@@ -1203,7 +1228,8 @@
   min-height: 32px; margin-right: -4px; }
 .bd-app .ct-p-who .who { min-width: 0; }
 .bd-app .ct-p-name { font-weight: 600; overflow-wrap: anywhere; }
-/* the trash icon beside a person's name (#853): quiet until pointed at, red then */
+/* the trash icon at the end of a person's row (#853): quiet until pointed at, red then */
+.bd-app .ct-p-trash { display: flex; min-width: 0; }
 .bd-app .ct-p-del { flex: none; color: var(--bd-ink-2); }
 .bd-app .ct-p-del:hover, .bd-app .ct-p-del:focus-visible { background: var(--bd-danger-bg); color: var(--bd-danger); }
 .bd-app .ct-p-sub-phone { display: none; }
@@ -1237,10 +1263,11 @@
   .bd-app .ct-phone-only { display: inline; }
   .bd-app .ct-more, .bd-app .ct-more-gap { width: var(--bd-hit); }
   .bd-app .ct-people, .bd-app .ct-people-foot { padding-left: 12px; padding-right: 12px; }
-  .bd-app .ct-person { grid-template-columns: minmax(0, 1fr) var(--bd-hit); row-gap: 4px; }
+  .bd-app .ct-person { grid-template-columns: minmax(0, 1fr) var(--bd-hit) var(--ct-w-del); row-gap: 4px; }
   .bd-app .ct-p-phone, .bd-app .ct-p-email, .bd-app .ct-p-last { display: none; }
   .bd-app .ct-p-status { grid-column: 1; grid-row: 2; }
   .bd-app .ct-p-call { grid-column: 2; grid-row: 1 / span 2; }
+  .bd-app .ct-p-trash { grid-column: 3; grid-row: 1 / span 2; }
   .bd-app .ct-p-sub-phone { display: block; }
   /* #ct-list: the star's own width rule comes later in this file */
   .bd-app #ct-list .ct-acct-head .bd-star.is-static, .bd-app #ct-list .ct-star-gap { width: var(--bd-hit); }

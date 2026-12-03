@@ -354,14 +354,6 @@ def _validate_cadence(body: dict, row, fields: dict) -> None:
         fields["cadence_override_until"] = PICK_FUTURE_DAY
 
 
-def _day_words(d, year: bool = False) -> str:
-    """A date for an event line, no zero padding: "Sat, Jan 31", or with `year` "Nov 4, 2026" (the
-    delete's audit line, which outlives the year, so it names the year instead of the weekday)."""
-    d = bizdate.parse_date(d)
-    month_day = d.strftime("%b ") + str(d.day)
-    return month_day + d.strftime(", %Y") if year else d.strftime("%a, ") + month_day
-
-
 def _validate_patch(body: dict, user: dict, row=None) -> dict:
     fields = {}
     if "name" in body and (not isinstance(body["name"], str) or not body["name"].strip()):
@@ -463,7 +455,7 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
                     detail = "Back to the BD cadence, " + CADENCE_PHRASE.get(global_word, "every quarter")
                 else:
                     was = CADENCE_PHRASE.get(row.get("cadence") or global_word, "every quarter")
-                    detail = "%s to %s until %s" % (was[0].upper() + was[1:], CADENCE_PHRASE[word], _day_words(day))
+                    detail = "%s to %s until %s" % (was[0].upper() + was[1:], CADENCE_PHRASE[word], bizdate.day_words(day))
                 log_event(conn, "frequency_changed", actor=user, contact_id=cid, detail=detail,
                           data={"from": {"cadence_override": old[0], "cadence_override_until": bizdate.iso_date(old[1])},
                                 "to": {"cadence_override": word, "cadence_override_until": bizdate.iso_date(day)}})
@@ -636,7 +628,7 @@ def delete_contact(id: str, user: dict = Depends(auth.require_role("salesperson"
         unused_intent_ids = erase_contact(conn, cid)
         log_event(conn, CONTACT_DELETED_KIND, actor=user, contact_id=None,
                   detail="%s deleted %s (%s) on %s" % (user.get("name") or "Someone", row["name"],
-                                                       row["company_name"], _day_words(today, year=True)),
+                                                       row["company_name"], bizdate.day_words(today, year=True)),
                   data={"contact_id": cid, "company_id": row["company_id"], "call_intents": unused_intent_ids})
     # Their Record a Call audio (#884) goes too, once the erase has committed.
     recordings.remove(audio)

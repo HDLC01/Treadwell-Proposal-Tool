@@ -837,7 +837,7 @@ BD route serves that path with another method.
   "user": { "id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": true, "last_seen_at": "2026-11-04T08:12:00-06:00" },
   "can": { "send": true, "analytics": false, "admin": false, "admin_area": false, "import": true, "run_batch": false, "week": true, "pick_owner": false,
            "add_contact": true, "edit_contact": true, "clear_duplicate": false, "cadence": true, "manage_entries": false,
-           "manage_admins": false, "move_company": true, "merge_companies": false, "delete_contact": true, "star_account": true },
+           "manage_admins": false, "move_company": true, "merge_companies": false, "delete_contact": true, "star_account": true, "delete_company": true },
   "today": "2026-11-04",
   "timezone": "America/Chicago"
 }
@@ -845,13 +845,13 @@ BD route serves that path with another method.
 
 `can` per BD role:
 
-| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies | delete_contact | star_account |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | | yes | yes |
-| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes | | |
-| manager | | yes | | | | | yes | yes | | | | yes | | | yes | | | |
-| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes | yes | yes |
-| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies | delete_contact | star_account | delete_company |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | | yes | yes | yes |
+| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes | | | |
+| manager | | yes | | | | | yes | yes | | | | yes | | | yes | | | | |
+| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes | yes | yes | yes |
+| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 
 `pick_owner`: may look at any salesperson's week (`GET /api/bd/week?owner=`); This Week shows the
 "Whose week?" picker. A salesperson sees only their own week. This Week and the contact page show
@@ -915,6 +915,16 @@ BD's chips and sorts for them, with no "Last connection" sort) and one more
   `owner` (`BD.mayStarPerson`: owning the account is not enough); anyone else sees a plain star on a
   starred person. The person star sits left of the person's avatar and name, as the account's star sits
   left of the account's icon and name.
+
+This Week (#904) reads `delete_contact` and one more, with the same owner rules as the routes:
+
+- `delete_contact`: the trash icon beside each person on an opened row (and under Next up's "Also at"),
+  exactly as on the Contacts page (`BD.mayDeleteContact`: a BD admin, or the person's `owner`).
+- `delete_company`: `DELETE /api/bd/contacts/accounts/{id}` (#904: salesperson and admins). A row's
+  "..." menu (and Next up's) ends with **Delete <account>...**, in red, for a person with this key who
+  is a BD admin or the row's `account_owner` (`BD.mayDeleteCompany`), so it is there exactly when the
+  route would delete (tests/test_bd_company_delete.py checks it against the route, person by person). On
+  a phone, where a row has no "..." button, an opened row's foot carries the same button.
 
 Since 2026-12-02 (Hanz) the Contacts page reads neither `clear_duplicate` nor `merge_companies`.
 
@@ -1451,6 +1461,62 @@ star changes nothing and logs nothing. Nothing on any list changes: this week's 
 
 ```json
 { "ok": true, "company": { "id": 16, "name": "Bluestem Logistics" }, "starred": false, "owner": { "id": 1, "name": "Avery Quill" }, "stars": 0 }
+```
+
+#### `GET /api/bd/contacts/accounts/{id}/people` (salesperson; the delete's door)
+
+Whom deleting the account would take (#904), for the dialog to name: everyone at the account and at
+any account merged into it, archived and maintenance people too, whoever owns them, by name (then id),
+and those merged-away accounts (`merged`, by id; they go too). `check` is 32 hex digits made from the
+accounts' and the people's ids: the delete must carry it back. An unknown company is 404 `"That
+company does not exist."`.
+
+```json
+{ "ok": true, "company": { "id": 11, "name": "Prairie Ridge Builders, Inc." }, "merged": [],
+  "people": [{ "id": 33, "name": "D. Whitlow" }, { "id": 22, "name": "Rory Sandell" }],
+  "check": "3f1c0d9e8b7a65430f1e2d3c4b5a6978" }
+```
+
+#### `DELETE /api/bd/contacts/accounts/{id}` (salesperson; only the account's owner, or an admin)
+
+**Delete for good**, a whole account (#904, GLOSSARY.md): the account and everyone at it go, in one
+transaction. Each person goes exactly as `DELETE /api/bd/contacts/{id}` erases a contact (#853: their
+logged calls and notes, call transcripts, suggestions, tasks on any week's list, call intents, drafts
+and timeline; a possible-duplicate flag on someone else that points at them is cleared). With them go
+any account merged into this one (it has held nobody since the merge; the dialog names it), the
+account's kept "not a duplicate" pairs and the audit rows with no contact that name only these
+accounts by id (`data.company_id` and `data.into`: its merges and their Undo, moves, stars and start
+weeks). A row that also names an account still there (a merge with it, undone) stays, as do the audit
+lines of earlier deletes. The row leaves every list, This Week included, at once. Their Record a Call audio files are
+removed once it has committed (#884). One account at a time: there is no route that deletes in bulk or
+takes a list.
+
+The query carries `people`, how many people the page's dialog named, and `check`, the `check` of
+the `GET .../people` it named them from: each once, else 400 `{"people": "Say how many people the
+dialog named."}` and/or `{"check": "Ask who is at the account before you delete it."}`. When anyone
+has been added, taken off or swapped for someone else since (the count may be the same), it is 409
+`"Someone was added to or taken off this account since you looked. Look again before you delete it."`
+and nothing changes.
+
+Locks, in the order the other writers take them: the account and the accounts merged into it, in id
+order (as merge and Undo do), then the lists the people may be on (as `DELETE /api/bd/contacts/{id}`
+does first), then the people.
+
+Who: the account's owner (the WeekRow's and the Account's `account_owner`, the owner its Contacts row
+names) or a BD admin, whoever owns its people; any other salesperson is 403 `"You can delete only your
+own accounts."`, the assistant and the manager 403 at the door. An account nobody owns is the admins'.
+Unknown, or deleted already: 404 `"That company does not exist."`. Merged into another: 409 `"This
+account is already merged into another."`.
+
+One audit row, kind `company_deleted`, no contact: detail `"<who> deleted <account> and <N person|people>
+on <Mon D, YYYY>"` (`"<who> deleted <account> on <Mon D, YYYY>"` when nobody was there; like #853's
+line it names who and the account, never a person) and data `{ "company_id", "contacts": [ids],
+"merged": [ids], "call_intents": [ids] }`, ids only. A recording
+uploaded later for one of those unused Call clicks is dropped (`POST /api/bd/recorder/calls` answers
+`result` `ignored`).
+
+```json
+{ "ok": true, "deleted": 11, "people": 2 }
 ```
 
 ### Likely duplicate BD accounts (#811)

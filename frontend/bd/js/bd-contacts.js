@@ -62,7 +62,8 @@
  * /api/bd/contacts/{id}/star) or takes it off (DELETE). One per company: starring someone else there
  * moves it, on both tabs at once, and the toast says from whom. Focus stays on the star.
  *
- * DELETE FOR GOOD (#853). A trash icon beside a person's name in an opened account, for the person who
+ * DELETE FOR GOOD (#853). A trash icon at the end of a person's row (its own last column, after Call, so
+ * the icons line up down the list) in an opened account, for the person who
  * owns them and for the admins (BD.mayDeleteContact). It asks first (BD.confirmDeleteContact: "Delete
  * <name> for good? Their calls, notes and call transcripts are erased too. This can't be undone.",
  * Delete for good / Cancel); Cancel changes nothing. Delete takes the person off the row at once, then
@@ -77,7 +78,7 @@
  *   move_company    the "..." menu (Q5: never the assistant)
  *   week without pick_owner (a salesperson, working their own list): BD's chips and sorts for them,
  *                   All and Mine and no "Last connection" sort (BD's "no overdue pile" rule)
- *   delete_contact  the trash icon beside a person's name: an admin's on everyone, anyone else's only on
+ *   delete_contact  the trash icon at the end of a person's row: an admin's on everyone, anyone else's only on
  *                   the people they own (BD.mayDeleteContact, the route's own rule)
  *
  * Routes (docs/bd/api-contract.md): GET /api/bd/contacts/accounts (both tabs, paged at 500),
@@ -556,16 +557,19 @@
       '<span class="who"><a class="who-name ct-p-name" href="' + esc(href) + '">' + esc(p.name) + "</a>" +
       (match ? '<span class="sr-only"> (matches your search)</span>' : "") +
       (p.title ? '<span class="who-sub">' + esc(p.title) + "</span>" : "") +
-      '<span class="who-sub ct-p-sub-phone">' + (phone ? esc(phone) : "No phone") + "</span></span>" +
-      (BD.mayDeleteContact(S.can, S.me, p) ? '<button type="button" class="btn btn-icon btn-sm ct-p-del" id="ct-del-' + tab + "-" + esc(p.id) +
-        '" data-act="delete-person" aria-label="Delete ' + esc(p.name) + ' for good" title="Delete for good">' +
-        ico("trash", 16) + "</button>" : "") + "</div>" +
+      '<span class="who-sub ct-p-sub-phone">' + (phone ? esc(phone) : "No phone") + "</span></span></div>" +
       '<div class="ct-p-phone">' + (tel ? '<a href="' + esc(tel) + '">' + esc(phone) + "</a>" : '<span class="ct-none">No phone</span>') + "</div>" +
       '<div class="ct-p-email">' + (mail ? '<a href="' + esc(mail) + '" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" : '<span class="ct-none">No email</span>') + "</div>" +
       '<div class="ct-p-status">' + BD.statusPill(p) + cadPill(p) + "</div>" +
       '<div class="ct-p-last">' + (p.last_connection_at ? esc(BD.fmtBizDate(p.last_connection_at)) : '<span class="ct-none">Never</span>') + "</div>" +
       '<div class="ct-p-call">' + (tel ? '<a class="btn-call" href="' + esc(tel) + '" aria-label="Call ' + esc(p.name) + ", " +
-        esc(phone) + '">' + ico("phone", 18) + "</a>" : "") + "</div></div>";
+        esc(phone) + '">' + ico("phone", 18) + "</a>" : "") + "</div>" +
+      // The trash (#853) in the row's last column, after Call, so it lines up down the list (Hanz,
+      // 2026-12-04: "far right, by the Call button"); an empty cell of the same width where the viewer
+      // may not delete this person.
+      '<div class="ct-p-trash">' + (BD.mayDeleteContact(S.can, S.me, p) ? '<button type="button" class="btn btn-icon btn-sm ct-p-del" id="ct-del-' +
+        tab + "-" + esc(p.id) + '" data-act="delete-person" aria-label="Delete ' + esc(p.name) + ' for good" title="Delete for good">' +
+        ico("trash", 16) + "</button>" : "") + "</div></div>";
   }
 
   function accountHtml(a, tab) {
@@ -869,8 +873,7 @@
         // Then both tabs again, for the account's owner and last live talk without them.
         return reload().then(function () { focusId($(here) ? here : "ct-tab-" + S.tab); }, function () { return null; });
       };
-      Api.del(Api.path("contacts", p.id)).then(gone, function (e) {
-        if (e && e.status === 404) return gone();              // somebody else deleted them first
+      BD.deleteContact(p.id).then(gone, function (e) {      // a 404 (deleted already) resolves too
         BD.setBusy(btn, false);
         BD.toast(errText(e), { kind: "error" });
         return null;

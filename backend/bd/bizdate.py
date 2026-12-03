@@ -12,6 +12,7 @@ the backend may take a date from `datetime.now()` or `date.today()` directly. Us
     biz_date(v) -> date | None       the Central calendar date of a date / datetime / ISO string
     to_iso_central(ts) -> str|None   "2026-11-04T10:05:00-06:00": the offset THAT moment had
     iso_date(d) -> str|None          "2026-11-04"
+    day_words(d, year=False) -> str  "Wed, Nov 4", or "Nov 4, 2026": a day in an event line
     parse_date(s) -> date            strict "YYYY-MM-DD" (ValueError otherwise)
     exact_date(s) -> date | None     exactly "YYYY-MM-DD", nothing around it (no spaces, no newline)
     parse_ts(s) -> datetime          ISO 8601 with an offset (or "Z"); a naive one is read as Central
@@ -158,6 +159,14 @@ def iso_date(d: Any) -> str | None:
     if d is None or d == "":
         return None
     return _require_biz_date(d).isoformat()
+
+
+def day_words(d: Any, year: bool = False) -> str:
+    """A date for an event line, no zero padding: "Sat, Jan 31", or with `year` "Nov 4, 2026" (a delete's
+    audit line, which outlives the year, so it names the year instead of the weekday)."""
+    d = parse_date(d)
+    month_day = d.strftime("%b ") + str(d.day)
+    return month_day + d.strftime(", %Y") if year else d.strftime("%a, ") + month_day
 
 
 def central_midnight(d: Any) -> _dt.datetime:

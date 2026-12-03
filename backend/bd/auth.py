@@ -214,6 +214,11 @@ def can(user) -> dict:
         # a salesperson and the admins. The pages show the trash icon by this key and then by the owner
         # (bd-shared.js BD.mayDeleteContact), so the icon is there exactly when the route would delete.
         "delete_contact": may_delete_contact(user),
+        # Deletes a BD account and every person at it for good (#904): This Week's row menu, "Delete
+        # <account>...". may_delete_company asked about an account of their own: a salesperson and the
+        # admins. The page shows the item by this key and then by the row's account_owner
+        # (bd-shared.js BD.mayDeleteCompany), so it is there exactly when the route would delete.
+        "delete_company": may_delete_company(user),
     }
 
 
@@ -231,6 +236,12 @@ def may_delete_contact(user, owner_id=_THEIR_OWN) -> bool:
     if not user or user.get("role") != "salesperson":
         return False
     return owner_id is _THEIR_OWN or (owner_id is not None and owner_id == user.get("id"))
+
+
+def may_delete_company(user, owner_id=_THEIR_OWN) -> bool:
+    """Who may delete a BD account and everyone at it (#904): may_delete_contact, asked with the
+    account's owner (contacts_service.account_owner) instead of a person's."""
+    return may_delete_contact(user, owner_id)
 
 
 # ── who may change a BD login (Q29) ──────────────────────────────────────────────────────────
