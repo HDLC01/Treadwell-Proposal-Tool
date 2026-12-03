@@ -1083,7 +1083,7 @@ def api_project_analytics_xlsx(q: str = "", status: str = "", work_type: str = "
 # then answers as the GET does. Any signed-in staff member may press it, like every tab's routes
 # (hide-only since 2026-10-27); one refresh runs at a time, a press while one runs answers at once
 # with refreshing: true, and a press soon after a good read answers from it. Raken failing is a 200
-# with a plain message, never a 500. The same step runs by itself at 5:00 AM Central (#784,
+# with a plain message, never a 500. The same step runs by itself at 8:00 AM Central (#784,
 # backend/pva_refresh_worker.py), and every good run keeps a snapshot (backend/pva_snapshots.py).
 @app.post("/api/project-analytics/refresh")
 def api_project_analytics_refresh() -> Dict[str, Any]:
@@ -8385,8 +8385,8 @@ def _start_digest() -> None:
 
 @app.on_event("startup")
 def _start_pva_refresh() -> None:
-    """Plan vs Actual's 5:00 AM Central refresh (#784, backend/pva_refresh_worker.py) runs from a
-    startup hook for the digest's reason: nobody opens the page at 5 AM. It runs the "Refresh now"
+    """Plan vs Actual's 8:00 AM Central refresh (#784, backend/pva_refresh_worker.py) runs from a
+    startup hook for the digest's reason: nobody may open the page by 8 AM. It runs the "Refresh now"
     step once a day; PVA_REFRESH_ENABLED=off holds it back. Never raises."""
     pva_refresh_worker.ensure_started()
 

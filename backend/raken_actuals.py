@@ -2,7 +2,7 @@
 and the Budget pair, whose Budgeted hours now come from Treadwell's own estimates (#877).
 
 backend/plan_vs_actual.py builds each Project's plan from the Treadwell Projects calendar. This
-module reads Raken when someone presses "Refresh now" and at 5:00 AM Central every day (#784, the
+module reads Raken when someone presses "Refresh now" and at 8:00 AM Central every day (#784, the
 same step: backend/pva_refresh_worker.py), keeps that read on the data volume, and sets it beside
 the plan on every GET. A GET never calls Raken. The words are GLOSSARY.md's: Job number,
 Workday, Actual hours, Days clocked in, On site, Behind, Not linked, In Raken, not on the calendar,
