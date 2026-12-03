@@ -401,6 +401,9 @@ TARGETS = """() => {
     const x = r.left + r.width / 2, y = r.top + r.height / 2;
     const at = document.elementFromPoint(x, y);
     if (!at || at.closest(".tip") !== t) return;       // under the page's sticky header
+    const header = document.querySelector("header");
+    const hb = header ? header.getBoundingClientRect().bottom : 0;
+    if (r.top + r.height / 2 - 12 < hb) return;         // partly under it: scrolled, not measurable
     const miss = [[0, -11.5], [0, 11.5], [-11.5, 0], [11.5, 0]].filter(([dx, dy]) => {
       const el = document.elementFromPoint(x + dx, y + dy);
       return !el || el.closest(".tip") !== t;
