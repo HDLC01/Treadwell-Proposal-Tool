@@ -30,7 +30,7 @@ ACCOUNT_KEYS = {"id", "name", "city", "industry", "category", "people_count", "o
 PERSON_KEYS = {"id", "name", "title", "phone", "phone_e164", "email", "category", "confirmed", "importance",
                "owner", "duplicate_of", "lead_source", "last_live_at", "last_followup_at", "last_connection_at",
                "cadence_status", "cadence", "cadence_source", "cadence_override_until", "maintenance_due",
-               "maintenance_due_date"}
+               "maintenance_due_date", "starred"}
 AVERY_REF = {"id": AVERY, "name": "Avery Quill"}
 BLAIR_REF = {"id": BLAIR, "name": "Blair Fenn"}
 GALE, GALE_REF = 7, {"id": 7, "name": "Gale Ward"}
@@ -95,7 +95,7 @@ def test_an_account_row_and_its_people(bd_seeded, bd_as_user):
         "last_live_at": "2026-10-20T10:00:00-05:00", "last_followup_at": "2026-11-02T10:00:00-06:00",
         "last_connection_at": "2026-10-20T10:00:00-05:00",
         "cadence_status": "on_track", "cadence": "quarterly", "cadence_source": "global",
-        "cadence_override_until": None, "maintenance_due": False, "maintenance_due_date": None}]
+        "cadence_override_until": None, "maintenance_due": False, "maintenance_due_date": None, "starred": False}]
 
 
 def test_the_status_a_person_wears(bd_seeded, bd_as_user):

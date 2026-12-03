@@ -2102,7 +2102,7 @@ def test_on_blairs_week_the_star_follows_the_accounts_owner(env, page_as, expect
     expect(star_btn(pg, 305)).to_have_attribute("aria-pressed", "true")
     star_btn(pg, 305).click()
     expect(toasts(pg)).to_contain_text("Bluestem Logistics is no longer starred.")
-    expect(pg.locator('#main [data-task="305"] .bd-star')).to_have_count(0)
+    expect(pg.locator('#main [data-task="305"] .wk-who .bd-star')).to_have_count(0)
     expect(pg.locator("#wk-t-305")).to_be_focused()     # the button went away: focus goes to its row
 
 
@@ -2137,3 +2137,124 @@ def test_a_rows_star_sits_left_of_the_company_icon_and_name(page_as, viewport):
     assert abs((star["y"] + star["height"] / 2) - (ico["y"] + ico["height"] / 2)) <= 2, "level with the icon"
     assert (round(svg["width"]), round(svg["height"])) == (18, 18)
     assert got["in_pill"] == 0, "no longer in the pill cell"
+
+
+# ── Starred contacts (#861) ───────────────────────────────────────────────────────────────────────
+# Next up is Kaw Valley Cold Storage's row (Hal's task 301): Hal leads it, Nora is under "Also at".
+KAW = 17
+HAL_TEL, NORA_TEL = "tel:+17855550110", "tel:+17855550111"
+NEXT_NAME = "#wk-next-name"
+
+
+def pstar(pg, scope, cid):
+    """The person star of contact `cid` inside `scope` (a button, or a plain star)."""
+    return pg.locator('%s [data-contact-star="%d"]' % (scope, cid))
+
+
+def star_person(url, company, cid):
+    run_sql(url, "update companies set starred_contact_id = %s where id = %s", (cid, company))
+
+
+def test_a_person_starred_on_next_up_leads_the_row_at_once_and_call_dials_them(env, page_as, expect):
+    """Avery stars Nora under "Also at Kaw Valley Cold Storage": Next up leads with her at once, its Call
+    dials her, her star is pressed beside her name and keeps focus, and Hal moves under "Also at". The
+    row is the same row (task 301). The server keeps it; pressed again, Hal leads again."""
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    expect(pg.locator(NEXT_NAME)).to_have_text("Hal Brecken")
+    expect(pg.locator(NEXT_CALL)).to_have_attribute("href", HAL_TEL)
+    btn = pstar(pg, "#wk-next .wk-next-also", NORA_C)
+    expect(btn).to_have_attribute("aria-pressed", "false")
+    expect(btn).to_have_accessible_name("Star Nora Lindqvist")
+    btn.click()
+    expect(pg.locator(NEXT_NAME)).to_have_text("Nora Lindqvist")
+    expect(pg.locator(NEXT_CALL)).to_have_attribute("href", NORA_TEL)
+    expect(pg.locator("#wk-next .wk-next")).to_have_attribute("data-task", str(HAL))
+    lead = pstar(pg, "#wk-next .wk-next-namerow", NORA_C)
+    expect(lead).to_have_attribute("aria-pressed", "true")
+    expect(lead).to_be_focused()
+    expect(pstar(pg, "#wk-next .wk-next-also", HAL_C)).to_have_attribute("aria-pressed", "false")
+    expect(toasts(pg)).to_contain_text("Nora Lindqvist is starred at Kaw Valley Cold Storage.")
+    assert run_sql(env[1], "select starred_contact_id from companies where id = 17") == [{"starred_contact_id": NORA_C}]
+    wait_week(pg)
+    reload_week(pg)
+    expect(pg.locator(NEXT_NAME)).to_have_text("Nora Lindqvist")
+    pstar(pg, "#wk-next .wk-next-namerow", NORA_C).click()
+    expect(pg.locator(NEXT_NAME)).to_have_text("Hal Brecken")
+    expect(pg.locator(NEXT_CALL)).to_have_attribute("href", HAL_TEL)
+    expect(toasts(pg)).to_contain_text("Nora Lindqvist is no longer starred.")
+    expect(pstar(pg, "#wk-next .wk-next-also", NORA_C)).to_be_focused()
+    assert run_sql(env[1], "select starred_contact_id from companies where id = 17") == [{"starred_contact_id": None}]
+
+
+def test_a_star_on_a_closed_rows_person_re_leads_the_row_and_its_call(env, page_as, expect):
+    """Sue Marlow (made up) joins Prairie Ridge as Avery's; Dana's row (302) leads with Dana. Avery opens
+    the row and stars Sue: at once, before the week is read again (held here), the row's first line,
+    its first person and its Call are Sue's; and still once the read comes back."""
+    sue = run_sql(env[1], "insert into contacts (company_id, name, title, phone, category, owner_id, source)"
+                  " values (10, 'Sue Marlow', 'Office Manager', '913-555-0141', 'bd', 1, 'manual') returning id")[0]["id"]
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    row = pg.locator('#wk-rest [data-task="%d"]' % DANA)
+    expect(row.locator(".wk-co-first")).to_contain_text("Dana Whitlow")
+    pg.locator("#wk-t-%d" % DANA).click()
+    pg.evaluate("() => { window.__gate = new Promise(r => { window.__open = r; }); window.__asked = 0;"
+                " const get = BDApi.get; BDApi.get = (p, ...a) => p.indexOf('/api/bd/week') === 0"
+                " ? (window.__asked++, window.__gate.then(() => get.call(BDApi, p, ...a))) : get.call(BDApi, p, ...a); }")
+    pstar(pg, '#wk-rest [data-task="%d"] .wk-person' % DANA, sue).click()
+    pg.wait_for_function("() => window.__asked > 0", timeout=10000)
+    for held in (True, False):
+        expect(row.locator(".wk-co-first")).to_contain_text("Sue Marlow")
+        expect(row.locator('.wk-row-call [data-act="call"]')).to_have_attribute("href", "tel:+19135550141")
+        expect(row.locator(".wk-person").first).to_have_attribute("data-person", str(sue))
+        expect(pstar(pg, '#wk-rest [data-task="%d"]' % DANA, sue)).to_be_focused()
+        if held:
+            pg.evaluate("() => window.__open()")
+    expect(toasts(pg)).to_contain_text("Sue Marlow is starred at Prairie Ridge Builders LLC.")
+
+
+def test_a_manager_sees_the_person_star_but_cannot_press_it(env, page_as, expect):
+    star_person(env[1], KAW, NORA_C)
+    _, pg = page_as("/bd/?owner=1", DEVON)
+    wait_week(pg)
+    expect(pg.locator(NEXT_NAME)).to_have_text("Nora Lindqvist")
+    expect(pstar(pg, "#wk-next .wk-next-namerow", NORA_C)).to_have_class(re.compile(r"\bis-static\b"))
+    expect(pg.locator('#main [data-act="star-person"]')).to_have_count(0)
+
+
+def test_the_person_star_follows_the_contacts_owner_not_the_accounts(env, page_as, expect):
+    """Sam (28) is Blair's, at Bluestem, Avery's account: on Blair's week Blair gets no company star on
+    Sam's row (305) but does get Sam's person star, and pressing it stars Sam."""
+    reopen_sam(env[1])
+    _, pg = page_as("/bd/", "blair.fenn@example.com")
+    wait_week(pg)
+    expect(pg.locator('#main [data-task="305"] [data-act="star"]')).to_have_count(0)
+    pg.locator("#wk-t-305").click()
+    btn = pstar(pg, '#main [data-task="305"] .wk-person', 28)
+    expect(btn).to_have_attribute("aria-pressed", "false")
+    btn.click()
+    expect(pstar(pg, '#main [data-task="305"] .wk-person', 28)).to_have_attribute("aria-pressed", "true")
+    expect(toasts(pg)).to_contain_text("Sam Achebe is starred at Bluestem Logistics.")
+    assert run_sql(env[1], "select starred_contact_id from companies where id = 16") == [{"starred_contact_id": 28}]
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_a_persons_star_sits_left_of_their_avatar_and_name_full_size(page_as, viewport):
+    """On an opened row the person's star comes before their avatar and name, level with the avatar,
+    its icon drawn 18 x 18, as the company's star sits left of the company's icon and name (#900)."""
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    pg.locator("#wk-t-%d" % DANA).click()
+    got = pg.evaluate("""id => {
+      const p = document.querySelector('#wk-rest [data-task="' + id + '"] .wk-person');
+      const b = el => { const r = el.getBoundingClientRect(); return {x: r.left, y: r.top, width: r.width, height: r.height}; };
+      const star = p.querySelector('[data-contact-star]');
+      return {star: b(star), av: b(p.querySelector('.avatar')), name: b(p.querySelector('.wk-p-name')),
+              svg: b(star.querySelector('svg'))};
+    }""", DANA)
+    star, av, name, svg = got["star"], got["av"], got["name"], got["svg"]
+    assert star["x"] + star["width"] <= av["x"] < name["x"], "star, then the avatar, then the name"
+    assert abs((star["y"] + star["height"] / 2) - (av["y"] + av["height"] / 2)) <= 2, "level with the avatar"
+    assert (round(svg["width"]), round(svg["height"])) == (18, 18)
+    assert star["width"] >= 24 and star["height"] >= 24
+    assert not sideways(pg)

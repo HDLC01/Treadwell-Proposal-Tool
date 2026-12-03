@@ -149,6 +149,7 @@ server from interactions (the `contacts_summary` view) and are read-only.
   "maintenance_due_date": null,
   "maintenance_due": false,
   "start_week": null,
+  "starred": false,
   "duplicate_of": null,
   "source": "workbook",
   "tags": ["food-safe"],
@@ -188,6 +189,7 @@ server from interactions (the `contacts_summary` view) and are read-only.
 | `maintenance_due_date` | date\|null | *derived* maintenance only: the day the follow-up is (or was) due, the **later** of the account's `start_week` and the Central date of `last_followup_at` + 120 days. `null` for BD and for a maintenance contact never followed up whose account has no start week. |
 | `maintenance_due` | bool | *derived* `true` for a maintenance contact whose account's `start_week` has come (none, or this week's Monday or earlier) and who was never followed up or whose `last_followup_at` + 120 days is today or earlier; always `false` for BD. So before its start week a contact is never due, whatever its history, and once a follow-up is logged the next is due 120 days after it. An email or text clears it as a call does. A Friday batch reads it for the week it builds: an account whose start week is that week is due on that list (scored as of Friday). |
 | `start_week` | date\|null | *derived* the **Start week** of the contact's account (#866, GLOSSARY.md), a Monday, or `null`. Stored on the company and read only for maintenance contacts; set with `PUT /api/bd/contacts/accounts/{id}/start-week`. |
+| `starred` | bool | *derived* the contact is their company's **Starred contact** (#861, GLOSSARY.md): the one to reach first there. Stored on the company (`companies.starred_contact_id`, migration 014) and read with the contact's company now, so a star never follows someone who moves company. Set with `PUT /api/bd/contacts/{id}/star`. |
 | `duplicate_of` | object\|null | `{contact_id, name, company, reason}`. A flag, not a block. Set when a contact is added, or when an edit changes its company, email or phone to match another; cleared by the assistant or an admin (`PATCH {"duplicate_of": null}`) or by a merge. |
 | `source` | string | `workbook` \| `manual` \| `proposal_tool` \| `import`. |
 | `tags` | string[] | Free text chips. |
@@ -380,6 +382,14 @@ first. So the batch is the stars, then the maintenance tasks, then the BD picks 
 that order), never more than 10 rows and never a company twice; with too few companies the week is
 simply shorter.
 
+A company's **Starred contact** (#861, GLOSSARY.md; `companies.starred_contact_id`) changes only WHO
+its row is: whether the company is picked, its `kind` and its place are its best person's exactly as
+without the star (so a star at a company nothing else would pick, a resting or busy one, adds nothing),
+and then, when the starred person is one of the people the company could be picked with, the task is
+theirs (with their own `score` and `reasons`); on a maintenance row, where every due person has a task,
+theirs comes first. A starred person the rules leave out (archived, not due, owned by someone else) leaves
+the best person in front. The rule is `weekly.lead_first` / `BDCore.leadFirst`.
+
 A **Starred account** (GLOSSARY.md) is on the list whatever its score, its 3-day rest or its people's
 due clock: only an archived person, or a company already on the list being built, is left out. It
 takes one row, its best person, with a BD `kind` (`new` while nobody there has had a live talk, else
@@ -510,7 +520,9 @@ week built before it can hold two people at one company, and they are one row al
       "next_step": null,
       "next_step_date": null,
       "task_id": 401,
-      "not_right_person": false
+      "not_right_person": false,
+      "starred": false,
+      "owner": { "id": 1, "name": "Avery Quill" }
     },
     {
       "id": 7,
@@ -527,7 +539,9 @@ week built before it can hold two people at one company, and they are one row al
       "next_step": "Send the floor samples",
       "next_step_date": "2027-01-20",
       "task_id": null,
-      "not_right_person": false
+      "not_right_person": false,
+      "starred": false,
+      "owner": { "id": 1, "name": "Avery Quill" }
     }
   ]
 }
@@ -570,11 +584,15 @@ week built before it can hold two people at one company, and they are one row al
   maintenance tab mid-week (a mid-week move changes nothing on the week).
 - `people`: the people the row's tasks are for first, in task order (the first is the person to call
   first), then the other people **the week's owner** owns at the company on the row's tab
-  (`category`) who are not archived, by name; anyone marked not the right
-  person on this row goes last, so the first person (whom the row's Call dials) can still be the right
-  one. Each person's
+  (`category`) who are not archived, by name. The company's **Starred contact** (#861), when they are
+  on the row, is moved to the front, read live: a star pressed mid-week re-leads the row at once (its
+  `id`, `kind` and `reasons` stay the first task's), and the row's Call and Next up dial them. Anyone
+  marked not the right person on this row goes last, starred or not, so the first person (whom the
+  row's Call dials) can still be the right one (`weekly.lead_first`). Each person's
   `last_live_at`, `attempts_since_live` and `last_connection_at` are their own; `task_id` is this row's task for them, or
-  null; `not_right_person` is true once they were marked not the right person on this row.
+  null; `not_right_person` is true once they were marked not the right person on this row; `starred`
+  (#861) whether they are the company's Starred contact; `owner` (UserRef or null) who owns them, for
+  the person star (`BD.mayStarPerson`).
 
 ### Recommendation
 
@@ -891,7 +909,12 @@ BD's chips and sorts for them, with no "Last connection" sort) and one more
   person with this key who is a BD admin, the account's owner (the Account's and the WeekRow's
   `account_owner`, the contact answer's `account.owner`) or the salesperson whose star is on it
   (`starred_by`, to take it off), so it is there exactly when the route would star or unstar
-  (`BD.mayStar`). Anyone else sees a plain star when the account is starred.
+  (`BD.mayStar`). Anyone else sees a plain star when the account is starred. The same key opens the
+  **person** star (#861, `PUT` / `DELETE /api/bd/contacts/{id}/star`, the same door) on This Week's
+  person rows and Next up, Contacts' person rows and the contact page, to a BD admin or the contact's
+  `owner` (`BD.mayStarPerson`: owning the account is not enough); anyone else sees a plain star on a
+  starred person. The person star sits left of the person's avatar and name, as the account's star sits
+  left of the account's icon and name.
 
 Since 2026-12-02 (Hanz) the Contacts page reads neither `clear_duplicate` nor `merge_companies`.
 
@@ -1169,6 +1192,40 @@ unknown contact, or one already deleted, is 404 `"That contact does not exist."`
 { "ok": true, "deleted": 21 }
 ```
 
+#### `PUT /api/bd/contacts/{id}/star` (salesperson; only the contact's owner, or an admin)
+
+Stars the contact as their company's **Starred contact** (#861, GLOSSARY.md): the one to reach first
+there. Whenever the company is on This Week, its row and the Next up card lead with them and its Call
+dials them: at once on this week's rows (`WeekRow.people` is read live), and the Friday batch gives the
+company's task to them. It puts **no company on any list** (only a Starred account does that). No body
+(one is ignored). Stored on the company (`companies.starred_contact_id`, migration 014): **one per
+company**, so starring someone else there moves the star in the same change (`moved_from` names who
+had it). It counts only while the person is still at that company.
+
+Who: the contact's owner or a BD admin (whoever owns the others there). Any other salesperson is 403
+`"Only the contact's owner or a BD admin can star them."`; the assistant and the manager are 403 at the
+door (the same door as `PUT /api/bd/contacts/accounts/{id}/star`, `can.star_account`). An unknown contact
+is 404 `"That contact does not exist."`; one moved to another company while this ran 409 `"This person
+just moved to another company. Try again."`. The company's row is locked while the star moves.
+
+The starred person again changes nothing and logs nothing. One event, `contact_starred`, by the
+caller, on the contact: `{ "company_id", "moved_from" }` (the contact id the star moved from, or null).
+
+```json
+{ "ok": true, "contact": { "id": 28, "name": "Sam Achebe" }, "company": { "id": 16, "name": "Bluestem Logistics" }, "starred": true, "moved_from": { "id": 27, "name": "Lena Ortiz" } }
+```
+
+#### `DELETE /api/bd/contacts/{id}/star` (salesperson; only the contact's owner, or an admin)
+
+Takes the contact's star off: the company has no Starred contact, and its row on This Week goes back
+to its task's person first. Who and the refusals as for `PUT`. Someone without the star (the company's
+is on someone else, or on nobody) changes nothing and logs nothing. One event, `contact_unstarred`, by
+the caller, on the contact: `{ "company_id" }`.
+
+```json
+{ "ok": true, "contact": { "id": 28, "name": "Sam Achebe" }, "company": { "id": 16, "name": "Bluestem Logistics" }, "starred": false, "moved_from": null }
+```
+
 ### BD accounts (#810)
 
 The Contacts page lists **BD accounts**: the `companies` rows, under the page's name for them (the table
@@ -1200,7 +1257,8 @@ seed on its day, Wednesday 2026-11-04.
 `phone_e164`, `email`, `category`, `owner` (UserRef or null), `lead_source`, and what the status and
 cadence pills read: `confirmed`, `importance`, `duplicate_of` (as on a Contact), `cadence_status`,
 `cadence`, `cadence_source`, `cadence_override_until`, `maintenance_due`, `maintenance_due_date`,
-`last_live_at`, `last_followup_at`, `last_connection_at` (each as on a Contact).
+`last_live_at`, `last_followup_at`, `last_connection_at` (each as on a Contact), and `starred` (#861,
+as on a Contact: the account's Starred contact).
 
 #### `GET /api/bd/contacts/accounts` (any BD role)
 
@@ -1227,7 +1285,7 @@ it has read (it reads every page); this route's `last_live_at` sort still orders
           "owner": { "id": 4, "name": "Devon Hale" }, "duplicate_of": null, "lead_source": "Other/Misc",
           "last_live_at": null, "last_followup_at": null, "last_connection_at": null, "cadence_status": "never", "cadence": "quarterly",
           "cadence_source": "global", "cadence_override_until": null, "maintenance_due": false,
-          "maintenance_due_date": null }
+          "maintenance_due_date": null, "starred": false }
       ]
     }
   ]

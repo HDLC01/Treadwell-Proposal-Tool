@@ -110,6 +110,8 @@ ROUTE_ROLES = {
     ("PUT", "/api/bd/contacts/accounts/{id}/start-week"): _open("salesperson"),      # the account's owner only (#866)
     ("PUT", "/api/bd/contacts/accounts/{id}/star"): _open("salesperson"),            # the account's owner only (#860)
     ("DELETE", "/api/bd/contacts/accounts/{id}/star"): _open("salesperson"),         # the owner or whose star it is
+    ("PUT", "/api/bd/contacts/{id}/star"): _open("salesperson"),                     # the contact's owner only (#861)
+    ("DELETE", "/api/bd/contacts/{id}/star"): _open("salesperson"),                  # the contact's owner only (#861)
     # Likely duplicate BD accounts: the list, Merge, Undo, Keep separate (#811)
     ("GET", "/api/bd/contacts/accounts/duplicates"): _open("assistant"),
     ("POST", "/api/bd/contacts/accounts/{id}/merge"): _open("assistant"),
