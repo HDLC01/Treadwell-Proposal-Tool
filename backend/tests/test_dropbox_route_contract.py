@@ -172,7 +172,7 @@ def _wire(monkeypatch, dbx, draft_data, saved=None):
     """Point the routes at `dbx` and at one in-memory draft, leaving the REAL
     dropbox_client logic (validation, ranking, upload decisions) in the path."""
     monkeypatch.setenv("DROPBOX_ACCESS_TOKEN", "test-token")
-    monkeypatch.setattr(dc, "_build_client", lambda: dbx)
+    monkeypatch.setattr(dc, "build_client", lambda: dbx)
     # destination_path normally consults the LIVE Dropbox listing first.
     monkeypatch.setattr(dc, "destination_path",
                         lambda key: {"gyp": GYP, "commercial": COMMERCIAL}.get(key))

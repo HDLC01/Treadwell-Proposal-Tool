@@ -147,6 +147,9 @@
     .pva td small.ou { font-weight:600; color:var(--ink-v); }
     .pva td small.ou.over { color:var(--late); }
     .pva td small.why { white-space:normal; max-width:170px; margin-left:auto; color:var(--ink-v); }
+    /* The Dropbox estimate workbook's file name next to Budgeted hours (#879): wraps, never widens. */
+    .pva td small.file { white-space:normal; overflow-wrap:anywhere; max-width:170px;
+      margin-left:auto; }
     /* A pair's small bar: Raken as the fill, the plan as a tick. Its width and the tick's place
        are set through element.style (CSSOM), never a style attribute. */
     .pbar { position:relative; display:block; width:96px; height:6px; margin:6px 0 2px auto;
@@ -187,6 +190,14 @@
     .pva-only .pva { min-width:560px; }
     .chip.warn { background:#fdf5e8; color:var(--warn); }
     .pva-foot { color:var(--ink-mut); font-size:12px; margin:10px 2px 0; }
+    /* The hours a day (#878), admins only. */
+    .pva-hours { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:10px 2px 0;
+      font-size:12.5px; }
+    .pva-hours label { font-weight:600; }
+    .pva-hours input { width:64px; padding:4px 6px; font:inherit; color:var(--ink);
+      border:1px solid var(--line); border-radius:4px; }
+    .pva-hours-why { color:var(--ink-mut); }
+    .pva-hours-msg { color:var(--ink-v); }
     .pva-card .note { margin:0; padding:14px; }
     /* A row opens its job's detail (#789): the job's name is the button. */
     .pva tbody tr[data-key] { cursor:pointer; }
@@ -269,6 +280,29 @@
     .pd-events .pd-when { font-variant-numeric:tabular-nums; }
     .pd-events .pd-crew { color:var(--ink-v); }
     .pd-events a { margin-left:auto; font-weight:600; color:var(--red-dark); }
+    /* The estimate behind Budgeted hours (#877, js/plan-vs-actual.js paintEstimate). */
+    .btn.primary { background:var(--red); border-color:var(--red); color:#fff; }
+    .btn.primary:hover { background:var(--red-dark); }
+    .btn.primary:disabled { color:var(--ink-mut); background:var(--surf-low); border-color:var(--line); }
+    .pd-est-line { font-weight:600; margin:0 0 6px; }
+    .pd-est-list { list-style:none; margin:0 0 8px; padding:0; }
+    .pd-est-list li { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; padding:8px 0;
+      border-top:1px solid var(--line-soft); font-size:13px; }
+    .pd-est-list li:first-child { border-top:0; }
+    .pd-est-name { font-weight:600; overflow-wrap:anywhere; }
+    .pd-est-hours { color:var(--ink-v); font-variant-numeric:tabular-nums; }
+    .pd-est-file { color:var(--ink-v); overflow-wrap:anywhere; min-width:0; }
+    .pd-est-list .btn { margin-left:auto; }
+    .pd-est-actions { display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 0; }
+    .pd-est-pick { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
+    .pd-est-search { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 8px; }
+    .pd-est-search label { font:600 12px system-ui; color:var(--ink-v); }
+    .pd-est-search .tw-search { flex:1 1 200px; width:auto; max-width:360px; }
+    .pd-est-msg { margin:8px 0 0; font-size:12.5px; color:var(--ink-v); }
+    .pd-est-warn { margin:0 0 8px; font-size:12.5px; color:var(--late); }
+    .est-change { border:0; background:none; padding:0; font:inherit; font-weight:600;
+      color:var(--red-dark); cursor:pointer; text-decoration:underline; }
+    .est-change:focus-visible { outline:2px solid var(--red); outline-offset:2px; }
 
     /* ── the grid: one row per week, bars span day columns ── */
     /* On a phone seven day columns cannot fit 375px, so the weeks scroll sideways INSIDE their
@@ -467,6 +501,14 @@
             </select></span>
         </nav>
         <p id="pva-foot" class="pva-foot"></p>
+        <!-- The hours a day (#878), admins only (js/plan-vs-actual.js shows it). -->
+        <p id="pva-hours" class="pva-hours" hidden>
+          <label for="pva-hours-n">Hours a day</label>
+          <input id="pva-hours-n" type="number" inputmode="numeric" min="1" max="24" step="1" />
+          <button type="button" id="pva-hours-save" class="btn">Save</button>
+          <span class="pva-hours-why">Counts for Planned hours and Projected total hours.</span>
+          <span id="pva-hours-msg" class="pva-hours-msg" role="status"></span>
+        </p>
       </div>
       <!-- Raken projects logging hours with no job in the list (#782). Not counted with the jobs. -->
       <section id="pva-only" class="pva-only" aria-labelledby="pva-only-title" hidden>
@@ -508,6 +550,28 @@
         <div id="pd-chips" class="pd-chips"></div>
         <div id="pd-body">
           <div id="pd-pairs" class="pd-pairs"></div>
+          <section id="pd-est" class="pd-card" aria-labelledby="pd-est-title">
+            <h3 id="pd-est-title" class="pd-h3">Budgeted hours: the estimate</h3>
+            <p class="note">The man-hours of the job's estimate in the tool, found by its Job
+              number, else by its name; with none in the tool, of the newest estimate workbook in
+              the job's Dropbox folder.</p>
+            <p id="pd-est-line" class="pd-est-line"></p>
+            <ul id="pd-est-list" class="pd-est-list"></ul>
+            <p id="pd-est-skip" class="pd-est-msg" hidden></p>
+            <div id="pd-est-actions" class="pd-est-actions" hidden></div>
+            <div id="pd-est-pick" class="pd-est-pick" hidden>
+              <div class="pd-est-search">
+                <label for="pd-est-q">Find an estimate</label>
+                <input id="pd-est-q" class="tw-search" type="search" maxlength="200"
+                  autocomplete="off" placeholder="Name or Job number" />
+                <button type="button" id="pd-est-cancel" class="btn">Cancel</button>
+              </div>
+              <p id="pd-est-warn" class="pd-est-warn" hidden></p>
+              <ul id="pd-est-options" class="pd-est-list" aria-label="Estimates"></ul>
+              <p id="pd-est-pmsg" class="pd-est-msg" role="status"></p>
+            </div>
+            <p id="pd-est-msg" class="pd-est-msg" role="status" hidden></p>
+          </section>
           <section class="pd-card" aria-labelledby="pd-chart-title">
             <h3 id="pd-chart-title" class="pd-h3">Day by day</h3>
             <p class="note">One column per Workday the calendar booked, Punches included. Under

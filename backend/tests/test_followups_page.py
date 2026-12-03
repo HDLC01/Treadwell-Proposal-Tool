@@ -154,7 +154,10 @@ def test_a_proposal_nobody_should_chase_carries_no_reason(monkeypatch):
         row(proposal_id="won", proposal_status="approved", deposit_status="received"),
         row(proposal_id="paused",
             followup_state={"enrolled": True, "enabled": True,
-                            "paused_until": "2026-12-01", "closed_lost_reason": None,
+                            # A pause that is still ahead, whatever day the suite runs: a fixed date
+                            # here (it was 2026-12-01) expired and turned this test red on 2026-12-02.
+                            "paused_until": (_dt.date.today() + _dt.timedelta(days=30)).isoformat(),
+                            "closed_lost_reason": None,
                             "closed_at": None}),
     ])
     by = {p["proposal_id"]: p for p in client.get("/api/portal/followups").json()["proposals"]}

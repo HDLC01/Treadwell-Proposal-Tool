@@ -18,10 +18,28 @@
 // section; the read's "as of" time is shown in Central, and when Raken cannot be read the server's
 // one plain sentence goes in the notice. A GET never reads Raken; "Refresh now" does.
 //
-// THE BUDGET PAIR (#783): Projected total hours against Budgeted hours, both Raken's, with
-// Over/under signed ("+12 h", "−130 h"). The Hours and Budget pairs each carry a small bar, the plan
-// a tick and Raken the fill, its widths set through the CSSOM. Statuses are flags: On plan, or any of
-// Behind and Over budget (both when both), or Not linked alone.
+// THE BUDGET PAIR (#783): Projected total hours against Budgeted hours, with Over/under signed
+// ("+12 h", "−130 h"). Budgeted hours (#877) are the job's own, from its estimate in the tool, or
+// from the estimate workbook in its Dropbox folder (#879, whose file name shows next to them), so they
+// show whether or not Raken is read; the cell says "Matched by name", "Estimate to confirm" or "No
+// estimate found" under them. The Hours and Budget pairs each carry a small bar, the plan a tick and
+// Raken the fill, its widths set through the CSSOM. Statuses are flags: On plan, or any of Behind and
+// Over budget (both when both), or Not linked alone. Projected total hours (#878) are worked out on
+// the server (Actual hours + the Workdays from today on the job's bars x Crew size x the hours a
+// day); the page only shows them.
+//
+// THE HOURS A DAY (#878): an admin sees a small box under the list holding the server's number (8
+// until changed); Save PUTs it to /api/project-analytics/settings, which answers with the whole list
+// worked out with the new number. A refusal shows the server's sentence. Nobody else sees the box.
+//
+// THE ESTIMATE (#877), in the job detail: where its Budgeted hours come from (P.estimateBox). An
+// admin can say Yes to a suggested estimate, or pick another (or one, when none was found, or
+// Change one found, also from the list's "Matched by name · Change"): the picker lists the
+// estimates closest to the job's name first, with a search box (GET
+// /api/project-analytics/estimates), and a choice is saved on the server (POST
+// /api/project-analytics/budget-link), which answers with the whole list, as the GET does. A
+// confirmed choice can be taken back ("Use the automatic match", DELETE on the same route), so a
+// Change on a budget adding up several proposals is never for good; the picker warns first.
 //
 // THE JOB DETAIL (#789). A row's name is a button: it opens that job's detail in place of the list
 // (a view inside the page, not a new page): the four pairs larger, the status chips, the day-by-day
@@ -58,8 +76,9 @@
 // pressed count and the Work type and Foreman filters go as `q`, `status`, `work_type` and
 // `foreman`; never the page) as an Excel file, a GET built on the server.
 //
-// READ ONLY, with ONE write: "Refresh now" POSTs /api/project-analytics/refresh, which reads Raken
-// and keeps the result on the server. Nothing in Google Calendar or Raken is ever changed. Every
+// READ ONLY, with THREE writes: "Refresh now" POSTs /api/project-analytics/refresh, which reads
+// Raken and keeps the result on the server; an admin's estimate choice, or taking it back; and an
+// admin's hours a day (above). Nothing in Google Calendar or Raken is ever changed. Every
 // text value is escaped, and every colour is set through element.style once the markup is in
 // place, never as a style attribute.
 (function () {
@@ -88,6 +107,15 @@
   let FOLLOW = 0;                      // the timer polling while the server is refreshing
   let DETAIL = null;                   // {key, origin, barKey} while a job's detail is open
   let SCROLLED_FOR = "";               // the detail whose chart was last scrolled to today
+  // The estimate picker (#877) while it is open in a job's detail: {row, key, name, q, list, msg}.
+  let PICK = null;
+  let EST_MSG = "";                    // the estimate box's last word: saving, saved, or why not
+  let SAVING = false;
+  let PICK_SEQ = 0;                    // only the latest picker search is shown
+  // While the server says Dropbox reads for the picker's search are pending (#879), the same
+  // search is asked again after each of these waits; a new search, or closing the picker, stops it.
+  const PICK_RETRY_MS = [1000, 2000, 3000, 4000];
+  let PICK_RETRY = 0;                  // the timer of the next ask
 
   // ── tabs ──────────────────────────────────────────────────────────
   function showTab(id, focus) {
@@ -255,10 +283,18 @@
    *  hours. */
   function budgetHtml(p) {
     const bc = P.budgetCells(p);
+    const file = bc.shown ? P.budgetFile(p) : "";
     const figures = !bc.shown ? "" : "<small>of " + esc(bc.budgeted) + " budgeted</small>"
-      + '<small class="ou' + (bc.over ? " over" : "") + '">' + esc(bc.over_under) + "</small>"
+      + (file ? '<small class="file" title="' + esc(P.dropboxFileLabel(file)) + '">' + esc(file)
+        + "</small>" : "")
+      + (bc.projection
+        ? '<small class="ou' + (bc.over ? " over" : "") + '">' + esc(bc.over_under) + "</small>" : "")
       + barHtml(bc.bar, true);
-    const note = bc.note ? '<small class="why">' + esc(bc.note) + "</small>" : "";
+    // A match by name says so, and an admin gets Change right there (the job's picker, #877).
+    const change = bc.change && isAdmin()
+      ? ' · <button type="button" class="est-change" data-est-change="' + esc(p.key) + '">'
+        + "Change</button>" : "";
+    const note = bc.note ? '<small class="why">' + esc(bc.note) + change + "</small>" : "";
     return "<b>" + esc(bc.projected) + "</b>" + figures + note;
   }
 
@@ -486,7 +522,8 @@
 
   function paint() {
     paintButton();
-    const sig = JSON.stringify([VIEW, LOAD_ERR, DATA, DETAIL]);
+    paintHours();
+    const sig = JSON.stringify([VIEW, LOAD_ERR, DATA, DETAIL, PICK, EST_MSG, SAVING]);
     if (sig === LAST_SIG) return;
     LAST_SIG = sig;
     paintList();
@@ -579,6 +616,8 @@
     if (key == null) return;
     DETAIL = { key: String(key), origin: origin === "schedule" ? "schedule" : "pva",
       barKey: barKey ? String(barKey) : "" };
+    PICK = null;
+    EST_MSG = "";
     if (DETAIL.origin === "schedule") showTab("pva", false);
     paint();
     $("pd-title").focus();
@@ -590,6 +629,7 @@
     if (!DETAIL) return;
     const was = DETAIL;
     DETAIL = null;
+    PICK = null;
     paint();
     if (P.detailBack(was.origin).tab === "schedule") {
       showTab("schedule", false);
@@ -681,6 +721,7 @@
     const pairs = $("pd-pairs");
     pairs.innerHTML = P.detailPairs(p).map(pairHtml).join("");
     paintBars(pairs);
+    paintEstimate(p);
 
     const chart = P.dayChart(p.day_by_day);
     const box = $("pd-chart");
@@ -726,12 +767,232 @@
     $("pd-foot").hidden = !foot;
   }
 
-  /** Esc closes the detail, only while it is in view: never from the Schedule, and never under
-   *  the Schedule's details panel, which handles its own Esc. */
+  // ── the estimate behind Budgeted hours (#877) ─────────────────────
+  const ADMIN_ROLES = ["admin", "super_admin"];
+  /** Whether the person signed in is an admin: only they confirm or pick an estimate (the server
+   *  refuses anyone else anyway). */
+  function isAdmin() {
+    try {
+      const u = window.TWAuth && window.TWAuth.user ? window.TWAuth.user() : null;
+      return !!u && ADMIN_ROLES.indexOf(String(u.role || "")) !== -1;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // ── the hours a day (#878), admins only ───────────────────────────
+  let HOURS_SAVING = false;
+  let HOURS_MSG = "";
+
+  /** Shown to an admin once the list has loaded, holding the server's number. The box is left
+   *  alone while the admin is typing in it, so a poll never overwrites what they typed. */
+  function paintHours() {
+    const box = $("pva-hours");
+    const n = DATA ? DATA.hours_per_workday : null;
+    box.hidden = !isAdmin() || typeof n !== "number";
+    if (box.hidden) return;
+    const input = $("pva-hours-n");
+    if (document.activeElement !== input && !HOURS_SAVING) input.value = String(n);
+    $("pva-hours-save").disabled = HOURS_SAVING;
+    $("pva-hours-msg").textContent = HOURS_MSG;
+  }
+
+  /** An admin's Save: PUT on the server, which answers with the whole list worked out with the new
+   *  number. A refusal shows the server's own sentence. */
+  async function saveHours() {
+    if (HOURS_SAVING) return;
+    const value = String($("pva-hours-n").value || "").trim();
+    HOURS_SAVING = true;
+    HOURS_MSG = "Saving…";
+    paintHours();
+    try {
+      const r = await api("/api/project-analytics/settings", { method: "PUT",
+        headers: Object.assign({ "Content-Type": "application/json" }, TW.authHeaders()),
+        body: JSON.stringify({ hours_per_workday: value }) });
+      if (r.ok) {
+        await take(r);
+        const n = DATA ? DATA.hours_per_workday : value;
+        HOURS_MSG = "Saved. Planned and Projected total hours now count " + n + " hours a day.";
+      } else {
+        const body = await r.json().catch(() => null);
+        HOURS_MSG = body && typeof body.detail === "string" ? body.detail
+          : "Couldn't save just now. Try again in a minute.";
+      }
+    } catch (err) {
+      HOURS_MSG = "Couldn't reach the server.";
+    }
+    HOURS_SAVING = false;
+    $("pva-hours-n").blur();
+    paint();
+  }
+
+  /** One estimate as a list item: its name, Job number, the file name of a Dropbox workbook, and
+   *  man-hours, and in the picker a button that chooses it. */
+  function estimateHtml(e, choose) {
+    return '<li><span class="pd-est-name">' + esc(e.name) + "</span>"
+      + (e.job_number ? '<span class="jn">' + esc(e.job_number) + "</span>" : "")
+      + (e.file_label ? '<span class="pd-est-file">' + esc(e.file_label) + "</span>" : "")
+      + '<span class="pd-est-hours">' + esc(e.hours) + "</span>"
+      + (choose ? '<button type="button" class="btn" data-est-use="' + esc(e.id) + '">'
+        + "Use this estimate</button>" : "") + "</li>";
+  }
+
+  const ACTION_LABEL = { confirm: "Yes", change: "Change", unlink: "Use the automatic match" };
+  /** The job detail's Estimate box: P.estimateBox's line, estimates and an admin's buttons, and
+   *  the picker when it is open for this job. */
+  function paintEstimate(p) {
+    const box = P.estimateBox(p, isAdmin());
+    $("pd-est-line").textContent = box.line;
+    const list = box.suggestion ? [box.suggestion] : box.estimates;
+    $("pd-est-list").innerHTML = list.map((e) => estimateHtml(e, false)).join("");
+    $("pd-est-list").hidden = !list.length;
+    $("pd-est-skip").textContent = box.skipped;
+    $("pd-est-skip").hidden = !box.skipped;
+    $("pd-est-actions").innerHTML = box.actions.map((a) => '<button type="button" class="btn'
+      + (a === "confirm" ? " primary" : "") + '" data-est-act="' + esc(a) + '"'
+      + (a === "confirm" && box.suggestion ? ' data-est-id="' + esc(box.suggestion.id) + '"' : "")
+      + (SAVING ? " disabled" : "") + ">"
+      + esc(a === "pick" ? box.pick_label : ACTION_LABEL[a]) + "</button>").join("");
+    $("pd-est-actions").hidden = !box.actions.length;
+    const open = !!PICK && PICK.row === p.key && PICK.key === box.key;
+    $("pd-est-pick").hidden = !open;
+    $("pd-est-options").innerHTML = open
+      ? PICK.list.map((e) => estimateHtml(P.estimateLine(e), true)).join("") : "";
+    $("pd-est-pmsg").textContent = open ? PICK.msg : "";
+    $("pd-est-warn").textContent = open ? box.warn : "";
+    $("pd-est-warn").hidden = !open || !box.warn;
+    $("pd-est-msg").textContent = EST_MSG;
+    $("pd-est-msg").hidden = !EST_MSG;
+  }
+
+  /** The picker's list for its search, closest to the job's name first. Only the latest search
+   *  is shown when several are on their way. While the server says Dropbox is still being read
+   *  for it, the same search is asked again (`tries` made so far), at most PICK_RETRY_MS.length
+   *  times, so a folder read meanwhile shows without retyping. */
+  async function loadPick(tries) {
+    if (!PICK) return;
+    const done = typeof tries === "number" ? tries : 0;
+    const seq = ++PICK_SEQ;
+    const want = PICK;
+    // The job's Work type says which sheet a Dropbox estimate workbook is read on (#879).
+    const qs = "?name=" + encodeURIComponent(want.name) + "&q=" + encodeURIComponent(want.q)
+      + "&work_type=" + encodeURIComponent(want.work_type || "");
+    let list = [];
+    let msg = "";
+    let again = false;
+    try {
+      const r = await api("/api/project-analytics/estimates" + qs);
+      const body = await r.json().catch(() => null);
+      if (r.ok && body && Array.isArray(body.estimates)) {
+        list = body.estimates.filter((e) => e && typeof e === "object");
+        again = body.pending === true && done < PICK_RETRY_MS.length;
+        msg = again ? "Looking in Dropbox…"
+          : body.pending === true ? "Dropbox is still being read. Search again in a minute."
+            : list.length ? "" : "No estimate matches.";
+      } else {
+        msg = body && typeof body.detail === "string" ? body.detail
+          : "Couldn't load the estimates just now.";
+      }
+    } catch (err) {
+      msg = "Couldn't reach the server.";
+    }
+    if (seq !== PICK_SEQ || PICK !== want) return;
+    PICK = Object.assign({}, want, { list: list, msg: msg });
+    paint();
+    if (again) {
+      clearTimeout(PICK_RETRY);
+      PICK_RETRY = setTimeout(() => loadPick(done + 1), PICK_RETRY_MS[done]);
+    }
+  }
+
+  /** "Pick another", "Pick one" or "Change": open the picker for the job in the detail. */
+  function openPick() {
+    const p = DETAIL && rowByKey(DETAIL.key);
+    if (!p) return;
+    const box = P.estimateBox(p, true);
+    clearTimeout(PICK_RETRY);
+    PICK = { row: p.key, key: box.key, name: String(p.name || ""),
+      work_type: String(p.work_type || ""), q: "", list: [], msg: "Loading estimates…" };
+    EST_MSG = "";
+    $("pd-est-q").value = "";
+    paint();
+    $("pd-est-q").focus();
+    loadPick();
+  }
+
+  function closePick() {
+    if (!PICK) return;
+    clearTimeout(PICK_RETRY);
+    PICK = null;
+    paint();
+    const first = $("pd-est-actions").querySelector("[data-est-act]");
+    if (first) first.focus();
+  }
+
+  /** An admin's Yes, or their pick: saved on the server, which answers with the whole list. */
+  function saveEstimate(key, draftId) {
+    if (!key || !draftId) return;
+    sendEstimate("/api/project-analytics/budget-link", { method: "POST",
+      headers: Object.assign({ "Content-Type": "application/json" }, TW.authHeaders()),
+      body: JSON.stringify({ key: key, draft_id: draftId }) },
+    "Saved. This estimate is the job's budget from now on.");
+  }
+
+  /** "Use the automatic match": the confirmed link is removed on the server, which answers with
+   *  the whole list, the job's budget found again by its Job number, then its name. */
+  function removeEstimate(key) {
+    if (!key) return;
+    sendEstimate("/api/project-analytics/budget-link?key=" + encodeURIComponent(key),
+      { method: "DELETE", headers: TW.authHeaders() },
+      "Done. The job's budget is found by its Job number, then its name, again.");
+  }
+
+  async function sendEstimate(url, init, done) {
+    if (SAVING) return;
+    SAVING = true;
+    EST_MSG = "Saving…";
+    paint();
+    try {
+      const r = await api(url, init);
+      if (r.ok) {
+        await take(r);
+        PICK = null;
+        EST_MSG = done;
+      } else {
+        const body = await r.json().catch(() => null);
+        EST_MSG = body && typeof body.detail === "string" ? body.detail
+          : "Couldn't save just now. Try again in a minute.";
+      }
+    } catch (err) {
+      EST_MSG = "Couldn't reach the server.";
+    }
+    SAVING = false;
+    paint();
+    const first = $("pd-est-actions").querySelector("[data-est-act]");
+    (first || $("pd-title")).focus();
+  }
+
+  function onEstimateClick(e) {
+    const act = e.target.closest("[data-est-act]");
+    if (act && !act.disabled) {
+      const p = DETAIL && rowByKey(DETAIL.key);
+      const key = p ? P.estimateBox(p, true).key : "";
+      if (act.dataset.estAct === "confirm") saveEstimate(key, act.dataset.estId || "");
+      else if (act.dataset.estAct === "unlink") removeEstimate(key);
+      else openPick();
+      return;
+    }
+    const use = e.target.closest("[data-est-use]");
+    if (use && PICK) saveEstimate(PICK.key, use.dataset.estUse || "");
+  }
+
+  /** Esc closes the picker when it is open, else the detail, only while it is in view: never
+   *  from the Schedule, and never under the Schedule's details panel, which handles its own Esc. */
   function onEscape(e) {
     if (e.key !== "Escape" || !DETAIL || $("dlg").open || $("panel-pva").hidden) return;
     e.preventDefault();
-    closeDetail();
+    if (PICK) closePick();
+    else closeDetail();
   }
 
   /** The Schedule's one question (js/project-calendar.js), by a bar's event id: open that job's
@@ -751,6 +1012,10 @@
   // ── wiring (delegated; CSP forbids inline handlers) ───────────────
   $("pva-refresh").addEventListener("click", refreshNow);
   $("pva-download").addEventListener("click", downloadNow);
+  $("pva-hours-save").addEventListener("click", saveHours);
+  $("pva-hours-n").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); saveHours(); }
+  });
   $("pva-sum").addEventListener("click", (e) => {
     const b = e.target.closest("[data-st]");
     if (b) setStatus(b.dataset.st);
@@ -767,10 +1032,26 @@
   });
   $("pva-body").addEventListener("click", (e) => {
     if (e.target.closest("a")) return;
+    const change = e.target.closest("[data-est-change]");
+    if (change) {
+      openDetail(change.dataset.estChange, "pva", "");
+      openPick();
+      return;
+    }
     const tr = e.target.closest("tr[data-key]");
     if (tr) openDetail(tr.dataset.key, "pva", "");
   });
   $("pd-back").addEventListener("click", closeDetail);
+  $("pd-est").addEventListener("click", onEstimateClick);
+  $("pd-est-cancel").addEventListener("click", closePick);
+  let PICK_TIMER = 0;
+  $("pd-est-q").addEventListener("input", (e) => {
+    if (!PICK) return;
+    PICK = Object.assign({}, PICK, { q: String(e.target.value || "").slice(0, 200) });
+    clearTimeout(PICK_RETRY);
+    clearTimeout(PICK_TIMER);
+    PICK_TIMER = setTimeout(loadPick, 250);
+  });
   document.addEventListener("keydown", onEscape);
   $("pva-q").value = VIEW.q;
   $("pva-q").addEventListener("input", (e) => setView({ q: e.target.value || "" }));

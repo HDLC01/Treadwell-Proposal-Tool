@@ -193,13 +193,17 @@ def test_a_cancelled_sign_in_sends_nothing():
     assert "cancelled" in got["texts"][0]
 
 
-def test_connect_follows_only_rakens_own_allow_page():
+def test_connect_starts_the_mcp_sign_in_and_follows_only_rakens_own_pages():
+    """#876: "Connect Raken" signs in to Raken's MCP; only an https page on rakenapp.com (or a
+    subdomain) is followed."""
     got = run("""
 (async () => {
-  const good = "https://app.rakenapp.com/oauth/authorize?response_type=code&state=x";
+  const good = "https://mcp.rakenapp.com/authorize?response_type=code&state=x";
   const results = [];
-  for (const url of [good, "https://evil.example/oauth/authorize", "javascript:alert(1)",
-                     "http://app.rakenapp.com/oauth/authorize"]) {
+  for (const url of [good, "https://app.rakenapp.com/oauth/authorize?state=y",
+                     "https://evil.example/oauth/authorize", "javascript:alert(1)",
+                     "http://mcp.rakenapp.com/authorize", "https://mcp.rakenapp.com.evil.example/authorize",
+                     "https://notrakenapp.com/authorize"]) {
     const w = world({ user: { role: "admin" },
                       responses: { "GET /api/raken/connect": { status: 200, body: { ok: true, url } } } });
     const box = await R.boot(w.env);
@@ -209,9 +213,121 @@ def test_connect_follows_only_rakens_own_allow_page():
   out(results);
 })();
 """)
-    assert got[0]["went"] == ["https://app.rakenapp.com/oauth/authorize?response_type=code&state=x"]
-    assert got[0]["asked"] == ["GET /api/raken/status", "GET /api/raken/connect"]
-    assert [r["went"] for r in got[1:]] == [[], [], []]
+    assert got[0]["went"] == ["https://mcp.rakenapp.com/authorize?response_type=code&state=x"]
+    assert got[0]["asked"] == ["GET /api/raken/status", "GET /api/raken/connect?via=mcp"]
+    assert got[1]["went"] == ["https://app.rakenapp.com/oauth/authorize?state=y"]
+    assert [r["went"] for r in got[2:]] == [[], [], [], [], []]
+
+
+MCP_CONNECTED = {"configured": True, "state": "connected", "message": "Connected to Raken's MCP.",
+                 "connected_by": "tester@wetreadwell.com",
+                 "connected_at": "2026-12-03T08:15:00-06:00",
+                 "signed_in_as": "Pat Example"}
+
+
+def test_the_mcp_line_says_who_signed_in_and_when_raken_was_last_read():
+    got = run("""out([
+  R.statusLine({ state: "not_provisioned", message: "made-up public line", mcp: %s,
+                 last_read: { as_of: "2026-12-03T05:02:00-06:00", source: "mcp" } }),
+  R.statusLine({ state: "not_provisioned", message: "made-up public line", mcp: %s,
+                 last_read: null }),
+  R.statusLine({ state: "connected", message: "made-up", mcp: %s,
+                 last_read: { as_of: "2026-12-03T17:40:00-06:00", source: "public_api" } }),
+])""" % (json.dumps(MCP_CONNECTED), json.dumps(MCP_CONNECTED), json.dumps(MCP_CONNECTED)))
+    assert got[0] == {"text": "Signed in to Raken as Pat Example. Connected through Raken's MCP by "
+                              "tester@wetreadwell.com on Dec 3, 2026. Last read Raken Dec 3, "
+                              "5:02 AM (Central), through its MCP.", "tone": "ok"}
+    assert got[1]["text"] == ("Signed in to Raken as Pat Example. Connected through Raken's MCP by "
+                              "tester@wetreadwell.com on Dec 3, 2026. Raken has not been read yet.")
+    assert got[2]["text"].endswith("Last read Raken Dec 3, 5:40 PM (Central), through its Public API.")
+
+
+@pytest.mark.parametrize("signed_in_as", [None, "", 7])
+def test_without_the_raken_account_name_the_line_just_says_signed_in_to_raken(signed_in_as):
+    """A failed get_user_info leaves no name: the line still reads, and never says "as null"."""
+    mcp = dict(MCP_CONNECTED, signed_in_as=signed_in_as)
+    got = run("""out(R.statusLine({ state: "not_provisioned", message: "made-up", mcp: %s,
+                 last_read: null }))""" % json.dumps(mcp))
+    assert got == {"text": "Signed in to Raken. Connected through Raken's MCP by "
+                           "tester@wetreadwell.com on Dec 3, 2026. Raken has not been read yet.",
+                   "tone": "ok"}
+
+
+def test_an_expired_mcp_sign_in_warns_the_admin():
+    got = run("""out(R.statusLine({ state: "not_provisioned", message: "made-up public line",
+  mcp: { configured: true, state: "expired",
+         message: "Raken sign-in has expired. An admin must Connect Raken again." } }))""")
+    assert got == {"text": "Raken sign-in has expired. An admin must Connect Raken again.",
+                   "tone": "warn"}
+
+
+def test_without_the_mcp_a_public_api_raken_has_not_turned_on_points_to_connect_raken():
+    got = run("""out(R.statusLine({ state: "not_provisioned", message: "made-up public line",
+  mcp: { configured: true, state: "not_connected", message: "Raken is not connected." } }))""")
+    assert got == {"text": "made-up public line Press Connect Raken to read Raken through its "
+                           "MCP instead.", "tone": "warn"}
+
+
+@pytest.mark.parametrize("public_state, shown", [
+    ("not_connected", True), ("expired", True), ("connected", False), ("not_provisioned", False)])
+def test_a_second_button_connects_the_public_api_only_when_it_is_not_signed_in(public_state, shown):
+    got = run("""
+(async () => {
+  const w = world({ user: { role: "admin" }, responses: {
+    "GET /api/raken/status": { status: 200, body: { ok: true, configured: true, state: %s,
+                               message: "made-up", mcp: %s } },
+    "GET /api/raken/connect": { status: 200, body: { ok: true,
+                               url: "https://app.rakenapp.com/oauth/authorize?state=z" } } } });
+  const box = await R.boot(w.env);
+  const texts = %s;
+  const btn = box.children[2];
+  if (btn) await btn.listeners.click();
+  out({ texts, asked: w.calls.map((c) => c.url), went: w.went });
+})();
+""" % (json.dumps(public_state), json.dumps(MCP_CONNECTED), _texts()))
+    if shown:
+        assert got["texts"][1:] == ["Connect Raken", "Connect the Public API"]
+        assert got["asked"][-1] == "/api/raken/connect"
+        assert got["went"] == ["https://app.rakenapp.com/oauth/authorize?state=z"]
+    else:
+        assert got["texts"][1:] == ["Connect Raken"]
+
+
+def test_the_public_api_button_follows_only_the_public_apis_own_allow_page():
+    """The MCP's Allow page comes from Raken's published metadata, so "Connect Raken" follows any
+    https page on rakenapp.com; the Public API's is fixed, so its button follows that one only."""
+    got = run("""
+(async () => {
+  const results = [];
+  for (const url of ["https://app.rakenapp.com/oauth/authorize?state=z",
+                     "https://mcp.rakenapp.com/authorize?state=z",
+                     "https://app.rakenapp.com/oauth/other?state=z",
+                     "http://app.rakenapp.com/oauth/authorize?state=z"]) {
+    const w = world({ user: { role: "admin" }, responses: {
+      "GET /api/raken/status": { status: 200, body: { ok: true, configured: true,
+                                 state: "not_connected", message: "made-up", mcp: %s } },
+      "GET /api/raken/connect": { status: 200, body: { ok: true, url } } } });
+    const box = await R.boot(w.env);
+    await box.children[2].listeners.click();
+    results.push(w.went);
+  }
+  out(results);
+})();
+""" % json.dumps(MCP_CONNECTED))
+    assert got == [["https://app.rakenapp.com/oauth/authorize?state=z"], [], [], []]
+
+
+def test_the_public_api_button_is_not_offered_when_the_server_cannot_use_it():
+    got = run("""
+(async () => {
+  const w = world({ user: { role: "admin" }, responses: {
+    "GET /api/raken/status": { status: 200, body: { ok: true, configured: false,
+                               state: "not_connected", message: "made-up", mcp: %s } } } });
+  const box = await R.boot(w.env);
+  out(%s);
+})();
+""" % (json.dumps(MCP_CONNECTED), _texts()))
+    assert got[1:] == ["Connect Raken"]
 
 
 def test_status_lines_in_plain_words():
