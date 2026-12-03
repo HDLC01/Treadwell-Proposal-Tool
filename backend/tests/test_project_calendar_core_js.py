@@ -548,17 +548,17 @@ def test_the_footer_and_the_empty_list_word_the_servers_numbers():
         "Counts so far run through yesterday, Tue, Nov 17, 2026. Planned hours = Workdays so far"
         " × Crew size × 8. Projected total hours = Actual hours + Workdays from today × Crew"
         " size × 8. Days clocked in, On site and Actual hours"
-        " come from Raken time cards; Budgeted hours from each job's estimate in the tool.",
+        " come from Raken time cards; Budgeted hours from each job's estimate, in the tool or in Dropbox.",
         "No jobs are running, finished in the last 14 days, or starting in the next 14 days.",
         "Counts so far run through yesterday, Tue, Nov 17, 2026. Planned hours = Workdays so far"
         " × Crew size × 10. Projected total hours = Actual hours + Workdays from today × Crew"
         " size × 10. Days clocked in, On site and Actual hours"
-        " come from Raken time cards; Budgeted hours from each job's estimate in the tool.",
+        " come from Raken time cards; Budgeted hours from each job's estimate, in the tool or in Dropbox.",
         "No jobs are running, finished in the last 21 days, or starting in the next 21 days.",
         "Planned hours = Workdays so far × Crew size × the hours in a workday."
         " Projected total hours = Actual hours + Workdays from today × Crew size × the hours in"
         " a workday. Days clocked in, On site and Actual hours"
-        " come from Raken time cards; Budgeted hours from each job's estimate in the tool.",
+        " come from Raken time cards; Budgeted hours from each job's estimate, in the tool or in Dropbox.",
         "No jobs are running, finished lately, or starting soon.",
     ]
     js = _pva_js()

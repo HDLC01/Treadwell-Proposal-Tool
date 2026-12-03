@@ -147,6 +147,9 @@
     .pva td small.ou { font-weight:600; color:var(--ink-v); }
     .pva td small.ou.over { color:var(--late); }
     .pva td small.why { white-space:normal; max-width:170px; margin-left:auto; color:var(--ink-v); }
+    /* The Dropbox estimate workbook's file name next to Budgeted hours (#879): wraps, never widens. */
+    .pva td small.file { white-space:normal; overflow-wrap:anywhere; max-width:170px;
+      margin-left:auto; }
     /* A pair's small bar: Raken as the fill, the plan as a tick. Its width and the tick's place
        are set through element.style (CSSOM), never a style attribute. */
     .pbar { position:relative; display:block; width:96px; height:6px; margin:6px 0 2px auto;
@@ -288,6 +291,7 @@
     .pd-est-list li:first-child { border-top:0; }
     .pd-est-name { font-weight:600; overflow-wrap:anywhere; }
     .pd-est-hours { color:var(--ink-v); font-variant-numeric:tabular-nums; }
+    .pd-est-file { color:var(--ink-v); overflow-wrap:anywhere; min-width:0; }
     .pd-est-list .btn { margin-left:auto; }
     .pd-est-actions { display:flex; flex-wrap:wrap; gap:8px; margin:4px 0 0; }
     .pd-est-pick { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
@@ -549,9 +553,11 @@
           <section id="pd-est" class="pd-card" aria-labelledby="pd-est-title">
             <h3 id="pd-est-title" class="pd-h3">Budgeted hours: the estimate</h3>
             <p class="note">The man-hours of the job's estimate in the tool, found by its Job
-              number, else by its name.</p>
+              number, else by its name; with none in the tool, of the newest estimate workbook in
+              the job's Dropbox folder.</p>
             <p id="pd-est-line" class="pd-est-line"></p>
             <ul id="pd-est-list" class="pd-est-list"></ul>
+            <p id="pd-est-skip" class="pd-est-msg" hidden></p>
             <div id="pd-est-actions" class="pd-est-actions" hidden></div>
             <div id="pd-est-pick" class="pd-est-pick" hidden>
               <div class="pd-est-search">

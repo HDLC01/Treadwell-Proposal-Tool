@@ -19,7 +19,8 @@
 // one plain sentence goes in the notice. A GET never reads Raken; "Refresh now" does.
 //
 // THE BUDGET PAIR (#783): Projected total hours against Budgeted hours, with Over/under signed
-// ("+12 h", "−130 h"). Budgeted hours (#877) are the job's own, from its estimate in the tool, so they
+// ("+12 h", "−130 h"). Budgeted hours (#877) are the job's own, from its estimate in the tool, or
+// from the estimate workbook in its Dropbox folder (#879, whose file name shows next to them), so they
 // show whether or not Raken is read; the cell says "Matched by name", "Estimate to confirm" or "No
 // estimate found" under them. The Hours and Budget pairs each carry a small bar, the plan a tick and
 // Raken the fill, its widths set through the CSSOM. Statuses are flags: On plan, or any of Behind and
@@ -278,7 +279,10 @@
    *  hours. */
   function budgetHtml(p) {
     const bc = P.budgetCells(p);
+    const file = bc.shown ? P.budgetFile(p) : "";
     const figures = !bc.shown ? "" : "<small>of " + esc(bc.budgeted) + " budgeted</small>"
+      + (file ? '<small class="file" title="' + esc("In Dropbox: " + file) + '">' + esc(file)
+        + "</small>" : "")
       + (bc.projection
         ? '<small class="ou' + (bc.over ? " over" : "") + '">' + esc(bc.over_under) + "</small>" : "")
       + barHtml(bc.bar, true);
@@ -818,11 +822,12 @@
     paint();
   }
 
-  /** One estimate as a list item: its name, Job number and man-hours, and in the picker a button
-   *  that chooses it. */
+  /** One estimate as a list item: its name, Job number, the file name of a Dropbox workbook, and
+   *  man-hours, and in the picker a button that chooses it. */
   function estimateHtml(e, choose) {
     return '<li><span class="pd-est-name">' + esc(e.name) + "</span>"
       + (e.job_number ? '<span class="jn">' + esc(e.job_number) + "</span>" : "")
+      + (e.file ? '<span class="pd-est-file">In Dropbox: ' + esc(e.file) + "</span>" : "")
       + '<span class="pd-est-hours">' + esc(e.hours) + "</span>"
       + (choose ? '<button type="button" class="btn" data-est-use="' + esc(e.id) + '">'
         + "Use this estimate</button>" : "") + "</li>";
@@ -837,6 +842,8 @@
     const list = box.suggestion ? [box.suggestion] : box.estimates;
     $("pd-est-list").innerHTML = list.map((e) => estimateHtml(e, false)).join("");
     $("pd-est-list").hidden = !list.length;
+    $("pd-est-skip").textContent = box.skipped;
+    $("pd-est-skip").hidden = !box.skipped;
     $("pd-est-actions").innerHTML = box.actions.map((a) => '<button type="button" class="btn'
       + (a === "confirm" ? " primary" : "") + '" data-est-act="' + esc(a) + '"'
       + (a === "confirm" && box.suggestion ? ' data-est-id="' + esc(box.suggestion.id) + '"' : "")
@@ -860,7 +867,9 @@
     if (!PICK) return;
     const seq = ++PICK_SEQ;
     const want = PICK;
-    const qs = "?name=" + encodeURIComponent(want.name) + "&q=" + encodeURIComponent(want.q);
+    // The job's Work type says which sheet a Dropbox estimate workbook is read on (#879).
+    const qs = "?name=" + encodeURIComponent(want.name) + "&q=" + encodeURIComponent(want.q)
+      + "&work_type=" + encodeURIComponent(want.work_type || "");
     let list = [];
     let msg = "";
     try {
@@ -886,8 +895,8 @@
     const p = DETAIL && rowByKey(DETAIL.key);
     if (!p) return;
     const box = P.estimateBox(p, true);
-    PICK = { row: p.key, key: box.key, name: String(p.name || ""), q: "", list: [],
-      msg: "Loading estimates…" };
+    PICK = { row: p.key, key: box.key, name: String(p.name || ""),
+      work_type: String(p.work_type || ""), q: "", list: [], msg: "Loading estimates…" };
     EST_MSG = "";
     $("pd-est-q").value = "";
     paint();

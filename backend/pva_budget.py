@@ -542,7 +542,7 @@ def picker(name: Any, q: Any = "", work_type: Any = "") -> List[Dict[str, Any]]:
             out += dropbox_candidates(name, v, q, work_type)
         except Exception as exc:  # noqa: BLE001 - the tool's estimates still show
             log.warning("pva budget: Dropbox not offered in the picker (%s)", type(exc).__name__)
-        pva_dropbox.schedule(v)
+        _schedule(v)
         out.sort(key=lambda e: e["score"], reverse=True)
     return out[:PICKER_LIMIT]
 
@@ -562,6 +562,14 @@ def dropbox_candidates(name: Any, dropbox: "pva_dropbox.View", q: Any = "",
         if got["state"] == "found":
             out.append(dict(_public(got["estimate"]), score=f["_score"]))
     return out
+
+
+def _schedule(v: "pva_dropbox.View", rematch: Any = None) -> None:
+    """Hand what `v` still wants to Dropbox's background read. Never raises."""
+    try:
+        pva_dropbox.schedule(v, rematch)
+    except Exception as exc:  # noqa: BLE001 - the answer already stands without it
+        log.warning("pva budget: the Dropbox read not started (%s)", type(exc).__name__)
 
 
 def _dropbox_view() -> Optional["pva_dropbox.View"]:
@@ -612,4 +620,4 @@ def apply(rows: List[Dict[str, Any]], numbers: Iterable[Any] = ()) -> None:
                 find(r, estimates or [], links, taken, v)
             return v.wanted
 
-        pva_dropbox.schedule(dropbox, rematch)
+        _schedule(dropbox, rematch)

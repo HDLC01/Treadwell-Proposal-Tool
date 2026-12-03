@@ -243,6 +243,10 @@ def _sheet_figure(ws: Any, addr: str) -> Tuple[Optional[float], Optional[str]]:
     return round(n, 2), None
 
 
+def _all_skipped(skip: str) -> Dict[str, Dict[str, Any]]:
+    return {wt: {"hours": None, "skip": skip, "sheet": wt} for wt in WORK_TYPE_SHEETS}
+
+
 def read_figures(data: bytes) -> Dict[str, Dict[str, Any]]:
     """Every Work type's man-hours in one workbook: {work type: {"hours", "skip", "sheet"}}; a
     workbook that cannot be opened gives every Work type SKIP_UNREADABLE."""
@@ -252,7 +256,7 @@ def read_figures(data: bytes) -> Dict[str, Dict[str, Any]]:
     try:
         wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except Exception:  # noqa: BLE001 - any file that is not a workbook
-        return {wt: {"hours": None, "skip": SKIP_UNREADABLE, "sheet": wt} for wt in WORK_TYPE_SHEETS}
+        return _all_skipped(SKIP_UNREADABLE)
     try:
         titles = list(wb.sheetnames)
         for wt, (names, addr) in WORK_TYPE_SHEETS.items():
@@ -401,7 +405,8 @@ class View:
         return False
 
     @staticmethod
-    def _estimate(folder: Dict[str, Any], f: Dict[str, Any], hours: Optional[float]) -> Dict[str, Any]:
+    def _estimate(folder: Dict[str, Any], f: Dict[str, Any],
+                  hours: Optional[float]) -> Dict[str, Any]:
         return {"id": ID_PREFIX + folder["id"], "name": folder["label"], "job_number": "",
                 "man_hours": hours, "source": "dropbox", "file": f["name"],
                 "updated_at": f.get("modified_central") or folder.get("date") or ""}
@@ -573,7 +578,7 @@ def _serve(client: ReadOnlyDropbox, folder_id: str, wt: Optional[str]) -> None:
 def _read_workbook(client: ReadOnlyDropbox, f: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The figures of one workbook, or None when it could not be downloaded."""
     if isinstance(f.get("size"), int) and f["size"] > MAX_WORKBOOK_BYTES:
-        return {wt: {"hours": None, "skip": SKIP_TOO_BIG, "sheet": wt} for wt in WORK_TYPE_SHEETS}
+        return _all_skipped(SKIP_TOO_BIG)
     try:
         data = client.download(f["path_lower"] or f["path"])
     except Exception as exc:  # noqa: BLE001
