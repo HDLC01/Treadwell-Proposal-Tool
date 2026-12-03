@@ -1072,7 +1072,8 @@
   }
 
   /** "Raken as of <Central time>", what to do when Raken has not been read yet, and whether a
-   *  refresh is running. */
+   *  refresh is running. Which way Raken was read (#876) is for the admin's Connect Raken line
+   *  only: "MCP" and "Public API" mean nothing to the people reading this line. */
   function asOfText(data) {
     var r = data && data.raken && typeof data.raken === "object" ? data.raken : {};
     var at = centralStamp(r.as_of);

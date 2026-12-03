@@ -777,6 +777,20 @@ def test_the_as_of_line_and_the_one_message():
                    "Raken is not connected.", "", "", ""]
 
 
+def test_the_as_of_line_never_names_which_way_raken_was_read():
+    """#876: whether Raken was read through its Public API or its MCP is for the admin's Connect
+    Raken line; everyone else's as-of line stays in plain words."""
+    got = run('out([P.asOfText({raken:{state:"connected", as_of:"2026-11-18T09:05:00-06:00",'
+              ' source:"mcp"}}),'
+              ' P.asOfText({raken:{state:"connected", as_of:"2026-11-18T09:05:00-06:00",'
+              ' source:"public_api"}}),'
+              ' P.asOfText({raken:{state:"connected", as_of:"2026-11-18T09:05:00-06:00",'
+              ' source:"mcp", refreshing:true}})])')
+    assert got == ["Raken as of Nov 18, 9:05 AM (Central)",
+                   "Raken as of Nov 18, 9:05 AM (Central)",
+                   "Raken as of Nov 18, 9:05 AM (Central). Refreshing…"]
+
+
 def test_the_as_of_line_says_when_a_refresh_is_running_and_the_page_polls_until_done():
     got = run('out([P.asOfText({raken:{state:"connected", as_of:"2026-11-18T09:05:00-06:00",'
               ' refreshing:true}}),'

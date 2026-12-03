@@ -728,8 +728,7 @@ def _refresh_locked() -> Dict[str, Any]:
         today = pc.today_central()
         connected, projects, meta = _calendar_side(today)
         try:
-            if (raken_actuals.connection()[0] == raken_actuals.STATE_CONNECTED
-                    and not raken_actuals.fresh()):
+            if raken_actuals.can_refresh() and not raken_actuals.fresh():
                 # No rows because the calendar could not be read: read at least as far back as
                 # last time, so the numbers on screen never shrink during an outage.
                 calendar_failed = not connected or (not projects and bool(meta.get("error")))
