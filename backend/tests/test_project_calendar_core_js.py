@@ -904,7 +904,7 @@ def test_the_budget_pair_reads_projected_total_against_budgeted_with_over_under(
               ' b({}, {state:"found", how:"name", budgeted_hours:180})])')
     assert got[0] == {"shown": True, "projection": True, "projected": "1,330",
                       "budgeted": "1,200", "over_under": "−130 h", "over": True, "note": "",
-                      "change": False, "bar": {"fill": 100, "tick": 90.2, "over": True}}
+                      "change": False, "quiet": False, "bar": {"fill": 100, "tick": 90.2, "over": True}}
     assert got[1]["projected"] == "1,050" and got[1]["over_under"] == "+150 h"
     assert got[1]["over"] is False
     assert got[2]["budgeted"] == "180" and got[2]["note"] == "Matched by name"
@@ -940,7 +940,7 @@ def test_a_linked_job_with_no_budgeted_hours_still_shows_its_projection():
               ' {budget:"not_read"})])')
     assert got[0] == {"shown": False, "projection": False, "projected": "64", "budgeted": dash,
                       "over_under": dash, "over": False, "note": "No estimate found",
-                      "change": False, "bar": None}
+                      "change": False, "quiet": True, "bar": None}
     assert got[1]["projected"] == "64" and got[1]["note"] == "Budget not read"
 
 
@@ -955,8 +955,9 @@ def test_no_budgeted_hours_shows_dashes_and_says_why():
               ' c({state:"not_read"}), c(null), c({state:"found", budgeted_hours:null}),'
               ' P.budgetCells(null), c({state:"none", reason:"no_estimate", looking:true})])')
     empty = {"shown": False, "projection": False, "projected": dash, "budgeted": dash,
-             "over_under": dash, "over": False, "change": False, "bar": None}
-    assert got[0] == dict(empty, note="No estimate found")
+             "over_under": dash, "over": False, "change": False, "quiet": False, "bar": None}
+    # quiet: the list says nothing under Projected when no estimate was found (Hanz, 2026-12-04).
+    assert got[0] == dict(empty, note="No estimate found", quiet=True)
     assert got[1] == dict(empty, note="Estimate has no man-hours")
     assert got[2] == dict(empty, note="Estimate to confirm"), "a suggestion is no budget yet"
     assert got[3] == dict(empty, note="Budget not read")
