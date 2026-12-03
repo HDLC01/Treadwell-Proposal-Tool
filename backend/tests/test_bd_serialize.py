@@ -124,7 +124,7 @@ DUPLICATE_MATCH_SPEC = {"contact_id": is_int, "name": is_str, "company": is_str,
 INTERACTION_SPEC = {
     "id": is_int, "contact_id": is_int, "contact": is_dict, "kind": is_str, "direction": opt(is_str),
     "counts_as_touch": is_bool, "occurred_at": is_ts, "duration_s": opt(is_int), "outcome": opt(is_str),
-    "summary": opt(is_str), "transcript": opt(is_str), "recording_url": opt(is_str), "provider": is_str,
+    "summary": opt(is_str), "transcript": opt(is_str), "recording_url": opt(is_str), "recording": opt(is_dict), "provider": is_str,
     "external_id": opt(is_str), "user": opt(is_dict),
 }
 BATCH_SPEC = {"id": is_int, "kind": is_str, "owner": is_dict, "week_start": is_date, "generated_at": is_ts}
@@ -767,15 +767,26 @@ def test_interaction_exact_output():
         "kind": "call", "direction": "out", "counts_as_touch": True,
         "occurred_at": "2026-11-02T09:20:00-06:00", "duration_s": 480, "outcome": "answered",
         "summary": "Spring bid list is out in January.", "transcript": "Troy: Hi Megan.",
-        "recording_url": "https://example.com/recordings/AC002701.mp3", "provider": "quo",
+        "recording_url": "https://example.com/recordings/AC002701.mp3", "recording": None, "provider": "quo",
         "external_id": "AC002701", "user": {"id": 1, "name": "Troy"},
     }
+
+
+def test_a_call_made_with_record_a_call_carries_its_recording():
+    """#884: the recording_* columns INTERACTION_SELECT joins from call_recordings."""
+    row = interaction_row(id=1110, provider="record-a-call", recording_format="webm", recording_size=581632,
+                          recording_duration_s=192, recording_deleted_at=None)
+    out = check_shape(serialize.interaction(row), INTERACTION_SPEC)
+    assert out["recording"] == {"url": "/api/bd/interactions/1110/recording", "format": "webm",
+                                "duration_s": 192, "size_bytes": 581632}
+    gone = serialize.interaction(dict(row, recording_deleted_at=utc(2027, 2, 2, 12, 0)))
+    assert gone["recording"] == {"url": None, "format": "webm", "duration_s": 192, "size_bytes": 581632}
 
 
 def test_interaction_minimal_row_and_null_columns_agree():
     minimal = {k: interaction_row()[k] for k in INTERACTION_REQUIRED}
     out = check_shape(serialize.interaction(minimal), INTERACTION_SPEC)
-    for key in ("direction", "duration_s", "outcome", "summary", "transcript", "recording_url",
+    for key in ("direction", "duration_s", "outcome", "summary", "transcript", "recording_url", "recording",
                 "external_id", "user"):
         assert out[key] is None
     nulls = dict.fromkeys(interaction_row()) | minimal

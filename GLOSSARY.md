@@ -314,8 +314,12 @@ A call or text the phone system recorded whose number matched no BD contact. An 
 _Avoid_: Missed call (that is one nobody answered), Not linked (that is a job with no Raken project)
 
 **Call recorder**:
-The small app on a salesperson's computer that records a call they start from a BD Call button, turns both sides into a transcript on that computer, deletes the audio and sends the words to the BD CRM. It records only after a Call intent, so a call nobody started from the CRM is never recorded. When it has not checked in for about 30 seconds, the Call button warns "Recorder is off: this call won't be recorded" and the call still goes through.
+The small app on a computer (today used for testing) that records a call started from a BD Call button, turns both sides into a transcript on that computer, deletes the audio and sends the words to the BD CRM. It records only after a Call intent, so a call nobody started from the CRM is never recorded. When it has not checked in for about 30 seconds, the Call button warns "Recorder is off: this call won't be recorded" and the call still goes through.
 _Avoid_: Dialer, phone system (that is a calling service such as Quo), call logger
+
+**Record a Call**:
+The button on a BD contact that records a call made on a separate phone held on speaker, through the computer's microphone in the browser, until Stop Recording. The call is filed on the contact as a Recorded call; once its transcript is made, the after-a-call box opens on the outcome it heard. The audio stays playable on the contact for 90 days, and a copy is kept for good in a private Dropbox archive. Salespeople and BD admins use it.
+_Avoid_: Recorder (that is the Call recorder app), dictation
 
 **Call intent**:
 One click of a BD Call button: this person is calling this contact now. The Call recorder records only after one from the last 2 minutes, and each recording uses up exactly one, so clicking Call again makes a second recording. A double click is one Call intent, and a click made before a recording was filed is never recorded afterwards.
@@ -330,8 +334,8 @@ How a person's Call recorder is doing, shown in a chip at the top of every BD pa
 _Avoid_: recorder online, heartbeat (that is how it checks in, not what the person sees)
 
 **Recorded call**:
-A call the Call recorder sent in, filed on the contact its Call intent named, with its transcript (who said what, in order) and its length. How it went is decided from the other person's opening words: the other person talked (a live talk), a voicemail, or no answer; a person can change it, and what they pick in the after-a-call box wins. One Call click is one call: if the salesperson also logs that call in the after-a-call box, before or after the recording arrives, the two become one entry and one touch. One with no usable Call intent becomes an Unmatched call, which says who recorded it and how it went. No audio is ever kept.
-_Avoid_: Recording (no audio is kept), call log
+A call the Call recorder sent in, or one made with Record a Call, filed on its contact with its transcript and its length. From the Call recorder the transcript says who said what, in order, and no audio is kept; from Record a Call it is one voice track (the phone was on speaker), and the audio is kept. How it went is decided from the other person's opening words: the other person talked (a live talk), a voicemail, or no answer; a person can change it, and what they pick in the after-a-call box wins. One Call click is one call: if the salesperson also logs that call in the after-a-call box, before or after the recording arrives, the two become one entry and one touch. One with no usable Call intent becomes an Unmatched call, which says who recorded it and how it went.
+_Avoid_: Call log, voice memo
 
 **Call summary**:
 The two or three plain lines Claude writes on top of a Recorded call from its transcript, with the next step. When the contact has no next step ahead, Claude's step goes on This Week by itself; when a person set one that is still ahead, theirs stays and Claude's shows under it as a suggestion. When Claude cannot be reached, the transcript stays and the summary is tried again later. The transcript stays under it.

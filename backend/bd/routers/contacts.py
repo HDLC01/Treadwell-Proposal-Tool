@@ -28,7 +28,8 @@ from typing import Any
 
 from fastapi import Body, Depends, Request
 
-from .. import appsettings, auth, bizdate, company_facts, db, errors, interactions_service, paging, serialize, web, weekly
+from .. import (appsettings, auth, bizdate, company_facts, db, errors, interactions_service, paging, recordings,
+               serialize, web, weekly)
 from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_DELETED_KIND, CONTACT_NOT_FOUND,
                                 DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, account_owner, as_int,
                                 check_date, check_tags, check_text, company_spec_ok, create_contact,
@@ -553,9 +554,12 @@ def delete_contact(id: str, user: dict = Depends(auth.require_role("salesperson"
             raise errors.not_found(CONTACT_NOT_FOUND)
         if not auth.may_delete_contact(user, row["owner_id"]):
             raise errors.forbidden(ONLY_YOUR_OWN)
+        audio = recordings.files_of_contact(conn, cid)
         unused_intent_ids = erase_contact(conn, cid)
         log_event(conn, CONTACT_DELETED_KIND, actor=user, contact_id=None,
                   detail="%s deleted %s (%s) on %s" % (user.get("name") or "Someone", row["name"],
                                                        row["company_name"], _day_words(today, year=True)),
                   data={"contact_id": cid, "company_id": row["company_id"], "call_intents": unused_intent_ids})
+    # Their Record a Call audio (#884) goes too, once the erase has committed.
+    recordings.remove(audio)
     return {"ok": True, "deleted": cid}

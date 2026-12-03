@@ -56,6 +56,12 @@
  * an ordinary logged call in History, its words under the Transcript toggle and, once Claude has read
  * it (the call summary, #848), its two or three lines on top as the entry's text.
  *
+ * RECORD A CALL (#884). Beside Log, for a person with can.send on a contact that is not archived, when
+ * the browser can record (window.BDRecord, bd-record.js: the red bar, the leave guard, the upload).
+ * A call it filed shows in History as a "Recorded call" until its transcript says how it went (#885),
+ * with Play: the audio is fetched with the person's sign-in (BDApi.blob of the address the server
+ * gives, i.recording.url) and played from the page in a plain audio player.
+ *
  * Counting rule (api-contract.md): only a live call, a meeting or a hosted event counts. Emails and
  * texts are logged as "Not a live talk". AI and the usual rule only suggest; a person confirms.
  *
@@ -259,6 +265,7 @@
       ? '<p class="cd-score">Priority ' + esc(S.task.score) + " this week</p>" : "";
     var actions = "";
     if (logItems().length) actions += logButton(" hide-phone");
+    if (mayRecord()) actions += recordButton();
     if (c.email) {
       actions += '<a class="btn btn-icon cd-iconbtn" data-act="mail-out" href="' + esc(mailHref(c.email)) + '" aria-label="Email ' + esc(c.name) + '">' + ico("mail", 20) + "</a>";
     }
@@ -274,6 +281,71 @@
       '<p class="cd-conn" id="cd-conn">' + esc(BD.connWords(c.last_connection_at)) + "</p>" + score + "</div></div>" +
       (actions ? '<div class="cd-head-actions">' + actions + "</div>" : "") +
       "</header>";
+  }
+
+  // ── Record a Call (#884) ───────────────────────────────────────────────────────────────────
+  /** A person who logs calls (can.send), on a contact not archived, in a browser that can record. */
+  function mayRecord() {
+    return S.canSend && !archived() && !!window.BDRecord && window.BDRecord.supported();
+  }
+
+  function recordButton() {
+    return '<button type="button" class="btn cd-record" data-act="record" aria-label="Record a Call with ' + esc(S.c.name) + '"' +
+      (window.BDRecord.active() ? " disabled" : "") + ">" + ico("mic", 18) + "<span>Record a Call</span></button>";
+  }
+
+  /** Record a Call: once the call is filed, the page reads the contact again and its History shows it. */
+  function startRecording() {
+    var c = S.c;
+    window.BDRecord.start({
+      contactId: c.id, name: c.name,
+      onFiled: function () {
+        return reload().then(function () { focusOn("#cd-hist-h"); }, fail);
+      },
+    });
+  }
+
+  /** The Record a Call button is off while a recording is on or waits to be saved (one at a time). */
+  function syncRecordButton() {
+    var b = root && root.querySelector('[data-act="record"]');
+    if (b && window.BDRecord) b.disabled = window.BDRecord.active();
+  }
+
+  /** Play: the saved audio, fetched with the person's sign-in, in a player under the entry. Pressed
+   *  again it hides the player (and pauses it). */
+  var audioUrls = {};
+  function togglePlay(btn) {
+    var id = btn.getAttribute("data-entry");
+    var box = $(btn.getAttribute("aria-controls"));
+    if (!box) return;
+    var open = btn.getAttribute("aria-expanded") === "true";
+    if (open) {
+      var playing = box.querySelector("audio");
+      if (playing) playing.pause();
+      box.hidden = true;
+      btn.setAttribute("aria-expanded", "false");
+      return;
+    }
+    var show = function (url) {
+      box.innerHTML = '<audio controls preload="auto"></audio>';
+      var a = box.querySelector("audio");
+      a.setAttribute("aria-label", "Recording of this call");
+      a.src = url;
+      box.hidden = false;
+      btn.setAttribute("aria-expanded", "true");
+      var p = a.play();
+      if (p && typeof p.catch === "function") p.catch(function () { /* the player's own Play button is there */ });
+    };
+    if (audioUrls[id]) { show(audioUrls[id]); return; }
+    setBusy(btn, true);
+    Api.blob(btn.getAttribute("data-src")).then(function (blob) {
+      setBusy(btn, false);
+      audioUrls[id] = URL.createObjectURL(blob);
+      show(audioUrls[id]);
+    }, function (e) {
+      setBusy(btn, false);
+      fail(e);
+    });
   }
 
   /** "Did you send something?" after the Email or Text link (salesperson, admin). */
@@ -553,6 +625,8 @@
 
   function kindWord(i) {
     var inn = i.direction === "in";
+    // Made with Record a Call and not heard yet (#884): how it went waits for its transcript (#885).
+    if (i.kind === "call" && i.recording && !i.transcript) return "Recorded call";
     switch (i.kind) {
       case "call":
         if (i.outcome === "no_answer") return "No answer";
@@ -584,6 +658,12 @@
     if (i.recording_url && /^https?:\/\//i.test(i.recording_url)) {
       links += '<a href="' + esc(i.recording_url) + '" target="_blank" rel="noopener">Recording</a>';
     }
+    var playable = !!(i.recording && i.recording.url);
+    if (playable) {
+      links += '<button type="button" class="btn-link cd-tl-play" data-act="play" data-entry="' + esc(i.id) +
+        '" data-src="' + esc(i.recording.url) + '" aria-expanded="false" aria-controls="cd-audio-' + esc(i.id) + '">' +
+        ico("play", 16) + "Play</button>";
+    }
     if (i.transcript) {
       links += '<button type="button" class="btn-link cd-tl-tx" data-act="transcript" aria-expanded="false" aria-controls="cd-tx-' + i.id + '">Transcript</button>';
     }
@@ -596,6 +676,7 @@
       (editing ? entryEditorHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>" : "")) +
       (sent && i.user && i.user.name ? '<p class="cd-tl-by">Logged by ' + esc(i.user.name) + ".</p>" : "") +
       (links ? '<p class="cd-tl-links">' + links + "</p>" : "") +
+      (playable ? '<div class="cd-tl-audio" id="cd-audio-' + esc(i.id) + '" hidden></div>' : "") +
       (i.transcript ? '<div class="cd-tl-transcript" id="cd-tx-' + i.id + '" hidden>' + esc(i.transcript) + "</div>" : "") +
       (editing ? "" : entryActsHtml(i, words)) +
       "</div></li>";
@@ -1474,6 +1555,8 @@
       case "note-cancel": S.composing = false; redrawComposer("cd-note"); break;
       case "more-history": showMore(); break;
       case "transcript": toggleTranscript(btn); break;
+      case "record": startRecording(); break;
+      case "play": togglePlay(btn); break;
       case "confirm-toggle": toggleConfirm(btn); break;
       case "edit": openEdit(btn, "details"); break;
       case "cadence": openEdit(btn, "cadence"); break;
@@ -1498,6 +1581,7 @@
 
   function wire() {
     root.addEventListener("click", onClick);
+    document.addEventListener("bd:recording", syncRecordButton);
     root.addEventListener("bd-menu", onMenu);
     root.addEventListener("focusin", function (e) {
       if (e.target && e.target.id === "cd-note" && !S.composing) {

@@ -156,6 +156,8 @@
     list: '<path d="M8.5 6h12M8.5 12h12M8.5 18h12"></path><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"></path>',
     play: '<path d="M7 4.6l12 7.4-12 7.4V4.6z"></path>',
     pause: '<path d="M9 5v14M15 5v14"></path>',
+    mic: '<path d="M12 2.5a3 3 0 0 0-3 3V12a3 3 0 0 0 6 0V5.5a3 3 0 0 0-3-3z"></path>' +
+         '<path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"></path>',
     refresh: '<path d="M3.5 12a8.5 8.5 0 0 1 14.6-5.9L21 8.6"></path><path d="M21 4v4.6h-4.6"></path>' +
       '<path d="M20.5 12a8.5 8.5 0 0 1-14.6 5.9L3 15.4"></path><path d="M3 20v-4.6h4.6"></path>',
     undo: '<path d="M9 14.5L4 9.5l5-5"></path><path d="M4 9.5h10a6 6 0 0 1 0 12h-3"></path>',
