@@ -27,7 +27,7 @@ log = logging.getLogger("proposal_tool.dropbox_client")
 
 # Treadwell's Estimating category folders (the "To Dropbox" step-5 destinations).
 # Paths are within the Team root namespace (the client rebinds to it in
-# _build_client) and were verified against the live Dropbox via a read-only
+# build_client) and were verified against the live Dropbox via a read-only
 # files_list_folder — including the `$` prefixes and spacing. Commercial files
 # into the CATEGORY folder itself (Hanz 2026-07-14: not into the per-person
 # `*Kyle` sub-folder).
@@ -68,6 +68,22 @@ _NOT_DESTINATIONS = {"$$ bid template"}
 # Dropbox (we don't delete anyone's files), so the live listing keeps returning
 # them — hide them here rather than in Dropbox.
 _HIDDEN_OWNERS = {"liz", "troy"}
+
+
+# ── the Estimating tree's shape, one copy for every reader of it ──────────────
+# To Dropbox's pickers (below) and Project Analytics' Budgeted hours (pva_dropbox.py, #879) walk
+# the same tree; these say what each level holds, so the two never drift apart.
+def is_estimating_category(name: str) -> bool:
+    """A category folder directly under Estimating ("$Gyp Estimates"), never "$$ Bid Template"
+    (the template every project folder is copied from)."""
+    return (name or "").startswith("$") and (name or "").strip().lower() not in _NOT_DESTINATIONS
+
+
+def is_owner_folder(name: str) -> bool:
+    """A person's folder inside a category ("*Kyle", "*RJ"), which holds that person's project
+    folders. Its "_Kyle" twin (Dropbox's Windows-sync rename: '*' is illegal in a Windows file
+    name) is not one, and is never descended into."""
+    return (name or "").startswith("*")
 
 
 def _slug(name: str) -> str:
@@ -112,10 +128,10 @@ def list_estimating_folders() -> dict[str, Any]:
     if _FOLDER_CACHE["data"] is not None and (now - _FOLDER_CACHE["at"]) < _FOLDER_TTL_S:
         return _FOLDER_CACHE["data"]
 
-    # _build_client() returns the client ALONE (see its other caller) — unpacking
+    # build_client() returns the client ALONE (see its other caller) — unpacking
     # it as a pair raised "cannot unpack non-iterable Dropbox object" live.
     from dropbox.files import FolderMetadata
-    dbx = _build_client()
+    dbx = build_client()
 
     def _subfolders(path: str) -> list[str]:
         out = []
@@ -129,7 +145,7 @@ def list_estimating_folders() -> dict[str, Any]:
 
     destinations = []
     for n in sorted(_subfolders(ESTIMATING_ROOT)):
-        if not n.startswith("$") or n.strip().lower() in _NOT_DESTINATIONS:
+        if not is_estimating_category(n):
             continue
         path = f"{ESTIMATING_ROOT}/{n}"
         # Keep the legacy key where one exists — /api/to-dropbox resolves paths by
@@ -141,7 +157,7 @@ def list_estimating_folders() -> dict[str, Any]:
     if commercial:
         owners = [{"key": _slug(n), "label": n.lstrip("*").strip(), "folder": n}
                   for n in sorted(_subfolders(commercial["path"]))
-                  if n.startswith("*") and _slug(n) not in _HIDDEN_OWNERS]
+                  if is_owner_folder(n) and _slug(n) not in _HIDDEN_OWNERS]
     data = {"destinations": destinations, "commercial_key": commercial["key"] if commercial else None,
             "owners": owners}
     _FOLDER_CACHE.update(at=now, data=data)
@@ -211,9 +227,9 @@ def list_project_folders(base_path: str, *,
     if hit and (now - hit["at"]) < _PROJECT_FOLDER_TTL_S:
         return hit["data"]
 
-    # _build_client() returns the client ALONE (see list_estimating_folders).
+    # build_client() returns the client ALONE (see list_estimating_folders).
     from dropbox.files import FolderMetadata
-    dbx = _build_client()
+    dbx = build_client()
 
     def _child_folders(path: str) -> list[str]:
         out: list[str] = []
@@ -229,7 +245,7 @@ def list_project_folders(base_path: str, *,
     folders: list[dict] = []
     for name in _child_folders(base):
         folders.append({"name": name, "path": f"{base}/{name}", "parent": ""})
-        if include_owner_subfolders and name.startswith("*"):
+        if include_owner_subfolders and is_owner_folder(name):
             owner_path = f"{base}/{name}"
             try:
                 for child in _child_folders(owner_path):
@@ -270,14 +286,35 @@ _NON_PROJECT_WORDS = re.compile(r"\b(archive|archives|not bidding|measuresquare|
                                 r"measure square|stack|template)\b")
 
 
-def _parses_as_date(text: str) -> bool:
+def _parse_date(text: str) -> Optional[datetime]:
     for fmt in _DATE_PREFIX_FORMATS:
         try:
-            datetime.strptime(text, fmt)
-            return True
+            return datetime.strptime(text, fmt)
         except ValueError:
             continue
-    return False
+    return None
+
+
+def _parses_as_date(text: str) -> bool:
+    return _parse_date(text) is not None
+
+
+def date_prefix(name: str):
+    """The date a folder name starts with ("26.06.12 Trabon" -> 2026-06-12), or None: a bare
+    number group ("2101 Broadway") is not a date."""
+    m = _DATE_PREFIX_RE.match((name or "").strip())
+    got = _parse_date(m.group(1)) if m else None
+    return got.date() if got else None
+
+
+def strip_date_prefix(name: str) -> str:
+    """The folder name without its date prefix, as written otherwise ("26.06.12 Trabon Office
+    Polish" -> "Trabon Office Polish"; "2101 Broadway" stays whole)."""
+    s = (name or "").strip()
+    m = _DATE_PREFIX_RE.match(s)
+    if m and _parses_as_date(m.group(1)):
+        s = s[m.end():]
+    return s.strip(" _.,-")
 
 
 def folder_match_key(name: str) -> str:
@@ -288,10 +325,7 @@ def folder_match_key(name: str) -> str:
         "2101 Broadway"                 -> "2101 broadway"   (NOT a date)
         "8036 Metcalf Apts"             -> "8036 metcalf apts"
     """
-    s = (name or "").strip()
-    m = _DATE_PREFIX_RE.match(s)
-    if m and _parses_as_date(m.group(1)):
-        s = s[m.end():]
+    s = strip_date_prefix(name)
     s = re.sub(r"[^a-z0-9]+", " ", s.lower())
     return re.sub(r"\s+", " ", s).strip()
 
@@ -303,6 +337,12 @@ def _non_project_rank(name: str) -> int:
     if raw[:1] in ("$", "*", "_"):
         return 1
     return 1 if _NON_PROJECT_WORDS.search(folder_match_key(raw)) else 0
+
+
+def is_project_folder(name: str) -> bool:
+    """Whether a folder beside the project folders is one: not "$Archive", a person's folder or
+    its "_" twin, nor "Not Bidding" and the like."""
+    return _non_project_rank(name) == 0
 
 
 def _match_score(project_key: str, folder_key: str) -> float:
@@ -370,7 +410,7 @@ class DropboxNotConfigured(RuntimeError):
     """Raised when DROPBOX_ACCESS_TOKEN isn't set."""
 
 
-def _is_configured() -> bool:
+def is_configured() -> bool:
     """Either a long-lived access token (legacy) OR the refresh-token
     triple (App Key + App Secret + Refresh Token, modern) counts as
     configured."""
@@ -383,7 +423,7 @@ def _is_configured() -> bool:
     )
 
 
-def _build_client():
+def build_client():
     """Construct a `dropbox.Dropbox` from whichever env-var combo is set,
     rebound to the team-root namespace so folder writes land in
     *Treadwell Dropbox*, not the signed-in user's personal namespace.
@@ -906,7 +946,7 @@ def upload_project_files(
         { "configured": False, "error": "..." }
     The caller falls back to direct-download mode in that case.
     """
-    if not _is_configured():
+    if not is_configured():
         return {
             "configured": False,
             "error": "DROPBOX_ACCESS_TOKEN not set; files available as direct downloads only.",
@@ -920,7 +960,7 @@ def upload_project_files(
 
         # Pick the right auth flow — refresh-token if all 3 vars are set,
         # otherwise fall back to the legacy single-token constructor.
-        dbx = _build_client()
+        dbx = build_client()
 
         # Kyle's own folder, chosen in the picker (or the one we filed into last
         # time) — file into it and create nothing. Checked BEFORE base_path so a

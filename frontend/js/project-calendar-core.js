@@ -625,11 +625,33 @@
     return typeof n === "number" && isFinite(n) ? numLabel(n) + " man-hours" : "No man-hours";
   }
 
-  /** One estimate as the job detail and the picker list it: its name, Job number and man-hours. */
+  /** Where a Dropbox estimate workbook is, as the page says it: "In Dropbox: <file name>" (#879);
+   *  "" for no file. */
+  function dropboxFileLabel(file) {
+    var f = String(file || "").trim();
+    return f ? "In Dropbox: " + f : "";
+  }
+
+  /** One estimate as the job detail and the picker list it: its name, Job number and man-hours,
+   *  and, for an estimate workbook in Dropbox (#879), its `file` name and `file_label`. */
   function estimateLine(e) {
     var q = e && typeof e === "object" ? e : {};
-    return { id: String(q.id || ""), name: String(q.name || "").trim() || "Untitled estimate",
+    var out = { id: String(q.id || ""), name: String(q.name || "").trim() || "Untitled estimate",
       job_number: String(q.job_number || "").trim(), hours: manHoursLabel(q.man_hours) };
+    if (q.file) {
+      out.file = String(q.file).trim();
+      out.file_label = dropboxFileLabel(out.file);
+    }
+    return out;
+  }
+
+  /** The file name of the Dropbox estimate workbook a job's Budgeted hours were read from (#879),
+   *  shown next to them; "" when they came from an estimate in the tool, or there are none. */
+  function budgetFile(p) {
+    var b = budgetOf(p);
+    if (b.state !== EST.found || !Array.isArray(b.estimates)) return "";
+    var e = b.estimates.filter(function (x) { return x && typeof x === "object" && x.file; })[0];
+    return e ? String(e.file).trim() : "";
   }
 
   /** The job detail's Estimate box (#877): where the Budgeted hours come from, and what an admin
@@ -644,11 +666,13 @@
    *    suggested             "Is this the estimate?" and the suggestion; Yes, Pick another
    *    none                  "No estimate found" (or no man-hours); Pick one (and, when an admin
    *                          confirmed it, Use the automatic match)
-   *    not read              "The estimates could not be read just now." */
+   *    not read              "The estimates could not be read just now."
+   *  `skipped` is the server's plain sentence when a Dropbox estimate workbook gave no figure
+   *  (#879): why it was skipped, or that the folder holds none. */
   function estimateBox(p, admin) {
     var b = budgetOf(p);
     var out = { key: String(b.key || ""), line: "", estimates: [], suggestion: null, actions: [],
-      pick_label: "", warn: "" };
+      pick_label: "", warn: "", skipped: typeof b.skipped === "string" ? b.skipped : "" };
     var list = Array.isArray(b.estimates) ? b.estimates : [];
     var confirmed = b.how === EST_HOW.confirmed;
     if (b.state === EST.found) {
@@ -1114,7 +1138,7 @@
       + "Planned hours = Workdays so far × Crew size × " + hours
       + ". Projected total hours = Actual hours + Workdays from today × Crew size × " + hours
       + ". Days clocked in, On site and Actual hours come from Raken time cards;"
-      + " Budgeted hours from each job's estimate in the tool.";
+      + " Budgeted hours from each job's estimate, in the tool or in Dropbox.";
   }
 
   /** What an empty list says. The window is the server's (`window_days`). */
@@ -1393,6 +1417,7 @@
     pairBar: pairBar, hoursBar: hoursBar, budgetCells: budgetCells,
     EST: EST, EST_HOW: EST_HOW, EST_REASON: EST_REASON, budgetNote: budgetNote,
     estimateBox: estimateBox, estimateLine: estimateLine, manHoursLabel: manHoursLabel,
+    budgetFile: budgetFile, dropboxFileLabel: dropboxFileLabel,
     statusChips: statusChips, notLinkedNote: notLinkedNote, asOfText: asOfText,
     rakenMessage: rakenMessage, rakenOnlyName: rakenOnlyName,
     detailPairs: detailPairs, dayChart: dayChart, rowForEvent: rowForEvent, pvaLookup: pvaLookup,

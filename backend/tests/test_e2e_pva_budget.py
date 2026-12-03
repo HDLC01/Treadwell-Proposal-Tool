@@ -24,6 +24,13 @@ What it proves:
   * an admin sets the hours a day under the list (a PUT of what they typed), and the footer then
     words Planned and Projected total hours with the new number; a refusal shows the server's
     sentence; nobody else sees the box.
+  * a budget read from a Dropbox estimate workbook (#879) shows the workbook's file name next to the
+    Budgeted hours, in the list and in the detail, and a skipped workbook's plain sentence; a Dropbox
+    workbook in the picker shows its file name, and the picker asks for the job's Work type (the
+    sheet the workbook is read on); long file names never scroll a phone sideways;
+  * a search for a Dropbox folder not read yet shows it once it is read, without retyping: while
+    the server says reads are pending the page asks again a few times, and stops when the picker
+    closes or after its last try.
 
 PUBLIC REPO: every job, estimate and person below is made up.
 """
@@ -58,6 +65,8 @@ OPTIONS = [dict(ANNEX, score=0.82),
            {"id": "d-7", "name": "Example Depot Old", "job_number": "25.410", "man_hours": 75,
             "score": 0.7},
            {"id": "d-8", "name": "Sample Shop", "job_number": "", "man_hours": 30, "score": 0.2}]
+DROPBOX_OPTION = {"id": "dropbox:id:yard", "name": "Sample Yard", "job_number": "", "man_hours": 96,
+                  "source": "dropbox", "file": "$ estimate sheet - Sample Yard.xlsx", "score": 0.4}
 PROJECTS = [
     job("job:26.501", "26.501", "Example Clinic",
         {"state": "found", "how": "job_number", "budgeted_hours": 1200, "estimates": CLINIC_ESTS,
@@ -72,6 +81,20 @@ PROJECTS = [
         {"state": "found", "how": "name", "budgeted_hours": 64,
          "estimates": [{"id": "d-4", "name": "Example Gym, LLC", "job_number": "",
                         "man_hours": 64}], "suggestion": None, "reason": None}),
+    job("job:26.505", "26.505", "Example Lofts",
+        {"state": "found", "how": "name", "budgeted_hours": 412,
+         "estimates": [{"id": "dropbox:id:lofts", "name": "Example Lofts", "job_number": "",
+                        "man_hours": 412, "source": "dropbox",
+                        "file": "$ estimate sheet - Example Lofts Building Two REV 3.xlsx"}],
+         "suggestion": None, "reason": None}),
+    job("job:26.506", "26.506", "Example Annex",
+        {"state": "none", "how": None, "budgeted_hours": None,
+         "estimates": [{"id": "dropbox:id:annex", "name": "Example Annex", "job_number": "",
+                        "man_hours": None, "source": "dropbox",
+                        "file": "$ estimate sheet - Example Annex.xlsx"}],
+         "suggestion": None, "reason": "no_man_hours",
+         "skipped": "\u201c$ estimate sheet - Example Annex.xlsx\u201d was skipped: the Man Hour"
+                    " Budget on its Epoxy sheet is not a number."}),
 ]
 DATA = {"ok": True, "connected": True, "stale": False, "fetched_at": None, "error": None,
         "notice": None, "today": "2026-11-18", "so_far_through": "2026-11-17",
@@ -92,10 +115,14 @@ class FakeApi:
     def __init__(self):
         self.data = copy.deepcopy(DATA)
         self.searches = []          # the (name, q) of every picker search
+        self.work_types = []        # the work_type of every picker search
+        self.options = OPTIONS      # what the picker offers
         self.posts = []             # the body of every budget-link POST
         self.deletes = []           # the key of every budget-link DELETE
         self.refuse = None          # a sentence: answer every budget-link POST 503 with it
         self.puts = []              # the body of every settings PUT (the hours a day, #878)
+        self.pending = 0            # this many picker answers say Dropbox is still being read,
+                                    # and leave its workbooks out
 
     def handle(self, route):
         req = route.request
@@ -103,18 +130,24 @@ class FakeApi:
         qs = dict(urllib.parse.parse_qsl(url.query, keep_blank_values=True))
         if url.path == "/api/project-analytics/estimates":
             self.searches.append((qs.get("name"), qs.get("q")))
+            self.work_types.append(qs.get("work_type"))
             words = (qs.get("q") or "").strip().lower()
-            got = [e for e in OPTIONS if not words or words in e["name"].lower()
+            got = [e for e in self.options if not words or words in e["name"].lower()
                    or words in e["job_number"].lower()]
+            waiting = self.pending > 0
+            if waiting:
+                self.pending -= 1
+                got = [e for e in got if e.get("source") != "dropbox"]
             return route.fulfill(status=200, content_type="application/json",
-                                 body=json.dumps({"ok": True, "estimates": got}))
+                                 body=json.dumps({"ok": True, "estimates": got,
+                                                  "pending": waiting}))
         if url.path == "/api/project-analytics/budget-link" and req.method == "POST":
             body = json.loads(req.post_data or "{}")
             self.posts.append(body)
             if self.refuse:
                 return route.fulfill(status=503, content_type="application/json",
                                      body=json.dumps({"detail": self.refuse}))
-            chosen = next((e for e in OPTIONS if e["id"] == body.get("draft_id")), None)
+            chosen = next((e for e in self.options if e["id"] == body.get("draft_id")), None)
             if chosen is None:
                 return route.fulfill(status=404, content_type="application/json",
                                      body=json.dumps({"detail": "That estimate was not found."}))
@@ -330,6 +363,107 @@ def test_at_phone_width_the_open_picker_never_scrolls_the_page_sideways(open_as)
     open_detail(pg, "job:26.502")
     pg.click('#pd-est-actions [data-est-act="pick"]')
     pg.wait_for_selector("#pd-est-options [data-est-use]")
+    assert sideways(pg) == 0
+
+
+def test_a_budget_from_a_dropbox_workbook_shows_its_file_name_next_to_budgeted_hours(open_as):
+    p, _fake = open_as(MEMBER)
+    pg = p.page
+    assert budget_cell(pg, "job:26.505") == [
+        "\u2014", "of 412 budgeted", "$ estimate sheet - Example Lofts Building Two REV 3.xlsx",
+        "Matched by name"]
+    assert budget_cell(pg, "job:26.506") == ["\u2014", "Estimate has no man-hours"]
+    width = pg.evaluate("(() => { const f = document.querySelector('#pva-body"
+                        " tr[data-key=\"job:26.505\"] small.file');"
+                        " return Math.max(f.scrollWidth, f.getBoundingClientRect().width); })()")
+    assert width <= 170, "a long file name wraps under the figure instead of widening the column"
+    open_detail(pg, "job:26.505")
+    assert lines(pg, "#pd-est-list li .pd-est-name") == ["Example Lofts"]
+    assert lines(pg, "#pd-est-list li .pd-est-file") == [
+        "In Dropbox: $ estimate sheet - Example Lofts Building Two REV 3.xlsx"]
+    assert lines(pg, "#pd-est-list li .pd-est-hours") == ["412 man-hours"]
+    assert pg.is_hidden("#pd-est-skip"), "nothing was skipped"
+    open_detail_from_list(pg, "job:26.506")
+    assert pg.inner_text("#pd-est-line") == "Estimate has no man-hours"
+    assert lines(pg, "#pd-est-list li .pd-est-file") == [
+        "In Dropbox: $ estimate sheet - Example Annex.xlsx"]
+    assert pg.is_visible("#pd-est-skip")
+    assert pg.inner_text("#pd-est-skip") == ("\u201c$ estimate sheet - Example Annex.xlsx\u201d was"
+                                             " skipped: the Man Hour Budget on its Epoxy sheet is"
+                                             " not a number.")
+    open_detail_from_list(pg, "job:26.501")
+    assert pg.is_hidden("#pd-est-skip"), "a job in the tool says nothing of Dropbox"
+    assert pg.locator("#pd-est-list li .pd-est-file").count() == 0
+    assert p.errors == []
+
+
+def test_the_picker_shows_a_dropbox_workbooks_file_name_and_asks_for_the_work_type(open_as):
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    fake.options = OPTIONS + [DROPBOX_OPTION]
+    open_detail(pg, "job:26.503")
+    pg.click('#pd-est-actions [data-est-act="pick"]')
+    pg.wait_for_selector('#pd-est-options [data-est-use="dropbox:id:yard"]')
+    assert fake.work_types[0] == "Epoxy"
+    assert lines(pg, "#pd-est-options .pd-est-file") == [
+        "In Dropbox: $ estimate sheet - Sample Yard.xlsx"]
+    pg.click('#pd-est-options [data-est-use="dropbox:id:yard"]')
+    pg.wait_for_function("document.getElementById('pd-est-line').textContent"
+                         " === 'Confirmed by an admin'")
+    assert fake.posts == [{"key": "job:26.503", "draft_id": "dropbox:id:yard"}]
+    assert p.errors == []
+
+
+def test_a_dropbox_folder_searched_for_shows_once_it_is_read_without_retyping(open_as):
+    """The first answers to a search say Dropbox is still being read and leave its folder out; the
+    page asks again by itself and lists the folder when the server has it."""
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    fake.options = OPTIONS + [DROPBOX_OPTION]
+    open_detail(pg, "job:26.503")
+    pg.click('#pd-est-actions [data-est-act="pick"]')
+    pg.wait_for_selector("#pd-est-options [data-est-use]")
+    fake.pending = 2
+    pg.fill("#pd-est-q", "yard")
+    pg.wait_for_function("document.getElementById('pd-est-pmsg').textContent"
+                         " === 'Looking in Dropbox\u2026'")
+    pg.wait_for_selector('#pd-est-options [data-est-use="dropbox:id:yard"]', timeout=15000)
+    assert fake.searches[1:] == [("Example Hall", "yard")] * 3, "asked again, never retyped"
+    assert pg.inner_text("#pd-est-pmsg") == ""
+    assert p.errors == []
+
+
+def test_the_picker_stops_asking_again_when_closed_and_after_its_last_try(open_as):
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    fake.options = OPTIONS + [DROPBOX_OPTION]
+    fake.pending = 1000
+    open_detail(pg, "job:26.503")
+    pg.click('#pd-est-actions [data-est-act="pick"]')
+    pg.wait_for_function("document.getElementById('pd-est-pmsg').textContent"
+                         " === 'Looking in Dropbox\u2026'")
+    pg.click("#pd-est-cancel")
+    asked = len(fake.searches)
+    pg.wait_for_timeout(2500)
+    assert len(fake.searches) == asked, "a closed picker asks nothing more"
+    pg.click('#pd-est-actions [data-est-act="pick"]')
+    pg.fill("#pd-est-q", "yard")
+    pg.wait_for_function("document.getElementById('pd-est-pmsg').textContent.indexOf("
+                         "'still being read') >= 0", timeout=20000)
+    yard = fake.searches.count(("Example Hall", "yard"))
+    assert 2 <= yard <= 6, "asked again a few times, then stopped"
+    pg.wait_for_timeout(2500)
+    assert fake.searches.count(("Example Hall", "yard")) == yard
+    assert pg.inner_text("#pd-est-pmsg") == ("Dropbox is still being read. Search again in a"
+                                             " minute.")
+    assert p.errors == []
+
+
+def test_at_phone_width_a_long_file_name_never_scrolls_the_page_sideways(open_as):
+    p, _fake = open_as(MEMBER, PHONE)
+    pg = p.page
+    assert sideways(pg) == 0
+    open_detail(pg, "job:26.505")
     assert sideways(pg) == 0
 
 

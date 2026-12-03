@@ -122,6 +122,20 @@ def _bypass_auth(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_dropbox_for_project_analytics(monkeypatch):
+    """Project Analytics reads Dropbox in a background thread (backend/pva_dropbox.py, #879). No
+    test may ever reach the real one (staging's To Dropbox files into Kyle's real folders), so it is
+    "not set up" unless a test installs a fake (tests/test_pva_dropbox.py), and what one test read
+    is forgotten before the next."""
+    import pva_dropbox
+    monkeypatch.setattr(pva_dropbox, "configured", lambda: False)
+    monkeypatch.setattr(pva_dropbox, "make_client", lambda: None)
+    pva_dropbox.reset_for_tests()
+    yield
+    pva_dropbox.reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
 def _clear_drafts_cache():
     """drafts.py keeps a module-level TTLCache for the project lists. Clear it
     around every test so a cached list built from one test's fake store can't

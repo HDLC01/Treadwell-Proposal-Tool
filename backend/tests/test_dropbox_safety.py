@@ -205,7 +205,7 @@ def _wire(monkeypatch, dbx, draft_data, *, events=None, log_boom=False, saved=No
     dropbox_client in the path so "nothing was uploaded" is a fact about the
     Dropbox calls rather than about a stubbed argument."""
     monkeypatch.setenv("DROPBOX_ACCESS_TOKEN", "test-token")
-    monkeypatch.setattr(dc, "_build_client", lambda: dbx)
+    monkeypatch.setattr(dc, "build_client", lambda: dbx)
     monkeypatch.setattr(dc, "destination_path",
                         lambda key: {"gyp": GYP, "commercial": COMMERCIAL}.get(key))
     monkeypatch.setattr(dc, "commercial_owner_subfolder", lambda o: "")

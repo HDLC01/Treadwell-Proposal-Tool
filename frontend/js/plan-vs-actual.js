@@ -19,7 +19,8 @@
 // one plain sentence goes in the notice. A GET never reads Raken; "Refresh now" does.
 //
 // THE BUDGET PAIR (#783): Projected total hours against Budgeted hours, with Over/under signed
-// ("+12 h", "−130 h"). Budgeted hours (#877) are the job's own, from its estimate in the tool, so they
+// ("+12 h", "−130 h"). Budgeted hours (#877) are the job's own, from its estimate in the tool, or
+// from the estimate workbook in its Dropbox folder (#879, whose file name shows next to them), so they
 // show whether or not Raken is read; the cell says "Matched by name", "Estimate to confirm" or "No
 // estimate found" under them. The Hours and Budget pairs each carry a small bar, the plan a tick and
 // Raken the fill, its widths set through the CSSOM. Statuses are flags: On plan, or any of Behind and
@@ -111,6 +112,10 @@
   let EST_MSG = "";                    // the estimate box's last word: saving, saved, or why not
   let SAVING = false;
   let PICK_SEQ = 0;                    // only the latest picker search is shown
+  // While the server says Dropbox reads for the picker's search are pending (#879), the same
+  // search is asked again after each of these waits; a new search, or closing the picker, stops it.
+  const PICK_RETRY_MS = [1000, 2000, 3000, 4000];
+  let PICK_RETRY = 0;                  // the timer of the next ask
 
   // ── tabs ──────────────────────────────────────────────────────────
   function showTab(id, focus) {
@@ -278,7 +283,10 @@
    *  hours. */
   function budgetHtml(p) {
     const bc = P.budgetCells(p);
+    const file = bc.shown ? P.budgetFile(p) : "";
     const figures = !bc.shown ? "" : "<small>of " + esc(bc.budgeted) + " budgeted</small>"
+      + (file ? '<small class="file" title="' + esc(P.dropboxFileLabel(file)) + '">' + esc(file)
+        + "</small>" : "")
       + (bc.projection
         ? '<small class="ou' + (bc.over ? " over" : "") + '">' + esc(bc.over_under) + "</small>" : "")
       + barHtml(bc.bar, true);
@@ -818,11 +826,12 @@
     paint();
   }
 
-  /** One estimate as a list item: its name, Job number and man-hours, and in the picker a button
-   *  that chooses it. */
+  /** One estimate as a list item: its name, Job number, the file name of a Dropbox workbook, and
+   *  man-hours, and in the picker a button that chooses it. */
   function estimateHtml(e, choose) {
     return '<li><span class="pd-est-name">' + esc(e.name) + "</span>"
       + (e.job_number ? '<span class="jn">' + esc(e.job_number) + "</span>" : "")
+      + (e.file_label ? '<span class="pd-est-file">' + esc(e.file_label) + "</span>" : "")
       + '<span class="pd-est-hours">' + esc(e.hours) + "</span>"
       + (choose ? '<button type="button" class="btn" data-est-use="' + esc(e.id) + '">'
         + "Use this estimate</button>" : "") + "</li>";
@@ -837,6 +846,8 @@
     const list = box.suggestion ? [box.suggestion] : box.estimates;
     $("pd-est-list").innerHTML = list.map((e) => estimateHtml(e, false)).join("");
     $("pd-est-list").hidden = !list.length;
+    $("pd-est-skip").textContent = box.skipped;
+    $("pd-est-skip").hidden = !box.skipped;
     $("pd-est-actions").innerHTML = box.actions.map((a) => '<button type="button" class="btn'
       + (a === "confirm" ? " primary" : "") + '" data-est-act="' + esc(a) + '"'
       + (a === "confirm" && box.suggestion ? ' data-est-id="' + esc(box.suggestion.id) + '"' : "")
@@ -855,20 +866,29 @@
   }
 
   /** The picker's list for its search, closest to the job's name first. Only the latest search
-   *  is shown when several are on their way. */
-  async function loadPick() {
+   *  is shown when several are on their way. While the server says Dropbox is still being read
+   *  for it, the same search is asked again (`tries` made so far), at most PICK_RETRY_MS.length
+   *  times, so a folder read meanwhile shows without retyping. */
+  async function loadPick(tries) {
     if (!PICK) return;
+    const done = typeof tries === "number" ? tries : 0;
     const seq = ++PICK_SEQ;
     const want = PICK;
-    const qs = "?name=" + encodeURIComponent(want.name) + "&q=" + encodeURIComponent(want.q);
+    // The job's Work type says which sheet a Dropbox estimate workbook is read on (#879).
+    const qs = "?name=" + encodeURIComponent(want.name) + "&q=" + encodeURIComponent(want.q)
+      + "&work_type=" + encodeURIComponent(want.work_type || "");
     let list = [];
     let msg = "";
+    let again = false;
     try {
       const r = await api("/api/project-analytics/estimates" + qs);
       const body = await r.json().catch(() => null);
       if (r.ok && body && Array.isArray(body.estimates)) {
         list = body.estimates.filter((e) => e && typeof e === "object");
-        msg = list.length ? "" : "No estimate matches.";
+        again = body.pending === true && done < PICK_RETRY_MS.length;
+        msg = again ? "Looking in Dropbox…"
+          : body.pending === true ? "Dropbox is still being read. Search again in a minute."
+            : list.length ? "" : "No estimate matches.";
       } else {
         msg = body && typeof body.detail === "string" ? body.detail
           : "Couldn't load the estimates just now.";
@@ -879,6 +899,10 @@
     if (seq !== PICK_SEQ || PICK !== want) return;
     PICK = Object.assign({}, want, { list: list, msg: msg });
     paint();
+    if (again) {
+      clearTimeout(PICK_RETRY);
+      PICK_RETRY = setTimeout(() => loadPick(done + 1), PICK_RETRY_MS[done]);
+    }
   }
 
   /** "Pick another", "Pick one" or "Change": open the picker for the job in the detail. */
@@ -886,8 +910,9 @@
     const p = DETAIL && rowByKey(DETAIL.key);
     if (!p) return;
     const box = P.estimateBox(p, true);
-    PICK = { row: p.key, key: box.key, name: String(p.name || ""), q: "", list: [],
-      msg: "Loading estimates…" };
+    clearTimeout(PICK_RETRY);
+    PICK = { row: p.key, key: box.key, name: String(p.name || ""),
+      work_type: String(p.work_type || ""), q: "", list: [], msg: "Loading estimates…" };
     EST_MSG = "";
     $("pd-est-q").value = "";
     paint();
@@ -897,6 +922,7 @@
 
   function closePick() {
     if (!PICK) return;
+    clearTimeout(PICK_RETRY);
     PICK = null;
     paint();
     const first = $("pd-est-actions").querySelector("[data-est-act]");
@@ -1022,6 +1048,7 @@
   $("pd-est-q").addEventListener("input", (e) => {
     if (!PICK) return;
     PICK = Object.assign({}, PICK, { q: String(e.target.value || "").slice(0, 200) });
+    clearTimeout(PICK_RETRY);
     clearTimeout(PICK_TIMER);
     PICK_TIMER = setTimeout(loadPick, 250);
   });
