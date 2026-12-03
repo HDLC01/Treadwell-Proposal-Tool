@@ -67,7 +67,12 @@ THE RULES (find, pure; tests/test_pva_budget_rules.py):
      estimate found for now, and a Dropbox failure is never worse than that. A job's name is
      scored against the folders once per tree read (_folders_ranked).
   5. Nothing found: STATE_NONE, REASON_NO_ESTIMATE, Budgeted hours no figure (never 0).
-  Claude's tie-break (#880) comes later.
+  A TIE (#880): when rule 3 or 4 leaves a suggestion with another candidate within TIE_MARGIN of
+  it, the budget also carries "tie": the best and every one within TIE_MARGIN of it, at most
+  TIE_MAX, best first (each as the suggestion is, with the day it was last updated). Rule 4 offers
+  only folders whose workbook was read with a figure. backend/pva_claude.py takes it off on every
+  GET and asks Claude which one, in the background; Claude's pick, with its reason, becomes the
+  suggestion, still a suggestion an admin confirms. Nothing here changes for it.
 
 THE CONFIRMED LINKS are kept on the data volume (LINKS_FILE, through atomic_json.write_json, as
 raken_actuals keeps its read), so a restart and every refresh keep them: {"version": 1, "links":
@@ -117,6 +122,8 @@ REASON_NO_MAN_HOURS = "no_man_hours"
 STRONG_SCORE = 0.9
 SUGGEST_SCORE = 0.6
 TIE_MARGIN = 0.05
+# A tie offers Claude (#880) at most this many candidates.
+TIE_MAX = 3
 PICKER_LIMIT = 25
 # Of the Dropbox folders closest to a job's name (or matching the search), the picker offers this
 # many, once their workbook has been read (the rest are read meanwhile, for the next look).
@@ -237,7 +244,8 @@ def _public(e: Dict[str, Any]) -> Dict[str, Any]:
 
 def _result(key: str, state: str, how: Optional[str] = None,
             found: Iterable[Dict[str, Any]] = (), suggestion: Optional[Dict[str, Any]] = None,
-            reason: Optional[str] = None, skipped: Optional[str] = None) -> Dict[str, Any]:
+            reason: Optional[str] = None, skipped: Optional[str] = None,
+            tie: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     picked = [_public(e) for e in found]
     hours = [e["man_hours"] for e in picked if e["man_hours"] is not None]
     out = {"state": state, "how": how,
@@ -245,7 +253,22 @@ def _result(key: str, state: str, how: Optional[str] = None,
            "estimates": picked, "suggestion": suggestion, "reason": reason, "key": key}
     if skipped:
         out["skipped"] = skipped
+    if tie:
+        out["tie"] = tie
     return out
+
+
+def _tie(close: List[Tuple[Dict[str, Any], float]]) -> Optional[List[Dict[str, Any]]]:
+    """A tie (#880) from (estimate, score) pairs, best first: the best and every one within
+    TIE_MARGIN of it, at most TIE_MAX, as the suggestion is with the day each was last updated;
+    None unless that is two or more."""
+    if not close:
+        return None
+    best = close[0][1]
+    near = [(e, s) for e, s in close[:TIE_MAX] if s > best - TIE_MARGIN and s >= SUGGEST_SCORE]
+    if len(near) < 2:
+        return None
+    return [dict(_public(e), score=s, updated=str(e.get("updated_at") or "")[:10]) for e, s in near]
 
 
 def not_read(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -506,8 +529,10 @@ def _find_in_dropbox(row: Dict[str, Any], key: str, dropbox: "pva_dropbox.View",
     if (best["_score"] >= STRONG_SCORE and not close and same_words(name, best["label"])
             and not claims.matched_elsewhere(best["id"], key)):
         return _result(key, STATE_FOUND, HOW_NAME, [answer.estimate], skipped=answer.skipped)
+    # A tie (#880) offers only folders read with a figure.
+    tie = _tie([(a.estimate, f["_score"]) for f, a in may_give if a.found]) if close else None
     return _result(key, STATE_SUGGESTED, skipped=answer.skipped,
-                   suggestion=dict(_public(answer.estimate), score=best["_score"]))
+                   suggestion=dict(_public(answer.estimate), score=best["_score"]), tie=tie)
 
 
 def _find_in_tool(row: Dict[str, Any], key: str, estimates: List[Dict[str, Any]],
@@ -539,7 +564,9 @@ def _find_in_tool(row: Dict[str, Any], key: str, estimates: List[Dict[str, Any]]
         found = ([e for e in estimates if job_key(e.get("job_number")) == theirs
                   and man_hours(e.get("man_hours"))] if theirs else [best])
         return _result(key, STATE_FOUND, HOW_NAME, found)
-    return _result(key, STATE_SUGGESTED, suggestion=dict(_public(best), score=best["_score"]))
+    tie = _tie([(e, e["_score"]) for e in ranked]) if close else None
+    return _result(key, STATE_SUGGESTED, suggestion=dict(_public(best), score=best["_score"]),
+                   tie=tie)
 
 
 def candidates(name: Any, estimates: List[Dict[str, Any]], q: Any = "",

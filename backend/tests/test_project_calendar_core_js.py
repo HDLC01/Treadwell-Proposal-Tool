@@ -1005,6 +1005,20 @@ def test_the_estimate_box_says_where_the_budget_came_from_and_offers_an_admin_ch
     assert got[3]["actions"] == ["change", "unlink"], "a confirmed link can be taken back"
 
 
+def test_claudes_reason_for_a_suggestion_and_a_jobs_note_are_shown_as_sent():
+    """#880: Claude's reason under a suggestion it picked from a tie, and its note on a flagged job.
+    Text only; the server checked both."""
+    got = run(PROJECTS + ESTIMATE_BOX +
+              'out([box({state:"suggested", suggestion:Object.assign({reason:" Same building name '
+              'and the newest bid "}, ests[0])}, true).reason,'
+              ' box({state:"suggested", suggestion:ests[0]}, true).reason,'
+              ' box({state:"found", how:"job_number", estimates:ests}, true).reason,'
+              ' P.jobNote(pr({note:" Crew averaged 3 a day against 4 planned. "})),'
+              ' P.jobNote(pr({})), P.jobNote(pr({note:42}))])')
+    assert got == ["Claude's reason: Same building name and the newest bid", "", "",
+                   "Crew averaged 3 a day against 4 planned.", "", ""]
+
+
 def test_a_confirmed_estimate_without_man_hours_can_be_taken_back_too():
     got = run(PROJECTS + ESTIMATE_BOX +
               'out([box({state:"none", how:"confirmed", reason:"no_man_hours",'

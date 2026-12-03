@@ -199,6 +199,14 @@
     .pva-hours-why { color:var(--ink-mut); }
     .pva-hours-msg { color:var(--ink-v); }
     .pva-card .note { margin:0; padding:14px; }
+    /* Claude's note on a flagged job (#880): a quiet line under its row, tied to it. It wraps
+       inside the list's own sideways scroll, never the page's. */
+    .pva tbody tr:has(+ tr.pva-note) td { border-bottom:0; }
+    .pva tbody tr.pva-note td { padding:0 14px 11px; font-size:12.5px; color:var(--ink-v);
+      white-space:normal; }
+    .pva tbody tr.pva-note:hover td { background:transparent; }
+    .pva-note-by { font:600 10.5px system-ui; text-transform:uppercase; letter-spacing:.06em;
+      color:var(--ink-mut); margin-right:6px; }
     /* A row opens its job's detail (#789): the job's name is the button. */
     .pva tbody tr[data-key] { cursor:pointer; }
     .jlink { border:0; background:none; padding:0; font:inherit; font-weight:600; color:var(--ink);
@@ -557,6 +565,7 @@
               the job's Dropbox folder.</p>
             <p id="pd-est-line" class="pd-est-line"></p>
             <ul id="pd-est-list" class="pd-est-list"></ul>
+            <p id="pd-est-why" class="pd-est-msg" hidden></p>
             <p id="pd-est-skip" class="pd-est-msg" hidden></p>
             <div id="pd-est-actions" class="pd-est-actions" hidden></div>
             <div id="pd-est-pick" class="pd-est-pick" hidden>

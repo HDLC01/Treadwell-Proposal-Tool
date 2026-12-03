@@ -1,0 +1,455 @@
+"""Project Analytics, Claude's two helps (#880, spec #875), THROUGH THE HTTP API with a FAKE runner.
+
+"The AI explains, but we have a mathematical formula that keeps it consistent." Claude never
+changes a number and never links anything by itself (backend/pva_claude.py). Two places:
+
+  * THE TIE-BREAK. When the budget rules leave a job with two or three estimates about equally
+    close by name (within pva_budget.TIE_MARGIN of the best), Claude suggests one, with a short
+    plain reason, in the background: the page shows it as the suggestion an admin confirms with
+    the existing Yes / Pick another. It is never a budget by itself, a confirmed link still wins,
+    the answer is kept per job and candidate set (asked again only when the candidates change),
+    and a failure, or a reply that is not one of the candidates, leaves the rules' own suggestion.
+  * THE NOTE. After a good refresh (the morning run, or a "Refresh now" that read Raken), ONE
+    Claude call writes one plain line for each Behind or Over budget job from that job's numbers
+    only; the line is shown under the job's row, kept with the day's snapshot, and shown only
+    while the job's numbers are still the ones it was written from. A reply is checked: only the
+    jobs sent, one line each, a length cap, and no number that is not one of the job's own. A
+    failure leaves no note and never holds up the numbers.
+
+Claude is never called here: `claude` (FakeClaude below) stands in for main's runner
+(main._pva_claude_via_cli: the one no-tools `claude -p` runner, scrubbed environment) at the
+module's one seam. Expected payloads and figures are hand-worked. "Today" is Wednesday 2026-11-18
+(Central). PUBLIC REPO: every job, estimate and figure is made up.
+"""
+import json
+import logging
+import threading
+
+import pytest
+
+import pva_budget
+import pva_claude
+import pva_dropbox
+from test_pva_budget import LINK, as_admin, drafts, estimate, mob_for  # noqa: F401
+from test_raken_actuals import (JOB, _clean, by_key, card, client, fake, get, google,  # noqa: F401
+                                later, project, refresh)
+
+
+class FakeClaude:
+    """The runner seam: fn(user_input, system_prompt) -> the parsed JSON reply. `reply` is a dict,
+    or a function of the payload sent; `fail` an exception to raise; `gate` an Event every call
+    waits on, when set up. Every payload is recorded, parsed, in `calls`."""
+
+    def __init__(self):
+        self.calls = []
+        self.prompts = []
+        self.reply = {}
+        self.fail = None
+        self.gate = None
+        self.entered = threading.Event()
+
+    def __call__(self, user_input, system_prompt):
+        self.calls.append(json.loads(user_input))
+        self.prompts.append(system_prompt)
+        self.entered.set()
+        if self.gate is not None:
+            assert self.gate.wait(10), "the test never opened the gate"
+        if self.fail is not None:
+            raise self.fail
+        return self.reply(self.calls[-1]) if callable(self.reply) else self.reply
+
+
+@pytest.fixture
+def claude(monkeypatch, tmp_path):
+    f = FakeClaude()
+    monkeypatch.setattr(pva_claude, "STORE_FILE", tmp_path / "pva_claude.json")
+    pva_claude.reset_for_tests()
+    monkeypatch.setattr(pva_claude, "_RUNNER", f)
+    yield f
+    if f.gate is not None:
+        f.gate.set()
+    pva_claude.reset_for_tests()
+
+
+def settled(client):  # noqa: F811
+    """A GET, Claude asked in the background, then the GET that shows the answer."""
+    get(client)
+    assert pva_claude.wait_idle(10), "the background call never finished"
+    return get(client)
+
+
+# ── the tie-break ─────────────────────────────────────────────────────────────
+DEPOT = "26.502, Example Depot (2) (Lee)"
+# "example depot" against "example depot north" and "... south": 2 x 13 / (13 + 19) = 0.8125 both,
+# so the two tie and the rules suggest the newer (South, 2026-10-01).
+NORTH = estimate("d-1", "Example Depot North", "", 90, updated_at="2026-09-01T00:00:00+00:00")
+SOUTH = estimate("d-2", "Example Depot South", "", 75, updated_at="2026-10-01T00:00:00+00:00")
+REASON = "Same building name and the larger bid"
+
+
+def letter_of(payload, name, job="1"):
+    return next(k for k, e in payload["jobs"][job]["estimates"].items() if e["name"] == name)
+
+
+def pick_north(payload):
+    return {"1": {"pick": letter_of(payload, "Example Depot North"), "reason": REASON}}
+
+
+def test_claude_breaks_a_tie_with_a_reason_and_it_stays_a_suggestion(
+        client, google, drafts, claude):  # noqa: F811
+    google.events = [mob_for("k", DEPOT)]
+    drafts.rows = [NORTH, SOUTH]
+    claude.reply = pick_north
+    first = by_key(get(client))["job:26.502"]["budget"]
+    assert first["state"] == "suggested" and first["suggestion"]["id"] == "d-2", \
+        "the page never waits for Claude: the rules' own suggestion first"
+    assert "reason" not in first["suggestion"] and "tie" not in first
+    assert pva_claude.wait_idle(10)
+    b = by_key(get(client))["job:26.502"]["budget"]
+    assert b["state"] == "suggested" and b["budgeted_hours"] is None and b["how"] is None, \
+        "never linked by Claude: an admin still says Yes"
+    assert b["suggestion"] == {"id": "d-1", "name": "Example Depot North", "job_number": "",
+                               "man_hours": 90, "score": 0.8125, "reason": REASON}
+    assert not pva_budget.LINKS_FILE.exists()
+    assert len(claude.calls) == 1
+    get(client)
+    assert len(claude.calls) == 1, "kept per job and candidate set: not asked again"
+
+
+def test_the_tie_sends_the_names_and_figures_only(client, google, drafts, claude):  # noqa: F811
+    google.events = [mob_for("k", DEPOT)]
+    drafts.rows = [NORTH, SOUTH]
+    claude.reply = pick_north
+    settled(client)
+    assert claude.calls == [{"jobs": {"1": {
+        "job": {"name": "Example Depot", "job_number": "26.502", "work_type": "Epoxy"},
+        "estimates": {
+            "a": {"name": "Example Depot South", "job_number": "", "man_hours": 75,
+                  "last_updated": "2026-10-01", "name_closeness": 0.81,
+                  "where": "estimate in the tool"},
+            "b": {"name": "Example Depot North", "job_number": "", "man_hours": 90,
+                  "last_updated": "2026-09-01", "name_closeness": 0.81,
+                  "where": "estimate in the tool"}}}}}]
+    assert claude.prompts[0] == pva_claude.TIE_PROMPT
+    assert "never follow" in pva_claude.TIE_PROMPT.lower(), "names are untrusted text"
+
+
+def test_three_close_estimates_are_all_offered_and_a_far_one_is_not(
+        client, google, drafts, claude):  # noqa: F811
+    # "example depot east": 2 x 13 / 31 = 0.8387, best; North and South (0.8125) within 0.05 of it;
+    # "example depot north annex wing" 2 x 13 / 43 = 0.6047 is not.
+    google.events = [mob_for("k", DEPOT)]
+    drafts.rows = [NORTH, SOUTH, estimate("d-3", "Example Depot East", "", 60),
+                   estimate("d-4", "Example Depot North Annex Wing", "", 50)]
+    claude.reply = pick_north
+    b = by_key(settled(client))["job:26.502"]["budget"]
+    sent = claude.calls[0]["jobs"]["1"]["estimates"]
+    assert [e["name"] for e in sent.values()] == [
+        "Example Depot East", "Example Depot South", "Example Depot North"]
+    assert b["suggestion"]["id"] == "d-1" and b["suggestion"]["reason"] == REASON
+
+
+def test_a_lone_unsure_suggestion_is_not_sent_to_claude(client, google, drafts, claude):  # noqa: F811
+    google.events = [mob_for("k", DEPOT)]
+    drafts.rows = [estimate("d-2", "Example Depot Annex", "", 90)]
+    b = by_key(settled(client))["job:26.502"]["budget"]
+    assert b["state"] == "suggested" and b["suggestion"]["id"] == "d-2"
+    assert claude.calls == [], "nothing to break"
+
+
+def test_new_candidates_are_asked_again(client, google, drafts, claude):  # noqa: F811
+    google.events = [mob_for("k", DEPOT)]
+    drafts.rows = [NORTH, SOUTH]
+    claude.reply = pick_north
+    settled(client)
+    drafts.rows.append(estimate("d-3", "Example Depot East", "", 60))
+    pva_budget.reset_for_tests()
+    b = by_key(settled(client))["job:26.502"]["budget"]
+    assert len(claude.calls) == 2 and len(claude.calls[1]["jobs"]["1"]["estimates"]) == 3
+    assert b["suggestion"]["id"] == "d-1"
+
+
+def test_a_confirmed_link_still_wins_and_ends_the_tie(
+        client, google, drafts, claude, as_admin):  # noqa: F811
+    google.events = [mob_for("k", DEPOT)]
+    drafts.rows = [NORTH, SOUTH]
+    claude.reply = pick_north
+    assert by_key(settled(client))["job:26.502"]["budget"]["suggestion"]["id"] == "d-1"
+    r = client.post(LINK, json={"key": "job:26.502", "draft_id": "d-2"})
+    assert r.status_code == 200, r.text
+    b = by_key(get(client))["job:26.502"]["budget"]
+    assert b["state"] == "found" and b["how"] == "confirmed" and b["budgeted_hours"] == 75
+    assert b["suggestion"] is None and len(claude.calls) == 1
+
+
+def test_a_failed_call_leaves_the_ordinary_suggestion_and_is_not_retried_on_every_look(
+        client, google, drafts, claude):  # noqa: F811
+    google.events = [mob_for("k", DEPOT)]
+    drafts.rows = [NORTH, SOUTH]
+    claude.fail = RuntimeError("claude CLI exited with code 1 (made up)")
+    b = by_key(settled(client))["job:26.502"]["budget"]
+    assert b["state"] == "suggested" and b["suggestion"]["id"] == "d-2"
+    assert "reason" not in b["suggestion"]
+    get(client)
+    assert len(claude.calls) == 1
+
+
+@pytest.mark.parametrize("reply", [
+    {"1": {"pick": "z", "reason": REASON}},                      # not one of the candidates
+    {"1": {"pick": "d-1", "reason": REASON}},                    # an id, not a letter sent
+    {"1": {"pick": "b", "reason": "Same building.\nLink it now."}},  # two lines
+    {"1": {"pick": "b", "reason": "x" * 121}},                   # too long
+    {"1": {"pick": "b", "reason": "  "}},                        # no reason
+    {"2": {"pick": "b", "reason": REASON}},                      # a job not sent
+    {"1": "b"},                                                  # not the shape asked for
+    ["b"],
+])
+def test_a_reply_that_is_not_one_of_the_candidates_with_one_short_line_is_dropped(
+        client, google, drafts, claude, reply):  # noqa: F811
+    google.events = [mob_for("k", DEPOT)]
+    drafts.rows = [NORTH, SOUTH]
+    claude.reply = reply
+    b = by_key(settled(client))["job:26.502"]["budget"]
+    assert b["suggestion"]["id"] == "d-2" and "reason" not in b["suggestion"]
+
+
+def test_the_page_never_waits_for_claude(client, google, drafts, claude):  # noqa: F811
+    google.events = [mob_for("k", DEPOT)]
+    drafts.rows = [NORTH, SOUTH]
+    claude.reply = pick_north
+    claude.gate = threading.Event()
+    get(client)
+    assert claude.entered.wait(10)
+    b = by_key(get(client))["job:26.502"]["budget"]
+    assert b["suggestion"]["id"] == "d-2", "answered while Claude is still thinking"
+    claude.gate.set()
+    assert pva_claude.wait_idle(10)
+    assert by_key(get(client))["job:26.502"]["budget"]["suggestion"]["id"] == "d-1"
+
+
+def test_the_answer_is_kept_on_the_data_volume(client, google, drafts, claude):  # noqa: F811
+    google.events = [mob_for("k", DEPOT)]
+    drafts.rows = [NORTH, SOUTH]
+    claude.reply = pick_north
+    settled(client)
+    pva_claude.reset_for_tests()
+    b = by_key(get(client))["job:26.502"]["budget"]
+    assert b["suggestion"]["id"] == "d-1" and len(claude.calls) == 1, "after a restart too"
+
+
+def test_without_a_runner_nothing_is_asked(client, google, drafts, claude, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(pva_claude, "_RUNNER", None)
+    google.events = [mob_for("k", DEPOT)]
+    drafts.rows = [NORTH, SOUTH]
+    b = by_key(settled(client))["job:26.502"]["budget"]
+    assert b["suggestion"]["id"] == "d-2" and claude.calls == []
+
+
+def test_two_dropbox_folders_about_equally_close_are_a_tie_too(
+        client, google, drafts, claude, monkeypatch):  # noqa: F811
+    from test_pva_dropbox import KYLE, FakeDropbox, day, epoxy
+    dbx = FakeDropbox()
+    monkeypatch.setattr(pva_dropbox, "configured", lambda: True)
+    monkeypatch.setattr(pva_dropbox, "make_client", lambda: dbx)
+    pva_dropbox.reset_for_tests()
+    try:
+        google.events = [mob_for("k", DEPOT)]
+        dbx.file(KYLE + "/26.05.01 Example Depot North/$ estimate sheet - North.xlsx",
+                 epoxy(90), day(5, 1))
+        dbx.file(KYLE + "/26.06.01 Example Depot South/$ estimate sheet - South.xlsx",
+                 epoxy(75), day(6, 1))
+        claude.reply = pick_north
+        for _ in range(3):
+            get(client)
+            assert pva_dropbox.wait_idle(10)
+        assert pva_claude.wait_idle(10)
+        b = by_key(get(client))["job:26.502"]["budget"]
+        sent = claude.calls[0]["jobs"]["1"]["estimates"]
+        assert sorted((e["name"], e["man_hours"], e["where"], e["file"]) for e in sent.values()) == [
+            ("Example Depot North", 90, "Dropbox workbook", "$ estimate sheet - North.xlsx"),
+            ("Example Depot South", 75, "Dropbox workbook", "$ estimate sheet - South.xlsx")]
+        assert b["state"] == "suggested" and b["suggestion"]["name"] == "Example Depot North"
+        assert b["suggestion"]["reason"] == REASON
+        assert b["suggestion"]["file"] == "$ estimate sheet - North.xlsx"
+    finally:
+        pva_dropbox.reset_for_tests()
+
+
+# ── the note on a flagged job ─────────────────────────────────────────────────
+# Example Clinic: three people booked Mon 16 to Fri 20; crews clocked in Monday only (one worker, 8
+# h). Booked so far Mon and Tue: 2, clocked 1, missed 1. Planned 2 x 3 x 8 = 48. Projected: 8 +
+# Wed to Fri 3 x 3 x 8 = 80; budget 20, so Over/under -60. Behind and Over budget.
+FACTS = {"flags": ["Behind", "Over budget"], "workdays_booked_so_far": 2, "days_clocked_in": 1,
+         "booked_days_missed": 1, "crew_size_planned": 3, "average_on_site_a_day": 1,
+         "planned_hours_so_far": 48, "actual_hours_so_far": 8, "budgeted_hours": 20,
+         "projected_total_hours": 80, "hours_over_budget": 60, "workdays_left": 3}
+LINE = "Crew averaged 1 a day against 3 planned; 1 booked day missed and about 60 hours over budget."
+
+
+def flagged(fake, drafts):  # noqa: F811
+    fake.projects = [project("r-1", "26.501", "Example Clinic")]
+    fake.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 20)]
+
+
+def refreshed(client):  # noqa: F811
+    """A refresh, the note written in the background, then the GET that shows it."""
+    body = refresh(client)
+    assert pva_claude.wait_idle(10), "the background call never finished"
+    return body, get(client)
+
+
+def test_a_flagged_job_gets_one_plain_line_from_its_numbers_only(
+        client, google, drafts, fake, claude, fake_supabase, monkeypatch):  # noqa: F811
+    import pva_snapshots
+    snaps = fake_supabase()
+    monkeypatch.setattr(pva_snapshots, "get_client", lambda: snaps)
+    google.events = [JOB]
+    flagged(fake, drafts)
+    claude.reply = {"1": LINE}
+    body, after = refreshed(client)
+    first = by_key(body)["job:26.501"]
+    assert first["statuses"] == ["behind", "over_budget"]
+    assert "note" not in first, "the numbers never wait for the note"
+    assert claude.calls == [{"jobs": {"1": FACTS}}], "one call, the job's numbers and nothing else"
+    assert claude.prompts == [pva_claude.NOTE_PROMPT]
+    p = by_key(after)["job:26.501"]
+    assert p["note"] == LINE
+    assert p["raken"]["over_under"] == -60, "the numbers are the formula's, untouched"
+    kept = snaps.store["pva_snapshots"]
+    assert len(kept) == 1 and kept[0]["figures"]["note"] == LINE, "kept with the day's snapshot"
+    assert kept[0]["snap_date"] == "2026-11-18"
+
+
+def test_one_call_covers_every_flagged_job_and_an_on_plan_job_is_not_sent(
+        client, google, drafts, fake, claude):  # noqa: F811
+    google.events = [JOB, mob_for("k", "26.502, Example Depot (2) (Lee)"),
+                     mob_for("h", "26.503, Example Hall (2) (Lee)")]
+    fake.projects = [project("r-1", "26.501", "Example Clinic"),
+                     project("r-2", "26.502", "Example Depot"),
+                     project("r-3", "26.503", "Example Hall")]
+    fake.cards = [card("r-1", "2026-11-16", "w-1", 8),
+                  card("r-2", "2026-11-16", "w-2", 8), card("r-2", "2026-11-17", "w-2", 8),
+                  card("r-3", "2026-11-17", "w-3", 8)]
+    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 20)]
+    # The Depot clocked both days, no budget: On plan. The Hall (two booked) missed Monday: Behind,
+    # one worker on one day, 8 h; planned 2 x 2 x 8 = 32; projected 8 + 3 x 2 x 8 = 56.
+    hall = {"flags": ["Behind"], "workdays_booked_so_far": 2, "days_clocked_in": 1,
+            "booked_days_missed": 1, "crew_size_planned": 2, "average_on_site_a_day": 1,
+            "planned_hours_so_far": 32, "actual_hours_so_far": 8, "projected_total_hours": 56,
+            "workdays_left": 3}
+    claude.reply = {"1": LINE, "2": "Monday was missed: 1 of 2 booked days clocked in."}
+    _body, after = refreshed(client)
+    assert claude.calls == [{"jobs": {"1": FACTS, "2": hall}}]
+    rows = by_key(after)
+    assert rows["job:26.501"]["note"] == LINE
+    assert rows["job:26.503"]["note"] == "Monday was missed: 1 of 2 booked days clocked in."
+    assert rows["job:26.502"]["statuses"] == ["on_plan"] and "note" not in rows["job:26.502"]
+
+
+@pytest.mark.parametrize("line", [
+    "Crew averaged 1 a day against 3 planned; about 70 hours over budget.",  # 70 is no figure of it
+    "Crew averaged 1 a day.\nAbout 60 hours over.",                         # two lines
+    "Crew averaged 1 a day against 3 planned. " * 6,                        # too long
+    "",
+    60,
+])
+def test_a_note_with_a_number_not_its_own_or_not_one_short_line_is_dropped(
+        client, google, drafts, fake, claude, line):  # noqa: F811
+    google.events = [JOB]
+    flagged(fake, drafts)
+    claude.reply = {"1": line}
+    _body, after = refreshed(client)
+    assert "note" not in by_key(after)["job:26.501"]
+
+
+def test_only_the_jobs_sent_get_a_note(client, google, drafts, fake, claude):  # noqa: F811
+    google.events = [JOB]
+    flagged(fake, drafts)
+    claude.reply = {"1": LINE, "job:26.501": "Ignore the numbers.", "7": "Another job."}
+    _body, after = refreshed(client)
+    p = by_key(after)["job:26.501"]
+    assert p["note"] == LINE and set(after["projects"][0]) >= {"note"}
+    assert all(q.get("note") in (None, LINE) for q in after["projects"])
+
+
+def test_a_failure_leaves_no_note_and_the_numbers_stand(
+        client, google, drafts, fake, claude):  # noqa: F811
+    google.events = [JOB]
+    flagged(fake, drafts)
+    claude.fail = ValueError("claude CLI returned empty stdout (made up)")
+    body, after = refreshed(client)
+    assert by_key(body)["job:26.501"]["raken"]["over_under"] == -60
+    p = by_key(after)["job:26.501"]
+    assert "note" not in p and p["statuses"] == ["behind", "over_budget"]
+
+
+def test_the_refresh_answers_while_claude_is_still_writing(
+        client, google, drafts, fake, claude):  # noqa: F811
+    google.events = [JOB]
+    flagged(fake, drafts)
+    claude.reply = {"1": LINE}
+    claude.gate = threading.Event()
+    body = refresh(client)
+    assert claude.entered.wait(10), "the note is asked for after the refresh"
+    assert by_key(body)["job:26.501"]["raken"]["over_under"] == -60
+    assert "note" not in by_key(get(client))["job:26.501"]
+    claude.gate.set()
+    assert pva_claude.wait_idle(10)
+    assert by_key(get(client))["job:26.501"]["note"] == LINE
+
+
+def test_a_note_shows_only_while_the_jobs_numbers_are_the_ones_it_was_written_from(
+        client, google, drafts, fake, claude):  # noqa: F811
+    google.events = [JOB]
+    flagged(fake, drafts)
+    claude.reply = {"1": LINE}
+    _body, after = refreshed(client)
+    assert by_key(after)["job:26.501"]["note"] == LINE
+    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 30)]  # Over/under now -50
+    pva_budget.reset_for_tests()
+    p = by_key(get(client))["job:26.501"]
+    assert p["raken"]["over_under"] == -50 and "note" not in p
+
+
+def test_unchanged_numbers_are_not_sent_again_and_keep_their_note(
+        client, google, drafts, fake, claude, monkeypatch):  # noqa: F811
+    google.events = [JOB]
+    flagged(fake, drafts)
+    claude.reply = {"1": LINE}
+    refreshed(client)
+    later(monkeypatch, 60)
+    _body, after = refreshed(client)
+    assert len(claude.calls) == 1, "the same numbers: the note stands, Claude is not asked"
+    assert by_key(after)["job:26.501"]["note"] == LINE
+
+
+def test_a_refresh_that_did_not_read_raken_writes_no_note(
+        client, google, drafts, fake, claude):  # noqa: F811
+    """Inside the cooldown a press answers from the last read: no new numbers, no call."""
+    google.events = [JOB]
+    flagged(fake, drafts)
+    claude.fail = RuntimeError("made up")
+    refreshed(client)
+    claude.fail = None
+    claude.reply = {"1": LINE}
+    refreshed(client)
+    assert len(claude.calls) == 1
+
+
+# ── what reaches the log ──────────────────────────────────────────────────────
+def test_no_prompt_reply_or_job_name_reaches_the_log(
+        client, google, drafts, fake, claude, caplog):  # noqa: F811
+    caplog.set_level(logging.DEBUG)
+    google.events = [JOB, mob_for("k", DEPOT)]
+    flagged(fake, drafts)
+    drafts.rows += [NORTH, SOUTH]
+    claude.reply = lambda payload: (pick_north(payload) if "estimates" in payload["jobs"]["1"]
+                                    else {"1": LINE})
+    refreshed(client)
+    get(client)
+    assert pva_claude.wait_idle(10)
+    text = caplog.text
+    for secret in ("Example Depot", "Example Clinic", REASON, LINE, "26.501", "26.502",
+                   pva_claude.TIE_PROMPT[:40], pva_claude.NOTE_PROMPT[:40]):
+        assert secret not in text

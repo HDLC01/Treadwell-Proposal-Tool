@@ -93,6 +93,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import project_calendar as pc
 import pva_budget
+import pva_claude
 import pva_settings
 import pva_snapshots
 import raken_actuals
@@ -148,11 +149,16 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     first, last = read_window(today)
     numbers = list(numbers)
     pva_budget.apply(projects, numbers)
+    # Claude's pick of a tie (#880), when it has answered: still a suggestion, never a budget.
+    pva_claude.apply_ties(projects)
     try:
         side = raken_actuals.apply(projects, today, numbers)
     except Exception as exc:  # noqa: BLE001 - the calendar side must still show
         log.warning("plan vs actual: Raken side not set (%s)", type(exc).__name__)
         side = raken_actuals.unavailable(projects)
+    # Claude's note on a Behind or Over budget job (#880), while its figures are the ones the note
+    # was written from.
+    pva_claude.apply_notes(projects)
     side["raken"]["refreshing"] = _REFRESH_LOCK.locked()
     try:
         strip: Optional[Dict[str, Any]] = summarise(projects, side["raken"], today)
@@ -798,3 +804,7 @@ def _snapshot(body: Dict[str, Any], today: _dt.date, read: bool, calendar_good: 
                             body["hours_per_workday"])
     except Exception as exc:  # noqa: BLE001 - a snapshot never fails the refresh
         log.warning("plan vs actual: snapshot not kept (%s)", type(exc).__name__)
+    # The new numbers' notes (#880): written in the background, one Claude call, and the snapshot
+    # kept again with them. The refresh never waits for it.
+    pva_claude.schedule_notes(body["projects"], today, body["raken"].get("as_of"),
+                              body["hours_per_workday"])
