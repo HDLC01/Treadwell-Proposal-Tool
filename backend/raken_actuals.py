@@ -63,16 +63,14 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
   * a row links when exactly one Raken project's number, trimmed and upper-cased, equals its Job
     number the same way (job_number(): a "G" prefix is part of the number; blank is none). No Job
     number, no such project, or two of them: Not linked (reason "no_job_number", "no_raken_project"
-    or "duplicate", the duplicates named). A Not linked row has no other status;
-  * a Punch's hours count toward its parent: a Punch in the row that carries a Job number of its
-    own adds the one Raken project carrying that number. (plan_vs_actual leaves a job with a
-    Punch out of the list since 2026-12-04, so a listed row carries none; the rule stays for a
-    row built on its own);
+    or "duplicate", the duplicates named). A Not linked row has no other status. (A job with a
+    Punch is left out of the list, plan_vs_actual, Hanz 2026-12-04, so no listed row has a Punch
+    whose Raken hours could join it);
   * days booked = the row's Workdays so far, cut to the days the read covered (so a read from an
     earlier day never counts a day it did not read as missed); days clocked in = those days with any
     hours; average on site = the distinct workers on each of those days, added up, divided by the
     days clocked in; Actual hours = every hour read up to the read's last day;
-  * the day-by-day (#789): each of the row's booked Workdays the read covered (up to yesterday)
+  * the day-by-day (#789): each of the row's booked Workdays the read covered (up to its last day)
     gets that day's distinct people with hours (on_site) and its hours, and "missed" when nobody
     clocked in. The kept "days" already hold both per project per day, so nothing more is kept and
     a GET still never calls Raken. Days before the read and from today on keep the plan only, as
@@ -703,20 +701,12 @@ def _link(row: Dict[str, Any], index: Dict[str, List[Dict[str, Any]]]
           ) -> Tuple[str, List[Dict[str, Any]], Optional[List[Dict[str, Any]]]]:
     """(the row's Job number trimmed, the Raken projects carrying it, the Raken projects the row
     links to). The last is None when the row is Not linked: no Job number, no Raken project
-    carrying it, or two; else the one found first. A Punch's hours count toward its parent, so a
-    Punch carrying a Job number of its own brings the one Raken project with that number. The one
-    place the link rule lives."""
+    carrying it, or two; else the one found. The one place the link rule lives."""
     number = job_number(row.get("job_number"))
     found = (index.get(number) or []) if number else []
     if len(found) != 1:
         return number, found, None
-    linked = [found[0]]
-    for punch in row.get("punches") or []:
-        n = job_number(punch.get("job_number"))
-        extra = (index.get(n) or []) if n and n != number else []
-        if len(extra) == 1 and extra[0] not in linked:
-            linked.append(extra[0])
-    return number, found, linked
+    return number, found, [found[0]]
 
 
 def _planned_not_read(row: Dict[str, Any], through: str) -> float:

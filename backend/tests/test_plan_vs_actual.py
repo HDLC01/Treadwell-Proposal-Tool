@@ -169,9 +169,11 @@ def rows(client):
 
 
 def left_out(client):
-    """(the keys listed, how many jobs with a Punch were left out, the event ids of their bars)."""
+    """(the keys listed, how many jobs with a Punch were left out, how many Punches that match no
+    job were left out apart from them, the event ids of all their bars)."""
     body = get(client)
     return ([p["key"] for p in body["projects"]], body["punch_left_out"],
+            body["punch_alone_left_out"],
             body["punch_left_out_ids"])
 
 
@@ -314,26 +316,26 @@ def test_with_no_job_number_mobilizations_group_by_name_ignoring_case_and_spacin
 def test_a_punch_joins_the_job_with_its_job_number_and_takes_it_out_of_the_list(client, google):
     google.events = [ACME_1, mob("p", "26.125, Acme Clinic Psych Punch (2) (Lee)",
                                  "2026-11-12", "2026-11-12", "11")]
-    assert left_out(client) == ([], 1, ["a1", "p"])
+    assert left_out(client) == ([], 1, 0, ["a1", "p"])
 
 
 def test_a_punch_with_no_job_number_joins_the_job_with_its_name_minus_punch(client, google):
     """Case and spacing are ignored; the job may carry a Job number the Punch does not."""
     google.events = [ACME_1, mob("p", "acme clinic  PSYCH Punch - (1) (Lee)",
                                  "2026-11-12", "2026-11-12")]
-    assert left_out(client) == ([], 1, ["a1", "p"])
+    assert left_out(client) == ([], 1, 0, ["a1", "p"])
 
 
 def test_a_punch_that_matches_no_job_is_left_out_on_its_own(client, google):
     """The Shop's Punch joins no job, so it takes nothing out with it: Acme stays listed."""
     google.events = [ACME_1, mob("p", "Example Shop Punch - (1) (Lee)", "2026-11-19", "2026-11-19")]
-    assert left_out(client) == (["job:26.125"], 1, ["p"])
+    assert left_out(client) == (["job:26.125"], 0, 1, ["p"])
     assert row(client, "job:26.125")["punches"] == []
 
 
 def test_a_punch_whose_job_number_has_no_job_is_left_out_on_its_own(client, google):
     google.events = [mob("p", "26.999, Example Lofts Punch (2)", "2026-11-17", "2026-11-17")]
-    assert left_out(client) == ([], 1, ["p"])
+    assert left_out(client) == ([], 0, 1, ["p"])
 
 
 # ── a job half relabelled (#792) ──────────────────────────────────────────────
@@ -367,7 +369,7 @@ def test_a_punch_whose_job_number_matches_nothing_joins_the_job_with_its_name(cl
     by a slip): its name still finds the job before it becomes a row of its own."""
     google.events = [ACME_1, mob("p", "26.912, Acme Clinic Psych Punch (2) (Lee)",
                                  "2026-11-12", "2026-11-12", "11")]
-    assert left_out(client) == ([], 1, ["a1", "p"])
+    assert left_out(client) == ([], 1, 0, ["a1", "p"])
 
 
 def test_a_numbered_punch_names_the_job_it_joins_when_the_job_has_no_job_number_yet(client, google):
@@ -376,7 +378,7 @@ def test_a_numbered_punch_names_the_job_it_joins_when_the_job_has_no_job_number_
     google.events = [mob("u1", "Example Studio (3) (Pat)", "2026-11-02", "2026-11-06", "11"),
                      mob("p", "26.913, Example Studio Punch (2) (Lee)", "2026-11-12", "2026-11-12",
                          "11")]
-    assert left_out(client) == ([], 1, ["p", "u1"])
+    assert left_out(client) == ([], 1, 0, ["p", "u1"])
 
 
 def test_a_punch_whose_job_number_matches_nothing_takes_the_named_job_whose_work_ended_before_it(
@@ -387,7 +389,7 @@ def test_a_punch_whose_job_number_matches_nothing_takes_the_named_job_whose_work
     google.events = [mob("j1", "26.401, Example Tower (3)", "2026-11-02", "2026-11-06"),
                      mob("j2", "26.402, Example Tower (2)", "2026-11-09", "2026-11-13"),
                      mob("p", "26.999, Example Tower Punch (2)", "2026-11-12", "2026-11-12")]
-    assert left_out(client) == (["job:26.402"], 1, ["j1", "p"]), "26.401 goes, with its Punch"
+    assert left_out(client) == (["job:26.402"], 1, 0, ["j1", "p"]), "26.401 goes, with its Punch"
 
 
 def test_with_two_job_numbers_sharing_the_name_the_unnumbered_mob_stays_its_own_row(
@@ -425,7 +427,7 @@ def test_an_old_job_with_a_punch_near_today_is_one_the_list_left_out(client, goo
     the window, so it is one of the jobs with a Punch the list leaves out."""
     google.events = [mob("m", "26.050, Example Plaza (3) (Sam)", "2026-03-02", "2026-03-06", "10"),
                      mob("p", "26.050, Example Plaza Punch (1) (Sam)", "2026-11-26", "2026-11-26")]
-    assert left_out(client) == ([], 1, ["m", "p"])
+    assert left_out(client) == ([], 1, 0, ["m", "p"])
 
 
 def test_a_punch_counts_for_the_window_only_on_a_workday_within_14_days(client, google):
@@ -441,7 +443,7 @@ def test_a_punch_counts_for_the_window_only_on_a_workday_within_14_days(client, 
         mob("m4", "26.064, Early Job (3)", "2026-03-02", "2026-03-06"),
         mob("p4", "26.064, Early Job Punch (1)", "2026-11-04", "2026-11-04"),
     ]
-    assert left_out(client) == ([], 2, ["m2", "m4", "p2", "p4"]), \
+    assert left_out(client) == ([], 2, 0, ["m2", "m4", "p2", "p4"]), \
         "only 26.062 and 26.064 would have been listed"
 
 
@@ -530,7 +532,7 @@ def test_a_mobilization_before_the_year_read_is_never_counted(client, google):
     figures never depend on how the read happens to be cut up."""
     google.events = [mob("old", "26.040, Example Depot (5) (Kim)", "2025-10-06", "2025-10-10"),
                      mob("p", "26.040, Example Depot Punch (1) (Kim)", "2026-11-17", "2026-11-17")]
-    assert left_out(client) == ([], 1, ["p"]), "the October 2025 bar was never read"
+    assert left_out(client) == ([], 0, 1, ["p"]), "the October 2025 bar was never read"
 
 
 def test_a_listed_job_links_to_the_tool_project_with_its_job_number(client, google, drafts_db):

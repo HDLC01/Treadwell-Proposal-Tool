@@ -9,7 +9,7 @@ What it proves, at desktop and at phone width:
   * the list has a "How far off" column right after Status: a job Behind and Over budget shows
     both lines in the chips' order, a tiny overrun reads "<1%" and "<1 h", any other job a dash;
   * a job's detail ends with "How these numbers are worked out", that job's own numbers plugged in;
-  * the footer says how many jobs with a Punch are left out;
+  * the footer says how many jobs with a Punch are left out, a Punch that matches no job apart;
   * every figure is single: no "to" range anywhere in the list;
   * nothing scrolls the page sideways at phone width.
 
@@ -85,7 +85,8 @@ def single_data():
         statuses=["on_plan"], raken=side(2, 2, 16, 40, 100))
     d["projects"] = [library, depot, hall]
     d["punch_left_out"] = 2
-    d["punch_left_out_ids"] = ["ev-kn-1", "ev-kn-p", "ev-wm-1", "ev-wm-p"]
+    d["punch_alone_left_out"] = 1
+    d["punch_left_out_ids"] = ["ev-kn-1", "ev-kn-p", "ev-sh-p", "ev-wm-1", "ev-wm-p"]
     d["summary"] = {"jobs": 3, "raken_read": True,
                     "counts": {"on_plan": 1, "behind": 1, "over_budget": 2, "not_linked": 0},
                     "unflagged": 0,
@@ -99,10 +100,10 @@ def single_data():
 
 WORKING = [
     "Planned hours = 33 days x 2 crew x 8 h = 528",
-    "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582",
-    "Over/under = 560 budgeted - 582 projected = " + MINUS + "22 h",
+    "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582.4",
+    "Over/under = 560 budgeted - 582.4 projected = " + MINUS + "22.4 h",
     "Behind = 3 missed of 33 booked = 9%; 3 days x 2 crew x 8 h = 48 h",
-    "Over budget = 582 projected - 560 budgeted = 22 h; 22 of 560 = 4%",
+    "Over budget = 582.4 projected - 560 budgeted = 22.4 h; 22.4 of 560 = 4%",
     "Days clocked in = 30 of 33 booked weekdays so far (through Nov 17)",
     "Actual hours = 470.4, from Raken time cards through Nov 17",
     "Budgeted hours = 560, from the estimate Example Library",
@@ -139,7 +140,8 @@ def check_list(pg):
     assert off_cell(pg, "job:26.503") == ["—"]
     body = pg.inner_text("#pva-body")
     assert " to " not in body and "Might go over" not in body, "every figure single"
-    assert pg.inner_text("#pva-foot").endswith(" 2 jobs with a Punch are left out.")
+    assert pg.inner_text("#pva-foot").endswith(
+        " 2 jobs with a Punch are left out. 1 Punch that matches no job is left out.")
 
 
 def check_detail(pg):

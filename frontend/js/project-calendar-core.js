@@ -766,7 +766,9 @@
       var x = off[w[0]];
       if (st.indexOf(w[0]) < 0 || !x || typeof x !== "object") return;
       var pc = pctText(x.percent);
-      var text = [pc ? pc + " " + w[1] : w[1], wholeHours(x.hours)].filter(Boolean).join(" · ");
+      // No percent (Budgeted hours of 0): the hours alone, "12 h over".
+      var text = pc ? [pc + " " + w[1], wholeHours(x.hours)].filter(Boolean).join(" · ")
+        : [wholeHours(x.hours), w[1]].filter(Boolean).join(" ");
       out.push({ id: w[0], text: text });
     });
     return out;
@@ -1189,19 +1191,24 @@
 
   /** The line under the list. The hours in a workday are the server's (`hours_per_workday`, an
    *  admin's setting, #878), the same in Planned hours and Projected total hours. It ends saying
-   *  how many jobs with a Punch were left out of the list (`punch_left_out`, Hanz 2026-12-04). */
+   *  how many jobs with a Punch were left out of the list (`punch_left_out`, Hanz 2026-12-04), and
+   *  apart from them how many Punches that match no job (`punch_alone_left_out`): such a Punch is
+   *  no job, so it is never counted as one. */
   function pvaFootText(data) {
     var through = dayLong(data && data.so_far_through);
     var n = serverCount(data, "hours_per_workday");
     var hours = n == null ? "the hours in a workday" : String(n);
     var punch = serverCount(data, "punch_left_out");
+    var alone = serverCount(data, "punch_alone_left_out");
     return (through ? "Counts so far run through yesterday, " + through + ". " : "")
       + "Planned hours = Workdays so far × Crew size × " + hours
-      + ". Projected total hours = Actual hours + Workdays from today × Crew size × " + hours
-      + ". Days clocked in, On site and Actual hours come from Raken time cards;"
+      + ". Projected total hours = Actual hours + Workdays after Raken's last read × Crew size × "
+      + hours + ". Days clocked in, On site and Actual hours come from Raken time cards;"
       + " Budgeted hours from each job's estimate, in the tool or in Dropbox."
       + (punch == null ? "" : punch === 1 ? " 1 job with a Punch is left out."
-        : " " + punch + " jobs with a Punch are left out.");
+        : " " + punch + " jobs with a Punch are left out.")
+      + (alone == null ? "" : alone === 1 ? " 1 Punch that matches no job is left out."
+        : " " + alone + " Punches that match no job are left out.");
   }
 
   /** What an empty list says. The window is the server's (`window_days`). */
@@ -1253,6 +1260,21 @@
     return typeof n === "number" && isFinite(n);
   }
 
+  /** Hours as the working writes them: at the server's own precision (it rounds every figure to
+   *  two decimals), trailing zeros dropped, "1,234.5". Never rounded to whole hours, so the sums
+   *  the working shows add up as printed ("399.65 budgeted - 395.25 projected = +4.4", where whole
+   *  hours would read "400 - 395 = +4"). The list and the pairs keep their whole hours. */
+  function exactLabel(n) {
+    if (!isNum(n)) return "—";
+    return (Math.round(n * 100) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  }
+
+  /** Over/under in the working: "+4.4 h", "−22.4 h", "0 h". */
+  function signedExact(n) {
+    if (!isNum(n)) return "—";
+    return n === 0 ? "0 h" : (n > 0 ? "+" : "−") + exactLabel(Math.abs(n)) + " h";
+  }
+
   /** " (2 days on a bar with no Crew size add nothing)", or "" for none. */
   function noCrewNote(n) {
     return n ? " (" + plural(n, "day") + " on a bar with no Crew size add" + (n === 1 ? "s" : "")
@@ -1270,8 +1292,10 @@
    *  hours (planned_hours_so_far, workdays_ahead, hours_ahead), and every total is the row's own
    *  figure (planned_hours, projected_total_hours, how_far_off...), never added up here, so the
    *  working can never disagree with the figures on the page. `data` gives the Hours a day. Dates
-   *  are Central days ("Dec 2"). A line shows only when its figure does: a job not linked has no
-   *  Raken lines, a job with no Budgeted hours no budget lines. */
+   *  are Central days ("Dec 2"). Hours are written at the server's precision (exactLabel), so the
+   *  sums shown add up, and a figure two lines both name is written the same way in each. A line
+   *  shows only when its figure does: a job not linked has no Raken lines, a job with no Budgeted
+   *  hours no budget lines. */
   function workingLines(p, data) {
     var q = p && typeof p === "object" ? p : {};
     var r = rakenOf(q);
@@ -1297,7 +1321,7 @@
       }
     });
     lines.push("Planned hours = " + (terms.length ? terms.join(" + ") + " = " : "")
-      + numLabel(q.planned_hours) + noCrewNote(noCrew));
+      + exactLabel(q.planned_hours) + noCrewNote(noCrew));
 
     if (linked && isNum(r.projected_total_hours)) {
       var ahead = [];
@@ -1311,19 +1335,21 @@
           noCrewAhead += d;
         }
       });
-      var parts = [decLabel(r.actual_hours) + " actual"]
+      var parts = [exactLabel(r.actual_hours) + " actual"]
         .concat(ahead.length ? ahead : ["nothing left on the calendar"]);
       if (isNum(r.not_read_hours) && r.not_read_hours > 0) {
-        parts.push(decLabel(r.not_read_hours) + " h booked before today that Raken has not read yet");
+        parts.push(exactLabel(r.not_read_hours)
+          + " h booked before today that Raken has not read yet");
       }
       lines.push("Projected total hours = " + parts.join(" + ") + " = "
-        + numLabel(r.projected_total_hours) + noCrewNote(noCrewAhead));
+        + exactLabel(r.projected_total_hours) + noCrewNote(noCrewAhead));
     }
 
     var bc = budgetCells(q);
+    var bud = budgetOf(q);
     if (bc.projection) {
-      lines.push("Over/under = " + bc.budgeted + " budgeted - " + bc.projected + " projected = "
-        + bc.over_under);
+      lines.push("Over/under = " + exactLabel(bud.budgeted_hours) + " budgeted - "
+        + exactLabel(r.projected_total_hours) + " projected = " + signedExact(r.over_under));
     }
 
     var off = offOf(q);
@@ -1337,27 +1363,27 @@
       var none = isNum(b.days_no_crew) ? b.days_no_crew : 0;
       lines.push("Behind = " + numLabel(b.days_missed) + " missed of " + numLabel(b.days_booked)
         + " booked = " + pctText(b.percent) + "; "
-        + (groups.length ? groups.join(" + ") + " = " : "") + wholeHours(b.hours)
+        + (groups.length ? groups.join(" + ") + " = " : "") + exactLabel(b.hours) + " h"
         + (none ? " (" + plural(none, "missed day") + (none === 1 ? " has" : " have")
           + " no Crew size and add" + (none === 1 ? "s" : "") + " nothing)" : ""));
     }
     var o = st.indexOf(STATUS.over_budget) >= 0 && off.over_budget
       && typeof off.over_budget === "object" ? off.over_budget : null;
     if (o) {
-      var hrs = wholeHours(o.hours);
-      lines.push("Over budget = " + numLabel(o.projected_total_hours) + " projected - "
-        + numLabel(o.budgeted_hours) + " budgeted = " + hrs + "; " + hrs.replace(/ h$/, "")
-        + " of " + numLabel(o.budgeted_hours) + " = " + pctText(o.percent));
+      var hrs = exactLabel(o.hours);
+      lines.push("Over budget = " + exactLabel(o.projected_total_hours) + " projected - "
+        + exactLabel(o.budgeted_hours) + " budgeted = " + hrs + " h"
+        + (pctText(o.percent) ? "; " + hrs + " of " + exactLabel(o.budgeted_hours) + " = "
+          + pctText(o.percent) : ""));
     }
 
     if (linked) {
       lines.push("Days clocked in = " + numLabel(r.days_clocked) + " of " + numLabel(r.days_booked)
         + " booked weekdays so far" + (through ? " (through " + through + ")" : ""));
-      lines.push("Actual hours = " + decLabel(r.actual_hours) + ", from Raken time cards"
+      lines.push("Actual hours = " + exactLabel(r.actual_hours) + ", from Raken time cards"
         + (through ? " through " + through : ""));
     }
 
-    var bud = budgetOf(q);
     if (bc.shown) {
       var ests = (Array.isArray(bud.estimates) ? bud.estimates : []).filter(function (e) {
         return e && typeof e === "object" && isNum(e.man_hours);
@@ -1367,8 +1393,9 @@
         return x.file ? "the Dropbox workbook " + x.file : "the estimate " + x.name;
       });
       lines.push("Budgeted hours = " + (ests.length > 1 ? ests.map(function (e) {
-        return numLabel(e.man_hours);
-      }).join(" + ") + " = " : "") + bc.budgeted + (from.length ? ", from " + andList(from) : ""));
+        return exactLabel(e.man_hours);
+      }).join(" + ") + " = " : "") + exactLabel(bud.budgeted_hours)
+        + (from.length ? ", from " + andList(from) : ""));
     }
     return lines;
   }
@@ -1388,8 +1415,12 @@
   var RAKEN_READ = "read each morning at 8 AM Central and whenever someone presses Refresh now";
   var PRESS_COUNT = "Press it to show only those jobs.";
   var COUNTED = "Counted by Project Analytics from each job's Status, once Raken has been read.";
+  // Actual hours stop at Raken's last read, so the plan takes over the day after it: the Workdays
+  // from today (raken_actuals' hours ahead) and any day before today the read did not reach
+  // (its not_read_hours).
   var PROJECTED_FROM = "Worked out by Project Analytics: Actual hours so far, plus each Workday from"
-    + " today to each bar's last day, times its Crew size, times {hours}.";
+    + " the day after Raken's last read to each bar's last day, times its Crew size, times"
+    + " {hours}.";
   var HEADING_HELP = {
     // The list's columns (and the same figures in the job detail).
     job: {
@@ -1431,15 +1462,14 @@
       tells: "The labor hours really recorded on the job so far, on any day, booked or not. Set"
         + " against Planned hours." },
     projected_total: {
-      from: PROJECTED_FROM + " Budgeted hours come from the job's estimate, in the tool or in"
-        + " its Dropbox folder.",
+      from: PROJECTED_FROM + " Budgeted hours come from the job's estimate.",
       tells: "How many hours the job is on track to take in all, against its Budgeted hours."
         + " Past them, Over/under is below zero and the job is Over budget." },
     status: {
       from: "Worked out by Project Analytics from the row's own figures, once Raken has been read.",
       tells: "On plan, or each flag that fits: Behind (a booked day was missed), Over budget or"
         + " Not linked (no Job number, no Raken project carrying it, or two). A job whose"
-        + " estimates could not be read gets none." },
+        + " estimates could not be read is never On plan, but can still be Behind." },
     how_far_off: {
       from: "Worked out by Project Analytics from the row's own figures: the booked days missed"
         + " and the hours they were planned for, and Projected total hours past Budgeted hours.",
@@ -1449,8 +1479,8 @@
 
     // The summary strip.
     count_on_plan: { from: COUNTED,
-      tells: "Jobs linked to Raken that are neither Behind nor Over budget; a job whose"
-        + " estimates could not be read is in no count. " + PRESS_COUNT },
+      tells: "Jobs linked to Raken, with estimates that could be read, that are neither"
+        + " Behind nor Over budget. " + PRESS_COUNT },
     count_behind: { from: COUNTED,
       tells: "Jobs where crews clocked in on fewer days than the calendar booked so far; one also"
         + " over budget is counted under both. " + PRESS_COUNT },
@@ -1483,8 +1513,9 @@
         + " added up over these jobs.",
       tells: "The labor hours these jobs are allowed in all." },
     sum_projected: {
-      from: "Worked out by Project Analytics for each of these jobs (Actual hours so far, plus the"
-        + " Workdays ahead times Crew size times {hours}), then added up.",
+      from: "Worked out by Project Analytics for each of these jobs (Actual hours so far, plus"
+        + " each Workday from the day after Raken's last read times Crew size times {hours}),"
+        + " then added up.",
       tells: "The hours these jobs are on track to take in all." },
     over_under: {
       from: "Worked out by Project Analytics: Budgeted hours minus Projected total hours.",
@@ -1597,7 +1628,7 @@
       tells: "Which Raken project has hours but no job on the calendar." },
     only_actual: {
       from: "From Raken time cards: every hour on that project since the date under the heading,"
-        + " up to yesterday.",
+        + " up to Raken's last read.",
       tells: "How much work went into it with no job on the calendar to set it against." },
     only_last_day: {
       from: "From Raken time cards: the latest day in the last two weeks with hours on that"

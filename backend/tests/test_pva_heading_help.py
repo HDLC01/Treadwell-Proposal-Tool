@@ -240,9 +240,8 @@ EXPECTED = {
     },
     "projected_total": {
         "from": "Worked out by Project Analytics: Actual hours so far, plus each Workday from"
-                " today to each bar's last day, times its Crew size, times 8 hours a day."
-                " Budgeted hours come from the job's estimate, in the tool or in its Dropbox"
-                " folder.",
+                " the day after Raken's last read to each bar's last day, times its Crew size,"
+                " times 8 hours a day. Budgeted hours come from the job's estimate.",
         "tells": "How many hours the job is on track to take in all, against its Budgeted"
                  " hours. Past them, Over/under is below zero and the job is Over budget.",
     },
@@ -263,12 +262,12 @@ EXPECTED = {
                 " read.",
         "tells": "On plan, or each flag that fits: Behind (a booked day was missed), Over budget"
                  " or Not linked (no Job number, no Raken project carrying it, or two). A job"
-                 " whose estimates could not be read gets none.",
+                 " whose estimates could not be read is never On plan, but can still be Behind.",
     },
     "count_on_plan": {
         "from": "Counted by Project Analytics from each job's Status, once Raken has been read.",
-        "tells": "Jobs linked to Raken that are neither Behind nor Over budget; a job whose"
-                 " estimates could not be read is in no count. Press it to show only those jobs.",
+        "tells": "Jobs linked to Raken, with estimates that could be read, that are neither"
+                 " Behind nor Over budget. Press it to show only those jobs.",
     },
     "last_week": {
         "from": "From the Treadwell Projects calendar and Raken time cards, for the latest Monday"
@@ -300,6 +299,24 @@ EXPECTED = {
                 " changes it, as over 8 hours a day is overtime.",
         "tells": "Planned hours, Projected total hours and Over/under are all worked out with"
                  " this one number.",
+    },
+    "sum_projected": {
+        "from": "Worked out by Project Analytics for each of these jobs (Actual hours so far, plus"
+                " each Workday from the day after Raken's last read times Crew size times 8 hours"
+                " a day), then added up.",
+        "tells": "The hours these jobs are on track to take in all.",
+    },
+    "projected_total_hours": {
+        "from": "Worked out by Project Analytics: Actual hours so far, plus each Workday from"
+                " the day after Raken's last read to each bar's last day, times its Crew size,"
+                " times 8 hours a day.",
+        "tells": "How many hours the job is on track to take in all. A job whose bars have all"
+                 " ended is projected at its Actual hours.",
+    },
+    "only_actual": {
+        "from": "From Raken time cards: every hour on that project since the date under the"
+                " heading, up to Raken's last read.",
+        "tells": "How much work went into it with no job on the calendar to set it against.",
     },
     "key_missed": {
         "from": "From the calendar and Raken time cards: a booked Workday, up to Raken's last"

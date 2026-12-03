@@ -453,7 +453,8 @@ def test_a_punch_on_its_own_is_left_out_so_claude_is_never_asked_about_it(
     fake.cards = [card("r-7", "2026-11-17", "w-7", 8)]
     claude.reply = {"1": "{booked_days_missed} booked day missed."}
     _body, after = refreshed(client)
-    assert after["projects"] == [] and after["punch_left_out"] == 1
+    assert after["projects"] == [] and after["punch_alone_left_out"] == 1
+    assert after["punch_left_out"] == 0, "a Punch on its own is no job"
     assert claude.calls == []
 
 

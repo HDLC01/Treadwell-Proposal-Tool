@@ -521,8 +521,8 @@ def test_a_linked_job_shows_its_projection_against_its_budget_and_over_budget_fi
     pg.click('#pva-sum [data-st="over_budget"]')
     pg.wait_for_function("document.querySelectorAll('#pva-body tr[data-key]').length === 1")
     assert listed(pg) == ["job:26.501"]
-    assert "Projected total hours = Actual hours + Workdays from today × Crew size × 8" \
-        in pg.inner_text("#pva-foot")
+    assert ("Projected total hours = Actual hours + Workdays after Raken's last read × Crew size"
+            " × 8") in pg.inner_text("#pva-foot")
     assert p.errors == []
 
 

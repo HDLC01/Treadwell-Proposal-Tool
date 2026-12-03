@@ -363,7 +363,7 @@ def test_counts_not_known_still_explain_themselves_by_keyboard_and_tap(open_page
     assert pg.get_attribute(q, "tabindex") != "-1", "a disabled count's ? takes the focus"
     keyfocus(pg, q)
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1].startswith("Jobs linked to Raken that are neither Behind nor Over")
+    assert shown(pg)[1].startswith("Jobs linked to Raken, with estimates that could be read,")
     assert pg.get_attribute(q, "aria-describedby") == "pva-tip"
     pg.keyboard.press("Escape")
     wait_hidden(pg)

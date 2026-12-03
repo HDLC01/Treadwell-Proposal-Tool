@@ -44,8 +44,10 @@ never listed, whether its main work finished long ago or it is still running wit
 later. So it is in no count, no total, not in Last week, the Download, the snapshots or Claude's
 notes, all of which are built from the listed rows. Its Job numbers are still "on the calendar", so
 its Raken project is never "In Raken, not on the calendar". The response says how many such jobs
-the window would have listed ("punch_left_out") and their bars' event ids ("punch_left_out_ids"),
-so the page can say so plainly and the Schedule can say why such a bar has no row.
+the window would have listed ("punch_left_out"), how many Punches that match no job it left out
+apart from them ("punch_alone_left_out": such a Punch is no job, so it is never counted as one),
+and their bars' event ids ("punch_left_out_ids"), so the page can say so plainly and the Schedule
+can say why such a bar has no row.
 
 THE WINDOW. A Project is listed when today (Central) is between its Start and Deadline, its Deadline
 was in the last 14 days, its Start is in the next 14 days, or one of its Punches has a Workday within
@@ -154,7 +156,7 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
               stale: bool = False, fetched_at: Optional[str] = None,
               error: Optional[str] = None, notice: Optional[str] = None,
               numbers: Iterable[str] = (), punch_left_out_ids: Iterable[str] = (),
-              punch_left_out: int = 0) -> Dict[str, Any]:
+              punch_left_out: int = 0, punch_alone_left_out: int = 0) -> Dict[str, Any]:
     """The whole response. The Raken side of every row, the response's Raken block (its state, one
     plain message, the "as of" time in Central, and whether a "Refresh now" is running) and the
     Raken-only list come from the last "Refresh now", set beside the rows here; Raken itself is
@@ -162,7 +164,8 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     estimates in the tool, whatever the state of Raken; the Raken side reads it back. `numbers`
     are the Job numbers of every job read from the calendar; `hours` the hours a day the rows were
     built with (pva_settings), stated as "hours_per_workday". `punch_left_out` is how many jobs with
-    a Punch the window would have listed, `punch_left_out_ids` their bars' event ids."""
+    a Punch the window would have listed, `punch_alone_left_out` how many Punches that match no
+    job, and `punch_left_out_ids` the bars' event ids of both."""
     first, last = read_window(today)
     numbers = list(numbers)
     pva_budget.apply(projects, numbers)
@@ -189,7 +192,8 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
             "so_far_through": (today - _DAY).isoformat(),
             "read_from": first.isoformat(), "read_to": last.isoformat(),
             "hours_per_workday": hours, "window_days": WINDOW_DAYS,
-            "punch_left_out": punch_left_out, "punch_left_out_ids": sorted(punch_left_out_ids),
+            "punch_left_out": punch_left_out, "punch_alone_left_out": punch_alone_left_out,
+            "punch_left_out_ids": sorted(punch_left_out_ids),
             "work_types": [dict(w) for w in pc.WORK_TYPE_LEGEND], "raken": side["raken"],
             "raken_only": side["raken_only"], "projects": projects}
 
@@ -778,7 +782,8 @@ def _calendar_side(today: _dt.date,
     projects = pc.link_projects(projects)
     return True, projects, {"stale": got["stale"], "fetched_at": got["fetched_at"],
                             "error": got["error"], "notice": got["notice"], "numbers": numbers,
-                            "punch_left_out": len(punch_jobs),
+                            "punch_left_out": sum(1 for p in punch_jobs if not p["is_punch"]),
+                            "punch_alone_left_out": sum(1 for p in punch_jobs if p["is_punch"]),
                             "punch_left_out_ids": _bar_ids(punch_jobs)}
 
 

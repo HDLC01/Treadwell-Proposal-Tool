@@ -375,6 +375,8 @@ def build(data: Dict[str, Any], q: str, status: str, today: _dt.date, work_type:
         ("Jobs in the list", len(projects), WHOLE_FMT),
         ("Jobs in this file", len(shown), WHOLE_FMT),
         ("Jobs with a Punch, left out", _num(data.get("punch_left_out")) or 0, WHOLE_FMT),
+        ("Punches that match no job, left out", _num(data.get("punch_alone_left_out")) or 0,
+         WHOLE_FMT),
         (None,),
         ("Counts (every job in the list; a job Behind and Over budget is in both)",),
         ("On plan", count(ra.STATUS_ON_PLAN), WHOLE_FMT),

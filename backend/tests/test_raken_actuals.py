@@ -11,7 +11,8 @@ cost something when they are wrong:
   * A Raken project links when its Project Number, trimmed, equals the Job number EXACTLY; two with
     the same number make the job Not linked, naming both; a Not linked job has no other status.
   * Time cards only, approved and unapproved, read page by page in pieces of at most 31 days up to
-    YESTERDAY, never filtered by project. A Punch's hours count toward its parent.
+    YESTERDAY, never filtered by project. A job with a Punch is left out altogether (Hanz,
+    2026-12-04).
   * Days clocked in = booked Workdays so far with any hours; average on site = distinct workers on
     each of those days, added up, divided by the days; Behind = days clocked in < Workdays booked.
   * GET never calls Raken; "Refresh now" does, keeps its result on the data volume (a restart keeps
@@ -345,6 +346,7 @@ def test_a_job_whose_punch_carries_another_job_number_is_left_out_and_neither_pr
                   for w in ("w-1", "w-2")] + [card("r-2", "2026-11-12", "w-3", 4)]
     body = refresh(client)
     assert body["projects"] == [] and body["punch_left_out"] == 1
+    assert body["punch_alone_left_out"] == 0, "the Punch joined its job by name"
     assert body["raken_only"] == []
 
 

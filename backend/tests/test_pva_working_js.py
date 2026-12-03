@@ -9,9 +9,11 @@ Hanz, 2026-12-04:
   * "How these numbers are worked out", at the bottom of a job's detail: one plain line per figure
     with that job's own numbers plugged in, built ONLY from numbers the server sent for the row
     (each bar's own figures and the row's totals), so the working can never disagree with the
-    figures. Dates in Central, no em dashes;
-  * a job with a Punch is left out: the footer says how many, and the Schedule's details panel says
-    why one of their bars has no row.
+    figures. Dates in Central, no em dashes. Hours in the working show at the server's own
+    precision (up to two decimals), so every sum shown adds up (review, 2026-12-04: "400 budgeted
+    - 395 projected = +4" did not);
+  * a job with a Punch is left out: the footer says how many, a Punch that matches no job counted
+    apart (it is not a job), and the Schedule's details panel says why one of their bars has no row.
 
 Hand-worked expected values from made-up rows. PUBLIC REPO: every job and number is made up.
 """
@@ -98,6 +100,14 @@ def test_whole_percents_and_whole_hours_with_thousands():
     assert call("howFarOff", row) == [{"id": "over_budget", "text": "123% over · 1,235 h"}]
 
 
+def test_an_overrun_with_no_percent_reads_its_hours_only():
+    """Budgeted hours of 0 give no percent (the server sends None): "12 h over", never
+    "over · 12 h"."""
+    row = with_raken(how_far_off={"behind": None, "over_budget": over(0, 12, None, 12)})
+    row["statuses"] = ["over_budget"]
+    assert call("howFarOff", row) == [{"id": "over_budget", "text": "12 h over"}]
+
+
 def test_a_behind_job_whose_missed_days_had_no_crew_size_reads_0_h():
     row = with_raken(how_far_off={"behind": behind(2, 2, 100, 0, [], 2), "over_budget": None})
     row["statuses"] = ["behind"]
@@ -120,14 +130,71 @@ def test_any_other_job_has_nothing_so_the_page_draws_a_dash():
 def test_the_working_for_a_job_behind_and_over_budget():
     assert call("workingLines", LIBRARY) == [
         "Planned hours = 33 days x 2 crew x 8 h = 528",
-        "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582",
-        "Over/under = 560 budgeted - 582 projected = −22 h",
+        "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582.4",
+        "Over/under = 560 budgeted - 582.4 projected = −22.4 h",
         "Behind = 3 missed of 33 booked = 9%; 3 days x 2 crew x 8 h = 48 h",
-        "Over budget = 582 projected - 560 budgeted = 22 h; 22 of 560 = 4%",
+        "Over budget = 582.4 projected - 560 budgeted = 22.4 h; 22.4 of 560 = 4%",
         "Days clocked in = 30 of 33 booked weekdays so far (through Dec 2)",
         "Actual hours = 470.4, from Raken time cards through Dec 2",
         "Budgeted hours = 560, from the estimate Example Library",
     ]
+
+
+# A made-up job with quarter hours and a budget in tenths. By hand: 227.25 Actual + 7 days left x
+# 3 crew x 8 h (168) = 395.25 projected; 399.65 budgeted - 395.25 = +4.4. Rounded to whole hours
+# that would read "400 budgeted - 395 projected = +4", which does not add up.
+ANNEX = {
+    "key": "job:26.611", "job_number": "26.611", "name": "Example Annex",
+    "workdays_so_far": 10, "planned_hours": 240, "planned_hours_ahead": 168,
+    "mobilizations": [bar("a1", 10, 3, 240, 7, 168)], "punches": [], "statuses": ["on_plan"],
+    "budget": {"state": "found", "how": "job_number", "budgeted_hours": 399.65,
+               "estimates": [{"id": "d-2", "name": "Example Annex", "job_number": "26.611",
+                              "man_hours": 399.65}]},
+    "raken": {"state": "linked", "days_booked": 10, "days_clocked": 10, "actual_hours": 227.25,
+              "through": "2026-12-02", "not_read_hours": 0, "projected_total_hours": 395.25,
+              "budget": "shown", "budgeted_hours": 399.65, "over_under": 4.4,
+              "how_far_off": {"behind": None, "over_budget": None}},
+}
+
+
+def adds_up(line):
+    """The arithmetic a working line shows, checked: "a actual + ... = c" and "a budgeted -
+    b projected = c" with every number as printed."""
+    def num(s):
+        return float(s.replace(",", "").replace("−", "-").replace("+", "").replace(" h", ""))
+    left, right = line.split(" = ", 1)[1].rsplit(" = ", 1)
+    if " budgeted - " in left:
+        a, b = left.split(" budgeted - ")
+        return abs(num(a) - num(b.replace(" projected", "")) - num(right)) < 1e-9
+    a, rest = left.split(" actual + ")
+    return abs(num(a) + 168 - num(right)) < 1e-9
+
+
+def test_the_working_shows_hours_at_the_servers_precision_so_every_sum_adds_up():
+    lines = call("workingLines", ANNEX)
+    assert lines[1] == "Projected total hours = 227.25 actual + 7 days left x 3 crew x 8 h = 395.25"
+    assert lines[2] == "Over/under = 399.65 budgeted - 395.25 projected = +4.4 h"
+    assert lines[4] == "Actual hours = 227.25, from Raken time cards through Dec 2"
+    assert lines[5] == "Budgeted hours = 399.65, from the estimate Example Annex"
+    assert adds_up(lines[1]) and adds_up(lines[2])
+
+
+def test_over_under_and_over_budget_write_the_same_figure_the_same_way():
+    """Both lines name Projected and Budgeted hours: one way of writing each (review, 2026-12-04).
+    By hand: 395.25 - 380.5 = 14.75 over, 14.75 / 380.5 = 3.88% -> 4%; 1,234.5 keeps its comma."""
+    row = json.loads(json.dumps(ANNEX))
+    row["statuses"] = ["over_budget"]
+    row["budget"]["budgeted_hours"] = row["budget"]["estimates"][0]["man_hours"] = 380.5
+    row["raken"].update(budgeted_hours=380.5, over_under=-14.75,
+                        how_far_off={"behind": None,
+                                     "over_budget": over(380.5, 395.25, 3.88, 14.75)})
+    lines = call("workingLines", row)
+    assert lines[2] == "Over/under = 380.5 budgeted - 395.25 projected = −14.75 h"
+    assert lines[3] == ("Over budget = 395.25 projected - 380.5 budgeted = 14.75 h;"
+                        " 14.75 of 380.5 = 4%")
+    row["raken"].update(actual_hours=1066.5, projected_total_hours=1234.5)
+    assert call("workingLines", row)[1] == (
+        "Projected total hours = 1,066.5 actual + 7 days left x 3 crew x 8 h = 1,234.5")
 
 
 def test_several_bars_give_one_term_each_then_the_servers_sum():
@@ -174,11 +241,11 @@ def test_days_raken_has_not_read_yet_and_a_job_with_nothing_ahead():
     row = with_raken(not_read_hours=48, projected_total_hours=630.4)
     assert call("workingLines", row)[1] == (
         "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h"
-        " + 48 h booked before today that Raken has not read yet = 630")
+        " + 48 h booked before today that Raken has not read yet = 630.4")
     row = with_raken(projected_total_hours=470.4)
     row["mobilizations"] = [bar("m1", 33, 2, 528, 0, 0)]
     assert call("workingLines", row)[1] == (
-        "Projected total hours = 470.4 actual + nothing left on the calendar = 470")
+        "Projected total hours = 470.4 actual + nothing left on the calendar = 470.4")
 
 
 def test_a_bar_with_no_crew_size_adds_nothing_and_says_so():
@@ -227,6 +294,24 @@ def test_the_footer_says_how_many_punch_jobs_are_left_out():
     assert got[0].endswith(" 2 jobs with a Punch are left out.")
     assert got[1].endswith(" 1 job with a Punch is left out.")
     assert "Punch" not in got[2] and "Punch" not in got[3]
+
+
+def test_a_punch_that_matches_no_job_is_counted_apart_from_the_jobs():
+    """A Punch the calendar matches to no job is not a job with a Punch (review, 2026-12-04): the
+    footer counts it on its own, so "2 jobs" never means one job and one stray Punch."""
+    got = run("out([[1, 1], [0, 1], [0, 2], [2, 0]].map(([j, a]) => P.pvaFootText("
+              "{hours_per_workday: 8, punch_left_out: j, punch_alone_left_out: a})))")
+    assert got[0].endswith(" 1 job with a Punch is left out. 1 Punch that matches no job is"
+                           " left out.")
+    assert got[1].endswith("Dropbox. 1 Punch that matches no job is left out.")
+    assert got[2].endswith("Dropbox. 2 Punches that match no job are left out.")
+    assert got[3].endswith(" 2 jobs with a Punch are left out.")
+
+
+def test_the_footer_says_projected_hours_take_the_plan_from_the_day_after_rakens_last_read():
+    got = run("out(P.pvaFootText({hours_per_workday: 8}))")
+    assert ("Projected total hours = Actual hours + Workdays after Raken's last read × Crew size"
+            " × 8.") in got
 
 
 def test_a_bar_of_a_punch_job_says_why_it_has_no_row():

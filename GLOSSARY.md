@@ -66,7 +66,7 @@ Treadwell's per-job view of what the crews' schedule planned against what Raken 
 _Avoid_: Project Calendar (its old name), ops calendar, schedule (that is only its calendar tab)
 
 **Plan vs Actual**:
-The Project Analytics view that sets each job's plan from the Treadwell Projects calendar beside what Raken recorded for it. A job with a Punch on the calendar is left out of it entirely, so its figures never get mixed up with the main work's: it is not listed, counted, totalled or downloaded, and the line under the list says how many such jobs were left out.
+The Project Analytics view that sets each job's plan from the Treadwell Projects calendar beside what Raken recorded for it. A job with a Punch on the calendar is left out of it entirely, so its figures never get mixed up with the main work's: it is not listed, counted, totalled or downloaded, and the page says how many such jobs were left out, with any Punch that matches no job counted apart, since it is no job.
 _Avoid_: Dashboard, report
 
 **Schedule**:
@@ -89,7 +89,7 @@ One continuous stretch of a crew on site for a job. A job may take several Mobil
 _Avoid_: Mob (in writing), phase, visit
 
 **Punch**:
-A short Mobilization after the main work to fix or finish items on the Customer's punch list. A Punch always belongs to an earlier job. A job with a Punch anywhere on the calendar is left out of Plan vs Actual, whether its main work is finished or still running with the Punch booked later; a Punch that matches no job is left out on its own.
+A short Mobilization after the main work to fix or finish items on the Customer's punch list. A Punch always belongs to an earlier job. A job with a Punch anywhere on the calendar is left out of Plan vs Actual, whether its main work is finished or still running with the Punch booked later; a Punch that matches no job is left out on its own and counted apart from the jobs left out.
 _Avoid_: Touch-up
 
 **Crew size**:
@@ -147,7 +147,7 @@ A job whose Projected total hours are above its Budgeted hours, so its Over/unde
 _Avoid_: In the red, overrun
 
 **How far off**:
-How far a flagged job is from its plan, in the column right after Status. For a job Behind: the booked days missed as a share of the Workdays booked so far, and the hours those days were planned for (each missed day's planned crew times the Hours a day, added up), as "9% behind · 48 h". For a job Over budget: how far its Projected total hours are past its Budgeted hours, as a share of them and in hours, as "3% over · 12 h". A job with both shows both; any other job a dash. Whole percents and hours; a small amount above zero reads "<1%", never "0%".
+How far a flagged job is from its plan. For a job Behind: the booked days missed as a share of the Workdays booked so far, and the hours those days were planned for (each missed day's planned crew times the Hours a day, added up), as "9% behind · 48 h". For a job Over budget: how far its Projected total hours are past its Budgeted hours, as a share of them and in hours, as "3% over · 12 h". A job with both shows both; any other job a dash. Whole percents and hours; a small amount above zero reads "<1%", never "0%".
 _Avoid_: Variance, slippage
 
 **On plan**:
@@ -178,7 +178,7 @@ The "Refresh now" step run by the tool itself once a day at 8:00 AM Central: it 
 _Avoid_: Sync, cron job, nightly import
 
 **Snapshot**:
-One listed Plan vs Actual row's figures (a Project, or its Punch) as a good refresh worked them out, with its Job note when it has one, kept once per row per day in Central; a later good refresh the same day replaces it. Kept so trends can be shown later.
+One listed Plan vs Actual row's figures (a Project; a job with a Punch is never listed, so never kept) as a good refresh worked them out, with its Job note when it has one, kept once per row per day in Central; a later good refresh the same day replaces it. Kept so trends can be shown later.
 _Avoid_: History, backup, log
 
 ### Outcomes

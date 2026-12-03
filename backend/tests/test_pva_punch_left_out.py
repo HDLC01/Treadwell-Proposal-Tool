@@ -7,8 +7,10 @@ list, the summary counts, the totals, Last week, the Download, the snapshots or 
 whether the job finished long ago and came back for its punch or is still running with a punch
 booked later. Its Raken project is not "In Raken, not on the calendar": the job IS on the calendar,
 it is only left out. A job with no Punch keeps counting every Raken hour, as before. The response
-says how many punch jobs it left out of the list ("punch_left_out") and which calendar bars are
-theirs ("punch_left_out_ids"), so the page can say so plainly.
+says how many punch jobs it left out of the list ("punch_left_out"), how many Punches that match
+no job it left out apart from them ("punch_alone_left_out": such a Punch is no job, so "2 jobs with
+a Punch" never counts one), and which calendar bars are theirs ("punch_left_out_ids"), so the page
+can say so plainly.
 
 With test_raken_actuals' fakes. "Today" is Wednesday 2026-11-18 (Central). PUBLIC REPO: every
 job, number and person is made up.
@@ -77,10 +79,12 @@ def test_every_job_with_a_punch_is_left_out_of_the_list(client, world):
 
 
 def test_the_response_says_how_many_punch_jobs_the_list_left_out_and_their_bars(client, world):
-    """The Warehouse (finished, punch next week), the School (running), the Barn (by name) and the
-    Shed (a Punch on its own) would each have been listed; the Garage was out of the window."""
+    """The Warehouse (finished, punch next week), the School (running) and the Barn (by name) are
+    three jobs with a Punch; the Shed is a Punch on its own, counted apart. Each would have been
+    listed; the Garage was out of the window."""
     body = get(client)
-    assert body["punch_left_out"] == 4
+    assert body["punch_left_out"] == 3
+    assert body["punch_alone_left_out"] == 1
     assert body["punch_left_out_ids"] == LEFT_OUT_IDS
 
 
@@ -116,7 +120,8 @@ def test_the_download_leaves_the_punch_jobs_out_and_says_how_many(client, world)
     refresh(client)
     _r, wb = download(client)
     assert [x["Name"] for x in sheet_rows(wb)] == ["Example Clinic"]
-    assert summary_sheet(wb)["Jobs with a Punch, left out"] == 4
+    assert summary_sheet(wb)["Jobs with a Punch, left out"] == 3
+    assert summary_sheet(wb)["Punches that match no job, left out"] == 1
 
 
 def test_no_snapshot_or_claude_note_is_kept_for_a_punch_job(client, world, monkeypatch):
@@ -135,6 +140,7 @@ def test_with_no_punch_on_the_calendar_nothing_is_left_out(client, google, fake,
     body = get(client)
     assert [p["key"] for p in body["projects"]] == ["job:26.501"]
     assert body["punch_left_out"] == 0 and body["punch_left_out_ids"] == []
+    assert body["punch_alone_left_out"] == 0
 
 
 def test_a_job_whose_punch_is_its_only_bar_in_the_window_is_still_left_out(client, google, fake,
@@ -144,3 +150,4 @@ def test_a_job_whose_punch_is_its_only_bar_in_the_window_is_still_left_out(clien
     body = get(client)
     assert body["projects"] == []
     assert body["punch_left_out"] == 1 and body["punch_left_out_ids"] == ["w1", "w2"]
+    assert body["punch_alone_left_out"] == 0
