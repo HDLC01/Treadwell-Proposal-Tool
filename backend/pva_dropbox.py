@@ -20,8 +20,12 @@ the tool are untouched by it.
 KEPT CHEAP (the box is 1 vCPU / 1.9 GB):
   * THE TREE, the Estimating folder's project folders, is listed level by level (about ten listings:
     the categories, their project folders and the people's "*" folders inside them), never
-    recursively, and kept for TREE_TTL_S. Which folder is which is dropbox_client's rule
-    (is_estimating_category, is_owner_folder, is_project_folder), the one To Dropbox's picker uses.
+    recursively, and kept for TREE_TTL_S. With it, the won jobs' folders (#903): a job's estimate
+    folder is moved, once won, into PROJECTS_ROOT's "<Job number> <name>" folder (Gyp's inside
+    "$Gyp Underlayment Projects", old ones inside "$Archive"; three more listings), and is found
+    there by its Job number (View.job_folders), never by name. Which Estimating folder is which is
+    dropbox_client's rule (is_estimating_category, is_owner_folder, is_project_folder), the one To
+    Dropbox's picker uses.
     Each new tree gets a new `version`, so pva_budget scores the folders against a job's name once
     per tree. When part of it cannot be listed (one person's folder, say) the tree is kept but
     INCOMPLETE (View.whole false): a folder missing from it is not gone, only not seen, and it is
@@ -38,25 +42,29 @@ KEPT CHEAP (the box is 1 vCPU / 1.9 GB):
 THE WORKBOOK. An estimate workbook is a .xlsx or .xlsm whose name says "estimate", never a proposal,
 a takeoff, Excel's "~$" lock file or a copy ("(1)", "- Copy", Dropbox's "conflicted copy"). The
 NEWEST is the one last saved by whoever edited it (Dropbox's client_modified, then server_modified,
-then the name). Read with openpyxl read-only and data_only: the figure Excel saved, never a formula.
-The man-hours are the "Man Hour Budget (Raken)" cell of the job's Work type's sheet
+then the name), except that one in a sub-folder kept for history ("OLD project ...", "Archive")
+comes after every other. Read with openpyxl read-only and data_only: the figure Excel saved, never a
+formula. The man-hours are the "Man Hour Budget (Raken)" cell of a sheet of the job's Work type
 (WORK_TYPE_SHEETS: the man_hours cells of estimate-review.js's TOTAL_CELLS, Epoxy F73, Polish F67,
 Seal F67, Gyp G72; tests/test_pva_dropbox.py holds the two together), its label in the cell to its
 right. When the label is not beside that cell (an older layout), the cell left of the first "Man
-Hour Budget" label on the sheet is read instead. Gyp has five sheets of one layout and Seal two
-("Seal", "Seal (+Jnts)"), and the template gives some a figure before any job is typed in (crew
-times days of its sample crew: 12 on "Seal", 28 on "Seal (+Jnts)"). So of several sheets, those
-whose square or linear feet (_QUANTITY_FIELDS, at estimate_writer's cells; the Seal sheets are laid
-out as Polish) hold something are read, the first in the workbook's order with a figure, and never
-a sheet with none while another has some. GYP: each sheet has its own takeoff, so this finds the
-sheet the job was priced on (the tool writes Gyp's square feet to all five, and then the first with
-a figure is read). SEAL: "Seal (+Jnts)" copies its feet from "Seal" by formula (='Seal'!E18), so a
-job typed on "Seal" fills both and "Seal" is read; "Seal (+Jnts)" is read only when it alone holds
-the feet (typed over the formula), or when "Seal" gives no figure. Only when no sheet of the Work
-type holds feet is the first with a figure read. A workbook without the sheet, without the cell,
-or with no number above zero
-in it, is skipped with a plain sentence (SKIP_SENTENCES), and the next newest is read; the newest's
-sentence still shows beside the figure an older one gives, so the page says why it is named.
+Hour Budget" label on the sheet is read instead. A Work type's sheets are every one whose title
+starts with its name ("Epoxy (Final)", "Epoxy (Base)", Gyp's five, "Seal (+Jnts)"), and for Epoxy
+and Polish one holding it as a word ("Demo + Polish"), tried in sheet_order: a "Final" one first,
+then the type's own, then the others, one set aside ("Epoxy old", "Epoxy blank") last.
+THE SAMPLE FIGURES: the template gives every sheet man-hours before any job is typed in (crew times
+days of its sample crew: 120 on "Epoxy", 144 on "Polish", 12 on "Seal", 28 on "Seal (+Jnts)"). So
+only a sheet whose square or linear feet (_QUANTITY_FIELDS, at estimate_writer's cells; a sheet it
+does not know is laid out as the first of its Work type it does) hold something gives a figure, the
+first in sheet_order with one; a sheet with none is skipped (SKIP_UNPRICED), even when another sheet
+of the workbook is priced (#903). It is told by the feet, never by the value: a real estimate can
+hold 120. GYP: each sheet has its own takeoff, so this finds the sheet the job was priced on. SEAL:
+"Seal (+Jnts)" copies its feet from "Seal" by formula (='Seal'!E18), so a job typed on "Seal" fills
+both and "Seal" is read; "Seal (+Jnts)" is read only when it alone holds the feet (typed over the
+formula), or when "Seal" gives no figure. A workbook without the sheet, without the cell, with no
+feet typed, or with no number above zero in it, is skipped with a plain sentence (SKIP_SENTENCES),
+and the next newest is read; the newest's sentence still shows beside the figure an older one
+gives, so the page says why it is named.
 THE BLANK TEMPLATE a project folder is copied from ("$ estimate sheet - 5.7.xlsx") holds sample
 figures (120 man-hours on its Epoxy sheet) but no job, and in a folder made by hand it is very
 likely the file Kyle typed the job into (dropbox_client's To Dropbox never deletes it for that
@@ -84,6 +92,11 @@ import dropbox_client
 
 log = logging.getLogger("treadwell.pva_dropbox")
 
+# Where a won job's estimate folder is moved (#903): "<Job number> <name>" folders in Projects, and
+# in the groups inside it whose names say so (Gyp's "$Gyp Underlayment Projects", "$Archive").
+PROJECTS_ROOT = "/2023 Treadwell Team Folder/Projects"
+PROJECTS_GROUPS = re.compile(r"^\$(?:gyp underlayment|archive)", re.IGNORECASE)
+
 TREE_TTL_S = 1800.0
 FOLDER_TTL_S = 1800.0
 FAIL_BACKOFF_S = 300.0
@@ -96,24 +109,48 @@ SCAN_COLS = 12
 
 
 class WorkTypeSheet(NamedTuple):
-    """Where a Work type's man-hours are: the sheet titled `title` (or, with `variants`, every
-    sheet whose title starts with it: Gyp's five, Seal's two), at `cell`."""
+    """Where a Work type's man-hours are: every sheet whose title starts with `title` (Gyp's five,
+    Seal's two, "Epoxy (Final)", "Epoxy (Base)"), or, `anywhere`, holds it as a word ("Demo +
+    Polish"), at `cell`. Which of them is read: sheet_order."""
     title: str
     cell: str
-    variants: bool = False
+    anywhere: bool = False
 
     def holds(self, sheet_title: str) -> bool:
-        if self.variants:
-            return sheet_title.lower().startswith(self.title.lower())
-        return sheet_title == self.title
+        low, mine = sheet_title.lower(), self.title.lower()
+        return low.startswith(mine) or (
+            self.anywhere and re.search(r"\b" + re.escape(mine) + r"\b", low) is not None)
 
 
 WORK_TYPE_SHEETS: Dict[str, WorkTypeSheet] = {
-    "Epoxy": WorkTypeSheet("Epoxy", "F73"),
-    "Polish": WorkTypeSheet("Polish", "F67"),
-    "Seal": WorkTypeSheet("Seal", "F67", variants=True),
-    "Gyp": WorkTypeSheet("Gyp", "G72", variants=True),
+    "Epoxy": WorkTypeSheet("Epoxy", "F73", anywhere=True),
+    "Polish": WorkTypeSheet("Polish", "F67", anywhere=True),
+    "Seal": WorkTypeSheet("Seal", "F67"),
+    "Gyp": WorkTypeSheet("Gyp", "G72"),
 }
+# A sheet Kyle keeps for comparison ("Epoxy old", "Epoxy blank"): tried only after every other.
+_SET_ASIDE = re.compile(r"\b(?:old|blank|copy)\b", re.IGNORECASE)
+_FINAL = re.compile(r"final", re.IGNORECASE)
+
+
+def sheet_order(where: WorkTypeSheet, titles: Iterable[str]) -> List[str]:
+    """A workbook's sheets of one Work type, in the order they are tried: a "Final" one first (the
+    estimate Kyle settled on: "Polish (Final)" over "Polish"), then the type's own ("Epoxy"), then
+    those starting with it ("Epoxy (Base)"), then those holding it ("Demo + Polish"); one set
+    aside ("old", "blank") last; otherwise a sheet of the template's own (job_cells) before one
+    Kyle added ('Gyp 1"' after 'Gyp (USG N12ULTRA)': the tool writes Gyp's feet to every Gyp sheet,
+    and an added one copies them), then the workbook's order ("Seal" before "Seal (+Jnts)")."""
+    mine = where.title.lower()
+    known = job_cells()
+
+    def rank(at: Tuple[int, str]) -> Tuple[bool, bool, int, bool, int]:
+        i, t = at
+        low = t.lower()
+        how = 0 if low == mine else 1 if low.startswith(mine) else 2
+        return (bool(_SET_ASIDE.search(t)), not _FINAL.search(t), how, t not in known, i)
+
+    return [t for _, t in sorted(((i, t) for i, t in enumerate(titles) if where.holds(t)),
+                                 key=rank)]
 _WORK_TYPE_ALIASES = {"epoxy": "Epoxy", "polish": "Polish", "seal": "Seal", "sealer": "Seal",
                       "gyp": "Gyp"}
 _LABEL = re.compile(r"man\s*hours?\s*budget", re.IGNORECASE)
@@ -126,6 +163,7 @@ SKIP_ZERO = "zero"
 SKIP_UNREADABLE = "unreadable"
 SKIP_TOO_BIG = "too_big"
 SKIP_TEMPLATE = "template"
+SKIP_UNPRICED = "unpriced"
 SKIP_SENTENCES = {
     SKIP_NO_SHEET: "“{file}” was skipped: it has no {sheet} sheet.",
     SKIP_NO_CELL: "“{file}” was skipped: its {sheet} sheet has no Man Hour Budget cell.",
@@ -136,6 +174,8 @@ SKIP_SENTENCES = {
     SKIP_TOO_BIG: "“{file}” was skipped: it is too large to read.",
     SKIP_TEMPLATE: ("“{file}” was skipped: it is the blank estimate template, with no job typed"
                     " into it."),
+    SKIP_UNPRICED: ("“{file}” was skipped: no square or linear feet are typed on its {sheet} sheet,"
+                    " so its man-hours are the template's sample."),
 }
 # After the newest workbook's skip sentence, when an older one gave the figure.
 USING_OLDER_SENTENCE = " The man-hours are from “{file}”."
@@ -279,9 +319,12 @@ make_client: Callable[[], Any] = dropbox_client.build_client
 _WORK_TYPE_TAG = re.compile(r"\((?:epoxy|polish|combo|gyp|seal|sealer)\)", re.IGNORECASE)
 _STATUS_MARK = re.compile(r"[\s!]+$")
 # A copy of a workbook: Windows' "- Copy" / "- Copy (2)", a browser's "(1)", Dropbox's
-# "(Pat's conflicted copy 2026-07-03)".
-_COPY = re.compile(r"conflicted copy|[\s_-]copy(?:\s*\(\d+\))?\.xls[xm]$|\s\(\d+\)\.xls[xm]$",
+# "(Pat's conflicted copy 2026-07-03)". A year ("(2026)") is part of a name, not a copy.
+_COPY = re.compile(r"conflicted copy|[\s_-]copy(?:\s*\(\d+\))?\.xls[xm]$|\s\(\d{1,2}\)\.xls[xm]$",
                    re.IGNORECASE)
+# A sub-folder of a project folder kept for history ("OLD project G24.107 ...", "Archive", "Old
+# Proposals"): its workbooks are read after every other, however new.
+_OLD_FOLDER = re.compile(r"^(?:\$?archive|old)\b", re.IGNORECASE)
 
 
 def folder_label(name: str) -> str:
@@ -290,6 +333,25 @@ def folder_label(name: str) -> str:
     pva_budget.clean_name does the rest."""
     s = _STATUS_MARK.sub("", _WORK_TYPE_TAG.sub(" ", dropbox_client.strip_date_prefix(name or "")))
     return " ".join(s.split()) or (name or "").strip()
+
+
+# A won job's folder in Projects: "<Job number> <name>" ("26.116 Example Plaza $", "G25.110 Example
+# Lofts"), the Job number as the calendar writes it, never a date prefix ("26.06.12").
+_JOB_FOLDER = re.compile(r"^\s*([A-Za-z]?\d+\.\d+)(?![\d.])")
+_JOB_FOLDER_MARKS = re.compile(r"[\s!$#]+$")
+
+
+def job_folder_number(name: str) -> str:
+    """The Job number a Projects folder is named with ("G25.110"), upper-case, or ""."""
+    m = _JOB_FOLDER.match(name or "")
+    return m.group(1).upper() if m else ""
+
+
+def job_folder_label(name: str) -> str:
+    """A Projects folder's name as the page shows it: its Job number and marks ("$", "#", "!")
+    taken off."""
+    s = _JOB_FOLDER.sub("", name or "", count=1)
+    return folder_label(_JOB_FOLDER_MARKS.sub("", s).strip(" -")) or (name or "").strip()
 
 
 def folder_date(name: str) -> str:
@@ -422,12 +484,23 @@ def is_untouched_template(wb: Any) -> bool:
                    if sheet in titles)
 
 
-def _priced_on(wb: Any, title: str) -> bool:
+def _feet_cells(title: str, where: WorkTypeSheet) -> List[str]:
+    """Where a sheet's square and linear feet are: its own cells when estimate_writer knows the
+    sheet, else those of the first sheet of its Work type it knows ("Epoxy (Final)" is laid out as
+    "Epoxy", "Demo + Polish" as "Polish")."""
+    cells = job_cells()
+    at = cells.get(title)
+    if at is None:
+        at = next((v for k, v in cells.items() if where.holds(k)), {})
+    return [a for f, a in at.items() if f in _QUANTITY_FIELDS]
+
+
+def _priced_on(wb: Any, title: str, where: WorkTypeSheet) -> bool:
     """Whether this sheet's square or linear feet hold something: typed there, or (on "Seal
-    (+Jnts)") copied from "Seal" by formula. The module docstring says which sheet that picks."""
-    feet = [a for f, a in job_cells().get(title, {}).items() if f in _QUANTITY_FIELDS]
+    (+Jnts)") copied from "Seal" by formula. A sheet with none is still at the template's sample
+    figures, and gives none (the module docstring)."""
     try:
-        return _any_filled(wb[title], feet)
+        return _any_filled(wb[title], _feet_cells(title, where))
     except Exception:  # noqa: BLE001 - an odd sheet is read as if nothing were typed on it
         return False
 
@@ -451,15 +524,16 @@ def read_figures(data: bytes) -> Dict[str, Dict[str, Any]]:
             pass
         titles = list(wb.sheetnames)
         for wt, where in WORK_TYPE_SHEETS.items():
-            mine = [t for t in titles if where.holds(t)]
+            mine = sheet_order(where, titles)
             if not mine:
                 out[wt] = {"hours": None, "skip": SKIP_NO_SHEET, "sheet": wt}
                 continue
-            # The sheets whose feet hold something, else (none does) every one; of those, the
-            # first in the workbook's order with a figure ("Seal" before "Seal (+Jnts)").
-            priced = [t for t in mine if _priced_on(wb, t)] if len(mine) > 1 else mine
+            # Only a sheet whose feet hold something gives a figure: the first of them, in
+            # sheet_order, with one. A sheet with no feet is the template's sample figures, never
+            # a budget, even when another sheet of the workbook is priced.
+            priced = [t for t in mine if _priced_on(wb, t, where)]
             first: Optional[Dict[str, Any]] = None
-            for title in priced or mine:
+            for title in priced:
                 try:
                     hours, skip = _sheet_figure(wb[title], where.cell)
                 except Exception:  # noqa: BLE001 - one odd sheet is that sheet's skip
@@ -469,7 +543,7 @@ def read_figures(data: bytes) -> Dict[str, Dict[str, Any]]:
                     first = got
                     break
                 first = first or got
-            out[wt] = first or {"hours": None, "skip": SKIP_NO_SHEET, "sheet": wt}
+            out[wt] = first or {"hours": None, "skip": SKIP_UNPRICED, "sheet": mine[0]}
     finally:
         try:
             wb.close()
@@ -515,7 +589,14 @@ def _central(value: Any) -> str:
     return aware.astimezone(pc.CENTRAL).replace(microsecond=0).isoformat()
 
 
-def _newest_first(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _in_old_folder(f: Dict[str, Any], base: str) -> bool:
+    """Whether a file sits in a sub-folder (of the project folder at `base`) kept for history."""
+    rel = (f.get("path_lower") or "")[len(base):] if base else ""
+    return any(_OLD_FOLDER.match(part.strip()) for part in rel.split("/")[:-1] if part)
+
+
+def _newest_first(files: List[Dict[str, Any]], base: str = "") -> List[Dict[str, Any]]:
+    """Newest first; those in a sub-folder kept for history (_OLD_FOLDER) after every other."""
     epoch = _dt.datetime(1970, 1, 1)
 
     def when(f: Dict[str, Any], k: str) -> _dt.datetime:
@@ -524,6 +605,7 @@ def _newest_first(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
     out = sorted(files, key=lambda f: f.get("name") or "")
     out.sort(key=lambda f: (when(f, "modified"), when(f, "server_modified")), reverse=True)
+    out.sort(key=lambda f: _in_old_folder(f, base.lower()))
     return out
 
 
@@ -539,8 +621,15 @@ class View:
         self.version = version
         self._whole = tree_whole
         self.by_id = {f["id"]: f for f in tree or []}
+        self._estimating = [f for f in tree or [] if not f.get("job_number")]
+        self._by_number: Dict[str, List[Dict[str, Any]]] = {}
+        for f in tree or []:
+            if f.get("job_number"):
+                self._by_number.setdefault(f["job_number"], []).append(f)
         self._listings, self._reads, self._now = listings, reads, now
         self.wanted: Set[Want] = set()
+        # How many looks found a folder not read yet: pva_budget says the job is still looked for.
+        self.unknowns = 0
         self._stale = tree_stale
         self._tree_used = False
 
@@ -560,9 +649,21 @@ class View:
                 and folder_id_of(estimate_id_) not in self.by_id)
 
     def project_folders(self) -> List[Dict[str, Any]]:
-        """The project folders, [] while the tree is not read: {"id", "name", "path", "label",
-        "date"}."""
-        return list(self.folders or [])
+        """The project folders in Estimating, [] while the tree is not read: {"id", "name",
+        "path", "label", "date"}."""
+        return list(self._estimating)
+
+    def job_folders(self, number: str) -> List[Dict[str, Any]]:
+        """The won jobs' folders in Projects named with this Job number (job_folder_number), []
+        while the tree is not read. A rule looked at the tree."""
+        self.note_tree_used()
+        return list(self._by_number.get(number or "", []))
+
+    @property
+    def reading_tree(self) -> bool:
+        """The tree is not read yet, and will be (not while Dropbox is waited out after a
+        failure)."""
+        return self.folders is None and self._stale
 
     def folder(self, estimate_id_: Any) -> Optional[Dict[str, Any]]:
         """The project folder an estimate id names (folder_id_of), or None (a draft in the tool,
@@ -579,6 +680,7 @@ class View:
         listing = self._listings.get(folder["id"])
         if listing is None:
             self.wanted.add(want)
+            self.unknowns += 1
             return Look(_LOOK_UNKNOWN)
         if self._now - listing["at"] >= FOLDER_TTL_S:
             self.wanted.add(want)
@@ -591,6 +693,7 @@ class View:
             figures = self._reads.get(_read_key(f))
             if figures is None:
                 self.wanted.add(want)
+                self.unknowns += 1
                 return Look(_LOOK_UNKNOWN)
             got = figures[wt]
             if got["hours"] is not None:
@@ -761,6 +864,9 @@ def _read_tree(client: ReadOnlyDropbox) -> bool:
                                 and dropbox_client.is_project_folder(g["name"])]
                 elif dropbox_client.is_project_folder(child["name"]):
                     folders.append(_folder(child))
+        won, unlisted_won = _read_projects(client)
+        folders += won
+        unlisted += unlisted_won
     except Exception as exc:  # noqa: BLE001
         log.warning("pva dropbox: the Estimating folders not listed (%s)", type(exc).__name__)
         with _LOCK:
@@ -778,6 +884,40 @@ def _read_tree(client: ReadOnlyDropbox) -> bool:
 def _folder(e: Dict[str, Any]) -> Dict[str, Any]:
     return {"id": e["id"], "name": e["name"], "path": e["path"], "label": folder_label(e["name"]),
             "date": folder_date(e["name"])}
+
+
+def _read_projects(client: ReadOnlyDropbox) -> Tuple[List[Dict[str, Any]], int]:
+    """The won jobs' folders in Projects (PROJECTS_ROOT, and its PROJECTS_GROUPS: Gyp's and the
+    archive), each with its Job number: three listings. Also how many of those listings failed
+    (the tree is then not whole, and listed again after FAIL_BACKOFF_S)."""
+    out: List[Dict[str, Any]] = []
+    unlisted = 0
+    try:
+        top = client.list_folder(PROJECTS_ROOT)
+    except Exception as exc:  # noqa: BLE001 - Estimating still counts
+        log.warning("pva dropbox: the Projects folders not listed (%s)", type(exc).__name__)
+        return out, 1
+    for e in top:
+        if e["kind"] != "folder":
+            continue
+        if PROJECTS_GROUPS.match(e["name"]):
+            try:
+                inner = client.list_folder(e["path"])
+            except Exception as exc:  # noqa: BLE001
+                log.warning("pva dropbox: a Projects group not listed (%s)", type(exc).__name__)
+                unlisted += 1
+                continue
+            out += [_job_folder(g) for g in inner
+                    if g["kind"] == "folder" and job_folder_number(g["name"])]
+        elif job_folder_number(e["name"]):
+            out.append(_job_folder(e))
+    return out, unlisted
+
+
+def _job_folder(e: Dict[str, Any]) -> Dict[str, Any]:
+    return {"id": e["id"], "name": e["name"], "path": e["path"],
+            "label": job_folder_label(e["name"]), "date": "",
+            "job_number": job_folder_number(e["name"])}
 
 
 def _serve(client: ReadOnlyDropbox, want: Want) -> None:
@@ -802,7 +942,8 @@ def _serve(client: ReadOnlyDropbox, want: Want) -> None:
             return
         files = _newest_first([dict(e, modified_central=_central(e.get("modified")))
                                for e in entries
-                               if e["kind"] == "file" and is_estimate_workbook(e["name"])])
+                               if e["kind"] == "file" and is_estimate_workbook(e["name"])],
+                              folder["path"])
         listing = {"at": _clock(), "files": files}
         with _LOCK:
             _STATE["listings"][want.folder_id] = listing
@@ -846,7 +987,8 @@ def _read_workbook(client: ReadOnlyDropbox, f: Dict[str, Any]) -> Optional[Dict[
 
 # ─── for tests (as pva_budget.reset_for_tests and raken.reset_for_tests) ──────
 def wait_idle(timeout: float = 10.0) -> bool:
-    """Wait until the background thread has nothing left to do. True when it is idle."""
+    """Wait until the background thread has nothing left to do. True when it is idle. For tests,
+    and for the daily run (pva_budget.settle), never for a page."""
     end = _clock() + timeout
     while _clock() < end:
         with _LOCK:

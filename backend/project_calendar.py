@@ -553,9 +553,10 @@ def _make_source() -> Optional[CalendarSource]:
 
 
 # ─── title parsing ────────────────────────────────────────────────────────────
-_JOB_RE = re.compile(r"^\s*([A-Za-z]?\d+\.\d+)\s*,\s*")
+# The Job number, then a comma, a dash or a full stop ("26.125, ", "25.155 - ", "26.168. "; #903).
+_JOB_RE = re.compile(r"^\s*([A-Za-z]?\d+\.\d+)\s*(?:,|[-\u2013]|\.(?!\d))\s*")
 _PAREN_RE = re.compile(r"\(([^()]*)\)")
-_MOB_RE = re.compile(r"\b(\d+)\s*(?:st|nd|rd|th)\s+mob\b\.?", re.IGNORECASE)
+_MOB_RE = re.compile(r"\b(\d+)\s*(?:st|nd|rd|th)?\s+mob\b\.?", re.IGNORECASE)
 _PUNCH_RE = re.compile(r"\bpunch\b", re.IGNORECASE)
 _NIGHT_RE = re.compile(r"\bnight\s*work\b", re.IGNORECASE)
 _INT_RE = re.compile(r"^\s*(\d{1,3})\s*$")

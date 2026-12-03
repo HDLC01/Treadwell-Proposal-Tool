@@ -48,6 +48,15 @@ def row(name, job_number=None, key=None):
     ("Example Clinic Ph. 3", "example clinic"),
     ("Phaser Labs", "phaser labs"),
     ("Example Pharmacy", "example pharmacy"),
+    # The calendar's habits (#903): the ordinal before "Phase" or "Mob", and the Work type's word.
+    ("Example Chapel Restroom - 1 Phase", "example chapel restroom"),
+    ("Example Grill - 1st Phase", "example grill"),
+    ("Example Grill - 2nd Phase", "example grill"),
+    ("Example Bottling Repairs - 1 Mob", "example bottling repairs"),
+    ("Example Bottling Repairs 3rd Mob", "example bottling repairs"),
+    ("Example Grill Polish - 1 Phase", "example grill"),
+    ("Example Epoxy Floors (Gyp)", "example floors"),
+    ("Mobile Example Depot", "mobile example depot"),
     ("", ""),
     (None, ""),
 ])

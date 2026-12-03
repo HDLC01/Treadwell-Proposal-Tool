@@ -41,12 +41,22 @@ THE RULES (find, pure; tests/test_pva_budget_rules.py):
          a SUGGESTION only, with no Budgeted hours, until an admin says Yes or picks another. Of
          estimates scoring the same, the most recently updated is suggested;
        * below SUGGEST_SCORE: no estimate found.
+  ORDER (#903): rule 2, then the job's own folder in Dropbox by its Job number (a won job's
+  estimate folder is moved into Projects, "<Job number> <name>": found there, how "job_number",
+  with the figure of its newest workbook as rule 4 reads one; one giving no figure leaves the job
+  to the name rules, and says why when they find nothing, and then rule 4 takes only a STRONG
+  folder: one close by letters is another job's), then rule 3, then rule 4. A rule that
+  needs a Dropbox folder not read yet answers "none" with "looking" (the page says "Looking in
+  Dropbox"), and rule 3's name match waits for the Job-number folder, so a budget never changes
+  from one estimate to another as Dropbox is read.
   4. IN DROPBOX (#879), when no estimate in the tool was found (rule 2 found none by the Job
      number, rule 3 none by name): the job's project folder in Kyle's Estimating tree, by the same
      name rules against the folders' names (a date prefix and a "(Polish)" tag aside;
      backend/pva_dropbox.py lists them and reads the workbook). As rule 3 ranks only estimates
      with man-hours, a folder known to give no figure for the job's Work type (its workbooks
-     skipped, or none in it) is passed over for the next closest; of the folders scoring
+     skipped, or none in it) is passed over for the next closest, and one below STRONG_SCORE
+     whose name shares no word of its own with the job's (shares_own_word: never only "Senior"
+     or "Suites") is never suggested; of the folders scoring
      SUGGEST_SCORE or more, only the MAX_FOLDERS_LOOKED closest are looked into, and none below
      it. A STRONG folder is linked, how "name", with the man-hours of the newest estimate workbook
      in it that has them on the job's Work type's sheet, its file name carried with them ("file")
@@ -147,6 +157,10 @@ _PHASE_LIST = _PHASE_NO + r"(?:\s*(?:&|and\b|,|-|/)\s*" + _PHASE_NO + r")*"
 _PHASE = re.compile(r"\bphase\b[\s\-.:#]*(?:" + _PHASE_LIST + r")?|\bph\b[\s\-.:#]*" + _PHASE_LIST,
                     re.IGNORECASE)
 _DROP_WORDS = re.compile(r"\b(?:punch|llc)\b", re.IGNORECASE)
+# The calendar's habits (#903): "1 Phase", "2nd Phase", "1 Mob" (the number BEFORE the word, which
+# _PHASE would leave behind), and the Work type's own word ("Polish"), which names no job.
+_ORDINAL_PHASE = re.compile(r"\b\d+(?:st|nd|rd|th)?\s*(?:phase|mob)\b", re.IGNORECASE)
+_WORK_TYPE_WORDS = re.compile(r"\b(?:epoxy|polish|polished|gyp|sealer)\b", re.IGNORECASE)
 _APOSTROPHE = re.compile(r"['’]")
 _NOT_WORD = re.compile(r"[^0-9a-z]+")
 _DIGIT = re.compile(r"\d")
@@ -156,10 +170,12 @@ WORD_TWIN = 0.8
 
 
 def clean_name(text: Any) -> str:
-    """A project name as compared: lower case, "Phase N" (and "Ph N"), "Punch" and "LLC" removed,
-    apostrophes dropped, every other mark ("$", "!", commas, dashes, brackets) a space, spaces
-    collapsed."""
+    """A project name as compared: lower case, "Phase N" (and "Ph N", "1st Phase", "1 Mob"),
+    "Punch", "LLC" and the Work types' words ("Polish") removed, apostrophes dropped, every other
+    mark ("$", "!", commas, dashes, brackets) a space, spaces collapsed."""
     s = str(text or "").lower()
+    s = _ORDINAL_PHASE.sub(" ", s)
+    s = _WORK_TYPE_WORDS.sub(" ", s)
     s = _PHASE.sub(" ", s)
     s = _DROP_WORDS.sub(" ", s)
     s = _APOSTROPHE.sub("", s)
@@ -218,6 +234,25 @@ def same_words(a: Any, b: Any) -> bool:
     return twinned(x, y) and twinned(y, x)
 
 
+# Words too common in project names to say two names are one job by themselves: "Example Senior
+# Villas" is not "Greendale Senior Village", nor "Home 2 Suites" "Homewood Suites" (#903).
+_COMMON_WORDS = frozenset("""
+    the of and at on in for an new old bldg building center centre church school schools elementary
+    middle high hs ms es senior suites suite hotel inn apartments apartment apts villas village
+    plaza tower office offices restroom restrooms kitchen remodel reno renovation addition tenant
+    buildout finish ti city county community north south east west upper lower floor floors shop
+    store repairs repair facility room rooms
+""".split())
+
+
+def shares_own_word(a: Any, b: Any) -> bool:
+    """Whether two names, cleaned, share a word of their own: not a common one (_COMMON_WORDS), and
+    at least three letters long or holding a digit ("Q39", "B2"; never a lone "2")."""
+    x, y = set(clean_name(a).split()), set(clean_name(b).split())
+    return any(w not in _COMMON_WORDS and (len(w) >= 3 or (len(w) == 2 and _DIGIT.search(w)))
+               for w in x & y)
+
+
 def link_key(row: Dict[str, Any]) -> str:
     """Where a row's confirmed link is kept: its Job number normalised, else its own key."""
     number = job_key(row.get("job_number"))
@@ -247,7 +282,7 @@ def _public(e: Dict[str, Any]) -> Dict[str, Any]:
 def _result(key: str, state: str, how: Optional[str] = None,
             found: Iterable[Dict[str, Any]] = (), suggestion: Optional[Dict[str, Any]] = None,
             reason: Optional[str] = None, skipped: Optional[str] = None,
-            tie: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+            tie: Optional[List[Dict[str, Any]]] = None, looking: bool = False) -> Dict[str, Any]:
     picked = [_public(e) for e in found]
     hours = [e["man_hours"] for e in picked if e["man_hours"] is not None]
     out = {"state": state, "how": how,
@@ -257,7 +292,22 @@ def _result(key: str, state: str, how: Optional[str] = None,
         out["skipped"] = skipped
     if tie:
         out["tie"] = tie
+    if looking:
+        # Dropbox is still being read for this job (#903): the page says "Looking in Dropbox",
+        # never "No estimate found".
+        out["looking"] = True
     return out
+
+
+class _Looking:
+    """What a Dropbox rule answers while the folders it needs are still being read."""
+
+
+LOOKING = _Looking()
+
+
+def _looking(key: str, how: Optional[str] = None) -> Dict[str, Any]:
+    return _result(key, STATE_NONE, how, reason=REASON_NO_ESTIMATE, looking=True)
 
 
 def _tie(close: List[Tuple[Dict[str, Any], float]]) -> Optional[List[Dict[str, Any]]]:
@@ -308,9 +358,11 @@ def find(row: Dict[str, Any], estimates: List[Dict[str, Any]],
 
 
 class _Found(NamedTuple):
-    """find()'s budget, and whether it turned to Dropbox (so it may change as Dropbox is read)."""
+    """find()'s budget, whether it turned to Dropbox (so it may change as Dropbox is read), and
+    whether Dropbox's folders are to be matched by name for it (nothing in the tool by name)."""
     budget: Dict[str, Any]
     from_dropbox: bool
+    by_name_in_dropbox: bool = False
 
 
 def _find(row: Dict[str, Any], estimates: List[Dict[str, Any]], links: Dict[str, Any],
@@ -335,13 +387,34 @@ def _find_unconfirmed(row: Dict[str, Any], key: str, estimates: List[Dict[str, A
                       links: Dict[str, Any], taken: Iterable[Any],
                       dropbox: Optional["pva_dropbox.View"],
                       claims: Optional["FolderClaims"]) -> _Found:
-    """Rules 2 to 5: the tool's estimates, then Dropbox."""
-    in_tool = _find_in_tool(row, key, estimates, taken)
-    if (dropbox is None or in_tool["state"] != STATE_NONE
-            or in_tool["reason"] != REASON_NO_ESTIMATE):
-        return _Found(in_tool, False)
+    """Rules 2 to 6: the tool's estimates by Job number, the job's folder in Projects by Job number,
+    the tool's estimates by name, then Estimating's folders by name."""
+    by_number = _find_by_number_in_tool(row, key, estimates)
+    if by_number is not None:
+        return _Found(by_number, False)
+    by_name = _find_by_name_in_tool(row, key, estimates, taken)
+    if dropbox is None:
+        return _Found(by_name, False)
     claims = claims if claims is not None else FolderClaims(links)
-    return _Found(_find_in_dropbox(row, key, dropbox, claims) or in_tool, True)
+    won = _find_by_number_in_dropbox(row, key, dropbox, claims)
+    asked = won is not None or bool(job_key(row.get("job_number")))
+    name_left = by_name["state"] == STATE_NONE
+    if won is LOOKING:
+        return _Found(_looking(key), True, name_left)
+    if won is not None and won["state"] == STATE_FOUND:
+        return _Found(won, True, False)
+    if not name_left:
+        return _Found(by_name, asked, False)
+    # The job's own folder found by its number (no figure in it): a folder in Estimating close by
+    # letters only is another job's, so only a strong name match counts.
+    in_dropbox = _find_in_dropbox(row, key, dropbox, claims, strong_only=won is not None)
+    if in_dropbox is LOOKING:
+        return _Found(_looking(key), True, True)
+    if in_dropbox is not None and in_dropbox["state"] != STATE_NONE:
+        return _Found(in_dropbox, True, True)
+    # Nothing found: why the job's own folder (by its number) gave no figure, else why a folder
+    # strong by name gave none, else no estimate found.
+    return _Found(won or in_dropbox or by_name, True, True)
 
 
 def _dropbox_ids(link: Any) -> List[str]:
@@ -367,19 +440,21 @@ def _find_confirmed(row: Dict[str, Any], key: str, estimates: List[Dict[str, Any
     skipped: Optional[str] = None
     folder_ids = _dropbox_ids(link)
     waiting = bool(folder_ids) and dropbox is None
+    looking = False  # waiting for a read under way (not for Dropbox to come back)
     if folder_ids and dropbox is not None:
         dropbox.note_tree_used()
     for folder_id in folder_ids if dropbox is not None else ():
         folder = dropbox.folder(folder_id)
         if folder is None:
             waiting = waiting or not dropbox.folder_gone(folder_id)
+            looking = looking or dropbox.reading_tree
             continue
         answer = dropbox.look(folder, row.get("work_type"))
         if answer.found:
             picked.append(answer.estimate)
             skipped = skipped or answer.skipped
         elif answer.unknown:
-            waiting = True
+            waiting = looking = True
         else:
             no_figure.append(answer)
     if picked:
@@ -389,7 +464,7 @@ def _find_confirmed(row: Dict[str, Any], key: str, estimates: List[Dict[str, Any
     if no_figure:
         return _dropbox_none(key, no_figure[0], HOW_CONFIRMED)
     if waiting:
-        return _result(key, STATE_NONE, HOW_CONFIRMED, reason=REASON_NO_ESTIMATE)
+        return _result(key, STATE_NONE, HOW_CONFIRMED, reason=REASON_NO_ESTIMATE, looking=looking)
     return None
 
 
@@ -503,18 +578,52 @@ def _folders_ranked(name: Any, dropbox: "pva_dropbox.View") -> List[Dict[str, An
     return ranked
 
 
+def _find_by_number_in_dropbox(row: Dict[str, Any], key: str, dropbox: "pva_dropbox.View",
+                               claims: FolderClaims) -> Any:
+    """Rule 3 (#903): the won job's folder in Projects, named with its Job number (the "G" kept),
+    then its workbook. A budget (found, how "job_number"; or none, saying why it gave no figure),
+    LOOKING while Dropbox is being read for it, or None (no Job number, or no such folder)."""
+    number = job_key(row.get("job_number"))
+    if not number:
+        return None
+    folders = [f for f in dropbox.job_folders(number)
+               if not claims.confirmed_elsewhere(f["id"], key)]
+    if not folders:
+        return LOOKING if dropbox.reading_tree else None
+    no_figure: Optional["pva_dropbox.Look"] = None
+    waiting = False
+    for f in folders:
+        answer = dropbox.look(f, row.get("work_type"))
+        if answer.found:
+            return _result(key, STATE_FOUND, HOW_JOB_NUMBER, [answer.estimate],
+                           skipped=answer.skipped)
+        waiting = waiting or answer.unknown
+        if answer.gives_no_figure:
+            no_figure = no_figure or answer
+    if waiting or no_figure is None:
+        return LOOKING
+    return _dropbox_none(key, no_figure)
+
+
 def _find_in_dropbox(row: Dict[str, Any], key: str, dropbox: "pva_dropbox.View",
-                     claims: FolderClaims) -> Optional[Dict[str, Any]]:
-    """Rule 4: the job's folder in Dropbox by name, then its workbook. None when there is none, or
-    Dropbox has not answered yet. Of the folders at RANK_FLOOR or above, only the
-    MAX_FOLDERS_LOOKED closest are looked into."""
+                     claims: FolderClaims, strong_only: bool = False) -> Any:
+    """Rule 6: the job's folder in Estimating by name, then its workbook. None when there is none,
+    LOOKING while Dropbox has not answered yet. Of the folders at RANK_FLOOR or above, only the
+    MAX_FOLDERS_LOOKED closest are looked into, and one below STRONG_SCORE only when the names
+    share a word of their own (shares_own_word), and never when `strong_only` (the job's own
+    folder was found by its Job number)."""
     name = row.get("name")
     may_give: List[Tuple[Dict[str, Any], "pva_dropbox.Look"]] = []  # a figure, or not read yet
     closest_without: Optional[Tuple[Dict[str, Any], "pva_dropbox.Look"]] = None
     looked = 0
-    for f in _folders_ranked(name, dropbox):
+    ranked = _folders_ranked(name, dropbox)
+    if dropbox.reading_tree:
+        return LOOKING
+    for f in ranked:
         if claims.confirmed_elsewhere(f["id"], key):
             continue
+        if f["_score"] < STRONG_SCORE and (strong_only or not shares_own_word(name, f["label"])):
+            continue  # close by letters only: another job's folder (#903)
         if looked == MAX_FOLDERS_LOOKED:
             break
         looked += 1
@@ -533,7 +642,7 @@ def _find_in_dropbox(row: Dict[str, Any], key: str, dropbox: "pva_dropbox.View",
         return None
     best, answer = may_give[0]
     if not answer.found:
-        return None  # not read yet: no estimate found, for now
+        return LOOKING  # not read yet
     close = len(may_give) > 1 and may_give[1][0]["_score"] > best["_score"] - TIE_MARGIN
     if (best["_score"] >= STRONG_SCORE and not close and same_words(name, best["label"])
             and not claims.matched_elsewhere(best["id"], key)):
@@ -544,9 +653,9 @@ def _find_in_dropbox(row: Dict[str, Any], key: str, dropbox: "pva_dropbox.View",
                    suggestion=dict(_public(answer.estimate), score=best["_score"]), tie=tie)
 
 
-def _find_in_tool(row: Dict[str, Any], key: str, estimates: List[Dict[str, Any]],
-                  taken: Iterable[Any]) -> Dict[str, Any]:
-    """Rules 2 and 3: the estimates in the tool, by Job number, then by name."""
+def _find_by_number_in_tool(row: Dict[str, Any], key: str,
+                            estimates: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Rule 2: the estimates in the tool carrying the job's Job number, or None (none does)."""
     number = job_key(row.get("job_number"))
     if number:
         same = [e for e in estimates if job_key(e.get("job_number")) == number]
@@ -555,7 +664,13 @@ def _find_in_tool(row: Dict[str, Any], key: str, estimates: List[Dict[str, Any]]
             if with_hours:
                 return _result(key, STATE_FOUND, HOW_JOB_NUMBER, with_hours)
             return _result(key, STATE_NONE, reason=REASON_NO_MAN_HOURS)
+    return None
 
+
+def _find_by_name_in_tool(row: Dict[str, Any], key: str, estimates: List[Dict[str, Any]],
+                          taken: Iterable[Any]) -> Dict[str, Any]:
+    """Rule 4: the estimates in the tool by name (none carries the job's Job number)."""
+    number = job_key(row.get("job_number"))
     if number:
         pool = [e for e in estimates if not job_key(e.get("job_number"))]
     else:
@@ -870,17 +985,19 @@ def apply(rows: List[Dict[str, Any]], numbers: Iterable[Any] = ()) -> None:
     dropbox = _dropbox_view()
     claims = FolderClaims(links)
     to_dropbox: List[Dict[str, Any]] = []  # the rows whose budget turned to Dropbox
+    jobs: List[Dict[str, Any]] = []
     for r in rows:
         found = _find_or_not_read(r, estimates, links, taken, dropbox, claims)
         r["budget"] = found.budget
         if found.from_dropbox:
             to_dropbox.append(r)
+            jobs.append(dict({k: r.get(k) for k in ("key", "name", "job_number", "work_type")},
+                             by_name_in_dropbox=found.by_name_in_dropbox))
     if dropbox is None:
         return
     _one_folder_one_job(to_dropbox, estimates, links, taken, dropbox, claims)
     # What Dropbox has not answered is read in the background; after each read, the rules run again
     # on these jobs there (dropbox_wants), so the next GET has what they need.
-    jobs = [{k: r.get(k) for k in ("key", "name", "job_number", "work_type")} for r in to_dropbox]
     _schedule(dropbox, lambda v: dropbox_wants(jobs, links, v))
 
 
@@ -916,6 +1033,21 @@ def dropbox_wants(jobs: List[Dict[str, Any]], links: Dict[str, Any],
     claims = FolderClaims(links)
     for row in jobs:
         key = link_key(row)
-        if _find_confirmed(row, key, [], links, dropbox) is None:
-            _find_in_dropbox(row, key, dropbox, claims)
+        if _find_confirmed(row, key, [], links, dropbox) is not None:
+            continue
+        won = _find_by_number_in_dropbox(row, key, dropbox, claims)
+        if won is LOOKING or (won is not None and won["state"] == STATE_FOUND):
+            continue  # the job's own folder first: the name rule waits for it
+        if row.get("by_name_in_dropbox", True):
+            _find_in_dropbox(row, key, dropbox, claims, strong_only=won is not None)
     return dropbox.wanted
+
+
+def settle(rows: List[Dict[str, Any]], numbers: Iterable[Any] = (),
+           timeout: float = 120.0) -> bool:
+    """For the daily run (#903): set every row's budget (apply), then wait, at most `timeout`
+    seconds, for the Dropbox reads that asked for, so the snapshot kept after it holds what Dropbox
+    gives rather than "No estimate found". Never for a page: a GET never waits for Dropbox. True
+    when Dropbox has nothing left to read."""
+    apply(rows, numbers)
+    return pva_dropbox.wait_idle(timeout)

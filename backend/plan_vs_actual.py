@@ -770,6 +770,9 @@ def fetch() -> Dict[str, Any]:
 # that refresh's outcome without reading Raken again; it gives up waiting after REFRESH_WAIT_S.
 _REFRESH_LOCK = threading.Lock()
 REFRESH_WAIT_S = 30 * 60
+# The daily run waits at most this long for the Dropbox reads the budgets ask for (#903), so the
+# day's snapshot holds what Dropbox gives; a page never waits for Dropbox.
+DROPBOX_WAIT_S = 120.0
 
 
 def refresh() -> Dict[str, Any]:
@@ -790,7 +793,7 @@ def refresh_for_daily_run() -> Dict[str, Any]:
         if _REFRESH_LOCK.acquire(timeout=REFRESH_WAIT_S):
             _REFRESH_LOCK.release()
         return fetch()
-    return _refresh_locked()
+    return _refresh_locked(wait_for_dropbox=True)
 
 
 def _calendar_good(connected: bool, meta: Dict[str, Any]) -> bool:
@@ -798,8 +801,9 @@ def _calendar_good(connected: bool, meta: Dict[str, Any]) -> bool:
     return bool(connected and not meta.get("error") and not meta.get("stale"))
 
 
-def _refresh_locked() -> Dict[str, Any]:
-    """The refresh itself, entered holding _REFRESH_LOCK, which it releases."""
+def _refresh_locked(wait_for_dropbox: bool = False) -> Dict[str, Any]:
+    """The refresh itself, entered holding _REFRESH_LOCK, which it releases. The daily run
+    (`wait_for_dropbox`) first waits, at most DROPBOX_WAIT_S, for the budgets' Dropbox reads."""
     read = False
     try:
         today = pc.today_central()
@@ -816,6 +820,11 @@ def _refresh_locked() -> Dict[str, Any]:
             log.warning("plan vs actual: Raken not refreshed (%s)", type(exc).__name__)
     finally:
         _REFRESH_LOCK.release()
+    if wait_for_dropbox:
+        try:
+            pva_budget.settle(projects, meta.get("numbers") or (), DROPBOX_WAIT_S)
+        except Exception as exc:  # noqa: BLE001 - the run goes on with what is known
+            log.warning("plan vs actual: Dropbox not waited for (%s)", type(exc).__name__)
     body = _response(connected, today, projects, hours=hours, **meta)
     calendar_good = _calendar_good(connected, meta)
     _snapshot(body, today, read, calendar_good)
