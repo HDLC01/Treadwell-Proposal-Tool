@@ -97,6 +97,7 @@ import project_calendar
 import plan_vs_actual
 import plan_vs_actual_xlsx
 import pva_budget
+import pva_claude
 import pva_settings
 import pva_refresh_worker
 import proposal_fonts
@@ -8389,6 +8390,27 @@ def _start_pva_refresh() -> None:
     startup hook for the digest's reason: nobody may open the page by 8 AM. It runs the "Refresh now"
     step once a day; PVA_REFRESH_ENABLED=off holds it back. Never raises."""
     pva_refresh_worker.ensure_started()
+
+
+# Project Analytics' Claude runner (#880, backend/pva_claude.py): the one runner above, with no
+# tools, no MCP servers and a scrubbed environment, the payload (a job's figures, or a tie's names)
+# on stdin, and the reply kept out of the log. A note call covers up to pva_claude.NOTES_PER_CALL
+# flagged jobs at once, so it gets two minutes, as the BD call summary does.
+_PVA_CLAUDE_TIMEOUT_S = 120
+
+
+def _pva_claude_via_cli(user_input: str, system_prompt: str) -> Dict[str, Any]:
+    """The runner pva_claude is handed: Claude suggests a tie-break, or writes the notes on the
+    flagged jobs. Never changes a number; pva_claude checks every reply."""
+    return _autofill_via_cli(user_input, system_prompt, timeout=_PVA_CLAUDE_TIMEOUT_S,
+                             log_reply=False)
+
+
+@app.on_event("startup")
+def _start_pva_claude() -> None:
+    """Hand pva_claude its runner. Not under pytest (the tests hand in a fake), nor with
+    PVA_CLAUDE_ENABLED=off. Never raises."""
+    pva_claude.install(_pva_claude_via_cli)
 
 
 @app.on_event("startup")

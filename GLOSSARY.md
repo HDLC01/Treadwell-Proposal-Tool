@@ -107,7 +107,7 @@ A Monday to Friday day inside a Duration. Weekends are never workdays.
 _Avoid_: Business day, working day
 
 **Budgeted hours**:
-The labor hours a job is allowed: the man-hours of its estimate, added up when several proposals share its Job number. The estimate is found by Job number, else by its project name in the tool, else in the job's Dropbox folder (the newest estimate workbook there with man-hours on the sheet of the job's Work type); a match by name says so, and an unsure one waits for an admin to confirm it. A job with no estimate found has no Budgeted hours.
+The labor hours a job is allowed: the man-hours of its estimate, added up when several proposals share its Job number. The estimate is found by Job number, else by its project name in the tool, else in the job's Dropbox folder (the newest estimate workbook there with man-hours on the sheet of the job's Work type); a match by name says so, and an unsure one waits for an admin to confirm it. When two or three estimates are about equally close, Claude suggests one of them with a short plain reason after the next refresh (never just because someone opened the page); that is still only a suggestion for an admin to confirm, and an admin's choice always wins. A job with no estimate found has no Budgeted hours.
 _Avoid_: Labor budget (the budget report's dollar column), allotted hours
 
 **Planned hours**:
@@ -145,6 +145,10 @@ _Avoid_: In the red, overrun
 **On plan**:
 A job linked to Raken that is neither Behind nor Over budget. A job with no Budgeted hours can be On plan; whether it is Over budget is then unknown. A job whose estimates could not be read is not On plan: whether it has Budgeted hours is not known.
 
+**Job note**:
+One plain line from Claude under a row that is Behind or Over budget, explaining it from that row's own numbers only, such as "Crew averaged 3 a day against 6 planned; 2 booked days missed and about 60 hours over budget." Every flagged row gets one after a refresh that read Raken. A note goes wherever the flag does: a Punch that belongs to a job counts toward that job, so it is in the job's note, and a Punch listed on a row of its own gets its own note when that row is flagged. Every number in a note is one of the row's own numbers on the page (hours and days as whole numbers), never a new one, and it always reads with its unit: hours as hours, days as days. A note never adds a number, a percent, a day of the week or a date of its own ("a day late", "an hour a day" and "on Monday" are all out). A note never changes a number. It shows only while the row's numbers are still the ones it was written from. A flagged row has no note when Claude cannot be reached, or when what Claude wrote breaks any of these rules.
+_Avoid_: Comment, AI summary, explanation
+
 **Not linked**:
 A job on the calendar with no Raken project carrying its Job number, so there is nothing to compare its plan with.
 _Avoid_: Unmatched, missing
@@ -166,7 +170,7 @@ The "Refresh now" step run by the tool itself once a day at 8:00 AM Central: it 
 _Avoid_: Sync, cron job, nightly import
 
 **Snapshot**:
-One listed Plan vs Actual row's figures (a Project, or its Punch) as a good refresh worked them out, kept once per row per day in Central; a later good refresh the same day replaces it. Kept so trends can be shown later.
+One listed Plan vs Actual row's figures (a Project, or its Punch) as a good refresh worked them out, with its Job note when it has one, kept once per row per day in Central; a later good refresh the same day replaces it. Kept so trends can be shown later.
 _Avoid_: History, backup, log
 
 ### Outcomes

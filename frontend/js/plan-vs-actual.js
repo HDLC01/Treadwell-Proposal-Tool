@@ -32,6 +32,11 @@
 // until changed); Save PUTs it to /api/project-analytics/settings, which answers with the whole list
 // worked out with the new number. A refusal shows the server's sentence. Nobody else sees the box.
 //
+// CLAUDE (#880) only adds words, never a number: a Behind or Over budget job's one-line note (the
+// server's "note") shows under its row, marked as Claude's; and when Claude picked a suggestion
+// from estimates about equally close, the job detail shows its reason under it. Either is text the
+// server checked; it is escaped like every other value.
+//
 // THE ESTIMATE (#877), in the job detail: where its Budgeted hours come from (P.estimateBox). An
 // admin can say Yes to a suggested estimate, or pick another (or one, when none was found, or
 // Change one found, also from the list's "Matched by name · Change"): the picker lists the
@@ -343,7 +348,22 @@
       + '<td class="num rk"><b>' + esc(rc.hours) + "</b>" + barHtml(P.hoursBar(p), false) + "</td>"
       + '<td class="num rk">' + budgetHtml(p) + "</td>"
       + '<td class="status">' + flags + (why ? "<small>" + esc(why) + "</small>" : "") + "</td>"
-      + "</tr>";
+      + "</tr>" + noteRowHtml(p);
+  }
+
+  /** Claude's note on a Behind or Over budget job (#880), a row of its own under the job's,
+   *  spanning every column the list's header has. */
+  function noteRowHtml(p) {
+    const note = P.jobNote(p);
+    if (!note) return "";
+    return '<tr class="pva-note"><td colspan="' + listColumns() + '">'
+      + '<span class="pva-note-by">Claude</span> '
+      + '<span class="pva-note-text">' + esc(note) + "</span></td></tr>";
+  }
+
+  function listColumns() {
+    const head = $("pva-body").closest("table").tHead;
+    return head && head.rows.length ? head.rows[0].cells.length : 1;
   }
 
   function onlyRowHtml(x) {
@@ -846,6 +866,8 @@
     const list = box.suggestion ? [box.suggestion] : box.estimates;
     $("pd-est-list").innerHTML = list.map((e) => estimateHtml(e, false)).join("");
     $("pd-est-list").hidden = !list.length;
+    $("pd-est-why").textContent = box.reason;
+    $("pd-est-why").hidden = !box.reason;
     $("pd-est-skip").textContent = box.skipped;
     $("pd-est-skip").hidden = !box.skipped;
     $("pd-est-actions").innerHTML = box.actions.map((a) => '<button type="button" class="btn'

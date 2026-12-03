@@ -668,11 +668,13 @@
    *                          confirmed it, Use the automatic match)
    *    not read              "The estimates could not be read just now."
    *  `skipped` is the server's plain sentence when a Dropbox estimate workbook gave no figure
-   *  (#879): why it was skipped, or that the folder holds none. */
+   *  (#879): why it was skipped, or that the folder holds none. `reason` is Claude's, when it
+   *  picked the suggestion from estimates about equally close (#880): "Claude's reason: ...". */
   function estimateBox(p, admin) {
     var b = budgetOf(p);
     var out = { key: String(b.key || ""), line: "", estimates: [], suggestion: null, actions: [],
-      pick_label: "", warn: "", skipped: typeof b.skipped === "string" ? b.skipped : "" };
+      pick_label: "", warn: "", skipped: typeof b.skipped === "string" ? b.skipped : "",
+      reason: "" };
     var list = Array.isArray(b.estimates) ? b.estimates : [];
     var confirmed = b.how === EST_HOW.confirmed;
     if (b.state === EST.found) {
@@ -688,6 +690,9 @@
       }
     } else if (b.state === EST.suggested) {
       out.suggestion = b.suggestion ? estimateLine(b.suggestion) : null;
+      var why = b.suggestion && typeof b.suggestion.reason === "string"
+        ? b.suggestion.reason.trim() : "";
+      if (out.suggestion && why) out.reason = "Claude's reason: " + why;
       out.line = admin ? "Is this the estimate?" : "An estimate waits for an admin to confirm it.";
       if (admin && out.suggestion) { out.actions = ["confirm", "pick"]; out.pick_label = "Pick another"; }
     } else if (b.state === EST.none) {
@@ -701,6 +706,12 @@
       out.line = "The estimates could not be read just now.";
     }
     return out;
+  }
+
+  /** Claude's one line on a Behind or Over budget job (#880), shown under its row; "" for none.
+   *  The server sends it only while the job's numbers are the ones it was written from. */
+  function jobNote(p) {
+    return p && typeof p.note === "string" ? p.note.trim() : "";
   }
 
   /** The row's status flags as chips, Not linked first. Only flags the page knows. */
@@ -1417,7 +1428,7 @@
     pairBar: pairBar, hoursBar: hoursBar, budgetCells: budgetCells,
     EST: EST, EST_HOW: EST_HOW, EST_REASON: EST_REASON, budgetNote: budgetNote,
     estimateBox: estimateBox, estimateLine: estimateLine, manHoursLabel: manHoursLabel,
-    budgetFile: budgetFile, dropboxFileLabel: dropboxFileLabel,
+    budgetFile: budgetFile, dropboxFileLabel: dropboxFileLabel, jobNote: jobNote,
     statusChips: statusChips, notLinkedNote: notLinkedNote, asOfText: asOfText,
     rakenMessage: rakenMessage, rakenOnlyName: rakenOnlyName,
     detailPairs: detailPairs, dayChart: dayChart, rowForEvent: rowForEvent, pvaLookup: pvaLookup,

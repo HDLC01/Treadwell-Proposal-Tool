@@ -17,7 +17,8 @@ trends can be shown later (showing them is not part of #784). The words are GLOS
   * figures are the row's computed figures, the plan and the Raken side with its statuses: never the
     day-by-day, the Mobilizations, or the Raken projects' names. They also keep the hours a day
     (#878, "hours_per_workday") the planned figures and the projection were built with, since an
-    admin can change it.
+    admin can change it, and Claude's note on a Behind or Over budget job (#880, "note"), which
+    comes a little after the run: the day's rows are written again with it.
 
 The DDL is backend/ops/pva_snapshots.sql (also in supabase_schema.sql and staging/schema_pg.sql),
 applied by hand on each database. Until it is, write() logs one fixed line, once, and the page
@@ -64,6 +65,10 @@ def figures(row: Dict[str, Any], hours_per_workday: Optional[int] = None) -> Dic
     out["raken"] = {k: side[k] for k in RAKEN_FIGURES if k in side}
     budget = row.get("budget") if isinstance(row.get("budget"), dict) else {}
     out["budget"] = {k: budget.get(k) for k in BUDGET_FIGURES} if budget else None
+    # Claude's one line on a Behind or Over budget job (#880, backend/pva_claude.py), when it has
+    # written one: the run keeps the day's snapshot again once it comes.
+    note = row.get("note")
+    out["note"] = note if isinstance(note, str) and note else None
     return out
 
 
