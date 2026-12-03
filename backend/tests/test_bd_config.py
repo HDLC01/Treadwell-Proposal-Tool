@@ -31,6 +31,7 @@ DEFAULTS = {
     "BD_WEEKLY_HOUR": 16,
     "BD_CALL_SUMMARY_ENABLED": True,     # the call summary (#848): on, with BD on
     "BD_CALL_SUMMARY_MODEL": "sonnet",   # the Claude CLI's --model for it
+    "BD_RECORDINGS_DIR": "/app/data/bd_recordings",   # Record a Call's audio, on the data volume (#884)
     "BD_SUPER_ADMIN_EMAIL": "",
     "BD_ADMIN_EMAILS": frozenset(),
     "BD_TELEPHONY_PROVIDER": "",

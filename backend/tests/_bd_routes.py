@@ -89,6 +89,9 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/contacts/{id}/interactions"): _open("salesperson", "assistant"),   # assistant: notes only
     ("PATCH", "/api/bd/interactions/{id}"): ANY,                                       # whoever logged it, admin
     ("DELETE", "/api/bd/interactions/{id}"): ADMIN_ONLY,
+    # Record a Call (#884): record on a contact (can.send), Play for anyone who sees the history
+    ("POST", "/api/bd/contacts/{id}/recordings"): _open("salesperson"),
+    ("GET", "/api/bd/interactions/{id}/recording"): ANY,
     # Contacts
     ("GET", "/api/bd/contacts"): ANY,
     ("GET", "/api/bd/contacts/duplicates"): ANY,

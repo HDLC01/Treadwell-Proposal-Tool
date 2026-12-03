@@ -92,12 +92,17 @@ def require_playwright():
     return sync_playwright
 
 
+# Chromium's fake microphone (Record a Call, #884): a made-up tone instead of a real device, and the
+# permission prompt answered yes. Never a real microphone in a test.
+FAKE_MICROPHONE = ("--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream")
+
+
 @contextlib.contextmanager
-def browser():
+def browser(args=()):
     sync_playwright = require_playwright()
     with sync_playwright() as p:
         try:
-            b = p.chromium.launch()
+            b = p.chromium.launch(args=list(args))
         except Exception as e:  # the library is there but its Chromium is not
             if running_in_ci():
                 pytest.fail("Chromium for playwright is missing on CI: %s" % e, pytrace=False)
@@ -127,6 +132,8 @@ def server_env(database_url: str, data_dir: str) -> dict:
         "SUPABASE_URL": "https://supabase.invalid",
         "SUPABASE_ANON_KEY": "e2e-not-a-key",
         "DRAFTS_DB_PATH": str(pathlib.Path(data_dir) / "drafts.db"),
+        # Record a Call's audio (#884): the server's scratch folder, removed with it.
+        "BD_RECORDINGS_DIR": str(pathlib.Path(data_dir) / "bd_recordings"),
         "DIGEST_ENABLED": "off",
         "PVA_REFRESH_ENABLED": "off",
         "LEADS_AUTOPILOT": "off",

@@ -272,6 +272,8 @@ def bd_app(monkeypatch, tmp_path):
 
     monkeypatch.setattr(supabase_client, "verify_identity", fake_verify_identity)
     monkeypatch.setattr(bd_config, "BD_ENABLED", True)
+    # Record a Call's audio (#884) lands in the test's own folder, never on a real data volume.
+    monkeypatch.setattr(bd_config, "BD_RECORDINGS_DIR", str(tmp_path / "bd_recordings"))
     for mod in (nav_access, special_permissions):
         monkeypatch.setattr(mod, "_DATA_DIR", tmp_path)
         monkeypatch.setattr(mod, "_FILE", tmp_path / mod._FILE.name)

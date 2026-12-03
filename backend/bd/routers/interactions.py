@@ -24,7 +24,7 @@ from typing import Any
 
 from fastapi import Body, Depends
 
-from .. import auth, bizdate, db, errors, events, paging, serialize, web
+from .. import auth, bizdate, db, errors, events, paging, recordings, serialize, web
 from .. import interactions_service as svc
 from .. import recorder
 
@@ -194,9 +194,12 @@ def delete_interaction(id: str, user: dict = Depends(auth.require_role())):
                            (iid,)).fetchone()
         if row is None:
             raise errors.not_found(NO_INTERACTION)
+        audio = recordings.files_of_call(conn, iid)
         svc.delete_interaction(conn, iid)
         # An audit row with no contact_id, so it never shows on the contact's timeline.
         events.log_event(conn, "interaction_deleted", actor=user, contact_id=None,
                          data={"interaction_id": iid, "contact_id": row["contact_id"], "kind": row["kind"],
                                "occurred_at": serialize.ts(row["occurred_at"])})
+    # Its Record a Call audio (#884), once the delete has committed.
+    recordings.remove(audio)
     return {"ok": True, "deleted": iid}
