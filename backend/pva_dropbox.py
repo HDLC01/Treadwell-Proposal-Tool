@@ -43,28 +43,33 @@ THE WORKBOOK. An estimate workbook is a .xlsx or .xlsm whose name says "estimate
 a takeoff, Excel's "~$" lock file or a copy ("(1)", "- Copy", Dropbox's "conflicted copy"). The
 NEWEST is the one last saved by whoever edited it (Dropbox's client_modified, then server_modified,
 then the name), except that one in a sub-folder kept for history ("OLD project ...", "Archive")
-comes after every other. Read with openpyxl read-only and data_only: the figure Excel saved, never a
-formula. The man-hours are the "Man Hour Budget (Raken)" cell of a sheet of the job's Work type
-(WORK_TYPE_SHEETS: the man_hours cells of estimate-review.js's TOTAL_CELLS, Epoxy F73, Polish F67,
-Seal F67, Gyp G72; tests/test_pva_dropbox.py holds the two together), its label in the cell to its
-right. When the label is not beside that cell (an older layout), the cell left of the first "Man
-Hour Budget" label on the sheet is read instead. A Work type's sheets are every one whose title
-starts with its name ("Epoxy (Final)", "Epoxy (Base)", Gyp's five, "Seal (+Jnts)"), and for Epoxy
-and Polish one holding it as a word ("Demo + Polish"), tried in sheet_order: a "Final" one first,
-then the type's own, then the others, one set aside ("Epoxy old", "Epoxy blank") last.
+comes after every other, and that in a won job's Projects folder, which also holds the job's running
+paperwork (a change order's estimate), one under a "Numbers" sub-folder, where the bid's estimate is
+kept, comes before every other (_newest_first). Read with openpyxl read-only and data_only: the
+figure Excel saved, never a formula. The man-hours are the "Man Hour Budget (Raken)" cell of a sheet
+of the job's Work type (WORK_TYPE_SHEETS: the man_hours cells of estimate-review.js's TOTAL_CELLS,
+Epoxy F73, Polish F67, Seal F67, Gyp G72; tests/test_pva_dropbox.py holds the two together), its
+label in the cell to its right. When the label is not beside that cell (an older layout), the cell
+left of the first "Man Hour Budget" label on the sheet is read instead. A Work type's sheets are
+every one whose title starts with its name ("Epoxy (Final)", "Epoxy (Base)", Gyp's five, "Seal
+(+Jnts)"), and for Epoxy and Polish one holding it as a word ("Demo + Polish"), tried in
+sheet_order: a "Final" one first, then the type's own, then the others, one set aside ("Epoxy old",
+"Epoxy blank") last.
 THE SAMPLE FIGURES: the template gives every sheet man-hours before any job is typed in (crew times
 days of its sample crew: 120 on "Epoxy", 144 on "Polish", 12 on "Seal", 28 on "Seal (+Jnts)"). So
-only a sheet whose square or linear feet (_QUANTITY_FIELDS, at estimate_writer's cells; a sheet it
-does not know is laid out as the first of its Work type it does) hold something gives a figure, the
-first in sheet_order with one; a sheet with none is skipped (SKIP_UNPRICED), even when another sheet
-of the workbook is priced (#903). It is told by the feet, never by the value: a real estimate can
-hold 120. GYP: each sheet has its own takeoff, so this finds the sheet the job was priced on. SEAL:
-"Seal (+Jnts)" copies its feet from "Seal" by formula (='Seal'!E18), so a job typed on "Seal" fills
-both and "Seal" is read; "Seal (+Jnts)" is read only when it alone holds the feet (typed over the
-formula), or when "Seal" gives no figure. A workbook without the sheet, without the cell, with no
-feet typed, or with no number above zero in it, is skipped with a plain sentence (SKIP_SENTENCES),
-and the next newest is read; the newest's sentence still shows beside the figure an older one
-gives, so the page says why it is named.
+only a sheet whose square or linear feet (_QUANTITY_FIELDS, at estimate_writer's cells) hold
+something gives a figure. A sheet it does not know ("Epoxy (Final)", "Demo + Polish") is read at the
+cells of the first of its Work type it does, and only those of them with their unit beside them
+("SF", "LF -- System 1", as on the template) count, so a sheet laid out otherwise, holding a price
+or a word there, gives none. Of those, the first in sheet_order with one; a sheet with none is
+skipped (SKIP_UNPRICED), even when another sheet of the workbook is priced (#903). It is told by the
+feet, never by the value: a real estimate can hold 120. GYP: each sheet has its own takeoff, so this
+finds the sheet the job was priced on. SEAL: "Seal (+Jnts)" copies its feet from "Seal" by formula
+(='Seal'!E18), so a job typed on "Seal" fills both and "Seal" is read; "Seal (+Jnts)" is read only
+when it alone holds the feet (typed over the formula), or when "Seal" gives no figure. A workbook
+without the sheet, without the cell, with no feet typed, or with no number above zero in it, is
+skipped with a plain sentence (SKIP_SENTENCES), and the next newest is read; the newest's sentence
+still shows beside the figure an older one gives, so the page says why it is named.
 THE BLANK TEMPLATE a project folder is copied from ("$ estimate sheet - 5.7.xlsx") holds sample
 figures (120 man-hours on its Epoxy sheet) but no job, and in a folder made by hand it is very
 likely the file Kyle typed the job into (dropbox_client's To Dropbox never deletes it for that
@@ -94,7 +99,7 @@ log = logging.getLogger("treadwell.pva_dropbox")
 
 # Where a won job's estimate folder is moved (#903): "<Job number> <name>" folders in Projects, and
 # in the groups inside it whose names say so (Gyp's "$Gyp Underlayment Projects", "$Archive").
-PROJECTS_ROOT = "/2023 Treadwell Team Folder/Projects"
+PROJECTS_ROOT = dropbox_client.TEAM_ROOT + "/Projects"
 PROJECTS_GROUPS = re.compile(r"^\$(?:gyp underlayment|archive)", re.IGNORECASE)
 
 TREE_TTL_S = 1800.0
@@ -325,6 +330,8 @@ _COPY = re.compile(r"conflicted copy|[\s_-]copy(?:\s*\(\d+\))?\.xls[xm]$|\s\(\d{
 # A sub-folder of a project folder kept for history ("OLD project G24.107 ...", "Archive", "Old
 # Proposals"): its workbooks are read after every other, however new.
 _OLD_FOLDER = re.compile(r"^(?:\$?archive|old)\b", re.IGNORECASE)
+# Where a project folder keeps the bid's estimate ("Numbers", "Numbers 8.24.26").
+_NUMBERS_FOLDER = re.compile(r"^numbers\b", re.IGNORECASE)
 
 
 def folder_label(name: str) -> str:
@@ -495,12 +502,38 @@ def _feet_cells(title: str, where: WorkTypeSheet) -> List[str]:
     return [a for f, a in at.items() if f in _QUANTITY_FIELDS]
 
 
+# The unit beside a square or linear feet cell on the template: "SF", "LF -- System 1",
+# "SF - Soft Surfaces:" (Gyp's, to the cell's left).
+_UNIT = re.compile(r"\b[SL]F\b", re.IGNORECASE)
+
+
+def _with_unit(ws: Any, addrs: Iterable[str]) -> List[str]:
+    """Of these cells of an open sheet, those with a unit (_UNIT) in the cell to their left or
+    right: where a sheet estimate_writer does not know is laid out as the template."""
+    at = {a: _cell(a) for a in addrs}
+    if not at:
+        return []
+    grid = list(ws.iter_rows(min_row=1, max_row=max(r for r, _ in at.values()),
+                             max_col=max(c for _, c in at.values()) + 1, values_only=True))
+
+    def unit(r: int, c: int) -> bool:
+        v = grid[r - 1][c - 1] if 1 <= r <= len(grid) and 1 <= c <= len(grid[r - 1]) else None
+        return isinstance(v, str) and _UNIT.search(v) is not None
+
+    return [a for a, (r, c) in at.items() if unit(r, c - 1) or unit(r, c + 1)]
+
+
 def _priced_on(wb: Any, title: str, where: WorkTypeSheet) -> bool:
     """Whether this sheet's square or linear feet hold something: typed there, or (on "Seal
     (+Jnts)") copied from "Seal" by formula. A sheet with none is still at the template's sample
-    figures, and gives none (the module docstring)."""
+    figures, and gives none; on a sheet estimate_writer does not know, only a cell with its unit
+    beside it counts (the module docstring)."""
     try:
-        return _any_filled(wb[title], _feet_cells(title, where))
+        ws = wb[title]
+        feet = _feet_cells(title, where)
+        if title not in job_cells():
+            feet = _with_unit(ws, feet)
+        return _any_filled(ws, feet)
     except Exception:  # noqa: BLE001 - an odd sheet is read as if nothing were typed on it
         return False
 
@@ -589,14 +622,17 @@ def _central(value: Any) -> str:
     return aware.astimezone(pc.CENTRAL).replace(microsecond=0).isoformat()
 
 
-def _in_old_folder(f: Dict[str, Any], base: str) -> bool:
-    """Whether a file sits in a sub-folder (of the project folder at `base`) kept for history."""
+def _in_folder(f: Dict[str, Any], base: str, pattern: "re.Pattern[str]") -> bool:
+    """Whether a file sits in a sub-folder (of the project folder at `base`) whose name matches."""
     rel = (f.get("path_lower") or "")[len(base):] if base else ""
-    return any(_OLD_FOLDER.match(part.strip()) for part in rel.split("/")[:-1] if part)
+    return any(pattern.match(part.strip()) for part in rel.split("/")[:-1] if part)
 
 
-def _newest_first(files: List[Dict[str, Any]], base: str = "") -> List[Dict[str, Any]]:
-    """Newest first; those in a sub-folder kept for history (_OLD_FOLDER) after every other."""
+def _newest_first(files: List[Dict[str, Any]], base: str = "",
+                  numbers_first: bool = False) -> List[Dict[str, Any]]:
+    """Newest first; with `numbers_first` (a won job's Projects folder), those under a "Numbers"
+    sub-folder (_NUMBERS_FOLDER) before every other; those in a sub-folder kept for history
+    (_OLD_FOLDER) after every other."""
     epoch = _dt.datetime(1970, 1, 1)
 
     def when(f: Dict[str, Any], k: str) -> _dt.datetime:
@@ -605,7 +641,9 @@ def _newest_first(files: List[Dict[str, Any]], base: str = "") -> List[Dict[str,
 
     out = sorted(files, key=lambda f: f.get("name") or "")
     out.sort(key=lambda f: (when(f, "modified"), when(f, "server_modified")), reverse=True)
-    out.sort(key=lambda f: _in_old_folder(f, base.lower()))
+    low = base.lower()
+    out.sort(key=lambda f: (_in_folder(f, low, _OLD_FOLDER),
+                            numbers_first and not _in_folder(f, low, _NUMBERS_FOLDER)))
     return out
 
 
@@ -628,8 +666,6 @@ class View:
                 self._by_number.setdefault(f["job_number"], []).append(f)
         self._listings, self._reads, self._now = listings, reads, now
         self.wanted: Set[Want] = set()
-        # How many looks found a folder not read yet: pva_budget says the job is still looked for.
-        self.unknowns = 0
         self._stale = tree_stale
         self._tree_used = False
 
@@ -680,7 +716,6 @@ class View:
         listing = self._listings.get(folder["id"])
         if listing is None:
             self.wanted.add(want)
-            self.unknowns += 1
             return Look(_LOOK_UNKNOWN)
         if self._now - listing["at"] >= FOLDER_TTL_S:
             self.wanted.add(want)
@@ -693,7 +728,6 @@ class View:
             figures = self._reads.get(_read_key(f))
             if figures is None:
                 self.wanted.add(want)
-                self.unknowns += 1
                 return Look(_LOOK_UNKNOWN)
             got = figures[wt]
             if got["hours"] is not None:
@@ -943,7 +977,7 @@ def _serve(client: ReadOnlyDropbox, want: Want) -> None:
         files = _newest_first([dict(e, modified_central=_central(e.get("modified")))
                                for e in entries
                                if e["kind"] == "file" and is_estimate_workbook(e["name"])],
-                              folder["path"])
+                              folder["path"], numbers_first=bool(folder.get("job_number")))
         listing = {"at": _clock(), "files": files}
         with _LOCK:
             _STATE["listings"][want.folder_id] = listing

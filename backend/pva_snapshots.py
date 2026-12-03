@@ -70,6 +70,10 @@ def figures(row: Dict[str, Any],
     out["raken"] = {k: side[k] for k in RAKEN_FIGURES if k in side}
     budget = row.get("budget") if isinstance(row.get("budget"), dict) else {}
     out["budget"] = {k: budget.get(k) for k in BUDGET_FIGURES} if budget else None
+    if budget.get("looking"):
+        # Dropbox was still being read when the daily run stopped waiting (#903): kept as such,
+        # never as a job with no estimate.
+        out["budget"]["looking"] = True
     # Claude's one line on a Behind or Over budget job (#880, backend/pva_claude.py), when it has
     # written one: the run keeps the day's snapshot again once it comes.
     note = row.get("note")

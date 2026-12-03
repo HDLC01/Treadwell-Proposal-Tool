@@ -37,17 +37,19 @@ GYP_PROJECTS = PROJECTS + "/$Gyp Underlayment Projects"
 ARCHIVE = PROJECTS + "/$Archive"
 EPOXY, POLISH, GYP_COLOUR = "11", "9", "10"
 
-# Where each Work type's square feet and man-hours sit (estimate_writer's cells, as in Kyle's
-# template).
-_AT = {"Epoxy": ("E20", "F73", "G73"), "Polish": ("E18", "F67", "G67"),
-       "Gyp": ("G9", "G72", "H72"), "Seal": ("E18", "F67", "G67")}
+# Where each Work type's square feet, their unit label and man-hours sit (estimate_writer's cells,
+# as in Kyle's template).
+_AT = {"Epoxy": ("E20", "F20", "SF -- System 1", "F73", "G73"),
+       "Polish": ("E18", "F18", "SF", "F67", "G67"),
+       "Gyp": ("G9", "F9", "SF - Soft Surfaces: ", "G72", "H72"),
+       "Seal": ("E18", "F18", "SF", "F67", "G67")}
 
 
 def sheet(hours, kind="Epoxy", feet=1200):
-    """A sheet's cells: its man-hours beside their label, and its square feet (None: none typed,
-    the template's sample figures)."""
-    feet_at, hours_at, label_at = _AT[kind]
-    cells = {hours_at: hours, label_at: LABEL}
+    """A sheet's cells: its man-hours beside their label, and its square feet beside their unit
+    (feet None: none typed, the template's sample figures)."""
+    feet_at, unit_at, unit, hours_at, label_at = _AT[kind]
+    cells = {hours_at: hours, label_at: LABEL, unit_at: unit}
     if feet is not None:
         cells[feet_at] = feet
     return cells
@@ -198,6 +200,43 @@ def test_a_newer_workbook_in_an_old_sub_folder_is_read_last(client, google, dbx)
     assert (b["state"], b["budgeted_hours"]) == ("found", 512)
 
 
+@pytest.mark.parametrize("folder, title, key", [
+    (GYP_PROJECTS + "/G26.552 Example Ridge P2/25.08.11 Example Ridge Phase 2",
+     "G26.552, Example Ridge P2 (4) (Lee)", "job:G26.552"),
+    (CLINIC, "26.501, Example Clinic (3) (Pat)", "job:26.501"),
+], ids=["projects", "estimating"])
+def test_a_newer_workbook_in_an_old_folder_inside_numbers_is_read_last(
+        client, google, dbx, folder, title, key):  # noqa: F811
+    google.events = [job(title, GYP_COLOUR)]
+    dbx.file(folder + "/Numbers 7.11.25/Old Proposals/$estimate sheet - Example.xlsx",
+             book({"Gyp (FR)": sheet(418.63, "Gyp")}), day(10, 1))
+    dbx.file(folder + "/Numbers 7.11.25/$ estimate sheet - Example (REV1).xlsx",
+             book({"Gyp (FR)": sheet(331.2, "Gyp")}), day(2, 20))
+    b = budget_of(client, key)
+    assert (b["state"], b["budgeted_hours"]) == ("found", 331.2)
+
+
+def test_in_a_won_jobs_folder_the_estimate_under_numbers_comes_before_a_newer_one_elsewhere(
+        client, google, dbx):  # noqa: F811
+    """A Projects folder also holds the job's running paperwork: a change order's estimate made
+    after the job was won is not the estimate the job was bid on."""
+    google.events = [job(BAKERY_JOB, EPOXY)]
+    dbx.file(BAKERY_BOOK, book({"Epoxy": sheet(210)}), day(4, 2))
+    dbx.file(BAKERY + "/Project Management/Change Orders/CO 2 estimate - Example Bakery.xlsx",
+             book({"Epoxy": sheet(999)}), day(10, 1))
+    b = budget_of(client, "job:26.540")
+    assert (b["state"], b["how"], b["budgeted_hours"]) == ("found", "job_number", 210)
+
+
+def test_in_a_won_jobs_folder_an_estimate_outside_numbers_is_still_read_when_none_is_in_it(
+        client, google, dbx):  # noqa: F811
+    google.events = [job(BAKERY_JOB, EPOXY)]
+    dbx.file(BAKERY + "/26.04.02 Example Bakery Shop/$ estimate sheet - Example Bakery.xlsx",
+             book({"Epoxy": sheet(210)}), day(4, 2))
+    b = budget_of(client, "job:26.540")
+    assert (b["state"], b["budgeted_hours"]) == ("found", 210)
+
+
 def test_a_workbook_named_with_a_year_is_not_a_copy(client, google, dbx):  # noqa: F811
     google.events = [JOB]
     dbx.file(CLINIC + "/Numbers/$ estimate sheet - Example Clinic (2026).xlsx",
@@ -238,6 +277,19 @@ def test_no_sheet_of_a_work_type_gives_its_sample_figure(sheets, kind):
     assert got["Epoxy"]["hours"] == 300
 
 
+@pytest.mark.parametrize("title, kind, cells", [
+    ("Epoxy (Final)", "Epoxy", {"E20": 1.25, "F73": 120, "G73": LABEL}),
+    ("Demo + Polish", "Polish", {"E18": "Grind", "F67": 144, "G67": LABEL}),
+    ("Gyp 1\"", "Gyp", {"G9": 46, "F9": "Mobs", "G72": 64, "H72": LABEL}),
+], ids=["epoxy-price-where-feet-are", "polish-text-where-feet-are", "gyp-other-label"])
+def test_a_sheet_laid_out_unlike_the_template_gives_no_sample_figure(title, kind, cells):
+    """A sheet estimate_writer does not know is read with its Work type's cells only where the
+    template's layout is there: its feet beside their unit ("SF", "LF"). Something else in that
+    cell (a price, a word) says nothing about whether the job was priced on it."""
+    got = pva_dropbox.read_figures(book({title: cells, "Takeoff": {"A1": 1}}))
+    assert got[kind]["hours"] is None and got[kind]["skip"] == pva_dropbox.SKIP_UNPRICED
+
+
 @pytest.mark.parametrize("colour, sheets, hours", [
     (POLISH, {"Epoxy": sheet(1474), "Polish (Final)": sheet(2048, "Polish"),
               "Polish": sheet(1168, "Polish")}, 2048),
@@ -269,6 +321,29 @@ def test_a_folder_sharing_only_a_common_word_is_not_suggested(client, google, db
     for key in ("job:G26.547", "job:G26.548"):
         b = rows_[key]["budget"]
         assert (b["state"], b["suggestion"]) == ("none", None), key
+
+
+def test_a_folder_named_for_another_work_type_is_only_suggested(client, google, dbx):  # noqa: F811
+    """The Epoxy job "Example Grill Epoxy" and the folder "Example Grill Polish" clean to one name:
+    another job of that name, so a suggestion at most."""
+    google.events = [job("Example Grill Epoxy (3) (Lee)", EPOXY)]
+    dbx.file(KYLE + "/26.07.07 Example Grill Polish/$ estimate sheet - Example Grill.xlsx",
+             book({"Epoxy": sheet(96), "Polish": sheet(300, "Polish")}), day(7, 7))
+    rows_ = [r for r in look(client)["projects"] if r["name"].startswith("Example Grill")]
+    b = rows_[0]["budget"]
+    assert (b["state"], b["budgeted_hours"]) == ("suggested", None)
+    assert b["suggestion"]["man_hours"] == 96
+
+
+def test_a_folder_named_for_another_work_type_never_says_why_it_gave_no_figure(
+        client, google, dbx):  # noqa: F811
+    """Another job's folder giving no figure is not the job's reason for having none."""
+    google.events = [job("Example Grill Epoxy (3) (Lee)", EPOXY)]
+    dbx.file(KYLE + "/26.07.07 Example Grill Polish/$ estimate sheet - Example Grill.xlsx",
+             book({"Epoxy": sheet(120, feet=None), "Polish": sheet(300, "Polish")}), day(7, 7))
+    rows_ = [r for r in look(client)["projects"] if r["name"].startswith("Example Grill")]
+    b = rows_[0]["budget"]
+    assert (b["state"], b["reason"], b.get("skipped")) == ("none", "no_estimate", None)
 
 
 def test_a_job_named_for_its_phase_links_its_folder_by_name(client, google, dbx):  # noqa: F811
@@ -328,4 +403,7 @@ def test_the_daily_runs_wait_for_dropbox_is_bounded(
     began = time.monotonic()
     worker._tick(at(2026, 11, 18, 14, 0))
     assert time.monotonic() - began < 5, "the run waited past DROPBOX_WAIT_S"
-    assert [r["figures"]["budget"]["state"] for r in rows(snaps)] == ["none"]
+    # Kept as still looked for, never as a job with no estimate.
+    assert [r["figures"]["budget"] for r in rows(snaps)] == [
+        {"state": "none", "how": None, "budgeted_hours": None, "reason": "no_estimate",
+         "looking": True}]

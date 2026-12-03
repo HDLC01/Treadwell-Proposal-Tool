@@ -822,6 +822,8 @@ def _refresh_locked(wait_for_dropbox: bool = False) -> Dict[str, Any]:
     finally:
         _REFRESH_LOCK.release()
     if wait_for_dropbox:
+        # settle() runs the budgets once to ask Dropbox for what they need, then waits; _response
+        # runs them again on what was read. Once a day, against Dropbox's minutes of reading.
         try:
             pva_budget.settle(projects, meta.get("numbers") or (), DROPBOX_WAIT_S)
         except Exception as exc:  # noqa: BLE001 - the run goes on with what is known

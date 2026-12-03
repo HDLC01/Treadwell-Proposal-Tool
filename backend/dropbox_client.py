@@ -54,7 +54,9 @@ COMMERCIAL_OWNER_SUBFOLDERS: dict[str, str] = {
     "rj":   "*RJ",
 }
 
-ESTIMATING_ROOT = "/2023 Treadwell Team Folder/Estimating"
+# The team's shared folder: Estimating here, and Project Analytics' Projects (pva_dropbox).
+TEAM_ROOT = "/2023 Treadwell Team Folder"
+ESTIMATING_ROOT = TEAM_ROOT + "/Estimating"
 _FOLDER_CACHE: dict[str, Any] = {"at": 0.0, "data": None}
 _FOLDER_TTL_S = 300          # 5 min: new folders show up promptly without hammering Dropbox
 
