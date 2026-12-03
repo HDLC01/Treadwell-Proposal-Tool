@@ -453,7 +453,7 @@ def test_a_bar_names_the_foreman_and_search_finds_the_foreman():
 
 def test_the_page_says_foreman_and_never_crew_lead():
     js, page = _page_js(), (FRONTEND / "project-calendar.html").read_text(encoding="utf-8")
-    assert 'fact("Foreman"' in js
+    assert 'fact("fact_foreman", "Foreman"' in js
     for text in (js, page):
         assert "Crew lead" not in text and "crew_lead" not in text
 
@@ -1483,15 +1483,18 @@ def test_the_five_count_tiles_say_on_plan_behind_over_budget_might_go_over_and_n
     got = run(PROJECTS + SUMMARY + 'out([P.countTiles(data({}), "behind"),'
               ' P.countTiles(data({counts: {behind: "x", on_plan: -1}}), "").map(t => t.count),'
               ' P.countTiles({summary: null}, ""), P.countTiles(null, "")])')
+    # Each tile also names its heading label's key (tests/test_pva_heading_help.py).
     assert got[0] == [
-        {"id": "on_plan", "label": "On plan", "count": 2, "pressed": False, "disabled": False},
-        {"id": "behind", "label": "Behind", "count": 2, "pressed": True, "disabled": False},
+        {"id": "on_plan", "label": "On plan", "count": 2, "pressed": False, "disabled": False,
+         "help": "count_on_plan"},
+        {"id": "behind", "label": "Behind", "count": 2, "pressed": True, "disabled": False,
+         "help": "count_behind"},
         {"id": "over_budget", "label": "Over budget", "count": 1, "pressed": False,
-         "disabled": False},
+         "disabled": False, "help": "count_over_budget"},
         {"id": "might_go_over", "label": "Might go over", "count": 0, "pressed": False,
-         "disabled": False},
+         "disabled": False, "help": "count_might_go_over"},
         {"id": "not_linked", "label": "Not linked", "count": 1, "pressed": False,
-         "disabled": False}]
+         "disabled": False, "help": "count_not_linked"}]
     assert got[1] == [0, 0, 0, 0, 0], "an odd count reads as none"
     assert got[2] == [] and got[3] == [], "no strip without the server's summary"
 
@@ -1502,7 +1505,8 @@ def test_with_raken_not_read_the_counts_are_unknown_and_cannot_be_pressed():
     got = run(PROJECTS + SUMMARY + 'const un = data({raken_read: false, counts: null});'
               'out([P.countTiles(un, "behind"), P.statusFilter(un, "behind"),'
               ' P.statusFilter(data({}), "behind"), P.statusFilter(null, "behind")])')
-    assert got[0] == [{"id": i, "label": l, "count": None, "pressed": False, "disabled": True}
+    assert got[0] == [{"id": i, "label": l, "count": None, "pressed": False, "disabled": True,
+                       "help": "count_" + i}
                       for i, l in (("on_plan", "On plan"), ("behind", "Behind"),
                                    ("over_budget", "Over budget"),
                                    ("might_go_over", "Might go over"),

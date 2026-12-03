@@ -226,6 +226,26 @@
     .jlink:hover { color:var(--red-dark); text-decoration-color:currentColor; }
     .jlink:focus-visible, .pd-title:focus-visible { outline:2px solid var(--red); outline-offset:2px; }
 
+    /* ── the heading labels (Hanz, 2026-12-04) ──
+       Every figure heading is a .tip button keeping the heading's own look, with a dotted line
+       under it to say a label is there. The label (.tip-pop) is one fixed box, placed under the
+       heading (above it when there is no room below) and kept inside the screen by
+       js/plan-vs-actual.js. Tokens only (PRODUCT.md: no new colour palette). */
+    .tip { border:0; border-bottom:1px dotted var(--ink-mut); border-radius:0; background:none;
+      padding:0; margin:0; font:inherit; color:inherit; letter-spacing:inherit;
+      text-transform:inherit; text-align:inherit; cursor:help; }
+    .tip:focus-visible { outline:2px solid var(--red); outline-offset:2px; }
+    .tip-pop { position:fixed; left:0; top:0; z-index:60; box-sizing:border-box;
+      width:max-content; max-width:min(320px, calc(100vw - 32px)); padding:10px 12px;
+      border-radius:10px; background:var(--ink); color:var(--card); box-shadow:var(--shadow-lift);
+      font:400 12.5px/1.45 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+      text-align:left; text-transform:none; letter-spacing:0; white-space:normal;
+      overflow-wrap:anywhere; }
+    .tip-pop p { margin:0; }
+    .tip-pop .tip-from { color:var(--line-soft); }
+    .tip-pop .tip-tells { margin-top:6px; padding-top:6px; border-top:1px solid var(--ink-v);
+      font-weight:500; }
+
     /* ── one job's detail (#789): inside the page, in place of the list ── */
     .pd-top { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0 0 12px; }
     .pd-head { display:flex; gap:10px; align-items:flex-start; margin:0 0 8px; }
@@ -494,16 +514,19 @@
             <table class="pva">
               <thead>
                 <tr>
-                  <th scope="col">Job</th>
-                  <th scope="col">Deadline</th>
-                  <th scope="col" class="num">Workdays<small>booked so far</small></th>
-                  <th scope="col" class="num rk">Days clocked in<small>Raken</small></th>
-                  <th scope="col" class="num">Crew size<small>planned</small></th>
-                  <th scope="col" class="num rk">On site<small>average a day</small></th>
-                  <th scope="col" class="num">Planned hours<small>so far</small><small class="pva-at"></small></th>
-                  <th scope="col" class="num rk">Actual hours<small>so far</small></th>
-                  <th scope="col" class="num rk">Projected total hours<small>of Budgeted hours, Over/under</small><small class="pva-at"></small></th>
-                  <th scope="col">Status</th>
+                  <!-- Each heading is a button that shows its label (where the figure comes
+                       from, what it tells you) on hover, focus or tap: data-help names its key in
+                       project-calendar-core.js's HEADING_HELP, the one place the words live. -->
+                  <th scope="col"><button type="button" class="tip" data-help="job">Job</button></th>
+                  <th scope="col"><button type="button" class="tip" data-help="deadline">Deadline</button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="workdays_so_far">Workdays<small>booked so far</small></button></th>
+                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="days_clocked">Days clocked in<small>Raken</small></button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="crew_size">Crew size<small>planned</small></button></th>
+                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="on_site">On site<small>average a day</small></button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="planned_hours">Planned hours<small>so far</small><small class="pva-at"></small></button></th>
+                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="actual_hours">Actual hours<small>so far</small></button></th>
+                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="projected_total">Projected total hours<small>of Budgeted hours, Over/under</small><small class="pva-at"></small></button></th>
+                  <th scope="col"><button type="button" class="tip" data-help="status">Status</button></th>
                 </tr>
               </thead>
               <tbody id="pva-body"></tbody>
@@ -539,7 +562,7 @@
       </div>
       <!-- Raken projects logging hours with no job in the list (#782). Not counted with the jobs. -->
       <section id="pva-only" class="pva-only" aria-labelledby="pva-only-title" hidden>
-        <h2 id="pva-only-title" class="pva-h2">In Raken, not on the calendar</h2>
+        <h2 id="pva-only-title" class="pva-h2"><button type="button" class="tip" data-help="sec_raken_only">In Raken, not on the calendar</button></h2>
         <p class="note">Raken projects with time cards in the last two weeks whose Job number
           matches no job on the calendar.</p>
         <div class="pva-card">
@@ -547,9 +570,9 @@
             <table class="pva">
               <thead>
                 <tr>
-                  <th scope="col">Raken project</th>
-                  <th scope="col" class="num">Actual hours<small id="pva-only-from"></small></th>
-                  <th scope="col">Last day with hours</th>
+                  <th scope="col"><button type="button" class="tip" data-help="only_project">Raken project</button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="only_actual">Actual hours<small id="pva-only-from"></small></button></th>
+                  <th scope="col"><button type="button" class="tip" data-help="only_last_day">Last day with hours</button></th>
                 </tr>
               </thead>
               <tbody id="pva-only-body"></tbody>
@@ -579,7 +602,7 @@
           <div id="pd-pairs" class="pd-pairs"></div>
           <p id="pd-at" class="pd-at"></p>
           <section id="pd-est" class="pd-card" aria-labelledby="pd-est-title">
-            <h3 id="pd-est-title" class="pd-h3">Budgeted hours: the estimate</h3>
+            <h3 id="pd-est-title" class="pd-h3"><button type="button" class="tip" data-help="sec_estimate">Budgeted hours: the estimate</button></h3>
             <p class="note">The man-hours of the job's estimate in the tool, found by its Job
               number, else by its name; with none in the tool, of the newest estimate workbook in
               the job's Dropbox folder.</p>
@@ -602,7 +625,7 @@
             <p id="pd-est-msg" class="pd-est-msg" role="status" hidden></p>
           </section>
           <section class="pd-card" aria-labelledby="pd-chart-title">
-            <h3 id="pd-chart-title" class="pd-h3">Day by day</h3>
+            <h3 id="pd-chart-title" class="pd-h3"><button type="button" class="tip" data-help="sec_day_by_day">Day by day</button></h3>
             <p class="note">One column per Workday the calendar booked, Punches included. Under
               each day, its Actual hours over its Planned hours at the low end of the Hours a
               day.</p>
@@ -619,7 +642,7 @@
             </p>
           </section>
           <section class="pd-card" aria-labelledby="pd-events-title">
-            <h3 id="pd-events-title" class="pd-h3">Mobilizations and Punches</h3>
+            <h3 id="pd-events-title" class="pd-h3"><button type="button" class="tip" data-help="sec_events">Mobilizations and Punches</button></h3>
             <ul id="pd-events" class="pd-events"></ul>
           </section>
           <section class="pd-card" aria-label="About this job">
@@ -681,6 +704,14 @@
       <div id="dlg-foot" class="dlg-foot"></div>
     </div>
   </dialog>
+
+  <!-- The heading label (js/plan-vs-actual.js, "the heading labels"): one for the whole page,
+       filled with the words of the heading under the mouse, the focus or a tap, and tied to that
+       heading by aria-describedby while it shows. -->
+  <div id="pva-tip" class="tip-pop" role="tooltip" hidden>
+    <p class="tip-from"></p>
+    <p class="tip-tells"></p>
+  </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0" integrity="sha384-NNePyabYRaJyedI6EQAY7SV5Z8/0sQkuQ5WVfhKm0H+j0KSugkI2ZMNzw/QtzAWz" crossorigin="anonymous"></script>
   <script src="/js/icons.js"></script>
