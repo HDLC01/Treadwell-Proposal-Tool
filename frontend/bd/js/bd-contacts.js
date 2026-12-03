@@ -537,6 +537,7 @@
     var pid = "ct-p-" + tab + "-" + a.id;
     var out = '<div class="ct-acct' + (open ? " is-open" : "") + '" data-acct="' + esc(a.id) + '" data-tab="' + tab + '">' +
       '<div class="ct-acct-head">' +
+      (BD.starHTML(!!a.starred, mayStar(a), a.name, "ct-s-" + tab + "-" + a.id) || '<span class="ct-star-gap" aria-hidden="true"></span>') +
       '<button type="button" class="ct-acct-toggle" id="ct-a-' + tab + "-" + esc(a.id) + '" aria-expanded="' + (open ? "true" : "false") +
       '" aria-controls="' + pid + '">' +
       BD.coIconHTML() +
@@ -547,7 +548,6 @@
       '<span class="ct-c-owner">' + owner + "</span>" +
       '<span class="ct-c-last">' + esc(lastWords(a.last_connection_at)) + "</span>" +
       BD.coChevHTML() + "</button>" +
-      (BD.starHTML(!!a.starred, mayStar(a), a.name, "ct-s-" + tab + "-" + a.id) || '<span class="ct-star-gap" aria-hidden="true"></span>') +
       (S.can.move_company === true || mayStartWeek(a)
         ? '<button type="button" class="btn btn-icon btn-sm ct-more" id="ct-m-' + tab + "-" + esc(a.id) + '" data-more aria-label="More for ' +
           esc(a.name) + '" aria-haspopup="menu" aria-expanded="false">' + ico("more", 20) + "</button>"
