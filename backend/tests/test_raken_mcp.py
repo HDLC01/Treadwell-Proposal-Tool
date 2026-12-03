@@ -789,6 +789,30 @@ def test_an_mcp_sign_in_that_expires_before_the_first_read_is_shown_too(
     assert body["raken"]["message"] == raken.EXPIRED_MESSAGE
 
 
+def test_once_raken_turns_the_public_api_on_it_is_read_though_the_mcp_sign_in_expired(
+        client, google, mcp, public):
+    """"Nobody has to change anything" (#875): with the MCP sign-in expired, a refresh still asks
+    the Public API, and once Raken turns it on the page reads it with no new Connect Raken. While
+    it is still off, the page keeps saying the MCP sign-in expired, never that Raken must turn the
+    Public API on."""
+    google.events = [JOB]
+    public.refuse = {"code": "API_KEY_NOT_FOUND"}
+    mcp.access_expires_in = 0
+    connect(client, mcp)
+    mcp.valid_refresh.clear()
+    refresh(client)
+    body = later_refresh(client, 30)
+    assert body["raken"]["state"] == "expired"
+    assert body["raken"]["message"] == raken.EXPIRED_MESSAGE
+    assert public.data_calls == ["/api/projects", "/api/projects"], "asked once per refresh"
+    public.refuse = None                 # Raken turns the Public API on
+    public.projects = [project("r-1", "26.501", "Example Clinic")]
+    public.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    body = later_refresh(client, 60)
+    assert body["raken"]["state"] == "connected" and body["raken"]["source"] == "public_api"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+
+
 def test_while_the_public_api_answers_an_expired_mcp_sign_in_does_not_hide_the_numbers(
         client, google, mcp, public):
     google.events = [JOB]

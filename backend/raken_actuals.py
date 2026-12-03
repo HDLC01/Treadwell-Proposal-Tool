@@ -40,7 +40,8 @@ Raken again (plan_vs_actual.refresh), since the daily allowance is the whole com
   or an error, but never a 429: the limits are the company's) and the MCP is signed in, the MCP is
   read, and the kept read says which ("source", on the admin's Connect Raken line). When Raken
   last said the Public API is not turned on ("public_api_off"), an expired MCP sign-in shows as
-  expired on everyone's page, since nothing else can be read.
+  expired on everyone's page, since nothing else can be read; a refresh still asks the Public API
+  (can_refresh()), so the page reads it by itself once Raken turns it on.
   The paging envelope is {"page": {..., "nextOffset": "10"}, "collection": [...]}; the docs' example
   gives nextOffset as a STRING. These field names come from the docs and their example responses;
   they are NOT yet checked against a live response, because Raken has not turned its Public API on
@@ -442,6 +443,10 @@ def _projects_from_first_source(store: Dict[str, Any]) -> Tuple[str, List[Dict[s
         except raken.RakenError as exc:
             if isinstance(exc, raken.NotProvisioned):
                 store["public_api_off"] = True
+                if raken_mcp.is_configured() and raken_mcp.signin_state() == STATE_EXPIRED:
+                    # Nothing can be read, and the reason to show is the MCP's: an admin must
+                    # Connect Raken again (connection()), not that Raken must turn the API on.
+                    raise raken_mcp.McpSignInExpired() from None
             if not _no_answer(exc) or not _mcp_signed_in():
                 raise
             log.info("raken actuals: the Public API did not answer; reading through Raken's MCP")
@@ -504,6 +509,14 @@ def connection() -> Tuple[str, Optional[str]]:
     if public is None and mcp is None:
         return STATE_NOT_CONNECTED, raken.NOT_SET_UP_MESSAGE
     return STATE_NOT_CONNECTED, raken.NOT_CONNECTED_MESSAGE
+
+
+def can_refresh() -> bool:
+    """Whether a refresh may try to read Raken: connected, or the Public API is signed in. The
+    second is for connection()'s exception: with the MCP sign-in expired and the Public API last
+    found off, the page says expired, but the Public API is still asked, so the page reads it
+    on its own once Raken turns it on (#875: nobody has to change anything)."""
+    return connection()[0] == STATE_CONNECTED or _public_signed_in()
 
 
 def _workdays(first: _dt.date, last: _dt.date) -> List[str]:
