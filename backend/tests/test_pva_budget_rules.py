@@ -193,6 +193,16 @@ def test_a_job_with_no_job_number_finds_a_numbered_estimate_by_name():
     assert b["state"] == "found" and b["how"] == "name" and b["budgeted_hours"] == 210
 
 
+def test_a_name_match_to_a_numbered_estimate_adds_up_every_proposal_with_that_number():
+    """The name finds the job; the number then finds all its proposals, as rule 2 would have."""
+    ests = [est("d-1", "Example Warehouse", "26.101", 100),
+            est("d-2", "Example Warehouse Alternate", "26.101", 20),
+            est("d-3", "Example Warehouse Old", "26.101", None)]
+    b = pb.find(row("Example Warehouse"), ests, {})
+    assert b["state"] == "found" and b["how"] == "name" and b["budgeted_hours"] == 120
+    assert sorted(e["id"] for e in b["estimates"]) == ["d-1", "d-2"]
+
+
 def test_a_numbered_estimate_whose_number_is_another_calendar_jobs_is_not_matched_by_name():
     ests = [est("d-1", "Example Warehouse", "26.101", 210)]
     b = pb.find(row("Example Warehouse"), ests, {}, taken={"26.101"})

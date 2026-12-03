@@ -35,7 +35,8 @@ THE RULES (find, pure; tests/test_pva_budget_rules.py):
        * STRONG (score >= STRONG_SCORE, no other within TIE_MARGIN of it, and same_words: the same
          number words, and every word with a close twin, so "North Elementary" never links "South
          Elementary" nor "Bldg 1" "Bldg 2"): linked, how "name"; the page says "Matched by name"
-         with Change;
+         with Change. When that estimate carries a Job number, every estimate with the number is
+         added up, as in rule 2;
        * UNSURE (score >= SUGGEST_SCORE, or a strong one with another as close or other words):
          a SUGGESTION only, with no Budgeted hours, until an admin says Yes or picks another. Of
          estimates scoring the same, the most recently updated is suggested;
@@ -249,7 +250,11 @@ def find(row: Dict[str, Any], estimates: List[Dict[str, Any]],
     close = len(ranked) > 1 and ranked[1]["_score"] > best["_score"] - TIE_MARGIN
     if (best["_score"] >= STRONG_SCORE and not close
             and same_words(row.get("name"), best.get("name"))):
-        return _result(key, STATE_FOUND, HOW_NAME, [best])
+        # A numbered estimate found by name brings every proposal with its number (rule 2's sum).
+        theirs = job_key(best.get("job_number"))
+        found = ([e for e in estimates if job_key(e.get("job_number")) == theirs
+                  and man_hours(e.get("man_hours"))] if theirs else [best])
+        return _result(key, STATE_FOUND, HOW_NAME, found)
     return _result(key, STATE_SUGGESTED, suggestion=dict(_public(best), score=best["_score"]))
 
 
