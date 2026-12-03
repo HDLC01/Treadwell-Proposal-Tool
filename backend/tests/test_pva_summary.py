@@ -207,11 +207,11 @@ def test_the_budget_totals_add_up_only_the_linked_jobs_with_budgeted_hours(
         client, google, fake, drafts):
     """26.501 (100), 26.502 (100) and 26.504 (60 + 40) have Budgeted hours. 26.505 has no estimate
     and 26.503 is Not linked: neither is added. Their Projected total hours (#878): Actual hours
-    plus Thu and Fri x 2 people x 8, so 16 + 32, 8 + 32 and 16 + 32."""
+    plus Wed (today), Thu and Fri x 2 people x 8, so 16 + 48, 8 + 48 and 16 + 48."""
     five_jobs(google, fake, drafts)
     b = summary(refresh(client))["budget"]
     assert b["budgeted_hours"] == 300
-    assert b["projected_total_hours"] == 48 + 40 + 48 and b["over_under"] == 300 - 136
+    assert b["projected_total_hours"] == 64 + 56 + 64 and b["over_under"] == 300 - 184
     assert b["jobs"] == 3, "how many jobs the totals cover"
     assert b["linked_jobs"] == 4
 

@@ -24,7 +24,7 @@
 // estimate found" under them. The Hours and Budget pairs each carry a small bar, the plan a tick and
 // Raken the fill, its widths set through the CSSOM. Statuses are flags: On plan, or any of Behind and
 // Over budget (both when both), or Not linked alone. Projected total hours (#878) are worked out on
-// the server (Actual hours + the Workdays after today on the job's bars x Crew size x the hours a
+// the server (Actual hours + the Workdays from today on the job's bars x Crew size x the hours a
 // day); the page only shows them.
 //
 // THE HOURS A DAY (#878): an admin sees a small box under the list holding the server's number (8

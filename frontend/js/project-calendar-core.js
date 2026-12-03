@@ -1112,8 +1112,8 @@
     var hours = n == null ? "the hours in a workday" : String(n);
     return (through ? "Counts so far run through yesterday, " + through + ". " : "")
       + "Planned hours = Workdays so far × Crew size × " + hours
-      + ". Projected total hours = Actual hours + Workdays from tomorrow × Crew size × " + hours
-      + " (Workdays left also count today). Days clocked in, On site and Actual hours come from Raken time cards;"
+      + ". Projected total hours = Actual hours + Workdays from today × Crew size × " + hours
+      + ". Days clocked in, On site and Actual hours come from Raken time cards;"
       + " Budgeted hours from each job's estimate in the tool.";
   }
 
