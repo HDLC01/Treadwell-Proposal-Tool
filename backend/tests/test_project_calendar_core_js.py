@@ -546,19 +546,19 @@ def test_the_footer_and_the_empty_list_word_the_servers_numbers():
               ' P.pvaFootText({}), P.pvaEmptyText(null)])')
     assert got == [
         "Counts so far run through yesterday, Tue, Nov 17, 2026. Planned hours = Workdays so far"
-        " × Crew size × 8. Projected total hours = Actual hours + Workdays after today × Crew size"
-        " × 8. Days clocked in, On site and Actual hours come from Raken time cards;"
-        " Budgeted hours from each job's estimate in the tool.",
+        " × Crew size × 8. Projected total hours = Actual hours + Workdays from tomorrow × Crew"
+        " size × 8 (Workdays left also count today). Days clocked in, On site and Actual hours"
+        " come from Raken time cards; Budgeted hours from each job's estimate in the tool.",
         "No jobs are running, finished in the last 14 days, or starting in the next 14 days.",
         "Counts so far run through yesterday, Tue, Nov 17, 2026. Planned hours = Workdays so far"
-        " × Crew size × 10. Projected total hours = Actual hours + Workdays after today × Crew size"
-        " × 10. Days clocked in, On site and Actual hours come from Raken time cards;"
-        " Budgeted hours from each job's estimate in the tool.",
+        " × Crew size × 10. Projected total hours = Actual hours + Workdays from tomorrow × Crew"
+        " size × 10 (Workdays left also count today). Days clocked in, On site and Actual hours"
+        " come from Raken time cards; Budgeted hours from each job's estimate in the tool.",
         "No jobs are running, finished in the last 21 days, or starting in the next 21 days.",
         "Planned hours = Workdays so far × Crew size × the hours in a workday."
-        " Projected total hours = Actual hours + Workdays after today × Crew size × the hours in"
-        " a workday. Days clocked in, On site and Actual hours come from Raken time cards;"
-        " Budgeted hours from each job's estimate in the tool.",
+        " Projected total hours = Actual hours + Workdays from tomorrow × Crew size × the hours in"
+        " a workday (Workdays left also count today). Days clocked in, On site and Actual hours"
+        " come from Raken time cards; Budgeted hours from each job's estimate in the tool.",
         "No jobs are running, finished lately, or starting soon.",
     ]
     js = _pva_js()
@@ -851,7 +851,7 @@ const budgeted = (o, st, b) => pr({workdays_so_far:5, planned_hours:160,
     estimates:[{id:"d-1", name:"Example Clinic", job_number:"26.501", man_hours:1200}]} : b,
   raken: Object.assign({state:"linked", projects:[], days_booked:5, days_clocked:5,
     avg_on_site:4, actual_hours:150, through:"2026-11-17", budget:"shown", budgeted_hours:1200,
-    projected_total_hours:1330, over_under:-130, projection_below_actual:false}, o || {}),
+    projected_total_hours:1330, over_under:-130}, o || {}),
   statuses: st || ["over_budget"]});
 """
 
@@ -926,6 +926,22 @@ def test_budgeted_hours_show_without_a_projection_and_without_raken():
         assert g["shown"] is True and g["projection"] is False
         assert (g["projected"], g["over_under"], g["bar"], g["over"]) == (dash, dash, None, False)
     assert got[0]["budgeted"] == "1,200" and got[1]["budgeted"] == "64" == got[2]["budgeted"]
+
+
+def test_a_linked_job_with_no_budgeted_hours_still_shows_its_projection():
+    """The projection is the job's, budget or not (#878): a linked row with no estimate shows its
+    Projected total hours, and Over/under and the bar stay empty without Budgeted hours."""
+    dash = "—"
+    got = run(PROJECTS + BUDGETED +
+              'const c = (b, o) => P.budgetCells(budgeted(Object.assign({budget:"none",'
+              ' budgeted_hours:null, projected_total_hours:64, over_under:null}, o || {}),'
+              ' ["on_plan"], b));'
+              'out([c({state:"none", reason:"no_estimate"}), c({state:"not_read"},'
+              ' {budget:"not_read"})])')
+    assert got[0] == {"shown": False, "projection": False, "projected": "64", "budgeted": dash,
+                      "over_under": dash, "over": False, "note": "No estimate found",
+                      "change": False, "bar": None}
+    assert got[1]["projected"] == "64" and got[1]["note"] == "Budget not read"
 
 
 def test_no_budgeted_hours_shows_dashes_and_says_why():

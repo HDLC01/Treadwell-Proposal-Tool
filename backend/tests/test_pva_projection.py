@@ -22,9 +22,12 @@ With test_raken_actuals' fake Google calendar and fake Raken, and test_pva_budge
 estimates. "Today" is Wednesday 2026-11-18 (Central): so far runs through Tuesday 2026-11-17 and
 the days ahead start on Thursday 2026-11-19. PUBLIC REPO: every job, number and person is made up.
 """
+import datetime as dt
+
 import pytest
 
 import plan_vs_actual
+import project_calendar as pc
 import pva_settings
 import pva_snapshots
 from test_plan_vs_actual import mob
@@ -66,6 +69,7 @@ def test_a_running_job_is_projected_at_its_actual_hours_plus_the_workdays_after_
     assert r["projected_total_hours"] == 64
     assert r["over_under"] == 36
     assert p["statuses"] == ["on_plan"]
+    assert "projection_below_actual" not in r, "the projection never falls below Actual hours"
 
 
 def test_every_bar_with_the_job_number_counts_phases_and_punches_included(
@@ -83,6 +87,60 @@ def test_every_bar_with_the_job_number_counts_phases_and_punches_included(
     assert p["planned_hours_ahead"] == 48 + 32 + 8
     assert p["raken"]["projected_total_hours"] == 104
     assert p["raken"]["over_under"] == -4
+    assert p["statuses"] == ["over_budget"]
+
+
+def test_a_phase_more_than_two_weeks_ahead_still_counts_in_the_projection(
+        client, google, drafts, fake):
+    """Phase 2 starts Mon Dec 7, past the two weeks the list looks ahead, with 2 people Mon to Fri:
+    16 + 2 x 3 x 8 + 5 x 2 x 8 = 144 against 100 Budgeted hours, so Over budget. It is the same
+    job, so its Deadline is Phase 2's last day."""
+    google.events = [JOB, mob("p2", "26.501, Example Clinic Phase 2 (2) (Pat)",
+                              "2026-12-07", "2026-12-11", "11")]
+    clinic(fake)
+    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 100)]
+    p = by_key(refresh(client))["job:26.501"]
+    assert p["planned_hours_ahead"] == 48 + 80
+    assert p["raken"]["projected_total_hours"] == 144 and p["raken"]["over_under"] == -44
+    assert p["statuses"] == ["over_budget"]
+    assert (p["deadline"], p["timing"], p["workdays_left"]) == ("2026-12-11", "running", 18)
+    assert p["day_by_day"][-1]["date"] == "2026-11-20", "the day-by-day still looks two weeks ahead"
+
+
+def test_a_job_between_phases_is_running_and_projected_with_its_next_phase(
+        client, google, drafts, fake):
+    """Phase 1 ran Mon Nov 9 to Fri Nov 13 with 3 people, all clocked in: 120 Actual hours. Phase 2
+    runs Mon Dec 14 to Fri Dec 18 with 3 people: 120 more, so 240 against 150 Budgeted hours."""
+    google.events = [
+        mob("p1", "26.501, Example Clinic (3) (Pat)", "2026-11-09", "2026-11-13", "11"),
+        mob("p2", "26.501, Example Clinic Phase 2 (3) (Pat)", "2026-12-14", "2026-12-18", "11")]
+    clinic(fake, [card("r-1", "2026-11-%02d" % d, w, 8)
+                  for d in range(9, 14) for w in ("w-1", "w-2", "w-3")])
+    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 150)]
+    p = by_key(refresh(client))["job:26.501"]
+    assert (p["timing"], p["deadline"]) == ("running", "2026-12-18")
+    assert p["raken"]["actual_hours"] == 120
+    assert p["raken"]["projected_total_hours"] == 240 and p["raken"]["over_under"] == -90
+    assert p["statuses"] == ["over_budget"]
+
+
+def test_a_raken_read_from_an_earlier_day_still_counts_the_days_it_did_not_read(
+        client, google, drafts, fake, monkeypatch):
+    """Raken was read on Wednesday (through Tuesday: 16 Actual hours) and the list is opened on
+    Friday Nov 20. Wednesday and Thursday are in neither the read nor the days ahead, so their plan
+    is still to come: 16 + 2 x 3 x 8 = 64 against 60 Budgeted hours. Friday is today, which counts
+    in neither, as on any day."""
+    google.events = [JOB]
+    clinic(fake)
+    drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 60)]
+    refresh(client)
+    monkeypatch.setattr(pc, "today_central", lambda: dt.date(2026, 11, 20))
+    pc.cache_clear()
+    body = get(client)
+    assert body["raken"]["stale"] is True
+    p = by_key(body)["job:26.501"]
+    assert p["raken"]["actual_hours"] == 16 and p["planned_hours_ahead"] == 0
+    assert p["raken"]["projected_total_hours"] == 64 and p["raken"]["over_under"] == -4
     assert p["statuses"] == ["over_budget"]
 
 
@@ -190,7 +248,8 @@ def test_the_hours_a_day_survive_a_restart(client, google, drafts, fake, as_admi
     assert get(client)["hours_per_workday"] == 9
 
 
-@pytest.mark.parametrize("bad", [0, 25, 7.5, "eight", "", None, True, [8]])
+@pytest.mark.parametrize("bad", [0, 25, 7.5, "eight", "", None, True, [8],
+                                 "１０", "٣"])
 def test_hours_a_day_that_are_not_a_whole_number_from_1_to_24_are_refused_plainly(
         client, google, drafts, fake, as_admin, bad):
     google.events = [JOB]
@@ -271,6 +330,18 @@ def test_the_over_budget_filter_and_the_download_list_the_same_jobs_with_the_sam
     assert (s["Over budget"], s["Projected total hours"], s["Over/under"]) == (1, 144, 16)
 
 
+def test_the_download_shows_the_projection_of_a_job_with_no_budgeted_hours(
+        client, google, drafts, fake):
+    """Hall has no estimate: its Projected total hours (32) are in the sheet, Over/under is not."""
+    google.events = list(THREE)
+    three(fake, drafts)
+    refresh(client)
+    _, wb = download(client)
+    hall = {x["Job number"]: x for x in sheet_rows(wb)}["26.503"]
+    assert (hall["Budgeted hours"], hall["Projected total hours"], hall["Over/under"]) == (
+        None, 32, None)
+
+
 def test_a_snapshot_keeps_the_projection_and_the_hours_ahead(client, google, drafts, fake,
                                                              monkeypatch, fake_supabase):
     db = fake_supabase()
@@ -283,3 +354,4 @@ def test_a_snapshot_keeps_the_projection_and_the_hours_ahead(client, google, dra
     assert depot["planned_hours_ahead"] == 64
     assert (depot["raken"]["projected_total_hours"], depot["raken"]["over_under"]) == (80, -20)
     assert depot["statuses"] == ["over_budget"]
+    assert depot["hours_per_workday"] == 8, "the hours a day the figures were built with"

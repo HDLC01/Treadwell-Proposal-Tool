@@ -81,8 +81,10 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     when the estimates could not be read. Projected total hours are Treadwell's own (#878): the
     row's Actual hours plus its Planned hours ahead (plan_vs_actual.hours_ahead: the Workdays after
     today on every bar with its Job number, phases and Punches included, x Crew size x the hours a
-    day), budget or not. Over/under = Budgeted - Projected, in hours, only with Budgeted hours
-    shown; Over budget when it is below zero;
+    day), budget or not. A read from an earlier day stops before yesterday, so the plan of each
+    Workday after its last day and before today (the day-by-day's own figure) is added too: those
+    days are in neither Actual hours nor the days ahead. Over/under = Budgeted - Projected, in
+    hours, only with Budgeted hours shown; Over budget when it is below zero;
   * last_week_hours (#788): every hour the row's Raken projects' time cards put on last_week()'s
     Monday to Friday, booked or not; None when the read does not cover all five days;
   * statuses are flags: ["not_linked"] alone; else "behind" when days clocked in < days booked and
@@ -609,7 +611,7 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
     side = {"state": STATE_LINKED, "projects": [_public(p) for p in linked],
             "days_booked": len(booked), "days_clocked": len(clocked), "avg_on_site": avg,
             "actual_hours": actual, "last_week_hours": in_week, "through": hi_s}
-    side.update(_budget(row, actual))
+    side.update(_budget(row, actual, hi_s))
     statuses = []
     if len(clocked) < len(booked):
         statuses.append(STATUS_BEHIND)
@@ -662,27 +664,42 @@ def _link(row: Dict[str, Any], index: Dict[str, List[Dict[str, Any]]]
     return number, found, linked
 
 
-def projected_total(actual: float, ahead: Any) -> Optional[float]:
-    """Projected total hours (#878): Actual hours so far plus the hours still ahead on the job's
-    calendar bars (the plan side's row["planned_hours_ahead"], plan_vs_actual.hours_ahead). No
-    figure when the row carries none."""
+def _planned_not_read(row: Dict[str, Any], through: str) -> float:
+    """The plan of the row's Workdays after `through` (the read's last day) and before today: the
+    day-by-day's own planned hours, which a read from an earlier day left out of Actual hours, and
+    which are not ahead either. A day with no Crew size adds nothing, as it does ahead."""
+    total = 0.0
+    for entry in row.get("day_by_day") or []:
+        if not isinstance(entry, dict) or entry.get("future"):
+            continue
+        day, planned = entry.get("date"), _number(entry.get("planned_hours"))
+        if isinstance(day, str) and day > through and planned is not None:
+            total += max(planned, 0.0)
+    return total
+
+
+def projected_total(actual: float, ahead: Any, not_read: float = 0.0) -> Optional[float]:
+    """Projected total hours (#878): Actual hours so far plus the hours still to come on the job's
+    calendar bars: those ahead (the plan side's row["planned_hours_ahead"],
+    plan_vs_actual.hours_ahead) and `not_read`, the plan of any day the Raken read stopped short of
+    (_planned_not_read). No figure when the row carries no hours ahead."""
     more = _number(ahead)
-    return None if more is None else round(actual + max(more, 0.0), 2)
+    return None if more is None else round(actual + max(more, 0.0) + not_read, 2)
 
 
-def _budget(row: Dict[str, Any], actual: float) -> Dict[str, Any]:
+def _budget(row: Dict[str, Any], actual: float, through: str) -> Dict[str, Any]:
     """A linked row's Budget pair (#877, #878): Budgeted hours from the row's own budget
     (row["budget"], pva_budget's): shown when an estimate was found; none when none was, or one was
     only suggested; not read when the estimates could not be read, or the row carries no budget at
     all. Projected total hours are Treadwell's own (projected_total), with or without a budget;
-    Over/under = Budgeted - Projected, in hours, only when Budgeted hours are shown. The projection
-    never falls below Actual hours, so `projection_below_actual` is always False."""
+    Over/under = Budgeted - Projected, in hours, only when Budgeted hours are shown. `through` is
+    the Raken read's last day."""
     b = row.get("budget") if isinstance(row.get("budget"), dict) else {}
     hours = _number(b.get("budgeted_hours"))
-    projected = projected_total(actual, row.get("planned_hours_ahead"))
+    projected = projected_total(actual, row.get("planned_hours_ahead"),
+                                _planned_not_read(row, through))
     out: Dict[str, Any] = {"budget": BUDGET_NONE, "budgeted_hours": None,
-                           "projected_total_hours": projected, "over_under": None,
-                           "projection_below_actual": False}
+                           "projected_total_hours": projected, "over_under": None}
     if b.get("state") == pva_budget.STATE_FOUND and hours is not None:
         out.update(budget=BUDGET_SHOWN, budgeted_hours=round(hours, 2))
         if projected is not None:

@@ -22,7 +22,7 @@ import logging
 import os
 import threading
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import project_calendar as pc
 from atomic_json import write_json
@@ -48,14 +48,15 @@ class SettingsError(Exception):
         self.status, self.message = status, message
 
 
-def _whole_hours(value: Any) -> Any:
+def _whole_hours(value: Any) -> Optional[int]:
     """`value` as a whole number of hours from MIN_HOURS to MAX_HOURS, else None. 9 and 9.0 and
-    "9" are 9; 7.5, "eight", True and 30 are not."""
+    "9" are 9; 7.5, "eight", True, 30 and digits other than 0 to 9 (full-width, Arabic-Indic) are
+    not."""
     if isinstance(value, bool):
         return None
     if isinstance(value, str):
         value = value.strip()
-        if not value.isdigit():
+        if not (value.isascii() and value.isdigit()):
             return None
         value = int(value)
     if isinstance(value, float) and value.is_integer():

@@ -129,7 +129,7 @@ def test_the_get_serves_the_days_from_the_kept_read_without_calling_raken(client
 
 def test_a_mistyped_end_year_never_grows_the_days_past_the_read(client, google, fake):
     """A Google event ending in 2062 instead of 2026 still overlaps the year read, so it is listed,
-    but its day-by-day stops where the read stops (today + READ_AHEAD_DAYS): no column, and no
+    but its day-by-day stops two weeks ahead (today + DAY_BY_DAY_AHEAD_DAYS): no column, and no
     bytes in every GET, for the decades in between."""
     google.events = [mob("a", "26.530, Example Mistype (2)", "2026-11-16", "2062-11-20"), JOB]
     rows = by_key(get(client))

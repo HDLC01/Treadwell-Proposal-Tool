@@ -10,7 +10,7 @@ one snapshot of each listed row's figures (backend/pva_snapshots.py). The words 
 GLOSSARY.md's: Project, Mobilization, Punch, Job number, Crew size, Foreman, Workday, Planned
 hours, Deadline.
 
-READING. The calendar is read from 365 days before today to 14 days after, through
+READING. The calendar is read from 365 days before today to READ_AHEAD_DAYS (120) after, through
 project_calendar.read_range (its cache, its stale copies, its plain errors), in pieces of
 project_calendar.MAX_SPAN_DAYS laid on a FIXED grid of days counted from GRID_ORIGIN. The pieces do
 not move when the day does, so the first read of a new day finds the same cache entries as the day
@@ -52,13 +52,15 @@ cards against a full planned day):
   * Planned hours ahead (#878, hours_ahead): over every Mobilization and Punch, the Workdays AFTER
     today up to its own last day x its Crew size x the hours a day. raken_actuals adds them to
     Actual hours for Projected total hours; a job whose bars have all ended has none ahead, so it is
-    projected at its Actual hours;
+    projected at its Actual hours. The calendar is read READ_AHEAD_DAYS ahead so that a later phase
+    of a job is in its projection, and in its Deadline, long before it comes into the window;
   * the Crew pair's plan figure: the Crew size of the Mobilization running today, else the most
     recent one to have started, else the first one still to come;
   * Workdays left: Monday to Friday from today through the Deadline while the job runs; a job not
     started is TIMING_STARTS (the page says "Starts <date>"), a finished one TIMING_FINISHED.
   * the day-by-day (#789), the job detail's chart: one entry per Workday of its Mobilizations,
-    Punches included, within the read window (read_window), in date order, with the Crew sizes booked that day added up (two
+    Punches included, from the read's first day to DAY_BY_DAY_AHEAD_DAYS after today, in date
+    order, with the Crew sizes booked that day added up (two
     Mobilizations can overlap) and that times the hours a day. A day from today on is "future"
     and carries the plan only; raken_actuals fills each earlier day's people on site, hours and
     "missed" for a linked row.
@@ -99,7 +101,11 @@ log = logging.getLogger("treadwell.plan_vs_actual")
 ERR_BUILD = "Plan vs Actual could not be worked out just now."
 
 READ_BACK_DAYS = 365
-READ_AHEAD_DAYS = 14
+# Far enough ahead that a job's later phases count in its projection and its Deadline (#878): at
+# most one more grid piece than two weeks ahead, as a piece is MAX_SPAN_DAYS (120) long.
+READ_AHEAD_DAYS = 120
+# The job detail's day-by-day looks two weeks ahead, however far the calendar is read.
+DAY_BY_DAY_AHEAD_DAYS = 14
 # Where the grid of read pieces is counted from. Any fixed day works; it must never move with today.
 GRID_ORIGIN = _dt.date(2000, 1, 1)
 WINDOW_DAYS = 14
@@ -127,10 +133,10 @@ def _raken() -> Dict[str, str]:
     return {"state": RAKEN_NOT_CONNECTED}
 
 
-def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], *,
+def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], *, hours: int,
               stale: bool = False, fetched_at: Optional[str] = None,
               error: Optional[str] = None, notice: Optional[str] = None,
-              numbers: Iterable[str] = (), hours: Optional[int] = None) -> Dict[str, Any]:
+              numbers: Iterable[str] = ()) -> Dict[str, Any]:
     """The whole response. The Raken side of every row, the response's Raken block (its state, one
     plain message, the "as of" time in Central, and whether a "Refresh now" is running) and the
     Raken-only list come from the last "Refresh now", set beside the rows here; Raken itself is
@@ -139,7 +145,6 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     are the Job numbers of every job read from the calendar; `hours` the hours a day the rows were
     built with (pva_settings), stated as "hours_per_workday"."""
     first, last = read_window(today)
-    hours = pva_settings.hours_per_workday() if hours is None else hours
     numbers = list(numbers)
     pva_budget.apply(projects, numbers)
     try:
@@ -561,10 +566,12 @@ def _day_by_day(every: List[Dict[str, Any]], today: _dt.date, hours: int) -> Lis
     each entry (on_site, hours, missed) stays empty here: raken_actuals.apply fills it for a linked
     row, from the kept read, up to yesterday.
 
-    Each Mobilization's days are clamped to the read window first: a mistyped end year (2062 for
-    2026) still overlaps the year read, and unclamped it would put decades of columns in every GET
-    (or, ending on date.max, step past it and lose the whole list to ERR_BUILD)."""
-    first, last = read_window(today)
+    Each Mobilization's days are clamped first, from the read's first day to DAY_BY_DAY_AHEAD_DAYS
+    after today: a mistyped end year (2062 for 2026) still overlaps the year read, and unclamped it
+    would put decades of columns in every GET (or, ending on date.max, step past it and lose the
+    whole list to ERR_BUILD)."""
+    first = read_window(today)[0]
+    last = today + _dt.timedelta(days=DAY_BY_DAY_AHEAD_DAYS)
     crews: Dict[_dt.date, List[Optional[int]]] = {}
     for m in every:
         crew = m["crew_size"] if isinstance(m["crew_size"], int) else None
@@ -587,10 +594,11 @@ def hours_ahead(bars: Iterable[Dict[str, Any]], today: _dt.date, hours: int) -> 
     Today is in neither this nor Actual hours' "so far", which stops at yesterday: the days ahead
     start tomorrow (the owner's rule, #878). A bar with no Crew size adds nothing (the row says
     "Crew size missing"); a bar that has ended adds nothing, so a job whose bars have all ended is
-    projected at its Actual hours. Every bar counts, phases and Punches included: one job. Only the
-    bars the calendar read reaches count: it reads to READ_AHEAD_DAYS after today, so a phase that
-    starts later is not in the projection until it comes within reach (a bar that started inside
-    the read counts to its own last day, however far ahead)."""
+    projected at its Actual hours. Every bar counts, phases and Punches included: one job. The
+    calendar is read READ_AHEAD_DAYS (120) after today, so only a phase starting later than that is
+    left out until it comes within reach (a bar that started inside the read counts to its own last
+    day, however far ahead). raken_actuals adds the plan of any day between its last read and today
+    (a read from an earlier day), so no Workday falls between the two."""
     first = today + _DAY
     total = 0
     for m in bars:
@@ -675,47 +683,45 @@ def _project(g: Dict[str, Any], today: _dt.date, hours: int) -> Optional[Dict[st
     }
 
 
-def build(events: Iterable[Dict[str, Any]], today: _dt.date,
-          hours: Optional[int] = None) -> List[Dict[str, Any]]:
-    """The listed Projects, Deadline first, then name. `hours` is the hours a day, the admin's
-    setting (pva_settings) when not given."""
-    hours = pva_settings.hours_per_workday() if hours is None else hours
-    out = [p for p in (_project(g, today, hours) for g in _group(events)) if p is not None]
+def build(events: Iterable[Dict[str, Any]], today: _dt.date, hours: int) -> List[Dict[str, Any]]:
+    """The listed Projects, Deadline first, then name. `hours` is the hours a day (pva_settings)."""
+    out =[p for p in (_project(g, today, hours) for g in _group(events)) if p is not None]
     out.sort(key=lambda p: (p["deadline"], p["name"].lower(), p["key"]))
     return out
 
 
 # ─── the one function the route calls ─────────────────────────────────────────
-def _calendar_side(today: _dt.date) -> Tuple[bool, List[Dict[str, Any]], Dict[str, Any]]:
-    """(connected, the listed rows, the read's stale/fetched_at/error/notice). Never raises."""
-    # The hours a day, read once, so every figure in the response and the number it states agree.
-    hours = pva_settings.hours_per_workday()
+def _calendar_side(today: _dt.date,
+                   hours: int) -> Tuple[bool, List[Dict[str, Any]], Dict[str, Any]]:
+    """(connected, the listed rows, the read's stale/fetched_at/error/notice). `hours` is the hours
+    a day the rows are built with. Never raises."""
     cal, source = pc.connection()
     if source is None:
-        return False, [], {"hours": hours}
+        return False, [], {}
     got = _read_year(cal, source, today)
     if got["events"] is None:
-        return True, [], {"error": got["error"], "hours": hours}
+        return True, [], {"error": got["error"]}
     # Every Job number on the calendar read, listed or not: none of them is Raken-only.
     numbers = sorted({ev["job_number"] for ev in got["events"] if ev.get("job_number")})
     try:
         projects = build(got["events"], today, hours)
     except Exception as exc:  # noqa: BLE001 — a fault here must never 500 the page
         log.warning("plan vs actual: list not built (%s)", type(exc).__name__)
-        return True, [], {"error": ERR_BUILD, "numbers": numbers, "hours": hours}
+        return True, [], {"error": ERR_BUILD, "numbers": numbers}
     # One query for the tool Projects the listed Job numbers belong to, as on the Schedule.
     projects = pc.link_projects(projects)
     return True, projects, {"stale": got["stale"], "fetched_at": got["fetched_at"],
-                            "error": got["error"], "notice": got["notice"], "numbers": numbers,
-                            "hours": hours}
+                            "error": got["error"], "notice": got["notice"], "numbers": numbers}
 
 
 def fetch() -> Dict[str, Any]:
     """The Plan vs Actual list, with the last Raken read beside it. Never raises, never calls
     Raken."""
     today = pc.today_central()
-    connected, projects, meta = _calendar_side(today)
-    return _response(connected, today, projects, **meta)
+    # The hours a day, read once, so every figure in the response and the number it states agree.
+    hours = pva_settings.hours_per_workday()
+    connected, projects, meta = _calendar_side(today, hours)
+    return _response(connected, today, projects, hours=hours, **meta)
 
 
 # ─── "Refresh now" ────────────────────────────────────────────────────────────
@@ -761,7 +767,8 @@ def _refresh_locked() -> Dict[str, Any]:
     read = False
     try:
         today = pc.today_central()
-        connected, projects, meta = _calendar_side(today)
+        hours = pva_settings.hours_per_workday()
+        connected, projects, meta = _calendar_side(today, hours)
         try:
             if raken_actuals.can_refresh() and not raken_actuals.fresh():
                 # No rows because the calendar could not be read: read at least as far back as
@@ -773,7 +780,7 @@ def _refresh_locked() -> Dict[str, Any]:
             log.warning("plan vs actual: Raken not refreshed (%s)", type(exc).__name__)
     finally:
         _REFRESH_LOCK.release()
-    body = _response(connected, today, projects, **meta)
+    body = _response(connected, today, projects, hours=hours, **meta)
     calendar_good = _calendar_good(connected, meta)
     _snapshot(body, today, read, calendar_good)
     return body
@@ -787,6 +794,7 @@ def _snapshot(body: Dict[str, Any], today: _dt.date, read: bool, calendar_good: 
     if not (read and calendar_good) or body["raken"].get("state") != raken_actuals.STATE_CONNECTED:
         return
     try:
-        pva_snapshots.write(body["projects"], today, body["raken"].get("as_of"))
+        pva_snapshots.write(body["projects"], today, body["raken"].get("as_of"),
+                            body["hours_per_workday"])
     except Exception as exc:  # noqa: BLE001 - a snapshot never fails the refresh
         log.warning("plan vs actual: snapshot not kept (%s)", type(exc).__name__)

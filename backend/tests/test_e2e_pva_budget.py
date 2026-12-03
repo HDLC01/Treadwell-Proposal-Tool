@@ -347,7 +347,7 @@ def linked_side(budgeted, projected, actual):
             "days_booked": 2, "days_clocked": 2, "avg_on_site": 3, "actual_hours": actual,
             "last_week_hours": 0, "through": "2026-11-17", "budget": "shown",
             "budgeted_hours": budgeted, "projected_total_hours": projected,
-            "over_under": round(budgeted - projected, 2), "projection_below_actual": False}
+            "over_under": round(budgeted - projected, 2)}
 
 
 def linked_data():
@@ -387,8 +387,20 @@ def test_a_linked_job_shows_its_projection_against_its_budget_and_over_budget_fi
     pg.click('#pva-sum [data-st="over_budget"]')
     pg.wait_for_function("document.querySelectorAll('#pva-body tr[data-key]').length === 1")
     assert listed(pg) == ["job:26.501"]
-    assert "Projected total hours = Actual hours + Workdays after today × Crew size × 8" \
+    assert "Projected total hours = Actual hours + Workdays from tomorrow × Crew size × 8" \
         in pg.inner_text("#pva-foot")
+    assert p.errors == []
+
+
+def test_a_linked_job_with_no_budgeted_hours_still_shows_its_projection(open_as):
+    """The Hall is linked but has no estimate: its Projected total hours show, Over/under does not
+    (#878)."""
+    d = linked_data()
+    side = dict(linked_side(1, 32, 16), budget="none", budgeted_hours=None, over_under=None)
+    next(r for r in d["projects"] if r["key"] == "job:26.503").update(
+        raken=side, statuses=["on_plan"])
+    p, _fake = open_as(MEMBER, data=d)
+    assert budget_cell(p.page, "job:26.503") == ["32", "No estimate found"]
     assert p.errors == []
 
 
