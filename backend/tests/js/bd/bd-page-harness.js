@@ -15,7 +15,8 @@
  *             byQuery: {"GET /api/bd/x": {"category=bd": {status, body}}}   one route answered by
  *                                                       what its query string holds (#810); first match
  *             fetchFails: true                          every fetch rejects (no network)
- *             calls: [{fn: "get" | "post" | ..., path, body}]
+ *             calls: [{fn: "get" | "post" | "blob" | ..., path, body}]   a call's `blob: {type, text}` is
+ *                                                       sent as a Blob body (Record a Call, #884)
  *             ids: ["wk-greeting", ...]                  elements to report
  *             search: "?id=21", pathname: "/bd/contact.html" }   the page's address (#808; default
  *                                                       "" and "/bd/") 
@@ -79,7 +80,9 @@ for (const id of SC.ids || []) byId[id] = element(id);
 const fetches = [];
 function respond(url, init) {
   const method = (init && init.method) || "GET";
-  fetches.push({ url, method, headers: (init && init.headers) || {}, body: (init && init.body) || null });
+  const sent = (init && init.body) || null;
+  fetches.push({ url, method, headers: (init && init.headers) || {},
+                 body: sent instanceof Blob ? { blob: { type: sent.type, size: sent.size } } : sent });
   if (SC.fetchFails) return Promise.reject(new TypeError("Failed to fetch"));
   const key = method + " " + String(url).split("?")[0];
   const query = String(url).split("?")[1] || "";
@@ -94,6 +97,7 @@ function respond(url, init) {
     headers: { get: (k) => (String(k).toLowerCase() === "content-type" ? type : null) },
     json: () => Promise.resolve(r.body),
     text: () => Promise.resolve(isJson ? JSON.stringify(r.body) : r.text),
+    blob: () => Promise.resolve(new Blob([isJson ? JSON.stringify(r.body) : r.text], { type })),
   });
 }
 
@@ -125,6 +129,7 @@ const ctx = {
     addEventListener() {},
   },
   fetch: respond,
+  Blob,
   TWAuth: {
     ready: SC.ready === false ? never : Promise.resolve({}),
     tokenReady: SC.ready === false ? never : Promise.resolve(SC.token || null),
@@ -176,8 +181,10 @@ function stub(attrs) {
   for (const c of SC.calls || []) {
     try {
       const api = ctx.BDApi;
-      const p = c.fn === "get" || c.fn === "del" ? api[c.fn](c.path) : api[c.fn](c.path, c.body);
-      calls.push({ ok: await p });
+      const body = c.blob ? new Blob([c.blob.text], { type: c.blob.type }) : c.body;
+      const p = c.fn === "get" || c.fn === "del" || c.fn === "blob" ? api[c.fn](c.path) : api[c.fn](c.path, body);
+      const got = await p;
+      calls.push({ ok: got instanceof Blob ? { blob: { type: got.type, text: await got.text() } } : got });
     } catch (e) {
       calls.push({ error: { message: e && e.message, status: e && e.status, code: e && e.code, fields: (e && e.fields) || null } });
     }

@@ -56,6 +56,32 @@ def test_a_body_is_sent_as_json(tmp_path):
     assert json.loads(f["body"]) == {"name": "Rowan Pike"}
 
 
+def test_a_blob_body_is_sent_as_it_is_with_its_own_type(tmp_path):
+    """Record a Call's upload (#884): the audio is the body, never JSON."""
+    path = "/api/bd/contacts/21/recordings?recording_id=r1&duration_s=192&started_at=x"
+    out = run(tmp_path, [{"fn": "post", "path": path, "blob": {"type": "audio/webm;codecs=opus", "text": "AUDIO"}}],
+              {"POST /api/bd/contacts/21/recordings": {"status": 200, "body": {"ok": True, "duplicate": False}}})
+    f = out["fetches"][0]
+    assert (f["method"], f["url"]) == ("POST", path)
+    assert f["headers"]["Content-Type"] == "audio/webm;codecs=opus"
+    assert f["headers"]["Authorization"] == "Bearer tok-123"
+    assert f["body"] == {"blob": {"type": "audio/webm;codecs=opus", "size": 5}}
+    assert out["calls"] == [{"ok": {"ok": True, "duplicate": False}}]
+
+
+def test_blob_gets_a_file_as_a_blob_and_a_failure_as_usual(tmp_path):
+    """Play's audio (#884): BDApi.blob(path) is the answer's bytes; a failed answer rejects as any call."""
+    out = run(tmp_path, [{"fn": "blob", "path": "/api/bd/interactions/5/recording"},
+                         {"fn": "blob", "path": "/api/bd/interactions/6/recording"}],
+              {"GET /api/bd/interactions/5/recording": {"status": 200, "text": "AUDIO", "type": "audio/webm"},
+               "GET /api/bd/interactions/6/recording": {"status": 404, "body": {
+                   "ok": False, "error": "not_found", "message": "That call has no recording."}}})
+    assert out["calls"][0] == {"ok": {"blob": {"type": "audio/webm", "text": "AUDIO"}}}
+    assert out["calls"][1]["error"]["message"] == "That call has no recording."
+    assert out["calls"][1]["error"]["status"] == 404
+    assert out["fetches"][0]["headers"]["Authorization"] == "Bearer tok-123"
+
+
 @pytest.mark.parametrize("path", ["/api/me", "/api/bd", "/api/bdx/me", "/bd/index.html", "api/bd/me",
                                   "https://example.com/api/bd/me", "//example.com/api/bd/me",
                                   "/api/bd/../me", "/api/bd/./me", "/api/bd/me\\x", "/api/drafts",

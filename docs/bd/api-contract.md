@@ -1968,7 +1968,8 @@ call is filed on the contact as a Recorded call. The audio is kept on the tool's
 The body is the audio itself, `Content-Type` `audio/webm`, `audio/ogg` or `audio/mp4` (codecs
 allowed, e.g. `audio/webm;codecs=opus`); the query carries `recording_id` (the page's own id for this
 recording, 1 to 64 letters, digits, `-` or `_`), `duration_s` (the call's length in whole seconds, at
-most a day) and `started_at` (ISO 8601, at most 5 minutes ahead of the CRM's clock). In this order,
+most a day) and `started_at` (ISO 8601; a computer whose clock runs more than 5 minutes ahead of the
+CRM's is never refused: its call is dated the CRM's now less its length). In this order,
 before a byte of the body is read: a role that may not record is 403 (an assistant, a manager); a bad
 field is 400 with `fields`; any other format is 415 `"That recording's format can't be saved. Record
 it in Chrome, Edge, Firefox or Safari."`; a `Content-Length` over **24 MB** is 413 `"That recording is

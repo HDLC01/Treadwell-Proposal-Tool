@@ -96,6 +96,9 @@
   /* The recorder chip's help (#852), dropping from the top bar: over the bell panel (10000), under an
      open sheet's scrim (10010), so a sheet still covers it. */
   --bd-z-pop: 10002;
+  /* Record a Call's bar (#884), along the top of the window while a call is recorded: over the tool's
+     top bar and the recorder chip's help, under an open sheet's scrim (its leave dialog covers it). */
+  --bd-z-recbar: 10005;
 
   --bd-gutter: 28px;
   /* The side column beside a page's main one (This Week's tray, a contact's side cards): 320px up to a
@@ -619,6 +622,35 @@
 .bd-app .bd-star.is-on { color: var(--bd-warn); }
 .bd-app .bd-star.is-on .tw-ico { fill: currentColor; }
 .bd-app .bd-star.is-static { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; }
+
+/* Record a Call's bar (#884, bd-record.js): fixed along the top of the window while a call is recorded
+   ("Recording Dana Whitlow · 03:12 · Stop Recording"), while it is saved, and after a failed upload
+   ("... Upload failed · Try again"). It is appended to <body>, outside <main>, so it sets its own box
+   sizing. White on signal-red is 5.9:1; on oxblood (saving, failed) 8.9:1. */
+.bd-app .bd-recbar {
+  position: fixed; top: 0; left: 0; right: 0; z-index: var(--bd-z-recbar); box-sizing: border-box;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 12px;
+  min-height: 52px; padding: 6px 16px; background: var(--bd-red); color: var(--bd-white);
+  font: 500 15px/1.35 var(--bd-font); font-variant-numeric: tabular-nums; box-shadow: var(--bd-shadow-menu);
+}
+.bd-app .bd-recbar.is-saving, .bd-app .bd-recbar.is-failed { background: var(--bd-red-hover); }
+.bd-app .bd-recbar *, .bd-app .bd-recbar *::before, .bd-app .bd-recbar *::after { box-sizing: border-box; }
+.bd-app .bd-recbar-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--bd-white);
+  animation: bd-recbar-pulse 1.4s ease-in-out infinite; }
+@keyframes bd-recbar-pulse { 50% { opacity: .35; } }
+.bd-app .bd-recbar-text { min-width: 0; text-align: center; overflow-wrap: anywhere; }
+.bd-app .bd-recbar-text strong { font-weight: 700; }
+.bd-app .bd-recbar-time { font-weight: 700; }
+.bd-app .bd-recbar-btn {
+  flex: none; min-height: 36px; padding: 0 16px; border: 0; border-radius: var(--bd-r-pill); cursor: pointer;
+  background: var(--bd-white); color: var(--bd-red-hover); font: 700 14px/1 var(--bd-font);
+}
+.bd-app .bd-recbar-btn:hover { background: var(--bd-danger-bg); }
+.bd-app .bd-recbar-btn:focus-visible { outline: 2px solid var(--bd-white); outline-offset: 2px; }
+@media (max-width: 767px) {
+  .bd-app .bd-recbar { font-size: 14px; padding: 6px 12px; }
+  .bd-app .bd-recbar-btn { min-height: 40px; }
+}
 /* == end: components == */
 
 /* == page: week == */
@@ -1457,6 +1489,14 @@
 }
 /* The account's star (#860), right after the company's name in the header line. */
 .bd-app .cd-sub .bd-star { vertical-align: middle; margin-left: 4px; }
+/* Record a Call (#884): the header's button, its microphone in the one red; Play under a recorded call
+   and its player. */
+.bd-app .cd-record { padding: 0 14px; }
+.bd-app .cd-record .tw-ico { color: var(--bd-red); }
+.bd-app .cd-record:disabled .tw-ico { color: inherit; }
+.bd-app .cd-tl-links .cd-tl-play { display: inline-flex; align-items: center; gap: 4px; }
+.bd-app .cd-tl-audio { margin-top: 8px; }
+.bd-app .cd-tl-audio audio { display: block; width: 100%; max-width: 420px; height: 40px; }
 /* == end: contact == */
 
 /* == page: mgmt == */
@@ -1707,6 +1747,6 @@
   .bd-app :where(main, .scrim, .sheet, .dialog, .menu, #bd-toasts) *,
   .bd-app :where(main, .scrim, .sheet, .dialog, .menu, #bd-toasts) *::before,
   .bd-app :where(main, .scrim, .sheet, .dialog, .menu, #bd-toasts) *::after { transition: none !important; scroll-behavior: auto !important; }
-  .bd-app .skeleton { animation: none; }
+  .bd-app .skeleton, .bd-app .bd-recbar-dot { animation: none; }
   .bd-app .spinner, .bd-app .btn.is-busy::after, .bd-app .choice-tile.is-busy .choice-ico::after { animation-duration: 1.6s; }
 }

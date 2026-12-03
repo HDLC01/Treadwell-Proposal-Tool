@@ -37,11 +37,10 @@ CALLER = auth.require_role("salesperson")
 
 NO_CONTACT = "That contact does not exist."
 EARLIEST_YEAR = 1990
-CLOCK_AHEAD = dt.timedelta(minutes=5)     # a computer's clock this far ahead is let through
+CLOCK_AHEAD = dt.timedelta(minutes=5)     # a computer's clock this far ahead is taken as it is
 ID_HINT = "Send the recording's id: 1 to 64 letters, digits, - or _."
 SECONDS_HINT = "Use a whole number of seconds, at most a day."
 WHEN_HINT = "Use a date and time (ISO 8601)."
-IN_THE_FUTURE = "That time is in the future. Check the computer's clock."
 
 
 def _too_big() -> errors.ApiError:
@@ -52,7 +51,10 @@ def _bad_format() -> errors.ApiError:
     return errors.ApiError(415, rec.BAD_FORMAT, code="bad_request")
 
 
-def _started_at(value, fields):
+def _started_at(value, seconds, fields):
+    """When the call began. A computer's clock may run ahead: up to CLOCK_AHEAD the time is kept as
+    sent; further ahead it is taken as the CRM's now less the call's length, never refused, because
+    a refused upload could not be sent again any better and the call would be lost."""
     if not value or not value.strip():
         fields["started_at"] = WHEN_HINT
         return None
@@ -63,9 +65,9 @@ def _started_at(value, fields):
     except (ValueError, TypeError, OverflowError):
         fields["started_at"] = WHEN_HINT
         return None
-    if at > bizdate.now_central() + CLOCK_AHEAD:
-        fields["started_at"] = IN_THE_FUTURE
-        return None
+    now = bizdate.now_central()
+    if at > now + CLOCK_AHEAD:
+        return now.replace(microsecond=0) - dt.timedelta(seconds=seconds or 0)
     return at
 
 
@@ -82,7 +84,7 @@ def recording_target(request: Request, contact_id: str = Path(alias="id"), me: d
     seconds = int(raw) if raw.isascii() and raw.isdigit() else None
     if seconds is None or seconds > rec.LONGEST_CALL_S:
         fields["duration_s"] = SECONDS_HINT
-    started = _started_at(q.get("started_at"), fields)
+    started = _started_at(q.get("started_at"), seconds, fields)
     if fields:
         raise errors.bad_request("Some fields need fixing.", fields)
     fmt = rec.format_of(request.headers.get("content-type"))

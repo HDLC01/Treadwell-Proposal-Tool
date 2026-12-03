@@ -304,10 +304,15 @@ def test_bad_fields_are_400_and_nothing_is_saved(bd_seeded, bd_as_user, bd_db, r
     assert files(rec_dir) == [] and count(bd_db, "bd.interactions where provider = 'record-a-call'") == 0
 
 
-def test_a_call_that_starts_in_the_future_is_refused(bd_seeded, bd_as_user, rec_dir):
-    got = envelope(send(bd_as_user(AVERY), upload_path(DANA, started_at=at(3600))), 400, "bad_request")
-    assert got["fields"] == {"started_at": "That time is in the future. Check the computer's clock."}
-    ok(send(bd_as_user(AVERY), upload_path(DANA, "rec-clock", started_at=at(120))))   # a minute or two ahead is fine
+def test_a_computer_clock_ahead_never_loses_the_call(bd_seeded, bd_as_user, monkeypatch):
+    """The audio is the point: a computer whose clock runs ahead still saves its call. A start up to 5
+    minutes ahead is kept as sent; one further ahead is taken as the CRM's now less the call's length."""
+    monkeypatch.setenv("BD_NOW", "2026-11-04T10:00:00-06:00")
+    avery = bd_as_user(AVERY)
+    i = ok(send(avery, upload_path(DANA, "rec-ahead", 192, "2026-11-04T11:00:00-06:00")))["interaction"]
+    assert i["occurred_at"] == "2026-11-04T09:56:48-06:00"                 # 10:00:00 less 3 min 12 s
+    i = ok(send(avery, upload_path(DANA, "rec-close", 192, "2026-11-04T10:04:00-06:00")))["interaction"]
+    assert i["occurred_at"] == "2026-11-04T10:04:00-06:00"
 
 
 # ── sent twice ───────────────────────────────────────────────────────────────────────────────────
