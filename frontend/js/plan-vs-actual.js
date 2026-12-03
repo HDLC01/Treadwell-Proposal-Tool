@@ -281,7 +281,7 @@
     const bc = P.budgetCells(p);
     const file = bc.shown ? P.budgetFile(p) : "";
     const figures = !bc.shown ? "" : "<small>of " + esc(bc.budgeted) + " budgeted</small>"
-      + (file ? '<small class="file" title="' + esc("In Dropbox: " + file) + '">' + esc(file)
+      + (file ? '<small class="file" title="' + esc(P.dropboxFileLabel(file)) + '">' + esc(file)
         + "</small>" : "")
       + (bc.projection
         ? '<small class="ou' + (bc.over ? " over" : "") + '">' + esc(bc.over_under) + "</small>" : "")
@@ -827,7 +827,7 @@
   function estimateHtml(e, choose) {
     return '<li><span class="pd-est-name">' + esc(e.name) + "</span>"
       + (e.job_number ? '<span class="jn">' + esc(e.job_number) + "</span>" : "")
-      + (e.file ? '<span class="pd-est-file">In Dropbox: ' + esc(e.file) + "</span>" : "")
+      + (e.file_label ? '<span class="pd-est-file">' + esc(e.file_label) + "</span>" : "")
       + '<span class="pd-est-hours">' + esc(e.hours) + "</span>"
       + (choose ? '<button type="button" class="btn" data-est-use="' + esc(e.id) + '">'
         + "Use this estimate</button>" : "") + "</li>";

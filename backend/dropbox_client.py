@@ -70,6 +70,22 @@ _NOT_DESTINATIONS = {"$$ bid template"}
 _HIDDEN_OWNERS = {"liz", "troy"}
 
 
+# ── the Estimating tree's shape, one copy for every reader of it ──────────────
+# To Dropbox's pickers (below) and Project Analytics' Budgeted hours (pva_dropbox.py, #879) walk
+# the same tree; these say what each level holds, so the two never drift apart.
+def is_estimating_category(name: str) -> bool:
+    """A category folder directly under Estimating ("$Gyp Estimates"), never "$$ Bid Template"
+    (the template every project folder is copied from)."""
+    return (name or "").startswith("$") and (name or "").strip().lower() not in _NOT_DESTINATIONS
+
+
+def is_owner_folder(name: str) -> bool:
+    """A person's folder inside a category ("*Kyle", "*RJ"), which holds that person's project
+    folders. Its "_Kyle" twin (Dropbox's Windows-sync rename: '*' is illegal in a Windows file
+    name) is not one, and is never descended into."""
+    return (name or "").startswith("*")
+
+
 def _slug(name: str) -> str:
     """'*Kyle' -> 'kyle', '$Gyp Estimates' -> 'gyp_estimates'. The value the UI
     posts back."""
@@ -129,7 +145,7 @@ def list_estimating_folders() -> dict[str, Any]:
 
     destinations = []
     for n in sorted(_subfolders(ESTIMATING_ROOT)):
-        if not n.startswith("$") or n.strip().lower() in _NOT_DESTINATIONS:
+        if not is_estimating_category(n):
             continue
         path = f"{ESTIMATING_ROOT}/{n}"
         # Keep the legacy key where one exists — /api/to-dropbox resolves paths by
@@ -141,7 +157,7 @@ def list_estimating_folders() -> dict[str, Any]:
     if commercial:
         owners = [{"key": _slug(n), "label": n.lstrip("*").strip(), "folder": n}
                   for n in sorted(_subfolders(commercial["path"]))
-                  if n.startswith("*") and _slug(n) not in _HIDDEN_OWNERS]
+                  if is_owner_folder(n) and _slug(n) not in _HIDDEN_OWNERS]
     data = {"destinations": destinations, "commercial_key": commercial["key"] if commercial else None,
             "owners": owners}
     _FOLDER_CACHE.update(at=now, data=data)
@@ -229,7 +245,7 @@ def list_project_folders(base_path: str, *,
     folders: list[dict] = []
     for name in _child_folders(base):
         folders.append({"name": name, "path": f"{base}/{name}", "parent": ""})
-        if include_owner_subfolders and name.startswith("*"):
+        if include_owner_subfolders and is_owner_folder(name):
             owner_path = f"{base}/{name}"
             try:
                 for child in _child_folders(owner_path):
@@ -323,6 +339,12 @@ def _non_project_rank(name: str) -> int:
     return 1 if _NON_PROJECT_WORDS.search(folder_match_key(raw)) else 0
 
 
+def is_project_folder(name: str) -> bool:
+    """Whether a folder beside the project folders is one: not "$Archive", a person's folder or
+    its "_" twin, nor "Not Bidding" and the like."""
+    return _non_project_rank(name) == 0
+
+
 def _match_score(project_key: str, folder_key: str) -> float:
     """0..1, higher = likelier the same job. Three signals, because no one of
     them is enough on the team's real names:
@@ -399,6 +421,17 @@ def _is_configured() -> bool:
         and os.environ.get("DROPBOX_APP_SECRET")
         and os.environ.get("DROPBOX_REFRESH_TOKEN")
     )
+
+
+def is_configured() -> bool:
+    """Whether Dropbox is set up (_is_configured), for callers outside this module."""
+    return _is_configured()
+
+
+def build_client():
+    """The SDK client (_build_client), for callers outside this module. Project Analytics wraps it
+    in a read-only surface (pva_dropbox.ReadOnlyDropbox) before any call."""
+    return _build_client()
 
 
 def _build_client():

@@ -625,13 +625,23 @@
     return typeof n === "number" && isFinite(n) ? numLabel(n) + " man-hours" : "No man-hours";
   }
 
+  /** Where a Dropbox estimate workbook is, as the page says it: "In Dropbox: <file name>" (#879);
+   *  "" for no file. */
+  function dropboxFileLabel(file) {
+    var f = String(file || "").trim();
+    return f ? "In Dropbox: " + f : "";
+  }
+
   /** One estimate as the job detail and the picker list it: its name, Job number and man-hours,
-   *  and, for an estimate workbook in Dropbox (#879), its `file` name. */
+   *  and, for an estimate workbook in Dropbox (#879), its `file` name and `file_label`. */
   function estimateLine(e) {
     var q = e && typeof e === "object" ? e : {};
     var out = { id: String(q.id || ""), name: String(q.name || "").trim() || "Untitled estimate",
       job_number: String(q.job_number || "").trim(), hours: manHoursLabel(q.man_hours) };
-    if (q.file) out.file = String(q.file).trim();
+    if (q.file) {
+      out.file = String(q.file).trim();
+      out.file_label = dropboxFileLabel(out.file);
+    }
     return out;
   }
 
@@ -1407,7 +1417,7 @@
     pairBar: pairBar, hoursBar: hoursBar, budgetCells: budgetCells,
     EST: EST, EST_HOW: EST_HOW, EST_REASON: EST_REASON, budgetNote: budgetNote,
     estimateBox: estimateBox, estimateLine: estimateLine, manHoursLabel: manHoursLabel,
-    budgetFile: budgetFile,
+    budgetFile: budgetFile, dropboxFileLabel: dropboxFileLabel,
     statusChips: statusChips, notLinkedNote: notLinkedNote, asOfText: asOfText,
     rakenMessage: rakenMessage, rakenOnlyName: rakenOnlyName,
     detailPairs: detailPairs, dayChart: dayChart, rowForEvent: rowForEvent, pvaLookup: pvaLookup,

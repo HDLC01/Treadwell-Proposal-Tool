@@ -1105,7 +1105,7 @@ def api_project_analytics_estimates(request: Request, name: str = "", q: str = "
                                     work_type: str = "") -> Dict[str, Any]:
     _require_admin(request)
     try:
-        return {"ok": True, "estimates": pva_budget.picker(name, q, work_type[:40])}
+        return {"ok": True, "estimates": pva_budget.picker(name, q, work_type)}
     except pva_budget.BudgetError as exc:
         raise HTTPException(exc.status, exc.message)
 

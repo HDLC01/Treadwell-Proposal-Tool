@@ -11,36 +11,41 @@ method. Staging's To Dropbox writes into Kyle's real folders; this never writes 
 
 NEVER IN THE WAY. A GET of the page never waits for Dropbox: View answers only from memory, and what
 it does not know yet it asks for (View.wanted, View.want_tree), which one background thread reads
-(_run) while the page answers "No estimate found". The thread then re-runs the rules on the new tree
-(the `rematch` the last list left), so one GET and the read after it are enough. Any Dropbox failure
-is logged by exception class only and leaves the job's budget at "No estimate found"; the estimates
-in the tool are untouched by it.
+(_run) while the page answers "No estimate found". After each read the thread re-runs the rules on
+what is now known (the `rematch` the last list left) and reads what they ask for next, never the
+same thing twice in one run, so one GET and the read after it are enough. Any Dropbox failure is
+logged by exception class only and leaves the job's budget at "No estimate found"; the estimates in
+the tool are untouched by it.
 
 KEPT CHEAP (the box is 1 vCPU / 1.9 GB):
   * THE TREE, the Estimating folder's project folders, is listed level by level (about ten listings:
     the categories, their project folders and the people's "*" folders inside them), never
-    recursively, and kept for TREE_TTL_S. A project folder is a child of a "$" category, or of a
-    "*" person's folder inside one ("*Kyle", "*RJ"). Never read: "$$ Bid Template" (the template
-    every project folder is copied from), the "_" twins of the "*" folders (Dropbox's Windows-sync
-    copies), and folders that are not a project (an archive, "Not Bidding": dropbox_client's rule).
+    recursively, and kept for TREE_TTL_S. Which folder is which is dropbox_client's rule
+    (is_estimating_category, is_owner_folder, is_project_folder), the one To Dropbox's picker uses.
+    Each new tree gets a new `version`, so pva_budget scores the folders against a job's name once
+    per tree.
   * A FOLDER's files are listed (recursively, inside that one project folder) only when a job wants
     it, and kept for FOLDER_TTL_S.
   * A WORKBOOK is downloaded only when the newer ones in its folder did not give the job's figure,
     at most MAX_WORKBOOKS a folder and never above MAX_WORKBOOK_BYTES, and read once per revision:
     the figures of every Work type are kept (by path and rev, at most READS_KEPT), never the bytes.
-  * After a failure, the same read waits FAIL_BACKOFF_S before it is tried again.
+  * After a failure, the same read waits FAIL_BACKOFF_S before it is tried again; when Dropbox
+    cannot be reached at all (the client is not made: a token that will not refresh), nothing is
+    tried for FAIL_BACKOFF_S.
 
-THE WORKBOOK. An estimate workbook is a .xlsx or .xlsm whose name says "estimate" (so never a
-proposal, a takeoff or Excel's "~$" lock file). The NEWEST is the one last saved by whoever edited it
+THE WORKBOOK. An estimate workbook is a .xlsx or .xlsm whose name says "estimate", never a proposal,
+a takeoff, Excel's "~$" lock file, a copy ("(1)", "- Copy", Dropbox's "conflicted copy") or the
+blank template the folder was copied from ("$ estimate sheet - 5.7.xlsx": a version for a name, and
+the template's own sample figures inside). The NEWEST is the one last saved by whoever edited it
 (Dropbox's client_modified, then server_modified, then the name). Read with openpyxl read-only and
 data_only: the figure Excel saved, never a formula. The man-hours are the "Man Hour Budget (Raken)"
-cell of the job's Work type's sheet (WORK_TYPE_SHEETS, the cells estimate-review.js's TOTAL_CELLS
-reads in the tool: Epoxy F73, Polish F67, Seal F67, Gyp G72), its label in the cell to its right.
-When the label is not beside that cell (an older layout), the cell left of the first "Man Hour
-Budget" label on the sheet is read instead. Gyp has five sheets of one layout, of which an estimate
-fills one: the first, in the workbook's order, whose figure is above zero. A workbook without the
-sheet, without the cell, or with no number above zero in it, is skipped with a plain sentence
-(SKIP_SENTENCES), and the next newest is read.
+cell of the job's Work type's sheet (WORK_TYPE_SHEETS: the man_hours cells of estimate-review.js's
+TOTAL_CELLS, Epoxy F73, Polish F67, Seal F67, Gyp G72; tests/test_pva_dropbox.py holds the two
+together), its label in the cell to its right. When the label is not beside that cell (an older
+layout), the cell left of the first "Man Hour Budget" label on the sheet is read instead. Gyp has
+five sheets of one layout, of which an estimate fills one: the first, in the workbook's order, whose
+figure is above zero. A workbook without the sheet, without the cell, or with no number above zero
+in it, is skipped with a plain sentence (SKIP_SENTENCES), and the next newest is read.
 
 LOGS carry counts and exception class names only: never a folder, a file name, a name or a figure.
 """
@@ -49,15 +54,17 @@ from __future__ import annotations
 import collections
 import datetime as _dt
 import io
+import itertools
 import logging
 import re
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
+
+import dropbox_client
 
 log = logging.getLogger("treadwell.pva_dropbox")
 
-ESTIMATING_ROOT = "/2023 Treadwell Team Folder/Estimating"
 TREE_TTL_S = 1800.0
 FOLDER_TTL_S = 1800.0
 FAIL_BACKOFF_S = 300.0
@@ -68,12 +75,25 @@ MAX_PAGES = 50
 SCAN_ROWS = 200
 SCAN_COLS = 12
 
-# A Work type -> (its sheets: exact titles, or a title prefix ending in "*"), the man-hours cell.
-WORK_TYPE_SHEETS: Dict[str, Tuple[Tuple[str, ...], str]] = {
-    "Epoxy": (("Epoxy",), "F73"),
-    "Polish": (("Polish",), "F67"),
-    "Seal": (("Seal",), "F67"),
-    "Gyp": (("Gyp*",), "G72"),
+
+class WorkTypeSheet(NamedTuple):
+    """Where a Work type's man-hours are: the sheet titled `title` (or, with `variants`, every
+    sheet whose title starts with it: Gyp's five), at `cell`."""
+    title: str
+    cell: str
+    variants: bool = False
+
+    def holds(self, sheet_title: str) -> bool:
+        if self.variants:
+            return sheet_title.lower().startswith(self.title.lower())
+        return sheet_title == self.title
+
+
+WORK_TYPE_SHEETS: Dict[str, WorkTypeSheet] = {
+    "Epoxy": WorkTypeSheet("Epoxy", "F73"),
+    "Polish": WorkTypeSheet("Polish", "F67"),
+    "Seal": WorkTypeSheet("Seal", "F67"),
+    "Gyp": WorkTypeSheet("Gyp", "G72", variants=True),
 }
 _WORK_TYPE_ALIASES = {"epoxy": "Epoxy", "polish": "Polish", "seal": "Seal", "sealer": "Seal",
                       "gyp": "Gyp"}
@@ -98,7 +118,27 @@ SKIP_SENTENCES = {
 NO_WORKBOOK_SENTENCE = "No estimate workbook in the Dropbox folder “{folder}”."
 NO_WORK_TYPE_SENTENCE = "The job has no Work type, so the sheet to read is not known."
 
+# What View.look says of a folder, for a job of one Work type.
+LOOK_FOUND = "found"              # the newest workbook with a figure
+LOOK_SKIPPED = "skipped"          # workbooks, none with a figure
+LOOK_NO_WORKBOOK = "no_workbook"  # no estimate workbook in it
+LOOK_NO_WORK_TYPE = "no_work_type"  # the job has no Work type, so nothing is read
+LOOK_UNKNOWN = "unknown"          # not read yet (and now wanted)
+GIVES_NO_FIGURE = (LOOK_SKIPPED, LOOK_NO_WORKBOOK, LOOK_NO_WORK_TYPE)
+
 ID_PREFIX = "dropbox:"
+
+
+class Want(NamedTuple):
+    """A read the rules asked for: a project folder, for a job of a Work type (None: its files
+    only)."""
+    folder_id: str
+    work_type: Optional[str]
+
+
+def _read_key(f: Dict[str, Any]) -> Tuple[str, str]:
+    """A workbook's figures are kept by its path and revision: a new save is a new read."""
+    return (f["path_lower"], f["rev"])
 
 
 # ─── the one way to Dropbox: read only ────────────────────────────────────────
@@ -149,28 +189,32 @@ class ReadOnlyDropbox:
 
 def configured() -> bool:
     """Whether Dropbox is set up. Tests replace this (and make_client)."""
-    import dropbox_client
-    return dropbox_client._is_configured()
+    return dropbox_client.is_configured()
 
 
 def make_client() -> Any:
     """The Dropbox SDK client, or None when Dropbox is not set up. Tests replace this."""
-    import dropbox_client
     if not configured():
         return None
-    return dropbox_client._build_client()
+    return dropbox_client.build_client()
 
 
-# ─── folder names ─────────────────────────────────────────────────────────────
+# ─── folder and file names ────────────────────────────────────────────────────
 _WORK_TYPE_TAG = re.compile(r"\((?:epoxy|polish|combo|gyp|seal|sealer)\)", re.IGNORECASE)
 _STATUS_MARK = re.compile(r"[\s!]+$")
+# A copy of a workbook: Windows' "- Copy" / "- Copy (2)", a browser's "(1)", Dropbox's
+# "(Pat's conflicted copy 2026-07-03)".
+_COPY = re.compile(r"conflicted copy|[\s_-]copy(?:\s*\(\d+\))?\.xls[xm]$|\s\(\d+\)\.xls[xm]$",
+                   re.IGNORECASE)
+# The blank template a project folder is copied from: a version for a name ("estimate sheet -
+# 5.7.xlsx"), and the template's own sample figures inside, never a job's.
+_TEMPLATE = re.compile(r"estimate sheet\s*-\s*\d+(?:\.\d+)+\s*\.xls[xm]$", re.IGNORECASE)
 
 
 def folder_label(name: str) -> str:
     """A project folder's name as a job's name is compared with it, and as the page shows it: the
     date prefix ("26.06.12 "), a work-type tag ("(Polish)") and the status mark ("!") taken off.
     pva_budget.clean_name does the rest."""
-    import dropbox_client
     s = _STATUS_MARK.sub("", _WORK_TYPE_TAG.sub(" ", dropbox_client.strip_date_prefix(name or "")))
     return " ".join(s.split()) or (name or "").strip()
 
@@ -178,19 +222,16 @@ def folder_label(name: str) -> str:
 def folder_date(name: str) -> str:
     """The folder's date prefix as YYYY-MM-DD, or "": of folders matching a job equally well, the
     latest is suggested."""
-    import dropbox_client
     got = dropbox_client.date_prefix(name or "")
     return got.isoformat() if got else ""
 
 
-def _is_project_folder(name: str) -> bool:
-    import dropbox_client
-    return dropbox_client._non_project_rank(name) == 0
-
-
-def _is_estimate_workbook(name: str) -> bool:
+def is_estimate_workbook(name: str) -> bool:
+    """Whether a file is an estimate workbook a job's man-hours are read from (the module's
+    THE WORKBOOK)."""
     low = (name or "").lower()
-    return (low.endswith((".xlsx", ".xlsm")) and "estimate" in low and not low.startswith("~$"))
+    return (low.endswith((".xlsx", ".xlsm")) and "estimate" in low and not low.startswith("~$")
+            and not _COPY.search(low) and not _TEMPLATE.search(low))
 
 
 def work_type_key(value: Any) -> Optional[str]:
@@ -259,16 +300,15 @@ def read_figures(data: bytes) -> Dict[str, Dict[str, Any]]:
         return _all_skipped(SKIP_UNREADABLE)
     try:
         titles = list(wb.sheetnames)
-        for wt, (names, addr) in WORK_TYPE_SHEETS.items():
-            mine = [t for t in titles if any(
-                t.lower().startswith(n[:-1].lower()) if n.endswith("*") else t == n for n in names)]
+        for wt, where in WORK_TYPE_SHEETS.items():
+            mine = [t for t in titles if where.holds(t)]
             if not mine:
                 out[wt] = {"hours": None, "skip": SKIP_NO_SHEET, "sheet": wt}
                 continue
             first: Optional[Dict[str, Any]] = None
             for title in mine:
                 try:
-                    hours, skip = _sheet_figure(wb[title], addr)
+                    hours, skip = _sheet_figure(wb[title], where.cell)
                 except Exception:  # noqa: BLE001 - one odd sheet is that sheet's skip
                     hours, skip = None, SKIP_UNREADABLE
                 got = {"hours": hours, "skip": skip, "sheet": title}
@@ -288,14 +328,17 @@ def read_figures(data: bytes) -> Dict[str, Dict[str, Any]]:
 # ─── what is kept in memory ───────────────────────────────────────────────────
 _LOCK = threading.Lock()
 _STATE: Dict[str, Any] = {}
+# Every tree read gets a version never given before (a restart included), for pva_budget's scores.
+_TREE_VERSIONS = itertools.count(1)
 
 
 def _fresh_state() -> Dict[str, Any]:
-    return {"tree": None, "tree_at": None, "tree_failed_at": None,
+    return {"tree": None, "tree_at": None, "tree_failed_at": None, "tree_version": 0,
+            "client_failed_at": None,            # Dropbox could not be reached at all
             "listings": {},                      # folder id -> {"at", "files"}
             "listing_failed": {},                # folder id -> when
-            "reads": collections.OrderedDict(),  # (path_lower, rev) -> figures
-            "read_failed": {},                   # (path_lower, rev) -> when
+            "reads": collections.OrderedDict(),  # _read_key -> figures
+            "read_failed": {},                   # _read_key -> when
             "wanted": set(), "want_tree": False, "rematch": None, "thread": None}
 
 
@@ -304,6 +347,10 @@ _STATE.update(_fresh_state())
 
 def _clock() -> float:
     return time.monotonic()
+
+
+def _backing_off(failed_at: Optional[float], now: float) -> bool:
+    return failed_at is not None and now - failed_at < FAIL_BACKOFF_S
 
 
 def _central(value: Any) -> str:
@@ -327,22 +374,28 @@ def _newest_first(files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 class View:
-    """What is known of Dropbox at one moment, for pva_budget's rules. Pure: reading it never calls
-    Dropbox; what it does not know is gathered in `wanted` ((folder id, Work type) pairs) and
-    `want_tree` (the tree is missing or old, and a rule looked at it), for schedule()."""
+    """What is known of Dropbox at one moment, for pva_budget's rules. It never calls Dropbox: it
+    answers from what was read, and notes what it lacks in `wanted` (Want) and `want_tree` (the
+    tree is missing or old, and a rule looked at it), for schedule()."""
 
-    def __init__(self, tree: Optional[List[Dict[str, Any]]], tree_stale: bool,
+    def __init__(self, tree: Optional[List[Dict[str, Any]]], tree_stale: bool, version: int,
                  listings: Dict[str, Any], reads: Dict[Any, Any], now: float):
         self.folders = tree
+        self.version = version
         self.by_id = {f["id"]: f for f in tree or []}
         self._listings, self._reads, self._now = listings, reads, now
-        self.wanted: Set[Tuple[str, Optional[str]]] = set()
+        self.wanted: Set[Want] = set()
         self._stale = tree_stale
         self._used = False
 
     @property
     def want_tree(self) -> bool:
         return self._used and self._stale
+
+    @property
+    def tree_read(self) -> bool:
+        """Whether the project folders have been listed: a folder missing from them is gone."""
+        return self.folders is not None
 
     def project_folders(self) -> List[Dict[str, Any]]:
         """The project folders, [] while the tree is not read: {"id", "name", "path", "label",
@@ -360,38 +413,38 @@ class View:
         return self.by_id.get(s[len(ID_PREFIX):])
 
     def look(self, folder: Dict[str, Any], work_type: Any) -> Dict[str, Any]:
-        """The folder's estimate for a job of `work_type`:
-          {"state": "found", "estimate"}            the newest workbook with a figure;
-          {"state": "skipped", "estimate", "skipped"}  workbooks, none with a figure (the newest);
-          {"state": "no_workbook", "skipped"}       the folder holds no estimate workbook;
-          {"state": "no_work_type", "skipped"}      the job has no Work type, so nothing is read;
-          {"state": "unknown"}                      not read yet (and now wanted)."""
+        """The folder's estimate for a job of `work_type`, {"state": a LOOK_*} with:
+          LOOK_FOUND         "estimate" (the newest workbook with a figure);
+          LOOK_SKIPPED       "estimate" (the newest workbook) and "skipped" (why);
+          LOOK_NO_WORKBOOK   "skipped";
+          LOOK_NO_WORK_TYPE  "skipped";
+          LOOK_UNKNOWN       nothing: not read yet, and now wanted."""
         wt = work_type_key(work_type)
         if wt is None:
-            return {"state": "no_work_type", "skipped": NO_WORK_TYPE_SENTENCE}
+            return {"state": LOOK_NO_WORK_TYPE, "skipped": NO_WORK_TYPE_SENTENCE}
+        want = Want(folder["id"], wt)
         listing = self._listings.get(folder["id"])
         if listing is None:
-            self.wanted.add((folder["id"], wt))
-            return {"state": "unknown"}
+            self.wanted.add(want)
+            return {"state": LOOK_UNKNOWN}
         if self._now - listing["at"] >= FOLDER_TTL_S:
-            self.wanted.add((folder["id"], wt))
+            self.wanted.add(want)
         files = listing["files"]
         if not files:
-            return {"state": "no_workbook",
+            return {"state": LOOK_NO_WORKBOOK,
                     "skipped": NO_WORKBOOK_SENTENCE.format(folder=folder["label"])}
-        newest: Optional[Dict[str, Any]] = None
+        newest: Optional[Tuple[Dict[str, Any], Dict[str, Any]]] = None
         for f in files[:MAX_WORKBOOKS]:
-            figures = self._reads.get((f["path_lower"], f["rev"]))
+            figures = self._reads.get(_read_key(f))
             if figures is None:
-                self.wanted.add((folder["id"], wt))
-                return {"state": "unknown"}
+                self.wanted.add(want)
+                return {"state": LOOK_UNKNOWN}
             got = figures[wt]
             if got["hours"] is not None:
-                return {"state": "found", "estimate": self._estimate(folder, f, got["hours"])}
-            newest = newest or {"file": f, "got": got}
-        assert newest is not None
-        f, got = newest["file"], newest["got"]
-        return {"state": "skipped", "estimate": self._estimate(folder, f, None),
+                return {"state": LOOK_FOUND, "estimate": self._estimate(folder, f, got["hours"])}
+            newest = newest or (f, got)
+        f, got = newest  # files is not empty, so the loop saw at least one
+        return {"state": LOOK_SKIPPED, "estimate": self._estimate(folder, f, None),
                 "skipped": SKIP_SENTENCES[got["skip"]].format(file=f["name"], sheet=got["sheet"])}
 
     def usable(self, folder: Dict[str, Any]) -> bool:
@@ -399,7 +452,7 @@ class View:
         or a pick of it needs."""
         listing = self._listings.get(folder["id"])
         for f in (listing or {}).get("files", [])[:MAX_WORKBOOKS]:
-            figures = self._reads.get((f["path_lower"], f["rev"])) or {}
+            figures = self._reads.get(_read_key(f)) or {}
             if any(g.get("hours") is not None for g in figures.values()):
                 return True
         return False
@@ -420,25 +473,32 @@ def view() -> Optional[View]:
     with _LOCK:
         tree_at = _STATE["tree_at"]
         stale = tree_at is None or now - tree_at >= TREE_TTL_S
-        failed = _STATE["tree_failed_at"]
-        if failed is not None and now - failed < FAIL_BACKOFF_S:
+        if (_backing_off(_STATE["tree_failed_at"], now)
+                or _backing_off(_STATE["client_failed_at"], now)):
             stale = False
-        return View(_STATE["tree"], stale, dict(_STATE["listings"]), dict(_STATE["reads"]), now)
+        return View(_STATE["tree"], stale, _STATE["tree_version"], dict(_STATE["listings"]),
+                    dict(_STATE["reads"]), now)
 
 
-def schedule(v: Optional[View], rematch: Optional[Callable[[View], Set[Any]]] = None) -> None:
+def _worth_reading(wants: Iterable[Want], now: float) -> Set[Want]:
+    """The wants whose folder is not waiting out a failed read. Under _LOCK."""
+    failed = _STATE["listing_failed"]
+    return {w for w in wants if not _backing_off(failed.get(w.folder_id), now)}
+
+
+def schedule(v: Optional[View], rematch: Optional[Callable[[View], Set[Want]]] = None) -> None:
     """Hand what `v` asked for to the background thread (started when none is running). `rematch`
-    re-runs the rules on a newer View and says what that one wants; the thread runs it after a new
-    tree is read."""
+    re-runs the rules on a newer View and says what that one wants; the thread runs it after each
+    read. Nothing is handed over while Dropbox cannot be reached (FAIL_BACKOFF_S)."""
     if v is None:
         return
     with _LOCK:
         if rematch is not None:
             _STATE["rematch"] = rematch
         now = _clock()
-        failed = _STATE["listing_failed"]
-        wanted = {w for w in v.wanted
-                  if failed.get(w[0]) is None or now - failed[w[0]] >= FAIL_BACKOFF_S}
+        if _backing_off(_STATE["client_failed_at"], now):
+            return
+        wanted = _worth_reading(v.wanted, now)
         if not (wanted or v.want_tree):
             return
         _STATE["wanted"] |= wanted
@@ -451,32 +511,46 @@ def schedule(v: Optional[View], rematch: Optional[Callable[[View], Set[Any]]] = 
     t.start()
 
 
+def _client() -> Optional[ReadOnlyDropbox]:
+    """The read-only client, or None (not set up, or not to be made: then nothing is tried again
+    for FAIL_BACKOFF_S)."""
+    try:
+        raw = make_client()
+    except Exception as exc:  # noqa: BLE001 - a token that will not refresh, a network down
+        log.warning("pva dropbox: Dropbox not reached (%s)", type(exc).__name__)
+        with _LOCK:
+            _STATE["client_failed_at"] = _clock()
+            _STATE["wanted"].clear()
+            _STATE["want_tree"] = False
+        return None
+    with _LOCK:
+        _STATE["client_failed_at"] = None
+    return ReadOnlyDropbox(raw) if raw is not None else None
+
+
 def _run() -> None:
     try:
-        client = None
+        client: Optional[ReadOnlyDropbox] = None
+        served: Set[Want] = set()
         while True:
             with _LOCK:
-                want_tree, wanted = _STATE["want_tree"], set(_STATE["wanted"])
+                want_tree, wanted = _STATE["want_tree"], set(_STATE["wanted"]) - served
                 _STATE["want_tree"] = False
                 _STATE["wanted"].clear()
                 rematch = _STATE["rematch"]
             if not want_tree and not wanted:
                 return
             if client is None:
-                raw = make_client()
-                if raw is None:
+                client = _client()
+                if client is None:
                     return
-                client = ReadOnlyDropbox(raw)
-            if want_tree and _read_tree(client) and rematch is not None:
-                v = view()
-                if v is not None:
-                    try:
-                        wanted |= set(rematch(v) or ())
-                    except Exception as exc:  # noqa: BLE001
-                        log.warning("pva dropbox: the rules did not run again (%s)",
-                                    type(exc).__name__)
-            for folder_id, wt in sorted(wanted, key=lambda w: (w[0], w[1] or "")):
-                _serve(client, folder_id, wt)
+            read = bool(want_tree and _read_tree(client))
+            for w in sorted(wanted, key=lambda w: (w.folder_id, w.work_type or "")):
+                _serve(client, w)
+                served.add(w)
+                read = True
+            if read and rematch is not None:
+                _ask_again(rematch, served)
     except Exception as exc:  # noqa: BLE001 - a thread never dies loudly
         log.warning("pva dropbox: the background read stopped (%s)", type(exc).__name__)
     finally:
@@ -485,27 +559,40 @@ def _run() -> None:
                 _STATE["thread"] = None
 
 
+def _ask_again(rematch: Callable[[View], Set[Want]], served: Set[Want]) -> None:
+    """Run the rules again on what is known now, and queue what they ask for that this run has
+    not read yet."""
+    v = view()
+    if v is None:
+        return
+    try:
+        more = set(rematch(v) or ())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("pva dropbox: the rules did not run again (%s)", type(exc).__name__)
+        return
+    with _LOCK:
+        _STATE["wanted"] |= _worth_reading(more - served, _clock())
+
+
 def _read_tree(client: ReadOnlyDropbox) -> bool:
     try:
         folders: List[Dict[str, Any]] = []
-        for cat in client.list_folder(ESTIMATING_ROOT):
-            name = cat["name"]
-            if cat["kind"] != "folder" or not name.startswith("$") or name.startswith("$$"):
+        for cat in client.list_folder(dropbox_client.ESTIMATING_ROOT):
+            if cat["kind"] != "folder" or not dropbox_client.is_estimating_category(cat["name"]):
                 continue
             for child in client.list_folder(cat["path"]):
-                cname = child["name"]
                 if child["kind"] != "folder":
                     continue
-                if cname.startswith("*"):
+                if dropbox_client.is_owner_folder(child["name"]):
                     try:
                         inner = client.list_folder(child["path"])
                     except Exception as exc:  # noqa: BLE001 - one person's folder unreadable
                         log.warning("pva dropbox: a person's folder not listed (%s)",
                                     type(exc).__name__)
                         continue
-                    folders += [_folder(g) for g in inner
-                                if g["kind"] == "folder" and _is_project_folder(g["name"])]
-                elif _is_project_folder(cname):
+                    folders += [_folder(g) for g in inner if g["kind"] == "folder"
+                                and dropbox_client.is_project_folder(g["name"])]
+                elif dropbox_client.is_project_folder(child["name"]):
                     folders.append(_folder(child))
     except Exception as exc:  # noqa: BLE001
         log.warning("pva dropbox: the Estimating folders not listed (%s)", type(exc).__name__)
@@ -514,6 +601,7 @@ def _read_tree(client: ReadOnlyDropbox) -> bool:
         return False
     with _LOCK:
         _STATE["tree"], _STATE["tree_at"], _STATE["tree_failed_at"] = folders, _clock(), None
+        _STATE["tree_version"] = next(_TREE_VERSIONS)
     log.info("pva dropbox: %d project folders listed", len(folders))
     return True
 
@@ -523,55 +611,55 @@ def _folder(e: Dict[str, Any]) -> Dict[str, Any]:
             "date": folder_date(e["name"])}
 
 
-def _serve(client: ReadOnlyDropbox, folder_id: str, wt: Optional[str]) -> None:
-    """Make sure what View.look needs for (folder, Work type) is in memory: the folder's files,
-    then its workbooks newest first until one gives the Work type's figure."""
+def _serve(client: ReadOnlyDropbox, want: Want) -> None:
+    """Make sure what View.look needs for `want` is in memory: the folder's files, then its
+    workbooks newest first until one gives the Work type's figure."""
     now = _clock()
     with _LOCK:
-        folder = next((f for f in _STATE["tree"] or [] if f["id"] == folder_id), None)
-        listing = _STATE["listings"].get(folder_id)
-        failed = _STATE["listing_failed"].get(folder_id)
+        folder = next((f for f in _STATE["tree"] or [] if f["id"] == want.folder_id), None)
+        listing = _STATE["listings"].get(want.folder_id)
+        failed = _STATE["listing_failed"].get(want.folder_id)
     if folder is None:
         return
     if listing is None or now - listing["at"] >= FOLDER_TTL_S:
-        if failed is not None and now - failed < FAIL_BACKOFF_S:
+        if _backing_off(failed, now):
             return
         try:
             entries = client.list_folder(folder["path"], recursive=True)
         except Exception as exc:  # noqa: BLE001
             log.warning("pva dropbox: a project folder not listed (%s)", type(exc).__name__)
             with _LOCK:
-                _STATE["listing_failed"][folder_id] = _clock()
+                _STATE["listing_failed"][want.folder_id] = _clock()
             return
         files = _newest_first([dict(e, modified_central=_central(e.get("modified")))
                                for e in entries
-                               if e["kind"] == "file" and _is_estimate_workbook(e["name"])])
+                               if e["kind"] == "file" and is_estimate_workbook(e["name"])])
         listing = {"at": _clock(), "files": files}
         with _LOCK:
-            _STATE["listings"][folder_id] = listing
-            _STATE["listing_failed"].pop(folder_id, None)
-    if wt is None:
+            _STATE["listings"][want.folder_id] = listing
+            _STATE["listing_failed"].pop(want.folder_id, None)
+    if want.work_type is None:
         return
     for f in listing["files"][:MAX_WORKBOOKS]:
-        key = (f["path_lower"], f["rev"])
+        key = _read_key(f)
         with _LOCK:
             figures = _STATE["reads"].get(key)
             failed = _STATE["read_failed"].get(key)
         if figures is None:
-            if failed is not None and _clock() - failed < FAIL_BACKOFF_S:
+            if _backing_off(failed, _clock()):
                 return
             figures = _read_workbook(client, f)
             if figures is None:
                 with _LOCK:
                     _STATE["read_failed"][key] = _clock()
-                    _STATE["listing_failed"][folder_id] = _clock()
+                    _STATE["listing_failed"][want.folder_id] = _clock()
                 return
             with _LOCK:
                 reads = _STATE["reads"]
                 reads[key] = figures
                 while len(reads) > READS_KEPT:
                     reads.popitem(last=False)
-        if figures[wt]["hours"] is not None:
+        if figures[want.work_type]["hours"] is not None:
             return
 
 
@@ -589,8 +677,9 @@ def _read_workbook(client: ReadOnlyDropbox, f: Dict[str, Any]) -> Optional[Dict[
     return figures
 
 
+# ─── for tests (as pva_budget.reset_for_tests and raken.reset_for_tests) ──────
 def wait_idle(timeout: float = 10.0) -> bool:
-    """For tests: wait until the background thread has nothing left to do. True when it is idle."""
+    """Wait until the background thread has nothing left to do. True when it is idle."""
     end = _clock() + timeout
     while _clock() < end:
         with _LOCK:

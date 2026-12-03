@@ -19,7 +19,12 @@ are wrong:
     restart);
   * an estimate in the tool wins, and then Dropbox is not even read;
   * Dropbox is only ever READ, the page never waits for it, a second look costs no second read,
-    and a Dropbox failure is nothing worse than "No estimate found";
+    and a Dropbox failure is nothing worse than "No estimate found", and is not tried again on
+    every look;
+  * one folder is never two jobs' budget; a folder that gives no figure never hides the next
+    closest; a copy or the blank template is never read; a confirmed folder wins after a restart
+    too, before Dropbox is read again;
+  * forty jobs against eight hundred folders stay quick; the cells read are the estimate page's;
   * no name, figure or file name reaches the log.
 
 "Today" is Wednesday 2026-11-18 (Central). PUBLIC REPO: every job, folder and figure is made up.
@@ -27,8 +32,10 @@ are wrong:
 import datetime as dt
 import io
 import logging
+import re
 import threading
 import time
+from pathlib import Path
 
 import openpyxl
 import pytest
@@ -450,3 +457,167 @@ def test_no_name_figure_or_file_name_reaches_the_log(client, google, dbx, as_adm
     look(client)
     for secret in ("Secret Made-up Hall", "4321", "estimate sheet", "Plans Specs"):
         assert secret not in caplog.text
+
+
+# ── one folder, one job; the closest folder with a figure; copies; a restart; an outage ──────
+TOWER = KYLE + "/26.05.01 Example Tower"
+
+
+def test_two_jobs_whose_names_clean_the_same_never_both_take_one_folder(
+        client, google, dbx, as_admin):  # noqa: F811
+    """Phase 1 and Phase 2 are two jobs (two Job numbers) whose names clean to one: one folder is
+    never the budget of both, so it is a suggestion for each until an admin says whose it is, and
+    then the other is not offered it."""
+    google.events = [mob_for("a", "26.601, Example Tower Phase 1 (3) (Lee)"),
+                     mob_for("b", "26.602, Example Tower Phase 2 (3) (Lee)")]
+    dbx.file(TOWER + "/$ estimate sheet - Example Tower.xlsx", epoxy(200), day(5, 1))
+    rows = by_key(look(client))
+    one, two = rows["job:26.601"]["budget"], rows["job:26.602"]["budget"]
+    for b in (one, two):
+        assert (b["state"], b["budgeted_hours"], (b["suggestion"] or {}).get("man_hours")) == (
+            "suggested", None, 200)
+    r = client.post(LINK, json={"key": "job:26.601", "draft_id": one["suggestion"]["id"]})
+    assert r.status_code == 200, r.text
+    rows = by_key(r.json())
+    assert rows["job:26.601"]["budget"]["budgeted_hours"] == 200
+    two = rows["job:26.602"]["budget"]
+    assert (two["state"], two["reason"], two["suggestion"]) == ("none", "no_estimate", None)
+
+
+@pytest.mark.parametrize("what", ["a proposal only", "no sheet for the job's Work type"])
+def test_a_folder_that_gives_no_figure_never_hides_the_next_closest(client, google, dbx, what):  # noqa: F811
+    """As only estimates with man-hours are matched in the tool: two folders named for the job, the
+    newer of which gives no Epoxy figure, link the other by name."""
+    google.events = [mob_for("h", HALL_JOB)]
+    google.events[0]["colorId"] = "11"
+    if what == "a proposal only":
+        dbx.file(HALL + "/09.01 TREADWELL EPOXY PROPOSAL - New Direct.pdf", b"%PDF", day(9, 2))
+    else:
+        dbx.file(HALL + "/$ estimate sheet - Example Hall.xlsx",
+                 book({"Polish": {"F67": 50, "G67": LABEL}}), day(9, 2))
+    dbx.file(KYLE + "/26.03.02 Example Hall/$ estimate sheet - Example Hall.xlsx", epoxy(300),
+             day(3, 2))
+    b = by_key(look(client))["job:26.530"]["budget"]
+    assert (b["state"], b["how"], b["budgeted_hours"]) == ("found", "name", 300)
+
+
+def test_copies_and_the_blank_template_are_never_read(client, google, dbx):  # noqa: F811
+    """Newer than the job's own workbook: a browser's "(1)", Windows' "- Copy", Dropbox's conflicted
+    copy, a copy in a sub-folder, and the blank template the folder was copied from (whose sample
+    figures are not the job's)."""
+    google.events = [JOB]
+    n = CLINIC + "/Numbers"
+    dbx.file(n + "/$ estimate sheet - Example Clinic.xlsx", epoxy(412), day(6, 20))
+    dbx.file(n + "/$ estimate sheet - Example Clinic (1).xlsx", epoxy(901), day(7, 1))
+    dbx.file(n + "/$ estimate sheet - Example Clinic - Copy.xlsx", epoxy(902), day(7, 2))
+    dbx.file(n + "/$ estimate sheet - Example Clinic (Pat's conflicted copy 2026-07-03).xlsx",
+             epoxy(903), day(7, 3))
+    dbx.file(n + "/Old/$ estimate sheet - Example Clinic - Copy (2).xlsx", epoxy(904), day(7, 4))
+    dbx.file(n + "/$ estimate sheet - 5.7.xlsx", epoxy(120), day(7, 5))
+    b = by_key(look(client))["job:26.501"]["budget"]
+    assert b["budgeted_hours"] == 412
+    assert b["estimates"][0]["file"] == "$ estimate sheet - Example Clinic.xlsx"
+    assert dbx.downloads() == 1
+
+
+def test_a_folder_holding_only_the_blank_template_has_no_estimate(client, google, dbx):  # noqa: F811
+    google.events = [JOB]
+    dbx.file(CLINIC + "/Numbers 8.10.26/$ estimate sheet - 5.7.xlsx", epoxy(120), day(8, 10))
+    b = by_key(look(client))["job:26.501"]["budget"]
+    assert (b["state"], b["budgeted_hours"]) == ("none", None)
+    assert b["skipped"] == "No estimate workbook in the Dropbox folder “Example Clinic, LLC”."
+    assert dbx.downloads() == 0
+
+
+def pick(client, params):  # noqa: F811
+    """The picker, asked again while Dropbox is read for it, until it lists a Dropbox workbook."""
+    for _ in range(4):
+        got = client.get(PICK, params=params).json()["estimates"]
+        if any(e.get("file") for e in got):
+            return [e for e in got if e.get("file")]
+        assert pva_dropbox.wait_idle(10)
+    raise AssertionError("the picker never listed the Dropbox workbook")
+
+
+def test_a_confirmed_dropbox_folder_wins_even_before_dropbox_is_read_after_a_restart(
+        client, google, drafts, dbx, as_admin):  # noqa: F811
+    """The job's name matches an estimate in the tool, but an admin picked a Dropbox workbook: after
+    a restart, until Dropbox is read again, the job has no estimate found (confirmed), never the
+    name match in the tool."""
+    google.events = [mob_for("k", "26.502, Example Depot (2) (Lee)")]
+    drafts.rows = [estimate("d-1", "Example Depot", "", 50)]
+    dbx.file(KYLE + "/26.04.01 Sample Shop/$ estimate sheet - Sample Shop.xlsx", epoxy(30),
+             day(4, 1))
+    assert by_key(look(client))["job:26.502"]["budget"]["budgeted_hours"] == 50
+    shop = pick(client, {"name": "Example Depot", "work_type": "Epoxy", "q": "shop"})[0]
+    assert client.post(LINK, json={"key": "job:26.502", "draft_id": shop["id"]}).status_code == 200
+    pva_budget.reset_for_tests()
+    pva_dropbox.reset_for_tests()
+    b = by_key(get(client))["job:26.502"]["budget"]
+    assert (b["state"], b["how"], b["budgeted_hours"]) == ("none", "confirmed", None)
+    assert pva_dropbox.wait_idle(10)
+    b = by_key(get(client))["job:26.502"]["budget"]
+    assert (b["how"], b["budgeted_hours"]) == ("confirmed", 30)
+
+
+def test_a_dropbox_that_cannot_be_reached_is_not_tried_on_every_look(
+        client, google, dbx, monkeypatch):  # noqa: F811
+    """A token that will not refresh: Dropbox is tried once, then left alone for a while, and the
+    job has no estimate found."""
+    google.events = [JOB]
+    tries = []
+
+    def unreachable():
+        tries.append(1)
+        raise ConnectionError("the token could not be refreshed (made up)")
+
+    monkeypatch.setattr(pva_dropbox, "make_client", unreachable)
+    for _ in range(3):
+        b = by_key(look(client))["job:26.501"]["budget"]
+    assert (b["state"], b["reason"]) == ("none", "no_estimate")
+    assert len(tries) == 1
+
+
+def test_forty_jobs_against_eight_hundred_folders_stay_quick(
+        client, google, dbx, monkeypatch):  # noqa: F811
+    """The box is one slow CPU: a job's name is scored against the folders once per tree read, so
+    once Dropbox is read, a GET of forty jobs with no estimate in the tool, against eight hundred
+    project folders, costs little more than the same GET without Dropbox."""
+    google.events = [mob_for("m%d" % i, "26.%03d, Sample Works %d (3) (Lee)" % (700 + i, i))
+                     for i in range(40)]
+    for i in range(800):
+        dbx.folder(PLANS + "/26.%02d.%02d Made-up Place %d" % (1 + i % 12, 1 + i % 28, i))
+    dbx.PAGE = 1000
+    look(client)
+    started = time.monotonic()
+    get(client)
+    with_dropbox = time.monotonic() - started
+    monkeypatch.setattr(pva_dropbox, "configured", lambda: False)
+    started = time.monotonic()
+    get(client)
+    without = time.monotonic() - started
+    assert with_dropbox < without + 0.5, (with_dropbox, without)
+
+
+def test_the_man_hours_cells_are_the_estimate_pages_own():
+    """estimate-review.js's TOTAL_CELLS names each Work type's Man Hour Budget cell for the tool;
+    a Dropbox workbook is read at the same cells, so a template change cannot move one without
+    the other."""
+    js = (Path(__file__).resolve().parents[2] / "frontend" / "js" / "estimate-review.js").read_text(
+        encoding="utf-8")
+    block = js[js.index("const TOTAL_CELLS"):]
+    block = block[:block.index("\n};")]
+    cells = dict(re.findall(r"(\w+):\s*\{[^}]*man_hours:\s*\"([A-Z]+\d+)\"", block))
+    assert {wt: s.cell for wt, s in pva_dropbox.WORK_TYPE_SHEETS.items()} == {
+        "Epoxy": cells["Epoxy"], "Polish": cells["Polish"], "Seal": cells["Seal"],
+        "Gyp": cells["Gyp"]}
+    assert cells["Epoxy"] == "F73" and cells["Gyp"] == "G72"
+
+
+def test_the_template_has_every_work_types_man_hours_where_they_are_read():
+    """Kyle's estimate sheet (backend/templates) has a Man Hour Budget cell on every Work type's
+    sheet, at the cell read: a figure, or a zero, never "no cell"."""
+    data = (Path(__file__).resolve().parents[1] / "templates" / "estimate_sheet_5.7.xlsx").read_bytes()
+    got = pva_dropbox.read_figures(data)
+    assert {wt: (g["hours"] is not None or g["skip"] == pva_dropbox.SKIP_ZERO)
+            for wt, g in got.items()} == {"Epoxy": True, "Polish": True, "Seal": True, "Gyp": True}
