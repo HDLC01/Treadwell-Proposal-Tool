@@ -2,7 +2,8 @@
 
 Hanz (2026-12-04): "we must also have the star button and delete button on the This Week for the
 contacts and companies". The star came with #861; this is the delete:
-  * A PERSON: the trash icon beside each person on an opened row, the Contacts page's rule (#853): the
+  * A PERSON: the trash icon at the end of each person's line on an opened row, after Call, lined up
+    down the row (Hanz, 2026-12-04: "Far right, by the Call button"), the Contacts page's rule (#853): the
     person's owner or a BD admin. It asks first; Cancel changes nothing; Delete takes them off the row.
     The company stays.
   * AN ACCOUNT: "Delete <account>..." at the bottom of the row's "..." menu, in red, for the account's
@@ -291,6 +292,48 @@ def test_deleting_next_ups_account_brings_the_next_row_up(env, page_as, expect):
     expect(pg.locator("#wk-next .wk-next")).to_have_attribute("data-task", str(DANA))
     assert run_sql(env[1], "select count(*) as n from companies where id = %s", (KAW,)) == [{"n": 0}]
     assert api(pg, "/api/bd/week")["week"]["due_count"] == 0
+
+
+WEEK_TRASH = """(task) => {
+  const box = el => { const r = el.getBoundingClientRect(); return {l: r.left, r: r.right, t: r.top, b: r.bottom}; };
+  const row = document.querySelector('#main [data-task="' + task + '"]');
+  return [...row.querySelectorAll('.wk-person')].map(p => {
+    const q = s => { const e = p.querySelector(s); return e && e.getClientRects().length ? box(e) : null; };
+    return {id: Number(p.dataset.person), del: q('.wk-p-del'), gap: q('.wk-p-del-gap'),
+            call: q('.btn-call') || q('.wk-nophone'), more: q('.wk-p-more')};
+  });
+}"""
+
+
+@pytest.mark.parametrize("width", [1920, 1280, 820, 390, 320])
+def test_the_trash_is_the_last_cell_after_call_lined_up_down_the_row(env, page_as, width):
+    """Avery's Prairie Ridge row: Dana (Blair's now: no trash, an empty cell of the same width), Sue and
+    Wren (Avery's; Wren has no phone, so "No phone" stands where Call does). Both trash icons, and Dana's
+    empty cell, start at the same x, after that line's Call and More; on a phone the trash sits under
+    More at the line's right edge, still right of Call. Measured in one evaluate."""
+    sue = dana_to_blair_and_sue_for_avery(env[1])
+    wren = add_person(env[1], "Wren Dalby", 1, None)
+    _, pg = page_as("/bd/", AVERY, {"width": width, "height": 844})
+    pg.locator("#wk-t-%d" % DANA).click()
+    row(pg, DANA).locator('[data-person="%d"]' % wren).wait_for(timeout=15000)
+    people = {p["id"]: p for p in pg.evaluate(WEEK_TRASH, DANA)}
+    assert set(people) == {DANA_C, sue, wren}, people
+    assert people[DANA_C]["del"] is None and people[sue]["del"] and people[wren]["del"], people
+    xs = {round(people[c]["del"]["l"]) for c in (sue, wren)}
+    if width >= 768:
+        assert people[DANA_C]["gap"], people
+        xs.add(round(people[DANA_C]["gap"]["l"]))
+    assert len(xs) == 1, ("the trash icons line up", people)
+    for p in people.values():
+        cell = p["del"] or p["gap"]
+        if not cell:
+            continue
+        assert cell["l"] >= p["call"]["r"] - 0.5, ("the trash comes after Call", p)
+        if width >= 768:
+            assert cell["l"] >= p["more"]["r"] - 0.5 and cell["t"] < p["more"]["b"] and cell["b"] > p["more"]["t"], p
+        else:
+            assert cell["t"] >= p["more"]["b"] - 1, ("under More on a phone", p)
+    assert sideways(pg) <= 1
 
 
 @pytest.mark.parametrize("width", [1280, 390, 320])

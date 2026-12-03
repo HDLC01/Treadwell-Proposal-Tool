@@ -319,7 +319,7 @@ def test_the_menu_opens_from_the_button_by_keyboard_and_from_a_right_click(page_
 
 # ── delete for good (#853) ────────────────────────────────────────────────────────────────────────
 def trash(pg, cid):
-    return pg.locator('#ct-list .ct-person[data-contact="%d"] .ct-p-who .ct-p-del' % cid)
+    return pg.locator('#ct-list .ct-person[data-contact="%d"] .ct-p-trash .ct-p-del' % cid)
 
 
 @pytest.mark.parametrize("who,shown", [
@@ -329,7 +329,7 @@ def trash(pg, cid):
     (CASEY, []),                      # the assistant: nobody
     (DEVON, []),                      # the manager: nobody, not even Ines, whom he owns
 ], ids=["salesperson", "admin", "super admin", "assistant", "manager"])
-def test_the_trash_icon_sits_beside_the_name_for_the_owner_and_the_admins_only(page_as, expect, who, shown):
+def test_the_trash_icon_is_there_for_the_owner_and_the_admins_only(page_as, expect, who, shown):
     _, pg = page_as("/bd/contacts.html", who)
     acct(pg, 16).locator(".ct-acct-toggle").click()
     expect(acct(pg, 16).locator(".ct-person")).to_have_count(3)
@@ -337,15 +337,58 @@ def test_the_trash_icon_sits_beside_the_name_for_the_owner_and_the_admins_only(p
         if cid in shown:
             expect(trash(pg, cid)).to_have_count(1)
             expect(trash(pg, cid)).to_have_attribute("aria-label", "Delete %s for good" % name)
-            # beside the name: in the name's own cell, just after it, on the same line
-            nb = pg.locator('.ct-person[data-contact="%d"] .ct-p-name' % cid).bounding_box()
-            tb = trash(pg, cid).bounding_box()
-            assert tb["x"] >= nb["x"] + nb["width"] - 1 and tb["y"] < nb["y"] + nb["height"] and \
-                tb["y"] + tb["height"] > nb["y"], (nb, tb)
         else:
             expect(trash(pg, cid)).to_have_count(0)
     if not shown:
         expect(pg.locator(".ct-p-del")).to_have_count(0)
+
+
+# The trash is the row's last column, after Call, the same width on every row, so the icons line up down
+# the list (Hanz, 2026-12-04: "Far right, by the Call button"; it used to follow each name and zigzag).
+# One measurement, in one evaluate: the list redraws once after it loads.
+TRASH_LAYOUT = """() => {
+  const box = el => { const r = el.getBoundingClientRect(); return {l: r.left, r: r.right, t: r.top, b: r.bottom}; };
+  const row = document.querySelector('#ct-list .ct-acct[data-acct="16"]');
+  const head = {};
+  document.querySelectorAll('.ct-colhead > span').forEach(s => { if (s.getClientRects().length) head[s.textContent] = box(s).l; });
+  return {head, name: box(row.querySelector('.ct-acct-name')).l,
+    people: [...row.querySelectorAll('.ct-person')].map(p => {
+      const del = p.querySelector('.ct-p-del');
+      return {id: p.dataset.contact, cell: box(p.querySelector('.ct-p-trash')), del: del && box(del),
+              call: box(p.querySelector('.ct-p-call a.btn-call')), who: box(p.querySelector('.ct-p-who')),
+              status: box(p.querySelector('.ct-p-status')).l, last: box(p.querySelector('.ct-p-last')).l};
+    })};
+}"""
+WIDE_1440 = {"width": 1440, "height": 900}
+
+
+@pytest.mark.parametrize("who", [EMERY, AVERY], ids=["admin", "salesperson"])
+@pytest.mark.parametrize("viewport", [DESKTOP, WIDE_1440, TABLET, PHONE], ids=["1280", "1440", "820", "390"])
+def test_the_trash_is_the_last_column_after_call_lined_up_down_the_list(page_as, viewport, who):
+    """Bluestem (16): Lena, Sam and Ines, names of different lengths. The admin has a trash on every row,
+    Avery on Lena's only (an empty cell of the same width on the others). Every trash, and every trash
+    cell, starts at the same x, right of that row's Call; the people still start under the company's name
+    (and at 1440, Status and Last connection under their headings); nothing scrolls sideways."""
+    _, pg = page_as("/bd/contacts.html?company=16", who, viewport, wait='.ct-acct.is-open[data-acct="16"] .ct-person')
+    got = pg.evaluate(TRASH_LAYOUT)
+    people = got["people"]
+    assert len(people) == 3, people
+    dels = [p for p in people if p["del"]]
+    assert len(dels) == (3 if who == EMERY else 1), dels
+    cells = {round(p["cell"]["l"]) for p in people}
+    assert len(cells) == 1 and {round(p["cell"]["r"] - p["cell"]["l"]) for p in people} == {
+        48 if viewport is PHONE else 36}, people
+    assert {round(p["del"]["l"]) for p in dels} == cells, ("every trash starts at the same x", people)
+    for p in people:
+        assert p["cell"]["l"] >= p["call"]["r"] - 0.5, ("the trash comes after Call", p)
+        assert p["cell"]["l"] >= p["who"]["r"], ("and after the name", p)
+    if viewport is not PHONE and viewport is not TABLET:
+        assert all(abs(p["who"]["l"] - got["name"]) <= 1 for p in people), ("people under the name", got)
+    if viewport is WIDE_1440:
+        for p in people:
+            assert abs(p["status"] - got["head"]["Owner"]) <= 1.5, (p, got["head"])
+            assert abs(p["last"] - got["head"]["Last connection"]) <= 1.5, (p, got["head"])
+    assert sideways(pg) <= 1
 
 
 def test_delete_asks_first_cancel_keeps_them_and_delete_takes_them_off_everywhere(env, page_as, expect):

@@ -78,7 +78,7 @@
  * row and adds none.
  *
  * Delete for good (#904, GLOSSARY.md), the Contacts page's rules on This Week:
- *   - A PERSON: the trash icon beside each person on an opened row (and under Next up's "Also at"), for
+ *   - A PERSON: the trash icon at the end of each person's line, after Call (and under Next up's "Also at"), for
  *     whom BD.mayDeleteContact allows (a BD admin, or the person's owner, WeekRow.people[].owner). It
  *     asks first (BD.confirmDeleteContact); Cancel changes nothing. Delete (DELETE /api/bd/contacts/{id})
  *     takes them off the row at once (and the row, when nobody is left on it), then reads the week again.
@@ -807,16 +807,20 @@
     var sub = [c.title, phoneOf(c)].filter(Boolean).join(" · ");
     // No "Needs confirming" flag (Hanz, 2026-12-02): only "Not the right person", what this week found.
     var flag = p.not_right_person ? BD.pill("warn", "Not the right person") : "";
-    // The trash icon (#904), as on the Contacts page: the person's owner and the BD admins. Its own grid
-    // cell (bd.css .wk-person.has-del): after More on a wide screen, under it on a phone, so the name keeps
-    // its room at 320.
-    var del = S.canAct && mayDeletePerson(p) ? '<button type="button" class="btn btn-icon btn-sm wk-p-del" data-act="delete-person" aria-label="' +
-      esc("Delete " + c.name + " for good") + '" title="Delete for good">' + icon("trash", 16) + "</button>" : "";
+    // The trash icon (#904), as on the Contacts page: the person's owner and the BD admins. The line's last
+    // cell, after Call and More, the same width on every line (an empty one where the viewer may not delete
+    // this person), so the trash icons line up down the row (Hanz, 2026-12-04: "far right, by the Call
+    // button"). On a phone it sits under More instead, at the line's right edge, so the name keeps its
+    // room at 320 (bd.css .wk-person.has-del).
+    var mayDel = S.canAct && mayDeletePerson(p);
+    var del = !S.canAct ? "" : mayDel ? '<button type="button" class="btn btn-icon btn-sm wk-p-del" data-act="delete-person" aria-label="' +
+      esc("Delete " + c.name + " for good") + '" title="Delete for good">' + icon("trash", 16) + "</button>" :
+      '<span class="wk-p-del-gap" aria-hidden="true"></span>';
     var acts = S.canAct ? '<div class="wk-p-acts">' + callBtnHTML(c) + moreBtnHTML("More for " + c.name, "wk-p-more") + "</div>" : "";
     // The person's star (#861) left of their avatar and name, as the company's star sits on the row:
     // a button for who may star them, else a plain star, else a same-width gap so the names line up.
     var star = pStarOf(r, p, "wk-ps-" + r.id + "-" + p.id) || '<span class="wk-pstar-gap" aria-hidden="true"></span>';
-    return '<div class="wk-person' + (del ? " has-del" : "") + '" role="listitem" data-person="' + esc(p.id) + '">' + star + BD.avatarHTML(c.name || "", "sm") +
+    return '<div class="wk-person' + (del ? " has-del" : "") + (del && !mayDel ? " no-del" : "") + '" role="listitem" data-person="' + esc(p.id) + '">' + star + BD.avatarHTML(c.name || "", "sm") +
       '<div class="wk-p-who">' + (href ? '<a class="wk-p-name" href="' + esc(href) + '">' + esc(c.name) + "</a>" :
         '<span class="wk-p-name">' + esc(c.name) + "</span>") +
       (sub ? '<span class="wk-p-sub">' + esc(sub) + "</span>" : "") + "</div>" +
