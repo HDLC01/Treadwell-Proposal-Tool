@@ -607,7 +607,7 @@
       over: false, note: budgetNote(p), change: b.state === EST.found && b.how === EST_HOW.name,
       // The list says nothing under Projected total hours when no estimate was found (Hanz,
       // 2026-12-04): the job detail still says so. A note with something to act on stays.
-      quiet: b.state === EST.none && b.reason !== EST_REASON.no_man_hours,
+      quiet: b.state === EST.none && !b.looking && b.reason !== EST_REASON.no_man_hours,
       bar: null };
     var proj = r.state === RAKEN.linked && typeof r.projected_total_hours === "number"
       && isFinite(r.projected_total_hours) ? r.projected_total_hours : null;
