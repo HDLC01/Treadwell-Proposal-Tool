@@ -591,13 +591,14 @@ def test_move_back_to_bd_says_which_follow_up_came_off_and_undo_puts_it_back(pag
 
 
 def test_the_whole_move_works_from_the_keyboard(page_as, expect):
-    """Tab to the row's "..." button (past its star, #860), Enter opens the menu on its item, Enter asks,
-    Escape cancels and puts focus back on the row's button; then Space, Enter and Enter make the move."""
+    """Tab from the row's star (#860, at the row's left) past the row to its "..." button, Enter opens the
+    menu on its item, Enter asks, Escape cancels and puts focus back on the row's button; then Space,
+    Enter and Enter make the move."""
     p, pg = page_as("/bd/contacts.html", EMERY)
     more = acct(pg, 14).locator("[data-more]")
-    acct(pg, 14).locator(".ct-acct-toggle").focus()
+    acct(pg, 14).locator('[data-act="star"]').focus()
     pg.keyboard.press("Tab")
-    expect(acct(pg, 14).locator('[data-act="star"]')).to_be_focused()
+    expect(acct(pg, 14).locator(".ct-acct-toggle")).to_be_focused()
     pg.keyboard.press("Tab")
     expect(more).to_be_focused()
     pg.keyboard.press("Enter")
@@ -1535,3 +1536,33 @@ def test_the_star_follows_the_accounts_owner_and_whoever_holds_it(env, page_as, 
     expect(star_of(blair, 16)).to_have_count(0)
     expect(blair.locator("#ct-a-bd-16")).to_be_focused()     # the button went away: focus goes to its row
     assert run_sql(env[1], "select starred_by from companies where id = 16")[0]["starred_by"] is None
+
+
+# ── the star heads the row; icon buttons are square (Hanz, 2026-12-04) ─────────────────────────────
+ROW_LAYOUT = """() => {
+  const row = document.querySelector('#ct-list .ct-acct[data-acct="16"]');
+  const box = el => el.getBoundingClientRect();
+  const glyph = sel => [...document.querySelectorAll(sel)].map(b => {
+    const r = box(b.querySelector('svg')); return [Math.round(r.width), Math.round(r.height)]; });
+  return {star: box(row.querySelector('[data-act="star"]')).right, icon: box(row.querySelector('.ct-acct-toggle')).left,
+          name: Math.round(box(row.querySelector('.ct-acct-name')).left),
+          person: Math.round(box(row.querySelector('.ct-person .ct-p-who')).left),
+          heading: Math.round(box(document.querySelector('.ct-colhead span:nth-child(2)')).left),
+          glyphs: glyph('#ct-list .bd-star, #ct-list .ct-p-del, #ct-list .ct-more')};
+}"""
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_the_star_is_left_of_the_name_and_icon_buttons_draw_their_icons_full_size(page_as, viewport):
+    """The star sits at the row's left, before the company's icon and name; the Account heading and an
+    open account's people still line up with the name; the star, the trash and the "..." icons are drawn
+    18 x 18 (a small icon button once squeezed them to 10px wide)."""
+    _, pg = page_as("/bd/contacts.html", EMERY, viewport)
+    acct(pg, 16).locator(".ct-acct-toggle").click()
+    acct(pg, 16).locator(".ct-person").first.wait_for(timeout=15000)
+    got = pg.evaluate(ROW_LAYOUT)
+    assert got["star"] <= got["icon"], "the star comes before the company's icon and name"
+    if viewport is DESKTOP:
+        assert got["heading"] == got["name"] == got["person"], "the Account heading, the name and the people line up"
+    assert got["glyphs"] and set(map(tuple, got["glyphs"])) == {(18, 18)}, got["glyphs"]
+    assert sideways(pg) <= 1

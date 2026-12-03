@@ -1,7 +1,11 @@
 /* The BD CRM's one door to its API, as window.BDApi (#806, spec #802 Q6).
  *
  *   BDApi.get(path) . post(path, body, opts) . patch(path, body) . put(path, body) . del(path)
+ *   BDApi.blob(path)                ->  a Blob (Record a Call's audio for Play, #884)
  *   BDApi.path("tasks", 7, "done")  ->  "/api/bd/tasks/7/done"   (each part encoded)
+ *
+ * A body is sent as JSON, except a FormData (as is) and a Blob (as is, its type as the Content-Type:
+ * Record a Call's upload, #884).
  *
  * Every call returns a Promise of the JSON in docs/bd/api-contract.md, or rejects with an Error whose
  * .message is the plain sentence to show, plus .status (HTTP; 0 when the server could not be
@@ -74,10 +78,14 @@
       if (opts && opts.keepalive) init.keepalive = true;
       if (body !== undefined && body !== null) {
         if (typeof FormData !== "undefined" && body instanceof FormData) init.body = body;
-        else { headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
+        else if (typeof Blob !== "undefined" && body instanceof Blob) {
+          if (body.type) headers["Content-Type"] = body.type;
+          init.body = body;
+        } else { headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
       }
       return fetch((window.TW_API_BASE || "") + path, init);
     }).then(function (res) {
+      if (opts && opts.as === "blob" && res.ok) return res.blob();
       var type = (res.headers && res.headers.get && res.headers.get("content-type")) || "";
       if (type.indexOf("application/json") === -1) {
         return res.text().then(function (text) {
@@ -117,5 +125,7 @@
     patch: function (path, body) { return request("PATCH", path, body || {}); },
     put: function (path, body) { return request("PUT", path, body || {}); },
     del: function (path) { return request("DELETE", path); },
+    /** GET a file the BD API serves (Play's audio), as a Blob; a failure rejects like any call. */
+    blob: function (path) { return request("GET", path, null, { as: "blob" }); },
   };
 })();

@@ -671,6 +671,13 @@ def _to_central(value: Any, tz_name: Any) -> Optional[_dt.datetime]:
     return when.astimezone(CENTRAL)
 
 
+def central_day(value: Any) -> str:
+    """A time's day in Central as "YYYY-MM-DD", or "" when it is not a time. A time with no zone
+    is read as Central."""
+    when = _to_central(value, None)
+    return when.date().isoformat() if when is not None else ""
+
+
 def event_days(event: Dict[str, Any]) -> Optional[Tuple[_dt.date, _dt.date]]:
     """(start, last_day), inclusive, as Central dates. None when the event has no usable start."""
     start = event.get("start") or {}

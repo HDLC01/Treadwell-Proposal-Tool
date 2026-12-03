@@ -193,10 +193,11 @@ def test_the_response_carries_the_calendar_side_and_raken_not_connected(client, 
     assert p["punches"] == []
 
 
-def test_the_response_names_the_hours_in_a_workday_and_the_window_the_page_words(client, google):
-    """The page says "x 8" and "14 days"; the numbers are the server's, so it reads them from here."""
+def test_the_response_names_the_hours_a_day_and_the_window_the_page_words(client, google):
+    """The page says "x 8 to 10 hours a day" and "14 days"; the numbers are the server's, so it
+    reads them from here (the Hours a day are a range, #896: 8 to 10 unless an admin changes it)."""
     body = get(client)
-    assert body["hours_per_workday"] == 8 and body["window_days"] == 14
+    assert body["hours_a_day"] == {"low": 8, "high": 10} and body["window_days"] == 14
 
 
 # ── reading a year in pieces ──────────────────────────────────────────────────

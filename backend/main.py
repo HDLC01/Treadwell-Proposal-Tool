@@ -97,6 +97,7 @@ import project_calendar
 import plan_vs_actual
 import plan_vs_actual_xlsx
 import pva_budget
+import pva_claude
 import pva_settings
 import pva_refresh_worker
 import proposal_fonts
@@ -1083,7 +1084,7 @@ def api_project_analytics_xlsx(q: str = "", status: str = "", work_type: str = "
 # then answers as the GET does. Any signed-in staff member may press it, like every tab's routes
 # (hide-only since 2026-10-27); one refresh runs at a time, a press while one runs answers at once
 # with refreshing: true, and a press soon after a good read answers from it. Raken failing is a 200
-# with a plain message, never a 500. The same step runs by itself at 5:00 AM Central (#784,
+# with a plain message, never a 500. The same step runs by itself at 8:00 AM Central (#784,
 # backend/pva_refresh_worker.py), and every good run keeps a snapshot (backend/pva_snapshots.py).
 @app.post("/api/project-analytics/refresh")
 def api_project_analytics_refresh() -> Dict[str, Any]:
@@ -1134,21 +1135,24 @@ def api_project_analytics_budget_unlink(request: Request, key: str = "") -> Dict
     return plan_vs_actual.fetch()
 
 
-# The hours a day (#878): how many hours a crew member's Workday counts for in Planned hours and
-# Projected total hours, 8 until an admin changes it (backend/pva_settings.py). Admin-only; answers
-# the whole list worked out with the new number, as the budget-link routes do. Everyone reads the
-# number in the GET's "hours_per_workday". The value is taken as sent (Any), so a wrong type gets
-# the same plain sentence as a wrong number, never a validation error's wording.
+# The Hours a day (#878, #896): how many hours a crew member's Workday counts for in Planned hours
+# and Projected total hours, a range (a low and a high), 8 to 10 until an admin changes it
+# (backend/pva_settings.py). Admin-only; answers the whole list worked out with the new range, as
+# the budget-link routes do. Everyone reads the range in the GET's "hours_a_day" ({"low", "high"}).
+# Each end is taken as sent (Any), so a wrong type gets the same plain sentence as a wrong number,
+# never a validation error's wording; a low above the high is refused with its own sentence.
 class PvaSettingsIn(BaseModel):
-    hours_per_workday: Any = None
+    hours_a_day_low: Any = None
+    hours_a_day_high: Any = None
 
 
 @app.put("/api/project-analytics/settings")
 def api_project_analytics_settings(request: Request, body: PvaSettingsIn) -> Dict[str, Any]:
     prof = _require_admin(request)
     try:
-        pva_settings.save_hours_per_workday(
-            body.hours_per_workday, str(prof.get("email") or _user_email(request) or ""))
+        pva_settings.save_hours_a_day(
+            body.hours_a_day_low, body.hours_a_day_high,
+            str(prof.get("email") or _user_email(request) or ""))
     except pva_settings.SettingsError as exc:
         raise HTTPException(exc.status, exc.message)
     return plan_vs_actual.fetch()
@@ -8385,10 +8389,31 @@ def _start_digest() -> None:
 
 @app.on_event("startup")
 def _start_pva_refresh() -> None:
-    """Plan vs Actual's 5:00 AM Central refresh (#784, backend/pva_refresh_worker.py) runs from a
-    startup hook for the digest's reason: nobody opens the page at 5 AM. It runs the "Refresh now"
+    """Plan vs Actual's 8:00 AM Central refresh (#784, backend/pva_refresh_worker.py) runs from a
+    startup hook for the digest's reason: nobody may open the page by 8 AM. It runs the "Refresh now"
     step once a day; PVA_REFRESH_ENABLED=off holds it back. Never raises."""
     pva_refresh_worker.ensure_started()
+
+
+# Project Analytics' Claude runner (#880, backend/pva_claude.py): the one runner above, with no
+# tools, no MCP servers and a scrubbed environment, the payload (a job's figures, or a tie's names)
+# on stdin, and the reply kept out of the log. A note call covers up to pva_claude.NOTES_PER_CALL
+# flagged jobs at once, so it gets two minutes, as the BD call summary does.
+_PVA_CLAUDE_TIMEOUT_S = 120
+
+
+def _pva_claude_via_cli(user_input: str, system_prompt: str) -> Dict[str, Any]:
+    """The runner pva_claude is handed: Claude suggests a tie-break, or writes the notes on the
+    flagged jobs. Never changes a number; pva_claude checks every reply."""
+    return _autofill_via_cli(user_input, system_prompt, timeout=_PVA_CLAUDE_TIMEOUT_S,
+                             log_reply=False)
+
+
+@app.on_event("startup")
+def _start_pva_claude() -> None:
+    """Hand pva_claude its runner. Not under pytest (the tests hand in a fake), nor with
+    PVA_CLAUDE_ENABLED=off. Never raises."""
+    pva_claude.install(_pva_claude_via_cli)
 
 
 @app.on_event("startup")

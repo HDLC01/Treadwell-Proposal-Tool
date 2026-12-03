@@ -107,11 +107,15 @@ A Monday to Friday day inside a Duration. Weekends are never workdays.
 _Avoid_: Business day, working day
 
 **Budgeted hours**:
-The labor hours a job is allowed: the man-hours of its estimate, added up when several proposals share its Job number. The estimate is found by Job number, else by its project name in the tool, else in the job's Dropbox folder (the newest estimate workbook there with man-hours on the sheet of the job's Work type); a match by name says so, and an unsure one waits for an admin to confirm it. A job with no estimate found has no Budgeted hours.
+The labor hours a job is allowed: the man-hours of its estimate, added up when several proposals share its Job number. The estimate is found by Job number, else by its project name in the tool, else in the job's Dropbox folder (the newest estimate workbook there with man-hours on the sheet of the job's Work type); a match by name says so, and an unsure one waits for an admin to confirm it. When two or three estimates are about equally close, Claude suggests one of them with a short plain reason after the next refresh (never just because someone opened the page); that is still only a suggestion for an admin to confirm, and an admin's choice always wins. A job with no estimate found has no Budgeted hours.
 _Avoid_: Labor budget (the budget report's dollar column), allotted hours
 
+**Hours a day**:
+How long one crew member works on a Workday, as a range: 8 to 10 hours unless an admin changes it. The low end is what Treadwell aims for; the high end is what a long day comes to. Planned hours and Projected total hours are worked out at both ends. When an admin sets both ends to the same number there is one figure, and no job Might go over.
+_Avoid_: Shift length, hours in a workday
+
 **Planned hours**:
-The labor hours the schedule implies for a job so far: each Mobilization's Workdays up to yesterday, times that Mobilization's Crew size, times the hours in a workday, added up. Compared against Actual hours to tell whether a job is on plan.
+The labor hours the schedule implies for a job so far: each Mobilization's Workdays up to yesterday, times that Mobilization's Crew size, times the Hours a day, added up. A range, from the low end to the high end ("120 to 150"). Compared against Actual hours to tell whether a job is on plan.
 _Avoid_: Scheduled hours, expected hours
 
 **Actual hours**:
@@ -127,23 +131,31 @@ How many people Raken time cards put on a job on an average day clocked in: the 
 _Avoid_: Headcount, guys, crew on site
 
 **Projected total hours**:
-The labor hours a job is projected to take in all, worked out by Treadwell every morning: its Actual hours so far, plus the Workdays still ahead (from today) on its calendar bars, each up to that bar's own last day, times that bar's Crew size times the hours in a workday (8 unless an admin changes it; the same number counts for Planned hours). The days ahead start today because Actual hours stop at yesterday: Raken is read each morning, so today counts once, at its plan. A Workday before today that Raken has not been read for yet counts at its plan until it is. A job past its deadline is projected at its Actual hours. All bars with one Job number, phases and punch included, count as one job. A short note from Claude explains a job that is Behind or Over budget; it never changes the numbers.
+The labor hours a job is projected to take in all, worked out by Treadwell every morning: its Actual hours so far, plus the Workdays still ahead (from today) on its calendar bars, each up to that bar's own last day, times that bar's Crew size times the Hours a day. A range, the same way as Planned hours: "396 to 420" is the job at 8 hours a day and at 10. The days ahead start today because Actual hours stop at yesterday: Raken is read each morning, so today counts once, at its plan. A Workday before today that Raken has not been read for yet counts at its plan until it is. A job past its deadline is projected at its Actual hours. All bars with one Job number, phases and punch included, count as one job. A short note from Claude explains a job that is Behind or Over budget; it never changes the numbers.
 _Avoid_: Forecast, estimated hours
 
 **Over/under**:
-Budgeted hours minus Projected total hours for a job. Below zero, the job is projected to go over budget.
+Budgeted hours minus Projected total hours for a job, at both ends of the range ("+4 to -20"). Below zero at the low end, the job is projected to go over budget; below zero only at the high end, it Might go over.
 _Avoid_: Variance, gain or loss
 
 **Behind**:
-A job on which crews clocked in on fewer days than the calendar booked for it so far: a booked Workday was missed. Fewer hours than planned on its own does not make a job Behind. A job can be Behind and Over budget at once.
+A job on which crews clocked in on fewer days than the calendar booked for it so far: a booked Workday was missed. Fewer hours than planned on its own does not make a job Behind. A job can be Behind and Over budget at once, or Behind and Might go over.
 _Avoid_: Late, slipping
 
 **Over budget**:
-A job whose Projected total hours are above its Budgeted hours, so its Over/under is below zero.
+A job whose Projected total hours are above its Budgeted hours even at the low end, so its Over/under is below zero at both ends.
 _Avoid_: In the red, overrun
 
+**Might go over**:
+A job that stays within its Budgeted hours at the low end of the Hours a day, but goes over at the high end: projected 396 to 420 hours against 400 budgeted. A softer flag than Over budget, for jobs that are close. A job is never Over budget and Might go over at once.
+_Avoid_: At risk, warning
+
 **On plan**:
-A job linked to Raken that is neither Behind nor Over budget. A job with no Budgeted hours can be On plan; whether it is Over budget is then unknown. A job whose estimates could not be read is not On plan: whether it has Budgeted hours is not known.
+A job linked to Raken that is neither Behind, Over budget nor Might go over. A job with no Budgeted hours can be On plan; whether it is Over budget is then unknown. A job whose estimates could not be read is not On plan: whether it has Budgeted hours is not known.
+
+**Job note**:
+One plain line from Claude under a row that is Behind or Over budget, explaining it from that row's own numbers only, such as "Crew averaged 3 a day against 6 planned; 2 booked days missed and about 60 hours over budget." Every such row gets one after a refresh that read Raken. A note goes wherever the flag does: a Punch that belongs to a job counts toward that job, so it is in the job's note, and a Punch listed on a row of its own gets its own note when that row is flagged. Every number in a note is one of the row's own numbers on the page (hours and days as whole numbers), never a new one, and it always reads with its unit: hours as hours, days as days. A note never adds a number, a percent, a day of the week or a date of its own ("a day late", "an hour a day" and "on Monday" are all out). A note never changes a number. It shows only while the row's numbers are still the ones it was written from. A flagged row has no note when Claude cannot be reached, or when what Claude wrote breaks any of these rules.
+_Avoid_: Comment, AI summary, explanation
 
 **Not linked**:
 A job on the calendar with no Raken project carrying its Job number, so there is nothing to compare its plan with.
@@ -154,19 +166,19 @@ A Raken project with time cards in the last two weeks whose Job number belongs t
 _Avoid_: Orphan, unscheduled job
 
 **Last week**:
-The Monday to Friday of the week before this one, in Central time. Plan vs Actual sets its Planned hours against its Actual hours, each added up over the jobs linked to Raken: the two figures for one window across those jobs, not one job so far.
+The latest Monday to Friday that is over, in Central time: the week before this one, or on a Saturday or Sunday, the week just ended. Plan vs Actual sets its Planned hours (a range, as always) against its Actual hours, each added up over the jobs linked to Raken: the two figures for one window across those jobs, not one job so far.
 _Avoid_: Past 7 days, the last five workdays
 
 **Summary strip**:
-The row above the Plan vs Actual list: how many jobs are On plan, Behind, Over budget and Not linked (a job Behind and Over budget is counted under both), Last week's hours, and the Budgeted hours and Projected total hours added up over the linked jobs with Budgeted hours. Pressing a count shows only its jobs. Until Raken is read, the counts are not known.
+The row above the Plan vs Actual list: how many jobs are On plan, Behind, Over budget, Might go over and Not linked (a job Behind and Over budget, or Behind and Might go over, is counted under both), Last week's hours, and the Budgeted hours and Projected total hours (a range) added up over the linked jobs with Budgeted hours. Pressing a count shows only its jobs. Until Raken is read, the counts are not known.
 _Avoid_: Dashboard, KPI bar, scorecard
 
 **Daily refresh**:
-The "Refresh now" step run by the tool itself once a day at 5:00 AM Central: it reads the Treadwell Projects calendar and Raken. A run that fails keeps the last good numbers on screen with their "as of" time.
+The "Refresh now" step run by the tool itself once a day at 8:00 AM Central: it reads the Treadwell Projects calendar and Raken. A run that fails keeps the last good numbers on screen with their "as of" time.
 _Avoid_: Sync, cron job, nightly import
 
 **Snapshot**:
-One listed Plan vs Actual row's figures (a Project, or its Punch) as a good refresh worked them out, kept once per row per day in Central; a later good refresh the same day replaces it. Kept so trends can be shown later.
+One listed Plan vs Actual row's figures (a Project, or its Punch) as a good refresh worked them out, with its Job note when it has one, kept once per row per day in Central; a later good refresh the same day replaces it. Kept so trends can be shown later.
 _Avoid_: History, backup, log
 
 ### Outcomes
@@ -310,8 +322,12 @@ A call or text the phone system recorded whose number matched no BD contact. An 
 _Avoid_: Missed call (that is one nobody answered), Not linked (that is a job with no Raken project)
 
 **Call recorder**:
-The small app on a salesperson's computer that records a call they start from a BD Call button, turns both sides into a transcript on that computer, deletes the audio and sends the words to the BD CRM. It records only after a Call intent, so a call nobody started from the CRM is never recorded. When it has not checked in for about 30 seconds, the Call button warns "Recorder is off: this call won't be recorded" and the call still goes through.
+The small app on a computer (today used for testing) that records a call started from a BD Call button, turns both sides into a transcript on that computer, deletes the audio and sends the words to the BD CRM. It records only after a Call intent, so a call nobody started from the CRM is never recorded. When it has not checked in for about 30 seconds, the Call button warns "Recorder is off: this call won't be recorded" and the call still goes through.
 _Avoid_: Dialer, phone system (that is a calling service such as Quo), call logger
+
+**Record a Call**:
+The button on a BD contact that records a call made on a separate phone held on speaker, through the computer's microphone in the browser, until Stop Recording. The call is filed on the contact as a Recorded call; once its transcript is made, the after-a-call box opens on the outcome it heard. The audio stays playable on the contact for 90 days, and a copy is kept for good in a private Dropbox archive. Salespeople and BD admins use it.
+_Avoid_: Recorder (that is the Call recorder app), dictation
 
 **Call intent**:
 One click of a BD Call button: this person is calling this contact now. The Call recorder records only after one from the last 2 minutes, and each recording uses up exactly one, so clicking Call again makes a second recording. A double click is one Call intent, and a click made before a recording was filed is never recorded afterwards.
@@ -326,8 +342,8 @@ How a person's Call recorder is doing, shown in a chip at the top of every BD pa
 _Avoid_: recorder online, heartbeat (that is how it checks in, not what the person sees)
 
 **Recorded call**:
-A call the Call recorder sent in, filed on the contact its Call intent named, with its transcript (who said what, in order) and its length. How it went is decided from the other person's opening words: the other person talked (a live talk), a voicemail, or no answer; a person can change it, and what they pick in the after-a-call box wins. One Call click is one call: if the salesperson also logs that call in the after-a-call box, before or after the recording arrives, the two become one entry and one touch. One with no usable Call intent becomes an Unmatched call, which says who recorded it and how it went. No audio is ever kept.
-_Avoid_: Recording (no audio is kept), call log
+A call the Call recorder sent in, or one made with Record a Call, filed on its contact with its transcript and its length. From the Call recorder the transcript says who said what, in order, and no audio is kept; from Record a Call it is one voice track (the phone was on speaker), and the audio is kept. How it went is decided from the other person's opening words: the other person talked (a live talk), a voicemail, or no answer; a person can change it, and what they pick in the after-a-call box wins. One Call click is one call: if the salesperson also logs that call in the after-a-call box, before or after the recording arrives, the two become one entry and one touch. One with no usable Call intent becomes an Unmatched call, which says who recorded it and how it went.
+_Avoid_: Call log, voice memo
 
 **Call summary**:
 The two or three plain lines Claude writes on top of a Recorded call from its transcript, with the next step. When the contact has no next step ahead, Claude's step goes on This Week by itself; when a person set one that is still ahead, theirs stays and Claude's shows under it as a suggestion. When Claude cannot be reached, the transcript stays and the summary is tried again later. The transcript stays under it.
