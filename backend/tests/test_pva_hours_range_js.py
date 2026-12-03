@@ -151,7 +151,7 @@ def test_the_footer_names_the_range_and_what_each_end_means():
         "Counts so far run through yesterday, Tue, Nov 17, 2026. Planned hours = Workdays so far"
         " × Crew size × 8 to 10 hours a day. Projected total hours = Actual hours +"
         " Workdays from today × Crew size × 8 to 10 hours a day. A job over its"
-        " Budgeted hours even at 8 hours a day is Over budget; one over only at 10 Might go over."
+        " Budgeted hours even at 8 hours a day is Over budget; one over only at 10 hours a day is flagged Might go over."
         " Days clocked in, On site and Actual hours come from Raken time cards; Budgeted hours"
         " from each job's estimate, in the tool or in Dropbox.")
     assert "× 9 hours a day." in got[1] and "Might go over" not in got[1]

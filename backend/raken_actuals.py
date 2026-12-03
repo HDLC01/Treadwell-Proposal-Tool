@@ -169,7 +169,8 @@ STATUSES = (STATUS_BEHIND, STATUS_OVER_BUDGET, STATUS_MIGHT_GO_OVER, STATUS_ON_P
 
 # The two ends of the Hours a day (#896) as key suffixes: a figure worked out at the low end goes
 # under its plain key ("over_under"), the same figure at the high end under "_high"
-# ("over_under_high"). The one place the suffixes are spelt; plan_vs_actual uses it too.
+# ("over_under_high"). Used where the code loops over both ends; a key read for one end alone is
+# spelt out where it is read.
 LOW, HIGH = "", "_high"
 ENDS = (LOW, HIGH)
 

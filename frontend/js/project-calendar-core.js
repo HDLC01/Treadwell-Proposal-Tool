@@ -1210,7 +1210,7 @@
     var hours = hoursText(data) || "the Hours a day";
     var ends = h && h.low !== h.high
       ? " A job over its Budgeted hours even at " + h.low + " hours a day is Over budget; one over"
-        + " only at " + h.high + " Might go over." : "";
+        + " only at " + h.high + " hours a day is flagged Might go over." : "";
     return (through ? "Counts so far run through yesterday, " + through + ". " : "")
       + "Planned hours = Workdays so far × Crew size × " + hours
       + ". Projected total hours = Actual hours + Workdays from today × Crew size × " + hours
