@@ -314,8 +314,12 @@
   }
 
   // ── details panel ─────────────────────────────────────────────────
-  function fact(label, valueHtml) {
-    return valueHtml ? "<dt>" + esc(label) + "</dt><dd>" + valueHtml + "</dd>" : "";
+  /** One of the bar's facts. Its heading is a button showing the label of `key` (P.HEADING_HELP,
+   *  where the figure comes from and what it tells you) on hover, focus or tap: written as
+   *  js/plan-vs-actual.js's tip(), which also shows the label. */
+  function fact(key, label, valueHtml) {
+    return valueHtml ? '<dt><button type="button" class="tip" data-help="' + esc(key) + '">'
+      + esc(label) + "</button></dt><dd>" + valueHtml + "</dd>" : "";
   }
 
   /** `line` is said under the title: why the bar did not open the job's Plan vs Actual detail. */
@@ -345,15 +349,15 @@
 
     const flags = P.flagsOf(ev).map((f) => '<span class="chip">' + esc(f) + "</span>").join("");
     const facts =
-      fact("Dates", esc(P.spanLabel(ev)) || '<span class="chip">No readable date</span>')
-      + fact("Workdays", span ? esc(String(total)) + " <span class=\"chip\">Mon to Fri</span>" : "")
-      + fact("Workdays left", span ? esc(String(left)) + (total ? " of " + esc(String(total)) : "") : "")
-      + fact("Deadline", deadline)
-      + fact("Job number", esc(ev.job_number || ""))
-      + fact("Crew size", typeof ev.crew_size === "number" ? esc(String(ev.crew_size)) : "")
-      + fact("Work type", esc(P.workTypeOf(ev)))
-      + fact("Foreman", esc(ev.foreman || ""))
-      + fact("Marked", flags);
+      fact("bar_dates", "Dates", esc(P.spanLabel(ev)) || '<span class="chip">No readable date</span>')
+      + fact("bar_workdays", "Workdays", span ? esc(String(total)) + " <span class=\"chip\">Mon to Fri</span>" : "")
+      + fact("bar_workdays_left", "Workdays left", span ? esc(String(left)) + (total ? " of " + esc(String(total)) : "") : "")
+      + fact("bar_deadline", "Deadline", deadline)
+      + fact("fact_job_number", "Job number", esc(ev.job_number || ""))
+      + fact("bar_crew_size", "Crew size", typeof ev.crew_size === "number" ? esc(String(ev.crew_size)) : "")
+      + fact("fact_work_type", "Work type", esc(P.workTypeOf(ev)))
+      + fact("fact_foreman", "Foreman", esc(ev.foreman || ""))
+      + fact("fact_marked", "Marked", flags);
     $("dlg-facts").innerHTML = facts;
 
     const foot = [];
