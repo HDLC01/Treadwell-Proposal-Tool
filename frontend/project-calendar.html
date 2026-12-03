@@ -187,6 +187,14 @@
     .pva-only .pva { min-width:560px; }
     .chip.warn { background:#fdf5e8; color:var(--warn); }
     .pva-foot { color:var(--ink-mut); font-size:12px; margin:10px 2px 0; }
+    /* The hours a day (#878), admins only. */
+    .pva-hours { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:10px 2px 0;
+      font-size:12.5px; }
+    .pva-hours label { font-weight:600; }
+    .pva-hours input { width:64px; padding:4px 6px; font:inherit; color:var(--ink);
+      border:1px solid var(--line); border-radius:4px; }
+    .pva-hours-why { color:var(--ink-mut); }
+    .pva-hours-msg { color:var(--ink-v); }
     .pva-card .note { margin:0; padding:14px; }
     /* A row opens its job's detail (#789): the job's name is the button. */
     .pva tbody tr[data-key] { cursor:pointer; }
@@ -489,6 +497,14 @@
             </select></span>
         </nav>
         <p id="pva-foot" class="pva-foot"></p>
+        <!-- The hours a day (#878), admins only (js/plan-vs-actual.js shows it). -->
+        <p id="pva-hours" class="pva-hours" hidden>
+          <label for="pva-hours-n">Hours a day</label>
+          <input id="pva-hours-n" type="number" inputmode="numeric" min="1" max="24" step="1" />
+          <button type="button" id="pva-hours-save" class="btn">Save</button>
+          <span class="pva-hours-why">Counts for Planned hours and Projected total hours.</span>
+          <span id="pva-hours-msg" class="pva-hours-msg" role="status"></span>
+        </p>
       </div>
       <!-- Raken projects logging hours with no job in the list (#782). Not counted with the jobs. -->
       <section id="pva-only" class="pva-only" aria-labelledby="pva-only-title" hidden>

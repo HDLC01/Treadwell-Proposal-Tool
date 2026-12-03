@@ -18,7 +18,12 @@ What it proves:
   * a Change on a budget adding up several estimates warns first, and a confirmed choice can be
     taken back ("Use the automatic match", a DELETE for that job);
   * someone who is not an admin reads the same lines and gets no buttons;
-  * at phone width the open picker never scrolls the page sideways.
+  * at phone width the open picker never scrolls the page sideways;
+  * a linked job's Projected total hours (#878, worked out on the server) show against its
+    Budgeted hours with Over/under, and an Over budget job is counted and filtered as one;
+  * an admin sets the hours a day under the list (a PUT of what they typed), and the footer then
+    words Planned and Projected total hours with the new number; a refusal shows the server's
+    sentence; nobody else sees the box.
 
 PUBLIC REPO: every job, estimate and person below is made up.
 """
@@ -90,6 +95,7 @@ class FakeApi:
         self.posts = []             # the body of every budget-link POST
         self.deletes = []           # the key of every budget-link DELETE
         self.refuse = None          # a sentence: answer every budget-link POST 503 with it
+        self.puts = []              # the body of every settings PUT (the hours a day, #878)
 
     def handle(self, route):
         req = route.request
@@ -128,6 +134,16 @@ class FakeApi:
                     p["budget"] = copy.deepcopy(first["budget"])
             return route.fulfill(status=200, content_type="application/json",
                                  body=json.dumps(self.data))
+        if url.path == "/api/project-analytics/settings" and req.method == "PUT":
+            body = json.loads(req.post_data or "{}")
+            self.puts.append(body)
+            n = str(body.get("hours_per_workday", ""))
+            if not n.isdigit() or not 1 <= int(n) <= 24:
+                return route.fulfill(status=400, content_type="application/json",
+                                     body=json.dumps({"detail": BAD_HOURS}))
+            self.data["hours_per_workday"] = int(n)
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps(self.data))
         if url.path == "/api/project-analytics":
             return route.fulfill(status=200, content_type="application/json",
                                  body=json.dumps(self.data))
@@ -145,10 +161,12 @@ def open_as(env):
     base, b = env
     opened = []
 
-    def _open(email, viewport=DESKTOP):
+    def _open(email, viewport=DESKTOP, data=None):
         p = Page(b, base, viewport, email=email)
         opened.append(p)
         fake = FakeApi()
+        if data is not None:
+            fake.data = data
         p.page.route("**/api/project-analytics**", fake.handle)
         p.open_signed_in(PAGE)
         p.page.wait_for_selector('#pva-body tr[data-key="job:26.501"]', timeout=15000)
@@ -318,3 +336,100 @@ def test_at_phone_width_the_open_picker_never_scrolls_the_page_sideways(open_as)
 def open_detail_from_list(pg, key):
     pg.click("#pd-back")
     open_detail(pg, key)
+
+
+# ── Treadwell's own projection and the hours a day (#878) ─────────────────────
+BAD_HOURS = "Hours a day must be a whole number from 1 to 24."
+
+
+def linked_side(budgeted, projected, actual):
+    return {"state": "linked", "projects": [{"uuid": "r-x", "name": "Made-up", "number": "x"}],
+            "days_booked": 2, "days_clocked": 2, "avg_on_site": 3, "actual_hours": actual,
+            "last_week_hours": 0, "through": "2026-11-17", "budget": "shown",
+            "budgeted_hours": budgeted, "projected_total_hours": projected,
+            "over_under": round(budgeted - projected, 2), "projection_below_actual": False}
+
+
+def linked_data():
+    """Raken read: the Clinic projected at 1,330 of 1,200 (Over budget), the Gym at 60 of 64 (On
+    plan); the Depot and the Hall Not linked."""
+    d = copy.deepcopy(DATA)
+    d["raken"] = {"state": "connected", "message": None, "as_of": "2026-11-18T05:00:00-06:00",
+                  "through": "2026-11-17", "read_from": "2026-11-01", "stale": False,
+                  "refreshing": False, "source": "mcp"}
+    rows = {p["key"]: p for p in d["projects"]}
+    rows["job:26.501"].update(raken=linked_side(1200, 1330, 48), statuses=["over_budget"])
+    rows["job:26.504"].update(raken=linked_side(64, 60, 28), statuses=["on_plan"])
+    for k in ("job:26.502", "job:26.503"):
+        rows[k].update(raken={"state": "not_linked", "reason": "no_raken_project"},
+                       statuses=["not_linked"])
+    d["summary"] = {"jobs": 4, "raken_read": True,
+                    "counts": {"on_plan": 1, "behind": 0, "over_budget": 1, "not_linked": 2},
+                    "unflagged": 0,
+                    "last_week": {"from": "2026-11-09", "to": "2026-11-13", "planned_hours": 0,
+                                  "actual_hours": 0, "crew_size_missing": False, "jobs": 2,
+                                  "raken": "read"},
+                    "budget": {"budgeted_hours": 1264, "projected_total_hours": 1390,
+                               "over_under": -126, "jobs": 2, "linked_jobs": 2}}
+    return d
+
+
+def listed(pg):
+    return pg.eval_on_selector_all("#pva-body tr[data-key]", "rs => rs.map(r => r.dataset.key)")
+
+
+def test_a_linked_job_shows_its_projection_against_its_budget_and_over_budget_filters(open_as):
+    p, _fake = open_as(MEMBER, data=linked_data())
+    pg = p.page
+    assert budget_cell(pg, "job:26.501") == ["1,330", "of 1,200 budgeted", "−130 h"]
+    assert budget_cell(pg, "job:26.504") == ["60", "of 64 budgeted", "+4 h", "Matched by name"]
+    assert "Over budget" in pg.inner_text('#pva-body tr[data-key="job:26.501"] td.status')
+    pg.click('#pva-sum [data-st="over_budget"]')
+    pg.wait_for_function("document.querySelectorAll('#pva-body tr[data-key]').length === 1")
+    assert listed(pg) == ["job:26.501"]
+    assert "Projected total hours = Actual hours + Workdays after today × Crew size × 8" \
+        in pg.inner_text("#pva-foot")
+    assert p.errors == []
+
+
+def test_an_admin_sets_the_hours_a_day_and_the_footer_words_the_new_number(open_as):
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    assert pg.is_visible("#pva-hours")
+    assert pg.input_value("#pva-hours-n") == "8"
+    pg.fill("#pva-hours-n", "10")
+    pg.click("#pva-hours-save")
+    pg.wait_for_function("document.getElementById('pva-hours-msg').textContent.indexOf('Saved')"
+                         " === 0")
+    assert fake.puts == [{"hours_per_workday": "10"}]
+    assert pg.inner_text("#pva-hours-msg") == \
+        "Saved. Planned and Projected total hours now count 10 hours a day."
+    foot = pg.inner_text("#pva-foot")
+    assert "Crew size × 10. Projected total hours" in foot and "× 8" not in foot
+    assert pg.input_value("#pva-hours-n") == "10"
+    assert p.errors == []
+
+
+def test_a_refused_hours_a_day_says_the_servers_sentence_and_changes_nothing(open_as):
+    p, fake = open_as(ADMIN)
+    pg = p.page
+    pg.fill("#pva-hours-n", "7.5")
+    pg.press("#pva-hours-n", "Enter")
+    pg.wait_for_function("document.getElementById('pva-hours-msg').textContent"
+                         " === %s" % json.dumps(BAD_HOURS))
+    assert fake.puts == [{"hours_per_workday": "7.5"}]
+    assert "Crew size × 8." in pg.inner_text("#pva-foot")
+    assert pg.input_value("#pva-hours-n") == "8", "the box shows the number in force again"
+    assert pg.is_enabled("#pva-hours-save")
+
+
+def test_someone_who_is_not_an_admin_never_sees_the_hours_a_day_box(open_as):
+    p, fake = open_as(MEMBER)
+    assert p.page.is_hidden("#pva-hours")
+    assert fake.puts == []
+
+
+def test_at_phone_width_the_hours_a_day_box_never_scrolls_the_page_sideways(open_as):
+    p, _fake = open_as(ADMIN, PHONE)
+    assert p.page.is_visible("#pva-hours")
+    assert sideways(p.page) == 0

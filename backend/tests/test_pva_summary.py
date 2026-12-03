@@ -8,7 +8,7 @@ claims that cost something when they are wrong:
     the counts can add up to more than the jobs. A job whose budget was not read carries no flag (it
     could be Over budget), so it is counted under none (test_pva_budget.py); a job with no Budgeted
     hours is never Over budget. With Raken not read, the counts are no figure, never four zeros.
-    (Until #878 projects each job's hours, no job is Over budget.)
+    (#878 projects each job's hours: test_pva_projection.py has Over budget.)
   * Last week is the previous Monday to Friday in Central: Planned hours from each booked Workday
     that week (that day's planned crew x 8, the day-by-day's own figure), Actual hours from that
     week's time cards, both summed over LINKED jobs. A weekend adds nothing to either. With Raken
@@ -206,11 +206,12 @@ def test_a_kept_read_that_stops_short_of_last_week_gives_no_actual_figure(
 def test_the_budget_totals_add_up_only_the_linked_jobs_with_budgeted_hours(
         client, google, fake, drafts):
     """26.501 (100), 26.502 (100) and 26.504 (60 + 40) have Budgeted hours. 26.505 has no estimate
-    and 26.503 is Not linked: neither is added. No job has Projected total hours yet (#878)."""
+    and 26.503 is Not linked: neither is added. Their Projected total hours (#878): Actual hours
+    plus Thu and Fri x 2 people x 8, so 16 + 32, 8 + 32 and 16 + 32."""
     five_jobs(google, fake, drafts)
     b = summary(refresh(client))["budget"]
     assert b["budgeted_hours"] == 300
-    assert b["projected_total_hours"] is None and b["over_under"] is None
+    assert b["projected_total_hours"] == 48 + 40 + 48 and b["over_under"] == 300 - 136
     assert b["jobs"] == 3, "how many jobs the totals cover"
     assert b["linked_jobs"] == 4
 

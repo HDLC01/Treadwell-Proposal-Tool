@@ -46,15 +46,20 @@ cards against a full planned day):
   * Workdays booked so far: the distinct Workdays (Monday to Friday) of its Mobilizations, Punches
     included, up to yesterday;
   * Planned hours: the sum over its Mobilizations of that Mobilization's Workdays so far x its Crew
-    size x HOURS_PER_WORKDAY. A Mobilization with no Crew size adds nothing, and the row says
-    "Crew size missing" (crew_size_missing) rather than counting it as nobody on site;
+    size x the hours a day (backend/pva_settings.py: 8 until an admin changes it, #878; the
+    response states it as "hours_per_workday"). A Mobilization with no Crew size adds nothing, and
+    the row says "Crew size missing" (crew_size_missing) rather than counting it as nobody on site;
+  * Planned hours ahead (#878, hours_ahead): over every Mobilization and Punch, the Workdays AFTER
+    today up to its own last day x its Crew size x the hours a day. raken_actuals adds them to
+    Actual hours for Projected total hours; a job whose bars have all ended has none ahead, so it is
+    projected at its Actual hours;
   * the Crew pair's plan figure: the Crew size of the Mobilization running today, else the most
     recent one to have started, else the first one still to come;
   * Workdays left: Monday to Friday from today through the Deadline while the job runs; a job not
     started is TIMING_STARTS (the page says "Starts <date>"), a finished one TIMING_FINISHED.
   * the day-by-day (#789), the job detail's chart: one entry per Workday of its Mobilizations,
     Punches included, within the read window (read_window), in date order, with the Crew sizes booked that day added up (two
-    Mobilizations can overlap) and that times HOURS_PER_WORKDAY. A day from today on is "future"
+    Mobilizations can overlap) and that times the hours a day. A day from today on is "future"
     and carries the plan only; raken_actuals fills each earlier day's people on site, hours and
     "missed" for a linked row.
 
@@ -69,8 +74,8 @@ THE SUMMARY STRIP (#788), in the same response ("summary"), worked out once the 
     no Actual figure. "crew_size_missing" when a day that week has no Crew size (Planned hours are
     short, or no figure when no day has one);
   * the Budget totals: Budgeted hours (#877, from the jobs' estimates) added up over the linked
-    rows whose Budget pair shows them, and how many rows that is. Projected total hours, and so
-    Over/under, are no figure until every such row has one (#878 works them out).
+    rows whose Budget pair shows them, against their Projected total hours (#878, Treadwell's own),
+    with Over/under, and how many rows that is.
 
 NEVER A 500. Not connected answers connected:false; a Google failure with nothing saved answers
 ok:true, no projects and the plain error; a stale copy is served with stale:true.
@@ -85,6 +90,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import project_calendar as pc
 import pva_budget
+import pva_settings
 import pva_snapshots
 import raken_actuals
 
@@ -97,8 +103,8 @@ READ_AHEAD_DAYS = 14
 # Where the grid of read pieces is counted from. Any fixed day works; it must never move with today.
 GRID_ORIGIN = _dt.date(2000, 1, 1)
 WINDOW_DAYS = 14
-# Every Work type, Gyp included, until Operations says otherwise.
-HOURS_PER_WORKDAY = 8
+# The hours a day are an admin setting now (#878, backend/pva_settings.py), the same for every Work
+# type, Gyp included, until Operations says otherwise.
 
 # The contract with the page (js/project-calendar-core.js names the same values as P.TIMING and
 # P.RAKEN_NOT_CONNECTED; tests/test_project_calendar_core_js.py holds the two sides together).
@@ -124,14 +130,16 @@ def _raken() -> Dict[str, str]:
 def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], *,
               stale: bool = False, fetched_at: Optional[str] = None,
               error: Optional[str] = None, notice: Optional[str] = None,
-              numbers: Iterable[str] = ()) -> Dict[str, Any]:
+              numbers: Iterable[str] = (), hours: Optional[int] = None) -> Dict[str, Any]:
     """The whole response. The Raken side of every row, the response's Raken block (its state, one
     plain message, the "as of" time in Central, and whether a "Refresh now" is running) and the
     Raken-only list come from the last "Refresh now", set beside the rows here; Raken itself is
     never called from a GET. Each row's budget (#877, row["budget"]) is set first, from the
     estimates in the tool, whatever the state of Raken; the Raken side reads it back. `numbers`
-    are the Job numbers of every job read from the calendar."""
+    are the Job numbers of every job read from the calendar; `hours` the hours a day the rows were
+    built with (pva_settings), stated as "hours_per_workday"."""
     first, last = read_window(today)
+    hours = pva_settings.hours_per_workday() if hours is None else hours
     numbers = list(numbers)
     pva_budget.apply(projects, numbers)
     try:
@@ -150,7 +158,7 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
             "error": error, "notice": notice, "today": today.isoformat(),
             "so_far_through": (today - _DAY).isoformat(),
             "read_from": first.isoformat(), "read_to": last.isoformat(),
-            "hours_per_workday": HOURS_PER_WORKDAY, "window_days": WINDOW_DAYS,
+            "hours_per_workday": hours, "window_days": WINDOW_DAYS,
             "work_types": [dict(w) for w in pc.WORK_TYPE_LEGEND], "raken": side["raken"],
             "raken_only": side["raken_only"], "projects": projects}
 
@@ -201,7 +209,7 @@ def _budget_totals(linked: List[Dict[str, Any]]) -> Dict[str, Any]:
     pair shows Budgeted hours (raken_actuals.BUDGET_SHOWN), and how many rows that is. A row with no
     estimate found, or whose estimates were not read, is left out; with none left, the totals are no
     figure. Projected total hours and Over/under are no figure while any of those rows has no
-    projection (all of them until #878)."""
+    projection (#878 gives every linked row one; a row built without the plan side has none)."""
     shown = [p["raken"] for p in linked if p["raken"].get("budget") == raken_actuals.BUDGET_SHOWN]
     out: Dict[str, Any] = {"budgeted_hours": None, "projected_total_hours": None,
                            "over_under": None, "jobs": len(shown), "linked_jobs": len(linked)}
@@ -218,7 +226,7 @@ def _budget_totals(linked: List[Dict[str, Any]]) -> Dict[str, Any]:
 def _last_week(rows: List[Dict[str, Any]], read: bool, today: _dt.date) -> Dict[str, Any]:
     """Last week's Planned hours against Actual hours (raken_actuals.last_week: the previous Monday
     to Friday). Planned hours are the day-by-day's own figure for each booked Workday that week
-    (that day's planned crew x HOURS_PER_WORKDAY), added up; Actual hours every hour the rows'
+    (that day's planned crew x the hours a day), added up; Actual hours every hour the rows'
     time cards put on those days. `rows` are the linked rows when Raken was read; when it was not,
     nothing says which rows are linked, so the plan of every row with a Job number (summarise()
     passes those) is shown and Actual hours are no
@@ -545,9 +553,9 @@ def _mob_out(ev: Dict[str, Any], yesterday: _dt.date) -> Dict[str, Any]:
             "work_type": ev["work_type"], "color": ev["color"], "html_link": ev["html_link"]}
 
 
-def _day_by_day(every: List[Dict[str, Any]], today: _dt.date) -> List[Dict[str, Any]]:
+def _day_by_day(every: List[Dict[str, Any]], today: _dt.date, hours: int) -> List[Dict[str, Any]]:
     """One entry per Workday of the Project's Mobilizations, Punches included, in date order: the
-    plan that day (the Crew sizes booked that day added up, and that times HOURS_PER_WORKDAY;
+    plan that day (the Crew sizes booked that day added up, and that times `hours`, the hours a day;
     None when no Mobilization booked that day has a Crew size, with crew_size_missing set when any
     has none) and whether the day is today or later ("future": the plan only). The Raken side of
     each entry (on_site, hours, missed) stays empty here: raken_actuals.apply fills it for a linked
@@ -567,10 +575,30 @@ def _day_by_day(every: List[Dict[str, Any]], today: _dt.date) -> List[Dict[str, 
         known = [c for c in crews[d] if c is not None]
         crew = sum(known) if known else None
         out.append({"date": d.isoformat(), "planned_crew": crew,
-                    "planned_hours": None if crew is None else crew * HOURS_PER_WORKDAY,
+                    "planned_hours": None if crew is None else crew * hours,
                     "crew_size_missing": len(known) < len(crews[d]), "future": d >= today,
                     "on_site": None, "hours": None, "missed": False})
     return out
+
+
+def hours_ahead(bars: Iterable[Dict[str, Any]], today: _dt.date, hours: int) -> int:
+    """The labor hours still ahead on a job's calendar bars (#878): for each bar, its Workdays
+    AFTER today up to its own last day x its Crew size x `hours` (the hours a day), added up.
+    Today is in neither this nor Actual hours' "so far", which stops at yesterday: the days ahead
+    start tomorrow (the owner's rule, #878). A bar with no Crew size adds nothing (the row says
+    "Crew size missing"); a bar that has ended adds nothing, so a job whose bars have all ended is
+    projected at its Actual hours. Every bar counts, phases and Punches included: one job. Only the
+    bars the calendar read reaches count: it reads to READ_AHEAD_DAYS after today, so a phase that
+    starts later is not in the projection until it comes within reach (a bar that started inside
+    the read counts to its own last day, however far ahead)."""
+    first = today + _DAY
+    total = 0
+    for m in bars:
+        crew = m.get("crew_size")
+        if not isinstance(crew, int) or isinstance(crew, bool) or crew <= 0:
+            continue
+        total += pc.workdays(max(_day(m["start"]), first), _day(m["last_day"])) * crew * hours
+    return total
 
 
 def _in_window(start: _dt.date, deadline: _dt.date, punches: List[Dict[str, Any]],
@@ -587,7 +615,7 @@ def _in_window(start: _dt.date, deadline: _dt.date, punches: List[Dict[str, Any]
     return False
 
 
-def _project(g: Dict[str, Any], today: _dt.date) -> Optional[Dict[str, Any]]:
+def _project(g: Dict[str, Any], today: _dt.date, hours: int) -> Optional[Dict[str, Any]]:
     """The row for one Project, or None when it is outside the window."""
     yesterday = today - _DAY
     mobs = sorted(g["mobs"], key=lambda m: (m["start"], m["last_day"], m["id"]))
@@ -605,7 +633,7 @@ def _project(g: Dict[str, Any], today: _dt.date) -> Optional[Dict[str, Any]]:
         if _day(m["start"]) <= yesterday:
             booked.update(_workday_dates(_day(m["start"]), min(_day(m["last_day"]), yesterday)))
         if isinstance(m["crew_size"], int):
-            planned += _so_far(m, yesterday) * m["crew_size"] * HOURS_PER_WORKDAY
+            planned += _so_far(m, yesterday) * m["crew_size"] * hours
 
     plan = _plan_mob(every, today)
     latest = main_work[-1]
@@ -634,21 +662,25 @@ def _project(g: Dict[str, Any], today: _dt.date) -> Optional[Dict[str, Any]]:
         "workdays_so_far": len(booked),
         "crew_size": (plan or {}).get("crew_size"),
         "planned_hours": planned,
+        "planned_hours_ahead": hours_ahead(every, today, hours),
         "crew_size_missing": any(not isinstance(m["crew_size"], int) for m in every),
         "prevailing_wage": any(m["prevailing_wage"] for m in every),
         "night_work": any(m["night_work"] for m in every),
         "project": None,
         "mobilizations": [_mob_out(m, yesterday) for m in mobs],
         "punches": [_mob_out(m, yesterday) for m in punches],
-        "day_by_day": _day_by_day(every, today),
+        "day_by_day": _day_by_day(every, today, hours),
         "raken": _raken(),
         "statuses": [],
     }
 
 
-def build(events: Iterable[Dict[str, Any]], today: _dt.date) -> List[Dict[str, Any]]:
-    """The listed Projects, Deadline first, then name."""
-    out = [p for p in (_project(g, today) for g in _group(events)) if p is not None]
+def build(events: Iterable[Dict[str, Any]], today: _dt.date,
+          hours: Optional[int] = None) -> List[Dict[str, Any]]:
+    """The listed Projects, Deadline first, then name. `hours` is the hours a day, the admin's
+    setting (pva_settings) when not given."""
+    hours = pva_settings.hours_per_workday() if hours is None else hours
+    out = [p for p in (_project(g, today, hours) for g in _group(events)) if p is not None]
     out.sort(key=lambda p: (p["deadline"], p["name"].lower(), p["key"]))
     return out
 
@@ -656,23 +688,26 @@ def build(events: Iterable[Dict[str, Any]], today: _dt.date) -> List[Dict[str, A
 # ─── the one function the route calls ─────────────────────────────────────────
 def _calendar_side(today: _dt.date) -> Tuple[bool, List[Dict[str, Any]], Dict[str, Any]]:
     """(connected, the listed rows, the read's stale/fetched_at/error/notice). Never raises."""
+    # The hours a day, read once, so every figure in the response and the number it states agree.
+    hours = pva_settings.hours_per_workday()
     cal, source = pc.connection()
     if source is None:
-        return False, [], {}
+        return False, [], {"hours": hours}
     got = _read_year(cal, source, today)
     if got["events"] is None:
-        return True, [], {"error": got["error"]}
+        return True, [], {"error": got["error"], "hours": hours}
     # Every Job number on the calendar read, listed or not: none of them is Raken-only.
     numbers = sorted({ev["job_number"] for ev in got["events"] if ev.get("job_number")})
     try:
-        projects = build(got["events"], today)
+        projects = build(got["events"], today, hours)
     except Exception as exc:  # noqa: BLE001 — a fault here must never 500 the page
         log.warning("plan vs actual: list not built (%s)", type(exc).__name__)
-        return True, [], {"error": ERR_BUILD, "numbers": numbers}
+        return True, [], {"error": ERR_BUILD, "numbers": numbers, "hours": hours}
     # One query for the tool Projects the listed Job numbers belong to, as on the Schedule.
     projects = pc.link_projects(projects)
     return True, projects, {"stale": got["stale"], "fetched_at": got["fetched_at"],
-                            "error": got["error"], "notice": got["notice"], "numbers": numbers}
+                            "error": got["error"], "notice": got["notice"], "numbers": numbers,
+                            "hours": hours}
 
 
 def fetch() -> Dict[str, Any]:

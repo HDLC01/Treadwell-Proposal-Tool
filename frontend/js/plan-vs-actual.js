@@ -23,7 +23,13 @@
 // show whether or not Raken is read; the cell says "Matched by name", "Estimate to confirm" or "No
 // estimate found" under them. The Hours and Budget pairs each carry a small bar, the plan a tick and
 // Raken the fill, its widths set through the CSSOM. Statuses are flags: On plan, or any of Behind and
-// Over budget (both when both), or Not linked alone.
+// Over budget (both when both), or Not linked alone. Projected total hours (#878) are worked out on
+// the server (Actual hours + the Workdays after today on the job's bars x Crew size x the hours a
+// day); the page only shows them.
+//
+// THE HOURS A DAY (#878): an admin sees a small box under the list holding the server's number (8
+// until changed); Save PUTs it to /api/project-analytics/settings, which answers with the whole list
+// worked out with the new number. A refusal shows the server's sentence. Nobody else sees the box.
 //
 // THE ESTIMATE (#877), in the job detail: where its Budgeted hours come from (P.estimateBox). An
 // admin can say Yes to a suggested estimate, or pick another (or one, when none was found, or
@@ -69,9 +75,9 @@
 // pressed count and the Work type and Foreman filters go as `q`, `status`, `work_type` and
 // `foreman`; never the page) as an Excel file, a GET built on the server.
 //
-// READ ONLY, with TWO writes: "Refresh now" POSTs /api/project-analytics/refresh, which reads Raken
-// and keeps the result on the server, and an admin's estimate choice, or taking it back (above). Nothing in Google
-// Calendar or Raken is ever changed. Every
+// READ ONLY, with THREE writes: "Refresh now" POSTs /api/project-analytics/refresh, which reads
+// Raken and keeps the result on the server; an admin's estimate choice, or taking it back; and an
+// admin's hours a day (above). Nothing in Google Calendar or Raken is ever changed. Every
 // text value is escaped, and every colour is set through element.style once the markup is in
 // place, never as a style attribute.
 (function () {
@@ -508,6 +514,7 @@
 
   function paint() {
     paintButton();
+    paintHours();
     const sig = JSON.stringify([VIEW, LOAD_ERR, DATA, DETAIL, PICK, EST_MSG, SAVING]);
     if (sig === LAST_SIG) return;
     LAST_SIG = sig;
@@ -765,6 +772,52 @@
     }
   }
 
+  // ── the hours a day (#878), admins only ───────────────────────────
+  let HOURS_SAVING = false;
+  let HOURS_MSG = "";
+
+  /** Shown to an admin once the list has loaded, holding the server's number. The box is left
+   *  alone while the admin is typing in it, so a poll never overwrites what they typed. */
+  function paintHours() {
+    const box = $("pva-hours");
+    const n = DATA ? DATA.hours_per_workday : null;
+    box.hidden = !isAdmin() || typeof n !== "number";
+    if (box.hidden) return;
+    const input = $("pva-hours-n");
+    if (document.activeElement !== input && !HOURS_SAVING) input.value = String(n);
+    $("pva-hours-save").disabled = HOURS_SAVING;
+    $("pva-hours-msg").textContent = HOURS_MSG;
+  }
+
+  /** An admin's Save: PUT on the server, which answers with the whole list worked out with the new
+   *  number. A refusal shows the server's own sentence. */
+  async function saveHours() {
+    if (HOURS_SAVING) return;
+    const value = String($("pva-hours-n").value || "").trim();
+    HOURS_SAVING = true;
+    HOURS_MSG = "Saving…";
+    paintHours();
+    try {
+      const r = await api("/api/project-analytics/settings", { method: "PUT",
+        headers: Object.assign({ "Content-Type": "application/json" }, TW.authHeaders()),
+        body: JSON.stringify({ hours_per_workday: value }) });
+      if (r.ok) {
+        await take(r);
+        const n = DATA ? DATA.hours_per_workday : value;
+        HOURS_MSG = "Saved. Planned and Projected total hours now count " + n + " hours a day.";
+      } else {
+        const body = await r.json().catch(() => null);
+        HOURS_MSG = body && typeof body.detail === "string" ? body.detail
+          : "Couldn't save just now. Try again in a minute.";
+      }
+    } catch (err) {
+      HOURS_MSG = "Couldn't reach the server.";
+    }
+    HOURS_SAVING = false;
+    $("pva-hours-n").blur();
+    paint();
+  }
+
   /** One estimate as a list item: its name, Job number and man-hours, and in the picker a button
    *  that chooses it. */
   function estimateHtml(e, choose) {
@@ -933,6 +986,10 @@
   // ── wiring (delegated; CSP forbids inline handlers) ───────────────
   $("pva-refresh").addEventListener("click", refreshNow);
   $("pva-download").addEventListener("click", downloadNow);
+  $("pva-hours-save").addEventListener("click", saveHours);
+  $("pva-hours-n").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); saveHours(); }
+  });
   $("pva-sum").addEventListener("click", (e) => {
     const b = e.target.closest("[data-st]");
     if (b) setStatus(b.dataset.st);

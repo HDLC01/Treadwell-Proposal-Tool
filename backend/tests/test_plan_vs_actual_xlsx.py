@@ -128,7 +128,7 @@ def test_the_workbook_holds_every_row_of_the_list_with_the_screens_columns(clien
     assert (clinic["Crew size"], clinic["On site (average a day)"]) == (3, 1.5)
     assert (clinic["Planned hours"], clinic["Actual hours"]) == (48, 24)
     assert (clinic["Budgeted hours"], clinic["Projected total hours"], clinic["Over/under"]) \
-        == (100, None, None), "no projection until #878"
+        == (100, 72, 28), "24 Actual hours + Thu and Fri x 3 x 8 (#878)"
     assert clinic["Statuses"] == "On plan"
 
     assert depot["Statuses"] == "Behind"
@@ -230,7 +230,8 @@ def test_the_summary_sheet_carries_the_strips_figures(client, world):
     assert (s["On plan"], s["Behind"], s["Over budget"], s["Not linked"]) == (2, 1, 0, 2), \
         "the counts are over the whole list, as on screen, whatever the filter"
     assert s["Jobs in no count"] == s_api["unflagged"] == 0
-    assert (s["Budgeted hours"], s["Projected total hours"], s["Over/under"]) == (200, None, None)
+    assert (s["Budgeted hours"], s["Projected total hours"], s["Over/under"]) == (200, 144, 56), \
+        "the Clinic 24 + 48 and the Depot 8 + 64 (#878)"
     assert (s["Jobs with Budgeted hours"], s["Linked jobs"]) == (2, 3)
     lw = s_api["last_week"]
     assert s["Last week from"] == dt.datetime(2026, 11, 9)

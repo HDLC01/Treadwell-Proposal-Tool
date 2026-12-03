@@ -78,8 +78,11 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
   * the Budget pair (#877): Budgeted hours are the row's own budget (row["budget"], set by
     backend/pva_budget.py before this runs, from the job's estimates): "shown" when an estimate was
     found, "none" when none was (or only suggested, which an admin has not confirmed), "not_read"
-    when the estimates could not be read. Projected total hours, and so Over/under, are no figure
-    until Treadwell works the projection out itself (#878), so no row is Over budget yet;
+    when the estimates could not be read. Projected total hours are Treadwell's own (#878): the
+    row's Actual hours plus its Planned hours ahead (plan_vs_actual.hours_ahead: the Workdays after
+    today on every bar with its Job number, phases and Punches included, x Crew size x the hours a
+    day), budget or not. Over/under = Budgeted - Projected, in hours, only with Budgeted hours
+    shown; Over budget when it is below zero;
   * last_week_hours (#788): every hour the row's Raken projects' time cards put on last_week()'s
     Monday to Friday, booked or not; None when the read does not cover all five days;
   * statuses are flags: ["not_linked"] alone; else "behind" when days clocked in < days booked and
@@ -606,7 +609,7 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
     side = {"state": STATE_LINKED, "projects": [_public(p) for p in linked],
             "days_booked": len(booked), "days_clocked": len(clocked), "avg_on_site": avg,
             "actual_hours": actual, "last_week_hours": in_week, "through": hi_s}
-    side.update(_budget(row))
+    side.update(_budget(row, actual))
     statuses = []
     if len(clocked) < len(booked):
         statuses.append(STATUS_BEHIND)
@@ -659,19 +662,31 @@ def _link(row: Dict[str, Any], index: Dict[str, List[Dict[str, Any]]]
     return number, found, linked
 
 
-def _budget(row: Dict[str, Any]) -> Dict[str, Any]:
-    """A linked row's Budget pair (#877): Budgeted hours from the row's own budget (row["budget"],
-    pva_budget's). Shown when an estimate was found; none when none was, or one was only
-    suggested; not read when the estimates could not be read, or the row carries no budget at all.
-    Projected total hours and Over/under stay no figure until #878 works the projection out, so
-    `projection_below_actual` is always False."""
+def projected_total(actual: float, ahead: Any) -> Optional[float]:
+    """Projected total hours (#878): Actual hours so far plus the hours still ahead on the job's
+    calendar bars (the plan side's row["planned_hours_ahead"], plan_vs_actual.hours_ahead). No
+    figure when the row carries none."""
+    more = _number(ahead)
+    return None if more is None else round(actual + max(more, 0.0), 2)
+
+
+def _budget(row: Dict[str, Any], actual: float) -> Dict[str, Any]:
+    """A linked row's Budget pair (#877, #878): Budgeted hours from the row's own budget
+    (row["budget"], pva_budget's): shown when an estimate was found; none when none was, or one was
+    only suggested; not read when the estimates could not be read, or the row carries no budget at
+    all. Projected total hours are Treadwell's own (projected_total), with or without a budget;
+    Over/under = Budgeted - Projected, in hours, only when Budgeted hours are shown. The projection
+    never falls below Actual hours, so `projection_below_actual` is always False."""
     b = row.get("budget") if isinstance(row.get("budget"), dict) else {}
     hours = _number(b.get("budgeted_hours"))
+    projected = projected_total(actual, row.get("planned_hours_ahead"))
     out: Dict[str, Any] = {"budget": BUDGET_NONE, "budgeted_hours": None,
-                           "projected_total_hours": None, "over_under": None,
+                           "projected_total_hours": projected, "over_under": None,
                            "projection_below_actual": False}
     if b.get("state") == pva_budget.STATE_FOUND and hours is not None:
         out.update(budget=BUDGET_SHOWN, budgeted_hours=round(hours, 2))
+        if projected is not None:
+            out["over_under"] = round(hours - projected, 2)
     elif b.get("state") not in (pva_budget.STATE_NONE, pva_budget.STATE_SUGGESTED):
         out["budget"] = BUDGET_NOT_READ
     return out

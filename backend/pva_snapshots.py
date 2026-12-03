@@ -41,7 +41,7 @@ ON_CONFLICT = "project_key,snap_date"
 # A row's figures that a snapshot keeps, and of its Raken side the same.
 ROW_FIGURES = ("job_number", "name", "is_punch", "work_type", "foreman", "start", "deadline",
                "timing", "workdays_left", "workdays_so_far", "crew_size", "planned_hours",
-               "crew_size_missing", "statuses")
+               "planned_hours_ahead", "crew_size_missing", "statuses")
 RAKEN_FIGURES = ("state", "reason", "days_booked", "days_clocked", "avg_on_site", "actual_hours",
                  "last_week_hours", "budget", "budgeted_hours", "projected_total_hours",
                  "over_under", "projection_below_actual", "through")
