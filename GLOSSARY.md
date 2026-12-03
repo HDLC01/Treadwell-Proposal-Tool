@@ -107,7 +107,7 @@ A Monday to Friday day inside a Duration. Weekends are never workdays.
 _Avoid_: Business day, working day
 
 **Budgeted hours**:
-The labor hours a job is allowed: Raken's budget for the job. A job with no Raken budget has no Budgeted hours.
+The labor hours a job is allowed: the man-hours of its estimate, added up when several proposals share its Job number. The estimate is found by Job number, else by its project name in the tool, else in the job's Dropbox folder (the newest estimate workbook there); a match by name says so, and an unsure one waits for an admin to confirm it. A job with no estimate found has no Budgeted hours.
 _Avoid_: Labor budget (the budget report's dollar column), allotted hours
 
 **Planned hours**:
@@ -127,7 +127,7 @@ How many people Raken time cards put on a job on an average day clocked in: the 
 _Avoid_: Headcount, guys, crew on site
 
 **Projected total hours**:
-Raken's own projection of the labor hours a job will take in all, across the work in its Raken budget. Treadwell never works it out itself, and a job with no Raken budget has none.
+The labor hours a job is projected to take in all, worked out by Treadwell every morning: its Actual hours so far, plus the Workdays still ahead on its calendar bars times their Crew size times the hours in a workday (8 unless an admin changes it). A job past its deadline is projected at its Actual hours. All bars with one Job number, punch included, count as one job. A short note from Claude explains a job that is Behind or Over budget; it never changes the numbers.
 _Avoid_: Forecast, estimated hours
 
 **Over/under**:
@@ -143,7 +143,7 @@ A job whose Projected total hours are above its Budgeted hours, so its Over/unde
 _Avoid_: In the red, overrun
 
 **On plan**:
-A job linked to Raken that is neither Behind nor Over budget. A job whose Raken budget could not be read is not On plan: whether it is Over budget is unknown. A job with no Raken budget can be On plan.
+A job linked to Raken that is neither Behind nor Over budget. A job with no Budgeted hours can be On plan; whether it is Over budget is then unknown.
 
 **Not linked**:
 A job on the calendar with no Raken project carrying its Job number, so there is nothing to compare its plan with.
