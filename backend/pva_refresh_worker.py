@@ -1,26 +1,26 @@
-"""Plan vs Actual, the daily refresh (#784): at 5:00 AM Central, the "Refresh now" step by itself.
+"""Plan vs Actual, the daily refresh (#784): at 8:00 AM Central, the "Refresh now" step by itself.
 
-One daemon thread. Once a day, from 5:00 AM Central, it calls plan_vs_actual.refresh(), the very
+One daemon thread. Once a day, from 8:00 AM Central, it calls plan_vs_actual.refresh(), the very
 step "Refresh now" runs: it reads the Treadwell Projects calendar and Raken, keeps the read on the
 data volume (raken_actuals.json), and after a good read keeps one snapshot of each listed Project's
 figures (backend/pva_snapshots.py). The words are GLOSSARY.md's.
 
 BUILT LIKE THE 6 AM DIGEST (backend/digest_worker.py), for the same reasons:
-  * STARTED FROM A STARTUP HOOK, never lazily on a first request: nobody opens a page at 5 AM, so a
+  * STARTED FROM A STARTUP HOOK, never lazily on a first request: nobody may open a page by 8 AM, so a
     lazy start would read Raken only once somebody signed in.
   * AT MOST ONCE A DAY. `last_run` in pva_refresh_state.json, on the same Docker volume as the
-    drafts DB, is the whole idempotency story: a container restarted at 7:15 still runs that day
-    (5:00 has passed and today is not stamped), and one restarted at 5:05 having already run does
+    drafts DB, is the whole idempotency story: a container restarted at 10:15 still runs that day
+    (8:00 has passed and today is not stamped), and one restarted at 8:05 having already run does
     not. The day is stamped BEFORE the run: a run that fails (a 429 that persisted, the daily Raken
     quota used up, Raken or Google down) is not tried again every few minutes, which would only
     spend more of the company's shared Raken allowance. The last good numbers stay on the page with
     their "as of" time, and "Refresh now" is still there.
   * NEVER A THREAD UNDER PYTEST. The tests call should_run() and run_once() directly.
 
-5:00 AM IS CENTRAL'S, worked out with zoneinfo from a UTC instant, never from the machine's clock
+8:00 AM IS CENTRAL'S, worked out with zoneinfo from a UTC instant, never from the machine's clock
 (the dev box runs ~13 hours ahead of Central), so both daylight-saving changes land on the right hour.
 
-A RUN ALREADY GOING IS WAITED FOR, NOT DOUBLED. A "Refresh now" pressed just before 5:00 holds
+A RUN ALREADY GOING IS WAITED FOR, NOT DOUBLED. A "Refresh now" pressed just before 8:00 holds
 plan_vs_actual's one refresh lock; the daily run waits for it to finish and takes its outcome
 instead of reading Raken a second time (plan_vs_actual.refresh_for_daily_run()). A "Refresh now"
 pressed while the daily run is going answers at once saying a refresh is running, and the page
@@ -28,7 +28,7 @@ polls until it is done, exactly as for two presses.
 
 ONE PROCESS. The Dockerfile runs uvicorn with `--workers 1`: one process, one refresh lock, one
 thread. The stamp file is not a cross-process lock; with a second worker process both could run at
-5 AM.
+8 AM.
 
   PVA_REFRESH_ENABLED  on | off   (default ON: it only reads Raken and the calendar, and writes
                                    nothing outside the tool)
@@ -56,7 +56,7 @@ except ImportError:                         # pragma: no cover
     ZoneInfo = None  # type: ignore
 
 BIZ_TZ = "America/Chicago"
-RUN_HOUR = 5                                # 5:00 AM Central
+RUN_HOUR = 8                                # 8:00 AM Central
 
 _DATA_DIR = Path(os.environ.get("DRAFTS_DB_PATH", "/app/data/drafts.db")).parent
 _STATE_FILE = _DATA_DIR / "pva_refresh_state.json"
@@ -122,9 +122,9 @@ def save_state(state: Dict[str, Any]) -> None:
 
 
 def should_run(state: Dict[str, Any], now: Optional[datetime] = None) -> bool:
-    """Has 5:00 AM Central passed today, and today's run not happened?
+    """Has 8:00 AM Central passed today, and today's run not happened?
 
-    "Has passed" rather than "is now": a container down at 5:00 and back at 7:15 still runs the
+    "Has passed" rather than "is now": a container down at 8:00 and back at 10:15 still runs the
     morning's refresh. It is late, not void."""
     b = biz_now(now)
     if b.hour < RUN_HOUR:
