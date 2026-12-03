@@ -294,7 +294,7 @@ A BD account, or now and then a maintenance account, a salesperson has starred, 
 _Avoid_: Pinned account (a pinned task is a Maintenance follow-up), key account (that only raises the score), favourite
 
 **Starred contact**:
-The one person at an account a salesperson has starred as the one to reach first: whenever the account is on This Week, its row leads with them, ahead of whoever scores best. Starring someone else there moves the star. It does not put the account on This Week; a Starred account does that.
+The one person at an account a salesperson has starred as the one to reach first: whenever the account is on This Week, its row and the Next up card lead with them and its Call dials them, ahead of whoever scores best, from the moment the star is pressed (this week's row too) and in every Friday batch after. One per account: starring someone else there moves the star. It does not put the account on This Week (a Starred account does that), and it never changes which accounts are picked or in what order. The contact's owner or a BD admin stars and unstars them. Someone marked not the right person on this week's row does not lead it, starred or not. A star counts only while the person is at that account.
 _Avoid_: Main contact, primary contact, key contact (that is the importance level)
 
 **Give Me 10 More**:

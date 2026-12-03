@@ -65,6 +65,18 @@
  * next Friday list; the sixth star is refused with the server's words. The dots get a "Starred"
  * group, first.
  *
+ * Starred contacts (#861, GLOSSARY.md): the one person at a company starred as the one to reach first.
+ * Every person on a row (opened, or under Next up's "Also at") and Next up's own person carry a person
+ * star (BD.personStarHTML, WeekRow.people[].starred) LEFT of their avatar and name, as the company's
+ * star sits left of the company's icon and name: a button for whom BD.mayStarPerson allows (a BD admin,
+ * or the person's owner, WeekRow.people[].owner: not the account's owner), a plain star for anyone else
+ * when it is on, else a same-width gap so the names line up. Pressing it stars them (PUT
+ * /api/bd/contacts/{id}/star; one per company, so it moves) or takes it off (DELETE), and counts at once:
+ * every row of that company leads with them (BDCore.leadFirst, the server's weekly.lead_first), so the
+ * row's first line, its Call and Next up's Call dial them; then the week is read again (the server's
+ * order is the truth, also after a star comes off) and focus stays on that person's star. It moves no
+ * row and adds none.
+ *
  * The maintenance banner (#wk-due-banner, under the page header, above the progress card): while the
  * list being looked at has open "Due now" rows it says "N maintenance account(s) due this week" (the
  * same count as the "Due now" line, dueNow()) and offers Show, which only moves focus (and scrolls)
@@ -230,6 +242,11 @@
    *  be Avery's account) or the salesperson whose star is on it (WeekRow.starred_by). */
   function mayStar(r) { return BD.mayStar(S.can, S.me && S.me.user, r.account_owner, r.starred_by); }
   function starOf(r, id) { return BD.starHTML(!!r.starred, mayStar(r), companyName(r), id); }
+  /** May the person looking star or unstar person `p` on a row (#861)? The route's own rule
+   *  (BD.mayStarPerson): a BD admin, or the person's owner (WeekRow.people[].owner). */
+  function mayStarPerson(p) { return BD.mayStarPerson(S.can, S.me && S.me.user, p && p.owner); }
+  /** Person `p`'s star on row `r` (#861), with id `id`; "" when there is none to show. */
+  function pStarOf(r, p, id) { return BD.personStarHTML(p, mayStarPerson(p), companyName(r), id); }
 
   /** "Due now": the open "Due now" rows, companies. The server's WeekView due_count when it sent
    *  one (applyRow keeps it current), else counted here. */
@@ -767,7 +784,10 @@
     // No "Needs confirming" flag (Hanz, 2026-12-02): only "Not the right person", what this week found.
     var flag = p.not_right_person ? BD.pill("warn", "Not the right person") : "";
     var acts = S.canAct ? '<div class="wk-p-acts">' + callBtnHTML(c) + moreBtnHTML("More for " + c.name, "wk-p-more") + "</div>" : "";
-    return '<div class="wk-person" role="listitem" data-person="' + esc(p.id) + '">' + BD.avatarHTML(c.name || "", "sm") +
+    // The person's star (#861) left of their avatar and name, as the company's star sits on the row:
+    // a button for who may star them, else a plain star, else a same-width gap so the names line up.
+    var star = pStarOf(r, p, "wk-ps-" + r.id + "-" + p.id) || '<span class="wk-pstar-gap" aria-hidden="true"></span>';
+    return '<div class="wk-person" role="listitem" data-person="' + esc(p.id) + '">' + star + BD.avatarHTML(c.name || "", "sm") +
       '<div class="wk-p-who">' + (href ? '<a class="wk-p-name" href="' + esc(href) + '">' + esc(c.name) + "</a>" :
         '<span class="wk-p-name">' + esc(c.name) + "</span>") +
       (sub ? '<span class="wk-p-sub">' + esc(sub) + "</span>" : "") + "</div>" +
@@ -895,7 +915,8 @@
       '<div class="wk-next-main">' +
       '<div class="wk-next-top"><p class="wk-next-label">Next up</p><span class="wk-next-kind-top">' + kind + "</span></div>" +
       '<div class="wk-next-who">' + BD.avatarHTML(c.name || "", "lg") +
-      '<div class="wk-next-id"><div class="wk-next-namerow"><h2 class="wk-next-name" id="wk-next-name">' +
+      // Next up's person's own star (#861), left of their name.
+      '<div class="wk-next-id"><div class="wk-next-namerow">' + pStarOf(r, first, "wk-next-pstar") + '<h2 class="wk-next-name" id="wk-next-name">' +
       (contactHref(c) ? '<a href="' + esc(contactHref(c)) + '">' + esc(c.name) + "</a>" : esc(c.name)) + "</h2>" +
       '<span class="wk-next-kind">' + kind + "</span>" + starOf(r, "wk-next-star") + "</div>" +
       '<p class="wk-next-meta wk-meta-wide">' + esc(metaWide) + "</p>" +
@@ -1099,6 +1120,11 @@
     var a = document.activeElement;
     if (!a || !main.contains(a) || a === main) return null;
     var host = a.closest("[data-task]"), act = a.getAttribute("data-act"), who = a.closest("[data-person]");
+    // A person's star (#861) goes by whose it is: a star moves its person to the row's front, and
+    // under Next up out of "Also at" into the name line (or back).
+    if (host && a.hasAttribute("data-contact-star")) {
+      return '[data-task="' + host.getAttribute("data-task") + '"] [data-contact-star="' + a.getAttribute("data-contact-star") + '"]';
+    }
     if (host && act) {
       return '[data-task="' + host.getAttribute("data-task") + '"] ' +
         (who ? '[data-person="' + who.getAttribute("data-person") + '"] ' : "") + '[data-act="' + act + '"]';
@@ -1247,6 +1273,45 @@
       var words = BD.starWords(companyName(r), !!res.starred, res.owner, S.me && S.me.user);
       toast(words, { kind: "ok" });
       BD.announce(words);
+    }, function (e) {
+      BD.setBusy(btn, false);
+      fail(e);
+    });
+  }
+
+  /** Star a person on a row, or take their star off (#861). One per company: every row of that company,
+   *  this week's and next week's, shows who has it now and leads with them at once (BDCore.leadFirst:
+   *  the row's first line, its Call and Next up's Call dial them); then the week is read again, as the
+   *  server's order is the truth (also when a star comes off). Focus stays on that person's star. */
+  function togglePersonStar(r, btn) {
+    var co = r.company || {};
+    var pid = Number(btn.getAttribute("data-contact-star"));
+    var p = (r.people || []).filter(function (x) { return x.id === pid; })[0];
+    if (!p) return;
+    var on = !p.starred;
+    var sel = '#main [data-task="' + r.id + '"] [data-contact-star="' + pid + '"]';
+    var refocus = function () {
+      var a = document.activeElement;
+      if (a && a !== document.body && document.contains(a)) return;
+      focusLater($(sel) ? sel : ($("#wk-t-" + r.id) ? "#wk-t-" + r.id : "#wk-next"));
+    };
+    BD.setBusy(btn, true);
+    BD.setPersonStar(pid, on).then(function (res) {
+      var lead = res.starred ? pid : null;
+      [S.week, S.nextWeek].forEach(function (w) {
+        rowsOf(w).forEach(function (x) {
+          if (!x.company || x.company.id !== co.id) return;
+          (x.people || []).forEach(function (y) { if (lead != null || y.id === pid) y.starred = y.id === lead; });
+          if (lead != null && window.BDCore) x.people = window.BDCore.leadFirst(x.people, lead);
+        });
+      });
+      renderMain();
+      focusLater(sel);
+      refocus();
+      var words = BD.personStarWords(p.name, companyName(r), !!res.starred, res.moved_from);
+      toast(words, { kind: "ok" });
+      BD.announce(words);
+      return refreshAll().then(refocus, refocus);
     }, function (e) {
       BD.setBusy(btn, false);
       fail(e);
@@ -1577,6 +1642,7 @@
     if (act === "tray-sheet") return openTraySheet();
     if (!r || !S.canAct) return;
     if (act === "star") return toggleStar(r, btn);
+    if (act === "star-person") return togglePersonStar(r, btn);
     if (act === "more") {
       var inPerson = btn.closest("[data-person]");
       BD.menu(btn, menuItems(r, inPerson ? "person" : (btn.closest("#wk-next") ? "next" : "row"), personOf(btn, r)));

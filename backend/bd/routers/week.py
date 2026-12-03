@@ -200,9 +200,10 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
         tab = row_tab(place == "due", row[0]["reasons"], by_id.get(row[0]["contact"]["id"]))
         persons = [serialize.week_row_person(p, task_of.get(p["id"]), any((p["id"], t["id"]) in flagged for t in row))
                    for p in row_people(people, owner_id, company_id, tab, [t["contact"]["id"] for t in row])]
-        # Someone marked not the right person on this row goes last (a stable sort): the row's first
-        # person, whom its Call and Next up's Call dial, is someone who may still be the right one.
-        persons.sort(key=lambda x: x["not_right_person"])
+        # The company's Starred contact leads the row (#861), now, whoever the task is for; anyone marked
+        # not the right person on this row goes last: the row's first person, whom its Call and Next up's
+        # Call dial, is someone who may still be the right one (weekly.lead_first, BDCore.leadFirst).
+        persons = weekly.lead_first(persons, next((x["id"] for x in persons if x["starred"]), None))
         out.append(serialize.week_row(_section(row, live, kinds), row,
                                       company_facts.row_status((t["status"] for t in row), due=place == "due"),
                                       row[0]["contact"]["company"], facts.get(company_id), persons,

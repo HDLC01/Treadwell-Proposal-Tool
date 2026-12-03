@@ -1566,3 +1566,75 @@ def test_the_star_is_left_of_the_name_and_icon_buttons_draw_their_icons_full_siz
         assert got["heading"] == got["name"] == got["person"], "the Account heading, the name and the people line up"
     assert got["glyphs"] and set(map(tuple, got["glyphs"])) == {(18, 18)}, got["glyphs"]
     assert sideways(pg) <= 1
+
+
+# ── Starred contacts (#861) ───────────────────────────────────────────────────────────────────────
+def pstar(pg, cid):
+    return pg.locator('#ct-list .ct-person[data-contact="%d"] [data-contact-star]' % cid)
+
+
+def lead_of(url, company):
+    return run_sql(url, "select starred_contact_id from companies where id = %s", (company,))[0]["starred_contact_id"]
+
+
+def test_the_owner_stars_a_person_and_starring_another_moves_the_star(env, page_as, expect):
+    """Kaw Valley Cold Storage (17, Maintenance): Avery owns Hal (30) and Nora (31). She stars Nora, then
+    Hal: one star per company, so it moves, and the toast says from whom."""
+    _, pg = page_as("/bd/contacts.html?company=17&tab=maintenance", AVERY)
+    acct(pg, 17).locator(".ct-person").first.wait_for(timeout=15000)
+    btn = pstar(pg, 31)
+    expect(btn).to_have_attribute("aria-pressed", "false")
+    expect(btn).to_have_accessible_name("Star Nora Lindqvist")
+    btn.click()
+    expect(pstar(pg, 31)).to_have_attribute("aria-pressed", "true")
+    expect(pstar(pg, 31)).to_be_focused()
+    expect(toasts(pg)).to_contain_text("Nora Lindqvist is starred at Kaw Valley Cold Storage.")
+    assert lead_of(env[1], 17) == 31
+    pstar(pg, 30).click()
+    expect(pstar(pg, 30)).to_have_attribute("aria-pressed", "true")
+    expect(pstar(pg, 31)).to_have_attribute("aria-pressed", "false")
+    expect(toasts(pg)).to_contain_text("The star moved from Nora Lindqvist.")
+    assert lead_of(env[1], 17) == 30
+    pstar(pg, 30).click()
+    expect(pstar(pg, 30)).to_have_attribute("aria-pressed", "false")
+    assert lead_of(env[1], 17) is None
+
+
+@pytest.mark.parametrize("who,buttons", [
+    (AVERY, [27]),                    # a salesperson: her own person only (Lena), not Blair's Sam or Devon's Ines
+    (EMERY, [27, 28, 29]),            # an admin: everyone
+    (CASEY, []),                      # the assistant: nobody
+    (DEVON, []),                      # the manager: nobody, not even Ines, whom he owns
+], ids=["salesperson", "admin", "assistant", "manager"])
+def test_the_person_star_is_a_button_for_the_contacts_owner_and_the_admins_only(env, page_as, expect, who, buttons):
+    """Bluestem (16) with Sam (28, Blair's) starred: whoever may not press a star sees Sam's as a plain one."""
+    run_sql(env[1], "update companies set starred_contact_id = 28 where id = 16")
+    _, pg = page_as("/bd/contacts.html", who)
+    acct(pg, 16).locator(".ct-acct-toggle").click()
+    expect(acct(pg, 16).locator(".ct-person")).to_have_count(3)
+    for cid in (27, 28, 29):
+        if cid in buttons:
+            expect(pstar(pg, cid)).to_have_attribute("data-act", "star-person")
+        elif cid == 28:
+            expect(pstar(pg, cid)).to_have_class(re.compile(r"(^|\s)is-static(\s|$)"))
+        else:
+            expect(pstar(pg, cid)).to_have_count(0)
+    expect(pg.locator('#ct-list [data-act="star-person"]')).to_have_count(len(buttons))
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_a_persons_star_sits_left_of_their_avatar_and_name(page_as, viewport):
+    _, pg = page_as("/bd/contacts.html", EMERY, viewport)
+    acct(pg, 16).locator(".ct-acct-toggle").click()
+    acct(pg, 16).locator(".ct-person").first.wait_for(timeout=15000)
+    got = pg.evaluate("""() => {
+      const p = document.querySelector('#ct-list .ct-person[data-contact="27"]');
+      const b = el => { const r = el.getBoundingClientRect(); return {x: r.left, y: r.top, width: r.width, height: r.height}; };
+      const star = p.querySelector('[data-contact-star]');
+      return {star: b(star), av: b(p.querySelector('.avatar')), name: b(p.querySelector('.ct-p-name')),
+              svg: b(star.querySelector('svg'))};
+    }""")
+    star, av, name, svg = got["star"], got["av"], got["name"], got["svg"]
+    assert star["x"] + star["width"] <= av["x"] < name["x"], "star, then the avatar, then the name"
+    assert (round(svg["width"]), round(svg["height"])) == (18, 18)
+    assert sideways(pg) <= 1

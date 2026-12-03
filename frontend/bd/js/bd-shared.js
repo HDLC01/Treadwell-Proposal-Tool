@@ -399,6 +399,53 @@
       : name + " is no longer starred. This week's list stays as it is.";
   }
 
+  /** The star of a Starred contact (#861, GLOSSARY.md): the one person at a company to reach first. The
+   *  same on This Week (left of a person's avatar and name, and of Next up's name), on Contacts' person
+   *  rows and on the contact page, drawn full size like the company's star (bd.css .bd-star .bd-pstar).
+   *  A toggle button (data-act="star-person", data-contact-star = the contact's id, aria-pressed) for
+   *  whom mayStarPerson allows; else, when `p` is starred, a plain filled star; else nothing. `p` is the
+   *  person ({id, name, starred}); `company` the company's name, for the words; `id` an optional id for
+   *  the button (a page puts focus back on it after a redraw). */
+  function personStarHTML(p, may, company, id) {
+    var on = !!(p && p.starred);
+    var cid = p && p.id != null ? ' data-contact-star="' + esc(p.id) + '"' : "";
+    var where = company ? " at " + company : "";
+    if (!may) {
+      return on ? '<span class="bd-star bd-pstar is-on is-static" role="img" aria-label="Starred contact"' + cid +
+        ' title="' + esc("Starred: the one to reach first" + where) + '">' + icon("star", 18) + "</span>" : "";
+    }
+    return '<button type="button" class="btn btn-icon btn-sm bd-star bd-pstar' + (on ? " is-on" : "") + '"' + (id ? ' id="' + esc(id) + '"' : "") +
+      ' data-act="star-person"' + cid + ' aria-pressed="' + (on ? "true" : "false") + '" aria-label="' + esc("Star " + ((p && p.name) || "this person")) +
+      '" title="' + esc(on ? "Starred: the one to reach first" + where + ". Click to take the star off." : "Star: the one to reach first" + where) + '">' +
+      icon("star", 18) + "</button>";
+  }
+
+  /** Star (on) or take the star off (off) contact `contactId` (#861): PUT or DELETE
+   *  /api/bd/contacts/{id}/star. Resolves the server's answer ({contact, company, starred, moved_from}). */
+  function setPersonStar(contactId, on) {
+    var Api = window.BDApi;
+    if (on) return Api.put(Api.path("contacts", contactId, "star"));
+    return Api.del(Api.path("contacts", contactId, "star"));
+  }
+
+  /** May the signed-in person (`me`) star or unstar a contact (#861)? The rule PUT and DELETE
+   *  /api/bd/contacts/{id}/star apply: can.star_account (the same door as an account's star), then a BD
+   *  admin on anyone, else the contact's owner (`owner`, a UserRef) only. Owning the account is not it. */
+  function mayStarPerson(can, me, owner) {
+    if (!can || can.star_account !== true) return false;
+    if (can.admin === true) return true;
+    if (!me || me.id == null) return false;
+    return !!(owner && owner.id === me.id);
+  }
+
+  /** What the page says after a person's star (#861): it counts at once (this week's row leads with
+   *  them), and when the star moved, from whom (`movedFrom`, the answer's moved_from). */
+  function personStarWords(name, company, on, movedFrom) {
+    if (!on) return name + " is no longer starred.";
+    return name + " is starred" + (company ? " at " + company : "") + ". When it is on This Week, its row leads with them." +
+      (movedFrom && movedFrom.name ? " The star moved from " + movedFrom.name + "." : "");
+  }
+
   /** "Good morning" / "Good afternoon" / "Good evening" from the wall-clock hour of a Central ISO
    *  timestamp (pages pass BD.bizNowISO(); tests pass a fixed string). */
   function greeting(nowISO) {
@@ -1562,6 +1609,10 @@
     setStar: setStar,
     starWords: starWords,
     mayStar: mayStar,
+    personStarHTML: personStarHTML,
+    setPersonStar: setPersonStar,
+    mayStarPerson: mayStarPerson,
+    personStarWords: personStarWords,
     greeting: greeting,
     plural: plural,
     fmtCount: fmtCount,

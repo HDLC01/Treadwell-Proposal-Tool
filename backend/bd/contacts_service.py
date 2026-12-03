@@ -239,11 +239,12 @@ def _accounts_named(conn, normalized_name: str) -> list:
 def lock_companies(conn, ids) -> dict:
     """Lock these companies FOR UPDATE, in id order (so two callers never wait on each other in a
     ring), and return them by id: {id, name, normalized_name, merged_into, merged_at, starred_by,
-    starred_at}. 404 when one does not exist. A company move and a merge, Undo or Keep separate (#810,
-    #811) take it first, and so do star and unstar (#860)."""
+    starred_at, starred_contact_id}. 404 when one does not exist. A company move and a merge, Undo or Keep
+    separate (#810, #811) take it first, and so do star and unstar (#860, #861)."""
     want = sorted(set(ids))
-    rows = conn.execute("select id, name, normalized_name, merged_into, merged_at, starred_by, starred_at"
-                        " from companies where id = any(%s) order by id for update", (want,)).fetchall()
+    rows = conn.execute("select id, name, normalized_name, merged_into, merged_at, starred_by, starred_at,"
+                        " starred_contact_id from companies where id = any(%s) order by id for update",
+                        (want,)).fetchall()
     if len(rows) != len(want):
         raise errors.not_found(COMPANY_NOT_FOUND)
     return {r["id"]: r for r in rows}

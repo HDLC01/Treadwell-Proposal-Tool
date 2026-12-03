@@ -810,14 +810,18 @@
 .bd-app .wk-co-misses { font-size: 12.5px; font-weight: 600; line-height: 1.4; color: var(--bd-warn); }
 .bd-app .wk-co-conn { font-size: 12.5px; line-height: 1.4; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .wk-co-toggle > .bd-co-chev { align-self: center; }
-.bd-app .wk-co-body { padding: 4px 16px 12px 104px; background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
+.bd-app .wk-co-body { padding: 4px 16px 12px 60px; background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
 .bd-app .wk-co-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
 .bd-app .wk-co-note { padding-top: 10px; font-size: 13px; color: var(--bd-ink-2); }
-/* a person on a row (opened, or under Next up) */
-.bd-app .wk-person { display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(0, 1.2fr) auto;
-  grid-template-areas: "av who facts acts"; align-items: center; gap: 4px 12px; padding: 10px 0; }
+/* a person on a row (opened, or under Next up). Their star (#861) heads the line, left of the avatar and
+   name, as the company's star heads the row; a same-width gap where there is none, so the names line up.
+   The opened row's left padding leaves room for it, so the names stay where they were. */
+.bd-app .wk-person { display: grid; grid-template-columns: 32px 32px minmax(0, 1fr) minmax(0, 1.2fr) auto;
+  grid-template-areas: "star av who facts acts"; align-items: center; gap: 4px 12px; padding: 10px 0; }
 .bd-app .wk-person + .wk-person { border-top: 1px dashed var(--bd-line); }
 .bd-app .wk-person > .avatar { grid-area: av; }
+.bd-app .wk-person > .bd-pstar, .bd-app .wk-person > .wk-pstar-gap { grid-area: star; width: 32px; min-width: 32px;
+  height: 32px; min-height: 32px; }
 .bd-app .wk-p-who { grid-area: who; display: flex; flex-direction: column; min-width: 0; }
 .bd-app .wk-p-name { font-size: 14px; font-weight: 600; color: var(--bd-ink); overflow-wrap: anywhere; }
 .bd-app a.wk-p-name { text-decoration: none; }
@@ -829,8 +833,8 @@
 .bd-app .wk-p-acts { grid-area: acts; display: flex; align-items: center; gap: 4px; }
 @media (max-width: 767px) {
   .bd-app .wk-co-body { padding: 4px 12px 12px; }
-  .bd-app .wk-person { grid-template-columns: 32px minmax(0, 1fr) auto; grid-template-areas: "av who acts" "av facts facts";
-    align-items: start; }
+  .bd-app .wk-person { grid-template-columns: 32px 32px minmax(0, 1fr) auto;
+    grid-template-areas: "star av who acts" "star av facts facts"; align-items: start; }
   .bd-app .wk-co-toggle { gap: 10px; }
   .bd-app .wk-co-toggle > .bd-co-ico { width: 32px; height: 32px; }
   .bd-app .wk-who > .bd-star, .bd-app .wk-who > .wk-star-gap { margin-top: 0; }
@@ -904,7 +908,7 @@
   .bd-app .wk-next { grid-template-columns: minmax(0, 620px) minmax(230px, 1fr); }
   .bd-app .wk-co-head { grid-template-columns: minmax(0, 460px) minmax(0, 1fr) 180px 44px 44px; }
   .bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 460px) minmax(0, 1fr) 180px minmax(104px, auto); }
-  .bd-app .wk-person { grid-template-columns: 32px minmax(0, 380px) minmax(0, 1fr) auto; }
+  .bd-app .wk-person { grid-template-columns: 32px 32px minmax(0, 380px) minmax(0, 1fr) auto; }
 }
 
 /* done and taken off */
@@ -1194,6 +1198,9 @@
 .bd-app .ct-person.is-match { margin: 0 -10px; padding: 9px 10px; border-radius: var(--bd-r); background: var(--bd-warn-bg); }
 .bd-app .ct-person.is-match + .ct-person { border-top-color: transparent; }
 .bd-app .ct-p-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* a person's star (#861) heads their name cell, left of the avatar; a same-width gap where there is none */
+.bd-app .ct-p-who > .bd-pstar, .bd-app .ct-p-who > .ct-pstar-gap { flex: none; width: 32px; min-width: 32px; height: 32px;
+  min-height: 32px; margin-right: -4px; }
 .bd-app .ct-p-who .who { min-width: 0; }
 .bd-app .ct-p-name { font-weight: 600; overflow-wrap: anywhere; }
 /* the trash icon beside a person's name (#853): quiet until pointed at, red then */
@@ -1332,6 +1339,8 @@
 .bd-app .cd-head .avatar-xl { width: 56px; height: 56px; font-size: 18px; }
 .bd-app .cd-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .bd-app .cd-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+/* the person's star (#861), left of their name */
+.bd-app .cd-name-row > .bd-pstar { margin-right: -4px; }
 .bd-app .cd-name { overflow-wrap: anywhere; }
 .bd-app .cd-name:focus-visible { outline-offset: 4px; }
 .bd-app .cd-sub { font-size: 14px; line-height: 1.45; color: var(--bd-ink-2); overflow-wrap: anywhere; }

@@ -118,7 +118,10 @@ def company(row: Row) -> dict:
 
 
 # ── contacts ─────────────────────────────────────────────────────────────────────────────────
-CONTACT_SELECT = "select * from contacts_summary cs"
+# `starred` (#861): the person is their company's Starred contact (companies.starred_contact_id, migration
+# 014). Read with the person's company now, so a star never follows someone to another company.
+CONTACT_SELECT = ("select cs.*, exists (select 1 from companies sco where sco.id = cs.company_id"
+                  " and sco.starred_contact_id = cs.id) as starred from contacts_summary cs")
 
 
 def _co_owner(row: Row) -> dict | None:
@@ -185,6 +188,7 @@ def contact(row: Row) -> dict:
         "maintenance_due_date": iso_date(row.get("maintenance_due_date")),
         "maintenance_due": bool(row.get("maintenance_due")),
         "start_week": iso_date(row.get("start_week")),
+        "starred": bool(row.get("starred")),
     }
     if row.get("archived_at") is not None:
         out["archived_at"] = ts(row["archived_at"])
@@ -247,6 +251,7 @@ def account_person(row: Row) -> dict:
         "cadence_override_until": iso_date(row.get("cadence_override_until")),
         "maintenance_due": bool(row.get("maintenance_due")),
         "maintenance_due_date": iso_date(row.get("maintenance_due_date")),
+        "starred": bool(row.get("starred")),
     }
 
 
@@ -413,7 +418,8 @@ def task(row: Row, contact: Any = None) -> dict:
 def week_row_person(row: Row, task_id: Any, not_right_person: bool) -> dict:
     """One person on a This Week company row (#828), from a contacts_summary row: how to reach them,
     their own last live talk, tries and Last connection, any promised call or next step, the task
-    this row holds for them (or None) and whether they were marked not the right person on this row."""
+    this row holds for them (or None), whether they were marked not the right person on this row, and
+    whether they are the company's Starred contact and who owns them (#861: the page's person star)."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -430,6 +436,8 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool) -> dict:
         "next_step_date": iso_date(row.get("next_step_date")),
         "task_id": task_id,
         "not_right_person": bool(not_right_person),
+        "starred": bool(row.get("starred")),
+        "owner": user_ref(row.get("owner_id"), row.get("owner_name")) if row.get("owner_id") is not None else None,
     }
 
 

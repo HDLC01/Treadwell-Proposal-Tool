@@ -380,6 +380,51 @@ def test_may_star_is_the_flag_and_then_an_admin_the_accounts_owner_or_whoever_ho
     assert got == [want for *_, want in cases]
 
 
+# ── the person star (#861, GLOSSARY.md "Starred contact") ────────────────────────────────────────
+def test_may_star_a_person_is_the_flag_then_an_admin_or_the_contacts_owner():
+    """BD.mayStarPerson, the person star on This Week, Contacts and the contact page: can.star_account
+    (the same door as an account's star), then can.admin on anyone, else the contact's owner only, the
+    rule PUT / DELETE /api/bd/contacts/{id}/star apply. Owning the ACCOUNT is not enough."""
+    me, avery, blair = {"id": 1}, {"id": 1}, {"id": 2}
+    seller, admin, other = {"star_account": True}, {"star_account": True, "admin": True}, {"star_account": False}
+    cases = [
+        (seller, me, avery, True), (seller, me, blair, False), (seller, me, None, False),
+        (seller, None, avery, False), (seller, {"id": "1"}, avery, False), (seller, {}, avery, False),
+        (admin, me, blair, True), (admin, me, None, True),
+        (other, me, avery, False), ({"admin": True}, me, avery, False), (None, me, avery, False),
+    ]
+    got = call(*[("mayStarPerson", [can, who, owner]) for can, who, owner, _ in cases])
+    assert got == [want for *_, want in cases]
+
+
+def test_the_person_star_is_a_toggle_for_who_may_press_it_else_a_plain_star_when_on_else_nothing():
+    nora = {"id": 31, "name": "Nora Lindqvist", "starred": False}
+    off, on, plain, none = call(("personStarHTML", [nora, True, "Kaw Valley Cold Storage", "wk-ps-1"]),
+                                ("personStarHTML", [dict(nora, starred=True), True, "Kaw Valley Cold Storage", ""]),
+                                ("personStarHTML", [dict(nora, starred=True), False, "Kaw Valley Cold Storage"]),
+                                ("personStarHTML", [nora, False, "Kaw Valley Cold Storage"]))
+    assert off.startswith('<button type="button" class="btn btn-icon btn-sm bd-star bd-pstar" id="wk-ps-1"')
+    for want in ('data-act="star-person"', 'data-contact-star="31"', 'aria-pressed="false"',
+                 'aria-label="Star Nora Lindqvist"', 'title="Star: the one to reach first at Kaw Valley Cold Storage"'):
+        assert want in off, want
+    assert 'class="btn btn-icon btn-sm bd-star bd-pstar is-on"' in on and 'aria-pressed="true"' in on and " id=" not in on
+    assert 'title="Starred: the one to reach first at Kaw Valley Cold Storage. Click to take the star off."' in on
+    assert plain.startswith('<span class="bd-star bd-pstar is-on is-static" role="img" aria-label="Starred contact"')
+    assert "<button" not in plain and none == ""
+
+
+def test_the_person_star_says_who_leads_the_row_and_whom_the_star_moved_from():
+    got = call(("personStarWords", ["Nora Lindqvist", "Kaw Valley Cold Storage", True, None]),
+               ("personStarWords", ["Hal Brecken", "Kaw Valley Cold Storage", True, {"id": 31, "name": "Nora Lindqvist"}]),
+               ("personStarWords", ["Nora Lindqvist", "Kaw Valley Cold Storage", False, None]))
+    assert got == [
+        "Nora Lindqvist is starred at Kaw Valley Cold Storage. When it is on This Week, its row leads with them.",
+        "Hal Brecken is starred at Kaw Valley Cold Storage. When it is on This Week, its row leads with them."
+        " The star moved from Nora Lindqvist.",
+        "Nora Lindqvist is no longer starred.",
+    ]
+
+
 @pytest.mark.parametrize("raw,want", [
     ("2", 2), ("11", 11), ("999999", 999999), (None, 1), ("", 1), ("0", 1), ("-3", 1), ("2.5", 1), ("abc", 1),
     ("02", 1), ("1000000", 1), (" 3", 1),

@@ -112,6 +112,7 @@ CONTACT_SPEC = {
     "cadence": opt(is_str), "cadence_source": opt(is_str), "cadence_override": opt(is_str),
     "cadence_override_until": opt(is_date), "last_followup_at": opt(is_ts), "last_connection_at": opt(is_ts),
     "maintenance_due_date": opt(is_date), "maintenance_due": is_bool, "start_week": opt(is_date),
+    "starred": is_bool,
 }
 CONTACT_COMPACT_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "company": is_dict, "phone": opt(is_str),
@@ -135,7 +136,7 @@ WEEK_ROW_PERSON_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "phone": opt(is_str), "phone_e164": opt(is_str),
     "email": opt(is_str), "confirmed": is_bool, "last_live_at": opt(is_ts), "attempts_since_live": is_int,
     "last_connection_at": opt(is_ts), "promised_date": opt(is_date), "next_step": opt(is_str), "next_step_date": opt(is_date),
-    "task_id": opt(is_int), "not_right_person": is_bool,
+    "task_id": opt(is_int), "not_right_person": is_bool, "starred": is_bool, "owner": opt(is_dict),
 }
 WEEK_ROW_SPEC = {
     "id": is_int, "section": is_str, "batch_id": is_int, "task_ids": lambda v: type(v) is list and all(map(is_int, v)),
@@ -530,7 +531,7 @@ FULL_CONTACT = {
     "cadence": "quarterly", "cadence_source": "global", "cadence_override": "monthly",
     "cadence_override_until": "2026-10-31", "last_followup_at": "2026-10-23T09:05:00-05:00",
     "last_connection_at": "2026-10-29T14:05:00-05:00", "maintenance_due_date": None, "maintenance_due": False,
-    "start_week": None,
+    "start_week": None, "starred": False,
 }
 
 
@@ -557,7 +558,7 @@ def test_contact_minimal_row_every_optional_column_absent():
         "last_attempt_at": None, "attempts_since_live": 0, "touches_this_year": 0, "next_due_date": None,
         "cadence_status": "complete", "cadence": None, "cadence_source": None, "cadence_override": None,
         "cadence_override_until": None, "last_followup_at": None, "last_connection_at": None,
-        "maintenance_due_date": None, "maintenance_due": False, "start_week": None,
+        "maintenance_due_date": None, "maintenance_due": False, "start_week": None, "starred": False,
     }
 
 

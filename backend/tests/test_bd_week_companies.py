@@ -204,13 +204,15 @@ def test_the_week_shows_one_row_per_company(built, bd_as_user):
         {"id": p["jim"], "name": "Jim Ash", "title": "Project Manager", "phone": "913-555-0141",
          "phone_e164": "+19135550141", "email": "jim.ash@example.com", "confirmed": True,
          "last_live_at": None, "attempts_since_live": 0, "last_connection_at": None, "promised_date": None,
-         "next_step": None, "next_step_date": None, "task_id": t["jim"], "not_right_person": False},
+         "next_step": None, "next_step_date": None, "task_id": t["jim"], "not_right_person": False,
+         "starred": False, "owner": {"id": built["rj"], "name": "Reed Jansen"}},
         {"id": p["sue"], "name": "Sue Baird", "title": "Owner", "phone": "913-555-0142",
          "phone_e164": "+19135550142", "email": "sue.baird@example.com", "confirmed": True,
          "last_live_at": "2026-06-01T10:00:00-05:00", "attempts_since_live": 0,
          "last_connection_at": "2026-06-01T10:00:00-05:00",
          "promised_date": "2027-01-15", "next_step": "Send the floor samples",
-         "next_step_date": "2027-01-20", "task_id": None, "not_right_person": False}]
+         "next_step_date": "2027-01-20", "task_id": None, "not_right_person": False,
+         "starred": False, "owner": {"id": built["rj"], "name": "Reed Jansen"}}]
     d = row_of(w, co["def"])
     assert (d["misses"], d["last_live_at"]) == (2, None)
     assert [(x["name"], x["attempts_since_live"]) for x in d["people"]] == [("Ann Dorn", 1), ("Bob Eads", 1)]

@@ -55,6 +55,13 @@
  * page still shows a person's flag as a notice with "Not a duplicate". No
  * chip is read from the address: an old ?filter=dupes link shows the whole list.
  *
+ * STARRED CONTACTS (#861). Each person in an opened account carries a person star LEFT of their avatar
+ * and name (BD.personStarHTML, the person's `starred`; a same-width gap where there is none, so the
+ * names line up): a button for whom BD.mayStarPerson allows (a BD admin, or the person's `owner`: not the
+ * account's owner), a plain star for anyone else when it is on. Pressing it stars them (PUT
+ * /api/bd/contacts/{id}/star) or takes it off (DELETE). One per company: starring someone else there
+ * moves it, on both tabs at once, and the toast says from whom. Focus stays on the star.
+ *
  * DELETE FOR GOOD (#853). A trash icon beside a person's name in an opened account, for the person who
  * owns them and for the admins (BD.mayDeleteContact). It asks first (BD.confirmDeleteContact: "Delete
  * <name> for good? Their calls, notes and call transcripts are erased too. This can't be undone.",
@@ -419,6 +426,42 @@
     });
   }
 
+  // ── the person star (#861) ─────────────────────────────────────────────────────────────────
+  /** May the signed-in person star or unstar person `p`? The route's own rule (BD.mayStarPerson): a BD
+   *  admin, or the person's owner. */
+  function mayStarPerson(p) {
+    return !!p && BD.mayStarPerson(S.can, S.me, p.owner);
+  }
+
+  function starPerson(btn) {
+    var row = btn.closest(".ct-acct");
+    var tab = row && row.getAttribute("data-tab");
+    var a = row && account(tab, row.getAttribute("data-acct"));
+    var pid = String(btn.getAttribute("data-contact-star"));
+    var p = a && (a.people || []).filter(function (x) { return String(x.id) === pid; })[0];
+    if (!p) return;
+    var on = !p.starred;
+    BD.setBusy(btn, true);
+    BD.setPersonStar(p.id, on).then(function (r) {
+      // One per company: the account's people on both tabs (a company can be on both) follow at once.
+      ["bd", "maintenance"].forEach(function (t) {
+        var x = account(t, a.id);
+        (x && x.people || []).forEach(function (y) {
+          if (r.starred || String(y.id) === pid) y.starred = !!r.starred && String(y.id) === pid;
+        });
+      });
+      render();
+      var sid = "ct-ps-" + tab + "-" + p.id;
+      focusId($(sid) ? sid : "ct-a-" + tab + "-" + a.id);
+      var words = BD.personStarWords(p.name, a.name, !!r.starred, r.moved_from);
+      BD.toast(words, { kind: "ok" });
+      BD.announce(words);
+    }, function (e) {
+      BD.setBusy(btn, false);
+      BD.toast(errText(e), { kind: "error" });
+    });
+  }
+
   /** The Monday after this week's (the first week a new start week can hold anything back). */
   function nextMonday() {
     var d = new Date(BD.bizWeekStart(S.today) + "T12:00:00Z");
@@ -501,14 +544,15 @@
     });
   }
 
-  function personHtml(p, tab, hit) {
+  function personHtml(p, tab, hit, a) {
     var href = BD.pageHref("/bd/contact.html?id=", p.id);
     var tel = BD.telHref(p);
     var phone = BD.fmtPhone(p.phone);
     var mail = p.email ? BD.safeHref("mailto:" + p.email) : "";
     var match = !!(hit && hit.people.indexOf(p.id) !== -1);
     return '<div class="ct-person' + (match ? " is-match" : "") + '" data-contact="' + esc(p.id) + '" role="listitem">' +
-      '<div class="ct-p-who">' + BD.avatarHTML(p, "sm") +
+      '<div class="ct-p-who">' + (BD.personStarHTML(p, mayStarPerson(p), a && a.name, "ct-ps-" + tab + "-" + p.id) ||
+        '<span class="ct-pstar-gap" aria-hidden="true"></span>') + BD.avatarHTML(p, "sm") +
       '<span class="who"><a class="who-name ct-p-name" href="' + esc(href) + '">' + esc(p.name) + "</a>" +
       (match ? '<span class="sr-only"> (matches your search)</span>' : "") +
       (p.title ? '<span class="who-sub">' + esc(p.title) + "</span>" : "") +
@@ -555,7 +599,7 @@
       "</div>";
     if (open) {
       out += '<div class="ct-people" id="' + pid + '" role="list" aria-label="People at ' + esc(a.name) + '">' +
-        (a.people || []).map(function (p) { return personHtml(p, tab, hit); }).join("") + "</div>" +
+        (a.people || []).map(function (p) { return personHtml(p, tab, hit, a); }).join("") + "</div>" +
         '<div class="ct-people-foot"><span>' + esc(peopleWord(n)) + " at " + esc(a.name) + "</span>" +
         (S.can.add_contact === true
           ? '<a class="btn-link" href="' + esc(BD.pageHref("/bd/add.html?company=", a.id)) + '">' + ico("plus", 16) + "Add someone here</a>"
@@ -1031,6 +1075,7 @@
         else if (act && act.getAttribute("data-act") === "show-all") pickChip("all");
         else if (act && act.getAttribute("data-act") === "delete-person") deletePerson(act);
         else if (act && act.getAttribute("data-act") === "star") star(act);
+        else if (act && act.getAttribute("data-act") === "star-person") starPerson(act);
       });
       // A right-click on a company row opens its "..." menu (for whoever has one; else the browser's).
       list.addEventListener("contextmenu", function (e) {
