@@ -588,6 +588,8 @@ def test_the_count_tiles_are_short_and_never_stretch_to_the_figure_tiles(open_as
     p, _fake = open_as(MEMBER, viewport, data=linked_data())
     pg = p.page
     pg.wait_for_selector("#pva-sum .sum-tile", timeout=15000)
+    # CI's Linux falls back to DejaVu Sans, wider than Windows' font: a label that fits there fits.
+    pg.add_style_tag(content='#main, #main * { font-family: "DejaVu Sans", Verdana, sans-serif !important; }')
     got = pg.evaluate("""() => ({
       tiles: [...document.querySelectorAll('#pva-sum .sum-tile')].map(t => t.getBoundingClientRect().height),
       pairs: [...document.querySelectorAll('#pva-sum .pd-pair')].map(t => t.getBoundingClientRect().height)})""")
