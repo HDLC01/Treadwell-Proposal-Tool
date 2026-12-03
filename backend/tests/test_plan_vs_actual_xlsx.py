@@ -629,3 +629,11 @@ def test_the_page_and_the_server_name_the_same_no_foreman_value():
     got = run_core("out([P.FOREMAN_NONE, P.WORK_TYPE_UNKNOWN_LABEL, P.SEARCH_MAX])")
     assert got == [plan_vs_actual.FOREMAN_NONE, plan_vs_actual.WORK_TYPE_UNKNOWN_LABEL,
                    plan_vs_actual.SEARCH_MAX]
+
+
+def test_a_budget_still_looked_for_in_dropbox_says_so_in_the_download():
+    """As the page does (#903): while Dropbox is read, never "No estimate found"."""
+    looking = {"budget": {"state": "none", "reason": "no_estimate", "looking": True}}
+    assert plan_vs_actual_xlsx.budget_note(looking) == "Looking in Dropbox…"
+    assert plan_vs_actual_xlsx.budget_note(
+        {"budget": {"state": "none", "reason": "no_estimate"}}) == "No estimate found"

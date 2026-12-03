@@ -107,7 +107,7 @@ A Monday to Friday day inside a Duration. Weekends are never workdays.
 _Avoid_: Business day, working day
 
 **Budgeted hours**:
-The labor hours a job is allowed: the man-hours of its estimate, added up when several proposals share its Job number. The estimate is found by Job number, else by its project name in the tool, else in the job's Dropbox folder (the newest estimate workbook there with man-hours on the sheet of the job's Work type); a match by name says so, and an unsure one waits for an admin to confirm it. When two or three estimates are about equally close, Claude suggests one of them with a short plain reason after the next refresh (never just because someone opened the page); that is still only a suggestion for an admin to confirm, and an admin's choice always wins. A job with no estimate found has no Budgeted hours.
+The labor hours a job is allowed: the man-hours of its estimate, added up when several proposals share its Job number. The estimate is found by Job number (in the tool, then in Dropbox), else by project name (in the tool, then in Dropbox). A match by name says so, and an unsure one waits for an admin to confirm it; a name naming another Work type is never more than a suggestion. A sheet left at the blank template's sample hours, with no square or linear feet typed on it, is never a budget. When two or three estimates are about equally close, Claude suggests one of them with a short plain reason after the next refresh (never just because someone opened the page); that is still only a suggestion for an admin to confirm, and an admin's choice always wins. A job with no estimate found has no Budgeted hours.
 _Avoid_: Labor budget (the budget report's dollar column), allotted hours
 
 **Hours a day**:

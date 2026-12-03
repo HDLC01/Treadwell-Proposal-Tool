@@ -637,6 +637,8 @@
     if (b.state === EST.found) return b.how === EST_HOW.name ? "Matched by name" : "";
     if (b.state === EST.suggested) return "Estimate to confirm";
     if (b.state === EST.none) {
+      // Dropbox is still being read for the job (#903): never "No estimate found" meanwhile.
+      if (b.looking) return "Looking in Dropbox\u2026";
       return b.reason === EST_REASON.no_man_hours ? "Estimate has no man-hours" : "No estimate found";
     }
     return "Budget not read";

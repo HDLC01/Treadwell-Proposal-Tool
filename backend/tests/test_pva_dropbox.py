@@ -188,7 +188,10 @@ def book(sheets):
 
 
 def epoxy(hours):
-    return book({"Epoxy": {"F73": hours, "G73": LABEL, "F67": 7}, "Polish": {"F67": 9, "G67": LABEL}})
+    """A workbook priced on its Epoxy sheet (square feet at E20); its Polish sheet, with no feet
+    typed on it, is still at the template's sample figures."""
+    return book({"Epoxy": {"E20": 1200, "F73": hours, "G73": LABEL, "F67": 7},
+                 "Polish": {"F67": 9, "G67": LABEL}})
 
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "templates" / "estimate_sheet_5.7.xlsx"
@@ -261,11 +264,11 @@ def test_a_folder_with_no_date_prefix_in_a_persons_folder_is_found_and_twins_are
     google.events = [mob_for("p", "Sample Yard (2) (Lee)")]
     google.events[0]["colorId"] = "9"
     dbx.file(RJ + "/Sample Yard (Polish) !/$ estimate sheet - Sample Yard.xlsx",
-             book({"Polish": {"F67": 96, "G67": LABEL}}), day(5, 4))
+             book({"Polish": {"E18": 3000, "F67": 96, "G67": LABEL}}), day(5, 4))
     dbx.file(COMMERCIAL + "/_RJ/Sample Yard/$ estimate sheet - Sample Yard.xlsx",
-             book({"Polish": {"F67": 999, "G67": LABEL}}), day(9, 4))
+             book({"Polish": {"E18": 3000, "F67": 999, "G67": LABEL}}), day(9, 4))
     dbx.file(ROOT + "/$$ Bid Template/Sample Yard/$ estimate sheet - 5.7.xlsx",
-             book({"Polish": {"F67": 144, "G67": LABEL}}), day(9, 5))
+             book({"Polish": {"E18": 3000, "F67": 144, "G67": LABEL}}), day(9, 5))
     p = next(iter(look(client)["projects"]))
     assert p["budget"]["state"] == "found" and p["budget"]["budgeted_hours"] == 96
     assert p["budget"]["estimates"][0]["name"] == "Sample Yard"
@@ -274,14 +277,15 @@ def test_a_folder_with_no_date_prefix_in_a_persons_folder_is_found_and_twins_are
 @pytest.mark.parametrize("color, hours", [("11", 120), ("9", 144), ("10", 64)])
 def test_the_man_hours_come_from_the_work_types_own_sheet(client, google, dbx, color, hours):  # noqa: F811
     """Epoxy F73, Polish F67, Gyp G72 on the first Gyp sheet with a figure (the five Gyp sheets are
-    the same layout; a Gyp estimate fills one of them). The decoys sit at the other sheets' cells."""
+    the same layout; a Gyp estimate fills one of them). The decoys sit at the other sheets' cells.
+    Every sheet read has its square feet typed (E20, E18, G9)."""
     google.events = [mob_for("w", "26.520, Example Lofts (4) (Lee)")]
     google.events[0]["colorId"] = color
     dbx.file(GYP + "/26.08.14 Example Lofts/Numbers/$ estimate sheet - Example Lofts.xlsx",
-             book({"Epoxy": {"F73": 120, "G73": LABEL, "F67": 7},
-                   "Polish": {"F67": 144, "G67": LABEL, "F73": 9},
+             book({"Epoxy": {"E20": 900, "F73": 120, "G73": LABEL, "F67": 7},
+                   "Polish": {"E18": 900, "F67": 144, "G67": LABEL, "F73": 9},
                    'Gyp (USG 1-8")': {"G72": 0, "H72": LABEL, "F72": 5},
-                   "Gyp (FR)": {"G72": 64, "H72": LABEL}}), day(8, 14))
+                   "Gyp (FR)": {"G9": 900, "G72": 64, "H72": LABEL}}), day(8, 14))
     b = by_key(look(client))["job:26.520"]["budget"]
     assert b["state"] == "found" and b["budgeted_hours"] == hours
 
@@ -296,7 +300,7 @@ def test_a_workbook_without_the_man_hours_cell_is_skipped_and_the_next_newest_is
     google.events = [mob_for("h", HALL_JOB)]
     google.events[0]["colorId"] = "11"
     dbx.file(HALL + "/$ estimate sheet - Example Hall v2.xlsx",
-             book({"Epoxy": {"F73": 512}}), day(9, 20))          # no Man Hour Budget there
+             book({"Epoxy": {"E20": 900, "F73": 512}}), day(9, 20))  # no Man Hour Budget there
     dbx.file(HALL + "/$ estimate sheet - Example Hall.xlsx", epoxy(300), day(9, 2))
     b = by_key(look(client))["job:26.530"]["budget"]
     assert b["state"] == "found" and b["budgeted_hours"] == 300
@@ -311,15 +315,17 @@ def test_an_older_layout_has_its_man_hours_found_by_their_label(client, google, 
     google.events = [mob_for("h", HALL_JOB)]
     google.events[0]["colorId"] = "11"
     dbx.file(HALL + "/$ estimate sheet - Example Hall.xlsx",
-             book({"Epoxy": {"F73": 512, "F70": 233, "G70": "Man Hour Budget"}}), day(9, 2))
+             book({"Epoxy": {"E20": 900, "F73": 512, "F70": 233, "G70": "Man Hour Budget"}}),
+             day(9, 2))
     assert by_key(look(client))["job:26.530"]["budget"]["budgeted_hours"] == 233
 
 
 @pytest.mark.parametrize("newest, older, sentence", [
-    (book({"Epoxy": {"F73": "=A47*B47", "G73": LABEL}}), book({"Polish": {"F67": 9}}),
+    (book({"Epoxy": {"E20": 900, "F73": "=A47*B47", "G73": LABEL}}), book({"Polish": {"F67": 9}}),
      "“$ estimate sheet - Example Hall v2.xlsx” was skipped: the Man Hour Budget on its"
      " Epoxy sheet is not a number."),
-    (book({"Epoxy": {"F73": 0, "G73": LABEL}}), book({"Epoxy": {"F73": "none", "G73": LABEL}}),
+    (book({"Epoxy": {"E20": 900, "F73": 0, "G73": LABEL}}),
+     book({"Epoxy": {"E20": 900, "F73": "none", "G73": LABEL}}),
      "“$ estimate sheet - Example Hall v2.xlsx” was skipped: the Man Hour Budget on its"
      " Epoxy sheet is zero."),
     (book({"Polish": {"F67": 50, "G67": LABEL}}), b"not a workbook at all",
@@ -672,13 +678,14 @@ def test_a_folder_holding_only_the_blank_template_has_no_estimate(client, google
 
 
 @pytest.mark.parametrize("color, typed, hours", [
-    ("11", (("Epoxy", "B1", "Example Clinic"), ("Epoxy", "F73", 120)), 120),
+    ("11", (("Epoxy", "B1", "Example Clinic"), ("Epoxy", "E20", 1500), ("Epoxy", "F73", 120)), 120),
     ("10", (("Gyp (FR)", "G9", 5200), ("Gyp (FR)", "G72", 64)), 64),
 ], ids=["epoxy-as-many-hours-as-the-template", "gyp-square-feet-only"])
 def test_the_template_file_a_job_was_typed_into_is_read(client, google, dbx, color, typed, hours):  # noqa: F811
     """Kyle (2026-08-19): in a folder copied from the bid template, the "$ estimate sheet - 5.7.xlsx"
-    there is very likely the one he typed the job into. Once a job is in it, it is read, even when
-    its man-hours are the template's own sample figure (a real estimate can hold 120 too)."""
+    there is very likely the one he typed the job into. Once a job is priced in it (its feet typed),
+    it is read, even when its man-hours are the template's own sample figure (a real estimate can
+    hold 120 too)."""
     google.events = [mob_for("c", "26.501, Example Clinic (3) (Lee)")]
     google.events[0]["colorId"] = color
     dbx.file(CLINIC + "/Numbers 8.10.26/$ estimate sheet - 5.7.xlsx", typed_template(*typed),
@@ -898,6 +905,7 @@ def test_the_template_has_every_work_types_man_hours_where_they_are_read(monkeyp
     sheet, at the cell read: a figure, or a zero, never "no cell" (read as if a job were typed
     into it, as Excel would keep its figures)."""
     monkeypatch.setattr(pva_dropbox, "is_untouched_template", lambda _wb: False)
+    monkeypatch.setattr(pva_dropbox, "_priced_on", lambda *_a: True)
     got = pva_dropbox.read_figures(TEMPLATE.read_bytes())
     assert {wt: (g["hours"] is not None or g["skip"] == pva_dropbox.SKIP_ZERO)
             for wt, g in got.items()} == {"Epoxy": True, "Polish": True, "Seal": True, "Gyp": True}

@@ -958,7 +958,7 @@ def test_no_budgeted_hours_shows_dashes_and_says_why():
               ' c({state:"none", reason:"no_man_hours"}), c({state:"suggested",'
               '   suggestion:{id:"d-1", name:"Example Clinic Annex", man_hours:90}}),'
               ' c({state:"not_read"}), c(null), c({state:"found", budgeted_hours:null}),'
-              ' P.budgetCells(null)])')
+              ' P.budgetCells(null), c({state:"none", reason:"no_estimate", looking:true})])')
     empty = {"shown": False, "projection": False, "projected": dash, "budgeted": dash,
              "over_under": dash, "over": False, "might": False, "change": False, "bar": None}
     assert got[0] == dict(empty, note="No estimate found")
@@ -968,6 +968,7 @@ def test_no_budgeted_hours_shows_dashes_and_says_why():
     assert got[4] == dict(empty, note="Budget not read"), "a row with no budget at all"
     assert got[5]["shown"] is False
     assert got[6] == dict(empty, note="Budget not read")
+    assert got[7] == dict(empty, note="Looking in Dropbox…"),         "while Dropbox is read (#903), never \"No estimate found\""
 
 
 def test_the_page_and_the_server_name_the_same_budget_states():
