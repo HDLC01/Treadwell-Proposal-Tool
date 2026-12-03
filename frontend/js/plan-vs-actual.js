@@ -24,13 +24,18 @@
 // show whether or not Raken is read; the cell says "Matched by name", "Estimate to confirm" or "No
 // estimate found" under them. The Hours and Budget pairs each carry a small bar, the plan a tick and
 // Raken the fill, its widths set through the CSSOM. Statuses are flags: On plan, or any of Behind and
-// Over budget (both when both), or Not linked alone. Projected total hours (#878) are worked out on
-// the server (Actual hours + the Workdays from today on the job's bars x Crew size x the hours a
-// day); the page only shows them.
+// Over budget or Might go over (Behind with either), or Not linked alone. Projected total hours
+// (#878) are worked out on the server (Actual hours + the Workdays from today on the job's bars x
+// Crew size x the Hours a day); the page only shows them.
 //
-// THE HOURS A DAY (#878): an admin sees a small box under the list holding the server's number (8
-// until changed); Save PUTs it to /api/project-analytics/settings, which answers with the whole list
-// worked out with the new number. A refusal shows the server's sentence. Nobody else sees the box.
+// THE HOURS A DAY (#878, #896) are a range, 8 to 10 until an admin changes it. The server works
+// Planned hours, Projected total hours and Over/under at both ends, and the page shows them as
+// "low to high" ("144 to 168"; one figure when both ends read the same) on the list, the job detail
+// and the summary strip, and names the range beside them ("at 8 to 10 hours a day"). A job over
+// budget even at the low end is Over budget; one over only at the high end Might go over, a softer
+// chip with its own count. An admin sees two small boxes under the list holding the server's low
+// and high; Save PUTs both to /api/project-analytics/settings, which answers with the whole list
+// worked out with the new range. A refusal shows the server's sentence. Nobody else sees the box.
 //
 // CLAUDE (#880) only adds words, never a number: a Behind or Over budget job's one-line note (the
 // server's "note") shows under its row, marked as Claude's; and when Claude picked a suggestion
@@ -56,8 +61,9 @@
 // (P.pvaLookup). "Back", or Esc, returns to where it was opened from: the list, or the Schedule.
 // Leaving by the tab bar closes the detail.
 //
-// THE SUMMARY STRIP (#788), above the list, from the server's `summary`: four counts (On plan,
-// Behind, Over budget, Not linked; a job Behind and Over budget is counted under both), last week's
+// THE SUMMARY STRIP (#788), above the list, from the server's `summary`: five counts (On plan,
+// Behind, Over budget, Might go over, Not linked; a job Behind and Over budget, or Behind and Might
+// go over, is counted under both), last week's
 // Planned hours against Actual hours, and the Budget totals. Each count is a button (aria-pressed):
 // pressing it shows only the jobs carrying that status, together with the search box; pressing it
 // again, or "Show all jobs", clears it, and the focus stays on the count. Until Raken is read the
@@ -83,7 +89,7 @@
 //
 // READ ONLY, with THREE writes: "Refresh now" POSTs /api/project-analytics/refresh, which reads
 // Raken and keeps the result on the server; an admin's estimate choice, or taking it back; and an
-// admin's hours a day (above). Nothing in Google Calendar or Raken is ever changed. Every
+// admin's Hours a day (above). Nothing in Google Calendar or Raken is ever changed. Every
 // text value is escaped, and every colour is set through element.style once the markup is in
 // place, never as a style attribute.
 (function () {
@@ -276,6 +282,11 @@
 
   /** A pair's small bar (P.pairBar): empty spans carrying the widths as data, set through the
    *  CSSOM by paintBars() once the markup is in place. "" when there is no bar. */
+  /** Over/under's colour: Over budget (`over`), else Might go over (`might`, softer), else none. */
+  function ouClass(x) {
+    return x.over ? " over" : (x.might ? " might" : "");
+  }
+
   function barHtml(bar, colourOver) {
     if (!bar) return "";
     return '<span class="pbar' + (colourOver && bar.over ? " over" : "") + '" aria-hidden="true">'
@@ -293,7 +304,7 @@
       + (file ? '<small class="file" title="' + esc(P.dropboxFileLabel(file)) + '">' + esc(file)
         + "</small>" : "")
       + (bc.projection
-        ? '<small class="ou' + (bc.over ? " over" : "") + '">' + esc(bc.over_under) + "</small>" : "")
+        ? '<small class="ou' + ouClass(bc) + '">' + esc(bc.over_under) + "</small>" : "")
       + barHtml(bc.bar, true);
     // A match by name says so, and an admin gets Change right there (the job's picker, #877).
     const change = bc.change && isAdmin()
@@ -317,8 +328,8 @@
       + (p.crew_size_missing ? ' <span class="chip warn">Crew size missing</span>' : "");
   }
 
-  /** The row's statuses (On plan, Behind, Over budget, Not linked) as chips: the list and the
-   *  detail both say them. */
+  /** The row's statuses (On plan, Behind, Over budget, Might go over, Not linked) as chips: the
+   *  list and the detail both say them. */
   function statusChipsHtml(p) {
     return P.statusChips(p).map((c) =>
       '<span class="chip st-' + esc(c.id) + '">' + esc(c.label) + "</span>").join("");
@@ -344,7 +355,8 @@
       + (rc.days_note ? "<small>" + esc(rc.days_note) + "</small>" : "") + "</td>"
       + '<td class="num"><b>' + esc(P.numLabel(p.crew_size)) + "</b></td>"
       + '<td class="num rk"><b>' + esc(rc.on_site) + "</b></td>"
-      + '<td class="num"><b>' + esc(P.numLabel(p.planned_hours)) + "</b></td>"
+      + '<td class="num"><b>' + esc(P.rangeLabel(p.planned_hours, p.planned_hours_high))
+      + "</b></td>"
       + '<td class="num rk"><b>' + esc(rc.hours) + "</b>" + barHtml(P.hoursBar(p), false) + "</td>"
       + '<td class="num rk">' + budgetHtml(p) + "</td>"
       + '<td class="status">' + flags + (why ? "<small>" + esc(why) + "</small>" : "") + "</td>"
@@ -517,7 +529,7 @@
       + "<b>" + esc(t.count === null ? "—" : t.count) + "</b><span>" + esc(t.label) + "</span></button>";
   }
 
-  /** The strip: the four counts, a line saying why they fall short (or are not known), and two
+  /** The strip: the five counts, a line saying why they fall short (or are not known), and two
    *  figure tiles drawn as the job detail's own plan-beside-Raken pair (pairHtml). */
   function paintSummary() {
     const tiles = P.countTiles(DATA, VIEW.status);
@@ -533,9 +545,9 @@
         planSub: "Planned hours", actual: lw.actual, actualSub: "Actual hours", note: lw.note });
     }
     if (tiles.length && bt) {
-      html += pairHtml({ label: "Budget", plan: bt.budgeted, planSub: "Budgeted hours",
-        actual: bt.projected, actualSub: "Projected total hours",
-        extra: bt.over_under, over: bt.over, note: bt.note });
+      html += pairHtml({ label: "Budget", sub: P.hoursAtText(DATA), plan: bt.budgeted,
+        planSub: "Budgeted hours", actual: bt.projected, actualSub: "Projected total hours",
+        extra: bt.over_under, over: bt.over, might: bt.might, note: bt.note });
     }
     box.innerHTML = html;
   }
@@ -621,6 +633,9 @@
     $("pva-empty").hidden = !empty;
 
     $("pva-foot").textContent = P.pvaFootText(DATA);
+    // The range the list's Planned and Projected total hours were worked out at (#896).
+    const at = P.hoursAtText(DATA);
+    document.querySelectorAll(".pva th small.pva-at").forEach((el) => { el.textContent = at; });
   }
 
   // ── one job's detail (#789) ───────────────────────────────────────
@@ -674,7 +689,7 @@
       + (x.sub ? "<small>" + esc(x.sub) + "</small>" : "") + "</h3>"
       + '<div class="pd-two"><div><b>' + esc(x.plan) + "</b><small>" + esc(x.planSub) + "</small></div>"
       + '<div class="rk"><b>' + esc(x.actual) + "</b><small>" + esc(x.actualSub) + "</small></div></div>"
-      + (x.extra ? '<small class="ou' + (x.over ? " over" : "") + '">Over/under ' + esc(x.extra) + "</small>" : "")
+      + (x.extra ? '<small class="ou' + ouClass(x) + '">Over/under ' + esc(x.extra) + "</small>" : "")
       + (x.note ? "<small>" + esc(x.note) + "</small>" : "")
       + barHtml(x.bar, x.id === "budget") + "</div>";
   }
@@ -741,6 +756,8 @@
     const pairs = $("pd-pairs");
     pairs.innerHTML = P.detailPairs(p).map(pairHtml).join("");
     paintBars(pairs);
+    const at = P.hoursAtText(DATA);
+    $("pd-at").textContent = at ? "Planned hours and Projected total hours " + at + "." : "";
     paintEstimate(p);
 
     const chart = P.dayChart(p.day_by_day);
@@ -800,39 +817,45 @@
     }
   }
 
-  // ── the hours a day (#878), admins only ───────────────────────────
+  // ── the Hours a day (#878, #896: a low and a high), admins only ───
   let HOURS_SAVING = false;
   let HOURS_MSG = "";
+  const HOURS_INPUTS = ["pva-hours-low", "pva-hours-high"];
 
-  /** Shown to an admin once the list has loaded, holding the server's number. The box is left
-   *  alone while the admin is typing in it, so a poll never overwrites what they typed. */
+  /** Shown to an admin once the list has loaded, holding the server's low and high. The boxes are
+   *  left alone while the admin is typing in either, so a poll never overwrites what they typed. */
   function paintHours() {
     const box = $("pva-hours");
-    const n = DATA ? DATA.hours_per_workday : null;
-    box.hidden = !isAdmin() || typeof n !== "number";
+    const h = DATA ? P.hoursADay(DATA) : null;
+    box.hidden = !isAdmin() || !h;
     if (box.hidden) return;
-    const input = $("pva-hours-n");
-    if (document.activeElement !== input && !HOURS_SAVING) input.value = String(n);
+    const typing = HOURS_INPUTS.some((id) => document.activeElement === $(id));
+    if (!typing && !HOURS_SAVING) {
+      $("pva-hours-low").value = String(h.low);
+      $("pva-hours-high").value = String(h.high);
+    }
     $("pva-hours-save").disabled = HOURS_SAVING;
     $("pva-hours-msg").textContent = HOURS_MSG;
   }
 
-  /** An admin's Save: PUT on the server, which answers with the whole list worked out with the new
-   *  number. A refusal shows the server's own sentence. */
+  /** An admin's Save: PUT both ends, as typed, on the server, which answers with the whole list
+   *  worked out with the new range. A refusal (not whole numbers, or a low above the high) shows
+   *  the server's own sentence. */
   async function saveHours() {
     if (HOURS_SAVING) return;
-    const value = String($("pva-hours-n").value || "").trim();
+    const low = String($("pva-hours-low").value || "").trim();
+    const high = String($("pva-hours-high").value || "").trim();
     HOURS_SAVING = true;
     HOURS_MSG = "Saving…";
     paintHours();
     try {
       const r = await api("/api/project-analytics/settings", { method: "PUT",
         headers: Object.assign({ "Content-Type": "application/json" }, TW.authHeaders()),
-        body: JSON.stringify({ hours_per_workday: value }) });
+        body: JSON.stringify({ hours_a_day_low: low, hours_a_day_high: high }) });
       if (r.ok) {
         await take(r);
-        const n = DATA ? DATA.hours_per_workday : value;
-        HOURS_MSG = "Saved. Planned and Projected total hours now count " + n + " hours a day.";
+        HOURS_MSG = "Saved. Planned and Projected total hours now count "
+          + (P.hoursText(DATA) || "the new hours a day") + ".";
       } else {
         const body = await r.json().catch(() => null);
         HOURS_MSG = body && typeof body.detail === "string" ? body.detail
@@ -842,7 +865,7 @@
       HOURS_MSG = "Couldn't reach the server.";
     }
     HOURS_SAVING = false;
-    $("pva-hours-n").blur();
+    HOURS_INPUTS.forEach((id) => $(id).blur());
     paint();
   }
 
@@ -1035,9 +1058,9 @@
   $("pva-refresh").addEventListener("click", refreshNow);
   $("pva-download").addEventListener("click", downloadNow);
   $("pva-hours-save").addEventListener("click", saveHours);
-  $("pva-hours-n").addEventListener("keydown", (e) => {
+  HOURS_INPUTS.forEach((id) => $(id).addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); saveHours(); }
-  });
+  }));
   $("pva-sum").addEventListener("click", (e) => {
     const b = e.target.closest("[data-st]");
     if (b) setStatus(b.dataset.st);

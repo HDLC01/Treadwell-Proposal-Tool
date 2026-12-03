@@ -593,9 +593,9 @@ def test_the_newest_refresh_keeps_the_days_snapshot_with_its_note_whatever_order
     written = []
     write = pva_snapshots.write
 
-    def recording(rows, snap_date, ran_at, hours_per_workday=None):
+    def recording(rows, snap_date, ran_at, hours_a_day=None):
         written.append(ran_at)
-        return write(rows, snap_date, ran_at, hours_per_workday)
+        return write(rows, snap_date, ran_at, hours_a_day)
 
     monkeypatch.setattr(pva_snapshots, "write", recording)
     google.events = [JOB]
