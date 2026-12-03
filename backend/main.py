@@ -100,6 +100,8 @@ import pva_budget
 import pva_refresh_worker
 import proposal_fonts
 import raken
+import raken_actuals
+import raken_mcp
 import proposal_writer
 import pull_window
 import reference_tax
@@ -1130,7 +1132,8 @@ def api_project_analytics_budget_unlink(request: Request, key: str = "") -> Dict
 # An admin signs the tool in to Raken once; backend/raken.py keeps that sign-in encrypted on the
 # data volume and renews it. Start, finish and status are admin-only. The GET callback is the one
 # public step: Raken's redirect carries no identity, so it only bounces the code and state to the
-# page, which hands them to the admin-only POST.
+# page, which hands them to the admin-only POST. Raken's MCP sign-in (#876, backend/raken_mcp.py)
+# shares the callback address and both routes: ?via=mcp starts it, and its state says it is one.
 class RakenCallbackIn(BaseModel):
     code: str = ""
     state: str = ""
@@ -1142,9 +1145,11 @@ def _raken_admin_email(request: Request) -> str:
 
 
 @app.get("/api/raken/connect")
-def api_raken_connect(request: Request) -> Dict[str, Any]:
+def api_raken_connect(request: Request, via: str = "") -> Dict[str, Any]:
     email = _raken_admin_email(request)
     try:
+        if via == "mcp":
+            return {"ok": True, "url": raken_mcp.start_url(email)}
         return {"ok": True, "url": raken.start_url(email)}
     except raken.RakenError as exc:
         raise HTTPException(exc.status, exc.message)
@@ -1159,7 +1164,11 @@ def api_raken_callback_bounce(request: Request) -> Response:
 def api_raken_callback(request: Request, body: RakenCallbackIn) -> Dict[str, Any]:
     email = _raken_admin_email(request)
     try:
-        raken.finish_sign_in(body.code, body.state, email)
+        # A state that is no one's goes to whichever sign-in is set up here, to be refused plainly.
+        if raken.state_kind(body.state) == "mcp" or not raken.is_configured():
+            raken_mcp.finish_sign_in(body.code, body.state, email)
+        else:
+            raken.finish_sign_in(body.code, body.state, email)
     except raken.RakenError as exc:
         raise HTTPException(exc.status, exc.message)
     return {"ok": True, "state": raken.STATE_CONNECTED}
@@ -1167,8 +1176,10 @@ def api_raken_callback(request: Request, body: RakenCallbackIn) -> Dict[str, Any
 
 @app.get("/api/raken/status")
 def api_raken_status(request: Request) -> Dict[str, Any]:
+    """The Public API sign-in (raken.status), the MCP sign-in (who connected it and when; never a
+    call to Raken) and the last read of Raken (when, and through which)."""
     _require_admin(request)
-    return raken.status()
+    return dict(raken.status(), mcp=raken_mcp.status(), last_read=raken_actuals.last_read())
 
 
 # ── Item Library ──────────────────────────────────────────────────────────────

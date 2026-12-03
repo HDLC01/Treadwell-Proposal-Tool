@@ -1,0 +1,719 @@
+"""Raken through its MCP (#876): Connect Raken signs in to Raken's MCP, and Project Analytics reads
+Raken's projects and time cards through it, with no AI in the loop.
+
+Everything runs against a FAKE Raken MCP server behind an httpx.MockTransport (FakeMcp below): its
+OAuth metadata, dynamic client registration, the token endpoint with PKCE and rotating refresh
+tokens, and the MCP endpoint speaking JSON-RPC (initialize, notifications/initialized, tools/call),
+answering as plain JSON or as an SSE stream. Tests never touch real Raken. The claims that cost
+something when they are wrong:
+
+  * THE SIGN-IN is MCP OAuth with PKCE (S256) and a dynamically registered client; the refresh token
+    is stored encrypted, the rotated one saved before its access token is used, and a refused one
+    means an admin must Connect Raken again.
+  * ONLY READ TOOLS. list_projects, get_project, list_time_cards and list_work_logs; any other name
+    (a write tool) is refused before anything is sent.
+  * ONE CALL AT A TIME with a pause; a rate-limit or daily-allowance answer stops the refresh at
+    once (never retried), the last good numbers stay, and the page says so.
+  * TIME CARDS in pieces of at most 31 days, every page read; a partial read is never kept.
+  * PUBLIC API FIRST when it answers, the MCP otherwise; the page says which was used.
+  * NOTHING READ FROM RAKEN, and no token, reaches the log.
+
+"Today" is Wednesday 2026-11-18 (Central), as in test_raken_actuals. PUBLIC REPO: every job,
+person, project, number, id, code and token below is made up.
+"""
+import base64
+import datetime as dt
+import hashlib
+import json
+import threading
+import urllib.parse
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+
+import main
+import project_calendar as pc
+import raken
+import raken_actuals
+import raken_mcp
+import supabase_client
+from test_plan_vs_actual import CAL_ID, TODAY, FakeDrafts, FakeGoogle, mob
+from test_raken_actuals import FakeRaken, card, project
+
+KEY = Fernet.generate_key().decode()
+REDIRECT = "https://tool.example.test/api/raken/callback"
+ADMIN = "tester@wetreadwell.com"
+MCP = "https://mcp.rakenapp.com/mcp"
+URL = "/api/project-analytics"
+REFRESH = "/api/project-analytics/refresh"
+
+
+# ── the fake Raken MCP server ─────────────────────────────────────────────────
+class FakeMcp:
+    """Raken's MCP server as its published metadata describes it, in miniature."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.n = 0
+        self.clients = {}               # client_id -> registration body
+        self.challenges = {}            # code -> (client_id, code_challenge, redirect_uri)
+        self.valid_refresh = set()
+        self.valid_access = set()
+        self.refresh_sent = []
+        self.token_forms = []
+        self.sessions = set()
+        self.requests = []              # (method, path) of every request, in order
+        self.rpc = []                   # the JSON-RPC method of every POST /mcp
+        self.tool_calls = []            # (tool name, arguments) of every tools/call
+        self.projects = []
+        self.cards = []
+        self.page_size = 100
+        self.sse = False                # answer tools/call as an SSE stream
+        self.http_429 = 0               # answer this many tools/call with HTTP 429
+        self.http_429_text = "Too Many Requests"
+        self.tool_error = None          # answer every tools/call isError with this text
+        self.access_expires_in = 3600
+        self.on_tool = None             # a hook run on each tools/call (sees the token used)
+        self.in_flight = 0
+        self.max_in_flight = 0
+
+    # The browser's half: the admin presses Allow on Raken's page, Raken mints a code.
+    def approve(self, start_url):
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(start_url).query))
+        with self.lock:
+            self.n += 1
+            code = "made-up-mcp-code-%d" % self.n
+            self.challenges[code] = (q.get("client_id"), q.get("code_challenge"),
+                                     q.get("redirect_uri"))
+        return code
+
+    def _issue(self):
+        with self.lock:
+            self.n += 1
+            access, refresh = "made-up-mcp-access-%d" % self.n, "made-up-mcp-refresh-%d" % self.n
+            self.valid_access.add(access)
+            self.valid_refresh.add(refresh)
+        return httpx.Response(200, json={"access_token": access, "refresh_token": refresh,
+                                         "token_type": "Bearer",
+                                         "expires_in": self.access_expires_in})
+
+    def handle(self, request):
+        with self.lock:
+            self.in_flight += 1
+            self.max_in_flight = max(self.max_in_flight, self.in_flight)
+            self.requests.append((request.method, request.url.path))
+        try:
+            return self._handle(request)
+        finally:
+            with self.lock:
+                self.in_flight -= 1
+
+    def _handle(self, request):
+        url = request.url
+        if url.host != "mcp.rakenapp.com":
+            return httpx.Response(404)
+        path = url.path
+        if path == "/.well-known/oauth-protected-resource":
+            return httpx.Response(200, json={"resource": MCP,
+                                             "authorization_servers": ["https://mcp.rakenapp.com"]})
+        if path == "/.well-known/oauth-authorization-server":
+            return httpx.Response(200, json={
+                "issuer": "https://mcp.rakenapp.com",
+                "authorization_endpoint": "https://mcp.rakenapp.com/authorize",
+                "token_endpoint": "https://mcp.rakenapp.com/token",
+                "registration_endpoint": "https://mcp.rakenapp.com/register",
+                "code_challenge_methods_supported": ["S256"],
+                "grant_types_supported": ["authorization_code", "refresh_token"],
+                "token_endpoint_auth_methods_supported": ["none", "client_secret_post"]})
+        if path == "/register" and request.method == "POST":
+            body = json.loads(request.content)
+            with self.lock:
+                self.n += 1
+                cid = "made-up-mcp-client-%d" % self.n
+                self.clients[cid] = body
+            return httpx.Response(201, json={"client_id": cid,
+                                             "redirect_uris": body.get("redirect_uris"),
+                                             "token_endpoint_auth_method": "none"})
+        if path == "/token" and request.method == "POST":
+            return self._token(dict(urllib.parse.parse_qsl(request.content.decode())))
+        if path == "/mcp" and request.method == "POST":
+            return self._mcp(request)
+        return httpx.Response(404, json={"error": "not in the fake"})
+
+    def _token(self, form):
+        self.token_forms.append(form)
+        if form.get("client_id") not in self.clients:
+            return httpx.Response(401, json={"error": "invalid_client"})
+        if form.get("grant_type") == "authorization_code":
+            got = self.challenges.pop(form.get("code"), None)
+            if got is None:
+                return httpx.Response(400, json={"error": "invalid_grant"})
+            cid, challenge, redirect = got
+            verifier = form.get("code_verifier") or ""
+            made = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()) \
+                .rstrip(b"=").decode()
+            if cid != form["client_id"] or made != challenge or redirect != form.get("redirect_uri"):
+                return httpx.Response(400, json={"error": "invalid_grant"})
+            return self._issue()
+        if form.get("grant_type") == "refresh_token":
+            sent = form.get("refresh_token")
+            self.refresh_sent.append(sent)
+            with self.lock:
+                if sent not in self.valid_refresh:
+                    return httpx.Response(400, json={"error": "invalid_grant",
+                                                     "error_description": "echo " + str(sent)})
+                self.valid_refresh.discard(sent)          # rotation: the old one is dead
+            return self._issue()
+        return httpx.Response(400, json={"error": "unsupported_grant_type"})
+
+    def _answer(self, msg_id, result=None, error=None):
+        body = {"jsonrpc": "2.0", "id": msg_id}
+        if error is not None:
+            body["error"] = error
+        else:
+            body["result"] = result
+        if self.sse:
+            text = ("event: message\ndata: " + json.dumps(body) + "\n\n")
+            return httpx.Response(200, content=text.encode(),
+                                  headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json=body)
+
+    def _mcp(self, request):
+        auth = request.headers.get("authorization", "")
+        if not auth.startswith("Bearer ") or auth[7:] not in self.valid_access:
+            return httpx.Response(401, json={"error": "invalid_token"},
+                                  headers={"www-authenticate": 'Bearer resource_metadata='
+                                           '"https://mcp.rakenapp.com/.well-known/oauth-protected-resource"'})
+        msg = json.loads(request.content)
+        method = msg.get("method")
+        self.rpc.append(method)
+        if method == "initialize":
+            with self.lock:
+                self.n += 1
+                sid = "made-up-session-%d" % self.n
+                self.sessions.add(sid)
+            resp = self._answer(msg["id"], {"protocolVersion": msg["params"]["protocolVersion"],
+                                            "capabilities": {"tools": {}},
+                                            "serverInfo": {"name": "fake-raken", "version": "0"}})
+            resp.headers["mcp-session-id"] = sid
+            return resp
+        if request.headers.get("mcp-session-id") not in self.sessions:
+            return httpx.Response(404, json={"error": "unknown session"})
+        if method == "notifications/initialized":
+            return httpx.Response(202)
+        if method != "tools/call":
+            return self._answer(msg["id"], error={"code": -32601, "message": "no such method"})
+        name, args = msg["params"]["name"], msg["params"].get("arguments") or {}
+        self.tool_calls.append((name, dict(args)))
+        if self.on_tool:
+            self.on_tool(request)
+        if self.http_429:
+            self.http_429 -= 1
+            return httpx.Response(429, text=self.http_429_text)
+        if self.tool_error is not None:
+            return self._answer(msg["id"], {"isError": True,
+                                            "content": [{"type": "text", "text": self.tool_error}]})
+        if name == "list_projects":
+            return self._answer(msg["id"], self._page(self.projects, args))
+        if name == "list_time_cards":
+            a, b = args["fromDate"], args["toDate"]
+            if (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days > 31 or a > b:
+                return self._answer(msg["id"], {"isError": True, "content": [
+                    {"type": "text", "text": "made-up range refusal"}]})
+            hits = [c for c in self.cards if a <= c["date"] <= b]
+            return self._answer(msg["id"], self._page(hits, args))
+        return self._answer(msg["id"], {"isError": True,
+                                        "content": [{"type": "text", "text": "made-up: done"}]})
+
+    def _page(self, items, args):
+        offset = int(args.get("offset") or 0)
+        limit = min(int(args.get("limit") or 20), self.page_size)
+        chunk = items[offset:offset + limit]
+        nxt = offset + limit if offset + limit < len(items) else None
+        env = {"page": {"offset": offset, "limit": limit, "totalElements": len(items),
+                        "next": None if nxt is None else "made-up-next",
+                        "nextOffset": None if nxt is None else str(nxt)},
+               "collection": chunk}
+        # The envelope as text content, as Raken's MCP sends it.
+        return {"content": [{"type": "text", "text": json.dumps(env)}], "isError": False}
+
+    def card_windows(self):
+        out = []
+        for name, args in self.tool_calls:
+            if name == "list_time_cards" and (args["fromDate"], args["toDate"]) not in out:
+                out.append((args["fromDate"], args["toDate"]))
+        return out
+
+
+# ── fixtures ──────────────────────────────────────────────────────────────────
+ROLE = {"role": "admin"}
+
+
+@pytest.fixture(autouse=True)
+def _clean(monkeypatch):
+    pc.cache_clear()
+    ROLE["role"] = "admin"
+    monkeypatch.setattr(main.profiles, "get_by_email",
+                        lambda e: {"id": "u1", "email": e, "role": ROLE["role"], "status": "active"})
+    monkeypatch.setattr(supabase_client, "verify_token", lambda a: ADMIN)
+    main._profile_cache_clear()
+    yield
+    pc.cache_clear()
+
+
+@pytest.fixture
+def mcp(monkeypatch, tmp_path):
+    """A fake Raken MCP server, the server set up for it, and an empty data folder. The Public API
+    is NOT set up (no client id or secret), so only the MCP can be used."""
+    f = FakeMcp()
+    for name in ("RAKEN_CLIENT_ID", "RAKEN_CLIENT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("RAKEN_REDIRECT_URI", REDIRECT)
+    monkeypatch.setenv("RAKEN_TOKEN_KEY", KEY)
+    monkeypatch.setenv("RAKEN_STATUS_TTL_S", "0")
+    monkeypatch.setattr(raken, "TOKEN_FILE", tmp_path / "raken_signin.json")
+    monkeypatch.setattr(raken_mcp, "TOKEN_FILE", tmp_path / "raken_mcp_signin.json")
+    monkeypatch.setattr(raken_actuals, "STORE_FILE", tmp_path / "raken_actuals.json")
+    monkeypatch.setattr(raken_mcp, "TRANSPORT", httpx.MockTransport(f.handle))
+    f.slept = []
+    monkeypatch.setattr(raken_mcp, "sleep", lambda s: f.slept.append(s))
+    monkeypatch.setattr(raken, "sleep", lambda s: None)
+    monkeypatch.setattr(raken_actuals, "now_utc",
+                        lambda: dt.datetime(2026, 11, 18, 15, 5, tzinfo=dt.timezone.utc))
+    raken.reset_for_tests()
+    raken_mcp.reset_for_tests()
+    raken_actuals.reset_for_tests()
+    yield f
+    raken.reset_for_tests()
+    raken_mcp.reset_for_tests()
+    raken_actuals.reset_for_tests()
+
+
+@pytest.fixture
+def google(monkeypatch):
+    src = FakeGoogle()
+    db = FakeDrafts()
+    monkeypatch.setattr(supabase_client, "get_client", lambda: db)
+    monkeypatch.setenv("PROJECT_CALENDAR_ID", CAL_ID)
+    monkeypatch.setenv("PROJECT_CALENDAR_TTL_S", "0")
+    monkeypatch.setattr(pc, "_make_source", lambda: src)
+    monkeypatch.setattr(pc, "today_central", lambda: TODAY)
+    return src
+
+
+@pytest.fixture
+def client():
+    return TestClient(main.app, raise_server_exceptions=False)
+
+
+def start(client):
+    r = client.get("/api/raken/connect", params={"via": "mcp"})
+    assert r.status_code == 200, r.text
+    return r.json()["url"]
+
+
+def connect(client, mcp):
+    """The whole MCP sign-in, as the browser does it: start, the admin presses Allow on Raken's
+    page, Raken sends the browser to the callback, the page hands the code and state over."""
+    url = start(client)
+    code = mcp.approve(url)
+    state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))["state"]
+    back = client.get("/api/raken/callback", params={"code": code, "state": state},
+                      headers={"authorization": ""}, follow_redirects=False)
+    assert back.status_code == 303, back.text
+    lq = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(back.headers["location"]).query))
+    return client.post("/api/raken/callback", json={"code": lq["raken_code"],
+                                                    "state": lq["raken_state"]})
+
+
+def stored_refresh_token():
+    blob = json.loads(raken_mcp.TOKEN_FILE.read_text(encoding="utf-8"))
+    enc = blob.get("refresh_token")
+    return Fernet(KEY.encode()).decrypt(enc.encode()).decode() if enc else None
+
+
+def status(client):
+    r = client.get("/api/raken/status")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+# ── sign-in ───────────────────────────────────────────────────────────────────
+def test_connect_raken_sends_the_admin_to_the_mcp_allow_page_with_pkce(client, mcp):
+    url = urllib.parse.urlsplit(start(client))
+    q = dict(urllib.parse.parse_qsl(url.query))
+    assert (url.scheme, url.netloc, url.path) == ("https", "mcp.rakenapp.com", "/authorize")
+    assert q["response_type"] == "code"
+    assert q["client_id"] in mcp.clients, "a client registered with Raken's MCP"
+    assert mcp.clients[q["client_id"]]["redirect_uris"] == [REDIRECT]
+    assert q["redirect_uri"] == REDIRECT
+    assert q["code_challenge_method"] == "S256"
+    assert len(q["code_challenge"]) == 43, "a SHA-256 challenge, never the verifier itself"
+    assert q["resource"] == MCP
+    assert "code_verifier" not in url.query
+
+
+def test_the_sign_in_round_trip_stores_the_refresh_token_encrypted_and_says_who(client, mcp):
+    assert status(client)["mcp"]["state"] == "not_connected"
+    r = connect(client, mcp)
+    assert r.status_code == 200, r.text
+    assert "made-up-mcp-refresh" not in raken_mcp.TOKEN_FILE.read_text(encoding="utf-8")
+    assert stored_refresh_token() == "made-up-mcp-refresh-%d" % (mcp.n)
+    m = status(client)["mcp"]
+    assert m["state"] == "connected"
+    assert m["connected_by"] == ADMIN
+    at = dt.datetime.fromisoformat(m["connected_at"])
+    assert at.utcoffset() in (dt.timedelta(hours=-6), dt.timedelta(hours=-5)), "in Central"
+    # The status line never calls Raken: the daily allowance is the company's.
+    assert mcp.rpc == []
+
+
+def test_a_state_from_another_admin_or_tampered_is_refused_and_nothing_is_exchanged(
+        client, mcp, monkeypatch):
+    url = start(client)
+    code = mcp.approve(url)
+    state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))["state"]
+    r = client.post("/api/raken/callback", json={"code": code, "state": state + "x"})
+    assert r.status_code == 400
+    monkeypatch.setattr(supabase_client, "verify_token", lambda a: "other-admin@wetreadwell.com")
+    r = client.post("/api/raken/callback", json={"code": code, "state": state})
+    assert r.status_code == 400
+    assert mcp.token_forms == []
+    assert not stored_refresh_token_exists()
+
+
+def stored_refresh_token_exists():
+    if not raken_mcp.TOKEN_FILE.exists():
+        return False
+    return bool(json.loads(raken_mcp.TOKEN_FILE.read_text(encoding="utf-8")).get("refresh_token"))
+
+
+def test_a_member_cannot_connect_raken(client, mcp):
+    ROLE["role"] = "user"
+    assert client.get("/api/raken/connect", params={"via": "mcp"}).status_code == 403
+    assert mcp.requests == []
+
+
+# ── renewal ───────────────────────────────────────────────────────────────────
+def test_every_renewal_saves_the_rotated_refresh_token_before_its_access_token_is_used(client, mcp):
+    mcp.access_expires_in = 0            # every call needs a renewal
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    seen = []
+    mcp.on_tool = lambda req: seen.append((req.headers["authorization"][7:], stored_refresh_token()))
+    connect(client, mcp)
+    for _ in range(3):
+        raken_mcp.call_tool("list_projects", {"limit": 10})
+    assert len(mcp.refresh_sent) == 3
+    assert len(set(mcp.refresh_sent)) == 3, "each renewal sent the newest refresh token once"
+    for token, stored in seen:
+        assert token.replace("access", "refresh") == stored
+    assert all(f.get("resource") == MCP for f in mcp.token_forms)
+
+
+def test_a_refused_refresh_token_means_an_admin_must_connect_again(client, mcp):
+    mcp.access_expires_in = 0
+    connect(client, mcp)
+    mcp.valid_refresh.clear()            # revoked, or rotated elsewhere
+    with pytest.raises(raken.SignInExpired):
+        raken_mcp.call_tool("list_projects", {})
+    m = status(client)["mcp"]
+    assert m["state"] == "expired"
+    assert m["message"] == "Raken sign-in has expired. An admin must Connect Raken again."
+    asked = len(mcp.token_forms)
+    raken_mcp.reset_for_tests()          # a restart: still expired, and Raken is not asked again
+    with pytest.raises(raken.SignInExpired):
+        raken_mcp.call_tool("list_projects", {})
+    assert len(mcp.token_forms) == asked
+    assert connect(client, mcp).status_code == 200
+    assert status(client)["mcp"]["state"] == "connected"
+
+
+# ── the client ────────────────────────────────────────────────────────────────
+def test_a_write_tool_is_refused_before_anything_is_sent(client, mcp):
+    connect(client, mcp)
+    sent = list(mcp.requests)
+    for name in ("create_project", "update_project", "update_project_assignments",
+                 "create_worker_employee", "update_employee", "list_projects ", ""):
+        with pytest.raises(raken_mcp.ToolRefused):
+            raken_mcp.call_tool(name, {})
+    with pytest.raises(raken_mcp.ToolRefused):
+        raken_mcp.list_all("create_project", {})
+    assert mcp.requests == sent, "nothing was sent for a refused tool"
+    assert mcp.tool_calls == []
+
+
+def test_a_read_tool_opens_a_session_and_reads_json_or_an_sse_stream(client, mcp):
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    connect(client, mcp)
+    got = raken_mcp.call_tool("list_projects", {"limit": 10})
+    assert got["collection"][0]["number"] == "26.501"
+    assert mcp.rpc[:3] == ["initialize", "notifications/initialized", "tools/call"]
+    mcp.sse = True
+    got = raken_mcp.call_tool("list_projects", {"limit": 10})
+    assert got["collection"][0]["uuid"] == "r-1"
+    assert mcp.rpc.count("initialize") == 1, "the session is kept"
+
+
+def test_an_unknown_session_starts_a_new_one_once(client, mcp):
+    connect(client, mcp)
+    raken_mcp.call_tool("list_projects", {})
+    mcp.sessions.clear()                 # Raken forgot the session
+    raken_mcp.call_tool("list_projects", {})
+    assert mcp.rpc.count("initialize") == 2
+
+
+def test_calls_run_one_at_a_time_with_a_pause(client, mcp):
+    mcp.projects = [project("r-%d" % i, "26.%03d" % i, "Example %d" % i) for i in range(5)]
+    connect(client, mcp)
+    threads = [threading.Thread(target=raken_mcp.call_tool, args=("list_projects", {}))
+               for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert mcp.max_in_flight == 1
+    assert mcp.slept and all(0 < s <= raken_mcp.CALL_PAUSE_S for s in mcp.slept)
+
+
+@pytest.mark.parametrize("how", ["http", "tool"])
+def test_a_rate_limit_answer_stops_at_once_and_is_never_retried(client, mcp, how):
+    connect(client, mcp)
+    if how == "http":
+        mcp.http_429 = 5
+    else:
+        mcp.tool_error = "429 Too Many Requests: made-up rate limit hit"
+    with pytest.raises(raken.RakenError) as e:
+        raken_mcp.call_tool("list_projects", {})
+    assert e.value.status == 429 and e.value.message == raken.RATE_LIMITED_MESSAGE
+    assert len(mcp.tool_calls) == 1, "never retried"
+
+
+@pytest.mark.parametrize("how", ["http", "tool"])
+def test_a_used_up_daily_allowance_says_try_again_tomorrow(client, mcp, how):
+    connect(client, mcp)
+    text = "Made-up: your daily allowance of tool calls is used up; it resets at 00:00 UTC"
+    if how == "http":
+        mcp.http_429, mcp.http_429_text = 1, text
+    else:
+        mcp.tool_error = text
+    with pytest.raises(raken.RakenError) as e:
+        raken_mcp.call_tool("list_projects", {})
+    assert e.value.message == raken.QUOTA_MESSAGE
+    assert len(mcp.tool_calls) == 1
+
+
+# ── Project Analytics reads Raken through the MCP ─────────────────────────────
+# A five-day job running this week: Mon Nov 16 to Fri Nov 20, three people. Booked so far: Mon, Tue.
+JOB = mob("j", "26.501, Example Clinic (3) (Pat)", "2026-11-16", "2026-11-20", "11")
+LONG = mob("k", "26.520, Example Warehouse (2)", "2026-09-01", "2026-11-20")
+
+
+def by_key(body):
+    return {p["key"]: p for p in body["projects"]}
+
+
+def refresh(client):
+    r = client.post(REFRESH)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_the_refresh_fills_days_crew_and_actual_hours_through_the_mcp(client, google, mcp):
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.501", "Example Clinic"),
+                    project("r-2", "26.777", "Example Other")]
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-16", "w-2", 8),
+                 card("r-1", "2026-11-17", "w-1", 8), card("r-1", "2026-11-17", "w-2", 8),
+                 card("r-1", "2026-11-17", "w-3", 6.5, approved=False),
+                 card("r-1", "2026-11-18", "w-1", 8)]          # today: never counted
+    connect(client, mcp)
+    body = refresh(client)
+    r = by_key(body)["job:26.501"]["raken"]
+    assert r["state"] == "linked"
+    assert (r["days_booked"], r["days_clocked"]) == (2, 2)
+    assert r["avg_on_site"] == 2.5, "2 people Monday, 3 Tuesday"
+    assert r["actual_hours"] == 38.5
+    assert body["raken"]["state"] == "connected"
+    assert body["raken"]["source"] == "mcp"
+    assert body["raken"]["as_of"] == "2026-11-18T09:05:00-06:00"
+    # Only read tools were called, projects of both statuses; never a write tool.
+    assert {n for n, _a in mcp.tool_calls} == {"list_projects", "list_time_cards"}
+    assert all(a.get("statuses") == ["ACTIVE", "INACTIVE"]
+               for n, a in mcp.tool_calls if n == "list_projects")
+    # A GET afterwards never calls Raken.
+    calls = len(mcp.tool_calls)
+    assert by_key(client.get(URL).json())["job:26.501"]["raken"]["actual_hours"] == 38.5
+    assert len(mcp.tool_calls) == calls
+    # The Connect Raken line says when Raken was last read, and through which.
+    assert status(client)["last_read"] == {"as_of": "2026-11-18T09:05:00-06:00", "source": "mcp"}
+
+
+def test_time_cards_are_read_in_pieces_of_at_most_31_days_and_every_page(client, google, mcp):
+    google.events = [LONG]
+    mcp.page_size = 3
+    mcp.projects = [project("r-%d" % i, "26.%03d" % (600 + i), "Example %d" % i)
+                    for i in range(7)] + [project("r-1", "26.520", "Example Warehouse")]
+    mcp.cards = [card("r-1", "2026-09-01", "w-1", 8), card("r-1", "2026-10-01", "w-1", 8),
+                 card("r-1", "2026-10-02", "w-1", 8)] + \
+                [card("r-1", "2026-11-17", "w-%d" % i, 1) for i in range(5)]
+    connect(client, mcp)
+    r = by_key(refresh(client))["job:26.520"]["raken"]
+    wins = mcp.card_windows()
+    assert len(wins) >= 3
+    assert wins[0][0] <= "2026-09-01" and wins[-1][1] == "2026-11-17"
+    for (_a1, b1), (a2, _b2) in zip(wins, wins[1:]):
+        assert dt.date.fromisoformat(a2) == dt.date.fromisoformat(b1) + dt.timedelta(days=1)
+    for a, b in wins:
+        assert (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days <= 30
+    assert all("projectUuid" not in a for n, a in mcp.tool_calls if n == "list_time_cards")
+    assert len([1 for n, a in mcp.tool_calls
+                if n == "list_time_cards" and a["toDate"] == "2026-11-17"]) == 2, \
+        "five cards on the last piece, pages of three: both pages read"
+    assert r["actual_hours"] == 29 and r["days_clocked"] == 4
+    assert mcp.max_in_flight == 1
+
+
+def later_refresh(client, minutes):
+    """A refresh `minutes` past the first one (Wednesday 09:05 Central), past the cooldown."""
+    at = dt.datetime(2026, 11, 18, 15, 5, tzinfo=dt.timezone.utc) + dt.timedelta(minutes=minutes)
+    mp = pytest.MonkeyPatch()
+    try:
+        mp.setattr(raken_actuals, "now_utc", lambda: at)
+        return refresh(client)
+    finally:
+        mp.undo()
+
+
+def test_a_rate_limit_mid_read_keeps_the_last_good_numbers_and_says_so(client, google, mcp):
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    connect(client, mcp)
+    refresh(client)
+    mcp.cards.append(card("r-1", "2026-11-17", "w-1", 8))
+    before = len(mcp.tool_calls)
+
+    def refuse_the_first_time_card_page(_req):
+        if len(mcp.tool_calls) == before + 2:
+            mcp.http_429 = 1
+    mcp.on_tool = refuse_the_first_time_card_page
+    body = later_refresh(client, 30)
+    assert len(mcp.tool_calls) == before + 2, "stopped at the 429, never retried"
+    r = by_key(body)["job:26.501"]["raken"]
+    assert r["actual_hours"] == 8, "the last good read, never part of a new one"
+    assert body["raken"]["stale"] is True
+    assert body["raken"]["message"] == raken.RATE_LIMITED_MESSAGE
+
+
+def test_a_used_up_daily_allowance_stops_the_refresh_and_says_try_tomorrow(client, google, mcp):
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    connect(client, mcp)
+    mcp.tool_error = "Made-up: daily allowance used up, resets at 00:00 UTC"
+    body = refresh(client)
+    assert len(mcp.tool_calls) == 1
+    assert body["raken"]["message"] == raken.QUOTA_MESSAGE
+    assert by_key(body)["job:26.501"]["raken"]["state"] == "unreachable"
+
+
+def test_an_expired_mcp_sign_in_says_an_admin_must_connect_again(client, google, mcp):
+    google.events = [JOB]
+    mcp.access_expires_in = 0
+    connect(client, mcp)
+    mcp.valid_refresh.clear()
+    refresh(client)
+    body = client.get(URL).json()
+    assert body["raken"]["state"] == "expired"
+    assert body["raken"]["message"] == "Raken sign-in has expired. An admin must Connect Raken again."
+
+
+@pytest.mark.parametrize("raken_number, linked", [
+    ("G26.108", True), ("g26.108", True), (" G26.108 ", True), ("26.108", False), ("", False)])
+def test_g_prefixed_numbers_link_and_blank_ones_never_do(client, google, mcp, raken_number, linked):
+    google.events = [mob("g", "G26.108, Example Gym (2)", "2026-11-16", "2026-11-20", "10")]
+    mcp.projects = [project("r-1", raken_number, "Example Gym"),
+                    project("r-2", "", "Example Blank"), project("r-3", None, "Example None")]
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8), card("r-2", "2026-11-16", "w-2", 8)]
+    connect(client, mcp)
+    body = refresh(client)
+    r = by_key(body)["job:G26.108"]["raken"]
+    if linked:
+        assert r["state"] == "linked" and r["actual_hours"] == 8
+    else:
+        assert r["state"] == "not_linked" and r["reason"] == "no_raken_project"
+
+
+def test_nothing_read_from_raken_reaches_the_log(client, google, mcp, caplog):
+    caplog.set_level("DEBUG")
+    google.events = [JOB]
+    mcp.projects = [project("r-made-up-uuid-1", "26.501", "Example Clinic Secretname"),
+                    project("r-made-up-uuid-3", "26.777", "Example Hidden Name")]
+    mcp.cards = [card("r-made-up-uuid-3", "2026-11-16", "w-made-up-worker", 8)]
+    connect(client, mcp)
+    refresh(client)
+    mcp.tool_error = "made-up tool error text Leakyword"
+    with pytest.raises(raken.RakenError):
+        raken_mcp.call_tool("list_projects", {})
+    # The test client logs its own request addresses (logger "httpx2"); the app's lines are these.
+    text = "\n".join(r.getMessage() for r in caplog.records if r.name != "httpx2")
+    assert "raken mcp: connected" in text
+    for leak in ("Secretname", "Hidden Name", "26.777", "r-made-up-uuid", "w-made-up-worker",
+                 "made-up-mcp-access", "made-up-mcp-refresh", "made-up-mcp-code", "Leakyword",
+                 "made-up-session"):
+        assert leak not in text, leak
+
+
+# ── Public API first, the MCP otherwise ───────────────────────────────────────
+@pytest.fixture
+def public(monkeypatch, mcp):
+    """Raken's Public API set up and signed in too (test_raken_actuals' fake)."""
+    from test_raken_actuals import CLIENT_ID, CLIENT_SECRET, SEED_REFRESH
+    f = FakeRaken()
+    f.data_calls = []                   # every Public API data call, refused ones included
+
+    def handle(request):
+        if request.url.host == "developer.rakenapp.com":
+            f.data_calls.append(request.url.path)
+        return f.handle(request)
+    monkeypatch.setenv("RAKEN_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("RAKEN_CLIENT_SECRET", CLIENT_SECRET)
+    monkeypatch.setattr(raken, "TRANSPORT", httpx.MockTransport(handle))
+    raken._write_file(SEED_REFRESH)
+    return f
+
+
+def test_the_public_api_is_used_when_it_answers_and_the_mcp_is_not_asked(
+        client, google, mcp, public):
+    google.events = [JOB]
+    public.projects = [project("r-1", "26.501", "Example Clinic")]
+    public.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    connect(client, mcp)
+    body = refresh(client)
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+    assert body["raken"]["source"] == "public_api"
+    assert mcp.tool_calls == []
+
+
+def test_the_mcp_is_used_when_the_public_api_is_not_turned_on(client, google, mcp, public):
+    google.events = [JOB]
+    public.refuse = {"code": "API_KEY_NOT_FOUND", "message": "made-up not provisioned"}
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-1", 8)]
+    connect(client, mcp)
+    body = refresh(client)
+    p = by_key(body)["job:26.501"]
+    assert p["raken"]["state"] == "linked" and p["raken"]["actual_hours"] == 16
+    assert body["raken"]["source"] == "mcp"
+    assert public.data_calls == ["/api/projects"], "the Public API was asked once, first"
+    assert p["statuses"] == ["on_plan"], "Raken's MCP has no budget, which never withholds On plan"
+
+
+def test_without_the_mcp_the_public_api_refusal_still_says_raken_must_turn_it_on(
+        client, google, mcp, public):
+    google.events = [JOB]
+    public.refuse = {"code": "API_KEY_NOT_FOUND"}
+    body = refresh(client)
+    assert body["raken"]["state"] == "not_provisioned"
+    assert mcp.requests == []

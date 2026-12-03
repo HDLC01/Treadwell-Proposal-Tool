@@ -32,6 +32,12 @@ Raken again (plan_vs_actual.refresh), since the daily allowance is the whole com
     repeat the same hours.
   * Raken's production insights are NOT read (#877): Raken will not give Treadwell its budgeted
     and projected hours. Budgeted hours come from the job's estimate (backend/pva_budget.py).
+  THROUGH RAKEN'S MCP (#876). Raken has not turned the Public API on for Treadwell, so the same
+  two listings can be read through Raken's MCP instead (backend/raken_mcp.py: its own sign-in, the
+  read tools list_projects and list_time_cards with the same arguments, one call at a time, a
+  rate-limit or daily-allowance answer stopping the refresh at once). The Public API is asked first
+  whenever it is signed in; when it refuses (not turned on, or its sign-in expired) and the MCP is
+  signed in, the MCP is read, and the kept read says which ("source", shown on the page).
   The paging envelope is {"page": {..., "nextOffset": "10"}, "collection": [...]}; the docs' example
   gives nextOffset as a STRING. These field names come from the docs and their example responses;
   they are NOT yet checked against a live response, because Raken has not turned its Public API on
@@ -50,7 +56,8 @@ had hours that day; the span read; and when it was read, in Central. A failed re
 raken.py's fixed messages), so the page can say how old the numbers are.
 
 THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply()):
-  * a row links when exactly one Raken project's number, trimmed, equals its Job number. No Job
+  * a row links when exactly one Raken project's number, trimmed and upper-cased, equals its Job
+    number the same way (job_number(): a "G" prefix is part of the number; blank is none). No Job
     number, no such project, or two of them: Not linked (reason "no_job_number", "no_raken_project"
     or "duplicate", the duplicates named). A Not linked row has no other status;
   * a Punch's hours count toward its parent: a Punch in the row that carries a Job number of its
@@ -97,6 +104,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 import project_calendar as pc
 import pva_budget
 import raken
+import raken_mcp
 from atomic_json import write_json
 
 log = logging.getLogger("treadwell.raken_actuals")
@@ -148,6 +156,11 @@ BUDGET_SHOWN = "shown"
 BUDGET_NONE = "none"
 BUDGET_NOT_READ = "not_read"
 BUDGET_STATES = (BUDGET_SHOWN, BUDGET_NONE, BUDGET_NOT_READ)
+
+# Which way a read reached Raken (#876): its Public API, or its MCP (backend/raken_mcp.py) when the
+# Public API does not answer. The page names the same values (js/project-calendar-core.js).
+SOURCE_PUBLIC_API = "public_api"
+SOURCE_MCP = "mcp"
 
 REASON_NO_JOB_NUMBER = "no_job_number"
 REASON_NO_RAKEN_PROJECT = "no_raken_project"
@@ -206,10 +219,24 @@ def _uuid_of(obj: Any) -> Optional[str]:
     return _text(obj.get("uuid")) if isinstance(obj, dict) else None
 
 
-def read_projects(stop_at_calls: int) -> List[Dict[str, Any]]:
+def _list(source: str, what: str, params: Dict[str, Any],
+          stop_at_calls: int) -> List[Dict[str, Any]]:
+    """Every item of one listing through the source: the Public API's path, or the MCP's read
+    tool of the same name and arguments (the envelope and the records are the same)."""
+    if source == SOURCE_MCP:
+        tool = {"projects": "list_projects", "time_cards": "list_time_cards"}[what]
+        return raken_mcp.list_all(tool, params, stop_at_calls=stop_at_calls, whole=True)
+    path = {"projects": "/projects", "time_cards": "/timeCards"}[what]
+    return raken.list_all(path, params, stop_at_calls=stop_at_calls, whole=True)
+
+
+def _calls_made(source: str) -> int:
+    return raken_mcp.calls_made() if source == SOURCE_MCP else raken.calls_made()
+
+
+def read_projects(stop_at_calls: int, source: str = SOURCE_PUBLIC_API) -> List[Dict[str, Any]]:
     out = []
-    for p in raken.list_all("/projects", {"statuses": ["ACTIVE", "INACTIVE"]},
-                            stop_at_calls=stop_at_calls, whole=True):
+    for p in _list(source, "projects", {"statuses": ["ACTIVE", "INACTIVE"]}, stop_at_calls):
         uuid = _text(p.get("uuid"))
         if uuid:
             out.append({"uuid": uuid, "name": _text(p.get("name")),
@@ -217,16 +244,16 @@ def read_projects(stop_at_calls: int) -> List[Dict[str, Any]]:
     return out
 
 
-def read_time_cards(first: _dt.date, last: _dt.date,
-                    stop_at_calls: int) -> Dict[str, Dict[str, Any]]:
+def read_time_cards(first: _dt.date, last: _dt.date, stop_at_calls: int,
+                    source: str = SOURCE_PUBLIC_API) -> Dict[str, Dict[str, Any]]:
     """{project uuid: {day: {"h": hours, "w": [worker uuids]}}} for [first, last]."""
     lo, hi = first.isoformat(), last.isoformat()
     seen: Set[str] = set()
     days: Dict[str, Dict[str, Dict[str, Any]]] = {}
     workers: Dict[Tuple[str, str], Set[str]] = {}
     for a, b in pieces(first, last):
-        for c in raken.list_all("/timeCards", {"fromDate": a.isoformat(), "toDate": b.isoformat()},
-                                stop_at_calls=stop_at_calls, whole=True):
+        for c in _list(source, "time_cards", {"fromDate": a.isoformat(), "toDate": b.isoformat()},
+                       stop_at_calls):
             if c.get("deletedAt"):
                 continue
             cid = _text(c.get("uuid"))
@@ -323,13 +350,17 @@ def _save(store: Dict[str, Any]) -> None:
 def read_and_keep(first: _dt.date, last: _dt.date) -> bool:
     """Read Raken over [first, last] and keep the result, or keep why it failed. True when a good
     read was kept (a snapshot may follow, #784), False when the last good read stays. Never
-    raises."""
-    before = raken.calls_made()
-    stop_at = before + CALL_CAP
+    raises.
+
+    The source (#876): the Public API when it is signed in and answers; Raken's MCP when the Public
+    API is not signed in, or refuses (not turned on, or its sign-in expired) and the MCP is signed
+    in."""
+    before = {SOURCE_PUBLIC_API: raken.calls_made(), SOURCE_MCP: raken_mcp.calls_made()}
     store = load()
+    source = SOURCE_PUBLIC_API
     try:
-        projects = read_projects(stop_at)
-        days = read_time_cards(first, last, stop_at)
+        source, projects, stop_at = _projects_from_first_source()
+        days = read_time_cards(first, last, stop_at, source)
     except raken.SignInExpired:
         # raken.py has marked the stored sign-in expired; the page reads that from the file, so no
         # failure is recorded here (it would outlive a new Connect Raken). The last numbers stay.
@@ -342,25 +373,55 @@ def read_and_keep(first: _dt.date, last: _dt.date) -> bool:
     except raken.ListingTooLong:
         _fail(store, STATE_UNREACHABLE, TOO_MANY_MESSAGE)
         log.warning("raken actuals: refresh stopped at the cap of %d calls or the page cap, "
-                    "after %d calls", CALL_CAP, raken.calls_made() - before)
+                    "after %d calls", CALL_CAP, _spent(before))
         return False
     except raken.RakenError as exc:
         # exc.message is one of raken.py's fixed sentences, never text from a response.
         msg = exc.message if exc.message in _FIXED else raken.UNREACHABLE_MESSAGE
         _fail(store, STATE_UNREACHABLE, msg)
-        log.warning("raken actuals: refresh failed after %d calls", raken.calls_made() - before)
+        log.warning("raken actuals: refresh failed after %d calls", _spent(before))
         return False
     except Exception as exc:  # noqa: BLE001 - a refresh must never 500 the page
         _fail(store, STATE_UNREACHABLE, raken.UNREACHABLE_MESSAGE)
         log.warning("raken actuals: refresh failed (%s)", type(exc).__name__)
         return False
     result = {"as_of": _central_stamp(), "read_from": first.isoformat(),
-              "through": last.isoformat(), "projects": projects, "days": days}
+              "through": last.isoformat(), "projects": projects, "days": days,
+              "source": source}
     _save({"result": result, "failure": None})
     # Counts of pieces and calls only: nothing derived from the response is logged.
-    log.info("raken actuals: refresh read %d pieces in %d calls",
-             len(pieces(first, last)), raken.calls_made() - before)
+    log.info("raken actuals: refresh through %s read %d pieces in %d calls",
+             "the MCP" if source == SOURCE_MCP else "the Public API",
+             len(pieces(first, last)), _spent(before))
     return True
+
+
+def _spent(before: Dict[str, int]) -> int:
+    return sum(_calls_made(s) - n for s, n in before.items())
+
+
+def _public_signed_in() -> bool:
+    return raken.is_configured() and raken.signin_state() == raken.STATE_CONNECTED
+
+
+def _mcp_signed_in() -> bool:
+    return raken_mcp.is_configured() and raken_mcp.signin_state() == raken_mcp.STATE_CONNECTED
+
+
+def _projects_from_first_source() -> Tuple[str, List[Dict[str, Any]], int]:
+    """(the source, its Raken projects, the call count its refresh stops at). The Public API first
+    when it is signed in; when it refuses because Raken has not turned it on, or its own sign-in
+    has expired, the MCP is read instead if it is signed in. Otherwise the refusal stands."""
+    if _public_signed_in() or not _mcp_signed_in():
+        stop_at = raken.calls_made() + CALL_CAP
+        try:
+            return SOURCE_PUBLIC_API, read_projects(stop_at, SOURCE_PUBLIC_API), stop_at
+        except (raken.NotProvisioned, raken.SignInExpired):
+            if not _mcp_signed_in():
+                raise
+            log.info("raken actuals: the Public API did not answer; reading through Raken's MCP")
+    stop_at = raken_mcp.calls_made() + CALL_CAP
+    return SOURCE_MCP, read_projects(stop_at, SOURCE_MCP), stop_at
 
 
 def fresh() -> bool:
@@ -379,6 +440,15 @@ def fresh() -> bool:
     return 0 <= (now_utc() - at).total_seconds() < REFRESH_COOLDOWN_S
 
 
+def last_read() -> Optional[Dict[str, Any]]:
+    """When Raken was last read well, in Central, and through which source; None before the
+    first good read. From the kept read: never a call to Raken."""
+    result = load().get("result")
+    if not isinstance(result, dict) or not result.get("as_of"):
+        return None
+    return {"as_of": result.get("as_of"), "source": result.get("source") or SOURCE_PUBLIC_API}
+
+
 def _fail(store: Dict[str, Any], state: str, message: str) -> None:
     _save({"result": store.get("result"),
            "failure": {"state": state, "message": message, "at": _central_stamp()}})
@@ -392,15 +462,18 @@ def reset_for_tests() -> None:
 
 # ─── setting the result beside the plan ───────────────────────────────────────
 def connection() -> Tuple[str, Optional[str]]:
-    """(state, message) of the sign-in, from the server's own file: never a call to Raken."""
-    if not raken.is_configured():
-        return STATE_NOT_CONNECTED, raken.NOT_SET_UP_MESSAGE
-    state = raken.signin_state()
-    if state == raken.STATE_NOT_CONNECTED:
-        return STATE_NOT_CONNECTED, raken.NOT_CONNECTED_MESSAGE
-    if state == raken.STATE_EXPIRED:
+    """(state, message) of the sign-ins, from the server's own files: never a call to Raken.
+    Connected when either the Public API or the MCP (#876) is signed in; else expired when either
+    sign-in has expired; else not connected (or not set up, when neither can be)."""
+    public = raken.signin_state() if raken.is_configured() else None
+    mcp = raken_mcp.signin_state() if raken_mcp.is_configured() else None
+    if STATE_CONNECTED in (public, mcp):
+        return STATE_CONNECTED, None
+    if STATE_EXPIRED in (public, mcp):
         return STATE_EXPIRED, raken.EXPIRED_MESSAGE
-    return STATE_CONNECTED, None
+    if public is None and mcp is None:
+        return STATE_NOT_CONNECTED, raken.NOT_SET_UP_MESSAGE
+    return STATE_NOT_CONNECTED, raken.NOT_CONNECTED_MESSAGE
 
 
 def _workdays(first: _dt.date, last: _dt.date) -> List[str]:
@@ -425,10 +498,16 @@ def _booked(row: Dict[str, Any], lo: _dt.date, hi: _dt.date) -> Set[str]:
     return out
 
 
+def job_number(n: Any) -> str:
+    """A Job number as the link compares it: trimmed and upper-cased, a "G" (Gyp) prefix kept as
+    part of the number ("g26.108" is "G26.108", never "26.108"). Blank is no number at all."""
+    return n.strip().upper() if isinstance(n, str) else ""
+
+
 def _by_number(projects: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
     out: Dict[str, List[Dict[str, Any]]] = {}
     for p in projects:
-        n = (p.get("number") or "").strip()
+        n = job_number(p.get("number"))
         if n:
             out.setdefault(n, []).append(p)
     return out
@@ -524,13 +603,13 @@ def _link(row: Dict[str, Any], index: Dict[str, List[Dict[str, Any]]]
     carrying it, or two; else the one found first. A Punch's hours count toward its parent, so a
     Punch carrying a Job number of its own brings the one Raken project with that number. The one
     place the link rule lives."""
-    number = (row.get("job_number") or "").strip()
+    number = job_number(row.get("job_number"))
     found = (index.get(number) or []) if number else []
     if len(found) != 1:
         return number, found, None
     linked = [found[0]]
     for punch in row.get("punches") or []:
-        n = (punch.get("job_number") or "").strip()
+        n = job_number(punch.get("job_number"))
         extra = (index.get(n) or []) if n and n != number else []
         if len(extra) == 1 and extra[0] not in linked:
             linked.append(extra[0])
@@ -559,7 +638,7 @@ def _block(state: str, message: Optional[str]) -> Dict[str, Any]:
     """The response's Raken block, before any read is set in it. The one place its shape is made.
     `refreshing` is set by plan_vs_actual while a "Refresh now" is running."""
     return {"state": state, "message": message, "as_of": None, "through": None,
-            "read_from": None, "stale": False, "refreshing": False}
+            "read_from": None, "stale": False, "refreshing": False, "source": None}
 
 
 def _without_numbers(rows: List[Dict[str, Any]], block: Dict[str, Any]) -> Dict[str, Any]:
@@ -602,20 +681,21 @@ def apply(rows: List[Dict[str, Any]], today: _dt.date,
     except (KeyError, TypeError, ValueError):
         lo, hi = yesterday, yesterday - _DAY      # an unreadable result reads as nothing
     block.update(as_of=result.get("as_of"), through=hi.isoformat(), read_from=lo.isoformat(),
-                 stale=bool(failure) or hi < yesterday)
+                 stale=bool(failure) or hi < yesterday,
+                 source=SOURCE_MCP if result.get("source") == SOURCE_MCP else SOURCE_PUBLIC_API)
     if failure:
         block["message"] = failure.get("message")
     projects = [p for p in result.get("projects") or [] if isinstance(p, dict) and p.get("uuid")]
     index = _by_number(projects)
     taken: Set[str] = set()
-    numbers: Set[str] = {str(n).strip() for n in calendar_numbers if n and str(n).strip()}
+    numbers: Set[str] = {job_number(n) for n in calendar_numbers if job_number(n)}
     week = last_week(today)
     for r in rows:
         _clear_days(r)
         r["raken"], r["statuses"], used = _row(r, result, index, lo, hi, week)
         taken |= used
         for m in [r] + list(r.get("mobilizations") or []) + list(r.get("punches") or []):
-            n = (m.get("job_number") or "").strip()
+            n = job_number(m.get("job_number"))
             if n:
                 numbers.add(n)
     return {"raken": block, "raken_only": _raken_only(result, projects, taken, numbers, hi)}
@@ -631,7 +711,7 @@ def _raken_only(result: Dict[str, Any], projects: List[Dict[str, Any]], taken: S
         if uuid in taken or not isinstance(per_day, dict):
             continue
         p = known.get(uuid) or {"uuid": uuid, "name": None, "number": None}
-        if (p.get("number") or "").strip() in numbers:
+        if job_number(p.get("number")) in numbers:
             continue
         in_range = {d: s for d, s in per_day.items() if d <= hi_s and isinstance(s, dict)}
         recent = [d for d, s in in_range.items() if d >= recent_from and float(s.get("h") or 0) > 0]

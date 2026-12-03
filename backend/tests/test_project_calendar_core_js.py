@@ -777,6 +777,25 @@ def test_the_as_of_line_and_the_one_message():
                    "Raken is not connected.", "", "", ""]
 
 
+def test_the_as_of_line_says_which_way_raken_was_read():
+    """#876: Raken's Public API when it answers, else its MCP; the page says which."""
+    got = run('out([P.asOfText({raken:{state:"connected", as_of:"2026-11-18T09:05:00-06:00",'
+              ' source:"mcp"}}),'
+              ' P.asOfText({raken:{state:"connected", as_of:"2026-11-18T09:05:00-06:00",'
+              ' source:"public_api"}}),'
+              ' P.asOfText({raken:{state:"connected", as_of:"2026-11-18T09:05:00-06:00",'
+              ' source:"mcp", refreshing:true}}),'
+              ' P.asOfText({raken:{state:"connected", as_of:"2026-11-18T09:05:00-06:00",'
+              ' source:"<b>x</b>"}}), P.SOURCE])')
+    assert got[:4] == ["Raken as of Nov 18, 9:05 AM (Central), read through Raken's MCP",
+                       "Raken as of Nov 18, 9:05 AM (Central), read through Raken's Public API",
+                       "Raken as of Nov 18, 9:05 AM (Central), read through Raken's MCP. "
+                       "Refreshing…",
+                       "Raken as of Nov 18, 9:05 AM (Central)"]
+    import raken_actuals as ra
+    assert got[4] == {"public_api": ra.SOURCE_PUBLIC_API, "mcp": ra.SOURCE_MCP}
+
+
 def test_the_as_of_line_says_when_a_refresh_is_running_and_the_page_polls_until_done():
     got = run('out([P.asOfText({raken:{state:"connected", as_of:"2026-11-18T09:05:00-06:00",'
               ' refreshing:true}}),'

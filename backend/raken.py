@@ -178,34 +178,58 @@ _USED_NONCES: Dict[str, float] = {}
 _NONCE_LOCK = threading.Lock()
 
 
+def make_state(admin_email: str, **extra: str) -> str:
+    """A fresh one-time state for this admin: their email, a nonce and `extra` (the MCP sign-in,
+    raken_mcp.py, adds its kind and its PKCE verifier), encrypted and signed with RAKEN_TOKEN_KEY."""
+    payload = json.dumps(dict(extra, e=(admin_email or "").strip().lower(),
+                              n=secrets.token_urlsafe(16)))
+    return _fernet().encrypt(payload.encode("utf-8")).decode("ascii")
+
+
 def start_url(admin_email: str) -> str:
     """Raken's Allow-page address for this admin, carrying a fresh one-time state."""
     _require_configured()
-    payload = json.dumps({"e": (admin_email or "").strip().lower(),
-                          "n": secrets.token_urlsafe(16)})
-    state = _fernet().encrypt(payload.encode("utf-8")).decode("ascii")
     return AUTHORIZE_URL + "?" + urllib.parse.urlencode({
         "response_type": "code",
         "client_id": _env("RAKEN_CLIENT_ID"),
         "redirect_uri": _env("RAKEN_REDIRECT_URI"),
-        "state": state,
+        "state": make_state(admin_email),
     })
 
 
-def _check_state(state: str, admin_email: str) -> None:
-    """Refuse a state this server did not hand to this admin in the last STATE_TTL_S, or one
-    already used. Raises RakenError(400)."""
+def _open_state(state: str) -> Dict[str, Any]:
+    """The state's contents when this server made it in the last STATE_TTL_S. Raises
+    RakenError(400) otherwise. Marks nothing used."""
     from cryptography.fernet import InvalidToken
     state = str(state or "")
     # Exactly one Fernet token and nothing after it: base64 decoding stops at the padding, so a
     # state with characters appended would otherwise decrypt as the original.
-    if not _STATE_SHAPE.fullmatch(state):
+    if not _STATE_SHAPE.fullmatch(state) or _fernet() is None:
         raise RakenError(BAD_STATE_MESSAGE, 400)
     try:
         raw = _fernet().decrypt(state.encode("ascii"), ttl=STATE_TTL_S)
         data = json.loads(raw.decode("utf-8"))
     except (InvalidToken, ValueError, UnicodeEncodeError, TypeError):
         raise RakenError(BAD_STATE_MESSAGE, 400) from None
+    if not isinstance(data, dict):
+        raise RakenError(BAD_STATE_MESSAGE, 400)
+    return data
+
+
+def state_kind(state: str) -> str:
+    """Which sign-in a state belongs to: "mcp" for Raken's MCP (raken_mcp.py), "" for the Public
+    API's, or for a state this server did not make (whose own finish refuses it)."""
+    try:
+        kind = _open_state(state).get("k")
+    except RakenError:
+        return ""
+    return kind if kind == "mcp" else ""
+
+
+def check_state(state: str, admin_email: str) -> Dict[str, Any]:
+    """The state's contents, refusing one this server did not hand to this admin in the last
+    STATE_TTL_S, or one already used. Raises RakenError(400)."""
+    data = _open_state(state)
     who = str(data.get("e") or "").encode("utf-8")
     me = (admin_email or "").strip().lower().encode("utf-8")
     if not who or not secrets.compare_digest(who, me):
@@ -219,6 +243,7 @@ def _check_state(state: str, admin_email: str) -> None:
         if not nonce or nonce in _USED_NONCES:
             raise RakenError(BAD_STATE_MESSAGE, 400)
         _USED_NONCES[nonce] = now + STATE_TTL_S
+    return data
 
 
 def landing_for(params: Dict[str, str]) -> str:
@@ -351,7 +376,8 @@ def _keep_access(body: Dict[str, Any]) -> str:
 def finish_sign_in(code: str, state: str, admin_email: str) -> None:
     """Check the state, exchange the code, save the refresh token. Raises RakenError."""
     _require_configured()
-    _check_state(state, admin_email)
+    if check_state(state, admin_email).get("k"):
+        raise RakenError(BAD_STATE_MESSAGE, 400)       # another sign-in's state (raken_mcp.py)
     if not code:
         raise RakenError(CODE_REFUSED_MESSAGE, 400)
     with _RENEW_LOCK:
@@ -520,22 +546,33 @@ def list_all(path: str, params: Optional[Dict[str, Any]] = None, *,
             log.warning("raken: GET %s stopped at its call budget", _path_name(path))
             raise ListingTooLong()
         body = get(path, dict(params or {}, limit=_PAGE_SIZE, offset=offset))
-        coll = body.get("collection") if isinstance(body, dict) else None
-        items.extend(x for x in (coll if isinstance(coll, list) else []) if isinstance(x, dict))
-        page = body.get("page") if isinstance(body, dict) else None
-        nxt = page.get("nextOffset") if isinstance(page, dict) else None
-        # Raken's docs show nextOffset as a string ("nextOffset": "10"); a number is taken too.
-        # ASCII digits only: "²".isdigit() is True but int("²") raises.
-        if isinstance(nxt, str):
-            text = nxt.strip()
-            nxt = int(text) if text.isascii() and text.isdigit() else None
-        if isinstance(nxt, bool) or not isinstance(nxt, int) or nxt <= offset:
+        got, nxt = read_page(body, offset)
+        items.extend(got)
+        if nxt is None:
             return items
         offset = nxt
     log.warning("raken: GET %s stopped after %d pages", _path_name(path), _PAGE_CAP)
     if whole:
         raise ListingTooLong()
     return items
+
+
+def read_page(body: Any, offset: int) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+    """(the items, the next page's offset or None) of one page of Raken's envelope
+    ({"page": {...nextOffset}, "collection": [...]}), which the Public API and the MCP share. A
+    next offset that does not move forward ends the paging, so it can never loop."""
+    coll = body.get("collection") if isinstance(body, dict) else None
+    items = [x for x in (coll if isinstance(coll, list) else []) if isinstance(x, dict)]
+    page = body.get("page") if isinstance(body, dict) else None
+    nxt = page.get("nextOffset") if isinstance(page, dict) else None
+    # Raken's docs show nextOffset as a string ("nextOffset": "10"); a number is taken too.
+    # ASCII digits only: "²".isdigit() is True but int("²") raises.
+    if isinstance(nxt, str):
+        text = nxt.strip()
+        nxt = int(text) if text.isascii() and text.isdigit() else None
+    if isinstance(nxt, bool) or not isinstance(nxt, int) or nxt <= offset:
+        return items, None
+    return items, nxt
 
 
 # ─── status, for the Connect Raken control ────────────────────────────────────

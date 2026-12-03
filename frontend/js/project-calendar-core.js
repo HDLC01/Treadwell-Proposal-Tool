@@ -352,6 +352,9 @@
     no_job_number: "no_job_number", no_raken_project: "no_raken_project", duplicate: "duplicate",
   };
   var RAKEN_NOT_CONNECTED = RAKEN.not_connected;
+  // Which way a read reached Raken (#876): raken_actuals.py's SOURCE_*, and the words for each.
+  var SOURCE = { public_api: "public_api", mcp: "mcp" };
+  var SOURCE_WORDS = { public_api: "Raken's Public API", mcp: "Raken's MCP" };
 
   // The most of the search box that is read: the box takes no more (maxlength), and the server
   // reads no more of the Excel download's `q` (plan_vs_actual.SEARCH_MAX).
@@ -1071,15 +1074,17 @@
     return !!(data && data.raken && data.raken.refreshing === true);
   }
 
-  /** "Raken as of <Central time>", what to do when Raken has not been read yet, and whether a
-   *  refresh is running. */
+  /** "Raken as of <Central time>", read through which (#876), what to do when Raken has not been
+   *  read yet, and whether a refresh is running. */
   function asOfText(data) {
     var r = data && data.raken && typeof data.raken === "object" ? data.raken : {};
     var at = centralStamp(r.as_of);
+    var via = Object.prototype.hasOwnProperty.call(SOURCE_WORDS, r.source)
+      ? ", read through " + SOURCE_WORDS[r.source] : "";
     if (rakenRefreshing(data)) {
-      return at ? "Raken as of " + at + " (Central). Refreshing…" : "Refreshing Raken…";
+      return at ? "Raken as of " + at + " (Central)" + via + ". Refreshing…" : "Refreshing Raken…";
     }
-    if (at) return "Raken as of " + at + " (Central)";
+    if (at) return "Raken as of " + at + " (Central)" + via;
     if (r.state === RAKEN.not_refreshed) return "Raken has not been read yet. Press Refresh now.";
     return "";
   }
@@ -1383,7 +1388,7 @@
     filterOptions: filterOptions,
     numLabel: numLabel, rakenLabel: rakenLabel, TIMING: TIMING,
     RAKEN_NOT_CONNECTED: RAKEN_NOT_CONNECTED, pvaFootText: pvaFootText, pvaEmptyText: pvaEmptyText,
-    RAKEN: RAKEN, STATUS: STATUS, REASON: REASON, rakenRefreshing: rakenRefreshing,
+    RAKEN: RAKEN, STATUS: STATUS, REASON: REASON, SOURCE: SOURCE, rakenRefreshing: rakenRefreshing,
     decLabel: decLabel, rakenCells: rakenCells, BUDGET: BUDGET, overUnderLabel: overUnderLabel,
     pairBar: pairBar, hoursBar: hoursBar, budgetCells: budgetCells,
     EST: EST, EST_HOW: EST_HOW, EST_REASON: EST_REASON, budgetNote: budgetNote,
