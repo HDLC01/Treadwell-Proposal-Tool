@@ -771,8 +771,9 @@ def fetch() -> Dict[str, Any]:
 _REFRESH_LOCK = threading.Lock()
 REFRESH_WAIT_S = 30 * 60
 # The daily run waits at most this long for the Dropbox reads the budgets ask for (#903), so the
-# day's snapshot holds what Dropbox gives; a page never waits for Dropbox.
-DROPBOX_WAIT_S = 120.0
+# day's snapshot holds what Dropbox gives; a page never waits for Dropbox. A full read after a
+# restart took about 160 seconds on prod (41 listings, 28 workbooks), so there is room for it.
+DROPBOX_WAIT_S = 300.0
 
 
 def refresh() -> Dict[str, Any]:
