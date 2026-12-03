@@ -2114,3 +2114,26 @@ def test_an_admin_starring_on_someone_elses_week_is_told_whose_list_it_goes_on(e
     wait_week(pg)
     star_btn(pg, 305).click()
     expect(toasts(pg)).to_contain_text("Bluestem Logistics is starred for Avery Quill.")
+
+
+# ── the star left of the company's name (Hanz, 2026-12-04) ────────────────────────────────────────
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_a_rows_star_sits_left_of_the_company_icon_and_name(page_as, viewport):
+    """On a Rest of your 10 row the star comes before the company's icon and name, level with the icon,
+    and draws its icon full size (18 x 18)."""
+    _, pg = page_as("/bd/", AVERY, viewport)
+    # One read inside the page: the list redraws once after it loads, so separate reads could straddle it.
+    got = pg.wait_for_function("""id => {
+      const row = document.querySelector('#wk-rest [data-task="' + id + '"]');
+      const star = row && row.querySelector('.wk-who .bd-star');
+      if (!star) return null;
+      const b = s => { const r = (s === star ? star : row.querySelector(s)).getBoundingClientRect();
+        return {x: r.left, y: r.top, width: r.width, height: r.height}; };
+      return {star: b(star), ico: b('.bd-co-ico'), name: b('.wk-co-name'), svg: b('.wk-who .bd-star svg'),
+              in_pill: row.querySelectorAll('.wk-pill .bd-star').length};
+    }""", arg=DANA, timeout=15000).json_value()
+    star, ico, name, svg = got["star"], got["ico"], got["name"], got["svg"]
+    assert star["x"] + star["width"] <= ico["x"] < name["x"], "star, then the company's icon, then its name"
+    assert abs((star["y"] + star["height"] / 2) - (ico["y"] + ico["height"] / 2)) <= 2, "level with the icon"
+    assert (round(svg["width"]), round(svg["height"])) == (18, 18)
+    assert got["in_pill"] == 0, "no longer in the pill cell"
