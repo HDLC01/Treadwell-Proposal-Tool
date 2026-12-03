@@ -67,6 +67,7 @@ def page_as(env):
         p = Page(b, base, viewport, email=email)
         opened.append(p)
         p.ctx.grant_permissions(["microphone"], origin=base)
+        p.page.add_init_script(COUNT_AUDIO)
         p.page.clock.install(time=T0)          # time flows; the test jumps it ahead with run_for
         pg = p.open_signed_in(path)
         pg.locator("#cd-title").wait_for(timeout=15000)
@@ -108,6 +109,29 @@ def audio_bytes(base, interaction_id, email=CASEY):
 
 def bar_text(pg):
     return " ".join(pg.locator(BAR).inner_text().split())
+
+
+# Counts the audio the browser's recorder has handed the page. The fake microphone's audio comes on the
+# real clock, while run_for only moves the page's clock: a test that presses Stop moments after Start
+# would send an empty recording (which the server rightly refuses), so it waits for real audio first.
+COUNT_AUDIO = """(() => {
+  const R = window.MediaRecorder; if (!R) return;
+  window.__recBytes = 0;
+  const add = R.prototype.addEventListener;
+  R.prototype.addEventListener = function (type, fn, opts) {
+    if (type === 'dataavailable') add.call(this, type, e => { window.__recBytes += (e.data && e.data.size) || 0; });
+    return add.call(this, type, fn, opts);
+  };
+})();"""
+
+
+def wait_for_audio(pg, seconds=20.0):
+    """Wait, on the real clock, until the recorder has handed over some audio. Only for a test that does
+    not check the recording's length: the page's clock keeps running meanwhile."""
+    end = time.monotonic() + seconds
+    while not pg.evaluate("window.__recBytes || 0") and time.monotonic() < end:
+        time.sleep(0.1)
+    assert pg.evaluate("window.__recBytes || 0") > 0, "the fake microphone gave no audio"
 
 
 def start(pg, expect):
@@ -175,6 +199,7 @@ def test_someone_else_who_sees_the_history_plays_it(env, page_as, expect):
     _p, pg = page_as(AVERY)
     start(pg, expect)
     pg.clock.run_for(5_000)
+    wait_for_audio(pg)
     pg.locator(BAR + ' [data-rec-act="stop"]').click()
     # The test's own Playwright calls carry the page's requests: wait on the page, then read the server.
     expect(pg.locator(BAR)).to_be_hidden(timeout=15000)
@@ -305,6 +330,7 @@ def test_a_recording_the_server_refuses_can_be_downloaded_then_discarded(env, pa
     pg.route(lambda u: "/api/bd/contacts/%d/recordings?" % DANA in u, refuse)
     start(pg, expect)
     pg.clock.run_for(65_000)
+    wait_for_audio(pg)
     pg.locator(BAR + ' [data-rec-act="stop"]').click()
     expect(pg.locator(BAR + ' [data-rec-act="download"]')).to_be_visible(timeout=15000)
     download_and_discard(pg, expect, url)
@@ -318,6 +344,7 @@ def test_a_recording_over_the_cap_is_never_sent_and_can_be_downloaded(env, page_
     pg.route(lambda u: "/api/bd/contacts/%d/recordings?" % DANA in u, lambda r: (sent.append(1), r.continue_()))
     start(pg, expect)
     pg.clock.run_for(5_000)
+    wait_for_audio(pg)
     # The recording's Blob says it is one byte over 24 MB; its bytes are the fake microphone's own.
     pg.evaluate("""() => {
       const real = Object.getOwnPropertyDescriptor(Blob.prototype, "size").get;
@@ -357,6 +384,7 @@ def test_the_bar_sits_under_the_tools_top_bar_and_pushes_the_page_down(page_as, 
     assert pg.evaluate("window.scrollY") == 400
     assert pg.locator(BAR).bounding_box()["y"] == STUCK, "scrolled, it stays at the top"
     assert pg.evaluate(REACHABLE, "#tw-bell") is True
+    wait_for_audio(pg)
     pg.locator(BAR + ' [data-rec-act="stop"]').click()
     expect(pg.locator(BAR)).to_be_hidden(timeout=15000)
 
@@ -366,6 +394,7 @@ def test_play_fetches_the_address_the_server_gives(env, page_as, expect):
     _p, pg = page_as(AVERY)
     start(pg, expect)
     pg.clock.run_for(5_000)
+    wait_for_audio(pg)
     pg.locator(BAR + ' [data-rec-act="stop"]').click()
     expect(pg.locator(BAR)).to_be_hidden(timeout=15000)
     iid = recorded_calls(url)[0]["id"]
