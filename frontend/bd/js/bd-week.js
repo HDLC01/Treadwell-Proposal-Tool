@@ -832,14 +832,15 @@
     var toggle = o.preview ? '<span class="wk-co-toggle is-static">' + main + "</span>"
       : '<button type="button" class="wk-co-toggle" data-act="toggle" id="wk-t-' + esc(r.id) + '" aria-expanded="' + opened +
         '" aria-controls="wk-p-' + esc(r.id) + '">' + main + BD.coChevHTML() + "</button>";
-    // The company's star (#860) at the head of the pill cell (the company's own cell keeps its width,
-    // so a row stays two lines beside the tray): a button for who may star it, else a plain star.
-    var star = o.preview ? BD.starHTML(!!r.starred, false, companyName(r)) : starOf(r);
+    // The company's star (#860) left of the company's icon and name (Hanz, 2026-12-04, as on Contacts):
+    // a button for who may star it, else a plain star, else a same-width gap so the names line up.
+    var star = (o.preview ? BD.starHTML(!!r.starred, false, companyName(r)) : starOf(r)) ||
+      '<span class="wk-star-gap" aria-hidden="true"></span>';
     return '<li class="list-row wk-row wk-co' + (isGreen(r) ? " wk-maint" : "") + (opened ? " is-open" : "") + (two ? " wk-row-two" : "") + (noPhone ? " wk-row-nophone" : "") +
       (S.canAct && !o.preview ? "" : " is-readonly") + '"' + hook + ">" +
-      '<div class="wk-co-head">' + toggle +
+      '<div class="wk-co-head"><span class="wk-who">' + star + toggle + "</span>" +
       '<span class="wk-reason">' + reasonHTML(reason) + "</span>" +
-      '<span class="wk-pill">' + star + pill + "</span>" + acts + "</div>" +
+      '<span class="wk-pill">' + pill + "</span>" + acts + "</div>" +
       (o.preview ? "" : bodyHTML(r)) + "</li>";
   }
 

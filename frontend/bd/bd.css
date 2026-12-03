@@ -740,10 +740,12 @@
 
 /* ── Next up ────────────────────────────────────────────────────────────────────────────── */
 .bd-app .wk-next { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 16px; border: 1.5px solid rgba(200, 16, 46, .25); }
-/* On a This Week row the star (#860) heads the pill cell, a little smaller (32px, still well over the
-   24px a target needs) so the row keeps its height. */
-.bd-app .wk-pill .bd-star.btn-icon, .bd-app .wk-pill .bd-star.is-static { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
-.bd-app .wk-pill .bd-star { vertical-align: middle; margin-right: 4px; }
+/* On a This Week row the star (#860) sits left of the company's icon and name, as on Contacts, a little
+   smaller (32px, still well over the 24px a target needs) so the row keeps its height; a same-width gap
+   where there is none. Level with the 40px company icon (32px on a phone), centred once the row is. */
+.bd-app .wk-who { grid-area: who; display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+.bd-app .wk-who > .bd-star, .bd-app .wk-who > .wk-star-gap { flex: none; width: 32px; min-width: 32px; height: 32px; min-height: 32px;
+  margin-top: 4px; }
 /* Maintenance accounts on This Week: a light green ground and a green edge (Hanz, 2026-12-02). */
 .bd-app .wk-next.wk-maint { background: var(--bd-ok-bg); border-color: rgba(15, 123, 52, .35); }
 .bd-app .wk-list .wk-row.wk-co.wk-maint { background: var(--bd-ok-bg); box-shadow: inset 3px 0 0 var(--bd-ok); }
@@ -799,7 +801,7 @@
   grid-template-areas: "who call" "pill call" "reason call";
   align-items: start; gap: 4px 12px; min-height: 64px; padding: 12px 16px;
 }
-.bd-app .wk-co-toggle { grid-area: who; display: flex; align-items: flex-start; gap: 12px; min-width: 0; min-height: var(--bd-hit);
+.bd-app .wk-co-toggle { flex: 1 1 auto; display: flex; align-items: flex-start; gap: 12px; min-width: 0; min-height: var(--bd-hit);
   padding: 0; border: 0; background: none; color: var(--bd-ink); font: inherit; text-align: left; cursor: pointer; }
 .bd-app .wk-co-toggle.is-static { cursor: default; }
 .bd-app .wk-co-toggle:focus-visible { outline-offset: 2px; }
@@ -808,7 +810,7 @@
 .bd-app .wk-co-misses { font-size: 12.5px; font-weight: 600; line-height: 1.4; color: var(--bd-warn); }
 .bd-app .wk-co-conn { font-size: 12.5px; line-height: 1.4; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .wk-co-toggle > .bd-co-chev { align-self: center; }
-.bd-app .wk-co-body { padding: 4px 16px 12px 68px; background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
+.bd-app .wk-co-body { padding: 4px 16px 12px 104px; background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
 .bd-app .wk-co-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
 .bd-app .wk-co-note { padding-top: 10px; font-size: 13px; color: var(--bd-ink-2); }
 /* a person on a row (opened, or under Next up) */
@@ -831,6 +833,7 @@
     align-items: start; }
   .bd-app .wk-co-toggle { gap: 10px; }
   .bd-app .wk-co-toggle > .bd-co-ico { width: 32px; height: 32px; }
+  .bd-app .wk-who > .bd-star, .bd-app .wk-who > .wk-star-gap { margin-top: 0; }
   .bd-app .wk-co-foot .btn { flex: 1 1 auto; }
 }
 .bd-app .wk-reason { grid-area: reason; min-width: 0; font-size: 13px; font-weight: 400; color: var(--bd-ink-2); line-height: 20px; text-wrap: pretty; }
@@ -858,15 +861,16 @@
   .bd-app .wk-row-nophone .wk-row-more { grid-area: call; }
 }
 /* A middle column (520-719: beside the tray, or a tablet): the company on the left, the pill over
-   the reason on the right, two lines a row instead of four. The company side takes 1.8 parts so a
-   name like "Prairie Ridge Builders LLC" stays on one line in Linux's wider DejaVu Sans too. */
+   the reason on the right, two lines a row instead of four. The company side takes 2.4 parts (1.8 before
+   the star moved in beside the name) so a name like "Prairie Ridge Builders LLC" stays on one line in
+   Linux's wider DejaVu Sans too. */
 @container wk-main (min-width: 520px) and (max-width: 719.98px) {
   .bd-app .wk-co-head {
-    grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) 44px 44px;
+    grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) 44px 44px;
     grid-template-areas: "who pill call more" "who reason call more";
     align-items: center; gap: 2px 12px; padding: 10px 16px;
   }
-  .bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) minmax(104px, auto);
+  .bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(104px, auto);
     grid-template-areas: "who pill call" "who reason call"; }
   .bd-app .wk-pill { align-self: end; }
   .bd-app .wk-reason { align-self: start; }
@@ -890,6 +894,8 @@
   .bd-app .wk-reason { line-height: 1.4; }
   .bd-app .wk-pill .pill { margin: 0; }
   .bd-app .wk-co-toggle { align-items: center; }
+  .bd-app .wk-who { align-items: center; }
+  .bd-app .wk-who > .bd-star, .bd-app .wk-who > .wk-star-gap { margin-top: 0; }
 }
 /* A wide main column (1000 and up: a big screen once the page fills it, #837): the company and the
    Next up card keep a readable width and the room left goes to the reason and LAST LIVE TALK, so
