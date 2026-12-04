@@ -187,7 +187,9 @@
     .bbar { position:relative; display:block; width:100%; min-width:96px; height:6px;
       margin:7px 0 3px; border-radius:999px; background:var(--surf-high); }
     .bbar-fill, .bbar-past { position:absolute; top:0; bottom:0; left:0; width:0; }
-    .bbar-fill { border-radius:999px 0 0 999px; background:var(--ink-mut); }
+    .bbar-fill { border-radius:999px; background:var(--ink-mut); }
+    .bbar.over .bbar-fill { border-radius:999px 0 0 999px; }   /* meets the red part square */
+
     .bbar-past { border-radius:0 999px 999px 0; background:var(--late); }
     .bbar-line { position:absolute; top:-3px; bottom:-3px; left:0; width:2px; margin-left:-1px;
       background:var(--ink); }

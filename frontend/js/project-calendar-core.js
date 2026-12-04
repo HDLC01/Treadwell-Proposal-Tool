@@ -675,45 +675,47 @@
   /** Where a job's budget came from (Hanz, 2026-12-05: "instead just create a hover of the source
    *  where it came from"): the label of its Projected total hours cell, {from, tells}, shown as the
    *  headings' labels are. `from` names the estimate (in the tool, by name; a Dropbox estimate
-   *  workbook, by file name and the job's Work type's sheet it is read on) or says why there is no
-   *  budget; `tells` how it was found, or what that means. The admin's Yes, Pick another, Pick one
-   *  and Change are in the job's detail (estimateBox). */
+   *  workbook, by file name and the sheet the server read it on, when it says) or says why there
+   *  is no budget; `tells` how it was found (only when the server says how), the server's own
+   *  sentence about a skipped workbook (`skipped`, as the detail shows it), and what an admin can
+   *  do. Nothing is guessed: no "how", no sentence; no estimate listed, no "from". The admin's
+   *  Yes, Pick another, Pick one and Change are in the job's detail (estimateBox). */
   function budgetSource(p) {
     var b = budgetOf(p);
     var nothing = "No Budgeted hours, so no budget bar.";
+    var skipped = typeof b.skipped === "string" ? b.skipped.trim() : "";
+    var says = function () {
+      return Array.prototype.filter.call(arguments, Boolean).join(" ");
+    };
     if (b.state === EST.found && typeof b.budgeted_hours === "number"
         && isFinite(b.budgeted_hours)) {
       var list = (Array.isArray(b.estimates) ? b.estimates : []).filter(function (e) {
         return e && typeof e === "object";
       }).map(estimateLine);
-      var wt = p && p.work_type ? String(p.work_type) : "";
       var named = list.map(function (e) { return e.file || e.name; });
       var where = list.length === 1
-        ? (list[0].file ? "the estimate workbook in the job's Dropbox folder: " + list[0].file
-          + (wt ? ", on its " + wt + " sheet" : "") : "the estimate in the tool: " + list[0].name)
-        : list.length > 1 ? list.length + " estimates added up: " + andList(named) : "its estimate";
-      return { from: "Budget: " + numLabel(b.budgeted_hours) + " h from " + where + ".",
-        tells: (EST_HOW_WORDS[b.how] || "Found by Job number.")
-          + " An admin can change it in the job's detail." };
+        ? (list[0].file ? " from the estimate workbook in the job's Dropbox folder: " + list[0].file
+          + (list[0].sheet ? ", sheet " + list[0].sheet : "")
+          : " from the estimate in the tool: " + list[0].name)
+        : list.length > 1 ? " from " + list.length + " estimates added up: " + andList(named) : "";
+      return { from: "Budget: " + numLabel(b.budgeted_hours) + " h" + where + ".",
+        tells: says(EST_HOW_WORDS[b.how], skipped, "An admin can change it in the job's detail.") };
     }
     if (b.state === EST.suggested) {
       var s = b.suggestion ? estimateLine(b.suggestion) : null;
       return { from: "Suggested estimate, waiting for an admin to confirm"
           + (s ? ": " + (s.file || s.name) : "") + ".",
-        tells: "No Budgeted hours until then. An admin confirms it, or picks another, in the"
-          + " job's detail." };
+        tells: says("No Budgeted hours until then.", skipped,
+          "An admin confirms it, or picks another, in the job's detail.") };
     }
     if (b.state === EST.none) {
       if (b.looking) {
         return { from: "Still reading Dropbox for this job's estimate.",
           tells: "No Budgeted hours until it is read." };
       }
-      if (b.reason === EST_REASON.no_man_hours) {
-        var skipped = typeof b.skipped === "string" ? b.skipped.trim() : "";
-        return { from: "Estimate has no man-hours.", tells: skipped || nothing };
-      }
-      return { from: "No estimate found.",
-        tells: nothing + " An admin can pick one in the job's detail." };
+      return { from: b.reason === EST_REASON.no_man_hours ? "Estimate has no man-hours."
+          : "No estimate found.",
+        tells: says(skipped, nothing, "An admin can pick one in the job's detail.") };
     }
     return { from: "The estimates could not be read just now.", tells: nothing };
   }
@@ -739,7 +741,11 @@
     if (q.file) {
       out.file = String(q.file).trim();
       out.file_label = dropboxFileLabel(out.file);
+      // The sheet its man-hours were read on, when the server says (budgetSource names it).
+      var sheet = String(q.sheet || "").trim();
+      if (sheet) out.sheet = sheet;
     }
+
     return out;
   }
 

@@ -90,7 +90,8 @@ PROJECTS = [
         {"state": "found", "how": "name", "budgeted_hours": 412,
          "estimates": [{"id": "dropbox:id:lofts", "name": "Example Lofts", "job_number": "",
                         "man_hours": 412, "source": "dropbox",
-                        "file": "$ estimate sheet - Example Lofts Building Two REV 3.xlsx"}],
+                        "file": "$ estimate sheet - Example Lofts Building Two REV 3.xlsx",
+                        "sheet": "Epoxy (Final)"}],
          "suggestion": None, "reason": None}),
     job("job:26.506", "26.506", "Example Annex",
         {"state": "none", "how": None, "budgeted_hours": None,
@@ -273,12 +274,13 @@ def test_nothing_is_written_under_projected_and_its_hover_names_where_the_budget
         "Matched by name." + CHANGE)
     assert source_of(pg, "job:26.505") == (
         "Budget: 412 h from the estimate workbook in the job's Dropbox folder: $ estimate sheet -"
-        " Example Lofts Building Two REV 3.xlsx, on its Epoxy sheet.",
+        " Example Lofts Building Two REV 3.xlsx, sheet Epoxy (Final).",
         "Matched by name." + CHANGE)
     assert source_of(pg, "job:26.506") == (
         "Estimate has no man-hours.",
         "\u201c$ estimate sheet - Example Annex.xlsx\u201d was skipped: the Man Hour Budget on its"
-        " Epoxy sheet is not a number.")
+        " Epoxy sheet is not a number. No Budgeted hours, so no budget bar. An admin can pick one"
+        " in the job's detail.")
     assert p.errors == []
 
 
@@ -624,7 +626,8 @@ def bar_data():
     over["budget"] = {"state": "found", "how": "job_number", "budgeted_hours": 2048,
                       "estimates": [{"id": "dropbox:id:gym", "name": "Example Gym",
                                      "job_number": "", "man_hours": 2048, "source": "dropbox",
-                                     "file": "$ estimate sheet - 6.12.xlsx"}],
+                                     "file": "$ estimate sheet - 6.12.xlsx",
+                                     "sheet": "Epoxy (Final)"}],
                       "suggestion": None, "reason": None, "key": "job:26.504"}
     over.update(planned_hours=64, raken=linked_side(2048, 2885, 2884.6),
                 statuses=["over_budget"])
@@ -641,7 +644,8 @@ BAR_GEOMETRY = """(key) => {
   const at = (sel) => { const el = bar.querySelector(sel); if (!el) return null;
     const r = el.getBoundingClientRect();
     return {left: (r.left - t.left) / t.width * 100, width: r.width / t.width * 100,
-            bg: getComputedStyle(el).backgroundColor, shown: r.width > 0 && r.height > 0}; };
+            bg: getComputedStyle(el).backgroundColor, shown: r.width > 0 && r.height > 0,
+            end: getComputedStyle(el).borderTopRightRadius}; };
   const label = td.querySelector('.bbar-label');
   return {fill: at('.bbar-fill'), past: at('.bbar-past'), line: at('.bbar-line'),
           mark: at('.bbar-mark'), role: bar.getAttribute('role'),
@@ -676,6 +680,7 @@ def test_one_budget_bar_under_projected_and_none_under_actual(open_as, viewport)
     assert abs(u["mark"]["left"] - 57.5) < 1.5 and abs(u["line"]["left"] - 100) < 1.5, u
     assert u["past"]["shown"] is False, "nothing past the budget"
     assert u["fill"]["bg"] == mut and u["labelColour"] != late
+    assert u["fill"]["end"] != "0px", "a fill that stops short of the red part ends round"
     assert budget_cell(pg, "job:26.501") == ["465", "+343 h", "465 of 808 h used · 58%"]
 
     # Over budget, worked by hand: scale 2,885 (the largest), budget line at 71%, grey to it, red
@@ -687,6 +692,7 @@ def test_one_budget_bar_under_projected_and_none_under_actual(open_as, viewport)
     assert abs(o["past"]["left"] - 71) < 1.5 and abs(o["past"]["width"] - 29) < 1.5, o
     assert abs(o["mark"]["left"] - 100) < 1.5, o
     assert o["past"]["bg"] == late and o["fill"]["bg"] == mut, o
+    assert o["fill"]["end"] == "0px" and o["past"]["end"] != "0px", "grey meets red square"
     assert o["labelColour"] == late
     assert budget_cell(pg, "job:26.504") == ["2,885", "−837 h", "2,885 of 2,048 h used · 141%"]
 
@@ -713,7 +719,8 @@ def test_the_source_label_shows_on_keyboard_focus_and_escape_hides_it(open_as):
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
     assert pg.inner_text("#pva-tip .tip-from") == (
         "Budget: 2,048 h from the estimate workbook in the job's Dropbox folder: $ estimate sheet"
-        " - 6.12.xlsx, on its Epoxy sheet.")
+        " - 6.12.xlsx, sheet Epoxy (Final).")
+
     assert pg.inner_text("#pva-tip .tip-tells") == "Found by Job number." + CHANGE
     assert pg.get_attribute(sel, "aria-describedby") == "pva-tip"
     pg.keyboard.press("Escape")

@@ -1055,7 +1055,8 @@ const tool1 = {id:"d-1", name:"Example Plant", job_number:"26.601", man_hours:80
 const tool2 = [{id:"d-1", name:"Example Plant Base", job_number:"26.601", man_hours:600},
   {id:"d-2", name:"Example Plant Alternate", job_number:"26.601", man_hours:208}];
 const box1 = {id:"dropbox:id:plant", name:"Example Plant", job_number:"", man_hours:808,
-  source:"dropbox", file:"$ estimate sheet - 6.12.xlsx"};
+  source:"dropbox", file:"$ estimate sheet - 6.12.xlsx", sheet:"Polish (Final)"};
+const box0 = Object.assign({}, box1, {sheet:undefined});
 """
 
 
@@ -1064,14 +1065,13 @@ def test_the_source_of_a_budget_found_names_the_estimate_and_how_it_was_found():
               'out([src({state:"found", how:"job_number", budgeted_hours:808, estimates:[box1]}),'
               ' src({state:"found", how:"name", budgeted_hours:808, estimates:[tool1]}),'
               ' src({state:"found", how:"job_number", budgeted_hours:808, estimates:tool2}),'
-              ' src({state:"found", how:"confirmed", budgeted_hours:808, estimates:[box1]},'
-              '   {work_type:null}),'
+              ' src({state:"found", how:"confirmed", budgeted_hours:808, estimates:[box0]}),'
               ' src({state:"found", how:"job_number", budgeted_hours:807.6,'
               '   estimates:[tool2[0], box1]})])')
     change = " An admin can change it in the job's detail."
     assert got[0] == {"from": "Budget: 808 h from the estimate workbook in the job's Dropbox"
-                              " folder: $ estimate sheet - 6.12.xlsx, on its Polish sheet.",
-                      "tells": "Found by Job number." + change}
+                              " folder: $ estimate sheet - 6.12.xlsx, sheet Polish (Final).",
+                      "tells": "Found by Job number." + change}, "the sheet the server read"
     assert got[1] == {"from": "Budget: 808 h from the estimate in the tool: Example Plant.",
                       "tells": "Matched by name." + change}
     assert got[2] == {"from": "Budget: 808 h from 2 estimates added up: Example Plant Base and"
@@ -1079,9 +1079,30 @@ def test_the_source_of_a_budget_found_names_the_estimate_and_how_it_was_found():
                       "tells": "Found by Job number." + change}
     assert got[3] == {"from": "Budget: 808 h from the estimate workbook in the job's Dropbox"
                               " folder: $ estimate sheet - 6.12.xlsx.",
-                      "tells": "Confirmed by an admin." + change}, "no Work type, no sheet named"
+                      "tells": "Confirmed by an admin." + change}, \
+        "no sheet sent, none named: never one guessed from the job's Work type (Polish here)"
     assert got[4]["from"] == ("Budget: 808 h from 2 estimates added up: Example Plant Base and"
                               " $ estimate sheet - 6.12.xlsx.")
+
+
+def test_the_source_never_guesses_how_or_from_what_a_budget_was_found():
+    """A budget found with no `how` the page knows, or no estimate listed, says only what the data
+    says; a sentence the server sent about a skipped workbook (an older one used) is kept."""
+    got = run(PROJECTS + SOURCE +
+              'out([src({state:"found", how:null, budgeted_hours:808, estimates:[tool1]}),'
+              ' src({state:"found", how:"surprise", budgeted_hours:808, estimates:[tool1]}),'
+              ' src({state:"found", how:"job_number", budgeted_hours:808, estimates:[]}),'
+              ' src({state:"found", how:"job_number", budgeted_hours:808}),'
+              ' src({state:"found", how:"job_number", budgeted_hours:808, estimates:[box1],'
+              '   skipped:" The newer workbook was skipped. "})])')
+    change = "An admin can change it in the job's detail."
+    assert got[0] == {"from": "Budget: 808 h from the estimate in the tool: Example Plant.",
+                      "tells": change}, "no how, no \"Found by Job number.\""
+    assert got[1]["tells"] == change
+    assert got[2] == {"from": "Budget: 808 h.", "tells": "Found by Job number. " + change}, \
+        "no estimate listed, no \"from its estimate\""
+    assert got[3] == got[2]
+    assert got[4]["tells"] == "Found by Job number. The newer workbook was skipped. " + change
 
 
 def test_the_source_of_no_budget_says_why_in_each_state():
@@ -1093,20 +1114,31 @@ def test_the_source_of_no_budget_says_why_in_each_state():
               ' src({state:"none", reason:"no_man_hours"}),'
               ' src({state:"none", reason:"no_man_hours", skipped:"The workbook was skipped."}),'
               ' src({state:"not_read"}), P.budgetSource(null),'
-              ' src({state:"found", how:"job_number", budgeted_hours:null})])')
+              ' src({state:"found", how:"job_number", budgeted_hours:null}),'
+              ' src({state:"none", reason:"no_estimate",'
+              '   skipped:"The folder \u201cExample Plant\u201d holds no estimate workbook."}),'
+              ' src({state:"suggested", suggestion:{id:"d-9", name:"Example Plant Annex",'
+              '   man_hours:90}, skipped:"The folder was skipped."})])')
     nothing = "No Budgeted hours, so no budget bar."
+    pick = " An admin can pick one in the job's detail."
     assert got[0] == {"from": "Suggested estimate, waiting for an admin to confirm: Example Plant"
                               " Annex.",
                       "tells": "No Budgeted hours until then. An admin confirms it, or picks"
                                " another, in the job's detail."}
     assert got[1] == {"from": "Still reading Dropbox for this job's estimate.",
                       "tells": "No Budgeted hours until it is read."}
-    assert got[2] == {"from": "No estimate found.",
-                      "tells": nothing + " An admin can pick one in the job's detail."}
-    assert got[3] == {"from": "Estimate has no man-hours.", "tells": nothing}
-    assert got[4] == {"from": "Estimate has no man-hours.", "tells": "The workbook was skipped."}
+    assert got[2] == {"from": "No estimate found.", "tells": nothing + pick}
+    assert got[3] == {"from": "Estimate has no man-hours.", "tells": nothing + pick}
+    assert got[4] == {"from": "Estimate has no man-hours.",
+                      "tells": "The workbook was skipped. " + nothing + pick}
     unread = {"from": "The estimates could not be read just now.", "tells": nothing}
     assert got[5] == unread and got[6] == unread and got[7] == unread
+    assert got[8] == {"from": "No estimate found.",
+                      "tells": "The folder \u201cExample Plant\u201d holds no estimate workbook. "
+                               + nothing + pick}, "the server's reason is kept, as in the detail"
+    assert got[9]["tells"] == ("No Budgeted hours until then. The folder was skipped. An admin"
+                               " confirms it, or picks another, in the job's detail.")
+
 
 
 def test_the_page_and_the_server_name_the_same_budget_states():
