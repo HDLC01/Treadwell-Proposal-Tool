@@ -300,8 +300,11 @@ def _public(e: Dict[str, Any]) -> Dict[str, Any]:
     out = {"id": e["id"], "name": e.get("name") or "", "job_number": e.get("job_number") or "",
            "man_hours": man_hours(e.get("man_hours"))}
     if e.get("source") == "dropbox":
-        # An estimate workbook in Dropbox (#879): where it came from, and its file name.
-        out.update(source="dropbox", file=str(e.get("file") or ""))
+        # An estimate workbook in Dropbox (#879): where it came from, its file name, and the sheet
+        # its man-hours were read on (the Projected total hours cell's source label names it).
+        out.update(source="dropbox", file=str(e.get("file") or ""),
+                   sheet=str(e.get("sheet") or ""))
+
     return out
 
 

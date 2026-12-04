@@ -15,6 +15,9 @@ What it proves:
     list and the Schedule's details panel) has a label, and each shows the table's words;
   * at phone width a tap shows a label, inside the screen, and a tap elsewhere hides it; nothing
     scrolls the page sideways;
+  * a job's Projected total hours figure shows where its budget came from the same way: on hover,
+    and at phone width on a tap, inside the screen, without opening the job's detail (Hanz,
+    2026-12-05: "instead just create a hover of the source where it came from");
   * review fixes: a heading clicked with the mouse lets its label go when the mouse leaves; Escape
     over a hovered label leaves a text box's own Escape alone; a count's label is reachable by
     keyboard and by a tap that does not press the count, even while the counts are not known;
@@ -302,6 +305,36 @@ def test_at_phone_width_a_tap_shows_the_label_on_screen_and_a_tap_elsewhere_hide
     wait_hidden(pg)
     assert pg.is_visible("#pva-detail")
     assert p.errors == []
+
+
+LIBRARY_SOURCE = ("Budget: 560 h from the estimate in the tool: Example Library.",
+                  "Found by Job number. An admin can change it in the job's detail.")
+SOURCE_CELL = '#pva-body tr[data-key="job:26.501"] td:nth-child(9) [data-source]'
+
+
+def test_a_jobs_projected_figure_shows_where_its_budget_came_from_on_hover_and_tap(open_page):
+    p = open_page()
+    pg = p.page
+    pg.hover(SOURCE_CELL)
+    pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
+    assert shown(pg) == LIBRARY_SOURCE
+    assert pg.get_attribute(SOURCE_CELL, "aria-describedby") == "pva-tip"
+    pg.mouse.move(2, 2)
+    wait_hidden(pg)
+
+    phone = open_page(PHONE, touch=True)
+    ph = phone.page
+    cell = ph.locator(SOURCE_CELL)
+    cell.scroll_into_view_if_needed()
+    cell.tap()
+    ph.wait_for_selector("#pva-tip", state="visible", timeout=3000)
+    assert shown(ph) == LIBRARY_SOURCE
+    assert inside(ph)
+    assert ph.is_hidden("#pva-detail"), "a tap on the figure shows its source, not the detail"
+    assert sideways(ph) == 0
+    ph.tap("h1")
+    wait_hidden(ph)
+    assert p.errors == [] and phone.errors == []
 
 
 def test_the_admins_hours_a_day_has_a_label(open_page):

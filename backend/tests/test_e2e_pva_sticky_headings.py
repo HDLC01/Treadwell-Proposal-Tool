@@ -206,18 +206,31 @@ def test_keyboard_focus_lands_in_sight_not_under_the_headings(open_list):
     sel = '#pva-body .jlink[data-key="job:26.510"]'
     # Put the job's middle at the middle of the stuck heading row, whatever height that row has
     # (CI's wider Linux font wraps the headings taller than Windows does).
-    pg.wait_for_function("() => !document.getElementById('pva-pin').hidden", timeout=5000)
-    pg.evaluate("""(sel) => { const r = document.querySelector(sel).getBoundingClientRect();
-      const h = document.querySelector('#pva-pin .pva-pin-x').getBoundingClientRect();
-      window.scrollBy(0, (r.top + r.bottom) / 2 - (h.top + h.bottom) / 2); }""", sel)
-    settle(pg)
-    assert not visible_below_headings(pg, sel)["hit"], "the job starts under the headings"
+    # A slow machine (CI) can still be settling the copy's show and the page's scroll after one
+    # jump, so place the job and look again, a few times, before deciding.
+    covered = False
+    for _ in range(5):
+        pg.wait_for_function("() => !document.getElementById('pva-pin').hidden", timeout=5000)
+        pg.evaluate("""(sel) => { const r = document.querySelector(sel).getBoundingClientRect();
+          const h = document.querySelector('#pva-pin .pva-pin-x').getBoundingClientRect();
+          window.scrollBy(0, (r.top + r.bottom) / 2 - (h.top + h.bottom) / 2); }""", sel)
+        settle(pg)
+        pg.wait_for_timeout(100)
+        settle(pg)
+        covered = not visible_below_headings(pg, sel)["hit"]
+        if covered:
+            break
+    assert covered, "the job starts under the headings"
     pg.evaluate("""() => document.querySelector('#pva-body .jlink[data-key="job:26.511"]')
       .focus({preventScroll: true})""")
     pg.keyboard.press("Shift+Tab")
     settle(pg)
-    assert pg.evaluate("() => document.activeElement.dataset.key") == "job:26.510"
-    got = visible_below_headings(pg, sel)
+    # Shift+Tab lands on the previous job's last control (its Projected cell, which shows the
+    # budget's source): whatever it is, it belongs to job 26.510 and comes into sight, uncovered.
+    assert pg.evaluate("""() => { const tr = document.activeElement.closest('#pva-body tr');
+      const a = tr && tr.querySelector('.jlink'); return a ? a.dataset.key : null; }""") == "job:26.510"
+    pg.evaluate("() => document.activeElement.setAttribute('data-test-focused', '1')")
+    got = visible_below_headings(pg, '[data-test-focused]')
     assert got["hit"] and got["top"] >= TOP_BAR and got["bottom"] <= got["vh"], got
     # A job far above the screen, focused: it scrolls into sight, uncovered.
     scroll_into_list(pg, 1300)

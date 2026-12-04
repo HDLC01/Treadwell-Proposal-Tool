@@ -290,21 +290,28 @@ def test_a_sheet_laid_out_unlike_the_template_gives_no_sample_figure(title, kind
     assert got[kind]["hours"] is None and got[kind]["skip"] == pva_dropbox.SKIP_UNPRICED
 
 
-@pytest.mark.parametrize("colour, sheets, hours", [
+@pytest.mark.parametrize("colour, sheets, hours, read_on", [
     (POLISH, {"Epoxy": sheet(1474), "Polish (Final)": sheet(2048, "Polish"),
-              "Polish": sheet(1168, "Polish")}, 2048),
-    (EPOXY, {"Epoxy (Final)": sheet(720), "Epoxy (Base)": sheet(560), "Takeoff": {"A1": 1}}, 720),
-    (EPOXY, {"Epoxy old": sheet(90), "Epoxy (Base)": sheet(560)}, 560),
+              "Polish": sheet(1168, "Polish")}, 2048, "Polish (Final)"),
+    (EPOXY, {"Epoxy (Final)": sheet(720), "Epoxy (Base)": sheet(560), "Takeoff": {"A1": 1}}, 720,
+     "Epoxy (Final)"),
+    (EPOXY, {"Epoxy old": sheet(90), "Epoxy (Base)": sheet(560)}, 560, "Epoxy (Base)"),
     (POLISH, {"Demo": {"A1": "Demo"}, "Demo + Polish": sheet(400, "Polish"),
-              "Epoxy": sheet(120, feet=None)}, 400),
-    (GYP_COLOUR, {"Gyp (USG N25)": sheet(588.26, "Gyp"), "Gyp (Final)": sheet(600, "Gyp")}, 600),
+              "Epoxy": sheet(120, feet=None)}, 400, "Demo + Polish"),
+    (GYP_COLOUR, {"Gyp (USG N25)": sheet(588.26, "Gyp"), "Gyp (Final)": sheet(600, "Gyp")}, 600,
+     "Gyp (Final)"),
 ], ids=["polish-final", "epoxy-variants-only", "old-sheet-last", "demo-plus-polish", "gyp-final"])
 def test_the_final_sheet_then_the_work_types_own_then_any_of_its_kind(
-        client, google, dbx, colour, sheets, hours):  # noqa: F811
+        client, google, dbx, colour, sheets, hours, read_on):  # noqa: F811
+    """The estimate found carries the sheet it was read on, so the page names that sheet (the
+    Projected total hours cell's source label), never one guessed from the Work type."""
     google.events = [job("26.501, Example Clinic (3) (Pat)", colour)]
     dbx.file(CLINIC + "/Numbers/$ estimate sheet - Example Clinic.xlsx", book(sheets), day(6, 20))
     b = budget_of(client, "job:26.501")
     assert (b["state"], b["budgeted_hours"]) == ("found", hours)
+    assert [(e["file"], e["sheet"]) for e in b["estimates"]] == [
+        ("$ estimate sheet - Example Clinic.xlsx", read_on)]
+
 
 
 # ── suggestions by name ───────────────────────────────────────────────────────
