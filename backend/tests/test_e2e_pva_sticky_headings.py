@@ -216,8 +216,12 @@ def test_keyboard_focus_lands_in_sight_not_under_the_headings(open_list):
       .focus({preventScroll: true})""")
     pg.keyboard.press("Shift+Tab")
     settle(pg)
-    assert pg.evaluate("() => document.activeElement.dataset.key") == "job:26.510"
-    got = visible_below_headings(pg, sel)
+    # Shift+Tab lands on the previous job's last control (its Projected cell, which shows the
+    # budget's source): whatever it is, it belongs to job 26.510 and comes into sight, uncovered.
+    assert pg.evaluate("""() => { const tr = document.activeElement.closest('#pva-body tr');
+      const a = tr && tr.querySelector('.jlink'); return a ? a.dataset.key : null; }""") == "job:26.510"
+    pg.evaluate("() => document.activeElement.setAttribute('data-test-focused', '1')")
+    got = visible_below_headings(pg, '[data-test-focused]')
     assert got["hit"] and got["top"] >= TOP_BAR and got["bottom"] <= got["vh"], got
     # A job far above the screen, focused: it scrolls into sight, uncovered.
     scroll_into_list(pg, 1300)
