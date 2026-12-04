@@ -92,6 +92,7 @@ class FakeMcp:
         # out (as Raken's does for some ACTIVE projects, 2026-12-04).
         self.unlisted = []
         self.get_fail = {}              # project uuid -> "error" | "429": get_project fails
+        self.get_body = {}              # project uuid -> the data get_project answers instead
 
     # The browser's half: the admin presses Allow on Raken's page, Raken mints a code.
     def approve(self, start_url):
@@ -247,6 +248,9 @@ class FakeMcp:
             uuid = args.get("projectUuid")
             if self.get_fail.get(uuid) == "429":
                 return httpx.Response(429, text="Too Many Requests")
+            if uuid in self.get_body:
+                return self._answer(msg["id"], {"content": [
+                    {"type": "text", "text": json.dumps(self.get_body[uuid])}], "isError": False})
             hit = [p for p in self.projects + self.unlisted if p["uuid"] == uuid]
             if not hit or self.get_fail.get(uuid) == "error":
                 return self._answer(msg["id"], {"isError": True, "content": [
@@ -1074,3 +1078,18 @@ def test_through_the_mcp_a_rate_limited_lookup_is_never_retried_and_keeps_the_re
     assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
     assert body["raken"]["stale"] is False
     assert {x["uuid"]: x["name"] for x in body["raken_only"]} == {U1: None, U2: None}
+
+
+def test_through_the_mcp_a_wrapped_answer_names_the_project_and_an_empty_one_is_asked_again(
+        client, google, mcp):
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.999", "Example Elsewhere")]
+    mcp.get_body = {U1: {"result": project(U1, "26.501", "Example Clinic")}, U2: {"result": {}}}
+    mcp.cards = [card(U1, "2026-11-16", "w-1", 8), card(U2, "2026-11-16", "w-2", 3)]
+    connect(client, mcp)
+    body = refresh(client)
+    assert by_key(body)["job:26.501"]["raken"]["state"] == "linked"
+    assert {x["uuid"]: x["name"] for x in body["raken_only"]} == {U2: None}
+    later_refresh(client, 24 * 60)
+    assert [a["projectUuid"] for n, a in mcp.tool_calls if n == "get_project"] == [U1, U2, U2], \
+        "the empty answer is not kept as named"
