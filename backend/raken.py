@@ -477,6 +477,8 @@ def _path_name(path: str) -> str:
         return "/timeCards"
     if path.startswith("/projects/") and path.endswith("/productionInsights"):
         return "/projects/{uuid}/productionInsights"
+    if path.startswith("/projects/") and path.count("/") == 2:
+        return "/projects/{uuid}"
     return "a Raken path"
 
 

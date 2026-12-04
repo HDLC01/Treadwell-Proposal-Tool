@@ -88,6 +88,11 @@ class FakeMcp:
                      "firstName": "Pat", "lastName": "Example", "role": "ROLE_ACCOUNT_ADMIN",
                      "companyUuid": "made-up-company-uuid"}
         self.user_fails = None          # "error" | "429" | "garbage": get_user_info fails that way
+        # get_project answers every project in `projects` plus these, which list_projects leaves
+        # out (as Raken's does for some ACTIVE projects, 2026-12-04).
+        self.unlisted = []
+        self.get_fail = {}              # project uuid -> "error" | "429": get_project fails
+        self.get_body = {}              # project uuid -> the data get_project answers instead
 
     # The browser's half: the admin presses Allow on Raken's page, Raken mints a code.
     def approve(self, start_url):
@@ -238,6 +243,20 @@ class FakeMcp:
                 return self._answer(msg["id"], {"content": [{"type": "text", "text": "not json"}]})
             return self._answer(msg["id"], {"content": [{"type": "text",
                                                          "text": json.dumps(self.user)}],
+                                            "isError": False})
+        if name == "get_project":
+            uuid = args.get("projectUuid")
+            if self.get_fail.get(uuid) == "429":
+                return httpx.Response(429, text="Too Many Requests")
+            if uuid in self.get_body:
+                return self._answer(msg["id"], {"content": [
+                    {"type": "text", "text": json.dumps(self.get_body[uuid])}], "isError": False})
+            hit = [p for p in self.projects + self.unlisted if p["uuid"] == uuid]
+            if not hit or self.get_fail.get(uuid) == "error":
+                return self._answer(msg["id"], {"isError": True, "content": [
+                    {"type": "text", "text": "made-up: project not found"}]})
+            return self._answer(msg["id"], {"content": [{"type": "text",
+                                                         "text": json.dumps(hit[0])}],
                                             "isError": False})
         if name == "list_projects":
             return self._answer(msg["id"], self._page(self.projects, args))
@@ -1016,3 +1035,61 @@ def test_a_listing_that_reaches_its_total_is_whole(client, mcp):
 ])
 def test_only_a_limit_answer_reads_as_a_limit(text, kind):
     assert raken_mcp._limit_kind(text) == kind
+
+
+# ── projects list_projects leaves out (2026-12-04) ────────────────────────────
+U1 = "0b0b0b0b-2222-4222-8222-000000000001"
+U2 = "0b0b0b0b-2222-4222-8222-000000000002"
+U3 = "0b0b0b0b-2222-4222-8222-000000000003"
+
+
+def test_through_the_mcp_a_project_list_projects_leaves_out_is_named_by_get_project(
+        client, google, mcp):
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.999", "Example Elsewhere")]
+    mcp.unlisted = [project(U1, "26.501", "Example Clinic"), project(U2, "G26.702", "Example Gym")]
+    mcp.cards = [card(U1, "2026-11-16", "w-1", 8), card(U2, "2026-11-16", "w-2", 3),
+                 card(U3, "2026-11-17", "w-3", 2)]                 # get_project cannot find it
+    connect(client, mcp)
+    body = refresh(client)
+    r = by_key(body)["job:26.501"]["raken"]
+    assert r["state"] == "linked" and r["actual_hours"] == 8
+    assert {x["uuid"]: (x["name"], x["number"]) for x in body["raken_only"]} == {
+        U2: ("Example Gym", "G26.702"), U3: (None, None)}
+    asked = [a for n, a in mcp.tool_calls if n == "get_project"]
+    assert asked == [{"projectUuid": U1}, {"projectUuid": U2}, {"projectUuid": U3}]
+    assert mcp.max_in_flight == 1
+    later_refresh(client, 24 * 60)
+    assert [a for n, a in mcp.tool_calls if n == "get_project"] == asked + [{"projectUuid": U3}], \
+        "named ones are kept with the read; only the one Raken could not name is asked again"
+
+
+def test_through_the_mcp_a_rate_limited_lookup_is_never_retried_and_keeps_the_read(
+        client, google, mcp):
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    mcp.unlisted = [project(U1, "26.701", "Example One"), project(U2, "26.702", "Example Two")]
+    mcp.get_fail = {U1: "429"}
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8),
+                 card(U1, "2026-11-16", "w-1", 1), card(U2, "2026-11-16", "w-1", 2)]
+    connect(client, mcp)
+    body = refresh(client)
+    assert [a for n, a in mcp.tool_calls if n == "get_project"] == [{"projectUuid": U1}]
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+    assert body["raken"]["stale"] is False
+    assert {x["uuid"]: x["name"] for x in body["raken_only"]} == {U1: None, U2: None}
+
+
+def test_through_the_mcp_a_wrapped_answer_names_the_project_and_an_empty_one_is_asked_again(
+        client, google, mcp):
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.999", "Example Elsewhere")]
+    mcp.get_body = {U1: {"result": project(U1, "26.501", "Example Clinic")}, U2: {"result": {}}}
+    mcp.cards = [card(U1, "2026-11-16", "w-1", 8), card(U2, "2026-11-16", "w-2", 3)]
+    connect(client, mcp)
+    body = refresh(client)
+    assert by_key(body)["job:26.501"]["raken"]["state"] == "linked"
+    assert {x["uuid"]: x["name"] for x in body["raken_only"]} == {U2: None}
+    later_refresh(client, 24 * 60)
+    assert [a["projectUuid"] for n, a in mcp.tool_calls if n == "get_project"] == [U1, U2, U2], \
+        "the empty answer is not kept as named"
