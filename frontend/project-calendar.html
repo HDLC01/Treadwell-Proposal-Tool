@@ -176,10 +176,26 @@
     /* The Budget pair (#783): Over/under under Projected total hours, red when over budget. */
     .pva td small.ou { font-weight:600; color:var(--ink-v); }
     .pva td small.ou.over { color:var(--late); }
-    .pva td small.why { white-space:normal; max-width:170px; margin-left:auto; color:var(--ink-v); }
-    /* The Dropbox estimate workbook's file name next to Budgeted hours (#879): wraps, never widens. */
-    .pva td small.file { white-space:normal; overflow-wrap:anywhere; max-width:170px;
-      margin-left:auto; }
+    /* The Projected total hours cell is one button (Hanz, 2026-12-05): it shows where the budget
+       came from in the headings' label box. It keeps the cell's look; the dotted line under the
+       figure says a label is there, as under a heading. */
+    .tip.src { display:block; width:100%; border-bottom:0; text-align:right; }
+    .tip.src b { border-bottom:1px dotted var(--ink-mut); }
+    /* One budget bar, labeled (Hanz, 2026-12-05): the budget is the track; Actual hours the fill,
+       grey up to the budget line and red past it; a dotted mark where the projection ends; the
+       words under it. Every place is set through element.style (CSSOM). Tokens only. */
+    .bbar { position:relative; display:block; width:100%; min-width:96px; height:6px;
+      margin:7px 0 3px; border-radius:999px; background:var(--surf-high); }
+    .bbar-fill, .bbar-past { position:absolute; top:0; bottom:0; left:0; width:0; }
+    .bbar-fill { border-radius:999px 0 0 999px; background:var(--ink-mut); }
+    .bbar-past { border-radius:0 999px 999px 0; background:var(--late); }
+    .bbar-line { position:absolute; top:-3px; bottom:-3px; left:0; width:2px; margin-left:-1px;
+      background:var(--ink); }
+    .bbar-mark { position:absolute; top:-5px; bottom:-5px; left:0; width:0; margin-left:-1px;
+      border-left:2px dotted var(--ink-v); }
+    .pva td small.bbar-label, .pd-pair small.bbar-label { color:var(--ink-v); }
+    .pva td small.bbar-label.over, .pd-pair small.bbar-label.over { color:var(--late);
+      font-weight:600; }
     /* A pair's small bar: Raken as the fill, the plan as a tick. Its width and the tick's place
        are set through element.style (CSSOM), never a style attribute. */
     .pbar { position:relative; display:block; width:96px; height:6px; margin:6px 0 2px auto;
@@ -308,6 +324,7 @@
     .pd-pair small.ou { font-weight:600; margin-top:10px; }
     .pd-pair small.ou.over { color:var(--late); }
     .pd-pair .pbar { width:100%; margin:10px 0 2px; }
+    .pd-pair .bbar { margin-top:12px; }
     .pd-card { background:var(--card); border:1px solid var(--line); border-radius:14px;
       box-shadow:var(--shadow); padding:14px; margin:0 0 14px; }
     .pd-h3 { font:400 17px/1.2 var(--display); margin:0 0 4px; }
@@ -381,9 +398,6 @@
     .pd-est-search .tw-search { flex:1 1 200px; width:auto; max-width:360px; }
     .pd-est-msg { margin:8px 0 0; font-size:12.5px; color:var(--ink-v); }
     .pd-est-warn { margin:0 0 8px; font-size:12.5px; color:var(--late); }
-    .est-change { border:0; background:none; padding:0; font:inherit; font-weight:600;
-      color:var(--red-dark); cursor:pointer; text-decoration:underline; }
-    .est-change:focus-visible { outline:2px solid var(--red); outline-offset:2px; }
 
     /* ── the grid: one row per week, bars span day columns ── */
     /* On a phone seven day columns cannot fit 375px, so the weeks scroll sideways INSIDE their

@@ -242,8 +242,12 @@ EXPECTED = {
         "from": "Worked out by Project Analytics: Actual hours so far, plus each Workday from"
                 " the day after Raken's last read to each bar's last day, times its Crew size,"
                 " times 8 hours a day. Budgeted hours come from the job's estimate.",
-        "tells": "How many hours the job is on track to take in all, against its Budgeted"
-                 " hours. Past them, Over/under is below zero and the job is Over budget.",
+        # One budget bar, labeled (Hanz, 2026-12-05): the label says what the bar is, and that
+        # the figure shows where its budget came from.
+        "tells": "How many hours the job is on track to take in all, and Over/under against its"
+                 " Budgeted hours. The bar fills the budget with Actual hours, red past it, and"
+                 " marks where the projection ends; hover or tap the figure to see where the"
+                 " budget came from.",
     },
     "crew_size": {
         "from": "From the Treadwell Projects calendar: the crew number on the job's bar running"
@@ -279,8 +283,11 @@ EXPECTED = {
     "actual_hours": {
         "from": "From Raken time cards on the Raken project with the job's Job number, up to"
                 " Raken's last read: yesterday, unless a morning read failed.",
-        "tells": "The labor hours really recorded on the job so far, on any day, booked or not."
-                 " Set against Planned hours.",
+        # No bar under Actual hours (Hanz, 2026-12-05): they count every day, Planned hours only
+        # the booked ones, so a bar between the two misled.
+        "tells": "The labor hours really recorded on the job so far, on any day, booked or not,"
+                 " so they can run past Planned hours. They fill the budget bar under Projected"
+                 " total hours.",
     },
     "sec_day_by_day": {
         "from": "From the calendar's booked Workdays, up to two weeks past today, with Raken"
