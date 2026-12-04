@@ -1666,3 +1666,33 @@ def test_the_assistant_sees_the_star_but_cannot_press_it(env, page_as, expect):
     _, pg = page_as(contact_path(27), CASEY)
     expect(pg.locator(".cd-sub .bd-star.is-static")).to_be_visible()
     expect(pg.locator('[data-act="star"]')).to_have_count(0)
+
+
+# ── Starred contacts (#861) ───────────────────────────────────────────────────────────────────────
+def test_the_contact_page_stars_the_person_left_of_their_name(env, page_as, expect):
+    """Nora (31, Avery's) at Kaw Valley Cold Storage (17): the star sits before her name, full size;
+    pressed, it fills, keeps focus, says so, and the server keeps it. Pressed again it comes off."""
+    _, pg = page_as(contact_path(31), AVERY)
+    btn = pg.locator("#cd-pstar")
+    expect(btn).to_have_attribute("aria-pressed", "false")
+    expect(btn).to_have_accessible_name("Star Nora Lindqvist")
+    sb, nb = btn.bounding_box(), pg.locator("#cd-title").bounding_box()
+    assert sb["x"] + sb["width"] <= nb["x"], (sb, nb)
+    svg = btn.locator("svg").bounding_box()
+    assert (round(svg["width"]), round(svg["height"])) == (18, 18)
+    btn.click()
+    expect(pg.locator("#cd-pstar")).to_have_attribute("aria-pressed", "true")
+    expect(pg.locator("#cd-pstar")).to_be_focused()
+    expect(toasts(pg)).to_contain_text("Nora Lindqvist is starred at Kaw Valley Cold Storage.")
+    assert contact(pg, 31)["contact"]["starred"] is True
+    pg.locator("#cd-pstar").click()
+    expect(pg.locator("#cd-pstar")).to_have_attribute("aria-pressed", "false")
+    assert run_sql(env[1], "select starred_contact_id from companies where id = 17") == [{"starred_contact_id": None}]
+
+
+def test_someone_who_may_not_star_the_person_sees_a_plain_star(env, page_as, expect):
+    """Sam (28) is Blair's: on his page Avery, who owns the account, gets no person star button."""
+    run_sql(env[1], "update companies set starred_contact_id = 28 where id = 16")
+    _, pg = page_as(contact_path(28), AVERY)
+    expect(pg.locator(".cd-name-row .bd-pstar.is-static")).to_be_visible()
+    expect(pg.locator('[data-act="star-person"]')).to_have_count(0)

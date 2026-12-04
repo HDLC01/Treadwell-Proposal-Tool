@@ -72,9 +72,10 @@ def test_days_from_today_on_carry_the_plan_only(client, google, fake):
     assert d["2026-11-17"]["future"] is False and d["2026-11-17"]["hours"] == 8
 
 
-def test_a_punch_is_a_column_of_its_parent_with_its_own_crew_and_hours(client, google, fake):
+def test_a_job_with_a_punch_has_no_day_by_day_it_is_left_out(client, google, fake):
     """The job ran Mon Nov 2 to Fri Nov 6; its Punch, Thu Nov 12, carries another Job number and
-    joins it by name. The Punch's day is a column of the job, its hours from its own Raken project."""
+    joins it by name. A job with a Punch is left out of Plan vs Actual (Hanz, 2026-12-04), so it has
+    no row and no chart; a job without one keeps its columns (below)."""
     google.events = [mob("m", "26.125, Acme Clinic Psych (2) (Pat)", "2026-11-02", "2026-11-06"),
                      mob("p", "26.912, Acme Clinic Psych Punch (1) (Lee)", "2026-11-12",
                          "2026-11-12")]
@@ -83,14 +84,8 @@ def test_a_punch_is_a_column_of_its_parent_with_its_own_crew_and_hours(client, g
     fake.cards = [card("r-1", day, w, 8) for day in ("2026-11-02", "2026-11-03", "2026-11-04",
                                                        "2026-11-05", "2026-11-06")
                   for w in ("w-1", "w-2")] + [card("r-2", "2026-11-12", "w-3", 4)]
-    (row,) = refresh(client)["projects"]
-    entries = row["day_by_day"]
-    assert [d["date"] for d in entries] == [
-        "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-12"]
-    punch = entries[-1]
-    assert punch["planned_crew"] == 1 and punch["planned_hours"] == 8
-    assert punch["on_site"] == 1 and punch["hours"] == 4 and punch["missed"] is False
-    assert entries[0]["on_site"] == 2 and entries[0]["hours"] == 16
+    body = refresh(client)
+    assert body["projects"] == [] and body["punch_left_out_ids"] == ["m", "p"]
 
 
 def test_a_not_linked_job_has_the_plan_only(client, google, fake):

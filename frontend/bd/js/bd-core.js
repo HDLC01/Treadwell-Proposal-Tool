@@ -39,6 +39,9 @@
  *              tieKey(week_start, owner, contact), keyed on "co:<company id>", else
  *              "p:<contact id>", then the contact id. A new week reshuffles; a higher score always
  *              comes first.
+ *   lead       a company's row leads with its Starred contact (#861, leadFirst), ahead of whoever scores
+ *              best; anyone marked not the right person on the row goes last. It moves a person, never
+ *              a company: the build picks and places the company by its best person as before.
  *   maintenance  a maintenance contact is on the list ONLY when due, and then it is pinned at the top
  *              as a "maintenance" task (most overdue first, never followed up first), inside the 10:
  *              at most 3 a week, the rest wait for a later week in the same order. Give Me 10 More
@@ -687,6 +690,22 @@
       .slice(0, n == null ? 10 : n).map(toTask);
   }
 
+  /** Who a company's row leads with (#861): `people` (objects with an `id`) with the one whose id is
+   *  `leadId` (the company's Starred contact) first and everyone else after in their own order; then
+   *  anyone marked not the right person on the row (`not_right_person`) last, starred or not, so the
+   *  row's Call never dials someone this week found is not the one. No lead, or one not among them:
+   *  the order as it is (bar that rule). A new array; weekly.lead_first is the same. */
+  function leadFirst(people, leadId) {
+    var out = (people || []).slice();
+    var at = -1;
+    if (leadId != null) {
+      for (var i = 0; i < out.length; i++) { if (out[i].id === leadId) { at = i; break; } }
+    }
+    if (at > 0) out = [out[at]].concat(out.slice(0, at), out.slice(at + 1));
+    return out.filter(function (p) { return !p.not_right_person; })
+      .concat(out.filter(function (p) { return !!p.not_right_person; }));
+  }
+
   function toTask(r) {
     return { contact_id: r.contact.id, contact: r.contact, kind: r.kind, score: r.score,
       reason: r.reason, reasons: r.reasons, starred: !!r.starred };
@@ -735,6 +754,7 @@
     bdSplit: bdSplit,
     pickWeekly: pickWeekly,
     pickNext: pickNext,
+    leadFirst: leadFirst,
     tieHash: tieHash,
     tieKey: tieKey,
   };

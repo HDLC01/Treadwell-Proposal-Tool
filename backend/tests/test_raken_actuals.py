@@ -11,7 +11,8 @@ cost something when they are wrong:
   * A Raken project links when its Project Number, trimmed, equals the Job number EXACTLY; two with
     the same number make the job Not linked, naming both; a Not linked job has no other status.
   * Time cards only, approved and unapproved, read page by page in pieces of at most 31 days up to
-    YESTERDAY, never filtered by project. A Punch's hours count toward its parent.
+    YESTERDAY, never filtered by project. A job with a Punch is left out altogether (Hanz,
+    2026-12-04).
   * Days clocked in = booked Workdays so far with any hours; average on site = distinct workers on
     each of those days, added up, divided by the days; Behind = days clocked in < Workdays booked.
   * GET never calls Raken; "Refresh now" does, keeps its result on the data volume (a restart keeps
@@ -330,10 +331,11 @@ def test_two_raken_projects_with_the_job_number_make_it_not_linked_naming_both(
 
 
 # ── Punches ───────────────────────────────────────────────────────────────────
-def test_a_punchs_hours_count_toward_its_parent(client, google, fake):
+def test_a_job_whose_punch_carries_another_job_number_is_left_out_and_neither_project_is_raken_only(
+        client, google, fake):
     """The job ran Mon Nov 2 to Fri Nov 6; its Punch (Thu Nov 12) carries another Job number but
-    joins it by name. Hours on the Punch's own Raken project count toward the job, and that project
-    is not listed as Raken-only."""
+    joins it by name. A job with a Punch is left out of Plan vs Actual (Hanz, 2026-12-04), and both
+    Raken projects carry Job numbers on the calendar, so neither is listed as Raken-only."""
     google.events = [mob("m", "26.125, Acme Clinic Psych (2) (Pat)", "2026-11-02", "2026-11-06"),
                      mob("p", "26.912, Acme Clinic Psych Punch (1) (Lee)", "2026-11-12",
                          "2026-11-12")]
@@ -343,13 +345,8 @@ def test_a_punchs_hours_count_toward_its_parent(client, google, fake):
                                                        "2026-11-05", "2026-11-06")
                   for w in ("w-1", "w-2")] + [card("r-2", "2026-11-12", "w-3", 4)]
     body = refresh(client)
-    (p,) = body["projects"]
-    r = p["raken"]
-    assert r["state"] == "linked"
-    assert r["days_booked"] == 6 and r["days_clocked"] == 6
-    assert r["actual_hours"] == 5 * 2 * 8 + 4
-    assert r["avg_on_site"] == round((5 * 2 + 1) / 6, 1)
-    assert p["statuses"] == ["on_plan"]
+    assert body["projects"] == [] and body["punch_left_out"] == 1
+    assert body["punch_alone_left_out"] == 0, "the Punch joined its job by name"
     assert body["raken_only"] == []
 
 

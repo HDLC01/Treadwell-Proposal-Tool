@@ -115,7 +115,7 @@
     /* On a phone the columns cannot fit 375px, so the list scrolls sideways INSIDE its card and
        the page itself never does. */
     .pva-scroll { overflow-x:auto; overscroll-behavior-x:contain; }
-    .pva { width:100%; min-width:1220px; border-collapse:collapse; font-size:13px; }
+    .pva { width:100%; min-width:1340px; border-collapse:collapse; font-size:13px; }
     .pva th { text-align:left; vertical-align:bottom; padding:11px 14px 9px; white-space:nowrap;
       font:700 10px system-ui; text-transform:uppercase; letter-spacing:.07em; color:var(--ink-mut);
       border-bottom:1px solid var(--line); }
@@ -139,21 +139,19 @@
     .pva .rk { background:var(--rk-wash); }
     .pva td.status { min-width:150px; }
     .pva td.status small { white-space:normal; color:var(--ink-v); }
+    /* How far off (Hanz, 2026-12-04): one line per flag, coloured as its chip. */
+    .pva td.off { white-space:nowrap; font-variant-numeric:tabular-nums; }
+    .pva td.off span { display:block; font-weight:600; }
+    .pva td.off .off-behind { color:var(--late); }
+    .pva td.off .off-over_budget { color:var(--red-dark); }
+    .pva td.off .off-none { font-weight:400; color:var(--ink-mut); }
     .chip.st-behind { background:var(--late-bg); color:var(--late); }
     .chip.st-over_budget { background:var(--red-tint); color:var(--red-dark); }
-    /* Might go over (#896): over budget only at the high end of the Hours a day. The Over budget
-       chip's colour as an outline on the faintest red wash, softer than its tinted fill. Tokens
-       only (PRODUCT.md: no new colour palette). */
-    .chip.st-might_go_over { background:var(--red-wash); color:var(--red-dark);
-      box-shadow:inset 0 0 0 1px var(--red-dark); }
     .chip.st-on_plan { background:var(--surf-low); color:var(--calm); }
     .chip.st-not_linked { background:var(--surf-high); color:var(--ink-v); }
     /* The Budget pair (#783): Over/under under Projected total hours, red when over budget. */
     .pva td small.ou { font-weight:600; color:var(--ink-v); }
     .pva td small.ou.over { color:var(--late); }
-    .pva td small.ou.might { color:var(--red-dark); font-weight:500; }
-    /* The Hours a day the figures were worked out at, under a column's heading (#896). */
-    .pva th small.pva-at { margin-top:0; }
     .pva td small.why { white-space:normal; max-width:170px; margin-left:auto; color:var(--ink-v); }
     /* The Dropbox estimate workbook's file name next to Budgeted hours (#879): wraps, never widens. */
     .pva td small.file { white-space:normal; overflow-wrap:anywhere; max-width:170px;
@@ -168,18 +166,20 @@
     .pbar-tick { position:absolute; top:-3px; bottom:-3px; width:2px; margin-left:-1px; left:0;
       background:var(--ink); }
     .pva-asof { color:var(--ink-v); font-size:12.5px; font-variant-numeric:tabular-nums; }
-    /* The summary strip (#788): five count tiles (buttons that filter the list), a line saying
+    /* The summary strip (#788): four count tiles (buttons that filter the list), a line saying
        why the counts fall short, and two figure tiles drawn as the job detail's own pair
        (.pd-pair / .pd-two, below), only sized here. A tile's status is its 3px LEFT border, the
        app's status channel; pressed reads like .seg/.tab selected (Oxblood text, no Signal Red),
        which keeps the red focus ring the only red. */
-    .sum { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 12px; }
+    /* align-items: the count tiles keep their own short height instead of stretching to the
+       Last week / Budget tiles beside them (Hanz, 2026-12-04: smaller). */
+    .sum { display:flex; flex-wrap:wrap; align-items:flex-start; gap:10px; margin:0 0 12px; }
     .sum-tile { flex:1 1 120px; display:flex; flex-direction:column; align-items:flex-start;
-      gap:2px; min-height:64px; padding:10px 12px; text-align:left; cursor:pointer;
+      gap:0; min-height:0; padding:6px 10px; text-align:left; cursor:pointer;
       background:var(--card); color:var(--ink); border:1px solid var(--line);
       border-left:3px solid var(--line); border-radius:12px; box-shadow:var(--shadow); font:inherit; }
-    .sum-tile b { font:600 22px/1.1 system-ui; font-variant-numeric:tabular-nums; }
-    .sum-tile span { font:600 12px system-ui; color:var(--ink-v); }
+    .sum-tile b { font:600 20px/1.1 system-ui; font-variant-numeric:tabular-nums; }
+    .sum-tile span { font:600 12px system-ui; color:var(--ink-v); white-space:nowrap; }
     .sum-tile:hover:not(:disabled) { background:var(--surf-low); }
     .sum-tile[aria-pressed="true"] { background:var(--surf-low); color:var(--red-dark);
       box-shadow:inset 0 0 0 1px var(--ink-v); }
@@ -189,8 +189,6 @@
     .sum-tile.st-on_plan { border-left-color:var(--calm); }
     .sum-tile.st-behind { border-left-color:var(--late); }
     .sum-tile.st-over_budget { border-left-color:var(--red-dark); }
-    /* Over budget's colour, dashed: the same red, not yet certain. */
-    .sum-tile.st-might_go_over { border-left-color:var(--red-dark); border-left-style:dashed; }
     .sum-tile.st-not_linked { border-left-color:var(--ink-mut); }
     .sum-note { flex:1 1 100%; margin:-4px 0 0; font-size:12px; color:var(--ink-v); }
     .sum .pd-pair { flex:2 1 260px; padding:10px 12px; }
@@ -206,7 +204,6 @@
     .pva-hours label { font-weight:600; }
     .pva-hours input { width:64px; padding:4px 6px; font:inherit; color:var(--ink);
       border:1px solid var(--line); border-radius:4px; }
-    .pva-hours-to { color:var(--ink-v); }
     .pva-hours-why { color:var(--ink-mut); }
     .pva-hours-msg { color:var(--ink-v); }
     .pva-card .note { margin:0; padding:14px; }
@@ -245,10 +242,10 @@
        tile's corner: a tap shows the label without pressing the count, and while the counts are
        not known (the tile disabled) it is the keyboard's way to the label. */
     .sum-cell { flex:1 1 120px; position:relative; display:flex; }
-    .sum-cell > .sum-tile { flex:1 1 auto; padding-right:36px; }
-    .tip.sum-i { position:absolute; top:6px; right:6px; width:24px; height:24px;
+    .sum-cell > .sum-tile { flex:1 1 auto; padding-right:30px; }
+    .tip.sum-i { position:absolute; top:5px; right:5px; width:20px; height:20px;
       display:grid; place-items:center; border:1px solid var(--line); border-radius:50%;
-      background:var(--card); color:var(--ink-v); font:600 12px/1 system-ui; }
+      background:var(--card); color:var(--ink-v); font:600 11px/1 system-ui; }
     .tip.sum-i:hover { background:var(--surf-low); }
     .tip-pop { position:fixed; left:0; top:0; z-index:60; box-sizing:border-box;
       width:max-content; max-width:min(320px, calc(100vw - 32px)); padding:10px 12px;
@@ -286,8 +283,6 @@
        on a phone puts the two labels' 24px tap areas on top of each other. */
     .pd-pair small.ou { font-weight:600; margin-top:10px; }
     .pd-pair small.ou.over { color:var(--late); }
-    .pd-pair small.ou.might { color:var(--red-dark); font-weight:500; }
-    .pd-at { margin:-6px 2px 14px; font-size:12px; color:var(--ink-v); }
     .pd-pair .pbar { width:100%; margin:10px 0 2px; }
     .pd-card { background:var(--card); border:1px solid var(--line); border-radius:14px;
       box-shadow:var(--shadow); padding:14px; margin:0 0 14px; }
@@ -338,6 +333,10 @@
     .pd-events .pd-when { font-variant-numeric:tabular-nums; }
     .pd-events .pd-crew { color:var(--ink-v); }
     .pd-events a { margin-left:auto; font-weight:600; color:var(--red-dark); }
+    /* How these numbers are worked out: plain lines that wrap, never widen the page. */
+    .pd-work { margin:0; padding-left:18px; font-size:13px; line-height:1.5;
+      font-variant-numeric:tabular-nums; }
+    .pd-work li { overflow-wrap:anywhere; }
     /* The estimate behind Budgeted hours (#877, js/plan-vs-actual.js paintEstimate). */
     .btn.primary { background:var(--red); border-color:var(--red); color:#fff; }
     .btn.primary:hover { background:var(--red-dark); }
@@ -540,10 +539,11 @@
                   <th scope="col" class="num rk"><button type="button" class="tip" data-help="days_clocked">Days clocked in<small>Raken</small></button></th>
                   <th scope="col" class="num"><button type="button" class="tip" data-help="crew_size">Crew size<small>planned</small></button></th>
                   <th scope="col" class="num rk"><button type="button" class="tip" data-help="on_site">On site<small>average a day</small></button></th>
-                  <th scope="col" class="num"><button type="button" class="tip" data-help="planned_hours">Planned hours<small>so far</small><small class="pva-at"></small></button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="planned_hours">Planned hours<small>so far</small></button></th>
                   <th scope="col" class="num rk"><button type="button" class="tip" data-help="actual_hours">Actual hours<small>so far</small></button></th>
-                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="projected_total">Projected total hours<small>of Budgeted hours, Over/under</small><small class="pva-at"></small></button></th>
+                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="projected_total">Projected total hours<small>of Budgeted hours, Over/under</small></button></th>
                   <th scope="col"><button type="button" class="tip" data-help="status">Status</button></th>
+                  <th scope="col"><button type="button" class="tip" data-help="how_far_off">How far off</button></th>
                 </tr>
               </thead>
               <tbody id="pva-body"></tbody>
@@ -562,18 +562,13 @@
             </select></span>
         </nav>
         <p id="pva-foot" class="pva-foot"></p>
-        <!-- The Hours a day (#878), a range since #896: a low and a high. Admins only
-             (js/plan-vs-actual.js shows it). -->
+        <!-- The hours a day (#878), admins only (js/plan-vs-actual.js shows it). -->
         <p id="pva-hours" class="pva-hours" hidden>
           <button type="button" class="tip" data-help="hours_a_day">Hours a day</button>
-          <input id="pva-hours-low" type="number" inputmode="numeric" min="1" max="24" step="1"
-            aria-label="Hours a day, low" />
-          <span class="pva-hours-to">to</span>
-          <input id="pva-hours-high" type="number" inputmode="numeric" min="1" max="24" step="1"
-            aria-label="Hours a day, high" />
+          <input id="pva-hours-n" type="number" inputmode="numeric" min="1" max="24" step="1"
+            aria-label="Hours a day" />
           <button type="button" id="pva-hours-save" class="btn">Save</button>
-          <span class="pva-hours-why">Planned hours and Projected total hours are worked out at
-            both. The same number twice gives one figure.</span>
+          <span class="pva-hours-why">Counts for Planned hours and Projected total hours.</span>
           <span id="pva-hours-msg" class="pva-hours-msg" role="status"></span>
         </p>
       </div>
@@ -617,7 +612,6 @@
         <div id="pd-chips" class="pd-chips"></div>
         <div id="pd-body">
           <div id="pd-pairs" class="pd-pairs"></div>
-          <p id="pd-at" class="pd-at"></p>
           <section id="pd-est" class="pd-card" aria-labelledby="pd-est-title">
             <h3 id="pd-est-title" class="pd-h3"><button type="button" class="tip" data-help="sec_estimate">Budgeted hours: the estimate</button></h3>
             <p class="note">The man-hours of the job's estimate in the tool, found by its Job
@@ -643,9 +637,8 @@
           </section>
           <section class="pd-card" aria-labelledby="pd-chart-title">
             <h3 id="pd-chart-title" class="pd-h3"><button type="button" class="tip" data-help="sec_day_by_day">Day by day</button></h3>
-            <p class="note">One column per Workday the calendar booked, Punches included. Under
-              each day, its Actual hours over its Planned hours at the low end of the Hours a
-              day.</p>
+            <p class="note">One column per Workday the calendar booked. Under each day, its
+              Actual hours over its Planned hours.</p>
             <div class="pd-chart-scroll">
               <div id="pd-chart" class="pd-chart" role="list" aria-label="Day by day"></div>
             </div>
@@ -659,12 +652,18 @@
             </p>
           </section>
           <section class="pd-card" aria-labelledby="pd-events-title">
-            <h3 id="pd-events-title" class="pd-h3"><button type="button" class="tip" data-help="sec_events">Mobilizations and Punches</button></h3>
+            <h3 id="pd-events-title" class="pd-h3"><button type="button" class="tip" data-help="sec_events">Mobilizations</button></h3>
             <ul id="pd-events" class="pd-events"></ul>
           </section>
           <section class="pd-card" aria-label="About this job">
             <dl id="pd-facts" class="facts"></dl>
             <div id="pd-foot" class="dlg-foot"></div>
+          </section>
+          <!-- How these numbers are worked out (Hanz, 2026-12-04): one line per figure, this job's
+               own numbers plugged in (P.workingLines, from the server's row only). -->
+          <section id="pd-working" class="pd-card" aria-labelledby="pd-work-title">
+            <h3 id="pd-work-title" class="pd-h3"><button type="button" class="tip" data-help="sec_working">How these numbers are worked out</button></h3>
+            <ul id="pd-work" class="pd-work"></ul>
           </section>
         </div>
       </section>
