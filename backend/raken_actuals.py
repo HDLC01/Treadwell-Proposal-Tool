@@ -30,11 +30,22 @@ Raken again (plan_vs_actual.refresh), since the daily allowance is the whole com
     card's day is its "date", its worker "worker"."uuid", its project "project"."uuid", and its
     hours "totalHours", else the sum of its "timeEntries"[]."hours". Work logs are never read: they
     repeat the same hours.
+  * GET /projects/{uuid}, once for each project uuid the time cards name that the /projects
+    listing left out (name_unlisted). Raken's listing leaves out some ACTIVE projects that this
+    answers (seen live 2026-12-04), and its `query` search finds none of them either; unnamed, their
+    hours could not link and showed as an unnamed Raken-only project. One call at a time, in uuid
+    order, inside the same CALL_CAP budget (a budget used up leaves the rest unnamed, never fails
+    the read); only a uuid of the standard shape is asked (it goes in the path). A project Raken
+    cannot answer for (not found or an error) stays unnamed and the next one is asked; a 429, an
+    expired sign-in or an API not turned on stops the asking, and the time cards read are kept.
+    What is named is kept with the read ("resolved"), so a later read asks only for a uuid it has
+    not named before. Log lines carry counts only.
   * Raken's production insights are NOT read (#877): Raken will not give Treadwell its budgeted
     and projected hours. Budgeted hours come from the job's estimate (backend/pva_budget.py).
   THROUGH RAKEN'S MCP (#876). Raken has not turned the Public API on for Treadwell, so the same
   two listings can be read through Raken's MCP instead (backend/raken_mcp.py: its own sign-in, the
-  read tools list_projects and list_time_cards with the same arguments, one call at a time, a
+  read tools list_projects, list_time_cards and get_project with the same arguments (get_project's
+  is projectUuid), one call at a time, a
   rate-limit or daily-allowance answer stopping the refresh at once). The Public API is asked first
   whenever it is signed in; when it gives no answer (not turned on, its sign-in expired, unreachable
   or an error, but never a 429: the limits are the company's) and the MCP is signed in, the MCP is
@@ -55,7 +66,8 @@ say how far back, so the span reaches back at least as far as the kept read did:
 Google outage never shrinks the numbers already on screen.
 
 WHAT IS KEPT (STORE_FILE, through atomic_json.write_json, so a restart keeps it): the Raken
-projects (uuid, name, number), and for each project each day's hours and the distinct workers who
+projects (uuid, name, number), those GET /projects/{uuid} named among them ("resolved", which the
+next read reuses), and for each project each day's hours and the distinct workers who
 had hours that day; the span read; and when it was read, in Central. A failed refresh keeps the last good read and records why (one of
 raken.py's fixed messages), so the page can say how old the numbers are.
 
@@ -117,6 +129,7 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
@@ -303,6 +316,69 @@ def read_time_cards(first: _dt.date, last: _dt.date, stop_at_calls: int,
     return days
 
 
+# A Raken uuid: the only shape asked for by itself, since it goes in GET /projects/{uuid}'s path.
+_UUID_SHAPE = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
+
+
+def _get_project(source: str, uuid: str) -> Any:
+    """One project by its uuid through the source: GET /projects/{uuid}, or the MCP's
+    get_project."""
+    if source == SOURCE_MCP:
+        return raken_mcp.call_tool("get_project", {"projectUuid": uuid})
+    return raken.get("/projects/" + uuid)
+
+
+def _project_record(body: Any, uuid: str) -> Optional[Dict[str, Any]]:
+    """{uuid, name, number} from a single-project answer (the project itself, or under "project"
+    or "data"), or None when it is not the project asked for."""
+    p = body
+    if isinstance(p, dict) and not p.get("uuid"):
+        p = next((p[k] for k in ("project", "data") if isinstance(p.get(k), dict)), p)
+    if not isinstance(p, dict) or _text(p.get("uuid")) not in (None, uuid):
+        return None
+    return {"uuid": uuid, "name": _text(p.get("name")), "number": _text(p.get("number"))}
+
+
+def name_unlisted(projects: List[Dict[str, Any]], days: Dict[str, Any], source: str,
+                  stop_at_calls: int, known: Iterable[Any] = ()) -> List[Dict[str, Any]]:
+    """The projects the time cards name that `projects` (the listing) left out, each named by the
+    kept read (`known`, the last read's "resolved") or else by GET /projects/{uuid}: one call at a
+    time, in uuid order, no call once calls_made() reaches `stop_at_calls`. A project Raken cannot
+    answer for stays unnamed (left out here); a 429, an expired sign-in or an API not turned on
+    stops the asking. Never raises a RakenError: the time cards already read are kept either way."""
+    listed = {p["uuid"] for p in projects}
+    kept = {p["uuid"]: p for p in known
+            if isinstance(p, dict) and isinstance(p.get("uuid"), str)}
+    missing = sorted(u for u in days if u not in listed and _UUID_SHAPE.fullmatch(u))
+    out: List[Dict[str, Any]] = []
+    asked = unnamed = 0
+    for i, uuid in enumerate(missing):
+        if uuid in kept:
+            out.append(_public(kept[uuid]))
+            continue
+        if _calls_made(source) >= stop_at_calls:
+            unnamed += sum(1 for u in missing[i:] if u not in kept)
+            log.warning("raken actuals: the call budget was used up before every project was named")
+            break
+        asked += 1
+        try:
+            rec = _project_record(_get_project(source, uuid), uuid)
+        except raken.RakenError as exc:
+            if exc.status == 429 or isinstance(exc, (raken.SignInExpired, raken.NotProvisioned)):
+                unnamed += sum(1 for u in missing[i:] if u not in kept)
+                log.warning("raken actuals: naming projects stopped, Raken refused a lookup")
+                break
+            rec = None
+        if rec is None:
+            unnamed += 1
+        else:
+            out.append(rec)
+    if missing:
+        log.info("raken actuals: %d projects the listing left out: %d asked for, %d unnamed",
+                 len(missing), asked, unnamed)
+    return out
+
+
 def span(listed: Iterable[Dict[str, Any]], today: _dt.date,
          keep_last: bool = False) -> Tuple[_dt.date, _dt.date]:
     """The days the refresh reads: from the earliest listed Start (no further back than
@@ -384,6 +460,8 @@ def read_and_keep(first: _dt.date, last: _dt.date) -> bool:
     try:
         source, projects, stop_at = _projects_from_first_source(store)
         days = read_time_cards(first, last, stop_at, source)
+        resolved = name_unlisted(projects, days, source, stop_at,
+                                 (store.get("result") or {}).get("resolved") or [])
     except raken.SignInExpired:
         # raken.py has marked the stored sign-in expired; the page reads that from the file, so no
         # failure is recorded here (it would outlive a new Connect Raken). The last numbers stay.
@@ -412,8 +490,8 @@ def read_and_keep(first: _dt.date, last: _dt.date) -> bool:
         log.warning("raken actuals: refresh failed (%s)", type(exc).__name__)
         return False
     result = {"as_of": _central_stamp(), "read_from": first.isoformat(),
-              "through": last.isoformat(), "projects": projects, "days": days,
-              "source": source}
+              "through": last.isoformat(), "projects": projects + resolved,
+              "resolved": resolved, "days": days, "source": source}
     _save({"result": result, "failure": None,
            "public_api_off": bool(store.get("public_api_off"))})
     # Counts of pieces and calls only: nothing derived from the response is logged.

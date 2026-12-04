@@ -5,6 +5,8 @@ Raken has not turned its Public API on for Treadwell's account (raken.NOT_PROVIS
 its MCP server answers today with the same records. So Project Analytics reads Raken's projects and
 time cards through the MCP, from our own server, with no AI in the loop: this module is a small MCP
 client, not an agent. raken_actuals.py picks the source (the Public API when it answers, else this).
+It reads list_projects and list_time_cards, then get_project (projectUuid) once for each project a
+time card names that list_projects left out (raken_actuals.name_unlisted).
 
 THE SIGN-IN is standard MCP OAuth 2.1, as Raken's MCP publishes it:
   * DISCOVERY. /.well-known/oauth-protected-resource names the authorization server, whose
