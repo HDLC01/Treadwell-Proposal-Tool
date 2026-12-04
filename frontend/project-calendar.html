@@ -138,7 +138,7 @@
        it (52px top bar + ~53px heading row + a gap), not under it. Only then, so a scroll made with
        the headings in their own place lands where it always did. */
     .pva-card:has(> .pva-pin:not([hidden])) :is(thead .tip, #pva-body :is(a, button, input, select, [tabindex])) {
-      scroll-margin-top:120px; }
+      scroll-margin-top:var(--pin-bottom, 120px); }
     .pva { width:100%; min-width:1340px; border-collapse:collapse; font-size:13px; }
     .pva th, .pva-pin-t th { text-align:left; vertical-align:bottom; padding:11px 14px 9px; white-space:nowrap;
       font:700 10px system-ui; text-transform:uppercase; letter-spacing:.07em; color:var(--ink-mut);

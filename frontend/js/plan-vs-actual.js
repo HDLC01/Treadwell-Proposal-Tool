@@ -1228,6 +1228,9 @@
     const t = table.getBoundingClientRect();
     const h = table.tHead.getBoundingClientRect();
     const show = table.getClientRects().length > 0 && h.top < stick && t.bottom > stick + h.height;
+    // A focused row scrolls clear of the copy, however tall its headings wrap (a wider font wraps
+    // them to more lines): the copy's real bottom, plus a little room.
+    pin.parentElement.style.setProperty("--pin-bottom", Math.ceil(stick + h.height + 12) + "px");
     if (pin.hidden === show) pin.hidden = !show;
     if (!show) {
       if (TIP.at && pin.contains(TIP.at)) hideTip();

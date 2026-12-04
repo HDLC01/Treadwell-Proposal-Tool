@@ -204,8 +204,12 @@ def test_keyboard_focus_lands_in_sight_not_under_the_headings(open_list):
     # it out from under them.
     scroll_into_list(pg)
     sel = '#pva-body .jlink[data-key="job:26.510"]'
-    pg.evaluate("""([sel, y]) => { const r = document.querySelector(sel).getBoundingClientRect();
-      window.scrollBy(0, r.top - y); }""", [sel, TOP_BAR + 20])
+    # Put the job's middle at the middle of the stuck heading row, whatever height that row has
+    # (CI's wider Linux font wraps the headings taller than Windows does).
+    pg.wait_for_function("() => !document.getElementById('pva-pin').hidden", timeout=5000)
+    pg.evaluate("""(sel) => { const r = document.querySelector(sel).getBoundingClientRect();
+      const h = document.querySelector('#pva-pin .pva-pin-x').getBoundingClientRect();
+      window.scrollBy(0, (r.top + r.bottom) / 2 - (h.top + h.bottom) / 2); }""", sel)
     settle(pg)
     assert not visible_below_headings(pg, sel)["hit"], "the job starts under the headings"
     pg.evaluate("""() => document.querySelector('#pva-body .jlink[data-key="job:26.511"]')
