@@ -233,3 +233,44 @@ def test_keyboard_focus_lands_in_sight_not_under_the_headings(open_list):
     assert got["hit"] and got["top"] >= TOP_BAR, got
     assert shown(pg)[1].startswith("How many days a crew was planned on site so far.")
     assert p.errors == []
+
+
+def test_clicking_a_stuck_heading_shows_its_label_without_moving_focus_into_the_copy(open_list):
+    """The copy is aria-hidden: a click or tap on it shows the label but never puts the focus in it
+    (when the copy then hides on a scroll up, the focus would fall to the page)."""
+    p = open_list(DESKTOP)
+    pg = p.page
+    scroll_into_list(pg)
+    headings_on_screen(pg)
+    x = pg.evaluate("""() => { const t = document.getElementById("pva-body").closest("table");
+      const i = [...t.tHead.rows[0].cells].findIndex((th) =>
+        th.querySelector('[data-help="days_clocked"]'));
+      const r = document.querySelector("#pva-body tr[data-key]").cells[i].getBoundingClientRect();
+      return (r.left + r.right) / 2; }""")
+    pg.mouse.click(x, TOP_BAR + 12)
+    pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
+    assert shown(pg) == DAYS_CLOCKED
+    where = pg.evaluate("""() => { const a = document.activeElement;
+      return a ? (a.closest("[aria-hidden=true]") ? "inside the aria-hidden copy" : a.tagName)
+               : null; }""")
+    assert where != "inside the aria-hidden copy", where
+    assert p.errors == []
+
+
+def test_printing_while_scrolled_into_the_list_prints_one_heading_row(open_list):
+    """The copy is measured for the screen; on paper it would print over the real headings."""
+    p = open_list(DESKTOP)
+    pg = p.page
+    scroll_into_list(pg)
+    headings_on_screen(pg)
+    count = """() => [...document.querySelectorAll('[data-help="job"]')]
+      .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+      .length"""
+    assert pg.evaluate(count) == 2, "on screen: the real heading and its stuck copy"
+    pg.emulate_media(media="print")
+    settle(pg)
+    assert pg.evaluate(count) == 1, "printed: the real heading row only"
+    pg.emulate_media(media="screen")
+    settle(pg)
+    headings_on_screen(pg)
+    assert p.errors == []

@@ -132,6 +132,8 @@
     .pva-pin-x { overflow:hidden; background:var(--card); box-shadow:var(--shadow); }
     .pva-pin-t { border-collapse:collapse; table-layout:fixed; font-size:13px; }
     .pva-pin-t .rk { background:var(--rk-wash); }
+    /* On paper the copy, measured for the screen, would print over the real headings. */
+    @media print { .pva-pin { display:none; } }
     /* While the copy is showing, a heading or a job the keyboard moves to scrolls into sight below
        it (52px top bar + ~53px heading row + a gap), not under it. Only then, so a scroll made with
        the headings in their own place lands where it always did. */

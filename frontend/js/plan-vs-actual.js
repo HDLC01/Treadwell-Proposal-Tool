@@ -1246,6 +1246,11 @@
   // Ahead of placeTip, so a label follows the copy where it is now.
   window.addEventListener("scroll", syncPin, true);
   window.addEventListener("resize", syncPin);
+  // A click or tap on the copy shows the label (the click listener above) but never focuses its
+  // button: the copy is aria-hidden, and when it hides on a scroll up the focus would fall to the
+  // page. Cancelling pointerdown stops the focus and leaves the click. Not `inert`, which would
+  // stop the hover labels too.
+  $("pva-pin").addEventListener("pointerdown", (e) => e.preventDefault());
   if (window.ResizeObserver && $("pva-body").parentNode) {
     new ResizeObserver(syncPin).observe($("pva-body").parentNode);
   }
