@@ -115,16 +115,38 @@
     /* On a phone the columns cannot fit 375px, so the list scrolls sideways INSIDE its card and
        the page itself never does. */
     .pva-scroll { overflow-x:auto; overscroll-behavior-x:contain; }
+    /* THE HEADINGS STAY ON SCREEN (Hanz, 2026-12-05, #902: "These headers when I scroll down still
+       not sticky"). A sticky cell sticks inside its nearest scroll container, and here that is
+       .pva-scroll, which only scrolls sideways, so a sticky <th> never moved. Holding the list in a
+       screen-tall box that scrolls both ways (library.html's Items table) would leave a hole: once
+       the page scrolls past that box's top, its headings sit under the top bar while its rows still
+       show. So the page keeps its one scrollbar and a copy of the heading row (#pva-pin, filled by
+       js/plan-vs-actual.js) sticks to the WINDOW, right under the fixed 52px #tw-topbar (auth.js).
+       It sits outside the sideways scroller, so the script gives it the table's column widths and
+       the scroller's scrollLeft. It shows only while the table's own heading row is above the top
+       bar: at rest, and for the keyboard, the real headings are the ones in use; the copy is
+       aria-hidden and out of the tab order, and hovering it shows the same label.
+       height:0 takes no room (the copy hangs below it). z-index 4 is over the rows and under the
+       label (60). Card fill, the heading row's own hairline and the card shadow, tokens only. */
+    .pva-pin { position:sticky; top:52px; z-index:4; height:0; }
+    .pva-pin-x { overflow:hidden; background:var(--card); box-shadow:var(--shadow); }
+    .pva-pin-t { border-collapse:collapse; table-layout:fixed; font-size:13px; }
+    .pva-pin-t .rk { background:var(--rk-wash); }
+    /* While the copy is showing, a heading or a job the keyboard moves to scrolls into sight below
+       it (52px top bar + ~53px heading row + a gap), not under it. Only then, so a scroll made with
+       the headings in their own place lands where it always did. */
+    .pva-card:has(> .pva-pin:not([hidden])) :is(thead .tip, #pva-body :is(a, button, input, select, [tabindex])) {
+      scroll-margin-top:120px; }
     .pva { width:100%; min-width:1340px; border-collapse:collapse; font-size:13px; }
-    .pva th { text-align:left; vertical-align:bottom; padding:11px 14px 9px; white-space:nowrap;
+    .pva th, .pva-pin-t th { text-align:left; vertical-align:bottom; padding:11px 14px 9px; white-space:nowrap;
       font:700 10px system-ui; text-transform:uppercase; letter-spacing:.07em; color:var(--ink-mut);
       border-bottom:1px solid var(--line); }
-    .pva th small { display:block; font:500 10.5px system-ui; text-transform:none; letter-spacing:0;
+    .pva th small, .pva-pin-t th small { display:block; font:500 10.5px system-ui; text-transform:none; letter-spacing:0;
       color:var(--ink-mut); margin-top:2px; }
     .pva td { padding:11px 14px; vertical-align:top; border-bottom:1px solid var(--line-soft); }
     .pva tbody tr:last-child td { border-bottom:0; }
     .pva tbody tr:hover td { background:#faf8f4; }
-    .pva .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    .pva .num, .pva-pin-t .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
     .pva td.num b { font:600 14px system-ui; color:var(--ink); }
     .job { display:flex; gap:9px; align-items:flex-start; min-width:230px; }
     .job .sw { flex:none; width:10px; height:10px; border-radius:3px; margin-top:5px;
@@ -526,6 +548,10 @@
              shows only its jobs; pressed again, or "Show all jobs", it clears. -->
         <section id="pva-sum" class="sum" aria-label="Summary of the jobs" hidden></section>
         <div class="pva-card">
+          <!-- The heading row's copy that stays under the top bar (#902; see .pva-pin). -->
+          <div id="pva-pin" class="pva-pin" aria-hidden="true" hidden>
+            <div class="pva-pin-x"><table class="pva-pin-t"><colgroup></colgroup></table></div>
+          </div>
           <div class="pva-scroll">
             <table class="pva">
               <thead>

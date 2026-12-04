@@ -573,6 +573,7 @@
     LAST_SIG = sig;
     paintList();
     paintDetail();
+    syncPin();
     recheckTip();
   }
 
@@ -1199,6 +1200,56 @@
     e.preventDefault();
     e.stopPropagation();
   }, true);
+  // ── the list's headings stay on screen (#902) ───────────────────────
+  // project-calendar.html's .pva-pin says why the heading row that sticks under the top bar is a
+  // copy. It is filled once from the table's own heading row (the headings never change), its
+  // buttons out of the tab order: the keyboard uses the real ones.
+  const PIN = { filled: false, widths: "" };
+
+  function fillPin(pin, real) {
+    const copy = pin.querySelector("table");
+    copy.querySelector("colgroup").innerHTML = "<col>".repeat(real.rows[0].cells.length);
+    const head = real.cloneNode(true);
+    head.querySelectorAll("button").forEach((btn) => { btn.tabIndex = -1; });
+    copy.appendChild(head);
+    PIN.filled = true;
+  }
+
+  /** Show the copy while the table's own heading row is above the top bar and rows are still below
+   *  it, then line it up: the table's width and each column's, and the sideways scroll. Runs on
+   *  every scroll (the window's and the list's own sideways one), resize and paint; it writes the
+   *  widths only when they changed. A label showing from the copy goes when the copy does. */
+  function syncPin() {
+    const pin = $("pva-pin");
+    const table = $("pva-body").parentNode;
+    if (!table || !table.tHead) return;          // no heading row to copy (the tests' stand-in DOM)
+    if (!PIN.filled) fillPin(pin, table.tHead);
+    const stick = parseFloat(getComputedStyle(pin).top) || 0;
+    const t = table.getBoundingClientRect();
+    const h = table.tHead.getBoundingClientRect();
+    const show = table.getClientRects().length > 0 && h.top < stick && t.bottom > stick + h.height;
+    if (pin.hidden === show) pin.hidden = !show;
+    if (!show) {
+      if (TIP.at && pin.contains(TIP.at)) hideTip();
+      return;
+    }
+    const ws = Array.from(table.tHead.rows[0].cells, (c) => c.getBoundingClientRect().width);
+    const sig = t.width + "|" + ws.join(",");
+    if (sig !== PIN.widths) {
+      PIN.widths = sig;
+      const copy = pin.querySelector("table");
+      copy.style.width = t.width + "px";
+      copy.querySelectorAll("col").forEach((col, i) => { col.style.width = ws[i] + "px"; });
+    }
+    pin.firstElementChild.scrollLeft = table.parentElement.scrollLeft;
+  }
+  // Ahead of placeTip, so a label follows the copy where it is now.
+  window.addEventListener("scroll", syncPin, true);
+  window.addEventListener("resize", syncPin);
+  if (window.ResizeObserver && $("pva-body").parentNode) {
+    new ResizeObserver(syncPin).observe($("pva-body").parentNode);
+  }
+
   window.addEventListener("scroll", placeTip, true);
   window.addEventListener("resize", placeTip);
   $("dlg").addEventListener("close", hideTip);
