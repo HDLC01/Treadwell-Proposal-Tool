@@ -67,7 +67,7 @@ import re
 import secrets
 
 from . import company_facts, interactions_service, serialize
-from .contacts_service import CONTACT_DELETED_KIND
+from .contacts_service import COMPANY_DELETED_KIND, CONTACT_DELETED_KIND
 from .phone import to_e164
 
 PROVIDER = "treadwell-recorder"
@@ -326,11 +326,12 @@ def _own_log(conn, contact_id, user_id, clicked_at):
 
 
 def _of_a_deleted_contact(conn, intent_id) -> bool:
-    """Was this a Call click, not used yet, on a contact since deleted for good? The delete's one audit
-    line keeps those clicks' ids (ids only) in data.call_intents."""
-    return conn.execute("select 1 from events where kind = %s"
+    """Was this a Call click, not used yet, on a contact since deleted for good, on their own (#853) or
+    with their account (#904)? The delete's one audit line keeps those clicks' ids (ids only) in
+    data.call_intents."""
+    return conn.execute("select 1 from events where kind = any(%s)"
                         " and data->'call_intents' @> jsonb_build_array(%s::bigint) limit 1",
-                        (CONTACT_DELETED_KIND, intent_id)).fetchone() is not None
+                        ([CONTACT_DELETED_KIND, COMPANY_DELETED_KIND], intent_id)).fetchone() is not None
 
 
 def file_upload(conn, person: dict, up: dict) -> dict:

@@ -399,6 +399,53 @@
       : name + " is no longer starred. This week's list stays as it is.";
   }
 
+  /** The star of a Starred contact (#861, GLOSSARY.md): the one person at a company to reach first. The
+   *  same on This Week (left of a person's avatar and name, and of Next up's name), on Contacts' person
+   *  rows and on the contact page, drawn full size like the company's star (bd.css .bd-star .bd-pstar).
+   *  A toggle button (data-act="star-person", data-contact-star = the contact's id, aria-pressed) for
+   *  whom mayStarPerson allows; else, when `p` is starred, a plain filled star; else nothing. `p` is the
+   *  person ({id, name, starred}); `company` the company's name, for the words; `id` an optional id for
+   *  the button (a page puts focus back on it after a redraw). */
+  function personStarHTML(p, may, company, id) {
+    var on = !!(p && p.starred);
+    var cid = p && p.id != null ? ' data-contact-star="' + esc(p.id) + '"' : "";
+    var where = company ? " at " + company : "";
+    if (!may) {
+      return on ? '<span class="bd-star bd-pstar is-on is-static" role="img" aria-label="Starred contact"' + cid +
+        ' title="' + esc("Starred: the one to reach first" + where) + '">' + icon("star", 18) + "</span>" : "";
+    }
+    return '<button type="button" class="btn btn-icon btn-sm bd-star bd-pstar' + (on ? " is-on" : "") + '"' + (id ? ' id="' + esc(id) + '"' : "") +
+      ' data-act="star-person"' + cid + ' aria-pressed="' + (on ? "true" : "false") + '" aria-label="' + esc("Star " + ((p && p.name) || "this person")) +
+      '" title="' + esc(on ? "Starred: the one to reach first" + where + ". Click to take the star off." : "Star: the one to reach first" + where) + '">' +
+      icon("star", 18) + "</button>";
+  }
+
+  /** Star (on) or take the star off (off) contact `contactId` (#861): PUT or DELETE
+   *  /api/bd/contacts/{id}/star. Resolves the server's answer ({contact, company, starred, moved_from}). */
+  function setPersonStar(contactId, on) {
+    var Api = window.BDApi;
+    if (on) return Api.put(Api.path("contacts", contactId, "star"));
+    return Api.del(Api.path("contacts", contactId, "star"));
+  }
+
+  /** May the signed-in person (`me`) star or unstar a contact (#861)? The rule PUT and DELETE
+   *  /api/bd/contacts/{id}/star apply: can.star_account (the same door as an account's star), then a BD
+   *  admin on anyone, else the contact's owner (`owner`, a UserRef) only. Owning the account is not it. */
+  function mayStarPerson(can, me, owner) {
+    if (!can || can.star_account !== true) return false;
+    if (can.admin === true) return true;
+    if (!me || me.id == null) return false;
+    return !!(owner && owner.id === me.id);
+  }
+
+  /** What the page says after a person's star (#861): it counts at once (this week's row leads with
+   *  them), and when the star moved, from whom (`movedFrom`, the answer's moved_from). */
+  function personStarWords(name, company, on, movedFrom) {
+    if (!on) return name + " is no longer starred.";
+    return name + " is starred" + (company ? " at " + company : "") + ". When it is on This Week, its row leads with them." +
+      (movedFrom && movedFrom.name ? " The star moved from " + movedFrom.name + "." : "");
+  }
+
   /** "Good morning" / "Good afternoon" / "Good evening" from the wall-clock hour of a Central ISO
    *  timestamp (pages pass BD.bizNowISO(); tests pass a fixed string). */
   function greeting(nowISO) {
@@ -891,6 +938,71 @@
       yes: "Delete for good", no: "Cancel", danger: true });
   }
 
+  /** Delete contact `contactId` for good (DELETE /api/bd/contacts/{id}), the one call This Week, Contacts
+   *  and the contact page make: resolves {ok} once they are gone, also when somebody else deleted them
+   *  first (a 404: {ok, gone_already}); rejects with any other error. */
+  function deleteContact(contactId) {
+    var Api = window.BDApi;
+    return Api.del(Api.path("contacts", contactId)).then(null, function (e) {
+      if (e && e.status === 404) return { ok: true, gone_already: true };
+      throw e;
+    });
+  }
+
+  // ── delete a BD account and everyone at it for good (#904): This Week's row menu ──────────────
+  /** May the signed-in person delete an account and its people? /api/bd/me's `can` and `user` (`me`),
+   *  and the account's owner (`owner`, a UserRef: the WeekRow's account_owner): can.delete_company, and
+   *  then an admin on any account, anyone else only on an account they own. The route's own rule
+   *  (bd/auth.py may_delete_company), so the menu offers it exactly when the delete would work. */
+  function mayDeleteCompany(can, me, owner) {
+    if (!can || can.delete_company !== true) return false;
+    if (can.admin === true) return true;
+    return !!(owner && owner.id != null && me && owner.id === me.id);
+  }
+
+  /** "A", "A and B", "A, B and C"; blanks are left out. The one list-of-names helper (the recorder chip's
+   *  computer names use it too). */
+  function andList(names) {
+    var n = (names || []).filter(Boolean);
+    if (n.length < 2) return n.join("");
+    return n.slice(0, -1).join(", ") + " and " + n[n.length - 1];
+  }
+
+  /** The words of the dialog before an account's delete: it names the account, every person at it
+   *  ("Delete Accent Controls and 1 person: Scott Miller?") and any account merged into it, which goes
+   *  too. `names` and `merged` are GET .../people's people's and merged accounts' names. */
+  function companyDeleteWords(company, names, merged) {
+    var n = (names || []).length, m = (merged || []).filter(Boolean);
+    return {
+      title: "Delete " + company + (n ? " and " + plural(n, "person", "people") + ": " + andList(names) : "") + "?",
+      text: (m.length ? andList(m) + (m.length === 1 ? " was merged into it and goes too. " : " were merged into it and go too. ") : "") +
+        (n ? "Their history goes too. " : "") + "This can't be undone.",
+      yes: "Delete for good",
+    };
+  }
+
+  /** Asks before an account's delete. Resolves true for Delete for good, false for Cancel. */
+  function confirmDeleteCompany(company, names, merged) {
+    var w = companyDeleteWords(company, names, merged);
+    return dialog({ title: w.title, text: w.text, yes: w.yes, no: "Cancel", danger: true });
+  }
+
+  /** Who an account's delete would take (GET /api/bd/contacts/accounts/{id}/people): resolves
+   *  {company, merged: [CompanyRef], people: [{id, name}], check}. */
+  function companyPeople(companyId) {
+    var Api = window.BDApi;
+    return Api.get(Api.path("contacts", "accounts", companyId, "people"));
+  }
+
+  /** Delete account `companyId` and exactly whom `asked` (companyPeople's answer, what the dialog named)
+   *  holds: DELETE /api/bd/contacts/accounts/{id}?people=N&check=C. The server refuses, changing
+   *  nothing, when anyone was added, taken off or swapped since. */
+  function deleteCompany(companyId, asked) {
+    var Api = window.BDApi;
+    return Api.del(Api.path("contacts", "accounts", companyId) + "?people=" + encodeURIComponent((asked.people || []).length) +
+      "&check=" + encodeURIComponent(asked.check || ""));
+  }
+
   var openMenu = null;
 
   /** An href a menu item may carry: a same-site path ("/bd/...": one leading slash, not two, and no
@@ -1266,12 +1378,6 @@
     recorderChipShow();
   }
 
-  /** "A", "A and B", "A, B and C". */
-  function andList(items) {
-    if (items.length < 3) return items.join(" and ");
-    return items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
-  }
-
   /** The chip's words for a recorder state ({state, last_seen_at, computer_names}): {cls, label,
    *  sub, sub_short, help}. `sub_short` is `sub` as a phone shows it (no year, no time zone); `help`
    *  is the sentences shown when the chip is clicked. Pure (no DOM, no clock). */
@@ -1562,6 +1668,10 @@
     setStar: setStar,
     starWords: starWords,
     mayStar: mayStar,
+    personStarHTML: personStarHTML,
+    setPersonStar: setPersonStar,
+    mayStarPerson: mayStarPerson,
+    personStarWords: personStarWords,
     greeting: greeting,
     plural: plural,
     fmtCount: fmtCount,
@@ -1592,6 +1702,13 @@
     CONTACT_DELETED_KEY: CONTACT_DELETED_KEY,
     mayDeleteContact: mayDeleteContact,
     confirmDeleteContact: confirmDeleteContact,
+    deleteContact: deleteContact,
+    mayDeleteCompany: mayDeleteCompany,
+    andList: andList,
+    companyDeleteWords: companyDeleteWords,
+    confirmDeleteCompany: confirmDeleteCompany,
+    companyPeople: companyPeople,
+    deleteCompany: deleteCompany,
     menu: menu,
     safeHref: safeHref,
     pageHref: pageHref,

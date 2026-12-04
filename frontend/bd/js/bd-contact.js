@@ -42,6 +42,13 @@
  *   - BD's phone name bar was its own top bar and is gone: the tool's top bar is the only one.
  *     Toasts are BD.toast's; every route is under /api/bd/.
  *
+ * STARRED CONTACT (#861). The person's own star sits LEFT of their name (BD.personStarHTML, the
+ * contact's `starred`, #cd-pstar): a button for whom BD.mayStarPerson allows (a BD admin, or the
+ * contact's owner: not the account's owner), a plain star for anyone else when it is on. Pressing it
+ * makes them their company's one to reach first (PUT /api/bd/contacts/{id}/star; one per company, so it
+ * moves from whoever had it, and the toast says so) or takes it off (DELETE), re-reads the page and
+ * keeps focus on the star. PUT | DELETE /api/bd/contacts/{id}/star.
+ *
  * STARRED ACCOUNT (#860). The company in the header line carries its star (BD.starHTML, the answer's
  * account.starred): a button for whom BD.mayStar allows (a BD admin, the account's owner, account.owner,
  * or the salesperson whose star is on it, account.starred_by), a plain star for anyone else when it is
@@ -238,6 +245,27 @@
     });
   }
 
+  /** May the signed-in person star or unstar this contact (#861)? The route's own rule
+   *  (BD.mayStarPerson: a BD admin, or the contact's owner). */
+  function mayStarPerson() {
+    return !!S.c && BD.mayStarPerson(S.can, S.me && S.me.user, S.c.owner);
+  }
+
+  function starPerson(btn) {
+    var c = S.c;
+    if (!c) return;
+    var on = !c.starred;
+    setBusy(btn, true);
+    BD.setPersonStar(c.id, on).then(function (r) {
+      var words = BD.personStarWords(c.name, c.company && c.company.name, !!r.starred, r.moved_from);
+      var said = function () { focusOn("#cd-pstar", "#cd-title"); BD.toast(words, { kind: "ok" }); BD.announce(words); };
+      return reload().then(said, said);
+    }, function (e) {
+      setBusy(btn, false);
+      fail(e);
+    });
+  }
+
   /** The Log menu's items, filtered by role (the plan's role matrix). */
   function logItems() {
     var out = [];
@@ -275,7 +303,8 @@
     }
     return '<header class="cd-head">' +
       '<div class="cd-who">' + BD.avatarHTML(c.name, "xl") +
-      '<div class="cd-id"><div class="cd-name-row"><h1 class="page-title cd-name" id="cd-title" tabindex="-1">' + esc(c.name) + "</h1>" +
+      '<div class="cd-id"><div class="cd-name-row">' + BD.personStarHTML(c, mayStarPerson(), c.company && c.company.name, "cd-pstar") +
+      '<h1 class="page-title cd-name" id="cd-title" tabindex="-1">' + esc(c.name) + "</h1>" +
       pillsHtml(c) + "</div>" +
       '<p class="cd-sub">' + subHtml(c) + "</p>" +
       '<p class="cd-conn" id="cd-conn">' + esc(BD.connWords(c.last_connection_at)) + "</p>" + score + "</div></div>" +
@@ -1134,8 +1163,7 @@
           BD.store.set(BD.CONTACT_DELETED_KEY, c.name, { session: true });
           window.location.assign(BD.pageHref("/bd/contacts.html?company=", c.company && c.company.id));
         };
-        return Api.del(Api.path("contacts", S.id)).then(away, function (e) {
-          if (e && e.status === 404) { away(); return; }       // already gone
+        return BD.deleteContact(S.id).then(away, function (e) {   // a 404 (deleted already) resolves too
           setBusy(btn, false);
           fail(e);
         });
@@ -1533,6 +1561,7 @@
         break;
       case "log-menu": openLogMenu(btn); break;
       case "star": starAccount(btn); break;
+      case "star-person": starPerson(btn); break;
       case "mail-out": S.asking = "email"; redrawAsk(); break;
       case "sms-out": S.asking = "sms"; redrawAsk(); break;
       case "log-sent": logSent(btn); break;

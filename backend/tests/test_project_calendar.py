@@ -211,6 +211,17 @@ def test_the_response_has_every_contract_field(client, source):
     ("Example Annex 1st Mob (5) (Kim)",
      dict(name="Example Annex", job_number=None, crew_size=5, mobilization=1, foreman="Kim",
           is_punch=False, prevailing_wage=False, night_work=False)),
+    # A Job number followed by a dash or a full stop, not a comma (#903).
+    ("25.155 - Example County HS (3) (Lee)",
+     dict(name="Example County HS", job_number="25.155", crew_size=3, foreman="Lee")),
+    ("26.168. Example Plasma - Phase 3 (2)",
+     dict(name="Example Plasma - Phase 3", job_number="26.168", crew_size=2)),
+    ("G26.170 – Example Flats (4)",
+     dict(name="Example Flats", job_number="G26.170", crew_size=4)),
+    ("26.5 Example Yard (2)", dict(name="26.5 Example Yard", job_number=None)),
+    # "1 Mob", without the "st" (#903).
+    ("Example Bottling Repairs - 1 Mob (3)",
+     dict(name="Example Bottling Repairs", job_number=None, crew_size=3, mobilization=1)),
     ("Example Depot 3rd Mob (2)",
      dict(name="Example Depot", job_number=None, crew_size=2, mobilization=3, foreman=None,
           is_punch=False, prevailing_wage=False, night_work=False)),

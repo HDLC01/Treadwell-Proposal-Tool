@@ -537,30 +537,27 @@ def test_the_raken_side_says_why_it_has_no_numbers():
 
 
 def test_the_footer_and_the_empty_list_word_the_servers_numbers():
-    """Planned hours' and Projected total hours' "x 8 hours a day" (the admin's Hours a day,
-    #878; both ends the same here, the range is test_pva_hours_range_js.py) and the window's
-    "14 days" come from the response, so changing either on the server can never leave the page's
-    wording wrong."""
-    got = run('const d = {so_far_through:"2026-11-17", hours_a_day:{low:8, high:8},'
-              ' window_days:14};'
-              'const e = {so_far_through:"2026-11-17", hours_a_day:{low:10, high:10},'
-              ' window_days:21};'
+    """Planned hours' and Projected total hours' "x 8" (the admin's hours a day, #878) and the
+    window's "14 days" come from the response, so changing either on the server can never leave
+    the page's wording wrong."""
+    got = run('const d = {so_far_through:"2026-11-17", hours_per_workday:8, window_days:14};'
+              'const e = {so_far_through:"2026-11-17", hours_per_workday:10, window_days:21};'
               'out([P.pvaFootText(d), P.pvaEmptyText(d), P.pvaFootText(e), P.pvaEmptyText(e),'
               ' P.pvaFootText({}), P.pvaEmptyText(null)])')
     assert got == [
         "Counts so far run through yesterday, Tue, Nov 17, 2026. Planned hours = Workdays so far"
-        " × Crew size × 8 hours a day. Projected total hours = Actual hours + Workdays from"
-        " today × Crew size × 8 hours a day. Days clocked in, On site and Actual hours"
+        " × Crew size × 8. Projected total hours = Actual hours + Workdays after Raken's last"
+        " read × Crew size × 8. Days clocked in, On site and Actual hours"
         " come from Raken time cards; Budgeted hours from each job's estimate, in the tool or in Dropbox.",
         "No jobs are running, finished in the last 14 days, or starting in the next 14 days.",
         "Counts so far run through yesterday, Tue, Nov 17, 2026. Planned hours = Workdays so far"
-        " × Crew size × 10 hours a day. Projected total hours = Actual hours + Workdays from"
-        " today × Crew size × 10 hours a day. Days clocked in, On site and Actual hours"
+        " × Crew size × 10. Projected total hours = Actual hours + Workdays after Raken's last"
+        " read × Crew size × 10. Days clocked in, On site and Actual hours"
         " come from Raken time cards; Budgeted hours from each job's estimate, in the tool or in Dropbox.",
         "No jobs are running, finished in the last 21 days, or starting in the next 21 days.",
-        "Planned hours = Workdays so far × Crew size × the Hours a day."
-        " Projected total hours = Actual hours + Workdays from today × Crew size × the Hours"
-        " a day. Days clocked in, On site and Actual hours"
+        "Planned hours = Workdays so far × Crew size × the hours in a workday."
+        " Projected total hours = Actual hours + Workdays after Raken's last read × Crew size"
+        " × the hours in a workday. Days clocked in, On site and Actual hours"
         " come from Raken time cards; Budgeted hours from each job's estimate, in the tool or in Dropbox.",
         "No jobs are running, finished lately, or starting soon.",
     ]
@@ -595,7 +592,6 @@ def test_the_page_and_the_server_name_the_same_raken_states_and_statuses():
     assert got[0]["linked"] == ra.STATE_LINKED and got[0]["not_linked"] == ra.STATE_NOT_LINKED
     assert got[1]["behind"] == ra.STATUS_BEHIND and got[1]["not_linked"] == ra.STATUS_NOT_LINKED
     assert got[1]["over_budget"] == ra.STATUS_OVER_BUDGET and got[1]["on_plan"] == ra.STATUS_ON_PLAN
-    assert got[1]["might_go_over"] == ra.STATUS_MIGHT_GO_OVER
 
 
 def test_the_page_and_the_server_name_the_same_not_linked_reasons():
@@ -907,9 +903,8 @@ def test_the_budget_pair_reads_projected_total_against_budgeted_with_over_under(
               'out([b(), b({projected_total_hours:1050.4, over_under:149.6}),'
               ' b({}, {state:"found", how:"name", budgeted_hours:180})])')
     assert got[0] == {"shown": True, "projection": True, "projected": "1,330",
-                      "budgeted": "1,200", "over_under": "−130 h", "over": True, "might": False,
-                      "note": "", "change": False,
-                      "bar": {"fill": 100, "tick": 90.2, "over": True}}
+                      "budgeted": "1,200", "over_under": "−130 h", "over": True, "note": "",
+                      "change": False, "quiet": False, "bar": {"fill": 100, "tick": 90.2, "over": True}}
     assert got[1]["projected"] == "1,050" and got[1]["over_under"] == "+150 h"
     assert got[1]["over"] is False
     assert got[2]["budgeted"] == "180" and got[2]["note"] == "Matched by name"
@@ -944,8 +939,8 @@ def test_a_linked_job_with_no_budgeted_hours_still_shows_its_projection():
               'out([c({state:"none", reason:"no_estimate"}), c({state:"not_read"},'
               ' {budget:"not_read"})])')
     assert got[0] == {"shown": False, "projection": False, "projected": "64", "budgeted": dash,
-                      "over_under": dash, "over": False, "might": False,
-                      "note": "No estimate found", "change": False, "bar": None}
+                      "over_under": dash, "over": False, "note": "No estimate found",
+                      "change": False, "quiet": True, "bar": None}
     assert got[1]["projected"] == "64" and got[1]["note"] == "Budget not read"
 
 
@@ -958,16 +953,18 @@ def test_no_budgeted_hours_shows_dashes_and_says_why():
               ' c({state:"none", reason:"no_man_hours"}), c({state:"suggested",'
               '   suggestion:{id:"d-1", name:"Example Clinic Annex", man_hours:90}}),'
               ' c({state:"not_read"}), c(null), c({state:"found", budgeted_hours:null}),'
-              ' P.budgetCells(null)])')
+              ' P.budgetCells(null), c({state:"none", reason:"no_estimate", looking:true})])')
     empty = {"shown": False, "projection": False, "projected": dash, "budgeted": dash,
-             "over_under": dash, "over": False, "might": False, "change": False, "bar": None}
-    assert got[0] == dict(empty, note="No estimate found")
+             "over_under": dash, "over": False, "change": False, "quiet": False, "bar": None}
+    # quiet: the list says nothing under Projected when no estimate was found (Hanz, 2026-12-04).
+    assert got[0] == dict(empty, note="No estimate found", quiet=True)
     assert got[1] == dict(empty, note="Estimate has no man-hours")
     assert got[2] == dict(empty, note="Estimate to confirm"), "a suggestion is no budget yet"
     assert got[3] == dict(empty, note="Budget not read")
     assert got[4] == dict(empty, note="Budget not read"), "a row with no budget at all"
     assert got[5]["shown"] is False
     assert got[6] == dict(empty, note="Budget not read")
+    assert got[7] == dict(empty, note="Looking in Dropbox…"),         "while Dropbox is read (#903), never \"No estimate found\""
 
 
 def test_the_page_and_the_server_name_the_same_budget_states():
@@ -1053,13 +1050,13 @@ def test_the_estimate_box_asks_an_admin_to_confirm_a_suggestion_or_pick_one():
     assert got[4]["actions"] == []
 
 
-def test_the_status_chips_are_on_plan_behind_over_budget_might_go_over_and_not_linked():
-    """Statuses are flags: a job Behind and Over budget (or Might go over) shows both chips."""
+def test_the_status_chips_are_on_plan_behind_over_budget_and_not_linked():
+    """Statuses are flags: a job Behind and Over budget shows both chips."""
     got = run(PROJECTS + 'const c = (s) => P.statusChips(pr({statuses:s})).map(x => x.label);'
               'out([c(["on_plan"]), c(["behind"]), c(["over_budget"]), c(["over_budget", "behind"]),'
-              ' c(["not_linked"]), c([]), c(["made-up"]), c(["might_go_over", "behind"])])')
+              ' c(["not_linked"]), c([]), c(["made-up"])])')
     assert got == [["On plan"], ["Behind"], ["Over budget"], ["Behind", "Over budget"],
-                   ["Not linked"], [], [], ["Behind", "Might go over"]]
+                   ["Not linked"], [], []]
 
 
 def test_the_page_and_the_server_name_the_same_budget_states():
@@ -1478,9 +1475,9 @@ const data = (o) => ({summary: Object.assign({}, SUM, o)});
 """
 
 
-def test_the_five_count_tiles_say_on_plan_behind_over_budget_might_go_over_and_not_linked():
-    """The counts are the server's, in that order; a job Behind and Over budget counted under both
-    is why they can add up to more than the jobs. The pressed tile is the one filtering the list."""
+def test_the_four_count_tiles_say_on_plan_behind_over_budget_and_not_linked_in_that_order():
+    """The counts are the server's; a job Behind and Over budget counted under both is why they
+    can add up to more than the jobs. The pressed tile is the one filtering the list."""
     got = run(PROJECTS + SUMMARY + 'out([P.countTiles(data({}), "behind"),'
               ' P.countTiles(data({counts: {behind: "x", on_plan: -1}}), "").map(t => t.count),'
               ' P.countTiles({summary: null}, ""), P.countTiles(null, "")])')
@@ -1492,11 +1489,9 @@ def test_the_five_count_tiles_say_on_plan_behind_over_budget_might_go_over_and_n
          "help": "count_behind"},
         {"id": "over_budget", "label": "Over budget", "count": 1, "pressed": False,
          "disabled": False, "help": "count_over_budget"},
-        {"id": "might_go_over", "label": "Might go over", "count": 0, "pressed": False,
-         "disabled": False, "help": "count_might_go_over"},
         {"id": "not_linked", "label": "Not linked", "count": 1, "pressed": False,
          "disabled": False, "help": "count_not_linked"}]
-    assert got[1] == [0, 0, 0, 0, 0], "an odd count reads as none"
+    assert got[1] == [0, 0, 0, 0], "an odd count reads as none"
     assert got[2] == [] and got[3] == [], "no strip without the server's summary"
 
 
@@ -1509,14 +1504,12 @@ def test_with_raken_not_read_the_counts_are_unknown_and_cannot_be_pressed():
     assert got[0] == [{"id": i, "label": l, "count": None, "pressed": False, "disabled": True,
                        "help": "count_" + i}
                       for i, l in (("on_plan", "On plan"), ("behind", "Behind"),
-                                   ("over_budget", "Over budget"),
-                                   ("might_go_over", "Might go over"),
-                                   ("not_linked", "Not linked"))]
+                                   ("over_budget", "Over budget"), ("not_linked", "Not linked"))]
     assert got[1:] == ["", "behind", ""]
 
 
-def test_only_the_five_counts_filter_the_list():
-    """A status that is not one of the five counts filters nothing (the server's status_filter is
+def test_only_the_four_counts_filter_the_list():
+    """A status that is not one of the four counts filters nothing (the server's status_filter is
     the same rule, so the Excel download and the screen agree)."""
     got = run(PROJECTS + SUMMARY + 'const d = data({});'
               'out(["behind", "made_up", "BEHIND", "", null, "toString"]'
@@ -1583,10 +1576,10 @@ def test_the_budget_totals_say_how_many_jobs_they_cover():
               ' linked_jobs: 0}, {raken_read: false, last_week: null}), P.budgetTile(null),'
               ' bt({}, {last_week: {raken: "not_read"}})])')
     assert got[0] == {"budgeted": "1,200", "projected": "1,330", "over_under": "−130 h",
-                      "over": True, "might": False, "note": "2 of 4 linked jobs have Budgeted hours"}
+                      "over": True, "note": "2 of 4 linked jobs have Budgeted hours"}
     assert got[1]["over_under"] == "+12 h" and got[1]["over"] is False
     assert got[2] == {"budgeted": "—", "projected": "—", "over_under": "—",
-                      "over": False, "might": False, "note": "No linked job has Budgeted hours."}
+                      "over": False, "note": "No linked job has Budgeted hours."}
     assert got[3]["note"] == "1 of 1 linked job has Budgeted hours"
     assert got[4]["note"] == "Raken has not been read."
     assert got[5] is None

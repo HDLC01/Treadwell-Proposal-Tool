@@ -1,5 +1,6 @@
 """Contacts: GET/POST /api/bd/contacts, GET /api/bd/contacts/duplicates, GET/PATCH/DELETE /api/bd/contacts/{id},
-POST /api/bd/contacts/{id}/confirm and POST /api/bd/contacts/{id}/archive (merge stays in pending.py).
+POST /api/bd/contacts/{id}/confirm, POST /api/bd/contacts/{id}/archive and PUT/DELETE
+/api/bd/contacts/{id}/star (merge stays in pending.py).
 
 BD's contacts routes, moved under /api/bd/ with the same checks, answers and words. #807 brought one
 contact (get, patch, confirm) for This Week; #808 brings the rest with the contact page and Add
@@ -21,6 +22,18 @@ Who:
     confirm  salesperson, assistant, admin
     DELETE   the salesperson who owns the contact, and the admins (#853, auth.may_delete_contact;
              the erase is contacts_service.erase_contact)
+    star     salesperson (only on a contact they own) and the admins (#861)
+
+THE STARRED CONTACT (#861, GLOSSARY.md "Starred contact"): the one person at a company to reach first.
+Whenever the company is on This Week its row leads with them, at once (GET /api/bd/week orders a row's
+people by weekly.lead_first), and the Friday build gives the company's task to them (bd/weekly.py). It
+puts no company on any list. Stored as companies.starred_contact_id (migration 014): one per company by
+the table's shape, so starring someone else there moves the star in the same update. The contact's
+owner or a BD admin stars and unstars; any other salesperson is 403 and the assistant and the manager
+403 at the door (the same door as a Starred account's, can.star_account). Starring the starred person again, or taking a star off someone without one, changes
+nothing and logs nothing. One event, "contact_starred" {"company_id", "moved_from": the contact id the
+star moved from, or null} / "contact_unstarred" {"company_id"}, by the caller, on the contact. The
+answer: {"ok", "contact": {id, name}, "company": CompanyRef, "starred", "moved_from": {id, name} or null}.
 """
 from __future__ import annotations
 
@@ -33,8 +46,8 @@ from .. import (appsettings, auth, bizdate, company_facts, db, errors, interacti
 from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_DELETED_KIND, CONTACT_NOT_FOUND,
                                 DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, account_owner, as_int,
                                 check_date, check_tags, check_text, company_spec_ok, create_contact,
-                                default_frequency, erase_contact, find_duplicates, resolve_company, star_holders,
-                                tags, too_long, user_exists)
+                                default_frequency, erase_contact, find_duplicates, lock_companies, resolve_company,
+                                star_holders, tags, too_long, user_exists)
 from ..events import log_event
 from ..normalize import normalize_company
 from ..phone import digits as phone_digits
@@ -238,6 +251,71 @@ def get_contact(id: str, user: dict = Depends(auth.current_user)):
                 "missed_call": _missed_call(conn, row), "account": _account(conn, row["company_id"])}
 
 
+# ── the Starred contact (#861) ───────────────────────────────────────────────────────────────
+STAR_ROLES = ("salesperson",)          # and admins; a salesperson only on a contact they own
+NOT_YOUR_STAR = "Only the contact's owner or a BD admin can star them."
+MOVED_COMPANY = "This person just moved to another company. Try again."
+CONTACT_STARRED, CONTACT_UNSTARRED = "contact_starred", "contact_unstarred"
+
+
+def _star_person(conn, cid) -> dict:
+    """The contact to star or unstar (every contact is at a company), its company locked
+    (lock_companies, the order a merge takes): 404 unknown, 409 when they moved company meanwhile.
+    {id, name, owner_id, company_id, company}: `company` the locked companies row."""
+    row = conn.execute("select id, name, owner_id, company_id from contacts where id = %s", (cid,)).fetchone()
+    if row is None:
+        raise errors.not_found(CONTACT_NOT_FOUND)
+    person = dict(row, company=lock_companies(conn, [row["company_id"]])[row["company_id"]])
+    now = conn.execute("select company_id from contacts where id = %s", (cid,)).fetchone()
+    if now is None:
+        raise errors.not_found(CONTACT_NOT_FOUND)
+    if now["company_id"] != row["company_id"]:
+        raise errors.conflict(MOVED_COMPANY)
+    return person
+
+
+def _star_answer(person, starred: bool, moved_from=None) -> dict:
+    co = person["company"]
+    return {"ok": True, "contact": {"id": person["id"], "name": person["name"]},
+            "company": serialize.company_ref(co["id"], co["name"]), "starred": starred,
+            "moved_from": {"id": moved_from["id"], "name": moved_from["name"]} if moved_from else None}
+
+
+def _may_star(me, person) -> None:
+    if not auth.is_admin(me) and person["owner_id"] != me["id"]:
+        raise errors.forbidden(NOT_YOUR_STAR)
+
+
+@router.put("/api/bd/contacts/{id}/star")
+def star_contact(id: str, me: dict = Depends(auth.require_role(*STAR_ROLES))):
+    cid = paging.path_id(id, CONTACT_NOT_FOUND)
+    with db.connect() as conn:
+        person = _star_person(conn, cid)
+        co = person["company"]
+        _may_star(me, person)
+        if co["starred_contact_id"] == cid:
+            return _star_answer(person, True)
+        before = conn.execute("select id, name from contacts where id = %s and company_id = %s",
+                              (co["starred_contact_id"], co["id"])).fetchone() if co["starred_contact_id"] else None
+        conn.execute("update companies set starred_contact_id = %s where id = %s", (cid, co["id"]))
+        log_event(conn, CONTACT_STARRED, actor=me, contact_id=cid,
+                  data={"company_id": co["id"], "moved_from": before["id"] if before else None})
+        return _star_answer(person, True, before)
+
+
+@router.delete("/api/bd/contacts/{id}/star")
+def unstar_contact(id: str, me: dict = Depends(auth.require_role(*STAR_ROLES))):
+    cid = paging.path_id(id, CONTACT_NOT_FOUND)
+    with db.connect() as conn:
+        person = _star_person(conn, cid)
+        _may_star(me, person)
+        co = person["company"]
+        if co["starred_contact_id"] == cid:
+            conn.execute("update companies set starred_contact_id = null where id = %s", (co["id"],))
+            log_event(conn, CONTACT_UNSTARRED, actor=me, contact_id=cid, data={"company_id": co["id"]})
+        return _star_answer(person, False)
+
+
 EDITABLE = ("name", "title", "email", "phone", "city", "industry", "lead_source", "stage", "category",
             "account_type", "frequency_per_year", "importance", "next_step", "next_step_date",
             "promised_date", "tags", "notes")
@@ -274,14 +352,6 @@ def _validate_cadence(body: dict, row, fields: dict) -> None:
     elif day is not None and bizdate.parse_date(day) < bizdate.today_central():
         # Also catches a stale stored day kept by a PATCH that sets only the word.
         fields["cadence_override_until"] = PICK_FUTURE_DAY
-
-
-def _day_words(d, year: bool = False) -> str:
-    """A date for an event line, no zero padding: "Sat, Jan 31", or with `year` "Nov 4, 2026" (the
-    delete's audit line, which outlives the year, so it names the year instead of the weekday)."""
-    d = bizdate.parse_date(d)
-    month_day = d.strftime("%b ") + str(d.day)
-    return month_day + d.strftime(", %Y") if year else d.strftime("%a, ") + month_day
 
 
 def _validate_patch(body: dict, user: dict, row=None) -> dict:
@@ -385,7 +455,7 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
                     detail = "Back to the BD cadence, " + CADENCE_PHRASE.get(global_word, "every quarter")
                 else:
                     was = CADENCE_PHRASE.get(row.get("cadence") or global_word, "every quarter")
-                    detail = "%s to %s until %s" % (was[0].upper() + was[1:], CADENCE_PHRASE[word], _day_words(day))
+                    detail = "%s to %s until %s" % (was[0].upper() + was[1:], CADENCE_PHRASE[word], bizdate.day_words(day))
                 log_event(conn, "frequency_changed", actor=user, contact_id=cid, detail=detail,
                           data={"from": {"cadence_override": old[0], "cadence_override_until": bizdate.iso_date(old[1])},
                                 "to": {"cadence_override": word, "cadence_override_until": bizdate.iso_date(day)}})
@@ -558,7 +628,7 @@ def delete_contact(id: str, user: dict = Depends(auth.require_role("salesperson"
         unused_intent_ids = erase_contact(conn, cid)
         log_event(conn, CONTACT_DELETED_KIND, actor=user, contact_id=None,
                   detail="%s deleted %s (%s) on %s" % (user.get("name") or "Someone", row["name"],
-                                                       row["company_name"], _day_words(today, year=True)),
+                                                       row["company_name"], bizdate.day_words(today, year=True)),
                   data={"contact_id": cid, "company_id": row["company_id"], "call_intents": unused_intent_ids})
     # Their Record a Call audio (#884) goes too, once the erase has committed.
     recordings.remove(audio)

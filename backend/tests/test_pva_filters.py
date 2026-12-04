@@ -349,7 +349,6 @@ def test_the_filter_options_for_the_page():
               ' a.foremen.length, P.filterOptions(null)])')
     assert got[0] == [{"value": "on_plan", "label": "On plan"}, {"value": "behind", "label": "Behind"},
                       {"value": "over_budget", "label": "Over budget"},
-                      {"value": "might_go_over", "label": "Might go over"},
                       {"value": "not_linked", "label": "Not linked"}]
     assert got[1:5] == [True, False, 4, 4]
     assert got[5] == {"work_types": [{"value": "Work type unknown", "label": "Work type unknown"}],
@@ -397,8 +396,7 @@ def test_the_filters_render_as_labelled_selects_with_all_first():
     assert got["fm_options"] == [["", "All"], ["Lee", "Lee"], ["Pat", "Pat"], ["Sam", "Sam"],
                                  ["(none)", "No foreman"]]
     assert got["st_options"] == [["", "All"], ["on_plan", "On plan"], ["behind", "Behind"],
-                                 ["over_budget", "Over budget"], ["might_go_over", "Might go over"],
-                                 ["not_linked", "Not linked"]]
+                                 ["over_budget", "Over budget"], ["not_linked", "Not linked"]]
     assert got["st_disabled"] is False
     html = PAGE.read_text(encoding="utf-8")
     for sid, label in (("pva-wt", "Work type"), ("pva-fm", "Foreman"), ("pva-st", "Status"),

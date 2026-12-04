@@ -48,6 +48,15 @@ def row(name, job_number=None, key=None):
     ("Example Clinic Ph. 3", "example clinic"),
     ("Phaser Labs", "phaser labs"),
     ("Example Pharmacy", "example pharmacy"),
+    # The calendar's habits (#903): the ordinal before "Phase" or "Mob", and the Work type's word.
+    ("Example Chapel Restroom - 1 Phase", "example chapel restroom"),
+    ("Example Grill - 1st Phase", "example grill"),
+    ("Example Grill - 2nd Phase", "example grill"),
+    ("Example Bottling Repairs - 1 Mob", "example bottling repairs"),
+    ("Example Bottling Repairs 3rd Mob", "example bottling repairs"),
+    ("Example Grill Polish - 1 Phase", "example grill"),
+    ("Example Epoxy Floors (Gyp)", "example floors"),
+    ("Mobile Example Depot", "mobile example depot"),
     ("", ""),
     (None, ""),
 ])
@@ -148,6 +157,32 @@ def test_names_alike_but_naming_another_job_are_only_a_suggestion(job_name, esti
     b = pb.find(row(job_name, "26.501"), [est("d-1", estimate_name, "", 500)], {})
     assert b["state"] == "suggested" and b["budgeted_hours"] is None
     assert b["suggestion"]["id"] == "d-1"
+
+
+@pytest.mark.parametrize("job_name, work_type, estimate_name", [
+    ("Example Grill Epoxy", "Epoxy", "Example Grill Polish"),
+    ("Example Grill", "Epoxy", "Example Grill Polish"),
+    ("Example Grill - 1 Phase", "Gyp", "Example Grill Epoxy"),
+], ids=["names-say-two-work-types", "estimate-says-another-work-type", "gyp-job"])
+def test_a_name_naming_another_work_type_is_only_a_suggestion(job_name, work_type, estimate_name):
+    """clean_name drops the Work types' words (#903), so "Example Grill Polish" cleans to the Epoxy
+    job's name: it is another job of that name, and only a suggestion, never a budget by itself."""
+    r = dict(row(job_name, "26.501"), work_type=work_type)
+    b = pb.find(r, [est("d-1", estimate_name, "", 500)], {})
+    assert b["state"] == "suggested" and b["budgeted_hours"] is None
+    assert b["suggestion"]["id"] == "d-1"
+
+
+@pytest.mark.parametrize("job_name, work_type, estimate_name", [
+    ("Example Grill - Polish 1 Phase", "Polish", "Example Grill"),
+    ("Example Grill", "Polish", "Example Grill Polish"),
+    ("Example Grill Polish", None, "Example Grill Polished"),
+    ("Example Grill", None, "Example Grill Epoxy"),
+], ids=["job-says-its-type", "estimate-says-the-jobs-type", "same-word", "type-unknown"])
+def test_a_name_naming_the_jobs_own_work_type_still_links(job_name, work_type, estimate_name):
+    r = dict(row(job_name, "26.501"), work_type=work_type)
+    b = pb.find(r, [est("d-1", estimate_name, "", 500)], {})
+    assert (b["state"], b["how"], b["budgeted_hours"]) == ("found", "name", 500)
 
 
 @pytest.mark.parametrize("job_name, estimate_name", [
