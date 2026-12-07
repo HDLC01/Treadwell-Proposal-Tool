@@ -79,6 +79,12 @@ class FakeRaken:
         self.insights = {}
         self.insight_calls = []         # (project uuid, the full query) of every call
         self.insight_fail = set()       # project uuids whose insights answer 500
+        # GET /projects/{uuid}: every project in `projects` plus these, which the /projects
+        # listing leaves out (as Raken's does for some ACTIVE projects, 2026-12-04).
+        self.unlisted = []
+        self.get_calls = []             # the uuid of every GET /projects/{uuid}
+        self.get_fail = {}              # project uuid -> the status its GET answers instead
+        self.get_body = {}              # project uuid -> the 200 body its GET answers instead
 
     def handle(self, request):
         with self.lock:
@@ -161,6 +167,17 @@ class FakeRaken:
             if uuid in self.insight_fail:
                 return httpx.Response(500, json={"message": "made-up insights failure"})
             return self._page(self.insights.get(uuid, []), url)
+        if len(parts) == 4 and parts[:3] == ["", "api", "projects"]:
+            uuid = parts[3]
+            self.get_calls.append(uuid)
+            if uuid in self.get_fail:
+                return httpx.Response(self.get_fail[uuid], json={"message": "made-up failure"})
+            if uuid in self.get_body:
+                return httpx.Response(200, json=self.get_body[uuid])
+            for p in self.projects + self.unlisted:
+                if p["uuid"] == uuid:
+                    return httpx.Response(200, json=p)
+            return httpx.Response(404, json={"message": "made-up: no such project"})
         return httpx.Response(404, json={"message": "not in the fake"})
 
     def windows(self):
@@ -862,3 +879,245 @@ def test_inactive_raken_projects_are_asked_for_too(client, google, fake):
     refresh(client)
     assert fake.project_params
     assert all(sorted(s) == ["ACTIVE", "INACTIVE"] for s in fake.project_params)
+
+
+# ── projects the /projects listing leaves out (2026-12-04) ────────────────────
+# Raken's /projects listing leaves out some ACTIVE projects that GET /projects/{uuid} answers and
+# whose time cards are read. Each such uuid is asked for by itself, one call at a time, inside the
+# read's call budget; what it names is kept with the read, so the next read does not ask again.
+U1 = "0a0a0a0a-1111-4111-8111-000000000001"
+U2 = "0a0a0a0a-1111-4111-8111-000000000002"
+U3 = "0a0a0a0a-1111-4111-8111-000000000003"
+U4 = "0a0a0a0a-1111-4111-8111-000000000004"
+
+
+def test_a_time_card_on_a_project_the_listing_leaves_out_links_by_its_number(
+        client, google, fake):
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.999", "Example Elsewhere")]
+    fake.unlisted = [project(U1, "26.501", "Example Clinic")]
+    fake.cards = [card(U1, "2026-11-16", "w-1", 8), card(U1, "2026-11-17", "w-2", 6)]
+    body = refresh(client)
+    r = by_key(body)["job:26.501"]["raken"]
+    assert r["state"] == "linked", "named by GET /projects/{uuid}, it links like any other"
+    assert [x["uuid"] for x in r["projects"]] == [U1]
+    assert r["actual_hours"] == 14 and r["days_clocked"] == 2
+    assert body["raken_only"] == [], "no longer listed as In Raken, not on the calendar"
+    assert fake.get_calls == [U1]
+    assert fake.max_in_flight == 1
+
+
+def test_a_named_project_with_no_calendar_job_shows_its_name_and_number(client, google, fake):
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.501", "Example Clinic")]
+    fake.unlisted = [project(U2, "G26.777", "Example Gym")]
+    fake.cards = [card(U2, "2026-11-16", "w-1", 5)]
+    only = refresh(client)["raken_only"]
+    assert [(x["uuid"], x["name"], x["number"], x["actual_hours"]) for x in only] == [
+        (U2, "Example Gym", "G26.777", 5)]
+
+
+def test_a_project_raken_cannot_answer_for_stays_unnamed_and_the_rest_are_still_asked(
+        client, google, fake, caplog):
+    caplog.set_level("DEBUG")
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.501", "Example Clinic")]
+    fake.unlisted = [project(U3, "26.703", "Example Hidden Shop"),
+                     project(U4, "26.704", "Example Kiosk")]
+    fake.get_fail = {U3: 500}
+    fake.cards = [card(U1, "2026-11-16", "w-1", 2),       # not found at all: 404
+                  card(U3, "2026-11-16", "w-1", 3),       # an error
+                  card(U4, "2026-11-16", "w-1", 4),
+                  card("made-up/../timeCards", "2026-11-16", "w-1", 1)]   # never put in a path
+    body = refresh(client)
+    assert body["raken"]["state"] == "connected" and body["raken"]["stale"] is False
+    assert body["raken"]["message"] is None, "a project that cannot be named never fails the read"
+    only = {x["uuid"]: x for x in body["raken_only"]}
+    assert (only[U1]["name"], only[U1]["number"]) == (None, None)
+    assert (only[U3]["name"], only[U3]["number"]) == (None, None)
+    assert (only[U4]["name"], only[U4]["number"]) == ("Example Kiosk", "26.704")
+    assert fake.get_calls == [U1, U3, U4], "one each, in order, the odd id never asked"
+    # The tool's own lines (httpx logs each request address itself, as for every httpx call).
+    ours = " | ".join(r.getMessage() for r in caplog.records if r.name.startswith("treadwell"))
+    assert "3 projects the listing left out: 3 asked for, 2 unnamed" in ours
+    assert U3 not in ours and "Hidden Shop" not in ours and "26.703" not in ours
+
+
+def test_a_rate_limited_lookup_stops_the_lookups_and_keeps_the_read(client, google, fake):
+    """Raken's rule: stop on a 429. The time cards already read are kept; the rest stay unnamed."""
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.501", "Example Clinic")]
+    fake.unlisted = [project(U1, "26.701", "Example One"), project(U2, "26.702", "Example Two")]
+    fake.get_fail = {U1: 429}
+    fake.cards = [card("r-1", "2026-11-16", "w-1", 8),
+                  card(U1, "2026-11-16", "w-1", 1), card(U2, "2026-11-16", "w-1", 2)]
+    body = refresh(client)
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+    assert body["raken"]["stale"] is False
+    assert fake.get_calls == [U1] * (1 + len(raken.BACKOFF_S)), "raken.get's own retries, then stop"
+    assert {x["uuid"]: x["name"] for x in body["raken_only"]} == {U1: None, U2: None}
+
+
+def test_lookups_count_against_the_call_cap_and_never_pass_it(client, google, fake, monkeypatch):
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.501", "Example Clinic")]
+    fake.unlisted = [project(U1, "26.701", "Example One"), project(U2, "26.702", "Example Two")]
+    fake.cards = [card(U1, "2026-11-16", "w-1", 1), card(U2, "2026-11-16", "w-1", 2)]
+    # One /projects page and one /timeCards piece of one page: room for one lookup.
+    monkeypatch.setattr(raken_actuals, "CALL_CAP", 3)
+    body = refresh(client)
+    assert fake.project_calls + len(fake.card_calls) == 2
+    assert fake.get_calls == [U1], "the cap counts the lookups"
+    assert body["raken"]["stale"] is False, "a used-up budget leaves names out, not the read"
+    assert {x["uuid"]: x["name"] for x in body["raken_only"]} == {U1: "Example One", U2: None}
+
+
+def test_a_named_project_is_not_asked_for_again_but_a_new_one_is(
+        client, google, fake, monkeypatch):
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.999", "Example Elsewhere")]
+    fake.unlisted = [project(U1, "26.501", "Example Clinic"), project(U2, "26.702", "Example Two")]
+    fake.cards = [card(U1, "2026-11-16", "w-1", 8)]
+    refresh(client)
+    assert fake.get_calls == [U1]
+    raken_actuals.reset_for_tests()                   # a restart: the names are on the volume
+    fake.cards.append(card(U2, "2026-11-17", "w-2", 3))
+    later(monkeypatch, 24 * 60)
+    body = refresh(client)
+    assert fake.get_calls == [U1, U2], "only the new uuid is asked for"
+    assert by_key(body)["job:26.501"]["raken"]["state"] == "linked"
+    assert {x["uuid"]: x["name"] for x in body["raken_only"]} == {U2: "Example Two"}
+
+
+# ── what is kept, and for how long (review of the fix, 2026-12-05) ────────────
+def _clinic(uuid=U1, number="26.501"):
+    return project(uuid, number, "Example Clinic")
+
+
+def _linked(body):
+    return by_key(body)["job:26.501"]["raken"]["state"] == "linked"
+
+
+@pytest.mark.parametrize("answer, kept", [
+    (lambda p: {"data": p}, True),
+    (lambda p: {"project": p}, True),
+    (lambda p: {"result": p}, True),
+    (lambda p: {}, False),
+    (lambda p: {"result": {}}, False),
+    (lambda p: dict(p, uuid=U2), False),
+    (lambda p: {k: v for k, v in p.items() if k != "uuid"}, False),
+    (lambda p: dict(p, number="  "), False),
+    (lambda p: dict(p, number=None), False),
+], ids=["data", "project", "result", "empty", "empty-result", "other-uuid", "no-uuid",
+        "blank-number", "no-number"])
+def test_only_an_answer_naming_the_project_asked_for_with_a_number_is_kept(
+        answer, kept, client, google, fake, monkeypatch):
+    """An answer Raken gave that is not the project asked for, or has no number, could never link:
+    it is not kept as named, so the next read asks again instead of keeping it for good."""
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.999", "Example Elsewhere")]
+    fake.get_body = {U1: answer(_clinic())}
+    fake.cards = [card(U1, "2026-11-16", "w-1", 8)]
+    body = refresh(client)
+    assert _linked(body) is kept
+    if not kept:
+        assert {x["uuid"]: x["number"] for x in body["raken_only"]} == {U1: None}
+    later(monkeypatch, 24 * 60)
+    refresh(client)
+    assert fake.get_calls == ([U1] if kept else [U1, U1])
+
+
+def test_a_kept_name_is_asked_for_again_after_a_week_so_a_corrected_number_links(
+        client, google, fake, monkeypatch):
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.999", "Example Elsewhere")]
+    fake.unlisted = [_clinic(number="26.51")]           # a wrong number, corrected in Raken later
+    fake.cards = [card(U1, "2026-11-16", "w-1", 8)]
+    refresh(client)
+    fake.unlisted[0]["number"] = "26.501"
+    later(monkeypatch, 6 * 24 * 60)
+    body = refresh(client)
+    assert fake.get_calls == [U1], "under a week old: the kept name is used"
+    assert not _linked(body)
+    later(monkeypatch, 7 * 24 * 60)
+    body = refresh(client)
+    assert fake.get_calls == [U1, U1], "a week old: asked again"
+    assert _linked(body)
+
+
+def test_a_week_old_name_raken_cannot_answer_for_is_kept_until_it_does(
+        client, google, fake, monkeypatch):
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.999", "Example Elsewhere")]
+    fake.unlisted = [_clinic()]
+    fake.cards = [card(U1, "2026-11-16", "w-1", 8)]
+    refresh(client)
+    fake.get_fail = {U1: 500}
+    later(monkeypatch, 7 * 24 * 60)
+    assert _linked(refresh(client)), "an error is no answer: the last name stands"
+    later(monkeypatch, 8 * 24 * 60)
+    assert _linked(refresh(client))
+    assert fake.get_calls == [U1, U1, U1], "still a week old, so asked each read until it answers"
+
+
+def test_a_week_old_name_raken_now_answers_without_a_number_is_dropped(
+        client, google, fake, monkeypatch):
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.999", "Example Elsewhere")]
+    fake.unlisted = [_clinic()]
+    fake.cards = [card(U1, "2026-11-16", "w-1", 8)]
+    refresh(client)
+    fake.get_body = {U1: _clinic(number=None)}
+    later(monkeypatch, 7 * 24 * 60)
+    body = refresh(client)
+    assert not _linked(body), "Raken's answer replaces the kept name"
+    assert {x["uuid"]: x["number"] for x in body["raken_only"]} == {U1: None}
+
+
+def test_a_used_up_budget_still_keeps_the_names_already_kept(client, google, fake, monkeypatch):
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.999", "Example Elsewhere")]
+    fake.unlisted = [project(U1, "26.701", "Example One"), _clinic(U2)]
+    fake.cards = [card(U2, "2026-11-16", "w-1", 8)]
+    refresh(client)
+    assert fake.get_calls == [U2]
+    cap = raken_actuals.CALL_CAP
+    fake.cards.append(card(U1, "2026-11-16", "w-2", 3))   # sorts before U2
+    monkeypatch.setattr(raken_actuals, "CALL_CAP", 2)     # the two listings, no room to ask
+    later(monkeypatch, 24 * 60)
+    body = refresh(client)
+    assert fake.get_calls == [U2]
+    assert _linked(body) and by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+    assert {x["uuid"]: x["name"] for x in body["raken_only"]} == {U1: None}
+    later(monkeypatch, 7 * 24 * 60)                       # U2's name is a week old: due again
+    body = refresh(client)
+    assert fake.get_calls == [U2], "still no room to ask"
+    assert _linked(body), "a week-old name stands while there is no room to ask for it"
+    monkeypatch.setattr(raken_actuals, "CALL_CAP", cap)
+    later(monkeypatch, 8 * 24 * 60)
+    body = refresh(client)
+    assert fake.get_calls == [U2, U1, U2], "both asked once there is room, in uuid order"
+    assert _linked(body)
+
+
+@pytest.mark.parametrize("refusal", [raken.SignInExpired, raken.NotProvisioned,
+                                     lambda: ValueError("made-up")],
+                         ids=["sign-in-expired", "not-turned-on", "not-a-raken-error"])
+def test_a_lookup_refused_outright_stops_the_asking_and_keeps_the_read(
+        refusal, client, google, fake, monkeypatch, caplog):
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.501", "Example Clinic")]
+    fake.cards = [card("r-1", "2026-11-16", "w-1", 8),
+                  card(U1, "2026-11-16", "w-1", 1), card(U2, "2026-11-16", "w-1", 2)]
+    asked = []
+
+    def refuse(source, uuid):
+        asked.append(uuid)
+        raise refusal()
+
+    monkeypatch.setattr(raken_actuals, "_get_project", refuse)
+    body = refresh(client)
+    assert asked == [U1], "the first refusal stops the asking"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+    assert body["raken"]["stale"] is False and body["raken"]["message"] is None
+    assert {x["uuid"]: x["name"] for x in body["raken_only"]} == {U1: None, U2: None}

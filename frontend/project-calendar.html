@@ -115,16 +115,40 @@
     /* On a phone the columns cannot fit 375px, so the list scrolls sideways INSIDE its card and
        the page itself never does. */
     .pva-scroll { overflow-x:auto; overscroll-behavior-x:contain; }
+    /* THE HEADINGS STAY ON SCREEN (Hanz, 2026-12-05, #902: "These headers when I scroll down still
+       not sticky"). A sticky cell sticks inside its nearest scroll container, and here that is
+       .pva-scroll, which only scrolls sideways, so a sticky <th> never moved. Holding the list in a
+       screen-tall box that scrolls both ways (library.html's Items table) would leave a hole: once
+       the page scrolls past that box's top, its headings sit under the top bar while its rows still
+       show. So the page keeps its one scrollbar and a copy of the heading row (#pva-pin, filled by
+       js/plan-vs-actual.js) sticks to the WINDOW, right under the fixed 52px #tw-topbar (auth.js).
+       It sits outside the sideways scroller, so the script gives it the table's column widths and
+       the scroller's scrollLeft. It shows only while the table's own heading row is above the top
+       bar: at rest, and for the keyboard, the real headings are the ones in use; the copy is
+       aria-hidden and out of the tab order, and hovering it shows the same label.
+       height:0 takes no room (the copy hangs below it). z-index 4 is over the rows and under the
+       label (60). Card fill, the heading row's own hairline and the card shadow, tokens only. */
+    .pva-pin { position:sticky; top:52px; z-index:4; height:0; }
+    .pva-pin-x { overflow:hidden; background:var(--card); box-shadow:var(--shadow); }
+    .pva-pin-t { border-collapse:collapse; table-layout:fixed; font-size:13px; }
+    .pva-pin-t .rk { background:var(--rk-wash); }
+    /* On paper the copy, measured for the screen, would print over the real headings. */
+    @media print { .pva-pin { display:none; } }
+    /* While the copy is showing, a heading or a job the keyboard moves to scrolls into sight below
+       it (52px top bar + ~53px heading row + a gap), not under it. Only then, so a scroll made with
+       the headings in their own place lands where it always did. */
+    .pva-card:has(> .pva-pin:not([hidden])) :is(thead .tip, #pva-body :is(a, button, input, select, [tabindex])) {
+      scroll-margin-top:var(--pin-bottom, 120px); }
     .pva { width:100%; min-width:1340px; border-collapse:collapse; font-size:13px; }
-    .pva th { text-align:left; vertical-align:bottom; padding:11px 14px 9px; white-space:nowrap;
+    .pva th, .pva-pin-t th { text-align:left; vertical-align:bottom; padding:11px 14px 9px; white-space:nowrap;
       font:700 10px system-ui; text-transform:uppercase; letter-spacing:.07em; color:var(--ink-mut);
       border-bottom:1px solid var(--line); }
-    .pva th small { display:block; font:500 10.5px system-ui; text-transform:none; letter-spacing:0;
+    .pva th small, .pva-pin-t th small { display:block; font:500 10.5px system-ui; text-transform:none; letter-spacing:0;
       color:var(--ink-mut); margin-top:2px; }
     .pva td { padding:11px 14px; vertical-align:top; border-bottom:1px solid var(--line-soft); }
     .pva tbody tr:last-child td { border-bottom:0; }
     .pva tbody tr:hover td { background:#faf8f4; }
-    .pva .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    .pva .num, .pva-pin-t .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
     .pva td.num b { font:600 14px system-ui; color:var(--ink); }
     .job { display:flex; gap:9px; align-items:flex-start; min-width:230px; }
     .job .sw { flex:none; width:10px; height:10px; border-radius:3px; margin-top:5px;
@@ -152,10 +176,28 @@
     /* The Budget pair (#783): Over/under under Projected total hours, red when over budget. */
     .pva td small.ou { font-weight:600; color:var(--ink-v); }
     .pva td small.ou.over { color:var(--late); }
-    .pva td small.why { white-space:normal; max-width:170px; margin-left:auto; color:var(--ink-v); }
-    /* The Dropbox estimate workbook's file name next to Budgeted hours (#879): wraps, never widens. */
-    .pva td small.file { white-space:normal; overflow-wrap:anywhere; max-width:170px;
-      margin-left:auto; }
+    /* The Projected total hours cell is one button (Hanz, 2026-12-05): it shows where the budget
+       came from in the headings' label box. It keeps the cell's look; the dotted line under the
+       figure says a label is there, as under a heading. */
+    .tip.src { display:block; width:100%; border-bottom:0; text-align:right; }
+    .tip.src b { border-bottom:1px dotted var(--ink-mut); }
+    /* One budget bar, labeled (Hanz, 2026-12-05): the budget is the track; Actual hours the fill,
+       grey up to the budget line and red past it; a dotted mark where the projection ends; the
+       words under it. Every place is set through element.style (CSSOM). Tokens only. */
+    .bbar { position:relative; display:block; width:100%; min-width:96px; height:6px;
+      margin:7px 0 3px; border-radius:999px; background:var(--surf-high); }
+    .bbar-fill, .bbar-past { position:absolute; top:0; bottom:0; left:0; width:0; }
+    .bbar-fill { border-radius:999px; background:var(--ink-mut); }
+    .bbar.over .bbar-fill { border-radius:999px 0 0 999px; }   /* meets the red part square */
+
+    .bbar-past { border-radius:0 999px 999px 0; background:var(--late); }
+    .bbar-line { position:absolute; top:-3px; bottom:-3px; left:0; width:2px; margin-left:-1px;
+      background:var(--ink); }
+    .bbar-mark { position:absolute; top:-5px; bottom:-5px; left:0; width:0; margin-left:-1px;
+      border-left:2px dotted var(--ink-v); }
+    .pva td small.bbar-label, .pd-pair small.bbar-label { color:var(--ink-v); }
+    .pva td small.bbar-label.over, .pd-pair small.bbar-label.over { color:var(--late);
+      font-weight:600; }
     /* A pair's small bar: Raken as the fill, the plan as a tick. Its width and the tick's place
        are set through element.style (CSSOM), never a style attribute. */
     .pbar { position:relative; display:block; width:96px; height:6px; margin:6px 0 2px auto;
@@ -284,6 +326,7 @@
     .pd-pair small.ou { font-weight:600; margin-top:10px; }
     .pd-pair small.ou.over { color:var(--late); }
     .pd-pair .pbar { width:100%; margin:10px 0 2px; }
+    .pd-pair .bbar { margin-top:12px; }
     .pd-card { background:var(--card); border:1px solid var(--line); border-radius:14px;
       box-shadow:var(--shadow); padding:14px; margin:0 0 14px; }
     .pd-h3 { font:400 17px/1.2 var(--display); margin:0 0 4px; }
@@ -357,9 +400,6 @@
     .pd-est-search .tw-search { flex:1 1 200px; width:auto; max-width:360px; }
     .pd-est-msg { margin:8px 0 0; font-size:12.5px; color:var(--ink-v); }
     .pd-est-warn { margin:0 0 8px; font-size:12.5px; color:var(--late); }
-    .est-change { border:0; background:none; padding:0; font:inherit; font-weight:600;
-      color:var(--red-dark); cursor:pointer; text-decoration:underline; }
-    .est-change:focus-visible { outline:2px solid var(--red); outline-offset:2px; }
 
     /* ── the grid: one row per week, bars span day columns ── */
     /* On a phone seven day columns cannot fit 375px, so the weeks scroll sideways INSIDE their
@@ -526,6 +566,10 @@
              shows only its jobs; pressed again, or "Show all jobs", it clears. -->
         <section id="pva-sum" class="sum" aria-label="Summary of the jobs" hidden></section>
         <div class="pva-card">
+          <!-- The heading row's copy that stays under the top bar (#902; see .pva-pin). -->
+          <div id="pva-pin" class="pva-pin" aria-hidden="true" hidden>
+            <div class="pva-pin-x"><table class="pva-pin-t"><colgroup></colgroup></table></div>
+          </div>
           <div class="pva-scroll">
             <table class="pva">
               <thead>

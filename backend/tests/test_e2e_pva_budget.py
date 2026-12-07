@@ -9,12 +9,14 @@ routes are answered INSIDE THE TEST'S BROWSER CONTEXT with made-up rows, so what
 page: what it shows and what it sends. The server's side of the same routes is test_pva_budget.py.
 
 What it proves:
-  * the Budget cell shows a job's Budgeted hours from its estimate, Raken or not, and says "Matched
-    by name", "Estimate to confirm" or "No estimate found" (with a dash) under it;
+  * nothing is written under Projected total hours but Over/under and the budget bar (Hanz,
+    2026-12-05: "One budget bar, labeled"); the cell itself shows where the budget came from on
+    hover (the estimate and how it was found, a suggestion waiting, Dropbox still being read, no
+    estimate, no man-hours, not read), so no file name, note or Change sits in the list;
   * in a job's detail an admin sees where the budget came from and can say Yes to a suggestion,
     which POSTs that estimate for that job, or pick another from a searchable list;
-  * a Change on a budget found by name opens the same picker, from the detail or, for an admin,
-    straight from the list's "Matched by name · Change";
+  * a Change on a budget found by name opens the same picker, from the job's detail (the list
+    offers none);
   * a Change on a budget adding up several estimates warns first, and a confirmed choice can be
     taken back ("Use the automatic match", a DELETE for that job);
   * someone who is not an admin reads the same lines and gets no buttons;
@@ -24,10 +26,13 @@ What it proves:
   * an admin sets the hours a day under the list (a PUT of what they typed), and the footer then
     words Planned and Projected total hours with the new number; a refusal shows the server's
     sentence; nobody else sees the box.
-  * a budget read from a Dropbox estimate workbook (#879) shows the workbook's file name next to the
-    Budgeted hours, in the list and in the detail, and a skipped workbook's plain sentence; a Dropbox
+  * a budget read from a Dropbox estimate workbook (#879) names the workbook's file in the cell's
+    hover and in the detail, and a skipped workbook's plain sentence; a Dropbox
     workbook in the picker shows its file name, and the picker asks for the job's Work type (the
     sheet the workbook is read on); long file names never scroll a phone sideways;
+  * one budget bar per job with Budgeted hours, under Projected total hours, none under Actual
+    hours: the budget is the track, Actual hours the fill (red past the budget line), a mark where
+    the projection ends, and "465 of 808 h used · 58%" under it, at 1280 and at 390;
   * a search for a Dropbox folder not read yet shows it once it is read, without retyping: while
     the server says reads are pending the page asks again a few times, and stops when the picker
     closes or after its last try.
@@ -85,7 +90,8 @@ PROJECTS = [
         {"state": "found", "how": "name", "budgeted_hours": 412,
          "estimates": [{"id": "dropbox:id:lofts", "name": "Example Lofts", "job_number": "",
                         "man_hours": 412, "source": "dropbox",
-                        "file": "$ estimate sheet - Example Lofts Building Two REV 3.xlsx"}],
+                        "file": "$ estimate sheet - Example Lofts Building Two REV 3.xlsx",
+                        "sheet": "Epoxy (Final)"}],
          "suggestion": None, "reason": None}),
     job("job:26.506", "26.506", "Example Annex",
         {"state": "none", "how": None, "budgeted_hours": None,
@@ -214,6 +220,25 @@ def budget_cell(pg, key):
     return pg.inner_text('#pva-body tr[data-key="%s"] td:nth-child(9)' % key).split("\n")
 
 
+def source_cell(key):
+    return '#pva-body tr[data-key="%s"] td:nth-child(9) [data-source]' % key
+
+
+def source_of(pg, key):
+    """Hover a job's Projected total hours cell: its label, where the budget came from, as
+    (from, tells)."""
+    sel = source_cell(key)
+    pg.hover(sel)
+    pg.wait_for_function("(s) => document.querySelector(s).getAttribute('aria-describedby')"
+                         " === 'pva-tip' && !document.getElementById('pva-tip').hidden", arg=sel,
+                         timeout=3000)
+    return (pg.inner_text("#pva-tip .tip-from"), pg.inner_text("#pva-tip .tip-tells"))
+
+
+CHANGE = " An admin can change it in the job's detail."
+NOTHING_UNDER = "#pva-body small.why, #pva-body small.file, #pva-body .est-change, #pva-body .pbar"
+
+
 def open_detail(pg, key):
     pg.click('#pva-body .jlink[data-key="%s"]' % key)
     pg.wait_for_selector("#pva-detail:not([hidden])")
@@ -223,14 +248,57 @@ def lines(pg, sel):
     return [t.strip() for t in pg.locator(sel).all_inner_texts()]
 
 
-def test_the_budget_cell_shows_budgeted_hours_from_the_estimate_and_says_how(open_as):
+def test_nothing_is_written_under_projected_and_its_hover_names_where_the_budget_came_from(
+        open_as):
+    """Raken not connected: no projection and no Actual hours, so no bar; every cell is the dash
+    alone, and its hover says where the budget came from, or why there is none."""
     p, _fake = open_as(MEMBER)
     pg = p.page
-    assert budget_cell(pg, "job:26.501") == ["—", "of 1,200 budgeted"], \
-        "Raken not connected: Budgeted hours still show; no projection yet"
-    assert budget_cell(pg, "job:26.502") == ["—", "Estimate to confirm"]
-    assert budget_cell(pg, "job:26.503") == ["—"], "no estimate found: nothing under it (Hanz, 2026-12-04)"
-    assert budget_cell(pg, "job:26.504") == ["—", "of 64 budgeted", "Matched by name"]
+    for key in ("job:26.501", "job:26.502", "job:26.503", "job:26.504", "job:26.505",
+                "job:26.506"):
+        assert budget_cell(pg, key) == ["—"], key
+    assert pg.locator(NOTHING_UNDER).count() == 0
+    assert pg.locator("#pva-body .bbar").count() == 0, "no Actual hours, no bar"
+    assert source_of(pg, "job:26.501") == (
+        "Budget: 1,200 h from 2 estimates added up: Example Clinic Base and Example Clinic"
+        " Alternate.", "Found by Job number." + CHANGE)
+    assert source_of(pg, "job:26.502") == (
+        "Suggested estimate, waiting for an admin to confirm: Example Depot Annex.",
+        "No Budgeted hours until then. An admin confirms it, or picks another, in the job's"
+        " detail.")
+    assert source_of(pg, "job:26.503") == (
+        "No estimate found.",
+        "No Budgeted hours, so no budget bar. An admin can pick one in the job's detail.")
+    assert source_of(pg, "job:26.504") == (
+        "Budget: 64 h from the estimate in the tool: Example Gym, LLC.",
+        "Matched by name." + CHANGE)
+    assert source_of(pg, "job:26.505") == (
+        "Budget: 412 h from the estimate workbook in the job's Dropbox folder: $ estimate sheet -"
+        " Example Lofts Building Two REV 3.xlsx, sheet Epoxy (Final).",
+        "Matched by name." + CHANGE)
+    assert source_of(pg, "job:26.506") == (
+        "Estimate has no man-hours.",
+        "\u201c$ estimate sheet - Example Annex.xlsx\u201d was skipped: the Man Hour Budget on its"
+        " Epoxy sheet is not a number. No Budgeted hours, so no budget bar. An admin can pick one"
+        " in the job's detail.")
+    assert p.errors == []
+
+
+def test_the_hover_says_dropbox_is_still_read_or_the_estimates_could_not_be_read(open_as):
+    d = copy.deepcopy(DATA)
+    rows = {r["key"]: r for r in d["projects"]}
+    rows["job:26.503"]["budget"]["looking"] = True
+    rows["job:26.502"]["budget"] = {"state": "not_read", "how": None, "budgeted_hours": None,
+                                    "estimates": [], "suggestion": None, "reason": None,
+                                    "key": "job:26.502"}
+    p, _fake = open_as(MEMBER, data=d)
+    pg = p.page
+    assert budget_cell(pg, "job:26.503") == ["—"], "never \"Looking in Dropbox\u2026\" in the list"
+    assert pg.locator(NOTHING_UNDER).count() == 0
+    assert source_of(pg, "job:26.503") == ("Still reading Dropbox for this job's estimate.",
+                                           "No Budgeted hours until it is read.")
+    assert source_of(pg, "job:26.502") == ("The estimates could not be read just now.",
+                                           "No Budgeted hours, so no budget bar.")
     assert p.errors == []
 
 
@@ -249,7 +317,10 @@ def test_an_admin_says_yes_to_a_suggested_estimate(open_as):
     assert "Saved." in pg.inner_text("#pd-est-msg")
     assert lines(pg, "#pd-est-actions button") == ["Change", "Use the automatic match"]
     pg.click("#pd-back")
-    assert budget_cell(pg, "job:26.502") == ["—", "of 90 budgeted"]
+    assert budget_cell(pg, "job:26.502") == ["—"]
+    assert source_of(pg, "job:26.502") == (
+        "Budget: 90 h from the estimate in the tool: Example Depot Annex.",
+        "Confirmed by an admin." + CHANGE)
     assert p.errors == []
 
 
@@ -308,11 +379,17 @@ def test_change_on_a_name_match_opens_the_picker_and_cancel_closes_it(open_as):
     assert p.errors == []
 
 
-def test_an_admin_changes_a_name_match_straight_from_the_list(open_as):
+def test_the_list_offers_an_admin_no_change_the_jobs_detail_does(open_as):
+    """The list's "Matched by name · Change" is gone (Hanz, 2026-12-05): nothing is written under
+    Projected. An admin changes the estimate in the job's detail."""
     p, fake = open_as(ADMIN)
     pg = p.page
-    assert budget_cell(pg, "job:26.504") == ["—", "of 64 budgeted", "Matched by name · Change"]
-    pg.click('#pva-body [data-est-change="job:26.504"]')
+    assert budget_cell(pg, "job:26.504") == ["—"]
+    assert pg.locator(NOTHING_UNDER).count() == 0
+    assert pg.locator("#pva-body button").filter(has_text="Change").count() == 0
+    open_detail(pg, "job:26.504")
+    assert lines(pg, "#pd-est-actions button") == ["Change"]
+    pg.click('#pd-est-actions [data-est-act="change"]')
     pg.wait_for_selector("#pd-est-options [data-est-use]")
     assert "Example Gym" in pg.inner_text("#pd-title")
     assert pg.evaluate("document.activeElement.id") == "pd-est-q"
@@ -339,7 +416,7 @@ def test_a_change_on_estimates_added_up_warns_and_use_the_automatic_match_brings
     assert "Done." in pg.inner_text("#pd-est-msg")
     assert lines(pg, "#pd-est-actions button") == ["Change"]
     pg.click("#pd-back")
-    assert budget_cell(pg, "job:26.501") == ["—", "of 1,200 budgeted"]
+    assert budget_cell(pg, "job:26.501") == ["—"]
     assert p.errors == []
 
 
@@ -366,17 +443,12 @@ def test_at_phone_width_the_open_picker_never_scrolls_the_page_sideways(open_as)
     assert sideways(pg) == 0
 
 
-def test_a_budget_from_a_dropbox_workbook_shows_its_file_name_next_to_budgeted_hours(open_as):
+def test_a_budget_from_a_dropbox_workbook_names_its_file_in_the_hover_and_the_detail(open_as):
     p, _fake = open_as(MEMBER)
     pg = p.page
-    assert budget_cell(pg, "job:26.505") == [
-        "\u2014", "of 412 budgeted", "$ estimate sheet - Example Lofts Building Two REV 3.xlsx",
-        "Matched by name"]
-    assert budget_cell(pg, "job:26.506") == ["\u2014", "Estimate has no man-hours"]
-    width = pg.evaluate("(() => { const f = document.querySelector('#pva-body"
-                        " tr[data-key=\"job:26.505\"] small.file');"
-                        " return Math.max(f.scrollWidth, f.getBoundingClientRect().width); })()")
-    assert width <= 170, "a long file name wraps under the figure instead of widening the column"
+    assert budget_cell(pg, "job:26.505") == ["\u2014"], "the file name is in the hover, not the list"
+    assert budget_cell(pg, "job:26.506") == ["\u2014"]
+    assert "Example Lofts Building Two REV 3.xlsx" in source_of(pg, "job:26.505")[0]
     open_detail(pg, "job:26.505")
     assert lines(pg, "#pd-est-list li .pd-est-name") == ["Example Lofts"]
     assert lines(pg, "#pd-est-list li .pd-est-file") == [
@@ -515,8 +587,9 @@ def listed(pg):
 def test_a_linked_job_shows_its_projection_against_its_budget_and_over_budget_filters(open_as):
     p, _fake = open_as(MEMBER, data=linked_data())
     pg = p.page
-    assert budget_cell(pg, "job:26.501") == ["1,330", "of 1,200 budgeted", "−130 h"]
-    assert budget_cell(pg, "job:26.504") == ["60", "of 64 budgeted", "+4 h", "Matched by name"]
+    # 48 of 1,200 = 4%; 28 of 64 = 43.75%, 44%.
+    assert budget_cell(pg, "job:26.501") == ["1,330", "−130 h", "48 of 1,200 h used · 4%"]
+    assert budget_cell(pg, "job:26.504") == ["60", "+4 h", "28 of 64 h used · 44%"]
     assert "Over budget" in pg.inner_text('#pva-body tr[data-key="job:26.501"] td.status')
     pg.click('#pva-sum [data-st="over_budget"]')
     pg.wait_for_function("document.querySelectorAll('#pva-body tr[data-key]').length === 1")
@@ -535,6 +608,127 @@ def test_a_linked_job_with_no_budgeted_hours_still_shows_its_projection(open_as)
         raken=side, statuses=["on_plan"])
     p, _fake = open_as(MEMBER, data=d)
     assert budget_cell(p.page, "job:26.503") == ["32"], "no estimate found: just the projection"
+    assert p.page.locator('#pva-body tr[data-key="job:26.503"] .bbar').count() == 0, "no bar"
+    assert p.errors == []
+
+
+# ── One budget bar, labeled (Hanz, 2026-12-05) ────────────────────────────────
+def bar_data():
+    """Three linked jobs. Under budget: 465 actual of 808, projected to 465. Over budget (Platte
+    County's shape, made up): 2,884.6 actual of 2,048, projected to 2,885, while only 64 hours were
+    planned so far. No budget: 120 actual, projected to 160, no estimate found."""
+    d = linked_data()
+    rows = {p["key"]: p for p in d["projects"]}
+    under, over, none = rows["job:26.501"], rows["job:26.504"], rows["job:26.503"]
+    under["budget"] = dict(under["budget"], budgeted_hours=808,
+                           estimates=[dict(CLINIC_ESTS[0], man_hours=808)])
+    under.update(raken=linked_side(808, 465, 465), statuses=["on_plan"])
+    over["budget"] = {"state": "found", "how": "job_number", "budgeted_hours": 2048,
+                      "estimates": [{"id": "dropbox:id:gym", "name": "Example Gym",
+                                     "job_number": "", "man_hours": 2048, "source": "dropbox",
+                                     "file": "$ estimate sheet - 6.12.xlsx",
+                                     "sheet": "Epoxy (Final)"}],
+                      "suggestion": None, "reason": None, "key": "job:26.504"}
+    over.update(planned_hours=64, raken=linked_side(2048, 2885, 2884.6),
+                statuses=["over_budget"])
+    none.update(raken=dict(linked_side(1, 160, 120), budget="none", budgeted_hours=None,
+                           over_under=None), statuses=["on_plan"])
+    return d
+
+
+BAR_GEOMETRY = """(key) => {
+  const td = document.querySelector('#pva-body tr[data-key="' + key + '"] td:nth-child(9)');
+  const bar = td.querySelector('.bbar');
+  if (!bar) return null;
+  const t = bar.getBoundingClientRect();
+  const at = (sel) => { const el = bar.querySelector(sel); if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return {left: (r.left - t.left) / t.width * 100, width: r.width / t.width * 100,
+            bg: getComputedStyle(el).backgroundColor, shown: r.width > 0 && r.height > 0,
+            end: getComputedStyle(el).borderTopRightRadius}; };
+  const label = td.querySelector('.bbar-label');
+  return {fill: at('.bbar-fill'), past: at('.bbar-past'), line: at('.bbar-line'),
+          mark: at('.bbar-mark'), role: bar.getAttribute('role'),
+          words: bar.getAttribute('aria-label'), label: label.innerText,
+          labelColour: getComputedStyle(label).color, track: t.width,
+          bars: td.querySelectorAll('.bbar').length};
+}"""
+
+TOKEN = """(name) => { const s = document.createElement('i'); s.style.color = 'var(' + name + ')';
+  document.body.appendChild(s); const c = getComputedStyle(s).color; s.remove(); return c; }"""
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_one_budget_bar_under_projected_and_none_under_actual(open_as, viewport):
+    p, _fake = open_as(MEMBER, viewport, data=bar_data())
+    pg = p.page
+    late, mut = pg.evaluate(TOKEN, "--late"), pg.evaluate(TOKEN, "--ink-mut")
+    # Actual hours: the number alone, no bar (Hanz, 2026-12-05).
+    for key, actual in (("job:26.501", "465"), ("job:26.504", "2,884.6"), ("job:26.503", "120")):
+        cell = '#pva-body tr[data-key="%s"] td:nth-child(8)' % key
+        assert pg.inner_text(cell).split("\n") == [actual], key
+        assert pg.locator(cell + " .pbar, " + cell + " .bbar").count() == 0, key
+    assert pg.locator(NOTHING_UNDER).count() == 0
+
+    # Under budget, worked by hand: scale 808; fill 465 / 808 = 57.5%; mark at the same place;
+    # budget line at the end; nothing red.
+    u = pg.evaluate(BAR_GEOMETRY, "job:26.501")
+    assert u["bars"] == 1 and u["role"] == "img"
+    assert u["label"] == "465 of 808 h used · 58%"
+    assert u["words"] == "465 of 808 h used · 58%, projected to end at 465 h"
+    assert abs(u["fill"]["width"] - 57.5) < 1.5, u
+    assert abs(u["mark"]["left"] - 57.5) < 1.5 and abs(u["line"]["left"] - 100) < 1.5, u
+    assert u["past"]["shown"] is False, "nothing past the budget"
+    assert u["fill"]["bg"] == mut and u["labelColour"] != late
+    assert u["fill"]["end"] != "0px", "a fill that stops short of the red part ends round"
+    assert budget_cell(pg, "job:26.501") == ["465", "+343 h", "465 of 808 h used · 58%"]
+
+    # Over budget, worked by hand: scale 2,885 (the largest), budget line at 71%, grey to it, red
+    # from it to 100%, the mark at 100%; the label in the over colour.
+    o = pg.evaluate(BAR_GEOMETRY, "job:26.504")
+    assert o["label"] == "2,885 of 2,048 h used · 141%"
+    assert o["words"] == "2,885 of 2,048 h used · 141%, projected to end at 2,885 h"
+    assert abs(o["line"]["left"] - 71) < 1.5 and abs(o["fill"]["width"] - 71) < 1.5, o
+    assert abs(o["past"]["left"] - 71) < 1.5 and abs(o["past"]["width"] - 29) < 1.5, o
+    assert abs(o["mark"]["left"] - 100) < 1.5, o
+    assert o["past"]["bg"] == late and o["fill"]["bg"] == mut, o
+    assert o["fill"]["end"] == "0px" and o["past"]["end"] != "0px", "grey meets red square"
+    assert o["labelColour"] == late
+    assert budget_cell(pg, "job:26.504") == ["2,885", "−837 h", "2,885 of 2,048 h used · 141%"]
+
+    # No budget: the projection alone.
+    assert pg.evaluate(BAR_GEOMETRY, "job:26.503") is None
+    assert budget_cell(pg, "job:26.503") == ["160"]
+    assert sideways(pg) == 0
+
+    # The job's detail draws the same bar under its Budget pair.
+    open_detail(pg, "job:26.504")
+    assert pg.get_attribute("#pd-pairs .bbar", "aria-label") == o["words"]
+    assert pg.inner_text("#pd-pairs .bbar-label") == o["label"]
+    assert pg.evaluate("() => document.querySelector('#pd-pairs .bbar-past').style.width") == "29%"
+    assert sideways(pg) == 0
+    assert p.errors == []
+
+
+def test_the_source_label_shows_on_keyboard_focus_and_escape_hides_it(open_as):
+    p, _fake = open_as(MEMBER, data=bar_data())
+    pg = p.page
+    sel = source_cell("job:26.504")
+    pg.keyboard.press("Shift")
+    pg.focus(sel)
+    pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
+    assert pg.inner_text("#pva-tip .tip-from") == (
+        "Budget: 2,048 h from the estimate workbook in the job's Dropbox folder: $ estimate sheet"
+        " - 6.12.xlsx, sheet Epoxy (Final).")
+
+    assert pg.inner_text("#pva-tip .tip-tells") == "Found by Job number." + CHANGE
+    assert pg.get_attribute(sel, "aria-describedby") == "pva-tip"
+    pg.keyboard.press("Escape")
+    pg.wait_for_selector("#pva-tip", state="hidden", timeout=3000)
+    # Pressing the cell shows its source; it does not open the job's detail (the name does).
+    pg.click(sel)
+    pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
+    assert pg.is_hidden("#pva-detail")
     assert p.errors == []
 
 

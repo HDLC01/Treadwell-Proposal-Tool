@@ -902,19 +902,23 @@ def test_the_budget_pair_reads_projected_total_against_budgeted_with_over_under(
     got = run(PROJECTS + BUDGETED + 'const b = (o, bb) => P.budgetCells(budgeted(o, null, bb));'
               'out([b(), b({projected_total_hours:1050.4, over_under:149.6}),'
               ' b({}, {state:"found", how:"name", budgeted_hours:180})])')
+    # The bar (Hanz, 2026-12-05): 150 actual of 1,200 budgeted, projected to 1,330; scale 1,330.
     assert got[0] == {"shown": True, "projection": True, "projected": "1,330",
                       "budgeted": "1,200", "over_under": "−130 h", "over": True, "note": "",
-                      "change": False, "quiet": False, "bar": {"fill": 100, "tick": 90.2, "over": True}}
+                      "bar": {"fill": 11.3, "past": 0, "line": 90.2, "mark": 100, "over": False,
+                              "label": "150 of 1,200 h used · 13%",
+                              "words": "150 of 1,200 h used · 13%, projected to end at 1,330 h"}}
     assert got[1]["projected"] == "1,050" and got[1]["over_under"] == "+150 h"
     assert got[1]["over"] is False
     assert got[2]["budgeted"] == "180" and got[2]["note"] == "Matched by name"
-    assert got[2]["change"] is True, "a match by name offers an admin Change in the list"
+    assert "change" not in got[2], "the list offers no Change: the job's detail does"
 
 
 def test_budgeted_hours_show_without_a_projection_and_without_raken():
     """Until #878 projects each job, the Raken side carries no projection: Budgeted hours show, the
-    projection and Over/under are dashes, and there is no bar. A job not linked to Raken, or with
-    Raken not read, still shows its Budgeted hours."""
+    projection and Over/under are dashes. A job not linked to Raken, or with Raken not read, still
+    shows its Budgeted hours, and no bar: it has no Actual hours to fill one. A linked job's bar
+    has no mark where the projection would end."""
     dash = "—"
     got = run(PROJECTS + BUDGETED +
               'const noProj = {projected_total_hours:null, over_under:null};'
@@ -924,8 +928,12 @@ def test_budgeted_hours_show_without_a_projection_and_without_raken():
               ' P.budgetCells(pr({budget:b, raken:{state:"not_connected"}}))])')
     for g in got:
         assert g["shown"] is True and g["projection"] is False
-        assert (g["projected"], g["over_under"], g["bar"], g["over"]) == (dash, dash, None, False)
+        assert (g["projected"], g["over_under"], g["over"]) == (dash, dash, False)
     assert got[0]["budgeted"] == "1,200" and got[1]["budgeted"] == "64" == got[2]["budgeted"]
+    assert got[0]["bar"] == {"fill": 12.5, "past": 0, "line": 100, "mark": None, "over": False,
+                             "label": "150 of 1,200 h used · 13%",
+                             "words": "150 of 1,200 h used · 13%"}
+    assert got[1]["bar"] is None and got[2]["bar"] is None
 
 
 def test_a_linked_job_with_no_budgeted_hours_still_shows_its_projection():
@@ -940,7 +948,7 @@ def test_a_linked_job_with_no_budgeted_hours_still_shows_its_projection():
               ' {budget:"not_read"})])')
     assert got[0] == {"shown": False, "projection": False, "projected": "64", "budgeted": dash,
                       "over_under": dash, "over": False, "note": "No estimate found",
-                      "change": False, "quiet": True, "bar": None}
+                      "bar": None}
     assert got[1]["projected"] == "64" and got[1]["note"] == "Budget not read"
 
 
@@ -955,9 +963,8 @@ def test_no_budgeted_hours_shows_dashes_and_says_why():
               ' c({state:"not_read"}), c(null), c({state:"found", budgeted_hours:null}),'
               ' P.budgetCells(null), c({state:"none", reason:"no_estimate", looking:true})])')
     empty = {"shown": False, "projection": False, "projected": dash, "budgeted": dash,
-             "over_under": dash, "over": False, "change": False, "quiet": False, "bar": None}
-    # quiet: the list says nothing under Projected when no estimate was found (Hanz, 2026-12-04).
-    assert got[0] == dict(empty, note="No estimate found", quiet=True)
+             "over_under": dash, "over": False, "bar": None}
+    assert got[0] == dict(empty, note="No estimate found")
     assert got[1] == dict(empty, note="Estimate has no man-hours")
     assert got[2] == dict(empty, note="Estimate to confirm"), "a suggestion is no budget yet"
     assert got[3] == dict(empty, note="Budget not read")
@@ -965,6 +972,173 @@ def test_no_budgeted_hours_shows_dashes_and_says_why():
     assert got[5]["shown"] is False
     assert got[6] == dict(empty, note="Budget not read")
     assert got[7] == dict(empty, note="Looking in Dropbox…"),         "while Dropbox is read (#903), never \"No estimate found\""
+
+
+# ── One budget bar, labeled (Hanz, 2026-12-05) ───────────────────────────────────────────────
+# Under Projected total hours, for a job with Budgeted hours and Actual hours: the track is the
+# budget, the fill Actual hours so far, a mark where Projected total hours end, a line at the
+# budget. One scale, the largest of the three. Places are percentages of it, one decimal.
+BAR = """
+const bb = (budget, actual, proj, o) => P.budgetBar(pr(Object.assign({work_type:"Polish",
+  budget: {state:"found", how:"job_number", budgeted_hours:budget, key:"job:26.601",
+    estimates:[{id:"d-1", name:"Example Plant", job_number:"26.601", man_hours:budget}]},
+  raken: {state:"linked", actual_hours:actual, projected_total_hours:proj, budget:"shown"}}, o)));
+"""
+
+
+def test_the_budget_bar_under_budget_fills_actual_hours_against_the_budget():
+    """Worked by hand: 465 actual of 808 budgeted, projected to 465. Scale 808 (the budget), so the
+    budget line is at 100%; the fill 465 / 808 = 57.55% (57.5 at one decimal); the mark, where the
+    projection ends, at the same place; nothing past the line. 465 / 808 = 58% used."""
+    got = run(PROJECTS + BAR + "out(bb(808, 465, 465))")
+    assert got == {"fill": 57.5, "past": 0, "line": 100, "mark": 57.5, "over": False,
+                   "label": "465 of 808 h used · 58%",
+                   "words": "465 of 808 h used · 58%, projected to end at 465 h"}
+
+
+def test_the_budget_bar_over_budget_scales_to_the_largest_and_reddens_past_the_line():
+    """Worked by hand (Platte County's shape, made-up numbers): 2,884.6 actual of 2,048 budgeted,
+    projected to 2,885. Scale 2,885 (the projection, the largest), so nothing overflows: the
+    budget line at 2,048 / 2,885 = 70.99% (71), the fill to 2,884.6 / 2,885 = 99.99% (100), grey up
+    to the line (71) and red past it (100 - 71 = 29), the mark at 100. 2,884.6 / 2,048 = 140.85%,
+    141%, in whole hours "2,885 of 2,048 h used"."""
+    got = run(PROJECTS + BAR + "out(bb(2048, 2884.6, 2885))")
+    assert got == {"fill": 71, "past": 29, "line": 71, "mark": 100, "over": True,
+                   "label": "2,885 of 2,048 h used · 141%",
+                   "words": "2,885 of 2,048 h used · 141%, projected to end at 2,885 h"}
+
+
+def test_the_budget_bar_marks_a_projection_past_the_budget_while_actual_is_under_it():
+    """100 budgeted, 40 actual, projected to 160: scale 160; the line at 62.5, the fill 25, the
+    mark at 100. Actual hours are still under the budget, so nothing is red; the Over/under says
+    the rest."""
+    got = run(PROJECTS + BAR + "out([bb(100, 40, 160), bb(100, 100, 120)])")
+    assert got[0] == {"fill": 25, "past": 0, "line": 62.5, "mark": 100, "over": False,
+                      "label": "40 of 100 h used · 40%",
+                      "words": "40 of 100 h used · 40%, projected to end at 160 h"}
+    # Exactly on the budget is not over it.
+    assert got[1]["over"] is False and got[1]["past"] == 0
+    assert (got[1]["fill"], got[1]["line"]) == (83.3, 83.3)
+    assert got[1]["label"] == "100 of 100 h used · 100%"
+
+
+def test_the_budget_bar_says_less_than_one_never_zero_and_has_no_mark_without_a_projection():
+    got = run(PROJECTS + BAR + "out([bb(1200, 0.4, 0.4), bb(808, 465, null), bb(808, 0, 0)])")
+    assert got[0]["label"] == "<1 of 1,200 h used · <1%"
+    assert got[0]["fill"] == 0 and got[0]["mark"] == 0
+    assert got[1] == {"fill": 57.5, "past": 0, "line": 100, "mark": None, "over": False,
+                      "label": "465 of 808 h used · 58%", "words": "465 of 808 h used · 58%"}
+    assert got[2]["label"] == "0 of 808 h used · 0%", "no hours yet is 0, not <1"
+
+
+def test_no_budget_bar_without_budgeted_hours_or_actual_hours():
+    """No bar beats a misleading one: no estimate, a suggestion, a budget of 0, a job not linked to
+    Raken (no Actual hours) or Raken not read."""
+    got = run(PROJECTS + BAR +
+              'out([bb(808, 465, 465, {budget:{state:"none", reason:"no_estimate"}}),'
+              ' bb(808, 465, 465, {budget:{state:"suggested", suggestion:{id:"d-1", name:"X",'
+              '   man_hours:90}}}),'
+              ' bb(0, 465, 465), bb(null, 465, 465), bb(-5, 465, 465),'
+              ' bb(808, 465, 465, {raken:{state:"not_linked", reason:"no_job_number",'
+              '   actual_hours:465}}),'
+              ' bb(808, 465, 465, {raken:{state:"not_connected"}}),'
+              ' bb(808, null, 465), bb(808, "465", 465), P.budgetBar(null)])')
+    assert got == [None] * 10
+
+
+# The budget's SOURCE, the Projected total hours cell's hover label (Hanz, 2026-12-05: "instead
+# just create a hover of the source where it came from").
+SOURCE = """
+const src = (b, o) => P.budgetSource(pr(Object.assign({work_type:"Polish",
+  budget: Object.assign({key:"job:26.601"}, b)}, o)));
+const tool1 = {id:"d-1", name:"Example Plant", job_number:"26.601", man_hours:808};
+const tool2 = [{id:"d-1", name:"Example Plant Base", job_number:"26.601", man_hours:600},
+  {id:"d-2", name:"Example Plant Alternate", job_number:"26.601", man_hours:208}];
+const box1 = {id:"dropbox:id:plant", name:"Example Plant", job_number:"", man_hours:808,
+  source:"dropbox", file:"$ estimate sheet - 6.12.xlsx", sheet:"Polish (Final)"};
+const box0 = Object.assign({}, box1, {sheet:undefined});
+"""
+
+
+def test_the_source_of_a_budget_found_names_the_estimate_and_how_it_was_found():
+    got = run(PROJECTS + SOURCE +
+              'out([src({state:"found", how:"job_number", budgeted_hours:808, estimates:[box1]}),'
+              ' src({state:"found", how:"name", budgeted_hours:808, estimates:[tool1]}),'
+              ' src({state:"found", how:"job_number", budgeted_hours:808, estimates:tool2}),'
+              ' src({state:"found", how:"confirmed", budgeted_hours:808, estimates:[box0]}),'
+              ' src({state:"found", how:"job_number", budgeted_hours:807.6,'
+              '   estimates:[tool2[0], box1]})])')
+    change = " An admin can change it in the job's detail."
+    assert got[0] == {"from": "Budget: 808 h from the estimate workbook in the job's Dropbox"
+                              " folder: $ estimate sheet - 6.12.xlsx, sheet Polish (Final).",
+                      "tells": "Found by Job number." + change}, "the sheet the server read"
+    assert got[1] == {"from": "Budget: 808 h from the estimate in the tool: Example Plant.",
+                      "tells": "Matched by name." + change}
+    assert got[2] == {"from": "Budget: 808 h from 2 estimates added up: Example Plant Base and"
+                              " Example Plant Alternate.",
+                      "tells": "Found by Job number." + change}
+    assert got[3] == {"from": "Budget: 808 h from the estimate workbook in the job's Dropbox"
+                              " folder: $ estimate sheet - 6.12.xlsx.",
+                      "tells": "Confirmed by an admin." + change}, \
+        "no sheet sent, none named: never one guessed from the job's Work type (Polish here)"
+    assert got[4]["from"] == ("Budget: 808 h from 2 estimates added up: Example Plant Base and"
+                              " $ estimate sheet - 6.12.xlsx.")
+
+
+def test_the_source_never_guesses_how_or_from_what_a_budget_was_found():
+    """A budget found with no `how` the page knows, or no estimate listed, says only what the data
+    says; a sentence the server sent about a skipped workbook (an older one used) is kept."""
+    got = run(PROJECTS + SOURCE +
+              'out([src({state:"found", how:null, budgeted_hours:808, estimates:[tool1]}),'
+              ' src({state:"found", how:"surprise", budgeted_hours:808, estimates:[tool1]}),'
+              ' src({state:"found", how:"job_number", budgeted_hours:808, estimates:[]}),'
+              ' src({state:"found", how:"job_number", budgeted_hours:808}),'
+              ' src({state:"found", how:"job_number", budgeted_hours:808, estimates:[box1],'
+              '   skipped:" The newer workbook was skipped. "})])')
+    change = "An admin can change it in the job's detail."
+    assert got[0] == {"from": "Budget: 808 h from the estimate in the tool: Example Plant.",
+                      "tells": change}, "no how, no \"Found by Job number.\""
+    assert got[1]["tells"] == change
+    assert got[2] == {"from": "Budget: 808 h.", "tells": "Found by Job number. " + change}, \
+        "no estimate listed, no \"from its estimate\""
+    assert got[3] == got[2]
+    assert got[4]["tells"] == "Found by Job number. The newer workbook was skipped. " + change
+
+
+def test_the_source_of_no_budget_says_why_in_each_state():
+    got = run(PROJECTS + SOURCE +
+              'out([src({state:"suggested", suggestion:{id:"d-9", name:"Example Plant Annex",'
+              '   man_hours:90}}),'
+              ' src({state:"none", reason:"no_estimate", looking:true}),'
+              ' src({state:"none", reason:"no_estimate"}),'
+              ' src({state:"none", reason:"no_man_hours"}),'
+              ' src({state:"none", reason:"no_man_hours", skipped:"The workbook was skipped."}),'
+              ' src({state:"not_read"}), P.budgetSource(null),'
+              ' src({state:"found", how:"job_number", budgeted_hours:null}),'
+              ' src({state:"none", reason:"no_estimate",'
+              '   skipped:"The folder \u201cExample Plant\u201d holds no estimate workbook."}),'
+              ' src({state:"suggested", suggestion:{id:"d-9", name:"Example Plant Annex",'
+              '   man_hours:90}, skipped:"The folder was skipped."})])')
+    nothing = "No Budgeted hours, so no budget bar."
+    pick = " An admin can pick one in the job's detail."
+    assert got[0] == {"from": "Suggested estimate, waiting for an admin to confirm: Example Plant"
+                              " Annex.",
+                      "tells": "No Budgeted hours until then. An admin confirms it, or picks"
+                               " another, in the job's detail."}
+    assert got[1] == {"from": "Still reading Dropbox for this job's estimate.",
+                      "tells": "No Budgeted hours until it is read."}
+    assert got[2] == {"from": "No estimate found.", "tells": nothing + pick}
+    assert got[3] == {"from": "Estimate has no man-hours.", "tells": nothing + pick}
+    assert got[4] == {"from": "Estimate has no man-hours.",
+                      "tells": "The workbook was skipped. " + nothing + pick}
+    unread = {"from": "The estimates could not be read just now.", "tells": nothing}
+    assert got[5] == unread and got[6] == unread and got[7] == unread
+    assert got[8] == {"from": "No estimate found.",
+                      "tells": "The folder \u201cExample Plant\u201d holds no estimate workbook. "
+                               + nothing + pick}, "the server's reason is kept, as in the detail"
+    assert got[9]["tells"] == ("No Budgeted hours until then. The folder was skipped. An admin"
+                               " confirms it, or picks another, in the job's detail.")
+
 
 
 def test_the_page_and_the_server_name_the_same_budget_states():
@@ -1077,15 +1251,18 @@ def test_the_page_shows_the_budget_pair_and_draws_both_bars_through_the_cssom():
     assert "Projected total hours<small>of Budgeted hours, Over/under</small>" in head
     assert head.index("Actual hours<small>") < head.index("Projected total hours<small>") \
         < head.index(">Status<")
-    assert "P.budgetCells(p)" in js and "P.hoursBar(p)" in js
+    assert "P.budgetCells(p)" in js
+    # No bar under Actual hours (Hanz, 2026-12-05): the list's Actual cell is the number alone.
+    assert "barHtml(P.hoursBar(p)" not in js
     # The widths and the tick's place go through element.style once the markup is in place (CSP).
     assert ".style.width" in js and ".style.left" in js
     assert 'style="' not in js and "style='" not in js
-    for cls in (".pbar", ".pbar-fill", ".pbar-tick", ".chip.st-over_budget", ".chip.st-on_plan"):
+    for cls in (".pbar", ".pbar-fill", ".pbar-tick", ".bbar", ".bbar-fill", ".bbar-past",
+                ".bbar-line", ".bbar-mark", ".chip.st-over_budget", ".chip.st-on_plan"):
         rule = re.search(re.escape(cls) + r"\s*\{([^}]*)\}", html)
         assert rule, cls
         assert "#" not in rule.group(1), "%s uses a new hard-coded colour" % cls
-    for field in ("bc.projected", "bc.budgeted", "bc.over_under", "bc.note"):
+    for field in ("bc.projected", "bc.over_under", "bar.label", "bar.words"):
         hits = list(re.finditer(re.escape(field), js))
         assert hits, field
         for m in hits:
