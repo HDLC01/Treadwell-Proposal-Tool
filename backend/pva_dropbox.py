@@ -733,14 +733,16 @@ class View:
             if got["hours"] is not None:
                 why = (_skip_sentence(*skips[0]) + USING_OLDER_SENTENCE.format(file=f["name"])
                        if skips else None)
-                return Look(_LOOK_FOUND, self._estimate(folder, f, got["hours"]), why)
+                return Look(_LOOK_FOUND, self._estimate(folder, f, got["hours"], got["sheet"]),
+                            why)
             skips.append((f, got))
         real = [(f, got) for f, got in skips if got["skip"] != SKIP_TEMPLATE]
         if not real:
             return Look(_LOOK_NO_WORKBOOK,
                         skipped=TEMPLATE_ONLY_SENTENCE.format(folder=folder["label"]))
         f, got = real[0]
-        return Look(_LOOK_SKIPPED, self._estimate(folder, f, None), _skip_sentence(f, got))
+        return Look(_LOOK_SKIPPED, self._estimate(folder, f, None, got["sheet"]),
+                    _skip_sentence(f, got))
 
     def usable(self, folder: Dict[str, Any]) -> bool:
         """Whether any workbook read from the folder gave a figure, for any Work type: what a Yes
@@ -754,10 +756,14 @@ class View:
 
     @staticmethod
     def _estimate(folder: Dict[str, Any], f: Dict[str, Any],
-                  hours: Optional[float]) -> Dict[str, Any]:
+                  hours: Optional[float], sheet: Optional[str]) -> Dict[str, Any]:
+        """The folder's estimate, from workbook `f`: `sheet` is the sheet its man-hours were read
+        on (or tried), so the page names that sheet rather than guessing one."""
         return {"id": estimate_id(folder["id"]), "name": folder["label"], "job_number": "",
                 "man_hours": hours, "source": "dropbox", "file": f["name"],
+                "sheet": str(sheet or ""),
                 "updated_at": f.get("modified_central") or folder.get("date") or ""}
+
 
 
 def _skip_sentence(f: Dict[str, Any], got: Dict[str, Any]) -> str:

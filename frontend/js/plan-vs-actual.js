@@ -20,10 +20,14 @@
 //
 // THE BUDGET PAIR (#783): Projected total hours against Budgeted hours, with Over/under signed
 // ("+12 h", "−130 h"). Budgeted hours (#877) are the job's own, from its estimate in the tool, or
-// from the estimate workbook in its Dropbox folder (#879, whose file name shows next to them), so they
-// show whether or not Raken is read; the cell says "Matched by name", "Estimate to confirm" or "No
-// estimate found" under them. The Hours and Budget pairs each carry a small bar, the plan a tick and
-// Raken the fill, its widths set through the CSSOM. Statuses are flags: On plan, or any of Behind and
+// from the estimate workbook in its Dropbox folder (#879). ONE BUDGET BAR, LABELED (Hanz,
+// 2026-12-05): under a job's Projected total hours, when it has Budgeted hours and Actual hours,
+// the budget is the track, Actual hours the fill (red past the budget line), a mark where the
+// projection ends, and "465 of 808 h used · 58%" under it (P.budgetBar); nothing else is written
+// there, and Actual hours have no bar. The Projected cell itself shows where the budget came from
+// (P.budgetSource) in the headings' label box, on hover, focus or tap. The job detail's Hours pair
+// keeps its small bar, the plan a tick and Raken the fill. Widths are set through the CSSOM.
+// Statuses are flags: On plan, or any of Behind and
 // Over budget (both when both), or Not linked alone. Projected total hours (#878) are worked out on
 // the server (Actual hours + the Workdays from today on the job's bars x Crew size x the hours a
 // day); the page only shows them.
@@ -39,7 +43,7 @@
 //
 // THE ESTIMATE (#877), in the job detail: where its Budgeted hours come from (P.estimateBox). An
 // admin can say Yes to a suggested estimate, or pick another (or one, when none was found, or
-// Change one found, also from the list's "Matched by name · Change"): the picker lists the
+// Change one found): the picker lists the
 // estimates closest to the job's name first, with a search box (GET
 // /api/project-analytics/estimates), and a choice is saved on the server (POST
 // /api/project-analytics/budget-link), which answers with the whole list, as the GET does. A
@@ -290,24 +294,34 @@
       + '<i class="pbar-tick" data-l="' + esc(bar.tick) + '"></i></span>';
   }
 
-  /** The Budget pair's cell: Projected total hours, "of" Budgeted hours, Over/under, its bar,
-   *  and a note when there is no budget, it was not read, or the projection is below Actual
-   *  hours. */
+  /** The one budget bar (P.budgetBar, Hanz 2026-12-05): the budget the track, Actual hours the
+   *  fill (grey to the budget line, red past it), a mark where the projection ends, and its words
+   *  under it. Its places are data, set through the CSSOM by paintBars(). The bar is an image
+   *  named by its words and the projection; the line under it says the same, so a screen reader
+   *  skips it. "" when there is no bar. */
+  function budgetBarHtml(bar) {
+    if (!bar) return "";
+    return '<span class="bbar' + (bar.over ? " over" : "") + '" role="img" aria-label="'
+      + esc(bar.words) + '">'
+      + '<i class="bbar-fill" data-w="' + esc(bar.fill) + '"></i>'
+      + '<i class="bbar-past" data-l="' + esc(bar.line) + '" data-w="' + esc(bar.past) + '"></i>'
+      + '<i class="bbar-line" data-l="' + esc(bar.line) + '"></i>'
+      + (bar.mark == null ? "" : '<i class="bbar-mark" data-l="' + esc(bar.mark) + '"></i>')
+      + "</span>"
+      + '<small class="bbar-label' + (bar.over ? " over" : "") + '" aria-hidden="true">'
+      + esc(bar.label) + "</small>";
+  }
+
+  /** The Projected total hours cell: the figure, Over/under and the budget bar, and nothing else
+   *  (Hanz, 2026-12-05). The cell is one button that shows where the budget came from
+   *  (P.budgetSource) in the headings' label box: data-source names the job. */
   function budgetHtml(p) {
     const bc = P.budgetCells(p);
-    const file = bc.shown ? P.budgetFile(p) : "";
-    const figures = !bc.shown ? "" : "<small>of " + esc(bc.budgeted) + " budgeted</small>"
-      + (file ? '<small class="file" title="' + esc(P.dropboxFileLabel(file)) + '">' + esc(file)
-        + "</small>" : "")
+    return '<button type="button" class="tip src" data-source="' + esc(p.key) + '">'
+      + "<b>" + esc(bc.projected) + "</b>"
       + (bc.projection
         ? '<small class="ou' + (bc.over ? " over" : "") + '">' + esc(bc.over_under) + "</small>" : "")
-      + barHtml(bc.bar, true);
-    // A match by name says so, and an admin gets Change right there (the job's picker, #877).
-    const change = bc.change && isAdmin()
-      ? ' · <button type="button" class="est-change" data-est-change="' + esc(p.key) + '">'
-        + "Change</button>" : "";
-    const note = bc.note && !bc.quiet ? '<small class="why">' + esc(bc.note) + change + "</small>" : "";
-    return "<b>" + esc(bc.projected) + "</b>" + figures + note;
+      + budgetBarHtml(bc.bar) + "</button>";
   }
 
   /** The line under a job's name: Work type, Foreman, and how many Punches it carries. */
@@ -352,7 +366,7 @@
       + '<td class="num"><b>' + esc(P.numLabel(p.crew_size)) + "</b></td>"
       + '<td class="num rk"><b>' + esc(rc.on_site) + "</b></td>"
       + '<td class="num"><b>' + esc(P.numLabel(p.planned_hours)) + "</b></td>"
-      + '<td class="num rk"><b>' + esc(rc.hours) + "</b>" + barHtml(P.hoursBar(p), false) + "</td>"
+      + '<td class="num rk"><b>' + esc(rc.hours) + "</b></td>"
       + '<td class="num rk">' + budgetHtml(p) + "</td>"
       + '<td class="status">' + flags + (why ? "<small>" + esc(why) + "</small>" : "") + "</td>"
       + '<td class="off">' + offHtml(p) + "</td>"
@@ -414,11 +428,15 @@
     return isFinite(n) && n >= 0 && n <= 100 ? n + "%" : "";
   };
 
-  /** The pair bars' fill widths and tick places, through the CSSOM (the CSP forbids style
-   *  attributes). */
+  /** The bars' widths and places, through the CSSOM (the CSP forbids style attributes): the
+   *  pair bars' fills and ticks, and the budget bar's parts. */
   function paintBars(root) {
-    root.querySelectorAll(".pbar-fill[data-w]").forEach((el) => { el.style.width = pct(el.dataset.w); });
-    root.querySelectorAll(".pbar-tick[data-l]").forEach((el) => { el.style.left = pct(el.dataset.l); });
+    root.querySelectorAll(".pbar-fill[data-w], .bbar [data-w]").forEach((el) => {
+      el.style.width = pct(el.dataset.w);
+    });
+    root.querySelectorAll(".pbar-tick[data-l], .bbar [data-l]").forEach((el) => {
+      el.style.left = pct(el.dataset.l);
+    });
   }
 
   // ── the summary strip (#788) ──────────────────────────────────────
@@ -573,6 +591,7 @@
     LAST_SIG = sig;
     paintList();
     paintDetail();
+    syncPin();
     recheckTip();
   }
 
@@ -710,7 +729,7 @@
       + word(h.actual, esc(x.actualSub)) + "</small></div></div>"
       + (x.extra ? '<small class="ou' + (x.over ? " over" : "") + '">' + ou + " " + esc(x.extra) + "</small>" : "")
       + (x.note ? "<small>" + esc(x.note) + "</small>" : "")
-      + barHtml(x.bar, x.id === "budget") + "</div>";
+      + (x.id === "budget" ? budgetBarHtml(x.bar) : barHtml(x.bar, false)) + "</div>";
   }
 
   /** One column of the day-by-day chart (P.dayChart). Its bar height and tick place are carried
@@ -1075,6 +1094,9 @@
   // Schedule's details panel) it is moved into the dialog, which would otherwise cover it.
   // Delegated on the document, so headings drawn later need no wiring of their own.
 
+  // A job's Projected total hours cell (data-source, its row's key) shows where its budget came
+  // from (P.budgetSource) in the same box, the same ways (Hanz, 2026-12-05).
+
   /** A heading that shows the label of `key`: a button keeping the heading's own look. `html` is
    *  markup already escaped. js/project-calendar.js writes its details panel's the same way. */
   function tip(key, html) {
@@ -1088,11 +1110,13 @@
   const TIP = { at: null, dismissed: null, timer: 0, keys: true, byKey: false };
 
   const tipBox = () => $("pva-tip");
-  const helpOf = (node) => (node && node.closest ? node.closest("[data-help]") : null);
+  const helpOf = (node) => (node && node.closest ? node.closest("[data-help], [data-source]") : null);
   const inTip = (node) => !!node && !!tipBox() && tipBox().contains(node);
 
   function showTip(target) {
-    const words = P.headingHelp(target.dataset.help, DATA);
+    const words = target.dataset.source != null
+      ? P.budgetSource(rowByKey(target.dataset.source))
+      : P.headingHelp(target.dataset.help, DATA);
     const box = tipBox();
     if (!words || !box) return;
     clearTimeout(TIP.timer);
@@ -1199,6 +1223,64 @@
     e.preventDefault();
     e.stopPropagation();
   }, true);
+  // ── the list's headings stay on screen (#902) ───────────────────────
+  // project-calendar.html's .pva-pin says why the heading row that sticks under the top bar is a
+  // copy. It is filled once from the table's own heading row (the headings never change), its
+  // buttons out of the tab order: the keyboard uses the real ones.
+  const PIN = { filled: false, widths: "" };
+
+  function fillPin(pin, real) {
+    const copy = pin.querySelector("table");
+    copy.querySelector("colgroup").innerHTML = "<col>".repeat(real.rows[0].cells.length);
+    const head = real.cloneNode(true);
+    head.querySelectorAll("button").forEach((btn) => { btn.tabIndex = -1; });
+    copy.appendChild(head);
+    PIN.filled = true;
+  }
+
+  /** Show the copy while the table's own heading row is above the top bar and rows are still below
+   *  it, then line it up: the table's width and each column's, and the sideways scroll. Runs on
+   *  every scroll (the window's and the list's own sideways one), resize and paint; it writes the
+   *  widths only when they changed. A label showing from the copy goes when the copy does. */
+  function syncPin() {
+    const pin = $("pva-pin");
+    const table = $("pva-body").parentNode;
+    if (!table || !table.tHead) return;          // no heading row to copy (the tests' stand-in DOM)
+    if (!PIN.filled) fillPin(pin, table.tHead);
+    const stick = parseFloat(getComputedStyle(pin).top) || 0;
+    const t = table.getBoundingClientRect();
+    const h = table.tHead.getBoundingClientRect();
+    const show = table.getClientRects().length > 0 && h.top < stick && t.bottom > stick + h.height;
+    // A focused row scrolls clear of the copy, however tall its headings wrap (a wider font wraps
+    // them to more lines): the copy's real bottom, plus a little room.
+    pin.parentElement.style.setProperty("--pin-bottom", Math.ceil(stick + h.height + 12) + "px");
+    if (pin.hidden === show) pin.hidden = !show;
+    if (!show) {
+      if (TIP.at && pin.contains(TIP.at)) hideTip();
+      return;
+    }
+    const ws = Array.from(table.tHead.rows[0].cells, (c) => c.getBoundingClientRect().width);
+    const sig = t.width + "|" + ws.join(",");
+    if (sig !== PIN.widths) {
+      PIN.widths = sig;
+      const copy = pin.querySelector("table");
+      copy.style.width = t.width + "px";
+      copy.querySelectorAll("col").forEach((col, i) => { col.style.width = ws[i] + "px"; });
+    }
+    pin.firstElementChild.scrollLeft = table.parentElement.scrollLeft;
+  }
+  // Ahead of placeTip, so a label follows the copy where it is now.
+  window.addEventListener("scroll", syncPin, true);
+  window.addEventListener("resize", syncPin);
+  // A click or tap on the copy shows the label (the click listener above) but never focuses its
+  // button: the copy is aria-hidden, and when it hides on a scroll up the focus would fall to the
+  // page. Cancelling pointerdown stops the focus and leaves the click. Not `inert`, which would
+  // stop the hover labels too.
+  $("pva-pin").addEventListener("pointerdown", (e) => e.preventDefault());
+  if (window.ResizeObserver && $("pva-body").parentNode) {
+    new ResizeObserver(syncPin).observe($("pva-body").parentNode);
+  }
+
   window.addEventListener("scroll", placeTip, true);
   window.addEventListener("resize", placeTip);
   $("dlg").addEventListener("close", hideTip);
@@ -1239,13 +1321,8 @@
     if (b && !b.disabled) goPage(b.dataset.page, e.detail > 0);   // detail 0: the keyboard
   });
   $("pva-body").addEventListener("click", (e) => {
-    if (e.target.closest("a")) return;
-    const change = e.target.closest("[data-est-change]");
-    if (change) {
-      openDetail(change.dataset.estChange, "pva", "");
-      openPick();
-      return;
-    }
+    // A link leaves; the Projected cell shows its budget's source (the label box's own click).
+    if (e.target.closest("a, .tip")) return;
     const tr = e.target.closest("tr[data-key]");
     if (tr) openDetail(tr.dataset.key, "pva", "");
   });
