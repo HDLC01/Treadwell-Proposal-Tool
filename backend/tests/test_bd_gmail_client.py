@@ -298,3 +298,17 @@ def test_only_a_bd_page_of_this_origin_is_a_place_to_return_to(value, want):
 def test_the_result_rides_the_query():
     assert gd.with_result("/bd/contact.html?id=21&gmail=old", "connected") == "/bd/contact.html?id=21&gmail=connected"
     assert gd.with_result("/bd/", "denied") == "/bd/?gmail=denied"
+
+
+def test_an_em_dash_reads_as_a_comma_and_a_long_run_of_spaces_stays_fast():
+    """Claude's email: each em dash and the spaces around it become ", " (house style), done without
+    a backtracking regex (CodeQL py/polynomial-redos), and ids in log lines lose any line break."""
+    import time
+    from bd import gmail_drafts
+    dash = "\u2014"
+    assert gmail_drafts._clean_text("Thanks " + dash + " talk soon") == "Thanks, talk soon"
+    assert gmail_drafts._clean_text("a" + dash + "b  " + dash + " c") == "a, b, c"
+    start = time.monotonic()
+    gmail_drafts._clean_text(" " * 200_000 + "x")
+    assert time.monotonic() - start < 1.0
+    assert gmail_drafts._log_id("7\r\nfake line") == "7fake line"

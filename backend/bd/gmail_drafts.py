@@ -191,12 +191,19 @@ def _end(conn, user_id, reason: str, token_enc: str | None = None) -> bool:
     return conn.execute(sql + " returning user_id", args).fetchone() is not None
 
 
+def _log_id(value) -> str:
+    """An id as it may appear in a log line: its text with every line break removed, so a value that
+    came in on a request can never start a fake log line (CodeQL py/log-injection). Ids here are
+    integers, so nothing real is lost."""
+    return str(value).replace("\r", "").replace("\n", "")
+
+
 def _ended(user_id, token_enc: str | None) -> errors.ApiError:
     """Mark the connection expired and answer the plain "connect again"."""
     with db.connect() as conn:
         if _end(conn, user_id, "expired", token_enc):
             log_event(conn, "gmail_connection_ended", actor=None, contact_id=None, data={"user_id": user_id})
-    log.info("gmail: user %s's connection ended; they must connect again", user_id)
+    log.info("gmail: user %s's connection ended; they must connect again", _log_id(user_id))
     return errors.ApiError(409, ENDED, fields={"gmail": ENDED})
 
 
@@ -325,11 +332,11 @@ def finish_connect(params) -> str:
     # handed to a colleague): only the Google account of this BD login is ever kept for it.
     if grant.email != (user["email"] or "").strip().lower():
         gmail.revoke(grant.refresh_token)
-        log.info("gmail: user %s connected a Google account that is not their login; nothing kept", uid)
+        log.info("gmail: user %s connected a Google account that is not their login; nothing kept", _log_id(uid))
         return with_result(back, "wrong_account")
     if not set(gmail.NEEDED_SCOPES) <= set(grant.scopes):
         gmail.revoke(grant.refresh_token)          # a partial grant is not kept, here or at Google
-        log.info("gmail: user %s connected without every permission; nothing kept", uid)
+        log.info("gmail: user %s connected without every permission; nothing kept", _log_id(uid))
         return with_result(back, "missing_permission")
     with db.connect() as conn:
         conn.execute(
@@ -341,7 +348,7 @@ def finish_connect(params) -> str:
             " disconnected_at = null, disconnected_reason = null",
             (uid, grant.email, _encrypt(grant.refresh_token), " ".join(grant.scopes)))
         log_event(conn, "gmail_connected", actor=uid, contact_id=None, data={"gmail_address": grant.email})
-    log.info("gmail: user %s connected Gmail", uid)
+    log.info("gmail: user %s connected Gmail", _log_id(uid))
     return with_result(back, "connected")
 
 
@@ -422,9 +429,19 @@ def _take_preview_slot(user_id) -> bool:
 
 def _clean_text(value: str) -> str:
     text = _CONTROL.sub("", value.replace("\r\n", "\n").replace("\r", "\n"))
-    text = re.sub(r"\s*\u2014\s*", ", ", text)        # an em dash reads as a comma
+    text = _dash_to_comma(text)                      # an em dash reads as a comma
     text = "\n".join(line.rstrip() for line in text.split("\n"))
     return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _dash_to_comma(text: str) -> str:
+    """Each em dash, with the spaces around it, becomes ", ". Done by splitting, not a regex: a
+    pattern like \\s*-\\s* backtracks on a long run of spaces (CodeQL py/polynomial-redos)."""
+    pieces = text.split("\u2014")
+    out = pieces[0]
+    for piece in pieces[1:]:
+        out = out.rstrip() + ", " + piece.lstrip()
+    return out
 
 
 def _clean_subject(value: str) -> str:
@@ -510,7 +527,7 @@ def preview(user: dict, iid: int) -> dict:
     try:
         email = parse_reply(run(draft_input(user, call, history), SYSTEM_PROMPT, config.BD_CALL_SUMMARY_MODEL))
     except Exception as exc:  # noqa: BLE001  the CLI failed or the reply is not the JSON asked for
-        log.info("gmail draft: Claude failed for interaction %s (%s)", iid, type(exc).__name__)
+        log.info("gmail draft: Claude failed for interaction %s (%s)", _log_id(iid), type(exc).__name__)
         raise errors.unavailable(CLAUDE_FAILED) from None
     return {"interaction_id": iid, "contact_id": call["contact_id"], "to": call["contact_email"],
             "subject": email["subject"], "body": email["body"]}
@@ -620,7 +637,7 @@ def save(user: dict, iid: int, subject: Any, body: Any) -> dict:
         eid = log_event(conn, "email_drafted", actor=user, contact_id=call["contact_id"],
                         data={"interaction_id": iid, "gmail_draft_id": made["id"]})
         at = conn.execute("select at from events where id = %s", (eid,)).fetchone()["at"]
-    log.info("gmail draft: user %s saved a draft for interaction %s", user["id"], iid)
+    log.info("gmail draft: user %s saved a draft for interaction %s", _log_id(user["id"]), _log_id(iid))
     return {
         "draft": {"id": made["id"], "interaction_id": iid, "contact_id": call["contact_id"],
                   "from": sender, "to": call["contact_email"], "subject": subject,
