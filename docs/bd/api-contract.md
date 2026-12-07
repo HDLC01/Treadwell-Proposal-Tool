@@ -2158,6 +2158,16 @@ connection ended. Connect Gmail again."` and the status says the same.
 Every error here that is about the connection carries `"fields": { "gmail": "<the same sentence>" }`,
 so a page knows to offer Connect Gmail.
 
+**On the pages.** The contact page (`bd-contact.js`) puts "Draft follow-up email" under each logged call
+that has a `summary`, for `can.send` on a contact that is not archived; it is off, with the reason beside
+it, when the contact has no email or `available` is false. With no live connection it asks "Connect your
+Gmail once" and sends Connect a `return_to` of the same contact page plus `&draft=<call id>`, so the email
+opens by itself when Google sends the person back. A save refused with `fields.gmail` keeps the typed
+words in the tab's sessionStorage until the person is back. Every BD page says the `?gmail=` result in a
+toast and takes it off the address (`bd-shared.js`, `BD.gmail`). The account menu is a "Gmail" button in
+the top bar, shown while connected, with "Disconnect Gmail". BD Admin's People table has a read-only
+Gmail column from the list's `gmail`.
+
 #### `GET /api/bd/gmail` (salesperson)
 
 The signed-in person's connection. `available`: the feature is on. `connected`: a live connection.

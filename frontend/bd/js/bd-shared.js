@@ -321,6 +321,8 @@
     owner_changed: "changed the owner", frequency_changed: "changed how often to follow up",
     merged: "merged a duplicate into this contact", archived: "archived this contact",
     restored: "restored this contact", added_from_quote: "added this contact from a quote",
+    // A follow-up email saved in the person's Gmail drafts: never a live talk, never sent by the CRM.
+    email_drafted: "drafted a follow-up email in Gmail",
   };
 
   // ── the redesign's helpers (docs: the apply plan, section 1.6) ───────────────────────────
@@ -1528,6 +1530,159 @@
       .then(function (res) { recorderShow(res.recorder); }, function () { /* the call still dials */ });
   }
 
+  // Gmail follow-up drafts (GLOSSARY.md "Follow-up email draft"; api-contract.md "Gmail follow-up
+  // drafts"). A person who calls (can.send) connects their own Gmail once; the contact page's "Draft
+  // follow-up email" asks Claude for the words and saves them in that person's Gmail drafts. The CRM
+  // never sends an email. What lives here is what more than one page needs:
+  //   * the person's connection (GET /api/bd/gmail), read once per page and shared (gmailStatus), and
+  //     told to every page part that shows it with a "bd:gmail" event on the document when it changes;
+  //   * Connect (POST /api/bd/gmail/connect): the browser goes to Google's consent page and Google
+  //     sends it back to the page it came from, with ?gmail=<result>. gmailTakeReturn reads that once,
+  //     takes it off the address and says what happened in plain words (gmailResultWords);
+  //   * the account menu: a "Gmail" button in the tool's top bar, left of the recorder chip, while the
+  //     person's Gmail is connected. Its menu has "Disconnect Gmail" (POST /api/bd/gmail/disconnect).
+  var GMAIL_EVENT = "bd:gmail";
+  var gmailCache = null;        // the one GET /api/bd/gmail of this page: a promise of the status, or null
+  var gmailReturned;            // undefined until gmailTakeReturn has run; then the result code or null
+
+  /** The person's connection ({available, connected, email, connected_at, message}), read once and
+   *  shared; `fresh` reads it again. Resolves null when it could not be read (the page then lets the
+   *  server say what is wrong when the person tries). */
+  function gmailStatus(fresh) {
+    if (!gmailCache || fresh) {
+      gmailCache = window.BDApi.get("/api/bd/gmail").then(function (r) { return r.gmail || null; },
+        function () { gmailCache = null; return null; });
+    }
+    return gmailCache;
+  }
+
+  /** A new status from an answer (Disconnect's, a refused save's re-read): kept, and told to the page. */
+  function gmailSet(status) {
+    gmailCache = Promise.resolve(status || null);
+    try { document.dispatchEvent(new CustomEvent(GMAIL_EVENT, { detail: status || null })); } catch (e) { /* no DOM */ }
+    return status || null;
+  }
+
+  /** Google's consent page for this person, then back to `returnTo` (a /bd/ page of this site). Only a
+   *  Google address is followed. Rejects with the server's words (a 409 when the feature is off). */
+  function gmailConnect(returnTo) {
+    return window.BDApi.post("/api/bd/gmail/connect", { return_to: returnTo || "/bd/" }).then(function (r) {
+      var url = String(r && r.url || "");
+      if (!/^https:\/\/accounts\.google\.com\//.test(url)) throw { message: "Google's sign-in page could not be opened. Try again." };
+      window.location.assign(url);
+      return url;
+    });
+  }
+
+  /** Disconnect Gmail: the status answered, kept and told to the page. */
+  function gmailDisconnect() {
+    return window.BDApi.post("/api/bd/gmail/disconnect", {}).then(function (r) { return gmailSet(r.gmail); });
+  }
+
+  /** What a ?gmail= result means, in plain words: {kind ("ok" | "info" | "error"), text}, or null for a
+   *  value the server never sends. Pure. */
+  function gmailResultWords(code) {
+    var W = {
+      connected: ["ok", "Gmail connected. Follow-up emails now save to your Gmail drafts."],
+      denied: ["info", "Gmail isn't connected. Google's page was closed without allowing it."],
+      expired: ["error", "That Gmail sign-in took too long or was used already. Connect Gmail again."],
+      missing_permission: ["error", "Gmail isn't connected. Tick both boxes on Google's page, so the CRM can save drafts and read your signature."],
+      not_allowed: ["error", "Your BD login can't connect Gmail. Ask a BD admin."],
+      failed: ["error", "Google didn't finish connecting your Gmail. Try again."],
+      off: ["error", "Gmail drafts are not set up on this server yet."],
+    };
+    var w = Object.prototype.hasOwnProperty.call(W, code) ? W[code] : null;
+    return w ? { kind: w[0], text: w[1] } : null;
+  }
+
+  /** The ?gmail= result Google's trip came back with: read once per page, said in a toast, and taken
+   *  off the address (so a reload or a shared link never says it again). Every later call answers the
+   *  same code without a second toast. Returns the code, or null. */
+  function gmailTakeReturn() {
+    if (gmailReturned !== undefined) return gmailReturned;
+    gmailReturned = null;
+    var code = qs("gmail");
+    if (!code) return null;
+    var words = gmailResultWords(code);
+    gmailReturned = words ? code : null;
+    try {
+      var params = new URLSearchParams(location.search);
+      params.delete("gmail");
+      var rest = params.toString();
+      history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + (location.hash || ""));
+    } catch (e) { /* the address keeps it; nothing else depends on it */ }
+    if (words) toast(words.text, { kind: words.kind, ms: words.kind === "ok" ? 6000 : 10000 });
+    return gmailReturned;
+  }
+
+  /** The account menu's Gmail button, shown while the person's Gmail is connected. */
+  function gmailChipShow(status) {
+    var btn = document.getElementById("bd-gmail-btn");
+    if (!btn) return;
+    var on = !!(status && status.available && status.connected);
+    btn.hidden = !on;
+    btn.setAttribute("aria-label", on ? "Gmail, connected as " + (status.email || "your Gmail") : "Gmail");
+    btn.title = on ? "Drafts save to " + (status.email || "your Gmail") : "";
+  }
+
+  /** Puts the Gmail button in the tool's top bar, left of the recorder chip (or the bell). False when
+   *  the page has no top bar. Its menu holds "Disconnect Gmail", which asks first. */
+  function gmailChipMount() {
+    if (document.getElementById("bd-gmail")) return true;
+    var bar = document.getElementById("tw-topbar") || document.querySelector(".tw-hdr-right");
+    if (!bar) return false;
+    var wrap = document.createElement("div");
+    wrap.className = "bd-gmail";
+    wrap.id = "bd-gmail";
+    wrap.innerHTML = '<button type="button" class="bd-gmail-btn" id="bd-gmail-btn" aria-label="Gmail" hidden>' +
+      icon("mail", 16) + '<span class="bd-gmail-label">Gmail</span>' + icon("chev-down", 14) + "</button>";
+    var before = document.getElementById("bd-rec") || document.getElementById("tw-bell");
+    bar.insertBefore(wrap, before && before.parentNode === bar ? before : null);
+    var btn = document.getElementById("bd-gmail-btn");
+    btn.addEventListener("click", function () {
+      gmailStatus().then(function (g) {
+        menu(btn, [{ act: "gmail-disconnect", label: "Disconnect Gmail", sub: g && g.email ? g.email : "", icon: "log-out" }]);
+      });
+    });
+    document.addEventListener("bd-menu", function (e) {
+      if (!e.detail || e.detail.anchor !== btn || e.detail.act !== "gmail-disconnect") return;
+      gmailAskDisconnect();
+    });
+    return true;
+  }
+
+  /** "Disconnect Gmail?", then the disconnect. Focus goes to the page's heading once the button hides. */
+  function gmailAskDisconnect() {
+    gmailStatus().then(function (g) {
+      var where = g && g.email ? g.email : "your Gmail";
+      return dialog({ title: "Disconnect Gmail?", yes: "Disconnect", no: "Cancel", danger: true,
+        text: "The CRM stops saving drafts to " + where + ". Drafts already saved stay in Gmail. You can connect again from any call." });
+    }).then(function (yes) {
+      if (!yes) return null;
+      return gmailDisconnect().then(function () {
+        var h = document.querySelector("#main h1");
+        if (h) { if (!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1"); h.focus(); }
+        toast("Gmail disconnected.", { kind: "ok" });
+      }, function (e) { toast(errText(e), { kind: "error" }); });
+    });
+  }
+
+  /** Every BD page: once the tool's shell is up and /api/bd/me says this person calls, a ?gmail= result
+   *  is said, and the Gmail button goes in the top bar (when the page has one). */
+  function gmailBoot() {
+    if (typeof document === "undefined") return;
+    var A = window.TWAuth;
+    if (!A || !A.ready || typeof A.bdMe !== "function") return;
+    Promise.resolve(A.ready).then(function () { return A.bdMe(); }).then(function (res) {
+      var me = res && res.body;
+      if (!me || !me.ok || !me.can || !me.can.send) return;
+      gmailTakeReturn();
+      if (!gmailChipMount()) return;
+      document.addEventListener(GMAIL_EVENT, function (e) { gmailChipShow(e.detail); });
+      gmailStatus().then(gmailChipShow);
+    }).catch(function () { /* no Gmail button when the shell or /api/bd/me fails */ });
+  }
+
   // The workbook import, in a dialog: a test run first (dry_run), then "Import now" only when the
   // test run found something to add or change. BD drew it on Contacts; #809 put it on Admin's
   // Imports while Contacts had not moved, and #810 puts it back on Contacts. Both call this one.
@@ -1930,7 +2085,10 @@
     importWorkbook: importWorkbook,
     recorder: { OFF: REC_OFF, noteHTML: recorderNoteHTML, watch: recorderWatch, called: recorderCalled,
                 show: recorderShow, state: function () { return recState; }, view: recorderView },
+    gmail: { EVENT: GMAIL_EVENT, status: gmailStatus, set: gmailSet, connect: gmailConnect, disconnect: gmailDisconnect,
+             resultWords: gmailResultWords, takeReturn: gmailTakeReturn },
   };
 
   recorderBoot();
+  gmailBoot();
 })();

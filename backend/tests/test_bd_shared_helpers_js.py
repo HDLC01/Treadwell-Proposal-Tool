@@ -438,6 +438,22 @@ def view(rec):
     return one("recorder.view", rec)
 
 
+def test_each_gmail_connect_result_is_said_in_plain_words():
+    """The ?gmail= result Google's trip comes back with (api-contract.md, the callback), one sentence
+    each; a value the server never sends says nothing."""
+    codes = ["connected", "denied", "expired", "missing_permission", "not_allowed", "failed", "off", "bogus", "__proto__"]
+    got = dict(zip(codes, call(*[("gmail.resultWords", (c,)) for c in codes])))
+    assert got["connected"] == {"kind": "ok", "text": "Gmail connected. Follow-up emails now save to your Gmail drafts."}
+    assert got["off"] == {"kind": "error", "text": "Gmail drafts are not set up on this server yet."},         "the server's own sentence for the feature being off"
+    assert got["denied"]["kind"] == "info"
+    for c in ("expired", "missing_permission", "not_allowed", "failed"):
+        assert got[c]["kind"] == "error" and got[c]["text"], c
+    assert got["bogus"] is None and got["__proto__"] is None
+    words = " ".join(v["text"] for v in got.values() if v)
+    assert "\u2014" not in words, "no em dashes"
+    assert "send" not in got["connected"]["text"].lower(), "the CRM never sends"
+
+
 def test_the_recorder_chip_reads_the_state_in_plain_words():
     on = view({"state": "on", "last_seen_at": "2026-11-04T10:05:12-06:00", "computer_names": ["QUILL-PC"]})
     assert (on["cls"], on["label"], on["sub"], on["sub_short"]) == ("is-on", "Recorder connected", "", "")

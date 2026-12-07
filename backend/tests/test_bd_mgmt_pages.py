@@ -306,6 +306,27 @@ def test_a_plain_admin_is_offered_no_admin_role_and_the_super_admin_is(tmp_path)
     assert "Only a super admin can add an admin." not in sup
 
 
+def test_people_shows_whose_gmail_is_connected_read_only(tmp_path):
+    """Gmail follow-up drafts: the People table's Gmail column, from the list's items[].gmail. A connected
+    person shows the address and since when; anyone else "Not connected". Nothing to press."""
+    users = [{"id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": True,
+              "last_seen_at": None, "gmail": {"email": "avery.<b>quill</b>@example.com",
+                                              "connected_at": "2026-11-03T09:30:00-06:00"}},
+             {"id": 2, "name": "Blair Fenn", "email": "blair.fenn@example.com", "role": "salesperson", "active": True,
+              "last_seen_at": None, "gmail": None}]
+    out = run(tmp_path, "admin.html", ADMIN_IDS, me("admin"), name="gmail",
+              responses={"GET /api/bd/admin/users": ok({"items": users, "total": 2})})
+    html = out["els"]["ad-users"]["html"]
+    assert '<th scope="col">Gmail</th>' in html
+    cells = re.findall(r'<td class="ad-c-gmail">(.*?)</td>', html)
+    assert len(cells) == 2, cells
+    avery = htmlmod.unescape(re.sub(r"<[^>]+>", "", cells[0]))
+    assert avery == "Gmail: avery.<b>quill</b>@example.comSince Tue, Nov 3", avery
+    assert "<b>" not in html, "the address goes in as text"
+    assert htmlmod.unescape(re.sub(r"<[^>]+>", "", cells[1])) == "Gmail: Not connected"
+    assert "gmail" not in " ".join(re.findall(r'data-act="([^"]+)"', cells[0] + cells[1])), "read only"
+
+
 # ── Potential BD Contacts ───────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("role", list(PEOPLE))
 def test_review_asks_every_role_and_says_not_built_yet(tmp_path, role):

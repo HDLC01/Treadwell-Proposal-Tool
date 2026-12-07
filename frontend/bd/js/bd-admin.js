@@ -49,6 +49,10 @@
  *
  * The "Of those, not from DSBC or website" goal is gone (Hanz, 2026-12-08), and with it the lock on
  * the DSBC Sales and Website Lead lead sources: they are ordinary choices now.
+ *
+ * GMAIL (Gmail follow-up drafts, api-contract.md). The People table's Gmail column says, read only, whose
+ * Gmail is connected for follow-up drafts (GET /api/bd/admin/users' items[].gmail: {email, connected_at}
+ * or null). Only the list carries it, so a role or sign-in change keeps the row's Gmail as it was.
  */
 (function () {
   "use strict";
@@ -90,6 +94,7 @@
     "you": "This is you. You cannot change your own role or sign-in.",
     "signin-off": "This person's BD login is turned off.",
     "col-seen": "The last time this person used the BD CRM.",
+    "col-gmail": "Whose Gmail is connected for follow-up email drafts, and since when. Each person connects their own from a call.",
     "add-user": "Gives someone a BD CRM login with a role.",
     "new-email": "Their Treadwell email. They sign in with this Google account.",
     "new-name": "How their name shows across the BD CRM.",
@@ -273,7 +278,20 @@
       '" data-active aria-checked="' + (u.active ? "true" : "false") + '" aria-label="' + (u.active ? "On" : "Off") +
       ", sign-in for " + esc(u.name) + '"' +
       (locked ? " disabled" : "") + "></button>" + "<span>" + (u.active ? "On" : "Off") + "</span></label></td>" +
-      '<td class="ad-c-seen">' + (u.last_seen_at ? '<span class="ad-seen-label">Last used </span>' : "") + esc(seen) + "</td></tr>";
+      '<td class="ad-c-seen">' + (u.last_seen_at ? '<span class="ad-seen-label">Last used </span>' : "") + esc(seen) + "</td>" +
+      gmailCell(u) + "</tr>";
+  }
+
+  /** Whose Gmail is connected for follow-up drafts (read only): the address and since when, or "Not
+   *  connected". */
+  function gmailCell(u) {
+    var g = u.gmail;
+    if (!g || !g.email) {
+      return '<td class="ad-c-gmail"><span class="ad-gmail-label">Gmail: </span><span class="ad-gmail-off">Not connected</span></td>';
+    }
+    var since = g.connected_at ? "Since " + BD.fmtBizDate(g.connected_at, "short") : "";
+    return '<td class="ad-c-gmail"><span class="ad-gmail-label">Gmail: </span><span class="ad-gmail-on">' + ico("mail", 14) +
+      "<span>" + emailHtml(g.email) + "</span></span>" + (since ? '<span class="ad-gmail-since">' + esc(since) + "</span>" : "") + "</td>";
   }
 
   /** Redraws the table and the add form. `keep` is the id of the control to focus again. */
@@ -284,7 +302,7 @@
         ? '<div class="table-wrap ad-table-wrap"><table class="table ad-users"><caption class="sr-only">People who can sign in to the BD CRM</caption><thead><tr>' +
           '<th scope="col">' + tip("col-person", "Person") + '</th><th scope="col">' + tip("col-role", "Role") +
           '</th><th scope="col">' + tip("col-signin", "Can sign in") + '</th><th scope="col">' + tip("col-seen", "Last used") +
-          "</th></tr></thead><tbody>" +
+          '</th><th scope="col">' + tip("col-gmail", "Gmail") + "</th></tr></thead><tbody>" +
           S.users.map(userRow).join("") + "</tbody></table></div>"
         : '<div class="empty"><p class="empty-text">Nobody added yet.</p></div>') +
       '<form class="ad-form ad-add-user" id="ad-add-user" novalidate>' +
@@ -302,7 +320,11 @@
   }
 
   function replaceUser(u, keep) {
-    S.users = S.users.map(function (x) { return x.id === u.id ? u : x; });
+    // A PATCH answer has no `gmail` (only the list carries it): the row keeps what the list said.
+    S.users = S.users.map(function (x) {
+      if (x.id !== u.id) return x;
+      return "gmail" in u ? u : Object.assign({}, u, { gmail: x.gmail || null });
+    });
     renderUsers(keep);
     renderRunOwner();
   }
