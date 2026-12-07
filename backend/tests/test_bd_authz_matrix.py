@@ -1,11 +1,12 @@
 """Who may call what under /api/bd/: the role matrix (#809, BD's test_authz_matrix moved onto the tool).
 
   A. CLASSIFICATION. Every /api/bd/ route the app registers is written down once, in
-     tests/_bd_routes.py (ROUTE_ROLES, WEBHOOK, or RECORDER). A route with no line fails with a pointer to
+     tests/_bd_routes.py (ROUTE_ROLES, WEBHOOK, RECORDER or GOOGLE_REDIRECT). A route with no line fails with a pointer to
      docs/bd/api-contract.md, and so does a line for a route that is gone; the role words of the
      contract's heading and the table must say the same thing; bd/routers/pending.py lets in the same
-     roles; and the tool's gate (main._auth_is_public) opens exactly the webhook and the Call recorder's
-     two routes (their recorder key is BD's own door: tests/test_bd_recorder_api.py).
+     roles; and the tool's gate (main._auth_is_public) opens exactly the webhook, the Call recorder's
+     two routes (their recorder key is BD's own door: tests/test_bd_recorder_api.py) and, for GET only,
+     Gmail's Connect callback (its signed state is the door: tests/test_bd_gmail_api.py).
   B. THE DOORS IN FRONT OF EVERY ROUTE, route by route: the BD switch off is 503 "not turned on"; no
      sign-in is the tool's 401; a signed-in staffer with no BD login is 403 "You don't have a BD
      role."; a turned-off BD login is 403 "Your BD login is turned off.".
@@ -37,6 +38,7 @@ import main
 from _bd_conftest import bd_token_headers
 from _bd_routes import (
     ALL_ROLES,
+    GOOGLE_REDIRECT,
     OWNERSHIP_GATED,
     RECORDER,
     ROLES,
@@ -92,7 +94,7 @@ def test_every_registered_bd_route_is_classified_exactly_once():
     assert not missing, (
         "These /api/bd/ routes have no door written down: %r. Document each in docs/bd/api-contract.md "
         "(its heading names who may call it), then add ONE line for it in tests/_bd_routes.py: "
-        "ROUTE_ROLES with its roles, or WEBHOOK / RECORDER if it takes no sign-in." % (missing,))
+        "ROUTE_ROLES with its roles, or WEBHOOK / RECORDER / GOOGLE_REDIRECT if it takes no sign-in." % (missing,))
     twice = sorted(k for k in real_routes() if "+" in (classify(*k) or ""))
     assert not twice, "routes classified in more than one table: %r" % (twice,)
 
@@ -105,12 +107,12 @@ def test_the_self_check_names_a_route_with_no_row():
 
 
 def test_no_stale_line_in_the_route_tables():
-    stale = sorted((set(ROUTE_ROLES) | WEBHOOK | RECORDER) - real_routes())
+    stale = sorted((set(ROUTE_ROLES) | WEBHOOK | RECORDER | GOOGLE_REDIRECT) - real_routes())
     assert not stale, "tests/_bd_routes.py lists routes the app no longer serves: %r (delete the lines)" % (stale,)
 
 
 def test_the_route_tables_are_well_formed():
-    assert len(ROUTE_ROLES) == len(real_routes()) - len(WEBHOOK) - len(RECORDER) >= 45
+    assert len(ROUTE_ROLES) == len(real_routes()) - len(WEBHOOK) - len(RECORDER) - len(GOOGLE_REDIRECT) >= 45
     for key, roles in ROUTE_ROLES.items():
         assert roles <= ALL_ROLES, key
         assert {"admin", "super_admin"} <= roles, "%s: an admin passes every role check" % (key,)
@@ -129,6 +131,9 @@ def test_the_contract_heading_and_the_table_say_the_same_thing(method, path):
         assert key not in OWNERSHIP_GATED
     elif kind[0] == "recorder":
         assert key in RECORDER, "%s %s takes a recorder key in the contract but is not in RECORDER" % key
+    elif kind[0] == "google":
+        assert key in GOOGLE_REDIRECT, "%s %s is Google's redirect in the contract but not in GOOGLE_REDIRECT" % key
+        assert "signed" in who and key[0] == "GET"
     elif kind[0] == "person":
         assert key in OWNERSHIP_GATED, "%s %s: heading names a person, so list it in OWNERSHIP_GATED" % key
         assert ROUTE_ROLES[key] == ALL_ROLES
@@ -145,6 +150,7 @@ def test_the_heading_reader():
     assert heading_roles("whoever logged it; admin") == ("person",)
     assert heading_roles("public: the provider's signature, once built; not built yet") == ("public",)
     assert heading_roles("recorder key; no sign-in") == ("recorder",)
+    assert heading_roles("Google's redirect; a signed single-use state, no sign-in") == ("google",)
     with pytest.raises(ValueError):
         heading_roles("everyone")
 
@@ -159,10 +165,15 @@ def test_the_pending_placeholders_open_the_same_doors_as_the_table():
                     method, path, who, sorted(ROUTE_ROLES[(method, path)])))
 
 
-def test_the_gate_opens_exactly_the_webhook_and_the_recorder_routes():
-    """main._auth_is_public (the tool's list of doors with no sign-in), for every /api/bd/ route."""
+def test_the_gate_opens_exactly_the_webhook_the_recorder_routes_and_the_gmail_callback():
+    """main._auth_is_public (the tool's list of doors with no sign-in), for every /api/bd/ route. The
+    Gmail callback is open for GET (and HEAD) only."""
     for method, path in sorted(real_routes()):
-        assert main._auth_is_public(concrete(path), method) == ((method, path) in WEBHOOK | RECORDER), (method, path)
+        assert main._auth_is_public(concrete(path), method) == (
+            (method, path) in WEBHOOK | RECORDER | GOOGLE_REDIRECT), (method, path)
+    for method, path in sorted(GOOGLE_REDIRECT):
+        for other in ("POST", "PUT", "PATCH", "DELETE"):
+            assert not main._auth_is_public(path, other), (other, path)
 
 
 # ══ B. THE DOORS IN FRONT OF EVERY ROUTE ═════════════════════════════════════════════════════════
@@ -295,7 +306,8 @@ ALWAYS_200 = {("GET", p) for p in (
     "/api/bd/contacts/duplicates", "/api/bd/contacts/{id}", "/api/bd/contacts/{id}/interactions",
     "/api/bd/contacts/accounts", "/api/bd/contacts/accounts/duplicates",
     "/api/bd/companies", "/api/bd/companies/{id}", "/api/bd/admin/users", "/api/bd/admin/telephony",
-    "/api/bd/admin/unmatched-calls", "/api/bd/admin/imports", "/api/bd/admin/recorder-keys", "/api/bd/me/recorder")}
+    "/api/bd/admin/unmatched-calls", "/api/bd/admin/imports", "/api/bd/admin/recorder-keys", "/api/bd/me/recorder",
+    "/api/bd/gmail")}
 
 # A refusal in the route's own words (BD's), where it is not "Your role can't do that.".
 REFUSALS = {("GET", "/api/bd/week", "assistant"): "The weekly list is the salesperson's."}

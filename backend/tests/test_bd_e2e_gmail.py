@@ -1,0 +1,370 @@
+"""Draft a follow-up email in the sender's Gmail (Gmail follow-up drafts), the pages in a real Chromium
+against the live app on the fixture seed.
+
+The live app here has no BD_GMAIL_* settings, so its Gmail routes answer "not set up on this server yet"
+and nothing ever reaches Google. Two kinds of test, then:
+
+  * THE REAL SERVER, for what it decides with the feature off: GET /api/bd/gmail says so and the call's
+    button is off with those words; a contact with no email has it off with the reason; BD Admin's People
+    table shows a connection written straight into gmail_connections (made-up, no real token).
+  * THE PAGES' OWN FLOW, with the six Gmail routes answered inside the test's browser context
+    (Playwright's page.route; the server is never asked): Connect once through Google and back, Claude's
+    words in the sheet, Save to Gmail drafts, Saved with Open in Gmail, a refused save keeping the words
+    while the person connects again, Claude failing, and Disconnect Gmail in the account menu. The
+    history's "Email drafted" line is the real server's: the stand-in for the save writes the event the
+    real save writes (bd/gmail_drafts.save), and the page reads it back.
+
+Google itself is never reached: every request to another host is aborted by tests/_bd_browser.py's Page,
+which is how the test sees the browser leave for Google's consent page.
+
+  21 Dana Whitlow (Avery's), dana.whitlow@prairieridge.example.com. Call 101, Tue, Oct 20, 7 min,
+     "Talked through the spring floor schedule." (Avery's), and voicemail 102.
+"""
+import json
+import re
+
+import pytest
+
+from _bd_browser import DESKTOP, PHONE, Page, browser, live_app_db, require_playwright, reseed, run_sql, toasts
+
+AVERY = "avery.quill@example.com"         # salesperson
+EMERY = "emery.stoll@example.com"         # admin
+DANA = 21
+CALL = 101
+
+GOOGLE = "https://accounts.google.com/o/oauth2/v2/auth?client_id=example.apps.googleusercontent.com&state=made-up"
+GMAIL_URL = "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=made-up"
+ENDED = "Your Gmail connection ended. Connect Gmail again."
+CONNECTED = {"available": True, "connected": True, "email": AVERY, "connected_at": "2026-11-04T09:00:00-06:00",
+             "message": None}
+NOT_YET = {"available": True, "connected": False, "email": None, "connected_at": None,
+           "message": "Connect your Gmail first, so the CRM can save drafts there."}
+EMAIL = {"interaction_id": CALL, "contact_id": DANA, "to": "dana.whitlow@prairieridge.example.com",
+         "subject": "Spring floor schedule",
+         "body": "Hi Dana,\n\nThanks for talking through the spring floor schedule with me. "
+                 "I'll send the epoxy sample board this week."}
+
+
+@pytest.fixture(scope="module")
+def env():
+    with live_app_db() as (base, url), browser() as b:
+        yield base, url, b
+
+
+@pytest.fixture(scope="module")
+def expect():
+    require_playwright()
+    from playwright.sync_api import expect
+    return expect
+
+
+class Gmail:
+    """The six Gmail routes, answered in the browser context: what each answers, and what was asked."""
+
+    def __init__(self, url, status):
+        self.url = url
+        self.status = dict(status)
+        self.preview = {"status": 200, "body": {"ok": True, "email": EMAIL}}
+        self.save = None                    # None: saved; else {"status", "body"} to answer
+        self.hold = False                   # True: the save waits in `held` until the test answers it
+        self.held = []
+        self.asked = []                     # [(method, path, body)]
+
+    def answer(self, route):
+        req = route.request
+        path = re.sub(r"^https?://[^/]+", "", req.url).split("?")[0]
+        body = json.loads(req.post_data) if req.post_data else None
+        self.asked.append((req.method, path, body))
+        if path == "/api/bd/gmail" and req.method == "GET":
+            return self._json(route, 200, {"ok": True, "gmail": self.status})
+        if path == "/api/bd/gmail/connect":
+            return self._json(route, 200, {"ok": True, "url": GOOGLE})
+        if path == "/api/bd/gmail/disconnect":
+            self.status = dict(NOT_YET, email=self.status.get("email"))
+            return self._json(route, 200, {"ok": True, "gmail": self.status})
+        if path.endswith("/gmail-draft/preview"):
+            return self._json(route, self.preview["status"], self.preview["body"])
+        if path.endswith("/gmail-draft"):
+            if self.hold:
+                self.held.append(route)
+                return None
+            if self.save:
+                return self._json(route, self.save["status"], self.save["body"])
+            # What the real save writes after Gmail took the draft: the quiet history line.
+            run_sql(self.url, "insert into events (kind, actor_id, contact_id, data) values"
+                              " ('email_drafted', 1, %s, %s::jsonb)",
+                    (DANA, json.dumps({"interaction_id": CALL, "gmail_draft_id": "r-made-up"})))
+            return self._json(route, 200, {"ok": True, "draft": {
+                "id": "r-made-up", "interaction_id": CALL, "contact_id": DANA, "from": AVERY,
+                "to": EMAIL["to"], "subject": body["subject"], "gmail_url": GMAIL_URL},
+                "event": {"action": "email_drafted", "at": "2026-11-04T09:30:00-06:00",
+                          "by": {"id": 1, "name": "Avery Quill"}}})
+        return route.continue_()
+
+    @staticmethod
+    def _json(route, status, body):
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(body))
+
+    def posts(self, suffix):
+        return [b for m, p, b in self.asked if m == "POST" and p.endswith(suffix)]
+
+
+@pytest.fixture
+def open_as(env):
+    """open_as(path, email, gmail=None, viewport) -> (Page, page). With `gmail` (a Gmail), its routes are
+    answered in the browser; without, the real server answers them."""
+    base, url, b = env
+    reseed(url)
+    opened = []
+
+    def _open(path, email, gmail=None, viewport=DESKTOP, wait="#cd-title"):
+        p = Page(b, base, viewport, email=email)
+        opened.append(p)
+        if gmail is not None:
+            p.page.route(re.compile(r"/api/bd/(gmail(/.*)?|interactions/\d+/gmail-draft(/preview)?)(\?.*)?$"),
+                         gmail.answer)
+        pg = p.open_signed_in(path)
+        if wait:
+            pg.locator(wait).wait_for(timeout=15000)
+        return p, pg
+    yield _open
+    for p in opened:
+        assert p.errors == [], p.errors
+        p.close()
+
+
+def draft_button(pg, cid=CALL):
+    return pg.locator('[data-act="gmail-draft"][data-entry="%d"]' % cid)
+
+
+def sheet(pg):
+    return pg.locator("#cd-gd-sheet")
+
+
+# ── the real server, feature off ────────────────────────────────────────────────────────────────────
+def test_with_gmail_not_set_up_the_calls_button_is_off_with_the_servers_words(open_as, expect):
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY)
+    btn = draft_button(pg)
+    expect(btn).to_be_visible()
+    expect(btn).to_be_disabled()
+    expect(pg.locator("#cd-gd-why-%d" % CALL)).to_have_text("Gmail drafts are not set up on this server yet.")
+    assert draft_button(pg, 102).count() == 0, "a voicemail has no follow-up email"
+    assert p.bd_errors() == []
+
+
+def test_a_contact_with_no_email_has_the_button_off_with_the_reason(env, open_as, expect):
+    _base, url, _b = env
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=Gmail(url, CONNECTED), wait=None)
+    run_sql(url, "update contacts set email = null where id = %s", (DANA,))
+    pg.reload()
+    pg.locator("#cd-title").wait_for()
+    expect(draft_button(pg)).to_be_disabled()
+    expect(pg.locator("#cd-gd-why-%d" % CALL)).to_have_text("Add an email address for Dana in Details first.")
+
+
+def test_bd_admin_people_shows_whose_gmail_is_connected(env, open_as, expect):
+    _base, url, _b = env
+    p, pg = open_as("/bd/admin.html", EMERY, wait=None)
+    run_sql(url, "insert into gmail_connections (user_id, gmail_address, refresh_token_enc, scopes)"
+                 " values (1, 'avery.quill@example.com', 'made-up-not-a-token', 'made-up')")
+    pg.reload()
+    rows = pg.locator("#ad-users .ad-user")
+    rows.first.wait_for()
+    expect(pg.locator("#ad-users thead")).to_contain_text("Gmail")
+    avery = pg.locator('#ad-users .ad-user[data-id="1"] .ad-c-gmail')
+    expect(avery).to_contain_text("avery.quill@example.com")
+    expect(avery).to_contain_text("Since")
+    expect(pg.locator('#ad-users .ad-user[data-id="2"] .ad-c-gmail')).to_have_text("Gmail: Not connected")
+    assert "made-up-not-a-token" not in pg.content(), "never a token"
+
+
+# ── the pages' own flow ─────────────────────────────────────────────────────────────────────────────
+def test_with_no_gmail_connected_it_asks_once_and_goes_to_google_then_back_to_this_call(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, NOT_YET)
+    p, pg = open_as("/bd/contact.html?id=%d&from=week" % DANA, AVERY, gmail=g)
+    draft_button(pg).click()
+    dlg = pg.get_by_role("alertdialog", name="Connect your Gmail once")
+    expect(dlg).to_be_visible()
+    expect(dlg).to_contain_text("never sends an email")
+    assert g.posts("/gmail-draft/preview") == [], "no Claude before Gmail is connected"
+    dlg.get_by_role("button", name="Not now").click()
+    expect(dlg).to_have_count(0)
+    expect(draft_button(pg)).to_be_focused()
+
+    draft_button(pg).click()
+    pg.get_by_role("alertdialog", name="Connect your Gmail once").get_by_role("button", name="Connect Gmail").click()
+    deadline = 50
+    while not any(u.startswith("https://accounts.google.com/") for u in p.blocked) and deadline:
+        pg.wait_for_timeout(100)
+        deadline -= 1
+    assert g.posts("/gmail/connect") == [{"return_to": "/bd/contact.html?id=21&from=week&draft=101"}]
+    assert any(u.startswith(GOOGLE.split("?")[0]) for u in p.blocked), p.blocked
+
+
+def test_back_from_google_the_email_opens_by_itself_and_saves_to_gmail_drafts(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d&draft=%d&gmail=connected" % (DANA, CALL), AVERY, gmail=g)
+    expect(toasts(pg)).to_contain_text("Gmail connected.")
+    s = sheet(pg)
+    expect(s).to_be_visible()
+    expect(s.get_by_role("heading", name="Follow-up email to Dana")).to_be_visible()
+    expect(s).to_contain_text("dana.whitlow@prairieridge.example.com")
+    expect(s).to_contain_text(AVERY)
+    subject, body = s.get_by_label("Subject"), s.get_by_label("Email", exact=True)
+    expect(subject).to_have_value("Spring floor schedule")
+    expect(body).to_have_value(EMAIL["body"])
+    search = pg.evaluate("() => location.search")
+    assert search.startswith("?id=21") and "gmail=" not in search and "draft=" not in search,         "the address forgets gmail= and draft=: %s" % search
+    assert len(g.posts("/gmail-draft/preview")) == 1
+
+    subject.fill("Spring floor schedule and the sample board")
+    s.get_by_role("button", name="Save to Gmail drafts").click()
+    expect(s.get_by_role("heading", name="Saved to your Gmail drafts")).to_be_visible()
+    link = s.get_by_role("link", name="Open in Gmail")
+    expect(link).to_have_attribute("href", GMAIL_URL)
+    expect(link).to_have_attribute("target", "_blank")
+    expect(link).to_be_focused()
+    assert g.posts("/gmail-draft") == [{"subject": "Spring floor schedule and the sample board", "body": EMAIL["body"]}]
+
+    # The history reads the real server again: the quiet line, never a live talk.
+    hist = pg.locator("#cd-history .cd-tl-item").first
+    expect(hist).to_contain_text("Email drafted")
+    expect(hist).to_contain_text("Avery Quill drafted a follow-up email in Gmail.")
+    expect(hist.locator(".pill")).to_have_count(0)
+    expect(pg.locator("#cd-year .cd-big")).to_have_text("1 of 4")
+
+    s.get_by_role("button", name="Close").last.click()
+    expect(s).to_have_count(0)
+    expect(draft_button(pg)).to_be_focused()
+
+
+def test_a_refused_save_offers_connect_and_keeps_the_words_for_the_way_back(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    g.save = {"status": 409, "body": {"ok": False, "error": "conflict", "message": ENDED, "fields": {"gmail": ENDED}}}
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    draft_button(pg).click()
+    s = sheet(pg)
+    body = s.get_by_label("Email", exact=True)
+    expect(body).to_have_value(EMAIL["body"])
+    body.fill("Hi Dana,\n\nMy own words.")
+    g.status = dict(NOT_YET, message=ENDED, email=AVERY)
+    s.get_by_role("button", name="Save to Gmail drafts").click()
+    expect(s.get_by_role("alert")).to_contain_text(ENDED)
+    connect = s.get_by_role("button", name="Connect Gmail")
+    expect(connect).to_be_focused()
+    kept = pg.evaluate("() => JSON.parse(sessionStorage.getItem('bd_gmail_draft'))")
+    assert kept == {"id": CALL, "subject": "Spring floor schedule", "body": "Hi Dana,\n\nMy own words."}
+
+    # Back from Google, connected again: the kept words, and Claude is not asked a second time.
+    g.status = dict(CONNECTED)
+    g.save = None
+    pg.goto(p.base + "/bd/contact.html?id=%d&draft=%d&gmail=connected" % (DANA, CALL))
+    s = sheet(pg)
+    expect(s.get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nMy own words.")
+    expect(s.get_by_label("Email", exact=True)).to_be_focused()
+    assert len(g.posts("/gmail-draft/preview")) == 1
+    assert pg.evaluate("() => sessionStorage.getItem('bd_gmail_draft')") is None
+
+
+def test_a_stray_tap_outside_the_sheet_keeps_the_edited_email(env, open_as, expect):
+    """Escape or a tap on the scrim closes the sheet; the words typed are kept for this tab, and the
+    next Draft follow-up email opens on them without asking Claude again."""
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    draft_button(pg).click()
+    s = sheet(pg)
+    body = s.get_by_label("Email", exact=True)
+    expect(body).to_have_value(EMAIL["body"])
+    body.fill("Hi Dana,\n\nReworded by hand.")
+    pg.keyboard.press("Escape")
+    expect(s).to_have_count(0)
+    draft_button(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nReworded by hand.")
+    expect(s.get_by_label("Subject")).to_have_value("Spring floor schedule")
+    assert len(g.posts("/gmail-draft/preview")) == 1, "Claude is not asked a second time"
+
+
+def test_closing_while_saving_then_the_save_failing_says_so_and_keeps_the_words(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    draft_button(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Email", exact=True)).to_have_value(EMAIL["body"])
+    s.get_by_label("Email", exact=True).fill("Hi Dana,\n\nMy words, mid save.")
+    g.hold = True
+    s.get_by_role("button", name="Save to Gmail drafts").click()
+    deadline = 50
+    while not g.held and deadline:
+        pg.wait_for_timeout(100)
+        deadline -= 1
+    assert g.held, "the save reached the server"
+    pg.keyboard.press("Escape")
+    expect(s).to_have_count(0)
+    Gmail._json(g.held.pop(), 503, {"ok": False, "error": "unavailable", "message": "Gmail isn't answering. Try again in a minute."})
+    expect(toasts(pg)).to_contain_text("Gmail isn't answering. Try again in a minute. Your email is kept: press Draft follow-up email again.")
+    kept = pg.evaluate("() => JSON.parse(sessionStorage.getItem('bd_gmail_draft'))")
+    assert kept == {"id": CALL, "subject": "Spring floor schedule", "body": "Hi Dana,\n\nMy words, mid save."}
+    g.hold = False
+    draft_button(pg).click()
+    expect(sheet(pg).get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nMy words, mid save.")
+    assert len(g.posts("/gmail-draft/preview")) == 1
+
+
+def test_when_claude_fails_the_boxes_are_there_to_write_it_yourself_or_ask_again(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    g.preview = {"status": 503, "body": {"ok": False, "error": "unavailable",
+                                         "message": "Claude couldn't write the email just now. Try again in a minute, or write it yourself."}}
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    draft_button(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_role("alert")).to_contain_text("Claude couldn't write the email just now.")
+    expect(s.get_by_label("Subject")).to_have_value("")
+    again = s.get_by_role("button", name="Ask Claude again")
+    expect(again).to_be_focused()
+
+    # Save with nothing written says what is missing, and asks Gmail nothing.
+    s.get_by_role("button", name="Save to Gmail drafts").click()
+    expect(s.locator("#cd-gd-subject-err")).to_have_text("Write a subject.")
+    assert g.posts("/gmail-draft") == []
+
+    g.preview = {"status": 200, "body": {"ok": True, "email": EMAIL}}
+    again.click()
+    expect(s.get_by_label("Subject")).to_have_value("Spring floor schedule")
+    expect(s.get_by_role("alert")).to_be_hidden()
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["desktop", "phone"])
+def test_disconnect_gmail_is_in_the_account_menu_while_connected(env, open_as, expect, viewport):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g, viewport=viewport)
+    acct = pg.locator("#bd-gmail-btn")
+    expect(acct).to_be_visible()
+    expect(acct).to_have_attribute("aria-label", "Gmail, connected as " + AVERY)
+    acct.click()
+    item = pg.get_by_role("menuitem", name=re.compile("Disconnect Gmail"))
+    expect(item).to_contain_text(AVERY)
+    item.click()
+    dlg = pg.get_by_role("alertdialog", name="Disconnect Gmail?")
+    expect(dlg).to_contain_text("Drafts already saved stay in Gmail.")
+    dlg.get_by_role("button", name="Disconnect").click()
+    expect(toasts(pg)).to_contain_text("Gmail disconnected.")
+    expect(acct).to_be_hidden()
+    assert g.posts("/gmail/disconnect") == [{}]
+    # The page heard it: the call's button now asks to connect first.
+    draft_button(pg).click()
+    expect(pg.get_by_role("alertdialog", name="Connect your Gmail once")).to_be_visible()
+
+
+def test_no_gmail_button_in_the_top_bar_when_not_connected(env, open_as, expect):
+    _base, url, _b = env
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=Gmail(url, NOT_YET))
+    expect(draft_button(pg)).to_be_enabled()
+    expect(pg.locator("#bd-gmail-btn")).to_be_hidden()

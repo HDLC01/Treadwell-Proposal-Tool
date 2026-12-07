@@ -103,7 +103,10 @@ def test_the_people_list_has_everyone_turned_off_logins_too(bd_seeded, bd_as_use
     body = ok(bd_as_user(EMERY).get("/api/bd/admin/users"))
     assert body["total"] == 7
     # Signing in refreshes only the caller's own last_seen_at (Emery, 5).
-    assert [u if u["id"] != EMERY else dict(u, last_seen_at=None) for u in body["items"]] == SEEDED_USERS
+    # Each item also says whether the person connected Gmail for follow-up drafts: nobody has here.
+    assert [u["gmail"] for u in body["items"]] == [None] * 7
+    assert [{k: v for k, v in u.items() if k != "gmail"} if u["id"] != EMERY else
+            {k: v for k, v in dict(u, last_seen_at=None).items() if k != "gmail"} for u in body["items"]] == SEEDED_USERS
     assert body["items"][EMERY - 1]["last_seen_at"] is not None
     bd_db.execute("update bd.users set active = false where id = %s", (DEVON,))
     body = ok(bd_as_user(FRANKIE).get("/api/bd/admin/users"))

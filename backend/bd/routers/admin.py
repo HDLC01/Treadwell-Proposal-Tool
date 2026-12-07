@@ -22,6 +22,8 @@ lets in (its allowed domain, read through bd/auth.py's sign_in_domain, the one s
 gate): BD's own allowed-domain setting was not carried, because the tool's gate does that check.
 
 The rules worth knowing before changing anything here:
+  * GET /api/bd/admin/users's items also say who has connected Gmail for follow-up drafts: `gmail`
+    {email, connected_at} or null (bd/gmail_drafts.connected_people). Never a token.
   * Only a super admin adds an admin or super admin, changes a user who is one, or makes someone
     one (an admin a plain admin made could never be changed again). Nobody changes their OWN role
     or sign-in (`active`); their own name is fine. Both rules are bd/auth.py's refuse_new_login and
@@ -53,7 +55,8 @@ from typing import Any
 
 from fastapi import Body, Depends, Path, Query, Request
 
-from .. import appsettings, auth, bizdate, config, db, errors, interactions_service, serialize, web, weekly
+from .. import (appsettings, auth, bizdate, config, db, errors, gmail_drafts, interactions_service, serialize, web,
+               weekly)
 from ..auth import ROLES, name_of_email, refuse_login_change, refuse_new_login, require_role
 from ..events import log_event
 from ..paging import as_id, json_object, page_or_400, path_id
@@ -106,7 +109,8 @@ def list_users(request: Request, user: dict = Depends(ADMIN_ONLY)):
         total = conn.execute("select count(*)::integer as n from users").fetchone()["n"]
         rows = conn.execute("select " + USER_COLUMNS + " from users order by id limit %s offset %s",
                             (limit, offset)).fetchall()
-    return {"ok": True, "items": [serialize.user(r) for r in rows], "total": total}
+        gmail = gmail_drafts.connected_people(conn)
+    return {"ok": True, "items": [dict(serialize.user(r), gmail=gmail.get(r["id"])) for r in rows], "total": total}
 
 
 @router.post("/api/bd/admin/users")

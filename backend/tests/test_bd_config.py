@@ -32,6 +32,9 @@ DEFAULTS = {
     "BD_CALL_SUMMARY_ENABLED": True,     # the call summary (#848): on, with BD on
     "BD_CALL_SUMMARY_MODEL": "sonnet",   # the Claude CLI's --model for it
     "BD_RECORDINGS_DIR": "/app/data/bd_recordings",   # Record a Call's audio, on the data volume (#884)
+    "BD_GMAIL_CLIENT_ID": "",            # Gmail follow-up drafts: all three unset = the feature is off
+    "BD_GMAIL_CLIENT_SECRET": "",
+    "BD_GMAIL_TOKEN_KEY": "",
     "BD_SUPER_ADMIN_EMAIL": "",
     "BD_ADMIN_EMAILS": frozenset(),
     "BD_TELEPHONY_PROVIDER": "",

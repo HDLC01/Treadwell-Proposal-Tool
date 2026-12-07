@@ -113,6 +113,7 @@ from bd import api as bd_api
 from bd import call_summary_worker as bd_call_summary_worker
 from bd import web as bd_web
 from bd import weekly_worker as bd_weekly_worker
+from bd.routers import gmail as bd_gmail
 from bd.routers import pending as bd_pending
 from bd.routers import recorder as bd_recorder
 import verbal_intake
@@ -298,7 +299,10 @@ _AUTH_PUBLIC_PATHS = {"/healthz", "/api/public-config",
 # header (this app has no cookies), so that GET cannot know who is calling. It does nothing but bounce
 # the code and state to the Project Analytics page, which hands them to the admin-only POST on the
 # same path. See backend/raken.py.
-_AUTH_PUBLIC_GET_PATHS = {"/api/raken/callback"}
+# BD's Gmail callback is the same kind of visit: Google sends the browser back with ?code&state and no
+# sign-in header. Its door is the signed, single-use, 10-minute state (backend/bd/gmail_drafts.py), and
+# it answers only with a redirect to a /bd/ page of this origin.
+_AUTH_PUBLIC_GET_PATHS = {"/api/raken/callback", bd_gmail.CALLBACK_PATH}
 
 
 def _auth_is_public(path: str, method: str) -> bool:

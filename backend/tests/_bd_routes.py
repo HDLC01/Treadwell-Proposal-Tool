@@ -8,6 +8,7 @@ role-matrix tests (#809, BD's tests/_routes.py moved under /api/bd/).
     _bd_routes.ROUTE_ROLES       # (METHOD, path) -> the BD roles that get past its role check
     _bd_routes.WEBHOOK           # the one /api/bd/ route that takes no sign-in
     _bd_routes.RECORDER          # the Call recorder's two routes: a recorder key, no sign-in (#846)
+    _bd_routes.GOOGLE_REDIRECT   # Gmail's Connect callback: Google's redirect, a signed state, no sign-in
 
 Used by tests/test_bd_contract_routes.py (contract <-> code, both ways), tests/test_bd_contract_json.py
 (the pages call only documented routes) and tests/test_bd_authz_matrix.py (who may call what).
@@ -18,7 +19,8 @@ A ROUTE HEADING in the contract reads
 
 `who` names the BD roles the route's role check lets in ("salesperson, assistant"), or "any BD role",
 or "whoever logged it" (an ownership rule), or "public" (the telephony webhook), or "recorder key" (the
-Call recorder's two routes, #846: no sign-in, a recorder key instead). Words after a ";"
+Call recorder's two routes, #846: no sign-in, a recorder key instead), or "Google's redirect" (the Gmail
+Connect callback: no sign-in, a signed single-use state instead). Words after a ";"
 qualify the door without closing it ("salesperson; an assistant logs notes only" lets the assistant
 in). A route that answers 503 says "not built yet" in its heading.
 
@@ -69,6 +71,9 @@ WEBHOOK = frozenset({("POST", "/api/bd/webhooks/telephony/quo")})     # the prov
 
 # ── the Call recorder's two doors: no sign-in, a recorder key (#846) ─────────────────────────────
 RECORDER = frozenset({("GET", "/api/bd/recorder/intent"), ("POST", "/api/bd/recorder/calls")})
+
+# ── Gmail's Connect callback: Google sends the browser back, a signed single-use state, no sign-in ───
+GOOGLE_REDIRECT = frozenset({("GET", "/api/bd/gmail/callback")})
 
 # ── every route that takes a sign-in and a BD login: who may call it ─────────────────────────────
 ROUTE_ROLES = {
@@ -142,6 +147,12 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/admin/recorder-keys/{id}/turn-off"): ADMIN_ONLY,
     ("POST", "/api/bd/contacts/{id}/call-intents"): _open("salesperson"),
     ("GET", "/api/bd/me/recorder"): ANY,
+    # Gmail follow-up drafts: my connection, Connect, Disconnect, Claude's email and Save to Gmail drafts
+    ("GET", "/api/bd/gmail"): _open("salesperson"),
+    ("POST", "/api/bd/gmail/connect"): _open("salesperson"),
+    ("POST", "/api/bd/gmail/disconnect"): _open("salesperson"),
+    ("POST", "/api/bd/interactions/{id}/gmail-draft/preview"): _open("salesperson"),
+    ("POST", "/api/bd/interactions/{id}/gmail-draft"): _open("salesperson"),
     # A suggested next step, decided by a person: Use it and Dismiss (#848)
     ("POST", "/api/bd/recommendations/{id}/confirm"): _open("salesperson"),
     ("POST", "/api/bd/recommendations/{id}/dismiss"): _open("salesperson"),
@@ -198,7 +209,7 @@ _ROLE_WORD = re.compile(r"\b(salesperson|assistant|manager|admin)\b")
 
 def heading_roles(who: str):
     """What a heading says about the door: ("roles", frozenset) | ("public",) | ("person",) |
-    ("recorder",).
+    ("recorder",) | ("google",).
     Admin implies super admin. Every role word counts, after the ";" too: "a manager the cadence
     only" still means the manager gets past the role check."""
     text = who.strip().lower()
@@ -206,6 +217,8 @@ def heading_roles(who: str):
         return ("public",)
     if text.startswith("recorder key"):
         return ("recorder",)
+    if text.startswith("google's redirect"):
+        return ("google",)
     if text.startswith("any bd role"):
         return ("roles", ANY)
     if text.startswith("whoever logged it"):
@@ -277,14 +290,14 @@ def winner(method, path):
 
 
 def classify(method, path):
-    """"roles" | "webhook" | "recorder" | None for a route (None = not written down; "roles+webhook" =
-    twice)."""
+    """"roles" | "webhook" | "recorder" | "google" | None for a route (None = not written down;
+    "roles+webhook" = twice)."""
     key = (method, path)
-    found = [name for name, table in (("roles", ROUTE_ROLES), ("webhook", WEBHOOK), ("recorder", RECORDER))
-             if key in table]
+    found = [name for name, table in (("roles", ROUTE_ROLES), ("webhook", WEBHOOK), ("recorder", RECORDER),
+                                      ("google", GOOGLE_REDIRECT)) if key in table]
     return found[0] if len(found) == 1 else (None if not found else "+".join(found))
 
 
 def unclassified(keys):
-    """The routes among `keys` with no line in ROUTE_ROLES, WEBHOOK or RECORDER, sorted."""
+    """The routes among `keys` with no line in ROUTE_ROLES, WEBHOOK, RECORDER or GOOGLE_REDIRECT, sorted."""
     return sorted(k for k in keys if classify(*k) is None)
