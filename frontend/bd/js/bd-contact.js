@@ -321,6 +321,7 @@
     if (sms) {
       actions += '<a class="btn btn-icon cd-iconbtn" data-act="sms-out" href="sms:' + esc(sms) + '" aria-label="Text ' + esc(c.name) + '">' + ico("message", 20) + "</a>";
     }
+    if (headDraftShown()) actions += headDraftWhyHtml();
     return '<header class="cd-head">' +
       '<div class="cd-who">' + BD.avatarHTML(c.name, "xl") +
       '<div class="cd-id"><div class="cd-name-row">' + BD.personStarHTML(c, mayStarPerson(), c.company && c.company.name, "cd-pstar") +
@@ -777,12 +778,20 @@
   function isHead(id) { return id === HEAD; }
   function headDraftShown() { return S.canSend && !archived(); }
 
+  /** The button. Its icon is Claude's sparkles, not the envelope: the envelope beside it (mail-out)
+   *  opens the person's own mail app, and the two must not be mistaken for each other. */
   function headDraftHtml() {
     var why = draftBlock(), wid = "cd-gd-why-" + HEAD;
     return '<button type="button" class="btn cd-draft" data-act="gmail-draft" data-entry="' + HEAD + '" aria-label="' +
       esc("Draft email to " + S.c.name) + '"' + (why ? ' disabled aria-describedby="' + wid + '"' : "") + ">" +
-      ico("mail", 18) + "<span>Draft email</span></button>" +
-      (why ? '<span class="cd-head-why" id="' + wid + '">' + esc(why) + "</span>" : "");
+      ico("sparkles", 18) + "<span>Draft email</span></button>";
+  }
+
+  /** Why the header's Draft email is off, or "". The LAST thing in the action row, so it wraps under
+   *  every button and icon link instead of splitting them. */
+  function headDraftWhyHtml() {
+    var why = draftBlock();
+    return why ? '<span class="cd-head-why" id="cd-gd-why-' + HEAD + '">' + esc(why) + "</span>" : "";
   }
 
   /** The header again when the Gmail status changes what its Draft email says (on, or off and why). */
@@ -955,10 +964,13 @@
   }
 
   /** The words kept from a refused save for draft `id` (and forgotten), or null. The header's also keeps
-   *  the call Claude wrote from (`call`: its id, or null for a check-in). */
+   *  the call Claude wrote from (`call`: its id, or null for a check-in) and the contact it is for: the
+   *  header's id ("contact") is the same on every contact page, so words kept on one contact are left
+   *  alone on another's page, never opened in a sheet addressed to someone else. */
   function takeStash(id) {
     var s = BD.store.get(DRAFT_KEY, { session: true });
     if (!s || String(s.id) !== String(id)) return null;
+    if (isHead(id) && String(s.contact) !== String(S.id)) return null;
     BD.store.del(DRAFT_KEY, { session: true });
     var out = { subject: String(s.subject || ""), body: String(s.body || "") };
     if (isHead(id) && (s.call === null || typeof s.call === "number")) out.call = s.call;
@@ -968,7 +980,10 @@
   /** Keep the words for this tab (a refused save, or the sheet closed before saving). */
   function stash(st, subject, body) {
     var s = { id: st.id, subject: subject, body: body };
-    if (isHead(st.id) && st.call !== undefined) s.call = st.call;
+    if (isHead(st.id)) {
+      s.contact = String(S.id);
+      if (st.call !== undefined) s.call = st.call;
+    }
     BD.store.set(DRAFT_KEY, s, { session: true });
   }
 

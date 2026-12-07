@@ -430,6 +430,26 @@ def test_the_header_draft_is_off_with_the_servers_words_when_gmail_is_not_set_up
         in head_of(html)
 
 
+def actions_of(html):
+    head = head_of(html)
+    return head[head.index('<div class="cd-head-actions">'):]
+
+
+@pytest.mark.parametrize("contact, links", [({}, ["mail-out", "sms-out"]), ({"email": None}, ["sms-out"])],
+                         ids=["gmail_off", "no_email"])
+def test_the_reason_the_header_draft_is_off_wraps_under_the_whole_row(tmp_path, contact, links):
+    """The reason is the last thing in the action row, after the Email and Text links, so it wraps under
+    every action instead of leaving the icon links alone on a line of their own."""
+    out, html = contact_page(tmp_path, "salesperson", name="hd-why-" + "-".join(links),
+                             responses=gmail_responses(GMAIL_OFF if not contact else GMAIL_ON, contact=contact))
+    row = actions_of(html)
+    why = row.index('class="cd-head-why"')
+    assert row.index('data-entry="contact"') < why
+    for link in links:
+        assert row.index('data-act="%s"' % link) < why, link
+    assert re.search(r'<span class="cd-head-why"[^>]*>[^<]*</span></div>$', row), row
+
+
 def test_the_header_draft_stays_on_when_gmail_is_not_connected_yet(tmp_path):
     out, html = contact_page(tmp_path, "salesperson", responses=gmail_responses(GMAIL_NOT_YET), name="hd-notyet")
     assert "disabled" not in header_draft(html) and "cd-head-why" not in head_of(html)

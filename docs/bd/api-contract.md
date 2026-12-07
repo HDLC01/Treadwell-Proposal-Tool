@@ -2269,8 +2269,9 @@ The contact page header's "Draft email" (Hanz, 2026-12-08): the same email as th
 for the contact instead of one call. Claude writes from the contact's **newest logged call that has a
 `summary`** (kind `call`, latest `occurred_at`), exactly as the per-call preview does. When the contact has
 no such call, Claude writes a short **check-in** from the contact's name, company, notes and last 5 logged
-entries: 3 to 6 plain sentences in the sender's voice, told plainly that there was no call, so it never
-thanks them for one or invents a price, a date, a past conversation or a promise. `interaction_id` in the
+entries: 3 to 6 plain sentences in the sender's voice, told plainly that there was no phone call, so it never
+thanks them for one or invents a price, a date, a conversation or a promise. A logged meeting, email or
+text in those entries did happen and may be mentioned, but only as it is written. `interaction_id` in the
 answer is the call written from, or `null` for a check-in. Nothing is saved. In this order: an unknown
 contact is 404 `"That contact does not exist."`; an archived one is 409 `"This contact is archived.
 Restore them first to email them."`; the email checks, the 429 and the 503s are the per-call preview's.
@@ -2287,9 +2288,12 @@ Restore them first to email them."`; the email checks, the 429 and the 503s are 
 
 Saves the header's email in the person's Gmail drafts: the same save as the per-call one (a new email To
 the contact, the Gmail signature appended, never sent; the same 400s, 409s and 503s). `interaction_id` is
-the preview's: one of this contact's logged calls, or `null` (or left out) for a check-in; anything else is
-400 `{"interaction_id": "Use one of this contact's logged calls, or none."}`. The contact checks are the
-preview's above. The history's `email_drafted` event carries that `interaction_id` (or `null`).
+the preview's: one of this contact's logged calls, or `null` (or left out) for a check-in. An id that is no
+longer one of this contact's logged calls (the call was deleted after the preview while the words were
+kept) saves as `null`, so kept words can always be saved; only a value that is not an id (text, a boolean,
+a fraction) is 400 `{"interaction_id": "Use one of this contact's logged calls, or none."}`. The contact
+checks are the preview's above. The history's `email_drafted` event carries the `interaction_id` saved
+(or `null`), and so does the answer's `draft`.
 
 ```json
 { "subject": "Checking in on the shop floor", "body": "Hi Priya,\n\nI wanted to check in about sealing the shop floor at Cedar Creek.", "interaction_id": null }

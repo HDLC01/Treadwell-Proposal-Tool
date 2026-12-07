@@ -20,6 +20,7 @@ which is how the test sees the browser leave for Google's consent page.
 
   21 Dana Whitlow (Avery's), dana.whitlow@prairieridge.example.com. Call 101, Tue, Oct 20, 7 min,
      "Talked through the spring floor schedule." (Avery's), and voicemail 102.
+  25 Priya Nandan (Avery's), priya@cedarcreek.example.com: the other contact, for kept header words.
 """
 import json
 import re
@@ -442,3 +443,52 @@ def test_a_check_in_from_the_header_says_there_was_no_call_and_saves_with_none(e
     expect(s.get_by_role("heading", name="Saved to your Gmail drafts")).to_be_visible()
     assert g.posts("/contacts/%d/gmail-draft" % DANA) == [
         {"subject": "Checking in", "body": "Hi Dana,\n\nI wanted to check in.", "interaction_id": None}]
+
+PRIYA = 25
+
+
+def test_the_header_draft_is_claudes_sparkles_not_the_envelope_beside_it(open_as, expect):
+    """Draft email (Claude writes a Gmail draft) and the icon-only Email link (the person's own mail app)
+    sit side by side: they must not share the envelope."""
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY)
+    draft_d = header_draft(pg).locator("svg path").first.get_attribute("d")
+    mail_d = pg.locator('.cd-head [data-act="mail-out"] svg path').first.get_attribute("d")
+    assert draft_d.startswith("M12 3l1.9 5.1"), draft_d
+    assert draft_d != mail_d
+
+
+def test_words_kept_on_one_contacts_header_draft_never_open_on_another_contact(env, open_as, expect):
+    """The header's draft has the same id on every contact page, so the kept words carry the contact:
+    Dana's kept email is left alone on Priya's page (Claude writes Priya's), and comes back on Dana's."""
+    base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    header_draft(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Email", exact=True)).to_have_value(EMAIL["body"])
+    s.get_by_label("Email", exact=True).fill("Hi Dana,\n\nKept on Dana's page.")
+    pg.keyboard.press("Escape")
+    expect(s).to_have_count(0)
+    kept = pg.evaluate("() => JSON.parse(sessionStorage.getItem('bd_gmail_draft'))")
+    assert kept == {"id": "contact", "contact": str(DANA), "call": CALL, "subject": "Spring floor schedule",
+                    "body": "Hi Dana,\n\nKept on Dana's page."}, kept
+
+    pg.goto(base + "/bd/contact.html?id=%d" % PRIYA)
+    pg.locator("#cd-title").wait_for(timeout=15000)
+    header_draft(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Email", exact=True)).to_have_value(EMAIL["body"])
+    assert "Kept on Dana" not in s.get_by_label("Email", exact=True).input_value()
+    assert g.posts("/contacts/%d/gmail-draft/preview" % PRIYA) == [{}], "Claude writes Priya's own email"
+    left = pg.evaluate("() => JSON.parse(sessionStorage.getItem('bd_gmail_draft'))")
+    assert left == kept, "Dana's kept words are left alone"
+    s.get_by_role("button", name="Close").first.click()
+    expect(s).to_have_count(0)
+
+    pg.goto(base + "/bd/contact.html?id=%d" % DANA)
+    pg.locator("#cd-title").wait_for(timeout=15000)
+    pg.evaluate("(k) => sessionStorage.setItem('bd_gmail_draft', JSON.stringify(k))", kept)
+    header_draft(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nKept on Dana's page.")
+    assert len(g.posts("/contacts/%d/gmail-draft/preview" % DANA)) == 1, "Dana's kept words, no new Claude call"

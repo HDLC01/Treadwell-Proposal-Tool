@@ -563,8 +563,8 @@ def contact_save_url(cid):
 def add_call(bd_db, cid, summary, at, kind="call"):
     return bd_db.execute(
         "insert into bd.interactions (contact_id, user_id, kind, direction, outcome, occurred_at, summary)"
-        " values (%s, 1, %s, 'out', 'answered', %s::timestamptz, %s) returning id",
-        (cid, kind, at, summary)).fetchone()["id"]
+        " values (%s, 1, %s, 'out', %s, %s::timestamptz, %s) returning id",
+        (cid, kind, "answered" if kind == "call" else None, at, summary)).fetchone()["id"]
 
 
 def test_the_header_draft_writes_from_the_newest_call_with_a_summary(on, bd_as_user, bd_db):
@@ -600,9 +600,26 @@ def test_with_no_call_that_has_a_summary_it_writes_a_check_in_and_says_there_was
     assert "invent" in c["prompt"] and "3 to 6" in c["prompt"] and "JSON" in c["prompt"]
     assert "Priya Nandan" in c["input"] and "Cedar Creek Concrete" in c["input"] and "Avery Quill" in c["input"]
     assert "Asked about sealing the shop floor." in c["input"]
-    assert "No call has been logged with a summary" in c["input"]
+    assert "No phone call has been logged with a summary" in c["input"]
     assert "<summary>" not in c["input"] and "The call:" not in c["input"]
     assert c["model"] == bd_config.BD_CALL_SUMMARY_MODEL
+
+
+def test_a_check_in_may_mention_a_logged_meeting_as_written_and_never_denies_it(on, bd_as_user, bd_db):
+    """Priya has no call with words, but a logged meeting ("Walked the lot."). The check-in gets the
+    meeting in her entries, and the prompt lets Claude mention it as written: it rules out only a phone
+    call, never a meeting that is logged (the two must not contradict each other)."""
+    add_call(bd_db, PRIYA, "Walked the lot.", "2026-10-28 10:00:00-05", kind="meeting")
+    ok(bd_as_user(AVERY).post(contact_preview_url(PRIYA)))
+    [c] = on["claude"].calls
+    assert c["prompt"] == gd.CHECKIN_PROMPT
+    assert "<history>\n- 2026-10-28, meeting: Walked the lot.\n</history>" in c["input"]
+    assert "did happen, exactly as written" in c["input"]
+    prompt = c["prompt"].lower()
+    assert "never thank them for a call" in prompt and "never make up a call" in prompt
+    assert "a meeting, an email, a text" in prompt and "only as it is written there" in prompt
+    for denial in ("never say you spoke or met", "never recap a conversation", "there was no phone call:"):
+        assert denial not in prompt, denial
 
 
 def test_a_contact_with_no_entries_at_all_gets_a_check_in(on, bd_as_user):
@@ -675,9 +692,8 @@ def test_a_check_in_saves_with_no_call(on, bd_as_user, bd_client, bd_db):
         assert row["data"] == {"interaction_id": None, "gmail_draft_id": "r-5571"}
 
 
-@pytest.mark.parametrize("value", [DANA_VOICEMAIL, PRIYA_CALL, 999999, "101", True, 1.5],
-                         ids=["a_voicemail", "another_contacts_call", "no_such_call", "text", "bool", "float"])
-def test_the_header_save_takes_only_a_call_of_this_contact(on, bd_as_user, bd_client, value):
+@pytest.mark.parametrize("value", ["101", True, 1.5], ids=["text", "bool", "float"])
+def test_the_header_save_refuses_a_call_that_is_not_an_id(on, bd_as_user, bd_client, value):
     avery = bd_as_user(AVERY)
     connect(bd_client, avery)
     on["google"].seen.clear()
@@ -685,6 +701,32 @@ def test_the_header_save_takes_only_a_call_of_this_contact(on, bd_as_user, bd_cl
                   "Some fields need fixing.")
     assert set(got["fields"]) == {"interaction_id"}
     assert on["google"].seen == []
+
+
+@pytest.mark.parametrize("value", [DANA_VOICEMAIL, PRIYA_CALL, 999999],
+                         ids=["a_voicemail", "another_contacts_call", "no_such_call"])
+def test_a_call_that_is_not_one_of_this_contacts_saves_as_a_check_in(on, bd_as_user, bd_client, bd_db, value):
+    """Kept words name the call the preview wrote from; when that is no longer one of this contact's
+    logged calls, the email is still saved (the words are the person's), and the history names no call."""
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    got = ok(avery.post(contact_save_url(DANA), json=dict(REPLY, interaction_id=value)))
+    assert got["draft"]["interaction_id"] is None and got["draft"]["to"] == DANA_EMAIL
+    row = bd_db.execute("select contact_id, data from bd.events where kind = 'email_drafted'"
+                        " order by id desc limit 1").fetchone()
+    assert row["contact_id"] == DANA and row["data"] == {"interaction_id": None, "gmail_draft_id": "r-5571"}
+
+
+def test_kept_words_from_a_call_deleted_since_the_preview_still_save(on, bd_as_user, bd_client, bd_db):
+    """The preview wrote from Dana's newest call; the words were kept; the call was deleted. The save
+    neither fails nor names the deleted call."""
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    gone = add_call(bd_db, DANA, "Agreed to walk the warehouse floor next week.", "2026-10-30 10:00:00-05")
+    assert ok(avery.post(contact_preview_url(DANA)))["email"]["interaction_id"] == gone
+    bd_db.execute("delete from bd.interactions where id = %s", (gone,))
+    got = ok(avery.post(contact_save_url(DANA), json=dict(REPLY, interaction_id=gone)))
+    assert got["draft"]["interaction_id"] is None
 
 
 def test_the_header_save_before_connecting_says_connect_first(on, bd_as_user):
