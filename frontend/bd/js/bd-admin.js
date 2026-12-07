@@ -33,7 +33,7 @@
  *     Contacts, where BD had it.
  *   - THE IMPORT. #809 put it here, at the top of Past imports, while Contacts had not moved; #810 put
  *     it back on Contacts. Both pages open the one dialog, BD.importWorkbook (bd-shared.js): a
- *     practice run first, then "Import now".
+ *     test run first, then "Import now".
  *   - The unknown calls' words and their dismiss dialog are bd-shared.js's (BD.callWords,
  *     BD.dismissCall): Contacts shows the newest three, with links here to attach them.
  *   - A new login's email is checked by the server (the tool's sign-in domain), not by the page.
@@ -71,7 +71,7 @@
     "page-app": "This page changes the BD CRM only.",
     "page": "Settings for the BD CRM. The proposal tool has its own Admin page.",
     "nav-users": "Who uses the BD CRM, what role each person has, and whether they can sign in.",
-    "nav-friday": "When each salesperson's weekly list of 10 people to contact gets made, and what goes on it.",
+    "nav-friday": "When each salesperson's weekly list of 10 companies to call gets made, and what goes on it.",
     "nav-rules": "How often contacts are followed up, the weekly meetings goal, and what counts as a live talk.",
     "nav-lists": "The choices offered in the Lead source and Industry boxes on every contact.",
     "nav-phone": "Whether the phone system is connected, and calls from numbers we do not know yet.",
@@ -96,12 +96,13 @@
     "new-role": "What they can do. You can change it later in the table above.",
     "add-person": "Creates their BD login with the role you picked.",
     // Weekly call list
-    "friday": "Each salesperson gets a list of 10 people to contact every week. Set when it is made and how it is split.",
+    "friday": "Each salesperson gets a list of 10 companies to call every week. Set when it is made and how it is split.",
     "weekly-on": "On: the list is made for every salesperson at the day and time below. Off: no list unless you make one below.",
     "run-day": "The day next week's list gets made. Friday, Saturday or Sunday.",
     "run-hour": "The hour the list gets made, in Central time.",
-    "new-count": "How many of the 10 go to companies we have never had a live talk with. The rest are follow-ups.",
-    "fu-count": "Filled in for you: 10 minus the new contacts. These are companies we have talked to before.",
+    "new-count": "How the list is split between new companies (no live talk yet) and follow-ups. Starred companies " +
+      "and up to 3 due maintenance follow-ups go on first; the rest is split this way.",
+    "fu-count": "Filled in for you: 10 minus the new number. Companies we have had a live talk with before.",
     "weekly-save": "Saves the four settings above. Nothing changes until you save.",
     "run-card": "Use this if the automatic list did not get made or is turned off.",
     "run-owner": "Whose list to make.",
@@ -110,12 +111,13 @@
     // Goals and what counts
     "rules": "Set follow-up goals here. The rule for what counts as a live talk is fixed.",
     "goals": "These can be changed and saved with Save goals.",
-    "bd-cadence": "How often every BD contact should get a live talk. Changing it updates all BD contacts at once.",
+    "bd-cadence": "How often every BD contact should get a live talk. Changing it updates every BD contact at once, " +
+      "except one that has its own schedule for a while.",
     "maint-cadence": "How many live talks a year a new maintenance contact starts with. Contacts already in " +
       "maintenance keep their own number.",
-    "meet-goal": "Shown on This Week as 'Meetings this week: X of 5'. Meetings, hosted events and calls that " +
-      "set a meeting count. Set 0 to hide it.",
-    "goals-save": "Saves the goals above. A new BD cadence updates every BD contact right away.",
+    "meet-goal": "Shown on This Week as 'Meetings this week: 2 of 5' when the goal is 5. Meetings, hosted events " +
+      "and calls that set a meeting count. Set 0 to hide it.",
+    "goals-save": "Saves the goals above. A new BD cadence applies to every BD contact without its own schedule right away.",
     "live-talk": "Only live talks count toward follow-up goals and the yearly pace.",
     "fixed": "This rule is built in and is the same for everyone.",
     "counts": "A phone call where you talked or set a meeting, a meeting, or a hosted event.",
@@ -159,8 +161,9 @@
     "col-rows": "How many rows were in the file.",
     "col-created": "New contacts added.",
     "col-updated": "Contacts already here that got new details.",
-    "col-skipped": "Rows left out, for example blank or unreadable rows.",
-    "col-dupes": "Rows that may match a contact already in the CRM. Check them on Contacts.",
+    "col-skipped": "Rows that match a contact already here and had nothing new to add. Nothing changed for them.",
+    "col-dupes": "Rows that may be the same person as a contact already here. They were added anyway, and a note " +
+      "on the new contact's page names the match.",
     "col-problems": "Click to see which rows had a problem and why.",
     // Duplicate companies
     "dupes": "Companies that may be the same one entered twice. Merge them or mark them as different.",
@@ -632,8 +635,8 @@
       }).join("") + "</div>" +
       '<p class="field-hint" id="ad-freq-bd-hint">Every BD contact follows this unless their contact page sets a different one.</p></div>' +
       num("ad-freq-mt", "maintenance", "Maintenance follow-up cadence", f.maintenance, 1, 52, "maint-cadence",
-        "A maintenance contact comes due " + esc(s.maintenance_touch_days || 120) + " days after the last call, voicemail, meeting, event, " +
-        "email or text, and stays on the list until one is logged.") +
+        "Live talks a year a new maintenance contact starts with. Separately, a maintenance contact comes due " +
+        esc(s.maintenance_touch_days || 120) + " days after its last call, voicemail, meeting, event, email or text.") +
       num("ad-meet-goal", "weekly_meeting_goal", "Meetings goal each week", s.weekly_meeting_goal, 0, 50, "meet-goal") +
       "</div>" +
       '<div class="wrap-row"><button type="submit" class="btn btn-primary"' + help("goals-save") + ">Save goals</button></div></form>" +
@@ -692,6 +695,7 @@
 
   function listCard(L) {
     var words = S.draft[L.key], dirty = !sameList(words, S.settings[L.key]);
+    var off = dirty ? "" : ' aria-disabled="true"';
     return '<form class="ad-form ad-list" data-key="' + L.key + '" novalidate>' +
       '<div class="ad-list-head"><h3 class="ad-sub-title" id="ad-t-' + L.key + '">' + tip("list-" + L.key, esc(L.title)) + "</h3>" +
       tip("list-count", '<span class="count" aria-label="' + words.length + ' items">' + words.length + "</span>", "tip-bare") + "</div>" +
@@ -704,9 +708,11 @@
       '<div class="ad-add-row"><input class="input ad-add-input" id="ad-add-' + L.key + '" name="word" type="text" autocomplete="off" maxlength="120"' +
       help("list-word") + " />" +
       '<button type="submit" class="btn" data-add' + help("list-add") + ">" + ico("plus", 18) + "Add to list</button></div></div>" +
-      '<div class="wrap-row ad-list-foot"><button type="button" class="btn btn-primary" data-save' + help("list-save") + (dirty ? "" : " disabled") + ">Save " +
+      // Off until the list changes, as aria-disabled rather than disabled: it stays in the tab order
+      // and takes hover and a tap, so its words can still be read. The click handler ignores it.
+      '<div class="wrap-row ad-list-foot"><button type="button" class="btn btn-primary" data-save' + help("list-save") + off + ">Save " +
       esc(L.title.toLowerCase()) + "</button>" +
-      '<button type="button" class="btn btn-tertiary" data-revert' + help("list-revert") + (dirty ? "" : " disabled") + ">Discard changes</button></div></form>";
+      '<button type="button" class="btn btn-tertiary" data-revert' + help("list-revert") + off + ">Discard changes</button></div></form>";
   }
 
   /** Redraws both lists. `keep`: an element id to focus, else the add box of `focusKey`. */
@@ -763,6 +769,8 @@
         });
         return;
       }
+      var foot = e.target.closest("[data-revert], [data-save]");
+      if (foot && foot.getAttribute("aria-disabled") === "true") return;    // nothing changed yet
       if (e.target.closest("[data-revert]")) { S.draft[key] = S.settings[key].slice(); renderLists(key); return; }
       var save = e.target.closest("[data-save]");
       if (!save) return;
@@ -1202,7 +1210,7 @@
     input.addEventListener("change", function () {
       var file = input.files && input.files[0];
       input.value = "";
-      // The practice run is a past import too, so the list is read again after each run.
+      // The test run is a past import too, so the list is read again after each run.
       if (file) BD.importWorkbook(file, { returnFocus: function () { return $("ad-import"); }, onRun: loadImports });
     });
   }
@@ -1215,11 +1223,11 @@
   // on its next load, because the server hides a merged-away account from the account list.
   //
   // Each note: both names, their people, the shared phone or email domain the server found (a hint
-  // only), Merge and Keep separate. Merge asks which name stays, in a dialog (a bottom sheet on a
+  // only), Merge and Not the same. Merge asks which name stays, in a dialog (a bottom sheet on a
   // phone); the account whose name stays is the one that stays, so the line reads "Move 1 person
   // from X into Y?". Every merge can be undone with no time limit: the toast offers Undo, and
   // "Recently merged" (the server's latest 10 that Undo may still take) keeps one per merge; a refused
-  // Undo leaves focus on that one. Keep separate is for good, so it asks first and its toast has no
+  // Undo leaves focus on that one. Not the same is for good, so it asks first and its toast has no
   // Undo. The section's count is the pairs.
   var DUPES_PAGE = 500;          // the duplicates route's page size
   var UNDO_MS = 10000;           // the merge toast's Undo; Recently merged keeps one with no time limit
@@ -1437,7 +1445,7 @@
     if (typeof S.mergeToasts[id] === "function") S.mergeToasts[id]();
     Api.post(Api.path("contacts", "accounts", "merges", id, "undo"), {}).then(function (r) {
       var u = r.undone || {};
-      var words = u.account && u.into ? "Put back: " + u.account.name + " and " + u.into.name + " are two accounts again." : "Merge undone.";
+      var words = u.account && u.into ? "Put back: " + u.account.name + " and " + u.into.name + " are two companies again." : "Merge undone.";
       return loadDupes().then(function () {
         free();
         focusAfterDupes([u.account && u.into && "ad-merge-" + pairKeyOf(u.account.id, u.into.id), mine]);
@@ -1455,8 +1463,8 @@
     var d = li && pairByKey(li.getAttribute("data-pair"));
     if (!d) return;
     // Kept for good: nothing on the page takes it back, so it asks first.
-    BD.dialog({ title: "Keep as two accounts?", yes: "Keep separate",
-      text: d.a.name + " and " + d.b.name + " won't be suggested as one account again." }).then(function (yes) {
+    BD.dialog({ title: "Not the same company?", yes: "Not the same",
+      text: d.a.name + " and " + d.b.name + " won't be suggested as one company again." }).then(function (yes) {
       if (!yes) return;
       setBusy(btn, true);
       Api.post(Api.path("contacts", "accounts", "duplicates", "keep"), { accounts: [d.a.id, d.b.id] }).then(function () {
@@ -1466,7 +1474,7 @@
         renderDupes();
         var nextPair = S.dupes.items[at] || S.dupes.items[at - 1];
         focusAfterDupes([nextPair && "ad-merge-" + pairKey(nextPair)]);
-        BD.toast("Kept as two accounts: " + d.a.name + " and " + d.b.name + ".", { kind: "ok" });
+        BD.toast("Marked as different companies: " + d.a.name + " and " + d.b.name + ".", { kind: "ok" });
       }, function (e) {
         setBusy(btn, false);
         BD.toast(errText(e), { kind: "error" });

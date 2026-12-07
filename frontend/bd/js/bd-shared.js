@@ -767,6 +767,7 @@
   function sheetOpen(el, opts) {
     var o = opts || {};
     if (!el || el._bdSheet) return;
+    hideTip();                          // words from the control that opened it would cover the dialog
     var doc = document;
     if (!el.parentNode) doc.body.appendChild(el);
     var scrim = doc.createElement("div");
@@ -1527,8 +1528,8 @@
       .then(function (res) { recorderShow(res.recorder); }, function () { /* the call still dials */ });
   }
 
-  // The workbook import, in a dialog: a practice run first (dry_run), then "Import now" only when the
-  // practice run found something to add or change. BD drew it on Contacts; #809 put it on Admin's
+  // The workbook import, in a dialog: a test run first (dry_run), then "Import now" only when the
+  // test run found something to add or change. BD drew it on Contacts; #809 put it on Admin's
   // Imports while Contacts had not moved, and #810 puts it back on Contacts. Both call this one.
   var importing = { file: null, dlg: null, opts: null };
 
@@ -1550,7 +1551,7 @@
     var el = importing.dlg;
     if (!el) return;
     var errs = (r.errors || []).slice(0, 10);
-    // Import now only when the practice run found something to add or change
+    // Import now only when the test run found something to add or change
     var changes = (Number(r.created) || 0) + (Number(r.updated) || 0) > 0;
     var body = el.querySelector("#bd-import-body");
     body.setAttribute("aria-busy", "false");
@@ -1564,7 +1565,7 @@
       "<dt>Possible duplicates</dt><dd>" + esc(r.possible_duplicates) + "</dd></dl>" +
       (errs.length ? '<p class="label">Rows with problems</p><ul class="bd-import-errors">' + importProblems(errs) + "</ul>" : "") +
       '<p class="panel-info">' + icon("info", 18) + "<span>" +
-      (changes ? "This was a practice run. Nothing has been imported yet." : "This was a practice run. Importing this file would change nothing.") +
+      (changes ? "This was a test run. Nothing has been imported yet." : "This was a test run. Importing this file would change nothing.") +
       "</span></p>";
     // Close stays where it is (focus is on it since the dialog opened): Import now is added beside
     // it, so the redraw never drops focus to the page behind the dialog.
@@ -1573,7 +1574,7 @@
         '<button type="button" class="btn btn-primary" data-act="import-now">Import now</button>');
     }
     announce(plural(r.rows_read, "contact") + " read, " + (Number(r.created) || 0) + " would be added, " +
-      (Number(r.updated) || 0) + " would be updated. This was a practice run.");
+      (Number(r.updated) || 0) + " would be updated. This was a test run.");
   }
 
   function importNow(btn) {
@@ -1591,9 +1592,9 @@
     });
   }
 
-  /** Opens the import dialog for `file` and sends its practice run. opts: returnFocus (a function
+  /** Opens the import dialog for `file` and sends its test run. opts: returnFocus (a function
    *  giving the element focus goes back to when the dialog closes), onRun(r) after each run the
-   *  server answered (the practice run is a past import too), onImported(r) after the real one. */
+   *  server answered (the test run is a past import too), onImported(r) after the real one. */
   function importWorkbook(file, opts) {
     var o = opts || {};
     importing.file = file;
@@ -1601,7 +1602,7 @@
     var el = document.createElement("div");
     el.className = "dialog bd-import-dlg";
     el.setAttribute("aria-labelledby", "bd-import-title");
-    el.innerHTML = '<h2 class="dialog-title" id="bd-import-title">Import workbook</h2>' +
+    el.innerHTML = '<h2 class="dialog-title" id="bd-import-title">Import a spreadsheet</h2>' +
       '<div class="bd-import-body" id="bd-import-body" aria-busy="true"><p class="bd-import-wait"><span class="spinner" aria-hidden="true"></span> Reading ' +
       esc(file.name) + "...</p></div>" +
       '<div class="dialog-actions" id="bd-import-actions"><button type="button" class="btn" data-act="close">Close</button></div>';
@@ -1711,6 +1712,9 @@
   function showTip(t, focusEl) {
     var words = tipText(t.getAttribute("data-help"));
     if (!words) return;
+    // A control a dialog now covers (the page behind an open BD.sheet is inert) shows nothing: its
+    // words would float over the dialog, pointing at a button nobody can see.
+    if (t.closest("[inert]")) return;
     var box = tipBox();
     clearTimeout(TIP.timer);
     tipAriaOff();

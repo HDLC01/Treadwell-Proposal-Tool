@@ -31,7 +31,7 @@ survivor holds everyone, each with their own owner, and a moved person's calls a
 them; Contacts, on its next load, lists the survivor with everyone and not the merged-away account,
 which also leaves search and Add contact's type-ahead; Undo (from the toast, and from Recently merged
 after a reload) puts every answer back exactly, and a refused Undo leaves focus on the merge's Undo in
-Recently merged; Keep separate asks first, then hides the pair after a reload; a salesperson and a
+Recently merged; Not the same asks first, then hides the pair after a reload; a salesperson and a
 manager never see Admin and never ask the route; Contacts shows no pair, Merge or Recently merged for
 anyone and never asks the route; phone width.
 
@@ -323,7 +323,7 @@ def test_undo_from_the_toast_puts_everything_back_exactly(page_as, expect):
     expect(live_toast(pg)).to_contain_text("Merged. Prairie Ridge Builders LLC now has 3 people.")
     live_toast(pg).locator(".toast-act").click()
     expect(live_toast(pg)).to_contain_text(
-        "Put back: Prairie Ridge Builders, Inc. and Prairie Ridge Builders LLC are two accounts again.")
+        "Put back: Prairie Ridge Builders, Inc. and Prairie Ridge Builders LLC are two companies again.")
     expect(pairs(pg)).to_have_count(2)
     expect(pg.locator("#ad-dupes .ad-merged-row")).to_have_count(0)
     expect(pg.locator("#ad-merge-10-11")).to_be_focused()
@@ -349,7 +349,7 @@ def test_undo_from_recently_merged_after_a_reload(page_as, expect):
           .observe(b, { attributes: true }); }""")
     pg.locator("#ad-dupes .ad-unmerge").click()
     expect(live_toast(pg)).to_contain_text(
-        "Put back: Cottonwood Sons Paving Co. and Cottonwood & Sons Paving are two accounts again.")
+        "Put back: Cottonwood Sons Paving Co. and Cottonwood & Sons Paving are two companies again.")
     expect(pairs(pg)).to_have_count(2)
     expect(pg.locator("#ad-merged-h")).to_have_count(0)
     assert snapshot(pg) == before
@@ -388,22 +388,22 @@ def test_one_undo_closes_the_other(page_as, expect):
     merge(pg, expect, "12-13")
     expect(live_toast(pg)).to_contain_text("Merged. Cottonwood & Sons Paving now has 2 people.")
     pg.locator("#ad-dupes .ad-unmerge").click()
-    expect(live_toast(pg)).to_contain_text("are two accounts again.")
+    expect(live_toast(pg)).to_contain_text("are two companies again.")
     expect(pg.locator("#bd-toasts .toast:not(.toast-out) .toast-act")).to_have_count(0)
 
 
-# ── Keep separate ─────────────────────────────────────────────────────────────────────────────────
+# ── Not the same ─────────────────────────────────────────────────────────────────────────────────
 def test_keep_separate_asks_first_and_cancel_changes_nothing(page_as, expect):
-    """Keep separate cannot be undone on the page, so it asks; Cancel (or Escape) keeps both pairs and
+    """Not the same cannot be undone on the page, so it asks; Cancel (or Escape) keeps both pairs and
     sends nothing, and focus goes back to the button."""
     p, pg = open_section(page_as, EMERY)
     pg.locator("#ad-keep-10-11").click()
     box = pg.locator(".dialog[role=alertdialog]")
     expect(box).to_be_visible()
-    expect(box.locator(".dialog-title")).to_have_text("Keep as two accounts?")
+    expect(box.locator(".dialog-title")).to_have_text("Not the same company?")
     expect(box.locator(".dialog-text")).to_have_text(
-        "Prairie Ridge Builders LLC and Prairie Ridge Builders, Inc. won't be suggested as one account again.")
-    expect(box.locator('[data-act="yes"]')).to_have_text("Keep separate")
+        "Prairie Ridge Builders LLC and Prairie Ridge Builders, Inc. won't be suggested as one company again.")
+    expect(box.locator('[data-act="yes"]')).to_have_text("Not the same")
     box.locator('[data-act="no"]').click()
     expect(box).to_have_count(0, timeout=3000)
     expect(pg.locator("#ad-keep-10-11")).to_be_focused()
@@ -421,7 +421,7 @@ def test_keep_separate_hides_the_pair_for_good(page_as, expect):
     _, pg = open_section(page_as, EMERY)
     pg.locator("#ad-keep-10-11").click()
     pg.locator(".dialog[role=alertdialog] [data-act='yes']").click()
-    expect(live_toast(pg)).to_contain_text("Kept as two accounts: Prairie Ridge Builders LLC and Prairie Ridge Builders, Inc.")
+    expect(live_toast(pg)).to_contain_text("Marked as different companies: Prairie Ridge Builders LLC and Prairie Ridge Builders, Inc.")
     expect(live_toast(pg).locator(".toast-act")).to_have_count(0)
     expect(pairs(pg)).to_have_count(1)
     expect(pg.locator("#ad-merge-12-13")).to_be_focused()
@@ -441,7 +441,7 @@ def test_with_no_pairs_left_the_section_says_so(page_as, expect):
         pg.locator("#ad-keep-" + k).click()
         # the open one: the first pair's dialog stays in the page for a moment after it closes
         pg.locator(".dialog[role=alertdialog].is-open [data-act='yes']").click()
-        expect(live_toast(pg)).to_contain_text("Kept as two accounts:")
+        expect(live_toast(pg)).to_contain_text("Marked as different companies:")
     expect(pairs(pg)).to_have_count(0)
     expect(pg.locator("#ad-dupes .ad-pairs-none")).to_have_text("No duplicate companies found.")
     expect(pg.locator("#ad-dupes-count .count")).to_have_text("0")
@@ -563,7 +563,7 @@ def test_on_a_phone_a_long_merge_name_wraps_inside_its_note(page_as, expect, vie
 
 
 def test_on_a_desktop_each_pairs_buttons_sit_side_by_side_on_one_line(page_as):
-    """At 1280: Merge into … and Keep separate side by side, each one line at btn-sm's 36 px. A wrap
+    """At 1280: Merge into … and Not the same side by side, each one line at btn-sm's 36 px. A wrap
     that also changed the wide layout would show here as a taller button or a second row."""
     _, pg = open_section(page_as, CASEY, DESKTOP)
     pg.evaluate("() => document.fonts.ready.then(() => true)")

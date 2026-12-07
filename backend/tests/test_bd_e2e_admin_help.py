@@ -13,7 +13,9 @@ What it proves:
   * a heading reached by Tab shows its words; Tab on to a switch inside its <label> shows the label's
     words, tied to the switch;
   * at phone width a tap on a heading shows its words inside the screen, and a tap elsewhere hides
-    them;
+    them; a tap on a button that opens a dialog (Merge into) leaves no words over the dialog;
+  * a list's Save and Discard, off until the list changes, still show their words on hover and on
+    keyboard focus, and pressing one does nothing;
   * EVERY control on the page (section tabs, headings, column headings, field labels, fields,
     switches and buttons, the attach and merge dialogs included) has words, found by what the
     control IS, so a control added without words fails;
@@ -25,13 +27,14 @@ from _bd_browser import DESKTOP, PHONE, Page
 from test_bd_e2e_mgmt import CASEY, EMERY, FRANKIE, admin, env, expect, page_as  # noqa: F401
 
 TIP = "#bd-tip"
-FRIDAY_TAB = ("When each salesperson's weekly list of 10 people to contact gets made, and what goes "
+FRIDAY_TAB = ("When each salesperson's weekly list of 10 companies to call gets made, and what goes "
               "on it.")
 NEW_NAME = "How their name shows across the BD CRM."
-NEW_COUNT = ("How many of the 10 go to companies we have never had a live talk with. The rest are "
-             "follow-ups.")
-FRIDAY_HEAD = ("Each salesperson gets a list of 10 people to contact every week. Set when it is made "
+NEW_COUNT = ("How the list is split between new companies (no live talk yet) and follow-ups. Starred "
+             "companies and up to 3 due maintenance follow-ups go on first; the rest is split this way.")
+FRIDAY_HEAD = ("Each salesperson gets a list of 10 companies to call every week. Set when it is made "
                "and how it is split.")
+LIST_SAVE = "Saves your changes to this list for everyone."
 WEEKLY_ON = ("On: the list is made for every salesperson at the day and time below. Off: no list unless "
              "you make one below.")
 DUPES_HEAD ="Companies that may be the same one entered twice. Merge them or mark them as different."
@@ -210,3 +213,60 @@ def test_the_dsbc_box_is_gone_and_dsbc_sales_can_be_removed(page_as, expect):
     expect(pg.locator("#bd-toasts")).to_contain_text("Lead sources saved.")
     from _bd_browser import api
     assert api(pg, "/api/bd/settings")["settings"]["lead_sources"] == ["Current Account", "Website Lead", "Other/Misc"]
+
+
+def test_a_tap_that_opens_a_dialog_leaves_no_words_over_it(env, expect):  # noqa: F811
+    """On a phone the merge button's tap opens the dialog: the page behind it is inert, so its words do
+    not show over the dialog, pointing at a covered button."""
+    base, url, b = env
+    from _bd_browser import reseed
+    reseed(url)
+    p = Page(TouchBrowser(b), base, PHONE, email=CASEY)
+    try:
+        pg = p.open_signed_in("/bd/admin.html#ad-s-dupes")
+        btn = pg.locator("#ad-merge-10-11")
+        btn.wait_for(timeout=15000)
+        btn.scroll_into_view_if_needed()
+        btn.tap()
+        dlg = pg.locator(".ad-merge-dlg")
+        expect(dlg).to_be_visible()
+        pg.wait_for_timeout(300)
+        expect(pg.locator(TIP)).to_be_hidden()
+        assert btn.get_attribute("aria-describedby") is None
+        dlg.locator('[data-act="no"]').tap()
+        expect(dlg).to_have_count(0, timeout=3000)
+        assert p.errors == [], p.errors
+    finally:
+        p.close()
+
+
+def test_an_unchanged_lists_save_still_shows_its_words_and_does_nothing(page_as, expect):
+    """Save and Discard are off until the list changes (aria-disabled, not disabled), so a mouse and the
+    keyboard still reach their words, and a press sends nothing."""
+    _, pg = admin(page_as, EMERY, wait='.ad-list[data-key="lead_sources"]')
+    puts = []
+    pg.on("request", lambda r: r.method == "PUT" and puts.append(r.url))
+    lead = pg.locator('.ad-list[data-key="lead_sources"]')
+    save = lead.locator("[data-save]")
+    expect(save).to_have_text("Save lead sources")
+    expect(save).to_have_attribute("aria-disabled", "true")
+    expect(save).to_be_disabled()                   # to assistive tech, as aria-disabled says
+    save.hover()
+    box = pg.locator(TIP)
+    expect(box).to_be_visible()
+    expect(box).to_have_text(LIST_SAVE)
+    save.click(force=True)
+    pg.wait_for_timeout(300)
+    assert puts == [], puts
+    expect(pg.locator("#bd-toasts .toast")).to_have_count(0)
+    pg.mouse.move(0, 0)
+    expect(box).to_be_hidden()
+    # The keyboard reaches it too: Tab from Add to list lands on Save, with its words.
+    lead.locator("[data-add]").focus()
+    pg.keyboard.press("Tab")
+    expect(save).to_be_focused()
+    expect(box).to_have_text(LIST_SAVE)
+    assert save.get_attribute("aria-describedby") == "bd-tip"
+    # A change turns it on.
+    lead.get_by_role("button", name="Remove DSBC Sales").click()
+    expect(save).not_to_have_attribute("aria-disabled", "true")

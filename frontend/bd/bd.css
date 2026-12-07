@@ -600,6 +600,10 @@
   max-width: min(320px, calc(100vw - 32px)); padding: 8px 12px; border-radius: var(--bd-r); background: var(--bd-ink);
   color: var(--bd-card); box-shadow: var(--bd-shadow-menu); font: 400 13px/1.45 var(--bd-font); text-align: left;
   text-transform: none; letter-spacing: 0; white-space: normal; overflow-wrap: anywhere; }
+/* A switched-off control with words still shows them on hover and on a tap (the rule above for a
+   disabled .btn turns pointer events off). `disabled` still blocks a click; an aria-disabled one
+   stays in the tab order for its words, and its own handler ignores the press. */
+.bd-app .btn:disabled[data-help], .bd-app .btn[aria-disabled="true"][data-help] { pointer-events: auto; }
 
 /* ── utilities ──────────────────────────────────────────────────────────────────────────── */
 .bd-app .muted { color: var(--bd-ink-2); }

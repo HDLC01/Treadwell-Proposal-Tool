@@ -11,7 +11,7 @@ worked by hand from the seed, never read back from the page's own rules:
            sign-in off). No settings rows: every setting is its default (Friday 4 PM, quarterly).
   Calls    801, an unmatched call from 913-555-0199, in, 95 s ("2 min"), Tue, Nov 3, 4:42 PM CST,
            "Caller asked about a quote for a shop floor."
-  Imports  701, bd-fixture-import.csv, a practice run by Emery on Oct 1, 10:00 AM CDT: 3 rows read,
+  Imports  701, bd-fixture-import.csv, a test run by Emery on Oct 1, 10:00 AM CDT: 3 rows read,
            2 created, 0 updated, 1 skipped, 1 possible duplicate, one problem "CSV, row 4: No company name."
   Owners   of contacts: Avery Quill, Blair Fenn, Devon Hale (Ines Varga's).
   Weeks    Avery has a Friday batch for the week of Mon, Nov 2.
@@ -22,7 +22,7 @@ What it proves, for the ticket:
     sign-in, shows the super-admin-only rule to a plain admin (Q29) and lets the super admin change an
     admin; BD settings (the Friday run day and hour, the goals and cadence, the pick lists) save; the
     phone status; unmatched calls are attached to a contact through the contacts search, or dismissed;
-    the workbook import (a practice run, then Import now) and past imports (the salesperson's import is
+    the workbook import (a test run, then Import now) and past imports (the salesperson's import is
     on Contacts since #810: test_bd_e2e_contacts);
   * Potential BD Contacts and Analytics open restyled and say the server's "not built yet";
   * each BD section a role can use works and the others are not shown, and no role's view of these
@@ -52,8 +52,8 @@ ADMIN_ONLY_ROUTES = ("/api/bd/admin/users", "/api/bd/admin/telephony", "/api/bd/
                      "/api/bd/admin/recorder-keys")
 
 CAD_HINT = "Every BD contact follows this unless their contact page sets a different one."
-MAINT_HINT = ("A maintenance contact comes due 120 days after the last call, voicemail, meeting, event, email or "
-              "text, and stays on the list until one is logged.")
+MAINT_HINT = ("Live talks a year a new maintenance contact starts with. Separately, a maintenance contact comes "
+              "due 120 days after its last call, voicemail, meeting, event, email or text.")
 CSV = "Company,Name,Email\nTallgrass Dental,Rae Lindgren,rae.lindgren@tallgrass.example.com\n"
 
 
@@ -455,15 +455,15 @@ def test_a_workbook_is_imported_after_a_practice_run(page_as, expect, email, tmp
     pg.set_input_files("#ad-import-file", str(csv))
     dlg = pg.locator(".dialog.is-open")
     expect(dlg).to_contain_text("1 contact read, 0 possible duplicates.")
-    expect(dlg).to_contain_text("This was a practice run. Nothing has been imported yet.")
+    expect(dlg).to_contain_text("This was a test run. Nothing has been imported yet.")
     # The redraw keeps focus in the dialog (on Close, where it opened) and says what came back.
     expect(pg.locator("#bd-import-body")).to_have_attribute("aria-busy", "false")
     expect(pg.locator("#bd-live")).to_have_text(
-        "1 contact read, 1 would be added, 0 would be updated. This was a practice run.")
+        "1 contact read, 1 would be added, 0 would be updated. This was a test run.")
     focus = pg.evaluate("() => { var a = document.activeElement;"
                         " return a && a.closest('.dialog.is-open') ? a.textContent.trim() : null; }")
     assert focus == "Close", "focus left the import dialog: %r" % focus
-    assert api(pg, "/api/bd/contacts?q=Rae%20Lindgren")["total"] == 0, "a practice run adds no one"
+    assert api(pg, "/api/bd/contacts?q=Rae%20Lindgren")["total"] == 0, "a test run adds no one"
     dlg.get_by_role("button", name="Import now").click()
     expect(toasts(pg)).to_contain_text("Imported: 1 added, 0 updated.")
     expect(pg.locator(".dialog.is-open")).to_have_count(0)

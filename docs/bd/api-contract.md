@@ -1633,7 +1633,7 @@ taken off since, `{id}` comes back without it.
 
 #### `POST /api/bd/contacts/accounts/duplicates/keep` (assistant)
 
-Keep separate. Body `{ "accounts": [id, id] }`, two different accounts (else 400 `fields.accounts`
+Not the same (the Admin page's button; the route keeps its old name). Body `{ "accounts": [id, id] }`, two different accounts (else 400 `fields.accounts`
 `"Pick two different accounts."`; an unknown one is 404 `"That company does not exist."`; one merged
 away is 409 `"This account is already merged into another."`). The pair is recorded once, lower id
 first, and never listed again. Pressing it again changes nothing and answers the first decision.

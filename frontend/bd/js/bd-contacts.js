@@ -71,7 +71,7 @@
  * made on the contact page lands here and says so (BD.CONTACT_DELETED_KEY).
  *
  * WHAT A PERSON MAY DO COMES FROM can (bd/auth.py can()), never from a role name:
- *   import          Import (a workbook, BD's practice run first: BD.importWorkbook)
+ *   import          Import (a workbook, BD's test run first: BD.importWorkbook)
  *   admin_area      To tidy this Friday (the unknown calls, each with "Attach to a contact", a link to
  *                   Admin, which opens for exactly these people), and "Past imports" in the Import menu
  *   add_contact     Add contact, and "Add someone here" in an opened account

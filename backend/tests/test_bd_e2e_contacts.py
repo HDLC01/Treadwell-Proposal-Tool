@@ -781,8 +781,8 @@ def test_a_salesperson_imports_a_workbook_from_contacts(page_as, expect, tmp_pat
     chooser.value.set_files(str(csv))
     dlg = pg.locator(".dialog.is-open")
     expect(dlg).to_contain_text("1 contact read, 0 possible duplicates.")
-    expect(dlg).to_contain_text("This was a practice run. Nothing has been imported yet.")
-    assert api(pg, "/api/bd/contacts?q=Rae%20Lindgren")["total"] == 0, "a practice run adds no one"
+    expect(dlg).to_contain_text("This was a test run. Nothing has been imported yet.")
+    assert api(pg, "/api/bd/contacts?q=Rae%20Lindgren")["total"] == 0, "a test run adds no one"
     dlg.get_by_role("button", name="Import now").click()
     expect(toasts(pg)).to_contain_text("Imported: 1 added, 0 updated.")
     expect(pg.locator(".dialog.is-open")).to_have_count(0)
