@@ -379,6 +379,88 @@ def test_the_history_says_email_drafted_quietly_with_who(tmp_path):
     assert "Live talk" not in first_row and "gmail-draft" not in first_row
 
 
+# ── Draft email in the header (the contact, not one call) ───────────────────────────────────────────
+def head_of(html):
+    return html[html.index('<header class="cd-head">'):html.index("</header>")]
+
+
+def header_draft(html):
+    """The header's Draft email button's opening tag, or None."""
+    m = re.search(r'<button[^>]*?data-act="gmail-draft" data-entry="contact"[^>]*>', head_of(html))
+    return m.group(0) if m else None
+
+
+def test_the_header_has_draft_email_beside_the_log_button(tmp_path):
+    out, html = contact_page(tmp_path, "salesperson", responses=gmail_responses(), name="hd-on")
+    tag = header_draft(html)
+    assert tag and "disabled" not in tag, head_of(html)
+    assert 'aria-label="Draft email to Dana Whitlow"' in tag
+    head = head_of(html)
+    assert "<span>Draft email</span></button>" in head
+    assert head.index('data-act="log-menu"') < head.index('data-entry="contact"') < head.index('data-act="mail-out"')
+    assert "cd-head-why" not in head
+    assert list(draft_buttons(html)) == ["101"], "the call's own button stays"
+
+
+def test_the_header_draft_is_there_with_no_call_to_write_from(tmp_path):
+    """No logged call with a summary: the button is still on (Claude writes a check-in)."""
+    out, html = contact_page(tmp_path, "salesperson", responses=gmail_responses(history=[]), name="hd-nocall")
+    assert "disabled" not in header_draft(html)
+
+
+@pytest.mark.parametrize("role, shown", [("salesperson", True), ("admin", True), ("assistant", False),
+                                         ("manager", False)])
+def test_only_a_person_who_calls_has_the_header_draft(tmp_path, role, shown):
+    out, html = contact_page(tmp_path, role, responses=gmail_responses(), name="hd-" + role)
+    assert (header_draft(html) is not None) is shown, role
+
+
+def test_the_header_draft_is_off_with_the_reason_for_a_contact_with_no_email(tmp_path):
+    out, html = contact_page(tmp_path, "salesperson", responses=gmail_responses(contact={"email": None}), name="hd-noemail")
+    tag = header_draft(html)
+    assert " disabled" in tag and 'aria-describedby="cd-gd-why-contact"' in tag
+    assert '<span class="cd-head-why" id="cd-gd-why-contact">Add an email address for Dana in Details first.</span>' \
+        in head_of(html)
+
+
+def test_the_header_draft_is_off_with_the_servers_words_when_gmail_is_not_set_up(tmp_path):
+    out, html = contact_page(tmp_path, "salesperson", responses=gmail_responses(GMAIL_OFF), name="hd-off")
+    assert " disabled" in header_draft(html)
+    assert '<span class="cd-head-why" id="cd-gd-why-contact">Gmail drafts are not set up on this server yet.</span>' \
+        in head_of(html)
+
+
+def actions_of(html):
+    head = head_of(html)
+    return head[head.index('<div class="cd-head-actions">'):]
+
+
+@pytest.mark.parametrize("contact, links", [({}, ["mail-out", "sms-out"]), ({"email": None}, ["sms-out"])],
+                         ids=["gmail_off", "no_email"])
+def test_the_reason_the_header_draft_is_off_wraps_under_the_whole_row(tmp_path, contact, links):
+    """The reason is the last thing in the action row, after the Email and Text links, so it wraps under
+    every action instead of leaving the icon links alone on a line of their own."""
+    out, html = contact_page(tmp_path, "salesperson", name="hd-why-" + "-".join(links),
+                             responses=gmail_responses(GMAIL_OFF if not contact else GMAIL_ON, contact=contact))
+    row = actions_of(html)
+    why = row.index('class="cd-head-why"')
+    assert row.index('data-entry="contact"') < why
+    for link in links:
+        assert row.index('data-act="%s"' % link) < why, link
+    assert re.search(r'<span class="cd-head-why"[^>]*>[^<]*</span></div>$', row), row
+
+
+def test_the_header_draft_stays_on_when_gmail_is_not_connected_yet(tmp_path):
+    out, html = contact_page(tmp_path, "salesperson", responses=gmail_responses(GMAIL_NOT_YET), name="hd-notyet")
+    assert "disabled" not in header_draft(html) and "cd-head-why" not in head_of(html)
+
+
+def test_an_archived_contact_has_no_header_draft(tmp_path):
+    out, html = contact_page(tmp_path, "salesperson",
+                             responses=gmail_responses(contact={"archived_at": "2026-11-03T10:00:00-06:00"}), name="hd-arch")
+    assert header_draft(html) is None
+
+
 # ── Add a contact ───────────────────────────────────────────────────────────────────────────────
 ADD_IDS = ["add-root", "add-form", "add-company", "add-company-list", "add-company-check", "add-phone", "add-email",
            "add-pills", "add-confirm", "add-name"]

@@ -7,8 +7,9 @@ and nothing ever reaches Google. Two kinds of test, then:
   * THE REAL SERVER, for what it decides with the feature off: GET /api/bd/gmail says so and the call's
     button is off with those words; a contact with no email has it off with the reason; BD Admin's People
     table shows a connection written straight into gmail_connections (made-up, no real token).
-  * THE PAGES' OWN FLOW, with the six Gmail routes answered inside the test's browser context
-    (Playwright's page.route; the server is never asked): Connect once through Google and back, Claude's
+  * THE PAGES' OWN FLOW, with the eight Gmail routes answered inside the test's browser context
+    (Playwright's page.route; the server is never asked): Connect once through Google and back (from a call's button and from the
+    header's Draft email), Claude's
     words in the sheet, Save to Gmail drafts, Saved with Open in Gmail, a refused save keeping the words
     while the person connects again, Claude failing, and Disconnect Gmail in the account menu. The
     history's "Email drafted" line is the real server's: the stand-in for the save writes the event the
@@ -19,6 +20,7 @@ which is how the test sees the browser leave for Google's consent page.
 
   21 Dana Whitlow (Avery's), dana.whitlow@prairieridge.example.com. Call 101, Tue, Oct 20, 7 min,
      "Talked through the spring floor schedule." (Avery's), and voicemail 102.
+  25 Priya Nandan (Avery's), priya@cedarcreek.example.com: the other contact, for kept header words.
 """
 import json
 import re
@@ -59,7 +61,7 @@ def expect():
 
 
 class Gmail:
-    """The six Gmail routes, answered in the browser context: what each answers, and what was asked."""
+    """The eight Gmail routes, answered in the browser context: what each answers, and what was asked."""
 
     def __init__(self, url, status):
         self.url = url
@@ -121,7 +123,7 @@ def open_as(env):
         p = Page(b, base, viewport, email=email)
         opened.append(p)
         if gmail is not None:
-            p.page.route(re.compile(r"/api/bd/(gmail(/.*)?|interactions/\d+/gmail-draft(/preview)?)(\?.*)?$"),
+            p.page.route(re.compile(r"/api/bd/(gmail(/.*)?|(interactions|contacts)/\d+/gmail-draft(/preview)?)(\?.*)?$"),
                          gmail.answer)
         pg = p.open_signed_in(path)
         if wait:
@@ -368,3 +370,125 @@ def test_no_gmail_button_in_the_top_bar_when_not_connected(env, open_as, expect)
     p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=Gmail(url, NOT_YET))
     expect(draft_button(pg)).to_be_enabled()
     expect(pg.locator("#bd-gmail-btn")).to_be_hidden()
+
+
+# ── Draft email in the header ───────────────────────────────────────────────────────────────────────
+def header_draft(pg):
+    return pg.locator('.cd-head [data-act="gmail-draft"][data-entry="contact"]')
+
+
+def test_with_gmail_not_set_up_the_header_draft_is_off_with_the_servers_words(open_as, expect):
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY)
+    btn = header_draft(pg)
+    expect(btn).to_be_visible()
+    expect(btn).to_have_text("Draft email")
+    expect(btn).to_be_disabled()
+    expect(pg.locator("#cd-gd-why-contact")).to_have_text("Gmail drafts are not set up on this server yet.")
+
+
+def test_the_header_draft_connects_once_then_comes_back_to_the_email(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, NOT_YET)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    header_draft(pg).click()
+    dlg = pg.get_by_role("alertdialog", name="Connect your Gmail once")
+    expect(dlg).to_be_visible()
+    dlg.get_by_role("button", name="Connect Gmail").click()
+    deadline = 50
+    while not any(u.startswith("https://accounts.google.com/") for u in p.blocked) and deadline:
+        pg.wait_for_timeout(100)
+        deadline -= 1
+    assert g.posts("/gmail/connect") == [{"return_to": "/bd/contact.html?id=21&draft=contact"}]
+    assert g.posts("/gmail-draft/preview") == [], "no Claude before Gmail is connected"
+
+
+def test_back_from_google_the_header_email_opens_by_itself_and_saves_to_gmail_drafts(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d&draft=contact&gmail=connected" % DANA, AVERY, gmail=g)
+    s = sheet(pg)
+    expect(s).to_be_visible()
+    expect(s.get_by_role("heading", name="Email to Dana")).to_be_visible()
+    expect(s.get_by_label("Subject")).to_have_value("Spring floor schedule")
+    expect(s.locator("#cd-gd-src")).to_contain_text("From the call")
+    expect(s.locator("#cd-gd-src")).to_contain_text("Tue, Oct 20")
+    search = pg.evaluate("() => location.search")
+    assert "draft=" not in search and "gmail=" not in search, search
+    assert [p_ for m, p_, _b in g.asked if p_.endswith("/gmail-draft/preview")] == \
+        ["/api/bd/contacts/%d/gmail-draft/preview" % DANA]
+
+    s.get_by_role("button", name="Save to Gmail drafts").click()
+    expect(s.get_by_role("heading", name="Saved to your Gmail drafts")).to_be_visible()
+    expect(s.get_by_role("link", name="Open in Gmail")).to_have_attribute("href", GMAIL_URL)
+    assert [(p_, b) for m, p_, b in g.asked if m == "POST" and p_.endswith("/gmail-draft")] == [
+        ("/api/bd/contacts/%d/gmail-draft" % DANA,
+         {"subject": "Spring floor schedule", "body": EMAIL["body"], "interaction_id": CALL})]
+    expect(pg.locator("#cd-history .cd-tl-item").first).to_contain_text("Email drafted")
+    s.get_by_role("button", name="Close").last.click()
+    expect(s).to_have_count(0)
+    expect(header_draft(pg)).to_be_focused()
+
+
+def test_a_check_in_from_the_header_says_there_was_no_call_and_saves_with_none(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    g.preview = {"status": 200, "body": {"ok": True, "email": dict(EMAIL, interaction_id=None, subject="Checking in",
+                                                                   body="Hi Dana,\n\nI wanted to check in.")}}
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    header_draft(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Subject")).to_have_value("Checking in")
+    expect(s.locator("#cd-gd-src")).to_contain_text("No call with a summary yet, so Claude wrote a short check-in.")
+    s.get_by_role("button", name="Save to Gmail drafts").click()
+    expect(s.get_by_role("heading", name="Saved to your Gmail drafts")).to_be_visible()
+    assert g.posts("/contacts/%d/gmail-draft" % DANA) == [
+        {"subject": "Checking in", "body": "Hi Dana,\n\nI wanted to check in.", "interaction_id": None}]
+
+PRIYA = 25
+
+
+def test_the_header_draft_is_claudes_sparkles_not_the_envelope_beside_it(open_as, expect):
+    """Draft email (Claude writes a Gmail draft) and the icon-only Email link (the person's own mail app)
+    sit side by side: they must not share the envelope."""
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY)
+    draft_d = header_draft(pg).locator("svg path").first.get_attribute("d")
+    mail_d = pg.locator('.cd-head [data-act="mail-out"] svg path').first.get_attribute("d")
+    assert draft_d.startswith("M12 3l1.9 5.1"), draft_d
+    assert draft_d != mail_d
+
+
+def test_words_kept_on_one_contacts_header_draft_never_open_on_another_contact(env, open_as, expect):
+    """The header's draft has the same id on every contact page, so the kept words carry the contact:
+    Dana's kept email is left alone on Priya's page (Claude writes Priya's), and comes back on Dana's."""
+    base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    header_draft(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Email", exact=True)).to_have_value(EMAIL["body"])
+    s.get_by_label("Email", exact=True).fill("Hi Dana,\n\nKept on Dana's page.")
+    pg.keyboard.press("Escape")
+    expect(s).to_have_count(0)
+    kept = pg.evaluate("() => JSON.parse(sessionStorage.getItem('bd_gmail_draft'))")
+    assert kept == {"id": "contact", "contact": str(DANA), "call": CALL, "subject": "Spring floor schedule",
+                    "body": "Hi Dana,\n\nKept on Dana's page."}, kept
+
+    pg.goto(base + "/bd/contact.html?id=%d" % PRIYA)
+    pg.locator("#cd-title").wait_for(timeout=15000)
+    header_draft(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Email", exact=True)).to_have_value(EMAIL["body"])
+    assert "Kept on Dana" not in s.get_by_label("Email", exact=True).input_value()
+    assert g.posts("/contacts/%d/gmail-draft/preview" % PRIYA) == [{}], "Claude writes Priya's own email"
+    left = pg.evaluate("() => JSON.parse(sessionStorage.getItem('bd_gmail_draft'))")
+    assert left == kept, "Dana's kept words are left alone"
+    s.get_by_role("button", name="Close").first.click()
+    expect(s).to_have_count(0)
+
+    pg.goto(base + "/bd/contact.html?id=%d" % DANA)
+    pg.locator("#cd-title").wait_for(timeout=15000)
+    pg.evaluate("(k) => sessionStorage.setItem('bd_gmail_draft', JSON.stringify(k))", kept)
+    header_draft(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nKept on Dana's page.")
+    assert len(g.posts("/contacts/%d/gmail-draft/preview" % DANA)) == 1, "Dana's kept words, no new Claude call"

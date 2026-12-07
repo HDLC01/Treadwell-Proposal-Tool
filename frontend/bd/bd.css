@@ -1600,6 +1600,9 @@
    email sheet (Claude writing, Subject and Email, then Saved with Open in Gmail). */
 .bd-app .cd-tl-draft { color: var(--bd-link); }
 .bd-app .cd-tl-why { font-size: 12px; line-height: 1.4; color: var(--bd-ink-2); }
+/* The header's Draft email (the contact's newest call, or a check-in), and why it is off, under the buttons. */
+.bd-app .cd-draft { padding: 0 14px; }
+.bd-app .cd-head-why { flex-basis: 100%; font-size: 12px; line-height: 1.4; color: var(--bd-ink-2); }
 .bd-app .cd-gd-head { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 14px; border-bottom: 1px solid var(--bd-line); }
 .bd-app .cd-gd-line { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .bd-app .cd-gd-k { display: inline-block; min-width: 96px; color: var(--bd-ink-2); }

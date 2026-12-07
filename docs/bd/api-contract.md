@@ -2163,7 +2163,10 @@ that has a `summary`, for `can.send` on a contact that is not archived; it is of
 it, when the contact has no email or `available` is false. With no live connection it asks "Connect your
 Gmail once" and sends Connect a `return_to` of the same contact page plus `&draft=<call id>`, so the email
 opens by itself when Google sends the person back. A save refused with `fields.gmail` keeps the typed
-words in the tab's sessionStorage until the person is back. Every BD page says the `?gmail=` result in a
+words in the tab's sessionStorage until the person is back. The header also has "Draft email", beside
+Record a Call, for the same people on the same contacts, and off for the same reasons: it uses the
+contact routes below (the newest call with a summary, or a check-in) and comes back from Google with
+`&draft=contact`. Every BD page says the `?gmail=` result in a
 toast and takes it off the address (`bd-shared.js`, `BD.gmail`). The account menu is a "Gmail" button in
 the top bar, shown while connected, with "Disconnect Gmail". BD Admin's People table has a read-only
 Gmail column from the list's `gmail`.
@@ -2258,6 +2261,46 @@ Gmail on the new draft ("Open in Gmail").
 
 ```json
 { "ok": true, "draft": { "id": "r-5571290431958061542", "interaction_id": 101, "contact_id": 21, "from": "avery.quill@example.com", "to": "dana.whitlow@prairieridge.example.com", "subject": "Spring floor schedule", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f0" }, "event": { "action": "email_drafted", "at": "2026-11-04T10:40:00-06:00", "by": { "id": 1, "name": "Avery Quill" } } }
+```
+
+#### `POST /api/bd/contacts/{id}/gmail-draft/preview` (salesperson)
+
+The contact page header's "Draft email" (Hanz, 2026-12-08): the same email as the call's button, asked
+for the contact instead of one call. Claude writes from the contact's **newest logged call that has a
+`summary`** (kind `call`, latest `occurred_at`), exactly as the per-call preview does. When the contact has
+no such call, Claude writes a short **check-in** from the contact's name, company, notes and last 5 logged
+entries: 3 to 6 plain sentences in the sender's voice, told plainly that there was no phone call, so it never
+thanks them for one or invents a price, a date, a conversation or a promise. A logged meeting, email or
+text in those entries did happen and may be mentioned, but only as it is written. `interaction_id` in the
+answer is the call written from, or `null` for a check-in. Nothing is saved. In this order: an unknown
+contact is 404 `"That contact does not exist."`; an archived one is 409 `"This contact is archived.
+Restore them first to email them."`; the email checks, the 429 and the 503s are the per-call preview's.
+
+```json
+{}
+```
+
+```json
+{ "ok": true, "email": { "interaction_id": null, "contact_id": 25, "to": "priya@cedarcreek.example.com", "subject": "Checking in on the shop floor", "body": "Hi Priya,\n\nI wanted to check in about sealing the shop floor at Cedar Creek. If it would help, I can stop by and take a look. Let me know a time that works for you." } }
+```
+
+#### `POST /api/bd/contacts/{id}/gmail-draft` (salesperson)
+
+Saves the header's email in the person's Gmail drafts: the same save as the per-call one (a new email To
+the contact, the Gmail signature appended, never sent; the same 400s, 409s and 503s). `interaction_id` is
+the preview's: one of this contact's logged calls, or `null` (or left out) for a check-in. An id that is no
+longer one of this contact's logged calls (the call was deleted after the preview while the words were
+kept) saves as `null`, so kept words can always be saved; only a value that is not an id (text, a boolean,
+a fraction) is 400 `{"interaction_id": "Use one of this contact's logged calls, or none."}`. The contact
+checks are the preview's above. The history's `email_drafted` event carries the `interaction_id` saved
+(or `null`), and so does the answer's `draft`.
+
+```json
+{ "subject": "Checking in on the shop floor", "body": "Hi Priya,\n\nI wanted to check in about sealing the shop floor at Cedar Creek.", "interaction_id": null }
+```
+
+```json
+{ "ok": true, "draft": { "id": "r-5571290431958061543", "interaction_id": null, "contact_id": 25, "from": "avery.quill@example.com", "to": "priya@cedarcreek.example.com", "subject": "Checking in on the shop floor", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f1" }, "event": { "action": "email_drafted", "at": "2026-11-04T10:45:00-06:00", "by": { "id": 1, "name": "Avery Quill" } } }
 ```
 
 ### Deciding a suggested next step (#848)

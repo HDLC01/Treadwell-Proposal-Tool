@@ -78,6 +78,10 @@
  * asks Claude for the email (POST .../gmail-draft/preview), shows Subject and Body to change, and "Save
  * to Gmail drafts" (POST .../gmail-draft) ends on "Saved to your Gmail drafts" with Open in Gmail. The
  * CRM never sends it. The history then shows a quiet "Email drafted" (an event, never a live talk).
+ * The header has "Draft email" too (Hanz, 2026-12-08), for the same people, off for the same reasons:
+ * the same sheet over the contact routes (POST /api/bd/contacts/{id}/gmail-draft[/preview]), where
+ * Claude writes from the newest call with a summary or, with none, a short check-in. Its sheet says which,
+ * the save sends that call's id back (or null), and the way back from Google is &draft=contact.
  * When the save is refused because the connection ended, the words typed are kept for this tab
  * (sessionStorage) while the person connects again, and come back in the sheet.
  *
@@ -309,6 +313,7 @@
     var actions = "";
     if (logItems().length) actions += logButton(" hide-phone");
     if (mayRecord()) actions += recordButton();
+    if (headDraftShown()) actions += headDraftHtml();
     if (c.email) {
       actions += '<a class="btn btn-icon cd-iconbtn" data-act="mail-out" href="' + esc(mailHref(c.email)) + '" aria-label="Email ' + esc(c.name) + '">' + ico("mail", 20) + "</a>";
     }
@@ -316,6 +321,7 @@
     if (sms) {
       actions += '<a class="btn btn-icon cd-iconbtn" data-act="sms-out" href="sms:' + esc(sms) + '" aria-label="Text ' + esc(c.name) + '">' + ico("message", 20) + "</a>";
     }
+    if (headDraftShown()) actions += headDraftWhyHtml();
     return '<header class="cd-head">' +
       '<div class="cd-who">' + BD.avatarHTML(c.name, "xl") +
       '<div class="cd-id"><div class="cd-name-row">' + BD.personStarHTML(c, mayStarPerson(), c.company && c.company.name, "cd-pstar") +
@@ -765,6 +771,38 @@
       (why ? '<span class="cd-tl-why" id="' + wid + '">' + esc(why) + "</span>" : "");
   }
 
+  /** Draft email in the header (Hanz, 2026-12-08): for the same people on the same contacts as the
+   *  call's button, whether or not a call has words (the server writes from the newest call that has a
+   *  summary, or a short check-in). Off, with the reason beside it, for the same reasons. */
+  var HEAD = "contact";
+  function isHead(id) { return id === HEAD; }
+  function headDraftShown() { return S.canSend && !archived(); }
+
+  /** The button. Its icon is Claude's sparkles, not the envelope: the envelope beside it (mail-out)
+   *  opens the person's own mail app, and the two must not be mistaken for each other. */
+  function headDraftHtml() {
+    var why = draftBlock(), wid = "cd-gd-why-" + HEAD;
+    return '<button type="button" class="btn cd-draft" data-act="gmail-draft" data-entry="' + HEAD + '" aria-label="' +
+      esc("Draft email to " + S.c.name) + '"' + (why ? ' disabled aria-describedby="' + wid + '"' : "") + ">" +
+      ico("sparkles", 18) + "<span>Draft email</span></button>";
+  }
+
+  /** Why the header's Draft email is off, or "". The LAST thing in the action row, so it wraps under
+   *  every button and icon link instead of splitting them. */
+  function headDraftWhyHtml() {
+    var why = draftBlock();
+    return why ? '<span class="cd-head-why" id="cd-gd-why-' + HEAD + '">' + esc(why) + "</span>" : "";
+  }
+
+  /** The header again when the Gmail status changes what its Draft email says (on, or off and why). */
+  function syncHeadDraft() {
+    if (!S.c || !draftButton(HEAD)) return;
+    var cur = $("cd-gd-why-" + HEAD);
+    if ((cur ? cur.textContent : "") === draftBlock()) return;
+    var head = root.querySelector(".cd-head");
+    if (head) head.outerHTML = headHtml(S.c);
+  }
+
   /** Draft follow-up email (a call, can.send), Edit (the person who logged it, manage_entries) and Delete
    *  (manage_entries) under an entry. */
   function entryActsHtml(i, words) {
@@ -894,6 +932,15 @@
 
   function draftButton(id) { return root.querySelector('[data-act="gmail-draft"][data-entry="' + id + '"]'); }
 
+  /** Where focus goes when the button it came from is gone: the name for the header's, History for a call's. */
+  function draftHome(id) { return isHead(id) ? "#cd-title" : "#cd-hist-h"; }
+
+  /** The button's draft: "contact" for the header's, else the call's id. */
+  function draftEntry(btn) {
+    var v = btn.getAttribute("data-entry");
+    return isHead(v) ? HEAD : Number(v);
+  }
+
   /** The button: connect first when Gmail is known not to be connected, else the email sheet. */
   function startDraft(id) {
     var g = S.gmail;
@@ -908,20 +955,36 @@
       text: ended + "Google asks you to let the CRM save drafts in your Gmail and read your signature. The CRM never sends an email: you send it from Gmail yourself.",
       yes: "Connect Gmail", no: "Not now" })
       .then(function (yes) {
-        if (!yes) { focusOn(draftButton(id), "#cd-hist-h"); return null; }
+        if (!yes) { focusOn(draftButton(id), draftHome(id)); return null; }
         return BD.gmail.connect(draftReturnTo(id)).then(null, function (e) {
           fail(e);
-          focusOn(draftButton(id), "#cd-hist-h");
+          focusOn(draftButton(id), draftHome(id));
         });
       });
   }
 
-  /** The words kept from a refused save for call `id` (and forgotten), or null. */
+  /** The words kept from a refused save for draft `id` (and forgotten), or null. The header's also keeps
+   *  the call Claude wrote from (`call`: its id, or null for a check-in) and the contact it is for: the
+   *  header's id ("contact") is the same on every contact page, so words kept on one contact are left
+   *  alone on another's page, never opened in a sheet addressed to someone else. */
   function takeStash(id) {
     var s = BD.store.get(DRAFT_KEY, { session: true });
     if (!s || String(s.id) !== String(id)) return null;
+    if (isHead(id) && String(s.contact) !== String(S.id)) return null;
     BD.store.del(DRAFT_KEY, { session: true });
-    return { subject: String(s.subject || ""), body: String(s.body || "") };
+    var out = { subject: String(s.subject || ""), body: String(s.body || "") };
+    if (isHead(id) && (s.call === null || typeof s.call === "number")) out.call = s.call;
+    return out;
+  }
+
+  /** Keep the words for this tab (a refused save, or the sheet closed before saving). */
+  function stash(st, subject, body) {
+    var s = { id: st.id, subject: subject, body: body };
+    if (isHead(st.id)) {
+      s.contact = String(S.id);
+      if (st.call !== undefined) s.call = st.call;
+    }
+    BD.store.set(DRAFT_KEY, s, { session: true });
   }
 
   /** Closing the sheet (Escape, a tap outside, Cancel) with words not yet saved keeps them for this
@@ -933,17 +996,35 @@
     if (!form || form.hidden) return;
     var subject = sheet.querySelector("#cd-gd-subject").value, body = sheet.querySelector("#cd-gd-text").value;
     if (!subject.trim() && !body.trim()) return;
-    BD.store.set(DRAFT_KEY, { id: st.id, subject: subject, body: body }, { session: true });
+    stash(st, subject, body);
   }
 
-  /** The email sheet for call `id`: Claude's words (or the ones kept from a refused save), Subject and
-   *  Body to change, then Save to Gmail drafts. `auto`: opened by itself on the way back from Google,
-   *  with no button pressed, so closing it puts focus on the call's button. */
+  /** The sheet's "written from" line for the header's email: the call Claude wrote from, or a check-in. */
+  function sourceHtml(st) {
+    if (st.call === undefined) return "";
+    if (st.call === null) return '<span class="cd-gd-k">Check-in</span> No call with a summary yet, so Claude wrote a short check-in.';
+    var it = interactionOf(st.call);
+    return '<span class="cd-gd-k">From the call</span> ' + esc(it ? kindWord(it) + ", " + dayWord(it.occurred_at) : "A logged call");
+  }
+
+  function showSource(sheet, st) {
+    var line = sheet.querySelector("#cd-gd-src");
+    if (!line || !isHead(st.id)) return;
+    line.innerHTML = sourceHtml(st);
+    line.hidden = !line.innerHTML;
+  }
+
+  /** The email sheet for call `id` (or the header's, `id` "contact"): Claude's words (or the ones kept
+   *  from a refused save), Subject and Body to change, then Save to Gmail drafts. `auto`: opened by
+   *  itself on the way back from Google, with no button pressed, so closing it puts focus on the button. */
   function openDraft(id, auto) {
     if ($("cd-gd-sheet")) return;
-    var it = interactionOf(id);
-    if (!it || !mayDraft(it) || draftBlock()) return;
+    var head = isHead(id);
+    var it = head ? null : interactionOf(id);
+    if ((head ? !headDraftShown() : (!it || !mayDraft(it))) || draftBlock()) return;
     var c = S.c, g = S.gmail;
+    var src = head ? '<p class="cd-gd-line" id="cd-gd-src" hidden></p>'
+      : '<p class="cd-gd-line" id="cd-gd-src"><span class="cd-gd-k">From the call</span> ' + esc(kindWord(it) + ", " + dayWord(it.occurred_at)) + "</p>";
     var sheet = document.createElement("div");
     sheet.className = "sheet cd-gd-sheet";
     sheet.id = "cd-gd-sheet";
@@ -951,12 +1032,13 @@
     sheet.hidden = true;
     var from = g && g.connected && g.email ? '<p class="cd-gd-line"><span class="cd-gd-k">From</span> ' + esc(g.email) + "</p>" : "";
     sheet.innerHTML = '<div class="sheet-grab" aria-hidden="true"></div>' +
-      '<div class="sheet-head"><h2 class="sheet-title" id="cd-gd-title">Follow-up email to ' + esc(first()) + "</h2>" +
+      '<div class="sheet-head"><h2 class="sheet-title" id="cd-gd-title">' + (head ? "Email to " : "Follow-up email to ") + esc(first()) + "</h2>" +
       '<button type="button" class="btn btn-icon" data-act="gd-close" aria-label="Close">' + ico("x", 20) + "</button></div>" +
       '<div class="sheet-body" id="cd-gd-body-wrap">' +
       '<div class="cd-gd-head">' + from + '<p class="cd-gd-line"><span class="cd-gd-k">To</span> ' + esc(c.name) + " &lt;" + esc(c.email) + "&gt;</p>" +
-      '<p class="cd-gd-line"><span class="cd-gd-k">From the call</span> ' + esc(kindWord(it) + ", " + dayWord(it.occurred_at)) + "</p></div>" +
-      '<p class="cd-gd-wait" id="cd-gd-wait" role="status"><span class="spinner" aria-hidden="true"></span>Claude is writing the email from the call...</p>' +
+      src + "</div>" +
+      '<p class="cd-gd-wait" id="cd-gd-wait" role="status"><span class="spinner" aria-hidden="true"></span>' +
+      (head ? "Claude is writing the email..." : "Claude is writing the email from the call...") + "</p>" +
       '<form id="cd-gd-form" class="cd-gd-form" novalidate hidden>' +
       '<div class="field" data-field="subject"><label for="cd-gd-subject">Subject</label>' +
       '<input class="input" id="cd-gd-subject" name="subject" type="text" maxlength="200" autocomplete="off" />' +
@@ -972,6 +1054,8 @@
     document.body.appendChild(sheet);
     var st = { id: id, open: true, saving: false };
     var kept = takeStash(id);
+    if (kept && "call" in kept) st.call = kept.call;
+    showSource(sheet, st);
     if (kept) showWords(sheet, kept, "");
     sheet.addEventListener("click", function (e) {
       var b = e.target.closest && e.target.closest("[data-act]");
@@ -988,14 +1072,14 @@
     BD.sheet.open(sheet, {
       // While Claude writes, focus waits on Close (the one thing to do); kept words open on the email.
       initialFocus: kept ? "#cd-gd-text" : '[data-act="gd-close"]',
-      returnFocus: function () { return draftButton(id) || $("cd-hist-h"); },
+      returnFocus: function () { return draftButton(id) || root.querySelector(draftHome(id)); },
       onClose: function () {
         st.open = false;
         keepUnsaved(sheet, st);
         setTimeout(function () { if (sheet.parentNode) sheet.parentNode.removeChild(sheet); }, 220);
-        // Opened by itself on the way back from Google, it had no button to return to: focus the call's.
+        // Opened by itself on the way back from Google, it had no button to return to: focus its button.
         var a = document.activeElement;
-        if (auto || !a || a === document.body || !document.contains(a)) focusOn(draftButton(id), "#cd-hist-h");
+        if (auto || !a || a === document.body || !document.contains(a)) focusOn(draftButton(id), draftHome(id));
       },
     });
     if (!kept) askClaude(sheet, st, null);
@@ -1011,9 +1095,13 @@
     body.setAttribute("aria-busy", "true");
     sheet.querySelector('[data-act="gd-save"]').disabled = true;
     if (btn) setBusy(btn, true);
-    Api.post(Api.path("interactions", st.id, "gmail-draft", "preview"), {}).then(function (r) {
+    var asked = isHead(st.id) ? Api.post(Api.path("contacts", S.id, "gmail-draft", "preview"), {})
+      : Api.post(Api.path("interactions", st.id, "gmail-draft", "preview"), {});
+    asked.then(function (r) {
       if (!st.open) return;
       var e = r.email || {};
+      // The header's: the call Claude wrote from, or null for a check-in (sent back with the save).
+      if (isHead(st.id)) { st.call = typeof e.interaction_id === "number" ? e.interaction_id : null; showSource(sheet, st); }
       showWords(sheet, { subject: e.subject || "", body: e.body || "" }, "");
     }, function (e) {
       if (!st.open) return;
@@ -1091,7 +1179,10 @@
     var save = sheet.querySelector('[data-act="gd-save"]');
     st.saving = true;
     setBusy(save, true);
-    Api.post(Api.path("interactions", st.id, "gmail-draft"), { subject: subject, body: body }).then(function (r) {
+    var saved = isHead(st.id)
+      ? Api.post(Api.path("contacts", S.id, "gmail-draft"), { subject: subject, body: body, interaction_id: st.call == null ? null : st.call })
+      : Api.post(Api.path("interactions", st.id, "gmail-draft"), { subject: subject, body: body });
+    saved.then(function (r) {
       st.saving = false;
       st.saved = true;
       if (!st.open) { BD.toast("Saved to your Gmail drafts.", { kind: "ok" }); return reload(); }
@@ -1104,13 +1195,13 @@
       var recheck = function () { BD.gmail.status(true).then(function (gs) { if (gs) { S.gmail = gs; BD.gmail.set(gs); } }); };
       if (!st.open) {
         // Closed while saving: the save failed with nobody watching, so say so and keep the words.
-        BD.store.set(DRAFT_KEY, { id: st.id, subject: subject, body: body }, { session: true });
+        stash(st, subject, body);
         if (f.gmail) recheck();
-        BD.toast(errText(e) + " Your email is kept: press Draft follow-up email again.", { kind: "error" });
+        BD.toast(errText(e) + " Your email is kept: press " + (isHead(st.id) ? "Draft email" : "Draft follow-up email") + " again.", { kind: "error" });
         return;
       }
       if (f.gmail) {
-        BD.store.set(DRAFT_KEY, { id: st.id, subject: subject, body: body }, { session: true });
+        stash(st, subject, body);
         recheck();
         sheetProblem(sheet, f.gmail, '<button type="button" class="btn btn-primary" data-act="gd-connect">' + ico("mail", 18) + "Connect Gmail</button>");
         focusOn(sheet.querySelector('[data-act="gd-connect"]'));
@@ -1154,8 +1245,8 @@
     focusOn(done.querySelector(".cd-gd-open") || done.querySelector("#cd-gd-done-title"));
   }
 
-  /** Back from Google with &draft=<call>: once connected, that call's email opens; the address
-   *  forgets it either way. */
+  /** Back from Google with &draft=<call> (or &draft=contact, the header's): once connected, that email
+   *  opens; the address forgets it either way. */
   function resumeDraft(code) {
     var id = BD.qs("draft");
     if (!id) return;
@@ -1164,7 +1255,9 @@
       params.delete("draft");
       history.replaceState(history.state, "", location.pathname + "?" + params.toString() + (location.hash || ""));
     } catch (e) { /* the address keeps it */ }
-    if (code !== "connected" || !/^\d+$/.test(id)) return;
+    if (code !== "connected") return;
+    if (isHead(id)) { if (headDraftShown() && !draftBlock()) openDraft(HEAD, true); return; }
+    if (!/^\d+$/.test(id)) return;
     var it = interactionOf(Number(id));
     if (it && mayDraft(it) && !draftBlock()) openDraft(Number(id), true);
   }
@@ -1928,7 +2021,7 @@
       case "entry-save": saveEntry(btn, Number(btn.getAttribute("data-entry"))); break;
       case "entry-dir": pickEntryDir(btn); break;
       case "entry-delete": deleteEntry(Number(btn.getAttribute("data-entry"))); break;
-      case "gmail-draft": startDraft(Number(btn.getAttribute("data-entry"))); break;
+      case "gmail-draft": startDraft(draftEntry(btn)); break;
       case "retry": location.reload(); break;
       default: break;
     }
@@ -1947,6 +2040,7 @@
     document.addEventListener(BD.gmail.EVENT, function (e) {
       S.gmail = e.detail || null;
       if (S.c && !S.editing) redrawHistory();
+      syncHeadDraft();
     });
     root.addEventListener("focusin", function (e) {
       if (e.target && e.target.id === "cd-note" && !S.composing) {

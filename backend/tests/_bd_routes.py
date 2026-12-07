@@ -153,6 +153,8 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/gmail/disconnect"): _open("salesperson"),
     ("POST", "/api/bd/interactions/{id}/gmail-draft/preview"): _open("salesperson"),
     ("POST", "/api/bd/interactions/{id}/gmail-draft"): _open("salesperson"),
+    ("POST", "/api/bd/contacts/{id}/gmail-draft/preview"): _open("salesperson"),
+    ("POST", "/api/bd/contacts/{id}/gmail-draft"): _open("salesperson"),
     # A suggested next step, decided by a person: Use it and Dismiss (#848)
     ("POST", "/api/bd/recommendations/{id}/confirm"): _open("salesperson"),
     ("POST", "/api/bd/recommendations/{id}/dismiss"): _open("salesperson"),
