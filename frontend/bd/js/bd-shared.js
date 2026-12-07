@@ -767,6 +767,7 @@
   function sheetOpen(el, opts) {
     var o = opts || {};
     if (!el || el._bdSheet) return;
+    hideTip();                          // words from the control that opened it would cover the dialog
     var doc = document;
     if (!el.parentNode) doc.body.appendChild(el);
     var scrim = doc.createElement("div");
@@ -1527,8 +1528,8 @@
       .then(function (res) { recorderShow(res.recorder); }, function () { /* the call still dials */ });
   }
 
-  // The workbook import, in a dialog: a practice run first (dry_run), then "Import now" only when the
-  // practice run found something to add or change. BD drew it on Contacts; #809 put it on Admin's
+  // The workbook import, in a dialog: a test run first (dry_run), then "Import now" only when the
+  // test run found something to add or change. BD drew it on Contacts; #809 put it on Admin's
   // Imports while Contacts had not moved, and #810 puts it back on Contacts. Both call this one.
   var importing = { file: null, dlg: null, opts: null };
 
@@ -1550,7 +1551,7 @@
     var el = importing.dlg;
     if (!el) return;
     var errs = (r.errors || []).slice(0, 10);
-    // Import now only when the practice run found something to add or change
+    // Import now only when the test run found something to add or change
     var changes = (Number(r.created) || 0) + (Number(r.updated) || 0) > 0;
     var body = el.querySelector("#bd-import-body");
     body.setAttribute("aria-busy", "false");
@@ -1564,7 +1565,7 @@
       "<dt>Possible duplicates</dt><dd>" + esc(r.possible_duplicates) + "</dd></dl>" +
       (errs.length ? '<p class="label">Rows with problems</p><ul class="bd-import-errors">' + importProblems(errs) + "</ul>" : "") +
       '<p class="panel-info">' + icon("info", 18) + "<span>" +
-      (changes ? "This was a practice run. Nothing has been imported yet." : "This was a practice run. Importing this file would change nothing.") +
+      (changes ? "This was a test run. Nothing has been imported yet." : "This was a test run. Importing this file would change nothing.") +
       "</span></p>";
     // Close stays where it is (focus is on it since the dialog opened): Import now is added beside
     // it, so the redraw never drops focus to the page behind the dialog.
@@ -1573,7 +1574,7 @@
         '<button type="button" class="btn btn-primary" data-act="import-now">Import now</button>');
     }
     announce(plural(r.rows_read, "contact") + " read, " + (Number(r.created) || 0) + " would be added, " +
-      (Number(r.updated) || 0) + " would be updated. This was a practice run.");
+      (Number(r.updated) || 0) + " would be updated. This was a test run.");
   }
 
   function importNow(btn) {
@@ -1591,9 +1592,9 @@
     });
   }
 
-  /** Opens the import dialog for `file` and sends its practice run. opts: returnFocus (a function
+  /** Opens the import dialog for `file` and sends its test run. opts: returnFocus (a function
    *  giving the element focus goes back to when the dialog closes), onRun(r) after each run the
-   *  server answered (the practice run is a past import too), onImported(r) after the real one. */
+   *  server answered (the test run is a past import too), onImported(r) after the real one. */
   function importWorkbook(file, opts) {
     var o = opts || {};
     importing.file = file;
@@ -1601,7 +1602,7 @@
     var el = document.createElement("div");
     el.className = "dialog bd-import-dlg";
     el.setAttribute("aria-labelledby", "bd-import-title");
-    el.innerHTML = '<h2 class="dialog-title" id="bd-import-title">Import workbook</h2>' +
+    el.innerHTML = '<h2 class="dialog-title" id="bd-import-title">Import a spreadsheet</h2>' +
       '<div class="bd-import-body" id="bd-import-body" aria-busy="true"><p class="bd-import-wait"><span class="spinner" aria-hidden="true"></span> Reading ' +
       esc(file.name) + "...</p></div>" +
       '<div class="dialog-actions" id="bd-import-actions"><button type="button" class="btn" data-act="close">Close</button></div>';
@@ -1630,6 +1631,208 @@
       body.setAttribute("aria-busy", "false");
       body.innerHTML = '<div class="error-box" role="alert">' + esc(errText(e)) + "</div>";
     });
+  }
+
+  // ── hover descriptions (BD.tips; Hanz, 2026-12-08: every control on BD Admin says what it does) ──
+  // Modelled on the Project Analytics heading labels (js/plan-vs-actual.js, tip / showTip / hideTip /
+  // placeTip), as one small helper any BD page can use. An element with data-help="key" shows the
+  // page's words for that key in one box (#bd-tip, role="tooltip"):
+  //   * on mouse hover, staying while the mouse is over the element or over the box itself, and
+  //     going a moment after it leaves both (WCAG 1.4.13: the words can be hovered and read);
+  //   * on keyboard focus of the element, or of a control inside it (a switch inside its <label>),
+  //     going when the focus leaves. Focus from a click or a tap shows nothing of its own;
+  //   * on a tap (a phone has no hover): a .tip button shows it on any click, and any other
+  //     data-help control shows it on a tap as well as doing its own job. A tap elsewhere hides it;
+  //   * Escape hides it first. With the focus on the control itself, or on nothing that takes keys,
+  //     that Escape does nothing else (an open dialog stays open until a second Escape); with the
+  //     focus in another text box or list, that box's own Escape still runs.
+  // While it shows, the control lists #bd-tip in aria-describedby, after any ids it already had, which
+  // are put back when it goes. The box sits under the control, above it when there is no room below,
+  // always inside the screen. The words are the page's own, in ONE table, given once with
+  // BD.tips.use(table); nothing is wired before that, so a page without a table pays nothing.
+  // Delegated on the document, so controls drawn later need no wiring of their own.
+  var TIP_ID = "bd-tip";
+  var TIP_GAP = 8;                   // px between the control, its words and the screen's edge
+  var TIP_LEAVE_MS = 150;            // the mouse may cross the gap onto the words meanwhile
+  var OWN_ESCAPE = "input, select, textarea, [contenteditable]";
+  // at: the element the words belong to; aria: the one carrying aria-describedby (ariaWas: what it
+  // had before); keys: a key, not a pointer, was the last thing pressed; touch: the last press was a
+  // finger or a pen; byKey: the words showing came from keyboard focus.
+  var TIP = { words: null, wired: false, at: null, aria: null, ariaWas: null, dismissed: null, timer: 0,
+              keys: true, touch: false, byKey: false };
+
+  /** A heading, label or tag that shows the words of `key`: a button keeping the text's own look.
+   *  `html` is markup already escaped; `cls` adds classes ("tip-bare": no dotted line). */
+  function tipHTML(key, html, cls) {
+    return '<button type="button" class="tip' + (cls ? " " + cls : "") + '" data-help="' + esc(key) + '">' + html + "</button>";
+  }
+
+  /** The words of `key` in the page's table, or "" when it has none. */
+  function tipText(key) {
+    var w = TIP.words && Object.prototype.hasOwnProperty.call(TIP.words, key) ? TIP.words[key] : "";
+    return typeof w === "string" ? w : "";
+  }
+
+  function tipBox() {
+    var box = document.getElementById(TIP_ID);
+    if (!box) {
+      box = document.createElement("div");
+      box.id = TIP_ID;
+      box.className = "tip-pop";
+      box.setAttribute("role", "tooltip");
+      box.hidden = true;
+      document.body.appendChild(box);
+    }
+    return box;
+  }
+  function tipOf(node) { return node && node.closest ? node.closest("[data-help]") : null; }
+  function inTip(node) {
+    var box = document.getElementById(TIP_ID);
+    return !!node && !!box && box.contains(node);
+  }
+
+  function tipAriaOff() {
+    var a = TIP.aria;
+    TIP.aria = null;
+    if (!a) return;
+    if (TIP.ariaWas) a.setAttribute("aria-describedby", TIP.ariaWas);
+    else a.removeAttribute("aria-describedby");
+    TIP.ariaWas = null;
+  }
+
+  function tipAriaOn(el) {
+    var was = el.getAttribute("aria-describedby") || "";
+    TIP.aria = el;
+    TIP.ariaWas = was;
+    if ((" " + was + " ").indexOf(" " + TIP_ID + " ") === -1) el.setAttribute("aria-describedby", (was ? was + " " : "") + TIP_ID);
+  }
+
+  /** Show the words of `t` (an element with data-help), tied to `focusEl` (the control that has the
+   *  focus, when it is inside `t`) or to `t` itself. */
+  function showTip(t, focusEl) {
+    var words = tipText(t.getAttribute("data-help"));
+    if (!words) return;
+    // A control a dialog now covers (the page behind an open BD.sheet is inert) shows nothing: its
+    // words would float over the dialog, pointing at a button nobody can see.
+    if (t.closest("[inert]")) return;
+    var box = tipBox();
+    clearTimeout(TIP.timer);
+    tipAriaOff();
+    // A dialog made the rest of the page inert, the box included: the words still show over it.
+    box.removeAttribute("inert");
+    box.textContent = words;
+    box.hidden = false;
+    TIP.at = t;
+    TIP.byKey = false;
+    TIP.dismissed = null;
+    tipAriaOn(focusEl || t);
+    placeTip();
+  }
+
+  function hideTip() {
+    clearTimeout(TIP.timer);
+    tipAriaOff();
+    TIP.at = null;
+    TIP.byKey = false;
+    var box = document.getElementById(TIP_ID);
+    if (box) box.hidden = true;
+  }
+
+  /** Hide the words a moment from now, unless the keyboard put the focus on the control. */
+  function leaveTip() {
+    clearTimeout(TIP.timer);
+    TIP.timer = setTimeout(function () {
+      if (TIP.at && !(TIP.byKey && TIP.aria && document.activeElement === TIP.aria)) hideTip();
+    }, TIP_LEAVE_MS);
+  }
+
+  /** Under the control, or above it when there is no room below, never past the screen's edge. A
+   *  control redrawn away, hidden or scrolled out of sight takes its words with it. */
+  function placeTip() {
+    var box = document.getElementById(TIP_ID);
+    if (!TIP.at || !box || box.hidden) return;
+    if (!TIP.at.isConnected || !TIP.at.getClientRects().length) { hideTip(); return; }
+    var r = TIP.at.getBoundingClientRect();
+    var vw = document.documentElement.clientWidth;
+    var vh = window.innerHeight;
+    if (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) { hideTip(); return; }
+    var w = box.offsetWidth;
+    var h = box.offsetHeight;
+    var top = r.bottom + TIP_GAP;
+    if (top + h > vh - TIP_GAP && r.top - TIP_GAP - h >= TIP_GAP) top = r.top - TIP_GAP - h;
+    box.style.left = Math.max(TIP_GAP, Math.min(r.left, vw - w - TIP_GAP)) + "px";
+    box.style.top = Math.max(TIP_GAP, Math.min(top, vh - h - TIP_GAP)) + "px";
+  }
+
+  function wireTips() {
+    if (TIP.wired || typeof document.addEventListener !== "function") return;
+    TIP.wired = true;
+    document.addEventListener("pointerover", function (e) {
+      if (e.pointerType === "touch") return;               // a tap shows it through the click
+      if (inTip(e.target)) { clearTimeout(TIP.timer); return; }
+      var t = tipOf(e.target);
+      if (!t) return;
+      if (t === TIP.at) clearTimeout(TIP.timer);
+      else if (t !== TIP.dismissed) showTip(t);
+    });
+    document.addEventListener("pointerout", function (e) {
+      if (e.pointerType === "touch") return;
+      var to = e.relatedTarget;
+      var t = tipOf(e.target);
+      if (t && t === TIP.dismissed && !(to && t.contains(to))) TIP.dismissed = null;
+      if (!TIP.at || !(t === TIP.at || inTip(e.target))) return;
+      if (to && (TIP.at.contains(to) || inTip(to))) return;
+      leaveTip();
+    });
+    document.addEventListener("keydown", function () { TIP.keys = true; }, true);
+    document.addEventListener("pointerdown", function (e) {
+      TIP.keys = false;
+      TIP.touch = e.pointerType === "touch" || e.pointerType === "pen";
+      if (TIP.at && !TIP.at.contains(e.target) && !inTip(e.target)) hideTip();
+    }, true);
+    document.addEventListener("focusin", function (e) {
+      var t = tipOf(e.target);
+      if (!t || !TIP.keys || t === TIP.dismissed) return;
+      showTip(t, e.target);
+      TIP.byKey = true;
+    });
+    document.addEventListener("focusout", function (e) {
+      if (TIP.dismissed && TIP.dismissed.contains(e.target)) TIP.dismissed = null;
+      if (TIP.at && (e.target === TIP.aria || e.target === TIP.at) && !TIP.at.matches(":hover")) hideTip();
+    });
+    document.addEventListener("click", function (e) {
+      var t = tipOf(e.target);
+      if (t && t.isConnected && (t.classList.contains("tip") || TIP.touch)) showTip(t);
+    });
+    // Escape hides the words first, ahead of a dialog's own Escape (the document's capture phase runs
+    // before BD.sheet's listener, and stopPropagation keeps the dialog open).
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !TIP.at) return;
+      var a = document.activeElement;
+      var own = !!a && a !== TIP.aria && !!a.matches && a.matches(OWN_ESCAPE);
+      TIP.dismissed = TIP.at;
+      hideTip();
+      if (own) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("scroll", placeTip, true);
+      window.addEventListener("resize", placeTip);
+    }
+    // A redraw (a save, a removed row) takes the control away: its words go with it.
+    if (typeof window.MutationObserver === "function" && document.body) {
+      new window.MutationObserver(function () {
+        if (TIP.at && !TIP.at.isConnected) hideTip();
+      }).observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
+  /** Give the page's words (one table: {key: sentence}) and start showing them. */
+  function tipsUse(table) {
+    TIP.words = table || {};
+    if (document.body) tipBox();       // in place before any control names it
+    wireTips();
   }
 
   window.BD = {
@@ -1698,6 +1901,7 @@
     telHref: telHref,
     store: store,
     sheet: { open: sheetOpen, close: sheetClose },
+    tips: { use: tipsUse, html: tipHTML, text: tipText, hide: hideTip },
     dialog: dialog,
     CONTACT_DELETED_KEY: CONTACT_DELETED_KEY,
     mayDeleteContact: mayDeleteContact,

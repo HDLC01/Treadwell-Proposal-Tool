@@ -436,7 +436,7 @@ What the This Week page draws.
     "delta": -66,
     "label": "2026 BD Pace: 40% — 66 interactions behind pace"
   },
-  "weekly_meetings": { "count": 1, "goal": 5, "non_dsbc_website": 1, "min": 1 },
+  "weekly_meetings": { "count": 1, "goal": 5 },
   "touches_this_week": 2
 }
 ```
@@ -473,8 +473,8 @@ What the This Week page draws.
   `"<year> BD Pace: <pct>% — <|delta|> interaction(s) ahead of pace"`, `"… behind pace"`, or
   `"<year> BD Pace: <pct>% — right on pace"` when delta is 0.
 - `weekly_meetings` is the workbook's top box: `count` = meetings, hosted events and calls that set a
-  meeting this week; `non_dsbc_website` = those whose contact's lead source is not one of
-  `settings.system_lead_sources` (DSBC Sales, Website Lead: the "at least 1 initiated by Troy" rule).
+  meeting this week, whatever the contact's lead source; `goal` = `settings.weekly_meeting_goal`. (The
+  "not from DSBC or website" share and its minimum were removed on 2026-12-08; nothing sends them.)
 
 ### WeekRow
 
@@ -740,9 +740,7 @@ Will's metric list, for a date range and optionally one owner.
   "maintenance_touch_days": 120,
   "weekly": { "new_count": 5, "followup_count": 5, "run_day": "friday", "run_hour": 16, "enabled": true },
   "weekly_meeting_goal": 5,
-  "non_dsbc_website_min": 1,
   "lead_sources": ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc"],
-  "system_lead_sources": ["DSBC Sales", "Website Lead"],
   "industries": ["Manufacturing", "Other", "Food Processing", "GC", "Life Science", "Restaurant", "Education", "Warehouse", "Retail", "Healthcare"],
   "stages": ["Meeting Set", "Met", "Proposal", "Won"],
   "account_types": ["Utility", "Manufacturing", "Pharma", "GC"],
@@ -760,9 +758,10 @@ contact at once (their `frequency_per_year`, `next_due_date` and `cadence_status
 no `default_frequency.bd`: a stored one is dropped. `default_frequency.maintenance` is the number a
 new maintenance contact starts with.
 
-`system_lead_sources` are the lead sources that do **not** count as the salesperson's own outreach
-(the weekly meeting box's "at least 1 not from DSBC or the website"). They are read-only and must
-always stay in `lead_sources`. `weekly.new_count + weekly.followup_count` is always 10.
+Every lead source is an ordinary choice an admin may remove, DSBC Sales and Website Lead included.
+The retired `non_dsbc_website_min` and `system_lead_sources` keys (the "not from DSBC or website"
+meeting goal, removed 2026-12-08) are no longer settings: a row an older build stored is ignored and
+never served. `weekly.new_count + weekly.followup_count` is always 10.
 
 `weekly.run_day` / `run_hour` / `enabled` drive the server's Friday worker: once the run moment of
 the current Central week has passed (Friday 16:00 by default) it builds next week's batch for every
@@ -878,17 +877,18 @@ against its route, person by person):
   Archive, exactly when both hold (tests/test_bd_contact_delete.py checks the rule against the route,
   person by person).
 
-BD's Admin page (#809) reads `admin` (People, the Friday list, goals, pick lists, the phone status),
-`admin_area` (the page itself, BD's page gate, and the unmatched calls), `import` (the workbook import and
-past imports, for whoever the page opens for), `merge_companies` (the "Same account?" section, below) and
+BD's Admin page (#809) reads `admin` (People, the Weekly call list, goals, Dropdown choices, the phone
+status), `admin_area` (the page itself, BD's page gate, and the unmatched calls), `import` (Spreadsheet
+imports: the import and past imports, for whoever the page opens for), `merge_companies` (the Duplicate
+companies section, below) and
 one more (tests/test_bd_admin_roles.py checks each key against its route, person by person). The sidebar's Admin section is `admin`'s alone, as BD's rail had it;
 the assistant opens the page from the Contacts page's "Attach to a contact" links (#810):
 
 - `manage_admins`: `POST /api/bd/admin/users` with an admin role, and `PATCH /api/bd/admin/users/{id}`
   of an admin's login or to an admin role (Q29, the super admin alone). The People table offers the
   admin roles, and unlocks an admin's row, only to this person; a plain admin's locked row says why.
-- `merge_companies`: the "Same account?" section (#811, on Admin since 2026-12-02): the likely duplicate
-  BD accounts with Merge and Keep separate, and Recently merged with an Undo each, from
+- `merge_companies`: the Duplicate companies section (#811, on Admin since 2026-12-02): the likely duplicate
+  BD accounts with Merge and Not the same, and Recently merged with an Undo merge each, from
   `GET /api/bd/contacts/accounts/duplicates` and the three routes after it ("Likely duplicate BD
   accounts", below). The page asks for the pairs only for this person; its count is the pairs. Q21,
   Q36: the assistant, the BD admin, the super admin (tests/test_bd_account_merge_roles.py checks it
@@ -1521,8 +1521,8 @@ uploaded later for one of those unused Call clicks is dropped (`POST /api/bd/rec
 
 ### Likely duplicate BD accounts (#811)
 
-Since 2026-12-02 the Admin page calls these routes, in its "Same account?" section (/bd/admin.html#ad-s-dupes),
-for `can.merge_companies`: the pairs with Merge and Keep separate, and Recently merged with an Undo each.
+Since 2026-12-02 the Admin page calls these routes, in its Duplicate companies section (/bd/admin.html#ad-s-dupes),
+for `can.merge_companies`: the pairs with Merge and Not the same, and Recently merged with an Undo merge each.
 The Contacts page dropped the Possible duplicates filter and To tidy's Duplicates card that used to lead
 to them, and never calls them; a merge shows on Contacts the next time it loads its accounts (Hanz).
 
@@ -1633,7 +1633,7 @@ taken off since, `{id}` comes back without it.
 
 #### `POST /api/bd/contacts/accounts/duplicates/keep` (assistant)
 
-Keep separate. Body `{ "accounts": [id, id] }`, two different accounts (else 400 `fields.accounts`
+Not the same (the Admin page's button; the route keeps its old name). Body `{ "accounts": [id, id] }`, two different accounts (else 400 `fields.accounts`
 `"Pick two different accounts."`; an unknown one is 404 `"That company does not exist."`; one merged
 away is 409 `"This account is already merged into another."`). The pair is recorded once, lower id
 first, and never listed again. Pressing it again changes nothing and answers the first decision.
@@ -1745,13 +1745,14 @@ is checked as a whole before anything is kept; a bad PUT changes nothing and is 
   `enabled` true or false; else "Pick Friday, Saturday or Sunday, an hour from 0 to 23, and on or off."
 - `bd_cadence` `weekly`, `monthly` or `quarterly`, else "Pick weekly, monthly or quarterly.";
   `default_frequency.maintenance` 1 to 52 (a sent `default_frequency.bd` is ignored);
-  `weekly_meeting_goal` 0 to 50; `non_dsbc_website_min` 0 up to the goal; `ai_enabled` true or false.
+  `weekly_meeting_goal` 0 to 50; `ai_enabled` true or false.
 - `lead_sources`, `industries`, `stages`, `account_types`: at least one value, no blanks, no repeats
-  (any case) ("Keep at least one value, each one different."). `lead_sources` must keep every
-  `system_lead_sources` value. Each list holds **at most 100 values of 120 characters or fewer**, else
-  "Keep at most 100 values of 120 characters or fewer." (every role loads these on every page).
-- Read-only keys (`system_lead_sources`, `interaction_kinds`, `touch_kinds`, `call_outcomes`,
-  `timezone`, `maintenance_touch_days`) and unknown keys are ignored.
+  (any case) ("Keep at least one value, each one different."). Each list holds **at most 100 values of
+  120 characters or fewer**, else "Keep at most 100 values of 120 characters or fewer." (every role
+  loads these on every page).
+- Read-only keys (`interaction_kinds`, `touch_kinds`, `call_outcomes`, `timezone`,
+  `maintenance_touch_days`) and unknown keys (the retired `non_dsbc_website_min` and
+  `system_lead_sources` among them) are ignored.
 
 The Friday worker reads the same settings, so a new `weekly.run_day` or `run_hour` moves the next
 Friday batch at once (it still runs only where `BD_WEEKLY_ENABLED` is on).

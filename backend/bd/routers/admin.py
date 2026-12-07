@@ -259,11 +259,6 @@ def validate_settings(s: dict) -> dict:
         fields["weekly_meeting_goal"] = "Use a number from 0 to 50."
     else:
         s["weekly_meeting_goal"] = goal
-    least = _whole(s.get("non_dsbc_website_min"), 0, 50)
-    if least is None or (goal is not None and least > goal):
-        fields["non_dsbc_website_min"] = "Use a number from 0 up to the meeting goal."
-    else:
-        s["non_dsbc_website_min"] = least
 
     if not isinstance(s.get("ai_enabled"), bool):
         fields["ai_enabled"] = "Use on or off."
@@ -284,12 +279,8 @@ def validate_settings(s: dict) -> dict:
             fields[key] = "Keep at least one value, each one different."
         else:
             s[key] = cleaned
-
-    if "lead_sources" not in fields:
-        missing = [x for x in s.get("system_lead_sources") or [] if x not in s["lead_sources"]]
-        if missing:
-            fields["lead_sources"] = (" and ".join(missing)
-                                      + " can't be removed: the weekly meeting goal counts on them.")
+    # Every lead source can be removed, DSBC Sales and Website Lead too: they were held only for the
+    # retired "not from DSBC or website" meeting goal (Hanz, 2026-12-08).
     return fields
 
 

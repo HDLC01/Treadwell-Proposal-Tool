@@ -234,11 +234,11 @@ A BD contact who may be the same person as one already in the BD CRM, because th
 _Avoid_: Duplicate contact, likely duplicate (that is two BD accounts that may be one company)
 
 **Likely duplicate accounts**:
-Two BD accounts whose names are the same once cleaned of endings such as LLC, of punctuation and of short forms such as "Const.", so they may be one company. An assistant or BD admin merges them into one, or keeps them separate for good, in the "Same account?" section of BD's Admin page (since 2026-12-02; the Contacts page shows none of it). A phone or email domain they share is shown as a hint, but never makes a pair on its own.
-_Avoid_: Possible duplicate (that is one person), duplicate company
+Two BD accounts whose names are the same once cleaned of endings such as LLC, of punctuation and of short forms such as "Const.", so they may be one company. An assistant or BD admin merges them into one, or marks them Not the same for good, in the "Duplicate companies" section of BD's Admin page, where each pair reads "Same company?" (since 2026-12-02; the Contacts page shows none of it; the section was called "Same account?" until 2026-12-08). A phone or email domain they share is shown as a hint, but never makes a pair on its own.
+_Avoid_: Possible duplicate (that is one person). The BD Admin page shows them as Duplicate companies.
 
 **Merged account**:
-A BD account whose people were all moved into another BD account by a merge, each keeping their owner. It is kept, marked with who merged it and when, and hidden from the Contacts page, its search and Add contact, and nobody can edit it. Every merge can be undone, with no time limit, which brings it back as it was: from the merge's toast, or from Recently merged in the "Same account?" section of BD's Admin page, where Merge and Keep separate are too (moved there from the Contacts page's Possible duplicates filter on 2026-12-02). The code and its event log call this a company merge (company_merged, merge_companies), the database table's word.
+A BD account whose people were all moved into another BD account by a merge, each keeping their owner. It is kept, marked with who merged it and when, and hidden from the Contacts page, its search and Add contact, and nobody can edit it. Every merge can be undone, with no time limit, which brings it back as it was: from the merge's toast, or from Recently merged in the "Duplicate companies" section of BD's Admin page, where Merge and Not the same are too (moved there from the Contacts page's Possible duplicates filter on 2026-12-02). The code and its event log call this a company merge (company_merged, merge_companies), the database table's word.
 _Avoid_: Deleted account, duplicate account
 
 **Cut-over copy**:
@@ -284,11 +284,11 @@ _Avoid_: Contact list, people list, address book
 
 **Weekly 10**:
 The ten rows a salesperson is given to call in one Monday-to-Sunday week: their Starred accounts first, then up to three due Maintenance follow-ups (most overdue first), then BD companies by score to fill the ten, split as evenly as the room allows between new and follow-up (new takes the odd one). Companies with the same score come in a random order that stays the same all week and changes the next week, so a list imported A to Z is not worked from the A's down. A company takes at most one row, led by its best-scoring person, and it is new only while nobody there has had a live talk. A row is done once a call, voicemail, meeting or hosted event is logged with anyone there. "N of 10 done" counts every row, maintenance included, and the list never refills itself when one is done or taken off.
-_Avoid_: The 10, weekly list, weekly-10, Troy's list
+_Avoid_: The 10, weekly list, weekly-10, Troy's list. (The BD Admin page calls its Friday batch settings "Weekly call list" and its by-hand button "Make a weekly list now"; elsewhere say Weekly 10.)
 
 **Friday batch**:
 How a Weekly 10 is made: every Friday at 4 PM the BD CRM builds each salesperson's list for the next week, its Starred accounts and due Maintenance follow-ups inside the ten, and closes what was left open on this week's list. A BD admin can also make one by hand from This Week. A salesperson has one Friday batch a week.
-_Avoid_: Weekly run (that is the job that makes it), weekly list
+_Avoid_: Weekly run (that is the job that makes it), weekly list. The BD Admin page shows these settings as "Weekly call list".
 
 **Starred account**:
 A BD account, or now and then a maintenance account, a salesperson has starred, so that it is on This Week every week, at the top of the Weekly 10, until the star is taken off. A salesperson stars at most five ("You can star up to 5 companies. Take a star off first."); the account's owner or a BD admin stars and unstars it (a salesperson whose old star is on an account that changed hands may still take it off), and the star is the owner's whoever pressed it. The star overrides the score, the 3-day rest and the Weekly 10's split; it is the salesperson's own choice, not a score. A starred maintenance account counts as a star, not as one of the three Maintenance follow-ups, and stays light green. Its row is done once a call, voicemail, meeting or hosted event is logged there that week, and is back the next week; a star never ends on its own. A star added or taken off mid-week changes nothing on this week's list: it counts from the next Friday batch. One where the salesperson owns nobody is skipped. Give Me 10 More never takes one.
@@ -311,11 +311,11 @@ A call to someone at a BD account that reached nobody: a voicemail, or a call no
 _Avoid_: Missed call (that is the "Send follow-up" card on one contact), attempt, try (in the rules a try is any call or voicemail, answered or not: what the 3-day rest counts)
 
 **BD Admin page**:
-The BD CRM's own Admin page, where a BD admin sets each person's BD login and BD role and the BD settings, and an assistant or BD admin handles Unmatched calls, sees past Workbook imports, merges Likely duplicate accounts or keeps them separate, and undoes a merge ("Same account?"). It is separate from the proposal tool's Admin page: neither changes what the other holds. Only a BD admin has it in the sidebar; an assistant reaches it from the Contacts page.
+The BD CRM's own Admin page, where a BD admin sets each person's BD login and BD role and the BD settings, and an assistant or BD admin handles Unmatched calls, sees past Workbook imports, merges Likely duplicate accounts or keeps them apart, and undoes a merge. Its sections (renamed 2026-12-08) are People, Weekly call list, Goals and what counts, Dropdown choices, Phone, Call recorders, Spreadsheet imports and Duplicate companies ("Same company?" pairs with Merge and Not the same, and Undo merge under Recently merged). It is separate from the proposal tool's Admin page: neither changes what the other holds. Only a BD admin has it in the sidebar; an assistant reaches it from the Contacts page.
 _Avoid_: Admin (on its own, that is the proposal tool's), settings page
 
 **Workbook import**:
-Bringing BD contacts in from a workbook (.xlsx) or a .csv, from the Contacts page (a salesperson, an assistant or a BD admin) or the BD Admin page. A practice run shows what the file would add or change and keeps nothing; Import now keeps it. Importing the same file again keeps the edits made in the BD CRM since.
+Bringing BD contacts in from a workbook (.xlsx) or a .csv, from the Contacts page (a salesperson, an assistant or a BD admin) or the BD Admin page. A test run shows what the file would add or change and keeps nothing; Import now keeps it. Importing the same file again keeps the edits made in the BD CRM since.
 _Avoid_: Upload, sync, dry run (the API's word for a practice run)
 
 **Unmatched call**:
@@ -339,7 +339,7 @@ What one person's Call recorder signs in with. Only the super admin makes one, o
 _Avoid_: Token, password, API key
 
 **Recorder status**:
-How a person's Call recorder is doing, shown in a chip at the top of every BD page for the person who calls: **Recorder connected** (it checked in within about 30 seconds), **Recorder not connected** (they have a Recorder key but it has not checked in lately; it says when it was last seen, or "never connected") or **Recorder not set up** (they have no Recorder key that is on). Clicking the chip says what to do and names the computer it runs on or last checked in from. BD Admin shows each Recorder key's status: Connected, Installed, not running (last seen ...), Never connected: not installed yet, or Turned off, with the computer's name. The recorder reports that name on each check-in; the CRM keeps only a short, printable one and never logs it.
+How a person's Call recorder is doing, shown in a chip at the top of every BD page for the person who calls: **Recorder connected** (it checked in within about 30 seconds), **Recorder not connected** (they have a Recorder key but it has not checked in lately; it says when it was last seen, or "never connected") or **Recorder not set up** (they have no Recorder key that is on). Clicking the chip says what to do and names the computer it runs on or last checked in from. BD Admin shows each Recorder key's status: Working, Installed but not running (last seen ...), Not set up yet, or Turned off, with the computer's name. The recorder reports that name on each check-in; the CRM keeps only a short, printable one and never logs it.
 _Avoid_: recorder online, heartbeat (that is how it checks in, not what the person sees)
 
 **Recorded call**:

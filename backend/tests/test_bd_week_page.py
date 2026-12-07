@@ -188,7 +188,7 @@ def empty_week():
         "batch": None, "batches": [], "tasks": [], "rows": [], "done_count": 0, "total": 0, "due_count": 0,
         "pace": {"year": 2026, "as_of": "2026-11-04", "required_to_date": 0.0, "completed": 0, "target_total": 0,
                  "pct": 0, "delta": 0, "label": "2026 BD Pace: 0%"},
-        "weekly_meetings": {"count": 0, "goal": 5, "non_dsbc_website": 0, "min": 1}, "touches_this_week": 0}}}
+        "weekly_meetings": {"count": 0, "goal": 5}, "touches_this_week": 0}}}
 
 
 def settings(run_day="friday", run_hour=16):

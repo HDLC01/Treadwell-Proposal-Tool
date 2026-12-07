@@ -6,8 +6,8 @@
   * clicking it says what to do, naming the computer when one is known;
   * a recorder check-in turns it to connected while the page stays open, with no reload;
   * a person who does not call (a manager) has no chip;
-  * BD Admin's Call recorders list: Connected, Installed, not running (last seen ...), Never connected:
-    not installed yet, Turned off, each with the computer name its recorder reported.
+  * BD Admin's Call recorders list (worded plainly on 2026-12-08): Working, Installed but not running
+    (last seen ...), Not set up yet, Turned off, each with the computer name its recorder reported.
 
 The seed (backend/bd/ops/fixture_seed.py), its day pinned to Wed 2026-11-04: Avery Quill (salesperson,
 1), Devon Hale (manager, 4), Emery Stoll (admin, 5). 21 Dana Whitlow. Everything is made up.
@@ -277,13 +277,13 @@ def test_the_admin_list_shows_each_recorders_status_and_computer(env, page_as, e
 
     def status(label):
         return row(label).locator(".who-name .pill")
-    expect(status("Avery's office PC")).to_have_text("Connected")
+    expect(status("Avery's office PC")).to_have_text("Working")
     expect(status("Avery's office PC")).to_have_class(re.compile(r"\bpill-ok\b"))
     expect(row("Avery's office PC")).to_contain_text("Computer: QUILL-PC")
-    expect(status("Avery's laptop")).to_have_text("Installed, not running (last seen " + LONG_AGO_SHOWN + ")")
+    expect(status("Avery's laptop")).to_have_text("Installed but not running (last seen " + LONG_AGO_SHOWN + ")")
     expect(status("Avery's laptop")).to_have_class(re.compile(r"\bpill-warn\b"))
     expect(row("Avery's laptop")).to_contain_text("Computer: QUILL-LAPTOP")
-    expect(status("Avery's new PC")).to_have_text("Never connected: not installed yet")
+    expect(status("Avery's new PC")).to_have_text("Not set up yet")
     assert "Computer:" not in row("Avery's new PC").inner_text()
     expect(status("Avery's old PC")).to_have_text("Turned off")
     expect(row("Avery's old PC")).to_contain_text("Computer: QUILL-OLD")

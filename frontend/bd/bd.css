@@ -100,6 +100,9 @@
      recorded: under that bar, the corner menu button (9996), the drawer's backdrop (9997), the bell's
      panel (10000), the recorder chip's help and an open sheet's scrim, so none of them is covered. */
   --bd-z-recbar: 9994;
+  /* A control's hover description (BD.tips): over everything, an open sheet and the toasts included,
+     because it belongs to the control the person is pointing at or on. */
+  --bd-z-tip: 10050;
 
   --bd-gutter: 28px;
   /* The side column beside a page's main one (This Week's tray, a contact's side cards): 320px up to a
@@ -577,6 +580,30 @@
 .bd-app .fatal-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 @keyframes bd-spin { to { transform: rotate(360deg); } }
 @keyframes bd-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+/* ── hover descriptions (BD.tips in bd-shared.js; Hanz, 2026-12-08) ──
+   As the Project Analytics heading labels (project-calendar.html .tip / .tip-pop), in BD's tokens. A
+   heading, column heading or tag that explains itself is a .tip button keeping its own look, with a
+   dotted line under it; a field label with words of its own gets the same line. The words are one
+   fixed box, placed under the control (above it when there is no room below) by bd-shared.js. */
+.bd-app .tip { position: relative; border: 0; border-bottom: 1px dotted var(--bd-ink-3); border-radius: 0; background: none;
+  padding: 0; margin: 0; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; text-align: inherit;
+  cursor: help; }
+/* A tap target at least 24px each way (WCAG 2.5.8) without moving the text: an invisible box round it. */
+.bd-app .tip::after { content: ""; position: absolute; top: min(0px, calc(50% - 13px)); bottom: min(0px, calc(50% - 13px));
+  left: min(0px, calc(50% - 13px)); right: min(0px, calc(50% - 13px)); }
+.bd-app .tip:focus-visible { outline: 2px solid var(--bd-red); outline-offset: 2px; }
+.bd-app .tip.tip-bare { border-bottom: 0; }          /* a pill or a count: its own shape says enough */
+.bd-app .field > label[data-help], .bd-app label.check[data-help] > span, .bd-app .ad-switch[data-help] > span {
+  text-decoration: underline dotted var(--bd-ink-3); text-underline-offset: 3px; cursor: help; }
+.bd-app .tip-pop { position: fixed; left: 0; top: 0; z-index: var(--bd-z-tip); box-sizing: border-box; width: max-content;
+  max-width: min(320px, calc(100vw - 32px)); padding: 8px 12px; border-radius: var(--bd-r); background: var(--bd-ink);
+  color: var(--bd-card); box-shadow: var(--bd-shadow-menu); font: 400 13px/1.45 var(--bd-font); text-align: left;
+  text-transform: none; letter-spacing: 0; white-space: normal; overflow-wrap: anywhere; }
+/* A switched-off control with words still shows them on hover and on a tap (the rule above for a
+   disabled .btn turns pointer events off). `disabled` still blocks a click; an aria-disabled one
+   stays in the tab order for its words, and its own handler ignores the press. */
+.bd-app .btn:disabled[data-help], .bd-app .btn[aria-disabled="true"][data-help] { pointer-events: auto; }
 
 /* ── utilities ──────────────────────────────────────────────────────────────────────────── */
 .bd-app .muted { color: var(--bd-ink-2); }
@@ -1567,6 +1594,10 @@
 /* the section nav sticks under the tool's 52px top bar */
 .bd-app .ad-navbar { position: sticky; top: 52px; z-index: 5; margin: -6px 0 14px; padding: 6px 0; background: var(--bd-paper); }
 .bd-app .ad-nav > a { text-decoration: none; }
+/* The plain section names (2026-12-08) are longer: a little less padding keeps the eight on one row at
+   1280, and a narrower window wraps them to a second row instead of pushing the page sideways. */
+.bd-app .ad-nav.tabs { flex-wrap: wrap; }
+.bd-app .ad-nav.tabs > a { padding: 0 12px; font-size: 14px; }
 .bd-app .ad-note { margin-top: 4px; }
 .bd-app .ad-sec { scroll-margin-top: 116px; }
 .bd-app .ad-sec + .ad-sec { margin-top: 16px; }
@@ -1620,8 +1651,6 @@
   display: inline-flex; align-items: center; gap: 2px; min-height: 34px; padding: 0 4px 0 12px; border-radius: var(--bd-r-pill);
   background: var(--bd-card); box-shadow: inset 0 0 0 1px var(--bd-pill-edge); font-size: 13px; font-weight: 500; color: var(--bd-ink);
 }
-.bd-app .ad-chip.is-locked { gap: 6px; padding-right: 12px; background: var(--bd-neutral-bg); box-shadow: none; }
-.bd-app .ad-chip-lock { display: inline-flex; color: var(--bd-ink-2); }
 .bd-app .ad-chip-x {
   position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
   border: 0; border-radius: 50%; background: none; color: var(--bd-ink-2); cursor: pointer;
@@ -1653,8 +1682,8 @@
 .bd-app .ad-imports-cards { display: none; }
 .bd-app .ad-problems summary { cursor: pointer; color: var(--bd-link); font-size: 13px; font-weight: 600; }
 .bd-app .ad-errors { margin: 6px 0 0; padding-left: 18px; color: var(--bd-ink-2); font-size: 13px; }
-/* Likely duplicate BD accounts (#811, on Admin since 2026-12-02): the "Same account?" notes, Recently
-   merged under them with an Undo each, and the merge dialog's name choice. */
+/* Duplicate companies: likely duplicate BD accounts (#811, on Admin since 2026-12-02): the "Same company?"
+   notes, Recently merged under them with an Undo merge each, and the merge dialog's name choice. */
 .bd-app .ad-pairs { display: flex; flex-direction: column; gap: 10px; margin: 12px 0 0; padding: 0; list-style: none; }
 /* each note is a .panel-warn; only its size differs */
 .bd-app .ad-pair { padding: 10px 12px; font-size: 14px; font-weight: 400; }
@@ -1701,7 +1730,7 @@
 @media (max-width: 1023px) { .bd-app .ad-lists { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 767px) {
   .bd-app .ad-navbar { position: static; margin: 0 0 14px; padding: 0; }
-  /* a card's title and its button ("Import a workbook") share a row while they fit; at 320 in a wide font
+  /* a card's title and its button ("Import a spreadsheet") share a row while they fit; at 320 in a wide font
      (Linux's DejaVu Sans) the button drops under the title instead of pushing the page sideways */
   .bd-app .ad-sec > .card-head { flex-wrap: wrap; }
   /* the six sections wrap to rows instead of scrolling out of sight */

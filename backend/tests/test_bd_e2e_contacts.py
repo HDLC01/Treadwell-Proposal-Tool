@@ -781,8 +781,8 @@ def test_a_salesperson_imports_a_workbook_from_contacts(page_as, expect, tmp_pat
     chooser.value.set_files(str(csv))
     dlg = pg.locator(".dialog.is-open")
     expect(dlg).to_contain_text("1 contact read, 0 possible duplicates.")
-    expect(dlg).to_contain_text("This was a practice run. Nothing has been imported yet.")
-    assert api(pg, "/api/bd/contacts?q=Rae%20Lindgren")["total"] == 0, "a practice run adds no one"
+    expect(dlg).to_contain_text("This was a test run. Nothing has been imported yet.")
+    assert api(pg, "/api/bd/contacts?q=Rae%20Lindgren")["total"] == 0, "a test run adds no one"
     dlg.get_by_role("button", name="Import now").click()
     expect(toasts(pg)).to_contain_text("Imported: 1 added, 0 updated.")
     expect(pg.locator(".dialog.is-open")).to_have_count(0)
@@ -826,7 +826,7 @@ def test_the_old_possible_duplicates_link_is_the_whole_list(page_as, expect, ema
     expect(accounts(pg)).to_have_count(8)
     expect(pg.locator('#ct-chips [data-chip="all"]')).to_have_attribute("aria-pressed", "true")
     assert pg.locator("#ct-chips [data-chip=\"dupes\"]").count() == 0
-    assert pg.get_by_text("Same account?").count() == 0
+    assert pg.get_by_text("Same company?").count() == 0
     assert not any("/api/bd/contacts/accounts/duplicates" in r for r in p.requests), p.requests
 
 
