@@ -79,10 +79,9 @@ RESPONSES = {
                                     "total": 1}),
     "GET /api/bd/settings": ok({"settings": {"bd_cadence": "quarterly", "default_frequency": {"maintenance": 3},
                                              "maintenance_touch_days": 120, "weekly_meeting_goal": 5,
-                                             "non_dsbc_website_min": 1,
                                              "weekly": {"new_count": 5, "followup_count": 5, "run_day": "friday",
                                                         "run_hour": 16, "enabled": False},
-                                             "lead_sources": ["Other/Misc"], "system_lead_sources": [],
+                                             "lead_sources": ["Other/Misc"],
                                              "industries": ["Other"], "touch_kinds": ["meeting"]}}),
     "GET /api/bd/admin/telephony": ok({"telephony": {"provider": "null", "connected": False, "last_event_at": None,
                                                      "unmatched_open": 0, "message": "No phone system connected yet."}}),
@@ -163,27 +162,29 @@ def test_admin_shows_and_asks_for_exactly_what_the_role_may_use(tmp_path, role):
     assert out["els"]["ad-note"]["hidden"] is True or text(out, "ad-note") == ""
 
 
-def test_the_page_calls_unmatched_calls_unknown_calls(tmp_path):
-    """BD's words, kept by the port: the API's unmatched calls are "Unknown calls" on the page
-    (GLOSSARY.md "Unmatched call")."""
+def test_the_page_calls_unmatched_calls_calls_from_unknown_numbers(tmp_path):
+    """The API's unmatched calls are "Calls from unknown numbers" on the page (GLOSSARY.md "Unmatched
+    call"; Hanz, 2026-12-08), a heading that says what it is on hover, focus or a tap."""
     out = run(tmp_path, "admin.html", ADMIN_IDS, me("assistant"))
-    assert text(out, "ad-h-phone") == "Unknown calls"
+    assert text(out, "ad-h-phone") == "Calls from unknown numbers"
+    assert 'data-help="unknown"' in out["els"]["ad-h-phone"]["html"]
     assert "No unknown calls." in text(out, "ad-phone")
     out = run(tmp_path, "admin.html", ADMIN_IDS, me("admin"), name="admin")
     assert text(out, "ad-h-phone") == "", "an admin's keeps the page's own heading"
     assert "Not connected" in text(out, "ad-phone-status")
-    assert ">Unknown calls</h3>" in out["els"]["ad-phone"]["html"] and "No unknown calls." in text(out, "ad-phone")
+    assert "Calls from unknown numbers</button></h3>" in out["els"]["ad-phone"]["html"]
+    assert "No unknown calls." in text(out, "ad-phone")
 
 
 @pytest.mark.parametrize("role", ["assistant", "admin"])
-def test_same_account_shows_the_pairs_with_a_count(tmp_path, role):
+def test_duplicate_companies_shows_the_pairs_with_a_count(tmp_path, role):
     """The likely duplicate accounts (#811) moved here from Contacts (Hanz, 2026-12-02): the section
-    titled "Same account?", its count, each pair's note with Merge and Keep separate."""
+    titled "Duplicate companies", its count, each pair's note with Merge and Not the same."""
     out = run(tmp_path, "admin.html", ADMIN_IDS, me(role), name=role)
     assert text(out, "ad-h-dupes") == "", "the heading is the page's own (admin.html)"
     assert 'aria-label="1 pair"' in out["els"]["ad-dupes-count"]["html"]
     body = out["els"]["ad-dupes"]["html"]
-    assert "Same account?" in body and 'id="ad-merge-10-11"' in body and 'id="ad-keep-10-11"' in body
+    assert "Same company?" in body and 'id="ad-merge-10-11"' in body and 'id="ad-keep-10-11"' in body
     assert "Merge into Prairie Ridge Builders, Inc." in htmlmod.unescape(body)
     # The hint names the shared email domain, as a sentence (a regex, not a bare host substring:
     # CodeQL reads "host in text" as URL checking).
@@ -218,7 +219,7 @@ def words_of(fragment):
 
 
 def notes(out):
-    """The words of each "Same account?" note, in order."""
+    """The words of each "Same company?" note, in order."""
     return [words_of(m) for m in re.findall(r'<p class="ad-pair-text">(.*?)</p>', out["els"]["ad-dupes"]["html"], re.S)]
 
 
@@ -228,23 +229,23 @@ def buttons(out, act):
     return [words_of(m) for m in re.findall(r'<button[^>]*data-act="%s"[^>]*>(.*?)</button>' % act, html, re.S)]
 
 
-def test_each_pair_is_a_same_account_note_with_the_names_as_text(tmp_path):
+def test_each_pair_is_a_same_company_note_with_the_names_as_text(tmp_path):
     """Both names, each one's people and the hint, worked by hand; the phone is written as a person
     reads it. Merge offers the account with more people (Prairie Ridge Builders, <i>Inc.</i>, 2 people),
     the first on a tie (Cottonwood). The markup in a name is shown, never made: no <b> or <i> element,
     in the note, on Merge, or in Keep separate's screen-reader words."""
     out = run(tmp_path, "admin.html", ADMIN_IDS, me("assistant"), responses=dupes([PAIR_COTTON, PAIR_PRAIRIE]))
     assert notes(out) == [
-        "Same account? \u201cCottonwood & Sons Paving\u201d (1 person) and \u201cCottonwood Sons Paving Co.\u201d "
+        "Same company? \u201cCottonwood & Sons Paving\u201d (1 person) and \u201cCottonwood Sons Paving Co.\u201d "
         "(1 person). Both use the email domain cottonwoodpaving.example.com.",
-        "Same account? \u201cPrairie Ridge <b>Builders</b> LLC\u201d (1 person) and "
+        "Same company? \u201cPrairie Ridge <b>Builders</b> LLC\u201d (1 person) and "
         "\u201cPrairie Ridge Builders, <i>Inc.</i>\u201d (2 people). "
         "Both have the phone 913-555-0101 and use the email domain prairieridge.example.com.",
     ]
     assert buttons(out, "merge") == ["Merge into Cottonwood & Sons Paving", "Merge into Prairie Ridge Builders, <i>Inc.</i>"]
-    assert buttons(out, "keep") == ["Keep separate", "Keep separate"]
+    assert buttons(out, "keep") == ["Not the same", "Not the same"]
     html = out["els"]["ad-dupes"]["html"]
-    assert [htmlmod.unescape(m) for m in re.findall(r'data-act="keep">Keep separate<span class="sr-only">(.*?)</span>', html)] == [
+    assert [htmlmod.unescape(m) for m in re.findall(r'data-act="keep"[^>]*>Not the same<span class="sr-only">(.*?)</span>', html)] == [
         ": Cottonwood & Sons Paving and Cottonwood Sons Paving Co.",
         ": Prairie Ridge <b>Builders</b> LLC and Prairie Ridge Builders, <i>Inc.</i>"]
     assert "<b>" not in html and "<i>" not in html, "a company name goes in as text"
@@ -255,7 +256,7 @@ def test_each_pair_is_a_same_account_note_with_the_names_as_text(tmp_path):
 def test_a_pair_with_no_hint_says_so(tmp_path):
     bare = dict(PAIR_COTTON, hints={"phones": [], "email_domains": []})
     out = run(tmp_path, "admin.html", ADMIN_IDS, me("admin"), responses=dupes([bare]))
-    assert notes(out) == ["Same account? \u201cCottonwood & Sons Paving\u201d (1 person) and "
+    assert notes(out) == ["Same company? \u201cCottonwood & Sons Paving\u201d (1 person) and "
                           "\u201cCottonwood Sons Paving Co.\u201d (1 person). No shared phone or email domain."]
 
 
@@ -264,16 +265,36 @@ def test_recently_merged_lists_each_merge_with_its_undo(tmp_path):
     the merged-away account's name, so its survivor is "now named" that. Names go in as text."""
     out = run(tmp_path, "admin.html", ADMIN_IDS, me("super_admin"), responses=dupes([PAIR_PRAIRIE], [MERGE_41, MERGE_40]))
     html = out["els"]["ad-dupes"]["html"]
-    assert ">Recently merged</h3>" in html
+    assert ">Recently merged</button></h3>" in html
     merged = [words_of(m) for m in re.findall(r'<li class="ad-merged-row">(.*?)</li>', html, re.S)]
     assert merged == [
         "Cottonwood Sons <b>Paving</b> Co. into Cottonwood & Sons Paving 1 person moved \u00b7 Wed, Nov 4 by Casey Moret "
-        "Undo merging Cottonwood Sons <b>Paving</b> Co. into Cottonwood & Sons Paving",
+        "Undo merge : Cottonwood Sons <b>Paving</b> Co. into Cottonwood & Sons Paving",
         "Kaw-Point Electric LLC into Kaw Point Electric, now named Kaw-Point Electric LLC 2 people moved \u00b7 Tue, Nov 3 "
-        "by Emery Stoll Undo merging Kaw-Point Electric LLC into Kaw Point Electric",
+        "by Emery Stoll Undo merge : Kaw-Point Electric LLC into Kaw Point Electric",
     ]
     assert re.findall(r'data-act="unmerge" data-id="(\d+)"', html) == ["41", "40"]
     assert "<b>" not in html and "<i>" not in html, "a company name goes in as text"
+
+
+def test_the_goals_have_no_dsbc_box_and_every_lead_source_can_be_removed(tmp_path):
+    """Hanz, 2026-12-08: the "Of those, not from DSBC or website" goal is gone, so Goals has two
+    numbers and no DSBC box, and DSBC Sales and Website Lead are ordinary lead sources, each with
+    its x, even when an older server still sends system_lead_sources."""
+    settings = RESPONSES["GET /api/bd/settings"]["body"]["settings"]
+    old = dict(settings, lead_sources=["Current Account", "DSBC Sales", "Website Lead", "Other/Misc"],
+               system_lead_sources=["DSBC Sales", "Website Lead"], non_dsbc_website_min=1)
+    out = run(tmp_path, "admin.html", ADMIN_IDS, me("admin"), name="admin",
+              responses={"GET /api/bd/settings": ok({"settings": old})})
+    rules = out["els"]["ad-rules"]["html"]
+    assert 'id="ad-meet-goal"' in rules and 'id="ad-freq-mt"' in rules
+    assert "ad-meet-min" not in rules and "non_dsbc" not in rules and "DSBC" not in text(out, "ad-rules")
+    assert "Meetings goal each week" in text(out, "ad-rules")
+    assert "Maintenance follow-up cadence" in text(out, "ad-rules")
+    lists = out["els"]["ad-lists"]["html"]
+    assert re.findall(r'aria-label="Remove ([^"]+)"', lists)[:4] == ["Current Account", "DSBC Sales", "Website Lead",
+                                                                    "Other/Misc"]
+    assert "is-locked" not in lists and "always kept" not in lists
 
 
 def test_a_plain_admin_is_offered_no_admin_role_and_the_super_admin_is(tmp_path):

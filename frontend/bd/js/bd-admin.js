@@ -2,10 +2,11 @@
  * the proposal tool by the approved BD mock-up).
  *
  * An admin sees everything: the People table (each person's BD role and whether their BD login is on),
- * the Friday list settings and "Make a list now", the yearly goals (editable) and the counting rule
- * (fixed), the lead-source and industry pick lists, the phone system status and the unmatched calls,
- * the workbook import with its history, and the likely duplicate BD accounts ("Same account?": Merge,
- * Keep separate, Undo and Recently merged, moved here from Contacts on 2026-12-02). The assistant sees
+ * the Weekly call list settings and "Make a weekly list now", the goals (editable) and the counting rule
+ * (fixed), the lead-source and industry Dropdown choices, the phone system status and the unmatched calls,
+ * the Spreadsheet imports with their history, and the Duplicate companies (the likely duplicate BD
+ * accounts: Merge, Not the same, Undo merge and Recently merged, moved here from Contacts on 2026-12-02).
+ * The assistant sees
  * only the unmatched calls, the imports and the likely duplicate accounts; nothing admin-only is even
  * asked for her.
  *
@@ -17,11 +18,11 @@
  *   - BD's own shell (BDAuth) is gone: the page reads who this is from TWAuth.bdMe() (the one
  *     /api/bd/me answer the sidebar's BD group reads), and a failed answer is said in
  *     TWAuth.bdFailure's words. Each section is shown by `can`, never by a role name:
- *       admin          People, Friday list, Goals, Pick lists, the phone status, the Call recorders' keys
+ *       admin          People, Weekly call list, Goals, Dropdown choices, the phone status, the Call recorders' keys
  *       admin_area     the page itself (BD's page gate) and the unmatched calls (the assistant's part)
- *       import         Imports: the workbook import and past imports, for whoever the page opens for
- *       merge_companies  Same account?: the likely duplicate BD accounts (#811, Q21, Q36), with Merge,
- *                      Keep separate, Undo and Recently merged (GET /api/bd/contacts/accounts/duplicates,
+ *       import         Spreadsheet imports: the import and past imports, for whoever the page opens for
+ *       merge_companies  Duplicate companies: the likely duplicate BD accounts (#811, Q21, Q36), with Merge,
+ *                      Not the same, Undo merge and Recently merged (GET /api/bd/contacts/accounts/duplicates,
  *                      POST .../{id}/merge, .../merges/{id}/undo, .../duplicates/keep). Contacts shows
  *                      none of it since 2026-12-02 and never asks for it.
  *       manage_admins  the admin roles in the People table, and an admin's row (Q29: the super admin's
@@ -39,6 +40,15 @@
  *   - Confirmations are BD.dialog's, the attach form opens with BD.sheet (bd-shared.js's focus trap),
  *     toasts are BD.toast's, and every route is under /api/bd/ (docs/bd/api-contract.md, "Admin").
  *   - "Open contact" after an attach goes to the contact page, a /bd/ page, through BD.pageHref.
+ *
+ * THE WORDS (Hanz, 2026-12-08). The page's names are plain ones: BD Admin, Weekly call list, Goals,
+ * Dropdown choices, Phone, Call recorders, Spreadsheet imports and Duplicate companies. Every heading,
+ * field label, switch, button and column heading says what it does, on hover, on keyboard focus and on
+ * a tap (BD.tips, bd-shared.js). Its data-help key finds its words in HELP below, the one place they
+ * live; admin.html's own headings and buttons use the same table.
+ *
+ * The "Of those, not from DSBC or website" goal is gone (Hanz, 2026-12-08), and with it the lock on
+ * the DSBC Sales and Website Lead lead sources: they are ordinary choices now.
  */
 (function () {
   "use strict";
@@ -52,7 +62,121 @@
   var RUN_DAYS = ["friday", "saturday", "sunday"];
   var BASE_ROLES = ["salesperson", "assistant", "manager"];
   var ADMIN_ROLES = ["admin", "super_admin"];
-  var LIST_SIZE = 10;            // the Friday list is always 10: new people + follow-ups
+  var LIST_SIZE = 10;            // the weekly call list is always 10: new contacts + follow-ups
+
+  // What each control does, keyed by its data-help (Hanz, 2026-12-08). The one table of these words:
+  // the markup only names a key.
+  var HELP = {
+    // the page and its section menu
+    "page-app": "This page changes the BD CRM only.",
+    "page": "Settings for the BD CRM. The proposal tool has its own Admin page.",
+    "nav-users": "Who uses the BD CRM, what role each person has, and whether they can sign in.",
+    "nav-friday": "When each salesperson's weekly list of 10 people to contact gets made, and what goes on it.",
+    "nav-rules": "How often contacts are followed up, the weekly meetings goal, and what counts as a live talk.",
+    "nav-lists": "The choices offered in the Lead source and Industry boxes on every contact.",
+    "nav-phone": "Whether the phone system is connected, and calls from numbers we do not know yet.",
+    "nav-recorders": "The keys that let each person's call recorder send their calls to the CRM.",
+    "nav-imports": "Bring contacts in from a spreadsheet, and see every past import.",
+    "nav-dupes": "Companies that may be entered twice under slightly different names. Merge them or keep them apart.",
+    // People
+    "users": "Everyone who has a BD CRM login.",
+    "add-jump": "Jumps to the form at the bottom of this list.",
+    "col-person": "Their name and work email.",
+    "col-role": "What this person can do in the BD CRM. Salespeople get a weekly list; an assistant handles " +
+      "unknown calls, imports and duplicates; a manager can view any salesperson's week.",
+    "role": "Changes save right away. Taking someone off Salesperson stops their weekly list.",
+    "col-signin": "Turn off to block someone from the BD CRM without deleting anything they added.",
+    "signin": "Off means they cannot open the BD CRM. Their contacts and notes stay.",
+    "you": "This is you. You cannot change your own role or sign-in.",
+    "signin-off": "This person's BD login is turned off.",
+    "col-seen": "The last time this person used the BD CRM.",
+    "add-user": "Gives someone a BD CRM login with a role.",
+    "new-email": "Their Treadwell email. They sign in with this Google account.",
+    "new-name": "How their name shows across the BD CRM.",
+    "new-role": "What they can do. You can change it later in the table above.",
+    "add-person": "Creates their BD login with the role you picked.",
+    // Weekly call list
+    "friday": "Each salesperson gets a list of 10 people to contact every week. Set when it is made and how it is split.",
+    "weekly-on": "On: the list is made for every salesperson at the day and time below. Off: no list unless you make one below.",
+    "run-day": "The day next week's list gets made. Friday, Saturday or Sunday.",
+    "run-hour": "The hour the list gets made, in Central time.",
+    "new-count": "How many of the 10 go to companies we have never had a live talk with. The rest are follow-ups.",
+    "fu-count": "Filled in for you: 10 minus the new contacts. These are companies we have talked to before.",
+    "weekly-save": "Saves the four settings above. Nothing changes until you save.",
+    "run-card": "Use this if the automatic list did not get made or is turned off.",
+    "run-owner": "Whose list to make.",
+    "run-week": "Make the list for this week or next week.",
+    "run-btn": "Builds the list right away. If one already exists you will be asked before it is replaced.",
+    // Goals and what counts
+    "rules": "Set follow-up goals here. The rule for what counts as a live talk is fixed.",
+    "goals": "These can be changed and saved with Save goals.",
+    "bd-cadence": "How often every BD contact should get a live talk. Changing it updates all BD contacts at once.",
+    "maint-cadence": "How many live talks a year a new maintenance contact starts with. Contacts already in " +
+      "maintenance keep their own number.",
+    "meet-goal": "Shown on This Week as 'Meetings this week: X of 5'. Meetings, hosted events and calls that " +
+      "set a meeting count. Set 0 to hide it.",
+    "goals-save": "Saves the goals above. A new BD cadence updates every BD contact right away.",
+    "live-talk": "Only live talks count toward follow-up goals and the yearly pace.",
+    "fixed": "This rule is built in and is the same for everyone.",
+    "counts": "A phone call where you talked or set a meeting, a meeting, or a hosted event.",
+    "not-counts": "These are still logged on the contact, but they do not count toward goals.",
+    "maint-due": "120 days after the last logged contact of any kind except a note.",
+    // Dropdown choices
+    "lists": "The choices people pick from on a contact. Removing one does not change contacts that already use it.",
+    "list-lead_sources": "Where a contact came from.",
+    "list-industries": "What kind of business the contact is in.",
+    "list-count": "How many choices are in this list.",
+    "chip-x": "Takes this choice off the list. Contacts that already use it keep it.",
+    "list-word": "Type a new choice, then press Add to list.",
+    "list-add": "Adds it here. Press Save to keep it.",
+    "list-save": "Saves your changes to this list for everyone.",
+    "list-revert": "Puts the list back the way it was last saved.",
+    // Phone
+    "phone": "Whether calls are reaching the CRM, and calls we could not match to a contact.",
+    "phone-status": "Connected means calls from the phone system are coming into the CRM.",
+    "unknown": "Calls we could not match to a contact. Attach each one so it counts, or dismiss it.",
+    "attach": "Log this call on the right contact so it shows in their history and can count.",
+    "dismiss": "Removes the call from this list for good. It is not logged on any contact.",
+    "attach-q": "Type a name, company or phone number, then pick the person.",
+    "attach-outcome": "Only 'We talked' counts toward the goal.",
+    "attach-save": "Next time this number calls, it will match this contact.",
+    "attach-yes": "Logs the call on the picked contact.",
+    "attach-cancel": "Closes this without attaching the call.",
+    // Call recorders
+    "recorders": "Each person's call recorder needs a key to send their calls here.",
+    "rec-status": "Whether the recorder on that computer is sending calls right now.",
+    "key-off": "Stops this computer's recorder sending calls. You cannot undo this; make a new key instead.",
+    "key-copy": "Copy it now and paste it into the recorder. It will not be shown again.",
+    "add-key": "Makes a key for one person's computer.",
+    "key-user": "Calls sent with this key are filed under this person.",
+    "key-label": "A name to tell this key apart, like 'office PC'.",
+    "key-make": "Creates the key. It is shown only once, so copy it straight away.",
+    // Spreadsheet imports
+    "imports": "Bring contacts in from a spreadsheet and see each past import.",
+    "import": "Choose an Excel or CSV file. You see a test run first; nothing changes until you press Import now.",
+    "test-run": "A preview. Nothing was added or changed.",
+    "col-file": "The file imported, when, and by whom.",
+    "col-rows": "How many rows were in the file.",
+    "col-created": "New contacts added.",
+    "col-updated": "Contacts already here that got new details.",
+    "col-skipped": "Rows left out, for example blank or unreadable rows.",
+    "col-dupes": "Rows that may match a contact already in the CRM. Check them on Contacts.",
+    "col-problems": "Click to see which rows had a problem and why.",
+    // Duplicate companies
+    "dupes": "Companies that may be the same one entered twice. Merge them or mark them as different.",
+    "same": "Click a name to see its people on Contacts.",
+    "merge": "Combines the two into one company. You choose which name stays, and you can undo it.",
+    "keep": "These are different companies. They won't be suggested again, and this can't be undone here.",
+    "merged": "Merges you can still undo.",
+    "unmerge": "Puts the two companies back as they were.",
+    "merge-name": "The company whose name you keep is the one everyone moves into.",
+    "merge-yes": "Moves everyone into the company whose name stays. You can undo it.",
+    "merge-no": "Closes this and merges nothing.",
+  };
+  BD.tips.use(HELP);
+  var tip = BD.tips.html;
+  /** A data-help attribute, for a control that keeps its own look. */
+  function help(key) { return ' data-help="' + esc(key) + '"'; }
 
   var S = {
     me: null, can: {}, today: "",
@@ -135,18 +259,18 @@
     var id = esc(u.id);
     return '<tr class="ad-user" data-id="' + id + '">' +
       '<td class="ad-c-who"><div class="ad-who">' + BD.avatarHTML(u) +
-      '<div class="who"><span class="who-name">' + esc(u.name) + (self ? " " + pill("outline", "You") : "") +
-      (u.active ? "" : " " + pill("warn", "Cannot sign in")) + "</span>" +
+      '<div class="who"><span class="who-name">' + esc(u.name) + (self ? " " + tip("you", pill("outline", "You"), "tip-bare") : "") +
+      (u.active ? "" : " " + tip("signin-off", pill("warn", "Sign-in off"), "tip-bare")) + "</span>" +
       '<span class="who-sub">' + emailHtml(u.email) + "</span></div></div></td>" +
-      '<td class="ad-c-role"><label for="ad-role-' + id + '" class="sr-only">BD role for ' + esc(u.name) + "</label>" +
-      '<select class="select ad-role" id="ad-role-' + id + '" data-role' + (locked ? " disabled" : "") +
+      '<td class="ad-c-role"><label for="ad-role-' + id + '" class="sr-only">Role for ' + esc(u.name) + "</label>" +
+      '<select class="select ad-role" id="ad-role-' + id + '" data-role' + help("role") + (locked ? " disabled" : "") +
       (why ? ' aria-describedby="ad-why-' + id + '"' : "") + ">" + roleOptions(u.role) + "</select>" +
       (why ? '<span class="ad-why" id="ad-why-' + id + '">' + esc(why) + "</span>" : "") + "</td>" +
-      '<td class="ad-c-active"><label class="ad-switch"><button type="button" class="switch" role="switch" id="ad-active-' + id +
-      '" data-active aria-checked="' + (u.active ? "true" : "false") + '" aria-label="' + (u.active ? "Active" : "Off") +
+      '<td class="ad-c-active"><label class="ad-switch"' + help("signin") + '><button type="button" class="switch" role="switch" id="ad-active-' + id +
+      '" data-active aria-checked="' + (u.active ? "true" : "false") + '" aria-label="' + (u.active ? "On" : "Off") +
       ", sign-in for " + esc(u.name) + '"' +
-      (locked ? " disabled" : "") + "></button>" + "<span>" + (u.active ? "Active" : "Off") + "</span></label></td>" +
-      '<td class="ad-c-seen">' + (u.last_seen_at ? '<span class="ad-seen-label">Last seen </span>' : "") + esc(seen) + "</td></tr>";
+      (locked ? " disabled" : "") + "></button>" + "<span>" + (u.active ? "On" : "Off") + "</span></label></td>" +
+      '<td class="ad-c-seen">' + (u.last_seen_at ? '<span class="ad-seen-label">Last used </span>' : "") + esc(seen) + "</td></tr>";
   }
 
   /** Redraws the table and the add form. `keep` is the id of the control to focus again. */
@@ -155,19 +279,21 @@
     box.innerHTML =
       (S.users.length
         ? '<div class="table-wrap ad-table-wrap"><table class="table ad-users"><caption class="sr-only">People who can sign in to the BD CRM</caption><thead><tr>' +
-          '<th scope="col">Person</th><th scope="col">BD role</th><th scope="col">Sign-in</th><th scope="col">Last seen</th></tr></thead><tbody>' +
+          '<th scope="col">' + tip("col-person", "Person") + '</th><th scope="col">' + tip("col-role", "Role") +
+          '</th><th scope="col">' + tip("col-signin", "Can sign in") + '</th><th scope="col">' + tip("col-seen", "Last used") +
+          "</th></tr></thead><tbody>" +
           S.users.map(userRow).join("") + "</tbody></table></div>"
-        : '<div class="empty"><p class="empty-text">No BD logins yet.</p></div>') +
+        : '<div class="empty"><p class="empty-text">Nobody added yet.</p></div>') +
       '<form class="ad-form ad-add-user" id="ad-add-user" novalidate>' +
-      '<h3 class="ad-sub-title">Add a person</h3>' +
+      '<h3 class="ad-sub-title">' + tip("add-user", "Add a person") + "</h3>" +
       '<div class="ad-grid ad-grid-3">' +
-      '<div class="field"><label for="ad-new-email">Work email</label><input class="input" id="ad-new-email" name="email" type="email" autocomplete="off" /></div>' +
-      '<div class="field"><label for="ad-new-name">Name</label><input class="input" id="ad-new-name" name="name" type="text" autocomplete="off" maxlength="120" placeholder="First name" /></div>' +
-      '<div class="field"><label for="ad-new-role">BD role</label><select class="select" id="ad-new-role" name="role"' +
+      '<div class="field"><label for="ad-new-email"' + help("new-email") + '>Work email</label><input class="input" id="ad-new-email" name="email" type="email" autocomplete="off"' + help("new-email") + " /></div>" +
+      '<div class="field"><label for="ad-new-name"' + help("new-name") + '>Name</label><input class="input" id="ad-new-name" name="name" type="text" autocomplete="off" maxlength="120" placeholder="First name"' + help("new-name") + " /></div>" +
+      '<div class="field"><label for="ad-new-role"' + help("new-role") + '>Role</label><select class="select" id="ad-new-role" name="role"' + help("new-role") +
       (mayManageAdmins() ? "" : ' aria-describedby="ad-new-role-hint"') + ">" + roleOptions("salesperson") + "</select>" +
       (mayManageAdmins() ? "" : '<span class="field-hint" id="ad-new-role-hint">Only a super admin can add an admin.</span>') +
       "</div></div>" +
-      '<div class="wrap-row"><button type="submit" class="btn btn-primary">' + ico("user-plus", 18) + "Add person</button>" +
+      '<div class="wrap-row"><button type="submit" class="btn btn-primary"' + help("add-person") + ">" + ico("user-plus", 18) + "Add person</button>" +
       '<span class="field-hint">They sign in with their Treadwell Google account.</span></div></form>';
     if (keep) focusId(keep);
   }
@@ -285,9 +411,10 @@
       .catch(function (e) { sectionError($("ad-users"), e, loadUsers); });
   }
 
-  // ── Friday list ──────────────────────────────────────────────────────────────────────────
+  // ── the weekly call list (the Friday list) ──────────────────────────────────────────────
   function fridayHint(w) {
-    return w.enabled ? "Runs " + cap(String(w.run_day || "")).slice(0, 3) + " " + hourLabel(w.run_hour) + " Central, for the next week." : "Off. Nothing is made on its own.";
+    return w.enabled ? "Made every " + cap(String(w.run_day || "")).slice(0, 3) + " at " + hourLabel(w.run_hour) + " Central, for the week after."
+      : "Off. No list is made unless you make one below.";
   }
 
   function followups(n) { return Number.isInteger(n) && n >= 0 && n <= LIST_SIZE ? LIST_SIZE - n : null; }
@@ -321,24 +448,29 @@
     }).join("");
     $("ad-friday").innerHTML =
       '<form class="ad-form" id="ad-weekly-form" novalidate>' +
-      '<label class="ad-switch ad-switch-lead"><button type="button" class="switch" role="switch" id="ad-weekly-on" aria-checked="' + (w.enabled ? "true" : "false") + '" aria-labelledby="ad-weekly-on-l"></button>' +
-      '<span id="ad-weekly-on-l">Make the weekly list on its own</span></label>' +
+      '<label class="ad-switch ad-switch-lead"' + help("weekly-on") + '><button type="button" class="switch" role="switch" id="ad-weekly-on" aria-checked="' + (w.enabled ? "true" : "false") + '" aria-labelledby="ad-weekly-on-l"></button>' +
+      '<span id="ad-weekly-on-l">Make the list automatically each week</span></label>' +
       '<div class="ad-grid">' +
-      '<div class="field"><label for="ad-run-day">Day</label><select class="select" id="ad-run-day" name="run_day">' + dayOpts + "</select></div>" +
-      '<div class="field"><label for="ad-run-hour">Time (Central)</label><select class="select" id="ad-run-hour" name="run_hour">' + hourOpts + "</select></div>" +
-      '<div class="field"><label for="ad-new-count">New people (of 10)</label><input class="input" id="ad-new-count" name="new_count" type="number" min="0" max="10" step="1" inputmode="numeric" value="' + esc(w.new_count) + '" aria-describedby="ad-fu-count" /></div>' +
-      '<div class="field"><span class="label">Follow-ups</span><output class="ad-output" id="ad-fu-count" for="ad-new-count" aria-live="polite"></output></div>' +
+      '<div class="field"><label for="ad-run-day"' + help("run-day") + ">Day it's made</label>" +
+      '<select class="select" id="ad-run-day" name="run_day"' + help("run-day") + ">" + dayOpts + "</select></div>" +
+      '<div class="field"><label for="ad-run-hour"' + help("run-hour") + ">Time it's made (Central)</label>" +
+      '<select class="select" id="ad-run-hour" name="run_hour"' + help("run-hour") + ">" + hourOpts + "</select></div>" +
+      '<div class="field"><label for="ad-new-count"' + help("new-count") + ">New contacts on the list</label>" +
+      '<input class="input" id="ad-new-count" name="new_count" type="number" min="0" max="10" step="1" inputmode="numeric" value="' +
+      esc(w.new_count) + '" aria-describedby="ad-fu-count"' + help("new-count") + " /></div>" +
+      '<div class="field"><span class="label">' + tip("fu-count", "Follow-ups on the list") +
+      '</span><output class="ad-output" id="ad-fu-count" for="ad-new-count" aria-live="polite"></output></div>' +
       "</div>" +
       '<p class="field-hint" id="ad-weekly-hint">' + esc(fridayHint(w)) + "</p>" +
-      '<div class="wrap-row"><button type="submit" class="btn btn-primary">Save</button></div></form>' +
+      '<div class="wrap-row"><button type="submit" class="btn btn-primary"' + help("weekly-save") + ">Save list settings</button></div></form>" +
       '<hr class="divider ad-divider" />' +
       '<div class="ad-form" id="ad-run-card">' +
-      '<div><h3 class="ad-sub-title">Make a weekly list now</h3>' +
+      '<div><h3 class="ad-sub-title">' + tip("run-card", "Make a weekly list now") + "</h3>" +
       '<p class="ad-sub-text" id="ad-run-text"></p></div>' +
       '<div class="ad-grid">' +
-      '<div class="field ad-run-owner"><label for="ad-run-owner">Make it for</label><select class="select" id="ad-run-owner"></select></div>' +
-      '<div class="field"><label for="ad-run-week">Week</label><select class="select" id="ad-run-week">' + weekOpts + "</select></div></div>" +
-      '<div class="wrap-row"><button type="button" class="btn ad-run-btn" id="ad-run-btn">' + ico("play", 18) + "Make the list now</button></div></div>";
+      '<div class="field ad-run-owner"><label for="ad-run-owner"' + help("run-owner") + '>Salesperson</label><select class="select" id="ad-run-owner"' + help("run-owner") + "></select></div>" +
+      '<div class="field"><label for="ad-run-week"' + help("run-week") + '>Week of</label><select class="select" id="ad-run-week"' + help("run-week") + ">" + weekOpts + "</select></div></div>" +
+      '<div class="wrap-row"><button type="button" class="btn ad-run-btn" id="ad-run-btn"' + help("run-btn") + ">" + ico("play", 18) + "Make the list now</button></div></div>";
     updateFollowups();
     renderRunOwner();
   }
@@ -417,7 +549,7 @@
     var form = $("ad-weekly-form"), out = $("ad-fu-count");
     if (!form || !out) return;
     var fu = followups(readFriday(form).new_count);
-    out.textContent = fu === null ? "New people must be 0 to 10." : fu + " (always 10 in all)";
+    out.textContent = fu === null ? "New contacts must be 0 to 10." : fu + " (always 10 in all)";
   }
 
   function updateFridayHint() {
@@ -452,7 +584,7 @@
       Api.put("/api/bd/admin/settings", { weekly: w }).then(function (res) {
         S.settings = res.settings;
         renderFriday();
-        BD.toast("Friday list settings saved.", { kind: "ok" });
+        BD.toast("List settings saved.", { kind: "ok" });
         var again = document.querySelector('#ad-weekly-form button[type="submit"]');
         if (again) again.focus();
       }, function (err) {
@@ -481,37 +613,40 @@
 
   function renderRules() {
     var s = S.settings, f = s.default_frequency || {};
-    var num = function (id, name, label, val, lo, hi, hint) {
-      return '<div class="field"><label for="' + id + '">' + label + '</label><input class="input" id="' + id + '" name="' + name +
+    var num = function (id, name, label, val, lo, hi, key, hint) {
+      return '<div class="field"><label for="' + id + '"' + help(key) + ">" + label + '</label><input class="input" id="' + id + '" name="' + name +
         '" type="number" min="' + lo + '" max="' + hi + '" step="1" inputmode="numeric" value="' + esc(val) + '"' +
-        (hint ? ' aria-describedby="' + id + '-hint"' : "") + " />" +
+        (hint ? ' aria-describedby="' + id + '-hint"' : "") + help(key) + " />" +
         (hint ? '<p class="field-hint" id="' + id + '-hint">' + hint + "</p>" : "") + "</div>";
     };
     $("ad-rules").innerHTML =
       '<form class="ad-form" id="ad-goals-form" novalidate>' +
-      '<h3 class="ad-sub-title">Goals</h3>' +
+      '<h3 class="ad-sub-title">' + tip("goals", "Goals") + "</h3>" +
       '<div class="ad-grid">' +
-      '<div class="field"><span class="label" id="ad-freq-bd-l">BD follow-up cadence</span>' +
-      '<div class="ad-seg" id="ad-freq-bd" role="radiogroup" aria-label="BD follow-up cadence" aria-describedby="ad-freq-bd-hint">' +
+      '<div class="field"><span class="label" id="ad-freq-bd-l">' + tip("bd-cadence", "BD follow-up cadence") + "</span>" +
+      '<div class="ad-seg" id="ad-freq-bd" role="radiogroup" aria-label="BD follow-up cadence" aria-describedby="ad-freq-bd-hint"' +
+      help("bd-cadence") + ">" +
       [["weekly", "Weekly"], ["monthly", "Monthly"], ["quarterly", "Quarterly"]].map(function (o) {
         return '<label class="ad-seg-opt"><input type="radio" name="bd_cadence" value="' + o[0] + '"' +
           (s.bd_cadence === o[0] ? " checked" : "") + " /><span>" + o[1] + "</span></label>";
       }).join("") + "</div>" +
-      '<p class="field-hint" id="ad-freq-bd-hint">Every BD contact follows this unless you give one an override.</p></div>' +
-      num("ad-freq-mt", "maintenance", "Live talks a year, maintenance", f.maintenance, 1, 52,
-        "A maintenance follow-up comes due " + esc(s.maintenance_touch_days || 120) + " days after the last call, meeting, email or text, and stays on the list until one is logged.") +
-      num("ad-meet-goal", "weekly_meeting_goal", "Meetings a week", s.weekly_meeting_goal, 0, 50) +
-      num("ad-meet-min", "non_dsbc_website_min", "Of those, not from DSBC or website", s.non_dsbc_website_min, 0, 50) +
+      '<p class="field-hint" id="ad-freq-bd-hint">Every BD contact follows this unless their contact page sets a different one.</p></div>' +
+      num("ad-freq-mt", "maintenance", "Maintenance follow-up cadence", f.maintenance, 1, 52, "maint-cadence",
+        "A maintenance contact comes due " + esc(s.maintenance_touch_days || 120) + " days after the last call, voicemail, meeting, event, " +
+        "email or text, and stays on the list until one is logged.") +
+      num("ad-meet-goal", "weekly_meeting_goal", "Meetings goal each week", s.weekly_meeting_goal, 0, 50, "meet-goal") +
       "</div>" +
-      '<div class="wrap-row"><button type="submit" class="btn btn-primary">Save goals</button></div></form>' +
+      '<div class="wrap-row"><button type="submit" class="btn btn-primary"' + help("goals-save") + ">Save goals</button></div></form>" +
       '<hr class="divider ad-divider" />' +
       '<div class="ad-form">' +
-      '<div><h3 class="ad-sub-title">What counts as a live talk</h3>' +
-      '<p class="ad-sub-text ad-lock">' + ico("lock", 16) + "<span>Fixed for everyone</span></p></div>" +
+      '<div><h3 class="ad-sub-title">' + tip("live-talk", "What counts as a live talk") + "</h3>" +
+      '<p class="ad-sub-text ad-lock">' + ico("lock", 16) + "<span>" + tip("fixed", "Can't be changed") + "</span></p></div>" +
       '<dl class="ad-kv">' +
-      "<div><dt>Counts as a live talk</dt><dd>" + chips(touchWords(s), "ok") + "</dd></div>" +
-      "<div><dt>Does not count as a live talk</dt><dd>" + chips(["Emails", "Texts", "Notes", "Voicemails", "Calls nobody answered"], "neutral") + "</dd></div>" +
-      "<div><dt>Maintenance follow-ups</dt><dd>Come due " + esc(s.maintenance_touch_days) + " days after the last logged follow-up: a call, voicemail, meeting, event, email or text. A note does not count.</dd></div></dl></div>";
+      "<div><dt>" + tip("counts", "Counts") + "</dt><dd>" + chips(touchWords(s), "ok") + "</dd></div>" +
+      "<div><dt>" + tip("not-counts", "Does not count") + "</dt><dd>" +
+      chips(["Emails", "Texts", "Notes", "Voicemails", "Calls nobody answered"], "neutral") + "</dd></div>" +
+      "<div><dt>" + tip("maint-due", "When maintenance contacts come due") + "</dt><dd>Come due " + esc(s.maintenance_touch_days) +
+      " days after the last logged follow-up: a call, voicemail, meeting, event, email or text. A note does not count.</dd></div></dl></div>";
   }
 
   function wireRules() {
@@ -522,11 +657,10 @@
       var v = function (k) { var x = form.elements[k].value; return x === "" ? NaN : Number(x); };
       var ok = function (n, lo, hi) { return Number.isInteger(n) && n >= lo && n <= hi; };
       var body = { bd_cadence: form.elements.bd_cadence.value, default_frequency: { maintenance: v("maintenance") },
-        weekly_meeting_goal: v("weekly_meeting_goal"), non_dsbc_website_min: v("non_dsbc_website_min") };
+        weekly_meeting_goal: v("weekly_meeting_goal") };
       var fields = {};
       if (!ok(body.default_frequency.maintenance, 1, 52)) fields.maintenance = "Use a whole number from 1 to 52.";
       if (!ok(body.weekly_meeting_goal, 0, 50)) fields.weekly_meeting_goal = "Use a whole number from 0 to 50.";
-      else if (!ok(body.non_dsbc_website_min, 0, body.weekly_meeting_goal)) fields.non_dsbc_website_min = "Use a whole number from 0 up to the meeting goal.";
       showFieldErrors(form, fields);
       var bad = form.querySelector(".has-error input");
       if (bad) { bad.focus(); return; }
@@ -548,34 +682,31 @@
     });
   }
 
-  // ── pick lists ───────────────────────────────────────────────────────────────────────────
-  // `filter` is the GET /api/bd/contacts query key that counts who uses a value.
+  // ── dropdown choices (the pick lists) ────────────────────────────────────────────────────
+  // `filter` is the GET /api/bd/contacts query key that counts who uses a value. Every value can be
+  // removed: DSBC Sales and Website Lead were locked for the retired DSBC goal (Hanz, 2026-12-08).
   var LISTS = [
     { key: "lead_sources", title: "Lead sources", add: "Add a lead source", filter: "lead_source" },
     { key: "industries", title: "Industries", add: "Add an industry", filter: "industry" },
   ];
 
-  function locked(key, word) {
-    return key === "lead_sources" && (S.settings.system_lead_sources || []).indexOf(word) !== -1;
-  }
-
   function listCard(L) {
     var words = S.draft[L.key], dirty = !sameList(words, S.settings[L.key]);
     return '<form class="ad-form ad-list" data-key="' + L.key + '" novalidate>' +
-      '<div class="ad-list-head"><h3 class="ad-sub-title" id="ad-t-' + L.key + '">' + esc(L.title) + "</h3>" +
-      '<span class="count" aria-label="' + words.length + ' items">' + words.length + "</span></div>" +
+      '<div class="ad-list-head"><h3 class="ad-sub-title" id="ad-t-' + L.key + '">' + tip("list-" + L.key, esc(L.title)) + "</h3>" +
+      tip("list-count", '<span class="count" aria-label="' + words.length + ' items">' + words.length + "</span>", "tip-bare") + "</div>" +
       '<ul class="ad-chips" aria-labelledby="ad-t-' + L.key + '">' + words.map(function (x, i) {
-        if (locked(L.key, x)) {
-          return '<li class="ad-chip is-locked">' + esc(x) + ' <span class="ad-chip-lock" aria-hidden="true">' + ico("lock", 14) + '</span><span class="sr-only">(always kept)</span></li>';
-        }
         return '<li class="ad-chip">' + esc(x) +
-          '<button type="button" class="ad-chip-x" id="ad-x-' + L.key + "-" + i + '" data-remove="' + i + '" aria-label="Remove ' + esc(x) + '">' + ico("x", 14) + "</button></li>";
+          '<button type="button" class="ad-chip-x" id="ad-x-' + L.key + "-" + i + '" data-remove="' + i + '" aria-label="Remove ' + esc(x) + '"' +
+          help("chip-x") + ">" + ico("x", 14) + "</button></li>";
       }).join("") + "</ul>" +
-      '<div class="field"><label for="ad-add-' + L.key + '">' + esc(L.add) + "</label>" +
-      '<div class="ad-add-row"><input class="input ad-add-input" id="ad-add-' + L.key + '" name="word" type="text" autocomplete="off" maxlength="120" />' +
-      '<button type="submit" class="btn" data-add>' + ico("plus", 18) + "Add</button></div></div>" +
-      '<div class="wrap-row ad-list-foot"><button type="button" class="btn btn-primary" data-save' + (dirty ? "" : " disabled") + ">Save " + esc(L.title.toLowerCase()) + "</button>" +
-      '<button type="button" class="btn btn-tertiary" data-revert' + (dirty ? "" : " disabled") + ">Undo changes</button></div></form>";
+      '<div class="field"><label for="ad-add-' + L.key + '"' + help("list-word") + ">" + esc(L.add) + "</label>" +
+      '<div class="ad-add-row"><input class="input ad-add-input" id="ad-add-' + L.key + '" name="word" type="text" autocomplete="off" maxlength="120"' +
+      help("list-word") + " />" +
+      '<button type="submit" class="btn" data-add' + help("list-add") + ">" + ico("plus", 18) + "Add to list</button></div></div>" +
+      '<div class="wrap-row ad-list-foot"><button type="button" class="btn btn-primary" data-save' + help("list-save") + (dirty ? "" : " disabled") + ">Save " +
+      esc(L.title.toLowerCase()) + "</button>" +
+      '<button type="button" class="btn btn-tertiary" data-revert' + help("list-revert") + (dirty ? "" : " disabled") + ">Discard changes</button></div></form>";
   }
 
   /** Redraws both lists. `keep`: an element id to focus, else the add box of `focusKey`. */
@@ -588,8 +719,7 @@
   /** Removes one value from the draft; the next chip's x (or the add box) gets focus. */
   function dropWord(key, i) {
     S.draft[key].splice(i, 1);
-    var next = null;
-    for (var j = i; j < S.draft[key].length; j++) { if (!locked(key, S.draft[key][j])) { next = "ad-x-" + key + "-" + j; break; } }
+    var next = i < S.draft[key].length ? "ad-x-" + key + "-" + i : null;
     renderLists(key, next);
   }
 
@@ -621,7 +751,6 @@
       var rm = e.target.closest("[data-remove]");
       if (rm) {
         var i = Number(rm.getAttribute("data-remove")), word = S.draft[key][i];
-        if (locked(key, word)) return;
         setBusy(rm, true);
         usedBy(L, word).then(function (n) {
           setBusy(rm, false);
@@ -657,7 +786,7 @@
 
   // ── the phone system and the unmatched calls ─────────────────────────────────────────────
   // How a recorded call went, by the recorder's rule (#846): the attach form's own words.
-  var HOW_IT_WENT = { answered: "We talked", voicemail: "Voicemail", no_answer: "Nobody talked" };
+  var HOW_IT_WENT = { answered: "We talked", voicemail: "Voicemail", no_answer: "Nobody answered" };
 
   /** What tells a recorded call apart (#846): who recorded it and how it went. "" for another call. */
   function recordedLine(u) {
@@ -679,8 +808,10 @@
       (u.transcript_preview ? '<span class="who-sub ad-call-sum ad-call-words">' + esc(u.transcript_preview) + "</span>" : "") +
       "</div>" +
       '<div class="wrap-row ad-call-acts">' +
-      '<button type="button" class="btn" id="ad-attach-' + esc(u.id) + '" data-attach>' + ico("link", 18) + 'Attach to a contact<span class="sr-only"> (' + num + ")</span></button>" +
-      '<button type="button" class="btn btn-tertiary" data-dismiss aria-label="Dismiss the call from ' + num + '">Dismiss</button></div></div></li>';
+      '<button type="button" class="btn" id="ad-attach-' + esc(u.id) + '" data-attach' + help("attach") + ">" + ico("link", 18) +
+      'Attach to a contact<span class="sr-only"> (' + num + ")</span></button>" +
+      '<button type="button" class="btn btn-tertiary" data-dismiss aria-label="Dismiss the call from ' + num + '"' + help("dismiss") +
+      ">Dismiss</button></div></div></li>";
   }
 
   function statusHtml() {
@@ -694,7 +825,7 @@
     } else {
       line = (t.message || "No phone system connected yet.") + (named ? " Provider: " + named + "." : "");
     }
-    $("ad-phone-status").innerHTML = status;
+    $("ad-phone-status").innerHTML = tip("phone-status", status, "tip-bare");
     return '<p class="ad-sub-text" id="ad-phone-line">' + esc(line) + "</p>";
   }
 
@@ -704,7 +835,7 @@
     var count = '<span class="count' + (n ? " count-warn" : "") + '" aria-label="' + n + ' open calls">' + n + "</span>";
     if (!full()) $("ad-phone-status").innerHTML = count;
     $("ad-phone").innerHTML = (full() ? statusHtml() + '<hr class="divider ad-divider" />' +
-      '<div class="ad-list-head"><h3 class="ad-sub-title">Unknown calls</h3>' + count + "</div>" : "") +
+      '<div class="ad-list-head"><h3 class="ad-sub-title">' + tip("unknown", "Calls from unknown numbers") + "</h3>" + count + "</div>" : "") +
       '<p class="ad-sub-text">A call or text from a number we do not know lands here. Attach it to the right contact so it counts, or dismiss it.</p>' +
       (n
         ? '<ul class="list ad-calls" id="ad-unmatched">' + S.unmatched.map(unmatchedRow).join("") + "</ul>"
@@ -894,21 +1025,22 @@
   // How each key's recorder is doing (#852): the server decides RecorderKey.status; this only words
   // it. `text` gets the key, for the last-seen time.
   var REC_STATUS = {
-    connected: { kind: "ok", text: function () { return "Connected"; } },
+    connected: { kind: "ok", text: function () { return "Working"; } },
     not_running: { kind: "warn", text: function (k) {
-      return "Installed, not running (last seen " + BD.fmtBizDateTime(k.last_seen_at) + ")"; } },
-    never_connected: { kind: "neutral", text: function () { return "Never connected: not installed yet"; } },
+      return "Installed but not running (last seen " + BD.fmtBizDateTime(k.last_seen_at) + ")"; } },
+    never_connected: { kind: "neutral", text: function () { return "Not set up yet"; } },
     turned_off: { kind: "neutral", text: function () { return "Turned off"; } },
   };
 
   function keyStatus(k) {
     var s = REC_STATUS[k.status];
-    return s ? pill(s.kind, s.text(k)) : "";
+    return s ? tip("rec-status", pill(s.kind, s.text(k)), "tip-bare") : "";
   }
 
   function keyRow(k) {
     var off = mayManageAdmins() && k.active
-      ? '<button type="button" class="btn btn-tertiary" data-key-off aria-label="' + esc("Turn off the key for " + k.label) + '">Turn off</button>' : "";
+      ? '<button type="button" class="btn btn-tertiary" data-key-off aria-label="' + esc("Turn off the key for " + k.label) + '"' +
+        help("key-off") + ">Turn off key</button>" : "";
     return '<li class="list-row ad-rec" data-id="' + esc(k.id) + '">' +
       '<div class="who"><span class="who-name">' + esc(k.label) + " " + keyStatus(k) + "</span>" +
       '<span class="who-sub">' + esc(k.user.name) + " · " + esc(k.hint) + "…" +
@@ -921,22 +1053,25 @@
     return '<div class="panel-ok ad-rec-made" role="status">' + ico("check-circle", 18) +
       '<div class="ad-rec-made-text"><p>The key for ' + esc(m.recorder_key.label) + ". Copy it into the recorder now: it is shown only once.</p>" +
       '<code class="ad-rec-key" id="ad-rec-key">' + esc(m.key) + "</code></div>" +
-      '<button type="button" class="btn" data-key-copy>' + ico("copy", 18) + "Copy</button></div>";
+      '<button type="button" class="btn" data-key-copy' + help("key-copy") + ">" + ico("copy", 18) + "Copy key</button></div>";
   }
 
   function renderRecorders(keep) {
     var people = S.users.filter(function (u) { return u.active; });
     var form = mayManageAdmins()
-      ? '<form class="ad-form ad-add-key" id="ad-add-key" novalidate><h3 class="ad-sub-title">Make a key</h3>' +
+      ? '<form class="ad-form ad-add-key" id="ad-add-key" novalidate><h3 class="ad-sub-title">' + tip("add-key", "Make a recorder key") + "</h3>" +
         '<div class="ad-grid ad-grid-3">' +
-        '<div class="field"><label for="ad-key-user">Whose recorder</label><select class="select" id="ad-key-user" name="user_id">' +
+        '<div class="field"><label for="ad-key-user"' + help("key-user") + '>Person</label><select class="select" id="ad-key-user" name="user_id"' +
+        help("key-user") + ">" +
         people.map(function (u) { return '<option value="' + esc(u.id) + '">' + esc(u.name) + "</option>"; }).join("") + "</select></div>" +
-        '<div class="field"><label for="ad-key-label">Computer</label><input class="input" id="ad-key-label" name="label" type="text" autocomplete="off" maxlength="120" placeholder="Avery\'s office PC" /></div>' +
+        '<div class="field"><label for="ad-key-label"' + help("key-label") + '>Computer name</label><input class="input" id="ad-key-label" name="label" type="text" autocomplete="off" maxlength="120" placeholder="Avery\'s office PC"' +
+        help("key-label") + " /></div>" +
         "</div>" +
-        '<div class="wrap-row"><button type="submit" class="btn btn-primary">' + ico("lock", 18) + "Make a key</button></div></form>"
+        '<div class="wrap-row"><button type="submit" class="btn btn-primary"' + help("key-make") + ">" + ico("lock", 18) + "Make key</button></div></form>"
       : '<p class="ad-sub-text">Only the super admin makes or turns off a recorder key.</p>';
     $("ad-recorders").innerHTML =
-      '<p class="ad-sub-text">The Call recorder records a call started from a Call button, keeps only the words, and sends them to the contact. Its key lets it send that person\'s calls.</p>' +
+      '<p class="ad-sub-text">The call recorder on a person\'s computer records calls started from a Call button, keeps only the words, ' +
+      "and adds them to the contact. Each computer needs its own key.</p>" +
       madeKeyHtml() +
       (S.keys.length ? '<ul class="list ad-calls ad-recs">' + S.keys.map(keyRow).join("") + "</ul>"
         : '<div class="empty"><p class="empty-title">No recorder keys yet.</p></div>') + form;
@@ -1018,7 +1153,7 @@
         '<ul class="ad-errors">' + problemsList(errs) + "</ul></details>"
       : '<span class="muted">' + esc(none || "None") + "</span>";
   }
-  function importChip(i) { return i.dry_run ? " " + pill("info", "Practice run") : ""; }
+  function importChip(i) { return i.dry_run ? " " + tip("test-run", pill("info", "Test run only"), "tip-bare") : ""; }
   function importWhen(i) { return BD.fmtBizDateTime(i.started_at) + (i.by ? " · " + BD.nameOf(i.by) : ""); }
 
   function importRow(i) {
@@ -1031,7 +1166,7 @@
   /** The phone layout: one stacked row per run, every number in words (no hidden columns). */
   function importCard(i) {
     var counts = [BD.plural(i.rows_read, "row") + " read", i.created + " added", i.updated + " updated", i.skipped + " skipped",
-      BD.plural(i.possible_duplicates, "maybe duplicate", "maybe duplicates")].join(" · ");
+      BD.plural(i.possible_duplicates, "possible duplicate", "possible duplicates")].join(" · ");
     return '<li class="list-row ad-import"><span class="ad-call-ico" aria-hidden="true">' + ico("upload", 18) + "</span>" +
       '<div class="who"><span class="who-name">' + esc(i.file_name) + importChip(i) + "</span>" +
       '<span class="who-sub">' + esc(importWhen(i)) + "</span>" +
@@ -1043,12 +1178,14 @@
     var box = $("ad-imports");
     if (!S.imports.length) {
       box.innerHTML = '<div class="empty"><div class="empty-ico">' + ico("upload", 22) +
-        '</div><div class="empty-title">No imports yet</div><p class="empty-text">When the workbook or a CSV is imported, each run shows up here.</p></div>';
+        '</div><div class="empty-title">No imports yet</div><p class="empty-text">Each spreadsheet import shows up here.</p></div>';
       return;
     }
     box.innerHTML = '<div class="table-wrap ad-table-wrap ad-imports-table"><table class="table"><caption class="sr-only">Import history, newest first</caption><thead><tr>' +
-      '<th scope="col">File</th><th scope="col" class="num">Rows read</th><th scope="col" class="num">Created</th><th scope="col" class="num">Updated</th>' +
-      '<th scope="col" class="num">Skipped</th><th scope="col" class="num">Maybe duplicates</th><th scope="col">Problems</th></tr></thead><tbody>' +
+      '<th scope="col">' + tip("col-file", "File") + '</th><th scope="col" class="num">' + tip("col-rows", "Rows read") +
+      '</th><th scope="col" class="num">' + tip("col-created", "Added") + '</th><th scope="col" class="num">' + tip("col-updated", "Updated") +
+      '</th><th scope="col" class="num">' + tip("col-skipped", "Skipped") + '</th><th scope="col" class="num">' +
+      tip("col-dupes", "Possible duplicates") + '</th><th scope="col">' + tip("col-problems", "Problems") + "</th></tr></thead><tbody>" +
       S.imports.map(importRow).join("") + "</tbody></table></div>" +
       '<ul class="list ad-imports ad-imports-cards" aria-label="Import history, newest first">' + S.imports.map(importCard).join("") + "</ul>";
   }
@@ -1070,7 +1207,7 @@
     });
   }
 
-  // ── Same account? Likely duplicate BD accounts (#811) ────────────────────────────────────
+  // ── Duplicate companies: likely duplicate BD accounts (#811) ───────────────────────────────
   // Moved here from Contacts' Possible duplicates filter (Hanz, 2026-12-02: "Move it to BD Admin"),
   // for can.merge_companies (the assistant, the BD admin, the super admin: Q21, Q36). The code is
   // Contacts' #811 view as it was; only the list of accounts under it stayed behind, so each name in a
@@ -1125,13 +1262,13 @@
     var keep = keepSide(d);
     var k = pairKey(d);
     return '<li class="panel-warn ad-pair" data-pair="' + esc(k) + '"><span class="ad-pair-ico">' + ico("copy", 18) + "</span>" +
-      '<div class="ad-pair-main"><p class="ad-pair-text"><strong>Same account?</strong> ' +
+      '<div class="ad-pair-main"><p class="ad-pair-text"><strong>' + tip("same", "Same company?") + "</strong> " +
       acctLink(d.a) + " (" + esc(peopleWord(Number(d.a.people_count) || 0)) + ") and " +
       acctLink(d.b) + " (" + esc(peopleWord(Number(d.b.people_count) || 0)) + "). " + esc(hintWords(d.hints)) + "</p>" +
       '<div class="wrap-row ad-pair-acts">' +
-      '<button type="button" class="btn btn-sm btn-primary" id="ad-merge-' + esc(k) + '" data-act="merge">Merge into ' +
+      '<button type="button" class="btn btn-sm btn-primary" id="ad-merge-' + esc(k) + '" data-act="merge"' + help("merge") + ">Merge into " +
       esc(keep.name) + "</button>" +
-      '<button type="button" class="btn btn-sm" id="ad-keep-' + esc(k) + '" data-act="keep">Keep separate' +
+      '<button type="button" class="btn btn-sm" id="ad-keep-' + esc(k) + '" data-act="keep"' + help("keep") + ">Not the same" +
       '<span class="sr-only">: ' + esc(d.a.name) + " and " + esc(d.b.name) + "</span></button>" +
       "</div></div></li>";
   }
@@ -1145,7 +1282,7 @@
       '<span class="ad-merged-sub">' + esc(peopleWord(Number(m.people) || 0)) + " moved \u00b7 " + esc(BD.fmtDay(m.at, S.today)) +
       (m.by && m.by.name ? " by " + esc(BD.nameOf(m.by)) : "") + "</span></span>" +
       '<button type="button" class="btn-link ad-unmerge" id="ad-unmerge-' + esc(m.id) + '" data-act="unmerge" data-id="' +
-      esc(m.id) + '">Undo<span class="sr-only"> merging ' + esc(what) + "</span></button></li>";
+      esc(m.id) + '"' + help("unmerge") + '>Undo merge<span class="sr-only">: ' + esc(what) + "</span></button></li>";
   }
 
   function renderDupes() {
@@ -1154,13 +1291,13 @@
     $("ad-dupes-count").innerHTML = '<span class="count' + (n ? " count-warn" : "") + '" aria-label="' +
       esc(BD.plural(n, "pair")) + '">' + esc(BD.fmtCount(n)) + "</span>";
     $("ad-dupes").innerHTML =
-      '<p class="ad-sub-text">Two BD accounts whose names match once endings like LLC and punctuation are left out. ' +
-      "Merge moves everyone into one account; each person keeps their owner, history and tasks.</p>" +
+      '<p class="ad-sub-text">Companies whose names match when endings like LLC and punctuation are ignored. ' +
+      "Merging moves everyone into one company; each person keeps their owner, history and tasks.</p>" +
       (n
         ? '<ul class="ad-pairs">' + pairs.map(pairHtml).join("") + "</ul>"
-        : '<p class="ad-pairs-none">' + ico("check-circle", 18) + "<span>No two accounts look like the same company.</span></p>") +
+        : '<p class="ad-pairs-none">' + ico("check-circle", 18) + "<span>No duplicate companies found.</span></p>") +
       (merges.length
-        ? '<h3 class="eyebrow ad-merged-h" id="ad-merged-h">Recently merged</h3><ul class="ad-merged" aria-labelledby="ad-merged-h">' +
+        ? '<h3 class="eyebrow ad-merged-h" id="ad-merged-h">' + tip("merged", "Recently merged") + '</h3><ul class="ad-merged" aria-labelledby="ad-merged-h">' +
           merges.map(mergedHtml).join("") + "</ul>"
         : "");
   }
@@ -1213,8 +1350,8 @@
       el.setAttribute("role", "alertdialog");       // as BD.dialog's every confirm
       el.setAttribute("aria-labelledby", "ad-merge-title");
       el.setAttribute("aria-describedby", "ad-merge-line");
-      el.innerHTML = '<h2 class="dialog-title" id="ad-merge-title">Merge into one account?</h2>' +
-        '<fieldset class="ad-merge-pick"><legend class="ad-merge-legend">Which name stays?</legend>' +
+      el.innerHTML = '<h2 class="dialog-title" id="ad-merge-title">Merge into one company?</h2>' +
+        '<fieldset class="ad-merge-pick"' + help("merge-name") + '><legend class="ad-merge-legend">' + tip("merge-name", "Which name stays?") + "</legend>" +
         sides.map(function (s) {
           var sub = peopleWord(Number(s.people_count) || 0) + (s.city ? " \u00b7 " + s.city : "");
           return '<label class="ad-merge-opt"><input type="radio" name="ad-merge-name" value="' + esc(s.id) + '"' +
@@ -1223,8 +1360,8 @@
         }).join("") + "</fieldset>" +
         '<p class="dialog-text ad-merge-line" id="ad-merge-line" aria-live="polite"></p>' +
         '<p class="ad-merge-small">Each person keeps their owner, history and tasks. You can undo this.</p>' +
-        '<div class="dialog-actions"><button type="button" class="btn" data-act="no">Cancel</button>' +
-        '<button type="button" class="btn btn-primary" data-act="yes">Merge</button></div>';
+        '<div class="dialog-actions"><button type="button" class="btn" data-act="no"' + help("merge-no") + ">Cancel</button>" +
+        '<button type="button" class="btn btn-primary" data-act="yes"' + help("merge-yes") + ">Merge</button></div>";
       var answer = null;
       var picked = function () {
         var on = el.querySelector('input[name="ad-merge-name"]:checked');
@@ -1439,7 +1576,7 @@
     // its section, now that it shows: the browser looked for it while every section was still hidden.
     var at = window.location && window.location.hash ? $(window.location.hash.slice(1)) : null;
     if (at && !at.hidden && at.scrollIntoView) at.scrollIntoView({ block: "start" });
-    if (!full()) $("ad-h-phone").textContent = "Unknown calls";
+    if (!full()) $("ad-h-phone").innerHTML = tip("unknown", "Calls from unknown numbers");
     ["ad-users", "ad-friday", "ad-rules", "ad-lists", "ad-phone", "ad-recorders", "ad-imports", "ad-dupes"].forEach(function (id) { wireRetry($(id)); });
     wireNav();
     var jobs = [];

@@ -476,17 +476,16 @@ def test_an_enormous_pick_list_is_refused(bd_seeded, bd_as_user, bd_db):
 @pytest.mark.parametrize("key", ["lead_sources", "industries", "stages", "account_types"])
 def test_a_pick_list_stops_at_100_values_of_120_characters(bd_seeded, bd_as_user, key):
     frankie = bd_as_user(6)
-    keep = ["DSBC Sales", "Website Lead"] if key == "lead_sources" else []
-    hundred = keep + ["%s %d" % (key, n) for n in range(100 - len(keep))]
+    hundred = ["%s %d" % (key, n) for n in range(100)]
     assert frankie.put("/api/bd/admin/settings", json={key: hundred}).status_code == 200
     r = frankie.put("/api/bd/admin/settings", json={key: hundred + ["one more"]})
     assert r.status_code == 400 and r.json()["fields"] == {key: PICK_SIZE}
-    longest = keep + ["x" * 120]
+    longest = ["x" * 120]
     assert frankie.put("/api/bd/admin/settings", json={key: longest}).status_code == 200
-    r = frankie.put("/api/bd/admin/settings", json={key: keep + ["x" * 121]})
+    r = frankie.put("/api/bd/admin/settings", json={key: ["x" * 121]})
     assert r.status_code == 400 and r.json()["fields"] == {key: PICK_SIZE}
     # A refused PUT changes nothing.
     assert frankie.get("/api/bd/settings").json()["settings"][key] == longest
     # Both limits at once: 100 values, each of 120 characters.
-    full = keep + [("%d" % n).rjust(120, "x") for n in range(100 - len(keep))]
+    full = [("%d" % n).rjust(120, "x") for n in range(100)]
     assert frankie.put("/api/bd/admin/settings", json={key: full}).status_code == 200

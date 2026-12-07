@@ -1,9 +1,9 @@
-"""Likely duplicate BD accounts on BD's Admin page (/bd/admin.html#ad-s-dupes, "Same account?") in a real
+"""Likely duplicate BD accounts on BD's Admin page (/bd/admin.html#ad-s-dupes, "Duplicate companies") in a real
 Chromium, against the live app (#811, moved to Admin by Hanz on 2026-12-02).
 
 Until 2026-12-02 the pairs sat on Contacts under the Possible duplicates filter. That filter, To tidy's
 Duplicates card and every duplicate badge left Contacts, and Hanz's call was "Move it to BD Admin": the
-"Same account?" pairs, Merge, Keep separate, Undo merge and Recently merged are now one section of Admin,
+"Same company?" pairs, Merge, Not the same, Undo merge and Recently merged are now one section of Admin,
 for whoever has can.merge_companies. Contacts shows none of it and never asks for the pairs; it shows a
 merge on its next load, because the server hides a merged-away account from the account list.
 
@@ -55,9 +55,9 @@ BD_NAMES = ["Bluestem Logistics", "Cedar Creek Concrete", "Cedar Crest Concrete"
             "Cottonwood Sons Paving Co.", "Osage Plains Brewing", "Prairie Ridge Builders LLC",
             "Prairie Ridge Builders, Inc."]
 PAIR_NOTES = [
-    "Same account? “Cottonwood & Sons Paving” (1 person) and “Cottonwood Sons Paving Co.” (1 person). "
+    "Same company? “Cottonwood & Sons Paving” (1 person) and “Cottonwood Sons Paving Co.” (1 person). "
     "Both use the email domain cottonwoodpaving.example.com.",
-    "Same account? “Prairie Ridge Builders LLC” (1 person) and “Prairie Ridge Builders, Inc.” (2 people). "
+    "Same company? “Prairie Ridge Builders LLC” (1 person) and “Prairie Ridge Builders, Inc.” (2 people). "
     "Both use the email domain prairieridge.example.com.",
 ]
 DUPES_ROUTE = "/api/bd/contacts/accounts/duplicates"
@@ -179,14 +179,14 @@ def type_ahead(pg, words):
 def test_the_two_likely_pairs_show_on_admin_and_the_near_miss_does_not(page_as, expect, email):
     _, pg = open_section(page_as, email)
     expect(pg.locator("#ad-s-dupes")).to_be_visible()
-    expect(pg.locator("#ad-h-dupes")).to_have_text("Same account?")
+    expect(pg.locator("#ad-h-dupes")).to_have_text("Duplicate companies")
     expect(pg.locator("#ad-dupes-count .count")).to_have_text("2")
-    expect(pg.locator('#ad-nav a[data-sec="ad-s-dupes"]')).to_have_text("Same account?")
+    expect(pg.locator('#ad-nav a[data-sec="ad-s-dupes"]')).to_have_text("Duplicate companies")
     expect(pairs(pg)).to_have_count(2)
     assert notes(pg) == PAIR_NOTES
     expect(pg.locator("#ad-merge-12-13")).to_have_text("Merge into Cottonwood & Sons Paving")
     expect(pg.locator("#ad-merge-10-11")).to_have_text("Merge into Prairie Ridge Builders, Inc.")
-    expect(pg.locator("#ad-keep-12-13")).to_contain_text("Keep separate")
+    expect(pg.locator("#ad-keep-12-13")).to_contain_text("Not the same")
     expect(pg.locator("#ad-dupes")).not_to_contain_text("Cedar")
     # each name opens its account on Contacts, so the people can be looked at before a merge
     links = pg.locator("#ad-dupes .ad-pair-text a")
@@ -198,13 +198,13 @@ def test_the_two_likely_pairs_show_on_admin_and_the_near_miss_does_not(page_as, 
 
 def test_the_assistant_sees_the_section_with_her_others(page_as, expect):
     _, pg = open_section(page_as, CASEY)
-    assert nav_names(pg) == ["Phone", "Imports", "Same account?"]
+    assert nav_names(pg) == ["Phone", "Spreadsheet imports", "Duplicate companies"]
 
 
 def test_an_admin_sees_the_section_last_in_the_nav(page_as, expect):
     _, pg = open_section(page_as, EMERY)
-    assert nav_names(pg) == ["People", "Friday list", "Goals", "Pick lists", "Phone", "Recorders", "Imports",
-                             "Same account?"]
+    assert nav_names(pg) == ["People", "Weekly call list", "Goals", "Dropdown choices", "Phone", "Call recorders",
+                             "Spreadsheet imports", "Duplicate companies"]
 
 
 @pytest.mark.parametrize("email", [AVERY, DEVON], ids=["salesperson", "manager"])
@@ -224,7 +224,7 @@ def test_contacts_shows_none_of_it_and_never_asks_the_route(page_as, expect, ema
     p, pg = page_as("/bd/contacts.html?filter=dupes", email, wait="#ct-list .ct-acct")
     expect(pg.locator("#ct-list .ct-acct")).to_have_count(8)
     assert names(pg) == BD_NAMES
-    expect(pg.locator("main")).not_to_contain_text("Same account?")
+    expect(pg.locator("main")).not_to_contain_text("Same company?")
     expect(pg.locator("main")).not_to_contain_text("Recently merged")
     expect(pg.locator('#ct-chips [data-chip="dupes"]')).to_have_count(0)
     expect(pg.locator('[data-act="merge"], [data-act="keep"], [data-act="unmerge"]')).to_have_count(0)
@@ -443,7 +443,7 @@ def test_with_no_pairs_left_the_section_says_so(page_as, expect):
         pg.locator(".dialog[role=alertdialog].is-open [data-act='yes']").click()
         expect(live_toast(pg)).to_contain_text("Kept as two accounts:")
     expect(pairs(pg)).to_have_count(0)
-    expect(pg.locator("#ad-dupes .ad-pairs-none")).to_have_text("No two accounts look like the same company.")
+    expect(pg.locator("#ad-dupes .ad-pairs-none")).to_have_text("No duplicate companies found.")
     expect(pg.locator("#ad-dupes-count .count")).to_have_text("0")
     expect(pg.locator("#ad-h-dupes")).to_be_focused()
 
@@ -455,7 +455,7 @@ def test_a_name_with_markup_goes_in_as_text_in_the_note_merge_and_the_dialog(env
     run_sql(env[1], "update companies set name = %s where id = 10", ("Prairie Ridge <b>Builders</b> LLC",))
     run_sql(env[1], "update companies set name = %s where id = 11", ("Prairie Ridge <b>Builders</b>, Inc.",))
     _, pg = open_section(page_as, EMERY)
-    assert notes(pg)[1] == ("Same account? \u201cPrairie Ridge <b>Builders</b> LLC\u201d (1 person) and "
+    assert notes(pg)[1] == ("Same company? \u201cPrairie Ridge <b>Builders</b> LLC\u201d (1 person) and "
                             "\u201cPrairie Ridge <b>Builders</b>, Inc.\u201d (2 people). "
                             "Both use the email domain prairieridge.example.com.")
     expect(pg.locator("#ad-merge-10-11")).to_have_text("Merge into Prairie Ridge <b>Builders</b>, Inc.")

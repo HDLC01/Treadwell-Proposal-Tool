@@ -17,6 +17,10 @@ the default run day and hour; a stored sub-key the defaults do not have (the ret
 `bd_cadence` ('weekly' | 'monthly' | 'quarterly', default 'quarterly') is the one BD cadence;
 CADENCE_FREQ turns it into live touches a year (52 / 12 / 4).
 
+Retired keys are dropped on read, because merge() serves only keys the defaults have: the weekly
+meeting box's `non_dsbc_website_min` and its `system_lead_sources` (the "not from DSBC or website"
+goal, removed 2026-12-08) may still have a row from an older build, which is ignored and never served.
+
 Two defaults follow the environment: `weekly.enabled` / `weekly.run_hour` (BD_WEEKLY_ENABLED /
 BD_WEEKLY_HOUR). A stored row wins over them. `ai_enabled` is false: BD's AI setting was not carried
 into the proposal tool (#802), and nothing in BD calls out today.
@@ -35,9 +39,7 @@ _BASE: dict[str, Any] = {
     "maintenance_touch_days": 120,
     "weekly": {"new_count": 5, "followup_count": 5, "run_day": "friday", "run_hour": 16, "enabled": True},
     "weekly_meeting_goal": 5,
-    "non_dsbc_website_min": 1,
     "lead_sources": ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc"],
-    "system_lead_sources": ["DSBC Sales", "Website Lead"],
     "industries": ["Manufacturing", "Other", "Food Processing", "GC", "Life Science", "Restaurant",
                    "Education", "Warehouse", "Retail", "Healthcare"],
     "stages": ["Meeting Set", "Met", "Proposal", "Won"],
@@ -49,8 +51,7 @@ _BASE: dict[str, Any] = {
     "timezone": "America/Chicago",
 }
 
-READ_ONLY_KEYS = ("system_lead_sources", "interaction_kinds", "touch_kinds", "call_outcomes",
-                  "timezone", "maintenance_touch_days")
+READ_ONLY_KEYS = ("interaction_kinds", "touch_kinds", "call_outcomes", "timezone", "maintenance_touch_days")
 PICK_LISTS = ("lead_sources", "industries", "stages", "account_types")
 MERGED_KEYS = ("weekly", "default_frequency")
 BD_CADENCES = ("weekly", "monthly", "quarterly")

@@ -826,7 +826,7 @@ def test_the_old_possible_duplicates_link_is_the_whole_list(page_as, expect, ema
     expect(accounts(pg)).to_have_count(8)
     expect(pg.locator('#ct-chips [data-chip="all"]')).to_have_attribute("aria-pressed", "true")
     assert pg.locator("#ct-chips [data-chip=\"dupes\"]").count() == 0
-    assert pg.get_by_text("Same account?").count() == 0
+    assert pg.get_by_text("Same company?").count() == 0
     assert not any("/api/bd/contacts/accounts/duplicates" in r for r in p.requests), p.requests
 
 
