@@ -1006,7 +1006,8 @@ build as the Friday worker (the rollover first). A week that already has a Frida
 
 The contact's timeline, newest first: `{ "ok": true, "items": [{ "type": "interaction", "at",
 "interaction": Interaction } | { "type": "event", "at", "event": { "action", "by": UserRef|null,
-"detail" } }] }`. A workbook contact with no logged `created` event gets one at its `created_at`.
+"detail" } }] }`. A workbook contact with no logged `created` event gets one at its `created_at`. An `email_drafted` event is a follow-up email saved in the person's Gmail drafts ("Gmail
+follow-up drafts", below): a quiet line, never a touch.
 
 #### `POST /api/bd/contacts/{id}/interactions` (salesperson; an assistant logs notes only)
 
@@ -1692,9 +1693,12 @@ login. A proposal-tool admin has no BD role until a BD admin adds them here, lik
 #### `GET /api/bd/admin/users` (admin)
 
 Every BD login, turned-off ones too, in id order. Paged by `limit` and `offset` like every other list.
+Each item also says whether the person has connected Gmail for follow-up drafts (the People table's
+"Gmail" column): `gmail` is `{ "email", "connected_at" }` while the connection is live, else `null`.
+Never a token. Only this list carries `gmail`; the POST and PATCH answers below do not.
 
 ```json
-{ "ok": true, "items": [{ "id": 3, "name": "Casey Moret", "email": "casey.moret@example.com", "role": "assistant", "active": true, "last_seen_at": "2026-11-02T08:30:00-06:00" }], "total": 1 }
+{ "ok": true, "items": [{ "id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": true, "last_seen_at": "2026-11-04T08:12:00-06:00", "gmail": { "email": "avery.quill@example.com", "connected_at": "2026-11-04T09:30:00-06:00" } }, { "id": 3, "name": "Casey Moret", "email": "casey.moret@example.com", "role": "assistant", "active": true, "last_seen_at": "2026-11-02T08:30:00-06:00", "gmail": null }], "total": 2 }
 ```
 
 #### `POST /api/bd/admin/users` (admin; a super admin to add an admin)
@@ -2129,6 +2133,118 @@ stored by a cache, for anyone who can see the contact's history. A `Range` reque
 that part, so the player can seek. A call with no recording (or no such call) is 404 `"That call has
 no recording."`; one whose server copy was deleted, or whose file is missing, is 404 `"This recording
 is no longer on the server."`.
+
+### Gmail follow-up drafts
+
+From a logged call, Claude writes a short follow-up email; the person edits it and saves it in **their
+own Gmail drafts**, then sends it from Gmail themselves (GLOSSARY.md "Follow-up email draft"). **The CRM
+never sends an email and never changes a Gmail setting**: its Gmail client (`backend/bd/gmail.py`) may
+call only Google's token and revoke endpoints, `users.settings.sendAs.list` (to READ the default
+send-as signature) and `users.drafts.create`; any other Google URL raises before a request leaves.
+Scopes are exactly `gmail.compose`, `gmail.settings.basic`, `openid` and `email`.
+
+**On or off.** The feature is on only with `BD_GMAIL_CLIENT_ID`, `BD_GMAIL_CLIENT_SECRET` and a Fernet
+key in `BD_GMAIL_TOKEN_KEY`. Off, `GET /api/bd/gmail` says so (`available: false` and the reason) and
+every other route here is 409 `"Gmail drafts are not set up on this server yet."`, with no Google call.
+
+**Connecting.** Each person connects their own Gmail once. Connect answers Google's consent URL (the
+authorization code flow, offline, consent asked every time, PKCE); the page sends the browser there.
+Google sends it back to `GET /api/bd/gmail/callback`, which answers only with a 303 to the page Connect
+was asked from, with `?gmail=<result>`. Only Google's refresh token is kept, encrypted at rest
+(`gmail_connections`, migration 015), and no route ever returns or logs a token. When Google later
+refuses the connection (revoked, expired, a password change), it ends: the next save is 409 `"Your Gmail
+connection ended. Connect Gmail again."` and the status says the same.
+
+Every error here that is about the connection carries `"fields": { "gmail": "<the same sentence>" }`,
+so a page knows to offer Connect Gmail.
+
+#### `GET /api/bd/gmail` (salesperson)
+
+The signed-in person's connection. `available`: the feature is on. `connected`: a live connection.
+`email`: the connected Gmail address (kept after it ended too, so the page can name it). `message`:
+null when connected, else the plain sentence to show: `"Gmail drafts are not set up on this server
+yet."`, `"Connect your Gmail first, so the CRM can save drafts there."` or `"Your Gmail connection
+ended. Connect Gmail again."`.
+
+```json
+{ "ok": true, "gmail": { "available": true, "connected": true, "email": "avery.quill@example.com", "connected_at": "2026-11-04T09:30:00-06:00", "message": null } }
+```
+
+#### `POST /api/bd/gmail/connect` (salesperson)
+
+`{ "return_to"? }`: the BD page to come back to (a same-origin path under `/bd/`, default `/bd/`; its
+fragment is dropped; anything else is 400 `{"return_to": "Use a page of the BD CRM."}`). Answers the
+Google consent URL. The redirect address is this request's own origin (nginx's `X-Forwarded-Proto` and
+`Host`) plus `/api/bd/gmail/callback`: staging and prod are registered with Google at exactly that path.
+
+```json
+{ "return_to": "/bd/contact.html?id=21" }
+```
+
+```json
+{ "ok": true, "url": "https://accounts.google.com/o/oauth2/v2/auth?client_id=example.apps.googleusercontent.com&response_type=code&access_type=offline&prompt=consent&state=..." }
+```
+
+#### `GET /api/bd/gmail/callback` (Google's redirect; a signed single-use state, no sign-in)
+
+Google's top-level browser visit, so it carries no sign-in: the tool's gate lets it in for GET only.
+Its door is `state`, signed by this server, good for 10 minutes and for one use, carrying the BD login
+and the page to return to. Always a 303 to that page (to `/bd/` when the state cannot be read), with
+`?gmail=` one of `connected`, `denied` (the person said no), `expired` (an old, used or forged state),
+`missing_permission` (a box was unticked; nothing is kept and the grant is revoked), `not_allowed` (the
+login is turned off or may not send), `failed` (Google refused the code) or `off`.
+
+#### `POST /api/bd/gmail/disconnect` (salesperson)
+
+Ends the person's connection (the account menu's "Disconnect Gmail") and asks Google to forget it.
+Answers the new status, like `GET /api/bd/gmail`. Fine when nothing is connected.
+
+#### `POST /api/bd/interactions/{id}/gmail-draft/preview` (salesperson)
+
+Claude writes the email for this logged call. Nothing is saved, and Gmail need not be connected yet.
+Claude reads the call's `summary` (the call summary, or the person's own words on the call), the
+contact's name and company, the notes on the contact and their last 5 logged entries, **never the
+transcript**, and writes in the sender's voice: "Hi <first name>," and 3 to 6 plain sentences (thanks,
+what was agreed, the next step), with no sign-off or signature (Gmail's is added on save). The model is
+`BD_CALL_SUMMARY_MODEL`, run the way the call summary runs Claude. In this order: an unknown call is 404
+`"That call does not exist."`; a logged entry that is not a call is 409 `"Only a logged call can have a
+follow-up email."`; a contact with no email is 409 `"This contact has no email address. Add one on the
+contact first."` (one that is not a single plain address: `"This contact's email address doesn't look
+right. Fix it on the contact first."`), both with `fields.to`; a call with no summary is 409 `"This call
+has no summary yet, so there is nothing to write the email from. Add what was said to the call, then
+try again."`; more than 10 in a minute is 429; Claude failing is 503 `"Claude couldn't write the email
+just now. Try again in a minute, or write it yourself."`.
+
+```json
+{}
+```
+
+```json
+{ "ok": true, "email": { "interaction_id": 101, "contact_id": 21, "to": "dana.whitlow@prairieridge.example.com", "subject": "Spring floor schedule", "body": "Hi Dana,\n\nThanks for talking through the spring floor schedule with me. We agreed I'll send the epoxy sample board this week. I'll call you on Friday to set a date for the job walk." } }
+```
+
+#### `POST /api/bd/interactions/{id}/gmail-draft` (salesperson)
+
+Saves the (possibly edited) email in the person's Gmail drafts: a **new** email (never a reply in a
+thread) To the contact's email, From the connected address, plain text and HTML, with the sender's Gmail
+signature (their default send-as address's) appended. `subject` (1 to 200 characters, one line) and
+`body` (1 to 10000) are required (400 with `fields`). The call and contact checks are the preview's
+(no summary needed). Not connected is 409 `"Connect your Gmail first, so the CRM can save drafts
+there."`; a connection Google refuses is 409 `"Your Gmail connection ended. Connect Gmail again."`
+(the connection is ended); Gmail not answering is 503 `"Gmail isn't answering. Try again in a minute."`.
+
+The contact's history gets one quiet event, `action: "email_drafted"`, by the person, at the save
+(`GET /api/bd/contacts/{id}/interactions`). It is an event, never an interaction: it never counts as a
+touch and never moves pace, cadence, the weekly list or analytics. `gmail_url` opens that account's
+Gmail on the new draft ("Open in Gmail").
+
+```json
+{ "subject": "Spring floor schedule", "body": "Hi Dana,\n\nThanks for talking through the spring floor schedule with me. I'll send the epoxy sample board this week and call you Friday." }
+```
+
+```json
+{ "ok": true, "draft": { "id": "r-5571290431958061542", "interaction_id": 101, "contact_id": 21, "from": "avery.quill@example.com", "to": "dana.whitlow@prairieridge.example.com", "subject": "Spring floor schedule", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f0" }, "event": { "action": "email_drafted", "at": "2026-11-04T10:40:00-06:00", "by": { "id": 1, "name": "Avery Quill" } } }
+```
 
 ### Deciding a suggested next step (#848)
 

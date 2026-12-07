@@ -45,6 +45,11 @@ The defaults (#805, #806):
                                       where Record a Call's audio is kept (#884): a folder on the
                                       tool's data volume, outside the repo, one file per recorded
                                       call named by its id. Made when the first recording arrives
+  BD_GMAIL_CLIENT_ID          unset   Gmail follow-up drafts (bd/gmail.py): the Google OAuth client
+  BD_GMAIL_CLIENT_SECRET      unset   ("BD CRM Gmail drafts") and the Fernet key that encrypts each
+  BD_GMAIL_TOKEN_KEY          unset   person's refresh token at rest. With any of the three unset
+                                      (or the key not a Fernet key) the feature is OFF: the pages
+                                      say so and no Google call is made. Secrets: never logged
   BD_SUPER_ADMIN_EMAIL        empty   BD's sign-in bootstrap: the one super admin
   BD_ADMIN_EMAILS             empty   BD's sign-in bootstrap: comma-separated admins
   BD_TELEPHONY_PROVIDER       unset   read only by the telephony status panel
@@ -111,6 +116,10 @@ def reload() -> None:
     g["BD_CALL_SUMMARY_MODEL"] = _str("BD_CALL_SUMMARY_MODEL") or "sonnet"
     # ── Record a Call's audio (#884) ──
     g["BD_RECORDINGS_DIR"] = _str("BD_RECORDINGS_DIR") or "/app/data/bd_recordings"
+    # ── Gmail follow-up drafts (bd/gmail.py, bd/gmail_drafts.py) ──
+    g["BD_GMAIL_CLIENT_ID"] = _str("BD_GMAIL_CLIENT_ID")
+    g["BD_GMAIL_CLIENT_SECRET"] = _str("BD_GMAIL_CLIENT_SECRET")
+    g["BD_GMAIL_TOKEN_KEY"] = _str("BD_GMAIL_TOKEN_KEY")
 
 
 # Declared for readers and linters; reload() below fills them in.
@@ -129,6 +138,9 @@ BD_WEEKLY_HOUR: int
 BD_CALL_SUMMARY_ENABLED: bool
 BD_CALL_SUMMARY_MODEL: str
 BD_RECORDINGS_DIR: str
+BD_GMAIL_CLIENT_ID: str
+BD_GMAIL_CLIENT_SECRET: str
+BD_GMAIL_TOKEN_KEY: str
 
 reload()
 

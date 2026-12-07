@@ -7,7 +7,8 @@
 
 `kind` is the timeline's event.action. The contract's words (docs/bd/api-contract.md, labelled by
 the page's VERB map): created, confirmed, unconfirmed, duplicate_cleared, owner_changed,
-frequency_changed, merged, archived, restored, added_from_quote. Other kinds (settings_changed,
+frequency_changed, merged, archived, restored, added_from_quote, email_drafted (a follow-up email
+saved in the person's Gmail drafts: never an interaction, never a touch). Other kinds (settings_changed,
 user_added, interaction_deleted, ...) are fine for audit rows without a contact; the timeline shows
 only rows with a contact_id.
 
@@ -21,7 +22,7 @@ import json
 from typing import Any
 
 TIMELINE_KINDS = ("created", "confirmed", "unconfirmed", "duplicate_cleared", "owner_changed",
-                  "frequency_changed", "merged", "archived", "restored", "added_from_quote")
+                  "frequency_changed", "merged", "archived", "restored", "added_from_quote", "email_drafted")
 
 
 def actor_id(actor: Any) -> Any:

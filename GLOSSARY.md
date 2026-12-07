@@ -350,6 +350,10 @@ _Avoid_: Call log, voice memo
 The two or three plain lines Claude writes on top of a Recorded call from its transcript, with the next step. When the contact has no next step ahead, Claude's step goes on This Week by itself; when a person set one that is still ahead, theirs stays and Claude's shows under it as a suggestion. When Claude cannot be reached, the transcript stays and the summary is tried again later. The transcript stays under it.
 _Avoid_: Notes, recap (that is a follow-up email), AI summary
 
+**Follow-up email draft**:
+A short thank-you email after a logged call, saved in the salesperson's own Gmail drafts for them to check and send from Gmail. A person asks for it with "Draft follow-up email" on the call; Claude writes it from the Call summary, the contact's name and company and their last few notes (never the transcript), in the salesperson's voice: thanks, what was agreed, the next step. The person edits it, then "Save to Gmail drafts" adds their own Gmail signature and gives an "Open in Gmail" link. The CRM never sends it. The contact's history shows a quiet "Email drafted" line, which never counts as a touch. Each salesperson connects their Gmail once; "Disconnect Gmail" in their account menu ends it, and BD Admin shows who is connected.
+_Avoid_: Sending an email, auto email, Gmail sync
+
 **Potential BD Contacts**:
 The monthly review of people on the proposal tool's recent Direct quotes who are not BD contacts yet, each added to the BD CRM or set aside. The page is in the BD CRM; the review itself is not built yet.
 _Avoid_: Candidates (the API's word), review list, leads
