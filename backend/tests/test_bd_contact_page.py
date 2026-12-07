@@ -349,13 +349,20 @@ def test_an_archived_contact_has_no_draft_follow_up_email(tmp_path):
     assert draft_buttons(html) == {}
 
 
-def test_a_voicemail_and_a_recorded_call_not_heard_yet_have_no_draft_follow_up_email(tmp_path):
+def test_a_voicemail_has_no_draft_follow_up_email_and_a_recorded_call_waiting_on_its_summary_says_why(tmp_path):
+    """A recorded call whose call summary (#848) has not come yet shows the button off, with the reason,
+    so nobody hunts for it; a voicemail and a plain call with no words show nothing."""
     vm = entry(106, "voicemail", None, {"id": 1, "name": "Avery Quill"}, "Left a message about the sample board.",
                "2026-11-02T10:00:00-06:00")
     rec = entry(107, "call", None, {"id": 1, "name": "Avery Quill"}, "", "2026-11-03T10:00:00-06:00")
     rec["interaction"]["recording"] = {"url": "/api/bd/interactions/107/recording"}
     out, html = contact_page(tmp_path, "salesperson", responses=gmail_responses(history=HISTORY + [vm, rec]), name="gd-kinds")
-    assert list(draft_buttons(html)) == ["101"]
+    got = draft_buttons(html)
+    assert sorted(got) == ["101", "107"], got
+    assert "disabled" not in got["101"]
+    assert " disabled" in got["107"] and 'aria-describedby="cd-gd-why-107"' in got["107"]
+    assert ('<span class="cd-tl-why" id="cd-gd-why-107">No summary on this call yet, so there is nothing to write '
+            "the email from.</span>") in html
 
 
 def test_the_history_says_email_drafted_quietly_with_who(tmp_path):

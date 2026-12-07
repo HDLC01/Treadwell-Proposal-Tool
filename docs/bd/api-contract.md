@@ -2201,7 +2201,9 @@ Google's top-level browser visit, so it carries no sign-in: the tool's gate lets
 Its door is `state`, signed by this server, good for 10 minutes and for one use, carrying the BD login
 and the page to return to. Always a 303 to that page (to `/bd/` when the state cannot be read), with
 `?gmail=` one of `connected`, `denied` (the person said no), `expired` (an old, used or forged state),
-`missing_permission` (a box was unticked; nothing is kept and the grant is revoked), `not_allowed` (the
+`missing_permission` (a box was unticked; nothing is kept and the grant is revoked), `wrong_account`
+(the Google account that said yes is not the BD login's own email; nothing is kept and the grant is
+revoked, since the state proves who started Connect but not who finished it), `not_allowed` (the
 login is turned off or may not send), `failed` (Google refused the code) or `off`.
 
 #### `POST /api/bd/gmail/disconnect` (salesperson)
@@ -2240,8 +2242,10 @@ thread) To the contact's email, From the connected address, plain text and HTML,
 signature (their default send-as address's) appended. `subject` (1 to 200 characters, one line) and
 `body` (1 to 10000) are required (400 with `fields`). The call and contact checks are the preview's
 (no summary needed). Not connected is 409 `"Connect your Gmail first, so the CRM can save drafts
-there."`; a connection Google refuses is 409 `"Your Gmail connection ended. Connect Gmail again."`
-(the connection is ended); Gmail not answering is 503 `"Gmail isn't answering. Try again in a minute."`.
+there."`; a connection Google refuses (`invalid_grant`, a Gmail API 401, or a 403 for a missing
+scope) is 409 `"Your Gmail connection ended. Connect Gmail again."` (the connection is ended); Gmail not
+answering (a network error, a 5xx, a 429, or any other 403 such as a rate limit or the Gmail API not
+enabled) is 503 `"Gmail isn't answering. Try again in a minute."` and the connection is kept.
 
 The contact's history gets one quiet event, `action: "email_drafted"`, by the person, at the save
 (`GET /api/bd/contacts/{id}/interactions`). It is an event, never an interaction: it never counts as a

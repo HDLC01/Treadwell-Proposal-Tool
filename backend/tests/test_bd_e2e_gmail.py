@@ -66,6 +66,8 @@ class Gmail:
         self.status = dict(status)
         self.preview = {"status": 200, "body": {"ok": True, "email": EMAIL}}
         self.save = None                    # None: saved; else {"status", "body"} to answer
+        self.hold = False                   # True: the save waits in `held` until the test answers it
+        self.held = []
         self.asked = []                     # [(method, path, body)]
 
     def answer(self, route):
@@ -83,6 +85,9 @@ class Gmail:
         if path.endswith("/gmail-draft/preview"):
             return self._json(route, self.preview["status"], self.preview["body"])
         if path.endswith("/gmail-draft"):
+            if self.hold:
+                self.held.append(route)
+                return None
             if self.save:
                 return self._json(route, self.save["status"], self.save["body"])
             # What the real save writes after Gmail took the draft: the quiet history line.
@@ -262,6 +267,53 @@ def test_a_refused_save_offers_connect_and_keeps_the_words_for_the_way_back(env,
     expect(s.get_by_label("Email", exact=True)).to_be_focused()
     assert len(g.posts("/gmail-draft/preview")) == 1
     assert pg.evaluate("() => sessionStorage.getItem('bd_gmail_draft')") is None
+
+
+def test_a_stray_tap_outside_the_sheet_keeps_the_edited_email(env, open_as, expect):
+    """Escape or a tap on the scrim closes the sheet; the words typed are kept for this tab, and the
+    next Draft follow-up email opens on them without asking Claude again."""
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    draft_button(pg).click()
+    s = sheet(pg)
+    body = s.get_by_label("Email", exact=True)
+    expect(body).to_have_value(EMAIL["body"])
+    body.fill("Hi Dana,\n\nReworded by hand.")
+    pg.keyboard.press("Escape")
+    expect(s).to_have_count(0)
+    draft_button(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nReworded by hand.")
+    expect(s.get_by_label("Subject")).to_have_value("Spring floor schedule")
+    assert len(g.posts("/gmail-draft/preview")) == 1, "Claude is not asked a second time"
+
+
+def test_closing_while_saving_then_the_save_failing_says_so_and_keeps_the_words(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    draft_button(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Email", exact=True)).to_have_value(EMAIL["body"])
+    s.get_by_label("Email", exact=True).fill("Hi Dana,\n\nMy words, mid save.")
+    g.hold = True
+    s.get_by_role("button", name="Save to Gmail drafts").click()
+    deadline = 50
+    while not g.held and deadline:
+        pg.wait_for_timeout(100)
+        deadline -= 1
+    assert g.held, "the save reached the server"
+    pg.keyboard.press("Escape")
+    expect(s).to_have_count(0)
+    Gmail._json(g.held.pop(), 503, {"ok": False, "error": "unavailable", "message": "Gmail isn't answering. Try again in a minute."})
+    expect(toasts(pg)).to_contain_text("Gmail isn't answering. Try again in a minute. Your email is kept: press Draft follow-up email again.")
+    kept = pg.evaluate("() => JSON.parse(sessionStorage.getItem('bd_gmail_draft'))")
+    assert kept == {"id": CALL, "subject": "Spring floor schedule", "body": "Hi Dana,\n\nMy words, mid save."}
+    g.hold = False
+    draft_button(pg).click()
+    expect(sheet(pg).get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nMy words, mid save.")
+    assert len(g.posts("/gmail-draft/preview")) == 1
 
 
 def test_when_claude_fails_the_boxes_are_there_to_write_it_yourself_or_ask_again(env, open_as, expect):

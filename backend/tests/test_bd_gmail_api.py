@@ -82,7 +82,9 @@ class FakeGoogle:
         self.revoked = set()
         self.scope = "openid email %s %s" % gmail.NEEDED_SCOPES
         self.drafts_status = 200
+        self.drafts_reason = None           # a Gmail API error reason with drafts_status (403 ...)
         self.draft_raw = None
+        self.email = GMAIL_ADDRESS          # the Google account that said yes at the consent page
 
     def __call__(self, request: httpx.Request):
         url = str(request.url)
@@ -94,7 +96,7 @@ class FakeGoogle:
                 return httpx.Response(400, json={"error": "invalid_grant"})
             return httpx.Response(200, json={
                 "access_token": ACCESS, "refresh_token": REFRESH, "scope": self.scope,
-                "id_token": _id_token({"email": GMAIL_ADDRESS, "email_verified": True})})
+                "id_token": _id_token({"email": self.email, "email_verified": True})})
         if url == gmail.TOKEN_URL and form.get("grant_type") == "refresh_token":
             if form.get("refresh_token") != REFRESH or REFRESH in self.revoked:
                 return httpx.Response(400, json={"error": "invalid_grant"})
@@ -107,7 +109,11 @@ class FakeGoogle:
                 {"sendAsEmail": GMAIL_ADDRESS, "isPrimary": True, "isDefault": True, "signature": SIGNATURE}]})
         if url == gmail.DRAFTS_URL:
             if self.drafts_status != 200:
-                return httpx.Response(self.drafts_status, json={"error": {"code": self.drafts_status}})
+                err = {"code": self.drafts_status}
+                if self.drafts_reason:
+                    err.update(errors=[{"domain": "global", "reason": self.drafts_reason}],
+                               status="PERMISSION_DENIED" if self.drafts_status == 403 else "UNKNOWN")
+                return httpx.Response(self.drafts_status, json={"error": err})
             self.draft_body = json.loads(request.content)
             return httpx.Response(200, json={"id": "r-5571", "message": {"id": "18c2f3a9b7d4e1f0",
                                                                          "threadId": "18c2f3a9b7d4e1f0"}})
@@ -285,6 +291,25 @@ def test_an_unticked_permission_keeps_nothing_and_gives_the_grant_back(on, bd_as
     assert gmail_row(bd_db) is None and REFRESH in on["google"].revoked
 
 
+@pytest.mark.parametrize("other", ["someone.else@example.com", "avery.quill@personal.example.net"],
+                         ids=["a_colleague", "a_second_account"])
+def test_a_google_account_that_is_not_the_logins_own_keeps_nothing(on, bd_as_user, bd_client, bd_db, other):
+    """The state proves who STARTED Connect, not who finished it: a consent link handed to a colleague
+    (or a second Google account picked by mistake) never puts that mailbox on this login."""
+    on["google"].email = other
+    q, r = connect(bd_client, bd_as_user(AVERY))
+    assert r.headers["location"] == "/bd/contact.html?id=21&gmail=wrong_account"
+    assert gmail_row(bd_db) is None and REFRESH in on["google"].revoked
+    assert count(bd_db, "select count(*) as n from bd.events where kind = 'gmail_connected'") == 0
+
+
+def test_the_logins_own_account_matches_whatever_its_case(on, bd_as_user, bd_client, bd_db):
+    on["google"].email = "Avery.Quill@Example.com"
+    q, r = connect(bd_client, bd_as_user(AVERY))
+    assert r.headers["location"].endswith("gmail=connected")
+    assert gmail_row(bd_db)["gmail_address"] == GMAIL_ADDRESS
+
+
 def test_a_login_turned_off_before_the_callback_is_not_connected(on, bd_as_user, bd_client, bd_db):
     q = start(bd_as_user(AVERY))
     bd_db.execute("update bd.users set active = false where id = %s", (AVERY,))
@@ -453,12 +478,30 @@ def test_a_connection_google_ended_says_connect_again(on, bd_as_user, bd_client,
     ok(avery.post(save_url(DANA_CALL), json=REPLY))
 
 
-def test_a_gmail_403_ends_the_connection_too(on, bd_as_user, bd_client, bd_db):
+def test_a_gmail_403_for_a_missing_scope_ends_the_connection_too(on, bd_as_user, bd_client, bd_db):
     avery = bd_as_user(AVERY)
     connect(bd_client, avery)
-    on["google"].drafts_status = 403
+    on["google"].drafts_status, on["google"].drafts_reason = 403, "insufficientPermissions"
     refused(avery.post(save_url(DANA_CALL), json=REPLY), 409, gd.ENDED)
     assert gmail_row(bd_db)["disconnected_reason"] == "expired"
+
+
+@pytest.mark.parametrize("status, reason", [(403, "userRateLimitExceeded"), (403, "rateLimitExceeded"),
+                                            (403, "accessNotConfigured"), (403, None), (429, "rateLimitExceeded")],
+                         ids=["user_rate", "rate", "api_not_enabled", "no_reason", "429"])
+def test_a_gmail_refusal_that_is_not_about_the_grant_keeps_the_connection(on, bd_as_user, bd_client, bd_db,
+                                                                          status, reason):
+    """A rate limit, the Gmail API not enabled in the Cloud project or a policy block is not the
+    person's grant ending: it says Gmail isn't answering, keeps the token, and the next save works."""
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    on["google"].drafts_status, on["google"].drafts_reason = status, reason
+    refused(avery.post(save_url(DANA_CALL), json=REPLY), 503, gd.GMAIL_DOWN)
+    row = gmail_row(bd_db)
+    assert row["disconnected_at"] is None and row["refresh_token_enc"]
+    assert ok(avery.get(STATUS))["gmail"]["connected"] is True
+    on["google"].drafts_status = 200
+    ok(avery.post(save_url(DANA_CALL), json=REPLY))
 
 
 def test_gmail_down_is_a_503_and_keeps_the_connection(on, bd_as_user, bd_client, bd_db):

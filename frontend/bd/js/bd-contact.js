@@ -735,11 +735,20 @@
     return mine || S.canManage;
   }
 
-  /** Draft follow-up email under a logged call with words on it (can.send, a contact not archived).
-   *  A voicemail, a recorded call not heard yet or a call with no words has none. */
-  function mayDraft(i) {
-    return S.canSend && !archived() && !!i && i.kind === "call" && !!String(i.summary || "").trim();
+  var NO_SUMMARY_WHY = "No summary on this call yet, so there is nothing to write the email from.";
+
+  function callHasWords(i) { return !!String(i.summary || "").trim(); }
+
+  /** Draft follow-up email shows under a logged call (can.send, a contact not archived) that has words,
+   *  or a recording or transcript whose summary may still be coming (then it is off, saying why). A
+   *  voicemail, or a plain call with no words and nothing recorded, has none. */
+  function draftShown(i) {
+    return S.canSend && !archived() && !!i && i.kind === "call" &&
+      (callHasWords(i) || !!(i.recording || i.recording_url || i.transcript));
   }
+
+  /** May Claude write an email from this call now? Shown, and its summary is there. */
+  function mayDraft(i) { return draftShown(i) && callHasWords(i); }
 
   /** Why Draft follow-up email is off for this contact, or "" when it is on. */
   function draftBlock() {
@@ -749,7 +758,7 @@
   }
 
   function draftButtonHtml(i, words) {
-    var why = draftBlock(), wid = "cd-gd-why-" + esc(i.id);
+    var why = callHasWords(i) ? draftBlock() : NO_SUMMARY_WHY, wid = "cd-gd-why-" + esc(i.id);
     return '<button type="button" class="btn-link cd-tl-act cd-tl-draft" data-act="gmail-draft" data-entry="' + esc(i.id) +
       '" aria-label="' + esc("Draft follow-up email: " + words) + '"' + (why ? ' disabled aria-describedby="' + wid + '"' : "") + ">" +
       ico("mail", 16) + "Draft follow-up email</button>" +
@@ -759,7 +768,7 @@
   /** Draft follow-up email (a call, can.send), Edit (the person who logged it, manage_entries) and Delete
    *  (manage_entries) under an entry. */
   function entryActsHtml(i, words) {
-    var acts = mayDraft(i) ? draftButtonHtml(i, words) : "";
+    var acts = draftShown(i) ? draftButtonHtml(i, words) : "";
     if (mayEditEntry(i)) {
       acts += '<button type="button" class="btn-link cd-tl-act" data-act="entry-edit" data-entry="' + esc(i.id) +
         '" aria-label="' + esc("Edit: " + words) + '">' + ico("pencil", 16) + "Edit</button>";
@@ -915,6 +924,18 @@
     return { subject: String(s.subject || ""), body: String(s.body || "") };
   }
 
+  /** Closing the sheet (Escape, a tap outside, Cancel) with words not yet saved keeps them for this
+   *  tab: the next Draft follow-up email on this call opens on them, without asking Claude again. A save
+   *  still running keeps them itself if it fails (saveDraft). */
+  function keepUnsaved(sheet, st) {
+    if (st.saved || st.saving) return;
+    var form = sheet.querySelector("#cd-gd-form");
+    if (!form || form.hidden) return;
+    var subject = sheet.querySelector("#cd-gd-subject").value, body = sheet.querySelector("#cd-gd-text").value;
+    if (!subject.trim() && !body.trim()) return;
+    BD.store.set(DRAFT_KEY, { id: st.id, subject: subject, body: body }, { session: true });
+  }
+
   /** The email sheet for call `id`: Claude's words (or the ones kept from a refused save), Subject and
    *  Body to change, then Save to Gmail drafts. `auto`: opened by itself on the way back from Google,
    *  with no button pressed, so closing it puts focus on the call's button. */
@@ -970,6 +991,7 @@
       returnFocus: function () { return draftButton(id) || $("cd-hist-h"); },
       onClose: function () {
         st.open = false;
+        keepUnsaved(sheet, st);
         setTimeout(function () { if (sheet.parentNode) sheet.parentNode.removeChild(sheet); }, 220);
         // Opened by itself on the way back from Google, it had no button to return to: focus the call's.
         var a = document.activeElement;
@@ -1071,17 +1093,25 @@
     setBusy(save, true);
     Api.post(Api.path("interactions", st.id, "gmail-draft"), { subject: subject, body: body }).then(function (r) {
       st.saving = false;
+      st.saved = true;
       if (!st.open) { BD.toast("Saved to your Gmail drafts.", { kind: "ok" }); return reload(); }
       showSaved(sheet, r.draft || {});
       return reload().then(null, function () { /* the email is saved; History shows it next time */ });
     }, function (e) {
       st.saving = false;
       setBusy(save, false);
-      if (!st.open) return;
       var f = e && e.fields || {};
+      var recheck = function () { BD.gmail.status(true).then(function (gs) { if (gs) { S.gmail = gs; BD.gmail.set(gs); } }); };
+      if (!st.open) {
+        // Closed while saving: the save failed with nobody watching, so say so and keep the words.
+        BD.store.set(DRAFT_KEY, { id: st.id, subject: subject, body: body }, { session: true });
+        if (f.gmail) recheck();
+        BD.toast(errText(e) + " Your email is kept: press Draft follow-up email again.", { kind: "error" });
+        return;
+      }
       if (f.gmail) {
         BD.store.set(DRAFT_KEY, { id: st.id, subject: subject, body: body }, { session: true });
-        BD.gmail.status(true).then(function (gs) { if (gs) { S.gmail = gs; BD.gmail.set(gs); } });
+        recheck();
         sheetProblem(sheet, f.gmail, '<button type="button" class="btn btn-primary" data-act="gd-connect">' + ico("mail", 18) + "Connect Gmail</button>");
         focusOn(sheet.querySelector('[data-act="gd-connect"]'));
         return;

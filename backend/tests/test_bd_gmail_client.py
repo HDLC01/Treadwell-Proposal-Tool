@@ -153,10 +153,52 @@ def test_invalid_grant_means_the_connection_ended(google):
     assert not isinstance(e.value, gmail.GrantEnded)
 
 
-def test_a_gmail_401_or_403_ends_the_connection(google):
-    google.answers[("POST", gmail.DRAFTS_URL)] = (403, {"error": {"code": 403}})
+def _api_error(code, reason=None, detail=None, status="PERMISSION_DENIED"):
+    err = {"code": code, "message": "made up", "status": status}
+    if reason:
+        err["errors"] = [{"domain": "global", "reason": reason, "message": "made up"}]
+    if detail:
+        err["details"] = [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": detail}]
+    return {"error": err}
+
+
+@pytest.mark.parametrize("code, body", [
+    (401, _api_error(401, "authError", status="UNAUTHENTICATED")),
+    (403, _api_error(403, "insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT")),
+    (403, _api_error(403, None, "ACCESS_TOKEN_SCOPE_INSUFFICIENT")),
+], ids=["401", "scope_403", "scope_403_details_only"])
+def test_a_gmail_401_or_a_missing_scope_403_ends_the_connection(google, code, body):
+    google.answers[("POST", gmail.DRAFTS_URL)] = (code, body)
     with pytest.raises(gmail.GrantEnded):
         gmail.create_draft("at", "cmF3")
+    google.answers[("GET", gmail.SEND_AS_URL)] = (code, body)
+    with pytest.raises(gmail.GrantEnded):
+        gmail.signature_html("at")
+
+
+@pytest.mark.parametrize("code, body", [
+    (403, _api_error(403, "userRateLimitExceeded")),
+    (403, _api_error(403, "rateLimitExceeded")),
+    (403, _api_error(403, "accessNotConfigured", "SERVICE_DISABLED")),
+    (403, _api_error(403, "domainPolicy")),
+    (403, {"error": {"code": 403}}),
+    (429, _api_error(429, "rateLimitExceeded", status="RESOURCE_EXHAUSTED")),
+], ids=["user_rate", "rate", "api_not_enabled", "domain_policy", "no_reason", "429"])
+def test_a_gmail_refusal_that_is_not_about_the_grant_is_a_plain_google_error(google, caplog, code, body):
+    """Rate limits, the Gmail API not enabled in the Cloud project and a Workspace policy say nothing
+    about the person's grant: never GrantEnded, so the connection is kept."""
+    caplog.set_level("INFO", logger="bd.gmail")
+    google.answers[("POST", gmail.DRAFTS_URL)] = (code, body)
+    with pytest.raises(gmail.GoogleError) as e:
+        gmail.create_draft("at", "cmF3")
+    assert not isinstance(e.value, gmail.GrantEnded)
+    google.answers[("GET", gmail.SEND_AS_URL)] = (code, body)
+    with pytest.raises(gmail.GoogleError) as e:
+        gmail.signature_html("at")
+    assert not isinstance(e.value, gmail.GrantEnded)
+    if "accessNotConfigured" in json.dumps(body):
+        assert "accessNotConfigured" in caplog.text, "the setup problem is named in the log"
+    assert "made up" not in caplog.text, "never the reply's own message"
 
 
 def test_the_signature_is_the_default_send_as(google):

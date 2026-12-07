@@ -441,12 +441,13 @@ def view(rec):
 def test_each_gmail_connect_result_is_said_in_plain_words():
     """The ?gmail= result Google's trip comes back with (api-contract.md, the callback), one sentence
     each; a value the server never sends says nothing."""
-    codes = ["connected", "denied", "expired", "missing_permission", "not_allowed", "failed", "off", "bogus", "__proto__"]
+    codes = ["connected", "denied", "expired", "missing_permission", "not_allowed", "wrong_account", "failed", "off",
+             "bogus", "__proto__"]
     got = dict(zip(codes, call(*[("gmail.resultWords", (c,)) for c in codes])))
     assert got["connected"] == {"kind": "ok", "text": "Gmail connected. Follow-up emails now save to your Gmail drafts."}
     assert got["off"] == {"kind": "error", "text": "Gmail drafts are not set up on this server yet."},         "the server's own sentence for the feature being off"
     assert got["denied"]["kind"] == "info"
-    for c in ("expired", "missing_permission", "not_allowed", "failed"):
+    for c in ("expired", "missing_permission", "not_allowed", "wrong_account", "failed"):
         assert got[c]["kind"] == "error" and got[c]["text"], c
     assert got["bogus"] is None and got["__proto__"] is None
     words = " ".join(v["text"] for v in got.values() if v)

@@ -22,8 +22,11 @@ userinfo call is needed).
 
 Failures:
   * GrantEnded  Google refused the refresh token (invalid_grant: revoked, expired, password changed) or
-                the Gmail API refused the access (401/403): the connection is over, connect again.
-  * GoogleError anything else (a network error, a timeout, a 5xx, a reply that is not what was asked).
+                the Gmail API refused the grant itself (a 401, or a 403 for a missing scope): the
+                connection is over, connect again.
+  * GoogleError anything else (a network error, a timeout, a 5xx, a 429, a 403 for a rate limit, the
+                Gmail API not enabled or a domain policy, a reply that is not what was asked). The
+                connection is kept.
 Neither message ever holds a token, a code or a reply body; logs name the failure by its kind only.
 
 httpx is the only transport; tests hand one in with set_transport(httpx.MockTransport(...)).
@@ -119,15 +122,44 @@ def _json(resp: httpx.Response) -> dict:
     return body if isinstance(body, dict) else {}
 
 
+# A Gmail API 403 that means THIS PERSON's grant no longer covers the call (a scope taken away).
+# Every other 403 (a rate limit, the Gmail API not enabled in the Cloud project, a Workspace policy)
+# says nothing about the grant, so it must never end a good connection.
+_GRANT_REASONS = frozenset({"insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"})
+
+
+def _api_reasons(body: dict) -> list:
+    """The reasons in a Google API error body: error.errors[].reason and error.details[].reason."""
+    err = body.get("error")
+    if not isinstance(err, dict):
+        return []
+    reasons = []
+    for key in ("errors", "details"):
+        items = err.get(key)
+        for item in items if isinstance(items, list) else []:
+            reason = item.get("reason") if isinstance(item, dict) else None
+            if isinstance(reason, str) and reason:
+                reasons.append(reason)
+    return reasons
+
+
 def _fail(resp: httpx.Response, what: str) -> GoogleError:
-    """The error for a refused request: GrantEnded when the person's grant is the reason."""
+    """The error for a refused request: GrantEnded only when the person's grant is the reason (Google's
+    invalid_grant, a Gmail API 401, or a 403 for a missing scope). Anything else, a rate limit, the API
+    not enabled or a domain policy among them, is a plain GoogleError that keeps the connection."""
     body = _json(resp)
     if resp.status_code in (400, 401) and body.get("error") == "invalid_grant":
         log.info("gmail: %s refused, the grant ended (invalid_grant)", what)
         return GrantEnded("invalid_grant")
-    if what != "token" and resp.status_code in (401, 403):
-        log.info("gmail: %s refused (%s)", what, resp.status_code)
-        return GrantEnded("http %d" % resp.status_code)
+    if what != "token":
+        reasons = _api_reasons(body)
+        if resp.status_code == 401 or (resp.status_code == 403 and _GRANT_REASONS.intersection(reasons)):
+            log.info("gmail: %s refused (%s), the grant no longer covers it", what, resp.status_code)
+            return GrantEnded("http %d" % resp.status_code)
+        # Name Google's reason (never the body): accessNotConfigured is a setup problem to fix once.
+        safe = [r for r in reasons if r.isascii() and r.replace("_", "").isalnum()][:3]
+        log.info("gmail: %s failed (%s %s)", what, resp.status_code, ",".join(safe) or "no reason")
+        return GoogleError("http %d" % resp.status_code)
     log.info("gmail: %s failed (%s)", what, resp.status_code)
     return GoogleError("http %d" % resp.status_code)
 

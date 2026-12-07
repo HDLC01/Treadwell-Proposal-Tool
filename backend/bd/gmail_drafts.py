@@ -18,12 +18,15 @@ Google hands back is SIGNED (HMAC with a key derived from BD_GMAIL_TOKEN_KEY), l
 carries the BD login and the page to return to (a same-origin /bd/ page only). It is single use: the
 Connect click writes a gmail_connect_states row (the PKCE verifier and the redirect address), and the
 callback deletes that row as it reads it. The callback is a top-level browser visit from Google with
-no sign-in header, so it is a public path of the tool's gate, opened by nothing but that state.
+no sign-in header, so it is a public path of the tool's gate, opened by nothing but that state. The
+state proves who started Connect, not who finished it, so the Google account that consented must be
+the BD login's own email; any other is given back to Google and nothing is kept ('wrong_account').
 
 TOKENS. Only Google's refresh token is kept, encrypted at rest (Fernet, BD_GMAIL_TOKEN_KEY); an access
 token is minted for each save and thrown away. No token, code or verifier is ever logged or returned.
-A refresh token Google refuses (invalid_grant), a Gmail API 401/403 or a token the key cannot read ends
-the connection ('expired'): the person is told plainly to connect again.
+A refresh token Google refuses (invalid_grant), a Gmail API 401 or missing-scope 403, or a token the
+key cannot read ends the connection ('expired'): the person is told plainly to connect again. Any other
+refusal (a rate limit, the API not enabled) keeps the connection and says Gmail isn't answering.
 
 THE EMAIL. Claude writes {subject, body} from the call's summary (#848, or the person's own words on
 the call), the contact's name and company, the notes on the contact and their last few logged entries:
@@ -87,7 +90,7 @@ TOO_MANY = "That's a lot of drafts in a minute. Wait a minute and try again."
 BAD_RETURN = "Use a page of the BD CRM."
 
 # What the callback tells the page, as ?gmail=<result>.
-RESULTS = ("connected", "denied", "expired", "missing_permission", "failed", "off", "not_allowed")
+RESULTS = ("connected", "denied", "expired", "missing_permission", "failed", "off", "not_allowed", "wrong_account")
 
 _EMAIL = re.compile(r"^[^@\s,;<>\"()\[\]\\]+@[^@\s,;<>\"()\[\]\\]+\.[^@\s,;<>\"()\[\]\\]+$")
 _HOST = re.compile(r"^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$")
@@ -318,6 +321,12 @@ def finish_connect(params) -> str:
                                     row["code_verifier"], row["redirect_uri"])
     except gmail.GoogleError:
         return with_result(back, "failed")
+    # The state proves who STARTED Connect, not who finished it at Google (the consent link could be
+    # handed to a colleague): only the Google account of this BD login is ever kept for it.
+    if grant.email != (user["email"] or "").strip().lower():
+        gmail.revoke(grant.refresh_token)
+        log.info("gmail: user %s connected a Google account that is not their login; nothing kept", uid)
+        return with_result(back, "wrong_account")
     if not set(gmail.NEEDED_SCOPES) <= set(grant.scopes):
         gmail.revoke(grant.refresh_token)          # a partial grant is not kept, here or at Google
         log.info("gmail: user %s connected without every permission; nothing kept", uid)

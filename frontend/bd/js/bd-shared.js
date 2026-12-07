@@ -1588,6 +1588,7 @@
       expired: ["error", "That Gmail sign-in took too long or was used already. Connect Gmail again."],
       missing_permission: ["error", "Gmail isn't connected. Tick both boxes on Google's page, so the CRM can save drafts and read your signature."],
       not_allowed: ["error", "Your BD login can't connect Gmail. Ask a BD admin."],
+      wrong_account: ["error", "That Google account isn't the one you sign in to the CRM with. Connect Gmail again and pick your own account."],
       failed: ["error", "Google didn't finish connecting your Gmail. Try again."],
       off: ["error", "Gmail drafts are not set up on this server yet."],
     };
