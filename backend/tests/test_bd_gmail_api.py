@@ -5,6 +5,8 @@
     POST /api/bd/gmail/disconnect
     POST /api/bd/interactions/{id}/gmail-draft/preview    Claude writes it; nothing saved
     POST /api/bd/interactions/{id}/gmail-draft            saved in the person's Gmail drafts, never sent
+    POST /api/bd/contacts/{id}/gmail-draft/preview        the header's Draft email: the newest call, or a check-in
+    POST /api/bd/contacts/{id}/gmail-draft                saved the same way
 
 Google is an httpx.MockTransport behind bd/gmail.py (the one door, with its allowlist); Claude is a
 runner handed to bd/gmail_drafts.set_runner, the way main.py hands the call summary's runner over.
@@ -547,6 +549,172 @@ def test_an_admin_may(on, bd_as_user, bd_client):
     ok(emery.post(preview_url(DANA_CALL)))
     q = start(emery)
     assert q["login_hint"] == "emery.stoll@example.com"
+
+
+# ── Draft email from the contact page's header (per contact, not per call) ───────────────────────
+def contact_preview_url(cid):
+    return "/api/bd/contacts/%d/gmail-draft/preview" % cid
+
+
+def contact_save_url(cid):
+    return "/api/bd/contacts/%d/gmail-draft" % cid
+
+
+def add_call(bd_db, cid, summary, at, kind="call"):
+    return bd_db.execute(
+        "insert into bd.interactions (contact_id, user_id, kind, direction, outcome, occurred_at, summary)"
+        " values (%s, 1, %s, 'out', 'answered', %s::timestamptz, %s) returning id",
+        (cid, kind, at, summary)).fetchone()["id"]
+
+
+def test_the_header_draft_writes_from_the_newest_call_with_a_summary(on, bd_as_user, bd_db):
+    """Dana's newest call with words wins: a newer call with no summary and a newer voicemail are passed
+    over, an older call too. The prompt is the per-call one, so the email is the same follow-up."""
+    older = add_call(bd_db, DANA, "An older call about the parking lot.", "2026-09-01 10:00:00-05")
+    newest = add_call(bd_db, DANA, "Agreed to walk the warehouse floor next week.", "2026-10-30 10:00:00-05")
+    add_call(bd_db, DANA, "", "2026-11-03 10:00:00-06")                      # newer, but no words
+    events = count(bd_db, "select count(*) as n from bd.events")
+    got = ok(bd_as_user(AVERY).post(contact_preview_url(DANA)))["email"]
+    assert got == {"interaction_id": newest, "contact_id": DANA, "to": DANA_EMAIL,
+                   "subject": REPLY["subject"], "body": REPLY["body"]}
+    [c] = on["claude"].calls
+    assert c["prompt"] == gd.SYSTEM_PROMPT
+    assert "<summary>\nAgreed to walk the warehouse floor next week.\n</summary>" in c["input"]
+    assert "An older call about the parking lot." in c["input"], "the older call is in the recent entries"
+    assert "Prefers a call before nine." in c["input"] and "Dana Whitlow" in c["input"]
+    assert older != newest
+    assert count(bd_db, "select count(*) as n from bd.events") == events and on["google"].seen == []
+
+
+def test_with_no_call_that_has_a_summary_it_writes_a_check_in_and_says_there_was_no_call(on, bd_as_user, bd_db):
+    """Priya's one call (104, the phone system's missed call) has no words: Claude writes a short check-in
+    from her name, company and notes, told plainly that there was no call."""
+    bd_db.execute("update bd.contacts set notes = 'Asked about sealing the shop floor.' where id = %s", (PRIYA,))
+    on["claude"].answer = {"subject": "Checking in", "body": "Hi Priya,\n\nI wanted to check in about the shop floor."}
+    got = ok(bd_as_user(AVERY).post(contact_preview_url(PRIYA)))["email"]
+    assert got == {"interaction_id": None, "contact_id": PRIYA, "to": "priya@cedarcreek.example.com",
+                   "subject": "Checking in", "body": "Hi Priya,\n\nI wanted to check in about the shop floor."}
+    [c] = on["claude"].calls
+    assert c["prompt"] == gd.CHECKIN_PROMPT and c["prompt"] != gd.SYSTEM_PROMPT
+    assert "no phone call" in c["prompt"].lower() and "never thank them for a call" in c["prompt"].lower()
+    assert "invent" in c["prompt"] and "3 to 6" in c["prompt"] and "JSON" in c["prompt"]
+    assert "Priya Nandan" in c["input"] and "Cedar Creek Concrete" in c["input"] and "Avery Quill" in c["input"]
+    assert "Asked about sealing the shop floor." in c["input"]
+    assert "No call has been logged with a summary" in c["input"]
+    assert "<summary>" not in c["input"] and "The call:" not in c["input"]
+    assert c["model"] == bd_config.BD_CALL_SUMMARY_MODEL
+
+
+def test_a_contact_with_no_entries_at_all_gets_a_check_in(on, bd_as_user):
+    got = ok(bd_as_user(AVERY).post(contact_preview_url(WES)))["email"]
+    assert got["interaction_id"] is None and got["to"] == "wes@osageplains.example.com"
+    assert on["claude"].calls[0]["prompt"] == gd.CHECKIN_PROMPT
+
+
+def test_the_header_draft_refuses_plainly(on, bd_as_user, bd_db):
+    avery = bd_as_user(AVERY)
+    refused(avery.post(contact_preview_url(999999)), 404, gd.NO_CONTACT)
+    refused(avery.post(contact_save_url(999999), json=REPLY), 404, gd.NO_CONTACT)
+    refused(avery.post("/api/bd/contacts/abc/gmail-draft/preview"), 404, gd.NO_CONTACT)
+    bd_db.execute("update bd.contacts set email = null where id = %s", (DANA,))
+    assert refused(avery.post(contact_preview_url(DANA)), 409, gd.NO_EMAIL)["fields"] == {"to": gd.NO_EMAIL}
+    bd_db.execute("update bd.contacts set email = 'a@example.com, b@example.com' where id = %s", (DANA,))
+    refused(avery.post(contact_preview_url(DANA)), 409, gd.BAD_EMAIL)
+    bd_db.execute("update bd.contacts set email = %s, archived_at = now() where id = %s", (DANA_EMAIL, DANA))
+    refused(avery.post(contact_preview_url(DANA)), 409, gd.ARCHIVED)
+    refused(avery.post(contact_save_url(DANA), json=REPLY), 409, gd.ARCHIVED)
+    assert on["claude"].calls == [] and on["google"].seen == []
+
+
+def test_the_header_draft_shares_the_rate_limit_and_claudes_failures(on, bd_as_user):
+    avery = bd_as_user(AVERY)
+    for n in range(gd.PREVIEWS_PER_MINUTE):
+        ok(avery.post((contact_preview_url(DANA) if n % 2 else preview_url(DANA_CALL))))
+    assert avery.post(contact_preview_url(DANA)).status_code == 429
+    gd._previews.clear()
+    on["claude"].answer = RuntimeError("the CLI timed out")
+    refused(avery.post(contact_preview_url(PRIYA)), 503, gd.CLAUDE_FAILED)
+
+
+def test_the_header_save_writes_the_same_draft_and_names_the_call_it_came_from(on, bd_as_user, bd_client, bd_db):
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    on["google"].seen.clear()
+    before_contact = bd_db.execute("select * from bd.contacts_summary where id = %s", (DANA,)).fetchone()
+    interactions = count(bd_db, "select count(*) as n from bd.interactions")
+    body = {"subject": "Spring floor schedule", "body": "Hi Dana,\n\nThanks for the call.", "interaction_id": DANA_CALL}
+    got = ok(avery.post(contact_save_url(DANA), json=body))
+    assert got["draft"] == {"id": "r-5571", "interaction_id": DANA_CALL, "contact_id": DANA, "from": GMAIL_ADDRESS,
+                            "to": DANA_EMAIL, "subject": body["subject"],
+                            "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com"
+                                         "#drafts?compose=18c2f3a9b7d4e1f0"}
+    assert got["event"]["action"] == "email_drafted" and got["event"]["by"] == {"id": AVERY, "name": "Avery Quill"}
+    assert on["google"].calls() == [("POST", gmail.TOKEN_URL), ("GET", gmail.SEND_AS_URL), ("POST", gmail.DRAFTS_URL)]
+    sent = on["google"].draft_body
+    assert set(sent) == {"message"} and set(sent["message"]) == {"raw"}, "a new email: no threadId"
+    msg = email.message_from_bytes(base64.urlsafe_b64decode(sent["message"]["raw"]))
+    assert msg["To"] == "Dana Whitlow <%s>" % DANA_EMAIL and msg["In-Reply-To"] is None
+    text, _rich = [p.get_payload(decode=True).decode() for p in msg.get_payload()]
+    assert text.rstrip().endswith("-- \nAvery Quill\nTreadwell\n816-555-0100"), "the signature is appended"
+    row = bd_db.execute("select actor_id, contact_id, data from bd.events where kind = 'email_drafted'"
+                        " order by id desc limit 1").fetchone()
+    assert (row["actor_id"], row["contact_id"]) == (AVERY, DANA)
+    assert row["data"] == {"interaction_id": DANA_CALL, "gmail_draft_id": "r-5571"}
+    assert count(bd_db, "select count(*) as n from bd.interactions") == interactions
+    assert bd_db.execute("select * from bd.contacts_summary where id = %s", (DANA,)).fetchone() == before_contact, \
+        "never a touch"
+
+
+def test_a_check_in_saves_with_no_call(on, bd_as_user, bd_client, bd_db):
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    for extra in ({}, {"interaction_id": None}):
+        got = ok(avery.post(contact_save_url(PRIYA), json=dict({"subject": "Checking in", "body": "Hi Priya."}, **extra)))
+        assert got["draft"]["interaction_id"] is None and got["draft"]["to"] == "priya@cedarcreek.example.com"
+        row = bd_db.execute("select data from bd.events where kind = 'email_drafted' order by id desc limit 1").fetchone()
+        assert row["data"] == {"interaction_id": None, "gmail_draft_id": "r-5571"}
+
+
+@pytest.mark.parametrize("value", [DANA_VOICEMAIL, PRIYA_CALL, 999999, "101", True, 1.5],
+                         ids=["a_voicemail", "another_contacts_call", "no_such_call", "text", "bool", "float"])
+def test_the_header_save_takes_only_a_call_of_this_contact(on, bd_as_user, bd_client, value):
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    on["google"].seen.clear()
+    got = refused(avery.post(contact_save_url(DANA), json=dict(REPLY, interaction_id=value)), 400,
+                  "Some fields need fixing.")
+    assert set(got["fields"]) == {"interaction_id"}
+    assert on["google"].seen == []
+
+
+def test_the_header_save_before_connecting_says_connect_first(on, bd_as_user):
+    got = refused(bd_as_user(AVERY).post(contact_save_url(DANA), json=REPLY), 409, gd.CONNECT_FIRST)
+    assert got["fields"] == {"gmail": gd.CONNECT_FIRST} and on["google"].seen == []
+
+
+def test_the_header_save_checks_the_subject_and_body(on, bd_as_user):
+    got = refused(bd_as_user(AVERY).post(contact_save_url(DANA), json={"subject": "", "body": " "}), 400,
+                  "Some fields need fixing.")
+    assert got["fields"] == {"subject": "Type a subject.", "body": "Type the email."}
+
+
+def test_the_header_routes_are_off_with_the_feature_off(bd_seeded, bd_as_user, google, claude):
+    avery = bd_as_user(AVERY)
+    for r in (avery.post(contact_preview_url(DANA)), avery.post(contact_save_url(DANA), json=REPLY)):
+        assert refused(r, 409, gd.OFF)["fields"] == {"gmail": gd.OFF}
+    assert google.seen == [] and claude.calls == []
+
+
+@pytest.mark.parametrize("uid", [CASEY, 4], ids=["assistant", "manager"])
+def test_only_people_who_can_send_may_draft_from_the_header(on, bd_as_user, uid):
+    who = bd_as_user(uid)
+    for r in (who.post(contact_preview_url(DANA)), who.post(contact_save_url(DANA), json=REPLY)):
+        refused(r, 403, "Your role can't do that.")
+    assert on["claude"].calls == [] and on["google"].seen == []
+
+
+def test_an_admin_may_draft_from_the_header(on, bd_as_user):
+    ok(bd_as_user(EMERY).post(contact_preview_url(DANA)))
 
 
 # ── never a token in a log or an answer ──────────────────────────────────────────────────────────
