@@ -317,7 +317,8 @@ def test_people_shows_whose_gmail_is_connected_read_only(tmp_path):
     out = run(tmp_path, "admin.html", ADMIN_IDS, me("admin"), name="gmail",
               responses={"GET /api/bd/admin/users": ok({"items": users, "total": 2})})
     html = out["els"]["ad-users"]["html"]
-    assert '<th scope="col">Gmail</th>' in html
+    # The header carries its hover words like every other column (BD.tips, "col-gmail").
+    assert re.search(r'<th scope="col"><[^>]*data-help="col-gmail"[^>]*>Gmail<', html), html[:600]
     cells = re.findall(r'<td class="ad-c-gmail">(.*?)</td>', html)
     assert len(cells) == 2, cells
     avery = htmlmod.unescape(re.sub(r"<[^>]+>", "", cells[0]))
