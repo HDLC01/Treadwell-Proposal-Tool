@@ -24,7 +24,9 @@ THE SIGN-IN is Raken's OAuth 2.0 authorization-code flow (developer.rakenapp.com
 THE STORED SIGN-IN is one JSON file on the data volume (TOKEN_FILE), written through
 atomic_json.write_json, holding the refresh token encrypted with RAKEN_TOKEN_KEY. The key lives only
 in the server environment, never on the volume (which is backed up off the box twice a day). The
-access token (about 10 hours) is kept in memory only.
+access token (about 10 hours) is kept in memory only. The file also holds a random id made at each
+Connect Raken and kept through every renewal (signin_id()), so raken_actuals can tell the time
+cards one sign-in read from another's (#929) without asking Raken who is signed in.
 
 RENEWAL. Raken may hand back a NEW refresh token on any renewal and then refuses the old one with
 400 {"error": "invalid_grant"}. So the refresh token from EVERY token response is written to the file
@@ -294,11 +296,17 @@ def _read_file() -> Dict[str, Any]:
     return data if isinstance(data, dict) else {"expired": True}
 
 
-def _write_file(refresh_token: Optional[str], expired: bool = False) -> None:
+def _write_file(refresh_token: Optional[str], expired: bool = False,
+                signin_id: Optional[str] = None) -> None:
     """Save the sign-in. A volume that cannot be written (full, read-only, a bad path) raises
-    RakenError(NOT_SAVED_MESSAGE, 503), so a route says so plainly instead of answering 500."""
+    RakenError(NOT_SAVED_MESSAGE, 503), so a route says so plainly instead of answering 500.
+    `signin_id`: a new sign-in's id (finish_sign_in); without one, the stored sign-in's id is kept,
+    since a renewal is the same sign-in."""
     payload: Dict[str, Any] = {"version": 1, "expired": bool(expired),
                                "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    sid = signin_id or _read_file().get("signin_id")
+    if isinstance(sid, str) and sid:
+        payload["signin_id"] = sid
     if refresh_token:
         payload["refresh_token"] = _fernet().encrypt(refresh_token.encode("utf-8")).decode("ascii")
     with _FILE_LOCK:
@@ -330,6 +338,13 @@ def signin_state() -> str:
     if not is_configured():
         return STATE_NOT_CONNECTED
     return _stored_refresh_token()[0]
+
+
+def signin_id() -> Optional[str]:
+    """The stored sign-in's id, made at Connect Raken and kept through every renewal, or None (no
+    sign-in, or one saved before ids were). Read from the file: never a call to Raken."""
+    sid = _read_file().get("signin_id")
+    return sid if isinstance(sid, str) and sid else None
 
 
 def _http():
@@ -409,7 +424,10 @@ def finish_sign_in(code: str, state: str, admin_email: str) -> None:
         if not refresh:
             log.warning("raken: the sign-in answered without a refresh token")
             raise RakenError(CODE_REFUSED_MESSAGE, 400)
-        _write_file(str(refresh))                      # saved BEFORE the access token is used
+        # A new sign-in may be another Raken account: a new id, so cards the last one read are
+        # not topped up as if they were this one's (raken_actuals, #929).
+        # Saved BEFORE the access token is used.
+        _write_file(str(refresh), signin_id=secrets.token_hex(8))
         _keep_access(body)
     _forget_summary()
     log.info("raken: connected")

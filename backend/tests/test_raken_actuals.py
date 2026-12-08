@@ -25,6 +25,7 @@ every job, person, project, number and id below is made up.
 """
 import datetime as dt
 import json
+import re
 import threading
 import time
 import urllib.parse
@@ -65,6 +66,12 @@ class FakeRaken:
         self.project_calls = 0
         self.card_calls = []            # (fromDate, toDate, offset) of every /timeCards call
         self.card_params = []           # the full query of every /timeCards call
+        # Changed-only reads (#929): cards deleted in Raken (delete()), which only a
+        # deletedFrom/deletedTo query returns; the (kind, offset) of every changed or deleted query;
+        # and a kind of query ("changed" or "deleted") to answer 500 instead.
+        self.deleted = []
+        self.changed_calls = []
+        self.fail_kind = None
         self.refuse = None              # a JSON body: answer every data call 403 with it
         self.down = False               # every data call fails to connect
         self.card_delay = 0.0
@@ -116,7 +123,10 @@ class FakeRaken:
             form = dict(urllib.parse.parse_qsl(request.content.decode()))
             sent = form.get("refresh_token")
             with self.lock:
-                if form.get("grant_type") != "refresh_token" or sent not in self.valid_refresh:
+                # A new sign-in (sign_in_again) hands over a code; any code is taken.
+                new_sign_in = form.get("grant_type") == "authorization_code" and form.get("code")
+                if not new_sign_in and (form.get("grant_type") != "refresh_token"
+                                        or sent not in self.valid_refresh):
                     return httpx.Response(400, json={"error": "invalid_grant"})
                 self.valid_refresh.discard(sent)
                 self.n += 1
@@ -146,16 +156,21 @@ class FakeRaken:
         if url.path == "/api/timeCards":
             q = dict(url.params)
             self.card_params.append(q)
-            a, b = q["fromDate"], q["toDate"]
-            if (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days > 31 or a > b:
+            hits = time_card_hits(self.cards, self.deleted, q)
+            if hits is None:
                 return httpx.Response(400, json={"message": "made-up range refusal"})
-            self.card_calls.append((a, b, int(q.get("offset", "0"))))
+            kind = card_query_kind(q)
+            if kind == self.fail_kind:
+                return httpx.Response(500, json={"message": "made-up failure"})
+            if kind == "dates":
+                self.card_calls.append((q["fromDate"], q["toDate"], int(q.get("offset", "0"))))
+            else:
+                self.changed_calls.append((kind, int(q.get("offset", "0"))))
             self.entered.set()
             if self.gate is not None:
                 self.gate.wait(10)
             if self.card_delay:
                 time.sleep(self.card_delay)
-            hits = [c for c in self.cards if a <= c["date"] <= b]
             if q.get("projectUuid"):
                 hits = [c for c in hits if c["project"]["uuid"] == q["projectUuid"]]
             return self._page(hits, url)
@@ -187,6 +202,72 @@ class FakeRaken:
             if (a, b) not in out:
                 out.append((a, b))
         return out
+
+    def edit(self, c, **changes):
+        """Change a card in Raken: from now on it reads as updated a minute before the next read."""
+        c.update(changes)
+        c.pop("updatedAt", None)
+
+    def delete(self, c):
+        """Delete a card in Raken: only a deletedFrom/deletedTo query returns it from now on."""
+        self.cards.remove(c)
+        c["deletedAt"] = None
+        self.deleted.append(c)
+
+
+# ── how Raken answers GET /timeCards (#929), shared with test_raken_mcp's fake ──
+_RAKEN_TIME = "%Y-%m-%dT%H:%M:%SZ"
+_RAKEN_TIME_SHAPE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+
+
+def _raken_time(s):
+    if not isinstance(s, str) or not _RAKEN_TIME_SHAPE.fullmatch(s):
+        return None
+    return dt.datetime.strptime(s, _RAKEN_TIME).replace(tzinfo=dt.timezone.utc)
+
+
+def card_query_kind(q):
+    """Which pair a time-card query is read by, in Raken's order: deletedFrom/deletedTo over
+    everything, then fromDate/toDate over changedSince/changedUntil."""
+    if "deletedFrom" in q or "deletedTo" in q:
+        return "deleted"
+    if "fromDate" in q or "toDate" in q:
+        return "dates"
+    return "changed"
+
+
+def _stamp_changes(cards, deleted):
+    """A card a test added or changed (FakeRaken.edit) has no updatedAt yet, and one it deleted no
+    deletedAt: each was changed a minute before this read, by raken_actuals' clock."""
+    at = (raken_actuals.now_utc() - dt.timedelta(minutes=1)).strftime(_RAKEN_TIME)
+    for c in cards:
+        if not c.get("updatedAt"):
+            c["updatedAt"] = at
+    for c in deleted:
+        if not c.get("deletedAt"):
+            c["deletedAt"] = c["updatedAt"] = at
+
+
+def time_card_hits(cards, deleted, q):
+    """The cards GET /timeCards answers for the query `q`, before paging, or None when Raken
+    refuses it: a pair given by half, out of order, more than 31 days apart, or a time not in its
+    "yyyy-MM-ddThh:mm:ssZ" form. Dates are inclusive; changedUntil is exclusive, deletedTo
+    inclusive. Only deletedFrom/deletedTo returns deleted cards."""
+    _stamp_changes(cards, deleted)
+    kind = card_query_kind(q)
+    if kind == "dates":
+        a, b = q.get("fromDate"), q.get("toDate")
+        if not a or not b or a > b or \
+                (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days > 31:
+            return None
+        return [c for c in cards if a <= c["date"] <= b]
+    names = ("deletedFrom", "deletedTo") if kind == "deleted" else ("changedSince", "changedUntil")
+    a, b = _raken_time(q.get(names[0])), _raken_time(q.get(names[1]))
+    if a is None or b is None or a > b or b - a > dt.timedelta(days=31):
+        return None
+    if kind == "deleted":
+        return [c for c in deleted if a <= _raken_time(c["deletedAt"]) <= b]
+    return [c for c in cards if a <= _raken_time(c["updatedAt"]) < b]
 
 
 def project(uuid, number, name):
@@ -1129,13 +1210,16 @@ def test_a_used_up_budget_still_keeps_the_names_already_kept(client, google, fak
     assert fake.get_calls == [U2]
     cap = raken_actuals.CALL_CAP
     fake.cards.append(card(U1, "2026-11-16", "w-2", 3))   # sorts before U2
-    monkeypatch.setattr(raken_actuals, "CALL_CAP", 2)     # the two listings, no room to ask
+    # The projects, then the changed and the deleted time cards (#929): no room to ask.
+    monkeypatch.setattr(raken_actuals, "CALL_CAP", 3)
     later(monkeypatch, 24 * 60)
     body = refresh(client)
     assert fake.get_calls == [U2]
     assert _linked(body) and by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
     assert {x["uuid"]: x["name"] for x in body["raken_only"]} == {U1: None}
     later(monkeypatch, 7 * 24 * 60)                       # U2's name is a week old: due again
+    # A week since the last full read, this read is full (#929): the projects and one date piece.
+    monkeypatch.setattr(raken_actuals, "CALL_CAP", 2)
     body = refresh(client)
     assert fake.get_calls == [U2], "still no room to ask"
     assert _linked(body), "a week-old name stands while there is no room to ask for it"
@@ -1167,3 +1251,362 @@ def test_a_lookup_refused_outright_stops_the_asking_and_keeps_the_read(
     assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
     assert body["raken"]["stale"] is False and body["raken"]["message"] is None
     assert {x["uuid"]: x["name"] for x in body["raken_only"]} == {U1: None, U2: None}
+
+
+# ── changed-only refresh (#929) ───────────────────────────────────────────────
+# The first refresh (Wednesday 09:05 Central, 15:05 UTC) is a full read through yesterday. Its
+# checkpoint is the start of today in Central (06:00 UTC), so the next read also asks for the cards
+# for today entered before the full read; each changed read starts ten minutes before it.
+FIRST_SINCE = "2026-11-18T05:50:00Z"
+
+
+def queries(fake, start=0):
+    """The time-card queries from the `start`th on, without their paging."""
+    return [{k: v for k, v in q.items() if k not in ("limit", "offset")}
+            for q in fake.card_params[start:]]
+
+
+def changed_read(since, until):
+    return [{"changedSince": since, "changedUntil": until},
+            {"deletedFrom": since, "deletedTo": until}]
+
+
+def clinic_with(fake, *cards):
+    fake.projects = [project("r-1", "26.501", "Example Clinic"),
+                     project("r-2", "26.777", "Example Other")]
+    fake.cards = list(cards)
+
+
+def hours_of(body, key="job:26.501"):
+    return by_key(body)[key]["raken"]["actual_hours"]
+
+
+def test_after_a_full_read_a_refresh_asks_only_for_cards_changed_or_deleted_since(
+        client, google, fake, monkeypatch):
+    google.events = [JOB]
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8))
+    refresh(client)
+    assert queries(fake) and all("fromDate" in q for q in queries(fake)), "first, a full read"
+    n = len(fake.card_params)
+    later(monkeypatch, 60)
+    refresh(client)
+    assert queries(fake, n) == changed_read(FIRST_SINCE, "2026-11-18T16:05:00Z")
+    n = len(fake.card_params)
+    later(monkeypatch, 120)
+    body = refresh(client)
+    assert queries(fake, n) == changed_read("2026-11-18T15:55:00Z", "2026-11-18T17:05:00Z")
+    assert hours_of(body) == 8, "a card nobody changed is kept from the earlier read"
+
+
+def test_the_kept_read_holds_each_card_and_a_utc_checkpoint_at_version_2(client, google, fake):
+    google.events = [JOB]
+    c = card("r-1", "2026-11-16", "w-1", 8)
+    clinic_with(fake, c)
+    refresh(client)
+    kept = json.loads(raken_actuals.STORE_FILE.read_text(encoding="utf-8"))
+    assert kept["version"] == 2
+    assert kept["result"]["cards"] == {c["uuid"]: ["r-1", "2026-11-16", "w-1", 8]}
+    assert kept["result"]["changed_through"] == "2026-11-18T06:00:00Z"
+    assert kept["result"]["days"] == {"r-1": {"2026-11-16": {"h": 8, "w": ["w-1"]}}}
+
+
+def test_an_edited_card_replaces_its_old_project_date_and_hours(client, google, fake, monkeypatch):
+    google.events = [JOB]
+    moved = card("r-1", "2026-11-16", "w-1", 8)
+    clinic_with(fake, moved, card("r-1", "2026-11-17", "w-2", 8))
+    assert hours_of(refresh(client)) == 16
+    fake.edit(moved, project={"uuid": "r-2"}, date="2026-11-17", totalHours=5,
+              timeEntries=[{"hours": 5}])
+    n = len(fake.card_params)
+    later(monkeypatch, 60)
+    body = refresh(client)
+    assert all("fromDate" not in q for q in queries(fake, n)), "a changed read"
+    r = by_key(body)["job:26.501"]["raken"]
+    assert r["actual_hours"] == 8 and r["days_clocked"] == 1
+    assert [(x["uuid"], x["actual_hours"]) for x in body["raken_only"]] == [("r-2", 5)]
+
+
+def test_a_card_the_deleted_pass_returns_drops_out(client, google, fake, monkeypatch):
+    google.events = [JOB]
+    gone = card("r-1", "2026-11-17", "w-2", 8)
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8), gone)
+    assert hours_of(refresh(client)) == 16
+    fake.delete(gone)
+    later(monkeypatch, 60)
+    body = refresh(client)
+    assert hours_of(body) == 8
+    assert gone["uuid"] not in raken_actuals.load()["result"]["cards"]
+
+
+def test_a_changed_card_carrying_deleted_at_drops_out(client, google, fake, monkeypatch):
+    """Should Raken's changed query return a deleted card too (not known yet), it goes."""
+    google.events = [JOB]
+    gone = card("r-1", "2026-11-17", "w-2", 8)
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8), gone)
+    refresh(client)
+    fake.edit(gone, deletedAt="2026-11-18T15:30:00Z")
+    later(monkeypatch, 60)
+    body = refresh(client)
+    assert hours_of(body) == 8 and by_key(body)["job:26.501"]["raken"]["avg_on_site"] == 1
+
+
+def test_a_version_1_kept_read_causes_one_full_read_then_changed_reads(
+        client, google, fake, monkeypatch):
+    google.events = [JOB]
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-1", 8))
+    raken_actuals.STORE_FILE.write_text(json.dumps({"version": 1, "result": {
+        "as_of": "2026-11-17T09:05:00-06:00", "read_from": "2026-11-03", "through": "2026-11-16",
+        "projects": [project("r-1", "26.501", "Example Clinic")], "resolved": [],
+        "days": {"r-1": {"2026-11-16": {"h": 8, "w": ["w-1"]}}}, "source": "public_api"},
+        "failure": None}), encoding="utf-8")
+    raken_actuals.reset_for_tests()
+    assert hours_of(get(client)) == 8, "a version 1 read still shows"
+    assert hours_of(refresh(client)) == 16
+    assert queries(fake) and all("fromDate" in q for q in queries(fake)), "one full read"
+    n = len(fake.card_params)
+    later(monkeypatch, 60)
+    assert hours_of(refresh(client)) == 16
+    assert queries(fake, n) == changed_read(FIRST_SINCE, "2026-11-18T16:05:00Z")
+
+
+@pytest.mark.parametrize("days, full", [(30, False), (32, True)])
+def test_a_checkpoint_more_than_31_days_old_means_a_full_read(
+        days, full, client, google, fake, monkeypatch):
+    """Raken refuses a changed window over 31 days, so one is never sent: the read is full."""
+    google.events = [JOB]
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8))
+    refresh(client)
+    n = len(fake.card_params)
+    later(monkeypatch, days * 24 * 60)
+    # Only the checkpoint's age decides here, not the weekly full read (a full one just now).
+    store = raken_actuals.load()
+    store["result"]["full_at"] = raken_actuals._raken_time(raken_actuals.now_utc())
+    raken_actuals._save(store)
+    assert hours_of(refresh(client)) == 8
+    asked = queries(fake, n)
+    assert asked and all(("fromDate" in q) is full for q in asked)
+
+
+def test_a_span_whose_first_day_moved_earlier_reads_only_the_missing_earlier_dates(
+        client, google, fake, monkeypatch):
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.501", "Example Clinic"),
+                     project("r-2", "26.520", "Example Warehouse")]
+    fake.cards = [card("r-1", "2026-11-16", "w-1", 8), card("r-2", "2026-09-02", "w-3", 8),
+                  card("r-2", "2026-11-17", "w-3", 8)]
+    first = refresh(client)
+    assert first["raken"]["read_from"] == "2026-11-04", "two weeks back"
+    google.events = [JOB, mob("k", "26.520, Example Warehouse (2)", "2026-09-01", "2026-11-20")]
+    pc.cache_clear()
+    n = len(fake.card_params)
+    later(monkeypatch, 60)
+    body = refresh(client)
+    asked = queries(fake, n)
+    dated = [(q["fromDate"], q["toDate"]) for q in asked if "fromDate" in q]
+    assert dated[0][0] == "2026-09-01" and dated[-1][1] == "2026-11-03", "only the earlier dates"
+    assert [q for q in asked if "fromDate" not in q] == \
+        changed_read(FIRST_SINCE, "2026-11-18T16:05:00Z")
+    assert body["raken"]["read_from"] == "2026-09-01"
+    assert hours_of(body, "job:26.520") == 16 and hours_of(body) == 8
+
+
+@pytest.mark.parametrize("failing", ["changed", "deleted"])
+def test_a_failure_in_either_pass_leaves_the_checkpoint_and_the_kept_cards(
+        failing, client, google, fake, monkeypatch):
+    google.events = [JOB]
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8))
+    refresh(client)
+    kept = raken_actuals.load()["result"]
+    fake.cards.append(card("r-1", "2026-11-17", "w-1", 8))
+    fake.fail_kind = failing
+    later(monkeypatch, 60)
+    body = refresh(client)
+    assert body["raken"]["stale"] is True and hours_of(body) == 8
+    assert raken_actuals.load()["result"] == kept
+    fake.fail_kind = None
+    n = len(fake.card_params)
+    later(monkeypatch, 120)
+    body = refresh(client)
+    assert queries(fake, n) == changed_read(FIRST_SINCE, "2026-11-18T17:05:00Z"), \
+        "the next read starts from the checkpoint the failure left"
+    assert hours_of(body) == 16
+
+
+def test_a_card_moved_before_the_span_is_dropped(client, google, fake, monkeypatch):
+    google.events = [JOB]
+    moved = card("r-1", "2026-11-16", "w-1", 8)
+    clinic_with(fake, moved, card("r-1", "2026-11-17", "w-1", 8))
+    refresh(client)
+    fake.edit(moved, date="2026-10-01")
+    later(monkeypatch, 60)
+    assert hours_of(refresh(client)) == 8
+    assert moved["uuid"] not in raken_actuals.load()["result"]["cards"]
+
+
+def test_a_card_for_today_entered_before_the_full_read_counts_the_next_day(
+        client, google, fake, monkeypatch):
+    """Read through yesterday, a full read leaves today's cards out; a changed read keeps them for
+    the day they come into the span, when nobody may change them again."""
+    google.events = [JOB]
+    today_card = card("r-1", "2026-11-18", "w-1", 8, updatedAt="2026-11-18T13:00:00Z")
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-1", 8),
+                today_card)
+    assert hours_of(refresh(client)) == 16, "today is never counted"
+    later(monkeypatch, 60)
+    assert hours_of(refresh(client)) == 16
+    monkeypatch.setattr(pc, "today_central", lambda: TODAY + dt.timedelta(days=1))
+    pc.cache_clear()
+    n = len(fake.card_params)
+    later(monkeypatch, 24 * 60)
+    body = refresh(client)
+    assert queries(fake, n) == changed_read("2026-11-18T15:55:00Z", "2026-11-19T15:05:00Z")
+    assert hours_of(body) == 24
+
+
+def test_a_full_read_keeps_a_card_entered_ahead_for_the_day_it_comes_into_the_span(
+        client, google, fake, monkeypatch):
+    """A card dated after the span (a day still to come) that a changed read kept, the next full
+    read does not read: it reads only through yesterday, and its checkpoint starts the next changed
+    read at today's first moment, after the card was saved. So the full read carries it over."""
+    google.events = [JOB]
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-1", 8))
+    refresh(client)                                     # Wednesday: a full read
+    ahead = card("r-1", "2026-11-19", "w-1", 8, updatedAt="2026-11-18T15:30:00Z")
+    fake.cards.append(ahead)                            # Thursday's card, entered on Wednesday
+    later(monkeypatch, 60)
+    assert hours_of(refresh(client)) == 16              # a changed read keeps it for Thursday
+    for days, full in ((1, True), (2, False)):          # Thursday's full read, then Friday's
+        monkeypatch.setattr(pc, "today_central", lambda d=days: TODAY + dt.timedelta(days=d))
+        pc.cache_clear()
+        n = len(fake.card_params)
+        later(monkeypatch, days * 24 * 60)
+        if full:
+            body = plan_vs_actual.refresh_for_daily_run(full_read=True)
+        else:
+            body = refresh(client)
+        asked = queries(fake, n)
+        assert asked and all(("fromDate" in q) is full for q in asked)
+        assert ahead["uuid"] in raken_actuals.load()["result"]["cards"]
+    assert hours_of(body) == 24, "Thursday's card counts once Thursday is in the span"
+
+
+def on_day(monkeypatch, days):
+    """The calendar's today, `days` after Wednesday 2026-11-18."""
+    monkeypatch.setattr(pc, "today_central", lambda: TODAY + dt.timedelta(days=days))
+    pc.cache_clear()
+
+
+def test_an_edit_to_a_carried_card_before_the_full_read_is_read_by_the_next_changed_read(
+        client, google, fake, monkeypatch):
+    """A full read carries the cards entered ahead without reading them. Were its checkpoint
+    today's first moment, an edit made to one between the read before and that moment would be in
+    neither read, and the card would keep its old hours. So the next changed read starts where the
+    read before the full one ended."""
+    google.events = [JOB]
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-1", 8))
+    refresh(client)                                     # Wednesday 09:05: a full read
+    ahead = card("r-1", "2026-11-19", "w-1", 8, updatedAt="2026-11-18T15:30:00Z")
+    fake.cards.append(ahead)                            # Thursday's card, entered on Wednesday
+    later(monkeypatch, 60)
+    refresh(client)                                     # Wednesday 10:05: a changed read keeps it
+    fake.edit(ahead, totalHours=4, timeEntries=[{"hours": 4}])
+    ahead["updatedAt"] = "2026-11-18T20:00:00Z"         # Wednesday 2 PM: cut to 4 hours
+    on_day(monkeypatch, 1)
+    later(monkeypatch, 24 * 60)
+    plan_vs_actual.refresh_for_daily_run(full_read=True)   # Thursday: a full read through Wed
+    assert raken_actuals.load()["result"]["changed_through"] == "2026-11-18T16:05:00Z", \
+        "the checkpoint the changed read before it left, not Thursday's first moment"
+    on_day(monkeypatch, 2)
+    n = len(fake.card_params)
+    later(monkeypatch, 2 * 24 * 60)
+    body = refresh(client)                              # Friday
+    assert queries(fake, n) == changed_read("2026-11-18T15:55:00Z", "2026-11-20T15:05:00Z")
+    assert hours_of(body) == 20, "Thursday's card counts its edited 4 hours, not the old 8"
+
+
+def test_a_full_read_with_no_checkpoint_to_trust_drops_the_cards_ahead(
+        client, google, fake, monkeypatch):
+    """Past Raken's 31 days, nothing says which edits the cards entered ahead have missed, so a
+    full read does not carry them: each comes back when a full read reaches its day."""
+    google.events = [JOB]
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-1", 8))
+    refresh(client)
+    ahead = card("r-1", "2026-11-19", "w-1", 8, updatedAt="2026-11-18T15:30:00Z")
+    fake.cards.append(ahead)
+    later(monkeypatch, 60)
+    refresh(client)
+    assert ahead["uuid"] in raken_actuals.load()["result"]["cards"]
+    later(monkeypatch, 32 * 24 * 60)
+    assert hours_of(refresh(client)) == 16
+    kept = raken_actuals.load()["result"]
+    assert ahead["uuid"] not in kept["cards"]
+    assert kept["changed_through"] == "2026-11-18T06:00:00Z"
+
+
+@pytest.mark.parametrize("days, full", [(6, False), (7, True)])
+def test_a_week_after_the_last_full_read_any_read_is_full(
+        days, full, client, google, fake, monkeypatch):
+    """Sunday's 8 AM full read can be missed (a press already running, Raken failing, the server
+    down). So once the last full read is a week old, the next read is full, a press's too."""
+    google.events = [JOB]
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8))
+    refresh(client)
+    assert raken_actuals.load()["result"]["full_at"] == "2026-11-18T15:05:00Z"
+    later(monkeypatch, 60)
+    refresh(client)
+    assert raken_actuals.load()["result"]["full_at"] == "2026-11-18T15:05:00Z", \
+        "a changed read keeps when the last full read was"
+    n = len(fake.card_params)
+    later(monkeypatch, days * 24 * 60)
+    assert hours_of(refresh(client)) == 8
+    asked = queries(fake, n)
+    assert asked and all(("fromDate" in q) is full for q in asked)
+
+
+ADMIN_EMAIL = "admin@example.test"
+
+
+def sign_in_again():
+    """An admin connects Raken again, as Disconnect Raken's warning tells them to (#927): perhaps
+    as another Raken account."""
+    raken.finish_sign_in("made-up-code", raken.make_state(ADMIN_EMAIL), ADMIN_EMAIL)
+
+
+def test_after_a_new_sign_in_the_next_read_is_full_and_no_kept_name_is_reused(
+        client, google, fake, monkeypatch):
+    """The kept cards, checkpoint and names came from the last sign-in, which may have been another
+    Raken account: a changed read on top of them would mix two accounts' time cards."""
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.999", "Example Elsewhere")]
+    fake.unlisted = [project(U1, "26.501", "Example Clinic")]
+    fake.cards = [card(U1, "2026-11-16", "w-1", 8)]
+    refresh(client)
+    n = len(fake.card_params)
+    later(monkeypatch, 60)
+    refresh(client)
+    assert queries(fake, n) == changed_read(FIRST_SINCE, "2026-11-18T16:05:00Z")
+    assert fake.get_calls == [U1], "named once, then kept"
+    sign_in_again()
+    n = len(fake.card_params)
+    later(monkeypatch, 120)
+    body = refresh(client)
+    asked = queries(fake, n)
+    assert asked and all("fromDate" in q for q in asked), "a full read"
+    assert fake.get_calls == [U1, U1], "the last sign-in's name was not reused"
+    assert hours_of(body) == 8
+    n = len(fake.card_params)
+    later(monkeypatch, 180)
+    refresh(client)
+    assert all("fromDate" not in q for q in queries(fake, n)), "then changed reads again"
+
+
+def test_the_log_says_which_read_ran(client, google, fake, monkeypatch, caplog):
+    caplog.set_level("INFO", logger="treadwell.raken_actuals")
+    google.events = [JOB]
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8))
+    refresh(client)
+    assert "full refresh" in caplog.text
+    caplog.clear()
+    later(monkeypatch, 60)
+    refresh(client)
+    assert "changed refresh" in caplog.text and "full refresh" not in caplog.text

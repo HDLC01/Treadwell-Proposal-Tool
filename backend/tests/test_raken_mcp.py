@@ -42,7 +42,7 @@ import raken_actuals
 import raken_mcp
 import supabase_client
 from test_plan_vs_actual import CAL_ID, TODAY, FakeDrafts, FakeGoogle, mob
-from test_raken_actuals import FakeRaken, card, project
+from test_raken_actuals import FakeRaken, card, project, time_card_hits
 
 KEY = Fernet.generate_key().decode()
 REDIRECT = "https://tool.example.test/api/raken/callback"
@@ -71,6 +71,7 @@ class FakeMcp:
         self.tool_calls = []            # (tool name, arguments) of every tools/call
         self.projects = []
         self.cards = []
+        self.deleted = []               # cards deleted in Raken: only deletedFrom/deletedTo has them
         self.page_size = 100
         self.sse = False                # answer tools/call as an SSE stream
         self.http_429 = 0               # answer this many tools/call with HTTP 429
@@ -261,11 +262,10 @@ class FakeMcp:
         if name == "list_projects":
             return self._answer(msg["id"], self._page(self.projects, args))
         if name == "list_time_cards":
-            a, b = args["fromDate"], args["toDate"]
-            if (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days > 31 or a > b:
+            hits = time_card_hits(self.cards, self.deleted, args)
+            if hits is None:
                 return self._answer(msg["id"], {"isError": True, "content": [
                     {"type": "text", "text": "made-up range refusal"}]})
-            hits = [c for c in self.cards if a <= c["date"] <= b]
             return self._answer(msg["id"], self._page(hits, args))
         return self._answer(msg["id"], {"isError": True,
                                         "content": [{"type": "text", "text": "made-up: done"}]})
@@ -285,7 +285,9 @@ class FakeMcp:
     def card_windows(self):
         out = []
         for name, args in self.tool_calls:
-            if name == "list_time_cards" and (args["fromDate"], args["toDate"]) not in out:
+            if name != "list_time_cards" or "fromDate" not in args:
+                continue
+            if (args["fromDate"], args["toDate"]) not in out:
                 out.append((args["fromDate"], args["toDate"]))
         return out
 
@@ -770,6 +772,56 @@ def test_a_rate_limit_mid_read_keeps_the_last_good_numbers_and_says_so(client, g
     assert body["raken"]["message"] == raken.RATE_LIMITED_MESSAGE
 
 
+def test_a_later_refresh_asks_the_mcp_for_changed_and_deleted_cards_with_the_same_arguments(
+        client, google, mcp):
+    """#929: after a full read, the MCP's list_time_cards is asked what the Public API would be:
+    changedSince/changedUntil, then deletedFrom/deletedTo, no fromDate/toDate."""
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    gone = card("r-1", "2026-11-17", "w-2", 8)
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8), gone]
+    connect(client, mcp)
+    assert by_key(refresh(client))["job:26.501"]["raken"]["actual_hours"] == 16
+    mcp.cards.remove(gone)
+    gone["deletedAt"] = None
+    mcp.deleted.append(gone)
+    mcp.cards.append(card("r-1", "2026-11-17", "w-1", 6))
+    n = len(mcp.tool_calls)
+    body = later_refresh(client, 60)
+    asked = [{k: v for k, v in a.items() if k not in ("limit", "offset")}
+             for name, a in mcp.tool_calls[n:] if name == "list_time_cards"]
+    window = ("2026-11-18T05:50:00Z", "2026-11-18T16:05:00Z")
+    assert asked == [dict(zip(("changedSince", "changedUntil"), window)),
+                     dict(zip(("deletedFrom", "deletedTo"), window))]
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 14
+    assert body["raken"]["source"] == "mcp"
+
+
+def time_card_args(mcp, start):
+    return [{k: v for k, v in a.items() if k not in ("limit", "offset")}
+            for name, a in mcp.tool_calls[start:] if name == "list_time_cards"]
+
+
+def test_after_connecting_the_mcp_again_the_next_read_is_full(client, google, mcp):
+    """#929: the kept cards came from the last MCP sign-in, which may have been another Raken
+    account; the read after a new one starts again with every date."""
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    connect(client, mcp)
+    refresh(client)
+    n = len(mcp.tool_calls)
+    later_refresh(client, 60)
+    assert time_card_args(mcp, n) and all("fromDate" not in a for a in time_card_args(mcp, n))
+    assert raken_mcp.signin_id(), "the MCP sign-in's id, read from its file"
+    connect(client, mcp)
+    n = len(mcp.tool_calls)
+    body = later_refresh(client, 120)
+    asked = time_card_args(mcp, n)
+    assert asked and all("fromDate" in a for a in asked), "a full read"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+
+
 def test_a_used_up_daily_allowance_stops_the_refresh_and_says_try_tomorrow(client, google, mcp):
     google.events = [JOB]
     mcp.projects = [project("r-1", "26.501", "Example Clinic")]
@@ -905,6 +957,33 @@ def test_the_mcp_is_used_when_the_public_api_cannot_be_reached(client, google, m
     connect(client, mcp)
     body = refresh(client)
     assert body["raken"]["source"] == "mcp"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+
+
+def test_a_read_through_the_other_source_starts_again_with_a_full_read(
+        client, google, mcp, public):
+    """#929: the MCP is its own sign-in, perhaps another Raken account, so the cards the Public API
+    read are never topped up through the MCP with a changed read, nor the other way round."""
+    google.events = [JOB]
+    public.projects = [project("r-1", "26.501", "Example Clinic")]
+    public.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    mcp.projects = list(public.projects)
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-1", 8)]
+    connect(client, mcp)
+    assert refresh(client)["raken"]["source"] == "public_api"
+    public.down = True                                  # the Public API cannot be reached
+    n = len(mcp.tool_calls)
+    body = later_refresh(client, 60)
+    assert body["raken"]["source"] == "mcp"
+    asked = time_card_args(mcp, n)
+    assert asked and all("fromDate" in a for a in asked), "a full read through the MCP"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 16
+    public.down = False                                 # and back to the Public API
+    n = len(public.card_params)
+    body = later_refresh(client, 120)
+    assert body["raken"]["source"] == "public_api"
+    asked = public.card_params[n:]
+    assert asked and all("fromDate" in q for q in asked), "a full read through the Public API"
     assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
 
 
