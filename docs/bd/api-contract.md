@@ -2303,6 +2303,25 @@ checks are the preview's above. The history's `email_drafted` event carries the 
 { "ok": true, "draft": { "id": "r-5571290431958061543", "interaction_id": null, "contact_id": 25, "from": "avery.quill@example.com", "to": "priya@cedarcreek.example.com", "subject": "Checking in on the shop floor", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f1" }, "event": { "action": "email_drafted", "at": "2026-11-04T10:45:00-06:00", "by": { "id": 1, "name": "Avery Quill" } } }
 ```
 
+#### `POST /api/bd/contacts/{id}/gmail-compose` (salesperson)
+
+The envelope (the contact page's header and Details email, the Contacts list's email) for a person whose
+Gmail is connected (Hanz, 2026-12-09: the full-page Gmail window "is not in my gmail"). Saves a BLANK
+draft in their Gmail drafts: To the contact, From the connected address, no subject, nothing written, only
+their Gmail signature. The answer's `gmail_url` opens it in their normal Gmail, the way the AI draft's Open
+in Gmail does. Never sent. The person writes this email themselves, so it writes NO history line (no
+`email_drafted` event, no interaction): the page's own "Did you send something?" is how it gets logged.
+An archived contact is allowed (the envelope shows there too). No body is read.
+
+409 `{"gmail": ...}` when Gmail is not set up, not connected or the connection ended (the save's words);
+503 when Gmail isn't answering; 404 `"That contact does not exist."`; 400 `{"to": ...}` when the contact
+has no email or one that doesn't look right. The page opens the full-page Gmail window
+(`https://mail.google.com/mail/?view=cm&fs=1&to=...`) on any failure, so the person always gets one.
+
+```json
+{ "ok": true, "draft": { "id": "r-5571290431958061544", "contact_id": 21, "from": "avery.quill@example.com", "to": "dana.whitlow@prairieridge.example.com", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f2" } }
+```
+
 ### Deciding a suggested next step (#848)
 
 A pending Recommendation (the call summary's step under a person's step, or the usual rule's after a

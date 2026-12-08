@@ -266,6 +266,37 @@ def test_a_menu_href_is_a_site_path_mailto_or_tel(href, want):
     assert one("safeHref", href) == want
 
 
+# The envelope opens a Gmail new-email window (Hanz, 2026-12-09: "we all use google workspace"),
+# addressed to the person and signed in as the CRM user's own account. Anything after a "?" in a stored
+# email is dropped, and a value that is not an address gives no link at all.
+@pytest.mark.parametrize("email,me,want", [
+    ("dana@prairie.example.com", "avery@wetreadwell.com",
+     "https://mail.google.com/mail/?view=cm&fs=1&to=dana%40prairie.example.com&authuser=avery%40wetreadwell.com"),
+    ("dana@prairie.example.com", None, "https://mail.google.com/mail/?view=cm&fs=1&to=dana%40prairie.example.com"),
+    (" dana@prairie.example.com?bcc=x@y.example&body=Hi", "",
+     "https://mail.google.com/mail/?view=cm&fs=1&to=dana%40prairie.example.com"),
+    ("a+b&c@x.example", "not an address", "https://mail.google.com/mail/?view=cm&fs=1&to=a%2Bb%26c%40x.example"),
+    ("", "avery@wetreadwell.com", ""), (None, None, ""), ("no-at-sign", None, ""), ("@x.example", None, ""),
+    ("dana smith@x.example", None, ""), ("dana@x.example\nBcc: z@y", None, ""), ('d"<x>@x.example', None, ""),
+])
+def test_an_email_link_opens_gmail_addressed_to_the_person(email, me, want):
+    assert one("gmailComposeHref", email, me) == want
+
+
+# With Gmail connected the envelope opens the blank draft's "Open in Gmail" address the server answered
+# (Hanz, 2026-12-09). Only a page of Gmail itself is followed; anything else sends the new tab to the
+# envelope's own full-page window instead.
+@pytest.mark.parametrize("url,want", [
+    ("https://mail.google.com/mail/?authuser=avery@wetreadwell.com#drafts?compose=18c2f3a9b7d4e1f0",
+     "https://mail.google.com/mail/?authuser=avery@wetreadwell.com#drafts?compose=18c2f3a9b7d4e1f0"),
+    ("https://evil.example.com/mail/", ""), ("http://mail.google.com/mail/", ""),
+    ("https://mail.google.com.evil.example/mail/", ""), ("javascript:alert(1)", ""),
+    ("https://mail.google.com/mail/?x=1\nInjected", ""), ("https://mail.google.com/mail/ x", ""), ("", ""), (None, ""),
+])
+def test_only_a_gmail_address_is_opened_for_a_blank_draft(url, want):
+    assert one("gmail.draftUrl", url) == want
+
+
 # ── what the BD pages share (#808: one copy instead of one in each page script) ─────────────────
 def test_err_text_names_the_first_field_else_the_message():
     assert call(("errText", [{"fields": {"phone": "Use a phone number.", "email": "Use an email."},

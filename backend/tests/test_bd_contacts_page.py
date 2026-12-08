@@ -173,13 +173,15 @@ ACCOUNTS = ["GET /api/bd/contacts/accounts?category=bd&limit=500&offset=0",
 TIDY = ["GET /api/bd/admin/imports?limit=1", "GET /api/bd/admin/unmatched-calls"]
 # No role asks GET /api/bd/contacts/accounts/duplicates: nothing on the page shows the pairs (2026-12-02).
 # Whoever may place a call (can.send) also reads the Call recorder's state, for a row's Call (#846).
-RECORDER = ["GET /api/bd/me/recorder"]
+# They also read whether their Gmail is connected, so an email's click can open a blank draft in it
+# (Hanz, 2026-12-09).
+CAN_SEND = ["GET /api/bd/me/recorder", "GET /api/bd/gmail"]
 ASKED = {
-    "salesperson": sorted(ACCOUNTS + RECORDER),
+    "salesperson": sorted(ACCOUNTS + CAN_SEND),
     "assistant": sorted(ACCOUNTS + TIDY),
     "manager": ACCOUNTS,
-    "admin": sorted(ACCOUNTS + TIDY + RECORDER),
-    "super_admin": sorted(ACCOUNTS + TIDY + RECORDER),
+    "admin": sorted(ACCOUNTS + TIDY + CAN_SEND),
+    "super_admin": sorted(ACCOUNTS + TIDY + CAN_SEND),
 }
 # (Import, Add contact, To tidy, the "..." menu): by hand from BD's role checks and Q5.
 CONTROLS = {
@@ -285,7 +287,9 @@ def test_a_company_link_opens_that_account_with_its_people(tmp_path):
     # name, title, phone, email, status (Q19): Lena is a key account. "Needs confirming" is not
     # shown on the Contacts list (Hanz, 2026-12-02); confirming stays on the contact page.
     assert "Purchasing" in html and 'href="tel:+19135550109"' in html and "913-555-0109" in html
-    assert 'href="mailto:ines.varga@bluestem.example.com"' in html
+    assert re.search(
+        r'href="https://mail\.google\.com/mail/\?view=cm&(amp;)?fs=1&(amp;)?to=ines\.varga%40bluestem\.example\.com[^"]*" target="_blank"', html), (
+        "the envelope opens a Gmail new-email window in a new tab, not a mailto: link")
     assert "Key account" in html
     assert "Needs confirming" not in html and "to confirm" not in html
     assert 'href="/bd/add.html?company=16"' in html, "Add someone here, for whoever may add"
