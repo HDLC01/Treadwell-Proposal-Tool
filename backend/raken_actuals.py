@@ -35,8 +35,9 @@ day's call budget (raken.check_budget), whose BUDGET_MESSAGE the page shows like
     (#929, read_cards): changedSince (the kept checkpoint less ten minutes) and changedUntil (now,
     UTC), then deletedFrom/deletedTo over the same window, and merges the answers into the kept
     cards by uuid. A full read still happens with no kept cards (a version 1 file), a window over
-    Raken's 31 days, and on the Sunday 8 AM run; a span that starts earlier than the kept read
-    reads only the earlier dates in pieces, then what changed.
+    Raken's 31 days, and on the Sunday 8 AM run, and carries over the kept cards dated after the
+    span (entered ahead); a span that starts earlier than the kept read reads only the earlier
+    dates in pieces, then what changed.
   * GET /projects/{uuid}, once for each project uuid the time cards name that the /projects
     listing left out (name_unlisted). Raken's listing leaves out some ACTIVE projects that this
     answers (seen live 2026-12-04), and its `query` search finds none of them either; unnamed, their
@@ -418,13 +419,25 @@ def _kept_record(v: Any) -> bool:
             and not isinstance(v[3], bool) and math.isfinite(v[3]))
 
 
+def _cards_ahead(old: Any, last: _dt.date) -> Dict[str, List[Any]]:
+    """The kept cards dated after `last` (today or later, entered ahead), which a full read
+    carries over. It reads dates through `last` only, and its checkpoint starts the next changed
+    read at today's first moment, so a card entered ahead before then is in neither read: dropped,
+    it would stay missing until a later full read covered its day, up to a week."""
+    if not isinstance(old, dict):
+        return {}
+    hi = last.isoformat()
+    return {k: v for k, v in old.items() if _kept_record(v) and v[1] > hi}
+
+
 def read_cards(kept: Dict[str, Any], first: _dt.date, last: _dt.date, stop_at_calls: int,
                source: str, full_read: bool = False) -> Tuple[Dict[str, List[Any]], str, str, int]:
     """(the cards for the span, the new checkpoint as Raken writes a time, which read ran, how many
     date pieces it read). `kept` is the last good read; nothing in it is changed, so a read that
     raises leaves it as it was.
-    Cards dated before `first` are dropped; those after `last` (today's) are kept for the day they
-    come into the span, since a changed read will not return them again unless they change."""
+    Cards dated before `first` are dropped; those after `last` (today's or later) are kept for the
+    day they come into the span, since a changed read will not return them again unless they
+    change. A full read keeps them too (_cards_ahead)."""
     now = now_utc().replace(microsecond=0)
     old = kept.get("cards")
     since = _from_raken_time(kept.get("changed_through"))
@@ -436,7 +449,8 @@ def read_cards(kept: Dict[str, Any], first: _dt.date, last: _dt.date, stop_at_ca
         since -= CHANGED_OVERLAP
     if (full_read or not isinstance(old, dict) or since is None or kept_from is None
             or not _dt.timedelta(0) <= now - since <= CHANGED_MAX):
-        cards = read_time_cards(first, last, stop_at_calls, source)
+        # What the full read returns wins over a carried card of the same uuid: it is newer.
+        cards = {**_cards_ahead(old, last), **read_time_cards(first, last, stop_at_calls, source)}
         return (cards, _raken_time(_full_read_checkpoint(last, now)), READ_FULL,
                 len(pieces(first, last)))
     cards = {k: v for k, v in old.items() if _kept_record(v)}

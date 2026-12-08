@@ -1454,6 +1454,33 @@ def test_a_card_for_today_entered_before_the_full_read_counts_the_next_day(
     assert hours_of(body) == 24
 
 
+def test_a_full_read_keeps_a_card_entered_ahead_for_the_day_it_comes_into_the_span(
+        client, google, fake, monkeypatch):
+    """A card dated after the span (a day still to come) that a changed read kept, the next full
+    read does not read: it reads only through yesterday, and its checkpoint starts the next changed
+    read at today's first moment, after the card was saved. So the full read carries it over."""
+    google.events = [JOB]
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-1", 8))
+    refresh(client)                                     # Wednesday: a full read
+    ahead = card("r-1", "2026-11-19", "w-1", 8, updatedAt="2026-11-18T15:30:00Z")
+    fake.cards.append(ahead)                            # Thursday's card, entered on Wednesday
+    later(monkeypatch, 60)
+    assert hours_of(refresh(client)) == 16              # a changed read keeps it for Thursday
+    for days, full in ((1, True), (2, False)):          # Thursday's full read, then Friday's
+        monkeypatch.setattr(pc, "today_central", lambda d=days: TODAY + dt.timedelta(days=d))
+        pc.cache_clear()
+        n = len(fake.card_params)
+        later(monkeypatch, days * 24 * 60)
+        if full:
+            body = plan_vs_actual.refresh_for_daily_run(full_read=True)
+        else:
+            body = refresh(client)
+        asked = queries(fake, n)
+        assert asked and all(("fromDate" in q) is full for q in asked)
+        assert ahead["uuid"] in raken_actuals.load()["result"]["cards"]
+    assert hours_of(body) == 24, "Thursday's card counts once Thursday is in the span"
+
+
 def test_the_log_says_which_read_ran(client, google, fake, monkeypatch, caplog):
     caplog.set_level("INFO", logger="treadwell.raken_actuals")
     google.events = [JOB]
