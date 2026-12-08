@@ -797,6 +797,31 @@ def test_a_later_refresh_asks_the_mcp_for_changed_and_deleted_cards_with_the_sam
     assert body["raken"]["source"] == "mcp"
 
 
+def time_card_args(mcp, start):
+    return [{k: v for k, v in a.items() if k not in ("limit", "offset")}
+            for name, a in mcp.tool_calls[start:] if name == "list_time_cards"]
+
+
+def test_after_connecting_the_mcp_again_the_next_read_is_full(client, google, mcp):
+    """#929: the kept cards came from the last MCP sign-in, which may have been another Raken
+    account; the read after a new one starts again with every date."""
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    connect(client, mcp)
+    refresh(client)
+    n = len(mcp.tool_calls)
+    later_refresh(client, 60)
+    assert time_card_args(mcp, n) and all("fromDate" not in a for a in time_card_args(mcp, n))
+    assert raken_mcp.signin_id(), "the MCP sign-in's id, read from its file"
+    connect(client, mcp)
+    n = len(mcp.tool_calls)
+    body = later_refresh(client, 120)
+    asked = time_card_args(mcp, n)
+    assert asked and all("fromDate" in a for a in asked), "a full read"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+
+
 def test_a_used_up_daily_allowance_stops_the_refresh_and_says_try_tomorrow(client, google, mcp):
     google.events = [JOB]
     mcp.projects = [project("r-1", "26.501", "Example Clinic")]
@@ -932,6 +957,33 @@ def test_the_mcp_is_used_when_the_public_api_cannot_be_reached(client, google, m
     connect(client, mcp)
     body = refresh(client)
     assert body["raken"]["source"] == "mcp"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+
+
+def test_a_read_through_the_other_source_starts_again_with_a_full_read(
+        client, google, mcp, public):
+    """#929: the MCP is its own sign-in, perhaps another Raken account, so the cards the Public API
+    read are never topped up through the MCP with a changed read, nor the other way round."""
+    google.events = [JOB]
+    public.projects = [project("r-1", "26.501", "Example Clinic")]
+    public.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    mcp.projects = list(public.projects)
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-1", 8)]
+    connect(client, mcp)
+    assert refresh(client)["raken"]["source"] == "public_api"
+    public.down = True                                  # the Public API cannot be reached
+    n = len(mcp.tool_calls)
+    body = later_refresh(client, 60)
+    assert body["raken"]["source"] == "mcp"
+    asked = time_card_args(mcp, n)
+    assert asked and all("fromDate" in a for a in asked), "a full read through the MCP"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 16
+    public.down = False                                 # and back to the Public API
+    n = len(public.card_params)
+    body = later_refresh(client, 120)
+    assert body["raken"]["source"] == "public_api"
+    asked = public.card_params[n:]
+    assert asked and all("fromDate" in q for q in asked), "a full read through the Public API"
     assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
 
 

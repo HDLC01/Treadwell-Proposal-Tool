@@ -28,7 +28,9 @@ polls until it is done, exactly as for two presses.
 
 SUNDAY'S RUN IS A FULL READ (#929). The other mornings read only the time cards changed since the
 last read; once a week, every date of the span is read again, so anything a changed read missed
-heals itself. A "Refresh now" never asks for a full read.
+heals itself. A "Refresh now" never asks for a full read, but a good one minutes before does not
+hold Sunday's back; and when Sunday's is missed (a press running, Raken failing), the first read
+once the last full one is a week old is full by itself (raken_actuals.read_cards).
 
 ONE PROCESS. The Dockerfile runs uvicorn with `--workers 1`: one process, one refresh lock, one
 thread. The stamp file is not a cross-process lock; with a second worker process both could run at

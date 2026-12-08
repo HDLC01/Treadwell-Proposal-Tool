@@ -473,6 +473,26 @@ def test_after_a_disconnect_connecting_again_works(client, fake, as_admin):
     assert client.get("/api/raken/status").json()["state"] == "connected"
 
 
+def test_each_sign_in_has_its_own_id_which_every_renewal_keeps(client, fake, as_admin):
+    """raken_actuals keys its kept time cards to the sign-in that read them (#929), so a new
+    Connect Raken (perhaps another account) starts with a full read. The refresh token rotates on
+    renewal, so it cannot tell one sign-in from the next; the id can, without asking Raken."""
+    assert raken.signin_id() is None, "nothing stored, no id"
+    fake.code_expires_in = 0
+    fake.refresh_expires_in = 0          # every call needs a renewal
+    connect(client)
+    first = raken.signin_id()
+    assert first
+    for _ in range(2):
+        assert client.get("/api/raken/status").json()["state"] == "connected"
+    assert len(fake.refresh_sent) == 2 and raken.signin_id() == first, "renewals keep the id"
+    assert disconnect(client).status_code == 200
+    assert raken.signin_id() is None
+    fake.codes.add("made-up-code-2")
+    assert connect(client, code="made-up-code-2").status_code == 200
+    assert raken.signin_id() not in (None, first), "a new sign-in, a new id"
+
+
 def test_a_mismatched_state_is_refused_and_nothing_is_stored(client, fake, as_admin):
     _url, q = start(client)
     state = q["state"]

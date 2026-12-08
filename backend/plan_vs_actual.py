@@ -852,9 +852,10 @@ def _refresh_locked(wait_for_dropbox: bool = False, full_read: bool = False) -> 
         connected, projects, meta = _calendar_side(today, hours)
         try:
             # The daily run (`wait_for_dropbox`) is held by a good read only, never by a press
-            # that failed just before it (#928); a press is held after either.
-            if raken_actuals.can_refresh() and not raken_actuals.fresh(
-                    after_failure=not wait_for_dropbox):
+            # that failed just before it (#928); a press is held after either. Sunday's full read
+            # is held by neither (#929): a changed read minutes before it is no stand-in for it.
+            if raken_actuals.can_refresh() and (full_read or not raken_actuals.fresh(
+                    after_failure=not wait_for_dropbox)):
                 # No rows because the calendar could not be read: read at least as far back as
                 # last time, so the numbers on screen never shrink during an outage.
                 calendar_failed = not connected or (not projects and bool(meta.get("error")))

@@ -199,6 +199,13 @@ def signin_state() -> str:
     return _stored_refresh_token()[0]
 
 
+def signin_id() -> Optional[str]:
+    """The stored sign-in's id (finish_sign_in's, kept through every renewal), or None. Read from
+    the file, never a call to Raken: raken_actuals keys its kept time cards to it (#929)."""
+    sid = _read_file().get("signin_id")
+    return sid if isinstance(sid, str) and sid else None
+
+
 def status() -> Dict[str, Any]:
     """The MCP sign-in for the Connect Raken control, from the file alone: never a call to Raken
     (the daily allowance is the company's). Who connected it and when, in Central, and which Raken

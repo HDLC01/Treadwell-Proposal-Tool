@@ -205,6 +205,50 @@ def test_the_sunday_morning_run_is_a_full_read_and_no_other_run_is(
     assert asked(lambda: refresh(client)) == "changed", "a Sunday press"
 
 
+def kind_of_read(fake, run):
+    """"full", "changed" or "none": which read `run` made of Raken's time cards."""
+    n = len(fake.card_params)
+    run()
+    new = fake.card_params[n:]
+    if not new:
+        return "none"
+    if all("fromDate" in q for q in new):
+        return "full"
+    return "changed" if all("fromDate" not in q for q in new) else "mixed"
+
+
+def test_a_good_press_just_before_the_sunday_run_never_skips_its_full_read(
+        client, google, fake, monkeypatch):
+    """#929: a good read holds the 8 AM run for the cooldown, but Sunday's is the week's full read,
+    and a changed read five minutes before it is no stand-in for one."""
+    google.events = [JOB]
+    linked(fake)
+    refresh(client)                                     # Wednesday, the first read: a full one
+    raken_clock(monkeypatch, at(2026, 11, 22, 13, 55))  # Sunday 7:55 AM Central
+    assert kind_of_read(fake, lambda: refresh(client)) == "changed"
+    raken_clock(monkeypatch, at(2026, 11, 22, 14, 0))
+    assert kind_of_read(fake, lambda: worker.run_once(at(2026, 11, 22, 14, 0))) == "full"
+
+
+def test_a_sunday_full_read_that_fails_is_made_up_by_the_next_mornings_run(
+        client, google, fake, monkeypatch):
+    """#929: a failed Sunday read must not leave the changed reads unhealed for another week: once
+    the last full read is a week old, the next read is full, Monday's 8 AM run included."""
+    google.events = [JOB]
+    linked(fake)
+    raken_clock(monkeypatch, at(2026, 11, 15, 14, 0))   # last Sunday's run: a full read
+    assert kind_of_read(fake, lambda: worker.run_once(at(2026, 11, 15, 14, 0))) == "full"
+    raken_clock(monkeypatch, at(2026, 11, 21, 14, 0))
+    assert kind_of_read(fake, lambda: worker.run_once(at(2026, 11, 21, 14, 0))) == "changed"
+    fake.down = True                                    # this Sunday's run fails
+    raken_clock(monkeypatch, at(2026, 11, 22, 14, 0))
+    worker.run_once(at(2026, 11, 22, 14, 0))
+    fake.down = False
+    raken_clock(monkeypatch, at(2026, 11, 23, 14, 0))   # Monday 8 AM
+    assert kind_of_read(fake, lambda: worker.run_once(at(2026, 11, 23, 14, 0))) == "full"
+    assert by_key(get(client))["job:26.501"]["raken"]["actual_hours"] == 16
+
+
 # ── outages ───────────────────────────────────────────────────────────────────
 def limited(fake, monkeypatch, body):
     """Every Raken data call answers 429 with `body` from now on (the sign-in still works)."""

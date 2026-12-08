@@ -123,7 +123,10 @@ class FakeRaken:
             form = dict(urllib.parse.parse_qsl(request.content.decode()))
             sent = form.get("refresh_token")
             with self.lock:
-                if form.get("grant_type") != "refresh_token" or sent not in self.valid_refresh:
+                # A new sign-in (sign_in_again) hands over a code; any code is taken.
+                new_sign_in = form.get("grant_type") == "authorization_code" and form.get("code")
+                if not new_sign_in and (form.get("grant_type") != "refresh_token"
+                                        or sent not in self.valid_refresh):
                     return httpx.Response(400, json={"error": "invalid_grant"})
                 self.valid_refresh.discard(sent)
                 self.n += 1
@@ -1215,6 +1218,8 @@ def test_a_used_up_budget_still_keeps_the_names_already_kept(client, google, fak
     assert _linked(body) and by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
     assert {x["uuid"]: x["name"] for x in body["raken_only"]} == {U1: None}
     later(monkeypatch, 7 * 24 * 60)                       # U2's name is a week old: due again
+    # A week since the last full read, this read is full (#929): the projects and one date piece.
+    monkeypatch.setattr(raken_actuals, "CALL_CAP", 2)
     body = refresh(client)
     assert fake.get_calls == [U2], "still no room to ask"
     assert _linked(body), "a week-old name stands while there is no room to ask for it"
@@ -1373,6 +1378,10 @@ def test_a_checkpoint_more_than_31_days_old_means_a_full_read(
     refresh(client)
     n = len(fake.card_params)
     later(monkeypatch, days * 24 * 60)
+    # Only the checkpoint's age decides here, not the weekly full read (a full one just now).
+    store = raken_actuals.load()
+    store["result"]["full_at"] = raken_actuals._raken_time(raken_actuals.now_utc())
+    raken_actuals._save(store)
     assert hours_of(refresh(client)) == 8
     asked = queries(fake, n)
     assert asked and all(("fromDate" in q) is full for q in asked)
@@ -1479,6 +1488,116 @@ def test_a_full_read_keeps_a_card_entered_ahead_for_the_day_it_comes_into_the_sp
         assert asked and all(("fromDate" in q) is full for q in asked)
         assert ahead["uuid"] in raken_actuals.load()["result"]["cards"]
     assert hours_of(body) == 24, "Thursday's card counts once Thursday is in the span"
+
+
+def on_day(monkeypatch, days):
+    """The calendar's today, `days` after Wednesday 2026-11-18."""
+    monkeypatch.setattr(pc, "today_central", lambda: TODAY + dt.timedelta(days=days))
+    pc.cache_clear()
+
+
+def test_an_edit_to_a_carried_card_before_the_full_read_is_read_by_the_next_changed_read(
+        client, google, fake, monkeypatch):
+    """A full read carries the cards entered ahead without reading them. Were its checkpoint
+    today's first moment, an edit made to one between the read before and that moment would be in
+    neither read, and the card would keep its old hours. So the next changed read starts where the
+    read before the full one ended."""
+    google.events = [JOB]
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-1", 8))
+    refresh(client)                                     # Wednesday 09:05: a full read
+    ahead = card("r-1", "2026-11-19", "w-1", 8, updatedAt="2026-11-18T15:30:00Z")
+    fake.cards.append(ahead)                            # Thursday's card, entered on Wednesday
+    later(monkeypatch, 60)
+    refresh(client)                                     # Wednesday 10:05: a changed read keeps it
+    fake.edit(ahead, totalHours=4, timeEntries=[{"hours": 4}])
+    ahead["updatedAt"] = "2026-11-18T20:00:00Z"         # Wednesday 2 PM: cut to 4 hours
+    on_day(monkeypatch, 1)
+    later(monkeypatch, 24 * 60)
+    plan_vs_actual.refresh_for_daily_run(full_read=True)   # Thursday: a full read through Wed
+    assert raken_actuals.load()["result"]["changed_through"] == "2026-11-18T16:05:00Z", \
+        "the checkpoint the changed read before it left, not Thursday's first moment"
+    on_day(monkeypatch, 2)
+    n = len(fake.card_params)
+    later(monkeypatch, 2 * 24 * 60)
+    body = refresh(client)                              # Friday
+    assert queries(fake, n) == changed_read("2026-11-18T15:55:00Z", "2026-11-20T15:05:00Z")
+    assert hours_of(body) == 20, "Thursday's card counts its edited 4 hours, not the old 8"
+
+
+def test_a_full_read_with_no_checkpoint_to_trust_drops_the_cards_ahead(
+        client, google, fake, monkeypatch):
+    """Past Raken's 31 days, nothing says which edits the cards entered ahead have missed, so a
+    full read does not carry them: each comes back when a full read reaches its day."""
+    google.events = [JOB]
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-1", 8))
+    refresh(client)
+    ahead = card("r-1", "2026-11-19", "w-1", 8, updatedAt="2026-11-18T15:30:00Z")
+    fake.cards.append(ahead)
+    later(monkeypatch, 60)
+    refresh(client)
+    assert ahead["uuid"] in raken_actuals.load()["result"]["cards"]
+    later(monkeypatch, 32 * 24 * 60)
+    assert hours_of(refresh(client)) == 16
+    kept = raken_actuals.load()["result"]
+    assert ahead["uuid"] not in kept["cards"]
+    assert kept["changed_through"] == "2026-11-18T06:00:00Z"
+
+
+@pytest.mark.parametrize("days, full", [(6, False), (7, True)])
+def test_a_week_after_the_last_full_read_any_read_is_full(
+        days, full, client, google, fake, monkeypatch):
+    """Sunday's 8 AM full read can be missed (a press already running, Raken failing, the server
+    down). So once the last full read is a week old, the next read is full, a press's too."""
+    google.events = [JOB]
+    clinic_with(fake, card("r-1", "2026-11-16", "w-1", 8))
+    refresh(client)
+    assert raken_actuals.load()["result"]["full_at"] == "2026-11-18T15:05:00Z"
+    later(monkeypatch, 60)
+    refresh(client)
+    assert raken_actuals.load()["result"]["full_at"] == "2026-11-18T15:05:00Z", \
+        "a changed read keeps when the last full read was"
+    n = len(fake.card_params)
+    later(monkeypatch, days * 24 * 60)
+    assert hours_of(refresh(client)) == 8
+    asked = queries(fake, n)
+    assert asked and all(("fromDate" in q) is full for q in asked)
+
+
+ADMIN_EMAIL = "admin@example.test"
+
+
+def sign_in_again():
+    """An admin connects Raken again, as Disconnect Raken's warning tells them to (#927): perhaps
+    as another Raken account."""
+    raken.finish_sign_in("made-up-code", raken.make_state(ADMIN_EMAIL), ADMIN_EMAIL)
+
+
+def test_after_a_new_sign_in_the_next_read_is_full_and_no_kept_name_is_reused(
+        client, google, fake, monkeypatch):
+    """The kept cards, checkpoint and names came from the last sign-in, which may have been another
+    Raken account: a changed read on top of them would mix two accounts' time cards."""
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.999", "Example Elsewhere")]
+    fake.unlisted = [project(U1, "26.501", "Example Clinic")]
+    fake.cards = [card(U1, "2026-11-16", "w-1", 8)]
+    refresh(client)
+    n = len(fake.card_params)
+    later(monkeypatch, 60)
+    refresh(client)
+    assert queries(fake, n) == changed_read(FIRST_SINCE, "2026-11-18T16:05:00Z")
+    assert fake.get_calls == [U1], "named once, then kept"
+    sign_in_again()
+    n = len(fake.card_params)
+    later(monkeypatch, 120)
+    body = refresh(client)
+    asked = queries(fake, n)
+    assert asked and all("fromDate" in q for q in asked), "a full read"
+    assert fake.get_calls == [U1, U1], "the last sign-in's name was not reused"
+    assert hours_of(body) == 8
+    n = len(fake.card_params)
+    later(monkeypatch, 180)
+    refresh(client)
+    assert all("fromDate" not in q for q in queries(fake, n)), "then changed reads again"
 
 
 def test_the_log_says_which_read_ran(client, google, fake, monkeypatch, caplog):
