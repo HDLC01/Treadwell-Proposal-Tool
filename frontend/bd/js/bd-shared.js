@@ -765,6 +765,8 @@
    *  opts: {onClose(reason), initialFocus (an element or a selector), label, returnFocus (a
    *  function giving the element to focus on close when the opener has left the page, as when a
    *  save redrew the list behind the sheet)}.
+   *  A .sheet that also has .sheet-pop opens as a centred pop-up from 768px up (bd.css), and as
+   *  the usual bottom sheet on a phone.
    *  On a phone, opening one clears the toasts, which would cover its buttons. */
   function sheetOpen(el, opts) {
     var o = opts || {};
@@ -809,6 +811,8 @@
     state.onViewport = function () {
       var vv = window.visualViewport;
       if (!vv || !el.classList.contains("sheet")) return;
+      // A centred pop-up has no bottom edge to lift: setting one would squash it.
+      if (el.classList.contains("sheet-pop") && window.matchMedia("(min-width: 768px)").matches) return;
       var kb = Math.max(0, window.innerHeight - (vv.height + vv.offsetTop));
       el.style.bottom = kb ? kb + "px" : "";
     };

@@ -291,6 +291,82 @@ def test_a_stray_tap_outside_the_sheet_keeps_the_edited_email(env, open_as, expe
     assert len(g.posts("/gmail-draft/preview")) == 1, "Claude is not asked a second time"
 
 
+BOX = """() => {
+  const s = document.getElementById('cd-gd-sheet'), r = s.getBoundingClientRect();
+  const b = s.querySelector('.sheet-body');
+  return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height,
+          vw: innerWidth, vh: innerHeight, scrolls: b.scrollHeight > b.clientHeight,
+          scrim: !!document.querySelector('.scrim.is-open'), inert: document.querySelector('main').closest('[inert]') !== null};
+}"""
+CENTRED = """() => {
+  const r = document.getElementById('cd-gd-sheet').getBoundingClientRect();
+  return Math.abs(r.left + r.right - innerWidth) < 2 && Math.abs(r.top + r.bottom - innerHeight) < 2;
+}"""
+
+
+def test_on_a_computer_the_email_is_a_centred_pop_up_over_a_dimmed_page(env, open_as, expect):
+    """Hanz, 2026-12-09: a pop-up, not a sidebar. Centred, no wider than 640px, the page dimmed and
+    out of reach behind it, and a long email scrolls inside the box, which stays within 85% of the
+    window's height."""
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    g.preview = {"status": 200, "body": {"ok": True, "email": dict(EMAIL, body="\n\n".join(["A line."] * 80))}}
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    draft_button(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Subject")).to_have_value("Spring floor schedule")
+    pg.wait_for_function(CENTRED, timeout=5000)
+    box = pg.evaluate(BOX)
+    assert box["width"] <= 640 and box["width"] < box["vw"] - 100, box
+    assert box["left"] > 0 and box["top"] > 0 and box["bottom"] < box["vh"], box
+    assert box["height"] <= 0.85 * box["vh"] + 1, box
+    assert box["scrolls"], "the long email scrolls inside the box"
+    assert box["scrim"] and box["inert"], box
+    expect(s.get_by_role("button", name="Save to Gmail drafts")).to_be_visible()
+
+
+def test_the_email_is_still_a_bottom_sheet_on_a_phone(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g, viewport=PHONE)
+    draft_button(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Subject")).to_have_value("Spring floor schedule")
+    pg.wait_for_function("() => { const r = document.getElementById('cd-gd-sheet').getBoundingClientRect();"
+                         " return Math.abs(r.bottom - innerHeight) < 2; }", timeout=5000)
+    box = pg.evaluate(BOX)
+    assert box["left"] == 0 and abs(box["right"] - box["vw"]) < 1, box
+
+
+def test_escape_or_a_tap_on_the_backdrop_closes_the_pop_up_and_keeps_the_edited_words(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    draft_button(pg).click()
+    s = sheet(pg)
+    body = s.get_by_label("Email", exact=True)
+    expect(body).to_have_value(EMAIL["body"])
+    pg.wait_for_function(CENTRED, timeout=5000)
+    body.fill("Hi Dana,\n\nWritten in the pop-up.")
+    pg.keyboard.press("Escape")
+    expect(s).to_have_count(0)
+    expect(draft_button(pg)).to_be_focused()
+
+    draft_button(pg).click()
+    s = sheet(pg)
+    body = s.get_by_label("Email", exact=True)
+    expect(body).to_have_value("Hi Dana,\n\nWritten in the pop-up.")
+    expect(body).to_be_focused()
+    pg.wait_for_function(CENTRED, timeout=5000)
+    body.fill("Hi Dana,\n\nChanged again.")
+    pg.mouse.click(20, 400)                 # the dimmed page left of the box
+    expect(s).to_have_count(0)
+    expect(draft_button(pg)).to_be_focused()
+    draft_button(pg).click()
+    expect(sheet(pg).get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nChanged again.")
+    assert len(g.posts("/gmail-draft/preview")) == 1, "Claude is not asked a second time"
+
+
 def test_closing_while_saving_then_the_save_failing_says_so_and_keeps_the_words(env, open_as, expect):
     _base, url, _b = env
     g = Gmail(url, CONNECTED)
