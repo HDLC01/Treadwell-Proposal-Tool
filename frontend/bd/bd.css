@@ -100,6 +100,9 @@
      recorded: under that bar, the corner menu button (9996), the drawer's backdrop (9997), the bell's
      panel (10000), the recorder chip's help and an open sheet's scrim, so none of them is covered. */
   --bd-z-recbar: 9994;
+  /* A control's hover description (BD.tips): over everything, an open sheet and the toasts included,
+     because it belongs to the control the person is pointing at or on. */
+  --bd-z-tip: 10050;
 
   --bd-gutter: 28px;
   /* The side column beside a page's main one (This Week's tray, a contact's side cards): 320px up to a
@@ -214,6 +217,21 @@
   .bd-app .bd-rec-chip-sub.bd-rec-chip-short { display: block; max-width: 100%; font-size: 12px; }
   .bd-app .bd-rec-chip-short::before { content: none; }
   .bd-app .bd-rec-pop { position: fixed; top: 58px; right: 16px; }
+}
+/* The account menu's Gmail button (Gmail follow-up drafts), left of the recorder chip while the person's
+   Gmail is connected; its menu holds Disconnect Gmail. A phone shows the envelope only. */
+.bd-app .bd-gmail { display: flex; align-items: center; margin-right: 8px; }
+.bd-app .bd-gmail-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px 0 12px;
+  border: 1px solid var(--bd-line); border-radius: var(--bd-r-pill); background: var(--bd-card); color: var(--bd-ink);
+  font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer;
+}
+.bd-app .bd-gmail-btn:hover { background: var(--bd-recessed); }
+.bd-app .bd-gmail-btn:focus-visible { outline: 2px solid var(--bd-ink); outline-offset: 2px; }
+.bd-app .bd-gmail-btn .tw-ico { flex: none; }
+@media (max-width: 767px) {
+  .bd-app .bd-gmail-label { display: none; }
+  .bd-app .bd-gmail-btn { height: 36px; min-width: 36px; padding: 0 8px; justify-content: center; }
 }
 
 /* ── buttons ────────────────────────────────────────────────────────────────────────────── */
@@ -577,6 +595,30 @@
 .bd-app .fatal-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 @keyframes bd-spin { to { transform: rotate(360deg); } }
 @keyframes bd-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+/* ── hover descriptions (BD.tips in bd-shared.js; Hanz, 2026-12-08) ──
+   As the Project Analytics heading labels (project-calendar.html .tip / .tip-pop), in BD's tokens. A
+   heading, column heading or tag that explains itself is a .tip button keeping its own look, with a
+   dotted line under it; a field label with words of its own gets the same line. The words are one
+   fixed box, placed under the control (above it when there is no room below) by bd-shared.js. */
+.bd-app .tip { position: relative; border: 0; border-bottom: 1px dotted var(--bd-ink-3); border-radius: 0; background: none;
+  padding: 0; margin: 0; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; text-align: inherit;
+  cursor: help; }
+/* A tap target at least 24px each way (WCAG 2.5.8) without moving the text: an invisible box round it. */
+.bd-app .tip::after { content: ""; position: absolute; top: min(0px, calc(50% - 13px)); bottom: min(0px, calc(50% - 13px));
+  left: min(0px, calc(50% - 13px)); right: min(0px, calc(50% - 13px)); }
+.bd-app .tip:focus-visible { outline: 2px solid var(--bd-red); outline-offset: 2px; }
+.bd-app .tip.tip-bare { border-bottom: 0; }          /* a pill or a count: its own shape says enough */
+.bd-app .field > label[data-help], .bd-app label.check[data-help] > span, .bd-app .ad-switch[data-help] > span {
+  text-decoration: underline dotted var(--bd-ink-3); text-underline-offset: 3px; cursor: help; }
+.bd-app .tip-pop { position: fixed; left: 0; top: 0; z-index: var(--bd-z-tip); box-sizing: border-box; width: max-content;
+  max-width: min(320px, calc(100vw - 32px)); padding: 8px 12px; border-radius: var(--bd-r); background: var(--bd-ink);
+  color: var(--bd-card); box-shadow: var(--bd-shadow-menu); font: 400 13px/1.45 var(--bd-font); text-align: left;
+  text-transform: none; letter-spacing: 0; white-space: normal; overflow-wrap: anywhere; }
+/* A switched-off control with words still shows them on hover and on a tap (the rule above for a
+   disabled .btn turns pointer events off). `disabled` still blocks a click; an aria-disabled one
+   stays in the tab order for its words, and its own handler ignores the press. */
+.bd-app .btn:disabled[data-help], .bd-app .btn[aria-disabled="true"][data-help] { pointer-events: auto; }
 
 /* ── utilities ──────────────────────────────────────────────────────────────────────────── */
 .bd-app .muted { color: var(--bd-ink-2); }
@@ -1234,6 +1276,10 @@
 .bd-app .ct-p-del:hover, .bd-app .ct-p-del:focus-visible { background: var(--bd-danger-bg); color: var(--bd-danger); }
 .bd-app .ct-p-sub-phone { display: none; }
 .bd-app .ct-p-email { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* With Draft email (sparkles) beside it, the address is cut short with "..." and the icon stays whole. */
+.bd-app .ct-p-email:has(.ct-p-draft) { display: flex; align-items: center; gap: 4px; }
+.bd-app .ct-p-mail { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bd-app .ct-p-draft { flex: none; }
 .bd-app .ct-p-status { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .bd-app .ct-people-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
   padding: 8px 14px 10px calc(var(--ct-lead) + 51px); font-size: 13px; color: var(--bd-ink-2); background: var(--bd-paper); }
@@ -1265,6 +1311,8 @@
   .bd-app .ct-people, .bd-app .ct-people-foot { padding-left: 12px; padding-right: 12px; }
   .bd-app .ct-person { grid-template-columns: minmax(0, 1fr) var(--bd-hit) var(--ct-w-del); row-gap: 4px; }
   .bd-app .ct-p-phone, .bd-app .ct-p-email, .bd-app .ct-p-last { display: none; }
+  /* and the email cell stays hidden with Draft email in it (its flex rule above is more specific) */
+  .bd-app .ct-p-email:has(.ct-p-draft) { display: none; }
   .bd-app .ct-p-status { grid-column: 1; grid-row: 2; }
   .bd-app .ct-p-call { grid-column: 2; grid-row: 1 / span 2; }
   .bd-app .ct-p-trash { grid-column: 3; grid-row: 1 / span 2; }
@@ -1554,6 +1602,27 @@
 .bd-app .cd-tl-links .cd-tl-play { display: inline-flex; align-items: center; gap: 4px; }
 .bd-app .cd-tl-audio { margin-top: 8px; }
 .bd-app .cd-tl-audio audio { display: block; width: 100%; max-width: 420px; height: 40px; }
+/* Draft follow-up email (Gmail follow-up drafts): the call's button, the reason when it is off, and the
+   email sheet (Claude writing, Subject and Email, then Saved with Open in Gmail). */
+.bd-app .cd-tl-draft { color: var(--bd-link); }
+.bd-app .cd-tl-why { font-size: 12px; line-height: 1.4; color: var(--bd-ink-2); }
+/* The header's Draft email (the contact's newest call, or a check-in), and why it is off, under the buttons. */
+.bd-app .cd-draft { padding: 0 14px; }
+.bd-app .cd-head-why { flex-basis: 100%; font-size: 12px; line-height: 1.4; color: var(--bd-ink-2); }
+.bd-app .cd-gd-head { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 14px; border-bottom: 1px solid var(--bd-line); }
+.bd-app .cd-gd-line { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.bd-app .cd-gd-k { display: inline-block; min-width: 96px; color: var(--bd-ink-2); }
+.bd-app .cd-gd-wait { display: flex; align-items: center; gap: 10px; padding: 24px 0; font-size: 14px; color: var(--bd-ink-2); }
+.bd-app .cd-gd-form { display: flex; flex-direction: column; gap: 14px; padding-top: 14px; }
+.bd-app .cd-gd-text { min-height: 240px; line-height: 1.5; }
+.bd-app .cd-gd-err { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 14px;
+  border-radius: var(--bd-r); background: var(--bd-danger-bg); }
+.bd-app .cd-gd-err-text { font-size: 14px; font-weight: 500; color: var(--bd-danger); }
+.bd-app .cd-gd-done { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 24px 0; }
+.bd-app .cd-gd-done-ico { color: var(--bd-ok); }
+.bd-app .cd-gd-done-title { font-size: 18px; font-weight: 600; }
+.bd-app .cd-gd-done-text { font-size: 14px; line-height: 1.5; color: var(--bd-ink-2); overflow-wrap: anywhere; }
+.bd-app .cd-gd-open { margin-top: 6px; }
 /* == end: contact == */
 
 /* == page: mgmt == */
@@ -1567,6 +1636,10 @@
 /* the section nav sticks under the tool's 52px top bar */
 .bd-app .ad-navbar { position: sticky; top: 52px; z-index: 5; margin: -6px 0 14px; padding: 6px 0; background: var(--bd-paper); }
 .bd-app .ad-nav > a { text-decoration: none; }
+/* The plain section names (2026-12-08) are longer: a little less padding keeps the eight on one row at
+   1280, and a narrower window wraps them to a second row instead of pushing the page sideways. */
+.bd-app .ad-nav.tabs { flex-wrap: wrap; }
+.bd-app .ad-nav.tabs > a { padding: 0 12px; font-size: 14px; }
 .bd-app .ad-note { margin-top: 4px; }
 .bd-app .ad-sec { scroll-margin-top: 116px; }
 .bd-app .ad-sec + .ad-sec { margin-top: 16px; }
@@ -1607,6 +1680,13 @@
 .bd-app .ad-why { display: block; max-width: 220px; margin-top: 4px; font-size: 12px; line-height: 1.35; color: var(--bd-ink-2); white-space: normal; }
 .bd-app .ad-c-seen { font-size: 13px; color: var(--bd-ink-2); white-space: nowrap; }
 .bd-app .ad-seen-label { display: none; }
+/* People: whose Gmail is connected for follow-up drafts (read only) */
+.bd-app .ad-c-gmail { font-size: 13px; }
+.bd-app .ad-gmail-label { display: none; }
+.bd-app .ad-gmail-on { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.bd-app .ad-gmail-on .tw-ico { flex: none; color: var(--bd-ok); }
+.bd-app .ad-gmail-off, .bd-app .ad-gmail-since { color: var(--bd-ink-2); }
+.bd-app .ad-gmail-since { display: block; margin-top: 2px; font-size: 12px; }
 .bd-app .ad-pills { gap: 6px; }
 .bd-app .ad-kv { display: flex; flex-direction: column; gap: 12px; margin: 0; }
 .bd-app .ad-kv > div { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 4px 16px; align-items: center; }
@@ -1620,8 +1700,6 @@
   display: inline-flex; align-items: center; gap: 2px; min-height: 34px; padding: 0 4px 0 12px; border-radius: var(--bd-r-pill);
   background: var(--bd-card); box-shadow: inset 0 0 0 1px var(--bd-pill-edge); font-size: 13px; font-weight: 500; color: var(--bd-ink);
 }
-.bd-app .ad-chip.is-locked { gap: 6px; padding-right: 12px; background: var(--bd-neutral-bg); box-shadow: none; }
-.bd-app .ad-chip-lock { display: inline-flex; color: var(--bd-ink-2); }
 .bd-app .ad-chip-x {
   position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
   border: 0; border-radius: 50%; background: none; color: var(--bd-ink-2); cursor: pointer;
@@ -1653,8 +1731,8 @@
 .bd-app .ad-imports-cards { display: none; }
 .bd-app .ad-problems summary { cursor: pointer; color: var(--bd-link); font-size: 13px; font-weight: 600; }
 .bd-app .ad-errors { margin: 6px 0 0; padding-left: 18px; color: var(--bd-ink-2); font-size: 13px; }
-/* Likely duplicate BD accounts (#811, on Admin since 2026-12-02): the "Same account?" notes, Recently
-   merged under them with an Undo each, and the merge dialog's name choice. */
+/* Duplicate companies: likely duplicate BD accounts (#811, on Admin since 2026-12-02): the "Same company?"
+   notes, Recently merged under them with an Undo merge each, and the merge dialog's name choice. */
 .bd-app .ad-pairs { display: flex; flex-direction: column; gap: 10px; margin: 12px 0 0; padding: 0; list-style: none; }
 /* each note is a .panel-warn; only its size differs */
 .bd-app .ad-pair { padding: 10px 12px; font-size: 14px; font-weight: 400; }
@@ -1701,7 +1779,7 @@
 @media (max-width: 1023px) { .bd-app .ad-lists { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 767px) {
   .bd-app .ad-navbar { position: static; margin: 0 0 14px; padding: 0; }
-  /* a card's title and its button ("Import a workbook") share a row while they fit; at 320 in a wide font
+  /* a card's title and its button ("Import a spreadsheet") share a row while they fit; at 320 in a wide font
      (Linux's DejaVu Sans) the button drops under the title instead of pushing the page sideways */
   .bd-app .ad-sec > .card-head { flex-wrap: wrap; }
   /* the six sections wrap to rows instead of scrolling out of sight */
@@ -1720,7 +1798,9 @@
   .bd-app .ad-users tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--bd-line); }
   .bd-app .ad-users tr:last-child { border-bottom: 0; }
   .bd-app .ad-users td { display: block; height: auto; padding: 0 !important; border: 0; }
-  .bd-app .ad-c-who, .bd-app .ad-c-role { grid-column: 1 / -1; }
+  .bd-app .ad-c-who, .bd-app .ad-c-role, .bd-app .ad-c-gmail { grid-column: 1 / -1; }
+  .bd-app .ad-gmail-label { display: inline; color: var(--bd-ink-2); }
+  .bd-app .ad-gmail-since { display: inline; margin: 0 0 0 6px; }
   .bd-app .ad-who { min-width: 0; }
   .bd-app .ad-role { width: 100%; }
   .bd-app .ad-why { max-width: none; }

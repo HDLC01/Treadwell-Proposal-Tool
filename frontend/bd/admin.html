@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Admin · BD CRM · Treadwell</title>
+  <title>BD Admin · BD CRM · Treadwell</title>
   <link rel="icon" type="image/svg+xml" href="/img/treadwell-bison.svg" />
   <!-- Warm the jsdelivr connection (DNS + TLS, no bytes) before the parser reaches the CDN script tag below. -->
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
@@ -15,79 +15,80 @@
   <!-- BD's Admin page (#809): BD's admin.html moved in, restyled like the tool. It is BD's own, apart from
        the proposal tool's Admin page (/admin.html), and changes BD logins only. bd-admin.js shows each
        section only to the people whose can allows it and fills it; a section nobody may see stays hidden
-       and is never asked for. -->
+       and is never asked for. Every heading, field and button says what it does on hover, keyboard focus
+       or a tap (BD.tips, bd-shared.js; the words are one table in bd-admin.js, Hanz 2026-12-08). -->
   <main class="page ad-page" id="main">
     <header class="page-head">
-      <p class="eyebrow">BD CRM</p>
-      <h1 class="page-title" id="ad-title" tabindex="-1">Admin</h1>
-      <p class="page-sub">BD CRM settings. The proposal tool's own Admin page is unchanged.</p>
+      <p class="eyebrow"><button type="button" class="tip" data-help="page-app">BD CRM</button></p>
+      <h1 class="page-title" id="ad-title" tabindex="-1"><button type="button" class="tip" data-help="page">BD Admin</button></h1>
+      <p class="page-sub">Settings for the BD CRM only. Proposal tool settings are on its own Admin page.</p>
     </header>
 
     <div id="ad-note" hidden></div>
 
     <div class="ad-navbar" id="ad-navbar" hidden>
       <nav class="tabs ad-nav" id="ad-nav" aria-label="Admin sections">
-        <a href="#ad-s-users" data-sec="ad-s-users">People</a>
-        <a href="#ad-s-friday" data-sec="ad-s-friday">Friday list</a>
-        <a href="#ad-s-rules" data-sec="ad-s-rules">Goals</a>
-        <a href="#ad-s-lists" data-sec="ad-s-lists">Pick lists</a>
-        <a href="#ad-s-phone" data-sec="ad-s-phone">Phone</a>
-        <a href="#ad-s-recorders" data-sec="ad-s-recorders">Recorders</a>
-        <a href="#ad-s-imports" data-sec="ad-s-imports">Imports</a>
-        <a href="#ad-s-dupes" data-sec="ad-s-dupes">Same account?</a>
+        <a href="#ad-s-users" data-sec="ad-s-users" data-help="nav-users">People</a>
+        <a href="#ad-s-friday" data-sec="ad-s-friday" data-help="nav-friday">Weekly call list</a>
+        <a href="#ad-s-rules" data-sec="ad-s-rules" data-help="nav-rules">Goals</a>
+        <a href="#ad-s-lists" data-sec="ad-s-lists" data-help="nav-lists">Dropdown choices</a>
+        <a href="#ad-s-phone" data-sec="ad-s-phone" data-help="nav-phone">Phone</a>
+        <a href="#ad-s-recorders" data-sec="ad-s-recorders" data-help="nav-recorders">Call recorders</a>
+        <a href="#ad-s-imports" data-sec="ad-s-imports" data-help="nav-imports">Spreadsheet imports</a>
+        <a href="#ad-s-dupes" data-sec="ad-s-dupes" data-help="nav-dupes">Duplicate companies</a>
       </nav>
     </div>
 
     <section class="card ad-sec" id="ad-s-users" aria-labelledby="ad-h-users" hidden>
       <div class="card-head">
-        <h2 id="ad-h-users">People</h2>
-        <button type="button" class="btn" id="ad-add-jump">Add a person</button>
+        <h2 id="ad-h-users"><button type="button" class="tip" data-help="users">People</button></h2>
+        <button type="button" class="btn" id="ad-add-jump" data-help="add-jump">Add a person</button>
       </div>
-      <p class="ad-sub-text ad-meta">Who can open the BD CRM is set on the proposal tool's Admin page. Here you set what they do in it.</p>
+      <p class="ad-sub-text ad-meta">Whether someone can open the BD CRM is set on the proposal tool's Admin page. Here you pick their BD role.</p>
       <div id="ad-users"><div class="skeleton skeleton-card"></div></div>
     </section>
 
     <section class="card ad-sec" id="ad-s-friday" aria-labelledby="ad-h-friday" hidden>
-      <div class="card-head"><h2 id="ad-h-friday">Friday list</h2></div>
+      <div class="card-head"><h2 id="ad-h-friday"><button type="button" class="tip" data-help="friday">Weekly call list</button></h2></div>
       <div id="ad-friday"><div class="skeleton skeleton-card"></div></div>
     </section>
 
     <section class="card ad-sec" id="ad-s-rules" aria-labelledby="ad-h-rules" hidden>
-      <div class="card-head"><h2 id="ad-h-rules">Goals and what counts</h2></div>
+      <div class="card-head"><h2 id="ad-h-rules"><button type="button" class="tip" data-help="rules">Goals and what counts</button></h2></div>
       <div id="ad-rules"><div class="skeleton skeleton-card"></div></div>
     </section>
 
     <section class="card ad-sec" id="ad-s-lists" aria-labelledby="ad-h-lists" hidden>
-      <div class="card-head"><h2 id="ad-h-lists">Pick lists</h2></div>
+      <div class="card-head"><h2 id="ad-h-lists"><button type="button" class="tip" data-help="lists">Dropdown choices</button></h2></div>
       <div id="ad-lists"><div class="skeleton skeleton-card"></div></div>
     </section>
 
     <section class="card ad-sec" id="ad-s-phone" aria-labelledby="ad-h-phone" hidden>
-      <div class="card-head"><h2 id="ad-h-phone" tabindex="-1">Phone system</h2><span id="ad-phone-status"></span></div>
+      <div class="card-head"><h2 id="ad-h-phone" tabindex="-1"><button type="button" class="tip" data-help="phone">Phone system</button></h2><span id="ad-phone-status"></span></div>
       <div id="ad-phone"><div class="skeleton skeleton-card"></div></div>
     </section>
 
     <!-- The Call recorder's keys (#846): every BD admin sees the list; only the super admin makes or turns
          off a key (bd-admin.js draws those controls by can.manage_admins, the super admin's alone). -->
     <section class="card ad-sec" id="ad-s-recorders" aria-labelledby="ad-h-recorders" hidden>
-      <div class="card-head"><h2 id="ad-h-recorders" tabindex="-1">Call recorders</h2></div>
+      <div class="card-head"><h2 id="ad-h-recorders" tabindex="-1"><button type="button" class="tip" data-help="recorders">Call recorders</button></h2></div>
       <div id="ad-recorders"><div class="skeleton skeleton-card"></div></div>
     </section>
 
     <section class="card ad-sec" id="ad-s-imports" aria-labelledby="ad-h-imports" hidden>
       <div class="card-head">
-        <h2 id="ad-h-imports">Past imports</h2>
-        <button type="button" class="btn" id="ad-import">Import a workbook</button>
-        <input type="file" id="ad-import-file" accept=".xlsx,.csv" hidden aria-label="Choose the workbook to import" />
+        <h2 id="ad-h-imports"><button type="button" class="tip" data-help="imports">Spreadsheet imports</button></h2>
+        <button type="button" class="btn" id="ad-import" data-help="import">Import a spreadsheet</button>
+        <input type="file" id="ad-import-file" accept=".xlsx,.csv" hidden aria-label="Choose the spreadsheet to import" />
       </div>
       <div id="ad-imports"><div class="skeleton skeleton-card"></div></div>
     </section>
 
     <!-- Likely duplicate BD accounts (#811), moved here from Contacts' Possible duplicates filter (Hanz,
-         2026-12-02): the "Same account?" pairs with Merge and Keep separate, and Recently merged with an
-         Undo each. bd-admin.js shows it by can.merge_companies. -->
+         2026-12-02): the "Same company?" pairs with Merge and Not the same, and Recently merged with an
+         Undo merge each ("Duplicate companies" since 2026-12-08). bd-admin.js shows it by can.merge_companies. -->
     <section class="card ad-sec" id="ad-s-dupes" aria-labelledby="ad-h-dupes" hidden>
-      <div class="card-head"><h2 id="ad-h-dupes" tabindex="-1">Same account?</h2><span id="ad-dupes-count"></span></div>
+      <div class="card-head"><h2 id="ad-h-dupes" tabindex="-1"><button type="button" class="tip" data-help="dupes">Duplicate companies</button></h2><span id="ad-dupes-count"></span></div>
       <div id="ad-dupes"><div class="skeleton skeleton-card"></div></div>
     </section>
   </main>
@@ -97,35 +98,35 @@
   <form class="dialog ad-dlg ad-dlg-form" id="ad-attach" aria-labelledby="ad-attach-title" novalidate hidden>
     <div class="ad-dlg-head">
       <h2 class="dialog-title" id="ad-attach-title">Attach the call to a contact</h2>
-      <button type="button" class="btn btn-icon" data-close aria-label="Close"></button>
+      <button type="button" class="btn btn-icon" data-close aria-label="Close" data-help="attach-cancel"></button>
     </div>
     <div class="ad-dlg-body">
       <p class="dialog-text" id="ad-attach-call"></p>
       <div class="field">
-        <label for="ad-attach-q">Find the contact</label>
-        <input class="input input-search" id="ad-attach-q" name="q" type="search" autocomplete="off" placeholder="Name, company or phone" />
+        <label for="ad-attach-q" data-help="attach-q">Find the contact</label>
+        <input class="input input-search" id="ad-attach-q" name="q" type="search" autocomplete="off" placeholder="Name, company or phone" data-help="attach-q" />
       </div>
       <div class="field" id="ad-attach-pick">
-        <div class="ad-results" id="ad-attach-results" role="radiogroup" aria-label="Pick the contact"></div>
+        <div class="ad-results" id="ad-attach-results" role="radiogroup" aria-label="Pick the contact" data-help="attach-q"></div>
         <span class="sr-only" id="ad-attach-status" aria-live="polite"></span>
       </div>
       <div class="field">
-        <label for="ad-attach-outcome">How the call went</label>
-        <select class="select" id="ad-attach-outcome" name="outcome">
+        <label for="ad-attach-outcome" data-help="attach-outcome">How the call went</label>
+        <select class="select" id="ad-attach-outcome" name="outcome" data-help="attach-outcome">
           <option value="answered">We talked</option>
           <option value="voicemail">Voicemail</option>
-          <option value="no_answer">Nobody talked</option>
+          <option value="no_answer">Nobody answered</option>
         </select>
         <span class="field-hint">Only a call where you talked counts toward the yearly goal.</span>
       </div>
       <div class="field">
-        <label class="check"><input type="checkbox" id="ad-attach-save" name="save_number" aria-describedby="ad-attach-save-hint" /> <span id="ad-attach-save-label">Save this number on the contact</span></label>
+        <label class="check" data-help="attach-save"><input type="checkbox" id="ad-attach-save" name="save_number" aria-describedby="ad-attach-save-hint" /> <span id="ad-attach-save-label">Save this number on the contact</span></label>
         <span class="field-hint" id="ad-attach-save-hint"></span>
       </div>
     </div>
     <div class="dialog-actions">
-      <button type="button" class="btn" data-close>Cancel</button>
-      <button type="submit" class="btn btn-primary" id="ad-attach-yes">Attach call</button>
+      <button type="button" class="btn" data-close data-help="attach-cancel">Cancel</button>
+      <button type="submit" class="btn btn-primary" id="ad-attach-yes" data-help="attach-yes">Attach call</button>
     </div>
   </form>
 

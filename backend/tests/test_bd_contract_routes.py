@@ -23,6 +23,7 @@ import pytest
 
 from _bd_routes import (
     CATCH_ALL,
+    GOOGLE_REDIRECT,
     RECORDER,
     WEBHOOK,
     bd_modules_outside_the_prefix,
@@ -101,6 +102,11 @@ def test_only_pending_routes_answer_503_unavailable(bd_seeded, bd_client, bd_as_
             # A recorder key, never a sign-in (#846): without one, BD's own 401.
             r = bd_client.request(method, concrete(path), **kw)
             assert r.status_code == 401 and r.json()["error"] == "unauthenticated", (method, path, r.text)
+            continue
+        elif (method, path) in GOOGLE_REDIRECT:
+            # Google's redirect: no sign-in, and its answer is always a redirect to a BD page.
+            r = bd_client.request(method, concrete(path), follow_redirects=False)
+            assert r.status_code == 303 and r.headers["location"].startswith("/bd/"), (method, path, r.text)
             continue
         else:
             r = frankie.request(method, concrete(path), **kw)

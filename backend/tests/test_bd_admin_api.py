@@ -103,7 +103,10 @@ def test_the_people_list_has_everyone_turned_off_logins_too(bd_seeded, bd_as_use
     body = ok(bd_as_user(EMERY).get("/api/bd/admin/users"))
     assert body["total"] == 7
     # Signing in refreshes only the caller's own last_seen_at (Emery, 5).
-    assert [u if u["id"] != EMERY else dict(u, last_seen_at=None) for u in body["items"]] == SEEDED_USERS
+    # Each item also says whether the person connected Gmail for follow-up drafts: nobody has here.
+    assert [u["gmail"] for u in body["items"]] == [None] * 7
+    assert [{k: v for k, v in u.items() if k != "gmail"} if u["id"] != EMERY else
+            {k: v for k, v in dict(u, last_seen_at=None).items() if k != "gmail"} for u in body["items"]] == SEEDED_USERS
     assert body["items"][EMERY - 1]["last_seen_at"] is not None
     bd_db.execute("update bd.users set active = false where id = %s", (DEVON,))
     body = ok(bd_as_user(FRANKIE).get("/api/bd/admin/users"))
@@ -411,12 +414,34 @@ def test_several_bad_settings_say_some_settings_need_fixing(bd_seeded, bd_as_use
     assert body["fields"] == {"weekly_meeting_goal": "Use a number from 0 to 50.", "ai_enabled": "Use on or off."}
 
 
-def test_system_lead_sources_cannot_be_removed(bd_seeded, bd_as_user):
-    msg = "DSBC Sales and Website Lead can't be removed: the weekly meeting goal counts on them."
-    envelope(bd_as_user(FRANKIE).put("/api/bd/admin/settings", json={"lead_sources": ["Current Account"]}),
-             400, "bad_request", msg, {"lead_sources": msg})
-    envelope(bd_as_user(FRANKIE).put("/api/bd/admin/settings", json={"lead_sources": ["Website Lead", "Current Account"]}),
-             400, "bad_request", "DSBC Sales can't be removed: the weekly meeting goal counts on them.")
+def test_dsbc_sales_and_website_lead_are_ordinary_lead_sources(bd_seeded, bd_as_user):
+    """Hanz, 2026-12-08: the "not from DSBC or website" goal is gone, so nothing holds these two on
+    the list any more. Either one, or both, can be taken off like any other lead source."""
+    body = ok(bd_as_user(FRANKIE).put("/api/bd/admin/settings",
+                                      json={"lead_sources": ["Website Lead", "Current Account"]}))
+    assert body["settings"]["lead_sources"] == ["Website Lead", "Current Account"]
+    body = ok(bd_as_user(FRANKIE).put("/api/bd/admin/settings", json={"lead_sources": ["Current Account"]}))
+    assert body["settings"]["lead_sources"] == ["Current Account"]
+    assert ok(bd_as_user(AVERY).get("/api/bd/settings"))["settings"]["lead_sources"] == ["Current Account"]
+    assert "system_lead_sources" not in body["settings"]
+
+
+def test_the_retired_meeting_goal_key_is_gone_and_a_stored_row_is_ignored(bd_seeded, bd_as_user, bd_db):
+    """non_dsbc_website_min is no longer a setting: not served, not taken from a PUT, and a row an
+    older build stored (even one that broke the old "up to the goal" rule) blocks nothing."""
+    s = ok(bd_as_user(AVERY).get("/api/bd/settings"))["settings"]
+    assert "non_dsbc_website_min" not in s
+    bd_db.execute("insert into bd.settings (key, value) values ('weekly_meeting_goal', '3'::jsonb),"
+                  " ('non_dsbc_website_min', '5'::jsonb), ('system_lead_sources', '[\"Other/Misc\"]'::jsonb)")
+    s = ok(bd_as_user(AVERY).get("/api/bd/settings"))["settings"]
+    assert "non_dsbc_website_min" not in s and "system_lead_sources" not in s
+    assert s["weekly_meeting_goal"] == 3
+    body = ok(bd_as_user(FRANKIE).put("/api/bd/admin/settings",
+                                      json={"ai_enabled": True, "non_dsbc_website_min": 9,
+                                            "lead_sources": ["Current Account"]}))
+    assert "non_dsbc_website_min" not in body["settings"]
+    assert body["settings"]["lead_sources"] == ["Current Account"]
+    assert bd_db.execute("select value from bd.settings where key = 'non_dsbc_website_min'").fetchone()["value"] == 5
 
 
 WEEKLY_SUM = "New people and follow-ups must add up to 10."
@@ -459,10 +484,6 @@ PICK_SIZE = "Keep at most 100 values of 120 characters or fewer."
     ({"bd_cadence": ["weekly"]}, "bd_cadence", CADENCE),
     ({"weekly_meeting_goal": 51}, "weekly_meeting_goal", "Use a number from 0 to 50."),
     ({"weekly_meeting_goal": False}, "weekly_meeting_goal", "Use a number from 0 to 50."),
-    ({"non_dsbc_website_min": 6}, "non_dsbc_website_min", "Use a number from 0 up to the meeting goal."),
-    ({"non_dsbc_website_min": -1}, "non_dsbc_website_min", "Use a number from 0 up to the meeting goal."),
-    ({"weekly_meeting_goal": 2, "non_dsbc_website_min": 3}, "non_dsbc_website_min",
-     "Use a number from 0 up to the meeting goal."),
     ({"ai_enabled": 1}, "ai_enabled", "Use on or off."),
     ({"ai_enabled": None}, "ai_enabled", "Use on or off."),
     ({"industries": []}, "industries", PICK),
@@ -488,25 +509,25 @@ def test_good_edges_are_accepted_and_normalised(bd_seeded, bd_as_user):
                    "extra": "ignored"},
         "default_frequency": {"bd": 52, "maintenance": 1.0},
         "bd_cadence": "weekly",
-        "weekly_meeting_goal": 0, "non_dsbc_website_min": 0, "ai_enabled": True,
+        "weekly_meeting_goal": 0, "ai_enabled": True,
         "industries": ["  Data Centers ", "GC"],
     }))
     s = body["settings"]
     assert s["weekly"] == {"new_count": 10, "followup_count": 0, "run_day": "sunday", "run_hour": 0, "enabled": False}
     assert s["default_frequency"] == {"maintenance": 1} and isinstance(s["default_frequency"]["maintenance"], int)
     assert s["bd_cadence"] == "weekly"
-    assert (s["weekly_meeting_goal"], s["non_dsbc_website_min"], s["ai_enabled"]) == (0, 0, True)
+    assert (s["weekly_meeting_goal"], s["ai_enabled"]) == (0, True)
     assert s["industries"] == ["Data Centers", "GC"]
-    body = ok(bd_as_user(FRANKIE).put("/api/bd/admin/settings", json={"weekly_meeting_goal": 50,
-                                                                      "non_dsbc_website_min": 50}))
-    assert body["settings"]["non_dsbc_website_min"] == 50
+    body = ok(bd_as_user(FRANKIE).put("/api/bd/admin/settings", json={"weekly_meeting_goal": 50}))
+    assert body["settings"]["weekly_meeting_goal"] == 50
 
 
 def test_read_only_and_unknown_keys_are_ignored(bd_seeded, bd_as_user, bd_db):
     before = ok(bd_as_user(FRANKIE).get("/api/bd/settings"))["settings"]
     body = ok(bd_as_user(FRANKIE).put("/api/bd/admin/settings", json={
         "timezone": "UTC", "maintenance_touch_days": 1, "system_lead_sources": [], "call_outcomes": ["x"],
-        "interaction_kinds": [], "touch_kinds": ["email"], "favourite_colour": "blue"}))
+        "interaction_kinds": [], "touch_kinds": ["email"], "favourite_colour": "blue",
+        "non_dsbc_website_min": 2}))
     assert body["settings"] == before and "favourite_colour" not in body["settings"]
     assert count(bd_db, "bd.events where kind = 'settings_changed'") == 0
     assert count(bd_db, "bd.settings") == 0
@@ -526,11 +547,10 @@ def test_a_put_body_that_is_not_an_object_is_400(bd_seeded, bd_as_user):
 
 def test_a_stored_bad_value_blocks_every_put_until_it_is_fixed(bd_seeded, bd_as_user, bd_db):
     """The whole result is checked: a broken stored row is reported, then fixed by sending it."""
-    bd_db.execute("insert into bd.settings (key, value) values ('weekly_meeting_goal', '3'::jsonb),"
-                  " ('non_dsbc_website_min', '5'::jsonb)")
+    bd_db.execute("insert into bd.settings (key, value) values ('weekly_meeting_goal', '99'::jsonb)")
     envelope(bd_as_user(FRANKIE).put("/api/bd/admin/settings", json={"ai_enabled": True}), 400, "bad_request",
-             fields={"non_dsbc_website_min": "Use a number from 0 up to the meeting goal."})
-    ok(bd_as_user(FRANKIE).put("/api/bd/admin/settings", json={"non_dsbc_website_min": 1}))
+             fields={"weekly_meeting_goal": "Use a number from 0 to 50."})
+    ok(bd_as_user(FRANKIE).put("/api/bd/admin/settings", json={"weekly_meeting_goal": 5}))
 
 
 # ── GET /api/bd/admin/telephony ──────────────────────────────────────────────────────────────

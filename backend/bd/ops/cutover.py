@@ -262,7 +262,8 @@ MAP: tuple = (
 
 # Tables only schema bd has (#811, #846). Never copied forward; checked for rows like every other table.
 # The Call recorder's keys and Call clicks (007, #846; the key's computer name, 009, #852), the call
-# summary's attempts (008, #848) and Record a Call's recordings (013, #884) have no place in the old app:
+# summary's attempts (008, #848), Record a Call's recordings (013, #884) and the Gmail connections and
+# Connect states of the follow-up drafts (015) have no place in the old app:
 # a rollback leaves them in schema bd, where the next forward copy's preflight names them like any table
 # holding rows.
 TOOL_ONLY_TABLES: tuple = (
@@ -284,6 +285,13 @@ TOOL_ONLY_TABLES: tuple = (
         ("interaction_id", BIGINT), ("file_name", TEXT), ("format", TEXT), ("size_bytes", BIGINT),
         ("duration_s", INT), ("created_at", TS), ("dropbox_path", TEXT), ("dropbox_copied_at", TS),
         ("audio_deleted_at", TS)), key=("interaction_id",), identity=False),
+    Table("", "gmail_connections", (
+        ("user_id", BIGINT), ("gmail_address", TEXT), ("refresh_token_enc", TEXT), ("scopes", TEXT),
+        ("connected_at", TS), ("updated_at", TS), ("disconnected_at", TS), ("disconnected_reason", TEXT)),
+          key=("user_id",), identity=False),
+    Table("", "gmail_connect_states", (
+        ("nonce", TEXT), ("user_id", BIGINT), ("code_verifier", TEXT), ("redirect_uri", TEXT), ("expires_at", TS),
+        ("created_at", TS)), key=("nonce",), identity=False),
 )
 
 # bd_carry in the OLD database (see BD_CARRY): the BD-only state a reverse copy saves for the next

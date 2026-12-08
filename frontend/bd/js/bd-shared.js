@@ -321,6 +321,8 @@
     owner_changed: "changed the owner", frequency_changed: "changed how often to follow up",
     merged: "merged a duplicate into this contact", archived: "archived this contact",
     restored: "restored this contact", added_from_quote: "added this contact from a quote",
+    // A follow-up email saved in the person's Gmail drafts: never a live talk, never sent by the CRM.
+    email_drafted: "drafted a follow-up email in Gmail",
   };
 
   // ── the redesign's helpers (docs: the apply plan, section 1.6) ───────────────────────────
@@ -767,6 +769,7 @@
   function sheetOpen(el, opts) {
     var o = opts || {};
     if (!el || el._bdSheet) return;
+    hideTip();                          // words from the control that opened it would cover the dialog
     var doc = document;
     if (!el.parentNode) doc.body.appendChild(el);
     var scrim = doc.createElement("div");
@@ -1527,8 +1530,162 @@
       .then(function (res) { recorderShow(res.recorder); }, function () { /* the call still dials */ });
   }
 
-  // The workbook import, in a dialog: a practice run first (dry_run), then "Import now" only when the
-  // practice run found something to add or change. BD drew it on Contacts; #809 put it on Admin's
+  // Gmail follow-up drafts (GLOSSARY.md "Follow-up email draft"; api-contract.md "Gmail follow-up
+  // drafts"). A person who calls (can.send) connects their own Gmail once; the contact page's "Draft
+  // follow-up email" asks Claude for the words and saves them in that person's Gmail drafts. The CRM
+  // never sends an email. What lives here is what more than one page needs:
+  //   * the person's connection (GET /api/bd/gmail), read once per page and shared (gmailStatus), and
+  //     told to every page part that shows it with a "bd:gmail" event on the document when it changes;
+  //   * Connect (POST /api/bd/gmail/connect): the browser goes to Google's consent page and Google
+  //     sends it back to the page it came from, with ?gmail=<result>. gmailTakeReturn reads that once,
+  //     takes it off the address and says what happened in plain words (gmailResultWords);
+  //   * the account menu: a "Gmail" button in the tool's top bar, left of the recorder chip, while the
+  //     person's Gmail is connected. Its menu has "Disconnect Gmail" (POST /api/bd/gmail/disconnect).
+  var GMAIL_EVENT = "bd:gmail";
+  var gmailCache = null;        // the one GET /api/bd/gmail of this page: a promise of the status, or null
+  var gmailReturned;            // undefined until gmailTakeReturn has run; then the result code or null
+
+  /** The person's connection ({available, connected, email, connected_at, message}), read once and
+   *  shared; `fresh` reads it again. Resolves null when it could not be read (the page then lets the
+   *  server say what is wrong when the person tries). */
+  function gmailStatus(fresh) {
+    if (!gmailCache || fresh) {
+      gmailCache = window.BDApi.get("/api/bd/gmail").then(function (r) { return r.gmail || null; },
+        function () { gmailCache = null; return null; });
+    }
+    return gmailCache;
+  }
+
+  /** A new status from an answer (Disconnect's, a refused save's re-read): kept, and told to the page. */
+  function gmailSet(status) {
+    gmailCache = Promise.resolve(status || null);
+    try { document.dispatchEvent(new CustomEvent(GMAIL_EVENT, { detail: status || null })); } catch (e) { /* no DOM */ }
+    return status || null;
+  }
+
+  /** Google's consent page for this person, then back to `returnTo` (a /bd/ page of this site). Only a
+   *  Google address is followed. Rejects with the server's words (a 409 when the feature is off). */
+  function gmailConnect(returnTo) {
+    return window.BDApi.post("/api/bd/gmail/connect", { return_to: returnTo || "/bd/" }).then(function (r) {
+      var url = String(r && r.url || "");
+      if (!/^https:\/\/accounts\.google\.com\//.test(url)) throw { message: "Google's sign-in page could not be opened. Try again." };
+      window.location.assign(url);
+      return url;
+    });
+  }
+
+  /** Disconnect Gmail: the status answered, kept and told to the page. */
+  function gmailDisconnect() {
+    return window.BDApi.post("/api/bd/gmail/disconnect", {}).then(function (r) { return gmailSet(r.gmail); });
+  }
+
+  /** What a ?gmail= result means, in plain words: {kind ("ok" | "info" | "error"), text}, or null for a
+   *  value the server never sends. Pure. */
+  function gmailResultWords(code) {
+    var W = {
+      connected: ["ok", "Gmail connected. Follow-up emails now save to your Gmail drafts."],
+      denied: ["info", "Gmail isn't connected. Google's page was closed without allowing it."],
+      expired: ["error", "That Gmail sign-in took too long or was used already. Connect Gmail again."],
+      missing_permission: ["error", "Gmail isn't connected. Tick both boxes on Google's page, so the CRM can save drafts and read your signature."],
+      not_allowed: ["error", "Your BD login can't connect Gmail. Ask a BD admin."],
+      wrong_account: ["error", "That Google account isn't the one you sign in to the CRM with. Connect Gmail again and pick your own account."],
+      failed: ["error", "Google didn't finish connecting your Gmail. Try again."],
+      off: ["error", "Gmail drafts are not set up on this server yet."],
+    };
+    var w = Object.prototype.hasOwnProperty.call(W, code) ? W[code] : null;
+    return w ? { kind: w[0], text: w[1] } : null;
+  }
+
+  /** The ?gmail= result Google's trip came back with: read once per page, said in a toast, and taken
+   *  off the address (so a reload or a shared link never says it again). Every later call answers the
+   *  same code without a second toast. Returns the code, or null. */
+  function gmailTakeReturn() {
+    if (gmailReturned !== undefined) return gmailReturned;
+    gmailReturned = null;
+    var code = qs("gmail");
+    if (!code) return null;
+    var words = gmailResultWords(code);
+    gmailReturned = words ? code : null;
+    try {
+      var params = new URLSearchParams(location.search);
+      params.delete("gmail");
+      var rest = params.toString();
+      history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + (location.hash || ""));
+    } catch (e) { /* the address keeps it; nothing else depends on it */ }
+    if (words) toast(words.text, { kind: words.kind, ms: words.kind === "ok" ? 6000 : 10000 });
+    return gmailReturned;
+  }
+
+  /** The account menu's Gmail button, shown while the person's Gmail is connected. */
+  function gmailChipShow(status) {
+    var btn = document.getElementById("bd-gmail-btn");
+    if (!btn) return;
+    var on = !!(status && status.available && status.connected);
+    btn.hidden = !on;
+    btn.setAttribute("aria-label", on ? "Gmail, connected as " + (status.email || "your Gmail") : "Gmail");
+    btn.title = on ? "Drafts save to " + (status.email || "your Gmail") : "";
+  }
+
+  /** Puts the Gmail button in the tool's top bar, left of the recorder chip (or the bell). False when
+   *  the page has no top bar. Its menu holds "Disconnect Gmail", which asks first. */
+  function gmailChipMount() {
+    if (document.getElementById("bd-gmail")) return true;
+    var bar = document.getElementById("tw-topbar") || document.querySelector(".tw-hdr-right");
+    if (!bar) return false;
+    var wrap = document.createElement("div");
+    wrap.className = "bd-gmail";
+    wrap.id = "bd-gmail";
+    wrap.innerHTML = '<button type="button" class="bd-gmail-btn" id="bd-gmail-btn" aria-label="Gmail" hidden>' +
+      icon("mail", 16) + '<span class="bd-gmail-label">Gmail</span>' + icon("chev-down", 14) + "</button>";
+    var before = document.getElementById("bd-rec") || document.getElementById("tw-bell");
+    bar.insertBefore(wrap, before && before.parentNode === bar ? before : null);
+    var btn = document.getElementById("bd-gmail-btn");
+    btn.addEventListener("click", function () {
+      gmailStatus().then(function (g) {
+        menu(btn, [{ act: "gmail-disconnect", label: "Disconnect Gmail", sub: g && g.email ? g.email : "", icon: "log-out" }]);
+      });
+    });
+    document.addEventListener("bd-menu", function (e) {
+      if (!e.detail || e.detail.anchor !== btn || e.detail.act !== "gmail-disconnect") return;
+      gmailAskDisconnect();
+    });
+    return true;
+  }
+
+  /** "Disconnect Gmail?", then the disconnect. Focus goes to the page's heading once the button hides. */
+  function gmailAskDisconnect() {
+    gmailStatus().then(function (g) {
+      var where = g && g.email ? g.email : "your Gmail";
+      return dialog({ title: "Disconnect Gmail?", yes: "Disconnect", no: "Cancel", danger: true,
+        text: "The CRM stops saving drafts to " + where + ". Drafts already saved stay in Gmail. You can connect again from any call." });
+    }).then(function (yes) {
+      if (!yes) return null;
+      return gmailDisconnect().then(function () {
+        var h = document.querySelector("#main h1");
+        if (h) { if (!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1"); h.focus(); }
+        toast("Gmail disconnected.", { kind: "ok" });
+      }, function (e) { toast(errText(e), { kind: "error" }); });
+    });
+  }
+
+  /** Every BD page: once the tool's shell is up and /api/bd/me says this person calls, a ?gmail= result
+   *  is said, and the Gmail button goes in the top bar (when the page has one). */
+  function gmailBoot() {
+    if (typeof document === "undefined") return;
+    var A = window.TWAuth;
+    if (!A || !A.ready || typeof A.bdMe !== "function") return;
+    Promise.resolve(A.ready).then(function () { return A.bdMe(); }).then(function (res) {
+      var me = res && res.body;
+      if (!me || !me.ok || !me.can || !me.can.send) return;
+      gmailTakeReturn();
+      if (!gmailChipMount()) return;
+      document.addEventListener(GMAIL_EVENT, function (e) { gmailChipShow(e.detail); });
+      gmailStatus().then(gmailChipShow);
+    }).catch(function () { /* no Gmail button when the shell or /api/bd/me fails */ });
+  }
+
+  // The workbook import, in a dialog: a test run first (dry_run), then "Import now" only when the
+  // test run found something to add or change. BD drew it on Contacts; #809 put it on Admin's
   // Imports while Contacts had not moved, and #810 puts it back on Contacts. Both call this one.
   var importing = { file: null, dlg: null, opts: null };
 
@@ -1550,7 +1707,7 @@
     var el = importing.dlg;
     if (!el) return;
     var errs = (r.errors || []).slice(0, 10);
-    // Import now only when the practice run found something to add or change
+    // Import now only when the test run found something to add or change
     var changes = (Number(r.created) || 0) + (Number(r.updated) || 0) > 0;
     var body = el.querySelector("#bd-import-body");
     body.setAttribute("aria-busy", "false");
@@ -1564,7 +1721,7 @@
       "<dt>Possible duplicates</dt><dd>" + esc(r.possible_duplicates) + "</dd></dl>" +
       (errs.length ? '<p class="label">Rows with problems</p><ul class="bd-import-errors">' + importProblems(errs) + "</ul>" : "") +
       '<p class="panel-info">' + icon("info", 18) + "<span>" +
-      (changes ? "This was a practice run. Nothing has been imported yet." : "This was a practice run. Importing this file would change nothing.") +
+      (changes ? "This was a test run. Nothing has been imported yet." : "This was a test run. Importing this file would change nothing.") +
       "</span></p>";
     // Close stays where it is (focus is on it since the dialog opened): Import now is added beside
     // it, so the redraw never drops focus to the page behind the dialog.
@@ -1573,7 +1730,7 @@
         '<button type="button" class="btn btn-primary" data-act="import-now">Import now</button>');
     }
     announce(plural(r.rows_read, "contact") + " read, " + (Number(r.created) || 0) + " would be added, " +
-      (Number(r.updated) || 0) + " would be updated. This was a practice run.");
+      (Number(r.updated) || 0) + " would be updated. This was a test run.");
   }
 
   function importNow(btn) {
@@ -1591,9 +1748,9 @@
     });
   }
 
-  /** Opens the import dialog for `file` and sends its practice run. opts: returnFocus (a function
+  /** Opens the import dialog for `file` and sends its test run. opts: returnFocus (a function
    *  giving the element focus goes back to when the dialog closes), onRun(r) after each run the
-   *  server answered (the practice run is a past import too), onImported(r) after the real one. */
+   *  server answered (the test run is a past import too), onImported(r) after the real one. */
   function importWorkbook(file, opts) {
     var o = opts || {};
     importing.file = file;
@@ -1601,7 +1758,7 @@
     var el = document.createElement("div");
     el.className = "dialog bd-import-dlg";
     el.setAttribute("aria-labelledby", "bd-import-title");
-    el.innerHTML = '<h2 class="dialog-title" id="bd-import-title">Import workbook</h2>' +
+    el.innerHTML = '<h2 class="dialog-title" id="bd-import-title">Import a spreadsheet</h2>' +
       '<div class="bd-import-body" id="bd-import-body" aria-busy="true"><p class="bd-import-wait"><span class="spinner" aria-hidden="true"></span> Reading ' +
       esc(file.name) + "...</p></div>" +
       '<div class="dialog-actions" id="bd-import-actions"><button type="button" class="btn" data-act="close">Close</button></div>';
@@ -1630,6 +1787,208 @@
       body.setAttribute("aria-busy", "false");
       body.innerHTML = '<div class="error-box" role="alert">' + esc(errText(e)) + "</div>";
     });
+  }
+
+  // ── hover descriptions (BD.tips; Hanz, 2026-12-08: every control on BD Admin says what it does) ──
+  // Modelled on the Project Analytics heading labels (js/plan-vs-actual.js, tip / showTip / hideTip /
+  // placeTip), as one small helper any BD page can use. An element with data-help="key" shows the
+  // page's words for that key in one box (#bd-tip, role="tooltip"):
+  //   * on mouse hover, staying while the mouse is over the element or over the box itself, and
+  //     going a moment after it leaves both (WCAG 1.4.13: the words can be hovered and read);
+  //   * on keyboard focus of the element, or of a control inside it (a switch inside its <label>),
+  //     going when the focus leaves. Focus from a click or a tap shows nothing of its own;
+  //   * on a tap (a phone has no hover): a .tip button shows it on any click, and any other
+  //     data-help control shows it on a tap as well as doing its own job. A tap elsewhere hides it;
+  //   * Escape hides it first. With the focus on the control itself, or on nothing that takes keys,
+  //     that Escape does nothing else (an open dialog stays open until a second Escape); with the
+  //     focus in another text box or list, that box's own Escape still runs.
+  // While it shows, the control lists #bd-tip in aria-describedby, after any ids it already had, which
+  // are put back when it goes. The box sits under the control, above it when there is no room below,
+  // always inside the screen. The words are the page's own, in ONE table, given once with
+  // BD.tips.use(table); nothing is wired before that, so a page without a table pays nothing.
+  // Delegated on the document, so controls drawn later need no wiring of their own.
+  var TIP_ID = "bd-tip";
+  var TIP_GAP = 8;                   // px between the control, its words and the screen's edge
+  var TIP_LEAVE_MS = 150;            // the mouse may cross the gap onto the words meanwhile
+  var OWN_ESCAPE = "input, select, textarea, [contenteditable]";
+  // at: the element the words belong to; aria: the one carrying aria-describedby (ariaWas: what it
+  // had before); keys: a key, not a pointer, was the last thing pressed; touch: the last press was a
+  // finger or a pen; byKey: the words showing came from keyboard focus.
+  var TIP = { words: null, wired: false, at: null, aria: null, ariaWas: null, dismissed: null, timer: 0,
+              keys: true, touch: false, byKey: false };
+
+  /** A heading, label or tag that shows the words of `key`: a button keeping the text's own look.
+   *  `html` is markup already escaped; `cls` adds classes ("tip-bare": no dotted line). */
+  function tipHTML(key, html, cls) {
+    return '<button type="button" class="tip' + (cls ? " " + cls : "") + '" data-help="' + esc(key) + '">' + html + "</button>";
+  }
+
+  /** The words of `key` in the page's table, or "" when it has none. */
+  function tipText(key) {
+    var w = TIP.words && Object.prototype.hasOwnProperty.call(TIP.words, key) ? TIP.words[key] : "";
+    return typeof w === "string" ? w : "";
+  }
+
+  function tipBox() {
+    var box = document.getElementById(TIP_ID);
+    if (!box) {
+      box = document.createElement("div");
+      box.id = TIP_ID;
+      box.className = "tip-pop";
+      box.setAttribute("role", "tooltip");
+      box.hidden = true;
+      document.body.appendChild(box);
+    }
+    return box;
+  }
+  function tipOf(node) { return node && node.closest ? node.closest("[data-help]") : null; }
+  function inTip(node) {
+    var box = document.getElementById(TIP_ID);
+    return !!node && !!box && box.contains(node);
+  }
+
+  function tipAriaOff() {
+    var a = TIP.aria;
+    TIP.aria = null;
+    if (!a) return;
+    if (TIP.ariaWas) a.setAttribute("aria-describedby", TIP.ariaWas);
+    else a.removeAttribute("aria-describedby");
+    TIP.ariaWas = null;
+  }
+
+  function tipAriaOn(el) {
+    var was = el.getAttribute("aria-describedby") || "";
+    TIP.aria = el;
+    TIP.ariaWas = was;
+    if ((" " + was + " ").indexOf(" " + TIP_ID + " ") === -1) el.setAttribute("aria-describedby", (was ? was + " " : "") + TIP_ID);
+  }
+
+  /** Show the words of `t` (an element with data-help), tied to `focusEl` (the control that has the
+   *  focus, when it is inside `t`) or to `t` itself. */
+  function showTip(t, focusEl) {
+    var words = tipText(t.getAttribute("data-help"));
+    if (!words) return;
+    // A control a dialog now covers (the page behind an open BD.sheet is inert) shows nothing: its
+    // words would float over the dialog, pointing at a button nobody can see.
+    if (t.closest("[inert]")) return;
+    var box = tipBox();
+    clearTimeout(TIP.timer);
+    tipAriaOff();
+    // A dialog made the rest of the page inert, the box included: the words still show over it.
+    box.removeAttribute("inert");
+    box.textContent = words;
+    box.hidden = false;
+    TIP.at = t;
+    TIP.byKey = false;
+    TIP.dismissed = null;
+    tipAriaOn(focusEl || t);
+    placeTip();
+  }
+
+  function hideTip() {
+    clearTimeout(TIP.timer);
+    tipAriaOff();
+    TIP.at = null;
+    TIP.byKey = false;
+    var box = document.getElementById(TIP_ID);
+    if (box) box.hidden = true;
+  }
+
+  /** Hide the words a moment from now, unless the keyboard put the focus on the control. */
+  function leaveTip() {
+    clearTimeout(TIP.timer);
+    TIP.timer = setTimeout(function () {
+      if (TIP.at && !(TIP.byKey && TIP.aria && document.activeElement === TIP.aria)) hideTip();
+    }, TIP_LEAVE_MS);
+  }
+
+  /** Under the control, or above it when there is no room below, never past the screen's edge. A
+   *  control redrawn away, hidden or scrolled out of sight takes its words with it. */
+  function placeTip() {
+    var box = document.getElementById(TIP_ID);
+    if (!TIP.at || !box || box.hidden) return;
+    if (!TIP.at.isConnected || !TIP.at.getClientRects().length) { hideTip(); return; }
+    var r = TIP.at.getBoundingClientRect();
+    var vw = document.documentElement.clientWidth;
+    var vh = window.innerHeight;
+    if (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) { hideTip(); return; }
+    var w = box.offsetWidth;
+    var h = box.offsetHeight;
+    var top = r.bottom + TIP_GAP;
+    if (top + h > vh - TIP_GAP && r.top - TIP_GAP - h >= TIP_GAP) top = r.top - TIP_GAP - h;
+    box.style.left = Math.max(TIP_GAP, Math.min(r.left, vw - w - TIP_GAP)) + "px";
+    box.style.top = Math.max(TIP_GAP, Math.min(top, vh - h - TIP_GAP)) + "px";
+  }
+
+  function wireTips() {
+    if (TIP.wired || typeof document.addEventListener !== "function") return;
+    TIP.wired = true;
+    document.addEventListener("pointerover", function (e) {
+      if (e.pointerType === "touch") return;               // a tap shows it through the click
+      if (inTip(e.target)) { clearTimeout(TIP.timer); return; }
+      var t = tipOf(e.target);
+      if (!t) return;
+      if (t === TIP.at) clearTimeout(TIP.timer);
+      else if (t !== TIP.dismissed) showTip(t);
+    });
+    document.addEventListener("pointerout", function (e) {
+      if (e.pointerType === "touch") return;
+      var to = e.relatedTarget;
+      var t = tipOf(e.target);
+      if (t && t === TIP.dismissed && !(to && t.contains(to))) TIP.dismissed = null;
+      if (!TIP.at || !(t === TIP.at || inTip(e.target))) return;
+      if (to && (TIP.at.contains(to) || inTip(to))) return;
+      leaveTip();
+    });
+    document.addEventListener("keydown", function () { TIP.keys = true; }, true);
+    document.addEventListener("pointerdown", function (e) {
+      TIP.keys = false;
+      TIP.touch = e.pointerType === "touch" || e.pointerType === "pen";
+      if (TIP.at && !TIP.at.contains(e.target) && !inTip(e.target)) hideTip();
+    }, true);
+    document.addEventListener("focusin", function (e) {
+      var t = tipOf(e.target);
+      if (!t || !TIP.keys || t === TIP.dismissed) return;
+      showTip(t, e.target);
+      TIP.byKey = true;
+    });
+    document.addEventListener("focusout", function (e) {
+      if (TIP.dismissed && TIP.dismissed.contains(e.target)) TIP.dismissed = null;
+      if (TIP.at && (e.target === TIP.aria || e.target === TIP.at) && !TIP.at.matches(":hover")) hideTip();
+    });
+    document.addEventListener("click", function (e) {
+      var t = tipOf(e.target);
+      if (t && t.isConnected && (t.classList.contains("tip") || TIP.touch)) showTip(t);
+    });
+    // Escape hides the words first, ahead of a dialog's own Escape (the document's capture phase runs
+    // before BD.sheet's listener, and stopPropagation keeps the dialog open).
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !TIP.at) return;
+      var a = document.activeElement;
+      var own = !!a && a !== TIP.aria && !!a.matches && a.matches(OWN_ESCAPE);
+      TIP.dismissed = TIP.at;
+      hideTip();
+      if (own) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("scroll", placeTip, true);
+      window.addEventListener("resize", placeTip);
+    }
+    // A redraw (a save, a removed row) takes the control away: its words go with it.
+    if (typeof window.MutationObserver === "function" && document.body) {
+      new window.MutationObserver(function () {
+        if (TIP.at && !TIP.at.isConnected) hideTip();
+      }).observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
+  /** Give the page's words (one table: {key: sentence}) and start showing them. */
+  function tipsUse(table) {
+    TIP.words = table || {};
+    if (document.body) tipBox();       // in place before any control names it
+    wireTips();
   }
 
   window.BD = {
@@ -1698,6 +2057,7 @@
     telHref: telHref,
     store: store,
     sheet: { open: sheetOpen, close: sheetClose },
+    tips: { use: tipsUse, html: tipHTML, text: tipText, hide: hideTip },
     dialog: dialog,
     CONTACT_DELETED_KEY: CONTACT_DELETED_KEY,
     mayDeleteContact: mayDeleteContact,
@@ -1726,7 +2086,10 @@
     importWorkbook: importWorkbook,
     recorder: { OFF: REC_OFF, noteHTML: recorderNoteHTML, watch: recorderWatch, called: recorderCalled,
                 show: recorderShow, state: function () { return recState; }, view: recorderView },
+    gmail: { EVENT: GMAIL_EVENT, status: gmailStatus, set: gmailSet, connect: gmailConnect, disconnect: gmailDisconnect,
+             resultWords: gmailResultWords, takeReturn: gmailTakeReturn },
   };
 
   recorderBoot();
+  gmailBoot();
 })();
