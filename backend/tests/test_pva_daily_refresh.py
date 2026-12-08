@@ -120,7 +120,7 @@ def test_a_day_stamp_that_cannot_be_saved_still_holds_in_process(monkeypatch):
     monkeypatch.setattr(worker.atomic_json, "write_json", full)
     ran = []
     monkeypatch.setattr(plan_vs_actual, "refresh_for_daily_run",
-                        lambda: ran.append(1) or {"ok": True, "projects": [], "raken": {}})
+                        lambda **_k: ran.append(1) or {"ok": True, "projects": [], "raken": {}})
     worker._tick(at(2026, 11, 18, 14, 0))
     worker._tick(at(2026, 11, 18, 14, 5))
     assert ran == [1], "the daily run ran twice in one day because the stamp could not be saved"
@@ -131,7 +131,7 @@ def test_the_run_is_the_refresh_now_step(monkeypatch):
     monkeypatch.setattr(plan_vs_actual, "refresh",
                         lambda: pytest.fail("the daily run must wait its turn, not answer at once"))
     monkeypatch.setattr(plan_vs_actual, "refresh_for_daily_run",
-                        lambda: seen.append(1) or {"ok": True, "projects": [], "raken": {}})
+                        lambda **_k: seen.append(1) or {"ok": True, "projects": [], "raken": {}})
     worker.run_once(at(2026, 11, 18, 11))
     assert seen == [1], "the daily run must call the same step, waiting its turn"
 
@@ -178,6 +178,31 @@ def test_a_refresh_now_pressed_during_the_daily_run_answers_at_once_and_raken_is
     assert pressed["raken"]["refreshing"] is True, "the page polls until the daily run is done"
     assert get(client)["raken"]["refreshing"] is False
     assert fake.project_calls == 1
+
+
+def test_the_sunday_morning_run_is_a_full_read_and_no_other_run_is(
+        client, google, fake, monkeypatch):
+    """#929: the other mornings, and every "Refresh now" (Sunday's too), ask Raken only for the
+    time cards changed since the last read; Sunday's 8 AM run reads every date again."""
+    google.events = [JOB]
+    linked(fake)
+    refresh(client)                                     # Wednesday, the first read: a full one
+
+    def asked(run):
+        n = len(fake.card_params)
+        run()
+        new = fake.card_params[n:]
+        assert new, "Raken was not read"
+        if all("fromDate" in q for q in new):
+            return "full"
+        return "changed" if all("fromDate" not in q for q in new) else "mixed"
+
+    raken_clock(monkeypatch, at(2026, 11, 21, 14, 1))
+    assert asked(lambda: worker.run_once(at(2026, 11, 21, 14, 0))) == "changed", "Saturday 8 AM"
+    raken_clock(monkeypatch, at(2026, 11, 22, 14, 1))
+    assert asked(lambda: worker.run_once(at(2026, 11, 22, 14, 0))) == "full", "Sunday 8 AM"
+    raken_clock(monkeypatch, at(2026, 11, 22, 16, 0))
+    assert asked(lambda: refresh(client)) == "changed", "a Sunday press"
 
 
 # ── outages ───────────────────────────────────────────────────────────────────

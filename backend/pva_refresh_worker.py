@@ -26,6 +26,10 @@ instead of reading Raken a second time (plan_vs_actual.refresh_for_daily_run()).
 pressed while the daily run is going answers at once saying a refresh is running, and the page
 polls until it is done, exactly as for two presses.
 
+SUNDAY'S RUN IS A FULL READ (#929). The other mornings read only the time cards changed since the
+last read; once a week, every date of the span is read again, so anything a changed read missed
+heals itself. A "Refresh now" never asks for a full read.
+
 ONE PROCESS. The Dockerfile runs uvicorn with `--workers 1`: one process, one refresh lock, one
 thread. The stamp file is not a cross-process lock; with a second worker process both could run at
 8 AM.
@@ -141,7 +145,9 @@ def run_once(now: Optional[datetime] = None) -> Dict[str, Any]:
     state = load_state()
     state["last_run"] = biz_now(now).date().isoformat()
     save_state(state)
-    body = plan_vs_actual.refresh_for_daily_run()
+    # Sunday's run reads every date of the span (#929): the other mornings read only the time
+    # cards changed since the last read, and a weekly full read heals anything those missed.
+    body = plan_vs_actual.refresh_for_daily_run(full_read=biz_now(now).weekday() == 6)
     raken = body.get("raken") or {}
     # Literal text and counts only: nothing read from Raken or Google reaches the log.
     log.info("pva refresh: daily run done, %d project(s) listed, Raken numbers %s",

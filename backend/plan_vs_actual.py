@@ -824,15 +824,16 @@ def refresh() -> Dict[str, Any]:
     return _refresh_locked()
 
 
-def refresh_for_daily_run() -> Dict[str, Any]:
+def refresh_for_daily_run(full_read: bool = False) -> Dict[str, Any]:
     """The daily run's refresh (backend/pva_refresh_worker.py): the same step, but a refresh
     already going is waited for (up to REFRESH_WAIT_S) and its outcome answered, rather than
-    answered at once or Raken read a second time. Never raises."""
+    answered at once or Raken read a second time. `full_read` (the Sunday run, #929) reads every
+    date of the span instead of only the time cards changed since the last read. Never raises."""
     if not _REFRESH_LOCK.acquire(blocking=False):
         if _REFRESH_LOCK.acquire(timeout=REFRESH_WAIT_S):
             _REFRESH_LOCK.release()
         return fetch()
-    return _refresh_locked(wait_for_dropbox=True)
+    return _refresh_locked(wait_for_dropbox=True, full_read=full_read)
 
 
 def _calendar_good(connected: bool, meta: Dict[str, Any]) -> bool:
@@ -840,9 +841,10 @@ def _calendar_good(connected: bool, meta: Dict[str, Any]) -> bool:
     return bool(connected and not meta.get("error") and not meta.get("stale"))
 
 
-def _refresh_locked(wait_for_dropbox: bool = False) -> Dict[str, Any]:
+def _refresh_locked(wait_for_dropbox: bool = False, full_read: bool = False) -> Dict[str, Any]:
     """The refresh itself, entered holding _REFRESH_LOCK, which it releases. The daily run
-    (`wait_for_dropbox`) first waits, at most DROPBOX_WAIT_S, for the budgets' Dropbox reads."""
+    (`wait_for_dropbox`) first waits, at most DROPBOX_WAIT_S, for the budgets' Dropbox reads.
+    `full_read`: raken_actuals.read_and_keep's."""
     read = False
     try:
         today = pc.today_central()
@@ -857,7 +859,7 @@ def _refresh_locked(wait_for_dropbox: bool = False) -> Dict[str, Any]:
                 # last time, so the numbers on screen never shrink during an outage.
                 calendar_failed = not connected or (not projects and bool(meta.get("error")))
                 first, last = raken_actuals.span(projects, today, keep_last=calendar_failed)
-                read = raken_actuals.read_and_keep(first, last)
+                read = raken_actuals.read_and_keep(first, last, full_read=full_read)
         except Exception as exc:  # noqa: BLE001 - "Refresh now" must never 500 the page
             log.warning("plan vs actual: Raken not refreshed (%s)", type(exc).__name__)
     finally:
