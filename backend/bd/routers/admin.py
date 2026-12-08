@@ -22,6 +22,8 @@ lets in (its allowed domain, read through bd/auth.py's sign_in_domain, the one s
 gate): BD's own allowed-domain setting was not carried, because the tool's gate does that check.
 
 The rules worth knowing before changing anything here:
+  * GET /api/bd/admin/users's items also say who has connected Gmail for follow-up drafts: `gmail`
+    {email, connected_at} or null (bd/gmail_drafts.connected_people). Never a token.
   * Only a super admin adds an admin or super admin, changes a user who is one, or makes someone
     one (an admin a plain admin made could never be changed again). Nobody changes their OWN role
     or sign-in (`active`); their own name is fine. Both rules are bd/auth.py's refuse_new_login and
@@ -53,7 +55,8 @@ from typing import Any
 
 from fastapi import Body, Depends, Path, Query, Request
 
-from .. import appsettings, auth, bizdate, config, db, errors, interactions_service, serialize, web, weekly
+from .. import (appsettings, auth, bizdate, config, db, errors, gmail_drafts, interactions_service, serialize, web,
+               weekly)
 from ..auth import ROLES, name_of_email, refuse_login_change, refuse_new_login, require_role
 from ..events import log_event
 from ..paging import as_id, json_object, page_or_400, path_id
@@ -106,7 +109,8 @@ def list_users(request: Request, user: dict = Depends(ADMIN_ONLY)):
         total = conn.execute("select count(*)::integer as n from users").fetchone()["n"]
         rows = conn.execute("select " + USER_COLUMNS + " from users order by id limit %s offset %s",
                             (limit, offset)).fetchall()
-    return {"ok": True, "items": [serialize.user(r) for r in rows], "total": total}
+        gmail = gmail_drafts.connected_people(conn)
+    return {"ok": True, "items": [dict(serialize.user(r), gmail=gmail.get(r["id"])) for r in rows], "total": total}
 
 
 @router.post("/api/bd/admin/users")
@@ -259,11 +263,6 @@ def validate_settings(s: dict) -> dict:
         fields["weekly_meeting_goal"] = "Use a number from 0 to 50."
     else:
         s["weekly_meeting_goal"] = goal
-    least = _whole(s.get("non_dsbc_website_min"), 0, 50)
-    if least is None or (goal is not None and least > goal):
-        fields["non_dsbc_website_min"] = "Use a number from 0 up to the meeting goal."
-    else:
-        s["non_dsbc_website_min"] = least
 
     if not isinstance(s.get("ai_enabled"), bool):
         fields["ai_enabled"] = "Use on or off."
@@ -284,12 +283,8 @@ def validate_settings(s: dict) -> dict:
             fields[key] = "Keep at least one value, each one different."
         else:
             s[key] = cleaned
-
-    if "lead_sources" not in fields:
-        missing = [x for x in s.get("system_lead_sources") or [] if x not in s["lead_sources"]]
-        if missing:
-            fields["lead_sources"] = (" and ".join(missing)
-                                      + " can't be removed: the weekly meeting goal counts on them.")
+    # Every lead source can be removed, DSBC Sales and Website Lead too: they were held only for the
+    # retired "not from DSBC or website" meeting goal (Hanz, 2026-12-08).
     return fields
 
 

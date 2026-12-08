@@ -243,23 +243,21 @@ def week_view(conn, owner: dict, week_start: _dt.date) -> dict:
     due_count = sum(1 for r in rows if r["kind"] == "maintenance" and r["status"] == "open")
 
     settings = appsettings.load(conn)
-    system = list(settings.get("system_lead_sources") or ["DSBC Sales", "Website Lead"])
-    # Interactions on the owner's contacts dated in this week and not after today (Central).
+    # Interactions on the owner's contacts dated in this week and not after today (Central). Every
+    # meeting counts, whatever the contact's lead source (the DSBC / website share was retired
+    # 2026-12-08).
     last = min(week_end, today)
     start, end = bizdate.range_utc(week_start, last) if last >= week_start else (None, None)
-    counts = {"touches": 0, "meetings": 0, "non_system": 0}
+    counts = {"touches": 0, "meetings": 0}
     if start is not None:
         counts = conn.execute(
             "select count(*) filter (where i.counts_as_touch) as touches,"
             " count(*) filter (where i.kind in ('meeting', 'hosted')"
-            "   or (i.kind = 'call' and i.outcome = 'meeting_set')) as meetings,"
-            " count(*) filter (where (i.kind in ('meeting', 'hosted')"
-            "   or (i.kind = 'call' and i.outcome = 'meeting_set'))"
-            "   and coalesce(c.lead_source, '') <> all(%s::text[])) as non_system"
+            "   or (i.kind = 'call' and i.outcome = 'meeting_set')) as meetings"
             " from interactions i join contacts c on c.id = i.contact_id"
             " where c.owner_id = %s and c.archived_at is null"
             " and i.occurred_at >= %s and i.occurred_at < %s",
-            (system, owner["id"], start, end)).fetchone()
+            (owner["id"], start, end)).fetchone()
 
     return {
         "week_start": bizdate.iso_date(week_start),
@@ -276,8 +274,6 @@ def week_view(conn, owner: dict, week_start: _dt.date) -> dict:
         "weekly_meetings": {
             "count": int(counts["meetings"]),
             "goal": settings.get("weekly_meeting_goal"),
-            "non_dsbc_website": int(counts["non_system"]),
-            "min": settings.get("non_dsbc_website_min"),
         },
         "touches_this_week": int(counts["touches"]),
     }

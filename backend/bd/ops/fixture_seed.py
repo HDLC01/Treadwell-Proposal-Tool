@@ -42,7 +42,8 @@ MAINTENANCE_ONLY_ACCOUNT = 17
 APP_TABLES = ("events", "tasks", "task_batches", "followup_drafts", "ai_recommendations",
               "integration_events", "unmatched_calls", "candidates", "call_intents", "call_summary_runs",
               "call_recordings", "interactions",
-              "contacts", "account_pairs_kept", "companies", "imports", "settings", "recorder_keys", "users")
+              "contacts", "account_pairs_kept", "companies", "imports", "settings", "recorder_keys",
+              "gmail_connect_states", "gmail_connections", "users")
 IDENTITY_TABLES = ("users", "companies", "contacts", "interactions", "task_batches", "tasks",
                    "ai_recommendations", "followup_drafts", "candidates", "unmatched_calls",
                    "events", "imports", "recorder_keys", "call_intents")

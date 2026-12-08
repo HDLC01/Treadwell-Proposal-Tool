@@ -436,7 +436,7 @@ What the This Week page draws.
     "delta": -66,
     "label": "2026 BD Pace: 40% — 66 interactions behind pace"
   },
-  "weekly_meetings": { "count": 1, "goal": 5, "non_dsbc_website": 1, "min": 1 },
+  "weekly_meetings": { "count": 1, "goal": 5 },
   "touches_this_week": 2
 }
 ```
@@ -473,8 +473,8 @@ What the This Week page draws.
   `"<year> BD Pace: <pct>% — <|delta|> interaction(s) ahead of pace"`, `"… behind pace"`, or
   `"<year> BD Pace: <pct>% — right on pace"` when delta is 0.
 - `weekly_meetings` is the workbook's top box: `count` = meetings, hosted events and calls that set a
-  meeting this week; `non_dsbc_website` = those whose contact's lead source is not one of
-  `settings.system_lead_sources` (DSBC Sales, Website Lead: the "at least 1 initiated by Troy" rule).
+  meeting this week, whatever the contact's lead source; `goal` = `settings.weekly_meeting_goal`. (The
+  "not from DSBC or website" share and its minimum were removed on 2026-12-08; nothing sends them.)
 
 ### WeekRow
 
@@ -740,9 +740,7 @@ Will's metric list, for a date range and optionally one owner.
   "maintenance_touch_days": 120,
   "weekly": { "new_count": 5, "followup_count": 5, "run_day": "friday", "run_hour": 16, "enabled": true },
   "weekly_meeting_goal": 5,
-  "non_dsbc_website_min": 1,
   "lead_sources": ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc"],
-  "system_lead_sources": ["DSBC Sales", "Website Lead"],
   "industries": ["Manufacturing", "Other", "Food Processing", "GC", "Life Science", "Restaurant", "Education", "Warehouse", "Retail", "Healthcare"],
   "stages": ["Meeting Set", "Met", "Proposal", "Won"],
   "account_types": ["Utility", "Manufacturing", "Pharma", "GC"],
@@ -760,9 +758,10 @@ contact at once (their `frequency_per_year`, `next_due_date` and `cadence_status
 no `default_frequency.bd`: a stored one is dropped. `default_frequency.maintenance` is the number a
 new maintenance contact starts with.
 
-`system_lead_sources` are the lead sources that do **not** count as the salesperson's own outreach
-(the weekly meeting box's "at least 1 not from DSBC or the website"). They are read-only and must
-always stay in `lead_sources`. `weekly.new_count + weekly.followup_count` is always 10.
+Every lead source is an ordinary choice an admin may remove, DSBC Sales and Website Lead included.
+The retired `non_dsbc_website_min` and `system_lead_sources` keys (the "not from DSBC or website"
+meeting goal, removed 2026-12-08) are no longer settings: a row an older build stored is ignored and
+never served. `weekly.new_count + weekly.followup_count` is always 10.
 
 `weekly.run_day` / `run_hour` / `enabled` drive the server's Friday worker: once the run moment of
 the current Central week has passed (Friday 16:00 by default) it builds next week's batch for every
@@ -878,17 +877,18 @@ against its route, person by person):
   Archive, exactly when both hold (tests/test_bd_contact_delete.py checks the rule against the route,
   person by person).
 
-BD's Admin page (#809) reads `admin` (People, the Friday list, goals, pick lists, the phone status),
-`admin_area` (the page itself, BD's page gate, and the unmatched calls), `import` (the workbook import and
-past imports, for whoever the page opens for), `merge_companies` (the "Same account?" section, below) and
+BD's Admin page (#809) reads `admin` (People, the Weekly call list, goals, Dropdown choices, the phone
+status), `admin_area` (the page itself, BD's page gate, and the unmatched calls), `import` (Spreadsheet
+imports: the import and past imports, for whoever the page opens for), `merge_companies` (the Duplicate
+companies section, below) and
 one more (tests/test_bd_admin_roles.py checks each key against its route, person by person). The sidebar's Admin section is `admin`'s alone, as BD's rail had it;
 the assistant opens the page from the Contacts page's "Attach to a contact" links (#810):
 
 - `manage_admins`: `POST /api/bd/admin/users` with an admin role, and `PATCH /api/bd/admin/users/{id}`
   of an admin's login or to an admin role (Q29, the super admin alone). The People table offers the
   admin roles, and unlocks an admin's row, only to this person; a plain admin's locked row says why.
-- `merge_companies`: the "Same account?" section (#811, on Admin since 2026-12-02): the likely duplicate
-  BD accounts with Merge and Keep separate, and Recently merged with an Undo each, from
+- `merge_companies`: the Duplicate companies section (#811, on Admin since 2026-12-02): the likely duplicate
+  BD accounts with Merge and Not the same, and Recently merged with an Undo merge each, from
   `GET /api/bd/contacts/accounts/duplicates` and the three routes after it ("Likely duplicate BD
   accounts", below). The page asks for the pairs only for this person; its count is the pairs. Q21,
   Q36: the assistant, the BD admin, the super admin (tests/test_bd_account_merge_roles.py checks it
@@ -1006,7 +1006,8 @@ build as the Friday worker (the rollover first). A week that already has a Frida
 
 The contact's timeline, newest first: `{ "ok": true, "items": [{ "type": "interaction", "at",
 "interaction": Interaction } | { "type": "event", "at", "event": { "action", "by": UserRef|null,
-"detail" } }] }`. A workbook contact with no logged `created` event gets one at its `created_at`.
+"detail" } }] }`. A workbook contact with no logged `created` event gets one at its `created_at`. An `email_drafted` event is a follow-up email saved in the person's Gmail drafts ("Gmail
+follow-up drafts", below): a quiet line, never a touch.
 
 #### `POST /api/bd/contacts/{id}/interactions` (salesperson; an assistant logs notes only)
 
@@ -1521,8 +1522,8 @@ uploaded later for one of those unused Call clicks is dropped (`POST /api/bd/rec
 
 ### Likely duplicate BD accounts (#811)
 
-Since 2026-12-02 the Admin page calls these routes, in its "Same account?" section (/bd/admin.html#ad-s-dupes),
-for `can.merge_companies`: the pairs with Merge and Keep separate, and Recently merged with an Undo each.
+Since 2026-12-02 the Admin page calls these routes, in its Duplicate companies section (/bd/admin.html#ad-s-dupes),
+for `can.merge_companies`: the pairs with Merge and Not the same, and Recently merged with an Undo merge each.
 The Contacts page dropped the Possible duplicates filter and To tidy's Duplicates card that used to lead
 to them, and never calls them; a merge shows on Contacts the next time it loads its accounts (Hanz).
 
@@ -1633,7 +1634,7 @@ taken off since, `{id}` comes back without it.
 
 #### `POST /api/bd/contacts/accounts/duplicates/keep` (assistant)
 
-Keep separate. Body `{ "accounts": [id, id] }`, two different accounts (else 400 `fields.accounts`
+Not the same (the Admin page's button; the route keeps its old name). Body `{ "accounts": [id, id] }`, two different accounts (else 400 `fields.accounts`
 `"Pick two different accounts."`; an unknown one is 404 `"That company does not exist."`; one merged
 away is 409 `"This account is already merged into another."`). The pair is recorded once, lower id
 first, and never listed again. Pressing it again changes nothing and answers the first decision.
@@ -1692,9 +1693,12 @@ login. A proposal-tool admin has no BD role until a BD admin adds them here, lik
 #### `GET /api/bd/admin/users` (admin)
 
 Every BD login, turned-off ones too, in id order. Paged by `limit` and `offset` like every other list.
+Each item also says whether the person has connected Gmail for follow-up drafts (the People table's
+"Gmail" column): `gmail` is `{ "email", "connected_at" }` while the connection is live, else `null`.
+Never a token. Only this list carries `gmail`; the POST and PATCH answers below do not.
 
 ```json
-{ "ok": true, "items": [{ "id": 3, "name": "Casey Moret", "email": "casey.moret@example.com", "role": "assistant", "active": true, "last_seen_at": "2026-11-02T08:30:00-06:00" }], "total": 1 }
+{ "ok": true, "items": [{ "id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": true, "last_seen_at": "2026-11-04T08:12:00-06:00", "gmail": { "email": "avery.quill@example.com", "connected_at": "2026-11-04T09:30:00-06:00" } }, { "id": 3, "name": "Casey Moret", "email": "casey.moret@example.com", "role": "assistant", "active": true, "last_seen_at": "2026-11-02T08:30:00-06:00", "gmail": null }], "total": 2 }
 ```
 
 #### `POST /api/bd/admin/users` (admin; a super admin to add an admin)
@@ -1745,13 +1749,14 @@ is checked as a whole before anything is kept; a bad PUT changes nothing and is 
   `enabled` true or false; else "Pick Friday, Saturday or Sunday, an hour from 0 to 23, and on or off."
 - `bd_cadence` `weekly`, `monthly` or `quarterly`, else "Pick weekly, monthly or quarterly.";
   `default_frequency.maintenance` 1 to 52 (a sent `default_frequency.bd` is ignored);
-  `weekly_meeting_goal` 0 to 50; `non_dsbc_website_min` 0 up to the goal; `ai_enabled` true or false.
+  `weekly_meeting_goal` 0 to 50; `ai_enabled` true or false.
 - `lead_sources`, `industries`, `stages`, `account_types`: at least one value, no blanks, no repeats
-  (any case) ("Keep at least one value, each one different."). `lead_sources` must keep every
-  `system_lead_sources` value. Each list holds **at most 100 values of 120 characters or fewer**, else
-  "Keep at most 100 values of 120 characters or fewer." (every role loads these on every page).
-- Read-only keys (`system_lead_sources`, `interaction_kinds`, `touch_kinds`, `call_outcomes`,
-  `timezone`, `maintenance_touch_days`) and unknown keys are ignored.
+  (any case) ("Keep at least one value, each one different."). Each list holds **at most 100 values of
+  120 characters or fewer**, else "Keep at most 100 values of 120 characters or fewer." (every role
+  loads these on every page).
+- Read-only keys (`interaction_kinds`, `touch_kinds`, `call_outcomes`, `timezone`,
+  `maintenance_touch_days`) and unknown keys (the retired `non_dsbc_website_min` and
+  `system_lead_sources` among them) are ignored.
 
 The Friday worker reads the same settings, so a new `weekly.run_day` or `run_hour` moves the next
 Friday batch at once (it still runs only where `BD_WEEKLY_ENABLED` is on).
@@ -2128,6 +2133,175 @@ stored by a cache, for anyone who can see the contact's history. A `Range` reque
 that part, so the player can seek. A call with no recording (or no such call) is 404 `"That call has
 no recording."`; one whose server copy was deleted, or whose file is missing, is 404 `"This recording
 is no longer on the server."`.
+
+### Gmail follow-up drafts
+
+From a logged call, Claude writes a short follow-up email; the person edits it and saves it in **their
+own Gmail drafts**, then sends it from Gmail themselves (GLOSSARY.md "Follow-up email draft"). **The CRM
+never sends an email and never changes a Gmail setting**: its Gmail client (`backend/bd/gmail.py`) may
+call only Google's token and revoke endpoints, `users.settings.sendAs.list` (to READ the default
+send-as signature) and `users.drafts.create`; any other Google URL raises before a request leaves.
+Scopes are exactly `gmail.compose`, `gmail.settings.basic`, `openid` and `email`.
+
+**On or off.** The feature is on only with `BD_GMAIL_CLIENT_ID`, `BD_GMAIL_CLIENT_SECRET` and a Fernet
+key in `BD_GMAIL_TOKEN_KEY`. Off, `GET /api/bd/gmail` says so (`available: false` and the reason) and
+every other route here is 409 `"Gmail drafts are not set up on this server yet."`, with no Google call.
+
+**Connecting.** Each person connects their own Gmail once. Connect answers Google's consent URL (the
+authorization code flow, offline, consent asked every time, PKCE); the page sends the browser there.
+Google sends it back to `GET /api/bd/gmail/callback`, which answers only with a 303 to the page Connect
+was asked from, with `?gmail=<result>`. Only Google's refresh token is kept, encrypted at rest
+(`gmail_connections`, migration 015), and no route ever returns or logs a token. When Google later
+refuses the connection (revoked, expired, a password change), it ends: the next save is 409 `"Your Gmail
+connection ended. Connect Gmail again."` and the status says the same.
+
+Every error here that is about the connection carries `"fields": { "gmail": "<the same sentence>" }`,
+so a page knows to offer Connect Gmail.
+
+**On the pages.** The contact page (`bd-contact.js`) puts "Draft follow-up email" under each logged call
+that has a `summary`, for `can.send` on a contact that is not archived; it is off, with the reason beside
+it, when the contact has no email or `available` is false. With no live connection it asks "Connect your
+Gmail once" and sends Connect a `return_to` of the same contact page plus `&draft=<call id>`, so the email
+opens by itself when Google sends the person back. A save refused with `fields.gmail` keeps the typed
+words in the tab's sessionStorage until the person is back. The header also has "Draft email", beside
+Record a Call, for the same people on the same contacts, and off for the same reasons: it uses the
+contact routes below (the newest call with a summary, or a check-in) and comes back from Google with
+`&draft=contact`. Every BD page says the `?gmail=` result in a
+toast and takes it off the address (`bd-shared.js`, `BD.gmail`). The account menu is a "Gmail" button in
+the top bar, shown while connected, with "Disconnect Gmail". BD Admin's People table has a read-only
+Gmail column from the list's `gmail`.
+
+#### `GET /api/bd/gmail` (salesperson)
+
+The signed-in person's connection. `available`: the feature is on. `connected`: a live connection.
+`email`: the connected Gmail address (kept after it ended too, so the page can name it). `message`:
+null when connected, else the plain sentence to show: `"Gmail drafts are not set up on this server
+yet."`, `"Connect your Gmail first, so the CRM can save drafts there."` or `"Your Gmail connection
+ended. Connect Gmail again."`.
+
+```json
+{ "ok": true, "gmail": { "available": true, "connected": true, "email": "avery.quill@example.com", "connected_at": "2026-11-04T09:30:00-06:00", "message": null } }
+```
+
+#### `POST /api/bd/gmail/connect` (salesperson)
+
+`{ "return_to"? }`: the BD page to come back to (a same-origin path under `/bd/`, default `/bd/`; its
+fragment is dropped; anything else is 400 `{"return_to": "Use a page of the BD CRM."}`). Answers the
+Google consent URL. The redirect address is this request's own origin (nginx's `X-Forwarded-Proto` and
+`Host`) plus `/api/bd/gmail/callback`: staging and prod are registered with Google at exactly that path.
+
+```json
+{ "return_to": "/bd/contact.html?id=21" }
+```
+
+```json
+{ "ok": true, "url": "https://accounts.google.com/o/oauth2/v2/auth?client_id=example.apps.googleusercontent.com&response_type=code&access_type=offline&prompt=consent&state=..." }
+```
+
+#### `GET /api/bd/gmail/callback` (Google's redirect; a signed single-use state, no sign-in)
+
+Google's top-level browser visit, so it carries no sign-in: the tool's gate lets it in for GET only.
+Its door is `state`, signed by this server, good for 10 minutes and for one use, carrying the BD login
+and the page to return to. Always a 303 to that page (to `/bd/` when the state cannot be read), with
+`?gmail=` one of `connected`, `denied` (the person said no), `expired` (an old, used or forged state),
+`missing_permission` (a box was unticked; nothing is kept and the grant is revoked), `wrong_account`
+(the Google account that said yes is not the BD login's own email; nothing is kept and the grant is
+revoked, since the state proves who started Connect but not who finished it), `not_allowed` (the
+login is turned off or may not send), `failed` (Google refused the code) or `off`.
+
+#### `POST /api/bd/gmail/disconnect` (salesperson)
+
+Ends the person's connection (the account menu's "Disconnect Gmail") and asks Google to forget it.
+Answers the new status, like `GET /api/bd/gmail`. Fine when nothing is connected.
+
+#### `POST /api/bd/interactions/{id}/gmail-draft/preview` (salesperson)
+
+Claude writes the email for this logged call. Nothing is saved, and Gmail need not be connected yet.
+Claude reads the call's `summary` (the call summary, or the person's own words on the call), the
+contact's name and company, the notes on the contact and their last 5 logged entries, **never the
+transcript**, and writes in the sender's voice: "Hi <first name>," and 3 to 6 plain sentences (thanks,
+what was agreed, the next step), with no sign-off or signature (Gmail's is added on save). The model is
+`BD_CALL_SUMMARY_MODEL`, run the way the call summary runs Claude. In this order: an unknown call is 404
+`"That call does not exist."`; a logged entry that is not a call is 409 `"Only a logged call can have a
+follow-up email."`; a contact with no email is 409 `"This contact has no email address. Add one on the
+contact first."` (one that is not a single plain address: `"This contact's email address doesn't look
+right. Fix it on the contact first."`), both with `fields.to`; a call with no summary is 409 `"This call
+has no summary yet, so there is nothing to write the email from. Add what was said to the call, then
+try again."`; more than 10 in a minute is 429; Claude failing is 503 `"Claude couldn't write the email
+just now. Try again in a minute, or write it yourself."`.
+
+```json
+{}
+```
+
+```json
+{ "ok": true, "email": { "interaction_id": 101, "contact_id": 21, "to": "dana.whitlow@prairieridge.example.com", "subject": "Spring floor schedule", "body": "Hi Dana,\n\nThanks for talking through the spring floor schedule with me. We agreed I'll send the epoxy sample board this week. I'll call you on Friday to set a date for the job walk." } }
+```
+
+#### `POST /api/bd/interactions/{id}/gmail-draft` (salesperson)
+
+Saves the (possibly edited) email in the person's Gmail drafts: a **new** email (never a reply in a
+thread) To the contact's email, From the connected address, plain text and HTML, with the sender's Gmail
+signature (their default send-as address's) appended. `subject` (1 to 200 characters, one line) and
+`body` (1 to 10000) are required (400 with `fields`). The call and contact checks are the preview's
+(no summary needed). Not connected is 409 `"Connect your Gmail first, so the CRM can save drafts
+there."`; a connection Google refuses (`invalid_grant`, a Gmail API 401, or a 403 for a missing
+scope) is 409 `"Your Gmail connection ended. Connect Gmail again."` (the connection is ended); Gmail not
+answering (a network error, a 5xx, a 429, or any other 403 such as a rate limit or the Gmail API not
+enabled) is 503 `"Gmail isn't answering. Try again in a minute."` and the connection is kept.
+
+The contact's history gets one quiet event, `action: "email_drafted"`, by the person, at the save
+(`GET /api/bd/contacts/{id}/interactions`). It is an event, never an interaction: it never counts as a
+touch and never moves pace, cadence, the weekly list or analytics. `gmail_url` opens that account's
+Gmail on the new draft ("Open in Gmail").
+
+```json
+{ "subject": "Spring floor schedule", "body": "Hi Dana,\n\nThanks for talking through the spring floor schedule with me. I'll send the epoxy sample board this week and call you Friday." }
+```
+
+```json
+{ "ok": true, "draft": { "id": "r-5571290431958061542", "interaction_id": 101, "contact_id": 21, "from": "avery.quill@example.com", "to": "dana.whitlow@prairieridge.example.com", "subject": "Spring floor schedule", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f0" }, "event": { "action": "email_drafted", "at": "2026-11-04T10:40:00-06:00", "by": { "id": 1, "name": "Avery Quill" } } }
+```
+
+#### `POST /api/bd/contacts/{id}/gmail-draft/preview` (salesperson)
+
+The contact page header's "Draft email" (Hanz, 2026-12-08): the same email as the call's button, asked
+for the contact instead of one call. Claude writes from the contact's **newest logged call that has a
+`summary`** (kind `call`, latest `occurred_at`), exactly as the per-call preview does. When the contact has
+no such call, Claude writes a short **check-in** from the contact's name, company, notes and last 5 logged
+entries: 3 to 6 plain sentences in the sender's voice, told plainly that there was no phone call, so it never
+thanks them for one or invents a price, a date, a conversation or a promise. A logged meeting, email or
+text in those entries did happen and may be mentioned, but only as it is written. `interaction_id` in the
+answer is the call written from, or `null` for a check-in. Nothing is saved. In this order: an unknown
+contact is 404 `"That contact does not exist."`; an archived one is 409 `"This contact is archived.
+Restore them first to email them."`; the email checks, the 429 and the 503s are the per-call preview's.
+
+```json
+{}
+```
+
+```json
+{ "ok": true, "email": { "interaction_id": null, "contact_id": 25, "to": "priya@cedarcreek.example.com", "subject": "Checking in on the shop floor", "body": "Hi Priya,\n\nI wanted to check in about sealing the shop floor at Cedar Creek. If it would help, I can stop by and take a look. Let me know a time that works for you." } }
+```
+
+#### `POST /api/bd/contacts/{id}/gmail-draft` (salesperson)
+
+Saves the header's email in the person's Gmail drafts: the same save as the per-call one (a new email To
+the contact, the Gmail signature appended, never sent; the same 400s, 409s and 503s). `interaction_id` is
+the preview's: one of this contact's logged calls, or `null` (or left out) for a check-in. An id that is no
+longer one of this contact's logged calls (the call was deleted after the preview while the words were
+kept) saves as `null`, so kept words can always be saved; only a value that is not an id (text, a boolean,
+a fraction) is 400 `{"interaction_id": "Use one of this contact's logged calls, or none."}`. The contact
+checks are the preview's above. The history's `email_drafted` event carries the `interaction_id` saved
+(or `null`), and so does the answer's `draft`.
+
+```json
+{ "subject": "Checking in on the shop floor", "body": "Hi Priya,\n\nI wanted to check in about sealing the shop floor at Cedar Creek.", "interaction_id": null }
+```
+
+```json
+{ "ok": true, "draft": { "id": "r-5571290431958061543", "interaction_id": null, "contact_id": 25, "from": "avery.quill@example.com", "to": "priya@cedarcreek.example.com", "subject": "Checking in on the shop floor", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f1" }, "event": { "action": "email_drafted", "at": "2026-11-04T10:45:00-06:00", "by": { "id": 1, "name": "Avery Quill" } } }
+```
 
 ### Deciding a suggested next step (#848)
 

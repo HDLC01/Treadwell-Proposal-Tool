@@ -52,7 +52,7 @@ def test_averys_week_on_the_fixture_seed(bd_seeded, bd_as_user):
                          "label": "2026 BD Pace: 14% — 20 interactions behind pace"}
     # This week (Nov 2-4) Avery's contacts had a voicemail (102) and a no-answer call (104): no
     # meeting and no touch.
-    assert w["weekly_meetings"] == {"count": 0, "goal": 5, "non_dsbc_website": 0, "min": 1}
+    assert w["weekly_meetings"] == {"count": 0, "goal": 5}
     assert w["touches_this_week"] == 0
 
 
@@ -260,7 +260,7 @@ def test_before_the_first_batch_the_week_is_empty(team, bd_as_user, bd_db):
     assert week["done_count"] == 0 and week["total"] == 0
     assert week["week_start"] == "2026-11-02" and week["week_end"] == "2026-11-08"
     assert week["owner"] == {"id": team["sam"]["id"], "name": "Sam Seller"}
-    assert week["weekly_meetings"] == {"count": 0, "goal": 5, "non_dsbc_website": 0, "min": 1}
+    assert week["weekly_meetings"] == {"count": 0, "goal": 5}
     assert week["touches_this_week"] == 0
     assert week["due_count"] == 0
     assert week["rows"] == []
@@ -619,7 +619,9 @@ def test_the_meeting_box_and_touches_this_week(team, bd_as_user, bd_db, bd_today
     mk_interaction(db, gone, "meeting", "2026-11-03T10:00:00-06:00")
     mk_interaction(db, other, "meeting", "2026-11-03T10:00:00-06:00")
     w = as_(bd_as_user, team["sam"]).get("/api/bd/week").json()["week"]
-    assert w["weekly_meetings"] == {"count": 4, "goal": 5, "non_dsbc_website": 2, "min": 1}
+    # Every meeting counts, whatever the lead source (Hanz, 2026-12-08: the "not from DSBC or
+    # website" share is gone, and the API no longer sends non_dsbc_website or min).
+    assert w["weekly_meetings"] == {"count": 4, "goal": 5}
     assert w["touches_this_week"] == 5
     mk_interaction(db, own, "meeting", "2026-11-09T05:30:00Z")
     bd_today("2026-11-08")
@@ -631,10 +633,11 @@ def test_the_meeting_box_and_touches_this_week(team, bd_as_user, bd_db, bd_today
 
 def test_the_meeting_box_follows_settings(team, bd_as_user, bd_db):
     import json
+    # A non_dsbc_website_min row an older build stored is ignored.
     bd_db.execute("insert into bd.settings (key, value) values ('weekly_meeting_goal', %s::jsonb),"
                   " ('non_dsbc_website_min', %s::jsonb)", (json.dumps(7), json.dumps(2)))
     w = as_(bd_as_user, team["sam"]).get("/api/bd/week").json()["week"]
-    assert w["weekly_meetings"]["goal"] == 7 and w["weekly_meetings"]["min"] == 2
+    assert w["weekly_meetings"] == {"count": 0, "goal": 7}
 
 
 # ── the task buttons ─────────────────────────────────────────────────────────────────────────

@@ -51,8 +51,8 @@ The chip at the top of every BD page says how your recorder is doing:
 | **Recorder not connected** (red) | You have a key, but no recorder checked in lately. It says when it was last seen, or "never connected". Start it with `Start Call Recorder.bat`, or sign out of Windows and back in on that PC. Never connected: install it on this PC and paste the key. |
 | **Recorder not set up** (grey) | You have no recorder key. Ask the super admin for one. Calls still dial and the after-a-call box still opens. |
 
-Click the chip for what to do. BD Admin lists every key as **Connected**, **Installed, not running**
-(with when it was last seen), **Never connected: not installed yet** or **Turned off**, with the
+Click the chip for what to do. BD Admin lists every key as **Working**, **Installed but not running**
+(with when it was last seen), **Not set up yet** or **Turned off**, with the
 name of the PC its recorder last reported. The recorder sends that name (Windows' computer name) on
 every check-in; it is never written to a log.
 

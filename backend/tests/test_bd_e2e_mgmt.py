@@ -11,7 +11,7 @@ worked by hand from the seed, never read back from the page's own rules:
            sign-in off). No settings rows: every setting is its default (Friday 4 PM, quarterly).
   Calls    801, an unmatched call from 913-555-0199, in, 95 s ("2 min"), Tue, Nov 3, 4:42 PM CST,
            "Caller asked about a quote for a shop floor."
-  Imports  701, bd-fixture-import.csv, a practice run by Emery on Oct 1, 10:00 AM CDT: 3 rows read,
+  Imports  701, bd-fixture-import.csv, a test run by Emery on Oct 1, 10:00 AM CDT: 3 rows read,
            2 created, 0 updated, 1 skipped, 1 possible duplicate, one problem "CSV, row 4: No company name."
   Owners   of contacts: Avery Quill, Blair Fenn, Devon Hale (Ines Varga's).
   Weeks    Avery has a Friday batch for the week of Mon, Nov 2.
@@ -22,7 +22,7 @@ What it proves, for the ticket:
     sign-in, shows the super-admin-only rule to a plain admin (Q29) and lets the super admin change an
     admin; BD settings (the Friday run day and hour, the goals and cadence, the pick lists) save; the
     phone status; unmatched calls are attached to a contact through the contacts search, or dismissed;
-    the workbook import (a practice run, then Import now) and past imports (the salesperson's import is
+    the workbook import (a test run, then Import now) and past imports (the salesperson's import is
     on Contacts since #810: test_bd_e2e_contacts);
   * Potential BD Contacts and Analytics open restyled and say the server's "not built yet";
   * each BD section a role can use works and the others are not shown, and no role's view of these
@@ -51,9 +51,9 @@ ANALYTICS_NOT_BUILT = "This part is not built yet (Phase 7)."
 ADMIN_ONLY_ROUTES = ("/api/bd/admin/users", "/api/bd/admin/telephony", "/api/bd/settings",
                      "/api/bd/admin/recorder-keys")
 
-CAD_HINT = "Every BD contact follows this unless you give one an override."
-MAINT_HINT = ("A maintenance follow-up comes due 120 days after the last call, meeting, email or text, "
-              "and stays on the list until one is logged.")
+CAD_HINT = "Every BD contact follows this unless their contact page sets a different one."
+MAINT_HINT = ("Live talks a year a new maintenance contact starts with. Separately, a maintenance contact comes "
+              "due 120 days after its last call, voicemail, meeting, event, email or text.")
 CSV = "Company,Name,Email\nTallgrass Dental,Rae Lindgren,rae.lindgren@tallgrass.example.com\n"
 
 
@@ -117,14 +117,14 @@ def role_options(pg, uid):
 def test_admin_nav_lists_every_section_for_an_admin(page_as, expect):
     _, pg = admin(page_as, EMERY)
     expect(pg.locator("#ad-nav a")).to_have_count(8)
-    assert nav_names(pg) == ["People", "Friday list", "Goals", "Pick lists", "Phone", "Recorders", "Imports",
-                             "Same account?"]
+    assert nav_names(pg) == ["People", "Weekly call list", "Goals", "Dropdown choices", "Phone", "Call recorders",
+                             "Spreadsheet imports", "Duplicate companies"]
     expect(pg.locator("#ad-nav a[aria-current]")).to_have_count(1)
     expect(pg.locator("#ad-s-users tr.ad-user")).to_have_count(7)
     pg.click('#ad-nav a[data-sec="ad-s-imports"]')
     expect(pg.locator('#ad-nav a[data-sec="ad-s-imports"]')).to_have_attribute("aria-current", "true")
-    expect(pg.locator("main h1")).to_have_text("Admin")
-    expect(pg.locator("main")).to_contain_text("The proposal tool's own Admin page is unchanged.")
+    expect(pg.locator("main h1")).to_have_text("BD Admin")
+    expect(pg.locator("main")).to_contain_text("Proposal tool settings are on its own Admin page.")
 
 
 def test_admin_nav_on_a_phone_shows_every_section(page_as, expect):
@@ -141,10 +141,10 @@ def test_the_assistant_keeps_admin_with_her_three_sections(page_as, expect):
     Q21, Q36), which moved here from Contacts (test_bd_e2e_admin_merge)."""
     p, pg = admin(page_as, CASEY)
     expect(pg.locator("#ad-s-imports tbody tr")).to_have_count(1)
-    assert nav_names(pg) == ["Phone", "Imports", "Same account?"]
+    assert nav_names(pg) == ["Phone", "Spreadsheet imports", "Duplicate companies"]
     for sec in ("#ad-s-users", "#ad-s-friday", "#ad-s-rules", "#ad-s-lists"):
         expect(pg.locator(sec)).to_be_hidden()
-    expect(pg.locator("#ad-h-phone")).to_have_text("Unknown calls")
+    expect(pg.locator("#ad-h-phone")).to_have_text("Calls from unknown numbers")
     expect(pg.locator("#ad-phone-line")).to_have_count(0)      # the phone status is the admins'
     asked = [r for r in p.requests if any(r.split("?")[0].endswith(x) for x in ADMIN_ONLY_ROUTES)]
     assert asked == [], "nothing admin-only is even asked for her: %r" % asked
@@ -173,7 +173,7 @@ def test_a_plain_admin_is_shown_the_super_admin_rule(page_as, expect):
     assert pg.locator("#ad-new-role option").evaluate_all("els => els.map(e => e.value)") == \
         ["salesperson", "assistant", "manager"]
     expect(pg.locator("#ad-new-role-hint")).to_have_text("Only a super admin can add an admin.")
-    expect(pg.locator("#ad-s-users")).to_contain_text("Who can open the BD CRM is set on the proposal tool's Admin page.")
+    expect(pg.locator("#ad-s-users")).to_contain_text("Whether someone can open the BD CRM is set on the proposal tool's Admin page.")
 
 
 def test_the_super_admin_changes_an_admin(page_as, expect):
@@ -204,15 +204,15 @@ def test_moving_someone_off_salesperson_asks_first(page_as, expect):
 
 def test_turning_off_sign_in_asks_and_saves(page_as, expect):
     _, pg = admin(page_as, EMERY)
-    # The switch's name starts with the word it shows, so "click Active" finds it (WCAG 2.5.3).
-    expect(pg.get_by_role("switch", name="Active, sign-in for Blair Fenn", exact=True)).to_have_attribute("id", "ad-active-2")
+    # The switch's name starts with the word it shows, so "click On" finds it (WCAG 2.5.3).
+    expect(pg.get_by_role("switch", name="On, sign-in for Blair Fenn", exact=True)).to_have_attribute("id", "ad-active-2")
     pg.click("#ad-active-2")
     dlg = pg.locator(".dialog.is-open")
     expect(dlg).to_contain_text("Turn off sign-in for Blair Fenn?")
     dlg.get_by_role("button", name="Turn off sign-in").click()
     expect(toasts(pg)).to_contain_text("Blair Fenn can no longer sign in.")
     assert user(pg, 2)["active"] is False
-    expect(pg.locator('tr.ad-user[data-id="2"]')).to_contain_text("Cannot sign in")
+    expect(pg.locator('tr.ad-user[data-id="2"]')).to_contain_text("Sign-in off")
     expect(pg.get_by_role("switch", name="Off, sign-in for Blair Fenn", exact=True)).to_have_attribute("id", "ad-active-2")
     pg.click("#ad-active-2")                          # back on: no question
     expect(toasts(pg)).to_contain_text("Blair Fenn can sign in again.")
@@ -235,22 +235,22 @@ def test_adding_a_person(page_as, expect):
     assert (new["email"], new["name"], new["role"], new["active"]) == ("nell.ash@example.com", "Nell", "assistant", True)
 
 
-# ── Admin: the Friday list, goals and pick lists ──────────────────────────────────────────────────
+# ── Admin: the weekly call list, goals and dropdown choices ───────────────────────────────────────
 def test_the_friday_list_saves_its_day_and_hour(page_as, expect):
     _, pg = admin(page_as, EMERY, wait="#ad-weekly-form")
     # BD_WEEKLY_ENABLED is off on this server, as on staging: the list is not made on its own.
-    expect(pg.locator("#ad-weekly-hint")).to_have_text("Off. Nothing is made on its own.")
+    expect(pg.locator("#ad-weekly-hint")).to_have_text("Off. No list is made unless you make one below.")
     expect(pg.locator("#ad-fu-count")).to_have_text("5 (always 10 in all)")
     pg.click("#ad-weekly-on")
     expect(pg.locator("#ad-weekly-on")).to_have_attribute("aria-checked", "true")
-    expect(pg.locator("#ad-weekly-hint")).to_have_text("Runs Fri 4:00 PM Central, for the next week.")
+    expect(pg.locator("#ad-weekly-hint")).to_have_text("Made every Fri at 4:00 PM Central, for the week after.")
     pg.select_option("#ad-run-day", "saturday")
     pg.select_option("#ad-run-hour", "9")
-    expect(pg.locator("#ad-weekly-hint")).to_have_text("Runs Sat 9:00 AM Central, for the next week.")
+    expect(pg.locator("#ad-weekly-hint")).to_have_text("Made every Sat at 9:00 AM Central, for the week after.")
     pg.fill("#ad-new-count", "7")
     expect(pg.locator("#ad-fu-count")).to_have_text("3 (always 10 in all)")
-    pg.get_by_role("button", name="Save", exact=True).click()
-    expect(toasts(pg)).to_contain_text("Friday list settings saved.")
+    pg.get_by_role("button", name="Save list settings", exact=True).click()
+    expect(toasts(pg)).to_contain_text("List settings saved.")
     w = settings(pg)["weekly"]
     assert (w["run_day"], w["run_hour"], w["new_count"], w["followup_count"], w["enabled"]) == ("saturday", 9, 7, 3, True)
 
@@ -290,11 +290,12 @@ def test_goals_has_the_bd_cadence_as_a_segmented_radio_group(page_as, expect):
     assert [t.strip() for t in group.locator("label").all_inner_texts()] == ["Weekly", "Monthly", "Quarterly"]
     assert checked_cadence(pg) == "quarterly" == settings(pg)["bd_cadence"]
     expect(pg.locator("#ad-s-rules")).to_contain_text(MAINT_HINT)
-    expect(pg.get_by_label("Live talks a year, maintenance")).to_have_value("3")
+    expect(pg.get_by_label("Maintenance follow-up cadence")).to_have_value("3")
+    expect(pg.get_by_label("Meetings goal each week")).to_have_value("5")
     card = pg.locator("#ad-s-rules .ad-kv")
-    expect(card.locator("dt", has_text="Counts as a live talk")).to_have_count(1)
-    expect(card.locator("dt", has_text="Does not count as a live talk")).to_have_count(1)
-    maint = card.locator("div", has=pg.locator("dt", has_text="Maintenance follow-ups")).locator("dd")
+    assert [t.strip() for t in card.locator("dt").all_inner_texts()] == [
+        "Counts", "Does not count", "When maintenance contacts come due"]
+    maint = card.locator("div", has=pg.locator("dt", has_text="When maintenance contacts come due")).locator("dd")
     for word in ("call", "voicemail", "meeting", "event", "email", "text"):
         expect(maint).to_contain_text(word)
     expect(maint).to_contain_text("A note does not count.")
@@ -303,15 +304,15 @@ def test_goals_has_the_bd_cadence_as_a_segmented_radio_group(page_as, expect):
 def test_goals_save_the_bd_cadence_as_a_word_and_the_numbers(page_as, expect):
     _, pg = admin(page_as, EMERY, wait="#ad-freq-bd")
     pg.locator("#ad-freq-bd label", has_text="Monthly").click()
-    pg.fill("#ad-meet-goal", "4")
-    pg.fill("#ad-meet-min", "5")
+    pg.fill("#ad-meet-goal", "51")
     pg.get_by_role("button", name="Save goals").click()
-    expect(pg.locator("#ad-goals-form .field-error")).to_have_text("Use a whole number from 0 up to the meeting goal.")
-    pg.fill("#ad-meet-min", "2")
+    expect(pg.locator("#ad-goals-form .field-error")).to_have_text("Use a whole number from 0 to 50.")
+    pg.fill("#ad-meet-goal", "4")
     pg.get_by_role("button", name="Save goals").click()
     expect(toasts(pg)).to_contain_text("Goals saved.")
     s = settings(pg)
-    assert (s["bd_cadence"], s["weekly_meeting_goal"], s["non_dsbc_website_min"]) == ("monthly", 4, 2)
+    assert (s["bd_cadence"], s["weekly_meeting_goal"]) == ("monthly", 4)
+    assert "non_dsbc_website_min" not in s
     pg.reload()
     pg.locator("#ad-freq-bd").wait_for(timeout=15000)
     expect(cad_radio(pg, "monthly")).to_be_checked()
@@ -347,7 +348,6 @@ def test_the_segmented_cadence_fits_a_phone_with_full_size_targets(page_as, expe
 def test_a_pick_list_adds_and_saves_and_a_used_value_asks_before_it_goes(page_as, expect):
     """Dana Whitlow's industry is "General contractor", so taking it out of the list asks first."""
     _, pg = admin(page_as, EMERY, wait="#ad-add-industries")
-    expect(pg.locator('.ad-list[data-key="lead_sources"] .ad-chip.is-locked')).to_have_count(2)   # DSBC Sales, Website Lead
     pg.fill("#ad-add-industries", "General contractor")
     pg.locator('.ad-list[data-key="industries"] [data-add]').click()
     expect(pg.locator('.ad-list[data-key="industries"] [data-save]')).to_be_enabled()
@@ -440,7 +440,7 @@ def test_past_imports_show_the_seeds_practice_run(page_as, expect):
     row = pg.locator("#ad-s-imports tbody tr")
     expect(row).to_have_count(1)
     expect(row).to_contain_text("bd-fixture-import.csv")
-    expect(row).to_contain_text("Practice run")
+    expect(row).to_contain_text("Test run only")
     expect(row).to_contain_text("Oct 1, 2026, 10:00 AM CDT · Emery Stoll")
     assert [t.strip() for t in row.locator("td.num").all_inner_texts()] == ["3", "2", "0", "1", "1"]
     row.locator("summary").click()
@@ -455,22 +455,22 @@ def test_a_workbook_is_imported_after_a_practice_run(page_as, expect, email, tmp
     pg.set_input_files("#ad-import-file", str(csv))
     dlg = pg.locator(".dialog.is-open")
     expect(dlg).to_contain_text("1 contact read, 0 possible duplicates.")
-    expect(dlg).to_contain_text("This was a practice run. Nothing has been imported yet.")
+    expect(dlg).to_contain_text("This was a test run. Nothing has been imported yet.")
     # The redraw keeps focus in the dialog (on Close, where it opened) and says what came back.
     expect(pg.locator("#bd-import-body")).to_have_attribute("aria-busy", "false")
     expect(pg.locator("#bd-live")).to_have_text(
-        "1 contact read, 1 would be added, 0 would be updated. This was a practice run.")
+        "1 contact read, 1 would be added, 0 would be updated. This was a test run.")
     focus = pg.evaluate("() => { var a = document.activeElement;"
                         " return a && a.closest('.dialog.is-open') ? a.textContent.trim() : null; }")
     assert focus == "Close", "focus left the import dialog: %r" % focus
-    assert api(pg, "/api/bd/contacts?q=Rae%20Lindgren")["total"] == 0, "a practice run adds no one"
+    assert api(pg, "/api/bd/contacts?q=Rae%20Lindgren")["total"] == 0, "a test run adds no one"
     dlg.get_by_role("button", name="Import now").click()
     expect(toasts(pg)).to_contain_text("Imported: 1 added, 0 updated.")
     expect(pg.locator(".dialog.is-open")).to_have_count(0)
     expect(pg.locator("#ad-s-imports tbody tr")).to_have_count(3)
     names = pg.locator("#ad-s-imports tbody tr .who-name").all_inner_texts()
-    assert [n.strip() for n in names] == ["made up contacts.csv", "made up contacts.csv Practice run",
-                                          "bd-fixture-import.csv Practice run"]
+    assert [n.strip() for n in names] == ["made up contacts.csv", "made up contacts.csv Test run only",
+                                          "bd-fixture-import.csv Test run only"]
     assert api(pg, "/api/bd/contacts?q=Rae%20Lindgren")["total"] == 1
 
 
@@ -478,7 +478,7 @@ def test_past_imports_on_a_phone_are_one_card_per_run(page_as, expect):
     _, pg = admin(page_as, CASEY, PHONE, wait="#ad-s-imports .ad-imports-cards > li")
     expect(pg.locator("#ad-s-imports table")).to_be_hidden()
     card = pg.locator("#ad-s-imports .ad-imports-cards > li")
-    expect(card).to_contain_text("3 rows read · 2 added · 0 updated · 1 skipped · 1 maybe duplicate")
+    expect(card).to_contain_text("3 rows read · 2 added · 0 updated · 1 skipped · 1 possible duplicate")
     assert sideways(pg) <= 1
 
 

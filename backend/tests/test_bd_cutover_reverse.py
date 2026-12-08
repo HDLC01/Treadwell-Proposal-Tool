@@ -112,7 +112,8 @@ def tool_everything(url):
         tables = [r[0] for r in conn.execute("select relname from pg_class where relnamespace = 'bd'::regnamespace"
                                              " and relkind = 'r' order by 1").fetchall()]
     keyed = {"account_pairs_kept": "account_a, account_b", "call_summary_runs": "interaction_id",
-             "call_recordings": "interaction_id"}   # no id column
+             "call_recordings": "interaction_id", "gmail_connections": "user_id",
+             "gmail_connect_states": "nonce"}   # no id column
     out = {t: rows(url, "bd", t, columns_of(url, "bd", t)) for t in tables if t not in keyed}
     for t, order in keyed.items():
         out[t] = src.table_rows(url, "bd", t, columns_of(url, "bd", t), order)
