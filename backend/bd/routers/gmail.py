@@ -8,6 +8,7 @@
     POST  /api/bd/interactions/{id}/gmail-draft         salesperson, admin: save it in my Gmail drafts
     POST  /api/bd/contacts/{id}/gmail-draft/preview     salesperson, admin: the header's Draft email
     POST  /api/bd/contacts/{id}/gmail-draft             salesperson, admin: save it the same way
+    POST  /api/bd/contacts/{id}/gmail-compose           salesperson, admin: the envelope's blank draft
 
 The callback is the one route here with no sign-in: Google sends the browser back to it, which cannot
 carry the app's Authorization header. main._AUTH_PUBLIC_GET_PATHS opens it for GET only; the signed,
@@ -82,3 +83,10 @@ def contact_draft_save(id: str, body: Any = Body(None), user: dict = Depends(CAL
     body = json_object(body)
     return dict({"ok": True}, **gd.save_for_contact(user, cid, body.get("subject"), body.get("body"),
                                                     body.get("interaction_id")))
+
+
+@router.post("/api/bd/contacts/{id}/gmail-compose")
+def contact_compose(id: str, user: dict = Depends(CALLER)):
+    """The envelope with Gmail connected (Hanz, 2026-12-09): a blank draft, opened in the person's Gmail."""
+    cid = path_id(id, gd.NO_CONTACT)
+    return dict({"ok": True}, **gd.compose_for_contact(user, cid))

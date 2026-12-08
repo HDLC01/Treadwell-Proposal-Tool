@@ -256,6 +256,10 @@ def test_an_email_link_carries_the_address_and_nothing_after_it(tmp_path):
     assert mails[0].startswith("https://mail.google.com/mail/?view=cm&fs=1&to=dana.whitlow%40prairieridge.example.com"), mails
     assert "bcc" not in mails[0] and "body" not in mails[0], mails
     assert len(re.findall(r'href="https://mail\.google\.com/[^"]*" target="_blank" rel="noopener noreferrer"', html)) == 2
+    # Both are the page's to take with Gmail connected (a blank draft in the person's own Gmail, Hanz
+    # 2026-12-09): the header's envelope, which also asks "Did you send something?", and the Details one.
+    acts = re.findall(r'data-act="(mail-[a-z]+)" href="https://mail\.google\.com/', html)
+    assert sorted(acts) == ["mail-detail", "mail-out"], acts
 
 
 def test_the_header_has_no_possible_duplicate_or_needs_confirming_pill(tmp_path):

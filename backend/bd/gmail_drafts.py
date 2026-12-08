@@ -11,6 +11,7 @@ it in the person's OWN Gmail drafts. Nothing is ever sent from here (bd/gmail.py
     gd.save(user, interaction_id, subject, body)      # -> the Gmail draft, and the history line
     gd.preview_for_contact(user, contact_id)  # the header's Draft email: the newest call, or a check-in
     gd.save_for_contact(user, contact_id, subject, body, interaction_id)
+    gd.compose_for_contact(user, contact_id)  # the envelope: a BLANK draft, opened in the person's Gmail
 
 ON OR OFF. The feature is on only with BD_GMAIL_CLIENT_ID, BD_GMAIL_CLIENT_SECRET and a valid Fernet
 key in BD_GMAIL_TOKEN_KEY. Off: every route answers the plain reason and no Google call is made.
@@ -47,6 +48,15 @@ when that call is gone by the time kept words are saved).
 
 HISTORY. Saving writes one quiet event on the contact, "email_drafted" (who, when, the call it came from
 or null): an event, never an interaction, so it never counts as a touch, toward pace, cadence or analytics.
+
+THE ENVELOPE (Hanz, 2026-12-09: "Why is it not in my gmail its only the draft"). The envelope's link is
+Gmail's full-page new-email window, which is not the person's own Gmail. With Gmail connected, the page
+asks compose_for_contact instead: a BLANK draft (no subject, nothing written, the signature only) To the
+contact, saved the same way as Claude's (_make_draft), whose Open in Gmail link the page opens, so the
+person writes in their normal Gmail's compose box. It writes NO history line: the person writes this
+email themselves, and "email_drafted" means the CRM wrote one (the auto-draft feature leans on that).
+The page's own "Did you send something?" logs it, as before. An archived contact is allowed, as the
+envelope's link always was; only Claude's Draft email asks to restore them first.
 """
 from __future__ import annotations
 
@@ -690,11 +700,13 @@ def body_html(body: str) -> str:
 def build_message(sender_name: str, sender: str, to_name: str, to: str, subject: str, body: str,
                   signature: str) -> str:
     """The draft, as Gmail's base64url `raw`: a new email (no In-Reply-To, no References), text and
-    HTML alternatives, the Gmail signature appended to both."""
+    HTML alternatives, the Gmail signature appended to both. The envelope's blank draft has no subject
+    and no body: it has no Subject header at all, and only the signature."""
     msg = EmailMessage()
     msg["From"] = formataddr((sender_name or "", sender))
     msg["To"] = formataddr((to_name or "", to))
-    msg["Subject"] = subject
+    if subject:
+        msg["Subject"] = subject
     text = body
     rich = '<div dir="ltr">' + body_html(body)
     if signature.strip():
@@ -753,9 +765,55 @@ def save_for_contact(user: dict, cid: int, subject: Any, body: Any, interaction_
     return _save_draft(user, contact, iid, subject, body)
 
 
+def _the_envelope_contact(conn, cid: int) -> dict:
+    """The contact the envelope is for: there, with one plain address. An address that is missing or
+    wrong is a 400 here (not _checked_email's 409), so a 409 from this route always means Gmail."""
+    row = conn.execute("select id as contact_id, name as contact_name, email as contact_email"
+                       " from contacts where id = %s", (cid,)).fetchone()
+    if row is None:
+        raise errors.not_found(NO_CONTACT)
+    try:
+        return dict(row, contact_email=_checked_email(row))
+    except errors.ApiError as exc:
+        raise errors.bad_request(exc.message, exc.fields) from None
+
+
+def compose_for_contact(user: dict, cid: int) -> dict:
+    """The envelope: a BLANK draft To this contact in the person's Gmail, and the link that opens it
+    there. No history line (see THE ENVELOPE above)."""
+    require_setup()
+    with db.connect() as conn:
+        contact = _the_envelope_contact(conn, cid)
+    made, sender = _make_draft(user, contact, "", "")
+    log.info("gmail draft: user %s opened a blank draft for contact %s", _log_id(user["id"]),
+             _log_id(contact["contact_id"]))
+    return {"draft": {"id": made["id"], "contact_id": contact["contact_id"], "from": sender,
+                      "to": contact["contact_email"], "gmail_url": gmail.drafts_link(sender, made["message_id"])}}
+
+
 def _save_draft(user: dict, to: dict, iid: int | None, subject: str, body: str) -> dict:
-    """The one save: the person's live connection, a fresh access token, their Gmail signature, a NEW
-    draft To `to` (contact_id, contact_name, contact_email), then the quiet history line naming `iid`."""
+    """Claude's save: the draft (_make_draft), then the quiet history line naming `iid`."""
+    made, sender = _make_draft(user, to, subject, body)
+    with db.connect() as conn:
+        eid = log_event(conn, "email_drafted", actor=user, contact_id=to["contact_id"],
+                        data={"interaction_id": iid, "gmail_draft_id": made["id"]})
+        at = conn.execute("select at from events where id = %s", (eid,)).fetchone()["at"]
+    log.info("gmail draft: user %s saved a draft for contact %s (interaction %s)", _log_id(user["id"]),
+             _log_id(to["contact_id"]), _log_id(iid))
+    return {
+        "draft": {"id": made["id"], "interaction_id": iid, "contact_id": to["contact_id"],
+                  "from": sender, "to": to["contact_email"], "subject": subject,
+                  "gmail_url": gmail.drafts_link(sender, made["message_id"])},
+        "event": {"action": "email_drafted", "at": bizdate.to_iso_central(at),
+                  "by": {"id": user["id"], "name": user.get("name")}},
+    }
+
+
+def _make_draft(user: dict, to: dict, subject: str, body: str) -> tuple:
+    """The one Gmail write, shared by Claude's save and the envelope: the person's live connection, a
+    fresh access token, their Gmail signature, a NEW draft To `to` (contact_name, contact_email).
+    -> (Gmail's {"id", "message_id"}, the connected address). 409 when not connected or ended, 503
+    when Gmail isn't answering."""
     with db.connect() as conn:
         row = conn.execute(_CONNECTION, (user["id"],)).fetchone()
         if row is None or row["disconnected_at"] is not None:
@@ -775,16 +833,4 @@ def _save_draft(user: dict, to: dict, iid: int | None, subject: str, body: str) 
         raise _ended(user["id"], token_enc) from None
     except gmail.GoogleError:
         raise errors.unavailable(GMAIL_DOWN) from None
-    with db.connect() as conn:
-        eid = log_event(conn, "email_drafted", actor=user, contact_id=to["contact_id"],
-                        data={"interaction_id": iid, "gmail_draft_id": made["id"]})
-        at = conn.execute("select at from events where id = %s", (eid,)).fetchone()["at"]
-    log.info("gmail draft: user %s saved a draft for contact %s (interaction %s)", _log_id(user["id"]),
-             _log_id(to["contact_id"]), _log_id(iid))
-    return {
-        "draft": {"id": made["id"], "interaction_id": iid, "contact_id": to["contact_id"],
-                  "from": sender, "to": to["contact_email"], "subject": subject,
-                  "gmail_url": gmail.drafts_link(sender, made["message_id"])},
-        "event": {"action": "email_drafted", "at": bizdate.to_iso_central(at),
-                  "by": {"id": user["id"], "name": user.get("name")}},
-    }
+    return made, sender

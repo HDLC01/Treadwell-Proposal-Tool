@@ -136,7 +136,9 @@
   function setting(key) { return BD.setting(S.settings, key); }
   function archived() { return !!(S.c && S.c.archived_at); }
   /** The Email links: a Gmail new-email window to the address alone, in a new tab, signed in as the
-   *  person using the CRM (BD.gmailComposeHref). A stored "?bcc=" or "&body=" never reaches it. */
+   *  person using the CRM (BD.gmailComposeHref). A stored "?bcc=" or "&body=" never reaches it. With
+   *  the person's Gmail connected, a plain click opens a blank draft in their own Gmail instead
+   *  (BD.gmail.composeClick, Hanz 2026-12-09); the link stays for a middle click or no script. */
   function mailHref(email) { return BD.gmailComposeHref(email, S.me && S.me.user && S.me.user.email); }
   var NEW_TAB = ' target="_blank" rel="noopener noreferrer"';
   function taskOpen() { return !!(S.task && S.task.status === "open"); }
@@ -1380,7 +1382,7 @@
         '" aria-labelledby="cd-confirm-label"></button><span class="cd-switch-word" aria-hidden="true">' + (c.confirmed ? "Yes" : "No") + "</span></span>"
       : (c.confirmed ? "Yes" : "No");
     var rows = pair("Phone", phoneVal) + pair("City", plain(c.city)) +
-      pair("Email", c.email && mailHref(c.email) ? '<a href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || ""), "cd-kv-full") +
+      pair("Email", c.email && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || ""), "cd-kv-full") +
       '<div class="cd-kv-rule" aria-hidden="true"></div>' +
       pair("Industry", plain(c.industry)) + pair("Lead source", plain(c.lead_source)) +
       pair("Stage", plain(c.stage)) + pair("Importance", plain(imp ? imp[1] : "")) +
@@ -1995,7 +1997,10 @@
       case "log-menu": openLogMenu(btn); break;
       case "star": starAccount(btn); break;
       case "star-person": starPerson(btn); break;
-      case "mail-out": S.asking = "email"; redrawAsk(); break;
+      // The envelope: a blank draft in the person's Gmail when it is connected, else the link's window;
+      // "Did you send something?" either way.
+      case "mail-out": BD.gmail.composeClick(e, btn, S.c && S.c.id); S.asking = "email"; redrawAsk(); break;
+      case "mail-detail": BD.gmail.composeClick(e, btn, S.c && S.c.id); break;
       case "sms-out": S.asking = "sms"; redrawAsk(); break;
       case "log-sent": logSent(btn); break;
       case "log-sent-no": S.asking = null; redrawAsk(); focusOn("#cd-title"); break;

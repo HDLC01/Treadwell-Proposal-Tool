@@ -283,6 +283,20 @@ def test_an_email_link_opens_gmail_addressed_to_the_person(email, me, want):
     assert one("gmailComposeHref", email, me) == want
 
 
+# With Gmail connected the envelope opens the blank draft's "Open in Gmail" address the server answered
+# (Hanz, 2026-12-09). Only a page of Gmail itself is followed; anything else sends the new tab to the
+# envelope's own full-page window instead.
+@pytest.mark.parametrize("url,want", [
+    ("https://mail.google.com/mail/?authuser=avery@wetreadwell.com#drafts?compose=18c2f3a9b7d4e1f0",
+     "https://mail.google.com/mail/?authuser=avery@wetreadwell.com#drafts?compose=18c2f3a9b7d4e1f0"),
+    ("https://evil.example.com/mail/", ""), ("http://mail.google.com/mail/", ""),
+    ("https://mail.google.com.evil.example/mail/", ""), ("javascript:alert(1)", ""),
+    ("https://mail.google.com/mail/?x=1\nInjected", ""), ("https://mail.google.com/mail/ x", ""), ("", ""), (None, ""),
+])
+def test_only_a_gmail_address_is_opened_for_a_blank_draft(url, want):
+    assert one("gmail.draftUrl", url) == want
+
+
 # ── what the BD pages share (#808: one copy instead of one in each page script) ─────────────────
 def test_err_text_names_the_first_field_else_the_message():
     assert call(("errText", [{"fields": {"phone": "Use a phone number.", "email": "Use an email."},
