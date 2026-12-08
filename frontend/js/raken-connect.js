@@ -177,6 +177,16 @@
     return { text: msg || "Raken is not connected.", tone: "muted" };
   }
 
+  /** The status line with "Raken calls today: N of B" after it (#928), when the server sent both
+   *  numbers; the line as it was otherwise. */
+  function withCalls(s, body) {
+    const n = body && body.calls_today;
+    const b = body && body.call_budget;
+    if (!Number.isInteger(n) || !Number.isInteger(b)) return s;
+    return { text: String(s.text || "").replace(/[.\s]+$/, "") + ". Raken calls today: " + n + " of " + b,
+             tone: s.tone };
+  }
+
   // ── the page ────────────────────────────────────────────────────────
   /** Run once the page's sign-in is known. `env` carries the browser pieces, so tests can run it. */
   async function boot(env) {
@@ -217,7 +227,7 @@
       try {
         const r = await env.fetch(env.base() + "/api/raken/status", { headers: headers() });
         const body = await r.json().catch(() => null);
-        say(r.ok ? statusLine(body)
+        say(r.ok ? withCalls(statusLine(body), body)
           : { text: (body && typeof body.detail === "string" && body.detail) || "Raken status is unavailable.",
               tone: "warn" });
         if (r.ok && offersPublicApi(body) && !publicBtn) {

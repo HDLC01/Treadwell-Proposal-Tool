@@ -38,6 +38,7 @@ THE CLIENT. Raken limits requests per second, concurrent requests and requests p
 429, and publishes no figures (they depend on the plan). So calls run ONE AT A TIME under _CALL_LOCK
 with CALL_PAUSE_S between them; a 429 waits BACKOFF_S[i] and is retried at most twice, then the call
 fails with a plain RakenError. A 429 that says the daily quota is used up is not retried at all.
+Every call attempt counts toward the day's call budget (#928, "the day's call count" below).
 Nothing loops: paging stops at _PAGE_CAP pages. A caller that must have every page (whole=True) or
 may only spend so many calls (stop_at_calls, against calls_made()) gets ListingTooLong instead of
 part of a listing; one whose last page names a totalElements larger than what was read gets
@@ -452,6 +453,94 @@ def access_token() -> str:
         return _renew()
 
 
+# ─── the day's call count (#928) ──────────────────────────────────────────────
+# Raken's daily allowance is the whole company's, and the Public API and the MCP (raken_mcp.py)
+# draw on it alike, so every data call attempt through either one (429 retries included; token
+# calls are not data calls) adds to ONE count per UTC day, Raken's day as its query times are.
+# The count is kept beside the sign-in (CALLS_FILE_NAME next to TOKEN_FILE) so a restart does not
+# forget it. Once it reaches RAKEN_DAILY_CALL_BUDGET a call fails BEFORE anything is sent, with
+# BUDGET_MESSAGE (status 429, so nothing falls back to the other way in). Raken's own daily-quota
+# answer means the day is spent whatever we counted, so it sets the count to the budget.
+CALLS_FILE_NAME = "raken_calls.json"
+DEFAULT_DAILY_CALL_BUDGET = 3000
+BUDGET_MESSAGE = "Raken calls for today are used up. Project Analytics reads Raken again tomorrow."
+_DAY: Dict[str, Any] = {"file": None, "day": "", "n": 0}
+_DAY_LOCK = threading.Lock()
+
+
+def utc_today() -> str:
+    """Today's UTC date, yyyy-mm-dd. Replaced by tests."""
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def call_budget() -> int:
+    """RAKEN_DAILY_CALL_BUDGET, or DEFAULT_DAILY_CALL_BUDGET when it is unset or not a number."""
+    try:
+        return max(0, int(_env("RAKEN_DAILY_CALL_BUDGET") or DEFAULT_DAILY_CALL_BUDGET))
+    except ValueError:
+        return DEFAULT_DAILY_CALL_BUDGET
+
+
+def _day_count() -> Dict[str, Any]:
+    """The day's count, read from the file the first time (or when TOKEN_FILE moved) and started
+    again at 0 on a new UTC day. Call with _DAY_LOCK held."""
+    path = TOKEN_FILE.with_name(CALLS_FILE_NAME)
+    if _DAY["file"] != str(path):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            data = {}
+        except (OSError, ValueError) as exc:
+            log.warning("raken: the day's call count is unreadable (%s)", type(exc).__name__)
+            data = {}
+        n = data.get("n") if isinstance(data, dict) else None
+        day = data.get("day") if isinstance(data, dict) else None
+        ok = isinstance(n, int) and not isinstance(n, bool) and n >= 0 and isinstance(day, str)
+        _DAY.update(file=str(path), day=day if ok else "", n=n if ok else 0)
+    today = utc_today()
+    if _DAY["day"] != today:
+        _DAY["day"], _DAY["n"] = today, 0
+    return _DAY
+
+
+def _save_day() -> None:
+    """Keep the count on the volume. Call with _DAY_LOCK held. A volume that cannot be written is
+    logged; the count still holds in memory until a restart, and the call goes ahead."""
+    try:
+        write_json(Path(_DAY["file"]), {"version": 1, "day": _DAY["day"], "n": _DAY["n"]})
+    except OSError as exc:
+        log.warning("raken: the day's call count could not be saved (%s)", type(exc).__name__)
+
+
+def calls_today() -> int:
+    """Raken data calls made today (UTC), through the Public API and the MCP together."""
+    with _DAY_LOCK:
+        return _day_count()["n"]
+
+
+def check_budget() -> None:
+    """Raise RakenError(BUDGET_MESSAGE, 429) when today's calls have reached the budget. Called
+    before each data call is sent."""
+    if calls_today() >= call_budget():
+        log.warning("raken: the day's call budget is used up, nothing sent")
+        raise RakenError(BUDGET_MESSAGE, 429)
+
+
+def count_call() -> None:
+    """One more data call today."""
+    with _DAY_LOCK:
+        _day_count()["n"] += 1
+        _save_day()
+
+
+def spend_the_day() -> None:
+    """Raken said its daily quota is used up: nothing more is sent until the next UTC day."""
+    with _DAY_LOCK:
+        day = _day_count()
+        day["n"] = max(day["n"], call_budget())
+        _save_day()
+
+
 # ─── the client ───────────────────────────────────────────────────────────────
 _CALL_LOCK = threading.Lock()
 _LAST_CALL: Dict[str, float] = {"at": float("-inf")}
@@ -534,6 +623,7 @@ def request(method: str, path: str, params: Optional[Dict[str, Any]] = None) -> 
         renewed = False
         tries_429 = 0
         while True:   # bounded: at most one renewal and len(BACKOFF_S) retries, then it raises
+            check_budget()
             token = access_token()
             wait = _LAST_CALL["at"] + CALL_PAUSE_S - monotonic()
             if wait > 0:
@@ -549,6 +639,7 @@ def request(method: str, path: str, params: Optional[Dict[str, Any]] = None) -> 
             finally:
                 _LAST_CALL["at"] = monotonic()
                 _CALLS["n"] += 1
+                count_call()
             if resp.status_code == 401 and not renewed:
                 renewed = True
                 with _RENEW_LOCK:
@@ -558,6 +649,7 @@ def request(method: str, path: str, params: Optional[Dict[str, Any]] = None) -> 
             if resp.status_code == 429:
                 if _is_quota(resp):
                     log.warning("raken: GET %s refused, daily quota used up", _path_name(path))
+                    spend_the_day()
                     raise RakenError(QUOTA_MESSAGE, 429)
                 if tries_429 >= len(BACKOFF_S):
                     log.warning("raken: GET %s still 429 after %d retries", _path_name(path),
@@ -694,6 +786,12 @@ def _account_summary() -> Dict[str, Any]:
 
 
 def status() -> Dict[str, Any]:
+    """The sign-in's status (_signin_status), with today's Raken calls and the day's budget (#928)
+    for the admin's Connect Raken line. Never raises."""
+    return dict(_signin_status(), calls_today=calls_today(), call_budget=call_budget())
+
+
+def _signin_status() -> Dict[str, Any]:
     """connected / not_connected / expired / not_provisioned, with a plain message, and when
     connected which Raken account it is (signed_in_as) and its Raken role. Never raises: every
     failure, a sign-in that cannot be saved included, is a RakenError. not_provisioned means signed
@@ -758,6 +856,8 @@ def reset_for_tests() -> None:
     _ACCESS["token"], _ACCESS["until"] = None, 0.0
     _LAST_CALL["at"] = float("-inf")
     _CALLS["n"] = 0
+    with _DAY_LOCK:
+        _DAY.update(file=None, day="", n=0)
     with _NONCE_LOCK:
         _USED_NONCES.clear()
     _forget_summary()

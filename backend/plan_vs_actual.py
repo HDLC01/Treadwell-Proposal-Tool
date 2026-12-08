@@ -801,8 +801,9 @@ def fetch() -> Dict[str, Any]:
 # One refresh at a time, and no press ever waits for another: a Raken read can take minutes, and a
 # request thread blocked on it is one the whole app's sync routes share. A press while a refresh
 # runs answers at once as fetch() does, its Raken block saying refreshing: true, and the page polls
-# the GET until it is done. A press within raken_actuals.REFRESH_COOLDOWN_S of a good read answers
-# from that read: Raken's daily allowance is shared by the whole company. Only the daily run
+# the GET until it is done. A press within raken_actuals.REFRESH_COOLDOWN_S of a good read, or of a
+# failed one (#928), answers from what is kept: Raken's daily allowance is shared by the whole
+# company. The daily run is held by a good read only. Only the daily run
 # (refresh_for_daily_run()) waits, on its own thread, for a refresh already going, and then answers
 # that refresh's outcome without reading Raken again; it gives up waiting after REFRESH_WAIT_S.
 _REFRESH_LOCK = threading.Lock()
@@ -848,7 +849,10 @@ def _refresh_locked(wait_for_dropbox: bool = False) -> Dict[str, Any]:
         hours = pva_settings.hours_per_workday()
         connected, projects, meta = _calendar_side(today, hours)
         try:
-            if raken_actuals.can_refresh() and not raken_actuals.fresh():
+            # The daily run (`wait_for_dropbox`) is held by a good read only, never by a press
+            # that failed just before it (#928); a press is held after either.
+            if raken_actuals.can_refresh() and not raken_actuals.fresh(
+                    after_failure=not wait_for_dropbox):
                 # No rows because the calendar could not be read: read at least as far back as
                 # last time, so the numbers on screen never shrink during an outage.
                 calendar_failed = not connected or (not projects and bool(meta.get("error")))
