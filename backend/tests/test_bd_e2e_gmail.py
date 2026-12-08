@@ -68,6 +68,7 @@ class Gmail:
         self.status = dict(status)
         self.preview = {"status": 200, "body": {"ok": True, "email": EMAIL}}
         self.save = None                    # None: saved; else {"status", "body"} to answer
+        self.compose = None                 # the envelope's blank draft: None opens it; else {"status", "body"}
         self.hold = False                   # True: the save waits in `held` until the test answers it
         self.held = []
         self.asked = []                     # [(method, path, body)]
@@ -84,6 +85,12 @@ class Gmail:
         if path == "/api/bd/gmail/disconnect":
             self.status = dict(NOT_YET, email=self.status.get("email"))
             return self._json(route, 200, {"ok": True, "gmail": self.status})
+        if path.endswith("/gmail-compose"):
+            if self.compose:
+                return self._json(route, self.compose["status"], self.compose["body"])
+            return self._json(route, 200, {"ok": True, "draft": {
+                "id": "r-blank", "contact_id": DANA, "from": AVERY, "to": EMAIL["to"],
+                "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=blankmadeup"}})
         if path.endswith("/gmail-draft/preview"):
             return self._json(route, self.preview["status"], self.preview["body"])
         if path.endswith("/gmail-draft"):
@@ -123,8 +130,11 @@ def open_as(env):
         p = Page(b, base, viewport, email=email)
         opened.append(p)
         if gmail is not None:
-            p.page.route(re.compile(r"/api/bd/(gmail(/.*)?|(interactions|contacts)/\d+/gmail-draft(/preview)?)(\?.*)?$"),
+            p.page.route(re.compile(r"/api/bd/(gmail(/.*)?|(interactions|contacts)/\d+/gmail-(draft(/preview)?|compose))(\?.*)?$"),
                          gmail.answer)
+        # Gmail itself, for a tab an Email link opens: a stand-in page, so nothing reaches Google.
+        p.ctx.route(re.compile(r"^https://mail\.google\.com/"),
+                    lambda r: r.fulfill(status=200, content_type="text/html", body="<title>Gmail</title>"))
         pg = p.open_signed_in(path)
         if wait:
             pg.locator(wait).wait_for(timeout=15000)
@@ -288,6 +298,82 @@ def test_a_stray_tap_outside_the_sheet_keeps_the_edited_email(env, open_as, expe
     s = sheet(pg)
     expect(s.get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nReworded by hand.")
     expect(s.get_by_label("Subject")).to_have_value("Spring floor schedule")
+    assert len(g.posts("/gmail-draft/preview")) == 1, "Claude is not asked a second time"
+
+
+BOX = """() => {
+  const s = document.getElementById('cd-gd-sheet'), r = s.getBoundingClientRect();
+  const b = s.querySelector('.sheet-body');
+  return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height,
+          vw: innerWidth, vh: innerHeight, scrolls: b.scrollHeight > b.clientHeight,
+          scrim: !!document.querySelector('.scrim.is-open'), inert: document.querySelector('main').closest('[inert]') !== null};
+}"""
+CENTRED = """() => {
+  const r = document.getElementById('cd-gd-sheet').getBoundingClientRect();
+  return Math.abs(r.left + r.right - innerWidth) < 2 && Math.abs(r.top + r.bottom - innerHeight) < 2;
+}"""
+
+
+def test_on_a_computer_the_email_is_a_centred_pop_up_over_a_dimmed_page(env, open_as, expect):
+    """Hanz, 2026-12-09: a pop-up, not a sidebar. Centred, no wider than 640px, the page dimmed and
+    out of reach behind it, and a long email scrolls inside the box, which stays within 85% of the
+    window's height."""
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    g.preview = {"status": 200, "body": {"ok": True, "email": dict(EMAIL, body="\n\n".join(["A line."] * 80))}}
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    draft_button(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Subject")).to_have_value("Spring floor schedule")
+    pg.wait_for_function(CENTRED, timeout=5000)
+    box = pg.evaluate(BOX)
+    assert box["width"] <= 640 and box["width"] < box["vw"] - 100, box
+    assert box["left"] > 0 and box["top"] > 0 and box["bottom"] < box["vh"], box
+    assert box["height"] <= 0.85 * box["vh"] + 1, box
+    assert box["scrolls"], "the long email scrolls inside the box"
+    assert box["scrim"] and box["inert"], box
+    expect(s.get_by_role("button", name="Save to Gmail drafts")).to_be_visible()
+
+
+def test_the_email_is_still_a_bottom_sheet_on_a_phone(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g, viewport=PHONE)
+    draft_button(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Subject")).to_have_value("Spring floor schedule")
+    pg.wait_for_function("() => { const r = document.getElementById('cd-gd-sheet').getBoundingClientRect();"
+                         " return Math.abs(r.bottom - innerHeight) < 2; }", timeout=5000)
+    box = pg.evaluate(BOX)
+    assert box["left"] == 0 and abs(box["right"] - box["vw"]) < 1, box
+
+
+def test_escape_or_a_tap_on_the_backdrop_closes_the_pop_up_and_keeps_the_edited_words(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    draft_button(pg).click()
+    s = sheet(pg)
+    body = s.get_by_label("Email", exact=True)
+    expect(body).to_have_value(EMAIL["body"])
+    pg.wait_for_function(CENTRED, timeout=5000)
+    body.fill("Hi Dana,\n\nWritten in the pop-up.")
+    pg.keyboard.press("Escape")
+    expect(s).to_have_count(0)
+    expect(draft_button(pg)).to_be_focused()
+
+    draft_button(pg).click()
+    s = sheet(pg)
+    body = s.get_by_label("Email", exact=True)
+    expect(body).to_have_value("Hi Dana,\n\nWritten in the pop-up.")
+    expect(body).to_be_focused()
+    pg.wait_for_function(CENTRED, timeout=5000)
+    body.fill("Hi Dana,\n\nChanged again.")
+    pg.mouse.click(20, 400)                 # the dimmed page left of the box
+    expect(s).to_have_count(0)
+    expect(draft_button(pg)).to_be_focused()
+    draft_button(pg).click()
+    expect(sheet(pg).get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nChanged again.")
     assert len(g.posts("/gmail-draft/preview")) == 1, "Claude is not asked a second time"
 
 
@@ -515,7 +601,7 @@ def test_the_contacts_list_has_draft_email_beside_the_email_and_it_opens_the_ema
     expect(btn).to_have_attribute("aria-label", "Draft email to Dana Whitlow")
     assert btn.locator("svg path").first.get_attribute("d").startswith("M12 3l1.9 5.1"), "Claude's sparkles"
     expect(pg.locator('.ct-person[data-contact="%d"] .ct-p-mail' % DANA)).to_have_attribute(
-        "href", "mailto:dana.whitlow@prairieridge.example.com")
+        "href", re.compile(r"^https://mail\.google\.com/mail/\?view=cm&fs=1&to=dana\.whitlow%40prairieridge\.example\.com"))
     btn.click()
     s = sheet(pg)
     expect(s).to_be_visible()
@@ -558,3 +644,130 @@ def test_the_list_has_no_draft_email_for_someone_with_no_email(env, open_as, exp
     p, pg = open_as(LIST, AVERY, gmail=Gmail(url, CONNECTED), wait=LIST_OPEN)
     expect(pg.locator('.ct-person[data-contact="%d"] .ct-p-email' % DANA)).to_contain_text("No email")
     expect(list_draft(pg)).to_have_count(0)
+
+
+# ── The envelope: a blank draft in the person's own Gmail (Hanz, 2026-12-09) ─────────────────────────
+# "Why is it not in my gmail its only the draft": the envelope's link is Gmail's full-page new-email
+# window. With Gmail connected, a click saves a blank draft To the contact (POST .../gmail-compose) and
+# the new tab opens it in the person's normal Gmail; the link stays as it was for a middle click, no
+# script, a blocked pop-up, Gmail not connected, or the route failing. Gmail itself is a stand-in page
+# (open_as routes every mail.google.com address in the browser context), so nothing reaches Google.
+FULL_PAGE = re.compile(r"^https://mail\.google\.com/mail/\?view=cm&fs=1&to=dana\.whitlow%40prairieridge\.example\.com")
+BLANK_DRAFT = "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=blankmadeup"
+ENDED_STATUS = dict(NOT_YET, email=AVERY, message=ENDED)
+
+
+def envelope(pg):
+    return pg.locator('.cd-head [data-act="mail-out"]')
+
+
+def details_email(pg):
+    return pg.locator('#cd-details [data-act="mail-detail"]')
+
+
+def gmail_tab(p, click):
+    """Click, and the tab it opened once that tab has gone to a Gmail address."""
+    with p.ctx.expect_page() as info:
+        click()
+    tab = info.value
+    tab.wait_for_url(lambda u: u.startswith("https://mail.google.com/"), timeout=15000)
+    return tab
+
+
+def test_with_gmail_connected_the_envelope_opens_a_blank_draft_in_the_persons_own_gmail(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    expect(envelope(pg)).to_have_attribute("href", FULL_PAGE)      # still the link, for a middle click
+    tab = gmail_tab(p, lambda: envelope(pg).click())
+    assert tab.url == BLANK_DRAFT
+    assert g.posts("/gmail-compose") == [{}] and g.asked[-1][1] == "/api/bd/contacts/%d/gmail-compose" % DANA
+    expect(pg.locator(".cd-ask")).to_contain_text("Did you send something?")
+    assert g.posts("/gmail-draft") == [], "no Claude, and the blank draft is no history line"
+
+
+def test_with_gmail_connected_the_details_email_opens_the_blank_draft_too(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    expect(details_email(pg)).to_have_attribute("href", FULL_PAGE)
+    tab = gmail_tab(p, lambda: details_email(pg).click())
+    assert tab.url == BLANK_DRAFT and g.posts("/gmail-compose") == [{}]
+
+
+def test_with_gmail_not_connected_the_envelope_opens_the_full_page_window_as_before(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, NOT_YET)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    tab = gmail_tab(p, lambda: envelope(pg).click())
+    assert FULL_PAGE.match(tab.url), tab.url
+    assert g.posts("/gmail-compose") == []
+    expect(pg.locator(".cd-ask")).to_contain_text("Did you send something?")
+
+
+def test_with_gmail_not_set_up_the_envelope_opens_the_full_page_window(open_as, expect):
+    """The real server, feature off: never asked for a draft."""
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY)
+    tab = gmail_tab(p, lambda: envelope(pg).click())
+    assert FULL_PAGE.match(tab.url), tab.url
+    assert not [u for s, u in p.http if u.endswith("/gmail-compose")]
+
+
+def test_when_gmail_is_down_the_new_tab_goes_to_the_full_page_window(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    g.compose = {"status": 503, "body": {"ok": False, "error": "unavailable", "message": "Gmail isn't answering. Try again in a minute."}}
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    tab = gmail_tab(p, lambda: envelope(pg).click())
+    assert FULL_PAGE.match(tab.url), tab.url
+    assert g.posts("/gmail-compose") == [{}]
+    expect(pg.locator(".cd-ask")).to_contain_text("Did you send something?")
+
+
+def test_when_the_connection_ended_the_tab_goes_to_the_full_page_window_and_the_page_learns_it(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    expect(pg.locator("#bd-gmail-btn")).to_be_visible()
+    g.compose = {"status": 409, "body": {"ok": False, "error": "conflict", "message": ENDED, "fields": {"gmail": ENDED}}}
+    g.status = ENDED_STATUS                     # what GET /api/bd/gmail now says
+    reads = len([1 for m, pth, _b in g.asked if m == "GET" and pth == "/api/bd/gmail"])
+    tab = gmail_tab(p, lambda: envelope(pg).click())
+    assert FULL_PAGE.match(tab.url), tab.url
+    expect(pg.locator("#bd-gmail-btn")).to_be_hidden()         # the status was read again
+    assert len([1 for m, pth, _b in g.asked if m == "GET" and pth == "/api/bd/gmail"]) == reads + 1
+    # Known not connected now: the next click is the plain link, no route.
+    tab.close()
+    tab2 = gmail_tab(p, lambda: envelope(pg).click())
+    assert FULL_PAGE.match(tab2.url) and len(g.posts("/gmail-compose")) == 1
+
+
+def test_a_blocked_pop_up_lets_the_link_open_as_before(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as("/bd/contact.html?id=%d" % DANA, AVERY, gmail=g)
+    pg.evaluate("() => { window.open = function () { return null; }; }")
+    tab = gmail_tab(p, lambda: envelope(pg).click())
+    assert FULL_PAGE.match(tab.url), tab.url
+    assert g.posts("/gmail-compose") == []
+
+
+def test_on_the_contacts_list_the_email_opens_a_blank_draft_when_gmail_is_connected(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as(LIST, AVERY, gmail=g, wait=LIST_OPEN)
+    mail = pg.locator('.ct-person[data-contact="%d"] a.ct-p-mail' % DANA)
+    expect(mail).to_have_attribute("href", FULL_PAGE)
+    tab = gmail_tab(p, lambda: mail.click())
+    assert tab.url == BLANK_DRAFT
+    assert [pth for m, pth, _b in g.asked if pth.endswith("/gmail-compose")] == ["/api/bd/contacts/%d/gmail-compose" % DANA]
+    assert "/bd/contacts.html" in pg.url, "the list stays where it was"
+
+
+def test_on_the_contacts_list_the_email_is_the_full_page_window_when_not_connected(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, NOT_YET)
+    p, pg = open_as(LIST, AVERY, gmail=g, wait=LIST_OPEN)
+    tab = gmail_tab(p, lambda: pg.locator('.ct-person[data-contact="%d"] a.ct-p-mail' % DANA).click())
+    assert FULL_PAGE.match(tab.url), tab.url
+    assert g.posts("/gmail-compose") == []

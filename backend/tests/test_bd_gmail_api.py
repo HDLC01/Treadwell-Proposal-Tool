@@ -7,6 +7,7 @@
     POST /api/bd/interactions/{id}/gmail-draft            saved in the person's Gmail drafts, never sent
     POST /api/bd/contacts/{id}/gmail-draft/preview        the header's Draft email: the newest call, or a check-in
     POST /api/bd/contacts/{id}/gmail-draft                saved the same way
+    POST /api/bd/contacts/{id}/gmail-compose              the envelope: a BLANK draft, opened in Gmail
 
 Google is an httpx.MockTransport behind bd/gmail.py (the one door, with its allowlist); Claude is a
 runner handed to bd/gmail_drafts.set_runner, the way main.py hands the call summary's runner over.
@@ -759,12 +760,144 @@ def test_an_admin_may_draft_from_the_header(on, bd_as_user):
     ok(bd_as_user(EMERY).post(contact_preview_url(DANA)))
 
 
+# ── The envelope: a blank email in the person's own Gmail (Hanz, 2026-12-09) ─────────────────────
+# "Why is it not in my gmail its only the draft": the envelope's full-page Gmail window is not the
+# person's Gmail. With Gmail connected, the envelope saves a BLANK draft To the contact (their
+# signature in it, nothing written) and opens it in their normal Gmail, as the AI draft's Open in Gmail
+# does. The person writes this email themselves, so it is no "email_drafted" history line.
+def compose_url(cid):
+    return "/api/bd/contacts/%d/gmail-compose" % cid
+
+
+GMAIL_DRAFT_LINK = "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f0"
+
+
+def test_the_envelope_saves_a_blank_draft_to_the_contact_and_opens_it_in_gmail(on, bd_as_user, bd_client, bd_db):
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    on["google"].seen.clear()
+    before_contact = bd_db.execute("select * from bd.contacts_summary where id = %s", (DANA,)).fetchone()
+    interactions = count(bd_db, "select count(*) as n from bd.interactions")
+    events = count(bd_db, "select count(*) as n from bd.events")
+    history = ok(avery.get("/api/bd/contacts/%d/interactions" % DANA))["items"]
+    got = ok(avery.post(compose_url(DANA)))
+    assert got == {"ok": True, "draft": {"id": "r-5571", "contact_id": DANA, "from": GMAIL_ADDRESS,
+                                         "to": DANA_EMAIL, "gmail_url": GMAIL_DRAFT_LINK}}
+    # Exactly the AI save's three calls: a fresh access token, READ the signature, create the draft.
+    assert on["google"].calls() == [("POST", gmail.TOKEN_URL), ("GET", gmail.SEND_AS_URL), ("POST", gmail.DRAFTS_URL)]
+    sent = on["google"].draft_body
+    assert set(sent) == {"message"} and set(sent["message"]) == {"raw"}, "a new email: no threadId"
+    msg = email.message_from_bytes(base64.urlsafe_b64decode(sent["message"]["raw"]))
+    assert msg["To"] == "Dana Whitlow <%s>" % DANA_EMAIL and msg["From"] == "Avery Quill <%s>" % GMAIL_ADDRESS
+    assert msg["Subject"] is None, "no subject: the person types it in Gmail"
+    assert msg["In-Reply-To"] is None and msg["References"] is None
+    text, rich = [p.get_payload(decode=True).decode() for p in msg.get_payload()]
+    assert text.strip() == "-- \nAvery Quill\nTreadwell\n816-555-0100", "nothing written, only the signature"
+    assert "<p>" not in rich and 'class="gmail_signature"' in rich and "<b>Avery Quill</b>" in rich
+    # Never a history line: no event at all, no interaction, never a touch.
+    assert count(bd_db, "select count(*) as n from bd.events") == events
+    assert count(bd_db, "select count(*) as n from bd.interactions") == interactions
+    assert ok(avery.get("/api/bd/contacts/%d/interactions" % DANA))["items"] == history
+    assert bd_db.execute("select * from bd.contacts_summary where id = %s", (DANA,)).fetchone() == before_contact
+
+
+def test_the_envelope_with_no_signature_is_an_empty_email(on, bd_as_user, bd_client, monkeypatch):
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    monkeypatch.setattr(gmail, "signature_html", lambda token: "")
+    ok(avery.post(compose_url(DANA)))
+    msg = email.message_from_bytes(base64.urlsafe_b64decode(on["google"].draft_body["message"]["raw"]))
+    text, rich = [p.get_payload(decode=True).decode() for p in msg.get_payload()]
+    assert text.strip() == "" and rich.strip() == '<div dir="ltr"></div>'
+
+
+def test_the_envelope_works_on_an_archived_contact_as_the_link_did(on, bd_as_user, bd_client, bd_db):
+    """The envelope shows on an archived contact (it always has): only Claude's Draft email asks to
+    restore them first."""
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    bd_db.execute("update bd.contacts set archived_at = now() where id = %s", (DANA,))
+    assert ok(avery.post(compose_url(DANA)))["draft"]["to"] == DANA_EMAIL
+
+
+def test_the_envelope_before_connecting_says_connect_first(on, bd_as_user):
+    got = refused(bd_as_user(AVERY).post(compose_url(DANA)), 409, gd.CONNECT_FIRST)
+    assert got["fields"] == {"gmail": gd.CONNECT_FIRST} and on["google"].seen == []
+
+
+def test_the_envelope_on_a_connection_google_ended_says_connect_again(on, bd_as_user, bd_client, bd_db):
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    on["google"].revoked.add(REFRESH)
+    assert refused(avery.post(compose_url(DANA)), 409, gd.ENDED)["fields"] == {"gmail": gd.ENDED}
+    assert gmail_row(bd_db)["disconnected_reason"] == "expired"
+    calls = len(on["google"].seen)
+    refused(avery.post(compose_url(DANA)), 409, gd.ENDED)
+    assert len(on["google"].seen) == calls, "an ended connection makes no Google call"
+
+
+def test_the_envelope_with_gmail_down_is_a_503_and_keeps_the_connection(on, bd_as_user, bd_client, bd_db):
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    on["google"].drafts_status = 500
+    refused(avery.post(compose_url(DANA)), 503, gd.GMAIL_DOWN)
+    assert gmail_row(bd_db)["disconnected_at"] is None
+
+
+@pytest.mark.parametrize("value", ["", "dana at prairie ridge"], ids=["no_email", "bad_email"])
+def test_the_envelope_needs_a_usable_email(on, bd_as_user, bd_client, bd_db, value):
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    bd_db.execute("update bd.contacts set email = %s where id = %s", (value, DANA))
+    on["google"].seen.clear()
+    want = gd.NO_EMAIL if not value else gd.BAD_EMAIL
+    assert refused(avery.post(compose_url(DANA)), 400, want)["fields"] == {"to": want}
+    assert on["google"].seen == []
+
+
+@pytest.mark.parametrize("path", [compose_url(999999), "/api/bd/contacts/abc/gmail-compose"], ids=["no_such", "not_an_id"])
+def test_the_envelope_for_a_contact_that_does_not_exist_is_a_404(on, bd_as_user, bd_client, path):
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    on["google"].seen.clear()
+    refused(avery.post(path), 404, gd.NO_CONTACT)
+    assert on["google"].seen == []
+
+
+def test_the_envelope_route_is_off_with_the_feature_off(bd_seeded, bd_as_user, google, claude):
+    assert refused(bd_as_user(AVERY).post(compose_url(DANA)), 409, gd.OFF)["fields"] == {"gmail": gd.OFF}
+    assert google.seen == []
+
+
+@pytest.mark.parametrize("uid", [CASEY, 4], ids=["assistant", "manager"])
+def test_only_people_who_can_send_may_open_a_blank_draft(on, bd_as_user, uid):
+    refused(bd_as_user(uid).post(compose_url(DANA)), 403, "Your role can't do that.")
+    assert on["google"].seen == []
+
+
+def test_an_admin_may_use_the_envelope_too(on, bd_as_user):
+    """Past the role check: Emery has not connected Gmail, so the server asks for that."""
+    refused(bd_as_user(EMERY).post(compose_url(DANA)), 409, gd.CONNECT_FIRST)
+
+
+def test_the_ai_draft_message_is_unchanged_by_the_blank_one():
+    """build_message learned an empty subject and body for the envelope; a written email is built
+    exactly as before (a Subject header, the body's paragraphs, the signature after both)."""
+    raw = gd.build_message("Avery Quill", GMAIL_ADDRESS, "Dana Whitlow", DANA_EMAIL, "Hello", "Hi Dana,\n\nThanks.", SIGNATURE)
+    msg = email.message_from_bytes(base64.urlsafe_b64decode(raw))
+    assert msg.get_all("Subject") == ["Hello"]
+    text, rich = [p.get_payload(decode=True).decode() for p in msg.get_payload()]
+    assert text == "Hi Dana,\n\nThanks.\n\n-- \nAvery Quill\nTreadwell\n816-555-0100\n"
+    assert rich.startswith('<div dir="ltr"><p>Hi Dana,</p><p>Thanks.</p><div><br></div><div class="gmail_signature"')
+
+
 # ── never a token in a log or an answer ──────────────────────────────────────────────────────────
 def test_no_token_code_or_secret_reaches_a_log_or_an_answer(on, bd_as_user, bd_client, caplog):
     caplog.set_level(logging.DEBUG)
     avery = bd_as_user(AVERY)
     q, r = connect(bd_client, avery)
     answers = [r.text, avery.get(STATUS).text, avery.post(save_url(DANA_CALL), json=REPLY).text,
+               avery.post(compose_url(DANA)).text,
                bd_as_user(EMERY).get("/api/bd/admin/users").text, avery.post(DISCONNECT).text]
     secrets_ = (REFRESH, ACCESS, CODE, "client-secret-value", bd_config.BD_GMAIL_TOKEN_KEY)
     for s in secrets_:

@@ -135,8 +135,12 @@
   function first() { return BD.firstName(S.c && S.c.name) || "them"; }
   function setting(key) { return BD.setting(S.settings, key); }
   function archived() { return !!(S.c && S.c.archived_at); }
-  /** A mailto: link to the address alone: a stored "?bcc=" or "&body=" never reaches the mail app. */
-  function mailHref(email) { return BD.safeHref("mailto:" + String(email || "").split("?")[0].trim()); }
+  /** The Email links: a Gmail new-email window to the address alone, in a new tab, signed in as the
+   *  person using the CRM (BD.gmailComposeHref). A stored "?bcc=" or "&body=" never reaches it. With
+   *  the person's Gmail connected, a plain click opens a blank draft in their own Gmail instead
+   *  (BD.gmail.composeClick, Hanz 2026-12-09); the link stays for a middle click or no script. */
+  function mailHref(email) { return BD.gmailComposeHref(email, S.me && S.me.user && S.me.user.email); }
+  var NEW_TAB = ' target="_blank" rel="noopener noreferrer"';
   function taskOpen() { return !!(S.task && S.task.status === "open"); }
   function wide() { return !!(window.matchMedia && window.matchMedia(WIDE).matches); }
   function fromWeek() { return BD.qs("from") === "week"; }
@@ -314,8 +318,8 @@
     if (logItems().length) actions += logButton(" hide-phone");
     if (mayRecord()) actions += recordButton();
     if (headDraftShown()) actions += headDraftHtml();
-    if (c.email) {
-      actions += '<a class="btn btn-icon cd-iconbtn" data-act="mail-out" href="' + esc(mailHref(c.email)) + '" aria-label="Email ' + esc(c.name) + '">' + ico("mail", 20) + "</a>";
+    if (c.email && mailHref(c.email)) {
+      actions += '<a class="btn btn-icon cd-iconbtn" data-act="mail-out" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + ' aria-label="Email ' + esc(c.name) + ' in Gmail">' + ico("mail", 20) + "</a>";
     }
     var sms = BD.telHref(c).replace(/^tel:/, "");
     if (sms) {
@@ -1026,7 +1030,8 @@
     var src = head ? '<p class="cd-gd-line" id="cd-gd-src" hidden></p>'
       : '<p class="cd-gd-line" id="cd-gd-src"><span class="cd-gd-k">From the call</span> ' + esc(kindWord(it) + ", " + dayWord(it.occurred_at)) + "</p>";
     var sheet = document.createElement("div");
-    sheet.className = "sheet cd-gd-sheet";
+    // A centred pop-up on a computer or tablet, a bottom sheet on a phone (Hanz, 2026-12-09).
+    sheet.className = "sheet sheet-pop cd-gd-sheet";
     sheet.id = "cd-gd-sheet";
     sheet.setAttribute("aria-labelledby", "cd-gd-title");
     sheet.hidden = true;
@@ -1377,7 +1382,7 @@
         '" aria-labelledby="cd-confirm-label"></button><span class="cd-switch-word" aria-hidden="true">' + (c.confirmed ? "Yes" : "No") + "</span></span>"
       : (c.confirmed ? "Yes" : "No");
     var rows = pair("Phone", phoneVal) + pair("City", plain(c.city)) +
-      pair("Email", c.email ? '<a href="' + esc(mailHref(c.email)) + '">' + esc(c.email) + "</a>" : plain(""), "cd-kv-full") +
+      pair("Email", c.email && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || ""), "cd-kv-full") +
       '<div class="cd-kv-rule" aria-hidden="true"></div>' +
       pair("Industry", plain(c.industry)) + pair("Lead source", plain(c.lead_source)) +
       pair("Stage", plain(c.stage)) + pair("Importance", plain(imp ? imp[1] : "")) +
@@ -1992,7 +1997,10 @@
       case "log-menu": openLogMenu(btn); break;
       case "star": starAccount(btn); break;
       case "star-person": starPerson(btn); break;
-      case "mail-out": S.asking = "email"; redrawAsk(); break;
+      // The envelope: a blank draft in the person's Gmail when it is connected, else the link's window;
+      // "Did you send something?" either way.
+      case "mail-out": BD.gmail.composeClick(e, btn, S.c && S.c.id); S.asking = "email"; redrawAsk(); break;
+      case "mail-detail": BD.gmail.composeClick(e, btn, S.c && S.c.id); break;
       case "sms-out": S.asking = "sms"; redrawAsk(); break;
       case "log-sent": logSent(btn); break;
       case "log-sent-no": S.asking = null; redrawAsk(); focusOn("#cd-title"); break;
