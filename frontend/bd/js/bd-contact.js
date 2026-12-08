@@ -1026,7 +1026,8 @@
     var src = head ? '<p class="cd-gd-line" id="cd-gd-src" hidden></p>'
       : '<p class="cd-gd-line" id="cd-gd-src"><span class="cd-gd-k">From the call</span> ' + esc(kindWord(it) + ", " + dayWord(it.occurred_at)) + "</p>";
     var sheet = document.createElement("div");
-    sheet.className = "sheet cd-gd-sheet";
+    // A centred pop-up on a computer or tablet, a bottom sheet on a phone (Hanz, 2026-12-09).
+    sheet.className = "sheet sheet-pop cd-gd-sheet";
     sheet.id = "cd-gd-sheet";
     sheet.setAttribute("aria-labelledby", "cd-gd-title");
     sheet.hidden = true;
