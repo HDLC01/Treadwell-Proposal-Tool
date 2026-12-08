@@ -1559,9 +1559,12 @@
   //     sends it back to the page it came from, with ?gmail=<result>. gmailTakeReturn reads that once,
   //     takes it off the address and says what happened in plain words (gmailResultWords);
   //   * the account menu: a "Gmail" button in the tool's top bar, left of the recorder chip, while the
-  //     person's Gmail is connected. Its menu has "Disconnect Gmail" (POST /api/bd/gmail/disconnect).
+  //     person's Gmail is connected. Its menu has "Disconnect Gmail" (POST /api/bd/gmail/disconnect);
+  //   * the envelope (gmailComposeClick): with Gmail connected, an Email link opens a blank draft in the
+  //     person's own Gmail instead of Gmail's full-page new-email window.
   var GMAIL_EVENT = "bd:gmail";
   var gmailCache = null;        // the one GET /api/bd/gmail of this page: a promise of the status, or null
+  var gmailNow = null;          // that status once it has answered, for a click that cannot wait for it
   var gmailReturned;            // undefined until gmailTakeReturn has run; then the result code or null
 
   /** The person's connection ({available, connected, email, connected_at, message}), read once and
@@ -1569,7 +1572,7 @@
    *  server say what is wrong when the person tries). */
   function gmailStatus(fresh) {
     if (!gmailCache || fresh) {
-      gmailCache = window.BDApi.get("/api/bd/gmail").then(function (r) { return r.gmail || null; },
+      gmailCache = window.BDApi.get("/api/bd/gmail").then(function (r) { gmailNow = r.gmail || null; return gmailNow; },
         function () { gmailCache = null; return null; });
     }
     return gmailCache;
@@ -1577,7 +1580,8 @@
 
   /** A new status from an answer (Disconnect's, a refused save's re-read): kept, and told to the page. */
   function gmailSet(status) {
-    gmailCache = Promise.resolve(status || null);
+    gmailNow = status || null;
+    gmailCache = Promise.resolve(gmailNow);
     try { document.dispatchEvent(new CustomEvent(GMAIL_EVENT, { detail: status || null })); } catch (e) { /* no DOM */ }
     return status || null;
   }
@@ -1591,6 +1595,41 @@
       window.location.assign(url);
       return url;
     });
+  }
+
+  /** A draft's "Open in Gmail" address as the server answered it (gmail_url), or "" when it is not a
+   *  page of Gmail itself, so a bad answer can never send the new tab anywhere else. */
+  function gmailDraftUrl(url) {
+    var u = String(url == null ? "" : url);
+    return /^https:\/\/mail\.google\.com\/mail\//.test(u) && !/[\s\u0000-\u001f\u007f]/.test(u) ? u : "";
+  }
+
+  /** The envelope's click (Hanz, 2026-12-09: "Why is it not in my gmail its only the draft"). Its link
+   *  is Gmail's full-page new-email window, which is not the person's own Gmail. With their Gmail
+   *  connected, a plain left click instead saves a blank draft To the contact (POST
+   *  /api/bd/contacts/{id}/gmail-compose) and opens it in their normal Gmail, as the AI draft's Open in
+   *  Gmail does. The new tab is opened HERE, in the click, so no pop-up blocker stops it, and is sent on
+   *  once the server answers; on any failure it goes to the link's own window, so the person always gets
+   *  one, and a 409 (not connected, the connection ended) reads the status again for the page. Not
+   *  connected (or not known yet), a middle or modified click, or a blocked pop-up: false, and the link
+   *  opens as it always has. True when it took the click. */
+  function gmailComposeClick(e, link, contactId) {
+    if (!e || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
+    if (!gmailNow || gmailNow.connected !== true || !link || !contactId) return false;
+    var fallback = link.href;
+    if (!fallback) return false;
+    var w = window.open("", "_blank");
+    if (!w) return false;
+    e.preventDefault();
+    try { w.opener = null; } catch (x) { /* the tab still opens */ }
+    try { w.document.title = "Opening Gmail"; w.document.body.textContent = "Opening Gmail..."; } catch (x) { /* a blank tab */ }
+    window.BDApi.post(window.BDApi.path("contacts", contactId, "gmail-compose"), {}).then(function (r) {
+      w.location.replace(gmailDraftUrl(r && r.draft && r.draft.gmail_url) || fallback);
+    }, function (err) {
+      w.location.replace(fallback);
+      if (err && err.status === 409) gmailStatus(true).then(function (gs) { if (gs) gmailSet(gs); });
+    });
+    return true;
   }
 
   /** Disconnect Gmail: the status answered, kept and told to the page. */
@@ -2106,7 +2145,8 @@
     recorder: { OFF: REC_OFF, noteHTML: recorderNoteHTML, watch: recorderWatch, called: recorderCalled,
                 show: recorderShow, state: function () { return recState; }, view: recorderView },
     gmail: { EVENT: GMAIL_EVENT, status: gmailStatus, set: gmailSet, connect: gmailConnect, disconnect: gmailDisconnect,
-             resultWords: gmailResultWords, takeReturn: gmailTakeReturn },
+             resultWords: gmailResultWords, takeReturn: gmailTakeReturn,
+             composeClick: gmailComposeClick, draftUrl: gmailDraftUrl },
   };
 
   recorderBoot();

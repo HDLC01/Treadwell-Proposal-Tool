@@ -561,6 +561,8 @@
     var tel = BD.telHref(p);
     var phone = BD.fmtPhone(p.phone);
     // A Gmail new-email window in a new tab (BD.gmailComposeHref), not the computer's own mail app.
+    // With the person's Gmail connected, a click opens a blank draft in their own Gmail instead (the
+    // list's click handler, BD.gmail.composeClick; Hanz, 2026-12-09).
     var mail = p.email ? BD.gmailComposeHref(p.email, S.me && S.me.email) : "";
     var match = !!(hit && hit.people.indexOf(p.id) !== -1);
     return '<div class="ct-person' + (match ? " is-match" : "") + '" data-contact="' + esc(p.id) + '" role="listitem">' +
@@ -1084,6 +1086,12 @@
         if (!t.closest) return;
         var more = t.closest("[data-more]");
         if (more) { openMore(more); return; }
+        var mail = t.closest("a.ct-p-mail");
+        if (mail) {
+          var who = mail.closest(".ct-person");
+          BD.gmail.composeClick(e, mail, who && who.getAttribute("data-contact"));
+          return;
+        }
         var tg = t.closest(".ct-acct-toggle");
         if (tg) { toggle(tg); return; }
         var act = t.closest("[data-act]");
@@ -1188,6 +1196,8 @@
     S.can = me.can || {};
     S.me = me.user || null;
     if (S.can.send === true) BD.recorder.watch();   // the Call recorder's state, for a row's Call (#846)
+    // Whether Gmail is connected, so an email's click can open a blank draft in it (BD.gmail.composeClick).
+    if (S.can.send === true) BD.gmail.status();
     S.today = me.today || BD.bizToday();
     S.ownList = S.can.week === true && S.can.pick_owner !== true;
     show("ct-note", false);

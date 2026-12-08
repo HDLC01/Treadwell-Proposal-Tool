@@ -173,13 +173,15 @@ ACCOUNTS = ["GET /api/bd/contacts/accounts?category=bd&limit=500&offset=0",
 TIDY = ["GET /api/bd/admin/imports?limit=1", "GET /api/bd/admin/unmatched-calls"]
 # No role asks GET /api/bd/contacts/accounts/duplicates: nothing on the page shows the pairs (2026-12-02).
 # Whoever may place a call (can.send) also reads the Call recorder's state, for a row's Call (#846).
-RECORDER = ["GET /api/bd/me/recorder"]
+# They also read whether their Gmail is connected, so an email's click can open a blank draft in it
+# (Hanz, 2026-12-09).
+CAN_SEND = ["GET /api/bd/me/recorder", "GET /api/bd/gmail"]
 ASKED = {
-    "salesperson": sorted(ACCOUNTS + RECORDER),
+    "salesperson": sorted(ACCOUNTS + CAN_SEND),
     "assistant": sorted(ACCOUNTS + TIDY),
     "manager": ACCOUNTS,
-    "admin": sorted(ACCOUNTS + TIDY + RECORDER),
-    "super_admin": sorted(ACCOUNTS + TIDY + RECORDER),
+    "admin": sorted(ACCOUNTS + TIDY + CAN_SEND),
+    "super_admin": sorted(ACCOUNTS + TIDY + CAN_SEND),
 }
 # (Import, Add contact, To tidy, the "..." menu): by hand from BD's role checks and Q5.
 CONTROLS = {
