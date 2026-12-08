@@ -159,7 +159,7 @@ def test_an_account_opens_to_its_people_and_a_name_opens_the_contact(page_as, ex
     sam = row.locator('.ct-person[data-contact="28"]')
     expect(sam.locator(".ct-p-phone a")).to_have_attribute("href", "tel:+19135550108")
     expect(sam.locator(".ct-p-phone")).to_have_text("913-555-0108")
-    expect(sam.locator(".ct-p-email a")).to_have_attribute("href", "mailto:sam.achebe@bluestem.example.com")
+    expect(sam.locator(".ct-p-email a.ct-p-mail")).to_have_attribute("href", "mailto:sam.achebe@bluestem.example.com")
     expect(sam.locator(".ct-p-status")).to_have_text("")          # no "Needs confirming" on the list
     expect(row.locator(".ct-flags")).not_to_contain_text("to confirm")
     expect(row.locator('.ct-person[data-contact="27"] .ct-p-status')).to_contain_text("Monthly until Dec 31")

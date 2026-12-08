@@ -545,6 +545,17 @@
     });
   }
 
+  /** Draft email beside a person's email (Hanz, 2026-12-08: "there should be an option to just draft an
+   *  email here"). It opens the person's page with the header's Draft email sheet already open (the
+   *  page's ?draft=contact), so the list and the page share one sheet, one Connect Gmail and one set of
+   *  reasons it may be off. Sparkles, not the envelope: the email address itself opens the mail app. */
+  function draftLinkHtml(p) {
+    if (S.can.send !== true || !p.email || p.archived_at) return "";
+    var href = BD.pageHref("/bd/contact.html?id=", p.id) + "&draft=contact";
+    return '<a class="btn btn-icon btn-sm ct-p-draft" href="' + esc(href) + '" aria-label="Draft email to ' + esc(p.name) +
+      '" title="Draft email">' + ico("sparkles", 16) + "</a>";
+  }
+
   function personHtml(p, tab, hit, a) {
     var href = BD.pageHref("/bd/contact.html?id=", p.id);
     var tel = BD.telHref(p);
@@ -559,7 +570,8 @@
       (p.title ? '<span class="who-sub">' + esc(p.title) + "</span>" : "") +
       '<span class="who-sub ct-p-sub-phone">' + (phone ? esc(phone) : "No phone") + "</span></span></div>" +
       '<div class="ct-p-phone">' + (tel ? '<a href="' + esc(tel) + '">' + esc(phone) + "</a>" : '<span class="ct-none">No phone</span>') + "</div>" +
-      '<div class="ct-p-email">' + (mail ? '<a href="' + esc(mail) + '" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" : '<span class="ct-none">No email</span>') + "</div>" +
+      '<div class="ct-p-email">' + (mail ? '<a class="ct-p-mail" href="' + esc(mail) + '" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" +
+        draftLinkHtml(p) : '<span class="ct-none">No email</span>') + "</div>" +
       '<div class="ct-p-status">' + BD.statusPill(p) + cadPill(p) + "</div>" +
       '<div class="ct-p-last">' + (p.last_connection_at ? esc(BD.fmtBizDate(p.last_connection_at)) : '<span class="ct-none">Never</span>') + "</div>" +
       '<div class="ct-p-call">' + (tel ? '<a class="btn-call" href="' + esc(tel) + '" aria-label="Call ' + esc(p.name) + ", " +
