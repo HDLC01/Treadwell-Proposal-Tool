@@ -1,7 +1,8 @@
 /* Connect Raken (#781): the admin-only control on the Project Analytics page.
  *
  * Its own script, so the page's own script (js/project-calendar.js) stays free of writes: this is
- * the only place on the page that sends one (the POST that finishes a sign-in). It finds the page's
+ * the only place on the page that sends one (the POSTs that finish a sign-in and Disconnect
+ * Raken). It finds the page's
  * header (".top") or makes its own row, and puts a status line and a "Connect Raken" button in it.
  * A member who is not an admin gets nothing at all; the routes refuse them anyway (403).
  *
@@ -12,9 +13,14 @@
  *   2. Raken sends the browser to /api/raken/callback, which bounces back to this page with
  *      raken_code and raken_state (or raken_error) in the address.
  *   3. This script takes them out of the address at once and hands them to POST
- *      /api/raken/callback, then shows the status: "Connected: N Raken projects, M with Raken's
- *      Project Number filled in" plus a few example numbers, which is how an admin checks that
- *      Raken's Project Number field holds our Job numbers.
+ *      /api/raken/callback, then shows the status.
+ *
+ * The Public API's status (#927) comes from one GET /userInfo on the server: "Connected as <name>",
+ * with a warning when that Raken account can change data (any role but ROLE_USER, Raken's
+ * view-only member, a role the server could not read included). While the server holds a Public
+ * API sign-in, a "Disconnect Raken" button asks the admin to confirm, then POSTs
+ * /api/raken/disconnect, which ends the sign-in at Raken and forgets it. The Public API's line comes
+ * before the MCP's when it is connected, since Project Analytics reads the Public API first.
  *
  * Raken through its MCP (#876). "Connect Raken" now signs in to Raken's MCP (GET
  * /api/raken/connect?via=mcp; the same callback finishes it), since Raken has not turned its Public
@@ -36,6 +42,11 @@
   const ADMIN_ROLES = ["admin", "super_admin"];
   const PUBLIC_API_AUTHORIZE = "https://app.rakenapp.com/oauth/authorize";   // raken.AUTHORIZE_URL
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const VIEW_ONLY_ROLE = "ROLE_USER";
+  const CAN_CHANGE_DATA = "This Raken account can change data in Raken. " +
+    "For safety, connect with a view-only Raken user.";
+  const CONFIRM_DISCONNECT = "Disconnect Raken? This ends the tool's Raken sign-in at Raken too. " +
+    "The tool cannot read Raken's Public API again until an admin connects it.";
 
   function isAdmin(user) {
     return !!user && ADMIN_ROLES.indexOf(String(user.role || "")) !== -1;
@@ -128,17 +139,29 @@
       (body.state === "not_connected" || body.state === "expired");
   }
 
+  /** True while the server holds a Public API sign-in, so there is one to disconnect. */
+  function holdsPublicSignIn(body) {
+    return !!body && body.configured === true &&
+      ["connected", "not_provisioned", "expired"].indexOf(body.state) !== -1;
+  }
+
+  /** The Public API's line when its status check answered: which Raken account, and a warning
+   *  unless that account is view-only. */
+  function publicLine(body) {
+    const who = typeof body.signed_in_as === "string" && body.signed_in_as ? body.signed_in_as : "";
+    const text = who ? "Connected as " + who + "." : "Connected to Raken.";
+    if (body.role !== VIEW_ONLY_ROLE) return { text: text + " " + CAN_CHANGE_DATA, tone: "warn" };
+    return { text: text, tone: "ok" };
+  }
+
   /** {text, tone} for a status response: tone is "ok", "warn" or "muted". */
   function statusLine(body) {
     if (!body || typeof body !== "object") return { text: "Raken status is unavailable.", tone: "warn" };
+    if (body.state === "connected" && !body.error) return publicLine(body);
     const viaMcp = mcpLine(body);
     if (viaMcp) return viaMcp;
     const msg = typeof body.message === "string" ? body.message : "";
-    if (body.state === "connected") {
-      if (body.error) return { text: "Raken is connected. " + String(body.error), tone: "warn" };
-      const ex = Array.isArray(body.examples) ? body.examples.filter((x) => typeof x === "string") : [];
-      return { text: msg + (ex.length ? " (for example " + ex.join(", ") + ")" : ""), tone: "ok" };
-    }
+    if (body.state === "connected") return { text: "Raken is connected. " + String(body.error), tone: "warn" };
     if (body.state === "expired") return { text: msg, tone: "warn" };
     // Signed in, but Raken has not turned its Public API on for the account. Only Raken can fix
     // that, so the line says so and never suggests connecting again. The fallback is the whole of
@@ -187,6 +210,7 @@
     };
 
     let publicBtn = null;
+    let disconnectBtn = null;
 
     async function refresh() {
       say({ text: "Checking Raken…", tone: "muted" });
@@ -204,9 +228,41 @@
           wire(publicBtn, "/api/raken/connect", PUBLIC_API_AUTHORIZE);
           box.appendChild(publicBtn);
         }
+        if (r.ok && holdsPublicSignIn(body) && !disconnectBtn) {
+          disconnectBtn = doc.createElement("button");
+          disconnectBtn.type = "button";
+          disconnectBtn.className = "btn";
+          disconnectBtn.textContent = "Disconnect Raken";
+          disconnectBtn.addEventListener("click", disconnect);
+          box.appendChild(disconnectBtn);
+        } else if (r.ok && !holdsPublicSignIn(body) && disconnectBtn) {
+          box.removeChild(disconnectBtn);
+          disconnectBtn = null;
+        }
       } catch (e) {
         say({ text: "Couldn't reach the server.", tone: "warn" });
       }
+    }
+
+    /** Disconnect Raken, once the admin confirms: the server ends the sign-in at Raken, then
+     *  forgets it. A refusal (Raken could not be reached) keeps the button for another try. */
+    async function disconnect() {
+      const button = disconnectBtn;
+      if (!button || !env.confirm || !env.confirm(CONFIRM_DISCONNECT)) return;
+      button.disabled = true;
+      try {
+        const r = await env.fetch(env.base() + "/api/raken/disconnect", { method: "POST", headers: headers() });
+        if (r.ok) {
+          await refresh();
+        } else {
+          const body = await r.json().catch(() => null);
+          say({ text: (body && typeof body.detail === "string" && body.detail) || "Couldn't disconnect Raken.",
+                tone: "warn" });
+        }
+      } catch (e) {
+        say({ text: "Couldn't reach the server.", tone: "warn" });
+      }
+      button.disabled = false;
     }
 
     /** A button that asks `route` for Raken's Allow page and goes there (only `exact`, if given). */
@@ -273,5 +329,6 @@
     base: () => (root.TW && root.TW.resolveApiBase ? root.TW.resolveApiBase() : ""),
     authHeaders: () => (root.TW && root.TW.authHeaders ? root.TW.authHeaders() : {}),
     go: (url) => root.location.assign(url),
+    confirm: (message) => root.confirm(message),
   });
 })(typeof window !== "undefined" ? window : globalThis);

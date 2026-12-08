@@ -26,6 +26,7 @@ function el(tag) {
   const e = { tag, children: [], style: {}, className: "", textContent: "", disabled: false,
               listeners: {}, type: "" };
   e.appendChild = (c) => { e.children.push(c); return c; };
+  e.removeChild = (c) => { e.children = e.children.filter((x) => x !== c); return c; };
   e.addEventListener = (n, f) => { e.listeners[n] = f; };
   return e;
 }
@@ -37,6 +38,7 @@ function world(opts) {
   const calls = [];
   const went = [];
   const replaced = [];
+  const confirms = [];
   const responses = opts.responses || {};
   const env = {
     auth: { ready: Promise.resolve(), user: () => opts.user },
@@ -54,15 +56,15 @@ function world(opts) {
     base: () => "",
     authHeaders: () => ({ Authorization: "Bearer made-up" }),
     go: (u) => went.push(u),
+    confirm: (m) => { confirms.push(m); return !!opts.confirm; },
   };
-  return { env, top, body, calls, went, replaced };
+  return { env, top, body, calls, went, replaced, confirms };
 }
 const out = (v) => console.log(JSON.stringify(v));
 """
 
-CONNECTED = {"ok": True, "state": "connected", "configured": True, "projects": 5, "with_number": 3,
-             "examples": ["26.901", "G26.902"],
-             "message": "Connected: 5 Raken projects, 3 with Raken's Project Number filled in"}
+CONNECTED = {"ok": True, "state": "connected", "configured": True, "signed_in_as": "Pat Example",
+             "role": "ROLE_USER", "message": "Connected as Pat Example."}
 
 
 def run(script: str):
@@ -107,9 +109,7 @@ def test_an_admin_sees_the_status_and_the_button(role):
 })();
 """ % (json.dumps(role), json.dumps(CONNECTED), _texts()))
     assert got["in_top"] is True
-    assert got["texts"] == [
-        "Connected: 5 Raken projects, 3 with Raken's Project Number filled in (for example 26.901, G26.902)",
-        "Connect Raken"]
+    assert got["texts"] == ["Connected as Pat Example.", "Connect Raken", "Disconnect Raken"]
     assert [(c["method"], c["url"]) for c in got["calls"]] == [("GET", "/api/raken/status")]
     assert got["calls"][0]["headers"]["Authorization"] == "Bearer made-up"
 
@@ -131,7 +131,7 @@ def test_the_tone_is_a_class_from_the_pages_stylesheet_never_a_style_set_in_scri
     assert [r["line"] for r in got] == ["raken-status raken-ok", "raken-status raken-warn",
                                         "raken-status raken-muted"]
     assert all(r["box"] == "raken-connect" for r in got)
-    assert all(r["styles"] == [0, 0, 0] for r in got)
+    assert all(set(r["styles"]) == {0} for r in got)
     html = (FRONTEND / "project-calendar.html").read_text(encoding="utf-8")
     for cls in (".raken-connect", ".raken-status", ".raken-ok", ".raken-warn", ".raken-muted"):
         assert cls in html, cls
@@ -162,7 +162,7 @@ def test_a_sign_in_back_from_raken_leaves_the_address_then_is_handed_to_the_serv
     assert got["calls"] == [
         ["POST", "/api/raken/callback", {"code": "made-up-code", "state": "made-up-state"}],
         ["GET", "/api/raken/status", None]]
-    assert got["texts"][0].startswith("Connected: 5 Raken projects")
+    assert got["texts"][0] == "Connected as Pat Example."
 
 
 def test_a_refused_sign_in_shows_the_servers_plain_reason():
@@ -231,7 +231,7 @@ def test_the_mcp_line_says_who_signed_in_and_when_raken_was_last_read():
                  last_read: { as_of: "2026-12-03T05:02:00-06:00", source: "mcp" } }),
   R.statusLine({ state: "not_provisioned", message: "made-up public line", mcp: %s,
                  last_read: null }),
-  R.statusLine({ state: "connected", message: "made-up", mcp: %s,
+  R.statusLine({ state: "connected", message: "Connected.", error: "made-up", mcp: %s,
                  last_read: { as_of: "2026-12-03T17:40:00-06:00", source: "public_api" } }),
 ])""" % (json.dumps(MCP_CONNECTED), json.dumps(MCP_CONNECTED), json.dumps(MCP_CONNECTED)))
     assert got[0] == {"text": "Signed in to Raken as Pat Example. Connected through Raken's MCP by "
@@ -268,9 +268,11 @@ def test_without_the_mcp_a_public_api_raken_has_not_turned_on_points_to_connect_
                            "MCP instead.", "tone": "warn"}
 
 
-@pytest.mark.parametrize("public_state, shown", [
-    ("not_connected", True), ("expired", True), ("connected", False), ("not_provisioned", False)])
-def test_a_second_button_connects_the_public_api_only_when_it_is_not_signed_in(public_state, shown):
+@pytest.mark.parametrize("public_state, shown, disconnect", [
+    ("not_connected", True, False), ("expired", True, True), ("connected", False, True),
+    ("not_provisioned", False, True)])
+def test_a_second_button_connects_the_public_api_only_when_it_is_not_signed_in(public_state, shown,
+                                                                               disconnect):
     got = run("""
 (async () => {
   const w = world({ user: { role: "admin" }, responses: {
@@ -285,12 +287,14 @@ def test_a_second_button_connects_the_public_api_only_when_it_is_not_signed_in(p
   out({ texts, asked: w.calls.map((c) => c.url), went: w.went });
 })();
 """ % (json.dumps(public_state), json.dumps(MCP_CONNECTED), _texts()))
+    tail = ["Disconnect Raken"] if disconnect else []
     if shown:
-        assert got["texts"][1:] == ["Connect Raken", "Connect the Public API"]
+        assert got["texts"][1:] == ["Connect Raken", "Connect the Public API"] + tail
         assert got["asked"][-1] == "/api/raken/connect"
         assert got["went"] == ["https://app.rakenapp.com/oauth/authorize?state=z"]
     else:
-        assert got["texts"][1:] == ["Connect Raken"]
+        assert got["texts"][1:] == ["Connect Raken"] + tail
+        assert "/api/raken/disconnect" not in got["asked"], "no confirm, nothing sent"
 
 
 def test_the_public_api_button_follows_only_the_public_apis_own_allow_page():
@@ -375,3 +379,89 @@ def test_the_page_loads_it_last_and_it_writes_no_style_attribute():
     js = SCRIPT.read_text(encoding="utf-8")
     assert 'style="' not in js and "style='" not in js
     assert "innerHTML" not in js, "server values are shown with textContent only"
+
+
+# ── the connected account, its role, and Disconnect Raken (#927) ─────────────
+WARNING = ("This Raken account can change data in Raken. For safety, connect with a view-only "
+           "Raken user.")
+
+
+@pytest.mark.parametrize("role, warned", [("ROLE_USER", False), ("ROLE_ADMIN", True),
+                                          ("ROLE_ACCOUNT_ADMIN", True), ("ROLE_WORKER", True),
+                                          ("ROLE_PROJECT_MEMBER", True), (None, True)])
+def test_the_line_says_who_is_connected_and_warns_unless_the_account_is_view_only(role, warned):
+    got = run("""out(R.statusLine(%s))""" % json.dumps(dict(CONNECTED, role=role)))
+    if warned:
+        assert got == {"text": "Connected as Pat Example. " + WARNING, "tone": "warn"}
+    else:
+        assert got == {"text": "Connected as Pat Example.", "tone": "ok"}
+
+
+def test_without_a_name_the_connected_line_still_reads():
+    got = run("""out(R.statusLine(%s))""" % json.dumps(dict(CONNECTED, signed_in_as=None)))
+    assert got == {"text": "Connected to Raken.", "tone": "ok"}
+
+
+def test_the_public_api_line_comes_before_the_mcp_line_when_both_are_connected():
+    """Project Analytics reads the Public API first, so its account and warning are what matter."""
+    got = run("""out(R.statusLine(%s))""" % json.dumps(dict(CONNECTED, role="ROLE_ADMIN",
+                                                             mcp=MCP_CONNECTED)))
+    assert got["text"] == "Connected as Pat Example. " + WARNING
+
+
+def test_disconnect_asks_first_and_sends_nothing_when_the_admin_says_no():
+    got = run("""
+(async () => {
+  const w = world({ user: { role: "admin" }, confirm: false,
+                    responses: { "GET /api/raken/status": { status: 200, body: %s } } });
+  const box = await R.boot(w.env);
+  await box.children[2].listeners.click();
+  out({ asked: w.calls.map((c) => c.method + " " + c.url), confirms: w.confirms, texts: %s });
+})();
+""" % (json.dumps(CONNECTED), _texts()))
+    assert got["asked"] == ["GET /api/raken/status"]
+    assert len(got["confirms"]) == 1 and got["confirms"][0].startswith("Disconnect Raken?")
+    assert got["texts"][-1] == "Disconnect Raken"
+
+
+def test_disconnect_posts_to_the_server_then_shows_the_new_status():
+    got = run("""
+(async () => {
+  const w = world({ user: { role: "admin" }, confirm: true,
+                    responses: { "GET /api/raken/status": { status: 200, body: %s },
+                                 "POST /api/raken/disconnect": { status: 200,
+                                   body: { ok: true, state: "not_connected" } } } });
+  const box = await R.boot(w.env);
+  w.env.fetch = ((inner) => async (url, o) => {
+    if (url === "/api/raken/status") {
+      w.calls.push({ url, method: "GET", headers: {}, body: null });
+      return { ok: true, status: 200, json: async () => ({ ok: true, configured: true,
+        state: "not_connected", message: "Raken is not connected." }) };
+    }
+    return inner(url, o);
+  })(w.env.fetch);
+  await box.children[2].listeners.click();
+  out({ asked: w.calls.map((c) => [c.method, c.url, c.headers.Authorization || null]), texts: %s });
+})();
+""" % (json.dumps(CONNECTED), _texts()))
+    assert got["asked"] == [["GET", "/api/raken/status", "Bearer made-up"],
+                            ["POST", "/api/raken/disconnect", "Bearer made-up"],
+                            ["GET", "/api/raken/status", None]]
+    assert got["texts"] == ["Raken is not connected.", "Connect Raken", "Connect the Public API"]
+
+
+def test_a_refused_disconnect_shows_the_servers_plain_reason_and_keeps_the_button():
+    got = run("""
+(async () => {
+  const w = world({ user: { role: "admin" }, confirm: true,
+                    responses: { "GET /api/raken/status": { status: 200, body: %s },
+                                 "POST /api/raken/disconnect": { status: 502,
+                                   body: { detail: "Raken could not be reached." } } } });
+  const box = await R.boot(w.env);
+  await box.children[2].listeners.click();
+  out({ texts: %s, line: box.children[0].className, disabled: box.children[2].disabled });
+})();
+""" % (json.dumps(CONNECTED), _texts()))
+    assert got["texts"] == ["Raken could not be reached.", "Connect Raken", "Disconnect Raken"]
+    assert got["line"] == "raken-status raken-warn"
+    assert got["disabled"] is False
