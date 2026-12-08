@@ -724,22 +724,23 @@ def test_a_refresh_soon_after_a_failed_one_is_held_for_the_cooldown_too(
     assert body["raken"]["stale"] is False and body["raken"]["message"] is None
 
 
-def test_an_expired_sign_in_holds_the_next_refresh_for_the_cooldown_too(
+def test_a_press_right_after_a_new_sign_in_reads_raken_though_the_last_one_expired(
         client, google, fake, monkeypatch):
+    """An expired sign-in holds nothing once an admin connects again: while it was expired no
+    press could read Raken anyway, and the press after Connect Raken is the one that matters."""
     google.events = [JOB]
     fake.projects = [project("r-1", "26.501", "Example Clinic")]
     fake.cards = [card("r-1", "2026-11-16", "w-1", 8)]
     fake.valid_refresh.clear()
     assert refresh(client)["raken"]["state"] == "expired"
+    assert fake.project_calls == 0
     fake.valid_refresh.add(SEED_REFRESH)                # an admin connects again at once
     raken._write_file(SEED_REFRESH)
-    cooldown = raken_actuals.REFRESH_COOLDOWN_S // 60
-    later(monkeypatch, cooldown - 1)
+    later(monkeypatch, 2)
     body = refresh(client)
-    assert fake.project_calls == 0, "Raken read inside the cooldown"
-    assert body["raken"]["state"] == "not_refreshed", "the new sign-in is never called expired"
-    later(monkeypatch, cooldown + 1)
-    assert by_key(refresh(client))["job:26.501"]["raken"]["actual_hours"] == 8
+    assert fake.project_calls == 1, "the press after the new sign-in was held"
+    assert body["raken"]["state"] == "connected"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
 
 
 def test_a_used_up_call_budget_stops_the_refresh_and_the_page_says_so(

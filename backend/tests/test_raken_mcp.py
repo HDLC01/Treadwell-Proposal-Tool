@@ -976,6 +976,26 @@ def test_once_raken_turns_the_public_api_on_it_is_read_though_the_mcp_sign_in_ex
     assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
 
 
+def test_an_expired_mcp_sign_in_holds_the_next_press_while_the_public_api_is_off(
+        client, google, mcp, public):
+    """With the MCP sign-in expired and the Public API last found off, a press still asks the
+    Public API (#875), so the failure holds the next press for the cooldown (#928): each one would
+    spend a call on the same "not turned on" answer."""
+    google.events = [JOB]
+    public.refuse = {"code": "API_KEY_NOT_FOUND"}
+    mcp.access_expires_in = 0
+    connect(client, mcp)
+    mcp.valid_refresh.clear()
+    refresh(client)
+    assert public.data_calls == ["/api/projects"]
+    cooldown = raken_actuals.REFRESH_COOLDOWN_S // 60
+    body = later_refresh(client, cooldown - 1)
+    assert public.data_calls == ["/api/projects"], "the Public API was asked inside the cooldown"
+    assert body["raken"]["state"] == "expired"
+    later_refresh(client, cooldown + 1)
+    assert public.data_calls == ["/api/projects", "/api/projects"]
+
+
 def test_while_the_public_api_answers_an_expired_mcp_sign_in_does_not_hide_the_numbers(
         client, google, mcp, public):
     google.events = [JOB]

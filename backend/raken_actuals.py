@@ -586,13 +586,20 @@ def _projects_from_first_source(store: Dict[str, Any]) -> Tuple[str, List[Dict[s
 
 def fresh(after_failure: bool = True) -> bool:
     """True when the kept read is a good one taken less than REFRESH_COOLDOWN_S ago, so a refresh
-    now would spend Raken's shared allowance to read the same numbers again. A failed read (an
-    expired sign-in included) holds a refresh for the same REFRESH_COOLDOWN_S from when it failed
-    (#928), since it spent the allowance too, unless `after_failure` is False: the 8:00 AM run's
-    (plan_vs_actual.refresh_for_daily_run), which a press that failed just before must not cancel."""
+    now would spend Raken's shared allowance to read the same numbers again. A failed read holds a
+    refresh for the same REFRESH_COOLDOWN_S from when it failed (#928), since it spent the
+    allowance too, unless `after_failure` is False: the 8:00 AM run's
+    (plan_vs_actual.refresh_for_daily_run), which a press that failed just before must not cancel.
+
+    An expired sign-in holds only while connection() still says so. Once an admin connects again,
+    the press right after is the one that has to read, and the page would give no reason for the
+    wait (apply() never shows an expired failure). While connection() says expired, the hold still
+    matters when the Public API was last found off: can_refresh() lets a press ask it again."""
     store = load()
     failure = store.get("failure")
     if failure:
+        if failure.get("state") == STATE_EXPIRED and connection()[0] == STATE_CONNECTED:
+            return False
         return after_failure and _within_cooldown(failure.get("at"))
     result = store.get("result")
     if not isinstance(result, dict):
