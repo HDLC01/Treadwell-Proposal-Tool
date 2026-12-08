@@ -1023,6 +1023,21 @@
     return "";
   }
 
+  /** A Gmail new-email window addressed to one person, opened in a new tab (Hanz, 2026-12-09: "we all
+   *  use google workspace"). It replaces a mailto: link, which opens whatever email app the computer
+   *  is set to (Outlook on Hanz's PC). Only the address goes in: anything after a "?" in a stored
+   *  email is dropped, so a hidden copy or a written body never reaches the window. `from`, the
+   *  signed-in person's email, opens it in that Google account when the browser holds several.
+   *  "" when there is no usable address. */
+  function gmailComposeHref(email, from) {
+    var to = String(email == null ? "" : email).split("?")[0].trim();
+    if (!to || to.indexOf("@") < 1 || /[\s\u0000-\u001f\u007f<>"'\u005c]/.test(to)) return "";
+    var href = "https://mail.google.com/mail/?view=cm&fs=1&to=" + encodeURIComponent(to);
+    var who = String(from == null ? "" : from).trim();
+    if (who.indexOf("@") > 0 && !/[\s\u0000-\u001f\u007f]/.test(who)) href += "&authuser=" + encodeURIComponent(who);
+    return href;
+  }
+
   /** A /bd/ page's address ending in one id, with anything after it ("/bd/contact.html?id=", 21,
    *  "&from=week"), through safeHref: "" when the start is not a same-site path. */
   function pageHref(start, id, rest) { return safeHref(start + encodeURIComponent(id) + (rest || "")); }
@@ -2074,7 +2089,7 @@
     companyPeople: companyPeople,
     deleteCompany: deleteCompany,
     menu: menu,
-    safeHref: safeHref,
+    safeHref: safeHref, gmailComposeHref: gmailComposeHref,
     pageHref: pageHref,
     setting: setting,
     errText: errText,

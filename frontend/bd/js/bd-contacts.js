@@ -560,7 +560,8 @@
     var href = BD.pageHref("/bd/contact.html?id=", p.id);
     var tel = BD.telHref(p);
     var phone = BD.fmtPhone(p.phone);
-    var mail = p.email ? BD.safeHref("mailto:" + p.email) : "";
+    // A Gmail new-email window in a new tab (BD.gmailComposeHref), not the computer's own mail app.
+    var mail = p.email ? BD.gmailComposeHref(p.email, S.me && S.me.email) : "";
     var match = !!(hit && hit.people.indexOf(p.id) !== -1);
     return '<div class="ct-person' + (match ? " is-match" : "") + '" data-contact="' + esc(p.id) + '" role="listitem">' +
       '<div class="ct-p-who">' + (BD.personStarHTML(p, mayStarPerson(p), a && a.name, "ct-ps-" + tab + "-" + p.id) ||
@@ -570,7 +571,7 @@
       (p.title ? '<span class="who-sub">' + esc(p.title) + "</span>" : "") +
       '<span class="who-sub ct-p-sub-phone">' + (phone ? esc(phone) : "No phone") + "</span></span></div>" +
       '<div class="ct-p-phone">' + (tel ? '<a href="' + esc(tel) + '">' + esc(phone) + "</a>" : '<span class="ct-none">No phone</span>') + "</div>" +
-      '<div class="ct-p-email">' + (mail ? '<a class="ct-p-mail" href="' + esc(mail) + '" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" +
+      '<div class="ct-p-email">' + (mail ? '<a class="ct-p-mail" href="' + esc(mail) + '" target="_blank" rel="noopener noreferrer" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" +
         draftLinkHtml(p) : '<span class="ct-none">No email</span>') + "</div>" +
       '<div class="ct-p-status">' + BD.statusPill(p) + cadPill(p) + "</div>" +
       '<div class="ct-p-last">' + (p.last_connection_at ? esc(BD.fmtBizDate(p.last_connection_at)) : '<span class="ct-none">Never</span>') + "</div>" +

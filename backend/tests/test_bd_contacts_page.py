@@ -285,7 +285,9 @@ def test_a_company_link_opens_that_account_with_its_people(tmp_path):
     # name, title, phone, email, status (Q19): Lena is a key account. "Needs confirming" is not
     # shown on the Contacts list (Hanz, 2026-12-02); confirming stays on the contact page.
     assert "Purchasing" in html and 'href="tel:+19135550109"' in html and "913-555-0109" in html
-    assert 'href="mailto:ines.varga@bluestem.example.com"' in html
+    assert re.search(
+        r'href="https://mail\.google\.com/mail/\?view=cm&(amp;)?fs=1&(amp;)?to=ines\.varga%40bluestem\.example\.com[^"]*" target="_blank"', html), (
+        "the envelope opens a Gmail new-email window in a new tab, not a mailto: link")
     assert "Key account" in html
     assert "Needs confirming" not in html and "to confirm" not in html
     assert 'href="/bd/add.html?company=16"' in html, "Add someone here, for whoever may add"

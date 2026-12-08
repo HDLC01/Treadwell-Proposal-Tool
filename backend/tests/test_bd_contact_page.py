@@ -188,7 +188,7 @@ def test_the_company_opens_its_account_on_contacts_and_back_goes_to_contacts(tmp
     assert re.search(r'<a class="cd-company" href="/bd/contacts\.html\?company=10">Prairie Ridge Builders LLC</a>', html), \
         html[:600]
     links = re.findall(r'href="([^"]+)"', html)
-    assert links and all(h.startswith(("tel:", "mailto:", "sms:", "/bd/")) for h in links), links
+    assert links and all(h.startswith(("tel:", "https://mail.google.com/mail/?", "sms:", "/bd/")) for h in links), links
     assert re.search(r'<a class="back-link cd-back" href="/bd/contacts\.html">.*Contacts</a>', html), html[:400]
 
 
@@ -244,14 +244,18 @@ def test_values_go_in_as_text(tmp_path):
 
 def test_an_email_link_carries_the_address_and_nothing_after_it(tmp_path):
     """The server only length-checks an email, so one stored with a query (through the API or an
-    import) must not open the mail app with a hidden copy or a written body: both Email links stop at
-    the address."""
+    import) must not open Gmail with a hidden copy or a written body: both Email links stop at the
+    address. Both open a Gmail new-email window in a new tab (Hanz, 2026-12-09: "we all use google
+    workspace"), not a mailto: link, which opened whatever mail app the computer had (Outlook)."""
     responses = contact_responses()
     c = responses["GET /api/bd/contacts/21"]["body"]["contact"]
     c["email"] = "dana.whitlow@prairieridge.example.com?bcc=someone@other.example.com&body=Hi"
     out, html = contact_page(tmp_path, "salesperson", responses=responses)
-    mailto = re.findall(r'href="(mailto:[^"]*)"', html)
-    assert mailto == ["mailto:dana.whitlow@prairieridge.example.com"] * 2, mailto
+    mails = [h.replace("&amp;", "&") for h in re.findall(r'href="(https://mail\.google\.com/[^"]*)"', html)]
+    assert len(mails) == 2 and len(set(mails)) == 1, mails
+    assert mails[0].startswith("https://mail.google.com/mail/?view=cm&fs=1&to=dana.whitlow%40prairieridge.example.com"), mails
+    assert "bcc" not in mails[0] and "body" not in mails[0], mails
+    assert len(re.findall(r'href="https://mail\.google\.com/[^"]*" target="_blank" rel="noopener noreferrer"', html)) == 2
 
 
 def test_the_header_has_no_possible_duplicate_or_needs_confirming_pill(tmp_path):
