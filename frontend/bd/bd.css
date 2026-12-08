@@ -1276,6 +1276,10 @@
 .bd-app .ct-p-del:hover, .bd-app .ct-p-del:focus-visible { background: var(--bd-danger-bg); color: var(--bd-danger); }
 .bd-app .ct-p-sub-phone { display: none; }
 .bd-app .ct-p-email { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* With Draft email (sparkles) beside it, the address is cut short with "..." and the icon stays whole. */
+.bd-app .ct-p-email:has(.ct-p-draft) { display: flex; align-items: center; gap: 4px; }
+.bd-app .ct-p-mail { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bd-app .ct-p-draft { flex: none; }
 .bd-app .ct-p-status { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .bd-app .ct-people-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
   padding: 8px 14px 10px calc(var(--ct-lead) + 51px); font-size: 13px; color: var(--bd-ink-2); background: var(--bd-paper); }
@@ -1307,6 +1311,8 @@
   .bd-app .ct-people, .bd-app .ct-people-foot { padding-left: 12px; padding-right: 12px; }
   .bd-app .ct-person { grid-template-columns: minmax(0, 1fr) var(--bd-hit) var(--ct-w-del); row-gap: 4px; }
   .bd-app .ct-p-phone, .bd-app .ct-p-email, .bd-app .ct-p-last { display: none; }
+  /* and the email cell stays hidden with Draft email in it (its flex rule above is more specific) */
+  .bd-app .ct-p-email:has(.ct-p-draft) { display: none; }
   .bd-app .ct-p-status { grid-column: 1; grid-row: 2; }
   .bd-app .ct-p-call { grid-column: 2; grid-row: 1 / span 2; }
   .bd-app .ct-p-trash { grid-column: 3; grid-row: 1 / span 2; }

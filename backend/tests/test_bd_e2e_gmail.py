@@ -492,3 +492,69 @@ def test_words_kept_on_one_contacts_header_draft_never_open_on_another_contact(e
     s = sheet(pg)
     expect(s.get_by_label("Email", exact=True)).to_have_value("Hi Dana,\n\nKept on Dana's page.")
     assert len(g.posts("/contacts/%d/gmail-draft/preview" % DANA)) == 1, "Dana's kept words, no new Claude call"
+
+
+# ── Draft email on the Contacts list ────────────────────────────────────────────────────────────────
+DANAS_CO = 10
+LIST = "/bd/contacts.html?company=%d" % DANAS_CO
+LIST_OPEN = '.ct-acct.is-open[data-acct="%d"]' % DANAS_CO
+
+
+def list_draft(pg, cid=DANA):
+    return pg.locator('.ct-person[data-contact="%d"] .ct-p-email .ct-p-draft' % cid)
+
+
+def test_the_contacts_list_has_draft_email_beside_the_email_and_it_opens_the_email(env, open_as, expect):
+    """Hanz (2026-12-08): "there should be an option to just draft an email here". The list's sparkles
+    open the person's page with the header's email already written, ready to save."""
+    _base, url, _b = env
+    g = Gmail(url, CONNECTED)
+    p, pg = open_as(LIST, AVERY, gmail=g, wait=LIST_OPEN)
+    btn = list_draft(pg)
+    expect(btn).to_be_visible()
+    expect(btn).to_have_attribute("aria-label", "Draft email to Dana Whitlow")
+    assert btn.locator("svg path").first.get_attribute("d").startswith("M12 3l1.9 5.1"), "Claude's sparkles"
+    expect(pg.locator('.ct-person[data-contact="%d"] .ct-p-mail' % DANA)).to_have_attribute(
+        "href", "mailto:dana.whitlow@prairieridge.example.com")
+    btn.click()
+    s = sheet(pg)
+    expect(s).to_be_visible()
+    expect(s.get_by_role("heading", name="Email to Dana")).to_be_visible()
+    expect(s.get_by_label("Subject")).to_have_value("Spring floor schedule")
+    search = pg.evaluate("() => location.search")
+    assert "id=%d" % DANA in search and "draft=" not in search, search
+    assert [p_ for m, p_, _b in g.asked if p_.endswith("/gmail-draft/preview")] ==         ["/api/bd/contacts/%d/gmail-draft/preview" % DANA]
+
+
+def test_from_the_list_with_no_gmail_connected_it_asks_once_and_comes_back_to_the_email(env, open_as, expect):
+    _base, url, _b = env
+    g = Gmail(url, NOT_YET)
+    p, pg = open_as(LIST, AVERY, gmail=g, wait=LIST_OPEN)
+    list_draft(pg).click()
+    dlg = pg.get_by_role("alertdialog", name="Connect your Gmail once")
+    expect(dlg).to_be_visible()
+    dlg.get_by_role("button", name="Connect Gmail").click()
+    deadline = 50
+    while not any(u.startswith("https://accounts.google.com/") for u in p.blocked) and deadline:
+        pg.wait_for_timeout(100)
+        deadline -= 1
+    assert g.posts("/gmail/connect") == [{"return_to": "/bd/contact.html?id=21&draft=contact"}]
+    assert g.posts("/gmail-draft/preview") == [], "no Claude before Gmail is connected"
+
+
+def test_from_the_list_with_gmail_not_set_up_the_page_opens_nothing_and_says_why(open_as, expect):
+    p, pg = open_as(LIST, AVERY, wait=LIST_OPEN)
+    list_draft(pg).click()
+    pg.locator("#cd-title").wait_for(timeout=15000)
+    expect(header_draft(pg)).to_be_disabled()
+    expect(pg.locator("#cd-gd-why-contact")).to_have_text("Gmail drafts are not set up on this server yet.")
+    expect(sheet(pg)).to_have_count(0)
+    expect(pg.get_by_role("alertdialog")).to_have_count(0)
+
+
+def test_the_list_has_no_draft_email_for_someone_with_no_email(env, open_as, expect):
+    _base, url, _b = env
+    run_sql(url, "update contacts set email = null where id = %s", (DANA,))
+    p, pg = open_as(LIST, AVERY, gmail=Gmail(url, CONNECTED), wait=LIST_OPEN)
+    expect(pg.locator('.ct-person[data-contact="%d"] .ct-p-email' % DANA)).to_contain_text("No email")
+    expect(list_draft(pg)).to_have_count(0)

@@ -1255,6 +1255,13 @@
       params.delete("draft");
       history.replaceState(history.state, "", location.pathname + "?" + params.toString() + (location.hash || ""));
     } catch (e) { /* the address keeps it */ }
+    // Opened from the Contacts list's Draft email (no ?gmail= from Google): the header's button, pressed,
+    // so Connect Gmail comes first when it is not connected. Off (no email, archived, not set up): the
+    // header already says why beside the button, so nothing opens.
+    if (code == null && isHead(id)) {
+      if (headDraftShown() && !draftBlock()) startDraft(HEAD);
+      return;
+    }
     if (code !== "connected") return;
     if (isHead(id)) { if (headDraftShown() && !draftBlock()) openDraft(HEAD, true); return; }
     if (!/^\d+$/.test(id)) return;
