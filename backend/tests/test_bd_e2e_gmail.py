@@ -591,7 +591,7 @@ def test_the_contacts_list_has_draft_email_beside_the_email_and_it_opens_the_ema
     expect(btn).to_have_attribute("aria-label", "Draft email to Dana Whitlow")
     assert btn.locator("svg path").first.get_attribute("d").startswith("M12 3l1.9 5.1"), "Claude's sparkles"
     expect(pg.locator('.ct-person[data-contact="%d"] .ct-p-mail' % DANA)).to_have_attribute(
-        "href", "mailto:dana.whitlow@prairieridge.example.com")
+        "href", re.compile(r"^https://mail\.google\.com/mail/\?view=cm&fs=1&to=dana\.whitlow%40prairieridge\.example\.com"))
     btn.click()
     s = sheet(pg)
     expect(s).to_be_visible()

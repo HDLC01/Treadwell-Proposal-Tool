@@ -475,7 +475,8 @@ def test_not_this_week_takes_the_task_off_with_undo(page_as, expect):
 def test_an_email_out_can_be_logged_and_is_not_a_live_talk(page_as, expect):
     _, pg = page_as(contact_path(DANA), AVERY)
     link = pg.locator('.cd-head [data-act="mail-out"]')
-    assert link.get_attribute("href") == "mailto:dana.whitlow@prairieridge.example.com"
+    assert link.get_attribute("href").startswith("https://mail.google.com/mail/?view=cm&fs=1&to=dana.whitlow%40prairieridge.example.com")
+    assert link.get_attribute("target") == "_blank"
     pg.evaluate("() => document.querySelector('[data-act=\"mail-out\"]').addEventListener('click', e => e.preventDefault())")
     link.click()
     ask = pg.locator(".cd-ask")
