@@ -232,6 +232,25 @@ def test_raken_unreachable_on_the_daily_run_keeps_the_last_numbers_and_never_500
     assert r.status_code == 200 and r.json()["raken"]["as_of"] == "2026-11-18T09:05:00-06:00"
 
 
+@pytest.mark.parametrize("failed_at", [
+    at(2026, 11, 18, 13, 55),                           # 7:55 AM Central, five minutes before
+    at(2026, 11, 17, 20, 0),                            # the afternoon before
+], ids=["just-before", "the-day-before"])
+def test_a_failed_refresh_never_holds_back_the_daily_run(client, google, fake, monkeypatch,
+                                                         failed_at):
+    """A failed "Refresh now" holds the next press for the cooldown (#928), never the 8:00 AM run."""
+    google.events = [JOB]
+    linked(fake)
+    fake.down = True
+    raken_clock(monkeypatch, failed_at)
+    assert refresh(client)["raken"]["state"] == "unreachable"
+    fake.down = False
+    raken_clock(monkeypatch, at(2026, 11, 18, 14, 0))
+    worker._tick(at(2026, 11, 18, 14, 0))
+    assert fake.project_calls == 1, "the 8:00 AM run was held back by the failure"
+    assert by_key(get(client))["job:26.501"]["raken"]["actual_hours"] == 16
+
+
 def test_a_google_failure_on_the_daily_run_keeps_the_last_numbers(client, google, fake, monkeypatch):
     google.events = [JOB]
     linked(fake)
@@ -321,10 +340,11 @@ def test_a_run_that_did_not_read_raken_keeps_no_snapshot(client, google, fake, s
     refresh(client)
     assert rows(snaps) == [], "a failed read kept a snapshot"
     fake.down = False
+    raken_clock(monkeypatch, at(2026, 11, 18, 15, 16))  # past the failed read's cooldown (#928)
     refresh(client)
     kept = [dict(r) for r in rows(snaps)]
     assert len(kept) == 1
-    raken_clock(monkeypatch, at(2026, 11, 18, 15, 6))   # a minute later, inside the cooldown
+    raken_clock(monkeypatch, at(2026, 11, 18, 15, 17))  # a minute later, inside the cooldown
     snaps.store["pva_snapshots"] = []
     refresh(client)
     assert rows(snaps) == [], "a press inside the cooldown wrote again"

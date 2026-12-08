@@ -619,6 +619,53 @@ def test_a_used_up_daily_allowance_says_try_again_tomorrow(client, mcp, how):
     assert len(other_calls(mcp)) == 1
 
 
+# ── the day's call count and budget (#928) ────────────────────────────────────
+BUDGET_LINE = "Raken calls for today are used up. Project Analytics reads Raken again tomorrow."
+
+
+def test_every_tool_call_adds_to_the_days_raken_count(client, mcp, monkeypatch):
+    monkeypatch.setattr(raken, "utc_today", lambda: "2026-12-09")
+    connect(client, mcp)                                # its get_user_info is one tools/call
+    raken_mcp.call_tool("list_projects", {})
+    raken_mcp.call_tool("list_projects", {})
+    s = status(client)
+    assert (s["calls_today"], s["call_budget"]) == (3, 3000), "initialize and tokens do not count"
+    raken_mcp.reset_for_tests()
+    raken.reset_for_tests()                             # a restart keeps the day's count
+    assert status(client)["calls_today"] == 3
+
+
+def test_at_the_budget_no_tool_call_is_sent(client, mcp, monkeypatch):
+    monkeypatch.setattr(raken, "utc_today", lambda: "2026-12-09")
+    monkeypatch.setenv("RAKEN_DAILY_CALL_BUDGET", "2")
+    connect(client, mcp)
+    raken_mcp.call_tool("list_projects", {})
+    sent = list(mcp.requests)
+    with pytest.raises(raken.RakenError) as e:
+        raken_mcp.call_tool("list_projects", {})
+    assert e.value.message == BUDGET_LINE and e.value.status == 429
+    assert mcp.requests == sent, "nothing was sent past the budget"
+
+
+@pytest.mark.parametrize("how", ["http", "tool"])
+def test_a_used_up_daily_allowance_spends_the_whole_day(client, mcp, monkeypatch, how):
+    monkeypatch.setattr(raken, "utc_today", lambda: "2026-12-09")
+    connect(client, mcp)
+    text = "Made-up: your daily allowance of tool calls is used up; it resets at 00:00 UTC"
+    if how == "http":
+        mcp.http_429, mcp.http_429_text = 1, text
+    else:
+        mcp.tool_error = text
+    with pytest.raises(raken.RakenError):
+        raken_mcp.call_tool("list_projects", {})
+    assert status(client)["calls_today"] == 3000
+    mcp.tool_error = None
+    with pytest.raises(raken.RakenError) as e:
+        raken_mcp.call_tool("list_projects", {})
+    assert e.value.message == BUDGET_LINE
+    assert len(other_calls(mcp)) == 1
+
+
 # ── Project Analytics reads Raken through the MCP ─────────────────────────────
 # A five-day job running this week: Mon Nov 16 to Fri Nov 20, three people. Booked so far: Mon, Tue.
 JOB = mob("j", "26.501, Example Clinic (3) (Pat)", "2026-11-16", "2026-11-20", "11")

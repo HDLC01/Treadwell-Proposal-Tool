@@ -574,12 +574,13 @@ def test_raken_unreachable_after_a_good_refresh_keeps_the_last_numbers_as_stale(
     assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 16
 
 
-def test_a_good_refresh_clears_the_stale_message(client, google, fake):
+def test_a_good_refresh_clears_the_stale_message(client, google, fake, monkeypatch):
     google.events = [JOB]
     fake.projects = [project("r-1", "26.501", "Example Clinic")]
     fake.down = True
     refresh(client)
     fake.down = False
+    later(monkeypatch, raken_actuals.REFRESH_COOLDOWN_S // 60 + 1)   # past the failure's cooldown
     body = refresh(client)
     assert body["raken"]["state"] == "connected" and body["raken"]["stale"] is False
     assert body["raken"]["message"] is None
@@ -698,7 +699,10 @@ def test_a_second_refresh_soon_after_a_good_one_reads_raken_not_again(
     assert fake.project_calls == calls[0] + 1
 
 
-def test_a_refresh_after_a_failed_one_is_never_held_back(client, google, fake, monkeypatch):
+def test_a_refresh_soon_after_a_failed_one_is_held_for_the_cooldown_too(
+        client, google, fake, monkeypatch):
+    """A failed read spends Raken's shared allowance as a good one does (#928): presses inside the
+    cooldown after it answer from what is kept, and Raken is read again after it."""
     google.events = [JOB]
     fake.projects = [project("r-1", "26.501", "Example Clinic")]
     fake.cards = [card("r-1", "2026-11-16", "w-1", 8)]
@@ -707,9 +711,50 @@ def test_a_refresh_after_a_failed_one_is_never_held_back(client, google, fake, m
     fake.down = True
     assert refresh(client)["raken"]["stale"] is True
     fake.down = False
-    later(monkeypatch, 61)
+    calls = (fake.project_calls, len(fake.card_calls))
+    cooldown = raken_actuals.REFRESH_COOLDOWN_S // 60
+    later(monkeypatch, 60 + cooldown - 1)
     body = refresh(client)
+    assert (fake.project_calls, len(fake.card_calls)) == calls, "Raken read inside the cooldown"
+    assert body["raken"]["stale"] is True
+    assert body["raken"]["message"] == "Raken could not be reached."
+    later(monkeypatch, 60 + cooldown + 1)
+    body = refresh(client)
+    assert fake.project_calls == calls[0] + 1
     assert body["raken"]["stale"] is False and body["raken"]["message"] is None
+
+
+def test_an_expired_sign_in_holds_the_next_refresh_for_the_cooldown_too(
+        client, google, fake, monkeypatch):
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.501", "Example Clinic")]
+    fake.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    fake.valid_refresh.clear()
+    assert refresh(client)["raken"]["state"] == "expired"
+    fake.valid_refresh.add(SEED_REFRESH)                # an admin connects again at once
+    raken._write_file(SEED_REFRESH)
+    cooldown = raken_actuals.REFRESH_COOLDOWN_S // 60
+    later(monkeypatch, cooldown - 1)
+    body = refresh(client)
+    assert fake.project_calls == 0, "Raken read inside the cooldown"
+    assert body["raken"]["state"] == "not_refreshed", "the new sign-in is never called expired"
+    later(monkeypatch, cooldown + 1)
+    assert by_key(refresh(client))["job:26.501"]["raken"]["actual_hours"] == 8
+
+
+def test_a_used_up_call_budget_stops_the_refresh_and_the_page_says_so(
+        client, google, fake, monkeypatch):
+    monkeypatch.setattr(raken, "utc_today", lambda: "2026-11-18")
+    monkeypatch.setenv("RAKEN_DAILY_CALL_BUDGET", "1")
+    google.events = [JOB]
+    fake.projects = [project("r-1", "26.501", "Example Clinic")]
+    fake.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    body = refresh(client)
+    assert fake.project_calls == 1 and fake.card_calls == [], "nothing sent past the budget"
+    assert body["raken"]["state"] == "unreachable"
+    assert body["raken"]["message"] == ("Raken calls for today are used up. "
+                                        "Project Analytics reads Raken again tomorrow.")
+    assert by_key(body)["job:26.501"]["raken"]["state"] == "unreachable"
 
 
 def test_a_refresh_while_the_calendar_cannot_be_read_never_shrinks_the_last_read(

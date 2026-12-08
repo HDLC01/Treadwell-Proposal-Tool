@@ -43,6 +43,8 @@ later POST; a 404 for a session id starts a new session once.
     a rate limit shared by the whole company, a per-user daily allowance that resets at 00:00 UTC,
     and stop on a 429. So a 429, or a tool answer saying the rate limit or the daily allowance was
     hit, is NEVER retried: it raises at once (raken.RATE_LIMITED_MESSAGE / raken.QUOTA_MESSAGE).
+    Each tools/call also counts toward the day's call budget it shares with the Public API
+    (raken.check_budget / count_call, #928); the daily allowance answer spends the whole day.
   * list_all pages through Raken's envelope (raken.read_page, shared with the Public API) at most
     _PAGE_CAP pages; whole=True or a call budget raises raken.ListingTooLong rather than answer with
     part of a listing.
@@ -594,6 +596,7 @@ def _rpc(token: str, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         err = msg.get("error")
         kind = _limit_kind(str(err.get("message") or "") if isinstance(err, dict) else "")
         if kind == "quota":
+            raken.spend_the_day()
             raise raken.RakenError(raken.QUOTA_MESSAGE, 429)
         if kind == "rate":
             raise raken.RakenError(raken.RATE_LIMITED_MESSAGE, 429)
@@ -628,6 +631,7 @@ def _payload(result: Dict[str, Any]) -> Any:
         kind = _limit_kind(" ".join(texts))
         if kind == "quota":
             log.warning("raken mcp: a tool call was refused, the daily allowance is used up")
+            raken.spend_the_day()
             raise raken.RakenError(raken.QUOTA_MESSAGE, 429)
         if kind == "rate":
             log.warning("raken mcp: a tool call was refused by the rate limit")
@@ -658,11 +662,13 @@ def call_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Any:
     with _CALL_LOCK:
         renewed = reopened = False
         while True:   # bounded: at most one renewal and one new session, then it raises
+            raken.check_budget()            # the day's budget is shared with the Public API (#928)
             token = access_token()
             try:
                 if not _SESSION.get("ready"):
                     _open_session(token)
                 _CALLS["n"] += 1
+                raken.count_call()
                 result = _rpc(token, "tools/call", {"name": name, "arguments": dict(arguments or {})})
             except _Http as exc:
                 if exc.status == 401 and not renewed:
@@ -679,6 +685,8 @@ def call_tool(name: str, arguments: Optional[Dict[str, Any]] = None) -> Any:
                 if exc.status == 429:
                     log.warning("raken mcp: answered 429, stopping (%s)",
                                 "daily allowance" if exc.quota else "rate limit")
+                    if exc.quota:
+                        raken.spend_the_day()
                     raise raken.RakenError(raken.QUOTA_MESSAGE if exc.quota
                                            else raken.RATE_LIMITED_MESSAGE, 429) from None
                 log.warning("raken mcp: the MCP server answered %s", exc.status)

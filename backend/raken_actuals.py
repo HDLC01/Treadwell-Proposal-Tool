@@ -17,8 +17,10 @@ the last page's own 429 retries can pass it by two or three). A /projects or /ti
 that would need more, or more than raken's page cap, fails the whole refresh with TOO_MANY_MESSAGE
 and keeps the last good
 read: part of a read would undercount Actual hours and show jobs Behind that are not. Each run logs
-how many calls it made. A refresh within REFRESH_COOLDOWN_S of the last good one does not read
-Raken again (plan_vs_actual.refresh), since the daily allowance is the whole company's.
+how many calls it made. A refresh within REFRESH_COOLDOWN_S of the last good one, or of the last
+failed one (#928), does not read Raken again (plan_vs_actual.refresh), since the daily allowance is
+the whole company's; the 8:00 AM run is held by a good read only. Every call also counts toward the
+day's call budget (raken.check_budget), whose BUDGET_MESSAGE the page shows like any failure.
   * GET /projects with statuses ACTIVE and INACTIVE (a job finished last week may already be set
     Inactive), every page. A project's Project Number is its "number" field; its "uuid" and
     "name" are kept too. Raken's own `query` search is a substring match, so it is not used: the
@@ -170,7 +172,8 @@ NOT_SHOWN_MESSAGE = "Raken's numbers could not be shown just now."
 # A RakenError whose text is not one of these is shown as raken.UNREACHABLE_MESSAGE, so no text
 # from a response can ever reach a message (CodeQL py/clear-text-logging-sensitive-data).
 _FIXED = (TOO_MANY_MESSAGE, raken.UNREACHABLE_MESSAGE, raken.RATE_LIMITED_MESSAGE, raken.QUOTA_MESSAGE,
-          raken.NOT_SAVED_MESSAGE, raken.NOT_CONNECTED_MESSAGE, raken.NOT_SET_UP_MESSAGE)
+          raken.NOT_SAVED_MESSAGE, raken.NOT_CONNECTED_MESSAGE, raken.NOT_SET_UP_MESSAGE,
+          raken.BUDGET_MESSAGE)
 
 # A row's Raken state. The page names the same values (js/project-calendar-core.js, P.RAKEN);
 # tests/test_project_calendar_core_js.py holds the two sides together.
@@ -496,11 +499,11 @@ def read_and_keep(first: _dt.date, last: _dt.date) -> bool:
         resolved = name_unlisted(projects, days, source, stop_at,
                                  (store.get("result") or {}).get("resolved") or [])
     except raken.SignInExpired:
-        # raken.py has marked the stored sign-in expired; the page reads that from the file, so no
-        # failure is recorded here (it would outlive a new Connect Raken). The last numbers stay.
+        # raken.py has marked the stored sign-in expired; the page reads that from the file. The
+        # failure is recorded all the same, so the next press waits out the cooldown (#928), but
+        # apply() never shows it: it would outlive a new Connect Raken. The last numbers stay.
         # What the Public API answered is kept, so connection() knows which sign-in is in use.
-        if bool(store.get("public_api_off")) != bool(load().get("public_api_off")):
-            _save(dict(store, public_api_off=bool(store.get("public_api_off"))))
+        _fail(store, STATE_EXPIRED, raken.EXPIRED_MESSAGE)
         log.warning("raken actuals: refresh stopped, the sign-in has expired")
         return False
     except raken.NotProvisioned:
@@ -581,15 +584,26 @@ def _projects_from_first_source(store: Dict[str, Any]) -> Tuple[str, List[Dict[s
     return SOURCE_MCP, read_projects(stop_at, SOURCE_MCP), stop_at
 
 
-def fresh() -> bool:
+def fresh(after_failure: bool = True) -> bool:
     """True when the kept read is a good one taken less than REFRESH_COOLDOWN_S ago, so a refresh
-    now would spend Raken's shared allowance to read the same numbers again."""
+    now would spend Raken's shared allowance to read the same numbers again. A failed read (an
+    expired sign-in included) holds a refresh for the same REFRESH_COOLDOWN_S from when it failed
+    (#928), since it spent the allowance too, unless `after_failure` is False: the 8:00 AM run's
+    (plan_vs_actual.refresh_for_daily_run), which a press that failed just before must not cancel."""
     store = load()
+    failure = store.get("failure")
+    if failure:
+        return after_failure and _within_cooldown(failure.get("at"))
     result = store.get("result")
-    if store.get("failure") or not isinstance(result, dict):
+    if not isinstance(result, dict):
         return False
+    return _within_cooldown(result.get("as_of"))
+
+
+def _within_cooldown(stamp: Any) -> bool:
+    """True when `stamp` (an ISO time with its offset) is less than REFRESH_COOLDOWN_S ago."""
     try:
-        at = _dt.datetime.fromisoformat(str(result.get("as_of")))
+        at = _dt.datetime.fromisoformat(str(stamp))
     except ValueError:
         return False
     if at.tzinfo is None:
@@ -895,6 +909,8 @@ def apply(rows: List[Dict[str, Any]], today: _dt.date,
     state, message = connection()
     store = load() if state == STATE_CONNECTED else {"result": None, "failure": None}
     result, failure = store.get("result"), store.get("failure")
+    if failure and failure.get("state") == STATE_EXPIRED:
+        failure = None      # kept for the cooldown only: connection() says whether it is expired
     block = _block(state, message)
     if state == STATE_CONNECTED and result is None:
         if failure:

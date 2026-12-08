@@ -76,6 +76,7 @@ class FakeRaken:
         self.refresh_expires_in = 36000
         self.refresh_delay = 0.0
         self.too_many = 0               # answer this many data calls with 429 first
+        self.too_many_text = "Too Many Requests"   # "Limit Exceeded" is Raken's daily quota
         self.refuse = None              # a JSON body: answer every signed-in data call 403 with it
         self.in_flight = 0
         self.max_in_flight = 0
@@ -151,7 +152,7 @@ class FakeRaken:
                 return httpx.Response(403, json=self.refuse)
             if self.too_many:
                 self.too_many -= 1
-                return httpx.Response(429, text="Too Many Requests")
+                return httpx.Response(429, text=self.too_many_text)
             if url.path == "/api/userInfo":
                 return httpx.Response(200, json=self.user)
             offset = int(url.params.get("offset", "0"))
@@ -722,6 +723,91 @@ def test_a_429_that_persists_fails_plainly_and_does_not_loop(client, fake, as_ad
     assert "signed_in_as" not in s
     assert s["error"] == "Raken is limiting requests right now. Try again later."
     assert fake.user_calls - calls == 3, "one call and two retries, then stop"
+
+
+# ── the day's call count and budget (#928) ────────────────────────────────────
+BUDGET_LINE = "Raken calls for today are used up. Project Analytics reads Raken again tomorrow."
+
+
+@pytest.fixture
+def day(monkeypatch):
+    """The UTC day the count is kept for, moved by setting day["is"]."""
+    d = {"is": "2026-12-09"}
+    monkeypatch.setattr(raken, "utc_today", lambda: d["is"])
+    return d
+
+
+def test_every_data_call_and_retry_counts_and_the_count_survives_a_restart(
+        client, fake, as_admin, day):
+    connect(client)
+    fake.too_many = 2
+    s = client.get("/api/raken/status").json()
+    assert s["signed_in_as"] == "Pat Example"
+    assert (s["calls_today"], s["call_budget"]) == (3, 3000), "one call and two retries"
+    raken.reset_for_tests()              # a restart: the access token is gone, so it renews
+    tokens = fake.token_calls
+    s = client.get("/api/raken/status").json()
+    assert fake.token_calls == tokens + 1
+    assert s["calls_today"] == 4, "kept on the volume; the token call does not count"
+
+
+def test_the_count_starts_again_on_a_new_utc_day(client, fake, as_admin, day):
+    connect(client)
+    client.get("/api/raken/status")
+    client.get("/api/raken/status")
+    assert client.get("/api/raken/status").json()["calls_today"] == 3
+    day["is"] = "2026-12-10"
+    assert client.get("/api/raken/status").json()["calls_today"] == 1
+    raken.reset_for_tests()
+    assert client.get("/api/raken/status").json()["calls_today"] == 2
+
+
+def test_at_the_budget_a_call_fails_plainly_before_raken_is_asked(
+        client, fake, as_admin, day, monkeypatch):
+    monkeypatch.setenv("RAKEN_DAILY_CALL_BUDGET", "2")
+    connect(client)
+    client.get("/api/raken/status")
+    assert client.get("/api/raken/status").json()["calls_today"] == 2
+    calls = fake.user_calls
+    s = client.get("/api/raken/status").json()
+    assert fake.user_calls == calls, "nothing sent past the budget"
+    assert s["state"] == "connected" and s["error"] == BUDGET_LINE
+    assert (s["calls_today"], s["call_budget"]) == (2, 2)
+    with pytest.raises(raken.RakenError) as e:
+        raken.get("/projects")
+    assert e.value.message == BUDGET_LINE and e.value.status == 429
+
+
+def test_a_quota_429_spends_the_whole_day(client, fake, as_admin, day):
+    connect(client)
+    fake.too_many, fake.too_many_text = 1, "Limit Exceeded"
+    s = client.get("/api/raken/status").json()
+    assert s["error"] == "Raken's daily request limit is used up. Try again tomorrow."
+    assert s["calls_today"] == 3000
+    calls = fake.user_calls
+    s = client.get("/api/raken/status").json()
+    assert s["error"] == BUDGET_LINE and fake.user_calls == calls
+    day["is"] = "2026-12-10"
+    assert client.get("/api/raken/status").json()["signed_in_as"] == "Pat Example"
+
+
+def test_a_count_that_cannot_be_saved_still_counts_and_never_fails_the_call(
+        client, fake, as_admin, day, monkeypatch):
+    connect(client)
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(raken, "write_json", full)
+    s = client.get("/api/raken/status").json()
+    assert s["signed_in_as"] == "Pat Example" and s["calls_today"] == 1
+
+
+def test_the_staging_compose_file_sets_the_smaller_budget_and_the_example_names_it():
+    root = pathlib.Path(raken.__file__).resolve().parent
+    staging = (root.parent / "docker-compose.staging.yml").read_text(encoding="utf-8")
+    assert "- RAKEN_DAILY_CALL_BUDGET=500" in [ln.strip() for ln in staging.splitlines()]
+    example = (root / ".env.example").read_text(encoding="utf-8")
+    assert "RAKEN_DAILY_CALL_BUDGET=3000" in [ln.strip().lstrip("# ") for ln in example.splitlines()]
 
 
 # ── Raken's Public API not turned on for the account ──────────────────────────

@@ -349,6 +349,28 @@ out([
     assert got[3]["tone"] == "warn"
 
 
+def test_the_line_shows_the_days_raken_calls_and_the_budget():
+    """#928: the admin sees how much of the day's Raken budget is spent, whatever the state."""
+    got = run("""
+(async () => {
+  const lines = [];
+  for (const body of [%s, %s, %s]) {
+    const w = world({ user: { role: "admin" }, responses: { "GET /api/raken/status": { status: 200, body } } });
+    const box = await R.boot(w.env);
+    lines.push({ text: box.children[0].textContent, cls: box.children[0].className });
+  }
+  out(lines);
+})();
+""" % (json.dumps(dict(CONNECTED, calls_today=12, call_budget=3000)),
+       json.dumps({"state": "not_connected", "message": "Raken is not connected.",
+                   "calls_today": 0, "call_budget": 500}),
+       json.dumps(CONNECTED)))
+    assert got[0] == {"text": "Connected as Pat Example. Raken calls today: 12 of 3000",
+                      "cls": "raken-status raken-ok"}
+    assert got[1]["text"] == "Raken is not connected. Raken calls today: 0 of 500"
+    assert "Raken calls today" not in got[2]["text"], "no count from the server, no count shown"
+
+
 # Made up: the page passes the server's line through unchanged. test_raken.py pins the real one.
 NOT_PROVISIONED_LINE = "made-up not-provisioned line 4410"
 
