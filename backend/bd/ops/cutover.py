@@ -196,7 +196,8 @@ class Table:
 MAP: tuple = (
     Table("users", "users", (
         ("id", BIGINT), ("email", TEXT), ("name", TEXT), ("role", TEXT), ("active", BOOL), ("auth_sub", TEXT),
-        ("last_seen_at", TS), ("created_at", TS))),
+        ("last_seen_at", TS), ("created_at", TS)),
+        tool_only=(("pace_start", DATE),)),
     Table("companies", "companies", (
         ("id", BIGINT), ("name", TEXT), ("normalized_name", TEXT), ("city", TEXT), ("industry", TEXT),
         ("created_at", TS)),
