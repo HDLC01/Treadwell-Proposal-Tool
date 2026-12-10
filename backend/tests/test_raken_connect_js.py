@@ -125,7 +125,7 @@ def test_an_admin_sees_the_status_and_the_button(role):
 })();
 """ % (json.dumps(role), json.dumps(CONNECTED), _texts()))
     assert got["in_top"] is True
-    assert got["texts"] == ["", "Connect Raken", "Disconnect Raken"], "no status line while all is well"
+    assert got["texts"] == ["", "✓ Raken Connected", "Disconnect Raken"], "no status line while all is well"
     assert [(c["method"], c["url"]) for c in got["calls"]] == [("GET", "/api/raken/status")]
     assert got["calls"][0]["headers"]["Authorization"] == "Bearer made-up"
 
@@ -149,7 +149,7 @@ def test_the_colour_is_a_class_from_the_pages_stylesheet_never_a_style_set_in_sc
 })();
 """ % json.dumps(CONNECTED))
     assert [r["main"] for r in got] == ["btn raken-on", "btn raken-off", "btn raken-off", "btn"]
-    assert [r["aria"] for r in got] == ["Connect Raken, connected", "Connect Raken, connection lost",
+    assert [r["aria"] for r in got] == ["Raken Connected", "Connect Raken, connection lost",
                                         "Connect Raken, connection lost", "Connect Raken, not connected"]
     assert all(r["line_hidden"] is True for r in got)
     assert all(r["box"] == "raken-connect" for r in got)
@@ -172,9 +172,11 @@ def test_the_fallback_button_takes_the_mcps_own_colour(mcp_state, cls):
 })();
 """ % (json.dumps(mcp_state), _buttons()))
     assert got[0]["cls"] == "btn raken-on", "the Public API is connected"
-    assert got[1]["label"] == "Connect the MCP fallback" and got[1]["cls"] == cls
-    spoken = {"btn raken-on": "connected", "btn raken-off": "connection lost", "btn": "not connected"}
-    assert got[1]["aria"] == "Connect the MCP fallback, " + spoken[cls]
+    on = cls == "btn raken-on"
+    assert got[1]["label"] == ("✓ MCP fallback connected" if on else "Connect the MCP fallback")
+    assert got[1]["cls"] == cls
+    spoken = {"btn raken-off": "connection lost", "btn": "not connected"}
+    assert got[1]["aria"] == ("MCP fallback connected" if on else "Connect the MCP fallback, " + spoken[cls])
 
 
 def test_on_a_server_with_only_the_mcp_connect_raken_takes_the_mcps_colour():
@@ -283,8 +285,8 @@ def test_a_cancelled_sign_in_sends_nothing_to_raken():
 
 
 @pytest.mark.parametrize("public_configured, buttons, route", [
-    (False, ["Connect Raken"], "/api/raken/connect?via=mcp"),
-    (True, ["Connect Raken", "Connect the MCP fallback"], "/api/raken/connect")])
+    (False, ["✓ Raken Connected"], "/api/raken/connect?via=mcp"),
+    (True, ["Connect Raken", "✓ MCP fallback connected"], "/api/raken/connect")])
 def test_after_a_cancelled_or_refused_sign_in_the_buttons_go_where_they_should(public_configured,
                                                                                buttons, route):
     """A server with only the MCP keeps Connect Raken on the MCP after a cancelled sign-in, and a
@@ -451,7 +453,8 @@ def test_a_second_button_signs_in_the_mcp_fallback_whatever_the_public_apis_stat
 })();
 """ % (json.dumps(public_state), json.dumps(MCP_CONNECTED), _texts()))
     tail = ["Disconnect Raken"] if disconnect else []
-    assert got["texts"][1:] == ["Connect Raken", "Connect the MCP fallback"] + tail
+    main = "✓ Raken Connected" if public_state == "connected" else "Connect Raken"
+    assert got["texts"][1:] == [main, "✓ MCP fallback connected"] + tail
     assert got["asked"][-1] == "/api/raken/connect?via=mcp"
     assert got["went"] == ["https://mcp.rakenapp.com/authorize?state=z"]
 
@@ -512,7 +515,7 @@ def test_without_the_public_api_on_the_server_connect_raken_signs_in_the_mcp():
   out({ texts, asked: w.calls.map((c) => c.url), went: w.went });
 })();
 """ % (json.dumps(MCP_CONNECTED), _texts()))
-    assert got["texts"][1:] == ["Connect Raken"]
+    assert got["texts"][1:] == ["✓ Raken Connected"], "the MCP is signed in, so Connect Raken is green"
     assert got["asked"][-1] == "/api/raken/connect?via=mcp"
     assert got["went"] == ["https://mcp.rakenapp.com/authorize?state=z"]
 
@@ -679,7 +682,7 @@ def test_a_refused_disconnect_shows_the_servers_plain_reason_and_keeps_the_butto
   out({ texts: %s, line: box.children[0].className, disabled: box.children[2].disabled });
 })();
 """ % (json.dumps(CONNECTED), _texts()))
-    assert got["texts"] == ["Raken could not be reached.", "Connect Raken", "Disconnect Raken"]
+    assert got["texts"] == ["Raken could not be reached.", "✓ Raken Connected", "Disconnect Raken"]
     assert got["line"] == "raken-status raken-warn"
     assert got["disabled"] is False
 
@@ -690,7 +693,7 @@ def test_a_refused_disconnect_shows_the_servers_plain_reason_and_keeps_the_butto
      ["", "Connect Raken"]),
     ({"ok": True, "configured": True, "state": "expired", "message": "made-up expired line",
       "mcp": {"configured": True, "state": "connected"}},
-     ["", "Connect Raken", "Connect the MCP fallback", "Disconnect Raken"]),
+     ["", "Connect Raken", "✓ MCP fallback connected", "Disconnect Raken"]),
 ])
 def test_the_fallback_button_follows_each_new_status(after, texts):
     """Gone when a later status no longer offers it; when it first appears beside Disconnect
@@ -781,3 +784,27 @@ def test_a_coloured_button_still_looks_disabled_while_its_click_is_handled():
     html = (FRONTEND / "project-calendar.html").read_text(encoding="utf-8")
     assert ".btn.raken-on:disabled" in html and ".btn.raken-off:disabled" in html
     assert ".btn.raken-on:hover:not(:disabled)" in html and ".btn.raken-off:hover:not(:disabled)" in html
+
+
+def test_connected_the_buttons_say_so_with_a_check():
+    """Green with "✓ Raken Connected" while connected (Hanz, 2026-12-11), not "Connect Raken";
+    the fallback's green button likewise. A dropped or never-made connection keeps the action."""
+    got = run("""
+(async () => {
+  const results = [];
+  for (const body of [%s, { configured: true, state: "expired", message: "x",
+                            mcp: { configured: true, state: "connected" } },
+                      { configured: true, state: "not_connected", message: "y" }]) {
+    const w = world({ user: { role: "admin" }, responses: { "GET /api/raken/status": { status: 200, body } } });
+    const box = await R.boot(w.env);
+    results.push(%s);
+  }
+  out(results);
+})();
+""" % (json.dumps(dict(CONNECTED, mcp={"configured": True, "state": "connected"})), _buttons()))
+    on, off, never = got
+    assert (on[0]["label"], on[0]["cls"], on[0]["aria"]) == ("✓ Raken Connected", "btn raken-on", "Raken Connected")
+    assert (on[1]["label"], on[1]["aria"]) == ("✓ MCP fallback connected", "MCP fallback connected")
+    assert (off[0]["label"], off[0]["aria"]) == ("Connect Raken", "Connect Raken, connection lost")
+    assert off[1]["label"] == "✓ MCP fallback connected"
+    assert (never[0]["label"], never[0]["aria"]) == ("Connect Raken", "Connect Raken, not connected")

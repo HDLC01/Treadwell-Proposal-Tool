@@ -40,7 +40,7 @@ HEADINGS = ("#panel-pva th, #panel-pva h2:not(#pd-title), #panel-pva h3, #panel-
             " #pva-sum .sum-tile, .pd-two small, .pd-pair small.ou,"
             " .pd-key > span:not(#pd-scale), #pva-hours > :first-child, #dlg dt")
 
-DAYS_CLOCKED = ("From Raken time cards, read each morning at 8 AM Central and whenever someone"
+DAYS_CLOCKED = ("From Raken time cards, read each morning at 7:30 AM Central and whenever someone"
                 " presses Refresh now.",
                 "How many of the Workdays booked so far had anyone clocked in; fewer"
                 " than booked means the job is Behind. \"2 of 3\" means 2 days clocked in of the"

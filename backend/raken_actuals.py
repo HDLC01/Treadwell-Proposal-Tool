@@ -2,7 +2,7 @@
 and the Budget pair, whose Budgeted hours now come from Treadwell's own estimates (#877).
 
 backend/plan_vs_actual.py builds each Project's plan from the Treadwell Projects calendar. This
-module reads Raken when someone presses "Refresh now" and at 8:00 AM Central every day (#784, the
+module reads Raken when someone presses "Refresh now" and at 7:30 AM Central every day (#784, the
 same step: backend/pva_refresh_worker.py), keeps that read on the data volume, and sets it beside
 the plan on every GET. A GET never calls Raken. The words are GLOSSARY.md's: Job number,
 Workday, Actual hours, Days clocked in, On site, Behind, Not linked, In Raken, not on the calendar,
@@ -19,7 +19,7 @@ and keeps the last good
 read: part of a read would undercount Actual hours and show jobs Behind that are not. Each run logs
 how many calls it made. A refresh within REFRESH_COOLDOWN_S of the last good one, or of the last
 failed one (#928), does not read Raken again (plan_vs_actual.refresh), since the daily allowance is
-the whole company's; the 8:00 AM run is held by a good read only. Every call also counts toward the
+the whole company's; the 7:30 AM run is held by a good read only. Every call also counts toward the
 day's call budget (raken.check_budget), whose BUDGET_MESSAGE the page shows like any failure.
   * GET /projects with statuses ACTIVE and INACTIVE (a job finished last week may already be set
     Inactive), every page. A project's Project Number is its "number" field; its "uuid" and
@@ -35,7 +35,7 @@ day's call budget (raken.check_budget), whose BUDGET_MESSAGE the page shows like
     (#929, read_cards): changedSince (the kept checkpoint less ten minutes) and changedUntil (now,
     UTC), then deletedFrom/deletedTo over the same window, and merges the answers into the kept
     cards by uuid. A full read still happens with no kept cards (a version 1 file), a window over
-    Raken's 31 days, on the Sunday 8 AM run, once the last full read is FULL_EVERY old (so a missed
+    Raken's 31 days, on the Sunday 7:30 AM run, once the last full read is FULL_EVERY old (so a missed
     Sunday heals the next morning), and after a change of sign-in or source (the kept "producer"),
     since the kept cards may then be another Raken account's. While the last checkpoint can still
     be trusted, a full read carries over the kept cards dated after the span (entered ahead) and
@@ -389,7 +389,7 @@ def days_from_cards(cards: Dict[str, List[Any]], first: _dt.date,
 # since the last read (the checkpoint, "changed_through", UTC), and merges them into the kept cards
 # by uuid. A full read (date pieces, as before) still happens when the kept read has no cards (none
 # yet, or a version 1 file, or read through another source or sign-in: read_and_keep), when the
-# window since the checkpoint would pass Raken's 31-day cap, on the Sunday 8 AM run, which heals
+# window since the checkpoint would pass Raken's 31-day cap, on the Sunday 7:30 AM run, which heals
 # anything a changed read could have missed, and once the last full read is FULL_EVERY old, so a
 # Sunday run that was skipped or failed is made up by the next read instead of a week later.
 READ_FULL = "full"
@@ -681,7 +681,7 @@ def read_and_keep(first: _dt.date, last: _dt.date, full_read: bool = False) -> b
     """Read Raken over [first, last] and keep the result, or keep why it failed. True when a good
     read was kept (a snapshot may follow, #784), False when the last good read stays. Never
     raises. `full_read`: read every date of the span, never only what changed (read_cards); the
-    Sunday 8 AM run asks for it, a "Refresh now" never does.
+    Sunday 7:30 AM run asks for it, a "Refresh now" never does.
 
     The source (#876): the Public API when it is signed in and answers; Raken's MCP when the Public
     API is not signed in, or gives no answer (not turned on, its sign-in expired, unreachable or an
@@ -798,7 +798,7 @@ def fresh(after_failure: bool = True) -> bool:
     """True when the kept read is a good one taken less than REFRESH_COOLDOWN_S ago, so a refresh
     now would spend Raken's shared allowance to read the same numbers again. A failed read holds a
     refresh for the same REFRESH_COOLDOWN_S from when it failed (#928), since it spent the
-    allowance too, unless `after_failure` is False: the 8:00 AM run's
+    allowance too, unless `after_failure` is False: the 7:30 AM run's
     (plan_vs_actual.refresh_for_daily_run), which a press that failed just before must not cancel.
 
     An expired sign-in holds only while connection() still says so. Once an admin connects again,

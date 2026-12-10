@@ -8,7 +8,7 @@ module only adds words beside them, and only words it has checked.
 THE TIE-BREAK (apply_ties on every response; asked about only after a refresh). When pva_budget's
 name rules leave a job with two or three estimates about equally close (budget["tie"]: the best and
 every one within TIE_MARGIN of it, in the tool or in Dropbox), the tie is noted as waiting. Opening
-the page never asks Claude: the next refresh does (ask_waiting_ties, from the 8:00 AM daily run or
+the page never asks Claude: the next refresh does (ask_waiting_ties, from the 7:30 AM daily run or
 "Refresh now"), in the background. Claude suggests one of them with one short plain reason ("Same
 building name and the newest bid"). The answer replaces the rules' own suggestion (with "reason"
 added), still STATE_SUGGESTED: no Budgeted hours until an admin says Yes or picks another, exactly
@@ -22,7 +22,7 @@ suggestion; the same tie is not asked again for TIE_RETRY_S. At most TIES_PER_CA
 call. Each candidate's day is its Central day (pva_budget works it out).
 
 THE NOTE (schedule_notes after a good refresh; apply_notes on every response). After every run
-that keeps a snapshot (the 8:00 AM daily run, and a "Refresh now" that read Raken: inside
+that keeps a snapshot (the 7:30 AM daily run, and a "Refresh now" that read Raken: inside
 raken_actuals' cooldown a press reads nothing new, so writes nothing), every Behind or Over budget
 job whose numbers have no note yet is asked about, NOTES_PER_CALL jobs to a call, one call after
 another, so no job is left out. Each job goes as its own figures only (note_facts: no name, no Job

@@ -1,6 +1,6 @@
 -- PLAN VS ACTUAL SNAPSHOTS (#784): one row per listed Project per Central day.
 --
--- After every good refresh (the 8:00 AM Central daily run, backend/pva_refresh_worker.py, or
+-- After every good refresh (the 7:30 AM Central daily run, backend/pva_refresh_worker.py, or
 -- "Refresh now") backend/pva_snapshots.py upserts each listed Project's figures here; a second good
 -- run the same day REPLACES that day's row (the primary key). Kept so trends can be shown later.
 --

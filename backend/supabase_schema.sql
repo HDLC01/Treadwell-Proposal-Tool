@@ -680,7 +680,7 @@ alter table public.condition_defaults enable row level security;
 grant select, insert, update, delete on public.condition_defaults to service_role;
 
 -- PLAN VS ACTUAL SNAPSHOTS (#784). One row per listed Project per Central day, written after every
--- good refresh (the 8:00 AM daily run or "Refresh now") by backend/pva_snapshots.py; a second good
+-- good refresh (the 7:30 AM daily run or "Refresh now") by backend/pva_snapshots.py; a second good
 -- run the same day replaces the row. Applied by hand: backend/ops/pva_snapshots.sql. The code reads
 -- an absent table as "keep no snapshots", never a failure.
 create table if not exists public.pva_snapshots (
