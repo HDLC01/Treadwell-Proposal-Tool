@@ -429,6 +429,8 @@ What the This Week page draws.
   "pace": {
     "year": 2026,
     "as_of": "2026-11-04",
+    "start": "2026-01-01",
+    "annual_target": 151,
     "required_to_date": 127.4,
     "completed": 61,
     "target_total": 151,
@@ -463,10 +465,22 @@ What the This Week page draws.
   first batch.
 - Before the first Friday batch exists, `batch` is `null`, `batches`, `tasks` and `rows` are `[]`,
   `total` is 0.
-- `pace` covers every contact the owner owns (bd and maintenance):
-  `target_total = Σ frequency_per_year` (the derived one: a BD contact counts its cadence's 52, 12 or 4); `required_to_date = target_total × day_of_year ÷ days_in_year`
-  (one decimal, Central day); `completed` = touches this year; `pct = round(100 × completed ÷ target_total)`;
-  `delta = round(completed − required_to_date)`. **Every `round` here rounds half up** (JavaScript
+- `pace` covers every contact the owner owns (bd and maintenance), **counted from that person's own
+  start date** (#941, `users.pace_start`, "Pace counts from" on BD Admin). `start` is the effective start
+  (`YYYY-MM-DD`): the stored date when it falls in today's Central year, else January 1 of today's year (no
+  date, a date from an earlier or a later year, or a date that does not exist). A start later than today is
+  kept. `annual_target = Σ frequency_per_year` (the derived one: a BD contact counts its cadence's 52, 12 or
+  4), the whole year; `target_total` is the **goal from `start`**: `annual_target × days(start..Dec 31) ÷
+  days_in_year` as a whole number of touches (half up; 1,492 from Dec 7 is 102.2, so 102), and just
+  `annual_target` when `start` is January 1; `required_to_date = annual_target × days(start..today) ÷
+  days_in_year` (one decimal, Central day, both ends counted; 0 when `start` is after today; never above
+  `target_total`); `completed` = touches dated `start` through today (0 before `start`);
+  `pct = round(100 × completed ÷ target_total)`; `delta = round(completed − required_to_date)`. Worked
+  example: yearly 1,492, `start` 2026-12-07, today 2026-12-10: `target_total` 102, `required_to_date` 16.4
+  (4 days), touches before Dec 7 not counted. The browser (`BDCore.pace`, `BD.paceWords`) and
+  `backend/bd/pace.py` give the same answers from the same case table. On January 1 the stored date is of
+  an earlier year, so everyone's pace is the full year again unless an admin gives them a later date in the
+  new year. **Every `round` here rounds half up** (JavaScript
   `Math.round`: a half goes towards +infinity, so −14.5 becomes −14). Python must use `floor(x + 1/2)`
   on exact values (`backend/pace.py` `js_round`), never `round()` (half to even) or `ROUND_HALF_UP`
   (which sends −14.5 to −15). A missing, 0 or bad frequency counts as the category default. `label` is built by the server:
@@ -721,7 +735,7 @@ Will's metric list, for a date range and optionally one owner.
 | `live_conversations` | Touches in the range (calls answered or meeting set + meetings + hosted). |
 | `call_attempts` | Calls and voicemails in the range, any outcome. |
 | `live_conversation_rate` | Calls answered or meeting set ÷ `call_attempts` (0–1, two decimals). |
-| `interactions_vs_target` | Same numbers as `pace`, for the range's year. |
+| `interactions_vs_target` | Same numbers as `pace` (the person's `start`, `annual_target` and goal included, #941), for the range's year. |
 | `contacts_meeting_cadence` | `cadence_status` `on_track` or `complete`, today. |
 | `contacts_behind_cadence` / `contacts_never_reached` | `behind` / `never`, today. |
 | `contacts_needing_confirmation` | `confirmed = false`, today. |
@@ -1695,10 +1709,12 @@ login. A proposal-tool admin has no BD role until a BD admin adds them here, lik
 Every BD login, turned-off ones too, in id order. Paged by `limit` and `offset` like every other list.
 Each item also says whether the person has connected Gmail for follow-up drafts (the People table's
 "Gmail" column): `gmail` is `{ "email", "connected_at" }` while the connection is live, else `null`.
-Never a token. Only this list carries `gmail`; the POST and PATCH answers below do not.
+Never a token. Only this list carries `gmail`; the POST and PATCH answers below do not. Every item (and the
+POST and PATCH answers) carries `pace_start`: the day that person's pace counts from, `YYYY-MM-DD`, or `null`
+for January 1 (#941; only the Admin routes carry it, `/api/bd/me`'s user does not).
 
 ```json
-{ "ok": true, "items": [{ "id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": true, "last_seen_at": "2026-11-04T08:12:00-06:00", "gmail": { "email": "avery.quill@example.com", "connected_at": "2026-11-04T09:30:00-06:00" } }, { "id": 3, "name": "Casey Moret", "email": "casey.moret@example.com", "role": "assistant", "active": true, "last_seen_at": "2026-11-02T08:30:00-06:00", "gmail": null }], "total": 2 }
+{ "ok": true, "items": [{ "id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": true, "last_seen_at": "2026-11-04T08:12:00-06:00", "pace_start": "2026-12-07", "gmail": { "email": "avery.quill@example.com", "connected_at": "2026-11-04T09:30:00-06:00" } }, { "id": 3, "name": "Casey Moret", "email": "casey.moret@example.com", "role": "assistant", "active": true, "last_seen_at": "2026-11-02T08:30:00-06:00", "pace_start": null, "gmail": null }], "total": 2 }
 ```
 
 #### `POST /api/bd/admin/users` (admin; a super admin to add an admin)
@@ -1717,13 +1733,16 @@ admin a plain admin made could never be changed again).
 ```
 
 ```json
-{ "ok": true, "user": { "id": 8, "name": "Nell Ash", "email": "nell.ash@example.com", "role": "salesperson", "active": true, "last_seen_at": null } }
+{ "ok": true, "user": { "id": 8, "name": "Nell Ash", "email": "nell.ash@example.com", "role": "salesperson", "active": true, "last_seen_at": null, "pace_start": null } }
 ```
 
 #### `PATCH /api/bd/admin/users/{id}` (admin; a super admin to change an admin)
 
 Any of `role`, `active` (true or false; false turns the BD login off, and every BD route then answers
-403 "Your BD login is turned off. ..."), `name` (1 to 120 characters). **Nobody changes their own role
+403 "Your BD login is turned off. ..."), `name` (1 to 120 characters), `pace_start` (#941: the day this
+person's pace counts from, a real `YYYY-MM-DD` of 1900 or later, nothing around it; `null` or `""` clears it, which
+means January 1; anything else is 400 `{"pace_start": "Use a real date like 2026-12-07, or leave it empty."}`
+and nothing is saved; BD Admin's "Pace counts from" control). **Nobody changes their own role
 or sign-in** (403 `"You can't change your own role or sign-in."`; your own name is fine). Changing a
 login that is an admin's, or making someone an admin, needs a `super_admin` (403 `"Only a super admin
 can change an admin."`). An unknown id is 404 `"That user does not exist."`. A field that does not
@@ -1734,7 +1753,7 @@ change is not logged.
 ```
 
 ```json
-{ "ok": true, "user": { "id": 4, "name": "Devon Hale", "email": "devon.hale@example.com", "role": "manager", "active": true, "last_seen_at": "2026-10-30T16:15:00-05:00" } }
+{ "ok": true, "user": { "id": 4, "name": "Devon Hale", "email": "devon.hale@example.com", "role": "manager", "active": true, "last_seen_at": "2026-10-30T16:15:00-05:00", "pace_start": null } }
 ```
 
 #### `PUT /api/bd/admin/settings` (admin)
