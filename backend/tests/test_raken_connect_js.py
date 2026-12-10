@@ -173,6 +173,8 @@ def test_the_fallback_button_takes_the_mcps_own_colour(mcp_state, cls):
 """ % (json.dumps(mcp_state), _buttons()))
     assert got[0]["cls"] == "btn raken-on", "the Public API is connected"
     assert got[1]["label"] == "Connect the MCP fallback" and got[1]["cls"] == cls
+    spoken = {"btn raken-on": "connected", "btn raken-off": "connection lost", "btn": "not connected"}
+    assert got[1]["aria"] == "Connect the MCP fallback, " + spoken[cls]
 
 
 def test_on_a_server_with_only_the_mcp_connect_raken_takes_the_mcps_colour():
@@ -217,7 +219,7 @@ def test_when_the_status_cannot_be_read_the_line_says_so_and_the_buttons_are_whi
 """ % _buttons())
     assert got["line"] == "made-up status failure" and got["hidden"] is False
     assert got["cls"] == "raken-status raken-warn"
-    assert [b["cls"] for b in got["buttons"]] == ["btn"]
+    assert [(b["cls"], b["aria"]) for b in got["buttons"]] == [("btn", "Connect Raken")]
 
 
 def test_without_a_header_it_makes_its_own_row():
@@ -709,3 +711,73 @@ def test_the_fallback_button_follows_each_new_status(after, texts):
 """ % (json.dumps(first), _texts(), json.dumps(after), _texts()))
     assert got["before"][-1] == "Disconnect Raken"
     assert got["after"] == texts
+
+
+@pytest.mark.parametrize("public, tip", [
+    ({"state": "not_provisioned", "message": "made-up not-provisioned line"},
+     "made-up not-provisioned line Press Connect the MCP fallback to read Raken through its MCP "
+     "instead."),
+    ({"state": "not_connected", "message": "Raken is not connected."}, "Raken is not connected."),
+    ({"state": "connected", "error": "made-up read failure", "signed_in_as": "Pat Example"},
+     "Raken is connected. made-up read failure The MCP fallback is signed in."),
+])
+def test_connect_rakens_tooltip_is_always_the_public_apis_own(public, tip):
+    """Never the MCP's line: with the MCP signed in, a red or white Connect Raken still says why."""
+    body = dict(public, configured=True, mcp=MCP_CONNECTED_FULL)
+    got = run("""
+(async () => {
+  const w = world({ user: { role: "admin" }, responses: { "GET /api/raken/status": { status: 200,
+    body: %s } } });
+  const box = await R.boot(w.env);
+  out(%s);
+})();
+""" % (json.dumps(body), _buttons()))
+    assert got[0]["tip"] == tip
+    assert got[1]["tip"].startswith("Signed in to Raken as Pat Example."), "the MCP's line is its own"
+
+
+def test_a_later_status_repaints_both_buttons_and_a_failed_one_leaves_them_as_they_were():
+    """A status that cannot be read says so on the line; it does not turn a button white, since
+    white means never connected and the state is only unknown."""
+    got = run("""
+(async () => {
+  const w = world({ user: { role: "admin" }, confirm: true, responses: {
+    "GET /api/raken/status": { status: 200, body: %s },
+    "POST /api/raken/disconnect": { status: 200, body: { ok: true } } } });
+  const box = await R.boot(w.env);
+  const first = %s;
+  let next = { ok: true, status: 200, json: async () => (%s) };
+  w.env.fetch = ((inner) => async (url, o) => url === "/api/raken/status" ? next : inner(url, o))(w.env.fetch);
+  await box.children[box.children.length - 1].listeners.click();
+  const second = %s;
+  next = { ok: false, status: 503, json: async () => ({ detail: "made-up status failure" }) };
+  await box.children[box.children.length - 1].listeners.click();
+  out({ first, second, third: %s, line: box.children[0].textContent, hidden: box.children[0].hidden });
+})();
+""" % (json.dumps(dict(CONNECTED, mcp=MCP_CONNECTED_FULL)), _buttons(),
+       json.dumps({"ok": True, "configured": True, "state": "expired", "message": "made-up expired",
+                   "mcp": {"configured": True, "state": "expired"}}),
+       _buttons(), _buttons()))
+    assert [b["cls"] for b in got["first"]] == ["btn raken-on", "btn raken-on", "btn"]
+    assert [b["cls"] for b in got["second"]] == ["btn raken-off", "btn raken-off", "btn"]
+    assert got["second"][0]["aria"] == "Connect Raken, connection lost"
+    assert got["third"] == got["second"], "an unreadable status changes no button"
+    assert got["line"] == "made-up status failure" and got["hidden"] is False
+
+
+def test_before_the_status_answers_the_button_claims_no_state():
+    got = run("""
+(async () => {
+  const w = world({ user: { role: "admin" }, responses: { "GET /api/raken/status": { status: 500,
+    body: { detail: "made-up" } } } });
+  const box = await R.boot(w.env);
+  out(%s);
+})();
+""" % _buttons())
+    assert got == [{"label": "Connect Raken", "cls": "btn", "tip": "", "aria": "Connect Raken"}]
+
+
+def test_a_coloured_button_still_looks_disabled_while_its_click_is_handled():
+    html = (FRONTEND / "project-calendar.html").read_text(encoding="utf-8")
+    assert ".btn.raken-on:disabled" in html and ".btn.raken-off:disabled" in html
+    assert ".btn.raken-on:hover:not(:disabled)" in html and ".btn.raken-off:hover:not(:disabled)" in html

@@ -211,15 +211,30 @@
     // Signed in, but Raken has not turned its Public API on for the account. Only Raken can fix
     // that, so the line says so and never suggests connecting again. The fallback is the whole of
     // raken.NOT_PROVISIONED_MESSAGE, so the page reads the same if the server sends no message.
-    if (body.state === "not_provisioned") {
-      const line = msg || "Raken has not turned on its Public API for Treadwell's account yet. " +
-        "Raken has to enable it; nothing needs to change here.";
-      // With the MCP set up on the server but not signed in, its fallback reads Raken another way.
-      return { text: mcpConfigured(body) ? line + " Press " + mcpButtonName(body) +
-                 " to read Raken through its MCP instead." : line,
-               tone: "warn" };
-    }
+    if (body.state === "not_provisioned") return notProvisionedLine(body, msg);
     return { text: msg || "Raken is not connected.", tone: "muted" };
+  }
+
+  function notProvisionedLine(body, msg) {
+    const line = msg || "Raken has not turned on its Public API for Treadwell's account yet. " +
+      "Raken has to enable it; nothing needs to change here.";
+    // With the MCP set up on the server, its fallback reads Raken another way.
+    return { text: mcpConfigured(body) ? line + " Press " + mcpButtonName(body) +
+               " to read Raken through its MCP instead." : line,
+             tone: "warn" };
+  }
+
+  /** Connect Raken's tooltip: the Public API's own state, never the MCP's line (that is the
+   *  fallback button's), with the day's calls; the MCP's line on a server with only the MCP. */
+  function mainTip(body) {
+    if (!body || typeof body !== "object") return "";
+    if (mainConnect(body) === MCP_CONNECT) return withCalls({ text: mcpTip(body) }, body).text;
+    const msg = typeof body.message === "string" ? body.message : "";
+    let s;
+    if (body.state === "connected" || body.state === "expired") s = statusLine(body);
+    else if (body.state === "not_provisioned") s = notProvisionedLine(body, msg);
+    else s = { text: msg || "Raken is not connected." };
+    return withCalls(s, body).text;
   }
 
   /** "on" (connected), "off" (the connection dropped) or "" (never connected) for a sign-in state. */
@@ -246,7 +261,7 @@
     return s ? s.text : "The MCP fallback is not signed in.";
   }
 
-  const SPOKEN = { on: "connected", off: "connection lost", "": "not connected" };
+  const SPOKEN = { on: "connected", off: "connection lost", "": "not connected" };   // null: not known yet
 
   /** The status line with "Raken calls today: N of B" after it (#928), when the server sent both
    *  numbers; the line as it was otherwise. */
@@ -295,9 +310,9 @@
     const paint = (button, look, tip) => {
       button.className = "btn" + (look ? " raken-" + look : "");
       button.title = tip || "";
-      button.setAttribute("aria-label", button.textContent + ", " + SPOKEN[look || ""]);
+      button.setAttribute("aria-label", button.textContent + (look === null ? "" : ", " + SPOKEN[look]));
     };
-    paint(btn, "", "");
+    paint(btn, null, "");   // white, claiming no state until the status answers
 
     let mcpBtn = null;
     let disconnectBtn = null;
@@ -310,34 +325,35 @@
         say(r.ok ? null
           : { text: (body && typeof body.detail === "string" && body.detail) || "Raken status is unavailable.",
               tone: "warn" });
-        if (r.ok) last = body;
-        paint(btn, r.ok ? mainLook(body) : "", r.ok ? withCalls(statusLine(body), body).text : "");
-        if (r.ok && offersMcpFallback(body) && !mcpBtn) {
+        // A status that cannot be read leaves every button as it was: the state is only unknown.
+        if (!r.ok) return;
+        last = body;
+        paint(btn, mainLook(body), mainTip(body));
+        if (offersMcpFallback(body) && !mcpBtn) {
           mcpBtn = doc.createElement("button");
           mcpBtn.type = "button";
           mcpBtn.className = "btn";
           mcpBtn.textContent = MCP_BUTTON;
           wire(mcpBtn, () => MCP_CONNECT);
           box.insertBefore(mcpBtn, disconnectBtn);   // before Disconnect Raken, when it is there
-        } else if (r.ok && !offersMcpFallback(body) && mcpBtn) {
+        } else if (!offersMcpFallback(body) && mcpBtn) {
           box.removeChild(mcpBtn);
           mcpBtn = null;
         }
-        if (r.ok && mcpBtn) paint(mcpBtn, mcpLook(body), mcpTip(body));
-        if (r.ok && holdsPublicSignIn(body) && !disconnectBtn) {
+        if (mcpBtn) paint(mcpBtn, mcpLook(body), mcpTip(body));
+        if (holdsPublicSignIn(body) && !disconnectBtn) {
           disconnectBtn = doc.createElement("button");
           disconnectBtn.type = "button";
           disconnectBtn.className = "btn";
           disconnectBtn.textContent = "Disconnect Raken";
           disconnectBtn.addEventListener("click", disconnect);
           box.appendChild(disconnectBtn);
-        } else if (r.ok && !holdsPublicSignIn(body) && disconnectBtn) {
+        } else if (!holdsPublicSignIn(body) && disconnectBtn) {
           box.removeChild(disconnectBtn);
           disconnectBtn = null;
         }
       } catch (e) {
         say({ text: "Couldn't reach the server.", tone: "warn" });
-        paint(btn, "", "");
       }
     }
 

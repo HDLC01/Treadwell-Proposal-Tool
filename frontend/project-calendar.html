@@ -511,9 +511,10 @@
     /* A connect button's state (Hanz, 2026-12-10): green connected, red the connection dropped,
        white never connected. */
     .btn.raken-on { background:var(--ok); border-color:var(--ok); color:#fff; }
-    .btn.raken-on:hover { background:var(--ok-dark); }
+    .btn.raken-on:hover:not(:disabled) { background:var(--ok-dark); }
     .btn.raken-off { background:var(--red); border-color:var(--red); color:#fff; }
-    .btn.raken-off:hover { background:var(--red-dark); }
+    .btn.raken-off:hover:not(:disabled) { background:var(--red-dark); }
+    .btn.raken-on:disabled, .btn.raken-off:disabled { opacity:.6; cursor:default; transform:none; }
   </style>
 </head>
 <body>
