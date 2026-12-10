@@ -22,15 +22,17 @@
  * /api/raken/disconnect, which ends the sign-in at Raken and forgets it. The Public API's line comes
  * before the MCP's when it is connected, since Project Analytics reads the Public API first.
  *
- * Raken through its MCP (#876). "Connect Raken" now signs in to Raken's MCP (GET
- * /api/raken/connect?via=mcp; the same callback finishes it), since Raken has not turned its Public
- * API on for Treadwell. The line then says which Raken account it is signed in as (the name, or
- * email, the server got from Raken's get_user_info at sign-in), who connected it, when, and when
- * Raken was last read and
- * through which; an expired MCP sign-in is a warning. A second button, "Connect the Public API",
- * appears only while the server can use the Public API and it is not signed in. Only an https page
- * on rakenapp.com (or a subdomain) is ever followed, and by that second button only the Public
- * API's own Allow page.
+ * Raken's MCP (#876) is the fallback (Hanz, 2026-12-10): Project Analytics reads it only when the
+ * Public API gives no answer. "Connect Raken" signs in to the Public API and follows only its fixed
+ * Allow page. A second button, "Connect the MCP fallback" (GET /api/raken/connect?via=mcp; the same
+ * callback finishes it), is there whenever the server has the MCP set up, so an admin can keep the
+ * fallback signed in; it follows any https page on rakenapp.com (or a subdomain), since the MCP's
+ * Allow page comes from Raken's published metadata. The connected line ends by saying whether the
+ * fallback is signed in. While the Public API is not connected and the MCP is, the line says which
+ * Raken account the MCP is signed in as (the name, or email, the server got from Raken's
+ * get_user_info at sign-in), who connected it, when, and when Raken was last read and through
+ * which; an expired MCP sign-in is a warning that names the fallback's button. A server with no
+ * Public API client set up has only "Connect Raken", and there it signs in to the MCP.
  *
  * Styling is classes only: .btn, and .raken-connect / .raken-status / .raken-ok|warn|muted from the
  * page's own stylesheet, on its colour tokens. Never an inline style attribute (the nginx CSP).
@@ -41,6 +43,9 @@
 
   const ADMIN_ROLES = ["admin", "super_admin"];
   const PUBLIC_API_AUTHORIZE = "https://app.rakenapp.com/oauth/authorize";   // raken.AUTHORIZE_URL
+  const PUBLIC_API_CONNECT = { route: "/api/raken/connect", exact: PUBLIC_API_AUTHORIZE };
+  const MCP_CONNECT = { route: "/api/raken/connect?via=mcp", exact: null };
+  const MCP_BUTTON = "Connect the MCP fallback";
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const VIEW_ONLY_ROLE = "ROLE_USER";
   const CAN_CHANGE_DATA = "This Raken account can change data in Raken. " +
@@ -74,7 +79,7 @@
 
   /** Follow only Raken's own pages: https on rakenapp.com or a subdomain of it, no credentials.
    *  With `exact`, only that one page (the Public API's Allow page is fixed; the MCP's comes from
-   *  Raken's published metadata, so "Connect Raken" takes any page on rakenapp.com). */
+   *  Raken's published metadata, so its button takes any page on rakenapp.com). */
   function isRakenAllowPage(url, exact) {
     let u;
     try { u = new URL(String(url || "")); } catch (e) { return false; }
@@ -112,8 +117,8 @@
     const mcp = body && body.mcp && typeof body.mcp === "object" ? body.mcp : null;
     if (!mcp) return null;
     if (mcp.state === "expired") {
-      return { text: typeof mcp.message === "string" && mcp.message ? mcp.message
-        : "Raken sign-in has expired. An admin must Connect Raken again.", tone: "warn" };
+      return { text: "The sign-in to Raken's MCP fallback has expired. Press " + MCP_BUTTON +
+        " to sign in again.", tone: "warn" };
     }
     if (mcp.state !== "connected") return null;
     // Which Raken account (get_user_info, asked once at sign-in), then which admin connected it.
@@ -133,10 +138,30 @@
     return { text: text, tone: "ok" };
   }
 
-  /** True when the server can use the Public API and it is not signed in (or has expired). */
-  function offersPublicApi(body) {
-    return !!body && body.configured === true &&
-      (body.state === "not_connected" || body.state === "expired");
+  /** True when the server has the MCP set up. */
+  function mcpConfigured(body) {
+    return !!body && !!body.mcp && typeof body.mcp === "object" && body.mcp.configured === true;
+  }
+
+  /** What "Connect Raken" signs in to: the Public API, unless the server has no Public API client
+   *  and does have the MCP (then the MCP is the only way to read Raken). Before the status answers,
+   *  the Public API. */
+  function mainConnect(body) {
+    return body && body.configured === false && mcpConfigured(body) ? MCP_CONNECT : PUBLIC_API_CONNECT;
+  }
+
+  /** True when the page shows "Connect the MCP fallback": the server has both, so "Connect Raken"
+   *  is the Public API's and the MCP needs its own button. */
+  function offersMcpFallback(body) {
+    return !!body && body.configured === true && mcpConfigured(body);
+  }
+
+  /** " The MCP fallback is signed in." (or has expired, or is not), or "" with no MCP set up. */
+  function fallbackNote(body) {
+    if (!mcpConfigured(body)) return "";
+    if (body.mcp.state === "connected") return " The MCP fallback is signed in.";
+    if (body.mcp.state === "expired") return " The MCP fallback's sign-in has expired.";
+    return " The MCP fallback is not signed in.";
   }
 
   /** True while the server holds a Public API sign-in, so there is one to disconnect. */
@@ -150,8 +175,9 @@
   function publicLine(body) {
     const who = typeof body.signed_in_as === "string" && body.signed_in_as ? body.signed_in_as : "";
     const text = who ? "Connected as " + who + "." : "Connected to Raken.";
-    if (body.role !== VIEW_ONLY_ROLE) return { text: text + " " + CAN_CHANGE_DATA, tone: "warn" };
-    return { text: text, tone: "ok" };
+    const note = fallbackNote(body);
+    if (body.role !== VIEW_ONLY_ROLE) return { text: text + " " + CAN_CHANGE_DATA + note, tone: "warn" };
+    return { text: text + note, tone: "ok" };
   }
 
   /** {text, tone} for a status response: tone is "ok", "warn" or "muted". */
@@ -169,9 +195,9 @@
     if (body.state === "not_provisioned") {
       const line = msg || "Raken has not turned on its Public API for Treadwell's account yet. " +
         "Raken has to enable it; nothing needs to change here.";
-      // With the MCP set up on the server but not signed in, Connect Raken reads Raken another way.
-      const mcpOff = body.mcp && typeof body.mcp === "object" && body.mcp.configured === true;
-      return { text: mcpOff ? line + " Press Connect Raken to read Raken through its MCP instead." : line,
+      // With the MCP set up on the server but not signed in, its fallback reads Raken another way.
+      return { text: mcpConfigured(body) ? line + " Press " + MCP_BUTTON +
+                 " to read Raken through its MCP instead." : line,
                tone: "warn" };
     }
     return { text: msg || "Raken is not connected.", tone: "muted" };
@@ -219,8 +245,9 @@
       line.className = "raken-status raken-" + (s.tone === "ok" || s.tone === "warn" ? s.tone : "muted");
     };
 
-    let publicBtn = null;
+    let mcpBtn = null;
     let disconnectBtn = null;
+    let last = null;   // the last status that answered: it decides what "Connect Raken" signs in to
 
     async function refresh() {
       say({ text: "Checking Raken…", tone: "muted" });
@@ -230,13 +257,17 @@
         say(r.ok ? withCalls(statusLine(body), body)
           : { text: (body && typeof body.detail === "string" && body.detail) || "Raken status is unavailable.",
               tone: "warn" });
-        if (r.ok && offersPublicApi(body) && !publicBtn) {
-          publicBtn = doc.createElement("button");
-          publicBtn.type = "button";
-          publicBtn.className = "btn";
-          publicBtn.textContent = "Connect the Public API";
-          wire(publicBtn, "/api/raken/connect", PUBLIC_API_AUTHORIZE);
-          box.appendChild(publicBtn);
+        if (r.ok) last = body;
+        if (r.ok && offersMcpFallback(body) && !mcpBtn) {
+          mcpBtn = doc.createElement("button");
+          mcpBtn.type = "button";
+          mcpBtn.className = "btn";
+          mcpBtn.textContent = MCP_BUTTON;
+          wire(mcpBtn, () => MCP_CONNECT);
+          box.insertBefore(mcpBtn, disconnectBtn);   // before Disconnect Raken, when it is there
+        } else if (r.ok && !offersMcpFallback(body) && mcpBtn) {
+          box.removeChild(mcpBtn);
+          mcpBtn = null;
         }
         if (r.ok && holdsPublicSignIn(body) && !disconnectBtn) {
           disconnectBtn = doc.createElement("button");
@@ -275,14 +306,16 @@
       button.disabled = false;
     }
 
-    /** A button that asks `route` for Raken's Allow page and goes there (only `exact`, if given). */
-    function wire(button, route, exact) {
+    /** A button that asks the route `pick()` gives for Raken's Allow page and goes there (only its
+     *  `exact` page, when it names one). Picked at the click, from the status then known. */
+    function wire(button, pick) {
       button.addEventListener("click", async () => {
         button.disabled = true;
+        const to = pick();
         try {
-          const r = await env.fetch(env.base() + route, { headers: headers() });
+          const r = await env.fetch(env.base() + to.route, { headers: headers() });
           const body = await r.json().catch(() => null);
-          if (r.ok && body && isRakenAllowPage(body.url, exact)) { env.go(body.url); return; }
+          if (r.ok && body && isRakenAllowPage(body.url, to.exact)) { env.go(body.url); return; }
           say({ text: (body && typeof body.detail === "string" && body.detail) || "Couldn't start the Raken sign-in.",
                 tone: "warn" });
         } catch (e) {
@@ -291,7 +324,7 @@
         button.disabled = false;
       });
     }
-    wire(btn, "/api/raken/connect?via=mcp");
+    wire(btn, () => mainConnect(last));
 
     const back = callbackFrom(env.location.search);
     if (back) {
@@ -327,7 +360,7 @@
   }
 
   const api = { isAdmin, callbackFrom, addressWithoutCallback, isRakenAllowPage, statusLine,
-                offersPublicApi, boot };
+                offersMcpFallback, boot };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }   // node, for tests
   root.TWRakenConnect = api;
   boot({
