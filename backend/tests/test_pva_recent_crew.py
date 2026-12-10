@@ -71,7 +71,8 @@ def test_the_days_ahead_use_the_average_of_the_last_five_days_clocked_in(
     assert r["avg_on_site"] == 2.7, "the On site figure is still the whole job's"
     assert p["planned_hours_ahead"] == 48, "the calendar side keeps the calendar crew"
     assert r["recent_crew"] == {"crew": 3.0, "days": 5, "calendar_crew": 2, "bar": "j",
-                                "workdays_ahead": 3, "hours_ahead": 72.0}
+                                "workdays_ahead": 3, "hours_ahead": 72.0,
+                                "calendar_hours_ahead": 48}
     assert r["projected_total_hours"] == 224
     assert r["over_under"] == -24
     assert p["statuses"] == ["over_budget"]
@@ -101,6 +102,63 @@ def test_a_one_decimal_average_is_rounded_before_it_is_multiplied(client, google
     assert r["projected_total_hours"] == 128.8
 
 
+def test_a_half_rounds_up_not_to_even(client, google, drafts, fake):
+    """The last 4 days had 2, 2, 2 and 3 people: 9 / 4 = 2.25, which reads 2.3 (Python's own
+    round() would say 2.2). 3 x 2.3 x 8 = 55.2 ahead; 72 Actual hours, so 127.2 projected."""
+    google.events = [two_crew_bar(first="2026-11-12")]
+    linked(fake, {"2026-11-12": 2, "2026-11-13": 2, "2026-11-16": 2, "2026-11-17": 3}, 300,
+           drafts)
+    r = by_key(refresh(client))["job:26.501"]["raken"]
+    assert r["recent_crew"]["crew"] == 2.3 and r["recent_crew"]["days"] == 4
+    assert r["recent_crew"]["hours_ahead"] == 55.2
+    assert r["projected_total_hours"] == 127.2
+
+
+def test_an_overlapping_bar_that_ended_never_swells_the_recent_crew(client, google, drafts, fake):
+    """Review of #937: an Epoxy bar (3) ran Mon Nov 9 to Tue Nov 17 beside a Polish bar (2) that
+    runs Mon Nov 9 to Fri Nov 20, 5 people on site every day, exactly as planned. The 5 were on
+    both bars, so they say nothing about the Polish bar alone: no day had it booked on its own, so
+    it keeps its 2. 7 x 5 x 8 = 280 Actual + 3 x 2 x 8 = 328, not 280 + 3 x 5 x 8 = 400."""
+    google.events = [mob("e", "26.501, Example Clinic Epoxy (3) (Pat)", "2026-11-09",
+                         "2026-11-17", "11"),
+                     mob("p", "26.501, Example Clinic Polish (2) (Lee)", "2026-11-09",
+                         "2026-11-20", "11")]
+    linked(fake, {d: 5 for d in EARLY + LATE}, 330, drafts)
+    p = by_key(refresh(client))["job:26.501"]
+    assert p["raken"]["recent_crew"] is None
+    assert p["raken"]["projected_total_hours"] == 328
+    assert p["statuses"] == ["on_plan"]
+
+
+def test_only_days_the_running_bar_was_booked_alone_count(client, google, drafts, fake):
+    """The Epoxy bar (3) overlapped the Polish bar (2) Mon Nov 9 to Wed Nov 11 with 5 on site; from
+    Thu Nov 12 the Polish bar ran alone with 3 on site. Only those 4 days count: Recent crew 3,
+    not the 3.6 the last 5 days would say. 3 x 5 x 8 + 4 x 3 x 8 = 216 Actual + 3 x 3 x 8 = 288."""
+    google.events = [mob("e", "26.501, Example Clinic Epoxy (3) (Pat)", "2026-11-09",
+                         "2026-11-11", "11"),
+                     mob("p", "26.501, Example Clinic Polish (2) (Lee)", "2026-11-09",
+                         "2026-11-20", "11")]
+    linked(fake, {**{d: 5 for d in EARLY + LATE[:1]}, **{d: 3 for d in LATE[1:]}}, 400, drafts)
+    r = by_key(refresh(client))["job:26.501"]["raken"]
+    assert r["recent_crew"]["crew"] == 3.0 and r["recent_crew"]["days"] == 4
+    assert r["recent_crew"]["bar"] == "p"
+    assert r["projected_total_hours"] == 288
+
+
+def test_fewer_than_three_days_with_the_running_bar_alone_keep_the_calendar_crew(
+        client, google, drafts, fake):
+    """Phase 1 (2) ran Mon Nov 9 to Fri Nov 13 with 3 on site; Phase 2 (2) started Mon Nov 16 and
+    had 4 on site Mon and Tue. Phase 2's own days are only 2, so it keeps its 2:
+    5 x 3 x 8 + 2 x 4 x 8 = 184 Actual + 3 x 2 x 8 = 232."""
+    google.events = [two_crew_bar(last="2026-11-13"),
+                     mob("p2", "26.501, Example Clinic Phase 2 (2) (Pat)", "2026-11-16",
+                         "2026-11-20", "11")]
+    linked(fake, {**{d: 3 for d in EARLY + LATE[:3]}, **{d: 4 for d in LATE[3:]}}, 400, drafts)
+    r = by_key(refresh(client))["job:26.501"]["raken"]
+    assert r["recent_crew"] is None
+    assert r["projected_total_hours"] == 232
+
+
 def test_fewer_than_three_days_clocked_in_keep_the_calendar_crew(client, google, drafts, fake):
     """Booked for 2 from Mon Nov 16; Mon and Tue had 3 people. Two days is not enough to go by:
     48 Actual hours + 3 x 2 x 8 = 96."""
@@ -117,7 +175,8 @@ def test_three_days_clocked_in_are_enough(client, google, drafts, fake):
     linked(fake, {"2026-11-13": 3, "2026-11-16": 3, "2026-11-17": 3}, 300, drafts)
     r = by_key(refresh(client))["job:26.501"]["raken"]
     assert r["recent_crew"] == {"crew": 3.0, "days": 3, "calendar_crew": 2, "bar": "j",
-                                "workdays_ahead": 3, "hours_ahead": 72.0}
+                                "workdays_ahead": 3, "hours_ahead": 72.0,
+                                "calendar_hours_ahead": 48}
     assert r["projected_total_hours"] == 144
 
 

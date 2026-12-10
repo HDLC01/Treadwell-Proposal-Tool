@@ -131,7 +131,7 @@ How many people Raken time cards put on a job on an average day clocked in: the 
 _Avoid_: Headcount, guys, crew on site
 
 **Recent crew**:
-How many people were on a job on an average day over its last 5 Days clocked in, to one decimal, once it has at least 3. The Workdays ahead on the Mobilization running today count at the Recent crew in place of that Mobilization's Crew size, because foremen often send more people (or fewer) than the calendar says. A Mobilization that starts after today keeps its own Crew size, and a Mobilization with no Crew size still adds nothing.
+How many people were on a job on an average day over the last 5 Days clocked in on which the Mobilization running today was the only one booked, to one decimal (a half rounds up), once there are at least 3 such days. A day another Mobilization was booked too is left out, as its people were on both. The Workdays ahead on the Mobilization running today count at the Recent crew in place of that Mobilization's Crew size, because foremen often send more people (or fewer) than the calendar says. A Mobilization that starts after today keeps its own Crew size, and a Mobilization with no Crew size still adds nothing.
 _Avoid_: Actual crew, real crew
 
 **Projected total hours**:

@@ -122,18 +122,20 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     nor the days ahead. Over/under = Budgeted - Projected, in hours, only with Budgeted hours
     shown; Over budget when it is below zero;
   * the Recent crew (#936, Hanz 2026-12-10: foremen often send more people than the calendar
-    says, and the projection read low until those days were clocked): once a row has at least
-    RECENT_CREW_MIN_DAYS (3) Days clocked in, the average people on site over its last
-    RECENT_CREW_DAYS (5) of them, rounded to one decimal. The Workdays ahead on the ONE bar running
-    today (its first day on or before today, its last day today or later) count at that crew in
-    place of the bar's Crew size, so that bar's share of the hours ahead becomes its
+    says, and the projection read low until those days were clocked): the average people on site
+    over the last RECENT_CREW_DAYS (5) Days clocked in on which the ONE bar running today (its
+    first day on or before today, its last day today or later) was the only bar booked, once there
+    are at least RECENT_CREW_MIN_DAYS (3) such days, rounded to one decimal with halves up (2.25 is
+    2.3). A day another bar was booked too is left out: its people were on both bars, so they
+    say nothing about this one (review of #937). The Workdays ahead on the running bar count at
+    that crew in place of its Crew size, so that bar's share of the hours ahead becomes its
     workdays_ahead x the Recent crew x the hours a day; the one-decimal figure is the one
     multiplied, so the job's working adds up. A bar starting later keeps its own Crew size; with no
     bar running today, or two (the people on site cannot be split between them), nothing changes;
     a running bar with no Crew size still adds nothing (the Recent crew never stands in for a
     missing Crew size), and a Recent crew of 0 (time cards that name nobody) is no crew at all.
     The side carries "recent_crew" ({crew, days, calendar_crew, bar, workdays_ahead,
-    hours_ahead}) only when it changed the figure, else None. The plan side's
+    hours_ahead, calendar_hours_ahead}) only when it changed the figure, else None. The plan side's
     row["planned_hours_ahead"] stays the calendar's;
   * last_week_hours (#788): every hour the row's Raken projects' time cards put on last_week()'s
     Monday to Friday, booked or not; None when the read does not cover all five days;
@@ -162,6 +164,7 @@ the page as data, worded there.
 from __future__ import annotations
 
 import datetime as _dt
+import decimal
 import json
 import logging
 import math
@@ -993,30 +996,51 @@ def _bars(row: Dict[str, Any]) -> List[Dict[str, Any]]:
             if isinstance(m, dict)]
 
 
+def _covers(m: Dict[str, Any], day: str) -> bool:
+    """Whether bar `m` is booked on `day` (ISO): its first day to its last, inclusive."""
+    return (isinstance(m.get("start"), str) and isinstance(m.get("last_day"), str)
+            and m["start"] <= day <= m["last_day"])
+
+
+def _one_decimal(total: int, days: int) -> float:
+    """total / days to one decimal, halves up (2.25 is 2.3), as people round; round() would
+    round a half to even."""
+    q = (decimal.Decimal(total) / decimal.Decimal(days)).quantize(
+        decimal.Decimal("0.1"), rounding=decimal.ROUND_HALF_UP)
+    return float(q)
+
+
 def _recent_crew(row: Dict[str, Any], clocked: List[str], workers: Dict[str, Set[str]],
                  today: _dt.date, hours_a_day: int) -> Optional[Dict[str, Any]]:
     """The Recent crew (#936) and what it does to the one bar running today, or None when it
-    changes nothing: fewer than RECENT_CREW_MIN_DAYS Days clocked in (`clocked`, in date order),
-    no bar running today or more than one, a running bar with no Crew size or no Workdays ahead,
-    a Recent crew of nobody (time cards that name no person), or one equal to its Crew size. The
-    average is rounded to one decimal, and that is the figure multiplied."""
-    if len(clocked) < RECENT_CREW_MIN_DAYS:
-        return None
+    changes nothing: no bar running today or more than one, a running bar with no Crew size or no
+    Workdays ahead, fewer than RECENT_CREW_MIN_DAYS Days clocked in (`clocked`, in date order) on
+    which that bar was the only bar booked, a Recent crew of nobody (time cards that name no
+    person), or one equal to its Crew size. The average is over the last RECENT_CREW_DAYS of those
+    days, to one decimal with halves up, and that is the figure multiplied."""
     iso = today.isoformat()
-    running = [m for m in _bars(row) if isinstance(m.get("start"), str)
-               and isinstance(m.get("last_day"), str) and m["start"] <= iso <= m["last_day"]]
+    bars = _bars(row)
+    running = [m for m in bars if _covers(m, iso)]
     if len(running) != 1:
         return None
     bar = running[0]
     crew, days = _whole(bar.get("crew_size")), _whole(bar.get("workdays_ahead"))
-    if crew is None or days is None or _number(bar.get("hours_ahead")) is None:
+    planned = _number(bar.get("hours_ahead"))
+    if crew is None or days is None or planned is None:
         return None
-    last = clocked[-RECENT_CREW_DAYS:]
-    recent = round(sum(len(workers.get(d, ())) for d in last) / len(last), 1)
+    # Only days the running bar had to itself: on a day another bar was booked too, the people
+    # on site were on both, and say nothing about this bar's crew.
+    alone = [d for d in clocked if _covers(bar, d)
+             and not any(m is not bar and _covers(m, d) for m in bars)]
+    if len(alone) < RECENT_CREW_MIN_DAYS:
+        return None
+    last = alone[-RECENT_CREW_DAYS:]
+    recent = _one_decimal(sum(len(workers.get(d, ())) for d in last), len(last))
     if recent <= 0 or recent == crew:
         return None
     return {"crew": recent, "days": len(last), "calendar_crew": crew, "bar": bar.get("id"),
-            "workdays_ahead": days, "hours_ahead": round(days * recent * hours_a_day, 2)}
+            "workdays_ahead": days, "hours_ahead": round(days * recent * hours_a_day, 2),
+            "calendar_hours_ahead": planned}
 
 
 def _ahead(row: Dict[str, Any], recent: Optional[Dict[str, Any]]) -> Optional[float]:
@@ -1026,8 +1050,7 @@ def _ahead(row: Dict[str, Any], recent: Optional[Dict[str, Any]]) -> Optional[fl
     ahead = _number(row.get("planned_hours_ahead"))
     if ahead is None or not recent:
         return ahead
-    bar = next((m for m in _bars(row) if m.get("id") == recent["bar"]), {})
-    return ahead - (_number(bar.get("hours_ahead")) or 0.0) + recent["hours_ahead"]
+    return ahead - recent["calendar_hours_ahead"] + recent["hours_ahead"]
 
 
 def _behind_by(row: Dict[str, Any], missed: List[str], booked: int) -> Dict[str, Any]:

@@ -278,6 +278,14 @@ def test_only_the_running_bar_uses_the_recent_crew_a_later_bar_keeps_its_own():
                         " clocked in, not the 2 on the calendar.")
 
 
+def test_the_working_prints_the_servers_rounded_crew():
+    row = with_raken(projected_total_hours=599.2, recent_crew=recent(2.3, 4, 2, "m1", 7, 128.8))
+    lines = call("workingLines", row)
+    assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2.3 crew x 8 h = 599.2"
+    assert lines[2].startswith("The 7 days left use 2.3 people, the average on site over the"
+                               " last 4 days")
+
+
 def test_one_person_on_site_reads_as_one_person():
     row = with_raken(projected_total_hours=526.4, recent_crew=recent(1, 5, 2, "m1", 7, 56))
     assert call("workingLines", row)[2] == (
