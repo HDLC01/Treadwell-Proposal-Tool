@@ -34,8 +34,17 @@
  * which; an expired MCP sign-in is a warning that names the fallback's button. A server with no
  * Public API client set up has only "Connect Raken", and there it signs in to the MCP.
  *
- * Styling is classes only: .btn, and .raken-connect / .raken-status / .raken-ok|warn|muted from the
- * page's own stylesheet, on its colour tokens. Never an inline style attribute (the nginx CSP).
+ * THE BUTTONS CARRY THE STATE (Hanz, 2026-12-10). Each connect button is green when its sign-in is
+ * connected, red when the connection dropped (the sign-in expired, or Raken has the Public API off)
+ * and white when it was never connected; Disconnect Raken stays white. There is no status line
+ * while all is well: what it said (who is signed in, the view-only warning, the fallback, the day's
+ * Raken calls) is each button's tooltip, and its spoken name says the state, so the colour is never
+ * the only sign. The line shows only a message that needs the admin: a sign-in cancelled or refused,
+ * the status not read, the server not reached, a Disconnect refused.
+ *
+ * Styling is classes only: .btn, .raken-on / .raken-off on the buttons, and .raken-connect /
+ * .raken-status / .raken-warn|muted, from the page's own stylesheet on its colour tokens. Never an
+ * inline style attribute (the nginx CSP).
  * Every value from the server is shown with textContent.
  */
 (function (root) {
@@ -202,16 +211,57 @@
     // Signed in, but Raken has not turned its Public API on for the account. Only Raken can fix
     // that, so the line says so and never suggests connecting again. The fallback is the whole of
     // raken.NOT_PROVISIONED_MESSAGE, so the page reads the same if the server sends no message.
-    if (body.state === "not_provisioned") {
-      const line = msg || "Raken has not turned on its Public API for Treadwell's account yet. " +
-        "Raken has to enable it; nothing needs to change here.";
-      // With the MCP set up on the server but not signed in, its fallback reads Raken another way.
-      return { text: mcpConfigured(body) ? line + " Press " + mcpButtonName(body) +
-                 " to read Raken through its MCP instead." : line,
-               tone: "warn" };
-    }
+    if (body.state === "not_provisioned") return notProvisionedLine(body, msg);
     return { text: msg || "Raken is not connected.", tone: "muted" };
   }
+
+  function notProvisionedLine(body, msg) {
+    const line = msg || "Raken has not turned on its Public API for Treadwell's account yet. " +
+      "Raken has to enable it; nothing needs to change here.";
+    // With the MCP set up on the server, its fallback reads Raken another way.
+    return { text: mcpConfigured(body) ? line + " Press " + mcpButtonName(body) +
+               " to read Raken through its MCP instead." : line,
+             tone: "warn" };
+  }
+
+  /** Connect Raken's tooltip: the Public API's own state, never the MCP's line (that is the
+   *  fallback button's), with the day's calls; the MCP's line on a server with only the MCP. */
+  function mainTip(body) {
+    if (!body || typeof body !== "object") return "";
+    if (mainConnect(body) === MCP_CONNECT) return withCalls({ text: mcpTip(body) }, body).text;
+    const msg = typeof body.message === "string" ? body.message : "";
+    let s;
+    if (body.state === "connected" || body.state === "expired") s = statusLine(body);
+    else if (body.state === "not_provisioned") s = notProvisionedLine(body, msg);
+    else s = { text: msg || "Raken is not connected." };
+    return withCalls(s, body).text;
+  }
+
+  /** "on" (connected), "off" (the connection dropped) or "" (never connected) for a sign-in state. */
+  function lookOf(state) {
+    if (state === "connected") return "on";
+    return state === "expired" || state === "not_provisioned" ? "off" : "";
+  }
+
+  /** Connect Raken's colour: the MCP's state where it signs in to the MCP, else the Public API's. */
+  function mainLook(body) {
+    if (!body || typeof body !== "object") return "";
+    if (mainConnect(body) === MCP_CONNECT) return lookOf(body.mcp.state);
+    return body.configured === true ? lookOf(body.state) : "";
+  }
+
+  /** The MCP fallback button's colour. */
+  function mcpLook(body) {
+    return mcpConfigured(body) ? lookOf(body.mcp.state) : "";
+  }
+
+  /** The MCP fallback button's tooltip. */
+  function mcpTip(body) {
+    const s = mcpLine(body);
+    return s ? s.text : "The MCP fallback is not signed in.";
+  }
+
+  const SPOKEN = { on: "connected", off: "connection lost", "": "not connected" };   // null: not known yet
 
   /** The status line with "Raken calls today: N of B" after it (#928), when the server sent both
    *  numbers; the line as it was otherwise. */
@@ -235,6 +285,7 @@
     box.className = "raken-connect";
     const line = doc.createElement("span");
     line.className = "raken-status raken-muted";
+    line.hidden = true;   // shown only for a message that needs the admin
     const btn = doc.createElement("button");
     btn.type = "button";
     btn.className = "btn";
@@ -251,42 +302,53 @@
 
     const headers = (extra) => Object.assign({}, extra || {}, env.authHeaders());
     const say = (s) => {
-      line.textContent = s.text;
-      line.className = "raken-status raken-" + (s.tone === "ok" || s.tone === "warn" ? s.tone : "muted");
+      line.hidden = !s;
+      line.textContent = s ? s.text : "";
+      line.className = "raken-status raken-" + (s && s.tone === "warn" ? "warn" : "muted");
     };
+    /** A connect button's colour, tooltip and spoken name. */
+    const paint = (button, look, tip) => {
+      button.className = "btn" + (look ? " raken-" + look : "");
+      button.title = tip || "";
+      button.setAttribute("aria-label", button.textContent + (look === null ? "" : ", " + SPOKEN[look]));
+    };
+    paint(btn, null, "");   // white, claiming no state until the status answers
 
     let mcpBtn = null;
     let disconnectBtn = null;
     let last = null;   // the last status that answered: it decides what "Connect Raken" signs in to
 
     async function refresh() {
-      say({ text: "Checking Raken…", tone: "muted" });
       try {
         const r = await env.fetch(env.base() + "/api/raken/status", { headers: headers() });
         const body = await r.json().catch(() => null);
-        say(r.ok ? withCalls(statusLine(body), body)
+        say(r.ok ? null
           : { text: (body && typeof body.detail === "string" && body.detail) || "Raken status is unavailable.",
               tone: "warn" });
-        if (r.ok) last = body;
-        if (r.ok && offersMcpFallback(body) && !mcpBtn) {
+        // A status that cannot be read leaves every button as it was: the state is only unknown.
+        if (!r.ok) return;
+        last = body;
+        paint(btn, mainLook(body), mainTip(body));
+        if (offersMcpFallback(body) && !mcpBtn) {
           mcpBtn = doc.createElement("button");
           mcpBtn.type = "button";
           mcpBtn.className = "btn";
           mcpBtn.textContent = MCP_BUTTON;
           wire(mcpBtn, () => MCP_CONNECT);
           box.insertBefore(mcpBtn, disconnectBtn);   // before Disconnect Raken, when it is there
-        } else if (r.ok && !offersMcpFallback(body) && mcpBtn) {
+        } else if (!offersMcpFallback(body) && mcpBtn) {
           box.removeChild(mcpBtn);
           mcpBtn = null;
         }
-        if (r.ok && holdsPublicSignIn(body) && !disconnectBtn) {
+        if (mcpBtn) paint(mcpBtn, mcpLook(body), mcpTip(body));
+        if (holdsPublicSignIn(body) && !disconnectBtn) {
           disconnectBtn = doc.createElement("button");
           disconnectBtn.type = "button";
           disconnectBtn.className = "btn";
           disconnectBtn.textContent = "Disconnect Raken";
           disconnectBtn.addEventListener("click", disconnect);
           box.appendChild(disconnectBtn);
-        } else if (r.ok && !holdsPublicSignIn(body) && disconnectBtn) {
+        } else if (!holdsPublicSignIn(body) && disconnectBtn) {
           box.removeChild(disconnectBtn);
           disconnectBtn = null;
         }

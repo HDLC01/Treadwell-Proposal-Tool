@@ -22,6 +22,8 @@
       --soon:#9a5b00; --soon-bg:#fdf5e8;
       --calm:#4a6b8a;
       --warn:#7a5c00;
+      /* Connected (the app's own green, as on its other pages). */
+      --ok:#0f7b34; --ok-dark:#0b5f27;
       /* The faint wash behind the Raken half of each Plan vs Actual pair. */
       --rk-wash:#faf8f3;
       /* A bar with no Google colour. Warm stone, so it reads as "no colour chosen" and not as
@@ -504,9 +506,15 @@
     /* Connect Raken (js/raken-connect.js, admins only) */
     .raken-connect { display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap; }
     .raken-status { font-size:12.5px; }
-    .raken-ok { color:var(--calm); }
     .raken-warn { color:var(--warn); }
     .raken-muted { color:var(--ink-v); }
+    /* A connect button's state (Hanz, 2026-12-10): green connected, red the connection dropped,
+       white never connected. */
+    .btn.raken-on { background:var(--ok); border-color:var(--ok); color:#fff; }
+    .btn.raken-on:hover:not(:disabled) { background:var(--ok-dark); }
+    .btn.raken-off { background:var(--red); border-color:var(--red); color:#fff; }
+    .btn.raken-off:hover:not(:disabled) { background:var(--red-dark); }
+    .btn.raken-on:disabled, .btn.raken-off:disabled { opacity:.6; cursor:default; transform:none; }
   </style>
 </head>
 <body>
