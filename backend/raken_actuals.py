@@ -121,6 +121,20 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     before today (the day-by-day's own figure) is added too: those days are in neither Actual hours
     nor the days ahead. Over/under = Budgeted - Projected, in hours, only with Budgeted hours
     shown; Over budget when it is below zero;
+  * the Recent crew (#936, Hanz 2026-12-10: foremen often send more people than the calendar
+    says, and the projection read low until those days were clocked): once a row has at least
+    RECENT_CREW_MIN_DAYS (3) Days clocked in, the average people on site over its last
+    RECENT_CREW_DAYS (5) of them, rounded to one decimal. The Workdays ahead on the ONE bar running
+    today (its first day on or before today, its last day today or later) count at that crew in
+    place of the bar's Crew size, so that bar's share of the hours ahead becomes its
+    workdays_ahead x the Recent crew x the hours a day; the one-decimal figure is the one
+    multiplied, so the job's working adds up. A bar starting later keeps its own Crew size; with no
+    bar running today, or two (the people on site cannot be split between them), nothing changes;
+    a running bar with no Crew size still adds nothing (the Recent crew never stands in for a
+    missing Crew size), and a Recent crew of 0 (time cards that name nobody) is no crew at all.
+    The side carries "recent_crew" ({crew, days, calendar_crew, bar, workdays_ahead,
+    hours_ahead}) only when it changed the figure, else None. The plan side's
+    row["planned_hours_ahead"] stays the calendar's;
   * last_week_hours (#788): every hour the row's Raken projects' time cards put on last_week()'s
     Monday to Friday, booked or not; None when the read does not cover all five days;
   * statuses are flags: ["not_linked"] alone; else "behind" when days clocked in < days booked and
@@ -159,6 +173,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 import project_calendar as pc
 import pva_budget
+import pva_settings
 import raken
 import raken_mcp
 from atomic_json import write_json
@@ -171,6 +186,11 @@ STORE_FILE = _DATA_DIR / "raken_actuals.json"
 PIECE_DAYS = 31            # Raken caps fromDate at 31 days before toDate; a piece spans 31 days
 READ_BACK_DAYS = 365
 RECENT_DAYS = 14
+# The Recent crew (#936, Hanz 2026-12-10): the days ahead on the bar running today count at the
+# average people on site over the job's last RECENT_CREW_DAYS Days clocked in, once it has
+# RECENT_CREW_MIN_DAYS of them.
+RECENT_CREW_DAYS = 5
+RECENT_CREW_MIN_DAYS = 3
 # The most Raken calls one refresh may make, /projects and /timeCards together. A year of time
 # cards is 12 pieces of a few pages each, which 300 covered (#782); the rest is room to spare.
 # A read that needs more than this stops plainly instead of spending the company's daily allowance.
@@ -906,11 +926,12 @@ def last_week(today: _dt.date) -> Tuple[_dt.date, _dt.date]:
 
 
 def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict[str, Any]]],
-         lo: _dt.date, hi: _dt.date,
-         week: Tuple[_dt.date, _dt.date]) -> Tuple[Dict[str, Any], List[str], Set[str]]:
+         lo: _dt.date, hi: _dt.date, week: Tuple[_dt.date, _dt.date], today: _dt.date,
+         hours_a_day: int) -> Tuple[Dict[str, Any], List[str], Set[str]]:
     """(the row's Raken side, its statuses, the Raken projects it took). `week` is last_week()'s
     Monday and Friday: the side's last_week_hours are every hour its Raken projects' time cards
-    put on those five days, booked or not, or None when the read does not cover all five."""
+    put on those five days, booked or not, or None when the read does not cover all five.
+    `hours_a_day` is the hours a day the row was built with (the Recent crew's hours ahead)."""
     number, found, linked = _link(row, index)
     if not number:
         return {"state": STATE_NOT_LINKED, "reason": REASON_NO_JOB_NUMBER}, [STATUS_NOT_LINKED], set()
@@ -943,7 +964,9 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
     side = {"state": STATE_LINKED, "projects": [_public(p) for p in linked],
             "days_booked": len(booked), "days_clocked": len(clocked), "avg_on_site": avg,
             "actual_hours": actual, "last_week_hours": in_week, "through": hi_s}
-    side.update(_budget(row, actual, hi_s))
+    recent = _recent_crew(row, clocked, workers, today, hours_a_day)
+    side.update(_budget(row, actual, hi_s, recent))
+    side["recent_crew"] = recent
     statuses = []
     if len(clocked) < len(booked):
         statuses.append(STATUS_BEHIND)
@@ -958,6 +981,53 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
                    if STATUS_BEHIND in statuses else None),
         "over_budget": _over_by(side) if STATUS_OVER_BUDGET in statuses else None}
     return side, statuses, uuids
+
+
+def _whole(v: Any) -> Optional[int]:
+    """A whole number above zero, else None (a bool is not a number here)."""
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
+
+def _bars(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [m for m in list(row.get("mobilizations") or []) + list(row.get("punches") or [])
+            if isinstance(m, dict)]
+
+
+def _recent_crew(row: Dict[str, Any], clocked: List[str], workers: Dict[str, Set[str]],
+                 today: _dt.date, hours_a_day: int) -> Optional[Dict[str, Any]]:
+    """The Recent crew (#936) and what it does to the one bar running today, or None when it
+    changes nothing: fewer than RECENT_CREW_MIN_DAYS Days clocked in (`clocked`, in date order),
+    no bar running today or more than one, a running bar with no Crew size or no Workdays ahead,
+    a Recent crew of nobody (time cards that name no person), or one equal to its Crew size. The
+    average is rounded to one decimal, and that is the figure multiplied."""
+    if len(clocked) < RECENT_CREW_MIN_DAYS:
+        return None
+    iso = today.isoformat()
+    running = [m for m in _bars(row) if isinstance(m.get("start"), str)
+               and isinstance(m.get("last_day"), str) and m["start"] <= iso <= m["last_day"]]
+    if len(running) != 1:
+        return None
+    bar = running[0]
+    crew, days = _whole(bar.get("crew_size")), _whole(bar.get("workdays_ahead"))
+    if crew is None or days is None or _number(bar.get("hours_ahead")) is None:
+        return None
+    last = clocked[-RECENT_CREW_DAYS:]
+    recent = round(sum(len(workers.get(d, ())) for d in last) / len(last), 1)
+    if recent <= 0 or recent == crew:
+        return None
+    return {"crew": recent, "days": len(last), "calendar_crew": crew, "bar": bar.get("id"),
+            "workdays_ahead": days, "hours_ahead": round(days * recent * hours_a_day, 2)}
+
+
+def _ahead(row: Dict[str, Any], recent: Optional[Dict[str, Any]]) -> Optional[float]:
+    """The hours ahead the projection adds: the plan side's (row["planned_hours_ahead"]), with the
+    running bar's share at the Recent crew in place of its Crew size when there is one. None when
+    the row carries no hours ahead."""
+    ahead = _number(row.get("planned_hours_ahead"))
+    if ahead is None or not recent:
+        return ahead
+    bar = next((m for m in _bars(row) if m.get("id") == recent["bar"]), {})
+    return ahead - (_number(bar.get("hours_ahead")) or 0.0) + recent["hours_ahead"]
 
 
 def _behind_by(row: Dict[str, Any], missed: List[str], booked: int) -> Dict[str, Any]:
@@ -1053,17 +1123,19 @@ def projected_total(actual: float, ahead: Any, not_read: float = 0.0) -> Optiona
     return None if more is None else round(actual + max(more, 0.0) + not_read, 2)
 
 
-def _budget(row: Dict[str, Any], actual: float, through: str) -> Dict[str, Any]:
+def _budget(row: Dict[str, Any], actual: float, through: str,
+            recent: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """A linked row's Budget pair (#877, #878): Budgeted hours from the row's own budget
     (row["budget"], pva_budget's): shown when an estimate was found; none when none was, or one was
     only suggested; not read when the estimates could not be read, or the row carries no budget at
     all. Projected total hours are Treadwell's own (projected_total), with or without a budget;
     Over/under = Budgeted - Projected, in hours, only when Budgeted hours are shown. `through` is
-    the Raken read's last day."""
+    the Raken read's last day; `recent` the Recent crew (_recent_crew), at which the running bar's
+    days ahead count."""
     b = row.get("budget") if isinstance(row.get("budget"), dict) else {}
     hours = _number(b.get("budgeted_hours"))
     not_read = _planned_not_read(row, through)
-    projected = projected_total(actual, row.get("planned_hours_ahead"), not_read)
+    projected = projected_total(actual, _ahead(row, recent), not_read)
     out: Dict[str, Any] = {"budget": BUDGET_NONE, "budgeted_hours": None,
                            "projected_total_hours": projected, "over_under": None,
                            "not_read_hours": round(not_read, 2)}
@@ -1098,10 +1170,11 @@ def unavailable(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def apply(rows: List[Dict[str, Any]], today: _dt.date,
-          calendar_numbers: Iterable[str] = ()) -> Dict[str, Any]:
+          calendar_numbers: Iterable[str] = (), hours: Optional[int] = None) -> Dict[str, Any]:
     """Fill every row's "raken" and "statuses" from the kept result. Answers the response's Raken
     block and the Raken-only list: {"raken": {...}, "raken_only": [...]}. `calendar_numbers` are
-    the Job numbers of every job on the calendar read, listed or not: none of them is Raken-only."""
+    the Job numbers of every job on the calendar read, listed or not: none of them is Raken-only.
+    `hours` is the hours a day the rows were built with (pva_settings' when not given)."""
     state, message = connection()
     store = load() if state == STATE_CONNECTED else {"result": None, "failure": None}
     result, failure = store.get("result"), store.get("failure")
@@ -1134,9 +1207,10 @@ def apply(rows: List[Dict[str, Any]], today: _dt.date,
     taken: Set[str] = set()
     numbers: Set[str] = {job_number(n) for n in calendar_numbers if job_number(n)}
     week = last_week(today)
+    hours_a_day = pva_settings.hours_per_workday() if hours is None else hours
     for r in rows:
         _clear_days(r)
-        r["raken"], r["statuses"], used = _row(r, result, index, lo, hi, week)
+        r["raken"], r["statuses"], used = _row(r, result, index, lo, hi, week, today, hours_a_day)
         taken |= used
         for m in [r] + list(r.get("mobilizations") or []) + list(r.get("punches") or []):
             n = job_number(m.get("job_number"))

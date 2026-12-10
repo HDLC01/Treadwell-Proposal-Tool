@@ -130,8 +130,12 @@ _Avoid_: Days worked, attendance
 How many people Raken time cards put on a job on an average day clocked in: the distinct people with hours on each of those days, added up, divided by the Days clocked in. Set against the planned Crew size.
 _Avoid_: Headcount, guys, crew on site
 
+**Recent crew**:
+How many people were on a job on an average day over its last 5 Days clocked in, to one decimal, once it has at least 3. The Workdays ahead on the Mobilization running today count at the Recent crew in place of that Mobilization's Crew size, because foremen often send more people (or fewer) than the calendar says. A Mobilization that starts after today keeps its own Crew size, and a Mobilization with no Crew size still adds nothing.
+_Avoid_: Actual crew, real crew
+
 **Projected total hours**:
-The labor hours a job is projected to take in all, worked out by Treadwell every morning: its Actual hours so far, plus the Workdays still ahead (from today) on its calendar bars, each up to that bar's own last day, times that bar's Crew size times the Hours a day (8 unless an admin changes it; the same number counts for Planned hours). The days ahead start today because Actual hours stop at yesterday: Raken is read each morning, so today counts once, at its plan. A Workday before today that Raken has not been read for yet counts at its plan until it is. A job past its deadline is projected at its Actual hours. All bars with one Job number, phases included, count as one job; a job with a Punch is left out of Plan vs Actual. A short note from Claude explains a job that is Behind or Over budget; it never changes the numbers.
+The labor hours a job is projected to take in all, worked out by Treadwell every morning: its Actual hours so far, plus the Workdays still ahead (from today) on its calendar bars, each up to that bar's own last day, times that bar's Crew size times the Hours a day (8 unless an admin changes it; the same number counts for Planned hours). The bar running today counts at the Recent crew instead of its Crew size once the job has 3 Days clocked in. The days ahead start today because Actual hours stop at yesterday: Raken is read each morning, so today counts once, at its plan. A Workday before today that Raken has not been read for yet counts at its plan until it is. A job past its deadline is projected at its Actual hours. All bars with one Job number, phases included, count as one job; a job with a Punch is left out of Plan vs Actual. A short note from Claude explains a job that is Behind or Over budget; it never changes the numbers.
 _Avoid_: Forecast, estimated hours
 
 **Over/under**:

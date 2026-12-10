@@ -248,6 +248,49 @@ def test_days_raken_has_not_read_yet_and_a_job_with_nothing_ahead():
         "Projected total hours = 470.4 actual + nothing left on the calendar = 470.4")
 
 
+# ── the Recent crew (#936) ────────────────────────────────────────────────────
+def recent(crew, days, calendar_crew, bar_id, ahead, hours):
+    return {"crew": crew, "days": days, "calendar_crew": calendar_crew, "bar": bar_id,
+            "workdays_ahead": ahead, "hours_ahead": hours}
+
+
+def test_the_running_bars_days_left_use_the_recent_crew_and_the_working_says_why():
+    """2.6 people on site over the last 5 days clocked in, 2 on the calendar: the running bar's
+    7 days left count at 2.6, 470.4 + 7 x 2.6 x 8 = 616, and one plain line says why."""
+    row = with_raken(projected_total_hours=616, over_under=-56,
+                     recent_crew=recent(2.6, 5, 2, "m1", 7, 145.6))
+    row["mobilizations"][0]["last_day"] = "2026-12-11"
+    lines = call("workingLines", row)
+    assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2.6 crew x 8 h = 616"
+    assert lines[2] == ("The 7 days left through Dec 11 use 2.6 people, the average on site over"
+                        " the last 5 days clocked in, not the 2 on the calendar.")
+    assert lines[3] == "Over/under = 560 budgeted - 616 projected = −56 h"
+
+
+def test_only_the_running_bar_uses_the_recent_crew_a_later_bar_keeps_its_own():
+    row = with_raken(actual_hours=152, projected_total_hours=272,
+                     recent_crew=recent(3, 3, 2, "m1", 3, 72))
+    row["mobilizations"] = [bar("m1", 7, 2, 112, 3, 48), bar("p2", 0, 2, 0, 3, 48)]
+    lines = call("workingLines", row)
+    assert lines[1] == ("Projected total hours = 152 actual + 3 days left x 3 crew x 8 h"
+                        " + 3 days left x 2 crew x 8 h = 272")
+    assert lines[2] == ("The 3 days left use 3 people, the average on site over the last 3 days"
+                        " clocked in, not the 2 on the calendar.")
+
+
+def test_one_person_on_site_reads_as_one_person():
+    row = with_raken(projected_total_hours=526.4, recent_crew=recent(1, 5, 2, "m1", 7, 56))
+    assert call("workingLines", row)[2] == (
+        "The 7 days left use 1 person, the average on site over the last 5 days clocked in, not"
+        " the 2 on the calendar.")
+
+
+def test_with_no_recent_crew_the_working_says_nothing_more():
+    lines = call("workingLines", with_raken(recent_crew=None))
+    assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582.4"
+    assert not [x for x in lines if "average on site" in x]
+
+
 def test_a_bar_with_no_crew_size_adds_nothing_and_says_so():
     row = {"key": "job:26.605", "planned_hours": 0, "statuses": ["behind"],
            "mobilizations": [bar("s", 2, None, None, 3, None)], "punches": [],
