@@ -101,7 +101,10 @@ _READ_TIMEOUT_S = 30.0
 _CENTRAL = ZoneInfo("America/Chicago")
 
 TOOL_REFUSED_MESSAGE = "That Raken tool is not one Project Analytics may use."
-METADATA_MESSAGE = "Raken's sign-in page could not be found. Try Connect Raken again later."
+METADATA_MESSAGE = "Raken's sign-in page could not be found. Try the sign-in again later."
+# The MCP is the fallback (2026-12-10): "Connect Raken" signs in to the Public API wherever the
+# server has one, so the MCP's own expiry says whose sign-in it is and names no button.
+EXPIRED_MESSAGE = "The sign-in to Raken's MCP has expired. An admin must sign in to it again."
 
 STATE_CONNECTED = raken.STATE_CONNECTED
 STATE_NOT_CONNECTED = raken.STATE_NOT_CONNECTED
@@ -121,7 +124,12 @@ class ToolRefused(raken.RakenError):
 
 
 class McpSignInExpired(raken.SignInExpired):
-    """The MCP sign-in was refused at renewal; an admin must Connect Raken again."""
+    """The MCP sign-in was refused at renewal; an admin must sign in to the MCP again."""
+
+    def __init__(self):
+        super().__init__()
+        self.message = EXPIRED_MESSAGE
+        self.args = (EXPIRED_MESSAGE,)
 
 
 # ─── config ───────────────────────────────────────────────────────────────────
@@ -215,7 +223,7 @@ def status() -> Dict[str, Any]:
     state = signin_state()
     out: Dict[str, Any] = {"configured": True, "state": state}
     if state == STATE_EXPIRED:
-        out["message"] = raken.EXPIRED_MESSAGE
+        out["message"] = EXPIRED_MESSAGE
     elif state == STATE_NOT_CONNECTED:
         out["message"] = raken.NOT_CONNECTED_MESSAGE
     else:

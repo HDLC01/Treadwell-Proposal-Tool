@@ -117,7 +117,7 @@
     const mcp = body && body.mcp && typeof body.mcp === "object" ? body.mcp : null;
     if (!mcp) return null;
     if (mcp.state === "expired") {
-      return { text: "The sign-in to Raken's MCP fallback has expired. Press " + MCP_BUTTON +
+      return { text: "The sign-in to Raken's MCP has expired. Press " + mcpButtonName(body) +
         " to sign in again.", tone: "warn" };
     }
     if (mcp.state !== "connected") return null;
@@ -156,6 +156,12 @@
     return !!body && body.configured === true && mcpConfigured(body);
   }
 
+  /** The button that signs in to the MCP: the fallback's own, or Connect Raken on a server with
+   *  no Public API client. */
+  function mcpButtonName(body) {
+    return offersMcpFallback(body) ? MCP_BUTTON : "Connect Raken";
+  }
+
   /** " The MCP fallback is signed in." (or has expired, or is not), or "" with no MCP set up. */
   function fallbackNote(body) {
     if (!mcpConfigured(body)) return "";
@@ -183,12 +189,16 @@
   /** {text, tone} for a status response: tone is "ok", "warn" or "muted". */
   function statusLine(body) {
     if (!body || typeof body !== "object") return { text: "Raken status is unavailable.", tone: "warn" };
+    // The Public API is read first, so its own state leads; the MCP fallback's follows it.
+    const msg = typeof body.message === "string" ? body.message : "";
     if (body.state === "connected" && !body.error) return publicLine(body);
+    if (body.state === "connected") {
+      return { text: "Raken is connected. " + String(body.error) + fallbackNote(body), tone: "warn" };
+    }
+    if (body.state === "expired") return { text: msg + fallbackNote(body), tone: "warn" };
+    // Not signed in to the Public API (or Raken has it off): the MCP is what is read, if anything.
     const viaMcp = mcpLine(body);
     if (viaMcp) return viaMcp;
-    const msg = typeof body.message === "string" ? body.message : "";
-    if (body.state === "connected") return { text: "Raken is connected. " + String(body.error), tone: "warn" };
-    if (body.state === "expired") return { text: msg, tone: "warn" };
     // Signed in, but Raken has not turned its Public API on for the account. Only Raken can fix
     // that, so the line says so and never suggests connecting again. The fallback is the whole of
     // raken.NOT_PROVISIONED_MESSAGE, so the page reads the same if the server sends no message.
@@ -196,7 +206,7 @@
       const line = msg || "Raken has not turned on its Public API for Treadwell's account yet. " +
         "Raken has to enable it; nothing needs to change here.";
       // With the MCP set up on the server but not signed in, its fallback reads Raken another way.
-      return { text: mcpConfigured(body) ? line + " Press " + MCP_BUTTON +
+      return { text: mcpConfigured(body) ? line + " Press " + mcpButtonName(body) +
                  " to read Raken through its MCP instead." : line,
                tone: "warn" };
     }
@@ -333,8 +343,11 @@
         env.history.replaceState(null, "", addressWithoutCallback(env.location.pathname,
           env.location.search, env.location.hash));
       } catch (e) { /* an old browser keeps the address; the code is single-use anyway */ }
+      // A cancelled or refused sign-in still asks the status, so the buttons know what they sign
+      // in to; the reason is shown after it.
       if (back.error || !back.code) {
-        say({ text: "The Raken sign-in was cancelled. Press Connect Raken to try again.", tone: "warn" });
+        await refresh();
+        say({ text: "The Raken sign-in was cancelled. Nothing was changed.", tone: "warn" });
         return box;
       }
       say({ text: "Finishing the Raken sign-in…", tone: "muted" });
@@ -346,11 +359,13 @@
         });
         if (!r.ok) {
           const body = await r.json().catch(() => null);
+          await refresh();
           say({ text: (body && typeof body.detail === "string" && body.detail) || "The Raken sign-in failed.",
                 tone: "warn" });
           return box;
         }
       } catch (e) {
+        await refresh();
         say({ text: "Couldn't reach the server.", tone: "warn" });
         return box;
       }

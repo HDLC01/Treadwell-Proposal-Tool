@@ -683,12 +683,12 @@ def read_and_keep(first: _dt.date, last: _dt.date, full_read: bool = False) -> b
                                                                  source, full_read)
         days = days_from_cards(cards, first, last)
         resolved = name_unlisted(projects, days, source, stop_at, kept.get("resolved") or [])
-    except raken.SignInExpired:
+    except raken.SignInExpired as exc:
         # raken.py has marked the stored sign-in expired; the page reads that from the file. The
         # failure is recorded all the same, so the next press waits out the cooldown (#928), but
         # apply() never shows it: it would outlive a new Connect Raken. The last numbers stay.
         # What the Public API answered is kept, so connection() knows which sign-in is in use.
-        _fail(store, STATE_EXPIRED, raken.EXPIRED_MESSAGE)
+        _fail(store, STATE_EXPIRED, exc.message)     # whose sign-in: the Public API's or the MCP's
         log.warning("raken actuals: refresh stopped, the sign-in has expired")
         return False
     except raken.NotProvisioned:
@@ -836,11 +836,13 @@ def connection() -> Tuple[str, Optional[str]]:
     public = raken.signin_state() if raken.is_configured() else None
     mcp = raken_mcp.signin_state() if raken_mcp.is_configured() else None
     if mcp == STATE_EXPIRED and public == STATE_CONNECTED and load().get("public_api_off"):
-        return STATE_EXPIRED, raken.EXPIRED_MESSAGE
+        return STATE_EXPIRED, raken_mcp.EXPIRED_MESSAGE
     if STATE_CONNECTED in (public, mcp):
         return STATE_CONNECTED, None
-    if STATE_EXPIRED in (public, mcp):
+    if public == STATE_EXPIRED:
         return STATE_EXPIRED, raken.EXPIRED_MESSAGE
+    if mcp == STATE_EXPIRED:
+        return STATE_EXPIRED, raken_mcp.EXPIRED_MESSAGE
     if public is None and mcp is None:
         return STATE_NOT_CONNECTED, raken.NOT_SET_UP_MESSAGE
     return STATE_NOT_CONNECTED, raken.NOT_CONNECTED_MESSAGE

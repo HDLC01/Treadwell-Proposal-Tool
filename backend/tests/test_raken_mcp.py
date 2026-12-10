@@ -537,7 +537,7 @@ def test_a_refused_refresh_token_means_an_admin_must_connect_again(client, mcp):
         raken_mcp.call_tool("list_projects", {})
     m = status(client)["mcp"]
     assert m["state"] == "expired"
-    assert m["message"] == "Raken sign-in has expired. An admin must Connect Raken again."
+    assert m["message"] == "The sign-in to Raken's MCP has expired. An admin must sign in to it again."
     asked = len(mcp.token_forms)
     raken_mcp.reset_for_tests()          # a restart: still expired, and Raken is not asked again
     with pytest.raises(raken.SignInExpired):
@@ -841,7 +841,7 @@ def test_an_expired_mcp_sign_in_says_an_admin_must_connect_again(client, google,
     refresh(client)
     body = client.get(URL).json()
     assert body["raken"]["state"] == "expired"
-    assert body["raken"]["message"] == "Raken sign-in has expired. An admin must Connect Raken again."
+    assert body["raken"]["message"] == raken_mcp.EXPIRED_MESSAGE
 
 
 @pytest.mark.parametrize("raken_number, linked", [
@@ -1013,7 +1013,7 @@ def test_an_expired_mcp_sign_in_is_shown_when_the_public_api_is_not_turned_on(
     later_refresh(client, 30)
     body = client.get(URL).json()
     assert body["raken"]["state"] == "expired"
-    assert body["raken"]["message"] == raken.EXPIRED_MESSAGE
+    assert body["raken"]["message"] == raken_mcp.EXPIRED_MESSAGE
     assert connect(client, mcp).status_code == 200
     assert client.get(URL).json()["raken"]["state"] == "connected"
 
@@ -1028,7 +1028,7 @@ def test_an_mcp_sign_in_that_expires_before_the_first_read_is_shown_too(
     refresh(client)
     body = client.get(URL).json()
     assert body["raken"]["state"] == "expired"
-    assert body["raken"]["message"] == raken.EXPIRED_MESSAGE
+    assert body["raken"]["message"] == raken_mcp.EXPIRED_MESSAGE
 
 
 def test_once_raken_turns_the_public_api_on_it_is_read_though_the_mcp_sign_in_expired(
@@ -1045,7 +1045,7 @@ def test_once_raken_turns_the_public_api_on_it_is_read_though_the_mcp_sign_in_ex
     refresh(client)
     body = later_refresh(client, 30)
     assert body["raken"]["state"] == "expired"
-    assert body["raken"]["message"] == raken.EXPIRED_MESSAGE
+    assert body["raken"]["message"] == raken_mcp.EXPIRED_MESSAGE
     assert public.data_calls == ["/api/projects", "/api/projects"], "asked once per refresh"
     public.refuse = None                 # Raken turns the Public API on
     public.projects = [project("r-1", "26.501", "Example Clinic")]
@@ -1239,3 +1239,12 @@ def test_through_the_mcp_a_wrapped_answer_names_the_project_and_an_empty_one_is_
     later_refresh(client, 24 * 60)
     assert [a["projectUuid"] for n, a in mcp.tool_calls if n == "get_project"] == [U1, U2, U2], \
         "the empty answer is not kept as named"
+
+
+def test_no_message_from_an_mcp_sign_in_names_a_button():
+    """"Connect Raken" signs in to the Public API wherever the server has one (2026-12-10), so a
+    message the MCP's sign-in can raise never tells the admin to press it."""
+    for m in (raken_mcp.EXPIRED_MESSAGE, raken_mcp.METADATA_MESSAGE, raken.BAD_STATE_MESSAGE,
+              raken.CODE_REFUSED_MESSAGE, raken_mcp.McpSignInExpired().message):
+        assert "Connect Raken" not in m, m
+    assert raken_mcp.McpSignInExpired().message == raken_mcp.EXPIRED_MESSAGE
