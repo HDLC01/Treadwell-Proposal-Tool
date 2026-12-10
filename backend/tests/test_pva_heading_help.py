@@ -189,7 +189,7 @@ EXPECTED = {
                  " tell whether the job is Behind.",
     },
     "days_clocked": {
-        "from": "From Raken time cards, read each morning at 8 AM Central and whenever someone"
+        "from": "From Raken time cards, read each morning at 7:30 AM Central and whenever someone"
                 " presses Refresh now.",
         "tells": "How many of the Workdays booked so far had anyone clocked in; fewer than"
                  " booked means the job is Behind. \"2 of 3\" means 2 days clocked in of the 3"

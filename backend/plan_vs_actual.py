@@ -5,7 +5,7 @@ calendar beside what Raken recorded for it. This module builds the PLAN side; ba
 sets the last "Refresh now" read of Raken beside every row (#782): each row's "raken" and
 "statuses", the response's "raken" block (state, one plain message, the "as of" time in Central)
 and "raken_only". A GET never calls Raken; refresh() does, one at a time, on "Refresh now" and by
-itself at 8:00 AM Central (backend/pva_refresh_worker.py, #784), and after every good run it keeps
+itself at 7:30 AM Central (backend/pva_refresh_worker.py, #784), and after every good run it keeps
 one snapshot of each listed row's figures (backend/pva_snapshots.py). The words are
 GLOSSARY.md's: Project, Mobilization, Punch, Job number, Crew size, Foreman, Workday, Planned
 hours, Deadline.

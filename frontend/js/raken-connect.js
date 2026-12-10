@@ -262,6 +262,10 @@
   }
 
   const SPOKEN = { on: "connected", off: "connection lost", "": "not connected" };   // null: not known yet
+  /** What a connected (green) button reads instead of its action (Hanz, 2026-12-11). The check
+   *  before it is drawn by the page's stylesheet on .btn.raken-on (icons.js's "check" path), never
+   *  typed: this file sets labels with textContent only. */
+  const CONNECTED_NAME = { "Connect Raken": "Raken Connected", "Connect the MCP fallback": "MCP fallback connected" };
 
   /** The status line with "Raken calls today: N of B" after it (#928), when the server sent both
    *  numbers; the line as it was otherwise. */
@@ -306,13 +310,16 @@
       line.textContent = s ? s.text : "";
       line.className = "raken-status raken-" + (s && s.tone === "warn" ? "warn" : "muted");
     };
-    /** A connect button's colour, tooltip and spoken name. */
-    const paint = (button, look, tip) => {
+    /** A connect button's colour, label, tooltip and spoken name. `action` is what it reads when
+     *  it is not connected; connected, it reads "Raken Connected" and the like, after a check. */
+    const paint = (button, look, tip, action) => {
       button.className = "btn" + (look ? " raken-" + look : "");
       button.title = tip || "";
-      button.setAttribute("aria-label", button.textContent + (look === null ? "" : ", " + SPOKEN[look]));
+      const on = look === "on" && CONNECTED_NAME[action];
+      button.textContent = on || action;
+      button.setAttribute("aria-label", on || (action + (look === null ? "" : ", " + SPOKEN[look])));
     };
-    paint(btn, null, "");   // white, claiming no state until the status answers
+    paint(btn, null, "", "Connect Raken");   // white, claiming no state until the status answers
 
     let mcpBtn = null;
     let disconnectBtn = null;
@@ -328,7 +335,7 @@
         // A status that cannot be read leaves every button as it was: the state is only unknown.
         if (!r.ok) return;
         last = body;
-        paint(btn, mainLook(body), mainTip(body));
+        paint(btn, mainLook(body), mainTip(body), "Connect Raken");
         if (offersMcpFallback(body) && !mcpBtn) {
           mcpBtn = doc.createElement("button");
           mcpBtn.type = "button";
@@ -340,7 +347,7 @@
           box.removeChild(mcpBtn);
           mcpBtn = null;
         }
-        if (mcpBtn) paint(mcpBtn, mcpLook(body), mcpTip(body));
+        if (mcpBtn) paint(mcpBtn, mcpLook(body), mcpTip(body), MCP_BUTTON);
         if (holdsPublicSignIn(body) && !disconnectBtn) {
           disconnectBtn = doc.createElement("button");
           disconnectBtn.type = "button";

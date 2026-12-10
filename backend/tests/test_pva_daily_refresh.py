@@ -1,4 +1,4 @@
-"""Plan vs Actual, the daily refresh (#784): every morning at 8:00 AM Central the same step as
+"""Plan vs Actual, the daily refresh (#784): every morning at 7:30 AM Central the same step as
 "Refresh now" runs by itself, and every good run keeps one snapshot of each Project's figures.
 
 Built like the 6 AM digest (backend/digest_worker.py): a daemon thread started from a startup hook,
@@ -8,7 +8,7 @@ Central, so nothing here reads it), and the run itself through pva_refresh_worke
 HTTP API with test_raken_actuals' fake Google calendar and fake Raken, and conftest's fake Supabase
 client for the snapshots. The claims that cost something when they are wrong:
 
-  * 8:00 AM is Central's, across both DST changes; a container restarted after 8:00 still runs that
+  * 7:30 AM is Central's, across both DST changes; a container restarted after 7:30 still runs that
     day, and never twice in one day.
   * The run is "Refresh now"'s own step; a run already going is waited for, never doubled.
   * A persistent 429 or a used-up daily quota stops the run and keeps the last numbers, with their
@@ -50,10 +50,11 @@ def _isolate_state(tmp_path, monkeypatch):
 
 
 # ── when it runs ──────────────────────────────────────────────────────────────
-def test_it_waits_for_eight_in_the_morning_central():
-    # November is CST (UTC-6): 13:59 UTC is 7:59 AM, 14:00 UTC is 8:00 AM.
-    assert worker.should_run({}, at(2026, 11, 18, 13, 59)) is False
-    assert worker.should_run({}, at(2026, 11, 18, 14, 0)) is True
+def test_it_waits_for_half_past_seven_in_the_morning_central():
+    # November is CST (UTC-6): 13:29 UTC is 7:29 AM, 13:30 UTC is 7:30 AM (Hanz, 2026-12-11).
+    assert worker.should_run({}, at(2026, 11, 18, 13, 29)) is False
+    assert worker.should_run({}, at(2026, 11, 18, 13, 30)) is True
+    assert worker.should_run({}, at(2026, 11, 18, 7, 45)) is False   # 1:45 AM: not 7:xx UTC
 
 
 def test_a_day_already_run_does_not_run_again_and_the_next_day_does():
@@ -64,22 +65,22 @@ def test_a_day_already_run_does_not_run_again_and_the_next_day_does():
 
 def test_the_day_is_centrals_not_utcs():
     """03:00 UTC on the 19th is 9 PM on the 18th in Central: the 18th's stamp still holds, and the
-    19th's run waits for 8:00 AM Central, not midnight UTC."""
+    19th's run waits for 7:30 AM Central, not midnight UTC."""
     late = at(2026, 11, 19, 3)
     assert worker.biz_now(late).date().isoformat() == "2026-11-18"
     assert worker.should_run({"last_run": "2026-11-18"}, late) is False
-    assert worker.should_run({"last_run": "2026-11-18"}, at(2026, 11, 19, 13, 30)) is False  # 7:30 AM
+    assert worker.should_run({"last_run": "2026-11-18"}, at(2026, 11, 19, 13, 29)) is False  # 7:29 AM
 
 
 @pytest.mark.parametrize("before, after", [
-    # Summer (CDT, UTC-5): 8:00 AM is 13:00 UTC.
-    (at(2026, 7, 15, 12, 59), at(2026, 7, 15, 13, 0)),
-    # The morning clocks spring forward (Sun 2026-03-08, 2 AM -> 3 AM): 8:00 AM is CDT, 13:00 UTC.
-    (at(2026, 3, 8, 12, 59), at(2026, 3, 8, 13, 0)),
-    # The morning clocks fall back (Sun 2026-11-01, 2 AM -> 1 AM): 8:00 AM is CST, 14:00 UTC.
-    (at(2026, 11, 1, 13, 59), at(2026, 11, 1, 14, 0)),
+    # Summer (CDT, UTC-5): 7:30 AM is 12:30 UTC.
+    (at(2026, 7, 15, 12, 29), at(2026, 7, 15, 12, 30)),
+    # The morning clocks spring forward (Sun 2026-03-08, 2 AM -> 3 AM): 7:30 AM is CDT, 12:30 UTC.
+    (at(2026, 3, 8, 12, 29), at(2026, 3, 8, 12, 30)),
+    # The morning clocks fall back (Sun 2026-11-01, 2 AM -> 1 AM): 7:30 AM is CST, 13:30 UTC.
+    (at(2026, 11, 1, 13, 29), at(2026, 11, 1, 13, 30)),
 ])
-def test_eight_in_the_morning_is_centrals_across_daylight_saving(before, after):
+def test_half_past_seven_in_the_morning_is_centrals_across_daylight_saving(before, after):
     assert worker.should_run({}, before) is False
     assert worker.should_run({}, after) is True
 
@@ -106,7 +107,7 @@ def test_a_container_restarted_after_eight_runs_that_day_once(client, google, fa
     worker._tick(at(2026, 11, 18, 17, 0))
     assert fake.project_calls == 1, "it ran twice in one day"
     raken_clock(monkeypatch, at(2026, 11, 19, 14, 1))
-    worker._tick(at(2026, 11, 19, 14, 0))               # 8:00 AM Central the next day
+    worker._tick(at(2026, 11, 19, 14, 0))               # 7:30 AM Central the next day
     assert fake.project_calls == 2, "the next morning did not run"
 
 
@@ -274,7 +275,7 @@ def test_a_persistent_429_or_the_daily_quota_stops_the_run_and_keeps_the_last_nu
     refresh(client)                                     # Wednesday 9:05 AM Central, a good read
     limited(fake, monkeypatch, body)
     raken_clock(monkeypatch, at(2026, 11, 19, 14, 1))
-    worker._tick(at(2026, 11, 19, 14, 0))               # Thursday's 8:00 AM run
+    worker._tick(at(2026, 11, 19, 14, 0))               # Thursday's 7:30 AM run
     assert worker.load_state()["last_run"] == "2026-11-19", "the day is stamped: no retry storm"
     shown = get(client)
     assert shown["raken"]["state"] == "connected" and shown["raken"]["stale"] is True
@@ -307,7 +308,7 @@ def test_raken_unreachable_on_the_daily_run_keeps_the_last_numbers_and_never_500
 ], ids=["just-before", "the-day-before"])
 def test_a_failed_refresh_never_holds_back_the_daily_run(client, google, fake, monkeypatch,
                                                          failed_at):
-    """A failed "Refresh now" holds the next press for the cooldown (#928), never the 8:00 AM run."""
+    """A failed "Refresh now" holds the next press for the cooldown (#928), never the 7:30 AM run."""
     google.events = [JOB]
     linked(fake)
     fake.down = True
@@ -316,7 +317,7 @@ def test_a_failed_refresh_never_holds_back_the_daily_run(client, google, fake, m
     fake.down = False
     raken_clock(monkeypatch, at(2026, 11, 18, 14, 0))
     worker._tick(at(2026, 11, 18, 14, 0))
-    assert fake.project_calls == 1, "the 8:00 AM run was held back by the failure"
+    assert fake.project_calls == 1, "the 7:30 AM run was held back by the failure"
     assert by_key(get(client))["job:26.501"]["raken"]["actual_hours"] == 16
 
 
