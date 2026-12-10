@@ -7,6 +7,7 @@ Two checks:
     harness test_bd_core_js uses), which must agree on every field. That is what catches a
     rounding difference: JavaScript's Math.round sends halves towards +infinity (-14.5 -> -14).
 """
+import datetime as _dt
 import json
 import random
 
@@ -25,8 +26,52 @@ def test_pace_matches_the_shared_table(cid, args, expected):
     assert got["year"] == int(args[2][:4]) and got["as_of"] == args[2]
     for key, value in expected.items():
         assert got[key] == value, "%s: %s is %r, expected %r" % (cid, key, got[key], value)
-    assert set(got) == {"year", "as_of", "required_to_date", "completed", "target_total", "pct",
-                        "delta", "label"}
+    assert set(got) == {"year", "as_of", "start", "annual_target", "required_to_date", "completed",
+                        "target_total", "pct", "delta", "label"}
+
+
+def test_the_worked_example_from_the_ticket():
+    """#941: yearly 1,492, counts from Mon Dec 7, 2026, read on Dec 10: the goal is 102 (102.2 exact,
+    shown whole, half up), 16.4 is due, and the touches before Dec 7 are not counted."""
+    contacts = [contact(i, 4) for i in range(1, 374)]
+    ints = [act(1, "call", "2026-12-04", "answered"), act(2, "meeting", "2026-12-06T23:59:00-06:00"),
+            act(3, "call", "2026-12-07", "answered"), act(4, "meeting", "2026-12-10")]
+    got = pace.pace(contacts, ints, "2026-12-10", "2026-12-07")
+    assert (got["start"], got["annual_target"], got["target_total"]) == ("2026-12-07", 1492, 102)
+    assert got["required_to_date"] == 16.4 and got["completed"] == 2
+
+
+@pytest.mark.parametrize("stored, today, want", [
+    (None, "2026-12-10", "2026-01-01"),                    # no date: January 1
+    ("", "2026-12-10", "2026-01-01"),
+    ("2026-12-07", "2026-12-10", "2026-12-07"),            # this year: kept
+    ("2026-12-07", "2026-12-07", "2026-12-07"),
+    ("2026-12-20", "2026-12-10", "2026-12-20"),            # later than today: kept (nothing due yet)
+    ("2025-12-07", "2026-12-10", "2026-01-01"),            # an earlier year: January 1
+    ("2026-12-07", "2027-01-01", "2027-01-01"),            # the year turned
+    ("2027-03-08", "2027-03-10", "2027-03-08"),
+    ("2027-03-08", "2026-12-10", "2026-01-01"),            # a later year than today's: not yet
+    ("garbage", "2026-12-10", "2026-01-01"),
+    ("2026-02-30", "2026-12-10", "2026-01-01"),            # not a real date
+    (_dt.date(2026, 12, 7), "2026-12-10", "2026-12-07"),   # a database date
+])
+def test_effective_start(stored, today, want):
+    assert pace.effective_start(stored, today).isoformat() == want
+
+
+def test_a_start_after_today_owes_nothing():
+    got = pace.pace_from_totals(1492, 7, "2026-12-10", "2026-12-20")
+    assert (got["required_to_date"], got["completed"], got["pct"], got["delta"]) == (0.0, 0, 0, 0)
+    assert got["target_total"] == 49 and got["start"] == "2026-12-20"
+
+
+def test_a_prorated_goal_is_whole_and_due_never_passes_it():
+    # Dec 7 to Dec 31 over 365: 102.19; on Dec 31 the exact due is 102.19, shown 102.2, held at 102.
+    got = pace.pace_from_totals(1492, 0, "2026-12-31", "2026-12-07")
+    assert got["target_total"] == 102 and got["required_to_date"] == 102.0
+    # 1,000 x 25 / 365 = 68.49 -> goal 68; the due figure 68.5 is held at 68.
+    got = pace.pace_from_totals(1000, 0, "2026-12-31", "2026-12-07")
+    assert got["target_total"] == 68 and got["required_to_date"] == 68.0 and got["delta"] == -68
 
 
 def test_weekly_progress_matches_the_shared_table():
@@ -119,7 +164,13 @@ def _random_cases(n=300, seed=20261104):
                                                  rnd.randint(0, 23), rnd.randint(0, 59),
                                                  rnd.choice(["-06:00", "-05:00", "Z"]))
             ints.append(act(rnd.randint(1, 70), kind, d, outcome))
-        cases.append({"id": "rand:%d" % k, "fn": "pace", "args": [contacts, ints, today]})
+        # #941: a start of every kind (none, last year, this year, later than today, next year, junk)
+        start = rnd.choice([None, None, "%d-%02d-%02d" % (year - 1, rnd.randint(1, 12), rnd.randint(1, 28)),
+                            "%d-%02d-%02d" % (year, rnd.randint(1, 12), rnd.randint(1, 28)),
+                            "%d-%02d-%02d" % (year, rnd.randint(1, 12), rnd.randint(1, 28)),
+                            "%d-12-07" % year, "%d-01-01" % year, "%d-02-29" % year,
+                            "%d-%02d-%02d" % (year + 1, rnd.randint(1, 12), rnd.randint(1, 28)), "soon", ""])
+        cases.append({"id": "rand:%d" % k, "fn": "pace", "args": [contacts, ints, today, start]})
     # Exact halves on delta: target 10 on day 1 gives required 0.0; build ties around .5 too.
     for k, (target, completed, day) in enumerate([(151, 61, "2026-07-02"), (73, 7, "2026-02-06"),
                                                   (365, 0, "2026-01-02"), (1, 0, "2026-07-02")]):
