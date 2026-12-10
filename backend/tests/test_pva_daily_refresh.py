@@ -120,7 +120,7 @@ def test_a_day_stamp_that_cannot_be_saved_still_holds_in_process(monkeypatch):
     monkeypatch.setattr(worker.atomic_json, "write_json", full)
     ran = []
     monkeypatch.setattr(plan_vs_actual, "refresh_for_daily_run",
-                        lambda: ran.append(1) or {"ok": True, "projects": [], "raken": {}})
+                        lambda **_k: ran.append(1) or {"ok": True, "projects": [], "raken": {}})
     worker._tick(at(2026, 11, 18, 14, 0))
     worker._tick(at(2026, 11, 18, 14, 5))
     assert ran == [1], "the daily run ran twice in one day because the stamp could not be saved"
@@ -131,7 +131,7 @@ def test_the_run_is_the_refresh_now_step(monkeypatch):
     monkeypatch.setattr(plan_vs_actual, "refresh",
                         lambda: pytest.fail("the daily run must wait its turn, not answer at once"))
     monkeypatch.setattr(plan_vs_actual, "refresh_for_daily_run",
-                        lambda: seen.append(1) or {"ok": True, "projects": [], "raken": {}})
+                        lambda **_k: seen.append(1) or {"ok": True, "projects": [], "raken": {}})
     worker.run_once(at(2026, 11, 18, 11))
     assert seen == [1], "the daily run must call the same step, waiting its turn"
 
@@ -178,6 +178,75 @@ def test_a_refresh_now_pressed_during_the_daily_run_answers_at_once_and_raken_is
     assert pressed["raken"]["refreshing"] is True, "the page polls until the daily run is done"
     assert get(client)["raken"]["refreshing"] is False
     assert fake.project_calls == 1
+
+
+def test_the_sunday_morning_run_is_a_full_read_and_no_other_run_is(
+        client, google, fake, monkeypatch):
+    """#929: the other mornings, and every "Refresh now" (Sunday's too), ask Raken only for the
+    time cards changed since the last read; Sunday's 8 AM run reads every date again."""
+    google.events = [JOB]
+    linked(fake)
+    refresh(client)                                     # Wednesday, the first read: a full one
+
+    def asked(run):
+        n = len(fake.card_params)
+        run()
+        new = fake.card_params[n:]
+        assert new, "Raken was not read"
+        if all("fromDate" in q for q in new):
+            return "full"
+        return "changed" if all("fromDate" not in q for q in new) else "mixed"
+
+    raken_clock(monkeypatch, at(2026, 11, 21, 14, 1))
+    assert asked(lambda: worker.run_once(at(2026, 11, 21, 14, 0))) == "changed", "Saturday 8 AM"
+    raken_clock(monkeypatch, at(2026, 11, 22, 14, 1))
+    assert asked(lambda: worker.run_once(at(2026, 11, 22, 14, 0))) == "full", "Sunday 8 AM"
+    raken_clock(monkeypatch, at(2026, 11, 22, 16, 0))
+    assert asked(lambda: refresh(client)) == "changed", "a Sunday press"
+
+
+def kind_of_read(fake, run):
+    """"full", "changed" or "none": which read `run` made of Raken's time cards."""
+    n = len(fake.card_params)
+    run()
+    new = fake.card_params[n:]
+    if not new:
+        return "none"
+    if all("fromDate" in q for q in new):
+        return "full"
+    return "changed" if all("fromDate" not in q for q in new) else "mixed"
+
+
+def test_a_good_press_just_before_the_sunday_run_never_skips_its_full_read(
+        client, google, fake, monkeypatch):
+    """#929: a good read holds the 8 AM run for the cooldown, but Sunday's is the week's full read,
+    and a changed read five minutes before it is no stand-in for one."""
+    google.events = [JOB]
+    linked(fake)
+    refresh(client)                                     # Wednesday, the first read: a full one
+    raken_clock(monkeypatch, at(2026, 11, 22, 13, 55))  # Sunday 7:55 AM Central
+    assert kind_of_read(fake, lambda: refresh(client)) == "changed"
+    raken_clock(monkeypatch, at(2026, 11, 22, 14, 0))
+    assert kind_of_read(fake, lambda: worker.run_once(at(2026, 11, 22, 14, 0))) == "full"
+
+
+def test_a_sunday_full_read_that_fails_is_made_up_by_the_next_mornings_run(
+        client, google, fake, monkeypatch):
+    """#929: a failed Sunday read must not leave the changed reads unhealed for another week: once
+    the last full read is a week old, the next read is full, Monday's 8 AM run included."""
+    google.events = [JOB]
+    linked(fake)
+    raken_clock(monkeypatch, at(2026, 11, 15, 14, 0))   # last Sunday's run: a full read
+    assert kind_of_read(fake, lambda: worker.run_once(at(2026, 11, 15, 14, 0))) == "full"
+    raken_clock(monkeypatch, at(2026, 11, 21, 14, 0))
+    assert kind_of_read(fake, lambda: worker.run_once(at(2026, 11, 21, 14, 0))) == "changed"
+    fake.down = True                                    # this Sunday's run fails
+    raken_clock(monkeypatch, at(2026, 11, 22, 14, 0))
+    worker.run_once(at(2026, 11, 22, 14, 0))
+    fake.down = False
+    raken_clock(monkeypatch, at(2026, 11, 23, 14, 0))   # Monday 8 AM
+    assert kind_of_read(fake, lambda: worker.run_once(at(2026, 11, 23, 14, 0))) == "full"
+    assert by_key(get(client))["job:26.501"]["raken"]["actual_hours"] == 16
 
 
 # ── outages ───────────────────────────────────────────────────────────────────
@@ -230,6 +299,25 @@ def test_raken_unreachable_on_the_daily_run_keeps_the_last_numbers_and_never_500
     assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 16
     r = client.get("/api/project-analytics")
     assert r.status_code == 200 and r.json()["raken"]["as_of"] == "2026-11-18T09:05:00-06:00"
+
+
+@pytest.mark.parametrize("failed_at", [
+    at(2026, 11, 18, 13, 55),                           # 7:55 AM Central, five minutes before
+    at(2026, 11, 17, 20, 0),                            # the afternoon before
+], ids=["just-before", "the-day-before"])
+def test_a_failed_refresh_never_holds_back_the_daily_run(client, google, fake, monkeypatch,
+                                                         failed_at):
+    """A failed "Refresh now" holds the next press for the cooldown (#928), never the 8:00 AM run."""
+    google.events = [JOB]
+    linked(fake)
+    fake.down = True
+    raken_clock(monkeypatch, failed_at)
+    assert refresh(client)["raken"]["state"] == "unreachable"
+    fake.down = False
+    raken_clock(monkeypatch, at(2026, 11, 18, 14, 0))
+    worker._tick(at(2026, 11, 18, 14, 0))
+    assert fake.project_calls == 1, "the 8:00 AM run was held back by the failure"
+    assert by_key(get(client))["job:26.501"]["raken"]["actual_hours"] == 16
 
 
 def test_a_google_failure_on_the_daily_run_keeps_the_last_numbers(client, google, fake, monkeypatch):
@@ -321,10 +409,11 @@ def test_a_run_that_did_not_read_raken_keeps_no_snapshot(client, google, fake, s
     refresh(client)
     assert rows(snaps) == [], "a failed read kept a snapshot"
     fake.down = False
+    raken_clock(monkeypatch, at(2026, 11, 18, 15, 16))  # past the failed read's cooldown (#928)
     refresh(client)
     kept = [dict(r) for r in rows(snaps)]
     assert len(kept) == 1
-    raken_clock(monkeypatch, at(2026, 11, 18, 15, 6))   # a minute later, inside the cooldown
+    raken_clock(monkeypatch, at(2026, 11, 18, 15, 17))  # a minute later, inside the cooldown
     snaps.store["pva_snapshots"] = []
     refresh(client)
     assert rows(snaps) == [], "a press inside the cooldown wrote again"

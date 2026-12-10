@@ -42,7 +42,7 @@ import raken_actuals
 import raken_mcp
 import supabase_client
 from test_plan_vs_actual import CAL_ID, TODAY, FakeDrafts, FakeGoogle, mob
-from test_raken_actuals import FakeRaken, card, project
+from test_raken_actuals import FakeRaken, card, project, time_card_hits
 
 KEY = Fernet.generate_key().decode()
 REDIRECT = "https://tool.example.test/api/raken/callback"
@@ -71,6 +71,7 @@ class FakeMcp:
         self.tool_calls = []            # (tool name, arguments) of every tools/call
         self.projects = []
         self.cards = []
+        self.deleted = []               # cards deleted in Raken: only deletedFrom/deletedTo has them
         self.page_size = 100
         self.sse = False                # answer tools/call as an SSE stream
         self.http_429 = 0               # answer this many tools/call with HTTP 429
@@ -261,11 +262,10 @@ class FakeMcp:
         if name == "list_projects":
             return self._answer(msg["id"], self._page(self.projects, args))
         if name == "list_time_cards":
-            a, b = args["fromDate"], args["toDate"]
-            if (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days > 31 or a > b:
+            hits = time_card_hits(self.cards, self.deleted, args)
+            if hits is None:
                 return self._answer(msg["id"], {"isError": True, "content": [
                     {"type": "text", "text": "made-up range refusal"}]})
-            hits = [c for c in self.cards if a <= c["date"] <= b]
             return self._answer(msg["id"], self._page(hits, args))
         return self._answer(msg["id"], {"isError": True,
                                         "content": [{"type": "text", "text": "made-up: done"}]})
@@ -285,7 +285,9 @@ class FakeMcp:
     def card_windows(self):
         out = []
         for name, args in self.tool_calls:
-            if name == "list_time_cards" and (args["fromDate"], args["toDate"]) not in out:
+            if name != "list_time_cards" or "fromDate" not in args:
+                continue
+            if (args["fromDate"], args["toDate"]) not in out:
                 out.append((args["fromDate"], args["toDate"]))
         return out
 
@@ -535,7 +537,7 @@ def test_a_refused_refresh_token_means_an_admin_must_connect_again(client, mcp):
         raken_mcp.call_tool("list_projects", {})
     m = status(client)["mcp"]
     assert m["state"] == "expired"
-    assert m["message"] == "Raken sign-in has expired. An admin must Connect Raken again."
+    assert m["message"] == "The sign-in to Raken's MCP has expired. An admin must sign in to it again."
     asked = len(mcp.token_forms)
     raken_mcp.reset_for_tests()          # a restart: still expired, and Raken is not asked again
     with pytest.raises(raken.SignInExpired):
@@ -616,6 +618,53 @@ def test_a_used_up_daily_allowance_says_try_again_tomorrow(client, mcp, how):
     with pytest.raises(raken.RakenError) as e:
         raken_mcp.call_tool("list_projects", {})
     assert e.value.message == raken.QUOTA_MESSAGE
+    assert len(other_calls(mcp)) == 1
+
+
+# ── the day's call count and budget (#928) ────────────────────────────────────
+BUDGET_LINE = "Raken calls for today are used up. Project Analytics reads Raken again tomorrow."
+
+
+def test_every_tool_call_adds_to_the_days_raken_count(client, mcp, monkeypatch):
+    monkeypatch.setattr(raken, "utc_today", lambda: "2026-12-09")
+    connect(client, mcp)                                # its get_user_info is one tools/call
+    raken_mcp.call_tool("list_projects", {})
+    raken_mcp.call_tool("list_projects", {})
+    s = status(client)
+    assert (s["calls_today"], s["call_budget"]) == (3, 3000), "initialize and tokens do not count"
+    raken_mcp.reset_for_tests()
+    raken.reset_for_tests()                             # a restart keeps the day's count
+    assert status(client)["calls_today"] == 3
+
+
+def test_at_the_budget_no_tool_call_is_sent(client, mcp, monkeypatch):
+    monkeypatch.setattr(raken, "utc_today", lambda: "2026-12-09")
+    monkeypatch.setenv("RAKEN_DAILY_CALL_BUDGET", "2")
+    connect(client, mcp)
+    raken_mcp.call_tool("list_projects", {})
+    sent = list(mcp.requests)
+    with pytest.raises(raken.RakenError) as e:
+        raken_mcp.call_tool("list_projects", {})
+    assert e.value.message == BUDGET_LINE and e.value.status == 429
+    assert mcp.requests == sent, "nothing was sent past the budget"
+
+
+@pytest.mark.parametrize("how", ["http", "tool"])
+def test_a_used_up_daily_allowance_spends_the_whole_day(client, mcp, monkeypatch, how):
+    monkeypatch.setattr(raken, "utc_today", lambda: "2026-12-09")
+    connect(client, mcp)
+    text = "Made-up: your daily allowance of tool calls is used up; it resets at 00:00 UTC"
+    if how == "http":
+        mcp.http_429, mcp.http_429_text = 1, text
+    else:
+        mcp.tool_error = text
+    with pytest.raises(raken.RakenError):
+        raken_mcp.call_tool("list_projects", {})
+    assert status(client)["calls_today"] == 3000
+    mcp.tool_error = None
+    with pytest.raises(raken.RakenError) as e:
+        raken_mcp.call_tool("list_projects", {})
+    assert e.value.message == BUDGET_LINE
     assert len(other_calls(mcp)) == 1
 
 
@@ -723,6 +772,56 @@ def test_a_rate_limit_mid_read_keeps_the_last_good_numbers_and_says_so(client, g
     assert body["raken"]["message"] == raken.RATE_LIMITED_MESSAGE
 
 
+def test_a_later_refresh_asks_the_mcp_for_changed_and_deleted_cards_with_the_same_arguments(
+        client, google, mcp):
+    """#929: after a full read, the MCP's list_time_cards is asked what the Public API would be:
+    changedSince/changedUntil, then deletedFrom/deletedTo, no fromDate/toDate."""
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    gone = card("r-1", "2026-11-17", "w-2", 8)
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8), gone]
+    connect(client, mcp)
+    assert by_key(refresh(client))["job:26.501"]["raken"]["actual_hours"] == 16
+    mcp.cards.remove(gone)
+    gone["deletedAt"] = None
+    mcp.deleted.append(gone)
+    mcp.cards.append(card("r-1", "2026-11-17", "w-1", 6))
+    n = len(mcp.tool_calls)
+    body = later_refresh(client, 60)
+    asked = [{k: v for k, v in a.items() if k not in ("limit", "offset")}
+             for name, a in mcp.tool_calls[n:] if name == "list_time_cards"]
+    window = ("2026-11-18T05:50:00Z", "2026-11-18T16:05:00Z")
+    assert asked == [dict(zip(("changedSince", "changedUntil"), window)),
+                     dict(zip(("deletedFrom", "deletedTo"), window))]
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 14
+    assert body["raken"]["source"] == "mcp"
+
+
+def time_card_args(mcp, start):
+    return [{k: v for k, v in a.items() if k not in ("limit", "offset")}
+            for name, a in mcp.tool_calls[start:] if name == "list_time_cards"]
+
+
+def test_after_connecting_the_mcp_again_the_next_read_is_full(client, google, mcp):
+    """#929: the kept cards came from the last MCP sign-in, which may have been another Raken
+    account; the read after a new one starts again with every date."""
+    google.events = [JOB]
+    mcp.projects = [project("r-1", "26.501", "Example Clinic")]
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    connect(client, mcp)
+    refresh(client)
+    n = len(mcp.tool_calls)
+    later_refresh(client, 60)
+    assert time_card_args(mcp, n) and all("fromDate" not in a for a in time_card_args(mcp, n))
+    assert raken_mcp.signin_id(), "the MCP sign-in's id, read from its file"
+    connect(client, mcp)
+    n = len(mcp.tool_calls)
+    body = later_refresh(client, 120)
+    asked = time_card_args(mcp, n)
+    assert asked and all("fromDate" in a for a in asked), "a full read"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+
+
 def test_a_used_up_daily_allowance_stops_the_refresh_and_says_try_tomorrow(client, google, mcp):
     google.events = [JOB]
     mcp.projects = [project("r-1", "26.501", "Example Clinic")]
@@ -742,7 +841,7 @@ def test_an_expired_mcp_sign_in_says_an_admin_must_connect_again(client, google,
     refresh(client)
     body = client.get(URL).json()
     assert body["raken"]["state"] == "expired"
-    assert body["raken"]["message"] == "Raken sign-in has expired. An admin must Connect Raken again."
+    assert body["raken"]["message"] == raken_mcp.EXPIRED_MESSAGE
 
 
 @pytest.mark.parametrize("raken_number, linked", [
@@ -861,6 +960,33 @@ def test_the_mcp_is_used_when_the_public_api_cannot_be_reached(client, google, m
     assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
 
 
+def test_a_read_through_the_other_source_starts_again_with_a_full_read(
+        client, google, mcp, public):
+    """#929: the MCP is its own sign-in, perhaps another Raken account, so the cards the Public API
+    read are never topped up through the MCP with a changed read, nor the other way round."""
+    google.events = [JOB]
+    public.projects = [project("r-1", "26.501", "Example Clinic")]
+    public.cards = [card("r-1", "2026-11-16", "w-1", 8)]
+    mcp.projects = list(public.projects)
+    mcp.cards = [card("r-1", "2026-11-16", "w-1", 8), card("r-1", "2026-11-17", "w-1", 8)]
+    connect(client, mcp)
+    assert refresh(client)["raken"]["source"] == "public_api"
+    public.down = True                                  # the Public API cannot be reached
+    n = len(mcp.tool_calls)
+    body = later_refresh(client, 60)
+    assert body["raken"]["source"] == "mcp"
+    asked = time_card_args(mcp, n)
+    assert asked and all("fromDate" in a for a in asked), "a full read through the MCP"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 16
+    public.down = False                                 # and back to the Public API
+    n = len(public.card_params)
+    body = later_refresh(client, 120)
+    assert body["raken"]["source"] == "public_api"
+    asked = public.card_params[n:]
+    assert asked and all("fromDate" in q for q in asked), "a full read through the Public API"
+    assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+
+
 def test_a_rate_limited_public_api_never_falls_back_to_the_mcp(client, google, mcp, public):
     """Raken's rate limit is the whole company's: a 429 stops the refresh, whichever way."""
     google.events = [JOB]
@@ -887,7 +1013,7 @@ def test_an_expired_mcp_sign_in_is_shown_when_the_public_api_is_not_turned_on(
     later_refresh(client, 30)
     body = client.get(URL).json()
     assert body["raken"]["state"] == "expired"
-    assert body["raken"]["message"] == raken.EXPIRED_MESSAGE
+    assert body["raken"]["message"] == raken_mcp.EXPIRED_MESSAGE
     assert connect(client, mcp).status_code == 200
     assert client.get(URL).json()["raken"]["state"] == "connected"
 
@@ -902,7 +1028,7 @@ def test_an_mcp_sign_in_that_expires_before_the_first_read_is_shown_too(
     refresh(client)
     body = client.get(URL).json()
     assert body["raken"]["state"] == "expired"
-    assert body["raken"]["message"] == raken.EXPIRED_MESSAGE
+    assert body["raken"]["message"] == raken_mcp.EXPIRED_MESSAGE
 
 
 def test_once_raken_turns_the_public_api_on_it_is_read_though_the_mcp_sign_in_expired(
@@ -919,7 +1045,7 @@ def test_once_raken_turns_the_public_api_on_it_is_read_though_the_mcp_sign_in_ex
     refresh(client)
     body = later_refresh(client, 30)
     assert body["raken"]["state"] == "expired"
-    assert body["raken"]["message"] == raken.EXPIRED_MESSAGE
+    assert body["raken"]["message"] == raken_mcp.EXPIRED_MESSAGE
     assert public.data_calls == ["/api/projects", "/api/projects"], "asked once per refresh"
     public.refuse = None                 # Raken turns the Public API on
     public.projects = [project("r-1", "26.501", "Example Clinic")]
@@ -927,6 +1053,26 @@ def test_once_raken_turns_the_public_api_on_it_is_read_though_the_mcp_sign_in_ex
     body = later_refresh(client, 60)
     assert body["raken"]["state"] == "connected" and body["raken"]["source"] == "public_api"
     assert by_key(body)["job:26.501"]["raken"]["actual_hours"] == 8
+
+
+def test_an_expired_mcp_sign_in_holds_the_next_press_while_the_public_api_is_off(
+        client, google, mcp, public):
+    """With the MCP sign-in expired and the Public API last found off, a press still asks the
+    Public API (#875), so the failure holds the next press for the cooldown (#928): each one would
+    spend a call on the same "not turned on" answer."""
+    google.events = [JOB]
+    public.refuse = {"code": "API_KEY_NOT_FOUND"}
+    mcp.access_expires_in = 0
+    connect(client, mcp)
+    mcp.valid_refresh.clear()
+    refresh(client)
+    assert public.data_calls == ["/api/projects"]
+    cooldown = raken_actuals.REFRESH_COOLDOWN_S // 60
+    body = later_refresh(client, cooldown - 1)
+    assert public.data_calls == ["/api/projects"], "the Public API was asked inside the cooldown"
+    assert body["raken"]["state"] == "expired"
+    later_refresh(client, cooldown + 1)
+    assert public.data_calls == ["/api/projects", "/api/projects"]
 
 
 def test_while_the_public_api_answers_an_expired_mcp_sign_in_does_not_hide_the_numbers(
@@ -1093,3 +1239,12 @@ def test_through_the_mcp_a_wrapped_answer_names_the_project_and_an_empty_one_is_
     later_refresh(client, 24 * 60)
     assert [a["projectUuid"] for n, a in mcp.tool_calls if n == "get_project"] == [U1, U2, U2], \
         "the empty answer is not kept as named"
+
+
+def test_no_message_from_an_mcp_sign_in_names_a_button():
+    """"Connect Raken" signs in to the Public API wherever the server has one (2026-12-10), so a
+    message the MCP's sign-in can raise never tells the admin to press it."""
+    for m in (raken_mcp.EXPIRED_MESSAGE, raken_mcp.METADATA_MESSAGE, raken.BAD_STATE_MESSAGE,
+              raken.CODE_REFUSED_MESSAGE, raken_mcp.McpSignInExpired().message):
+        assert "Connect Raken" not in m, m
+    assert raken_mcp.McpSignInExpired().message == raken_mcp.EXPIRED_MESSAGE

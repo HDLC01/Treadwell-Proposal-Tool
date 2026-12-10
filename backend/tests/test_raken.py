@@ -47,11 +47,17 @@ PROJECTS = [
     {"uuid": "p-5", "name": "Example School", "number": "26.903"},
 ]
 
+# Raken's GET /userInfo answer for the connected account. ROLE_USER is Raken's view-only member.
+USER = {"sub": "made-up-sub-1", "firstName": "Pat", "lastName": "Example",
+        "email": "pat@example.test", "role": "ROLE_USER", "companyUuid": "made-up-company-1"}
+UUID = "0d6f2f5e-8a7b-4c1d-9e2f-3a4b5c6d7e8f"
+REVOKE_BODY = "made-up revoke answer 6620"
+
 
 # ── the fake Raken ────────────────────────────────────────────────────────────
 class FakeRaken:
-    """Raken's token endpoint and GET /projects. Refresh tokens rotate on every renewal and an old
-    one is refused with 400 invalid_grant, exactly as Raken documents."""
+    """Raken's token and revoke endpoints, GET /userInfo and GET /projects. Refresh tokens rotate on
+    every renewal and an old one is refused with 400 invalid_grant, exactly as Raken documents."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -62,16 +68,22 @@ class FakeRaken:
         self.refresh_sent = []          # every refresh token a renewal sent, in order
         self.token_calls = 0
         self.project_calls = 0
+        self.user_calls = 0
         self.projects = list(PROJECTS)
+        self.user = dict(USER)
         self.page_size = None           # None: whatever the client asks for
         self.code_expires_in = 36000    # the access token from the sign-in
         self.refresh_expires_in = 36000
         self.refresh_delay = 0.0
-        self.too_many = 0               # answer this many /projects calls with 429 first
-        self.refuse = None              # a JSON body: answer every signed-in /projects call 403 with it
+        self.too_many = 0               # answer this many data calls with 429 first
+        self.too_many_text = "Too Many Requests"   # "Limit Exceeded" is Raken's daily quota
+        self.refuse = None              # a JSON body: answer every signed-in data call 403 with it
         self.in_flight = 0
         self.max_in_flight = 0
-        self.on_projects = None         # a hook run on each /projects call (sees the token used)
+        self.on_data = None             # a hook run on each data call (sees the token used)
+        self.data_requests = []         # (method, path) of every request to the data API
+        self.revoked = []               # the form of every revoke request
+        self.revoke_status = 200
 
     def _issue(self, expires_in):
         with self.lock:
@@ -94,6 +106,16 @@ class FakeRaken:
 
     def _handle(self, request):
         url = request.url
+        if url.host == "app.rakenapp.com" and url.path == "/oauth/revoke":
+            form = dict(urllib.parse.parse_qsl(request.content.decode()))
+            self.revoked.append(form)
+            if self.revoke_status == 200:
+                # Revoking either token ends the whole authorization.
+                self.valid_refresh.clear()
+                self.valid_access.clear()
+            return httpx.Response(self.revoke_status, text=REVOKE_BODY)
+        if url.host == "developer.rakenapp.com":
+            self.data_requests.append((request.method, url.path))
         if url.host == "app.rakenapp.com" and url.path == "/oauth/token":
             self.token_calls += 1
             form = dict(urllib.parse.parse_qsl(request.content.decode()))
@@ -116,10 +138,13 @@ class FakeRaken:
                     self.valid_refresh.discard(sent)          # rotation: the old one is dead
                 return self._issue(self.refresh_expires_in)
             return httpx.Response(400, json={"error": "unsupported_grant_type"})
-        if url.host == "developer.rakenapp.com" and url.path == "/api/projects":
-            self.project_calls += 1
-            if self.on_projects:
-                self.on_projects(request)
+        if url.host == "developer.rakenapp.com" and url.path in ("/api/projects", "/api/userInfo"):
+            if url.path == "/api/userInfo":
+                self.user_calls += 1
+            else:
+                self.project_calls += 1
+            if self.on_data:
+                self.on_data(request)
             auth = request.headers.get("authorization", "")
             if not auth.startswith("Bearer ") or auth[7:] not in self.valid_access:
                 return httpx.Response(401, json={"message": "Unauthorized"})
@@ -127,7 +152,9 @@ class FakeRaken:
                 return httpx.Response(403, json=self.refuse)
             if self.too_many:
                 self.too_many -= 1
-                return httpx.Response(429, text="Too Many Requests")
+                return httpx.Response(429, text=self.too_many_text)
+            if url.path == "/api/userInfo":
+                return httpx.Response(200, json=self.user)
             offset = int(url.params.get("offset", "0"))
             limit = int(url.params.get("limit", "10"))
             if self.page_size:
@@ -214,16 +241,15 @@ def test_start_sends_the_admin_to_rakens_allow_page(client, fake, as_admin):
     assert start(client)[1]["state"] != q["state"]
 
 
-def test_sign_in_round_trip_then_status_counts_project_numbers(client, fake, as_admin):
+def test_sign_in_round_trip_then_status_says_which_raken_account(client, fake, as_admin):
     assert client.get("/api/raken/status").json()["state"] == "not_connected"
     r = connect(client)
     assert r.status_code == 200, r.text
     assert r.json()["ok"] is True
     s = client.get("/api/raken/status").json()
     assert s["state"] == "connected"
-    assert s["projects"] == 5 and s["with_number"] == 3
-    assert s["message"] == "Connected: 5 Raken projects, 3 with Raken's Project Number filled in"
-    assert s["examples"] == ["26.901", "G26.902", "26.903"]
+    assert s["signed_in_as"] == "Pat Example" and s["role"] == "ROLE_USER"
+    assert s["message"] == "Connected as Pat Example."
 
 
 def test_the_callback_bounce_carries_only_the_code_state_and_error_to_the_page(client, fake):
@@ -238,23 +264,233 @@ def test_the_callback_bounce_carries_only_the_code_state_and_error_to_the_page(c
     assert fake.token_calls == 0, "the bounce must never exchange anything"
 
 
-def test_status_pages_through_every_project(client, fake, as_admin):
-    fake.projects = [{"uuid": "p%d" % i, "name": "Example %d" % i,
-                      "number": "26.%03d" % i if i % 2 else ""} for i in range(23)]
+def test_a_listing_pages_through_every_project(client, fake, as_admin):
+    fake.projects = [{"uuid": "p%d" % i, "name": "Example %d" % i} for i in range(23)]
     fake.page_size = 10
     connect(client)
-    s = client.get("/api/raken/status").json()
-    assert s["projects"] == 23 and s["with_number"] == 11
-    assert len(s["examples"]) == 5
+    assert [p["uuid"] for p in raken.list_all("/projects")] == ["p%d" % i for i in range(23)]
+    assert fake.project_calls == 3
 
 
-def test_project_numbers_are_trimmed_and_counted_once_per_project(client, fake, as_admin):
-    fake.projects = [{"uuid": "a", "number": " 26.901 "}, {"uuid": "b", "number": "   "},
-                     {"uuid": "c", "number": "26.901"}]
+# ── the status check: one GET /userInfo (#927) ────────────────────────────────
+def test_the_status_check_is_one_user_info_call_and_no_project_listing(client, fake, as_admin):
     connect(client)
     s = client.get("/api/raken/status").json()
-    assert s["projects"] == 3 and s["with_number"] == 2
-    assert s["examples"] == ["26.901"]
+    assert s["state"] == "connected"
+    assert fake.data_requests == [("GET", "/api/userInfo")]
+    assert fake.project_calls == 0
+    assert "projects" not in s and "examples" not in s
+
+
+@pytest.mark.parametrize("user, shown", [
+    ({"firstName": " Pat ", "lastName": " Example "}, "Pat Example"),
+    ({"firstName": "Pat", "lastName": ""}, "Pat"),
+    ({"firstName": "", "lastName": None, "email": "pat@example.test"}, "pat@example.test"),
+    ({"firstName": 7, "email": ["x"]}, None),
+    ({}, None),
+])
+def test_the_account_name_is_its_full_name_or_its_email(client, fake, as_admin, user, shown):
+    fake.user = dict(user, role="ROLE_USER")
+    connect(client)
+    s = client.get("/api/raken/status").json()
+    assert s["state"] == "connected"
+    assert s["signed_in_as"] == shown
+    assert s["message"] == ("Connected as %s." % shown if shown else "Connected.")
+
+
+@pytest.mark.parametrize("role, shown", [
+    ("ROLE_USER", "ROLE_USER"), ("ROLE_ADMIN", "ROLE_ADMIN"),
+    ("ROLE_ACCOUNT_ADMIN", "ROLE_ACCOUNT_ADMIN"), ("ROLE_WORKER", "ROLE_WORKER"),
+    ("ROLE_PROJECT_MEMBER", "ROLE_PROJECT_MEMBER"),
+    (None, None), ("<b>made-up</b>", None), (7, None)])
+def test_the_status_reports_the_accounts_raken_role(client, fake, as_admin, role, shown):
+    """The page warns for any role but ROLE_USER, so a role it cannot read is reported as none
+    (and is warned about), never passed through as Raken wrote it."""
+    fake.user = dict(USER, role=role)
+    connect(client)
+    assert client.get("/api/raken/status").json()["role"] == shown
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(raken, "monotonic", lambda: now[0])
+    monkeypatch.setenv("RAKEN_STATUS_TTL_S", "600")
+    return now
+
+
+@pytest.mark.parametrize("trouble", ["rate_limited", "not_provisioned", "unreachable"])
+def test_a_failed_status_check_is_kept_for_the_status_ttl(client, fake, as_admin, clock, trouble):
+    """During an outage, every page load would otherwise ask Raken again."""
+    connect(client)
+    if trouble == "rate_limited":
+        fake.too_many = 99
+    elif trouble == "not_provisioned":
+        fake.refuse = {"code": "API_KEY_NOT_FOUND"}
+    else:
+        fake.refuse = {"code": "MADE_UP_OTHER"}
+    first = client.get("/api/raken/status").json()
+    asked = len(fake.data_requests)
+    assert asked >= 1
+    clock[0] += 599
+    assert client.get("/api/raken/status").json() == first
+    assert len(fake.data_requests) == asked, "a kept failure does not call Raken again"
+    fake.too_many, fake.refuse = 0, None
+    clock[0] += 2
+    s = client.get("/api/raken/status").json()
+    assert s["state"] == "connected" and s["signed_in_as"] == "Pat Example"
+    assert len(fake.data_requests) == asked + 1
+
+
+def test_a_good_status_check_is_kept_too_and_connecting_again_asks_afresh(client, fake, as_admin,
+                                                                         clock):
+    connect(client)
+    client.get("/api/raken/status")
+    client.get("/api/raken/status")
+    assert fake.user_calls == 1
+    fake.codes.add("made-up-code-2")
+    fake.user = dict(USER, firstName="Sam", lastName="Sample")
+    assert connect(client, code="made-up-code-2").status_code == 200
+    assert client.get("/api/raken/status").json()["signed_in_as"] == "Sam Sample"
+    assert fake.user_calls == 2
+
+
+# ── read-only: only GET, only the four paths we read (#927) ───────────────────
+@pytest.mark.parametrize("method, path", [
+    ("POST", "/projects"), ("PUT", "/projects/" + UUID), ("DELETE", "/timeCards"),
+    ("PATCH", "/userInfo"), ("get", "/projects"), ("HEAD", "/projects"), ("", "/projects"),
+    ("GET", "/budgets"), ("GET", "/workers"), ("GET", "/projects/p-1"),
+    ("GET", "/projects/" + UUID + "/productionInsights"), ("GET", "/projects/" + UUID + "/"),
+    ("GET", "/projects/" + UUID + "\n"), ("GET", "/projects/../userInfo"), ("GET", "/Projects"),
+    ("GET", "//projects"), ("GET", "/projects/"), ("GET", "/timeCards/"), ("GET", "projects"),
+    ("GET", "/projects?limit=1"), ("GET", "https://evil.example/projects"), ("GET", ""),
+])
+def test_anything_but_a_read_of_the_four_paths_fails_before_it_reaches_raken(
+        client, fake, as_admin, method, path):
+    connect(client)
+    tokens, calls = fake.token_calls, raken.calls_made()
+    with pytest.raises(raken.RakenError) as err:
+        raken.request(method, path)
+    assert "only reads" in err.value.message
+    assert fake.data_requests == [], "nothing reached the transport"
+    assert fake.token_calls == tokens and raken.calls_made() == calls
+
+
+@pytest.mark.parametrize("path", ["/userInfo", "/projects", "/projects/" + UUID,
+                                  "/projects/" + UUID.upper(), "/timeCards"])
+def test_a_read_of_the_four_paths_reaches_raken(client, fake, as_admin, path):
+    connect(client)
+    try:
+        raken.request("GET", path)
+        raken.get(path)
+    except raken.RakenError as exc:
+        assert "only reads" not in exc.message       # the fake has no /projects/{uuid} or /timeCards
+    assert fake.data_requests and set(fake.data_requests) == {("GET", "/api" + path)}
+
+
+# ── Disconnect Raken (#927) ───────────────────────────────────────────────────
+def disconnect(client):
+    return client.post("/api/raken/disconnect")
+
+
+def test_disconnect_revokes_the_sign_in_at_raken_then_forgets_it(client, fake, as_admin, caplog):
+    caplog.set_level("DEBUG")
+    connect(client)
+    client.get("/api/raken/status")                  # an access token is now held in memory
+    asked = len(fake.data_requests)
+    r = disconnect(client)
+    assert r.status_code == 200, r.text
+    assert r.json()["state"] == "not_connected"
+    assert fake.revoked == [{"token": "made-up-refresh-1"}], "the refresh token only, nothing else"
+    assert not raken.TOKEN_FILE.exists()
+    s = client.get("/api/raken/status").json()
+    assert s["state"] == "not_connected"
+    # The access token held in memory is gone too: nothing more reaches Raken's data API.
+    with pytest.raises(raken.RakenError):
+        raken.get("/userInfo")
+    assert len(fake.data_requests) == asked
+    for leak in ("made-up-refresh-", "made-up-access-", REVOKE_BODY, CLIENT_SECRET):
+        assert leak not in r.text and leak not in caplog.text, leak
+
+
+def test_disconnect_sends_the_refresh_token_held_now_after_a_rotation(client, fake, as_admin):
+    fake.code_expires_in = 0                 # the status check renews, and Raken rotates the token
+    connect(client)
+    client.get("/api/raken/status")
+    assert disconnect(client).status_code == 200
+    assert fake.revoked == [{"token": "made-up-refresh-2"}]
+
+
+def test_a_revoke_raken_did_not_take_keeps_the_sign_in_so_it_can_be_tried_again(
+        client, fake, as_admin):
+    connect(client)
+    fake.revoke_status = 503
+    r = disconnect(client)
+    assert r.status_code == 502
+    assert REVOKE_BODY not in r.text
+    assert stored_refresh_token(raken.TOKEN_FILE) == "made-up-refresh-1"
+    fake.revoke_status = 200
+    assert disconnect(client).status_code == 200
+    assert not raken.TOKEN_FILE.exists()
+
+
+def test_a_revoke_that_cannot_reach_raken_keeps_the_sign_in(client, fake, as_admin, monkeypatch):
+    connect(client)
+
+    def down(request):
+        if request.url.path == "/oauth/revoke":
+            raise httpx.ConnectError("made-up network failure")
+        return fake.handle(request)
+    monkeypatch.setattr(raken, "TRANSPORT", httpx.MockTransport(down))
+    r = disconnect(client)
+    assert r.status_code == 502
+    assert r.json()["detail"] == "Raken could not be reached."
+    assert stored_refresh_token(raken.TOKEN_FILE) == "made-up-refresh-1"
+
+
+def test_disconnecting_an_expired_sign_in_sends_nothing_and_forgets_it(client, fake, as_admin):
+    fake.code_expires_in = 0
+    connect(client)
+    fake.valid_refresh.clear()
+    assert client.get("/api/raken/status").json()["state"] == "expired"
+    assert disconnect(client).status_code == 200
+    assert fake.revoked == []
+    assert not raken.TOKEN_FILE.exists()
+    assert client.get("/api/raken/status").json()["state"] == "not_connected"
+
+
+def test_disconnecting_when_not_connected_sends_nothing(client, fake, as_admin):
+    r = disconnect(client)
+    assert r.status_code == 200 and r.json()["state"] == "not_connected"
+    assert fake.revoked == [] and fake.token_calls == 0
+
+
+def test_after_a_disconnect_connecting_again_works(client, fake, as_admin):
+    connect(client)
+    assert disconnect(client).status_code == 200
+    fake.codes.add("made-up-code-2")
+    assert connect(client, code="made-up-code-2").status_code == 200
+    assert client.get("/api/raken/status").json()["state"] == "connected"
+
+
+def test_each_sign_in_has_its_own_id_which_every_renewal_keeps(client, fake, as_admin):
+    """raken_actuals keys its kept time cards to the sign-in that read them (#929), so a new
+    Connect Raken (perhaps another account) starts with a full read. The refresh token rotates on
+    renewal, so it cannot tell one sign-in from the next; the id can, without asking Raken."""
+    assert raken.signin_id() is None, "nothing stored, no id"
+    fake.code_expires_in = 0
+    fake.refresh_expires_in = 0          # every call needs a renewal
+    connect(client)
+    first = raken.signin_id()
+    assert first
+    for _ in range(2):
+        assert client.get("/api/raken/status").json()["state"] == "connected"
+    assert len(fake.refresh_sent) == 2 and raken.signin_id() == first, "renewals keep the id"
+    assert disconnect(client).status_code == 200
+    assert raken.signin_id() is None
+    fake.codes.add("made-up-code-2")
+    assert connect(client, code="made-up-code-2").status_code == 200
+    assert raken.signin_id() not in (None, first), "a new sign-in, a new id"
 
 
 def test_a_mismatched_state_is_refused_and_nothing_is_stored(client, fake, as_admin):
@@ -265,7 +501,7 @@ def test_a_mismatched_state_is_refused_and_nothing_is_stored(client, fake, as_ad
     for bad in (state + "x", flipped, "", "made-up-state"):
         r = client.post("/api/raken/callback", json={"code": "made-up-code", "state": bad})
         assert r.status_code == 400, bad
-        assert "Connect Raken again" in r.json()["detail"]
+        assert "Start the sign-in again" in r.json()["detail"]
     assert fake.token_calls == 0
     assert not raken.TOKEN_FILE.exists()
     assert client.get("/api/raken/status").json()["state"] == "not_connected"
@@ -293,13 +529,14 @@ def test_a_member_cannot_start_finish_or_read_the_connection(client, fake, as_me
     assert client.post("/api/raken/callback",
                        json={"code": "made-up-code", "state": "x"}).status_code == 403
     assert client.get("/api/raken/status").status_code == 403
-    assert fake.token_calls == 0
+    assert client.post("/api/raken/disconnect").status_code == 403
+    assert fake.token_calls == 0 and fake.revoked == []
 
 
 def test_signed_out_the_routes_answer_401(client, fake, real_verify_token, monkeypatch):
     monkeypatch.setattr(supabase_client, "verify_token", real_verify_token)
     for method, path in (("get", "/api/raken/connect"), ("post", "/api/raken/callback"),
-                         ("get", "/api/raken/status")):
+                         ("get", "/api/raken/status"), ("post", "/api/raken/disconnect")):
         r = getattr(client, method)(path, headers={"authorization": ""})
         assert r.status_code == 401, path
     # Raken's redirect back carries no identity: that GET only bounces to the page.
@@ -312,7 +549,7 @@ def test_signed_out_the_routes_answer_401(client, fake, real_verify_token, monke
 def test_a_rejected_code_says_so_plainly(client, fake, as_admin):
     r = connect(client, code="made-up-wrong-code")
     assert r.status_code == 400
-    assert "Connect Raken again" in r.json()["detail"]
+    assert "Start the sign-in again" in r.json()["detail"]
     assert client.get("/api/raken/status").json()["state"] == "not_connected"
 
 
@@ -345,7 +582,7 @@ def test_the_sign_in_survives_a_restart(client, fake, as_admin):
     connect(client)
     raken.reset_for_tests()          # a restart: nothing in memory, only the file
     s = client.get("/api/raken/status").json()
-    assert s["state"] == "connected" and s["projects"] == 5
+    assert s["state"] == "connected" and s["signed_in_as"] == "Pat Example"
     assert fake.refresh_sent == ["made-up-refresh-1"]
 
 
@@ -371,7 +608,7 @@ def test_every_renewal_saves_the_rotated_refresh_token_before_its_access_token_i
         # token that came back WITH it.
         token = request.headers["authorization"][7:]
         seen.append((token, stored_refresh_token(raken.TOKEN_FILE)))
-    fake.on_projects = check
+    fake.on_data = check
 
     connect(client)
     for _ in range(3):
@@ -466,7 +703,7 @@ def test_a_store_that_cannot_be_written_never_answers_500(client, fake, as_admin
     if when == "renewal":
         assert s["state"] == "connected"
         assert s["error"] == "Raken sign-in could not be saved."
-        assert "projects" not in s, "an access token whose refresh token was not saved is not used"
+        assert "signed_in_as" not in s, "an access token whose refresh token was not saved is not used"
     else:
         assert s["state"] == "expired"
         assert s["message"] == "Raken sign-in has expired. An admin must Connect Raken again."
@@ -490,22 +727,107 @@ def test_calls_are_paused_and_a_429_is_retried_at_most_twice(client, fake, as_ad
     monkeypatch.setattr(raken, "sleep", slept.append)
     connect(client)
     fake.too_many = 2
-    calls = fake.project_calls
+    calls = fake.user_calls
     s = client.get("/api/raken/status").json()
-    assert s["state"] == "connected" and s["projects"] == 5
-    assert fake.project_calls - calls == 3
+    assert s["state"] == "connected" and s["signed_in_as"] == "Pat Example"
+    assert fake.user_calls - calls == 3
     assert len([x for x in slept if x >= raken.BACKOFF_S[0]]) == 2
 
 
 def test_a_429_that_persists_fails_plainly_and_does_not_loop(client, fake, as_admin):
     connect(client)
     fake.too_many = 99
-    calls = fake.project_calls
+    calls = fake.user_calls
     s = client.get("/api/raken/status").json()
     assert s["state"] == "connected"
-    assert "projects" not in s
+    assert "signed_in_as" not in s
     assert s["error"] == "Raken is limiting requests right now. Try again later."
-    assert fake.project_calls - calls == 3, "one call and two retries, then stop"
+    assert fake.user_calls - calls == 3, "one call and two retries, then stop"
+
+
+# ── the day's call count and budget (#928) ────────────────────────────────────
+BUDGET_LINE = "Raken calls for today are used up. Project Analytics reads Raken again tomorrow."
+
+
+@pytest.fixture
+def day(monkeypatch):
+    """The UTC day the count is kept for, moved by setting day["is"]."""
+    d = {"is": "2026-12-09"}
+    monkeypatch.setattr(raken, "utc_today", lambda: d["is"])
+    return d
+
+
+def test_every_data_call_and_retry_counts_and_the_count_survives_a_restart(
+        client, fake, as_admin, day):
+    connect(client)
+    fake.too_many = 2
+    s = client.get("/api/raken/status").json()
+    assert s["signed_in_as"] == "Pat Example"
+    assert (s["calls_today"], s["call_budget"]) == (3, 3000), "one call and two retries"
+    raken.reset_for_tests()              # a restart: the access token is gone, so it renews
+    tokens = fake.token_calls
+    s = client.get("/api/raken/status").json()
+    assert fake.token_calls == tokens + 1
+    assert s["calls_today"] == 4, "kept on the volume; the token call does not count"
+
+
+def test_the_count_starts_again_on_a_new_utc_day(client, fake, as_admin, day):
+    connect(client)
+    client.get("/api/raken/status")
+    client.get("/api/raken/status")
+    assert client.get("/api/raken/status").json()["calls_today"] == 3
+    day["is"] = "2026-12-10"
+    assert client.get("/api/raken/status").json()["calls_today"] == 1
+    raken.reset_for_tests()
+    assert client.get("/api/raken/status").json()["calls_today"] == 2
+
+
+def test_at_the_budget_a_call_fails_plainly_before_raken_is_asked(
+        client, fake, as_admin, day, monkeypatch):
+    monkeypatch.setenv("RAKEN_DAILY_CALL_BUDGET", "2")
+    connect(client)
+    client.get("/api/raken/status")
+    assert client.get("/api/raken/status").json()["calls_today"] == 2
+    calls = fake.user_calls
+    s = client.get("/api/raken/status").json()
+    assert fake.user_calls == calls, "nothing sent past the budget"
+    assert s["state"] == "connected" and s["error"] == BUDGET_LINE
+    assert (s["calls_today"], s["call_budget"]) == (2, 2)
+    with pytest.raises(raken.RakenError) as e:
+        raken.get("/projects")
+    assert e.value.message == BUDGET_LINE and e.value.status == 429
+
+
+def test_a_quota_429_spends_the_whole_day(client, fake, as_admin, day):
+    connect(client)
+    fake.too_many, fake.too_many_text = 1, "Limit Exceeded"
+    s = client.get("/api/raken/status").json()
+    assert s["error"] == "Raken's daily request limit is used up. Try again tomorrow."
+    assert s["calls_today"] == 3000
+    calls = fake.user_calls
+    s = client.get("/api/raken/status").json()
+    assert s["error"] == BUDGET_LINE and fake.user_calls == calls
+    day["is"] = "2026-12-10"
+    assert client.get("/api/raken/status").json()["signed_in_as"] == "Pat Example"
+
+
+def test_a_count_that_cannot_be_saved_still_counts_and_never_fails_the_call(
+        client, fake, as_admin, day, monkeypatch):
+    connect(client)
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(raken, "write_json", full)
+    s = client.get("/api/raken/status").json()
+    assert s["signed_in_as"] == "Pat Example" and s["calls_today"] == 1
+
+
+def test_the_staging_compose_file_sets_the_smaller_budget_and_the_example_names_it():
+    root = pathlib.Path(raken.__file__).resolve().parent
+    staging = (root.parent / "docker-compose.staging.yml").read_text(encoding="utf-8")
+    assert "- RAKEN_DAILY_CALL_BUDGET=500" in [ln.strip() for ln in staging.splitlines()]
+    example = (root / ".env.example").read_text(encoding="utf-8")
+    assert "RAKEN_DAILY_CALL_BUDGET=3000" in [ln.strip().lstrip("# ") for ln in example.splitlines()]
 
 
 # ── Raken's Public API not turned on for the account ──────────────────────────
@@ -526,7 +848,7 @@ def test_an_account_without_the_public_api_says_raken_has_to_turn_it_on(client, 
     s = r.json()
     assert s["state"] == "not_provisioned"
     assert s["message"] == NOT_PROVISIONED_LINE
-    assert "error" not in s and "projects" not in s
+    assert "error" not in s and "signed_in_as" not in s
     # The sign-in is fine: it is kept, not marked expired, and works once Raken turns the API on.
     assert stored_refresh_token(raken.TOKEN_FILE) == "made-up-refresh-1"
     assert json.loads(raken.TOKEN_FILE.read_text(encoding="utf-8"))["expired"] is False
@@ -534,7 +856,7 @@ def test_an_account_without_the_public_api_says_raken_has_to_turn_it_on(client, 
         assert leak not in r.text and leak not in caplog.text, leak
     fake.refuse = None
     s = client.get("/api/raken/status").json()
-    assert s["state"] == "connected" and s["projects"] == 5
+    assert s["state"] == "connected" and s["signed_in_as"] == "Pat Example"
 
 
 @pytest.mark.parametrize("body", [
@@ -562,7 +884,7 @@ def test_there_is_a_fixed_pause_between_calls(client, fake, as_admin, monkeypatc
     slept = []
     monkeypatch.setattr(raken, "sleep", slept.append)
     monkeypatch.setattr(raken, "monotonic", lambda: 1000.0)    # no time passes between calls
-    client.get("/api/raken/status")
+    raken.list_all("/projects")
     assert slept.count(raken.CALL_PAUSE_S) >= 2, slept
 
 

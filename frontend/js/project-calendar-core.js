@@ -1419,11 +1419,21 @@
     if (linked && isNum(r.projected_total_hours)) {
       var ahead = [];
       var noCrewAhead = 0;
+      // The Recent crew (#936): the server counts the bar running today at the people on site
+      // lately, so its term does too, and one line says why.
+      var rc = r.recent_crew && typeof r.recent_crew === "object" && isNum(r.recent_crew.crew)
+        && isNum(r.recent_crew.days) && isNum(r.recent_crew.calendar_crew) ? r.recent_crew : null;
+      var rcBar = null;
       bars.forEach(function (m) {
         var d = isNum(m.workdays_ahead) ? m.workdays_ahead : 0;
         if (!d) return;
         if (isNum(m.hours_ahead) && isNum(m.crew_size)) {
-          ahead.push(plural(d, "day") + " left x " + m.crew_size + " crew x " + h);
+          var crew = m.crew_size;
+          if (rc && m.id === rc.bar) {
+            crew = rc.crew;
+            rcBar = m;
+          }
+          ahead.push(plural(d, "day") + " left x " + crew + " crew x " + h);
         } else {
           noCrewAhead += d;
         }
@@ -1436,6 +1446,13 @@
       }
       lines.push("Projected total hours = " + parts.join(" + ") + " = "
         + exactLabel(r.projected_total_hours) + noCrewNote(noCrewAhead));
+      if (rcBar) {
+        lines.push("The " + plural(rcBar.workdays_ahead, "day") + " left"
+          + (validDay(rcBar.last_day) ? " through " + K.dayLabel(rcBar.last_day, false) : "")
+          + " use " + rc.crew + (rc.crew === 1 ? " person" : " people")
+          + ", the average on site over the last " + plural(rc.days, "day")
+          + " clocked in, not the " + rc.calendar_crew + " on the calendar.");
+      }
     }
 
     var bc = budgetCells(q);
