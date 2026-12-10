@@ -11,8 +11,8 @@ downloaded workbook with openpyxl and reading it back. The claims that cost some
     test runs both on the same inputs and checks they agree. Not linked rows are in; a job with a
     Punch never is (it is left out of the list).
   * THE SCREEN'S COLUMNS: Job number, name, Work type, Foreman, Deadline, Workdays left, the four
-    pairs (Workdays booked so far / Days clocked in, Crew size / On site, Planned hours / Actual
-    hours, Budgeted hours / Projected total hours), Over/under, the statuses as words, and notes.
+    pairs (Budgeted workdays / Actual workdays, Budgeted crew size / Actual crew size, Budgeted
+    hours so far / Actual hours, Budgeted hours / Projected total hours), Over/under, the statuses as words, and notes.
     A figure nobody knows is a blank cell, never 0.
   * THE SUMMARY FIGURES on their own sheet: the four counts, Last week, the Budget totals.
   * DATES ARE CENTRAL and real Excel dates; the file name carries the day it was made, in Central.
@@ -50,8 +50,8 @@ XLSX = "/api/project-analytics/export.xlsx"
 SHEET = "Plan vs Actual"
 SUMMARY = "Summary"
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
-           "Workdays booked so far", "Days clocked in", "Crew size", "On site (average a day)",
-           "Planned hours", "Actual hours", "Budgeted hours", "Projected total hours",
+           "Budgeted workdays", "Actual workdays", "Budgeted crew size",
+           "Actual crew size (average a day)", "Budgeted hours so far", "Actual hours", "Budgeted hours", "Projected total hours",
            "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
            "Notes"]
 
@@ -126,15 +126,15 @@ def test_the_workbook_holds_every_row_of_the_list_with_the_screens_columns(clien
     assert clinic["Foreman"] == "Pat"
     assert clinic["Deadline"] == dt.datetime(2026, 11, 20), "a real Excel date"
     assert clinic["Workdays left"] == 3, "Wednesday to Friday"
-    assert (clinic["Workdays booked so far"], clinic["Days clocked in"]) == (2, 2)
-    assert (clinic["Crew size"], clinic["On site (average a day)"]) == (3, 1.5)
-    assert (clinic["Planned hours"], clinic["Actual hours"]) == (48, 24)
+    assert (clinic["Budgeted workdays"], clinic["Actual workdays"]) == (2, 2)
+    assert (clinic["Budgeted crew size"], clinic["Actual crew size (average a day)"]) == (3, 1.5)
+    assert (clinic["Budgeted hours so far"], clinic["Actual hours"]) == (48, 24)
     assert (clinic["Budgeted hours"], clinic["Projected total hours"], clinic["Over/under"]) \
         == (100, 96, 4), "24 Actual hours + Wed (today), Thu and Fri x 3 x 8 (#878)"
     assert clinic["Statuses"] == "On plan"
 
     assert depot["Statuses"] == "Behind, Over budget", "8 + 3 x 4 x 8 = 104 of 100"
-    assert depot["Budgeted hours"] == 100 and depot["Days clocked in"] == 1
+    assert depot["Budgeted hours"] == 100 and depot["Actual workdays"] == 1
     assert (depot["Projected total hours"], depot["Over/under"]) == (104, -4)
     assert (depot["Behind %"], depot["Behind h"], depot["Over budget %"],
             depot["Over budget h"]) == (50, 32, 4, 4), \
@@ -157,21 +157,21 @@ def test_a_figure_nobody_knows_is_a_blank_cell_never_zero(client, world):
     _r, wb = download(client)
     by = {x["Name"]: x for x in rows(wb)}
     for name in ("Example Annex", "Example Shop"):          # Not linked: no Raken side
-        for col in ("Days clocked in", "On site (average a day)", "Actual hours",
+        for col in ("Actual workdays", "Actual crew size (average a day)", "Actual hours",
                     "Budgeted hours", "Projected total hours", "Over/under"):
             assert by[name][col] is None, (name, col)
     gym = by["Example Gym"]
-    assert gym["Crew size"] is None, "no Crew size in the title is not nobody on site"
+    assert gym["Budgeted crew size"] is None, "no Crew size in the title is not nobody on site"
     assert gym["Budgeted hours"] is None and gym["Over/under"] is None, "no estimate found"
-    assert gym["On site (average a day)"] is None, "nobody was due on site yet"
+    assert gym["Actual crew size (average a day)"] is None, "nobody was due on site yet"
 
 
 def test_before_raken_is_read_every_raken_cell_and_every_count_is_blank(client, world):
     _r, wb = download(client)
     for x in rows(wb):
-        assert x["Days clocked in"] is None and x["Actual hours"] is None
+        assert x["Actual workdays"] is None and x["Actual hours"] is None
         assert x["Statuses"] in (None, "")
-        assert x["Workdays booked so far"] is not None, "the calendar side still shows"
+        assert x["Budgeted workdays"] is not None, "the calendar side still shows"
     s = summary(wb)
     for label in ("On plan", "Behind", "Over budget", "Not linked", "Last week Actual hours"):
         assert s[label] is None, label
@@ -243,22 +243,22 @@ def test_the_summary_sheet_carries_the_strips_figures(client, world):
     lw = s_api["last_week"]
     assert s["Last week from"] == dt.datetime(2026, 11, 9)
     assert s["Last week to"] == dt.datetime(2026, 11, 13)
-    assert s["Last week Planned hours"] == lw["planned_hours"]
+    assert s["Last week Budgeted hours"] == lw["planned_hours"]
     assert s["Last week Actual hours"] == lw["actual_hours"]
     assert (s["Status filter"], s["Search"]) == ("Behind", None)
-    assert "Last week Planned hours" not in caveats(wb), "every Workday last week had a Crew size"
+    assert "Last week Budgeted hours" not in caveats(wb), "every Workday last week had a Crew size"
 
 
 BARN = mob("g", "26.507, Example Barn (Lee)", "2026-11-10", "2026-11-12")   # no Crew size
 
 
 @pytest.mark.parametrize("annex_linked, planned, caveat", [
-    (False, None, "No Workday last week has a Crew size, so Planned hours are not known."),
-    (True, 5 * 2 * 8, "Some Workdays have no Crew size, so Planned hours are short."),
+    (False, None, "No Workday last week has a Crew size, so Budgeted hours are not known."),
+    (True, 5 * 2 * 8, "Some Workdays have no Crew size, so Budgeted hours are short."),
 ])
 def test_the_summary_sheet_says_when_last_weeks_planned_hours_are_short(
         client, world, annex_linked, planned, caveat):
-    """The screen's Last week tile puts a caveat beside Planned hours when a Workday that week has
+    """The screen's Last week tile puts a caveat beside Budgeted hours when a Workday that week has
     no Crew size; the file pasted into the budget report carries the same words beside the figure.
     The Barn (no Crew size) is the only linked job last week, or the Annex (two a day) is too."""
     google, fake = world
@@ -269,8 +269,8 @@ def test_the_summary_sheet_says_when_last_weeks_planned_hours_are_short(
     lw = get(client)["summary"]["last_week"]
     assert lw["crew_size_missing"] is True and lw["planned_hours"] == planned
     _r, wb = download(client)
-    assert summary(wb)["Last week Planned hours"] == planned
-    assert caveats(wb)["Last week Planned hours"] == caveat
+    assert summary(wb)["Last week Budgeted hours"] == planned
+    assert caveats(wb)["Last week Budgeted hours"] == caveat
 
 
 # ── dates and the file name ───────────────────────────────────────────────────

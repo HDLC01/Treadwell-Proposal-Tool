@@ -99,12 +99,12 @@ def single_data():
 
 
 WORKING = [
-    "Planned hours = 33 days x 2 crew x 8 h = 528",
+    "Budgeted hours so far = 33 days x 2 crew x 8 h = 528",
     "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582.4",
     "Over/under = 560 budgeted - 582.4 projected = " + MINUS + "22.4 h",
     "Behind = 3 missed of 33 booked = 9%; 3 days x 2 crew x 8 h = 48 h",
     "Over budget = 582.4 projected - 560 budgeted = 22.4 h; 22.4 of 560 = 4%",
-    "Days clocked in = 30 of 33 booked weekdays so far (through Nov 17)",
+    "Actual workdays = 30 of 33 booked weekdays so far (through Nov 17)",
     "Actual hours = 470.4, from Raken time cards through Nov 17",
     "Budgeted hours = 560, from the estimate Example Library",
 ]
@@ -186,10 +186,10 @@ def test_a_job_not_flagged_keeps_a_short_working(open_as):
     open_detail(pg, "job:26.503")
     pg.wait_for_selector("#pd-work li")
     assert working(pg) == [
-        "Planned hours = 2 days x 1 crew x 8 h = 16",
+        "Budgeted hours so far = 2 days x 1 crew x 8 h = 16",
         "Projected total hours = 16 actual + 3 days left x 1 crew x 8 h = 40",
         "Over/under = 100 budgeted - 40 projected = +60 h",
-        "Days clocked in = 2 of 2 booked weekdays so far (through Nov 17)",
+        "Actual workdays = 2 of 2 booked weekdays so far (through Nov 17)",
         "Actual hours = 16, from Raken time cards through Nov 17",
         "Budgeted hours = 100, from the estimate Example Hall",
     ]
