@@ -67,8 +67,10 @@ cards against a full planned day):
   * Planned hours ahead (#878, hours_ahead): over every Mobilization and Punch, the Workdays FROM
     today up to its own last day x its Crew size x the hours a day (today is in no Raken read, so
     it is one of the days ahead and counts once). raken_actuals adds them to Actual hours for
-    Projected total hours; a job whose bars have all ended has none ahead, so it is projected at
-    its Actual hours. The calendar is read READ_AHEAD_DAYS ahead so that a later phase of a job is
+    Projected total hours, with the bar running today at the Recent crew once the job has enough
+    Days clocked in (#936: raken_actuals holds each day's people on site, so it works that out);
+    a job whose bars have all ended has none ahead, so it is projected at its Actual hours. The
+    calendar is read READ_AHEAD_DAYS ahead so that a later phase of a job is
     in its projection, and in its Deadline, long before it comes into the window. Each bar carries
     its own Workdays from today ("workdays_ahead") and hours ("hours_ahead", None with no Crew
     size), and the row's figure is their sum;
@@ -173,7 +175,7 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     # tie with no answer waits for the next refresh: a page view never asks Claude.
     pva_claude.apply_ties(projects)
     try:
-        side = raken_actuals.apply(projects, today, numbers)
+        side = raken_actuals.apply(projects, today, numbers, hours=hours)
     except Exception as exc:  # noqa: BLE001 - the calendar side must still show
         log.warning("plan vs actual: Raken side not set (%s)", type(exc).__name__)
         side = raken_actuals.unavailable(projects)
@@ -801,8 +803,9 @@ def fetch() -> Dict[str, Any]:
 # One refresh at a time, and no press ever waits for another: a Raken read can take minutes, and a
 # request thread blocked on it is one the whole app's sync routes share. A press while a refresh
 # runs answers at once as fetch() does, its Raken block saying refreshing: true, and the page polls
-# the GET until it is done. A press within raken_actuals.REFRESH_COOLDOWN_S of a good read answers
-# from that read: Raken's daily allowance is shared by the whole company. Only the daily run
+# the GET until it is done. A press within raken_actuals.REFRESH_COOLDOWN_S of a good read, or of a
+# failed one (#928), answers from what is kept: Raken's daily allowance is shared by the whole
+# company. The daily run is held by a good read only. Only the daily run
 # (refresh_for_daily_run()) waits, on its own thread, for a refresh already going, and then answers
 # that refresh's outcome without reading Raken again; it gives up waiting after REFRESH_WAIT_S.
 _REFRESH_LOCK = threading.Lock()
@@ -823,15 +826,16 @@ def refresh() -> Dict[str, Any]:
     return _refresh_locked()
 
 
-def refresh_for_daily_run() -> Dict[str, Any]:
+def refresh_for_daily_run(full_read: bool = False) -> Dict[str, Any]:
     """The daily run's refresh (backend/pva_refresh_worker.py): the same step, but a refresh
     already going is waited for (up to REFRESH_WAIT_S) and its outcome answered, rather than
-    answered at once or Raken read a second time. Never raises."""
+    answered at once or Raken read a second time. `full_read` (the Sunday run, #929) reads every
+    date of the span instead of only the time cards changed since the last read. Never raises."""
     if not _REFRESH_LOCK.acquire(blocking=False):
         if _REFRESH_LOCK.acquire(timeout=REFRESH_WAIT_S):
             _REFRESH_LOCK.release()
         return fetch()
-    return _refresh_locked(wait_for_dropbox=True)
+    return _refresh_locked(wait_for_dropbox=True, full_read=full_read)
 
 
 def _calendar_good(connected: bool, meta: Dict[str, Any]) -> bool:
@@ -839,21 +843,26 @@ def _calendar_good(connected: bool, meta: Dict[str, Any]) -> bool:
     return bool(connected and not meta.get("error") and not meta.get("stale"))
 
 
-def _refresh_locked(wait_for_dropbox: bool = False) -> Dict[str, Any]:
+def _refresh_locked(wait_for_dropbox: bool = False, full_read: bool = False) -> Dict[str, Any]:
     """The refresh itself, entered holding _REFRESH_LOCK, which it releases. The daily run
-    (`wait_for_dropbox`) first waits, at most DROPBOX_WAIT_S, for the budgets' Dropbox reads."""
+    (`wait_for_dropbox`) first waits, at most DROPBOX_WAIT_S, for the budgets' Dropbox reads.
+    `full_read`: raken_actuals.read_and_keep's."""
     read = False
     try:
         today = pc.today_central()
         hours = pva_settings.hours_per_workday()
         connected, projects, meta = _calendar_side(today, hours)
         try:
-            if raken_actuals.can_refresh() and not raken_actuals.fresh():
+            # The daily run (`wait_for_dropbox`) is held by a good read only, never by a press
+            # that failed just before it (#928); a press is held after either. Sunday's full read
+            # is held by neither (#929): a changed read minutes before it is no stand-in for it.
+            if raken_actuals.can_refresh() and (full_read or not raken_actuals.fresh(
+                    after_failure=not wait_for_dropbox)):
                 # No rows because the calendar could not be read: read at least as far back as
                 # last time, so the numbers on screen never shrink during an outage.
                 calendar_failed = not connected or (not projects and bool(meta.get("error")))
                 first, last = raken_actuals.span(projects, today, keep_last=calendar_failed)
-                read = raken_actuals.read_and_keep(first, last)
+                read = raken_actuals.read_and_keep(first, last, full_read=full_read)
         except Exception as exc:  # noqa: BLE001 - "Refresh now" must never 500 the page
             log.warning("plan vs actual: Raken not refreshed (%s)", type(exc).__name__)
     finally:

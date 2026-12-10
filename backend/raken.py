@@ -24,7 +24,9 @@ THE SIGN-IN is Raken's OAuth 2.0 authorization-code flow (developer.rakenapp.com
 THE STORED SIGN-IN is one JSON file on the data volume (TOKEN_FILE), written through
 atomic_json.write_json, holding the refresh token encrypted with RAKEN_TOKEN_KEY. The key lives only
 in the server environment, never on the volume (which is backed up off the box twice a day). The
-access token (about 10 hours) is kept in memory only.
+access token (about 10 hours) is kept in memory only. The file also holds a random id made at each
+Connect Raken and kept through every renewal (signin_id()), so raken_actuals can tell the time
+cards one sign-in read from another's (#929) without asking Raken who is signed in.
 
 RENEWAL. Raken may hand back a NEW refresh token on any renewal and then refuses the old one with
 400 {"error": "invalid_grant"}. So the refresh token from EVERY token response is written to the file
@@ -38,10 +40,17 @@ THE CLIENT. Raken limits requests per second, concurrent requests and requests p
 429, and publishes no figures (they depend on the plan). So calls run ONE AT A TIME under _CALL_LOCK
 with CALL_PAUSE_S between them; a 429 waits BACKOFF_S[i] and is retried at most twice, then the call
 fails with a plain RakenError. A 429 that says the daily quota is used up is not retried at all.
+Every call attempt counts toward the day's call budget (#928, "the day's call count" below).
 Nothing loops: paging stops at _PAGE_CAP pages. A caller that must have every page (whole=True) or
 may only spend so many calls (stop_at_calls, against calls_made()) gets ListingTooLong instead of
 part of a listing; one whose last page names a totalElements larger than what was read gets
 RakenError(UNREACHABLE_MESSAGE), since paging trusts nextOffset alone otherwise.
+
+READ-ONLY (#927). Every data request goes through request(), which refuses anything but GET of
+/userInfo, /projects, /projects/{uuid} or /timeCards before a token is fetched or a request built.
+The only POSTs are to the fixed token and revoke addresses. The admin status check is one GET
+/userInfo (which account, and its Raken role), its answer kept for RAKEN_STATUS_TTL_S, failures
+included. Disconnect Raken revokes the sign-in at Raken, then deletes the stored one.
 
 SECRETS. The client id, client secret, redirect address and key come only from the environment
 (RAKEN_CLIENT_ID, RAKEN_CLIENT_SECRET, RAKEN_REDIRECT_URI, RAKEN_TOKEN_KEY). No token, code, secret,
@@ -69,6 +78,7 @@ log = logging.getLogger("treadwell.raken")
 
 AUTHORIZE_URL = "https://app.rakenapp.com/oauth/authorize"
 TOKEN_URL = "https://app.rakenapp.com/oauth/token"
+REVOKE_URL = "https://app.rakenapp.com/oauth/revoke"
 API_BASE = "https://developer.rakenapp.com/api"
 
 _DATA_DIR = Path(os.environ.get("DRAFTS_DB_PATH", "/app/data/drafts.db")).parent
@@ -96,9 +106,11 @@ STATE_NOT_PROVISIONED = "not_provisioned"
 EXPIRED_MESSAGE = "Raken sign-in has expired. An admin must Connect Raken again."
 NOT_SET_UP_MESSAGE = "Raken is not set up on this server yet."
 NOT_CONNECTED_MESSAGE = "Raken is not connected."
+# Either sign-in (the Public API's or the MCP's, backend/raken_mcp.py) can raise these two, so they
+# name no button: "Connect Raken" is the Public API's wherever the server has one.
 BAD_STATE_MESSAGE = ("That Raken sign-in did not start here, or took too long. "
-                     "Press Connect Raken again.")
-CODE_REFUSED_MESSAGE = "Raken did not accept that sign-in. Press Connect Raken again."
+                     "Start the sign-in again.")
+CODE_REFUSED_MESSAGE = "Raken did not accept that sign-in. Start the sign-in again."
 RATE_LIMITED_MESSAGE = "Raken is limiting requests right now. Try again later."
 QUOTA_MESSAGE = "Raken's daily request limit is used up. Try again tomorrow."
 UNREACHABLE_MESSAGE = "Raken could not be reached."
@@ -106,6 +118,8 @@ NOT_SAVED_MESSAGE = "Raken sign-in could not be saved."
 NOT_PROVISIONED_MESSAGE = ("Raken has not turned on its Public API for Treadwell's account yet. "
                            "Raken has to enable it; nothing needs to change here.")
 TOO_LONG_MESSAGE = "Raken has more records than one read takes."
+NOT_A_READ_MESSAGE = "This tool only reads from Raken, so that request was not sent."
+NOT_REMOVED_MESSAGE = "Raken sign-in could not be removed."
 
 # Replaced by tests.
 TRANSPORT: Any = None
@@ -140,6 +154,14 @@ class NotProvisioned(RakenError):
 
     def __init__(self):
         super().__init__(NOT_PROVISIONED_MESSAGE, 503)
+
+
+class NotARead(RakenError):
+    """A data request that is not a read request() allows (_is_read). It is refused before a token is
+    fetched or a request is built, so it never reaches Raken; it can only come from a bug here."""
+
+    def __init__(self):
+        super().__init__(NOT_A_READ_MESSAGE, 500)
 
 
 # ─── config ───────────────────────────────────────────────────────────────────
@@ -276,11 +298,17 @@ def _read_file() -> Dict[str, Any]:
     return data if isinstance(data, dict) else {"expired": True}
 
 
-def _write_file(refresh_token: Optional[str], expired: bool = False) -> None:
+def _write_file(refresh_token: Optional[str], expired: bool = False,
+                signin_id: Optional[str] = None) -> None:
     """Save the sign-in. A volume that cannot be written (full, read-only, a bad path) raises
-    RakenError(NOT_SAVED_MESSAGE, 503), so a route says so plainly instead of answering 500."""
+    RakenError(NOT_SAVED_MESSAGE, 503), so a route says so plainly instead of answering 500.
+    `signin_id`: a new sign-in's id (finish_sign_in); without one, the stored sign-in's id is kept,
+    since a renewal is the same sign-in."""
     payload: Dict[str, Any] = {"version": 1, "expired": bool(expired),
                                "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    sid = signin_id or _read_file().get("signin_id")
+    if isinstance(sid, str) and sid:
+        payload["signin_id"] = sid
     if refresh_token:
         payload["refresh_token"] = _fernet().encrypt(refresh_token.encode("utf-8")).decode("ascii")
     with _FILE_LOCK:
@@ -312,6 +340,13 @@ def signin_state() -> str:
     if not is_configured():
         return STATE_NOT_CONNECTED
     return _stored_refresh_token()[0]
+
+
+def signin_id() -> Optional[str]:
+    """The stored sign-in's id, made at Connect Raken and kept through every renewal, or None (no
+    sign-in, or one saved before ids were). Read from the file: never a call to Raken."""
+    sid = _read_file().get("signin_id")
+    return sid if isinstance(sid, str) and sid else None
 
 
 def _http():
@@ -391,7 +426,10 @@ def finish_sign_in(code: str, state: str, admin_email: str) -> None:
         if not refresh:
             log.warning("raken: the sign-in answered without a refresh token")
             raise RakenError(CODE_REFUSED_MESSAGE, 400)
-        _write_file(str(refresh))                      # saved BEFORE the access token is used
+        # A new sign-in may be another Raken account: a new id, so cards the last one read are
+        # not topped up as if they were this one's (raken_actuals, #929).
+        # Saved BEFORE the access token is used.
+        _write_file(str(refresh), signin_id=secrets.token_hex(8))
         _keep_access(body)
     _forget_summary()
     log.info("raken: connected")
@@ -435,6 +473,94 @@ def access_token() -> str:
         return _renew()
 
 
+# ─── the day's call count (#928) ──────────────────────────────────────────────
+# Raken's daily allowance is the whole company's, and the Public API and the MCP (raken_mcp.py)
+# draw on it alike, so every data call attempt through either one (429 retries included; token
+# calls are not data calls) adds to ONE count per UTC day, Raken's day as its query times are.
+# The count is kept beside the sign-in (CALLS_FILE_NAME next to TOKEN_FILE) so a restart does not
+# forget it. Once it reaches RAKEN_DAILY_CALL_BUDGET a call fails BEFORE anything is sent, with
+# BUDGET_MESSAGE (status 429, so nothing falls back to the other way in). Raken's own daily-quota
+# answer means the day is spent whatever we counted, so it sets the count to the budget.
+CALLS_FILE_NAME = "raken_calls.json"
+DEFAULT_DAILY_CALL_BUDGET = 3000
+BUDGET_MESSAGE = "Raken calls for today are used up. Project Analytics reads Raken again tomorrow."
+_DAY: Dict[str, Any] = {"file": None, "day": "", "n": 0}
+_DAY_LOCK = threading.Lock()
+
+
+def utc_today() -> str:
+    """Today's UTC date, yyyy-mm-dd. Replaced by tests."""
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def call_budget() -> int:
+    """RAKEN_DAILY_CALL_BUDGET, or DEFAULT_DAILY_CALL_BUDGET when it is unset or not a number."""
+    try:
+        return max(0, int(_env("RAKEN_DAILY_CALL_BUDGET") or DEFAULT_DAILY_CALL_BUDGET))
+    except ValueError:
+        return DEFAULT_DAILY_CALL_BUDGET
+
+
+def _day_count() -> Dict[str, Any]:
+    """The day's count, read from the file the first time (or when TOKEN_FILE moved) and started
+    again at 0 on a new UTC day. Call with _DAY_LOCK held."""
+    path = TOKEN_FILE.with_name(CALLS_FILE_NAME)
+    if _DAY["file"] != str(path):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            data = {}
+        except (OSError, ValueError) as exc:
+            log.warning("raken: the day's call count is unreadable (%s)", type(exc).__name__)
+            data = {}
+        n = data.get("n") if isinstance(data, dict) else None
+        day = data.get("day") if isinstance(data, dict) else None
+        ok = isinstance(n, int) and not isinstance(n, bool) and n >= 0 and isinstance(day, str)
+        _DAY.update(file=str(path), day=day if ok else "", n=n if ok else 0)
+    today = utc_today()
+    if _DAY["day"] != today:
+        _DAY["day"], _DAY["n"] = today, 0
+    return _DAY
+
+
+def _save_day() -> None:
+    """Keep the count on the volume. Call with _DAY_LOCK held. A volume that cannot be written is
+    logged; the count still holds in memory until a restart, and the call goes ahead."""
+    try:
+        write_json(Path(_DAY["file"]), {"version": 1, "day": _DAY["day"], "n": _DAY["n"]})
+    except OSError as exc:
+        log.warning("raken: the day's call count could not be saved (%s)", type(exc).__name__)
+
+
+def calls_today() -> int:
+    """Raken data calls made today (UTC), through the Public API and the MCP together."""
+    with _DAY_LOCK:
+        return _day_count()["n"]
+
+
+def check_budget() -> None:
+    """Raise RakenError(BUDGET_MESSAGE, 429) when today's calls have reached the budget. Called
+    before each data call is sent."""
+    if calls_today() >= call_budget():
+        log.warning("raken: the day's call budget is used up, nothing sent")
+        raise RakenError(BUDGET_MESSAGE, 429)
+
+
+def count_call() -> None:
+    """One more data call today."""
+    with _DAY_LOCK:
+        _day_count()["n"] += 1
+        _save_day()
+
+
+def spend_the_day() -> None:
+    """Raken said its daily quota is used up: nothing more is sent until the next UTC day."""
+    with _DAY_LOCK:
+        day = _day_count()
+        day["n"] = max(day["n"], call_budget())
+        _save_day()
+
+
 # ─── the client ───────────────────────────────────────────────────────────────
 _CALL_LOCK = threading.Lock()
 _LAST_CALL: Dict[str, float] = {"at": float("-inf")}
@@ -473,6 +599,8 @@ def _path_name(path: str) -> str:
     path can carry an id read from a Raken response (CodeQL py/clear-text-logging-sensitive-data)."""
     if path == "/projects":
         return "/projects"
+    if path == "/userInfo":
+        return "/userInfo"
     if path == "/timeCards":
         return "/timeCards"
     if path.startswith("/projects/") and path.endswith("/productionInsights"):
@@ -482,14 +610,40 @@ def _path_name(path: str) -> str:
     return "a Raken path"
 
 
+# READ-ONLY (#927). Raken's Public API can change data and asks for no confirmation (unlike its
+# MCP, whose read-tool list raken_mcp.READ_TOOLS mirrors this one). So every data request is
+# checked against the reads the tool makes before a token is fetched or a request is built: method
+# GET, and one of these paths exactly. A project uuid goes in the path, so only the standard uuid
+# shape passes, never anything that could add a segment or a query.
+_READ_PATHS = frozenset({"/userInfo", "/projects", "/timeCards"})
+_PROJECT_PATH = re.compile(
+    r"/projects/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
+
+
+def _is_read(method: str, path: str) -> bool:
+    if method != "GET" or not isinstance(path, str):
+        return False
+    return path in _READ_PATHS or _PROJECT_PATH.fullmatch(path) is not None
+
+
 def get(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
-    """GET one Raken API path, one call at a time with CALL_PAUSE_S between calls. A 401 renews
-    the sign-in and tries once more; a 429 is retried at most len(BACKOFF_S) times. Raises
-    RakenError (or SignInExpired) with a plain message."""
+    """GET one Raken API path: request("GET", path, params)."""
+    return request("GET", path, params)
+
+
+def request(method: str, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
+    """The one way a Raken data request is made. Only a read passes (_is_read); anything else
+    raises NotARead before Raken is called. One call at a time with CALL_PAUSE_S between calls. A
+    401 renews the sign-in and tries once more; a 429 is retried at most len(BACKOFF_S) times.
+    Raises RakenError (or SignInExpired) with a plain message."""
+    if not _is_read(method, path):
+        log.warning("raken: refused a request that is not a read of an allowed path")
+        raise NotARead()
     with _CALL_LOCK:
         renewed = False
         tries_429 = 0
         while True:   # bounded: at most one renewal and len(BACKOFF_S) retries, then it raises
+            check_budget()
             token = access_token()
             wait = _LAST_CALL["at"] + CALL_PAUSE_S - monotonic()
             if wait > 0:
@@ -505,6 +659,7 @@ def get(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
             finally:
                 _LAST_CALL["at"] = monotonic()
                 _CALLS["n"] += 1
+                count_call()
             if resp.status_code == 401 and not renewed:
                 renewed = True
                 with _RENEW_LOCK:
@@ -514,6 +669,7 @@ def get(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
             if resp.status_code == 429:
                 if _is_quota(resp):
                     log.warning("raken: GET %s refused, daily quota used up", _path_name(path))
+                    spend_the_day()
                     raise RakenError(QUOTA_MESSAGE, 429)
                 if tries_429 >= len(BACKOFF_S):
                     log.warning("raken: GET %s still 429 after %d retries", _path_name(path),
@@ -611,40 +767,56 @@ def _forget_summary() -> None:
         _SUMMARY["at"], _SUMMARY["body"] = float("-inf"), None
 
 
-def _project_summary() -> Dict[str, Any]:
-    """How many Raken projects there are, how many have Raken's own "Project Number" field filled
-    in, and up to five of them: the check on real data that the field holds our Job numbers. The
-    message names it as Raken's field, since the tool's own word is Job number (GLOSSARY.md).
-    The field is read from each project's "number" key; until that key is confirmed against a real
-    response, a count of 0 may be a parsing miss rather than an answer."""
+# Raken's role names, as GET /userInfo spells them. Only a name of this shape is passed on; the page
+# warns for every role but ROLE_USER (Raken's view-only member), a missing one included.
+_ROLE_SHAPE = re.compile(r"ROLE_[A-Z_]{1,40}")
+
+
+def _text_field(user: Dict[str, Any], key: str) -> str:
+    v = user.get(key)
+    return v.strip() if isinstance(v, str) else ""
+
+
+def _account_summary() -> Dict[str, Any]:
+    """Which Raken account the sign-in is, from ONE GET /userInfo (#927), Raken's own connection
+    test. Answers the status fields, failures included, and keeps them for RAKEN_STATUS_TTL_S, so
+    page loads during an outage do not call Raken again. Only the name (or email) and the role are
+    read from the answer."""
     with _SUMMARY_LOCK:
         if _SUMMARY["body"] is not None and monotonic() - _SUMMARY["at"] < _summary_ttl_s():
             return dict(_SUMMARY["body"])
-    before = _CALLS["n"]
-    projects = list_all("/projects")
-    numbers = [str(p.get("number") or "").strip() for p in projects]
-    with_number = [n for n in numbers if n]
-    examples: List[str] = []
-    for n in with_number:
-        if n not in examples:
-            examples.append(n)
-        if len(examples) == 5:
-            break
-    body = {"projects": len(projects), "with_number": len(with_number), "examples": examples,
-            "message": "Connected: %d Raken project%s, %d with Raken's Project Number filled in"
-                       % (len(projects), "" if len(projects) == 1 else "s", len(with_number))}
-    log.info("raken: status read %d projects in %d calls", len(projects), _CALLS["n"] - before)
+    try:
+        user = get("/userInfo")
+        user = user if isinstance(user, dict) else {}
+        name = " ".join(n for n in (_text_field(user, "firstName"), _text_field(user, "lastName"))
+                        if n) or _text_field(user, "email")
+        role = user.get("role")
+        role = role if isinstance(role, str) and _ROLE_SHAPE.fullmatch(role) else None
+        body = {"state": STATE_CONNECTED, "signed_in_as": name or None, "role": role,
+                "message": "Connected as %s." % name if name else "Connected."}
+    except SignInExpired:
+        body = {"state": STATE_EXPIRED, "message": EXPIRED_MESSAGE}
+    except NotProvisioned:
+        body = {"state": STATE_NOT_PROVISIONED, "message": NOT_PROVISIONED_MESSAGE}
+    except RakenError as exc:
+        body = {"state": STATE_CONNECTED, "message": "Connected.", "error": exc.message}
     with _SUMMARY_LOCK:
         _SUMMARY["at"], _SUMMARY["body"] = monotonic(), dict(body)
     return body
 
 
 def status() -> Dict[str, Any]:
-    """connected / not_connected / expired / not_provisioned, with a plain message, and the project
-    counts when connected. Never raises: every failure, a sign-in that cannot be saved included, is
-    a RakenError. not_provisioned means signed in but Raken has not turned its Public API on for
-    the account; the stored sign-in is kept. Any other failed read keeps state "connected" and
-    says why in `error`."""
+    """The sign-in's status (_signin_status), with today's Raken calls and the day's budget (#928)
+    for the admin's Connect Raken line. Never raises."""
+    return dict(_signin_status(), calls_today=calls_today(), call_budget=call_budget())
+
+
+def _signin_status() -> Dict[str, Any]:
+    """connected / not_connected / expired / not_provisioned, with a plain message, and when
+    connected which Raken account it is (signed_in_as) and its Raken role. Never raises: every
+    failure, a sign-in that cannot be saved included, is a RakenError. not_provisioned means signed
+    in but Raken has not turned its Public API on for the account; the stored sign-in is kept. Any
+    other failed read keeps state "connected" and says why in `error`."""
     if not is_configured():
         return {"ok": True, "configured": False, "state": STATE_NOT_CONNECTED,
                 "message": NOT_SET_UP_MESSAGE}
@@ -653,17 +825,50 @@ def status() -> Dict[str, Any]:
         return {"ok": True, "configured": True, "state": state, "message": NOT_CONNECTED_MESSAGE}
     if state == STATE_EXPIRED:
         return {"ok": True, "configured": True, "state": state, "message": EXPIRED_MESSAGE}
+    return dict(_account_summary(), ok=True, configured=True)
+
+
+# ─── Disconnect Raken ─────────────────────────────────────────────────────────
+def _revoke(token: str) -> None:
+    """POST the token to Raken's revoke endpoint, which ends the whole authorization (both tokens).
+    Raken answers 200 whether or not the token existed, so a 200 only means Raken took the request;
+    its body is never read. No answer, or any other status, raises RakenError(UNREACHABLE_MESSAGE)."""
     try:
-        summary = _project_summary()
-    except SignInExpired:
-        return {"ok": True, "configured": True, "state": STATE_EXPIRED, "message": EXPIRED_MESSAGE}
-    except NotProvisioned:
-        return {"ok": True, "configured": True, "state": STATE_NOT_PROVISIONED,
-                "message": NOT_PROVISIONED_MESSAGE}
-    except RakenError as exc:
-        return {"ok": True, "configured": True, "state": STATE_CONNECTED,
-                "message": "Connected.", "error": exc.message}
-    return dict(summary, ok=True, configured=True, state=STATE_CONNECTED)
+        with _http() as http:
+            resp = http.post(REVOKE_URL, data={"token": token})
+    except Exception as exc:  # noqa: BLE001 - any network failure is "unreachable"
+        log.warning("raken: revoke endpoint unreachable (%s)", type(exc).__name__)
+        raise RakenError(UNREACHABLE_MESSAGE) from None
+    if resp.status_code != 200:
+        log.warning("raken: revoke endpoint answered %s", resp.status_code)
+        raise RakenError(UNREACHABLE_MESSAGE)
+
+
+def disconnect() -> Dict[str, Any]:
+    """Disconnect Raken (#927): end the sign-in at Raken, then forget it here. The stored refresh
+    token (or, without one, the access token held in memory) is sent to Raken's revoke endpoint.
+    Only once Raken has taken it is the stored sign-in deleted, so a revoke that did not go through
+    leaves a sign-in an admin can disconnect again, never one still live at Raken that the tool no
+    longer knows about. An expired or absent sign-in has nothing to revoke and is just forgotten.
+    Runs under _RENEW_LOCK, so no renewal can save a fresh refresh token behind it. Raises
+    RakenError."""
+    _require_configured()
+    with _RENEW_LOCK:
+        _state, refresh = _stored_refresh_token()
+        token = refresh or _ACCESS.get("token")
+        if token:
+            _revoke(str(token))
+        _ACCESS["token"], _ACCESS["until"] = None, 0.0
+        with _FILE_LOCK:
+            try:
+                TOKEN_FILE.unlink(missing_ok=True)
+            except OSError as exc:
+                log.warning("raken: the sign-in could not be removed (%s)", type(exc).__name__)
+                raise RakenError(NOT_REMOVED_MESSAGE, 503) from None
+    _forget_summary()
+    log.info("raken: disconnected (%s)", "revoked at Raken" if token else "nothing to revoke")
+    return {"ok": True, "configured": True, "state": STATE_NOT_CONNECTED,
+            "message": NOT_CONNECTED_MESSAGE}
 
 
 def reset_for_tests() -> None:
@@ -671,6 +876,8 @@ def reset_for_tests() -> None:
     _ACCESS["token"], _ACCESS["until"] = None, 0.0
     _LAST_CALL["at"] = float("-inf")
     _CALLS["n"] = 0
+    with _DAY_LOCK:
+        _DAY.update(file=None, day="", n=0)
     with _NONCE_LOCK:
         _USED_NONCES.clear()
     _forget_summary()

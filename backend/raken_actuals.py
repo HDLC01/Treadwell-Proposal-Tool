@@ -17,8 +17,10 @@ the last page's own 429 retries can pass it by two or three). A /projects or /ti
 that would need more, or more than raken's page cap, fails the whole refresh with TOO_MANY_MESSAGE
 and keeps the last good
 read: part of a read would undercount Actual hours and show jobs Behind that are not. Each run logs
-how many calls it made. A refresh within REFRESH_COOLDOWN_S of the last good one does not read
-Raken again (plan_vs_actual.refresh), since the daily allowance is the whole company's.
+how many calls it made. A refresh within REFRESH_COOLDOWN_S of the last good one, or of the last
+failed one (#928), does not read Raken again (plan_vs_actual.refresh), since the daily allowance is
+the whole company's; the 8:00 AM run is held by a good read only. Every call also counts toward the
+day's call budget (raken.check_budget), whose BUDGET_MESSAGE the page shows like any failure.
   * GET /projects with statuses ACTIVE and INACTIVE (a job finished last week may already be set
     Inactive), every page. A project's Project Number is its "number" field; its "uuid" and
     "name" are kept too. Raken's own `query` search is a substring match, so it is not used: the
@@ -29,7 +31,17 @@ Raken again (plan_vs_actual.refresh), since the daily allowance is the whole com
     both counted (the card's "approved" is not read); a card with "deletedAt" set is skipped. A
     card's day is its "date", its worker "worker"."uuid", its project "project"."uuid", and its
     hours "totalHours", else the sum of its "timeEntries"[]."hours". Work logs are never read: they
-    repeat the same hours.
+    repeat the same hours. That is a FULL read. After one, a refresh asks only for what changed
+    (#929, read_cards): changedSince (the kept checkpoint less ten minutes) and changedUntil (now,
+    UTC), then deletedFrom/deletedTo over the same window, and merges the answers into the kept
+    cards by uuid. A full read still happens with no kept cards (a version 1 file), a window over
+    Raken's 31 days, on the Sunday 8 AM run, once the last full read is FULL_EVERY old (so a missed
+    Sunday heals the next morning), and after a change of sign-in or source (the kept "producer"),
+    since the kept cards may then be another Raken account's. While the last checkpoint can still
+    be trusted, a full read carries over the kept cards dated after the span (entered ahead) and
+    starts the next changed read no later than that checkpoint; otherwise it drops them. A span
+    that starts earlier than the kept read reads only the earlier dates in pieces, then what
+    changed.
   * GET /projects/{uuid}, once for each project uuid the time cards name that the /projects
     listing left out (name_unlisted). Raken's listing leaves out some ACTIVE projects that this
     answers (seen live 2026-12-04), and its `query` search finds none of them either; unnamed, their
@@ -74,8 +86,13 @@ WHAT IS KEPT (STORE_FILE, through atomic_json.write_json, so a restart keeps it)
 projects (uuid, name, number), those GET /projects/{uuid} named among them ("resolved", each with
 the Central day it was named, which the next read reuses for a week), and for each project each
 day's hours and the distinct workers who
-had hours that day; the span read; and when it was read, in Central. A failed refresh keeps the last good read and records why (one of
-raken.py's fixed messages), so the page can say how old the numbers are.
+had hours that day; the span read; and when it was read, in Central. Since version 2 (#929), also
+each card ("cards": {card uuid: [project uuid, day, worker uuid, hours]}), from which the days are
+built, the UTC time the next changed read starts from ("changed_through"), the UTC time of the
+last full read ("full_at"), and which source and sign-in read them ("producer": the source, then
+raken.signin_id() or raken_mcp.signin_id(), each read from its own file). A failed refresh
+keeps the last good read and records why (one of raken.py's fixed messages), so the page can say
+how old the numbers are.
 
 THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply()):
   * a row links when exactly one Raken project's number, trimmed and upper-cased, equals its Job
@@ -104,6 +121,22 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     before today (the day-by-day's own figure) is added too: those days are in neither Actual hours
     nor the days ahead. Over/under = Budgeted - Projected, in hours, only with Budgeted hours
     shown; Over budget when it is below zero;
+  * the Recent crew (#936, Hanz 2026-12-10: foremen often send more people than the calendar
+    says, and the projection read low until those days were clocked): the average people on site
+    over the last RECENT_CREW_DAYS (5) Days clocked in on which the ONE bar running today (its
+    first day on or before today, its last day today or later) was the only bar booked, once there
+    are at least RECENT_CREW_MIN_DAYS (3) such days, rounded to one decimal with halves up (2.25 is
+    2.3). A day another bar was booked too is left out: its people were on both bars, so they
+    say nothing about this one (review of #937). The Workdays ahead on the running bar count at
+    that crew in place of its Crew size, so that bar's share of the hours ahead becomes its
+    workdays_ahead x the Recent crew x the hours a day; the one-decimal figure is the one
+    multiplied, so the job's working adds up. A bar starting later keeps its own Crew size; with no
+    bar running today, or two (the people on site cannot be split between them), nothing changes;
+    a running bar with no Crew size still adds nothing (the Recent crew never stands in for a
+    missing Crew size), and a Recent crew of 0 (time cards that name nobody) is no crew at all.
+    The side carries "recent_crew" ({crew, days, calendar_crew, bar, workdays_ahead,
+    hours_ahead, calendar_hours_ahead}) only when it changed the figure, else None. The plan side's
+    row["planned_hours_ahead"] stays the calendar's;
   * last_week_hours (#788): every hour the row's Raken projects' time cards put on last_week()'s
     Monday to Friday, booked or not; None when the read does not cover all five days;
   * statuses are flags: ["not_linked"] alone; else "behind" when days clocked in < days booked and
@@ -131,6 +164,7 @@ the page as data, worded there.
 from __future__ import annotations
 
 import datetime as _dt
+import decimal
 import json
 import logging
 import math
@@ -142,6 +176,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 import project_calendar as pc
 import pva_budget
+import pva_settings
 import raken
 import raken_mcp
 from atomic_json import write_json
@@ -154,6 +189,11 @@ STORE_FILE = _DATA_DIR / "raken_actuals.json"
 PIECE_DAYS = 31            # Raken caps fromDate at 31 days before toDate; a piece spans 31 days
 READ_BACK_DAYS = 365
 RECENT_DAYS = 14
+# The Recent crew (#936, Hanz 2026-12-10): the days ahead on the bar running today count at the
+# average people on site over the job's last RECENT_CREW_DAYS Days clocked in, once it has
+# RECENT_CREW_MIN_DAYS of them.
+RECENT_CREW_DAYS = 5
+RECENT_CREW_MIN_DAYS = 3
 # The most Raken calls one refresh may make, /projects and /timeCards together. A year of time
 # cards is 12 pieces of a few pages each, which 300 covered (#782); the rest is room to spare.
 # A read that needs more than this stops plainly instead of spending the company's daily allowance.
@@ -170,7 +210,8 @@ NOT_SHOWN_MESSAGE = "Raken's numbers could not be shown just now."
 # A RakenError whose text is not one of these is shown as raken.UNREACHABLE_MESSAGE, so no text
 # from a response can ever reach a message (CodeQL py/clear-text-logging-sensitive-data).
 _FIXED = (TOO_MANY_MESSAGE, raken.UNREACHABLE_MESSAGE, raken.RATE_LIMITED_MESSAGE, raken.QUOTA_MESSAGE,
-          raken.NOT_SAVED_MESSAGE, raken.NOT_CONNECTED_MESSAGE, raken.NOT_SET_UP_MESSAGE)
+          raken.NOT_SAVED_MESSAGE, raken.NOT_CONNECTED_MESSAGE, raken.NOT_SET_UP_MESSAGE,
+          raken.BUDGET_MESSAGE)
 
 # A row's Raken state. The page names the same values (js/project-calendar-core.js, P.RAKEN);
 # tests/test_project_calendar_core_js.py holds the two sides together.
@@ -286,43 +327,198 @@ def read_projects(stop_at_calls: int, source: str = SOURCE_PUBLIC_API) -> List[D
     return out
 
 
+def _card_record(c: Dict[str, Any]) -> Optional[List[Any]]:
+    """A time card as the kept read holds it (#929): [project uuid, day, worker uuid or None,
+    hours]. None for a card that adds nothing: deleted, or with no project, no readable day or no
+    hours. An edited card that adds nothing any more must replace its old record by nothing."""
+    if c.get("deletedAt"):
+        return None
+    proj = _uuid_of(c.get("project"))
+    day = str(c.get("date") or "")[:10]
+    try:
+        _dt.date.fromisoformat(day)
+    except ValueError:
+        return None
+    hours = _hours(c)
+    if not proj or hours <= 0:
+        return None
+    return [proj, day, _uuid_of(c.get("worker")), hours]
+
+
 def read_time_cards(first: _dt.date, last: _dt.date, stop_at_calls: int,
-                    source: str = SOURCE_PUBLIC_API) -> Dict[str, Dict[str, Any]]:
-    """{project uuid: {day: {"h": hours, "w": [worker uuids]}}} for [first, last]."""
+                    source: str = SOURCE_PUBLIC_API) -> Dict[str, List[Any]]:
+    """{card uuid: _card_record()} for the cards dated [first, last], read in date pieces. A card
+    with no uuid is left out: a later changed read could never replace or remove it."""
     lo, hi = first.isoformat(), last.isoformat()
-    seen: Set[str] = set()
-    days: Dict[str, Dict[str, Dict[str, Any]]] = {}
-    workers: Dict[Tuple[str, str], Set[str]] = {}
+    cards: Dict[str, List[Any]] = {}
     for a, b in pieces(first, last):
         for c in _list(source, "time_cards", {"fromDate": a.isoformat(), "toDate": b.isoformat()},
                        stop_at_calls):
-            if c.get("deletedAt"):
-                continue
-            cid = _text(c.get("uuid"))
-            if cid:
-                if cid in seen:
-                    continue             # a card a piece's edge returned twice
-                seen.add(cid)
-            proj = _uuid_of(c.get("project"))
-            day = str(c.get("date") or "")[:10]
-            try:
-                _dt.date.fromisoformat(day)
-            except ValueError:
-                continue
-            hours = _hours(c)
-            if not proj or not (lo <= day <= hi) or hours <= 0:
-                continue
-            slot = days.setdefault(proj, {}).setdefault(day, {"h": 0.0, "w": []})
-            slot["h"] += hours
-            who = _uuid_of(c.get("worker"))
-            if who:
-                workers.setdefault((proj, day), set()).add(who)
+            cid, rec = _text(c.get("uuid")), _card_record(c)
+            # A card a piece's edge returned twice is kept once, by its uuid.
+            if cid and rec is not None and lo <= rec[1] <= hi:
+                cards[cid] = rec
+    return cards
+
+
+def days_from_cards(cards: Dict[str, List[Any]], first: _dt.date,
+                    last: _dt.date) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """{project uuid: {day: {"h": hours, "w": [worker uuids]}}} for [first, last], the shape
+    apply() reads, built from the kept cards."""
+    lo, hi = first.isoformat(), last.isoformat()
+    days: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    workers: Dict[Tuple[str, str], Set[str]] = {}
+    for rec in cards.values():
+        proj, day, who, hours = rec
+        if not (lo <= day <= hi):
+            continue
+        slot = days.setdefault(proj, {}).setdefault(day, {"h": 0.0, "w": []})
+        slot["h"] += hours
+        if who:
+            workers.setdefault((proj, day), set()).add(who)
     for (proj, day), ws in workers.items():
         days[proj][day]["w"] = sorted(ws)
     for per_day in days.values():
         for slot in per_day.values():
             slot["h"] = round(slot["h"], 2)
     return days
+
+
+# ─── changed-only reads (#929) ────────────────────────────────────────────────
+# After one full read, a refresh asks Raken only for the time cards changed, then those deleted,
+# since the last read (the checkpoint, "changed_through", UTC), and merges them into the kept cards
+# by uuid. A full read (date pieces, as before) still happens when the kept read has no cards (none
+# yet, or a version 1 file, or read through another source or sign-in: read_and_keep), when the
+# window since the checkpoint would pass Raken's 31-day cap, on the Sunday 8 AM run, which heals
+# anything a changed read could have missed, and once the last full read is FULL_EVERY old, so a
+# Sunday run that was skipped or failed is made up by the next read instead of a week later.
+READ_FULL = "full"
+READ_EARLIER = "earlier"            # the earlier dates a widened span needs, then a changed read
+READ_CHANGED = "changed"
+# A changed read starts this long before the checkpoint, so a card saved at the very moment of the
+# last read is not missed.
+CHANGED_OVERLAP = _dt.timedelta(minutes=10)
+CHANGED_MAX = _dt.timedelta(days=31)  # Raken's cap on changedSince/changedUntil and deletedFrom/To
+FULL_EVERY = _dt.timedelta(days=7)    # the oldest the last full read may be before the next is full
+_RAKEN_TIME = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def _raken_time(at: _dt.datetime) -> str:
+    return at.astimezone(_dt.timezone.utc).strftime(_RAKEN_TIME)
+
+
+def _from_raken_time(s: Any) -> Optional[_dt.datetime]:
+    try:
+        return _dt.datetime.strptime(str(s), _RAKEN_TIME).replace(tzinfo=_dt.timezone.utc)
+    except ValueError:
+        return None
+
+
+def _full_read_checkpoint(last: _dt.date, now: _dt.datetime,
+                          trusted: Optional[_dt.datetime]) -> _dt.datetime:
+    """Where the changed reads after a full read start: the first moment of the day after `last`
+    in Central (today, the span ending yesterday), or now if that is earlier. A full read reads
+    dates through `last` only, so a card for today entered before it is not in it; starting the
+    next changed read at today's first moment reads that card before it enters the span.
+
+    With a `trusted` checkpoint (the last read's, _trusted_checkpoint), no later than that either.
+    The cards dated after `last` are carried over unread (_cards_ahead), so an edit or delete made
+    to one between the last read and today's first moment, or a card entered ahead in that time,
+    would otherwise be in neither read. A changed read over that stretch costs a page or two."""
+    after = min(_dt.datetime.combine(last + _DAY, _dt.time(), tzinfo=pc.CENTRAL)
+                .astimezone(_dt.timezone.utc), now)
+    return after if trusted is None else min(after, trusted)
+
+
+def _trusted_checkpoint(kept: Dict[str, Any], now: _dt.datetime) -> Optional[_dt.datetime]:
+    """The kept read's checkpoint when a changed read could start from it now: the kept read has
+    cards, and the window from the checkpoint (less CHANGED_OVERLAP) to now is one Raken answers.
+    None otherwise: then nothing says which edits the kept cards have missed."""
+    at = _from_raken_time(kept.get("changed_through"))
+    if not isinstance(kept.get("cards"), dict) or at is None:
+        return None
+    return at if _dt.timedelta(0) <= now - (at - CHANGED_OVERLAP) <= CHANGED_MAX else None
+
+
+def _read_changed(cards: Dict[str, List[Any]], since: _dt.datetime, until: _dt.datetime,
+                  stop_at_calls: int, source: str) -> None:
+    """Merge into `cards` what changed in Raken over [since, until): every changed card replaces
+    its record (or removes it, when it adds nothing now or carries deletedAt), then every card the
+    deleted pass names is removed. No fromDate/toDate: Raken would read those instead."""
+    window = {"changedSince": _raken_time(since), "changedUntil": _raken_time(until)}
+    for c in _list(source, "time_cards", window, stop_at_calls):
+        cid = _text(c.get("uuid"))
+        if cid:
+            rec = _card_record(c)
+            if rec is None:
+                cards.pop(cid, None)
+            else:
+                cards[cid] = rec
+    deleted = {"deletedFrom": window["changedSince"], "deletedTo": window["changedUntil"]}
+    for c in _list(source, "time_cards", deleted, stop_at_calls):
+        cid = _text(c.get("uuid"))
+        if cid:
+            cards.pop(cid, None)
+
+
+def _kept_record(v: Any) -> bool:
+    """A kept card record of _card_record()'s shape; anything else in the file is passed over."""
+    return (isinstance(v, list) and len(v) == 4 and isinstance(v[0], str) and isinstance(v[1], str)
+            and (v[2] is None or isinstance(v[2], str)) and isinstance(v[3], (int, float))
+            and not isinstance(v[3], bool) and math.isfinite(v[3]))
+
+
+def _cards_ahead(old: Any, last: _dt.date) -> Dict[str, List[Any]]:
+    """The kept cards dated after `last` (today or later, entered ahead), which a full read
+    carries over while the kept checkpoint is trusted. It reads dates through `last` only, so a
+    card entered ahead is not in it, and a changed read returns it only if it changes again:
+    dropped, it would stay missing until a later full read covered its day, up to a week. Its
+    checkpoint then starts no later than the kept one (_full_read_checkpoint), so an edit to a
+    carried card is never lost between the two reads."""
+    if not isinstance(old, dict):
+        return {}
+    hi = last.isoformat()
+    return {k: v for k, v in old.items() if _kept_record(v) and v[1] > hi}
+
+
+def read_cards(kept: Dict[str, Any], first: _dt.date, last: _dt.date, stop_at_calls: int,
+               source: str, full_read: bool = False
+               ) -> Tuple[Dict[str, List[Any]], str, str, int, str]:
+    """(the cards for the span, the new checkpoint as Raken writes a time, which read ran, how many
+    date pieces it read, when the last full read was as Raken writes a time). `kept` is the last
+    good read through the same source and sign-in (read_and_keep passes {} otherwise); nothing in
+    it is changed, so a read that raises leaves it as it was.
+    Cards dated before `first` are dropped; those after `last` (today's or later) are kept for the
+    day they come into the span, since a changed read will not return them again unless they
+    change. A full read keeps them too while the kept checkpoint is trusted (_cards_ahead); with
+    none to trust it drops them, since nothing says which edits they missed, and each comes back
+    when a full read reaches its day."""
+    now = now_utc().replace(microsecond=0)
+    old = kept.get("cards")
+    trusted = _trusted_checkpoint(kept, now)
+    full_at = _from_raken_time(kept.get("full_at"))
+    try:
+        kept_from: Optional[_dt.date] = _dt.date.fromisoformat(str(kept.get("read_from")))
+    except ValueError:
+        kept_from = None
+    # The Sunday run's full read can be missed (a press already running, Raken failing, the server
+    # down), so any read once the last full one is a week old is full itself.
+    week_old = full_at is None or not _dt.timedelta(0) <= now - full_at < FULL_EVERY
+    if full_read or week_old or trusted is None or kept_from is None:
+        ahead = _cards_ahead(old, last) if trusted is not None else {}
+        # What the full read returns wins over a carried card of the same uuid: it is newer.
+        cards = {**ahead, **read_time_cards(first, last, stop_at_calls, source)}
+        return (cards, _raken_time(_full_read_checkpoint(last, now, trusted)), READ_FULL,
+                len(pieces(first, last)), _raken_time(now))
+    cards = {k: v for k, v in old.items() if _kept_record(v)}
+    mode, read = READ_CHANGED, 0
+    if first < kept_from:
+        cards.update(read_time_cards(first, kept_from - _DAY, stop_at_calls, source))
+        mode, read = READ_EARLIER, len(pieces(first, kept_from - _DAY))
+    _read_changed(cards, trusted - CHANGED_OVERLAP, now, stop_at_calls, source)
+    lo = first.isoformat()
+    return ({k: v for k, v in cards.items() if v[1] >= lo}, _raken_time(now), mode, read,
+            _raken_time(full_at))
 
 
 # A Raken uuid: the only shape asked for by itself, since it goes in GET /projects/{uuid}'s path.
@@ -474,33 +670,48 @@ def _save(store: Dict[str, Any]) -> None:
     with _LOCK:
         _MEMO["loaded"], _MEMO["store"] = True, dict(store)
     try:
-        write_json(STORE_FILE, {"version": 1, **store})
+        # Version 2 (#929): the result holds each card and the changed-read checkpoint. A
+        # version 1 result has neither, so its next refresh is a full read.
+        write_json(STORE_FILE, {"version": 2, **store})
     except OSError as exc:
         log.warning("raken actuals: the result could not be saved (%s)", type(exc).__name__)
 
 
-def read_and_keep(first: _dt.date, last: _dt.date) -> bool:
+def read_and_keep(first: _dt.date, last: _dt.date, full_read: bool = False) -> bool:
     """Read Raken over [first, last] and keep the result, or keep why it failed. True when a good
     read was kept (a snapshot may follow, #784), False when the last good read stays. Never
-    raises.
+    raises. `full_read`: read every date of the span, never only what changed (read_cards); the
+    Sunday 8 AM run asks for it, a "Refresh now" never does.
 
     The source (#876): the Public API when it is signed in and answers; Raken's MCP when the Public
     API is not signed in, or gives no answer (not turned on, its sign-in expired, unreachable or an
     error; never a 429) and the MCP is signed in."""
     before = {SOURCE_PUBLIC_API: raken.calls_made(), SOURCE_MCP: raken_mcp.calls_made()}
+    # Taken before anything is read, so a Connect Raken during the read marks it as the old
+    # sign-in's, and the read after it starts again.
+    signins = {SOURCE_PUBLIC_API: raken.signin_id(), SOURCE_MCP: raken_mcp.signin_id()}
     store = load()
     source = SOURCE_PUBLIC_API
     try:
         source, projects, stop_at = _projects_from_first_source(store)
-        days = read_time_cards(first, last, stop_at, source)
-        resolved = name_unlisted(projects, days, source, stop_at,
-                                 (store.get("result") or {}).get("resolved") or [])
-    except raken.SignInExpired:
-        # raken.py has marked the stored sign-in expired; the page reads that from the file, so no
-        # failure is recorded here (it would outlive a new Connect Raken). The last numbers stay.
+        producer = "%s:%s" % (source, signins[source] or "")
+        kept = store.get("result") or {}
+        if kept.get("producer") != producer:
+            # The kept cards, checkpoint and names were read through the other source or another
+            # sign-in, perhaps another Raken account (Disconnect Raken's warning, #927, tells an
+            # admin to connect as one): a changed read on top of them would mix two accounts'
+            # time cards. Start again with a full read, and name nothing from them.
+            kept = {}
+        cards, changed_through, mode, read, full_at = read_cards(kept, first, last, stop_at,
+                                                                 source, full_read)
+        days = days_from_cards(cards, first, last)
+        resolved = name_unlisted(projects, days, source, stop_at, kept.get("resolved") or [])
+    except raken.SignInExpired as exc:
+        # raken.py has marked the stored sign-in expired; the page reads that from the file. The
+        # failure is recorded all the same, so the next press waits out the cooldown (#928), but
+        # apply() never shows it: it would outlive a new Connect Raken. The last numbers stay.
         # What the Public API answered is kept, so connection() knows which sign-in is in use.
-        if bool(store.get("public_api_off")) != bool(load().get("public_api_off")):
-            _save(dict(store, public_api_off=bool(store.get("public_api_off"))))
+        _fail(store, STATE_EXPIRED, exc.message)     # whose sign-in: the Public API's or the MCP's
         log.warning("raken actuals: refresh stopped, the sign-in has expired")
         return False
     except raken.NotProvisioned:
@@ -524,13 +735,15 @@ def read_and_keep(first: _dt.date, last: _dt.date) -> bool:
         return False
     result = {"as_of": _central_stamp(), "read_from": first.isoformat(),
               "through": last.isoformat(), "projects": projects + [_public(r) for r in resolved],
-              "resolved": resolved, "days": days, "source": source}
+              "resolved": resolved, "days": days, "source": source,
+              "cards": cards, "changed_through": changed_through, "full_at": full_at,
+              "producer": producer}
     _save({"result": result, "failure": None,
            "public_api_off": bool(store.get("public_api_off"))})
-    # Counts of pieces and calls only: nothing derived from the response is logged.
-    log.info("raken actuals: refresh through %s read %d pieces in %d calls",
-             "the MCP" if source == SOURCE_MCP else "the Public API",
-             len(pieces(first, last)), _spent(before))
+    # The read that ran, and counts of date pieces and calls only: nothing derived from the
+    # response is logged. A changed read reads no date pieces.
+    log.info("raken actuals: %s refresh through %s read %d pieces in %d calls", mode,
+             "the MCP" if source == SOURCE_MCP else "the Public API", read, _spent(before))
     return True
 
 
@@ -581,15 +794,33 @@ def _projects_from_first_source(store: Dict[str, Any]) -> Tuple[str, List[Dict[s
     return SOURCE_MCP, read_projects(stop_at, SOURCE_MCP), stop_at
 
 
-def fresh() -> bool:
+def fresh(after_failure: bool = True) -> bool:
     """True when the kept read is a good one taken less than REFRESH_COOLDOWN_S ago, so a refresh
-    now would spend Raken's shared allowance to read the same numbers again."""
+    now would spend Raken's shared allowance to read the same numbers again. A failed read holds a
+    refresh for the same REFRESH_COOLDOWN_S from when it failed (#928), since it spent the
+    allowance too, unless `after_failure` is False: the 8:00 AM run's
+    (plan_vs_actual.refresh_for_daily_run), which a press that failed just before must not cancel.
+
+    An expired sign-in holds only while connection() still says so. Once an admin connects again,
+    the press right after is the one that has to read, and the page would give no reason for the
+    wait (apply() never shows an expired failure). While connection() says expired, the hold still
+    matters when the Public API was last found off: can_refresh() lets a press ask it again."""
     store = load()
+    failure = store.get("failure")
+    if failure:
+        if failure.get("state") == STATE_EXPIRED and connection()[0] == STATE_CONNECTED:
+            return False
+        return after_failure and _within_cooldown(failure.get("at"))
     result = store.get("result")
-    if store.get("failure") or not isinstance(result, dict):
+    if not isinstance(result, dict):
         return False
+    return _within_cooldown(result.get("as_of"))
+
+
+def _within_cooldown(stamp: Any) -> bool:
+    """True when `stamp` (an ISO time with its offset) is less than REFRESH_COOLDOWN_S ago."""
     try:
-        at = _dt.datetime.fromisoformat(str(result.get("as_of")))
+        at = _dt.datetime.fromisoformat(str(stamp))
     except ValueError:
         return False
     if at.tzinfo is None:
@@ -628,11 +859,13 @@ def connection() -> Tuple[str, Optional[str]]:
     public = raken.signin_state() if raken.is_configured() else None
     mcp = raken_mcp.signin_state() if raken_mcp.is_configured() else None
     if mcp == STATE_EXPIRED and public == STATE_CONNECTED and load().get("public_api_off"):
-        return STATE_EXPIRED, raken.EXPIRED_MESSAGE
+        return STATE_EXPIRED, raken_mcp.EXPIRED_MESSAGE
     if STATE_CONNECTED in (public, mcp):
         return STATE_CONNECTED, None
-    if STATE_EXPIRED in (public, mcp):
+    if public == STATE_EXPIRED:
         return STATE_EXPIRED, raken.EXPIRED_MESSAGE
+    if mcp == STATE_EXPIRED:
+        return STATE_EXPIRED, raken_mcp.EXPIRED_MESSAGE
     if public is None and mcp is None:
         return STATE_NOT_CONNECTED, raken.NOT_SET_UP_MESSAGE
     return STATE_NOT_CONNECTED, raken.NOT_CONNECTED_MESSAGE
@@ -696,11 +929,12 @@ def last_week(today: _dt.date) -> Tuple[_dt.date, _dt.date]:
 
 
 def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict[str, Any]]],
-         lo: _dt.date, hi: _dt.date,
-         week: Tuple[_dt.date, _dt.date]) -> Tuple[Dict[str, Any], List[str], Set[str]]:
+         lo: _dt.date, hi: _dt.date, week: Tuple[_dt.date, _dt.date], today: _dt.date,
+         hours_a_day: int) -> Tuple[Dict[str, Any], List[str], Set[str]]:
     """(the row's Raken side, its statuses, the Raken projects it took). `week` is last_week()'s
     Monday and Friday: the side's last_week_hours are every hour its Raken projects' time cards
-    put on those five days, booked or not, or None when the read does not cover all five."""
+    put on those five days, booked or not, or None when the read does not cover all five.
+    `hours_a_day` is the hours a day the row was built with (the Recent crew's hours ahead)."""
     number, found, linked = _link(row, index)
     if not number:
         return {"state": STATE_NOT_LINKED, "reason": REASON_NO_JOB_NUMBER}, [STATUS_NOT_LINKED], set()
@@ -733,7 +967,9 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
     side = {"state": STATE_LINKED, "projects": [_public(p) for p in linked],
             "days_booked": len(booked), "days_clocked": len(clocked), "avg_on_site": avg,
             "actual_hours": actual, "last_week_hours": in_week, "through": hi_s}
-    side.update(_budget(row, actual, hi_s))
+    recent = _recent_crew(row, clocked, workers, today, hours_a_day)
+    side.update(_budget(row, actual, hi_s, recent))
+    side["recent_crew"] = recent
     statuses = []
     if len(clocked) < len(booked):
         statuses.append(STATUS_BEHIND)
@@ -748,6 +984,73 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
                    if STATUS_BEHIND in statuses else None),
         "over_budget": _over_by(side) if STATUS_OVER_BUDGET in statuses else None}
     return side, statuses, uuids
+
+
+def _whole(v: Any) -> Optional[int]:
+    """A whole number above zero, else None (a bool is not a number here)."""
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
+
+def _bars(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [m for m in list(row.get("mobilizations") or []) + list(row.get("punches") or [])
+            if isinstance(m, dict)]
+
+
+def _covers(m: Dict[str, Any], day: str) -> bool:
+    """Whether bar `m` is booked on `day` (ISO): its first day to its last, inclusive."""
+    return (isinstance(m.get("start"), str) and isinstance(m.get("last_day"), str)
+            and m["start"] <= day <= m["last_day"])
+
+
+def _one_decimal(total: int, days: int) -> float:
+    """total / days to one decimal, halves up (2.25 is 2.3), as people round; round() would
+    round a half to even."""
+    q = (decimal.Decimal(total) / decimal.Decimal(days)).quantize(
+        decimal.Decimal("0.1"), rounding=decimal.ROUND_HALF_UP)
+    return float(q)
+
+
+def _recent_crew(row: Dict[str, Any], clocked: List[str], workers: Dict[str, Set[str]],
+                 today: _dt.date, hours_a_day: int) -> Optional[Dict[str, Any]]:
+    """The Recent crew (#936) and what it does to the one bar running today, or None when it
+    changes nothing: no bar running today or more than one, a running bar with no Crew size or no
+    Workdays ahead, fewer than RECENT_CREW_MIN_DAYS Days clocked in (`clocked`, in date order) on
+    which that bar was the only bar booked, a Recent crew of nobody (time cards that name no
+    person), or one equal to its Crew size. The average is over the last RECENT_CREW_DAYS of those
+    days, to one decimal with halves up, and that is the figure multiplied."""
+    iso = today.isoformat()
+    bars = _bars(row)
+    running = [m for m in bars if _covers(m, iso)]
+    if len(running) != 1:
+        return None
+    bar = running[0]
+    crew, days = _whole(bar.get("crew_size")), _whole(bar.get("workdays_ahead"))
+    planned = _number(bar.get("hours_ahead"))
+    if crew is None or days is None or planned is None:
+        return None
+    # Only days the running bar had to itself: on a day another bar was booked too, the people
+    # on site were on both, and say nothing about this bar's crew.
+    alone = [d for d in clocked if _covers(bar, d)
+             and not any(m is not bar and _covers(m, d) for m in bars)]
+    if len(alone) < RECENT_CREW_MIN_DAYS:
+        return None
+    last = alone[-RECENT_CREW_DAYS:]
+    recent = _one_decimal(sum(len(workers.get(d, ())) for d in last), len(last))
+    if recent <= 0 or recent == crew:
+        return None
+    return {"crew": recent, "days": len(last), "calendar_crew": crew, "bar": bar.get("id"),
+            "workdays_ahead": days, "hours_ahead": round(days * recent * hours_a_day, 2),
+            "calendar_hours_ahead": planned}
+
+
+def _ahead(row: Dict[str, Any], recent: Optional[Dict[str, Any]]) -> Optional[float]:
+    """The hours ahead the projection adds: the plan side's (row["planned_hours_ahead"]), with the
+    running bar's share at the Recent crew in place of its Crew size when there is one. None when
+    the row carries no hours ahead."""
+    ahead = _number(row.get("planned_hours_ahead"))
+    if ahead is None or not recent:
+        return ahead
+    return ahead - recent["calendar_hours_ahead"] + recent["hours_ahead"]
 
 
 def _behind_by(row: Dict[str, Any], missed: List[str], booked: int) -> Dict[str, Any]:
@@ -843,17 +1146,19 @@ def projected_total(actual: float, ahead: Any, not_read: float = 0.0) -> Optiona
     return None if more is None else round(actual + max(more, 0.0) + not_read, 2)
 
 
-def _budget(row: Dict[str, Any], actual: float, through: str) -> Dict[str, Any]:
+def _budget(row: Dict[str, Any], actual: float, through: str,
+            recent: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """A linked row's Budget pair (#877, #878): Budgeted hours from the row's own budget
     (row["budget"], pva_budget's): shown when an estimate was found; none when none was, or one was
     only suggested; not read when the estimates could not be read, or the row carries no budget at
     all. Projected total hours are Treadwell's own (projected_total), with or without a budget;
     Over/under = Budgeted - Projected, in hours, only when Budgeted hours are shown. `through` is
-    the Raken read's last day."""
+    the Raken read's last day; `recent` the Recent crew (_recent_crew), at which the running bar's
+    days ahead count."""
     b = row.get("budget") if isinstance(row.get("budget"), dict) else {}
     hours = _number(b.get("budgeted_hours"))
     not_read = _planned_not_read(row, through)
-    projected = projected_total(actual, row.get("planned_hours_ahead"), not_read)
+    projected = projected_total(actual, _ahead(row, recent), not_read)
     out: Dict[str, Any] = {"budget": BUDGET_NONE, "budgeted_hours": None,
                            "projected_total_hours": projected, "over_under": None,
                            "not_read_hours": round(not_read, 2)}
@@ -888,13 +1193,16 @@ def unavailable(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def apply(rows: List[Dict[str, Any]], today: _dt.date,
-          calendar_numbers: Iterable[str] = ()) -> Dict[str, Any]:
+          calendar_numbers: Iterable[str] = (), hours: Optional[int] = None) -> Dict[str, Any]:
     """Fill every row's "raken" and "statuses" from the kept result. Answers the response's Raken
     block and the Raken-only list: {"raken": {...}, "raken_only": [...]}. `calendar_numbers` are
-    the Job numbers of every job on the calendar read, listed or not: none of them is Raken-only."""
+    the Job numbers of every job on the calendar read, listed or not: none of them is Raken-only.
+    `hours` is the hours a day the rows were built with (pva_settings' when not given)."""
     state, message = connection()
     store = load() if state == STATE_CONNECTED else {"result": None, "failure": None}
     result, failure = store.get("result"), store.get("failure")
+    if failure and failure.get("state") == STATE_EXPIRED:
+        failure = None      # kept for the cooldown only: connection() says whether it is expired
     block = _block(state, message)
     if state == STATE_CONNECTED and result is None:
         if failure:
@@ -922,9 +1230,10 @@ def apply(rows: List[Dict[str, Any]], today: _dt.date,
     taken: Set[str] = set()
     numbers: Set[str] = {job_number(n) for n in calendar_numbers if job_number(n)}
     week = last_week(today)
+    hours_a_day = pva_settings.hours_per_workday() if hours is None else hours
     for r in rows:
         _clear_days(r)
-        r["raken"], r["statuses"], used = _row(r, result, index, lo, hi, week)
+        r["raken"], r["statuses"], used = _row(r, result, index, lo, hi, week, today, hours_a_day)
         taken |= used
         for m in [r] + list(r.get("mobilizations") or []) + list(r.get("punches") or []):
             n = job_number(m.get("job_number"))

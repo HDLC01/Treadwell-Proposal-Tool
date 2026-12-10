@@ -1213,6 +1213,17 @@ def api_raken_status(request: Request) -> Dict[str, Any]:
     return dict(raken.status(), mcp=raken_mcp.status(), last_read=raken_actuals.last_read())
 
 
+@app.post("/api/raken/disconnect")
+def api_raken_disconnect(request: Request) -> Dict[str, Any]:
+    """Disconnect Raken (#927, admin-only): end the Public API sign-in at Raken, then forget it.
+    The MCP sign-in is not touched."""
+    _raken_admin_email(request)
+    try:
+        return raken.disconnect()
+    except raken.RakenError as exc:
+        raise HTTPException(exc.status, exc.message)
+
+
 # ── Item Library ──────────────────────────────────────────────────────────────
 # Materials Treadwell buys, and the assemblies built out of them. Read by ONE page: the Polish
 # Estimate BETA prices its takeoff rows from these assemblies (2026-08-18). Nothing on the live
