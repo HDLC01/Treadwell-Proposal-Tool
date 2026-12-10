@@ -501,7 +501,7 @@ def test_a_mismatched_state_is_refused_and_nothing_is_stored(client, fake, as_ad
     for bad in (state + "x", flipped, "", "made-up-state"):
         r = client.post("/api/raken/callback", json={"code": "made-up-code", "state": bad})
         assert r.status_code == 400, bad
-        assert "Connect Raken again" in r.json()["detail"]
+        assert "Start the sign-in again" in r.json()["detail"]
     assert fake.token_calls == 0
     assert not raken.TOKEN_FILE.exists()
     assert client.get("/api/raken/status").json()["state"] == "not_connected"
@@ -549,7 +549,7 @@ def test_signed_out_the_routes_answer_401(client, fake, real_verify_token, monke
 def test_a_rejected_code_says_so_plainly(client, fake, as_admin):
     r = connect(client, code="made-up-wrong-code")
     assert r.status_code == 400
-    assert "Connect Raken again" in r.json()["detail"]
+    assert "Start the sign-in again" in r.json()["detail"]
     assert client.get("/api/raken/status").json()["state"] == "not_connected"
 
 

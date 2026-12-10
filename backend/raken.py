@@ -106,9 +106,11 @@ STATE_NOT_PROVISIONED = "not_provisioned"
 EXPIRED_MESSAGE = "Raken sign-in has expired. An admin must Connect Raken again."
 NOT_SET_UP_MESSAGE = "Raken is not set up on this server yet."
 NOT_CONNECTED_MESSAGE = "Raken is not connected."
+# Either sign-in (the Public API's or the MCP's, backend/raken_mcp.py) can raise these two, so they
+# name no button: "Connect Raken" is the Public API's wherever the server has one.
 BAD_STATE_MESSAGE = ("That Raken sign-in did not start here, or took too long. "
-                     "Press Connect Raken again.")
-CODE_REFUSED_MESSAGE = "Raken did not accept that sign-in. Press Connect Raken again."
+                     "Start the sign-in again.")
+CODE_REFUSED_MESSAGE = "Raken did not accept that sign-in. Start the sign-in again."
 RATE_LIMITED_MESSAGE = "Raken is limiting requests right now. Try again later."
 QUOTA_MESSAGE = "Raken's daily request limit is used up. Try again tomorrow."
 UNREACHABLE_MESSAGE = "Raken could not be reached."
