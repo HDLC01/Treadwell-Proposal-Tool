@@ -152,6 +152,7 @@ const document = {
   addEventListener() {},
   createElement: (tag) => ({ tag, className: "", textContent: "", children: [],
     appendChild(c) { this.children.push(c); return c; }, addEventListener() {}, click() {},
+    setAttribute(k, v) { this["attr:" + k] = String(v); }, removeAttribute(k) { delete this["attr:" + k]; },
     remove() {} }),
   body: { firstChild: null, appendChild() {}, insertBefore() {} },
 };
