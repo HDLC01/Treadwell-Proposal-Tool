@@ -3483,11 +3483,37 @@ def api_portal_deposit_reveal(deposit_id: str, request: Request, response: Respo
     body; it is the acting user's email that goes in that field, never one the caller supplies, so
     a member cannot claim to be somebody else's reveal in the audit log on the other side.
 
+    ONLY THE ADMIN AND "See full bank numbers" (#981). The 2026-12-14 privacy check found every
+    signed-in account could reveal, and the only record of who looked was a log line each deploy
+    throws away. Now _require_grant decides (the admin, or a person given special_permissions.
+    BANK_NUMBERS on the Special permissions card), and EVERY attempt writes one row to the events
+    table, the History feed: who, when, which deposit, allowed or refused. Never a digit.
+
+    The allowed row is written FIRST and STRICTLY: a look that cannot be recorded does not happen,
+    so a failed write keeps the numbers hidden (503) and the portal is never asked. The refused row
+    is best-effort, because the refusal stands whether or not it is written.
+
     `Cache-Control: no-store` because this response carries the plaintext numbers — the drawer
     fetches it fresh on every click, never from the browser's HTTP cache."""
     response.headers["Cache-Control"] = "no-store"
-    return _portal(f"/api/admin/deposit/{_safe_id(deposit_id)}/reveal", "POST",
-                   {"staff_email": _user_email(request)})
+    dep = _safe_id(deposit_id)
+    who = _user_email(request)
+    try:
+        _require_grant(request, special_permissions.BANK_NUMBERS)
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        drafts.log_event(None, who, "bank_numbers_refused", {"deposit_id": dep, "allowed": False})
+        raise HTTPException(403, "Only billing and the admin can see full bank numbers.") from exc
+    try:
+        drafts.log_event(None, who, "bank_numbers_revealed", {"deposit_id": dep, "allowed": True},
+                         strict=True)
+    except Exception as exc:  # noqa: BLE001 - no row, no look
+        log.error("bank numbers kept hidden: the audit row for deposit %s was not written (%s)",
+                  dep, type(exc).__name__)
+        raise HTTPException(503, "Couldn't record this look, so the bank numbers stay hidden. "
+                                 "Try again.") from exc
+    return _portal(f"/api/admin/deposit/{dep}/reveal", "POST", {"staff_email": who})
 
 
 # The /scheduled proxy was removed on 2026-08-11 with the rest of scheduling. Nothing calls it:

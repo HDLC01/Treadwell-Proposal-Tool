@@ -31,6 +31,13 @@ they gave or took away a tab and did not has no way to find out.
 
 A FILE SAVED BY THE SIX-ABILITY VERSION STILL WORKS: sanitize() reads each old ability key as the tab
 it lived on (LEGACY_KEYS), so a grant ticked on staging before this change keeps its meaning.
+
+ONE GRANT THAT IS NOT A TAB: "See full bank numbers" (#981, the 2026-12-14 privacy check). Any
+signed-in account could reveal a customer's full routing and account numbers from the drawer, and
+billing (Kylene) needs them while nobody else does. It cannot be a tab - the numbers live on the
+Direct Projects board everybody works - so it is an ABILITY: one more column on the same card, after
+the tabs, keyed by a plain word (BANK_NUMBERS) rather than an href. It opens no tab and no page; the
+nav policy only ever subtracts tab hrefs, so the key passes through it untouched.
 """
 from __future__ import annotations
 
@@ -57,8 +64,19 @@ _VERSION = 2
 # Never grantable: the page where users, roles, the tab policy and these grants are edited.
 NOT_GRANTABLE: Tuple[str, ...] = ("/admin.html",)
 
-# The grantable tabs, in the matrix's own order. The Admin page draws one checkbox column per entry.
-KEYS: Tuple[str, ...] = tuple(h for h in nav_access.TABS if h not in NOT_GRANTABLE)
+# The grantable tabs, in the matrix's own order.
+TAB_KEYS: Tuple[str, ...] = tuple(h for h in nav_access.TABS if h not in NOT_GRANTABLE)
+
+# The grants that are not a tab, after the tabs: the card's column header for each, and the words
+# its tooltip shows in place of the href a tab column has.
+BANK_NUMBERS = "bank_numbers"      # reveal a customer's full routing and account numbers (#981)
+ABILITIES: Dict[str, str] = {BANK_NUMBERS: "See full bank numbers"}
+ABILITY_HINTS: Dict[str, str] = {
+    BANK_NUMBERS: "Press Show on a customer's deposit to see its full routing and account numbers",
+}
+
+# Everything grantable: the Admin page draws one checkbox column per entry, in this order.
+KEYS: Tuple[str, ...] = TAB_KEYS + tuple(ABILITIES)
 
 # Where each route group's admin-only edits live: the tab whose grant opens them. main.py passes the
 # tab href to _require_grant; this is the one place that says which group belongs to which tab.
@@ -86,8 +104,12 @@ class SpecialPermissionsWriteError(RuntimeError):
 
 
 def catalog() -> List[Dict[str, str]]:
-    """The grantable tabs, for the Admin page's column headers: the tab's label, its href as key."""
-    return [{"key": href, "label": nav_access.TABS[href]["label"], "href": href} for href in KEYS]
+    """Everything grantable, for the Admin page's column headers: each tab's label with its href as
+    key, then each ability's words with its own key, no href (it opens no page) and a hint."""
+    return ([{"key": href, "label": nav_access.TABS[href]["label"], "href": href}
+             for href in TAB_KEYS]
+            + [{"key": key, "label": label, "href": None, "hint": ABILITY_HINTS[key]}
+               for key, label in ABILITIES.items()])
 
 
 def _norm_email(value: Any) -> str:
@@ -95,10 +117,12 @@ def _norm_email(value: Any) -> str:
 
 
 def _norm_key(value: Any) -> str:
-    """A stored key as a grantable tab href, or "" - old ability keys and moved hrefs included."""
+    """A stored key as a grantable key, or "" - old ability keys and moved hrefs included."""
     raw = str(value or "").strip()
     if raw in LEGACY_KEYS:
         return LEGACY_KEYS[raw]
+    if raw.lower() in ABILITIES:
+        return raw.lower()
     href = raw.lower()
     if href and not href.startswith("/"):
         href = "/" + href
@@ -166,7 +190,8 @@ def save(grants: Any, by: str = "") -> Dict[str, Any]:
 
 
 def grants_for(email: Any) -> List[str]:
-    """The tab hrefs this person holds, in KEYS order. [] for anyone not listed."""
+    """The keys this person holds (tab hrefs, then abilities), in KEYS order. [] for anyone not
+    listed."""
     who = _norm_email(email)
     if not who:
         return []

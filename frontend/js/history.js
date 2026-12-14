@@ -56,6 +56,10 @@
       item_categories_changed:"changed the item categories",
       special_permissions_changed:"changed special permissions",
       banned:"banned", unbanned:"unbanned", deleted_user:"deleted",
+      // A look at a customer's full bank numbers (#981), allowed or refused. Kept apart so the feed
+      // never reads a refusal as a look.
+      bank_numbers_revealed:"saw a customer's full bank numbers",
+      bank_numbers_refused:"was refused a customer's full bank numbers",
       // Create Multiple Proposals (one estimate, a proposal per base bid).
       proposals_created:"made several proposals from", proposal_refreshed:"refreshed the estimate of",
       proposal_moved:"moved a proposal to another sheet on",

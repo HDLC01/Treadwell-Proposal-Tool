@@ -34,8 +34,9 @@ def test_the_card_says_what_a_tick_gives_and_scrolls_sideways(ran):
     assert ran["scrolls"]
 
 
-def test_the_columns_the_server_serves_are_every_tab_but_admin(monkeypatch):
-    """The card draws one column per catalog entry, and the catalog is TABS minus the Admin page."""
+def test_the_columns_the_server_serves_are_every_tab_but_admin_then_bank_numbers(monkeypatch):
+    """The card draws one column per catalog entry, and the catalog is TABS minus the Admin page,
+    then "See full bank numbers" (#981), the one grant that is not a tab."""
     import main
     import nav_access
     from fastapi.testclient import TestClient
@@ -46,7 +47,8 @@ def test_the_columns_the_server_serves_are_every_tab_but_admin(monkeypatch):
     body = TestClient(main.app).get("/api/admin/special-permissions").json()
     main._profile_cache_clear()
     assert [(g["key"], g["label"]) for g in body["grants_catalog"]] == [
-        (h, t["label"]) for h, t in nav_access.TABS.items() if h != "/admin.html"]
+        (h, t["label"]) for h, t in nav_access.TABS.items() if h != "/admin.html"] + [
+        ("bank_numbers", "See full bank numbers")]
 
 
 def test_member_boxes_follow_the_store_and_can_be_changed(ran):
@@ -68,6 +70,21 @@ def test_admin_rows_are_all_ticked_and_disabled(ran):
 def test_status_line_and_failed_load(ran):
     assert ran["status"]
     assert ran["failedSaysSo"]
+
+
+def test_see_full_bank_numbers_is_a_column_of_its_own_with_words_for_its_tooltip(ran):
+    """#981. The ability has no page, so its header's tooltip says what it gives instead of
+    printing a machine key, and Kylene's tick shows as held."""
+    assert ran["bankHeads"][-1]["label"] == "See full bank numbers"
+    assert "bank_numbers" not in ran["bankHeads"][-1]["title"]
+    assert "routing and account numbers" in ran["bankHeads"][-1]["title"]
+    assert ran["bankBox"]
+
+
+def test_the_card_says_what_the_bank_numbers_tick_gives_only_when_it_is_there(ran):
+    assert "full bank numbers" in ran["bankNoteText"]
+    assert "History" in ran["bankNoteText"]
+    assert "bank" not in ran["plainNoteText"]
 
 
 def test_a_second_tick_cannot_land_while_a_save_is_in_flight(ran):

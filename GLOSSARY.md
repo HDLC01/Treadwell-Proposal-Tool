@@ -59,6 +59,20 @@ The pipeline for Projects where the Customer is the owner.
 **GC**:
 The pipeline for Projects where the Customer is a general contractor.
 
+### Access and privacy
+
+**Special permission**:
+Something only an admin can do, given to one named person without making them an admin, by ticking a box on the Admin page's Special permissions card. Most are a tab (the tab and every admin-only edit in it); See full bank numbers is the one that is not.
+_Avoid_: Role (that is the whole group), access level
+
+**See full bank numbers**:
+The Special permission that lets a person press Show on a Customer's deposit and see its full routing and account numbers; billing (Kylene) holds it. The admin can always do it. Everyone else sees only the last four digits and no Show button, and the server refuses them.
+_Avoid_: Reveal permission, bank access
+
+**Bank-number look**:
+One press of Show on a deposit's bank numbers, allowed or refused, kept as a row in History: who, when and which deposit, never the numbers. A look whose row cannot be written does not happen; the numbers stay hidden.
+_Avoid_: Reveal log, audit line (the old log line was lost on every deploy)
+
 ### Scheduling
 
 **Project Analytics**:

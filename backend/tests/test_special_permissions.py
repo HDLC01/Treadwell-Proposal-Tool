@@ -56,13 +56,39 @@ def _as(monkeypatch, role, email=MARISOL):
 
 
 # ── the store ────────────────────────────────────────────────────────────────
-def test_the_keys_are_every_tab_except_admin_in_matrix_order():
-    assert sp.KEYS == tuple(h for h in nav_access.TABS if h != "/admin.html")
+def test_the_keys_are_every_tab_except_admin_in_matrix_order_then_see_full_bank_numbers():
+    tabs = tuple(h for h in nav_access.TABS if h != "/admin.html")
+    assert sp.KEYS == tabs + ("bank_numbers",)
     assert "/admin.html" not in sp.KEYS
     cat = sp.catalog()
     assert [c["key"] for c in cat] == list(sp.KEYS)
-    assert [c["label"] for c in cat] == [nav_access.TABS[h]["label"] for h in sp.KEYS]
-    assert all(c["href"] == c["key"] for c in cat)
+    assert [c["label"] for c in cat] == [nav_access.TABS[h]["label"] for h in tabs] + [
+        "See full bank numbers"]
+    assert all(c["href"] == c["key"] for c in cat[:-1])
+    # Not a tab: it opens no page, so it has no href to send anybody to.
+    assert cat[-1] == {"key": "bank_numbers", "label": "See full bank numbers", "href": None,
+                       "hint": "Press Show on a customer's deposit to see its full routing and "
+                               "account numbers"}
+
+
+def test_see_full_bank_numbers_is_kept_after_the_tabs_and_read_back():
+    """Kylene (billing) is given it on the card; the file keeps it, in KEYS order, whatever the
+    case it was sent in, and a garbled spelling is dropped like any unknown key."""
+    out = sp.save({"kylene@wetreadwell.com": ["Bank_Numbers", "/library.html", "bank-numbers"]}, "h")
+    assert out["grants"] == {"kylene@wetreadwell.com": ["/library.html", "bank_numbers"]}
+    assert sp.load()["grants"] == out["grants"]
+    assert sp.has("kylene@wetreadwell.com", sp.BANK_NUMBERS) is True
+    assert sp.has(MARISOL, sp.BANK_NUMBERS) is False
+
+
+def test_see_full_bank_numbers_opens_no_tab(monkeypatch):
+    """The ability rides the same grants list the nav policy reads, so prove it subtracts nothing:
+    a member whose role is denied a tab stays denied it with only the bank-numbers grant."""
+    nav_access.save({"user": ["/markup.html"]}, "h")
+    sp.save({MARISOL: [sp.BANK_NUMBERS]}, "h")
+    me = _as(monkeypatch, "user").get("/api/me").json()
+    assert "/markup.html" in me["nav_denied"]
+    assert me["grants"] == ["bank_numbers"]
 
 
 def test_absent_file_grants_nobody_anything():
@@ -394,7 +420,8 @@ def test_admin_reads_and_writes_the_grants(monkeypatch):
     assert r.status_code == 200
     body = r.json()
     assert [g["key"] for g in body["grants_catalog"]] == list(sp.KEYS)
-    assert all(g["label"] and g["href"] for g in body["grants_catalog"])
+    assert all(g["label"] for g in body["grants_catalog"])
+    assert [g["key"] for g in body["grants_catalog"] if not g["href"]] == ["bank_numbers"]
     assert "/admin.html" not in [g["key"] for g in body["grants_catalog"]]
     assert body["grants"] == {}
     r = c.put("/api/admin/special-permissions",
