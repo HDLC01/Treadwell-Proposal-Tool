@@ -101,7 +101,8 @@ BD_PAGES: Tuple[str, ...] = (
 #                                 Polish beta pricing halfway through a bid, silently.
 #   * /api/portal/pipeline      — portal.js AND notifications.js. Three tabs, one route: portal.js
 #                                 draws BOTH project boards (Direct and General Contractor).
-#   * /api/notifications        — auth.js, on EVERY page, and it is what boots the lead autopilot.
+#   * /api/notifications,
+#     /api/bell (#969)          — auth.js, on EVERY page, and it is what boots the lead autopilot.
 #   * /api/draft/*, /api/drafts,
 #     /api/estimators,
 #     /api/generate, /api/file/* — the wizard, which has no sidebar row of its own. Gating any of

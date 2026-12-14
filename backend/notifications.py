@@ -18,6 +18,11 @@ volume isn't writable (local dev / tests) it degrades to an in-process dict.
 
 Everything is best-effort: an unconfigured Basisboard, a missing volume, or a bad
 read never raises — the bell just shows fewer items. Emails are unaffected.
+
+SINCE #969 THIS IS "TODAY'S ITEM BUILDER". The bell each person sees (backend/bell.py, /api/bell)
+records every item collect_items() builds in the notification store, under the item's id, and keeps
+each person's own read state there. The global last-seen marker above now serves only the old
+/api/notifications routes, kept for one release for tabs opened before the deploy.
 """
 from __future__ import annotations
 
@@ -27,7 +32,7 @@ import os
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
 import basisboard_client
@@ -195,7 +200,7 @@ def _diff_pipeline(prev: Dict[str, Any], projects: List[Dict[str, Any]],
         name = p.get("name") or "A bid"
         if old is None:                                     # appeared since last snapshot
             changes.append({
-                "id": f"pl:new:{pid}:{now_iso}", "kind": "pipeline_new", "icon": "star",
+                "id": f"pl:new:{pid}:{now_iso}", "kind": "pipeline_new", "icon": "star", "ref": pid,
                 "severity": "info", "sort": _TIER_ACTIVITY, "ts": now_iso, "link": "/crm.html",
                 "title": name,
                 "body": f"New bid in the pipeline · {p.get('stage_name') or 'Unstaged'}",
@@ -204,6 +209,7 @@ def _diff_pipeline(prev: Dict[str, Any], projects: List[Dict[str, Any]],
         if bool(p.get("awarded")) and not old.get("awarded"):
             changes.append({
                 "id": f"pl:award:{pid}:{now_iso}", "kind": "pipeline_awarded", "icon": "check-circle",
+                "ref": pid,
                 "severity": "high", "sort": _TIER_ACTIVITY, "ts": now_iso, "link": "/crm.html",
                 "title": name, "body": "Bid awarded 🎉",
             })
@@ -211,6 +217,7 @@ def _diff_pipeline(prev: Dict[str, Any], projects: List[Dict[str, Any]],
             frm = old.get("stage_name")
             changes.append({
                 "id": f"pl:stage:{pid}:{now_iso}", "kind": "pipeline_stage", "icon": "arrow-right",
+                "ref": pid,
                 "severity": "info", "sort": _TIER_ACTIVITY, "ts": now_iso, "link": "/crm.html",
                 "title": name,
                 "body": (f"Moved to {p.get('stage_name') or 'a new stage'}"
@@ -279,7 +286,7 @@ def _lead_events(messages: List[Dict[str, Any]], now_iso: str) -> List[Dict[str,
         proj = m.get("project") or {}
         company = ((m.get("company") or {}).get("name") or "").strip()
         out.append({
-            "id": f"lead:new:{m.get('id')}", "kind": "lead_new", "icon": "inbox",
+            "id": f"lead:new:{m.get('id')}", "kind": "lead_new", "icon": "inbox", "ref": m.get("id"),
             "severity": "info", "sort": _TIER_ACTIVITY, "ts": now_iso, "link": "/leads.html",
             "title": str(proj.get("name") or m.get("subject") or "New lead"),
             "body": "New lead" + (f" · {company}" if company else ""),
@@ -335,7 +342,7 @@ def add_lead_estimate(draft_id: str, title: str, body: str = "") -> None:
         # ACTIVITY, not CRM_STEP: this is the lead inbox's own follow-through, and it rides in
         # `lead_events` with the rest of the inbox. A crm_step is something a CUSTOMER did to a
         # proposal that exists; drafting an estimate is us reacting to a Basisboard invite.
-        "id": f"lead:est:{did}", "kind": "lead_estimate", "icon": "calculator",
+        "id": f"lead:est:{did}", "kind": "lead_estimate", "icon": "calculator", "proposal_id": did,
         "severity": "high", "sort": _TIER_ACTIVITY, "ts": _now_iso(),
         "link": f"/?d={did}&edit=1",
         "title": title or "A lead", "body": body or "Estimate drafted from a lead",
@@ -487,6 +494,7 @@ def _followup_task_notifications(state: Dict[str, Any]) -> List[Dict[str, Any]]:
                 pid = sibs[0]
         out.append({
             "id": f"fut:{tid}", "kind": "followup_task", "icon": "mail",
+            "proposal_id": t.get("proposal_id") or pid,
             "severity": "medium", "sort": _TIER_CRM_STEP, "ts": due or now_iso,
             "title": t.get("project_name") or "A project",
             "body": body,
@@ -522,7 +530,7 @@ def _portal_message_notifications(state: Dict[str, Any]) -> List[Dict[str, Any]]
         pid = r.get("proposal_id")
         icon, empty_body = _PORTAL_MSG_TYPES.get(r.get("msg_type") or "", _PORTAL_MSG_DEFAULT)
         out.append({
-            "id": f"pmsg:{rid}", "kind": "portal_message", "icon": icon,
+            "id": f"pmsg:{rid}", "kind": "portal_message", "icon": icon, "proposal_id": pid,
             "severity": "high", "sort": _TIER_MESSAGE, "ts": r.get("created_at") or _EPOCH,
             "title": f"{who} · {proj}",
             "body": r.get("body") or empty_body,
@@ -604,6 +612,7 @@ def _diff_crm(prev: Dict[str, Any], rows: List[Dict[str, Any]],
         if old is None:
             out.append({
                 "id": f"crm:sent:{pid}:{now_iso}", "kind": "crm_step", "icon": "arrow-right",
+                "proposal_id": pid,
                 "severity": "info", "sort": _TIER_CRM_STEP, "ts": now_iso, "link": link,
                 "title": name, "body": "Proposal sent to the customer",
             })
@@ -621,6 +630,7 @@ def _diff_crm(prev: Dict[str, Any], rows: List[Dict[str, Any]],
                 # received inside one poll window would otherwise collide on `crm:deposit_status:…`
                 # and the second item would be deduped away by the frontend.
                 "id": f"crm:{field}:{now_val}:{pid}:{now_iso}", "kind": "crm_step", "icon": icon,
+                "proposal_id": pid,
                 "severity": severity, "sort": _TIER_CRM_STEP, "ts": now_iso, "link": link,
                 "title": name, "body": sentence,
             })
@@ -699,6 +709,7 @@ def _draft_event_notifications() -> List[Dict[str, Any]]:
         reason = d.get("reason")
         out.append({
             "id": f"dev:{e.get('id')}", "kind": "crm_step", "icon": icon,
+            "proposal_id": e.get("project_id"),
             "severity": "info", "sort": _TIER_CRM_STEP, "ts": e.get("created_at") or _EPOCH,
             "title": d.get("project_name") or "A project",
             "body": sentence + (f" · {reason.replace('_', ' ')}" if reason else ""),
@@ -732,7 +743,7 @@ def _deadline_notifications(projects: List[Dict[str, Any]], today) -> List[Dict[
         dl = _parse_date(p.get("deadline"))
         if dl is None:
             out.append({
-                "id": f"dl:none:{pid}", "kind": "deadline_none", "icon": "clock",
+                "id": f"dl:none:{pid}", "kind": "deadline_none", "icon": "clock", "proposal_id": pid,
                 "severity": "low", "sort": _TIER_NO_DEADLINE,
                 "ts": p.get("updated_at") or p.get("created_at") or _EPOCH,
                 "title": name, "body": "No deadline set", "link": link,
@@ -743,19 +754,19 @@ def _deadline_notifications(projects: List[Dict[str, Any]], today) -> List[Dict[
         if days < 0:
             n = abs(days)
             out.append({
-                "id": f"dl:overdue:{pid}", "kind": "deadline_overdue", "icon": "clock",
+                "id": f"dl:overdue:{pid}", "kind": "deadline_overdue", "icon": "clock", "proposal_id": pid,
                 "severity": "high", "sort": _TIER_OVERDUE, "ts": _date_iso(dl), "title": name,
                 "body": f"Overdue by {n} day{'s' if n != 1 else ''} ({dl_str})", "link": link,
             })
         elif days == 0:
             out.append({
-                "id": f"dl:today:{pid}", "kind": "deadline_today", "icon": "clock",
+                "id": f"dl:today:{pid}", "kind": "deadline_today", "icon": "clock", "proposal_id": pid,
                 "severity": "high", "sort": _TIER_DUE_TODAY, "ts": _date_iso(dl), "title": name,
                 "body": f"Due today ({dl_str})", "link": link,
             })
         elif days <= 7:
             out.append({
-                "id": f"dl:soon:{pid}", "kind": "deadline_soon", "icon": "clock",
+                "id": f"dl:soon:{pid}", "kind": "deadline_soon", "icon": "clock", "proposal_id": pid,
                 "severity": "medium", "sort": _TIER_DUE_SOON, "ts": _date_iso(dl - timedelta(days=7)),
                 "title": name,
                 "body": f"Due in {days} day{'s' if days != 1 else ''} ({dl_str})", "link": link,
@@ -780,7 +791,7 @@ def _dropbox_notifications() -> List[Dict[str, Any]]:
         proj = d.get("project_name") or "A project"
         label = d.get("label")
         out.append({
-            "id": f"dbx:{e.get('id')}",
+            "id": f"dbx:{e.get('id')}", "proposal_id": e.get("project_id"),
             "kind": "to_dropbox", "icon": "folder", "severity": "info", "sort": _TIER_ACTIVITY,
             "ts": e.get("created_at") or _EPOCH,
             "title": proj,
@@ -848,10 +859,11 @@ def _cap_by_group(items: List[Dict[str, Any]], total: int = _MAX_ITEMS) -> List[
     return [items[i] for i in chosen]
 
 
-def get_notifications() -> Dict[str, Any]:
-    """Assemble the feed: deadline items (live) + recent pipeline changes, sorted
-    by section then newest-first. `unread` counts items newer than the global
-    last-seen marker."""
+def collect_items(projects: Optional[List[Dict[str, Any]]] = None) -> Tuple[List[Dict[str, Any]], str]:
+    """Today's item builder: refresh every source (throttled, best-effort) and assemble every item,
+    unordered and uncapped, with the global last-seen marker the old feed counts against. The old
+    feed orders and caps these; the bell (#969) records each one in the notification store.
+    `projects` is the drafts list when the caller already holds it."""
     with _LOCK:
         state = _load_state()
         try:
@@ -877,11 +889,12 @@ def get_notifications() -> Dict[str, Any]:
         _save_state(state)
         last_seen = state.get("last_seen_at") or _EPOCH
 
-    try:
-        projects = drafts_mod.list_drafts()
-    except Exception as exc:           # noqa: BLE001
-        log.warning("list_drafts for notifications failed: %s", exc)
-        projects = []
+    if projects is None:
+        try:
+            projects = drafts_mod.list_drafts()
+        except Exception as exc:           # noqa: BLE001
+            log.warning("list_drafts for notifications failed: %s", exc)
+            projects = []
 
     items = _deadline_notifications(projects, _biz_today())
     items.extend(_retier(state.get("pipeline_events"), _TIER_ACTIVITY))
@@ -899,6 +912,14 @@ def get_notifications() -> Dict[str, Any]:
     items.extend(_draft_event_notifications())
     # Follow-ups waiting on somebody here (remind mode): our own pipeline asking for a human.
     items.extend(_followup_task_notifications(state))
+    return items, last_seen
+
+
+def get_notifications() -> Dict[str, Any]:
+    """The OLD feed (kept answering for tabs opened before #969 shipped): every item, sorted by
+    section then newest-first and capped. `unread` counts items newer than the global last-seen
+    marker."""
+    items, last_seen = collect_items()
 
     # ORDER: everything that HAPPENED, newest first, then the deadlines by urgency.
     #

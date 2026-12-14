@@ -1,0 +1,121 @@
+"""The bell panel each person sees (#969, spec #967).
+
+EXECUTED, not read: tests/js/bell-panel-harness.js lifts auth.js's real mountNotifications by name,
+mounts it on a small DOM with a real markup tokenizer, serves it cards from a stub /api/bell, and
+clicks it. What is checked is what a person sees (groups, card lines, buttons, badge, tab title)
+and what the panel sends (seen up to the newest row shown, read and dismiss for one card).
+"""
+import json
+import pathlib
+import shutil
+import subprocess
+
+import pytest
+
+FRONTEND = pathlib.Path(__file__).resolve().parents[2] / "frontend"
+HARNESS = pathlib.Path(__file__).resolve().parent / "js" / "bell-panel-harness.js"
+
+
+@pytest.fixture(scope="module")
+def ran():
+    if shutil.which("node") is None:
+        pytest.skip("node is not installed")
+    proc = subprocess.run(["node", str(HARNESS), str(FRONTEND)],
+                          capture_output=True, text=True, encoding="utf-8", timeout=90)
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+def test_the_badge_and_the_tab_title_carry_the_count(ran):
+    closed = ran["closed"]
+    assert closed["badge"] == "2"
+    assert closed["title"] == "(2) Direct Projects"
+    assert closed["sent"] == ["GET /api/bell"], "nothing is marked seen until the panel opens"
+    assert closed["auth"] == "Bearer tok"
+
+
+def test_opening_marks_seen_up_to_the_newest_row_it_showed_and_clears_the_title(ran):
+    opened = ran["opened"]
+    assert opened["sent"] == [{"method": "POST", "path": "/api/bell/seen", "body": {"up_to": 14},
+                               "keepalive": False, "auth": "Bearer tok"}]
+    assert opened["badge"] is None
+    assert opened["title"] == "Direct Projects"
+
+
+def test_cards_are_grouped_today_yesterday_earlier(ran):
+    opened = ran["opened"]
+    assert opened["groups"] == ["Today", "Yesterday", "Earlier"]
+    assert [c["title"] for c in opened["cards"]] == [
+        "Dana · Jayhawk", "Sysco", "Nearman Creek", "Test Warehouse Test"]
+    assert [c["time"] for c in opened["cards"]] == ["9:40 AM", "8:05 AM", "Yesterday 4:12 PM",
+                                                    "Dec 9"]
+
+
+def test_a_card_shows_its_newest_line_and_how_many_more(ran):
+    jayhawk = ran["opened"]["cards"][0]
+    assert jayhawk["body"] == "When can you start?"
+    assert jayhawk["more"] == "and 2 more"
+    assert jayhawk["unread"] is True
+    assert jayhawk["href"] == "/portal.html?open=p1"
+
+
+def test_every_unread_card_has_mark_read_and_every_card_has_dismiss(ran):
+    buttons = {c["title"]: c["buttons"] for c in ran["opened"]["cards"]}
+    assert buttons["Dana · Jayhawk"] == ["Mark read", "Dismiss"]
+    assert buttons["Nearman Creek"] == ["Dismiss"], "a read card has nothing to mark"
+
+
+def test_mark_read_is_for_that_card_only_and_stays_on_the_page(ran):
+    read = ran["read"]
+    assert read["sent"]["path"] == "/api/bell/read"
+    assert read["sent"]["body"] == {"card": "project|proposal:p1"}
+    assert read["navigated"] == []
+    cards = {c["title"]: c for c in read["cards"]}
+    assert cards["Dana · Jayhawk"]["unread"] is False
+    assert cards["Dana · Jayhawk"]["more"] is None
+    assert cards["Sysco"]["unread"] is True
+    assert read["badge"] == "1" and read["title"] == "(1) Direct Projects", (
+        "the badge comes from the server's answer")
+
+
+def test_dismiss_takes_the_card_off_the_list(ran):
+    dismiss = ran["dismiss"]
+    assert dismiss["sent"]["path"] == "/api/bell/dismiss"
+    assert dismiss["sent"]["body"] == {"card": "project|proposal:p2"}
+    assert "Sysco" not in [c["title"] for c in dismiss["cards"]]
+    assert len(dismiss["cards"]) == 3
+    assert dismiss["navigated"] == []
+
+
+def test_following_a_card_marks_it_read_with_a_request_that_outlives_the_page(ran):
+    assert ran["follow"]["sent"]["path"] == "/api/bell/read"
+    assert ran["follow"]["sent"]["body"] == {"card": "project|proposal:p1"}
+    assert ran["follow"]["sent"]["keepalive"] is True
+
+
+def test_with_nothing_new_opening_sends_no_seen(ran):
+    assert ran["quiet"]["sent"] == ["GET /api/bell"]
+
+
+def test_a_title_holding_markup_is_shown_as_text(ran):
+    card = ran["markup"]["cards"][0]
+    assert card["title"] == ran["markup"]["PAY"]
+    assert card["body"] == ran["markup"]["PAY"]
+    assert "IMG" not in card["tags"]
+
+
+def test_no_inline_style_is_written(ran):
+    """The CSP allows no inline styles: styling comes from the injected stylesheet's classes."""
+    for scenario in ("opened", "read", "dismiss", "markup"):
+        assert all(c["styled"] == 0 for c in ran[scenario]["cards"]), scenario
+
+
+def test_a_database_without_the_tables_says_the_bell_is_not_set_up(ran):
+    view = ran["notSetUp"]
+    assert view["empty"] == "The bell isn't set up on this server yet."
+    assert view["cards"] == [] and view["badge"] is None
+
+
+def test_only_a_customers_new_message_pops_up(ran):
+    """The Proposal-opened card is unseen too, but a CRM step is not a toast (as before #969)."""
+    assert ran["toasts"] == ["Dana · Jayhawk"]

@@ -67,6 +67,28 @@ The pipeline for Projects where the Customer is the owner.
 **GC**:
 The pipeline for Projects where the Customer is a general contractor.
 
+### The bell
+
+**Bell**:
+The notifications button at the top of every signed-in page, BD pages included, and the panel it opens. Each person has their own: what one person reads, sees or dismisses never changes anybody else's (#969).
+_Avoid_: Inbox (the Lead inbox is a page), feed (that is the route behind it)
+
+**Notification card**:
+One line in a person's Bell for one subject: a Project (all its news, keyed on its Project key), a Basisboard opportunity, a Lead, and so on. It shows the newest thing that happened, "and N more", and when it really happened, in Central. Something new on it marks it unread and brings it back to the top, even after a Dismiss.
+_Avoid_: Notification (on its own: that is one event for one person), row, item
+
+**Urgent**, **Normal**, **Info**:
+A notification's level. Urgent and Normal count in the Bell's badge; Info is listed and never counted. A card takes the highest level among its unread events.
+_Avoid_: Severity, priority, high/medium/low
+
+**Seen**:
+The Bell's badge has been cleared up to the newest thing the open panel showed. Seen is not read: the card stays unread until it is opened or marked read. Anything found after the panel was drawn is still new, however long ago it happened.
+_Avoid_: Viewed (that is a Customer opening a Proposal)
+
+**Dismiss**:
+Taking one Notification card off your own Bell (it counts as read) until something new happens on it.
+_Avoid_: Delete, archive (that is a Project)
+
 ### Access and privacy
 
 **Special permission**:

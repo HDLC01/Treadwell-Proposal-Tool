@@ -1011,11 +1011,18 @@
     await new Promise(function () {});
   }
 
-  // ── Notification bell ──
-  // Polls /api/notifications (proposal deadlines + Basisboard pipeline changes),
-  // shows an unread count on the bell, and a dropdown panel. Unread is global
-  // (shared across the team); opening the panel marks everything seen. All wiring
-  // is here (CSP: no inline handlers); dynamic values go through esc().
+  // ── Notification bell (#969) ──
+  // Each person's own bell. Polls /api/bell, which answers the SIGNED-IN person's cards and badge
+  // (the server never reads an email from the browser). One card per Project (or per Basisboard
+  // opportunity, Lead, ...): its newest line, "and N more", and when it really happened, in Central,
+  // grouped Today / Yesterday / Earlier (the server works both out). Opening the panel marks seen
+  // only up to the newest row it showed, which clears this person's badge and nobody else's. Every
+  // card has Mark read and Dismiss. The badge also goes in the tab title. A database without the
+  // bell's tables answers "not set up", and the panel says so.
+  //
+  // The old routes (/api/notifications, /seen) still answer for one release, for tabs that were
+  // open before the deploy and still run the old script. All wiring is here (CSP: no inline
+  // handlers, no inline styles); every value goes in through esc().
   function mountNotifications() {
     const bell = document.getElementById("tw-bell");
     if (!bell || document.getElementById("tw-notif-panel")) return;
@@ -1024,7 +1031,7 @@
     panel.id = "tw-notif-panel"; panel.hidden = true;
     panel.innerHTML =
       '<div class="tw-notif-head"><span>Notifications</span>' +
-      '<button class="tw-notif-close" id="tw-notif-close" title="Close">×</button></div>' +
+      '<button class="tw-notif-close" id="tw-notif-close" title="Close" aria-label="Close">×</button></div>' +
       '<div class="tw-notif-list" id="tw-notif-list">' +
       '<div class="tw-notif-empty">Loading…</div></div>';
     document.body.appendChild(panel);
@@ -1037,14 +1044,29 @@
     toasts.id = "tw-toasts";
     document.body.appendChild(toasts);
 
-    let items = [], unread = 0, open = false;
-    let toasted = loadToasted();   // ids already previewed (per browser) so we never repeat
+    let cards = [], open = false, setUp = true, note = "";
+    let toasted = loadToasted();   // event ids already previewed (per browser) so we never repeat
 
-    // `n.icon` used to be a raw emoji character; backend/notifications.py now sends a
-    // js/icons.js glyph NAME instead ("folder", "clock", …), read directly at each call site
-    // below (icon(n.icon || "info", size)) rather than through a kind-keyed lookup table — the
-    // bell renderer stays the generic reader it was built to be, so a new notification kind
-    // needs no frontend change: the backend that invents the kind also names its icon.
+    // `c.icon` is a js/icons.js glyph NAME the server sends with each card, read directly at each
+    // call site (icon(c.icon || "info", size)), so a new kind of item needs no frontend change.
+    const GROUPS = [["today", "Today"], ["yesterday", "Yesterday"], ["earlier", "Earlier"]];
+    // The level's colour rides the classes the old bell already styled.
+    const SEV = { urgent: "high", normal: "medium", info: "low" };
+
+    function headers(json) {
+      const h = { Authorization: "Bearer " + (window.__TW_TOKEN || "") };
+      if (json) h["Content-Type"] = "application/json";
+      return h;
+    }
+    /** One action for the signed-in person; the answer carries their badge. `keepalive` lets a
+     *  "read" sent as a card's link is followed outlive the page. */
+    function post(path, body, keepalive) {
+      return fetch(apiBase() + path, { method: "POST", headers: headers(true),
+                                       body: JSON.stringify(body || {}), keepalive: !!keepalive })
+        .then((r) => r.json())
+        .then((j) => { if (j && j.ok && typeof j.badge === "number") setBadge(j.badge); return j; })
+        .catch(() => null);
+    }
 
     // Which message ids we've already shown a toast for — survives navigation via
     // localStorage, capped so it can't grow without bound.
@@ -1056,15 +1078,15 @@
       try { localStorage.setItem("tw_toasted", JSON.stringify(Array.from(set).slice(-100))); }
       catch { /* quota / private mode — best-effort */ }
     }
-    function showToast(n) {
+    function showToast(c) {
       const el = document.createElement("div");
       el.className = "tw-toast";
       el.innerHTML =
-        '<span class="tw-toast-ico">' + icon(n.icon || "info", 17) + '</span>' +
+        '<span class="tw-toast-ico">' + icon(c.icon || "info", 17) + '</span>' +
         '<span class="tw-toast-main">' +
-        '<span class="tw-toast-title">' + esc(n.title || "") + '</span>' +
-        '<span class="tw-toast-body">' + esc(n.body || "") + '</span>' +
-        '<span class="tw-toast-time">' + esc(relTime(n.ts)) + '</span></span>' +
+        '<span class="tw-toast-title">' + esc(c.title || "") + '</span>' +
+        '<span class="tw-toast-body">' + esc(c.body || "") + '</span>' +
+        '<span class="tw-toast-time">' + esc(c.time_label || "") + '</span></span>' +
         '<button class="tw-toast-x" title="Dismiss" aria-label="Dismiss">×</button>';
       toasts.appendChild(el);
       requestAnimationFrame(() => el.classList.add("tw-toast-in"));   // trigger slide-in
@@ -1075,81 +1097,117 @@
         setTimeout(() => el.remove(), 400);   // after the slide-out transition
       };
       el.querySelector(".tw-toast-x").addEventListener("click", (e) => { e.stopPropagation(); dismiss(); });
-      el.addEventListener("click", () => { const to = safeNotifLink(n.link); if (to) location.href = to; });
+      el.addEventListener("click", () => {
+        const to = safeNotifLink(c.link);
+        if (!to) return;
+        post("/api/bell/read", { card: c.id }, true);
+        location.href = to;
+      });
       setTimeout(dismiss, 10000);   // auto-dismiss
     }
 
+    /** The badge, and the same count at the front of the tab title ("(3) Direct Projects"). */
     function setBadge(n) {
+      n = Number(n) || 0;
       const b = document.getElementById("tw-bell-badge");
-      if (!b) return;
-      if (n > 0) { b.textContent = n > 99 ? "99+" : String(n); b.hidden = false; }
-      else b.hidden = true;
+      if (b) {
+        if (n > 0) { b.textContent = n > 99 ? "99+" : String(n); b.hidden = false; }
+        else b.hidden = true;
+      }
+      const bare = String(document.title || "").replace(/^\(\d+\+?\) /, "");
+      document.title = n > 0 ? "(" + (n > 99 ? "99+" : n) + ") " + bare : bare;
     }
-    function relTime(iso) {
-      const t = Date.parse(iso); if (isNaN(t)) return "";
-      let s = Math.floor((Date.now() - t) / 1000); if (s < 0) s = 0;
-      if (s < 60) return "just now";
-      const m = Math.floor(s / 60); if (m < 60) return m + "m ago";
-      const h = Math.floor(m / 60); if (h < 24) return h + "h ago";
-      const d = Math.floor(h / 24); if (d < 30) return d + "d ago";
-      return Math.floor(d / 30) + "mo ago";
+    function cardHtml(c) {
+      const id = esc(c.id);
+      const more = Number(c.more) > 0
+        ? '<span class="tw-notif-more">and ' + esc(c.more) + ' more</span>' : "";
+      const test = c.is_test ? ' <span class="tw-notif-test">Test</span>' : "";
+      return '<div class="tw-notif-card' + (c.unread ? " is-unread" : "") + '">' +
+        '<a class="tw-notif-item sev-' + esc(SEV[c.level] || "low") + '" href="' +
+        esc(safeNotifLink(c.link) || "#") + '" data-card="' + id + '">' +
+        '<span class="tw-notif-ico">' + icon(c.icon || "info", 16) + '</span>' +
+        '<span class="tw-notif-main"><span class="tw-notif-title">' + esc(c.title || "") + test +
+        '</span><span class="tw-notif-body">' + esc(c.body || "") + '</span>' + more + '</span>' +
+        '<span class="tw-notif-time">' + esc(c.time_label || "") + '</span></a>' +
+        '<div class="tw-notif-acts">' +
+        (c.unread ? '<button type="button" class="tw-notif-read" data-card="' + id +
+                    '">Mark read</button>' : "") +
+        '<button type="button" class="tw-notif-dismiss" data-card="' + id + '">Dismiss</button>' +
+        '</div></div>';
     }
     function renderList() {
       const list = document.getElementById("tw-notif-list");
       if (!list) return;
-      if (!items.length) {
+      if (!setUp) {
+        list.innerHTML = '<div class="tw-notif-empty">' + esc(note || "The bell isn’t set up yet.") + '</div>';
+        return;
+      }
+      if (!cards.length) {
         list.innerHTML = '<div class="tw-notif-empty">' + icon("check-circle", 22) +
           ' <span>You’re all caught up</span></div>';
         return;
       }
-      list.innerHTML = items.map(n =>
-        '<a class="tw-notif-item sev-' + esc(n.severity || "info") + '" href="' + esc(safeNotifLink(n.link) || "#") + '">' +
-        '<span class="tw-notif-ico">' + icon(n.icon || "info", 16) + '</span>' +
-        '<span class="tw-notif-main"><span class="tw-notif-title">' + esc(n.title || "") + '</span>' +
-        '<span class="tw-notif-body">' + esc(n.body || "") + '</span></span>' +
-        '<span class="tw-notif-time">' + esc(relTime(n.ts)) + '</span></a>'
-      ).join("");
+      list.innerHTML = GROUPS.map(([key, label]) => {
+        const mine = cards.filter((c) => (c.group || "earlier") === key);
+        return mine.length
+          ? '<div class="tw-notif-group">' + label + '</div>' + mine.map(cardHtml).join("") : "";
+      }).join("");
+      list.querySelectorAll("a.tw-notif-item").forEach((a) =>
+        a.addEventListener("click", () => readCard(a.dataset.card, true)));
+      list.querySelectorAll(".tw-notif-read").forEach((b) =>
+        b.addEventListener("click", (e) => { e.stopPropagation(); readCard(b.dataset.card, false); }));
+      list.querySelectorAll(".tw-notif-dismiss").forEach((b) =>
+        b.addEventListener("click", (e) => { e.stopPropagation(); dismissCard(b.dataset.card); }));
+    }
+    function readCard(id, leaving) {
+      const c = cards.find((x) => x.id === id);
+      if (c) { c.unread = false; c.unseen = false; c.more = 0; }
+      post("/api/bell/read", { card: id }, leaving);
+      if (!leaving) renderList();
+    }
+    function dismissCard(id) {
+      cards = cards.filter((x) => x.id !== id);
+      post("/api/bell/dismiss", { card: id });
+      renderList();
+    }
+    /** Seen, up to the newest row this panel showed: a row the panel never drew stays new. */
+    function markSeen() {
+      const upTo = cards.reduce((m, c) => Math.max(m, Number(c.row_id) || 0), 0);
+      if (!upTo || !cards.some((c) => c.unseen)) return;
+      cards.forEach((c) => { c.unseen = false; });
+      post("/api/bell/seen", { up_to: upTo });
     }
     async function poll() {
-      // A background tab has nothing to show and every call takes a server-side
-      // lock plus a state-file read/write, so hidden tabs used to hammer the box
-      // pointlessly all day. Staff keep this open on several tabs at once.
+      // A background tab has nothing to show, and staff keep several tabs open all day.
       if (document.hidden) return;
       try {
-        const r = await fetch(apiBase() + "/api/notifications",
-          { headers: { Authorization: "Bearer " + (window.__TW_TOKEN || "") } });
+        const r = await fetch(apiBase() + "/api/bell", { headers: headers(false) });
         const j = await r.json();
         if (j && j.ok) {
-          items = j.notifications || []; unread = j.unread || 0;
-          if (!open) setBadge(unread);
-          if (open) renderList();
-          maybeToast(j.last_seen_at || "");
+          setUp = j.set_up !== false; note = j.note || "";
+          cards = Array.isArray(j.cards) ? j.cards : [];
+          setBadge(j.badge || 0);
+          if (open) { renderList(); markSeen(); }
+          else maybeToast();
         }
       } catch { /* offline — keep the last view */ }
     }
-    // Preview brand-new customer messages: newer than the global last-seen AND not
-    // shown before. Toast the 3 newest (items arrive newest-first) and mark the
-    // rest previewed so a backlog lands in the bell without a toast storm. Never
-    // toasts while the bell panel is open.
-    function maybeToast(lastSeen) {
+    // Preview brand-new customer messages: not yet seen by this person AND not shown in this
+    // browser before. Toast the 3 newest and mark the rest previewed so a backlog lands in the bell
+    // without a toast storm. Never toasts while the bell panel is open.
+    function maybeToast() {
       if (open) return;
-      const fresh = items.filter(x =>
-        x.kind === "portal_message" && (x.ts || "") > lastSeen && !toasted.has(x.id));
+      const fresh = cards.filter((x) =>
+        x.kind === "portal_message" && x.unseen && !toasted.has(String(x.event_id)));
       if (!fresh.length) return;
       fresh.slice(0, 3).forEach(showToast);
-      fresh.forEach(x => toasted.add(x.id));
+      fresh.forEach((x) => toasted.add(String(x.event_id)));
       saveToasted(toasted);
-    }
-    async function markSeen() {
-      try {
-        await fetch(apiBase() + "/api/notifications/seen",
-          { method: "POST", headers: { Authorization: "Bearer " + (window.__TW_TOKEN || "") } });
-      } catch { /* best-effort */ }
     }
     function openP() {
       open = true; panel.hidden = false; back.hidden = false;
       renderList();
-      if (unread > 0) { markSeen(); unread = 0; setBadge(0); }   // opening = mark all seen
+      markSeen();
     }
     function closeP() { open = false; panel.hidden = true; back.hidden = true; }
 
@@ -1372,6 +1430,23 @@ font-weight:700;font-size:14px;border-bottom:1px solid rgba(27,28,28,.08);positi
 .tw-notif-item.sev-high .tw-notif-ico{color:var(--tw-red-dark);}
 .tw-notif-item.sev-medium .tw-notif-ico{color:var(--tw-warn);}
 .tw-notif-item.sev-low .tw-notif-ico{opacity:.5;}
+/* each person's own cards (#969): unread is bold with a dot, every card has Mark read and Dismiss,
+   and the list is grouped Today / Yesterday / Earlier */
+.tw-notif-group{padding:10px 10px 4px;font-size:11px;font-weight:700;letter-spacing:.04em;
+text-transform:uppercase;color:var(--tw-ink-v);}
+.tw-notif-card{border-radius:9px;}
+.tw-notif-card .tw-notif-title{font-weight:500;}
+.tw-notif-card.is-unread .tw-notif-title{font-weight:700;}
+.tw-notif-card.is-unread .tw-notif-item{background:rgba(200,16,46,.04);}
+.tw-notif-more{color:var(--tw-ink-v);font-size:11px;}
+.tw-notif-test{display:inline-block;margin-left:4px;padding:0 5px;border-radius:4px;font-size:10px;
+font-weight:700;background:var(--tw-surf-high);color:var(--tw-ink-v);vertical-align:1px;}
+.tw-notif-acts{display:flex;gap:6px;justify-content:flex-end;padding:0 10px 8px 38px;}
+.tw-notif-read,.tw-notif-dismiss{border:none;background:none;cursor:pointer;color:var(--tw-ink-v);
+font:600 11px/1.2 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:6px 8px;border-radius:6px;min-height:28px;}
+.tw-notif-read:hover,.tw-notif-dismiss:hover{background:var(--tw-surf-low);color:var(--tw-red-dark);}
+.tw-notif-read:focus-visible,.tw-notif-dismiss:focus-visible,.tw-notif-item:focus-visible{
+outline:2px solid var(--tw-red);outline-offset:1px;}
 /* bottom-right toast previews for new customer messages */
 #tw-toasts{position:fixed;right:16px;bottom:16px;z-index:9990;display:flex;flex-direction:column;gap:10px;
 width:min(360px,calc(100vw - 28px));pointer-events:none;}
