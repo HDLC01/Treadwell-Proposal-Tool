@@ -26,12 +26,18 @@ def fresh_db(bd_admin):
 
 
 def _before_013(url, tmp_path):
-    older = tmp_path / "older"
+    """Every migration before 013 applied; returns a folder holding those and 013 (021 changes 013's table
+    and has its own test)."""
+    older, upto = tmp_path / "older", tmp_path / "upto"
     older.mkdir()
+    upto.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if not path.name.startswith("013_"):
+        if path.name < "013_":
             shutil.copy(path, older / path.name)
+        if path.name < "014_":
+            shutil.copy(path, upto / path.name)
     _bd_db.migrate(url, directory=older)
+    return upto
 
 
 def _columns(conn, table):
@@ -53,14 +59,14 @@ def _seed(conn):
 
 
 def test_013_adds_the_recordings_table_and_keeps_every_row(fresh_db, tmp_path):
-    _before_013(fresh_db, tmp_path)
+    upto = _before_013(fresh_db, tmp_path)
     with _bd_db.connect(fresh_db) as conn:
         _seed(conn)
         before = {t: _columns(conn, t) for t in ("interactions", "contacts")}
         calls = conn.execute("select * from bd.interactions order by id").fetchall()
         assert _columns(conn, "call_recordings") == []
 
-    assert _bd_db.migrate(fresh_db) == [FILE]
+    assert _bd_db.migrate(fresh_db, directory=upto) == [FILE]
 
     with _bd_db.connect(fresh_db) as conn:
         assert {t: _columns(conn, t) for t in before} == before, "no existing table changes"
@@ -75,7 +81,7 @@ def test_013_adds_the_recordings_table_and_keeps_every_row(fresh_db, tmp_path):
             "select privilege_type from information_schema.role_table_grants"
             " where table_schema = 'bd' and table_name = 'call_recordings' and grantee = 'bd_app'").fetchall()}
         assert grants == {"SELECT", "INSERT", "UPDATE", "DELETE"}
-    assert _bd_db.migrate(fresh_db) == []                  # applied once
+    assert _bd_db.migrate(fresh_db, directory=upto) == []  # applied once
 
 
 def _insert(conn, iid, **over):

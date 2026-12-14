@@ -334,7 +334,7 @@ INTERACTION_SELECT = (
     " i.transcript, i.recording_url, i.provider, i.external_id, i.user_id, u.name as user_name,"
     " i.followup_status, i.followup_at, i.created_at,"
     " cr.format as recording_format, cr.size_bytes as recording_size, cr.duration_s as recording_duration_s,"
-    " cr.audio_deleted_at as recording_deleted_at"
+    " cr.audio_deleted_at as recording_deleted_at, cr.transcribed_at as recording_transcribed_at"
     " from interactions i"
     " join contacts c on c.id = i.contact_id"
     " join companies co on co.id = c.company_id"
@@ -351,13 +351,14 @@ def recording_url(interaction_id) -> str:
 
 def recording(row: Row) -> dict | None:
     """A call's recording made with Record a Call (#884), from INTERACTION_SELECT's recording_* columns:
-    {url (Play's address, null once the server copy is deleted), format, duration_s, size_bytes}, or
-    None for a call with no recording (every other entry)."""
+    {url (Play's address, null once the server copy is deleted), format, duration_s, size_bytes,
+    transcribed_at (when its transcript was made, #885; null until then, and the page offers Make
+    transcript)}, or None for a call with no recording (every other entry)."""
     if not row.get("recording_format"):
         return None
     return {"url": None if row.get("recording_deleted_at") is not None else recording_url(row["id"]),
             "format": row["recording_format"], "duration_s": row.get("recording_duration_s"),
-            "size_bytes": row.get("recording_size")}
+            "size_bytes": row.get("recording_size"), "transcribed_at": ts(row.get("recording_transcribed_at"))}
 
 
 def interaction(row: Row) -> dict:

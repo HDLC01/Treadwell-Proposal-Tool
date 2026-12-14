@@ -59,6 +59,10 @@ MISSED_KINDS = ("voicemail",)
 
 SUMMARY_MAX = 20000
 TRANSCRIPT_MAX = 200000
+# What the interactions routes and Record a Call's transcript route (#885) say when a call is missing or
+# is someone else's.
+NO_INTERACTION = "That interaction does not exist."
+NOT_YOURS = "Only the person who logged this can change it."
 
 
 class InteractionInputError(ValueError):

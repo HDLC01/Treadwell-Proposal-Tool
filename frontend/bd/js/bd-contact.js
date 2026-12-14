@@ -98,6 +98,14 @@
  * link is ever a link. Then "Searched on" (marked "older than 90 days" after that) and Search again,
  * or a plain line when nothing was found or the search failed. A BD manager sees the box read-only.
  *
+ * A RECORDED CALL'S TRANSCRIPT (#885). Once the call is filed, the page makes the transcript from the recording still
+ * in hand (window.BDTranscribe, bd-transcribe.js: Whisper in this browser, with its progress bar) and
+ * then opens the after-a-call box on the outcome the recording says (BDCall.open's `recorded`): one
+ * click confirms it, another tile changes it. A call whose transcript was not made (it failed, or the
+ * tab closed) reads "Transcript not made yet · Make transcript"; Make transcript (for the person who
+ * recorded it and the admins) runs it again from the saved audio. The transcript shows as one voice
+ * track, marked "Recorded on speaker"; a recording with no speech says so under its No answer.
+ *
  * Counting rule (api-contract.md): only a live call, a meeting or a hosted event counts. Emails and
  * texts are logged as "Not a live talk". AI and the usual rule only suggest; a person confirms.
  *
@@ -142,6 +150,8 @@
     gmail: null,          // GET /api/bd/gmail's status (can.send only), or null when it was not read
     find: null,           // Find email's state (the contact's find_email), or null with its switch off
     findTimer: null,      // the next look at an open search
+    stale: false,         // refresh() read the contact while the person typed: the page waits to redraw (settled)
+    audioGone: {},        // recorded calls whose audio the server no longer has (a transcript answered 404)
   };
   /** Where the words of a refused save wait while the person connects Gmail again (this tab only). */
   var DRAFT_KEY = "bd_gmail_draft";
@@ -211,7 +221,47 @@
     S.stepEdit = false;
     S.suggest = false;
     S.editing = null;
+    S.stale = false;
     return fetchContact().then(render);
+  }
+
+  /** Is the person in the middle of something on the page that a redraw would throw away: an entry,
+   *  the next step or a suggestion being edited, the note box open, or words in any text box? */
+  function typing() {
+    if (S.editing != null || S.stepEdit || S.suggest || S.composing) return true;
+    return Array.prototype.some.call(root.querySelectorAll("textarea, input[type=text], input:not([type])"), function (el) {
+      return !!String(el.value || "").trim();
+    });
+  }
+
+  /** reload(), unless the person is typing (typing()): something they did not start changed the
+   *  contact (Record a Call's transcript, the box it opened, #885). Then the contact is read again and
+   *  only History's timeline is drawn again (the note box is outside it), or, while an entry is being
+   *  edited, just the entries that changed, never that one; the rest of the page waits (S.stale) until
+   *  they save, which reloads, or cancel (settled()). */
+  function refresh() {
+    if (!typing()) return reload();
+    var before = {};
+    S.items.forEach(function (it) { if (it.interaction) before[it.interaction.id] = JSON.stringify(it.interaction); });
+    return fetchContact().then(function () {
+      S.stale = true;
+      var slot = $("cd-tl-slot");
+      if (slot && S.editing == null) { slot.innerHTML = timelineHtml(); return; }
+      S.items.forEach(function (it) {
+        var i = it.interaction;
+        if (!i || i.id === S.editing || before[i.id] === JSON.stringify(i)) return;
+        var li = root.querySelector('#cd-history li[data-interaction="' + i.id + '"]');
+        if (li) li.outerHTML = interactionItem(i, Number(li.getAttribute("data-row")));
+      });
+    });
+  }
+
+  /** After a cancel: when refresh() left the page waiting and nothing else is being typed, read the
+   *  contact again (then `then`) and say so (true); else false, and the caller redraws as usual. */
+  function settled(then) {
+    if (!S.stale || typing()) return false;
+    reload().then(then, fail);
+    return true;
   }
 
   function fetchAll(path) {
@@ -390,15 +440,98 @@
       (window.BDRecord.active() ? " disabled" : "") + ">" + ico("mic", 18) + "<span>Record a Call</span></button>";
   }
 
-  /** Record a Call: once the call is filed, the page reads the contact again and its History shows it. */
+  /** Record a Call: once the call is filed, the page reads the contact again and its History shows it;
+   *  then the transcript is made from the recording still in hand (#885). */
   function startRecording() {
     var c = S.c;
     window.BDRecord.start({
       contactId: c.id, name: c.name,
-      onFiled: function () {
-        return reload().then(function () { focusOn("#cd-hist-h"); }, fail);
+      onFiled: function (i, blob) {
+        var busy = typing();
+        return refresh().then(function () {
+          if (!busy) focusOn("#cd-hist-h");
+          if (i && i.id != null && blob) transcribe(i.id, c.name, { blob: blob });
+        }, fail);
       },
     });
+  }
+
+  /** Make the transcript (BDTranscribe), then read the contact again and open the after-a-call box on
+   *  what the recording says. It can finish minutes later, while the person types something else on
+   *  the page: refresh() keeps it. A failure has said so in a toast; History offers Make transcript. */
+  function transcribe(id, name, from) {
+    if (!window.BDTranscribe) return Promise.resolve(null);
+    return window.BDTranscribe.run({ interactionId: id, name: name, blob: from.blob, url: from.url }).then(function (answer) {
+      if (!answer) return null;
+      return refresh().then(function () {
+        if (!answer.duplicate && answer.interaction) openRecorded(answer);
+      }, fail);
+    });
+  }
+
+  /** The after-a-call box on a recorded call, its outcome picked as the recording says (#885). It opens
+   *  by itself, so on close focus goes back to where the person was, when that is still there. */
+  function openRecorded(answer) {
+    if (!window.BDCall || typeof window.BDCall.open !== "function") return;
+    var was = document.activeElement;
+    window.BDCall.open({
+      contact: S.c, task: null, recorded: { interaction: answer.interaction, kept: answer.step_before || null },
+      aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange,
+      returnFocus: function () {
+        return was && was !== document.body && document.contains(was) && root.contains(was) ? was : callFocusTarget();
+      },
+    });
+  }
+
+  /** A transcript started, failed or found the audio gone (BDTranscribe's "bd:transcript"): only the
+   *  call's own line under it changes, so nothing typed on the page and nothing focused is touched.
+   *  When focus was on that line (Make transcript pressed), it stays on it. "done" is drawn by
+   *  transcribe(), which reads the contact again. */
+  function onTranscriptState(e) {
+    var d = (e && e.detail) || {};
+    var id = Number(d.interactionId);
+    if (!S.c || d.state === "done") return;
+    if (d.state === "gone") S.audioGone[id] = true;
+    var slot = root.querySelector('[data-tx-slot="' + id + '"]');
+    var i = interactionOf(id);
+    if (!slot || !i) return;
+    var had = slot.contains(document.activeElement);
+    slot.innerHTML = transcriptStateHtml(i);
+    if (had) focusOn(slot.querySelector('[data-act="make-transcript"]') || slot.querySelector("[data-tx-state]") || "#cd-hist-h");
+  }
+
+  /** Make transcript, on a recorded call whose transcript was not made. */
+  function makeTranscript(btn) {
+    var id = Number(btn.getAttribute("data-entry"));
+    var i = S.items.map(function (it) { return it.interaction; }).filter(function (x) { return x && x.id === id; })[0];
+    if (!i || !i.recording || !i.recording.url) return;
+    transcribe(id, S.c.name, { url: i.recording.url });
+  }
+
+  /** May this person make this call's transcript? The one who recorded it, or an admin (the route's rule). */
+  function mayTranscribe(i) {
+    return S.canSend && mayEditEntry(i);
+  }
+
+  /** Under a recorded call: "Transcript not made yet · Make transcript", "Making the transcript…" while
+   *  it is made, "No speech in the recording." once it was made with nothing in it, or, when the
+   *  server no longer has the audio (the 90-day cleanup, or a file lost), that no transcript can be made. */
+  function transcriptStateHtml(i) {
+    var r = i.recording;
+    if (!r || i.kind === "note") return "";
+    if (r.transcribed_at) {
+      return i.transcript ? "" : '<p class="cd-tl-note" data-tx-none>No speech in the recording.</p>';
+    }
+    if (window.BDTranscribe && window.BDTranscribe.working(i.id)) {
+      return '<p class="cd-tl-txstate" data-tx-state>Making the transcript…</p>';
+    }
+    if (!r.url || S.audioGone[i.id]) {
+      return '<p class="cd-tl-txstate" data-tx-state>No transcript. The recording is no longer on the server.</p>';
+    }
+    var can = mayTranscribe(i);
+    return '<p class="cd-tl-txstate" data-tx-state>Transcript not made yet' +
+      (can ? ' <span aria-hidden="true">·</span> <button type="button" class="btn-link" data-act="make-transcript" data-entry="' +
+        esc(i.id) + '">Make transcript</button>' : ".") + "</p>";
   }
 
   /** The Record a Call button is off while a recording is on or waits to be saved (one at a time). */
@@ -540,7 +673,12 @@
         promisedLabel: first() + " asked for this date", today: S.today,
         actionLabel: "What's next", dateLabel: "When",
         onSave: e.onSave,
-        onCancel: function () { S.stepEdit = false; mountNext(); focusOn(e.returnTo || '[data-act="step-change"]', "#cd-next-h"); },
+        onCancel: function () {
+          S.stepEdit = false;
+          var back = function () { focusOn(e.returnTo || '[data-act="step-change"]', "#cd-next-h"); };
+          if (settled(back)) return;
+          mountNext(); back();
+        },
       });
     } else if (state === "pending") {
       // A step a person set stays on top and the suggestion shows under it (the call summary's
@@ -682,11 +820,11 @@
   }
 
   /** Any change from BDCall (a saved call, a confirmed or dismissed suggestion, a closed sheet):
-   *  read the contact again. BDCall says what it saved in its own toast; this page only moves
-   *  the focus to what is there now. */
+   *  read the contact again (refresh: what the person is typing on the page stays). BDCall says what
+   *  it saved in its own toast; this page only moves the focus to what is there now. */
   function onCallChange(ev) {
     var type = ev && ev.type;
-    return reload().then(function () {
+    return refresh().then(function () {
       if (type === "confirmed") focusOn(hasStep() ? '[data-act="step-change"]' : '[data-act="suggest"]', "#cd-next-h");
       // The redraw replaced the focused element (the Call button the sheet came from): put focus
       // back on the page, never on <body>.
@@ -731,7 +869,7 @@
   function kindWord(i) {
     var inn = i.direction === "in";
     // Made with Record a Call and not heard yet (#884): how it went waits for its transcript (#885).
-    if (i.kind === "call" && i.recording && !i.transcript) return "Recorded call";
+    if (i.kind === "call" && i.recording && !i.recording.transcribed_at) return "Recorded call";
     switch (i.kind) {
       case "call":
         if (i.outcome === "no_answer") return "No answer";
@@ -782,8 +920,12 @@
       (editing ? entryEditorHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>" : "")) +
       (sent && i.user && i.user.name ? '<p class="cd-tl-by">Logged by ' + esc(i.user.name) + ".</p>" : "") +
       (links ? '<p class="cd-tl-links">' + links + "</p>" : "") +
+      (i.recording && i.kind !== "note" ? '<div class="cd-tl-txslot" data-tx-slot="' + esc(i.id) + '">' + transcriptStateHtml(i) + "</div>" : "") +
       (playable ? '<div class="cd-tl-audio" id="cd-audio-' + esc(i.id) + '" hidden></div>' : "") +
-      (i.transcript ? '<div class="cd-tl-transcript" id="cd-tx-' + i.id + '" hidden>' + esc(i.transcript) + "</div>" : "") +
+      (i.transcript ? '<div class="cd-tl-transcript" id="cd-tx-' + i.id + '" hidden>' +
+        // Record a Call hears the phone on speaker: one voice track, nobody's name on a line (#885).
+        (i.recording ? '<p class="cd-tl-tx-mark">Recorded on speaker</p><div class="cd-tl-tx-text">' + esc(i.transcript) + "</div>"
+          : esc(i.transcript)) + "</div>" : "") +
       (editing ? "" : entryActsHtml(i, words)) +
       "</div></li>";
   }
@@ -896,17 +1038,22 @@
       (text ? '<p class="cd-tl-note">' + esc(text) + "</p>" : "") + "</div></li>";
   }
 
-  function historyHtml() {
+  /** History's timeline and its Show more, without the note box (refresh() redraws this alone). */
+  function timelineHtml() {
     var items = S.items.slice().sort(function (a, b) { return (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0); });
     var rows = items.slice(0, S.shown).map(function (it, n) {
       return it.type === "event" ? eventItem(it, n) : interactionItem(it.interaction, n);
     }).join("");
     var left = items.length - S.shown;
+    return (items.length ? '<ol class="timeline cd-tl">' + rows + "</ol>" : '<p class="cd-empty-line">Nothing logged yet.</p>') +
+      (left > 0 ? '<div class="cd-more"><button type="button" class="btn" data-act="more-history">Show ' + Math.min(TIMELINE_STEP, left) + " more</button></div>" : "");
+  }
+
+  function historyHtml() {
     return '<section id="cd-history" class="card cd-history" aria-labelledby="cd-hist-h">' +
       '<h2 class="cd-card-title" id="cd-hist-h">History</h2>' +
       '<div id="cd-compose-slot">' + composerHtml() + "</div>" +
-      (items.length ? '<ol class="timeline cd-tl">' + rows + "</ol>" : '<p class="cd-empty-line">Nothing logged yet.</p>') +
-      (left > 0 ? '<div class="cd-more"><button type="button" class="btn" data-act="more-history">Show ' + Math.min(TIMELINE_STEP, left) + " more</button></div>" : "") +
+      '<div id="cd-tl-slot">' + timelineHtml() + "</div>" +
       "</section>";
   }
 
@@ -926,8 +1073,10 @@
 
   function cancelEntry(id) {
     S.editing = null;
+    var back = function () { focusOn('[data-act="entry-edit"][data-entry="' + id + '"]', "#cd-hist-h"); };
+    if (settled(back)) return;
     redrawHistory();
-    focusOn('[data-act="entry-edit"][data-entry="' + id + '"]', "#cd-hist-h");
+    back();
   }
 
   /** Who sent an email or text, picked in the editor; drawn in place so the words typed stay. */
@@ -2245,7 +2394,10 @@
         break;
       case "step-clear": clearStep(btn); break;
       case "suggest": S.suggest = true; mountNext(); focusOn('[data-act="suggest-confirm"]'); break;
-      case "suggest-cancel": S.suggest = false; mountNext(); focusOn('[data-act="suggest"]', "#cd-next-h"); break;
+      case "suggest-cancel":
+        S.suggest = false;
+        if (!settled(function () { focusOn('[data-act="suggest"]', "#cd-next-h"); })) { mountNext(); focusOn('[data-act="suggest"]', "#cd-next-h"); }
+        break;
       case "suggest-confirm": confirmSuggestion(btn); break;
       case "suggest-change": {
         var sug = cadenceSuggestion();
@@ -2253,11 +2405,12 @@
         break;
       }
       case "note-save": saveNote(btn); break;
-      case "note-cancel": S.composing = false; redrawComposer("cd-note"); break;
+      case "note-cancel": S.composing = false; if (!settled(function () { focusOn("#cd-note"); })) redrawComposer("cd-note"); break;
       case "more-history": showMore(); break;
       case "transcript": toggleTranscript(btn); break;
       case "record": startRecording(); break;
       case "play": togglePlay(btn); break;
+      case "make-transcript": makeTranscript(btn); break;
       case "confirm-toggle": toggleConfirm(btn); break;
       case "edit": openEdit(btn, "details"); break;
       case "cadence": openEdit(btn, "cadence"); break;
@@ -2285,6 +2438,8 @@
   function wire() {
     root.addEventListener("click", onClick);
     document.addEventListener("bd:recording", syncRecordButton);
+    // A transcript started, failed or found its audio gone (#885): the call's line in History follows.
+    document.addEventListener("bd:transcript", onTranscriptState);
     root.addEventListener("bd-menu", onMenu);
     // Gmail connected or disconnected elsewhere on the page (the account menu, a refused save).
     document.addEventListener(BD.gmail.EVENT, function (e) {
@@ -2308,7 +2463,7 @@
       }
       if (e.key === "Escape" && e.target && e.target.id === "cd-note-text" && !e.target.value.trim()) {
         S.composing = false;
-        redrawComposer("cd-note");
+        if (!settled(function () { focusOn("#cd-note"); })) redrawComposer("cd-note");
       }
     });
     if (window.matchMedia) {

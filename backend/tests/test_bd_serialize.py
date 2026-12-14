@@ -774,14 +774,18 @@ def test_interaction_exact_output():
 
 
 def test_a_call_made_with_record_a_call_carries_its_recording():
-    """#884: the recording_* columns INTERACTION_SELECT joins from call_recordings."""
+    """#884: the recording_* columns INTERACTION_SELECT joins from call_recordings; #885: when its
+    transcript was made (null until then)."""
     row = interaction_row(id=1110, provider="record-a-call", recording_format="webm", recording_size=581632,
-                          recording_duration_s=192, recording_deleted_at=None)
+                          recording_duration_s=192, recording_deleted_at=None, recording_transcribed_at=None)
     out = check_shape(serialize.interaction(row), INTERACTION_SPEC)
     assert out["recording"] == {"url": "/api/bd/interactions/1110/recording", "format": "webm",
-                                "duration_s": 192, "size_bytes": 581632}
+                                "duration_s": 192, "size_bytes": 581632, "transcribed_at": None}
     gone = serialize.interaction(dict(row, recording_deleted_at=utc(2027, 2, 2, 12, 0)))
-    assert gone["recording"] == {"url": None, "format": "webm", "duration_s": 192, "size_bytes": 581632}
+    assert gone["recording"] == {"url": None, "format": "webm", "duration_s": 192, "size_bytes": 581632,
+                                 "transcribed_at": None}
+    heard = serialize.interaction(dict(row, recording_transcribed_at=utc(2026, 11, 4, 16, 10)))
+    assert heard["recording"]["transcribed_at"] == "2026-11-04T10:10:00-06:00"
 
 
 def test_interaction_minimal_row_and_null_columns_agree():

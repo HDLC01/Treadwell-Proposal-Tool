@@ -3,7 +3,7 @@
  *
  *   BDRecord.supported()                 the browser can record (a microphone API and MediaRecorder)
  *   BDRecord.active()                    a recording is on, being saved, or waiting to be saved again
- *   BDRecord.start({contactId, name, onFiled(interaction)})
+ *   BDRecord.start({contactId, name, onFiled(interaction, blob)})
  *   BDRecord.stop()                      Stop Recording: the same as the bar's button
  *
  * THE FLOW. start() asks the browser for the microphone (the browser asks the person once and
@@ -16,8 +16,9 @@
  * The timer is the page's own clock (Date.now, a tick each second). Stop Recording ends it and the
  * audio is uploaded FIRST (POST /api/bd/contacts/{id}/recordings, the body the audio itself, its
  * length and start in the query): the server saves it and files the call on the contact as a
- * Recorded call. Then the bar goes, a toast says it is saved and onFiled(interaction) lets the page
- * redraw. A call that reaches MAX_SECONDS (2 hours) is stopped and saved by itself.
+ * Recorded call. Then the bar goes, a toast says it is saved and onFiled(interaction, blob) lets the page
+ * redraw and make the transcript from the recording still in hand (bd-transcribe.js, #885). A call that
+ * reaches MAX_SECONDS (2 hours) is stopped and saved by itself.
  *
  * NOTHING IS LOST. Until the upload has been answered the recording stays in the page:
  *   * a failed upload turns the bar into "Recording of Dana Whitlow not saved · Upload failed · Try
@@ -297,7 +298,7 @@
       var first = BD.firstName(c.name) || c.name;
       BD.toast("Recording saved. The call with " + first + " is in History.", { kind: "ok" });
       if (typeof c.onFiled === "function") {
-        try { c.onFiled(r && r.interaction); } catch (e) { /* the page redraws on its own next load */ }
+        try { c.onFiled(r && r.interaction, c.blob); } catch (e) { /* the page redraws on its own next load */ }
       }
       if (go) window.location.assign(go);
       return r;

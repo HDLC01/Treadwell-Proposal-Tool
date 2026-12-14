@@ -97,6 +97,8 @@ ROUTE_ROLES = {
     # Record a Call (#884): record on a contact (can.send), Play for anyone who sees the history
     ("POST", "/api/bd/contacts/{id}/recordings"): _open("salesperson"),
     ("GET", "/api/bd/interactions/{id}/recording"): ANY,
+    # Record a Call's transcript (#885): the person who recorded the call, or an admin
+    ("POST", "/api/bd/interactions/{id}/transcript"): _open("salesperson"),
     # Contacts
     ("GET", "/api/bd/contacts"): ANY,
     ("GET", "/api/bd/contacts/duplicates"): ANY,
