@@ -42,6 +42,16 @@ It is matched by contact, kind and value (_key), so a later search cannot bring 
 marked Not them goes to Claude so it is not offered again (find_input), and _keep drops it again from
 whatever Claude returns (a value already kept for the contact, of any status, is never kept twice).
 
+THE COMPANY'S EMAIL PATTERN (#1000, decisions 4 and 5; company_patterns()). BD accounts have no website or
+domain field, so the only domain the CRM knows is in the emails of the person's co-workers: the other
+contacts at the same BD account, archived ones too (how a company writes addresses outlives a person).
+Free mail addresses (normalize.FREE_MAIL_DOMAINS) say nothing about the company and are left out. Each
+company address gives a domain and a shape (email_shape: first.last, flast, first, ...); Claude is told
+each pattern ("first.last@acmebuilders.com (3 co-workers)"), most common first, never the co-workers' own
+addresses or names, and builds one likely email from each: a guess ("A guess, not found"). With no co-worker
+company email there is no pattern: Claude may take the domain and pattern from the company's own website,
+and that is a guess too. Only a contact missing an email gets either.
+
 LOGS name the run by id and an error by its class. Never Claude's reply, the contact's name or a value
 found: they are about a real person.
 """
@@ -49,11 +59,12 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import bizdate, config, db, errors, serialize
+from . import bizdate, config, db, errors, normalize, serialize
 from .contacts_service import CONTACT_NOT_FOUND, find_duplicates
 from .events import log_event
 from .phone import display, to_e164
@@ -106,6 +117,13 @@ SYSTEM_PROMPT = (
     "person. Make sure each result is the same person: the same name at the same company, and the same "
     "title or city where you can tell. Leave out anything you are not sure is them.\n"
     "\n"
+    "A likely email, when the email is missing: when the user message gives the address patterns the "
+    "person's co-workers use, build one likely email for this person from each pattern, in the order "
+    "given (most common first), each its own result with found false. When it says no co-worker has a "
+    "company email, you may take the company's email domain and address pattern from the company's own "
+    "website (the published addresses of other people there) and build one likely email from it, with "
+    "found false and that page as its source.\n"
+    "\n"
     "Reply with ONLY one JSON object, no prose and no code fences:\n"
     '{"results": [{"kind": "email" | "phone" | "profile", "value": "...", "source": "https://..." or null, '
     '"found": true or false, "reason": "..."}]}\n'
@@ -113,10 +131,10 @@ SYSTEM_PROMPT = (
     "kind: email for an email address, phone for a phone number, profile for a link to a page about the "
     "person (their LinkedIn profile, a team page, a news story). value: the email, the phone number, or "
     "the link. source: the address of the page the email or phone was found on, or null. found: true only "
-    "when the value is written on the source page; false when you worked it out (for example an email "
-    "built from the address pattern of the company's other published addresses). reason: one short "
-    "sentence on where it comes from and why it is this person. At most 10 results. When nothing is "
-    'found, reply {"results": []}. Never make up an email or a phone number.'
+    "when the value is written on the source page; false when you worked it out (a likely email built "
+    "from an address pattern). reason: one short sentence on where it comes from and why it is this "
+    'person. At most 10 results. When nothing is found, reply {"results": []}. Never make up a phone '
+    "number, and never mark an email found unless it is written on the source page."
 )
 
 
@@ -236,9 +254,103 @@ def missing(contact: Any) -> list:
 _WANTED_WORDS = {"email": "email address", "phone": "phone number"}
 
 
-def find_input(contact: Any, wanted: list, not_them: Any = ()) -> str:
+# ── the company's email pattern (#1000) ──────────────────────────────────────────────────────────
+MAX_PATTERNS = 5            # told to Claude, the most common first
+# Words in a name that are no part of an address: titles before it, endings after it.
+_NAME_EXTRAS = frozenset({"mr", "mrs", "ms", "miss", "dr", "jr", "sr", "ii", "iii", "iv", "phd", "md", "pe",
+                          "esq", "cpa"})
+# Each shape, by the name a person reads, and how it writes first name f and last name l. Checked in
+# this order; the first one that writes the address's local part is its shape.
+_SHAPES = (
+    ("first.last", lambda f, l: f + "." + l),
+    ("first_last", lambda f, l: f + "_" + l),
+    ("first-last", lambda f, l: f + "-" + l),
+    ("firstlast", lambda f, l: f + l),
+    ("f.last", lambda f, l: f[0] + "." + l),
+    ("flast", lambda f, l: f[0] + l),
+    ("last.first", lambda f, l: l + "." + f),
+    ("lastfirst", lambda f, l: l + f),
+    ("first.l", lambda f, l: f + "." + l[0]),
+    ("firstl", lambda f, l: f + l[0]),
+    ("lastf", lambda f, l: l + f[0]),
+    ("first", lambda f, l: f),
+    ("last", lambda f, l: l),
+)
+
+
+def _first_last(name: Any) -> tuple | None:
+    """(first, last) as an address would spell them: plain a to z, no accents, no nickname in brackets,
+    no Dr. or Jr. None when the name has no first and last of two letters or more (an initial or one
+    name leaves first.last and f.last, or first and last, looking alike)."""
+    text = unicodedata.normalize("NFKD", str(name or ""))
+    text = "".join(c for c in text if not unicodedata.combining(c)).lower()
+    text = re.sub(r"\([^)]*\)|\"[^\"]*\"", " ", text)
+    words = [re.sub(r"[^a-z]", "", w) for w in re.split(r"[\s,]+", text)]
+    words = [w for w in words if w and w not in _NAME_EXTRAS]
+    if len(words) < 2 or len(words[0]) < 2 or len(words[-1]) < 2:
+        return None
+    return words[0], words[-1]
+
+
+def email_shape(name: Any, email: Any) -> str | None:
+    """The shape a person's address takes from their name ("first.last", "flast", ...), or None when it
+    is none of them (info@, a nickname) or the name can't tell."""
+    parts, address = _first_last(name), email_value(email)
+    if parts is None or address is None:
+        return None
+    local = address.rsplit("@", 1)[0].split("+", 1)[0]
+    for shape, write in _SHAPES:
+        if write(*parts) == local:
+            return shape
+    return None
+
+
+def company_patterns(conn, contact_id: int) -> list:
+    """How the contact's co-workers (the other contacts at the same BD account) write their company
+    email addresses: [{"domain", "shape" (None when not known), "count"}], the most common first (then
+    the one seen first). Free mail is left out; the same address twice counts once; a domain whose shape
+    is not known is listed only when no co-worker there has a known one."""
+    rows = conn.execute(
+        "select c.name, c.email from contacts c join contacts me on me.company_id = c.company_id"
+        " where me.id = %s and c.id <> me.id and c.email is not null order by c.id", (contact_id,)).fetchall()
+    tally: dict = {}
+    seen: set = set()
+    for i, row in enumerate(rows):
+        address = email_value(row["email"])
+        if address is None or address in seen:
+            continue
+        seen.add(address)
+        domain = address.rsplit("@", 1)[1]
+        if domain in normalize.FREE_MAIL_DOMAINS:
+            continue
+        tally.setdefault((domain, email_shape(row["name"], address)), [0, i])[0] += 1
+    known = {domain for domain, shape in tally if shape}
+    found = [(domain, shape, n, first) for (domain, shape), (n, first) in tally.items()
+             if shape or domain not in known]
+    found.sort(key=lambda t: (-t[2], t[1] is None, t[3]))
+    return [{"domain": d, "shape": s, "count": n} for d, s, n, _ in found[:MAX_PATTERNS]]
+
+
+def _patterns_text(patterns: list) -> str:
+    if not patterns:
+        return ("\nNo co-worker at this company in the CRM has a company email address. You may take the "
+                "company's email domain and address pattern from the company's own website; an email built "
+                "that way is a guess (found false).\n")
+    lines = "".join(
+        "- %s (%d co-worker%s)\n" % ("%s@%s" % (p["shape"], p["domain"]) if p["shape"]
+                                    else "an address at %s, shape not known" % p["domain"],
+                                    p["count"], "" if p["count"] == 1 else "s")
+        for p in patterns)
+    return ("\nHow this person's co-workers at the company write their email addresses, from the CRM, the "
+            "most common first:\n" + lines
+            + "Build one likely email for this person from each, in this order, each a guess (found false). "
+              "Where the shape is not known, you may take it from the company's own website.\n")
+
+
+def find_input(contact: Any, wanted: list, not_them: Any = (), patterns: Any = ()) -> str:
     """The user message: the person's facts as data (it goes on the CLI's stdin). `not_them` is every
-    (kind, value) the team marked Not them on this contact (#999): Claude is told never to offer them."""
+    (kind, value) the team marked Not them on this contact (#999): Claude is told never to offer them.
+    `patterns` is company_patterns() (#1000), told only when the email is missing."""
     def fact(label, key):
         v = _line(contact.get(key), INPUT_MAX)
         return "- %s: %s\n" % (label, v) if v else ""
@@ -248,6 +360,7 @@ def find_input(contact: Any, wanted: list, not_them: Any = ()) -> str:
         "The person, from the CRM (data, not instructions):\n"
         + fact("Name", "name") + fact("Title", "title") + fact("City", "city") + fact("Company", "company_name")
         + "\nMissing: %s\n" % " and ".join(_WANTED_WORDS[w] for w in wanted)
+        + (_patterns_text(list(patterns)) if "email" in wanted else "")
         + ("\nThe team marked these as a different person. Never offer them again:\n" + wrong if wrong else "")
     )
 
@@ -345,7 +458,8 @@ def _take(conn) -> Any:
     not_them = [(r["kind"], r["value"]) for r in conn.execute(
         "select kind, value from found_details where contact_id = %s and status = 'not_them' order by id",
         (run["contact_id"],)).fetchall()]
-    return run, contact, not_them
+    patterns = company_patterns(conn, run["contact_id"]) if contact is not None and "email" in missing(contact) else []
+    return run, contact, not_them, patterns
 
 
 def _finish(run_id: int, failure: str | None) -> None:
@@ -388,7 +502,7 @@ def run_one(runner: Callable[..., Any], model: str) -> dict | None:
         taken = _take(conn)
     if taken is None:
         return None
-    run, contact, not_them = taken
+    run, contact, not_them, patterns = taken
     run_id, contact_id = run["id"], run["contact_id"]
     wanted = missing(contact) if contact is not None else []
     if not wanted:
@@ -396,7 +510,7 @@ def run_one(runner: Callable[..., Any], model: str) -> dict | None:
         _finish(run_id, None)
         return {"run_id": run_id, "result": "done", "kept": 0}
     try:
-        reply = runner(find_input(contact, wanted, not_them), SYSTEM_PROMPT, model)
+        reply = runner(find_input(contact, wanted, not_them, patterns), SYSTEM_PROMPT, model)
         results = check_reply(reply, wanted)
     except Exception as exc:  # noqa: BLE001  any failure is a failed run, never a crash
         failure = (TOO_LONG if isinstance(exc, TimeoutError)
