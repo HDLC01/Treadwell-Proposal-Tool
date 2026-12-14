@@ -715,10 +715,10 @@
 /* /bd/, This Week (bd-week.js) and the after-a-call sheet (bd-call.js), #807: BD's week section,
    restyled like the proposal tool by the approved BD mock-up (the year | the week progress card with
    small upper-case labels, a red pace bar and red tracker dots, Next up in a red-edged card, the
-   tray beside the list). Prefixes wk- (the page) and call- (the sheet, and its decide / editor /
+   tray beside Next up). Prefixes wk- (the page) and call- (the sheet, and its decide / editor /
    follow-up pieces wherever they are drawn).
-   The dense layouts follow the MAIN COLUMN's width (a container query on .wk-main), not the
-   window's: beside the tray the column is as narrow as a tablet's. */
+   The dense layouts follow each LIST's width (a container query named wk-main on each child of #lists),
+   not the window's: Next up beside the tray is as narrow as a tablet's, the lists under it are not. */
 
 /* ── header ─────────────────────────────────────────────────────────────────────────────── */
 .bd-app .wk-head { align-items: flex-end; }
@@ -780,10 +780,22 @@
 }
 
 /* ── the two columns ────────────────────────────────────────────────────────────────────── */
-.bd-app .wk-layout { grid-template-columns: minmax(0, 1fr) var(--bd-side); gap: 16px; margin-top: 14px; }
-.bd-app .wk-layout.wk-solo { grid-template-columns: minmax(0, 1fr); }
-@media (max-width: 1099px) { .bd-app .wk-layout, .bd-app .wk-layout.wk-solo { grid-template-columns: minmax(0, 1fr); } }
-.bd-app .wk-main { container: wk-main / inline-size; min-width: 0; }
+/* The tray (Next steps to confirm) sits beside the first thing in the lists (Next up, or the end-of-week
+   card) and every list under them runs the page's full width (Hanz, 2026-12-15: "make these containers
+   wider so we could fit the buttons"; before, the lists stopped at the tray's column, empty under its
+   few lines). .wk-main and #lists draw no box (display: contents), so each list is a grid item of
+   .wk-layout and its own container: a list's dense layouts follow ITS width. */
+.bd-app .wk-layout { grid-template-columns: minmax(0, 1fr) var(--bd-side); gap: 0 16px; margin-top: 14px; }
+.bd-app .wk-main, .bd-app .wk-main > #lists { display: contents; }
+.bd-app .wk-main > #lists > *, .bd-app .wk-main > #finish { grid-column: 1 / -1; min-width: 0; container: wk-main / inline-size; }
+.bd-app .wk-main > #lists > :first-child { grid-column: 1; grid-row: 1; }
+.bd-app .wk-layout > .wk-tray { grid-column: 2; grid-row: 1; min-width: 0; }
+.bd-app .wk-layout.wk-solo > .wk-main > #lists > :first-child { grid-column: 1 / -1; }
+@media (max-width: 1099px) {
+  .bd-app .wk-layout, .bd-app .wk-layout.wk-solo { grid-template-columns: minmax(0, 1fr); }
+  .bd-app .wk-main > #lists > :first-child, .bd-app .wk-layout > .wk-tray { grid-column: 1 / -1; grid-row: auto; }
+  .bd-app .wk-layout > .wk-tray { margin-top: 16px; }
+}
 .bd-app .wk-main > #lists > :first-child { margin-top: 0; }
 .bd-app .wk-main .section { margin-top: 14px; }
 .bd-app .wk-main .section-title, .bd-app .wk-tray .section-title { font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--bd-ink-2); }
@@ -850,12 +862,9 @@
 .bd-app .wk-list .wk-row.wk-co { display: block; min-height: 0; padding: 0; }
 .bd-app .wk-co-head {
   display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "who call" "pill done" "reason done";
+  grid-template-areas: "who acts" "pill acts" "reason acts";
   align-items: start; gap: 4px 12px; min-height: 64px; padding: 12px 16px;
 }
-/* A row nobody here can act on (a manager's view, next week's preview) has no Done, no Call and no More. */
-.bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "who call" "pill call" "reason call"; }
 .bd-app .wk-co-toggle { flex: 1 1 auto; display: flex; align-items: flex-start; gap: 12px; min-width: 0; min-height: var(--bd-hit);
   padding: 0; border: 0; background: none; color: var(--bd-ink); font: inherit; text-align: left; cursor: pointer; }
 .bd-app .wk-co-toggle.is-static { cursor: default; }
@@ -916,87 +925,78 @@
 .bd-app .wk-nowrap { white-space: nowrap; }
 .bd-app .wk-pill .pill { margin: 4px 0 2px; height: 24px; font-size: 12px; }
 .bd-app .wk-pill .pill + .pill { margin-left: 4px; }
-.bd-app .wk-row-call { grid-area: call; align-self: center; }
-.bd-app .wk-row-more { grid-area: more; align-self: center; }
-/* The one-click Done (2026-12-14), beside Call on every open BD row (bd-week.js doneBtnHTML): a 44px check
-   icon named for the company, with its word once the main column is 720 wide (below that, beside the tray
-   or on a phone, the word would push the company's name onto two lines). Its column keeps its width on a
-   pinned maintenance row too (which has no Done), so the rows of every list keep their columns lined up;
-   beside the tray it has no column and ends the reason's line instead (.wk-has-done, below), and on a
-   phone it sits under Call, by the pill and the reason, so the company keeps the row's width. */
-.bd-app .wk-row-done { grid-area: done; align-self: center; justify-self: end; width: var(--bd-hit); min-width: var(--bd-hit); padding: 0; }
-.bd-app .wk-row-done .wk-done-word { display: none; }
+/* The company line's buttons (bd-week.js .wk-row-acts; Hanz, 2026-12-15): Not this week, Done and More,
+   never a Call (each person inside the row has their own). Under a 720px list (every phone) they are
+   icons named for the company (aria-label): a column of them beside the company under 520, a row from
+   520; from 720 up, a row with their words. From 720 their column is at least 286px, their width in the
+   page's own Inter, so a pinned maintenance row (More only) lines up with the rest. */
+.bd-app .wk-row-acts { grid-area: acts; align-self: center; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.bd-app .wk-row-btn { width: var(--bd-hit); min-width: var(--bd-hit); padding: 0; font-size: 14px; }
+.bd-app .wk-row-word { display: none; }
 @media (max-width: 767px) {
   .bd-app .wk-next-done { width: var(--bd-hit); min-width: var(--bd-hit); padding: 0; }
+  .bd-app .wk-row-acts { align-self: start; }
 }
-.bd-app .wk-row-meta { grid-area: call; align-self: center; display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
+/* A row nobody here can act on (a manager's view, next week's preview): its phone and score instead. */
+.bd-app .wk-row-meta { grid-area: acts; align-self: center; display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
   font-size: 13px; color: var(--bd-ink-2); white-space: nowrap; }
 .bd-app .wk-score { font-size: 12px; color: var(--bd-ink-2); }
 .bd-app .wk-pill .wk-score { display: block; margin-top: 2px; }
 .bd-app .wk-next-score { margin-top: 10px; }
 .bd-app .wk-nophone { font-size: 13px; color: var(--bd-ink-2); }
-@media (min-width: 768px) {
-  .bd-app .wk-co-head { grid-template-columns: minmax(0, 1fr) 44px auto auto;
-    grid-template-areas: "who done call more" "pill done call more" "reason done call more"; }
-}
-/* A row with no phone number on a phone: its More button takes the call column ("No phone" has no
-   button to sit beside), so the row can still be taken off, marked done or flagged. */
-@media (max-width: 767px) {
-  .bd-app .wk-row-nophone .wk-row-call { display: none; }
-  .bd-app .wk-row-nophone .wk-row-more { grid-area: call; }
-}
-/* A middle column (520-719: beside the tray, or a tablet): the company on the left, the pill over
-   the reason on the right, two lines a row instead of four. The company side takes 2.4 parts (1.8 before
-   the star moved in beside the name) so a name like "Prairie Ridge Builders LLC" stays on one line in
-   Linux's wider DejaVu Sans too. */
-@container wk-main (min-width: 520px) and (max-width: 719.98px) {
+/* A list 520 wide and up (a tablet; from 720 with the buttons' words, as at 1280 under the panel): the
+   company on the left, the pill over the reason in the middle, the buttons at the end, two lines a row
+   instead of four. The company side takes 2.4 parts (1.6 from 720) so a name like "Prairie Ridge
+   Builders LLC" stays on one line in Linux's wider DejaVu Sans too (#838). */
+@container wk-main (min-width: 520px) {
   .bd-app .wk-co-head {
-    grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) 44px 44px;
-    grid-template-areas: "who pill call more" "who reason call more";
+    grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) 140px;
+    grid-template-areas: "who pill acts" "who reason acts";
     align-items: center; gap: 2px 12px; padding: 10px 16px;
   }
-  .bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(104px, auto);
-    grid-template-areas: "who pill call" "who reason call"; }
+  .bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(104px, auto); }
+  .bd-app .wk-row-acts { flex-direction: row; justify-content: flex-end; }
   .bd-app .wk-pill { align-self: end; }
   .bd-app .wk-reason { align-self: start; }
   .bd-app .wk-pill .pill { margin: 0; }
   .bd-app .wk-pill:empty + .wk-reason { grid-row: 1 / span 2; align-self: center; }
-  /* The row's Done (2026-12-14) ends the reason's line here, left of Call: a column of its own would push
-     the company's name onto two lines. */
-  .bd-app .wk-row-done { grid-area: reason; align-self: center; }
-  .bd-app .wk-has-done .wk-reason { padding-right: 52px; }
-  /* Two pills ("Maintenance . due" and a status pill) side by side need a wider right half. */
-  .bd-app .wk-row-two > .wk-co-head { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px 44px; }
+  /* Two pills ("Maintenance . due" and a status pill) side by side need a wider middle. */
+  .bd-app .wk-row-two > .wk-co-head { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 140px; }
   .bd-app .wk-row-two.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(104px, auto); }
   /* When the two pills do not fit side by side the second one drops under the first, whole. */
   .bd-app .wk-row-two .wk-pill { display: flex; flex-wrap: wrap; gap: 4px; }
   .bd-app .wk-row-two .wk-pill .pill + .pill { margin-left: 0; }
 }
 @container wk-main (min-width: 720px) {
-  .bd-app .wk-co-head {
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 140px minmax(88px, auto) 44px 44px;
-    grid-template-areas: "who reason pill done call more";
-    align-items: center; gap: 0 12px; min-height: 64px; padding: 10px 16px;
-  }
-  .bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 140px minmax(104px, auto);
-    grid-template-areas: "who reason pill call"; }
+  .bd-app .wk-co-head { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(286px, auto); gap: 2px 16px; min-height: 64px; }
+  .bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(104px, auto); }
+  .bd-app .wk-row-two > .wk-co-head { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(286px, auto); }
+  .bd-app .wk-row-acts { gap: 8px; }
+  .bd-app .wk-row-btn { width: auto; padding: 0 12px; }
+  .bd-app .wk-row-word { display: inline; }
   .bd-app .wk-reason { line-height: 1.4; }
-  .bd-app .wk-pill .pill { margin: 0; }
   .bd-app .wk-co-toggle { align-items: center; }
   .bd-app .wk-who { align-items: center; }
-  .bd-app .wk-row-done { width: auto; padding: 0 14px; }
-  .bd-app .wk-row-done .wk-done-word { display: inline; }
   .bd-app .wk-who > .bd-star, .bd-app .wk-who > .wk-star-gap { margin-top: 0; }
 }
-/* A wide main column (1000 and up: a big screen once the page fills it, #837): the company and the
-   Next up card keep a readable width and the room left goes to the reason and LAST LIVE TALK, so
-   nothing floats in the middle at 1920 or 2560. */
+/* A wide list (1000 and up: a big screen once the page fills it, #837): the company and the Next up card
+   keep a readable width and the room left goes to the reason and LAST LIVE TALK, so nothing floats in the
+   middle at 1920 or 2560. From 1200 (a list at 1600, under the panel) a row is one line: the company, the
+   reason, the pill and the buttons. */
 @container wk-main (min-width: 1000px) {
   .bd-app .wk-next { grid-template-columns: minmax(0, 620px) minmax(230px, 1fr); }
-  .bd-app .wk-co-head { grid-template-columns: minmax(0, 460px) minmax(0, 1fr) 180px minmax(88px, auto) 44px 44px; }
-  .bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 460px) minmax(0, 1fr) 180px minmax(104px, auto); }
   .bd-app .wk-person { grid-template-columns: 32px 32px minmax(0, 380px) minmax(0, 1fr) auto; }
   .bd-app .wk-person.has-del { grid-template-columns: 32px 32px minmax(0, 380px) minmax(0, 1fr) auto 36px; }
+}
+@container wk-main (min-width: 1200px) {
+  .bd-app .wk-co-head, .bd-app .wk-row-two > .wk-co-head {
+    grid-template-columns: minmax(0, 460px) minmax(0, 1fr) 180px minmax(286px, auto);
+    grid-template-areas: "who reason pill acts"; gap: 0 12px;
+  }
+  .bd-app .wk-co.is-readonly > .wk-co-head, .bd-app .wk-row-two.is-readonly > .wk-co-head {
+    grid-template-columns: minmax(0, 460px) minmax(0, 1fr) 180px minmax(104px, auto); }
+  .bd-app .wk-pill, .bd-app .wk-reason { align-self: center; }
+  .bd-app .wk-pill:empty + .wk-reason { grid-row: auto; }
 }
 
 /* done and taken off */

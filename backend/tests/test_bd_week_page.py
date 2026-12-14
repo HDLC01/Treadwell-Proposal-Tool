@@ -535,6 +535,22 @@ def test_a_closed_row_shows_the_company_the_person_to_call_first_the_reason_and_
     assert "Never reached after 2 tries" in words(node_html(html, 304))
 
 
+def test_the_company_line_has_not_this_week_done_and_more_but_no_call(tmp_path):
+    """Hanz, 2026-12-15: "remove the call icon on the company container. So the call icon would be for
+    the contacts only", and quick buttons on the line. The line holds Not this week, Done and More, in
+    that order, each named for the company; no Call and no phone link. Each person inside keeps a Call."""
+    row = node_html(company_run(tmp_path)["els"]["lists"]["html"], 302)
+    head, panel = row[:row.index('id="wk-p-302"')], row[row.index('id="wk-p-302"'):]
+    assert 'data-act="call"' not in head and "tel:" not in head, "no Call on the company line"
+    acts = re.findall(r'<button[^>]*data-act="(snooze|done|more)"[^>]*aria-label="([^"]*)"', head)
+    assert acts == [("snooze", "Not this week for Prairie Ridge Builders LLC"),
+                    ("done", "Done, nothing to log for Prairie Ridge Builders LLC"),
+                    ("more", "More for Prairie Ridge Builders LLC")], acts
+    assert "Key account Not this week Done" in words(head), "each button says what it does: " + words(head)
+    assert re.findall(r'<a[^>]*href="(tel:[^"]+)"[^>]*data-act="call"', panel) == ["tel:+19135550101", "tel:+19135550107"]
+    assert 'data-act="snooze"' not in panel and 'data-act="done"' not in panel, "the line holds them, once"
+
+
 def test_opening_a_row_shows_each_person_with_how_to_reach_them_and_where_things_stand(tmp_path):
     row = node_html(company_run(tmp_path)["els"]["lists"]["html"], 302)
     panel = row[row.index('id="wk-p-302"'):]
