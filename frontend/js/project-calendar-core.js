@@ -2207,11 +2207,33 @@
     };
   }
 
+  /** The calendar's own words over the Foremen figures, as Plan vs Actual words them: the last
+   *  copy of the calendar when the read was a saved copy, then the calendar's error and notice. */
+  function foremenCalendarNotice(data) {
+    var out = [];
+    if (data && data.stale) {
+      var at = centralStamp(data.fetched_at);
+      out.push(at ? "Showing the last copy from " + at + " (Central)."
+        : "Showing the last copy of the calendar.");
+    }
+    if (data && typeof data.error === "string" && data.error) out.push(data.error);
+    if (data && typeof data.notice === "string" && data.notice) out.push(data.notice);
+    return out;
+  }
+
   /** Whether the Foremen figures can show, else the plain message in their place:
-   *  {show, title, text, notice}. They show once Raken has been read; `notice` is the server's
-   *  sentence when a later read failed and the last good one is shown. */
+   *  {show, title, text, notice}. They show once Raken has been read; `notice` carries the
+   *  calendar's words (foremenCalendarNotice) and the server's Raken sentence when a later read
+   *  failed and the last good one is shown. A calendar that could not be read, leaving no job and
+   *  no job left out, says so: an empty tab must never read as "nobody came in under budget". */
   function foremenState(data) {
     var f = foremenBlock(data);
+    var none = !f || ((!Array.isArray(f.jobs) || !f.jobs.length)
+      && (!Array.isArray(f.left_out) || !f.left_out.length));
+    if (none && data && typeof data.error === "string" && data.error) {
+      return { show: false, title: "Couldn't read the Treadwell Projects calendar",
+        text: data.error, notice: "" };
+    }
     if (!f) {
       return { show: false, title: "The Foremen figures are not available",
         text: "They show here once the server sends them.", notice: "" };
@@ -2222,7 +2244,11 @@
       return { show: false, title: "Couldn't work out the Foremen figures",
         text: "It will try again in a few minutes.", notice: "" };
     }
-    if (r.state === FOREMEN_READ) return { show: true, title: "", text: "", notice: message };
+    if (r.state === FOREMEN_READ) {
+      var notice = foremenCalendarNotice(data);
+      if (message) notice.push(message);
+      return { show: true, title: "", text: "", notice: notice.join(" ") };
+    }
     if (r.state === RAKEN.not_refreshed) {
       return { show: false, title: "Raken has not been read yet",
         text: "The Foremen figures show once Raken is read: each morning at 7:30 AM Central, or"
@@ -2235,11 +2261,14 @@
   }
 
   /** The Foremen figures' "Raken as of" line, worded as Plan vs Actual's (asOfText), from the
-   *  time of the oldest Raken read they use. */
+   *  time of the oldest Raken read they use. Before Raken's first read it is blank: the tab has no
+   *  Refresh now, and its state box already says where to press it. */
   function foremenAsOf(data) {
     var f = foremenBlock(data);
     var r = f && f.raken && typeof f.raken === "object" ? f.raken : {};
-    return asOfText({ raken: Object.assign({}, r, { refreshing: rakenRefreshing(data) }) });
+    var refreshing = rakenRefreshing(data);
+    if (r.state === RAKEN.not_refreshed && !centralStamp(r.as_of) && !refreshing) return "";
+    return asOfText({ raken: Object.assign({}, r, { refreshing: refreshing }) });
   }
 
   return {

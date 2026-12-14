@@ -88,15 +88,15 @@ def open_tab(env):  # noqa: F811
     base, b = env
     opened = []
 
-    def _open(hash_="#foremen", viewport=DESKTOP, data=None):
+    def _open(hash_="#foremen", viewport=DESKTOP, data=None,
+              ready='#pva-body tr[data-key="job:26.501"]'):
         p = Page(b, base, viewport, email=MEMBER)
         opened.append(p)
         fake = CountingApi(data or foremen_data())
         p.page.route("**/api/project-analytics**", fake.handle)
         p.page.route("**/api/project-calendar?**", calendar_handler)
         p.open_signed_in(PAGE + hash_)
-        p.page.wait_for_selector('#pva-body tr[data-key="job:26.501"]', state="attached",
-                                 timeout=15000)
+        p.page.wait_for_selector(ready, state="attached", timeout=15000)
         return p, fake
 
     yield _open
@@ -128,7 +128,7 @@ def job_rows(pg, foreman):
         """(name) => {
           const body = Array.from(document.querySelectorAll('#fm-table tbody'))
             .find(b => b.querySelector('.fm-name').textContent === name);
-          return Array.from(body.querySelectorAll('tr[data-key]')).map(r =>
+          return Array.from(body.querySelectorAll('tr:not(.fm-row)')).map(r =>
             Array.from(r.cells).map(c => c.innerText.replace(/\\s+/g, ' ').trim()));
         }""", foreman)
 
@@ -262,6 +262,52 @@ def test_raken_not_read_yet_is_a_plain_message_not_an_empty_tab(open_tab):
     assert pg.inner_text("#fm-state b") == "Raken has not been read yet"
     assert "7:30 AM Central" in pg.inner_text("#fm-state")
     assert pg.is_hidden("#fm-main")
+    # The tab has no Refresh now: the "as of" line never tells anyone to press it.
+    assert "Refresh now." not in pg.inner_text("#fm-asof")
+    assert "on Plan vs Actual" in pg.inner_text("#fm-state")
+    assert p.errors == []
+
+
+def test_a_calendar_that_could_not_be_read_says_so_not_no_job_under_budget(open_tab):
+    err = "Google Calendar didn't answer just now. It will try again in a few minutes."
+    data = foremen_data(jobs=[], left_out=[])
+    data.update(projects=[], error=err)
+    p, _fake = open_tab(data=data, ready="#fm-state:not([hidden]) b")
+    pg = p.page
+    pg.wait_for_function(
+        "() => document.querySelector('#fm-state b').textContent"
+        " === \"Couldn't read the Treadwell Projects calendar\"", timeout=15000)
+    assert err in pg.inner_text("#fm-state")
+    assert pg.is_hidden("#fm-main")
+    shown = pg.inner_text("#panel-foremen")
+    assert "No finished job came in under budget" not in shown
+    assert "No job was left out" not in shown
+    assert p.errors == []
+
+
+def test_figures_from_the_last_copy_of_the_calendar_say_so(open_tab):
+    data = foremen_data()
+    data.update(stale=True, fetched_at="2026-11-18T06:05:00-06:00")
+    p, _fake = open_tab(data=data)
+    pg = p.page
+    pg.wait_for_selector("#fm-table tbody .fm-row")
+    pg.wait_for_selector("#fm-alert:not([hidden])")
+    assert pg.inner_text("#fm-alert").startswith("Showing the last copy from Nov 18")
+    assert p.errors == []
+
+
+def test_a_job_under_a_foreman_never_looks_clickable(open_tab):
+    """The tab is figures only (spec #946 decision 13): no pointer and no hover wash on a job."""
+    p, _fake = open_tab()
+    pg = p.page
+    pg.wait_for_selector("#fm-table tbody .fm-row")
+    row = pg.locator("#fm-table tbody tr:not(.fm-row)").first
+    cell = row.locator("td").first
+    before = cell.evaluate("c => getComputedStyle(c).backgroundColor")
+    row.hover()
+    assert cell.evaluate("c => getComputedStyle(c).cursor") != "pointer"
+    assert row.evaluate("r => getComputedStyle(r).cursor") != "pointer"
+    assert cell.evaluate("c => getComputedStyle(c).backgroundColor") == before
     assert p.errors == []
 
 

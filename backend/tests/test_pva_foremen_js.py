@@ -237,3 +237,45 @@ def test_figures_the_server_could_not_work_out_say_so_rather_than_no_job_under_b
 def test_the_as_of_time_reads_as_on_plan_vs_actual():
     got = run("out([P.foremenAsOf(%s), P.asOfText(%s)])" % (json.dumps(DATA), json.dumps(DATA)))
     assert got[0] == got[1] and got[0].startswith("Raken as of Nov 18") and "(Central)" in got[0]
+
+
+def test_a_calendar_that_could_not_be_read_says_so_rather_than_no_job_under_budget():
+    """The Google calendar read failed with no copy saved: the server sends its plain error and a
+    Foremen block with no job and no job left out. The tab must say the calendar couldn't be read,
+    never "No finished job came in under budget" (stories 44 and 45)."""
+    err = "Google Calendar didn't answer just now. It will try again in a few minutes."
+    d = dict(DATA, projects=[], error=err,
+             foremen=dict(DATA["foremen"], jobs=[], left_out=[]))
+    got = run("out(P.foremenState(%s))" % json.dumps(d))
+    assert (got["show"], got["title"], got["text"]) == (
+        False, "Couldn't read the Treadwell Projects calendar", err)
+    d = dict(d, foremen=None)
+    got = run("out(P.foremenState(%s))" % json.dumps(d))
+    assert (got["show"], got["title"]) == (False, "Couldn't read the Treadwell Projects calendar")
+
+
+def test_figures_from_the_last_copy_of_the_calendar_say_so():
+    d = dict(DATA, stale=True, fetched_at="2026-11-18T06:05:00-06:00")
+    got = run("out(P.foremenState(%s))" % json.dumps(d))
+    assert got["show"] is True
+    assert got["notice"].startswith("Showing the last copy from Nov 18")
+    assert "(Central)" in got["notice"]
+    d = dict(DATA, stale=True, fetched_at=None)
+    assert run("out(P.foremenState(%s))" % json.dumps(d))["notice"] == (
+        "Showing the last copy of the calendar.")
+
+
+def test_the_calendars_error_and_notice_ride_along_when_the_figures_still_show():
+    d = dict(DATA, error="One month of the calendar couldn't be read.",
+             notice="Some events were left out.")
+    got = run("out(P.foremenState(%s))" % json.dumps(d))
+    assert got["show"] is True
+    assert got["notice"] == "One month of the calendar couldn't be read. Some events were left out."
+
+
+def test_before_rakens_first_read_the_as_of_line_never_asks_for_a_button_the_tab_lacks():
+    """The Foremen tab has no Refresh now; its state box already says where to press it."""
+    raken = {"state": "not_refreshed", "message": None, "as_of": None}
+    d = dict(DATA, raken=dict(raken), foremen=dict(DATA["foremen"], raken=raken, jobs=[],
+                                                   left_out=[]))
+    assert run("out(P.foremenAsOf(%s))" % json.dumps(d)) == ""

@@ -250,6 +250,8 @@
       margin-top:2px; }
     .pva.fm .fm-row td.num b { font:600 14px system-ui; color:var(--ink); }
     .pva.fm td.fm-job { padding-left:28px; }
+    /* The figures open nothing (spec #946 decision 13): no hover wash that reads as clickable. */
+    .pva.fm tbody tr.fm-job-row:hover td { background:transparent; }
     .pva.fm tbody tr:last-child td { border-bottom:1px solid var(--line); }
     .pva.fm tbody:last-child tr:last-child td { border-bottom:0; }
     .fm-empty { margin:0; padding:16px 18px; }

@@ -40,7 +40,8 @@
   }
 
   /** One Foreman's <tbody>: their row first (name, how many jobs, and the totals), their jobs
-   *  under it. */
+   *  under it. The job rows open nothing (figures only, spec #946 decision 13), so they carry no
+   *  data-key: that is the mark Plan vs Actual's rows use for "click to open". */
   function groupHtml(f) {
     const head = '<tr class="fm-row">'
       + '<th scope="rowgroup"><span class="fm-name">' + esc(f.name) + "</span>"
@@ -50,7 +51,7 @@
       + '<td class="num rk">' + esc(f.actual) + "</td>"
       + '<td class="num"><b>' + esc(f.under) + "</b></td>"
       + '<td class="num"><b>' + esc(f.percent) + "</b></td></tr>";
-    const rows = f.rows.map((r) => '<tr data-key="' + esc(r.key) + '">'
+    const rows = f.rows.map((r) => '<tr class="fm-job-row">'
       + '<td class="fm-job">' + (r.number ? '<span class="jn">' + esc(r.number) + "</span> " : "")
       + '<span class="jname">' + esc(r.name) + "</span></td>"
       + '<td><span class="dd">' + esc(r.deadline) + "</span></td>"
@@ -89,7 +90,10 @@
       return;
     }
     const notice = [];
-    if (LOAD_ERR) notice.push("Couldn't refresh just now (" + LOAD_ERR + "). Showing what was loaded before.");
+    // A saved copy of the calendar already says what is shown (st.notice), as on Plan vs Actual.
+    if (LOAD_ERR && !DATA.stale) {
+      notice.push("Couldn't refresh just now (" + LOAD_ERR + "). Showing what was loaded before.");
+    }
     if (st.notice) notice.push(st.notice);
     showAlert(notice.join(" "));
 
