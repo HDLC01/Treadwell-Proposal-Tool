@@ -15,9 +15,12 @@ Whitlow (has both: the contact earlier searches are seeded on). Everything is ma
 """
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 
-from test_bd_find_email import AVERY, BLAIR, DANA, MARISA, RORY, FakeClaude, ok, on, refused, runs, tick, url  # noqa: F401
+from test_bd_find_email import AVERY, BLAIR, DANA, MARISA, NOW, RORY, FakeClaude, ok, on, refused, runs, tick, url  # noqa: F401
 
 BURST = "That's a lot of searches in a minute. Wait a minute and try again."
 DAILY = "You've used today's searches. Try again tomorrow."
@@ -89,6 +92,31 @@ def test_at_the_limit_a_press_on_an_open_search_still_answers_it(on, bd_as_user)
     assert ok(avery.post(url(MARISA)))["started"] is True          # the fifth, still open
     again = ok(avery.post(url(MARISA)))
     assert again["started"] is False and again["find_email"]["run"]["state"] == "queued"
+
+
+def test_two_presses_at_once_on_the_fifth_search_both_answer_it(on, bd_as_user, bd_db, bd_db_url):
+    """Avery has 4 searches this minute and presses Find email on Marisa in two tabs at the same moment.
+    Tab A's press is the 5th search: it holds Avery's turn and has recorded the run but not yet committed
+    (the holder below stands in for it). Tab B's press must wait for that turn and then answer A's open
+    search, never refuse it as a 6th."""
+    import _bd_db
+    from bd import find_email
+
+    earlier_searches(bd_db, 4, "2026-11-04T10:29:40-06:00", every="5 seconds")
+    avery, done = bd_as_user(AVERY), []
+    with _bd_db.connect(bd_db_url, autocommit=False) as tab_a:
+        tab_a.execute("select pg_advisory_xact_lock(%s, hashtext(%s))", (find_email._LIMIT_LOCK, str(AVERY)))
+        tab_a.execute("insert into bd.find_runs (contact_id, started_by, created_at) values (%s, %s, %s)",
+                      (MARISA, AVERY, NOW))
+        t = threading.Thread(target=lambda: done.append(avery.post(url(MARISA))), daemon=True)
+        t.start()
+        time.sleep(0.8)
+        assert done == [], "tab B went ahead while tab A held Avery's turn, so the race was never run"
+        tab_a.commit()
+    t.join(30)
+    got = ok(done[0])
+    assert got["started"] is False and got["find_email"]["open"] is True
+    assert len(runs(bd_db, MARISA)) == 1
 
 
 # ── 50 a day, the day in Central time ────────────────────────────────────────────────────────────

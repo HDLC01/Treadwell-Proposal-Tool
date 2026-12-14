@@ -59,8 +59,9 @@ SEARCHES_PER_DAY in a Central day (bd_today(): the day in Central time, never UT
 the find runs that person started, in the database, so every app process sees the same count. Over either
 the press is refused (429, TOO_MANY / USED_UP_TODAY; the day's first, because waiting a minute won't help)
 and no run is recorded, so the worker has nothing to hand Claude. A press that answers a search already open
-on the contact starts nothing, so it is neither counted nor refused. A per-person transaction lock makes two
-presses at the same moment take turns, so the count never runs one over.
+on the contact starts nothing, so it is neither counted nor refused. A per-person transaction lock, taken
+before the look for an open search, makes two presses at the same moment take turns, so the count never runs
+one over and a twin press on the same contact answers its twin's search.
 
 LOGS name the run by id and an error by its class. Never Claude's reply, the contact's name or a value
 found: they are about a real person.
@@ -446,6 +447,9 @@ def start(conn, user: dict, contact_id: int) -> tuple:
         raise errors.conflict(ARCHIVED)
     if not missing(contact):
         raise errors.conflict(NOTHING_MISSING)
+    # The person's turn first, then the look for an open search: a twin press from a second tab waits here
+    # and then sees the run the first one recorded, so it answers that search instead of counting it.
+    conn.execute("select pg_advisory_xact_lock(%s, hashtext(%s))", (_LIMIT_LOCK, str(user.get("id"))))
     if conn.execute("select 1 from find_runs where contact_id = %s and state in ('queued', 'running')",
                     (contact_id,)).fetchone() is not None:
         return state(conn, contact_id), False
@@ -458,8 +462,7 @@ def start(conn, user: dict, contact_id: int) -> tuple:
 
 
 def _check_limits(conn, user: dict) -> None:
-    """Refuse a new search over the person's limits (see LIMITS above)."""
-    conn.execute("select pg_advisory_xact_lock(%s, hashtext(%s))", (_LIMIT_LOCK, str(user.get("id"))))
+    """Refuse a new search over the person's limits (see LIMITS above). The caller holds the person's turn."""
     row = conn.execute(
         "select count(*) filter (where bd_date(created_at) = bd_today()) as today,"
         " count(*) filter (where created_at > bd_now() - interval '1 minute') as last_minute"
