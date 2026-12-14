@@ -2816,8 +2816,8 @@ async function runScenario(name, s) {
               row: { viewed_at: "2026-08-02T15:00:00Z" }, state: { paused_until: "2026-12-21" } },
     // AUTOMATION OFF: nothing was chasing it, so "the automatic emails are done" says nothing true.
     automationOff: { followups: [NV2, NV1], state: { enabled: false } },
-    // THE GC BOARD: same drawer, same words.
-    gcBoard: { followups: [NV2, NV1], row: { audience: "gc" } },
+    // No GC-board case: both boards are portal.html and this same renderDetail, and the note reads
+    // neither PIPELINE (not lifted here, so reading it would throw) nor the row's audience.
   };
   const doneAdded = [];
   out.doneNote = {};
