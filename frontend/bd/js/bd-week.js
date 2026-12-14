@@ -36,7 +36,10 @@
  * tries and any promised call or next step. Calling someone opens the call sheet on THAT person (it
  * logs on them; logging with anyone there closes the row). "Not the right person" is per person (its
  * contact_id goes to the row's task); Done, Not this week and Reopen act on the whole row (any task id
- * of a row does). Next up is the first open row, drawn as a card, with the others there under it.
+ * of a row does). The company line has no Call (Hanz, 2026-12-15: "the call icon would be for the
+ * contacts only"): its right end holds Not this week, Done and More, one click each, on every open BD
+ * row; Next up keeps its Call, beside its own Not this week and Done. Both stay in More too. Next up is
+ * the first open row, drawn as a card, with the others there under it.
  * "N of 10 done", the dots and the bar count the live Friday batch's rows (section "ten"), every
  * one of them, maintenance rows included.
  *
@@ -799,6 +802,27 @@
 
   function companyName(r) { return (r && r.company && r.company.name) || ""; }
 
+  /** The one-click Done on an open row and on Next up (Hanz, 2026-12-14: "a manual Done button ... quick
+   *  access on the weekly list"): an email or text leaves the row open, and this closes it with nothing
+   *  logged, as More's "Done, nothing to log" does (doDone; Undo through reopen). Never on a pinned
+   *  maintenance row: logging a call, meeting, email or text clears that one (the server says 409).
+   *  Where its word would not fit (a list under 720px, a phone) it is a check icon named for the
+   *  company: a row's word shows from a 720px list up (bd.css .wk-row-word), Next up's off a phone. */
+  function doneBtnHTML(r, onRow) {
+    return '<button type="button" class="btn ' + (onRow ? "wk-row-btn" : "wk-next-done") + '" data-act="done" aria-label="' +
+      esc("Done, nothing to log for " + companyName(r)) + '" title="Mark this row done for this week. Nothing is logged.">' +
+      icon("check", 18) + '<span class="' + (onRow ? "wk-row-word" : "hide-phone") + '">Done</span></button>';
+  }
+
+  /** The company line's Not this week (Hanz, 2026-12-15: "quick access buttons for the weekly list"): the
+   *  row comes off this week, as More's does (doSnooze; Undo through reopen). Named for the company, its
+   *  word from a 720px list up, as Done's. Never on a pinned maintenance row (the server says 409). */
+  function offBtnHTML(r) {
+    return '<button type="button" class="btn wk-row-btn" data-act="snooze" aria-label="' + esc("Not this week for " + companyName(r)) +
+      '" title="Take this row off this week\'s list. It does not count as done.">' + icon("clock", 18) +
+      '<span class="wk-row-word">Not this week</span></button>';
+  }
+
   /** One person on a company row (opened, or under Next up): name (to their contact page), title
    *  and phone, their own last live talk and tries, any promised call or next step, and Call. */
   function personHTML(r, p, tasks) {
@@ -828,13 +852,11 @@
       (flag ? '<span class="wk-p-flag">' + flag + "</span>" : "") + "</div>" + acts + del + "</div>";
   }
 
-  /** An opened row: everyone on it, then the row's own buttons (a "Due now" row says what clears it). */
+  /** An opened row: everyone on it (a "Due now" row says what clears it). Not this week and Done are on
+   *  the company line, so the opened row does not repeat them. */
   function bodyHTML(r) {
     var foot = "";
-    if (S.canAct && !isMaint(r) && isOpen(r)) {
-      foot = '<div class="wk-co-foot"><button type="button" class="btn btn-sm" data-act="snooze">' + icon("clock", 16) + "Not this week</button>" +
-        '<button type="button" class="btn btn-sm" data-act="done">' + icon("check", 16) + "Done, nothing to log</button></div>";
-    } else if (isMaint(r) && isOpen(r)) {
+    if (isMaint(r) && isOpen(r)) {
       foot = '<p class="wk-co-note">Stays on your list until you log a call, meeting, email or text with each person due here.</p>';
     }
     // A phone has no "..." button on a row: the account's delete (#904) sits in the opened row instead.
@@ -848,8 +870,9 @@
   }
 
   /** One company row (Due now, Rest of the 10, an extra 10, next week's preview). Closed: the
-   *  company, the person to call first, the reason chip and the company's misses, with Call for that
-   *  person; its toggle opens everyone there. A preview row has no toggle and no buttons. */
+   *  company, the person to call first, the reason chip and the company's misses, with Not this week,
+   *  Done and More for the whole row (no Call: each person inside has their own); its toggle opens
+   *  everyone there. A preview row has no toggle and no buttons. */
   function rowHTML(r, opts) {
     var o = opts || {};
     var first = firstOf(r) || {};
@@ -866,14 +889,15 @@
     // Admin acts AND picks: the manager's "Priority N" caption goes under the pill.
     if (!o.preview && S.canAct && S.canPick && r.score != null && !maint) pill += '<span class="wk-score">' + esc("Priority " + r.score) + "</span>";
     var acts;
-    // No phone number: More stays on a phone too, where it takes the call column (bd.css
-    // .wk-row-nophone), or a phone user could not take the row off, mark it done or flag the person.
-    var noPhone = !o.preview && S.canAct && !BD.telHref(c);
+    // The line's buttons (bd.css .wk-row-acts): Not this week and Done on an open BD row, then More. A
+    // phone hides More (the row's Not this week and Done are on the line; a person's own choices are in
+    // their More inside the opened row, the account's delete under them).
+    var quick = !o.preview && S.canAct && !maint && isOpen(r);
     if (o.preview) {
       acts = '<span class="wk-row-meta">' + esc(phoneOf(c)) + "</span>";
     } else if (S.canAct) {
-      acts = '<span class="wk-row-call">' + callBtnHTML(c) + "</span>" +
-        moreBtnHTML("More for " + companyName(r), (noPhone ? "" : "hide-phone ") + "wk-row-more");
+      acts = '<span class="wk-row-acts">' + (quick ? offBtnHTML(r) + doneBtnHTML(r, true) : "") +
+        moreBtnHTML("More for " + companyName(r), "hide-phone") + "</span>";
     } else {
       acts = '<span class="wk-row-meta"><span>' + esc(phoneOf(c)) + "</span>" +
         (S.canPick && r.score != null && !maint ? '<span class="wk-score">' + esc("Priority " + r.score) + "</span>" : "") + "</span>";
@@ -894,7 +918,7 @@
     // a button for who may star it, else a plain star, else a same-width gap so the names line up.
     var star = (o.preview ? BD.starHTML(!!r.starred, false, companyName(r)) : starOf(r)) ||
       '<span class="wk-star-gap" aria-hidden="true"></span>';
-    return '<li class="list-row wk-row wk-co' + (isGreen(r) ? " wk-maint" : "") + (opened ? " is-open" : "") + (two ? " wk-row-two" : "") + (noPhone ? " wk-row-nophone" : "") +
+    return '<li class="list-row wk-row wk-co' + (isGreen(r) ? " wk-maint" : "") + (opened ? " is-open" : "") + (two ? " wk-row-two" : "") +
       (S.canAct && !o.preview ? "" : " is-readonly") + '"' + hook + ">" +
       '<div class="wk-co-head"><span class="wk-who">' + star + toggle + "</span>" +
       '<span class="wk-reason">' + reasonHTML(reason) + "</span>" +
@@ -917,9 +941,13 @@
         (href
           ? '<a class="btn btn-primary wk-call" href="' + esc(href) + '" data-act="call">' + icon("phone", 18) + esc("Call " + phoneOf(c)) + "</a>"
           : '<button type="button" class="btn" disabled>No phone number</button>') +
-        // A pinned maintenance follow-up cannot be taken off by hand: no "Not this week".
-        (maint ? "" : '<button type="button" class="btn hide-phone" data-act="snooze">' + icon("clock", 18) + "Not this week</button>") +
-        moreBtnHTML("More for " + c.name, "wk-next-more") + "</div>" +
+        // A pinned maintenance follow-up cannot be taken off by hand: no "Not this week". The buttons after
+        // Call are one group (bd.css .wk-next-acts-end): on a phone where Call's whole number and they do
+        // not fit one line, they move together under Call instead of squeezing it.
+        '<span class="wk-next-acts-end">' +
+        (maint ? "" : '<button type="button" class="btn hide-phone" data-act="snooze">' + icon("clock", 18) + "Not this week</button>" +
+          doneBtnHTML(r, false)) +
+        moreBtnHTML("More for " + c.name, "wk-next-more") + "</span></div>" +
         (maint ? '<p class="wk-next-stays">Stays on your list until you log a call, meeting, email or text.</p>' : "") +
         (S.canPick && r.score != null && !maint ? '<p class="wk-score wk-next-score">' + esc("Priority " + r.score) + "</p>" : "");
     } else {
@@ -1244,6 +1272,14 @@
     }
   }
 
+  /** Beside Next up the tray is never taller than it (bd.css: it scrolls inside, so the lists under it
+   *  never move): an item opened near its foot is scrolled up into the tray's view, as much of it as fits. */
+  function revealInTray(el) {
+    if (!el || trayEl.scrollHeight <= trayEl.clientHeight + 1) return;
+    var t = trayEl.getBoundingClientRect(), b = el.getBoundingClientRect();
+    if (b.bottom > t.bottom) trayEl.scrollTop += Math.min(b.bottom - t.bottom, b.top - t.top);
+  }
+
   function decideOpts(it) {
     return {
       contact: it.contact, recommendation: it.rec, missed: it.missed, interaction: it.interaction,
@@ -1564,7 +1600,9 @@
       applyRow(r, res.task);
       S.offNow[r.id] = true;
       renderAll();
-      focusShown([]);                               // Next up's Call, else the next thing on show
+      // Next up's Call, else the row's own Undo under "Taken off this week" (the company line has no
+      // Call, so a closed list has none to fall back on), else the next thing on show.
+      focusShown(['#wk-next [data-act="call"]', '[data-task="' + r.id + '"] [data-act="reopen"]']);
       toast("Taken off this week.", { action: { label: "Undo", onClick: function () { doReopen(r, null); } } });
       refreshAll(idsOf(r));
     });
@@ -1764,6 +1802,7 @@
       var cid = Number(btn.getAttribute("data-contact"));
       S.trayOpen = S.trayOpen === cid ? null : cid;
       renderTray();
+      if (S.trayOpen === cid) revealInTray(trayEl.querySelector('.wk-tray-item[data-contact="' + cid + '"]'));
       focusLater('.wk-tray-line[data-contact="' + cid + '"]');
       return;
     }

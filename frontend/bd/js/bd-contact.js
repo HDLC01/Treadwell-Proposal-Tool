@@ -107,7 +107,7 @@
  * Routes (all in docs/bd/api-contract.md): GET /api/bd/contacts/{id} and its /interactions,
  * PUT | DELETE /api/bd/contacts/accounts/{id}/star,
  * PATCH | DELETE /api/bd/contacts/{id}, POST /api/bd/contacts/{id}/confirm | archive | interactions,
- * PATCH | DELETE /api/bd/interactions/{id}, POST /api/bd/tasks/{id}/snooze | reopen,
+ * PATCH | DELETE /api/bd/interactions/{id}, POST /api/bd/tasks/{id}/done | snooze | reopen,
  * GET /api/bd/companies (the Edit details company list), GET /api/bd/companies/{id} (Others),
  * GET /api/bd/users, GET /api/bd/settings, POST | GET /api/bd/contacts/{id}/find-email; the call
  * sheet's own (bd-call.js).
@@ -128,6 +128,7 @@
     me: null, today: "", settings: null, users: null, companies: null,
     id: "", c: null, task: null, rec: null, missed: null, items: [], others: null,
     shown: TIMELINE_STEP, stepEdit: false, suggest: false, composing: false, asking: null,
+    doneByHand: null,     // the task id the header's Done closed on this page (its Undo line)
     // From /api/bd/me's can (bd/auth.py can()), never worked out from a role name.
     canSend: false,
     canEdit: false,       // edit_contact: Edit details, a note, confirm, archive, "Not the right person"
@@ -158,6 +159,15 @@
   function mailHref(email) { return BD.gmailComposeHref(email, S.me && S.me.user && S.me.user.email); }
   var NEW_TAB = ' target="_blank" rel="noopener noreferrer"';
   function taskOpen() { return !!(S.task && S.task.status === "open"); }
+  /** May the signed-in person act on this week's task (Done, "Not this week")? The task routes'
+   *  rule (_salesperson_task): can.send, then a BD admin on anyone's list, else only the salesperson
+   *  whose list it is on (open_task.owner_id). The contact's task can be on someone else's list. */
+  function mayActOnTask() {
+    if (!S.canSend || !S.task) return false;
+    if (S.can && S.can.admin === true) return true;
+    var me = S.me && S.me.user;
+    return !!me && me.id != null && S.task.owner_id === me.id;
+  }
   function wide() { return !!(window.matchMedia && window.matchMedia(WIDE).matches); }
   function fromWeek() { return BD.qs("from") === "week"; }
   // This Week, for a person who came from it (and has one); else Contacts, as BD had it.
@@ -318,7 +328,7 @@
     }
     if (S.canEdit) out.push({ act: "log-note", label: "Add a note", icon: "file" });
     // A due maintenance follow-up cannot be taken off by hand (the server says 409).
-    if (S.canSend && taskOpen() && S.task.kind !== "maintenance") out.push({ act: "snooze", label: "Not this week", icon: "clock" });
+    if (mayActOnTask() && taskOpen() && S.task.kind !== "maintenance") out.push({ act: "snooze", label: "Not this week", icon: "clock" });
     if (S.canEdit) out.push({ act: "nrp", label: "Not the right person", icon: "user-x" });
     return out;
   }
@@ -328,11 +338,26 @@
       ico("pencil", 18) + "<span>Log</span>" + ico("chev-down", 16) + "</button>";
   }
 
+  /** The one-click Done (Hanz, 2026-12-14: "quick access ... on the individual contact"): while the
+   *  company's row is open on this week's list, the same as This Week's Done (POST /tasks/{id}/done,
+   *  nothing logged). The same people and rows as "Not this week": never a pinned maintenance follow-up
+   *  (logging a call, meeting, email or text clears it; the server says 409). */
+  function mayMarkDone() {
+    return mayActOnTask() && !archived() && taskOpen() && S.task.kind !== "maintenance";
+  }
+
+  function doneButton() {
+    var co = (S.c.company && S.c.company.name) || S.c.name;
+    return '<button type="button" class="btn cd-done-btn" data-act="done" aria-label="' + esc("Done, nothing to log for " + co) +
+      '" title="Mark this row done for this week. Nothing is logged.">' + ico("check", 18) + "<span>Done</span></button>";
+  }
+
   function headHtml(c) {
     var score = S.seeScore && S.task && S.task.score != null && S.task.kind !== "maintenance" && !c.archived_at
       ? '<p class="cd-score">Priority ' + esc(S.task.score) + " this week</p>" : "";
     var actions = "";
     if (logItems().length) actions += logButton(" hide-phone");
+    if (mayMarkDone()) actions += doneButton();
     if (mayRecord()) actions += recordButton();
     if (headDraftShown()) actions += headDraftHtml();
     if (c.email && mailHref(c.email)) {
@@ -427,11 +452,20 @@
       '<button type="button" class="btn btn-tertiary" data-act="log-sent-no">No</button></div>';
   }
 
-  /** Taken off this week ("Not this week"), with Undo while the week lasts. */
+  /** Taken off this week ("Not this week"), with Undo while the week lasts. Undo only for who may put
+   *  the row back (mayActOnTask: the reopen route answers 403 to another salesperson). */
   function snoozedHtml() {
     if (!S.task || S.task.status !== "snoozed" || !S.canSend || archived()) return "";
     return '<div class="cd-off" role="status"><span class="cd-off-text"><span class="cd-off-ring" aria-hidden="true"></span>Taken off this week.</span>' +
-      '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button></div>';
+      (mayActOnTask() ? '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button>' : "") + "</div>";
+  }
+
+  /** Marked done here with the header's Done, with Undo while this page is open (S.doneByHand: a row
+   *  closed by a logged call says only "Done this week" in the header, as before). */
+  function doneHtml() {
+    if (!S.task || S.task.status !== "done" || S.doneByHand !== S.task.id || !mayActOnTask() || archived()) return "";
+    return '<div class="cd-off cd-done" role="status"><span class="cd-off-text">' + ico("check", 16) + "Done this week. Nothing logged.</span>" +
+      '<button type="button" class="btn btn-tertiary cd-undo" data-act="done-undo">Undo</button></div>';
   }
 
   function noticesHtml(c) {
@@ -1626,7 +1660,7 @@
     document.body.classList.toggle("cd-has-callbar", !!bar);
     root.removeAttribute("aria-busy");
     root.innerHTML = backHtml() + headHtml(c) +
-      '<div id="cd-ask-slot">' + askHtml() + "</div>" + snoozedHtml() + noticesHtml(c) +
+      '<div id="cd-ask-slot">' + askHtml() + "</div>" + snoozedHtml() + doneHtml() + noticesHtml(c) +
       '<div class="layout-2 cd-layout"><div class="cd-main">' + nextHtml() + historyHtml() + "</div>" +
       '<aside class="cd-side" aria-label="About ' + esc(c.name) + '">' + yearHtml(c) + cadenceHtml(c) + detailsHtml(c) + othersHtml(c) + leaveHtml() + "</aside></div>" +
       bar;
@@ -1718,6 +1752,29 @@
     Api.post(Api.path("tasks", t.id, "reopen"), {}).then(function () {
       return reload().then(function () { focusOn("#cd-title"); BD.toast("Back on this week's list.", { kind: "ok" }); });
     }, function (e) { setBusy(btn, false); fail(e); });
+  }
+
+  function markDone(btn) {
+    var t = S.task;
+    if (!t) return;
+    setBusy(btn, true);
+    Api.post(Api.path("tasks", t.id, "done"), {}).then(function () {
+      S.doneByHand = t.id;
+      return reload().then(function () {
+        focusOn('[data-act="done-undo"]', "#cd-title");
+        BD.toast("Done. Nothing logged.", { kind: "ok", action: { label: "Undo", onClick: function () { undoDone(null); } } });
+      });
+    }, function (e) { setBusy(btn, false); fail(e); });
+  }
+
+  function undoDone(btn) {
+    var t = S.task;
+    if (!t) return;
+    if (btn) setBusy(btn, true);
+    Api.post(Api.path("tasks", t.id, "reopen"), {}).then(function () {
+      S.doneByHand = null;
+      return reload().then(function () { focusOn('[data-act="done"]', "#cd-title"); BD.toast("Back on this week's list.", { kind: "ok" }); });
+    }, function (e) { if (btn) setBusy(btn, false); fail(e); });
   }
 
   function logSent(btn) {
@@ -2180,6 +2237,8 @@
       case "log-sent": logSent(btn); break;
       case "log-sent-no": S.asking = null; redrawAsk(); focusOn("#cd-title"); break;
       case "snooze-undo": unsnooze(btn); break;
+      case "done": markDone(btn); break;
+      case "done-undo": undoDone(btn); break;
       case "step-change":
         editStep({ action: S.c.next_step || "", date: S.c.next_step_date || "", promised: !!(S.c.promised_date && S.c.promised_date === S.c.next_step_date) },
           '[data-act="step-change"]');

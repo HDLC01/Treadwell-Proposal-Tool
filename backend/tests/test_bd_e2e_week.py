@@ -121,7 +121,12 @@ def node(pg, task_id):
 
 
 def call(nd):
-    nd.locator('[data-act="call"]').first.click()      # a tel: link; its handler opens the sheet
+    """Call the person to call first: a tel: link; its handler opens the sheet. A company row's line has
+    no Call (Hanz, 2026-12-15), so the row is opened and its first person's Call is pressed."""
+    toggle = nd.locator('[data-act="toggle"]')
+    if toggle.count() and toggle.get_attribute("aria-expanded") != "true":
+        toggle.click()
+    nd.locator('[data-act="call"]:visible').first.click()
 
 
 def choose(pg, nd, act):
@@ -497,6 +502,323 @@ def test_done_then_undo(page_as, expect):
     assert [t["status"] for t in w["tasks"] if t["id"] == DANA] == ["open"]
 
 
+# ── the one-click Done on a row (Hanz, 2026-12-14: "a manual Done button ... quick access on the weekly
+# list and on the individual contact") ────────────────────────────────────────────────────────────
+# RJ logs an email or a text, the row stays open by design, and he clears it with Done: one click on the
+# row itself, the same as More > "Done, nothing to log" (POST /tasks/{id}/done, Undo through /reopen).
+QUICK_DONE = '.wk-co-head [data-act="done"]'
+QUICK_DONE_TITLE = "Mark this row done for this week. Nothing is logged."
+PRAIRIE_NAME = "Prairie Ridge Builders LLC"
+
+
+def test_a_row_has_a_one_click_done_beside_call_that_acts_as_the_menus(page_as, expect):
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    row = node(pg, DANA)
+    btn = row.locator(QUICK_DONE)
+    expect(btn).to_be_visible()
+    expect(btn).to_have_attribute("aria-label", "Done, nothing to log for " + PRAIRIE_NAME)
+    expect(btn).to_have_attribute("title", QUICK_DONE_TITLE)
+    expect(btn).to_contain_text("Done")
+    assert btn.evaluate("b => b.tagName") == "BUTTON" and btn.get_attribute("type") == "button"
+    acts, _ = open_more(pg, row)
+    assert "done" in acts, "the More menu keeps Done, nothing to log: %r" % acts
+    logged = len(history(pg, DANA_C))
+    btn.focus()
+    pg.keyboard.press("Enter")                                   # a keyboard presses it too
+    done = pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)
+    expect(done).to_be_visible()
+    expect(toasts(pg)).to_contain_text("Done. Nothing logged.")
+    expect(pg.locator("#week-count")).to_have_text("2 of 3 done")
+    assert focus_is_on_the_page(pg), "focus fell to <body> after the row's Done"
+    assert [r["status"] for r in week_json(pg)["rows"] if r["id"] == DANA] == ["done"]
+    assert len(history(pg, DANA_C)) == logged, "nothing is logged"
+    done.locator('[data-act="reopen"]').click()
+    expect(pg.locator('#wk-rest [data-task="%d"][data-status="open"]' % DANA)).to_be_visible()
+    expect(pg.locator("#week-count")).to_have_text("1 of 3 done")
+    expect(node(pg, DANA).locator(QUICK_DONE)).to_be_visible()
+
+
+def test_next_up_has_the_one_click_done_too(page_as, expect):
+    """Hal's follow-up logged, Dana is Next up: her card has Done beside Not this week."""
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    log_by_api(pg, HAL_C, "email")
+    reload_week(pg)
+    btn = pg.locator('#wk-next [data-task="%d"] .wk-next-acts [data-act="done"]' % DANA)
+    expect(btn).to_be_visible()
+    expect(btn).to_have_attribute("aria-label", "Done, nothing to log for " + PRAIRIE_NAME)
+    btn.click()
+    expect(toasts(pg)).to_contain_text("Done. Nothing logged.")
+    expect(pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)).to_have_count(1)
+    expect(pg.locator("#week-count")).to_have_text("All 3 done")
+
+
+def test_a_pinned_maintenance_row_has_no_one_click_done(env, page_as, expect):
+    """Nora (due, never followed up) pinned at a company of her own: a "Due now" row. Neither it nor
+    Hal's pinned Next up has a Done; logging a call, meeting, email or text clears them."""
+    nora_elsewhere(env)
+    pin_on_its_own_list(env, NORA_C)
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    nora_row = pg.locator('#wk-due [data-task]').filter(has=pg.locator('[data-person="%d"]' % NORA_C))
+    expect(nora_row).to_have_count(1)
+    assert nora_row.locator('[data-act="done"]').count() == 0, "a pinned Due now row has no Done"
+    # nor Not this week: the server refuses to take a pinned follow-up off by hand (409), and no Call
+    assert nora_row.locator('[data-act="snooze"]').count() == 0, "a pinned Due now row has no Not this week"
+    assert nora_row.locator('.wk-co-head [data-act="call"]').count() == 0
+    assert pg.locator('#wk-next [data-act="done"]').count() == 0, "Hal's pinned Next up has no Done"
+    expect(node(pg, DANA).locator(QUICK_DONE)).to_be_visible()
+
+
+@pytest.mark.parametrize("email", [DEVON, EMERY], ids=["manager", "admin"])
+def test_only_who_may_act_on_the_row_sees_the_one_click_done(page_as, expect, email):
+    """The manager reads Avery's week and has no Done; the BD admin acts on it and has one."""
+    _, pg = page_as("/bd/?owner=1", email)
+    wait_week(pg)
+    btn = node(pg, DANA).locator(QUICK_DONE)
+    if email == DEVON:
+        assert pg.locator('#main [data-act="done"]').count() == 0, "a read-only viewer has no Done"
+    else:
+        expect(btn).to_be_visible()
+        btn.click()
+        expect(pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)).to_have_count(1)
+
+
+@pytest.mark.parametrize("viewport", [PHONE, {"width": 375, "height": 812}, {"width": 320, "height": 700}],
+                         ids=["390", "375", "320"])
+def test_on_a_phone_the_one_click_done_shows_as_an_icon_and_the_row_fits(env, page_as, expect, viewport):
+    """Not hidden on a phone (the row's More is): a 44px check icon, named for the company, inside the
+    row; nothing scrolls sideways, even with a long company name; one tap closes the row."""
+    add_sue(env, long_name=True)
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    settled(pg)
+    row = node(pg, DANA)
+    btn = row.locator(QUICK_DONE)
+    expect(btn).to_be_visible()
+    expect(btn).to_have_attribute("aria-label", "Done, nothing to log for " + LONG_NAME)
+    assert btn.inner_text().strip() == "", "icon only on a phone"
+    b = btn.bounding_box()
+    assert b["width"] >= 44 - 0.5 and b["height"] >= 44 - 0.5, b
+    card = pg.locator("#wk-rest .card").bounding_box()
+    assert b["x"] + b["width"] <= card["x"] + card["width"] + 0.5, (b, card)
+    def apart(p, q):
+        return (p["x"] + p["width"] <= q["x"] + 0.5 or q["x"] + q["width"] <= p["x"] + 0.5 or
+                p["y"] + p["height"] <= q["y"] + 0.5 or q["y"] + q["height"] <= p["y"] + 0.5)
+    off = row.locator('.wk-co-head [data-act="snooze"]').bounding_box()
+    assert apart(b, off), ("Done and Not this week overlap", b, off)
+    for sel in (".wk-co-name", ".wk-co-first", ".wk-pill .pill", ".wk-reason"):
+        for x in row.locator(".wk-co-head " + sel).all():
+            if x.is_visible():
+                assert apart(b, x.bounding_box()), ("Done covers " + sel, b)
+    assert sideways(pg) <= 1, "scrolls sideways at %d" % viewport["width"]
+    btn.click()
+    expect(toasts(pg)).to_contain_text("Done. Nothing logged.")
+    pg.wait_for_selector('[data-task="%d"][data-status="done"]' % DANA, state="attached", timeout=10000)
+    pg.wait_for_timeout(300)
+    assert focus_is_on_the_page(pg), "focus fell to <body> at %d" % viewport["width"]
+
+
+# ── the company line (Hanz, 2026-12-15: "remove the call icon on the company container. So the call icon
+# would be for the contacts only"; "quick access buttons for the weekly list ... make these containers
+# wider so we could fit the buttons") ───────────────────────────────────────────────────────────────
+# The line holds Not this week, Done and More; pressing it opens its people, and each person keeps a
+# Call. The lists run the page's full width, under the "Next steps to confirm" panel, which sits beside
+# Next up, so both buttons keep their words from 1280 up. Next up keeps its Call: it dials one person.
+WIDE = {"width": 1600, "height": 1000}
+LINE_OFF = '.wk-co-head [data-act="snooze"]'
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, WIDE], ids=["1280", "1600"])
+def test_the_company_line_has_not_this_week_and_done_in_words_and_no_call(env, page_as, expect, viewport):
+    sue = add_sue(env)
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    settled(pg)
+    expect(pg.locator("#wk-tray")).to_be_visible()               # the Next steps to confirm panel is open
+    row = node(pg, DANA)
+    head = row.locator(".wk-co-head")
+    assert head.locator('[data-act="call"], a[href^="tel:"]').count() == 0, "no Call on the company line"
+    off, done, more = (head.locator('[data-act="%s"]' % a) for a in ("snooze", "done", "more"))
+    for b in (off, done, more):
+        expect(b).to_be_visible()
+    expect(off).to_have_attribute("aria-label", "Not this week for " + PRAIRIE_NAME)
+    expect(done).to_have_attribute("aria-label", "Done, nothing to log for " + PRAIRIE_NAME)
+    assert (off.inner_text().strip(), done.inner_text().strip()) == ("Not this week", "Done"), "with their words"
+    for b in (off, done):
+        assert b.evaluate("el => el.scrollWidth <= el.clientWidth"), "a button's words are cut"
+    o, d, m = (b.bounding_box() for b in (off, done, more))
+    mid = lambda x: x["y"] + x["height"] / 2
+    assert o["x"] + o["width"] <= d["x"] and d["x"] + d["width"] <= m["x"], "Not this week, Done, More"
+    assert abs(mid(o) - mid(d)) <= 2 and abs(mid(d) - mid(m)) <= 2, "on one line"
+    expect(pg.locator(NEXT_CALL)).to_be_visible()                # Next up dials its named person
+    # Pressing the line still opens its people; each person's line keeps its own Call and More.
+    row.locator(".wk-co-head .wk-co-name").click()
+    for pid, tel in ((DANA_C, "tel:+19135550101"), (sue, "tel:+19135550107")):
+        person = row.locator('[data-person="%d"]' % pid)
+        expect(person.locator('[data-act="call"]')).to_have_attribute("href", tel)
+        expect(person.locator('[data-act="more"]')).to_be_visible()
+    assert row.locator('.wk-co-body [data-act="snooze"], .wk-co-body [data-act="done"]').count() == 0, \
+        "the opened row does not repeat the line's buttons"
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, WIDE], ids=["1280", "1600"])
+def test_the_company_list_uses_the_full_width_with_the_panel_beside_next_up(page_as, viewport):
+    """The list used to stop at the panel's column, leaving the space under the panel empty: now it runs
+    to the content's right edge (the progress card's), and the panel sits beside Next up, above it."""
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    settled(pg)
+    content = pg.locator("#summary").bounding_box()
+    for sel in ("#wk-rest .card:visible", "#wk-done .card:visible"):
+        box = pg.locator(sel).first.bounding_box()
+        assert abs(box["x"] - content["x"]) <= 2, (sel, box, content)
+        assert abs(box["x"] + box["width"] - (content["x"] + content["width"])) <= 2, (sel, box, content)
+    tray, nxt = pg.locator("#wk-tray").bounding_box(), pg.locator("#wk-next").bounding_box()
+    rest = pg.locator("#wk-rest").bounding_box()
+    assert tray["x"] >= nxt["x"] + nxt["width"] - 1, "the panel sits beside Next up"
+    assert tray["y"] + tray["height"] <= rest["y"] + 1, "and above the list"
+    assert sideways(pg) <= 1
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, WIDE], ids=["1280", "1600"])
+def test_a_done_rows_company_sits_beside_its_icon_on_a_full_width_list(page_as, viewport):
+    """Priya's row in Done this week: the company and its people start just right of the row's icon (the
+    16px gap), never centred in the middle of a full-width list."""
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    settled(pg)
+    row = pg.locator('#wk-done [data-task="%d"]' % PRIYA)
+    av = row.locator(".avatar").bounding_box()
+    for sel in (".who-name", ".who-sub"):
+        b = row.locator(sel).bounding_box()
+        assert b["x"] - (av["x"] + av["width"]) <= 16 + 1, (sel, b, av)
+
+
+@pytest.mark.parametrize("state", ["next-up", "end-of-week"])
+def test_the_panel_beside_next_up_never_pushes_the_lists_down(page_as, expect, state):
+    """At 1280 the "Next steps to confirm" panel sits beside the first card (Next up, or the end-of-week
+    card once all 3 are done) and is never taller than it: the list under them starts right under the
+    card, with no empty block, and opening a step in the panel does not move the list. A longer panel
+    scrolls inside its own box."""
+    _, pg = page_as("/bd/", AVERY, DESKTOP)
+    wait_week(pg)
+    if state == "end-of-week":
+        log_by_api(pg, HAL_C, "email")
+        assert post_status(pg, "/api/bd/tasks/%d/done" % DANA) == {"ok": True}
+        reload_week(pg)
+        expect(pg.locator("#week-count")).to_have_text("All 3 done")
+    settled(pg)
+    under = "#wk-rest" if state == "next-up" else "#wk-done"
+    expect(pg.locator("#wk-tray .wk-tray-line").first).to_be_visible()
+
+    def check():
+        first, nxt = pg.locator("#wk-next").bounding_box(), pg.locator(under).bounding_box()
+        tray = pg.locator("#wk-tray").bounding_box()
+        assert nxt["y"] - (first["y"] + first["height"]) <= 16, ("an empty block under the first card", first, nxt)
+        # (+4: the panel's box reaches 3px past its cell, so focus rings at its edge are not clipped)
+        assert tray["y"] + tray["height"] <= first["y"] + first["height"] + 4, ("the panel runs past the card", tray, first)
+        return nxt["y"]
+    y0 = check()
+    pg.locator("#wk-tray .wk-tray-line").first.click()
+    expect(pg.locator("#wk-tray .wk-tray-body")).to_be_visible()
+    pg.wait_for_timeout(400)
+    settled(pg)
+    assert abs(check() - y0) <= 1, "opening a step moved the list"
+    body = pg.locator("#wk-tray .wk-tray-body")
+    expect(body.locator("button").first).to_be_visible()
+    assert sideways(pg) <= 1
+
+
+def test_the_lines_not_this_week_keeps_focus_by_the_list_when_next_up_has_no_phone(env, page_as, expect):
+    """Next up (Hal, and Nora under him) has no phone number, so it has no Call to take focus, and every
+    row is closed. The line's Not this week leaves focus on that row's Undo in "Taken off this week", by
+    the list, never on the page's heading at the top."""
+    run_sql(env[1], "update contacts set phone = null where id in (%s, %s)", (HAL_C, NORA_C))
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    expect(pg.locator('#wk-next [data-act="call"]')).to_have_count(0)
+    node(pg, DANA).locator(LINE_OFF).focus()
+    pg.keyboard.press("Enter")
+    expect(toasts(pg)).to_contain_text("Taken off this week.")
+    pg.wait_for_timeout(300)
+    assert pg.evaluate("() => document.activeElement.tagName") != "H1", "focus went to the page heading"
+    assert pg.evaluate("() => { const a = document.activeElement; return a.dataset.act + ' ' +"
+                       " a.closest('[data-task]').dataset.task; }") == "reopen %d" % DANA
+
+
+@pytest.mark.parametrize("viewport", [PHONE, {"width": 375, "height": 812}, {"width": 320, "height": 700}],
+                         ids=["390", "375", "320"])
+def test_on_a_phone_next_ups_call_shows_its_whole_number_beside_done(page_as, expect, viewport):
+    """Dana is Next up (Hal's follow-up logged): her card's Call keeps its whole label and phone number,
+    even at 320 beside the Done icon and More; every button is a 44px target inside the card, none on
+    another."""
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    log_by_api(pg, HAL_C, "email")
+    reload_week(pg)
+    settled(pg)
+    call_btn = pg.locator(NEXT_CALL)
+    expect(call_btn).to_contain_text("913-555-0101")
+    assert call_btn.evaluate("el => el.scrollWidth <= el.clientWidth"), "Call's label is cut"
+    card = pg.locator("#wk-next .wk-next").bounding_box()
+    boxes = []
+    for sel in (NEXT_CALL, '#wk-next .wk-next-acts [data-act="done"]', NEXT_MORE):
+        b = pg.locator(sel).bounding_box()
+        assert b["width"] >= 44 - 0.5 and b["height"] >= 44 - 0.5, (sel, b)
+        assert b["x"] + b["width"] <= card["x"] + card["width"] + 0.5, (sel, b, card)
+        boxes.append(b)
+    for i, p in enumerate(boxes):
+        for q in boxes[i + 1:]:
+            assert (p["x"] + p["width"] <= q["x"] + 0.5 or q["x"] + q["width"] <= p["x"] + 0.5 or
+                    p["y"] + p["height"] <= q["y"] + 0.5 or q["y"] + q["height"] <= p["y"] + 0.5), (p, q)
+    assert sideways(pg) <= 1
+
+
+def test_not_this_week_on_the_company_line_takes_the_row_off_with_undo(env, page_as, expect):
+    """The line's Not this week is the old one: the row comes off (not done), the list does not refill,
+    and the toast's Undo puts it back."""
+    add_sue(env)
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    total = pg.locator("[data-task]").count()
+    node(pg, DANA).locator(LINE_OFF).click()
+    expect(toasts(pg)).to_contain_text("Taken off this week.")
+    expect(pg.locator('#wk-done [data-task="%d"][data-status="snoozed"]' % DANA)).to_contain_text("Not this week")
+    assert focus_is_on_the_page(pg), "focus fell to <body> after the line's Not this week"
+    assert [r["status"] for r in week_json(pg)["rows"] if r["id"] == DANA] == ["snoozed"]
+    assert pg.locator("[data-task]").count() == total and "1 of 3 done" in summary(pg)
+    toasts(pg).get_by_role("button", name="Undo").click()
+    expect(pg.locator('#wk-rest [data-task="%d"][data-status="open"]' % DANA)).to_be_visible()
+    expect(node(pg, DANA).locator(LINE_OFF)).to_be_visible()
+
+
+@pytest.mark.parametrize("viewport", [{"width": 375, "height": 812}, {"width": 320, "height": 700}], ids=["375", "320"])
+def test_on_a_phone_the_company_lines_buttons_are_named_icons(env, page_as, expect, viewport):
+    """Only a phone draws them as icons: 48px targets named for the company, inside the card, nothing
+    scrolling sideways; still no Call on the line, and the people inside keep theirs."""
+    add_sue(env, long_name=True)
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    settled(pg)
+    row = node(pg, DANA)
+    head = row.locator(".wk-co-head")
+    assert head.locator('[data-act="call"], a[href^="tel:"]').count() == 0
+    card = pg.locator("#wk-rest .card").bounding_box()
+    for act, name in (("snooze", "Not this week for "), ("done", "Done, nothing to log for ")):
+        b = head.locator('[data-act="%s"]' % act)
+        expect(b).to_be_visible()
+        expect(b).to_have_attribute("aria-label", name + LONG_NAME)
+        assert b.inner_text().strip() == "", "icon only on a phone"
+        box = b.bounding_box()
+        assert box["width"] >= 44 - 0.5 and box["height"] >= 44 - 0.5, box
+        assert box["x"] + box["width"] <= card["x"] + card["width"] + 0.5, (act, box, card)
+    assert sideways(pg) <= 1
+    row.locator('[data-act="toggle"]').click()
+    expect(row.locator('[data-person] [data-act="call"]')).to_have_count(2)
+
+
 def test_not_this_week_takes_one_off_and_the_list_never_refills(page_as, expect):
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
@@ -682,9 +1004,9 @@ def test_nothing_scrolls_sideways(page_as, viewport):
     over = sideways(pg)
     assert over <= 1, "scrolls sideways by %dpx at %d wide" % (over, viewport["width"])
     if viewport is DESKTOP:
-        assert pg.locator("#wk-tray").is_visible(), "at 1280 the tray sits beside the list"
-        tray, main = pg.locator("#wk-tray").bounding_box(), pg.locator("#wk-main").bounding_box()
-        assert tray["x"] >= main["x"] + main["width"] - 1
+        assert pg.locator("#wk-tray").is_visible(), "at 1280 the tray sits beside Next up"
+        tray, nxt = pg.locator("#wk-tray").bounding_box(), pg.locator("#wk-next").bounding_box()
+        assert tray["x"] >= nxt["x"] + nxt["width"] - 1
 
 
 # ── carried over from BD's test_e2e_week, on the fixture seed ───────────────────────────────────
@@ -1120,6 +1442,24 @@ def test_a_link_with_an_owner_goes_straight_to_that_list(page_as, expect):
 
 
 # ── widths, carried over ────────────────────────────────────────────────────────────────────────
+LINES = "el => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects().length; }"
+
+
+def test_at_1600_the_rows_stay_two_lines_with_the_buttons_words(page_as):
+    """The 1280 test below, at 1600 (the four-column row): in DejaVu Sans, no row grows past two lines'
+    height, the company's name keeps one line and both buttons their words."""
+    _, pg = page_as("/bd/", AVERY, WIDE)
+    wait_week(pg)
+    pg.add_style_tag(content='#main, #main * { font-family: "DejaVu Sans", sans-serif !important; }')
+    settled(pg)
+    heights = pg.locator("#wk-rest .wk-row").evaluate_all("rs => rs.map(r => r.getBoundingClientRect().height)")
+    assert heights and max(heights) <= 96, heights
+    assert node(pg, DANA).locator(".wk-co-name").evaluate(LINES) == 1
+    for act, word in (("snooze", "Not this week"), ("done", "Done")):
+        b = node(pg, DANA).locator('.wk-co-head [data-act="%s"]' % act)
+        assert b.inner_text().strip() == word and b.evaluate("el => el.scrollWidth <= el.clientWidth"), act
+
+
 def test_at_1280_beside_the_tray_rows_stay_two_lines(page_as):
     """Beside the tray a row is name over company on the left and the pill over the reason on the
     right: never the four-line stack. On the pinned Next up, More sits beside Call. With nothing
@@ -1134,6 +1474,10 @@ def test_at_1280_beside_the_tray_rows_stay_two_lines(page_as):
     settled(pg)
     heights = pg.locator("#wk-rest .wk-row").evaluate_all("rs => rs.map(r => r.getBoundingClientRect().height)")
     assert heights and max(heights) <= 96, heights
+    assert node(pg, DANA).locator(".wk-co-name").evaluate(LINES) == 1, "the company's name stays on one line"
+    for act, word in (("snooze", "Not this week"), ("done", "Done")):
+        b = node(pg, DANA).locator('.wk-co-head [data-act="%s"]' % act)
+        assert b.inner_text().strip() == word and b.evaluate("el => el.scrollWidth <= el.clientWidth"), act
     call_box = pg.locator(NEXT_CALL).bounding_box()
     more = pg.locator(NEXT_MORE).bounding_box()
     assert abs(more["y"] - call_box["y"]) <= 24, "More sits beside Call"
@@ -1168,21 +1512,17 @@ def test_on_a_phone_the_pin_fits_and_its_buttons_stay_tappable(page_as, expect):
 
 
 def test_on_a_phone_a_row_with_no_phone_number_can_still_be_taken_off(env, page_as, expect):
-    """A row's More menu is hidden on a phone because tapping Call opens the call sheet. A contact
-    with no phone number has no Call, so its row keeps More there, and a keyboard reaches it."""
+    """A row's More menu is hidden on a phone. The line's own Not this week takes a row off whether or
+    not anyone there has a phone number (it no longer stands in for a Call), and a keyboard reaches it."""
     _base, url, _b = env
     run_sql(url, "update contacts set phone = null where id = %s", (DANA_C,))
     _, pg = page_as("/bd/", AVERY, PHONE)
     wait_week(pg)
-    more = node(pg, DANA).locator('.wk-co-head [data-act="more"]')
-    expect(more).to_be_visible()
-    b = more.bounding_box()
+    off = node(pg, DANA).locator(LINE_OFF)
+    expect(off).to_be_visible()
+    b = off.bounding_box()
     assert b["x"] + b["width"] <= PHONE["width"] + 0.5 and b["height"] >= 44 - 0.5, b
-    more.focus()
-    pg.keyboard.press("Enter")
-    pg.locator(".menu").wait_for()
-    assert "snooze" in menu_acts(pg)
-    pg.locator('.menu [data-act="snooze"]').focus()
+    off.focus()
     pg.keyboard.press("Enter")
     expect(toasts(pg)).to_contain_text("Taken off this week.")
     expect(pg.locator('#wk-done [data-task="%d"][data-status="snoozed"]' % DANA)).to_have_count(1)
@@ -1279,38 +1619,38 @@ def test_not_the_right_person_flags_that_person_and_the_row_stays_open(env, page
     assert "1 of 3 done" in summary(pg)
 
 
-def test_after_not_the_right_person_the_rows_call_dials_someone_else_there(env, page_as, expect):
+def test_after_not_the_right_person_the_row_leads_with_someone_else_there(env, page_as, expect):
     """Dana is marked not the right person on her own row: the row stays open (Sue can be called),
-    and the row's Call now dials Sue (913-555-0107), not the person just flagged."""
+    and Sue (913-555-0107) is now the person to call first, on the line and at the top of the row."""
     sue = add_sue(env)
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     row = node(pg, DANA)
-    expect(row.locator('.wk-row-call [data-act="call"]')).to_have_attribute("href", "tel:+19135550101")
     row.locator('[data-act="toggle"]').click()
+    expect(row.locator('.wk-person [data-act="call"]').first).to_have_attribute("href", "tel:+19135550101")
     row.locator('[data-person="%d"] [data-act="more"]' % DANA_C).click()
     pg.locator('.menu [data-act="nrp"]').click()
     expect(sheet(pg).locator('[data-field="nrp"]')).to_be_visible()
     sheet(pg).locator('[data-act="rec-confirm"]').click()
     expect(toasts(pg)).to_contain_text("Marked as needs confirming.")
     row = pg.locator('#wk-rest [data-task="%d"][data-status="open"]' % DANA)
-    expect(row.locator('.wk-row-call [data-act="call"]')).to_have_attribute("href", "tel:+19135550107")
+    expect(row.locator('.wk-person [data-act="call"]').first).to_have_attribute("href", "tel:+19135550107")
     expect(row.locator(".wk-co-first")).to_have_text("Sue Marlow · Estimator · +1 more")
     assert row.locator("[data-person]").evaluate_all("els => els.map(e => +e.dataset.person)") == [sue, DANA_C]
 
 
 @pytest.mark.parametrize("act", ["done", "snooze"])
 def test_on_a_phone_a_row_button_leaves_focus_on_the_page(env, page_as, act):
-    """On a phone the Done section starts closed, so the row's Undo is hidden after "Done, nothing to
-    log": focus goes to the next thing on show (the Done toggle), never to <body>. The same for "Not
-    this week" from the opened row."""
+    """On a phone the Done section starts closed, so the row's Undo is hidden after the line's Done:
+    focus goes to the next thing on show (the Done toggle), never to <body>. The same for its "Not
+    this week", with the row opened."""
     add_sue(env)
     _, pg = page_as("/bd/", AVERY, PHONE)
     wait_week(pg)
     settled(pg)
     row = node(pg, DANA)
     row.locator('[data-act="toggle"]').click()
-    row.locator('.wk-co-foot [data-act="%s"]' % act).click()
+    row.locator('.wk-co-head [data-act="%s"]' % act).click()
     pg.wait_for_selector('[data-task="%d"]:not([data-status="open"])' % DANA, state="attached", timeout=10000)
     pg.wait_for_timeout(300)
     assert focus_is_on_the_page(pg), "focus fell to <body> after %s at 390" % act
@@ -1322,7 +1662,7 @@ def test_done_on_the_opened_row_closes_the_whole_company(env, page_as, expect):
     wait_week(pg)
     row = node(pg, DANA)
     row.locator('[data-act="toggle"]').click()
-    row.locator('.wk-co-foot [data-act="done"]').click()
+    row.locator('.wk-co-head [data-act="done"]').click()
     expect(toasts(pg)).to_contain_text("Done. Nothing logged.")
     expect(pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)).to_have_count(1)
     expect(pg.locator("#week-count")).to_have_text("2 of 3 done")
@@ -1499,9 +1839,9 @@ def test_a_week_with_seven_maintenance_accounts_due_holds_ten_rows_three_of_them
 
 def test_a_voicemail_on_one_person_closes_the_row_once(env, page_as, expect):
     """Lena (Bluestem) is added to the 10 so the count can move without filling up: 1 of 4 done
-    (Priya; Hal's maintenance row is one of the 10). A voicemail on Dana from Prairie Ridge's closed
-    row closes the row: 2 of 4. A call to Sue the same week (logged on her contact, as the Contacts
-    page would) changes nothing: still 2 of 4, and Bluestem's row stays open."""
+    (Priya; Hal's maintenance row is one of the 10). A voicemail on Dana from Prairie Ridge's row
+    (opened: its line has no Call) closes the row: 2 of 4. A call to Sue the same week (logged on her
+    contact, as the Contacts page would) changes nothing: still 2 of 4, and Bluestem's row stays open."""
     sue = add_sue(env)
     _add_tasks(env[1], (27, "new", "open"))
     _, pg = page_as("/bd/", AVERY)
@@ -1528,15 +1868,15 @@ def test_a_voicemail_on_one_person_closes_the_row_once(env, page_as, expect):
 
 
 def test_not_this_week_and_undo_act_on_the_company_row(env, page_as, expect):
-    """Not this week from the opened row takes Prairie Ridge off as one row (Dana and Sue under it);
-    the list does not refill and nothing counts as done. Undo puts the whole row back."""
+    """Not this week on the opened row's line takes Prairie Ridge off as one row (Dana and Sue under
+    it); the list does not refill and nothing counts as done. Undo puts the whole row back."""
     add_sue(env)
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     total = pg.locator("[data-task]").count()
     row = node(pg, DANA)
     row.locator('[data-act="toggle"]').click()
-    row.locator('.wk-co-foot [data-act="snooze"]').click()
+    row.locator(LINE_OFF).click()
     expect(toasts(pg)).to_contain_text("Taken off this week.")
     off = pg.locator('#wk-done [data-task="%d"][data-status="snoozed"]' % DANA)
     expect(off.locator(".who-name")).to_have_text("Prairie Ridge Builders LLC")
@@ -2191,7 +2531,7 @@ def test_a_person_starred_on_next_up_leads_the_row_at_once_and_call_dials_them(e
 def test_a_star_on_a_closed_rows_person_re_leads_the_row_and_its_call(env, page_as, expect):
     """Sue Marlow (made up) joins Prairie Ridge as Avery's; Dana's row (302) leads with Dana. Avery opens
     the row and stars Sue: at once, before the week is read again (held here), the row's first line,
-    its first person and its Call are Sue's; and still once the read comes back."""
+    its first person and that person's Call are Sue's; and still once the read comes back."""
     sue = run_sql(env[1], "insert into contacts (company_id, name, title, phone, category, owner_id, source)"
                   " values (10, 'Sue Marlow', 'Office Manager', '913-555-0141', 'bd', 1, 'manual') returning id")[0]["id"]
     _, pg = page_as("/bd/", AVERY)
@@ -2206,7 +2546,7 @@ def test_a_star_on_a_closed_rows_person_re_leads_the_row_and_its_call(env, page_
     pg.wait_for_function("() => window.__asked > 0", timeout=10000)
     for held in (True, False):
         expect(row.locator(".wk-co-first")).to_contain_text("Sue Marlow")
-        expect(row.locator('.wk-row-call [data-act="call"]')).to_have_attribute("href", "tel:+19135550141")
+        expect(row.locator('.wk-person [data-act="call"]').first).to_have_attribute("href", "tel:+19135550141")
         expect(row.locator(".wk-person").first).to_have_attribute("data-person", str(sue))
         expect(pstar(pg, '#wk-rest [data-task="%d"]' % DANA, sue)).to_be_focused()
         if held:
