@@ -408,6 +408,30 @@ def test_ordinary_words_with_dots_stay_in_the_body(ready, stand_in):
     assert got["body"] == words + "\n\n" + SPOT
 
 
+MEASUREMENTS = ("About 5,000 sq.ft of epoxy in the warehouse. The price is $6.50 per sq.ft. installed. "
+                "Cove base 240 lin.ft along the walls, the crew covers 800 sq.ft/day, and the mix is "
+                "50 lb a bag at 2 in. thick, 3 cm at the dock. Notes are in scope.md for the 16.ga trim.")
+
+
+def test_measurements_and_file_names_stay_in_the_email_claude_writes(ready, stand_in):
+    stand_in.reply = {"subject": "The 5,000 sq.ft floor",
+                      "body": "Hi Dana,\n\n" + MEASUREMENTS + "\n\nPhotos at kcfloors.ca."}
+    got = ok(ready.post(AI, json={"proposal_id": PID}))["draft"]
+    assert got["subject"] == "The 5,000 sq.ft floor"
+    assert MEASUREMENTS in got["body"]
+    assert "kcfloors.ca" not in got["body"], "a real country address still goes"
+
+
+def test_measurements_in_the_customers_messages_reach_claude_whole(ready, stand_in, portal):
+    sized = proposal_payload()
+    sized["messages"].append({"id": 7, "author_kind": "customer", "author_email": PRIMARY,
+                              "body": MEASUREMENTS, "msg_type": "text", "meta": None,
+                              "created_at": "2026-12-10T15:00:00+00:00"})
+    portal.reads[PID] = (200, sized)
+    ok(ready.post(AI, json={"proposal_id": PID}))
+    assert MEASUREMENTS in asked(stand_in)["input"]
+
+
 def test_the_answer_never_holds_the_portal_link(ready, stand_in):
     r = ready.post(AI, json={"proposal_id": PID})
     assert r.status_code == 200 and TOKEN not in r.text and "portal.example.com" not in r.text

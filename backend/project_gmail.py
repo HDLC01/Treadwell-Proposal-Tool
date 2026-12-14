@@ -385,16 +385,30 @@ _LOGGED_KIND = {"staff_call": "Call", "staff_email": "Email", "staff_text": "Tex
 _CUSTOMER_STATUS = {"delayed": "delayed", "not_moving_forward": "not moving forward", "resume": "back on"}
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
-# What counts as a web address: anything with "://" or starting "www."; a bare host followed by a path
-# ("treadwell.construction/jobs"); or a bare host on a two-letter country ending ("kcfloors.ca",
-# "treadwell.co.uk") or on one of these common endings ("treadwell.com"). An email address is not one,
-# and neither is a file name ("drawings.pdf") or "e.g." / "a.m." / "U.S." (one-letter labels).
+# What counts as a web address: anything with "://" or starting "www."; or a bare host, with or without
+# a path, on one of these common endings ("treadwell.com", "treadwell.construction/jobs") or on a real
+# country ending ("kcfloors.ca", "treadwell.co.uk"). An email address is not one, and neither is a file
+# name ("drawings.pdf", "scope.md"), a measurement ("sq.ft", "lin.ft", "sq.ft/day", "16.ga") or "e.g." /
+# "a.m." / "U.S." (one-letter labels).
 _TLDS = frozenset(("com", "net", "org", "io", "co", "us", "biz", "info", "app", "dev", "gov", "edu", "me",
                    "ai", "site", "online", "xyz", "link", "page", "store", "ly", "to", "gl", "construction",
                    "contractors", "builders", "build", "company", "business", "services", "solutions",
                    "tech", "pro", "shop", "website", "web", "group", "global", "agency", "design", "studio",
                    "media", "network", "systems", "works", "tools", "supply", "llc", "inc", "mobi", "name",
                    "email", "cloud", "live", "news", "blog", "photos", "gallery", "flooring", "city"))
+_COUNTRY_ENDINGS = frozenset((
+    "ac ad ae af ag al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bm bn bo br bs bt bw by bz "
+    "ca cc cd cf cg ch ci ck cl cm cn cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg er es et eu fi fj fk "
+    "fm fo fr ga gd ge gf gg gh gi gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im in iq ir is "
+    "it je jm jo jp ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ma mc md mg mh mk ml mm "
+    "mn mo mp mq mr ms mt mu mv mw mx my mz na nc ne nf ng ni nl no np nr nu nz om pa pe pf pg ph pk pl pm "
+    "pn pr ps pt pw py qa re ro rs ru rw sa sb sc sd se sg sh si sk sl sm sn so sr ss st su sv sx sy sz tc "
+    "td tf tg th tj tk tl tm tn tr tt tv tw tz ua ug uk uy uz va vc ve vg vi vn vu wf ws ye yt za zm zw"
+).split())
+# Country endings that are far more often a unit, an abbreviation or a file type in Treadwell's notes and
+# emails ("2.in", "3.cm", "50.lb", "8.hr", "10.am", "16.ga", "Ref.no", "scope.md"): never an address.
+_NOT_ADDRESS_ENDINGS = frozenset(("in", "cm", "mm", "km", "kg", "mg", "ml", "lb", "hr", "am", "pm", "ga",
+                                  "st", "no", "md", "ms", "ps", "py", "sh", "pl"))
 _OPENERS = "(<[{\"'"
 _CLOSERS = ")>]}\"'.,;:!?"
 _PAIRS = {")": "(", "]": "[", "}": "{", ">": "<", '"': '"'}
@@ -414,17 +428,15 @@ def _is_web_address(word: str) -> bool:
     if len(labels) < 2 or not all(label and all(c.isalnum() or c == "-" for c in label) for label in labels):
         return False
     end = labels[-1]
-    if not (end.isalpha() and end.isascii() and len(end) >= 2):
+    if end in _TLDS:
+        return True
+    if end not in _COUNTRY_ENDINGS or end in _NOT_ADDRESS_ENDINGS:
         return False
-    if len(host) < len(w) and w[len(host)] == "/":
-        return True                         # a host with a path after it, whatever its ending
-    if len(end) == 2:
-        # "done.It was fine" is two sentences missing a space, not an address in Italy.
-        typed = word
-        for cut in "/?#:":
-            typed = typed.split(cut, 1)[0]
-        return not (typed[-2].isupper() and typed[-1].islower())
-    return end in _TLDS
+    # "done.It was fine" is two sentences missing a space, not an address in Italy.
+    typed = word
+    for cut in "/?#:":
+        typed = typed.split(cut, 1)[0]
+    return not (typed[-2].isupper() and typed[-1].islower())
 
 
 def _drop_opener(out: list, opener: str, closer: str) -> None:
