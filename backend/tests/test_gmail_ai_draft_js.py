@@ -146,6 +146,53 @@ def test_a_draft_claude_could_not_write_says_why_and_opens_nothing(answer, words
     assert not [c for c in got["calls"] if c["url"] == "/api/gmail/draft"], "nothing is saved"
 
 
+OTHER = "prop-9a40"
+OTHER_CTX = {"project": "Lab Annex", "to": ["omar@lab.example.com"]}
+READY = "Claude's draft for Maple Street Warehouse is ready. Press AI draft email to open it."
+
+
+@pytest.mark.parametrize("away", ["another_project", "drawer_closed"])
+def test_a_draft_that_comes_back_after_the_person_moved_on_waits_for_its_own_project(away):
+    """Claude can take most of a minute. A draft for Maple Street must never pop up over another
+    Project's drawer (its To line and its save are Maple Street's), nor over no drawer at all."""
+    responses = dict(status_answer(CONNECTED), **{"POST /api/gmail/ai-draft": WROTE})
+    leave = ("""w.slot.innerHTML = g.slotHtml(%s, %s);
+  w.els["fu-gmail"].dataset = { gmailPid: %s };""" % (json.dumps(OTHER), json.dumps(OTHER_CTX), json.dumps(OTHER))
+             if away == "another_project" else 'delete w.els["fu-gmail"];')
+    got = run("""
+(async () => {
+  const w = world({ responses: %s });
+  const g = await G.boot(w.env);
+  const show = (pid, ctx) => {
+    w.slot.innerHTML = g.slotHtml(pid, ctx);
+    w.els["fu-gmail"].dataset = { gmailPid: pid };
+    return read(w.slot.innerHTML);              // the tab as the drawer just drew it
+  };
+  show(%s, %s);
+  const waiting = press(w, g, "ai", %s);
+  %s
+  await waiting;
+  const away = { box: !!w.els["gm-compose"],
+                 slot: w.els["fu-gmail"] ? read(w.els["fu-gmail"].innerHTML) : null };
+  const back = show(%s, %s);
+  await press(w, g, "ai", %s);
+  const box = w.els["gm-compose"];
+  out({ away, back, box: box ? box.innerHTML : null,
+        subject: box ? w.els["gm-c-subject"].value : null, body: box ? w.els["gm-c-body"].value : null,
+        asked: w.calls.filter((c) => c.url === "/api/gmail/ai-draft").length });
+})();
+""" % (json.dumps(responses), json.dumps(PID), json.dumps(CTX), json.dumps(PID), leave,
+       json.dumps(PID), json.dumps(CTX), json.dumps(PID)))
+    assert got["away"]["box"] is False, "no pop-up while the drawer is elsewhere"
+    if got["away"]["slot"] is not None:
+        assert READY not in got["away"]["slot"]["notes"], "Lab Annex's tab says nothing about Maple Street"
+    assert READY in got["back"]["notes"], "back on Maple Street, the line says the draft is ready"
+    assert got["subject"] == "Maple Street Warehouse floor"
+    assert got["body"] == "Hi Dana,\n\nThanks for taking a look.\n\n[Link to your proposal]"
+    assert "%s, %s" % (PRIMARY, SITE) in got["box"]
+    assert got["asked"] == 1, "the waiting draft opens without asking Claude again"
+
+
 def test_an_ai_draft_while_not_connected_asks_nothing():
     got = run("""
 (async () => {

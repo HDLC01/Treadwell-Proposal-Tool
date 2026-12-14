@@ -19,6 +19,8 @@ not real).
 """
 from __future__ import annotations
 
+import pathlib
+import re
 import subprocess
 
 import pytest
@@ -330,6 +332,36 @@ def test_a_pause_that_has_ended_is_not_on_hold(ready, stand_in, portal):
     assert "opened the Proposal but has not decided" in system
 
 
+def marked_won_by_hand(monkeypatch):
+    """Somebody pressed "We won it" after a yes on the phone: the mark lives on OUR draft, so the
+    board's row carries it while the portal still says the Proposal was only opened."""
+    monkeypatch.setattr(main.drafts, "list_drafts",
+                        lambda *a, **k: [{"id": PID, "won_at": "2026-12-10T16:00:00+00:00"}])
+
+
+def test_a_job_marked_won_by_hand_is_never_asked_whether_they_are_still_considering_it(ready, stand_in, portal,
+                                                                                       monkeypatch):
+    marked_won_by_hand(monkeypatch)
+    system = step_prompt(ready, stand_in, portal, proposal_status="viewed", deposit_status="pending")
+    assert "opened the Proposal but has not decided" not in system
+    assert "Never ask whether they are still considering it" in system
+    assert "deposit is still due" in system
+    assert "- Step: Won, deposit due" in stand_in.seen[-1]["input"]
+
+
+def test_a_job_marked_won_by_hand_with_the_deposit_in_is_a_thank_you(ready, stand_in, portal, monkeypatch):
+    marked_won_by_hand(monkeypatch)
+    system = step_prompt(ready, stand_in, portal, proposal_status="viewed", deposit_status="received")
+    assert "thank-you" in system and "deposit is still due" not in system
+    assert "opened the Proposal but has not decided" not in system
+
+
+def test_a_won_job_that_was_then_lost_is_lost(ready, stand_in, portal, monkeypatch):
+    marked_won_by_hand(monkeypatch)
+    system = step_prompt(ready, stand_in, portal, proposal_status="closed_lost")
+    assert "not moving forward" in system and "deposit is still due" not in system
+
+
 # ── what comes back to the page ──────────────────────────────────────────────────────────────────
 def test_the_answer_fills_the_pop_up_with_a_subject_and_a_body_ending_at_the_link_spot(ready, stand_in):
     got = ok(ready.post(AI, json={"proposal_id": PID}))["draft"]
@@ -351,6 +383,29 @@ def test_every_web_address_claude_writes_is_removed_from_the_body(ready, stand_i
     assert "kyle@wetreadwell.com" in got["body"], "an email address is not a web address"
     assert "The proposal is at" in got["body"] and "for photos." in got["body"]
     assert got["body"].endswith(SPOT)
+
+
+def test_bare_addresses_on_any_ending_are_removed_and_their_brackets_with_them(ready, stand_in):
+    stand_in.reply = {"subject": "Maple Street Warehouse floor",
+                      "body": "Hi Dana,\n\nMore photos at kcfloors.ca or treadwell.co.uk, and the crew is at "
+                              "treadwell.construction/jobs today.\n\n"
+                              "The schedule is up (see wetreadwell.com/portal) for this week."}
+    got = ok(ready.post(AI, json={"proposal_id": PID}))["draft"]
+    for address in ("kcfloors.ca", "treadwell.co.uk", "treadwell.construction", "wetreadwell.com", "/jobs",
+                    "/portal"):
+        assert address not in got["body"], address
+    assert "(" not in got["body"] and ")" not in got["body"], "no bracket left hanging"
+    assert "More photos at or, and the crew is at today." in got["body"], "the sentence's own words stay"
+    assert "The schedule is up see for this week." in got["body"]
+
+
+def test_ordinary_words_with_dots_stay_in_the_body(ready, stand_in):
+    words = ("Hi Dana,\n\nThe crew starts at 7 a.m. on the drawings.pdf layout, e.g. the dock first. "
+             "The sealer is $1.50 a foot, per U.S. pricing, version 2.0 of the plan.\n\n"
+             "We poured the dock last week.It cured well.")
+    stand_in.reply = {"subject": "Maple Street Warehouse floor", "body": words}
+    got = ok(ready.post(AI, json={"proposal_id": PID}))["draft"]
+    assert got["body"] == words + "\n\n" + SPOT
 
 
 def test_the_answer_never_holds_the_portal_link(ready, stand_in):
@@ -459,6 +514,28 @@ def test_the_real_runner_has_no_tools_and_gets_the_facts_on_stdin(ready, monkeyp
     assert cmd[cmd.index("--tools") + 1] == "" and "--strict-mcp-config" in cmd
     assert DANA_ASKED in seen["kwargs"]["input"]
     assert not any(DANA_ASKED in part for part in cmd), "the Customer's words are never in an argument"
+
+
+def test_claude_gets_less_time_than_the_web_server_waits_for_an_answer(ready, monkeypatch):
+    """Past nginx's proxy_read_timeout the browser gets a 504 while Claude is still writing, and the
+    finished email is thrown away. The CLI must give up first, so the page says Claude failed."""
+    project_gmail.set_runner(None)
+    seen = {}
+
+    class Proc:
+        returncode = 0
+        stderr = ""
+        stdout = '{"subject": "Maple Street Warehouse", "body": "Hi Dana,\\n\\nJust checking in."}'
+
+    def fake_run(cmd, **kwargs):
+        seen["timeout"] = kwargs.get("timeout")
+        return Proc()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    ok(ready.post(AI, json={"proposal_id": PID}))
+    nginx = (pathlib.Path(__file__).resolve().parents[2] / "deploy" / "install-vps.sh").read_text(encoding="utf-8")
+    waits = int(re.search(r"proxy_read_timeout\s+(\d+)s;", nginx).group(1))
+    assert seen["timeout"] and seen["timeout"] < waits
 
 
 # ── saving an AI draft (needs BD's database) ─────────────────────────────────────────────────────

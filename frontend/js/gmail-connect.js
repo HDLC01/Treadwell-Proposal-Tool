@@ -199,6 +199,7 @@
     const contexts = new Map();  // pid -> {project, to, down} (a Map: a pid can never name a property): what the drawer last said about it
     let compose = null;         // the open pop-up: {pid, box, saving, saved, ai}
     let writing = null;         // the Project Claude is writing an AI draft for, or null
+    const held = {};            // pid -> {subject, body}: Claude's draft that came back after the drawer moved on
 
     const headers = (extra) => Object.assign({}, extra || {}, env.authHeaders());
     // `pid`: the Project the line is about (Google's result, a press), so it shows on that Project's
@@ -466,11 +467,28 @@
       if (r && got && got.fields && got.fields.gmail) await refresh();
     }
 
+    /** True when the drawer shows the Follow-up tab of the Project `pid` right now. */
+    function onScreen(pid) {
+      const el = byId(SLOT_ID);
+      return !!(el && el.dataset && el.dataset.gmailPid === String(pid));
+    }
+
     /** AI draft email on the Project `pid`: Claude writes, then the pop-up opens filled. A refusal
-     *  (Claude failed, the budget is spent, Gmail is not connected) is said under the buttons. */
+     *  (Claude failed, the budget is spent, Gmail is not connected) is said under the buttons.
+     *  Claude can take most of a minute: when the drawer has moved to another Project or closed by
+     *  then, the draft waits, the Project's own line says it is ready, and the next press opens it
+     *  without asking Claude again. */
     async function aiDraft(pid) {
       const c = contexts.get(String(pid));
       if (!c || writing !== null || writeBlocked(c)) return;
+      const waiting = held[String(pid)];
+      if (waiting) {
+        delete held[String(pid)];
+        if (notice && notice.pid === String(pid)) notice = null;
+        paint();
+        openCompose(pid, waiting);
+        return;
+      }
       writing = String(pid);
       if (notice && notice.pid === writing) notice = null;     // an old line about this Project
       paint();
@@ -488,6 +506,13 @@
       writing = null;
       const d = r && r.ok && got && got.ok && got.draft;
       if (d && typeof d.subject === "string" && typeof d.body === "string") {
+        if (!onScreen(pid)) {
+          held[String(pid)] = { subject: d.subject, body: d.body };
+          say("Claude's draft" + (c.project ? " for " + c.project : "") +
+            " is ready. Press AI draft email to open it.", "ok", pid);
+          paint();
+          return;
+        }
         paint();
         openCompose(pid, { subject: d.subject, body: d.body });
         return;
