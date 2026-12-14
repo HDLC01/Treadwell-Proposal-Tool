@@ -1286,13 +1286,14 @@ def test_the_follow_up_tabs_main_actions_are_primary_and_the_rest_outlined(out):
     fu = panel(out["gmail"]["sentHtml"], "followup")
     for primary in ('id="fu-toggle"', 'id="fu-log"', 'data-gmail-act="ai"', 'data-gmail-act="write"'):
         assert "btn-p" in _btn_classes(fu, primary), primary
-    for outlined in ('id="fu-add-contact-btn"', 'id="fu-reassign"', 'id="fu-delay"'):
+    for outlined in ('id="fu-add-contact-btn"', 'id="fu-reassign"'):
         cls = _btn_classes(fu, outlined)
         assert "btn-o" in cls and "btn-p" not in cls, outlined
     # Every plain secondary in the panel is outlined: none is left as the bare white .btn-s box.
+    # The three "Where this bid goes" buttons carry their own fill instead (2026-12-15, below).
     for tag in re.findall(r'<button[^>]*class="[^"]*\bbtn-s\b[^"]*"[^>]*>', fu):
         cls = re.search(r'class="([^"]*)"', tag).group(1).split()
-        assert "btn-o" in cls or "btn-dang" in cls, tag
+        assert {"btn-o", "btn-dang", *OUTCOME_CLASSES.values()} & set(cls), tag
 
 
 def test_the_outlined_and_head_button_rules_use_the_apps_own_tokens():
@@ -1324,6 +1325,106 @@ def test_the_outlined_and_head_button_rules_use_the_apps_own_tokens():
     # Only the short labels wait for a phone: on its own row a 420px+ drawer fits the full words.
     phone = re.search(r"@media \(max-width:560px\)\s*\{([\s\S]*?\})\s*\}", CSS).group(1)
     assert "display:grid" not in phone and "grid-row" not in phone
+
+
+# "WHERE THIS BID GOES" IN ITS OWN COLOURS. Hanz, 2026-12-15, with a screenshot of the sent drawer's
+# box of three outcome buttons, all white: "change the colors on these as well". Mark delayed is
+# amber with dark ink, Mark as won/approved is the header's Gmail Connected green with white words,
+# Mark closed lost is the brand red with white words. The words stay on every button, so the colour
+# is never the only sign of which one is which.
+OUTCOME_CLASSES = {"fu-delay": "btn-delay", "won-mark": "btn-won", "fu-lost": "btn-lost"}
+OUTCOME_WORDS = {"fu-delay": "Mark delayed", "won-mark": "Mark as won/approved",
+                 "fu-lost": "Mark closed lost"}
+
+
+@needs_node
+def test_each_outcome_button_wears_its_own_colour_and_keeps_its_words(out):
+    # A sent, unwon Proposal: the gmail scenario's is approved, so it offers no won mark.
+    fu = panel(out["won"]["sentOffered"]["html"], "followup")
+    for bid, colour in OUTCOME_CLASSES.items():
+        m = re.search(r'<button[^>]*id="%s"[^>]*>([^<]*)</button>' % bid, fu)
+        assert m, bid + " is not rendered in the Where this bid goes box"
+        cls = _btn_classes(fu, 'id="%s"' % bid)
+        assert colour in cls, "%s should be %s, got %s" % (bid, colour, cls)
+        # One colour each: never left outlined or in the old white-with-red-hairline look.
+        assert not {"btn-o", "btn-dang", "btn-p"} & set(cls), (bid, cls)
+        others = set(OUTCOME_CLASSES.values()) - {colour}
+        assert not others & set(cls), (bid, cls)
+        assert m.group(1).strip() == OUTCOME_WORDS[bid], "the words are the signal, not the colour"
+
+
+def _root_tokens() -> dict:
+    root = re.search(r":root\s*\{([^}]*)\}", CSS).group(1)
+    return dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", root))
+
+
+def _rules_for(cls: str) -> list:
+    """Every declaration block whose selector names the class, hover/focus/disabled included."""
+    return [body for sel, body in re.findall(r"([^{}]+)\{([^}]*)\}", CSS)
+            if re.search(r"\." + re.escape(cls) + r"\b", sel)]
+
+
+def test_the_outcome_colours_come_from_the_token_block_and_nowhere_else():
+    tokens = _root_tokens()
+    # The won green IS the Gmail Connected green, the lost red IS the brand red: one source each.
+    gm_on = re.search(r"\.btn\.gm-on\s*\{([^}]*)\}", CSS).group(1)
+    assert "var(--ok)" in gm_on
+    for t in ("--ok", "--ok-dark", "--red", "--red-dark", "--amber", "--amber-dark", "--amber-line"):
+        assert t in tokens, t + " is not in the :root token block"
+    expect = {"btn-delay": ("var(--amber)", "var(--ink)"), "btn-won": ("var(--ok)", "#fff"),
+              "btn-lost": ("var(--red)", "#fff")}
+    for cls, (fill, ink) in expect.items():
+        rules = _rules_for(cls)
+        assert rules, "." + cls + " has no rule"
+        base = " ".join(rules)
+        assert "background:" + fill in base.replace(" ", ""), (cls, base)
+        assert "color:" + ink in base.replace(" ", ""), (cls, base)
+        for body in rules:
+            # #fff is the page's white, used bare all over this stylesheet; any other hex is a
+            # colour that should have been a token.
+            assert not re.search(r"#[0-9a-fA-F]{3,8}\b", body.replace("#fff", "")), (cls, body)
+        # Its own hover (darker), a visible focus ring, and a disabled look that keeps the fill.
+        assert any(":hover" in sel for sel in _selectors_for(cls)), cls + " has no hover"
+        assert any(":focus-visible" in sel for sel in _selectors_for(cls)), cls + " has no focus ring"
+        assert any(":disabled" in sel for sel in _selectors_for(cls)), cls + " has no disabled state"
+    # They must outrank .btn-s and its hover, which paint a white box.
+    for cls in expect:
+        assert CSS.index("." + cls) > CSS.index(".btn-s:hover"), cls + " loses to .btn-s"
+
+
+def _selectors_for(cls: str) -> list:
+    return [sel for sel, _ in re.findall(r"([^{}]+)\{([^}]*)\}", CSS)
+            if re.search(r"\." + re.escape(cls) + r"\b", sel)]
+
+
+def _lum(hexcol: str) -> float:
+    h = hexcol.strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    out = []
+    for i in (0, 2, 4):
+        c = int(h[i:i + 2], 16) / 255
+        out.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2]
+
+
+def _ratio(a: str, b: str) -> float:
+    la, lb = _lum(a), _lum(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def test_the_outcome_buttons_words_pass_aa_on_every_fill():
+    """WCAG AA for normal text, 4.5:1, at rest and on hover; and the focus ring and the amber
+    edge clear 3:1 against the grey box they sit in."""
+    t = _root_tokens()
+    pairs = {"delay": (t["--ink"], t["--amber"]), "delay hover": (t["--ink"], t["--amber-dark"]),
+             "won": ("#fff", t["--ok"]), "won hover": ("#fff", t["--ok-dark"]),
+             "lost": ("#fff", t["--red"]), "lost hover": ("#fff", t["--red-dark"])}
+    for name, (fg, bg) in pairs.items():
+        assert _ratio(fg, bg) >= 4.5, "%s is %.2f:1" % (name, _ratio(fg, bg))
+    box = t["--surf-low"]
+    assert _ratio(t["--amber-line"], box) >= 3, "the amber button's edge vanishes into the box"
+    assert _ratio(t["--ink"], box) >= 3, "the focus ring vanishes into the box"
 
 
 @needs_node

@@ -19,7 +19,12 @@
     /* styles.css's --treadwell-red-light, mirrored here like the rest of this block. It is the
        one warm tint in the palette that is legible ON the red bubble, which is what a failure
        note inside a staff message needs. */
-    --red-light:#ffdad8; }
+    --red-light:#ffdad8;
+    /* The darker green the Gmail Connected button already used on hover, named so the Won button
+       shares it (white on it 7.66:1). The AMBER trio is for Mark delayed (2026-12-15): a warm
+       ochre fill that carries dark ink (--ink on --amber 7.70:1, on --amber-dark 5.81:1), and an
+       edge in the board star's amber so the button holds its shape on the grey box (4.54:1). */
+    --ok-dark:#17602a; --amber:#e0a33a; --amber-dark:#c98a1e; --amber-line:#b45309; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--surf); color:var(--ink);
     font:400 14px/1.5 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
@@ -423,7 +428,7 @@
      words and the spoken name say the state too, so the colour is never the only sign. */
   .gm-connect { display:flex; flex-direction:column; gap:6px; }
   .btn.gm-on { background:var(--ok); border-color:var(--ok); color:#fff; }
-  .btn.gm-on:hover:not(:disabled) { background:#17602a; }
+  .btn.gm-on:hover:not(:disabled) { background:var(--ok-dark); }
   .btn.gm-off { background:var(--red); border-color:var(--red); color:#fff; }
   .btn.gm-off:hover:not(:disabled) { background:var(--red-dark); }
   .gm-check { display:inline-flex; margin-right:6px; vertical-align:-2px; }
@@ -596,6 +601,23 @@
      before the confirmation dialog. */
   .btn-dang { color:var(--red-dark); border-color:var(--red-dark); background:#fff; }
   .btn-dang:hover { background:var(--red-dark); color:#fff; }
+  /* WHERE THIS BID GOES, IN ITS OWN COLOURS (2026-12-15). Hanz, on the sent drawer's box of three
+     white outcome buttons: "change the colors on these as well". Delayed is amber with dark ink,
+     won is the Gmail Connected green and lost is the brand red, both with white words. The words
+     stay, so the colour is never the only sign. Written at (0,2,0) and after .btn-s so they beat
+     its white box and its hover; the hover only darkens the fill, a disabled one keeps its fill at
+     .btn:disabled's half opacity, and the focus ring is ink with a gap, because a red ring beside a
+     red button is no ring at all. White on --ok 5.40:1, on --red 5.88:1, on --red-dark 8.49:1;
+     the ink ring on the box's --surf-low 15.45:1. */
+  .btn.btn-delay { background:var(--amber); border-color:var(--amber-line); color:var(--ink); }
+  .btn.btn-delay:hover:not(:disabled) { background:var(--amber-dark); }
+  .btn.btn-won { background:var(--ok); border-color:var(--ok); color:#fff; }
+  .btn.btn-won:hover:not(:disabled) { background:var(--ok-dark); border-color:var(--ok-dark); }
+  .btn.btn-lost { background:var(--red); border-color:var(--red); color:#fff; }
+  .btn.btn-lost:hover:not(:disabled) { background:var(--red-dark); border-color:var(--red-dark); }
+  .btn.btn-delay:disabled, .btn.btn-won:disabled, .btn.btn-lost:disabled { cursor:not-allowed; }
+  .btn.btn-delay:focus-visible, .btn.btn-won:focus-visible, .btn.btn-lost:focus-visible {
+    outline:2px solid var(--ink); outline-offset:2px; }
   .del-note:empty { display:none; }
   .del-note { margin:0; color:var(--red-dark); font-weight:600; }
   /* .btn-sm and .btn.is-link were removed on 2026-08-26 with the only two controls that used

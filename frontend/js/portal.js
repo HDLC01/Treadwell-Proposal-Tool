@@ -1792,8 +1792,11 @@
     // the group pass nothing and get exactly what they got before.
     const open = acts ? '<div class="act">' : "";
     // On the Follow-up tab's group the buttons are outlined (.btn-o, 2026-12-14: "can we make the
-    // buttons more visible"); the unsent panel keeps its own look.
+    // buttons more visible"); the unsent panel keeps its own look. The Mark as won/approved press
+    // itself is green there (.btn-won, 2026-12-15), beside the amber Mark delayed and the red Mark
+    // closed lost; its undo and the hand-off buttons stay outlined.
     const sec = acts ? "btn btn-s btn-o" : "btn btn-s";
+    const markWon = acts ? "btn btn-s btn-won" : "btn btn-s";
     const close = acts ? "</div>" : "";
     const head = (words) => (acts ? "" : '<div class="' + (lblClass || "lbl") + '">' + words + "</div>");
     /** The control and its sentence, in the order each layout wants them.
@@ -1907,7 +1910,7 @@
         <p class="note" id="won-note"></p>${close}`;
     }
     return `${open}${head("Won it already?")}
-      ${control('<div class="fu-line"><button type="button" class="' + sec + '" id="won-mark">Mark as won/approved</button></div>',
+      ${control('<div class="fu-line"><button type="button" class="' + markWon + '" id="won-mark">Mark as won/approved</button></div>',
         acts
         ? "Moves it to the Won/Approved column and switches the automatic follow-up emails off. It "
           + "stays on the Active board. You can undo the mark, but that does not turn the emails "
@@ -3959,13 +3962,13 @@
                      <option value="1">1 month</option><option value="2">2 months</option>
                      <option value="3">3 months</option><option value="4">4+ months</option>
                    </select>
-                   <button class="btn btn-s btn-o" id="fu-delay">Mark delayed</button>
+                   <button class="btn btn-s btn-delay" id="fu-delay">Mark delayed</button>
                  </div>
                  <span class="acts-say">Pauses the chasing. The card stays on the board.</span>
                </div>
                ${wonControlHtml(p, "lbl fu-lbl", true)}
                <div class="act">
-                 <div class="fu-line"><button class="btn btn-s btn-dang" id="fu-lost">Mark closed lost</button></div>
+                 <div class="fu-line"><button class="btn btn-s btn-lost" id="fu-lost">Mark closed lost</button></div>
                  <span class="acts-say">Asks why, then takes the card off the Active board and stops the chasing.</span>
                </div>`}
           <details class="why">
