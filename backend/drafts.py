@@ -3473,6 +3473,63 @@ def _build_summaries(trashed: bool, limit: int) -> List[Dict[str, Any]]:
         return [_summary(row) for row in (res.data or [])]
 
 
+# ── the people on sent proposals, looked up by id (#1023) ─────────────────────────────────────
+# Potential BD Contacts reads sent proposals back 90 days and more, so it cannot go through
+# list_drafts: that is the board's list, capped at the 300 most recently updated, and a proposal sent
+# 80 days ago whose draft nobody has touched since is not on it. These are looked up BY ID instead,
+# and only the fields the provider needs, as named JSON paths the way _build_summaries names them:
+# never the whole blob, which carries every edited grid cell.
+_SENT_PEOPLE_COLS = (
+    "id,deleted_at,"
+    "project_name:data->>project_name,"
+    "audience:data->>audience,"
+    "is_test:data->>is_test,"
+    "contact_name:data->>contact_name,"
+    "contact_email:data->>contact_email,"
+    "contact_phone:data->>contact_phone,"
+    "won_at:data->won->>at,"
+    "scope_group_id:data->scope_group->>id,"
+    "scope_label:data->scope_group->>label,"
+    "proposal_lump_sum:data->>proposal_lump_sum,"
+    "computed_bid:data->computed_bid,"
+    "polish_beta:data->polish_estimate->>version")
+_SENT_PEOPLE_CHUNK = 100     # ids per request: PostgREST puts an in.() filter in the URL
+
+
+def sent_people_fields(ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    """{draft id: the fields the sent-proposal people provider reads} for the drafts among `ids`,
+    trashed ones INCLUDED and marked (`trashed`), so the caller can tell "in the Trash" from "not
+    found" (absent). Reads only. Raises when the store cannot be read: the caller answers "offline"
+    rather than listing proposals it could not Test-check."""
+    want = [str(i) for i in dict.fromkeys(ids or []) if i]
+    out: Dict[str, Dict[str, Any]] = {}
+    if not want:
+        return out
+    sb = get_client()
+    for at in range(0, len(want), _SENT_PEOPLE_CHUNK):
+        chunk = want[at:at + _SENT_PEOPLE_CHUNK]
+        res = sb.table("drafts").select(_SENT_PEOPLE_COLS).in_("id", chunk).execute()
+        for r in res.data or []:
+            beta = _polish_beta(r.get("polish_beta"))
+            out[r["id"]] = {
+                "id": r["id"],
+                "trashed": r.get("deleted_at") is not None,
+                "project_name": r.get("project_name") or None,
+                "audience": r.get("audience"),
+                "is_test": _tribool(r.get("is_test")),
+                "contact_name": r.get("contact_name") or None,
+                "contact_email": r.get("contact_email") or None,
+                "contact_phone": r.get("contact_phone") or None,
+                "won_at": r.get("won_at") or None,
+                "scope_group_id": r.get("scope_group_id") or None,
+                "scope_label": r.get("scope_label") or None,
+                "total": _bid_total({"proposal_lump_sum": r.get("proposal_lump_sum"),
+                                     "computed_bid": r.get("computed_bid"),
+                                     "polish_beta": beta}),
+            }
+    return out
+
+
 # ── events (history log) ──────────────────────────────────────────────
 def log_event(project_id: Optional[str], actor_email: Optional[str],
               action: str, detail: Optional[Dict[str, Any]] = None,
