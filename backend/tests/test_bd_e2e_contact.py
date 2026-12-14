@@ -473,6 +473,20 @@ def test_not_this_week_takes_the_task_off_with_undo(page_as, expect):
     assert contact(pg, DANA)["open_task"]["status"] == "open"
 
 
+SAM = 28    # the fixture seed: his row is on Blair's list, taken off this week
+
+
+@pytest.mark.parametrize("who, undo", [(AVERY, False), (BLAIR, True), (EMERY, True)],
+                         ids=["another-salesperson", "owner", "admin"])
+def test_taken_off_shows_undo_only_to_who_may_put_it_back(page_as, expect, who, undo):
+    """The reopen route lets only the list's salesperson (Blair) or a BD admin put Sam's row back (403
+    to anyone else), so Avery reads "Taken off this week." with no Undo."""
+    _, pg = page_as(contact_path(SAM), who)
+    off = pg.locator(".cd-off")
+    expect(off).to_contain_text("Taken off this week.")
+    expect(off.locator('[data-act="snooze-undo"]')).to_have_count(1 if undo else 0)
+
+
 # The one-click Done (Hanz, 2026-12-14): on the contact page too, while the company's row is open on this
 # week's list. The same route as This Week's row (POST /tasks/{id}/done), with Undo through /reopen.
 HEAD_DONE = '.cd-head [data-act="done"]'

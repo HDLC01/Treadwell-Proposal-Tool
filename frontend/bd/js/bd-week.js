@@ -941,10 +941,13 @@
         (href
           ? '<a class="btn btn-primary wk-call" href="' + esc(href) + '" data-act="call">' + icon("phone", 18) + esc("Call " + phoneOf(c)) + "</a>"
           : '<button type="button" class="btn" disabled>No phone number</button>') +
-        // A pinned maintenance follow-up cannot be taken off by hand: no "Not this week".
+        // A pinned maintenance follow-up cannot be taken off by hand: no "Not this week". The buttons after
+        // Call are one group (bd.css .wk-next-acts-end): on a phone where Call's whole number and they do
+        // not fit one line, they move together under Call instead of squeezing it.
+        '<span class="wk-next-acts-end">' +
         (maint ? "" : '<button type="button" class="btn hide-phone" data-act="snooze">' + icon("clock", 18) + "Not this week</button>" +
           doneBtnHTML(r, false)) +
-        moreBtnHTML("More for " + c.name, "wk-next-more") + "</div>" +
+        moreBtnHTML("More for " + c.name, "wk-next-more") + "</span></div>" +
         (maint ? '<p class="wk-next-stays">Stays on your list until you log a call, meeting, email or text.</p>' : "") +
         (S.canPick && r.score != null && !maint ? '<p class="wk-score wk-next-score">' + esc("Priority " + r.score) + "</p>" : "");
     } else {
@@ -1269,6 +1272,14 @@
     }
   }
 
+  /** Beside Next up the tray is never taller than it (bd.css: it scrolls inside, so the lists under it
+   *  never move): an item opened near its foot is scrolled up into the tray's view, as much of it as fits. */
+  function revealInTray(el) {
+    if (!el || trayEl.scrollHeight <= trayEl.clientHeight + 1) return;
+    var t = trayEl.getBoundingClientRect(), b = el.getBoundingClientRect();
+    if (b.bottom > t.bottom) trayEl.scrollTop += Math.min(b.bottom - t.bottom, b.top - t.top);
+  }
+
   function decideOpts(it) {
     return {
       contact: it.contact, recommendation: it.rec, missed: it.missed, interaction: it.interaction,
@@ -1589,7 +1600,9 @@
       applyRow(r, res.task);
       S.offNow[r.id] = true;
       renderAll();
-      focusShown([]);                               // Next up's Call, else the next thing on show
+      // Next up's Call, else the row's own Undo under "Taken off this week" (the company line has no
+      // Call, so a closed list has none to fall back on), else the next thing on show.
+      focusShown(['#wk-next [data-act="call"]', '[data-task="' + r.id + '"] [data-act="reopen"]']);
       toast("Taken off this week.", { action: { label: "Undo", onClick: function () { doReopen(r, null); } } });
       refreshAll(idsOf(r));
     });
@@ -1789,6 +1802,7 @@
       var cid = Number(btn.getAttribute("data-contact"));
       S.trayOpen = S.trayOpen === cid ? null : cid;
       renderTray();
+      if (S.trayOpen === cid) revealInTray(trayEl.querySelector('.wk-tray-item[data-contact="' + cid + '"]'));
       focusLater('.wk-tray-line[data-contact="' + cid + '"]');
       return;
     }

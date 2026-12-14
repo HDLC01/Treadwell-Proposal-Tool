@@ -796,6 +796,17 @@
   .bd-app .wk-main > #lists > :first-child, .bd-app .wk-layout > .wk-tray { grid-column: 1 / -1; grid-row: auto; }
   .bd-app .wk-layout > .wk-tray { margin-top: 16px; }
 }
+/* Beside the first card the tray never sets the row's height: it takes the card's (contain: size, then
+   stretched) and scrolls inside, so opening a step or "Show N more" never pushes the lists down, and no
+   empty block opens under a short card. The card is at least 260px (and stretches to the row), room for
+   the tray's heading, three steps and "Show N more" without scrolling; a short card (the end-of-week
+   one) grows to that inside its own border. */
+@media (min-width: 1100px) {
+  .bd-app .wk-layout:not(.wk-solo) > .wk-tray { align-self: stretch; contain: size; overflow-y: auto; overscroll-behavior: contain;
+    margin: -3px; padding: 3px; }
+  .bd-app .wk-layout:not(.wk-solo) > .wk-main > #lists > :first-child { display: flex; flex-direction: column; min-height: 260px; }
+  .bd-app .wk-layout:not(.wk-solo) > .wk-main > #lists > :first-child > .card { flex: 1 0 auto; align-content: start; }
+}
 .bd-app .wk-main > #lists > :first-child { margin-top: 0; }
 .bd-app .wk-main .section { margin-top: 14px; }
 .bd-app .wk-main .section-title, .bd-app .wk-tray .section-title { font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--bd-ink-2); }
@@ -831,6 +842,7 @@
 .bd-app .wk-next-line { margin-top: 4px; font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-next-stays { margin-top: 10px; font-size: 13px; line-height: 1.45; color: var(--bd-ink-2); }
 .bd-app .wk-next-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.bd-app .wk-next-acts-end { display: contents; }
 .bd-app .wk-call { white-space: nowrap; }
 .bd-app .wk-next-phone { margin-top: 12px; font-size: 15px; font-weight: 600; color: var(--bd-ink); }
 .bd-app .wk-next-side { display: none; flex-direction: column; gap: 4px; min-width: 0; padding-left: 16px; border-left: 1px solid var(--bd-line); font-size: 13px; }
@@ -976,7 +988,9 @@
   .bd-app .wk-row-word { display: inline; }
   .bd-app .wk-reason { line-height: 1.4; }
   .bd-app .wk-co-toggle { align-items: center; }
-  .bd-app .wk-who { align-items: center; }
+  /* The company line's star and toggle (a row of them). Not a done row's .who.wk-who: that is a column,
+     where centring would float the company to the middle of a full-width list. */
+  .bd-app .wk-co-head > .wk-who { align-items: center; }
   .bd-app .wk-who > .bd-star, .bd-app .wk-who > .wk-star-gap { margin-top: 0; }
 }
 /* A wide list (1000 and up: a big screen once the page fills it, #837): the company and the Next up card
@@ -1103,8 +1117,10 @@
   .bd-app .wk-next-kind { display: none; }
   .bd-app .wk-meta-wide { display: none; }
   .bd-app .wk-meta-narrow { display: block; }
-  .bd-app .wk-next-acts { flex-wrap: nowrap; }
-  .bd-app .wk-next-acts .wk-call { flex: 1 1 auto; min-width: 0; }
+  /* Call takes the line and never shrinks below its whole number; Done and More (.wk-next-acts-end) sit
+     beside it while they fit, else together on the next line, at its right end (320, a long number). */
+  .bd-app .wk-next-acts .wk-call { flex: 1 1 auto; }
+  .bd-app .wk-next-acts-end { display: flex; gap: 8px; margin-left: auto; }
   .bd-app .wk-next-acts .wk-next-more { border-color: var(--bd-line-strong); }
   .bd-app .wk-done-head { display: none; }
   .bd-app .wk-done-toggle { display: flex; }

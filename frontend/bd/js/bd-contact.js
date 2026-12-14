@@ -452,17 +452,18 @@
       '<button type="button" class="btn btn-tertiary" data-act="log-sent-no">No</button></div>';
   }
 
-  /** Taken off this week ("Not this week"), with Undo while the week lasts. */
+  /** Taken off this week ("Not this week"), with Undo while the week lasts. Undo only for who may put
+   *  the row back (mayActOnTask: the reopen route answers 403 to another salesperson). */
   function snoozedHtml() {
     if (!S.task || S.task.status !== "snoozed" || !S.canSend || archived()) return "";
     return '<div class="cd-off" role="status"><span class="cd-off-text"><span class="cd-off-ring" aria-hidden="true"></span>Taken off this week.</span>' +
-      '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button></div>';
+      (mayActOnTask() ? '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button>' : "") + "</div>";
   }
 
   /** Marked done here with the header's Done, with Undo while this page is open (S.doneByHand: a row
    *  closed by a logged call says only "Done this week" in the header, as before). */
   function doneHtml() {
-    if (!S.task || S.task.status !== "done" || S.doneByHand !== S.task.id || !S.canSend || archived()) return "";
+    if (!S.task || S.task.status !== "done" || S.doneByHand !== S.task.id || !mayActOnTask() || archived()) return "";
     return '<div class="cd-off cd-done" role="status"><span class="cd-off-text">' + ico("check", 16) + "Done this week. Nothing logged.</span>" +
       '<button type="button" class="btn btn-tertiary cd-undo" data-act="done-undo">Undo</button></div>';
   }

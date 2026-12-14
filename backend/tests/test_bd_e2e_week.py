@@ -682,6 +682,100 @@ def test_the_company_list_uses_the_full_width_with_the_panel_beside_next_up(page
     assert sideways(pg) <= 1
 
 
+@pytest.mark.parametrize("viewport", [DESKTOP, WIDE], ids=["1280", "1600"])
+def test_a_done_rows_company_sits_beside_its_icon_on_a_full_width_list(page_as, viewport):
+    """Priya's row in Done this week: the company and its people start just right of the row's icon (the
+    16px gap), never centred in the middle of a full-width list."""
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    settled(pg)
+    row = pg.locator('#wk-done [data-task="%d"]' % PRIYA)
+    av = row.locator(".avatar").bounding_box()
+    for sel in (".who-name", ".who-sub"):
+        b = row.locator(sel).bounding_box()
+        assert b["x"] - (av["x"] + av["width"]) <= 16 + 1, (sel, b, av)
+
+
+@pytest.mark.parametrize("state", ["next-up", "end-of-week"])
+def test_the_panel_beside_next_up_never_pushes_the_lists_down(page_as, expect, state):
+    """At 1280 the "Next steps to confirm" panel sits beside the first card (Next up, or the end-of-week
+    card once all 3 are done) and is never taller than it: the list under them starts right under the
+    card, with no empty block, and opening a step in the panel does not move the list. A longer panel
+    scrolls inside its own box."""
+    _, pg = page_as("/bd/", AVERY, DESKTOP)
+    wait_week(pg)
+    if state == "end-of-week":
+        log_by_api(pg, HAL_C, "email")
+        assert post_status(pg, "/api/bd/tasks/%d/done" % DANA) == {"ok": True}
+        reload_week(pg)
+        expect(pg.locator("#week-count")).to_have_text("All 3 done")
+    settled(pg)
+    under = "#wk-rest" if state == "next-up" else "#wk-done"
+    expect(pg.locator("#wk-tray .wk-tray-line").first).to_be_visible()
+
+    def check():
+        first, nxt = pg.locator("#wk-next").bounding_box(), pg.locator(under).bounding_box()
+        tray = pg.locator("#wk-tray").bounding_box()
+        assert nxt["y"] - (first["y"] + first["height"]) <= 16, ("an empty block under the first card", first, nxt)
+        # (+4: the panel's box reaches 3px past its cell, so focus rings at its edge are not clipped)
+        assert tray["y"] + tray["height"] <= first["y"] + first["height"] + 4, ("the panel runs past the card", tray, first)
+        return nxt["y"]
+    y0 = check()
+    pg.locator("#wk-tray .wk-tray-line").first.click()
+    expect(pg.locator("#wk-tray .wk-tray-body")).to_be_visible()
+    pg.wait_for_timeout(400)
+    settled(pg)
+    assert abs(check() - y0) <= 1, "opening a step moved the list"
+    body = pg.locator("#wk-tray .wk-tray-body")
+    expect(body.locator("button").first).to_be_visible()
+    assert sideways(pg) <= 1
+
+
+def test_the_lines_not_this_week_keeps_focus_by_the_list_when_next_up_has_no_phone(env, page_as, expect):
+    """Next up (Hal, and Nora under him) has no phone number, so it has no Call to take focus, and every
+    row is closed. The line's Not this week leaves focus on that row's Undo in "Taken off this week", by
+    the list, never on the page's heading at the top."""
+    run_sql(env[1], "update contacts set phone = null where id in (%s, %s)", (HAL_C, NORA_C))
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    expect(pg.locator('#wk-next [data-act="call"]')).to_have_count(0)
+    node(pg, DANA).locator(LINE_OFF).focus()
+    pg.keyboard.press("Enter")
+    expect(toasts(pg)).to_contain_text("Taken off this week.")
+    pg.wait_for_timeout(300)
+    assert pg.evaluate("() => document.activeElement.tagName") != "H1", "focus went to the page heading"
+    assert pg.evaluate("() => { const a = document.activeElement; return a.dataset.act + ' ' +"
+                       " a.closest('[data-task]').dataset.task; }") == "reopen %d" % DANA
+
+
+@pytest.mark.parametrize("viewport", [PHONE, {"width": 375, "height": 812}, {"width": 320, "height": 700}],
+                         ids=["390", "375", "320"])
+def test_on_a_phone_next_ups_call_shows_its_whole_number_beside_done(page_as, expect, viewport):
+    """Dana is Next up (Hal's follow-up logged): her card's Call keeps its whole label and phone number,
+    even at 320 beside the Done icon and More; every button is a 44px target inside the card, none on
+    another."""
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    log_by_api(pg, HAL_C, "email")
+    reload_week(pg)
+    settled(pg)
+    call_btn = pg.locator(NEXT_CALL)
+    expect(call_btn).to_contain_text("913-555-0101")
+    assert call_btn.evaluate("el => el.scrollWidth <= el.clientWidth"), "Call's label is cut"
+    card = pg.locator("#wk-next .wk-next").bounding_box()
+    boxes = []
+    for sel in (NEXT_CALL, '#wk-next .wk-next-acts [data-act="done"]', NEXT_MORE):
+        b = pg.locator(sel).bounding_box()
+        assert b["width"] >= 44 - 0.5 and b["height"] >= 44 - 0.5, (sel, b)
+        assert b["x"] + b["width"] <= card["x"] + card["width"] + 0.5, (sel, b, card)
+        boxes.append(b)
+    for i, p in enumerate(boxes):
+        for q in boxes[i + 1:]:
+            assert (p["x"] + p["width"] <= q["x"] + 0.5 or q["x"] + q["width"] <= p["x"] + 0.5 or
+                    p["y"] + p["height"] <= q["y"] + 0.5 or q["y"] + q["height"] <= p["y"] + 0.5), (p, q)
+    assert sideways(pg) <= 1
+
+
 def test_not_this_week_on_the_company_line_takes_the_row_off_with_undo(env, page_as, expect):
     """The line's Not this week is the old one: the row comes off (not done), the list does not refill,
     and the toast's Undo puts it back."""
