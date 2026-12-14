@@ -146,6 +146,10 @@ _Avoid_: Real crew, Actual crew size (that is the whole job's average, every Act
 The labor hours a job is projected to take in all, worked out by Treadwell every morning: its Actual hours so far, plus the Workdays still ahead (from today) on its calendar bars, each up to that bar's own last day, times that bar's Crew size times the Hours a day (8 unless an admin changes it; the same number counts for Budgeted hours so far). The bar running today counts at the Recent crew instead of its Crew size once the job has 3 Actual workdays. The days ahead start today because Actual hours stop at yesterday: Raken is read each morning, so today counts once, at its plan. A Workday before today that Raken has not been read for yet counts at its plan until it is. A job past its deadline is projected at its Actual hours. All bars with one Job number, phases included, count as one job; a job with a Punch is left out of Plan vs Actual. A short note from Claude explains a job that is Behind or Over budget; it never changes the numbers.
 _Avoid_: Forecast, estimated hours
 
+**Projected additional hours**:
+The labor hours still to come on a job: the Workdays ahead (from today) on its calendar bars times the crew (the Recent crew on the bar running today once it has one, else each bar's Crew size) times the Hours a day, plus the plan of any Workday before today that Raken has not been read for yet. A job's Actual hours plus its Projected additional hours are its Projected total hours. A job past its deadline has none left (0). A job with no Projected total hours has no Projected additional hours either.
+_Avoid_: Remaining hours, hours to go, forecast
+
 **Over/under**:
 Budgeted hours minus Projected total hours for a job. Below zero, the job is projected to go over budget.
 _Avoid_: Variance, gain or loss

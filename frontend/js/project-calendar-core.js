@@ -620,6 +620,16 @@
     return out;
   }
 
+  /** The Projected additional hours cell (Hanz, 2026-12-14): the hours still to come, so the row
+   *  reads Actual hours + Projected additional hours = Projected total hours. The figure is the
+   *  server's (raken.projected_additional_hours, Projected total minus Actual hours), never
+   *  worked out here; written like Actual hours. A dash wherever Projected total hours show one:
+   *  no projection, Not linked, Raken not read. */
+  function additionalCell(p) {
+    var r = rakenOf(p);
+    return r.state === RAKEN.linked ? decLabel(r.projected_additional_hours) : "—";
+  }
+
   /** Hours in whole hours for the budget bar's words: "2,885"; "<1" for anything above zero
    *  that rounds to 0, never "0". */
   function usedHours(n) {
@@ -1440,14 +1450,21 @@
           noCrewAhead += d;
         }
       });
-      var parts = [exactLabel(r.actual_hours) + " actual"]
-        .concat(ahead.length ? ahead : ["nothing left on the calendar"]);
+      // The hours still to come: the days ahead and any day Raken has not read yet.
+      var toCome = ahead.length ? ahead.slice() : ["nothing left on the calendar"];
       if (isNum(r.not_read_hours) && r.not_read_hours > 0) {
-        parts.push(exactLabel(r.not_read_hours)
+        toCome.push(exactLabel(r.not_read_hours)
           + " h booked before today that Raken has not read yet");
       }
+      var parts = [exactLabel(r.actual_hours) + " actual"].concat(toCome);
       lines.push("Projected total hours = " + parts.join(" + ") + " = "
         + exactLabel(r.projected_total_hours) + noCrewNote(noCrewAhead));
+      // Projected additional hours (Hanz, 2026-12-14): the same terms without the Actual hours,
+      // ending on the server's own figure. Shown only when the server sent it.
+      if (isNum(r.projected_additional_hours)) {
+        lines.push("Projected additional hours = " + toCome.join(" + ") + " = "
+          + exactLabel(r.projected_additional_hours) + noCrewNote(noCrewAhead));
+      }
       if (rcBar) {
         lines.push("The " + plural(rcBar.workdays_ahead, "day") + " left"
           + (validDay(rcBar.last_day) ? " through " + K.dayLabel(rcBar.last_day, false) : "")
@@ -1576,6 +1593,13 @@
       tells: "The labor hours really recorded on the job so far, on any day, booked or not, so"
         + " they can run past Budgeted hours so far. They fill the budget bar under Projected total"
         + " hours." },
+    // Hanz, 2026-12-14: between Actual hours and Projected total hours, the hours still to come.
+    projected_additional: {
+      from: "Worked out by Project Analytics: each Workday from the day after Raken's last read"
+        + " to each bar's last day, times its crew (the Recent crew on the bar running today,"
+        + " once it has one, else its Crew size), times {hours}.",
+      tells: "The hours still to come: Workdays ahead x crew x Hours a day; Actual hours plus"
+        + " these make the Projected total hours. A job whose bars have all ended has 0." },
     projected_total: {
       from: PROJECTED_FROM + " Budgeted hours come from the job's estimate.",
       // The one budget bar under the figure, and the figure's own label: the budget's source.
@@ -2034,6 +2058,7 @@
     RAKEN: RAKEN, STATUS: STATUS, REASON: REASON, rakenRefreshing: rakenRefreshing,
     decLabel: decLabel, rakenCells: rakenCells, BUDGET: BUDGET, overUnderLabel: overUnderLabel,
     pairBar: pairBar, hoursBar: hoursBar, budgetCells: budgetCells, budgetBar: budgetBar,
+    additionalCell: additionalCell,
     budgetSource: budgetSource,
     EST: EST, EST_HOW: EST_HOW, EST_REASON: EST_REASON, budgetNote: budgetNote,
     estimateBox: estimateBox, estimateLine: estimateLine, manHoursLabel: manHoursLabel,

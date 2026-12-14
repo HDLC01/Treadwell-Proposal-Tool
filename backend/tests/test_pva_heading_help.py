@@ -124,8 +124,10 @@ def test_the_list_headings_each_name_their_key():
     html = PAGE.read_text(encoding="utf-8")
     head = html[html.index('<table class="pva">'):html.index("</thead>")]
     ths = re.findall(r"<th\b[^>]*>(.*?)</th>", head, re.S)
-    assert len(ths) == 11, "How far off, right after Status, is the eleventh"
-    assert 'data-help="status"' in ths[9] and 'data-help="how_far_off"' in ths[10]
+    assert len(ths) == 12, "How far off, right after Status, is the twelfth"
+    assert 'data-help="actual_hours"' in ths[7] and 'data-help="projected_additional"' in ths[8]
+    assert 'data-help="projected_total"' in ths[9]
+    assert 'data-help="status"' in ths[10] and 'data-help="how_far_off"' in ths[11]
     for th in ths:
         assert re.search(r'<button type="button" class="tip" data-help="[a-z_]+">', th), th
     only = html[html.index('id="pva-only"'):]
@@ -260,6 +262,14 @@ EXPECTED = {
         "tells": "The labor hours the job is allowed; none when no estimate is found. A name"
                  " match that is not sure is only a suggestion, with none until an admin"
                  " confirms it, and an admin's pick always wins.",
+    },
+    # Hanz, 2026-12-14: the hours still to come, between Actual hours and Projected total hours.
+    "projected_additional": {
+        "from": "Worked out by Project Analytics: each Workday from the day after Raken's last"
+                " read to each bar's last day, times its crew (the Recent crew on the bar running"
+                " today, once it has one, else its Crew size), times 8 hours a day.",
+        "tells": "The hours still to come: Workdays ahead x crew x Hours a day; Actual hours plus"
+                 " these make the Projected total hours. A job whose bars have all ended has 0.",
     },
     "projected_total": {
         "from": "Worked out by Project Analytics: Actual hours so far, plus each Workday from"

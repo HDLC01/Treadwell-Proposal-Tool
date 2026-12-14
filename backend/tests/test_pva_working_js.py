@@ -371,3 +371,42 @@ def test_a_bar_of_a_punch_job_says_why_it_has_no_row():
                % (json.dumps(data), json.dumps(data))) == [
         "Not in Plan vs Actual: a job with a Punch is left out",
         "Not in Plan vs Actual: outside the 14-day window"]
+
+
+# ── Projected additional hours (Hanz, 2026-12-14) ────────────────────────────
+# Actual hours + Projected additional hours = Projected total hours. The server sends the figure
+# (raken.projected_additional_hours); the working writes the hours still to come, the same terms
+# the Projected total hours line adds to the Actual hours, ending on the server's figure.
+def test_the_working_says_how_the_projected_additional_hours_are_made():
+    row = with_raken(projected_additional_hours=112)
+    lines = call("workingLines", row)
+    assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582.4"
+    assert lines[2] == "Projected additional hours = 7 days left x 2 crew x 8 h = 112"
+    assert lines[3] == "Over/under = 560 budgeted - 582.4 projected = −22.4 h"
+
+
+def test_projected_additional_hours_count_the_days_raken_has_not_read_and_the_recent_crew():
+    row = with_raken(not_read_hours=48, projected_total_hours=630.4,
+                     projected_additional_hours=160)
+    assert call("workingLines", row)[2] == (
+        "Projected additional hours = 7 days left x 2 crew x 8 h"
+        " + 48 h booked before today that Raken has not read yet = 160")
+    row = with_raken(projected_total_hours=616, projected_additional_hours=145.6, over_under=-56,
+                     recent_crew=recent(2.6, 5, 2, "m1", 7, 145.6))
+    lines = call("workingLines", row)
+    assert lines[2] == "Projected additional hours = 7 days left x 2.6 crew x 8 h = 145.6"
+    assert lines[3].startswith("The 7 days left use 2.6 people, the Recent crew")
+
+
+def test_a_finished_job_has_no_projected_additional_hours_left():
+    row = with_raken(projected_total_hours=470.4, projected_additional_hours=0)
+    row["mobilizations"] = [bar("m1", 33, 2, 528, 0, 0)]
+    assert call("workingLines", row)[2] == (
+        "Projected additional hours = nothing left on the calendar = 0")
+
+
+def test_no_projected_additional_hours_line_without_the_figure():
+    """A row the server sent no figure for (an older response, or no projection) says nothing."""
+    assert not [x for x in call("workingLines", LIBRARY) if "additional" in x]
+    row = with_raken(projected_total_hours=None, projected_additional_hours=None)
+    assert not [x for x in call("workingLines", row) if "Projected" in x]

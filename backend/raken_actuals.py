@@ -119,8 +119,11 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     day), budget or not. Actual hours stop at yesterday, so today is one of the days ahead. A read
     from an earlier day stops before yesterday, so the plan of each Workday after its last day and
     before today (the day-by-day's own figure) is added too: those days are in neither Actual hours
-    nor the days ahead. Over/under = Budgeted - Projected, in hours, only with Budgeted hours
-    shown; Over budget when it is below zero;
+    nor the days ahead. Projected additional hours (Hanz, 2026-12-14) are the hours still to
+    come: Projected total hours minus Actual hours, sent beside them so the page and the Download
+    never work them out again, None exactly when Projected total hours are None. Over/under =
+    Budgeted - Projected, in hours, only with Budgeted hours shown; Over budget when it is below
+    zero;
   * the Recent crew (#936, Hanz 2026-12-10: foremen often send more people than the calendar
     says, and the projection read low until those days were clocked): the average people on site
     over the last RECENT_CREW_DAYS (5) Actual workdays on which the ONE bar running today (its
@@ -1152,16 +1155,20 @@ def _budget(row: Dict[str, Any], actual: float, through: str,
     (row["budget"], pva_budget's): shown when an estimate was found; none when none was, or one was
     only suggested; not read when the estimates could not be read, or the row carries no budget at
     all. Projected total hours are Treadwell's own (projected_total), with or without a budget;
-    Over/under = Budgeted - Projected, in hours, only when Budgeted hours are shown. `through` is
-    the Raken read's last day; `recent` the Recent crew (_recent_crew), at which the running bar's
-    days ahead count."""
+    Projected additional hours = Projected - Actual, the hours still to come (the days ahead and
+    the days not read), so the row reads Actual + additional = Projected total; None with no
+    projection. Over/under = Budgeted - Projected, in hours, only when Budgeted hours are shown.
+    `through` is the Raken read's last day; `recent` the Recent crew (_recent_crew), at which the
+    running bar's days ahead count."""
     b = row.get("budget") if isinstance(row.get("budget"), dict) else {}
     hours = _number(b.get("budgeted_hours"))
     not_read = _planned_not_read(row, through)
     projected = projected_total(actual, _ahead(row, recent), not_read)
     out: Dict[str, Any] = {"budget": BUDGET_NONE, "budgeted_hours": None,
-                           "projected_total_hours": projected, "over_under": None,
-                           "not_read_hours": round(not_read, 2)}
+                           "projected_total_hours": projected,
+                           "projected_additional_hours": (
+                               None if projected is None else round(projected - actual, 2)),
+                           "over_under": None, "not_read_hours": round(not_read, 2)}
     if b.get("state") == pva_budget.STATE_FOUND and hours is not None:
         out.update(budget=BUDGET_SHOWN, budgeted_hours=round(hours, 2))
         if projected is not None:

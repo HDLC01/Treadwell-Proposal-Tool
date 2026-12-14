@@ -11,7 +11,9 @@ THE WORKBOOK. Two sheets:
     never listed, so it is in no row), with the screen's columns: Job number, name, Work type,
     Foreman, Deadline, Workdays left, the four pairs (Budgeted workdays against Actual workdays,
     Budgeted crew size against Actual crew size, Budgeted hours so far against Actual hours,
-    Budgeted hours against Projected total hours), Over/under, the statuses in words, How far off
+    Budgeted hours against Projected total hours), Projected additional hours right after Actual
+    hours (the hours still to come, the server's own: Actual + additional = Projected total),
+    Over/under, the statuses in words, How far off
     as four numbers (Behind % and hours, Over budget % and hours: the server's own, raken_actuals'
     how_far_off, which the page words as "9% behind · 48 h") and a Notes column for what the
     screen says in small print.
@@ -63,10 +65,11 @@ NOT_CONNECTED = "The Treadwell Projects calendar is not connected yet."
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
            "Budgeted workdays", "Actual workdays", "Budgeted crew size",
            "Actual crew size (average a day)", "Budgeted hours so far", "Actual hours",
-           "Budgeted hours", "Projected total hours",
+           "Projected additional hours", "Budgeted hours", "Projected total hours",
            "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
            "Notes"]
-_WIDTHS = [12, 36, 14, 14, 13, 18, 18, 16, 19, 31, 21, 11, 15, 21, 11, 22, 10, 10, 13, 13, 48]
+_WIDTHS = [12, 36, 14, 14, 13, 18, 18, 16, 19, 31, 21, 11, 26, 15, 21, 11, 22, 10, 10, 13, 13,
+           48]
 
 DATE_FMT = "ddd, mmm d, yyyy"
 STAMP_FMT = "mmm d, yyyy h:mm AM/PM"
@@ -76,7 +79,8 @@ SIGNED_FMT = "+#,##0.0;-#,##0.0;0"
 _FMT = {"Deadline": DATE_FMT, "Budgeted workdays": WHOLE_FMT, "Actual workdays": WHOLE_FMT,
         "Budgeted crew size": WHOLE_FMT, "Actual crew size (average a day)": TENTH_FMT,
         "Budgeted hours so far": WHOLE_FMT,
-        "Actual hours": TENTH_FMT, "Budgeted hours": TENTH_FMT, "Projected total hours": TENTH_FMT,
+        "Actual hours": TENTH_FMT, "Projected additional hours": TENTH_FMT,
+        "Budgeted hours": TENTH_FMT, "Projected total hours": TENTH_FMT,
         "Over/under": SIGNED_FMT, "Workdays left": WHOLE_FMT, "Behind %": TENTH_FMT,
         "Behind h": TENTH_FMT, "Over budget %": TENTH_FMT, "Over budget h": TENTH_FMT}
 
@@ -253,6 +257,8 @@ def job_row(p: Dict[str, Any]) -> List[Any]:
         _num(r.get("avg_on_site")) if linked else None,
         _num(p.get("planned_hours")),
         _num(r.get("actual_hours")) if linked else None,
+        # The hours still to come (Hanz, 2026-12-14), the server's: Projected total - Actual.
+        _num(r.get("projected_additional_hours")) if linked else None,
         budgeted,
         # The projection is the job's, budget or not (#878); Over/under needs Budgeted hours.
         _num(r.get("projected_total_hours")) if linked else None,
