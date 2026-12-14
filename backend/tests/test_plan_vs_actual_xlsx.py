@@ -12,7 +12,8 @@ downloaded workbook with openpyxl and reading it back. The claims that cost some
     Punch never is (it is left out of the list).
   * THE SCREEN'S COLUMNS: Job number, name, Work type, Foreman, Deadline, Workdays left, the four
     pairs (Budgeted workdays / Actual workdays, Budgeted crew size / Actual crew size, Budgeted
-    hours so far / Actual hours, Budgeted hours / Projected total hours), Over/under, the statuses as words, and notes.
+    hours so far / Actual hours, Budgeted hours / Projected total hours), Over/under, the statuses
+    as words, and notes.
     A figure nobody knows is a blank cell, never 0.
   * THE SUMMARY FIGURES on their own sheet: the four counts, Last week, the Budget totals.
   * DATES ARE CENTRAL and real Excel dates; the file name carries the day it was made, in Central.
@@ -51,7 +52,8 @@ SHEET = "Plan vs Actual"
 SUMMARY = "Summary"
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
            "Budgeted workdays", "Actual workdays", "Budgeted crew size",
-           "Actual crew size (average a day)", "Budgeted hours so far", "Actual hours", "Budgeted hours", "Projected total hours",
+           "Actual crew size (average a day)", "Budgeted hours so far", "Actual hours",
+           "Budgeted hours", "Projected total hours",
            "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
            "Notes"]
 
@@ -173,7 +175,7 @@ def test_before_raken_is_read_every_raken_cell_and_every_count_is_blank(client, 
         assert x["Statuses"] in (None, "")
         assert x["Budgeted workdays"] is not None, "the calendar side still shows"
     s = summary(wb)
-    for label in ("On plan", "Behind", "Over budget", "Not linked", "Last week Actual hours"):
+    for label in ("On plan", "Behind", "Over budget", "Not linked", "Actual hours for the week"):
         assert s[label] is None, label
 
 
@@ -243,24 +245,27 @@ def test_the_summary_sheet_carries_the_strips_figures(client, world):
     lw = s_api["last_week"]
     assert s["Last week from"] == dt.datetime(2026, 11, 9)
     assert s["Last week to"] == dt.datetime(2026, 11, 13)
-    assert s["Last week Budgeted hours"] == lw["planned_hours"]
-    assert s["Last week Actual hours"] == lw["actual_hours"]
+    assert s["Budgeted hours for the week"] == lw["planned_hours"]
+    assert s["Actual hours for the week"] == lw["actual_hours"]
     assert (s["Status filter"], s["Search"]) == ("Behind", None)
-    assert "Last week Budgeted hours" not in caveats(wb), "every Workday last week had a Crew size"
+    assert "Budgeted hours for the week" not in caveats(wb), \
+        "every Workday last week had a Crew size"
 
 
 BARN = mob("g", "26.507, Example Barn (Lee)", "2026-11-10", "2026-11-12")   # no Crew size
 
 
 @pytest.mark.parametrize("annex_linked, planned, caveat", [
-    (False, None, "No Workday last week has a Crew size, so Budgeted hours are not known."),
-    (True, 5 * 2 * 8, "Some Workdays have no Crew size, so Budgeted hours are short."),
+    (False, None,
+     "No Workday last week has a Crew size, so Budgeted hours for the week are not known."),
+    (True, 5 * 2 * 8, "Some Workdays have no Crew size, so Budgeted hours for the week are short."),
 ])
 def test_the_summary_sheet_says_when_last_weeks_planned_hours_are_short(
         client, world, annex_linked, planned, caveat):
-    """The screen's Last week tile puts a caveat beside Budgeted hours when a Workday that week has
-    no Crew size; the file pasted into the budget report carries the same words beside the figure.
-    The Barn (no Crew size) is the only linked job last week, or the Annex (two a day) is too."""
+    """The screen's Last week tile puts a caveat beside Budgeted hours for the week when a Workday
+    that week has no Crew size; the file pasted into the budget report carries the same words
+    beside the figure. The Barn (no Crew size) is the only linked job last week, or the Annex (two
+    a day) is too."""
     google, fake = world
     google.events = google.events + [BARN]
     fake.projects = fake.projects + [project("r-7", "26.507", "Example Barn")] + (
@@ -269,8 +274,8 @@ def test_the_summary_sheet_says_when_last_weeks_planned_hours_are_short(
     lw = get(client)["summary"]["last_week"]
     assert lw["crew_size_missing"] is True and lw["planned_hours"] == planned
     _r, wb = download(client)
-    assert summary(wb)["Last week Budgeted hours"] == planned
-    assert caveats(wb)["Last week Budgeted hours"] == caveat
+    assert summary(wb)["Budgeted hours for the week"] == planned
+    assert caveats(wb)["Budgeted hours for the week"] == caveat
 
 
 # ── dates and the file name ───────────────────────────────────────────────────

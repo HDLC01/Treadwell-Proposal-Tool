@@ -61,12 +61,12 @@
 // Leaving by the tab bar closes the detail.
 //
 // THE SUMMARY STRIP (#788), above the list, from the server's `summary`: four counts (On plan,
-// Behind, Over budget, Not linked; a job Behind and Over budget is counted under both), last week's
-// Budgeted hours against Actual hours, and the Budget totals. Each count is a button (aria-pressed):
-// pressing it shows only the jobs carrying that status, together with the search box; pressing it
-// again, or "Show all jobs", clears it, and the focus stays on the count. Until Raken is read the
-// counts are not known: each is a dash, cannot be pressed, and a line under them says why. The two
-// figure tiles are the job detail's own pair (pairHtml).
+// Behind, Over budget, Not linked; a job Behind and Over budget is counted under both), Last week
+// (Budgeted hours for the week against Actual hours), and the Budget totals. Each count is a button
+// (aria-pressed): pressing it shows only the jobs carrying that status, together with the search
+// box; pressing it again, or "Show all jobs", clears it, and the focus stays on the count. Until
+// Raken is read the counts are not known: each is a dash, cannot be pressed, and a line under them
+// says why. The two figure tiles are the job detail's own pair (pairHtml).
 //
 // THE FILTERS AND THE PAGER (#819). Beside the search box, three labelled selects: Work type (the
 // server's colour-to-Work-type list and "Work type unknown"), Foreman (the list's own Foremen and
@@ -571,7 +571,8 @@
     if (tiles.length && note) html += '<p id="pva-sum-note" class="sum-note">' + esc(note) + "</p>";
     if (tiles.length && lw) {
       html += pairHtml({ label: "Last week", sub: lw.range, plan: lw.planned,
-        planSub: "Budgeted hours", actual: lw.actual, actualSub: "Actual hours", note: lw.note,
+        planSub: "Budgeted hours for the week", actual: lw.actual, actualSub: "Actual hours",
+        note: lw.note,
         help: { label: "last_week", plan: "last_week_planned", actual: "last_week_actual" } });
     }
     if (tiles.length && bt) {

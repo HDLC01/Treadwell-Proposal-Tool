@@ -19,7 +19,7 @@ from _bd_browser import PHONE, sideways
 from test_e2e_pva_budget import (ADMIN, DATA, MEMBER, env, lines, open_as,  # noqa: F401
                                  open_detail)
 
-NOTE = "Crew averaged 3 a day against 4 planned; 1 booked day missed."
+NOTE = "Actual crew size averaged 3 a day against a Budgeted crew size of 4; 1 booked day missed."
 REASON = "Same building name and the newest bid"
 
 

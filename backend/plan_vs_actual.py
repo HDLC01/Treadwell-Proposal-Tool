@@ -90,11 +90,11 @@ THE SUMMARY STRIP (#788), in the same response ("summary"), worked out once the 
     Behind and Over budget counts under both and the counts can add up to more than the jobs; a row
     whose Budget pair was not read carries no flag and is counted under none ("unflagged" says how
     many). With Raken not read ("raken_read" false) the counts are no figure, never zeros;
-  * last week (raken_actuals.last_week, the previous Monday to Friday, Central): Budgeted hours from
-    the day-by-day of each booked Workday that week, against the Actual hours on those days' time
-    cards, over the LINKED rows. With Raken not read, the plan of every row with a Job number and
-    no Actual figure. "crew_size_missing" when a day that week has no Crew size (Budgeted hours are
-    short, or no figure when no day has one);
+  * last week (raken_actuals.last_week, the previous Monday to Friday, Central): Budgeted hours for
+    the week from the day-by-day of each booked Workday that week, against the Actual hours on those
+    days' time cards, over the LINKED rows. With Raken not read, the plan of every row with a Job
+    number and no Actual figure. "crew_size_missing" when a day that week has no Crew size
+    (Budgeted hours for the week are short, or no figure when no day has one);
   * the Budget totals: Budgeted hours (#877, from the jobs' estimates) added up over the linked
     rows whose Budget pair shows them, against their Projected total hours (#878, Treadwell's own),
     with Over/under, and how many rows that is.
@@ -261,18 +261,18 @@ def _budget_totals(linked: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def _last_week(rows: List[Dict[str, Any]], read: bool, today: _dt.date) -> Dict[str, Any]:
-    """Last week's Budgeted hours against Actual hours (raken_actuals.last_week: the previous Monday
-    to Friday). Budgeted hours are the day-by-day's own figure for each booked Workday that week
-    (that day's planned crew x the hours a day), added up; Actual hours every hour the rows'
-    time cards put on those days. `rows` are the linked rows when Raken was read; when it was not,
-    nothing says which rows are linked, so the plan of every row with a Job number (summarise()
-    passes those) is shown and Actual hours are no
-    figure (LAST_WEEK_NOT_READ), never 0. LAST_WEEK_NOT_COVERED when the kept read stops short of
+    """Last week: Budgeted hours for the week against Actual hours (raken_actuals.last_week: the
+    previous Monday to Friday). Budgeted hours for the week are the day-by-day's own figure for
+    each booked Workday that week (that day's planned crew x the hours a day), added up; Actual
+    hours every hour the rows' time cards put on those days. `rows` are the linked rows when Raken was
+    read; when it was not, nothing says which rows are linked, so the plan of every row with a Job
+    number (summarise() passes those) is shown and Actual hours are no figure
+    (LAST_WEEK_NOT_READ), never 0. LAST_WEEK_NOT_COVERED when the kept read stops short of
     the week.
 
     `crew_size_missing` when any booked Mobilization that week has no Crew size: its days add
-    nothing, so Budgeted hours are short. When no day booked that week has a Crew size at all,
-    Budgeted hours are no figure (None), never 0."""
+    nothing, so Budgeted hours for the week are short. When no day booked that week has a Crew size
+    at all, Budgeted hours for the week are no figure (None), never 0."""
     mon, fri = raken_actuals.last_week(today)
     lo, hi = mon.isoformat(), fri.isoformat()
     days = [d for p in rows for d in p.get("day_by_day") or [] if lo <= d["date"] <= hi]
@@ -582,7 +582,7 @@ def _plan_mob(mobs: List[Dict[str, Any]], today: _dt.date) -> Optional[Dict[str,
 
 
 def _crew(m: Dict[str, Any]) -> Optional[int]:
-    """A bar's Crew size when it counts toward planned hours: a whole number above zero."""
+    """A bar's Crew size when it counts toward Budgeted hours so far: a whole number above zero."""
     crew = m.get("crew_size")
     return crew if isinstance(crew, int) and not isinstance(crew, bool) and crew > 0 else None
 

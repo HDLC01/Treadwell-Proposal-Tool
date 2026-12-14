@@ -1,4 +1,4 @@
-"""Plan vs Actual, the Raken side (#782): days clocked in, people on site, Actual hours, Behind,
+"""Plan vs Actual, the Raken side (#782): Actual workdays, Actual crew size, Actual hours, Behind,
 Not linked, and the Raken-only section.
 
 Exercised THROUGH THE HTTP API (GET /api/project-analytics and POST /api/project-analytics/refresh)
@@ -13,8 +13,9 @@ cost something when they are wrong:
   * Time cards only, approved and unapproved, read page by page in pieces of at most 31 days up to
     YESTERDAY, never filtered by project. A job with a Punch is left out altogether (Hanz,
     2026-12-04).
-  * Days clocked in = booked Workdays so far with any hours; average on site = distinct workers on
-    each of those days, added up, divided by the days; Behind = days clocked in < Workdays booked.
+  * Actual workdays = Budgeted workdays with any hours; Actual crew size = distinct workers on
+    each of those days, added up, divided by the days; Behind = Actual workdays < Budgeted
+    workdays.
   * GET never calls Raken; "Refresh now" does, keeps its result on the data volume (a restart keeps
     it), and a second refresh while one runs waits for it instead of reading Raken again.
   * Raken not connected, expired, not turned on or unreachable: the calendar side still shows, every

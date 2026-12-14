@@ -159,7 +159,7 @@ A job whose Projected total hours are above its Budgeted hours, so its Over/unde
 _Avoid_: In the red, overrun
 
 **How far off**:
-How far a flagged job is from its plan. For a job Behind: the booked days missed as a share of the Budgeted workdays, and the hours those days were planned for (each missed day's planned crew times the Hours a day, added up), as "9% behind · 48 h". For a job Over budget: how far its Projected total hours are past its Budgeted hours, as a share of them and in hours, as "3% over · 12 h". A job with both shows both; any other job a dash. Whole percents and hours; a small amount above zero reads "<1%", never "0%".
+How far a flagged job is from its plan. For a job Behind: the booked days missed as a share of the Budgeted workdays, and the hours those days were budgeted for (each missed day's budgeted crew, every Crew size booked that day together, times the Hours a day, added up), as "9% behind · 48 h". For a job Over budget: how far its Projected total hours are past its Budgeted hours, as a share of them and in hours, as "3% over · 12 h". A job with both shows both; any other job a dash. Whole percents and hours; a small amount above zero reads "<1%", never "0%".
 _Avoid_: Variance, slippage
 
 **On plan**:
@@ -178,7 +178,7 @@ A Raken project with time cards in the last two weeks whose Job number belongs t
 _Avoid_: Orphan, unscheduled job
 
 **Last week**:
-The latest Monday to Friday that is over, in Central time: the week before this one, or on a Saturday or Sunday, the week just ended. Plan vs Actual sets its Budgeted hours against its Actual hours, each added up over the jobs linked to Raken: the two figures for one window across those jobs, not one job so far.
+The latest Monday to Friday that is over, in Central time: the week before this one, or on a Saturday or Sunday, the week just ended. Plan vs Actual sets its Budgeted hours for the week (each Workday booked that week times its Crew size times the Hours a day) against its Actual hours, each added up over the jobs linked to Raken: the two figures for one window across those jobs, not one job so far, and not the jobs' Budgeted hours.
 _Avoid_: Past 7 days, the last five workdays
 
 **Summary strip**:

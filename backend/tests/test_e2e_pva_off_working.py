@@ -111,10 +111,10 @@ WORKING = [
 
 
 def headings(pg):
-    """The list's column headings (not the In Raken, not on the calendar table's)."""
+    """The list's column headings (not the In Raken, not on the calendar table's), as shown."""
     texts = pg.eval_on_selector(
         "#pva-body", "b => [...b.closest('table').tHead.rows[0].cells].map((th) => th.innerText)")
-    return [t.split("\n")[0].strip() for t in texts]
+    return [t.strip() for t in texts]
 
 
 def off_cell(pg, key):
@@ -133,7 +133,10 @@ def working(pg):
 
 def check_list(pg):
     heads = headings(pg)
-    assert heads[-2:] == ["STATUS", "HOW FAR OFF"], heads
+    # Each heading is its name alone, on one line, with no small line under it (Hanz, 2026-12-11).
+    assert heads == ["JOB", "DEADLINE", "BUDGETED WORKDAYS", "ACTUAL WORKDAYS",
+                     "BUDGETED CREW SIZE", "ACTUAL CREW SIZE", "BUDGETED HOURS SO FAR",
+                     "ACTUAL HOURS", "PROJECTED TOTAL HOURS", "STATUS", "HOW FAR OFF"], heads
     assert column_of_off(pg) == len(heads), "the cells sit under their heading"
     assert off_cell(pg, "job:26.501") == ["9% behind · 48 h", "4% over · 22 h"]
     assert off_cell(pg, "job:26.502") == ["<1% over · <1 h"]

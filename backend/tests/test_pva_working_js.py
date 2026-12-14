@@ -262,8 +262,8 @@ def test_the_running_bars_days_left_use_the_recent_crew_and_the_working_says_why
     row["mobilizations"][0]["last_day"] = "2026-12-11"
     lines = call("workingLines", row)
     assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2.6 crew x 8 h = 616"
-    assert lines[2] == ("The 7 days left through Dec 11 use 2.6 people, the Actual crew size over"
-                        " the last 5 Actual workdays, not the 2 on the calendar.")
+    assert lines[2] == ("The 7 days left through Dec 11 use 2.6 people, the Recent crew over the"
+                        " last 5 Actual workdays this bar ran alone, not the 2 on the calendar.")
     assert lines[3] == "Over/under = 560 budgeted - 616 projected = −56 h"
 
 
@@ -274,23 +274,23 @@ def test_only_the_running_bar_uses_the_recent_crew_a_later_bar_keeps_its_own():
     lines = call("workingLines", row)
     assert lines[1] == ("Projected total hours = 152 actual + 3 days left x 3 crew x 8 h"
                         " + 3 days left x 2 crew x 8 h = 272")
-    assert lines[2] == ("The 3 days left use 3 people, the Actual crew size over the last 3"
-                        " Actual workdays, not the 2 on the calendar.")
+    assert lines[2] == ("The 3 days left use 3 people, the Recent crew over the last 3 Actual"
+                        " workdays this bar ran alone, not the 2 on the calendar.")
 
 
 def test_the_working_prints_the_servers_rounded_crew():
     row = with_raken(projected_total_hours=599.2, recent_crew=recent(2.3, 4, 2, "m1", 7, 128.8))
     lines = call("workingLines", row)
     assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2.3 crew x 8 h = 599.2"
-    assert lines[2].startswith("The 7 days left use 2.3 people, the Actual crew size over the"
-                               " last 4 Actual workdays")
+    assert lines[2].startswith("The 7 days left use 2.3 people, the Recent crew over the last 4"
+                               " Actual workdays this bar ran alone")
 
 
 def test_one_person_on_site_reads_as_one_person():
     row = with_raken(projected_total_hours=526.4, recent_crew=recent(1, 5, 2, "m1", 7, 56))
     assert call("workingLines", row)[2] == (
-        "The 7 days left use 1 person, the Actual crew size over the last 5 Actual workdays, not"
-        " the 2 on the calendar.")
+        "The 7 days left use 1 person, the Recent crew over the last 5 Actual workdays this bar"
+        " ran alone, not the 2 on the calendar.")
 
 
 def test_with_no_recent_crew_the_working_says_nothing_more():

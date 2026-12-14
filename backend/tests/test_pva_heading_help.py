@@ -134,6 +134,29 @@ def test_the_list_headings_each_name_their_key():
     assert len(ths) == 3 and all('data-help="' in th for th in ths), ths
 
 
+# Hanz, 2026-12-11: the list's headings show only the name. The small line each used to carry
+# ("so far", "in Raken", "a day", "average a day", "of Budgeted hours, Over/under") is said by the
+# heading's label instead: key -> (part, words it must carry).
+SUB_LINE_IN_LABEL = {
+    "workdays_so_far": ("from", "up to yesterday"),
+    "days_clocked": ("from", "From Raken time cards"),
+    "crew_size": ("tells", "on site a day"),
+    "on_site": ("tells", "a day, on average"),
+    "planned_hours": ("from", "up to yesterday"),
+    "actual_hours": ("tells", "so far"),
+    "projected_total": ("tells", "Over/under against its Budgeted hours"),
+}
+
+
+@pytest.mark.parametrize("key", sorted(SUB_LINE_IN_LABEL))
+def test_each_list_headings_label_says_what_its_old_small_line_said(key):
+    part, words = SUB_LINE_IN_LABEL[key]
+    entry = run("out(P.headingHelp(%s, %s))" % (json.dumps(key), json.dumps(HOURS)))
+    assert words in entry[part], (key, entry[part])
+    if key == "crew_size":
+        assert entry["from"].startswith("From the Treadwell Projects calendar"), entry["from"]
+
+
 @pytest.mark.parametrize("key", sorted(TABLE))
 def test_each_label_has_both_parts_in_one_or_two_short_plain_sentences(key):
     entry = run("out(P.headingHelp(%s, %s))" % (json.dumps(key), json.dumps(HOURS)))
@@ -211,8 +234,8 @@ EXPECTED = {
                 " missed and the hours they were planned for, and Projected total hours past"
                 " Budgeted hours.",
         "tells": "How far a Behind job is behind (missed days as a share of the Budgeted"
-                 " workdays, and the hours booked for them) and how far an Over budget job is over (as a"
-                 " share of its Budgeted hours, and in hours).",
+                 " workdays, and the hours booked for them) and how far an Over budget job is"
+                 " over (as a share of its Budgeted hours, and in hours).",
     },
     "sec_working": {
         "from": "Worked out by Project Analytics from this job's own figures on this page, with"
@@ -253,8 +276,13 @@ EXPECTED = {
         "from": "From the Treadwell Projects calendar: the crew number on the job's bar running"
                 " today, else on the bar that started most recently, else on the next bar to"
                 " start.",
-        "tells": "How many people the plan puts on site each Workday. Set against Actual crew"
-                 " size.",
+        "tells": "How many people the plan puts on site a day. Set against Actual crew size.",
+    },
+    "on_site": {
+        "from": "From Raken time cards: the people with hours on each day clocked in, added up,"
+                " then divided by the Actual workdays.",
+        "tells": "How many people were on the job a day, on average. Below the Budgeted crew size"
+                 " means smaller crews than planned.",
     },
     "deadline": {
         "from": "From the Treadwell Projects calendar: the last day of the job's last"
@@ -278,7 +306,7 @@ EXPECTED = {
         "from": "From the Treadwell Projects calendar and Raken time cards, for the latest Monday"
                 " to Friday that is over, in Central time: on a Saturday or Sunday, the week just"
                 " ended.",
-        "tells": "Last week's Budgeted hours against the hours really recorded, added up over the"
+        "tells": "Budgeted hours for the week against the hours really recorded, added up over the"
                  " jobs linked to Raken.",
     },
     "actual_hours": {

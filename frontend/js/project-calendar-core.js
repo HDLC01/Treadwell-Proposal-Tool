@@ -1174,11 +1174,13 @@
     return "project-analytics-" + today + ".xlsx";
   }
 
-  /** Last week's figure tile: the previous Monday to Friday, Budgeted hours against Actual hours
-   *  over the linked jobs in the list. When Raken has not been read the planned figure still
-   *  shows (for every job with a Job number) and Actual hours are a dash, never 0, and the note
-   *  says so plainly. A Workday with no Crew size adds nothing to Budgeted hours, and the note says
-   *  that too. null without a summary. The server's `raken` is one of LAST_WEEK. */
+  /** Last week's figure tile: the previous Monday to Friday, Budgeted hours for the week against
+   *  Actual hours over the linked jobs in the list. When Raken has not been read the planned
+   *  figure still shows (for every job with a Job number) and Actual hours are a dash, never 0, and
+   *  the note says so plainly. A Workday with no Crew size adds nothing to Budgeted hours for
+   *  the week, and the note says that too. null without a summary. The server's `raken` is one of
+   *  LAST_WEEK. Never "Budgeted hours" alone: that is the job's whole allowance, from its
+   *  estimate. */
   function lastWeekTile(data) {
     var s = summaryOf(data);
     var w = s && s.last_week && typeof s.last_week === "object" ? s.last_week : null;
@@ -1196,13 +1198,13 @@
     } else if (w.raken === LAST_WEEK.not_covered) {
       out.note = "Raken's last read stops before the end of last week.";
     } else {
-      out.note = "Raken has not been read, so Actual hours are not known. Budgeted hours are for"
-        + " the " + jobsText(jobs) + " with a Job number.";
+      out.note = "Raken has not been read, so Actual hours are not known. Budgeted hours for the"
+        + " week are for the " + jobsText(jobs) + " with a Job number.";
     }
     if (w.crew_size_missing === true) {
       out.note += typeof w.planned_hours === "number"
-        ? " Some Workdays have no Crew size, so Budgeted hours are short."
-        : " No Workday last week has a Crew size, so Budgeted hours are not known.";
+        ? " Some Workdays have no Crew size, so Budgeted hours for the week are short."
+        : " No Workday last week has a Crew size, so Budgeted hours for the week are not known.";
     }
     return out;
   }
@@ -1294,7 +1296,7 @@
     var punch = serverCount(data, "punch_left_out");
     var alone = serverCount(data, "punch_alone_left_out");
     return (through ? "Counts so far run through yesterday, " + through + ". " : "")
-      + "Budgeted hours so far = Budgeted workdays × Crew size × " + hours
+      + "Budgeted hours so far = Workdays so far × Crew size × " + hours
       + ". Projected total hours = Actual hours + Workdays after Raken's last read × Crew size × "
       + hours + ". Actual workdays, Actual crew size and Actual hours come from Raken time cards;"
       + " Budgeted hours from each job's estimate, in the tool or in Dropbox."
@@ -1450,8 +1452,8 @@
         lines.push("The " + plural(rcBar.workdays_ahead, "day") + " left"
           + (validDay(rcBar.last_day) ? " through " + K.dayLabel(rcBar.last_day, false) : "")
           + " use " + rc.crew + (rc.crew === 1 ? " person" : " people")
-          + ", the Actual crew size over the last " + plural(rc.days, "Actual workday")
-          + ", not the " + rc.calendar_crew + " on the calendar.");
+          + ", the Recent crew over the last " + plural(rc.days, "Actual workday")
+          + " this bar ran alone, not the " + rc.calendar_crew + " on the calendar.");
       }
     }
 
@@ -1555,12 +1557,12 @@
     crew_size: {
       from: "From the Treadwell Projects calendar: the crew number on the job's bar running"
         + " today, else on the bar that started most recently, else on the next bar to start.",
-      tells: "How many people the plan puts on site each Workday. Set against Actual crew size." },
+      tells: "How many people the plan puts on site a day. Set against Actual crew size." },
     on_site: {
       from: "From Raken time cards: the people with hours on each day clocked in, added up, then"
         + " divided by the Actual workdays.",
-      tells: "How many people were on the job on an average day. Below the Budgeted crew size means"
-        + " smaller crews than planned." },
+      tells: "How many people were on the job a day, on average. Below the Budgeted crew size"
+        + " means smaller crews than planned." },
     planned_hours: {
       from: "Worked out from the Treadwell Projects calendar: each bar's Workdays up to"
         + " yesterday, times its Crew size, times {hours}, added up.",
@@ -1590,8 +1592,8 @@
       from: "Worked out by Project Analytics from the row's own figures: the booked days missed"
         + " and the hours they were planned for, and Projected total hours past Budgeted hours.",
       tells: "How far a Behind job is behind (missed days as a share of the Budgeted workdays,"
-        + " and the hours booked for them) and how far an Over budget job is over (as a share of its"
-        + " Budgeted hours, and in hours)." },
+        + " and the hours booked for them) and how far an Over budget job is over (as a share of"
+        + " its Budgeted hours, and in hours)." },
 
     // The summary strip.
     count_on_plan: { from: COUNTED,
@@ -1608,7 +1610,7 @@
     last_week: {
       from: "From the Treadwell Projects calendar and Raken time cards, for the latest Monday to"
         + " Friday that is over, in Central time: on a Saturday or Sunday, the week just ended.",
-      tells: "Last week's Budgeted hours against the hours really recorded, added up over the"
+      tells: "Budgeted hours for the week against the hours really recorded, added up over the"
         + " jobs linked to Raken." },
     last_week_planned: {
       from: "Worked out from the calendar: each Workday booked that week, times its Crew size,"
@@ -1807,7 +1809,7 @@
    *    kind     "clocked" or "missed" (a past day Raken read), "future" (today on: the plan only)
    *             or "plan" (a past day with no Raken figure: a Not linked job, Raken not read)
    *    actual   the day's Actual hours, "" when there is no Raken figure
-   *    planned  the day's Budgeted hours, a dash when its Crew size is missing
+   *    planned  the budgeted hours that day, a dash when its Crew size is missing
    *    week     "Nov 16" on the first column of each week, else ""
    *    label    the column in words, for a screen reader. One day's people are "clocked in":
    *             Actual crew size is the GLOSSARY's average a day, which the Crew pair shows. */
@@ -1835,7 +1837,7 @@
       var day = DOW_SHORT[K.dow(e.date)] + ", " + K.dayLabel(e.date, false);
       var warn = crew == null || e.crew_size_missing === true;
       var words = crew == null ? ["Crew size missing"]
-        : [crew + " budgeted"].concat(warn ? ["a Crew size is missing"] : []);
+        : [crew + " budgeted crew"].concat(warn ? ["a Crew size is missing"] : []);
       if (kind === "missed") words.push("nobody clocked in, missed");
       else if (kind === "clocked") {
         if (onSite != null) words.push(onSite + " clocked in");
