@@ -1171,3 +1171,52 @@ def test_the_panel_spaces_itself_by_layout_rather_than_per_element_margins():
     # .row3 has to state its direction, or `class="sec row3"` (the not-sent panel's button row)
     # inherits column and stacks the two buttons.
     assert re.search(r"\.row3\s*\{[^}]*flex-direction:row", CSS)
+
+
+# ── the Gmail button on the Follow-up tab (#956) ─────────────────────────────
+@needs_node
+def test_the_sent_follow_up_tab_draws_the_gmail_button_with_what_it_knows(out):
+    """The REAL gmail-connect.js, connected: its slot sits in the Follow-up panel and nowhere else,
+    reads "Gmail Connected" in words and in its spoken name, and offers Disconnect Gmail."""
+    assert "gmail" not in out["errors"], out["errors"].get("gmail")
+    g = out["gmail"]
+    fu = panel(g["sentHtml"], "followup")
+    assert 'id="fu-gmail"' in fu and 'data-gmail-pid="%s"' % g["pid"] in fu
+    assert g["sentHtml"].count('id="fu-gmail"') == 1, "one Gmail button, on the Follow-up tab only"
+    words = text_of(fu)
+    assert "Gmail Connected" in words and "Disconnect Gmail" in words
+    assert 'aria-label="Gmail connected as kyle@wetreadwell.com"' in fu
+    assert TOKEN not in g["sentHtml"], "the customer's portal key is never in the drawer"
+
+
+@needs_node
+def test_the_unsent_drawer_has_no_gmail_button(out):
+    """Spec #955, decision 13: an unsent Proposal has no portal link and no Customer history yet."""
+    assert 'id="fu-gmail"' not in out["gmail"]["notSentHtml"]
+
+
+@needs_node
+def test_without_the_gmail_script_the_sent_drawer_still_renders_and_draws_no_slot(out):
+    """Every other scenario runs with no window.TWGmailConnect: a page whose script failed to load."""
+    assert 'id="fu-gmail"' not in out["scenarios"]["approved"]["html"]
+
+
+@needs_node
+def test_every_class_the_gmail_button_emits_has_a_rule(out):
+    emitted = set()
+    for group in re.findall(r'class="([^"]*)"', panel(out["gmail"]["sentHtml"], "followup")):
+        emitted.update(c for c in group.split() if c)
+    assert {"gm-connect", "gm-on"} <= emitted
+    missing = sorted(emitted - _defined_classes())
+    assert not missing, "the Gmail button uses classes nothing styles: %s" % missing
+
+
+def test_the_board_loads_the_gmail_script_before_its_own():
+    i = PORTAL_HTML.index('<script src="/js/gmail-connect.js')
+    assert i < PORTAL_HTML.index('<script src="/js/portal.js')
+
+
+def test_the_gmail_buttons_states_have_their_own_rules():
+    """Green when connected, red when Google dropped it; the words carry the state too."""
+    assert re.search(r"\.btn\.gm-on\s*\{[^}]*background:var\(--ok\)", CSS)
+    assert re.search(r"\.btn\.gm-off\s*\{[^}]*background:var\(--red\)", CSS)

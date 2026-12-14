@@ -12,7 +12,13 @@
 
 The callback is the one route here with no sign-in: Google sends the browser back to it, which cannot
 carry the app's Authorization header. main._AUTH_PUBLIC_GET_PATHS opens it for GET only; the signed,
-single-use, 10-minute state is its door, and it answers only with a redirect to a same-origin /bd/ page.
+single-use, 10-minute state is its door, and it answers only with a redirect to a same-origin /bd/ page
+or a project board's Follow-up tab. It is also the one BD route that answers with the BD switch off
+(bd/web.OPEN_WHEN_OFF): a Connect started from a board (project_gmail.py, outside /api/bd/) comes back
+here, and Google has this address registered, so it keeps it (#956).
+
+The connection is the person's, found by their sign-in email (bd/gmail_drafts.py), so these routes pass
+the BD login's email; the role checks stay BD's (salesperson, admin).
 """
 from __future__ import annotations
 
@@ -34,7 +40,7 @@ CALLBACK_PATH = gd.CALLBACK_PATH
 @router.get("/api/bd/gmail")
 def gmail_status(user: dict = Depends(CALLER)):
     with db.connect() as conn:
-        return {"ok": True, "gmail": gd.status(conn, user["id"])}
+        return {"ok": True, "gmail": gd.status(conn, user["email"])}
 
 
 @router.post("/api/bd/gmail/connect")
@@ -45,7 +51,7 @@ def gmail_connect(request: Request, body: Any = Body(None), user: dict = Depends
         raise errors.bad_request("Some fields need fixing.", {"return_to": gd.BAD_RETURN})
     gd.require_setup()
     redirect = gd.redirect_uri(request.headers, request.url.scheme)
-    return {"ok": True, "url": gd.start_connect(user, back, redirect)}
+    return {"ok": True, "url": gd.start_connect(user["email"], back, redirect)}
 
 
 @router.get(CALLBACK_PATH)
@@ -55,7 +61,7 @@ def gmail_callback(request: Request):
 
 @router.post("/api/bd/gmail/disconnect")
 def gmail_disconnect(user: dict = Depends(CALLER)):
-    return {"ok": True, "gmail": gd.disconnect(user)}
+    return {"ok": True, "gmail": gd.disconnect(user["email"])}
 
 
 @router.post("/api/bd/interactions/{id}/gmail-draft/preview")

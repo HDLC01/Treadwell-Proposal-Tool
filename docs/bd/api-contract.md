@@ -2192,20 +2192,26 @@ Gmail column from the list's `gmail`.
 
 #### `GET /api/bd/gmail` (salesperson)
 
-The signed-in person's connection. `available`: the feature is on. `connected`: a live connection.
-`email`: the connected Gmail address (kept after it ended too, so the page can name it). `message`:
-null when connected, else the plain sentence to show: `"Gmail drafts are not set up on this server
-yet."`, `"Connect your Gmail first, so the CRM can save drafts there."` or `"Your Gmail connection
-ended. Connect Gmail again."`.
+The signed-in person's connection. Since #956 a connection is the PERSON's, found by their sign-in
+email, and shared with the Gmail button on a project's Follow-up tab (the proposal tool's
+`/api/gmail`, outside `/api/bd/`: backend/project_gmail.py): a connection made on a board shows here,
+and Disconnect in either place ends it in both. `available`: the feature is on. `connected`: a live
+connection. `email`: the connected Gmail address (kept after it ended too, so the page can name it).
+`message`: null when connected, else the plain sentence to show: `"Gmail drafts are not set up on this
+server yet."`, `"Connect your Gmail first, so the CRM can save drafts there."` or `"Your Gmail
+connection ended. Connect Gmail again."`. `dropped`: true when Google ended it (Reconnect).
 
 ```json
-{ "ok": true, "gmail": { "available": true, "connected": true, "email": "avery.quill@example.com", "connected_at": "2026-11-04T09:30:00-06:00", "message": null } }
+{ "ok": true, "gmail": { "available": true, "connected": true, "email": "avery.quill@example.com", "connected_at": "2026-11-04T09:30:00-06:00", "message": null, "dropped": false } }
 ```
 
 #### `POST /api/bd/gmail/connect` (salesperson)
 
-`{ "return_to"? }`: the BD page to come back to (a same-origin path under `/bd/`, default `/bd/`; its
-fragment is dropped; anything else is 400 `{"return_to": "Use a page of the BD CRM."}`). Answers the
+`{ "return_to"? }`: the page to come back to: a same-origin path under `/bd/` (default `/bd/`; its
+fragment is dropped), or a project's Follow-up tab on a board, `/portal.html?open=<id>&sec=followup`
+or `/gc-projects.html?open=<id>&sec=followup` (rebuilt with nothing else kept). Anything else is 400
+`{"return_to": "Use a page of the BD CRM, or a project's Follow-up tab on Direct Projects or GC
+Projects."}`. Answers the
 Google consent URL. The redirect address is this request's own origin (nginx's `X-Forwarded-Proto` and
 `Host`) plus `/api/bd/gmail/callback`: staging and prod are registered with Google at exactly that path.
 
@@ -2220,11 +2226,15 @@ Google consent URL. The redirect address is this request's own origin (nginx's `
 #### `GET /api/bd/gmail/callback` (Google's redirect; a signed single-use state, no sign-in)
 
 Google's top-level browser visit, so it carries no sign-in: the tool's gate lets it in for GET only.
-Its door is `state`, signed by this server, good for 10 minutes and for one use, carrying the BD login
-and the page to return to. Always a 303 to that page (to `/bd/` when the state cannot be read), with
+Its door is `state`, signed by this server, good for 10 minutes and for one use, carrying the
+person's sign-in email and the page to return to. It answers with the BD switch off too (the one BD
+route that does, #956), so a Connect started from a board comes back here at its registered address.
+Who may finish depends on that page: a BD page keeps BD's check (an active BD login that may send);
+a board needs nothing more than the tool's sign-in that started it. Always a 303 to that page (to
+`/bd/` when the state cannot be read), with
 `?gmail=` one of `connected`, `denied` (the person said no), `expired` (an old, used or forged state),
 `missing_permission` (a box was unticked; nothing is kept and the grant is revoked), `wrong_account`
-(the Google account that said yes is not the BD login's own email; nothing is kept and the grant is
+(the Google account that said yes is not the person's own sign-in email; nothing is kept and the grant is
 revoked, since the state proves who started Connect but not who finished it), `not_allowed` (the
 login is turned off or may not send), `failed` (Google refused the code) or `off`.
 

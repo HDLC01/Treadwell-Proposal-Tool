@@ -28,7 +28,7 @@ def _before_015(url, tmp_path):
     older = tmp_path / "older"
     older.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if not path.name.startswith("015_"):
+        if path.name[:4] not in ("015_", "017_"):     # 017 changes 015's tables: it waits for 015
             shutil.copy(path, older / path.name)
     _bd_db.migrate(url, directory=older)
 
@@ -49,7 +49,7 @@ def test_015_adds_two_tables_and_keeps_every_row(fresh_db, tmp_path):
         _user(conn)
         before = _tables(conn)
         users = conn.execute("select * from bd.users order by id").fetchall()
-    assert _bd_db.migrate(fresh_db) == [FILE]
+    assert _bd_db.migrate(fresh_db) == [FILE, "017_gmail_per_person.sql"]
     with _bd_db.connect(fresh_db) as conn:
         assert _tables(conn) == sorted(before + ["gmail_connect_states", "gmail_connections"])
         assert conn.execute("select * from bd.users order by id").fetchall() == users

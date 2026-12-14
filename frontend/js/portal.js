@@ -3694,6 +3694,17 @@
       + "off." };
   }
 
+  /** THE GMAIL BUTTON (#956, js/gmail-connect.js). The person's own Gmail connection, shared with the
+   *  BD CRM, on the sent drawer's Follow-up tab only (an unsent Proposal has no portal link and no
+   *  Customer history yet: spec #955, decision 13). The script owns the markup and the presses and
+   *  keeps what it last read, so the 12-second repaint draws the same state. Nothing when the
+   *  script did not load: the rest of the tab still works. */
+  function gmailSlotHtml(p) {
+    const g = window.TWGmailConnect;
+    if (!g || typeof g.slotHtml !== "function") return "";
+    return '<div class="lbl fu-lbl">Your Gmail</div>' + g.slotHtml(p.proposal_id || CUR_PID || "");
+  }
+
   function followupPanelHtml(p, data) {
     const hold = sentHold(p, data);
     const f = fu(p), st = followupState(p, hold), enabled = !!f.enabled && !isLost(p);
@@ -3761,6 +3772,7 @@
 
         ${isLost(p) || String(p.proposal_status || "") === "approved" ? "" : followupScheduleHtml(p)}
         ${followupContactsHtml(data.recipient_activity)}
+        ${gmailSlotHtml(p)}
         </div>
 
         <!-- GROUP 2: THE RECORD. The two safest things on the tab, so they read quietest: rank-2

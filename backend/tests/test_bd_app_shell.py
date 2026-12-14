@@ -219,10 +219,21 @@ def test_switched_off_every_bd_path_is_503_before_any_database_work(tool_client,
                                                                     method, path):
     monkeypatch.setattr(bd_config, "BD_ENABLED", False)
     r = tool_client.request(method, concrete(path), json={} if method in ("POST", "PATCH", "PUT") else None,
-                            headers=bd_token_headers("avery.quill@example.com"))
+                            headers=bd_token_headers("avery.quill@example.com"), follow_redirects=False)
+    if (method, path) in web.OPEN_WHEN_OFF:
+        # Google's return from Connect Gmail (#956): the project boards share the person's connection
+        # and do not depend on the switch. With Gmail drafts not set up it only says so, before any
+        # database work (tests/test_bd_gmail_per_person.py has the rest).
+        assert (r.status_code, r.headers.get("location")) == (303, "/bd/?gmail=off"), r.text
+        assert no_bd_database == []
+        return
     assert r.status_code == 503 and r.json() == NOT_TURNED_ON, (method, path, r.text)
     assert r.headers["cache-control"] == "no-store"
     assert no_bd_database == [], "the switch was checked after a database connection was asked for"
+
+
+def test_only_googles_return_from_connect_gmail_answers_with_the_switch_off():
+    assert web.OPEN_WHEN_OFF == {("GET", bd_gmail.CALLBACK_PATH)}
 
 
 def test_switched_off_the_tool_is_unchanged(tool_client, monkeypatch, no_bd_database):
