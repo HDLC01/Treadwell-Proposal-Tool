@@ -129,20 +129,20 @@ def test_any_other_job_has_nothing_so_the_page_draws_a_dash():
 # ── How these numbers are worked out ─────────────────────────────────────────
 def test_the_working_for_a_job_behind_and_over_budget():
     assert call("workingLines", LIBRARY) == [
-        "Budgeted hours so far = 33 days x 2 crew x 8 h = 528",
+        "Budgeted hours = 33 days x 2 crew x 8 h = 528",
         "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582.4",
-        "Over/under = 560 budgeted - 582.4 projected = −22.4 h",
+        "Over/under = 560 budget - 582.4 projected = −22.4 h",
         "Behind = 3 missed of 33 booked = 9%; 3 days x 2 crew x 8 h = 48 h",
-        "Over budget = 582.4 projected - 560 budgeted = 22.4 h; 22.4 of 560 = 4%",
+        "Over budget = 582.4 projected - 560 budget = 22.4 h; 22.4 of 560 = 4%",
         "Actual workdays = 30 of 33 booked weekdays so far (through Dec 2)",
         "Actual hours = 470.4, from Raken time cards through Dec 2",
-        "Budgeted hours = 560, from the estimate Example Library",
+        "Budget = 560, from the estimate Example Library",
     ]
 
 
 # A made-up job with quarter hours and a budget in tenths. By hand: 227.25 Actual + 7 days left x
-# 3 crew x 8 h (168) = 395.25 projected; 399.65 budgeted - 395.25 = +4.4. Rounded to whole hours
-# that would read "400 budgeted - 395 projected = +4", which does not add up.
+# 3 crew x 8 h (168) = 395.25 projected; 399.65 budget - 395.25 = +4.4. Rounded to whole hours
+# that would read "400 budget - 395 projected = +4", which does not add up.
 ANNEX = {
     "key": "job:26.611", "job_number": "26.611", "name": "Example Annex",
     "workdays_so_far": 10, "planned_hours": 240, "planned_hours_ahead": 168,
@@ -158,13 +158,13 @@ ANNEX = {
 
 
 def adds_up(line):
-    """The arithmetic a working line shows, checked: "a actual + ... = c" and "a budgeted -
+    """The arithmetic a working line shows, checked: "a actual + ... = c" and "a budget -
     b projected = c" with every number as printed."""
     def num(s):
         return float(s.replace(",", "").replace("−", "-").replace("+", "").replace(" h", ""))
     left, right = line.split(" = ", 1)[1].rsplit(" = ", 1)
-    if " budgeted - " in left:
-        a, b = left.split(" budgeted - ")
+    if " budget - " in left:
+        a, b = left.split(" budget - ")
         return abs(num(a) - num(b.replace(" projected", "")) - num(right)) < 1e-9
     a, rest = left.split(" actual + ")
     return abs(num(a) + 168 - num(right)) < 1e-9
@@ -173,14 +173,14 @@ def adds_up(line):
 def test_the_working_shows_hours_at_the_servers_precision_so_every_sum_adds_up():
     lines = call("workingLines", ANNEX)
     assert lines[1] == "Projected total hours = 227.25 actual + 7 days left x 3 crew x 8 h = 395.25"
-    assert lines[2] == "Over/under = 399.65 budgeted - 395.25 projected = +4.4 h"
+    assert lines[2] == "Over/under = 399.65 budget - 395.25 projected = +4.4 h"
     assert lines[4] == "Actual hours = 227.25, from Raken time cards through Dec 2"
-    assert lines[5] == "Budgeted hours = 399.65, from the estimate Example Annex"
+    assert lines[5] == "Budget = 399.65, from the estimate Example Annex"
     assert adds_up(lines[1]) and adds_up(lines[2])
 
 
 def test_over_under_and_over_budget_write_the_same_figure_the_same_way():
-    """Both lines name Projected and Budgeted hours: one way of writing each (review, 2026-12-04).
+    """Both lines name Projected total hours and the Budget: one way of writing each (review, 2026-12-04).
     By hand: 395.25 - 380.5 = 14.75 over, 14.75 / 380.5 = 3.88% -> 4%; 1,234.5 keeps its comma."""
     row = json.loads(json.dumps(ANNEX))
     row["statuses"] = ["over_budget"]
@@ -189,8 +189,8 @@ def test_over_under_and_over_budget_write_the_same_figure_the_same_way():
                         how_far_off={"behind": None,
                                      "over_budget": over(380.5, 395.25, 3.88, 14.75)})
     lines = call("workingLines", row)
-    assert lines[2] == "Over/under = 380.5 budgeted - 395.25 projected = −14.75 h"
-    assert lines[3] == ("Over budget = 395.25 projected - 380.5 budgeted = 14.75 h;"
+    assert lines[2] == "Over/under = 380.5 budget - 395.25 projected = −14.75 h"
+    assert lines[3] == ("Over budget = 395.25 projected - 380.5 budget = 14.75 h;"
                         " 14.75 of 380.5 = 4%")
     row["raken"].update(actual_hours=1066.5, projected_total_hours=1234.5)
     assert call("workingLines", row)[1] == (
@@ -209,7 +209,7 @@ def test_several_bars_give_one_term_each_then_the_servers_sum():
                      "how_far_off": {"behind": behind(2, 7, 28.57, 48, [(1, 2, 16), (1, 4, 32)]),
                                      "over_budget": None}}}
     assert call("workingLines", row) == [
-        "Budgeted hours so far = 5 days x 2 crew x 8 h + 2 days x 4 crew x 8 h = 144",
+        "Budgeted hours = 5 days x 2 crew x 8 h + 2 days x 4 crew x 8 h = 144",
         "Projected total hours = 40 actual + 3 days left x 4 crew x 8 h = 136",
         "Behind = 2 missed of 7 booked = 29%; 1 day x 2 crew x 8 h + 1 day x 4 crew x 8 h = 48 h",
         "Actual workdays = 5 of 7 booked weekdays so far (through Nov 17)",
@@ -225,16 +225,16 @@ def test_the_working_takes_every_total_from_the_server_never_adds_it_up_itself()
                                   "over_budget": over(560, 600, 7.14, 40)})
     row["planned_hours"] = 530
     lines = call("workingLines", row)
-    assert lines[0] == "Budgeted hours so far = 33 days x 2 crew x 8 h = 530"
+    assert lines[0] == "Budgeted hours = 33 days x 2 crew x 8 h = 530"
     assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 600"
-    assert lines[2] == "Over/under = 560 budgeted - 600 projected = −40 h"
+    assert lines[2] == "Over/under = 560 budget - 600 projected = −40 h"
     assert lines[3] == "Behind = 3 missed of 33 booked = 9%; 3 days x 2 crew x 8 h = 50 h"
-    assert lines[4] == "Over budget = 600 projected - 560 budgeted = 40 h; 40 of 560 = 7%"
+    assert lines[4] == "Over budget = 600 projected - 560 budget = 40 h; 40 of 560 = 7%"
 
 
 def test_the_hours_a_day_in_the_working_are_the_servers():
     assert call("workingLines", LIBRARY, dict(DATA, hours_per_workday=9))[0] \
-        == "Budgeted hours so far = 33 days x 2 crew x 9 h = 528"
+        == "Budgeted hours = 33 days x 2 crew x 9 h = 528"
 
 
 def test_days_raken_has_not_read_yet_and_a_job_with_nothing_ahead():
@@ -284,7 +284,7 @@ def test_a_bar_with_no_crew_size_adds_nothing_and_says_so():
                      "how_far_off": {"behind": behind(2, 2, 100, 0, [], 2),
                                      "over_budget": None}}}
     assert call("workingLines", row)[:3] == [
-        "Budgeted hours so far = 0 (2 days on a bar with no Crew size add nothing)",
+        "Budgeted hours = 0 (2 days on a bar with no Crew size add nothing)",
         "Projected total hours = 0 actual + no days ahead with a Crew size = 0"
         " (3 days on a bar with no Crew size add nothing)",
         "Behind = 2 missed of 2 booked = 100%; 0 h (2 missed days have no Crew size and add"
@@ -301,8 +301,8 @@ def test_a_job_not_linked_shows_only_what_the_calendar_and_its_estimate_give():
                 "source": "dropbox", "file": "$ estimate sheet - Example Yard.xlsx"}]},
            "raken": {"state": "not_linked", "reason": "no_raken_project"}}
     assert call("workingLines", row) == [
-        "Budgeted hours so far = 2 days x 2 crew x 8 h = 32",
-        "Budgeted hours = 300 + 100 = 400, from the estimate Example Yard Base and the Dropbox"
+        "Budgeted hours = 2 days x 2 crew x 8 h = 32",
+        "Budget = 300 + 100 = 400, from the estimate Example Yard Base and the Dropbox"
         " workbook $ estimate sheet - Example Yard.xlsx",
     ]
 
@@ -357,7 +357,7 @@ def test_the_working_says_how_the_projected_additional_hours_are_made():
     lines = call("workingLines", row)
     assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582.4"
     assert lines[2] == "Projected additional hours = 7 days left x 2 crew x 8 h = 112"
-    assert lines[3] == "Over/under = 560 budgeted - 582.4 projected = −22.4 h"
+    assert lines[3] == "Over/under = 560 budget - 582.4 projected = −22.4 h"
 
 
 def test_projected_additional_hours_count_the_days_raken_has_not_read():

@@ -24,7 +24,7 @@ What it proves:
   * a linked job's Projected total hours (#878, worked out on the server) show against its
     Budgeted hours with Over/under, and an Over budget job is counted and filtered as one;
   * an admin sets the hours a day under the list (a PUT of what they typed), and the footer then
-    words Budgeted hours so far and Projected total hours with the new number; a refusal shows the server's
+    words Budgeted hours and Projected total hours with the new number; a refusal shows the server's
     sentence; nobody else sees the box.
   * a budget read from a Dropbox estimate workbook (#879) names the workbook's file in the cell's
     hover and in the detail, and a skipped workbook's plain sentence; a Dropbox
@@ -32,7 +32,7 @@ What it proves:
     sheet the workbook is read on); long file names never scroll a phone sideways;
   * one budget bar per job with Budgeted hours, under Projected total hours, none under Actual
     hours: the budget is the track, Actual hours the fill (red past the budget line), a mark where
-    the projection ends, and "465 of 808 h used · 58%" under it, at 1280 and at 390;
+    the projection ends, and "465 of 808 h budget used · 58%" under it, at 1280 and at 390;
   * a search for a Dropbox folder not read yet shows it once it is read, without retyping: while
     the server says reads are pending the page asks again a few times, and stops when the picker
     closes or after its last try.
@@ -264,11 +264,11 @@ def test_nothing_is_written_under_projected_and_its_hover_names_where_the_budget
         " Alternate.", "Found by Job number." + CHANGE)
     assert source_of(pg, "job:26.502") == (
         "Suggested estimate, waiting for an admin to confirm: Example Depot Annex.",
-        "No Budgeted hours until then. An admin confirms it, or picks another, in the job's"
+        "No Budget until then. An admin confirms it, or picks another, in the job's"
         " detail.")
     assert source_of(pg, "job:26.503") == (
         "No estimate found.",
-        "No Budgeted hours, so no budget bar. An admin can pick one in the job's detail.")
+        "No Budget, so no budget bar. An admin can pick one in the job's detail.")
     assert source_of(pg, "job:26.504") == (
         "Budget: 64 h from the estimate in the tool: Example Gym, LLC.",
         "Matched by name." + CHANGE)
@@ -279,7 +279,7 @@ def test_nothing_is_written_under_projected_and_its_hover_names_where_the_budget
     assert source_of(pg, "job:26.506") == (
         "Estimate has no man-hours.",
         "\u201c$ estimate sheet - Example Annex.xlsx\u201d was skipped: the Man Hour Budget on its"
-        " Epoxy sheet is not a number. No Budgeted hours, so no budget bar. An admin can pick one"
+        " Epoxy sheet is not a number. No Budget, so no budget bar. An admin can pick one"
         " in the job's detail.")
     assert p.errors == []
 
@@ -296,9 +296,9 @@ def test_the_hover_says_dropbox_is_still_read_or_the_estimates_could_not_be_read
     assert budget_cell(pg, "job:26.503") == ["—"], "never \"Looking in Dropbox\u2026\" in the list"
     assert pg.locator(NOTHING_UNDER).count() == 0
     assert source_of(pg, "job:26.503") == ("Still reading Dropbox for this job's estimate.",
-                                           "No Budgeted hours until it is read.")
+                                           "No Budget until it is read.")
     assert source_of(pg, "job:26.502") == ("The estimates could not be read just now.",
-                                           "No Budgeted hours, so no budget bar.")
+                                           "No Budget, so no budget bar.")
     assert p.errors == []
 
 
@@ -588,8 +588,8 @@ def test_a_linked_job_shows_its_projection_against_its_budget_and_over_budget_fi
     p, _fake = open_as(MEMBER, data=linked_data())
     pg = p.page
     # 48 of 1,200 = 4%; 28 of 64 = 43.75%, 44%.
-    assert budget_cell(pg, "job:26.501") == ["1,330", "−130 h", "48 of 1,200 h used · 4%"]
-    assert budget_cell(pg, "job:26.504") == ["60", "+4 h", "28 of 64 h used · 44%"]
+    assert budget_cell(pg, "job:26.501") == ["1,330", "−130 h", "48 of 1,200 h budget used · 4%"]
+    assert budget_cell(pg, "job:26.504") == ["60", "+4 h", "28 of 64 h budget used · 44%"]
     assert "Over budget" in pg.inner_text('#pva-body tr[data-key="job:26.501"] td.status')
     pg.click('#pva-sum [data-st="over_budget"]')
     pg.wait_for_function("document.querySelectorAll('#pva-body tr[data-key]').length === 1")
@@ -674,27 +674,27 @@ def test_one_budget_bar_under_projected_and_none_under_actual(open_as, viewport)
     # budget line at the end; nothing red.
     u = pg.evaluate(BAR_GEOMETRY, "job:26.501")
     assert u["bars"] == 1 and u["role"] == "img"
-    assert u["label"] == "465 of 808 h used · 58%"
-    assert u["words"] == "465 of 808 h used · 58%, projected to end at 465 h"
+    assert u["label"] == "465 of 808 h budget used · 58%"
+    assert u["words"] == "465 of 808 h budget used · 58%, projected to end at 465 h"
     assert abs(u["fill"]["width"] - 57.5) < 1.5, u
     assert abs(u["mark"]["left"] - 57.5) < 1.5 and abs(u["line"]["left"] - 100) < 1.5, u
     assert u["past"]["shown"] is False, "nothing past the budget"
     assert u["fill"]["bg"] == mut and u["labelColour"] != late
     assert u["fill"]["end"] != "0px", "a fill that stops short of the red part ends round"
-    assert budget_cell(pg, "job:26.501") == ["465", "+343 h", "465 of 808 h used · 58%"]
+    assert budget_cell(pg, "job:26.501") == ["465", "+343 h", "465 of 808 h budget used · 58%"]
 
     # Over budget, worked by hand: scale 2,885 (the largest), budget line at 71%, grey to it, red
     # from it to 100%, the mark at 100%; the label in the over colour.
     o = pg.evaluate(BAR_GEOMETRY, "job:26.504")
-    assert o["label"] == "2,885 of 2,048 h used · 141%"
-    assert o["words"] == "2,885 of 2,048 h used · 141%, projected to end at 2,885 h"
+    assert o["label"] == "2,885 of 2,048 h budget used · 141%"
+    assert o["words"] == "2,885 of 2,048 h budget used · 141%, projected to end at 2,885 h"
     assert abs(o["line"]["left"] - 71) < 1.5 and abs(o["fill"]["width"] - 71) < 1.5, o
     assert abs(o["past"]["left"] - 71) < 1.5 and abs(o["past"]["width"] - 29) < 1.5, o
     assert abs(o["mark"]["left"] - 100) < 1.5, o
     assert o["past"]["bg"] == late and o["fill"]["bg"] == mut, o
     assert o["fill"]["end"] == "0px" and o["past"]["end"] != "0px", "grey meets red square"
     assert o["labelColour"] == late
-    assert budget_cell(pg, "job:26.504") == ["2,885", "−837 h", "2,885 of 2,048 h used · 141%"]
+    assert budget_cell(pg, "job:26.504") == ["2,885", "−837 h", "2,885 of 2,048 h budget used · 141%"]
 
     # No budget: the projection alone.
     assert pg.evaluate(BAR_GEOMETRY, "job:26.503") is None
@@ -743,7 +743,7 @@ def test_an_admin_sets_the_hours_a_day_and_the_footer_words_the_new_number(open_
                          " === 0")
     assert fake.puts == [{"hours_per_workday": "10"}]
     assert pg.inner_text("#pva-hours-msg") == \
-        "Saved. Budgeted hours so far and Projected total hours now count 10 hours a day."
+        "Saved. Budgeted hours and Projected total hours now count 10 hours a day."
     foot = pg.inner_text("#pva-foot")
     assert "Crew size × 10. Projected total hours" in foot and "× 8" not in foot
     assert pg.input_value("#pva-hours-n") == "10"

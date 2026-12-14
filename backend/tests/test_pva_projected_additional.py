@@ -164,9 +164,9 @@ def test_a_row_not_linked_carries_none(client, google, drafts, fake):
 
 def test_the_excel_download_reads_actual_plus_additional_equals_total_left_to_right(
         client, google, drafts, fake):
-    """Actual hours | Projected additional hours | Projected total hours, then Budgeted hours and
-    Over/under (Budgeted - Projected total), so the sum reads left to right and Budgeted hours sit
-    beside the Over/under worked out from them."""
+    """Actual hours | Projected additional hours | Projected total hours, then the Budget and
+    Over/under (Budget - Projected total), so the sum reads left to right and the Budget sits
+    beside the Over/under worked out from it."""
     google.events = [JOB]
     clinic(fake)
     drafts.rows = [estimate("d-1", "Example Clinic", "26.501", 100)]
@@ -179,6 +179,6 @@ def test_the_excel_download_reads_actual_plus_additional_equals_total_left_to_ri
     header = [c.value for c in ws[1]]
     a = header.index("Actual hours")
     assert header[a:a + 5] == ["Actual hours", "Projected additional hours",
-                               "Projected total hours", "Budgeted hours", "Over/under"]
+                               "Projected total hours", "Budget", "Over/under"]
     i, t = a + 1, a + 2
     assert ws[2][i].number_format == ws[2][a].number_format == ws[2][t].number_format
