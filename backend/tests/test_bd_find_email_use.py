@@ -198,7 +198,8 @@ def test_a_value_marked_not_them_reaches_claude_and_a_later_search_never_shows_i
     claude = FakeClaude({"results": [
         {"kind": "email", "value": FOUND_EMAIL.upper(), "source": TEAM_PAGE, "found": True, "reason": "x"},
         {"kind": "profile", "value": PROFILE + "/", "source": None, "found": False, "reason": "x"},
-        {"kind": "email", "value": again, "source": None, "found": False, "reason": "A guess."},
+        {"kind": "email", "value": again, "source": TEAM_PAGE, "found": False,
+         "reason": "A guess from the team page's addresses."},
     ]})
     tick(claude)
     [call] = claude.calls

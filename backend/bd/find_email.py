@@ -50,7 +50,8 @@ company address gives a domain and a shape (email_shape: first.last, flast, firs
 each pattern ("first.last@acmebuilders.com (3 co-workers)"), most common first, never the co-workers' own
 addresses or names, and builds one likely email from each: a guess ("A guess, not found"). With no co-worker
 company email there is no pattern: Claude may take the domain and pattern from the company's own website,
-and that is a guess too. Only a contact missing an email gets either.
+and that is a guess too, naming that page as its source. With no pattern sent, check_reply drops an email
+that names no page: it has nothing to come from. Only a contact missing an email gets either.
 
 LOGS name the run by id and an error by its class. Never Claude's reply, the contact's name or a value
 found: they are about a real person.
@@ -122,7 +123,9 @@ SYSTEM_PROMPT = (
     "given (most common first), each its own result with found false. When it says no co-worker has a "
     "company email, you may take the company's email domain and address pattern from the company's own "
     "website (the published addresses of other people there) and build one likely email from it, with "
-    "found false and that page as its source.\n"
+    "found false and that page as its source. Never make up an email: take a domain or a pattern only "
+    "from the patterns the user message gives or from a page of the company's that publishes addresses, "
+    "never from the company's name or a guess at its website.\n"
     "\n"
     "Reply with ONLY one JSON object, no prose and no code fences:\n"
     '{"results": [{"kind": "email" | "phone" | "profile", "value": "...", "source": "https://..." or null, '
@@ -206,10 +209,12 @@ def _key(kind: str, value: str) -> tuple:
     return (kind, value.rstrip("/").lower() if kind == "profile" else value)
 
 
-def check_reply(reply: Any, wanted: list) -> list:
+def check_reply(reply: Any, wanted: list, patterns_sent: bool = False) -> list:
     """The results worth keeping, checked and cleaned: [{kind, value, source_url, found, reason}].
     `wanted` is what the contact is missing ("email", "phone"); profile links are always kept.
-    ReplyError when the reply is not {"results": [...]}."""
+    `patterns_sent` says Claude was given co-worker email patterns (#1000): only then may an email name
+    no source page (a likely email built from one). With none sent, an email with no page behind it has
+    nothing to come from: it is made up, and dropped. ReplyError when the reply is not {"results": [...]}."""
     if not isinstance(reply, dict) or not isinstance(reply.get("results"), list):
         raise ReplyError("the reply has no list of results")
     out, seen = [], set()
@@ -230,6 +235,8 @@ def check_reply(reply: Any, wanted: list) -> list:
             source = http_link(raw_source)
             if source is None:
                 continue            # a source page that is not an ordinary web link: the whole result goes
+        if kind == "email" and source is None and not patterns_sent:
+            continue                # no co-worker pattern and no page: a made-up email (#1000)
         found = item.get("found") is True and source is not None
         key = _key(kind, value)
         if key in seen:
@@ -511,7 +518,7 @@ def run_one(runner: Callable[..., Any], model: str) -> dict | None:
         return {"run_id": run_id, "result": "done", "kept": 0}
     try:
         reply = runner(find_input(contact, wanted, not_them, patterns), SYSTEM_PROMPT, model)
-        results = check_reply(reply, wanted)
+        results = check_reply(reply, wanted, bool(patterns))
     except Exception as exc:  # noqa: BLE001  any failure is a failed run, never a crash
         failure = (TOO_LONG if isinstance(exc, TimeoutError)
                    else UNREADABLE if isinstance(exc, ValueError) else FAILED)

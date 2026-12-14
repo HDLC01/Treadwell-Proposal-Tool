@@ -6,7 +6,8 @@ person's co-workers at the same BD account. The server reads those emails, leave
 (bd/normalize.py FREE_MAIL_DOMAINS), and tells Claude each company domain and address shape it saw
 ("first.last@bluestem.example.com"), most common first. Claude builds a likely email from each, and it comes
 back as a found detail marked "A guess" (found false). With no co-worker company email, there is no pattern
-to pass: Claude may take the domain and pattern from the company's own website, and that is a guess too.
+to pass: Claude may take the domain and pattern from the company's own website, and that is a guess too,
+naming that page. A guess with neither a co-worker pattern nor a page behind it is made up, and is dropped.
 
 The fixture seed (bd/ops/fixture_seed.py), Wed 2026-11-04:
     27 Lena Ortiz (Avery's), Bluestem Logistics (16): her email taken off here. Her co-workers at
@@ -21,7 +22,6 @@ from __future__ import annotations
 
 import pytest
 
-from bd import find_email
 from test_bd_find_email import AVERY, MARISA, FakeClaude, ok, on, tick, url  # noqa: F401
 
 LENA, WES = 27, 32
@@ -121,6 +121,34 @@ def test_an_account_with_no_company_email_sends_no_pattern_and_a_guess_from_the_
         "email", "marisa.cole@cottonwoodpaving.example.com", site, False)
 
 
+def test_with_no_coworker_pattern_a_guess_that_names_no_page_is_dropped(emails_off, bd_as_user, bd_db):
+    """Wes Calder (32) is alone at Osage Plains Brewing (18). Claude can't find the brewery's site and
+    makes up a domain: with no co-worker pattern and no page behind it, the server never keeps it. What
+    names a page is still kept, and so is a profile link."""
+    site = "https://osageplains.example.com/team"
+    profile = "https://www.linkedin.com/in/wes-calder-example"
+    reply = {"results": [
+        guess("wes.calder@osageplainsbrewing.example.com", None, "Brewery domain, first.last."),
+        guess("wcalder@osageplainsbrewing.example.com", "", "No page."),
+        guess("wes.calder@osageplains.example.com", site, "The team page lists first.last addresses."),
+        {"kind": "profile", "value": profile, "source": None, "found": False, "reason": "His profile."},
+    ]}
+    call, details = claude_input(bd_as_user, WES, reply)
+    assert "No co-worker at this company in the CRM has a company email address." in call["input"]
+    assert "Never make up an email" in call["prompt"], "the system prompt forbids a made-up email"
+    assert [(d["kind"], d["value"], d["source_url"]) for d in details] == [
+        ("email", "wes.calder@osageplains.example.com", site),
+        ("profile", profile, None),
+    ]
+
+
+def test_with_a_coworker_pattern_a_guess_needs_no_page(emails_off, bd_as_user, bd_db):
+    coworker(bd_db, OSAGE, "Gil Moss", "gil.moss@osageplains.example.com")
+    _, details = claude_input(bd_as_user, WES, {"results": [guess("wes.calder@osageplains.example.com")]})
+    assert [(d["value"], d["source_url"], d["found"]) for d in details] == [
+        ("wes.calder@osageplains.example.com", None, False)]
+
+
 def test_coworkers_at_a_different_account_never_shape_the_guess(on, bd_as_user, bd_db):
     """Theo Banks (24) is at Cottonwood Sons Paving Co. (13), the look-alike of Marisa's account (12)."""
     bd_db.execute("update bd.contacts set email = 'theo.banks@cottonwoodpaving.example.com' where id = 24")
@@ -148,27 +176,36 @@ def test_a_contact_missing_only_a_phone_gets_no_email_pattern(on, bd_as_user, bd
     assert "bluestem.example.com" not in call["input"] and "co-worker" not in call["input"], call["input"]
 
 
-# ── the shape of one address ─────────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("name,email,shape", [
-    ("Sam Achebe", "sam.achebe@x.example.com", "first.last"),
-    ("Sam Achebe", "Sam.Achebe+bids@X.example.com", "first.last"),
-    ("Sam Achebe", "sachebe@x.example.com", "flast"),
-    ("Sam Achebe", "s.achebe@x.example.com", "f.last"),
-    ("Sam Achebe", "sam@x.example.com", "first"),
-    ("Sam Achebe", "achebe@x.example.com", "last"),
-    ("Sam Achebe", "samachebe@x.example.com", "firstlast"),
-    ("Sam Achebe", "sam_achebe@x.example.com", "first_last"),
-    ("Sam Achebe", "sam-achebe@x.example.com", "first-last"),
-    ("Sam Achebe", "achebe.sam@x.example.com", "last.first"),
-    ("Sam Achebe", "achebes@x.example.com", "lastf"),
-    ("Sam Achebe", "sama@x.example.com", "firstl"),
-    ("Mary Ann Smith", "mary.smith@x.example.com", "first.last"),
-    ("Dr. Mary-Jo O'Neil Jr.", "maryjo.oneil@x.example.com", "first.last"),
-    ("José Núñez", "jose.nunez@x.example.com", "first.last"),
-    ("Robert (Bob) Hale", "rhale@x.example.com", "flast"),
-    ("Sam Achebe", "info@x.example.com", None),
-    ("D. Whitlow", "dana.whitlow@x.example.com", None),      # an initial only: first.last and f.last look alike
-    ("Cher", "cher@x.example.com", None),                    # one name: first and last look alike
-])
-def test_the_address_shape_of_a_coworkers_email(name, email, shape):
-    assert find_email.email_shape(name, email) == shape
+# ── the shape of one address, as Claude is told it ───────────────────────────────────────────────
+NOT_KNOWN = "an address at osageplains.example.com, shape not known (1 co-worker)"
+
+
+@pytest.mark.parametrize("name,email,told", [
+    ("Sam Achebe", "sam.achebe@osageplains.example.com", "first.last@osageplains.example.com (1 co-worker)"),
+    ("Sam Achebe", "Sam.Achebe+bids@OsagePlains.example.com", "first.last@osageplains.example.com (1 co-worker)"),
+    ("Sam Achebe", "sachebe@osageplains.example.com", "flast@osageplains.example.com (1 co-worker)"),
+    ("Sam Achebe", "s.achebe@osageplains.example.com", "f.last@osageplains.example.com (1 co-worker)"),
+    ("Sam Achebe", "sam@osageplains.example.com", "first@osageplains.example.com (1 co-worker)"),
+    ("Sam Achebe", "achebe@osageplains.example.com", "last@osageplains.example.com (1 co-worker)"),
+    ("Sam Achebe", "samachebe@osageplains.example.com", "firstlast@osageplains.example.com (1 co-worker)"),
+    ("Sam Achebe", "sam_achebe@osageplains.example.com", "first_last@osageplains.example.com (1 co-worker)"),
+    ("Sam Achebe", "sam-achebe@osageplains.example.com", "first-last@osageplains.example.com (1 co-worker)"),
+    ("Sam Achebe", "achebe.sam@osageplains.example.com", "last.first@osageplains.example.com (1 co-worker)"),
+    ("Sam Achebe", "achebes@osageplains.example.com", "lastf@osageplains.example.com (1 co-worker)"),
+    ("Sam Achebe", "sama@osageplains.example.com", "firstl@osageplains.example.com (1 co-worker)"),
+    ("Mary Ann Smith", "mary.smith@osageplains.example.com", "first.last@osageplains.example.com (1 co-worker)"),
+    ("Dr. Mary-Jo O'Neil Jr.", "maryjo.oneil@osageplains.example.com",
+     "first.last@osageplains.example.com (1 co-worker)"),
+    ("José Núñez", "jose.nunez@osageplains.example.com", "first.last@osageplains.example.com (1 co-worker)"),
+    ("Robert (Bob) Hale", "rhale@osageplains.example.com", "flast@osageplains.example.com (1 co-worker)"),
+    ("Sam Achebe", "info@osageplains.example.com", NOT_KNOWN),
+    ("D. Whitlow", "dana.whitlow@osageplains.example.com", NOT_KNOWN),  # an initial: first.last or f.last?
+    ("Cher", "cher@osageplains.example.com", NOT_KNOWN),                # one name: first or last?
+], ids=["first.last", "tag-and-capitals", "flast", "f.last", "first", "last", "firstlast", "first_last",
+        "first-last", "last.first", "lastf", "firstl", "middle-name", "title-and-ending", "accents", "nickname",
+        "info", "initial", "one-name"])
+def test_a_coworkers_address_reaches_claude_as_its_shape_or_shape_not_known(
+        emails_off, bd_as_user, bd_db, name, email, told):
+    coworker(bd_db, OSAGE, name, email)
+    call, _ = claude_input(bd_as_user, WES)
+    assert "\n- " + told + "\n" in call["input"], call["input"]
