@@ -35,6 +35,7 @@ import pytest
 import pva_budget
 import pva_claude
 import pva_dropbox
+from _log_text import without_timestamps
 from test_pva_budget import LINK, as_admin, drafts, estimate, mob_for  # noqa: F401
 from test_raken_actuals import (JOB, _clean, by_key, card, client, fake, get, google,  # noqa: F401
                                 later, project, refresh)
@@ -657,7 +658,7 @@ def test_no_prompt_reply_or_job_name_reaches_the_log(
     get(client)
     assert pva_claude.wait_idle(10)
     assert len(claude.calls) == 2, "the note and the tie both asked"
-    text = caplog.text
+    text = without_timestamps(caplog.text)   # a clock reading like ":26.501..." is no leak
     for secret in ("Example Depot", "Example Clinic", REASON, LINE, TEMPLATE[:30], "26.501",
                    "26.502", pva_claude.TIE_PROMPT[:40], pva_claude.NOTE_PROMPT[:40]):
         assert secret not in text
