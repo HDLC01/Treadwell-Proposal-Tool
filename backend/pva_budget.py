@@ -992,18 +992,26 @@ def _dropbox_view() -> Optional["pva_dropbox.View"]:
 
 
 # ─── setting the budget on every row ──────────────────────────────────────────
-def apply(rows: List[Dict[str, Any]], numbers: Iterable[Any] = ()) -> None:
+def apply(rows: List[Dict[str, Any]], numbers: Iterable[Any] = (),
+          extra: Iterable[Dict[str, Any]] = ()) -> None:
     """Set row["budget"] on every row. One read of the estimates for the whole list (kept for
     ESTIMATES_TTL_S); when it fails, every row's budget is "not read". `numbers` are the Job numbers
     of every job on the calendar read; with the rows' own (and their Punches') they are `taken`,
-    for find(). Never raises."""
-    if not rows:
+    for find(). Never raises.
+
+    `extra` (#951): the Foremen figures' finished jobs that Plan vs Actual does not list. Their
+    budgets are set AFTER the rows', by the same rules, so the rows' own budgets never change for
+    them: a Dropbox folder a row's name match holds is only a suggestion for an extra job. What
+    Dropbox still has to read for either is asked for in one go. Nothing here asks Claude
+    (pva_claude.apply_ties is given the rows alone)."""
+    rows, extra = list(rows), list(extra)
+    if not rows and not extra:
         return
     try:
         estimates = _estimates_for_list()
     except Exception as exc:  # noqa: BLE001 - the list must still show
         log.warning("pva budget: estimates not read (%s)", type(exc).__name__)
-        for r in rows:
+        for r in rows + extra:
             r["budget"] = not_read(r)
         return
     links = load_links()
@@ -1016,18 +1024,21 @@ def apply(rows: List[Dict[str, Any]], numbers: Iterable[Any] = ()) -> None:
     taken.discard("")
     dropbox = _dropbox_view()
     claims = FolderClaims(links)
-    to_dropbox: List[Dict[str, Any]] = []  # the rows whose budget turned to Dropbox
     jobs: List[Dict[str, Any]] = []
-    for r in rows:
-        found = _find_or_not_read(r, estimates, links, taken, dropbox, claims)
-        r["budget"] = found.budget
-        if found.from_dropbox:
-            to_dropbox.append(r)
-            jobs.append(dict({k: r.get(k) for k in ("key", "name", "job_number", "work_type")},
-                             by_name_in_dropbox=found.by_name_in_dropbox))
+    # The rows first, then the extra jobs against the folders the rows already hold.
+    for group in (rows, extra):
+        to_dropbox: List[Dict[str, Any]] = []  # the rows whose budget turned to Dropbox
+        for r in group:
+            found = _find_or_not_read(r, estimates, links, taken, dropbox, claims)
+            r["budget"] = found.budget
+            if found.from_dropbox:
+                to_dropbox.append(r)
+                jobs.append(dict({k: r.get(k) for k in ("key", "name", "job_number", "work_type")},
+                                 by_name_in_dropbox=found.by_name_in_dropbox))
+        if dropbox is not None:
+            _one_folder_one_job(to_dropbox, estimates, links, taken, dropbox, claims)
     if dropbox is None:
         return
-    _one_folder_one_job(to_dropbox, estimates, links, taken, dropbox, claims)
     # What Dropbox has not answered is read in the background; after each read, the rules run again
     # on these jobs there (dropbox_wants), so the next GET has what they need.
     _schedule(dropbox, lambda v: dropbox_wants(jobs, links, v))
@@ -1080,6 +1091,10 @@ def settle(rows: List[Dict[str, Any]], numbers: Iterable[Any] = (),
     """For the daily run (#903): set every row's budget (apply), then wait, at most `timeout`
     seconds, for the Dropbox reads that asked for, so the snapshot kept after it holds what Dropbox
     gives rather than "No estimate found". Never for a page: a GET never waits for Dropbox. True
-    when Dropbox has nothing left to read."""
+    when Dropbox has nothing left to read.
+
+    The rows alone: the Foremen figures' extra jobs (#951, apply's `extra`) are asked of Dropbox
+    after the wait, by the response built after it, so a year of finished jobs never stands in
+    the way of Plan vs Actual's own reads within the wait (DROPBOX_WAIT_S was sized for the rows)."""
     apply(rows, numbers)
     return pva_dropbox.wait_idle(timeout)
