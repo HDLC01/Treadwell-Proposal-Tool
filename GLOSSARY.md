@@ -73,6 +73,10 @@ _Avoid_: Dashboard, report
 The Project Analytics tab that shows the Treadwell Projects calendar itself. Not a name for Project Analytics as a whole.
 _Avoid_: Calendar view
 
+**Foremen**:
+The Project Analytics tab that shows which Foremen brought finished jobs in under budget this year. A job counts once today (Central) is after its Deadline and its Actual hours are below its Budget; running and over-budget jobs are not on it at all. A job two Foremen shared counts wholly for the one with the most Budgeted workdays on it. Jobs with a Punch, Not linked jobs, jobs with no found or confirmed Budget, jobs whose Budget is still being read and jobs naming no Foreman are left out, each counted by its reason.
+_Avoid_: Leaderboard, ranking, scorecard
+
 **Duration**:
 The stretch of days a job is booked for on the Treadwell Projects calendar, from its start date through its last day. Every bar on that calendar is one, coloured by its job's Work type.
 
@@ -157,6 +161,14 @@ _Avoid_: Late, slipping
 **Over budget**:
 A job whose Projected total hours are above its Budget, so its Over/under is below zero.
 _Avoid_: In the red, overrun
+
+**Hours under**:
+For a finished job that came in under budget: its Budget minus its Actual hours. A Foreman's Hours under on the Foremen tab are their jobs' Hours under added up.
+_Avoid_: Savings, hours saved, variance
+
+**% under**:
+Hours under as a share of the Budget. For a Foreman, the Hours under of all their jobs divided by the Budget of all those jobs, never an average of the jobs' own percents. Whole percents; a small amount above zero reads "<1%", never "0%".
+_Avoid_: Savings rate, efficiency
 
 **How far off**:
 How far a flagged job is from its plan. For a job Behind: the booked days missed as a share of the Budgeted workdays, and the hours those days were budgeted for (each missed day's budgeted crew, every Crew size booked that day together, times the Hours a day, added up), as "9% behind · 48 h". For a job Over budget: how far its Projected total hours are past its Budget, as a share of it and in hours, as "3% over · 12 h". A job with both shows both; any other job a dash. Whole percents and hours; a small amount above zero reads "<1%", never "0%".
