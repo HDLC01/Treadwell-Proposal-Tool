@@ -3475,8 +3475,12 @@ def _build_summaries(trashed: bool, limit: int) -> List[Dict[str, Any]]:
 
 # ── events (history log) ──────────────────────────────────────────────
 def log_event(project_id: Optional[str], actor_email: Optional[str],
-              action: str, detail: Optional[Dict[str, Any]] = None) -> None:
-    """Append an audit event (best-effort; never breaks the main flow)."""
+              action: str, detail: Optional[Dict[str, Any]] = None,
+              strict: bool = False) -> None:
+    """Append an audit event (best-effort; never breaks the main flow).
+
+    `strict=True` raises instead, for the one caller that must not act unrecorded: a look at a
+    customer's full bank numbers (#981) is refused when its row cannot be written."""
     try:
         get_client().table("events").insert({
             "project_id": project_id,
@@ -3486,7 +3490,8 @@ def log_event(project_id: Optional[str], actor_email: Optional[str],
             "created_at": _now_iso(),
         }).execute()
     except Exception:  # noqa: BLE001 — logging must not break save/generate
-        pass
+        if strict:
+            raise
 
 
 # ── revisions ─────────────────────────────────────────────────────────
