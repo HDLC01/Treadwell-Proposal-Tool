@@ -14,7 +14,8 @@ they are wrong:
     day, then latest start);
   * Foreman names match ignoring capitals; the row shows the spelling used most;
   * left out, each with its Deadline and reason: a Punch on the job, Not linked, no found or
-    confirmed Budget (a suggestion is none), the Budget still being read, no Foreman named;
+    confirmed Budget (a suggestion is none), the Budget still being read, Actual hours not read
+    from its Start through its Deadline (never shown on part of its hours), no Foreman named;
   * a Budget an admin confirms counts on the next page load, with no refresh;
   * opening the page never calls Raken;
   * the Raken read reaches back to the earliest Start of this year's finished jobs (no further
@@ -380,6 +381,36 @@ def test_a_calendar_outage_keeps_the_foremen_figures_last_good_read(client, worl
     world[0].fail = False
     pc.cache_clear()
     assert jobs(get(client))["job:26.050"]["actual_hours"] == 80
+
+
+def test_a_job_whose_deadline_is_past_the_longer_reads_last_day_is_never_shown_on_part_of_its_hours(
+        client, world, monkeypatch):
+    """The Rink runs October 26 to November 20. Wednesday's longer read reads through November 17;
+    from then on it fails (here, past the call cap). On Monday December 7 the Rink is finished and
+    off Plan vs Actual, and its November 19 hours were never read: it is left out as hours not
+    read, never shown 70 hours under on its October hours alone."""
+    world[0].events += [bar("rk", "26.617, Example Rink (2) (Sam)", "2026-10-26", "2026-11-20"),
+                        bar("rp", "26.618, Example Rampart (2) (Lee)", "2026-11-30",
+                            "2026-12-11")]
+    world[1].projects += [project("r-77", "26.617", "Example Rink"),
+                          project("r-78", "26.618", "Example Rampart")]
+    world[1].cards.append(card("r-77", "2026-10-27", "w-9", 30))
+    world[2].rows += [estimate("d-77", "Example Rink", "26.617", 100),
+                      estimate("d-78", "Example Rampart", "26.618", 100)]
+    refresh(client)
+    world[1].cards += [card("r-77", "2026-11-19", "w-9", 30), card("r-78", "2026-12-01", "w-9", 8)]
+    monkeypatch.setattr(raken_actuals, "CALL_CAP", 5)
+    monkeypatch.setattr(pc, "today_central", lambda: dt.date(2026, 12, 7))
+    pc.cache_clear()
+    later(monkeypatch, 19 * 24 * 60)
+    body = refresh(client)
+    assert body["raken"]["message"] is None, "Plan vs Actual's own read went through"
+    assert "job:26.617" not in by_key(body), "the Rink is off Plan vs Actual"
+    assert body["foremen"]["raken"]["through"] == "2026-11-17"
+    assert body["foremen"]["raken"]["stale"] is True
+    assert "job:26.617" not in jobs(body)
+    assert left_out(body)["job:26.617"] == ("hours_not_read", "2026-11-20")
+    assert jobs(body)["job:26.050"]["actual_hours"] == 80, "a job the longer read covers still shows"
 
 
 def test_a_later_good_read_brings_the_foremen_figures_up_to_date(client, world, monkeypatch):

@@ -17,8 +17,10 @@ today is after it. In order, a candidate is:
   * left out, REASON_NO_BUDGET, with no found or confirmed Budget: a suggestion, no estimate, or
     an estimate with no man-hours; REASON_BUDGET_BEING_READ when the estimates could not be read
     or Dropbox is still being looked in (decision 7: its own line, never "no Budget");
-  * left out, REASON_HOURS_NOT_READ, when the Raken reads kept do not reach back to its Start, so
-    it is never shown on part of its hours;
+  * left out, REASON_HOURS_NOT_READ, when the Raken reads kept do not cover it from its Start
+    through its Deadline, so it is never shown on part of its hours. A sixth reason beside the
+    five the ticket names (the GLOSSARY's Foremen entry lists it): the longer Raken read has not
+    reached the job yet, or has been failing for longer than Plan vs Actual keeps a job;
   * neither shown nor counted when its Actual hours are equal to or above its Budget;
   * left out, REASON_NO_FOREMAN, when none of its bars names a Foreman (decision 2);
   * otherwise shown, with its Budget, Actual hours, Hours under (Budget - Actual hours) and % under

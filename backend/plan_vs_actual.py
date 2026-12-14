@@ -908,10 +908,10 @@ def _refresh_locked(wait_for_dropbox: bool = False, full_read: bool = False) -> 
         _REFRESH_LOCK.release()
     if wait_for_dropbox:
         # settle() runs the budgets once to ask Dropbox for what they need, then waits; _response
-        # runs them again on what was read. Once a day, against Dropbox's minutes of reading.
+        # runs them again on what was read. Once a day, against Dropbox's minutes of reading. The
+        # rows' reads only: the Foremen jobs' (#951) are asked for by _response, after the wait.
         try:
-            extra = _foremen_side(list(meta.get("foremen_jobs") or []), projects, today)[1]
-            pva_budget.settle(projects, meta.get("numbers") or (), DROPBOX_WAIT_S, extra)
+            pva_budget.settle(projects, meta.get("numbers") or (), DROPBOX_WAIT_S)
         except Exception as exc:  # noqa: BLE001 - the run goes on with what is known
             log.warning("plan vs actual: Dropbox not waited for (%s)", type(exc).__name__)
     body = _response(connected, today, projects, hours=hours, **meta)

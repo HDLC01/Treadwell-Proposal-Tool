@@ -1087,10 +1087,14 @@ def dropbox_wants(jobs: List[Dict[str, Any]], links: Dict[str, Any],
 
 
 def settle(rows: List[Dict[str, Any]], numbers: Iterable[Any] = (),
-           timeout: float = 120.0, extra: Iterable[Dict[str, Any]] = ()) -> bool:
-    """For the daily run (#903): set every row's budget (apply, with the Foremen figures' `extra`
-    jobs, #951), then wait, at most `timeout` seconds, for the Dropbox reads that asked for, so the
-    snapshot kept after it holds what Dropbox gives rather than "No estimate found". Never for a
-    page: a GET never waits for Dropbox. True when Dropbox has nothing left to read."""
-    apply(rows, numbers, extra)
+           timeout: float = 120.0) -> bool:
+    """For the daily run (#903): set every row's budget (apply), then wait, at most `timeout`
+    seconds, for the Dropbox reads that asked for, so the snapshot kept after it holds what Dropbox
+    gives rather than "No estimate found". Never for a page: a GET never waits for Dropbox. True
+    when Dropbox has nothing left to read.
+
+    The rows alone: the Foremen figures' extra jobs (#951, apply's `extra`) are asked of Dropbox
+    after the wait, by the response built after it, so a year of finished jobs never stands in
+    the way of Plan vs Actual's own reads within the wait (DROPBOX_WAIT_S was sized for the rows)."""
+    apply(rows, numbers)
     return pva_dropbox.wait_idle(timeout)

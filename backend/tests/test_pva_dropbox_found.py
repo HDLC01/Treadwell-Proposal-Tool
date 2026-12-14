@@ -414,3 +414,46 @@ def test_the_daily_runs_wait_for_dropbox_is_bounded(
     assert [r["figures"]["budget"] for r in rows(snaps)] == [
         {"state": "none", "how": None, "budgeted_hours": None, "reason": "no_estimate",
          "looking": True}]
+
+
+def test_the_daily_runs_wait_for_dropbox_is_for_plan_vs_actuals_rows_not_the_foremen_jobs(
+        client, google, fake, dbx, snaps, monkeypatch):  # noqa: F811
+    """#951: the Foremen figures add this year's finished jobs to what Dropbox is asked for. The
+    Plaza (finished in March, on Foremen only) has a Dropbox folder that takes past the run's
+    wait to read, and is read first. The day's snapshot still holds the Clinic's budget from
+    Dropbox; the Plaza's is read after the run, and shows on Foremen on the next page load."""
+    import threading
+    from test_plan_vs_actual import mob
+    from test_raken_actuals import card, project
+    google.events = [JOB, mob("pl", "26.050, Northgate Plaza (3) (Sam)", "2026-03-02",
+                              "2026-03-06", EPOXY)]
+    linked(fake)
+    fake.projects.append(project("r-50", "26.050", "Northgate Plaza"))
+    fake.cards.append(card("r-50", "2026-03-03", "w-1", 40))
+    dbx.file(CLINIC + "/Numbers/$ estimate sheet - Example Clinic.xlsx",
+             book({"Epoxy": sheet(412)}), day(6, 20))
+    plaza = KYLE + "/26.02.20 Northgate Plaza"
+    dbx.file(plaza + "/$ estimate sheet - Northgate Plaza.xlsx", book({"Epoxy": sheet(100)}),
+             day(2, 20))
+    # The Plaza's folder is the first Dropbox is asked to read, and its listing hangs.
+    made_id = dbx._id
+    dbx._id = lambda path: ("id:0" if "northgate plaza" in path.lower() else "id:9") + made_id(path)
+    released = threading.Event()
+    listing = dbx.files_list_folder
+
+    def slow(path, recursive=False, **kw):
+        if "northgate plaza" in path.lower():
+            released.wait(10)
+        return listing(path, recursive=recursive, **kw)
+    dbx.files_list_folder = slow
+    monkeypatch.setattr(plan_vs_actual, "DROPBOX_WAIT_S", 1.0)
+    raken_clock(monkeypatch, at(2026, 11, 18, 14, 0))
+    try:
+        worker._tick(at(2026, 11, 18, 14, 0))
+        assert [r["figures"]["budget"] for r in rows(snaps)] == [
+            {"state": "found", "how": "name", "budgeted_hours": 412, "reason": None}]
+    finally:
+        released.set()
+    assert pva_dropbox.wait_idle(10)
+    plaza_job = {j["key"]: j for j in get(client)["foremen"]["jobs"]}["job:26.050"]
+    assert (plaza_job["budget_hours"], plaza_job["actual_hours"]) == (100, 40)

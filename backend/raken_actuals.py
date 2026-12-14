@@ -1280,10 +1280,12 @@ def foremen_side(rows: List[Dict[str, Any]], today: _dt.date,
     read_from, through, stale), "jobs": {row key: side}}. A row (one of
     pva_foremen.candidates()) links by the one link rule. Its Actual hours are every hour read on
     its Raken projects through the read's last day, as Plan vs Actual's are, from Plan vs Actual's
-    own read when that reaches back to the row's Start (always, for the rows Plan vs Actual lists,
-    `listed`: a job reads the same on both, decision 12 on #946), else from the Foremen read
-    (_read_foremen_and_keep). A row whose Start neither reaches is FOREMEN_HOURS_NOT_READ: never
-    shown on part of its hours.
+    own read when that covers the row from its Start through its Deadline (always, for the rows
+    Plan vs Actual lists, `listed`: a job reads the same on both, decision 12 on #946), else from
+    the Foremen read (_read_foremen_and_keep) when that covers it. A row neither covers, its Start
+    before the read's first day or its Deadline after the read's last (a read failing for more than
+    the 14 days Plan vs Actual keeps a job), is FOREMEN_HOURS_NOT_READ: never shown on part of its
+    hours.
 
     The block's "as of" is the older of the reads used; a failure of either is its message and
     makes it stale, while the last good read of each is used."""
@@ -1333,9 +1335,10 @@ def foremen_side(rows: List[Dict[str, Any]], today: _dt.date,
                               if number else REASON_NO_JOB_NUMBER}
             continue
         start = max(_day_of(r.get("start")) or floor, floor)
-        if r["key"] in listed or start >= lo:
+        end = _day_of(r.get("deadline")) or yesterday
+        if r["key"] in listed or (start >= lo and end <= hi):
             read, a, b = result, lo, hi
-        elif l_lo is not None and l_hi is not None and start >= l_lo:
+        elif l_lo is not None and l_hi is not None and start >= l_lo and end <= l_hi:
             read, a, b = longer, l_lo, l_hi
             if len(used) == 1:
                 used.append((longer, l_lo, l_hi))
