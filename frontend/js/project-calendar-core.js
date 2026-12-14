@@ -572,6 +572,10 @@
     return pairBar(p.planned_hours, r.actual_hours);
   }
 
+  /** The one wording for a budget still being read from Dropbox (#903, #954): the list's row, the
+   *  job's detail and the Excel download (plan_vs_actual_xlsx.budget_note) all say it. */
+  var BUDGET_READING = "Reading budget from Dropbox\u2026";
+
   /** A row's own budget (#877), or {} when it has none. */
   function budgetOf(p) {
     return p && p.budget && typeof p.budget === "object" ? p.budget : {};
@@ -586,10 +590,47 @@
     if (b.state === EST.suggested) return "Estimate to confirm";
     if (b.state === EST.none) {
       // Dropbox is still being read for the job (#903): never "No estimate found" meanwhile.
-      if (b.looking) return "Looking in Dropbox\u2026";
+      if (b.looking) return BUDGET_READING;
       return b.reason === EST_REASON.no_man_hours ? "Estimate has no man-hours" : "No estimate found";
     }
     return "Budget not read";
+  }
+
+  /** Whether a job's budget is still being read from Dropbox (#903): after a restart the server
+   *  answers at once with no estimate found and `looking`, while it reads Dropbox in the
+   *  background (#954). */
+  function budgetReading(p) {
+    var b = budgetOf(p);
+    return b.state === EST.none && b.looking === true;
+  }
+
+  /** The words the list writes where a job's budget bar would be while its budget is still being
+   *  read (#954), never "No Budget"; "" for any other job. */
+  function budgetReadingText(p) {
+    return budgetReading(p) ? BUDGET_READING : "";
+  }
+
+  /** True while any job's budget is still being read from Dropbox (#954): the page asks the
+   *  server again (the same GET a page load makes, never Raken), less often each time, until none
+   *  is or it has asked READING_POLL_MS.length times. */
+  function budgetsReading(data) {
+    return readingKeys(data) !== "";
+  }
+
+  /** The jobs whose budget is still being read from Dropbox (#954), as one string ("" for none):
+   *  when it changes, a job started or finished being read, and the page's asking starts over. */
+  function readingKeys(data) {
+    var rows = data && Array.isArray(data.projects) ? data.projects : [];
+    return rows.filter(function (p) { return !!p && typeof p === "object" && budgetReading(p); })
+      .map(function (p) { return String(p.key || ""); }).sort().join("\n");
+  }
+
+  /** The linked jobs whose budget is still being read (#954): the Budget tile's jobs. */
+  function linkedReading(data) {
+    var rows = data && Array.isArray(data.projects) ? data.projects : [];
+    return rows.filter(function (p) {
+      return !!p && typeof p === "object" && rakenOf(p).state === RAKEN.linked && budgetReading(p);
+    }).length;
   }
 
   /** The Budget pair: Projected total hours against the Budget, with Over/under and the
@@ -723,7 +764,7 @@
     }
     if (b.state === EST.none) {
       if (b.looking) {
-        return { from: "Still reading Dropbox for this job's estimate.",
+        return { from: "Reading budget from Dropbox.",
           tells: "No Budget until it is read." };
       }
       return { from: b.reason === EST_REASON.no_man_hours ? "Estimate has no man-hours."
@@ -937,15 +978,33 @@
   }
 
   /** The line under the count tiles: why they are not known, or why they add up to fewer jobs
-   *  than the list holds (a job whose budget could not be read is in no count). "" otherwise. */
+   *  than the list holds (a job whose budget could not be read, or is still being read from
+   *  Dropbox (#954), is in no count). "" otherwise. */
   function countsNote(data) {
     var s = summaryOf(data);
     if (!s) return "";
     if (!countsKnown(s)) return "Raken has not been read, so the counts are not known.";
     var n = jobCount(s.unflagged);
     if (!n) return "";
-    return n === 1 ? "1 job is in no count: its budget could not be read."
-      : jobsText(n) + " are in no count: their budgets could not be read.";
+    // Of the jobs in no count, those whose budget is still being read: the server flags none of
+    // them, so they are the ones carrying none of the four counts' flags.
+    var rows = data && Array.isArray(data.projects) ? data.projects : [];
+    var reading = Math.min(n, rows.filter(function (p) {
+      if (!p || typeof p !== "object" || !budgetReading(p)) return false;
+      var flags = Array.isArray(p.statuses) ? p.statuses : [];
+      return !flags.some(function (f) { return SUMMARY_COUNTS.indexOf(f) >= 0; });
+    }).length);
+    var rest = n - reading;
+    if (!reading) {
+      return n === 1 ? "1 job is in no count: its budget could not be read."
+        : jobsText(n) + " are in no count: their budgets could not be read.";
+    }
+    if (!rest) {
+      return n === 1 ? "1 job is in no count: its budget is still being read from Dropbox."
+        : jobsText(n) + " are in no count: their budgets are still being read from Dropbox.";
+    }
+    return jobsText(n) + " are in no count: " + reading + (reading === 1 ? " budget is" : " budgets are")
+      + " still being read from Dropbox and " + rest + " could not be read.";
   }
 
   /** The status filter after a count is pressed: that count, or none when it was already the one
@@ -1235,10 +1294,15 @@
     var out = { budgeted: numLabel(b.budgeted_hours), projected: numLabel(b.projected_total_hours),
       over_under: overUnderLabel(b.over_under),
       over: typeof b.over_under === "number" && b.over_under < 0, note: "" };
+    // Linked jobs whose budget is still being read from Dropbox (#954): never "No linked job has
+    // a Budget." meanwhile.
+    var reading = s.raken_read === false ? 0 : linkedReading(data);
+    var readingWords = reading + " still being read from Dropbox…";
     if (s.raken_read === false) out.note = "Raken has not been read.";
+    else if (!jobs && reading) out.note = "Still reading the budgets from Dropbox…";
     else if (!jobs) out.note = "No linked job has a Budget.";
     else out.note = jobs + " of " + jobsText(linked, "linked") + (jobs === 1 ? " has" : " have")
-      + " a Budget";
+      + " a Budget" + (reading ? ". " + readingWords : "");
     return out;
   }
 
@@ -2057,7 +2121,8 @@
     decLabel: decLabel, rakenCells: rakenCells, BUDGET: BUDGET, overUnderLabel: overUnderLabel,
     pairBar: pairBar, hoursBar: hoursBar, budgetCells: budgetCells, budgetBar: budgetBar,
     additionalCell: additionalCell,
-    budgetSource: budgetSource,
+    budgetSource: budgetSource, budgetReadingText: budgetReadingText,
+    budgetsReading: budgetsReading, readingKeys: readingKeys,
     EST: EST, EST_HOW: EST_HOW, EST_REASON: EST_REASON, budgetNote: budgetNote,
     estimateBox: estimateBox, estimateLine: estimateLine, manHoursLabel: manHoursLabel,
     dropboxFileLabel: dropboxFileLabel, jobNote: jobNote,

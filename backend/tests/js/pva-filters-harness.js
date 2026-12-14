@@ -46,6 +46,11 @@ const PROJECTS = Array.from({ length: 60 }, (_, k) => {
 // A Foreman whose name is markup, for the escaping check: job 32 has none otherwise.
 const ODD_FOREMAN = "<b>O'Neil & \"Co\"</b>";
 if (SCENARIO === "escape") PROJECTS[31].foreman = ODD_FOREMAN;
+// A job whose budget the server says is still being read from Dropbox (#954). A folder whose read
+// keeps failing comes back like this on every GET, for as long as the fault lasts.
+const readingBudget = (p) => ({ state: "none", how: null, budgeted_hours: null, estimates: [],
+  suggestion: null, reason: "no_estimate", looking: true, key: p.key });
+if (SCENARIO === "reading") PROJECTS[0].budget = readingBudget(PROJECTS[0]);
 const COUNTS_KNOWN = SCENARIO !== "unknown-counts";
 const DATA = {
   ok: true, connected: true, stale: false, today: "2026-11-18", so_far_through: "2026-11-17",
@@ -144,12 +149,13 @@ const history = {
   },
 };
 const tablist = el("tablist");
+const docListeners = {};               // the page's listeners on document, by event type
 const document = {
   hidden: false,
   getElementById: el,
   querySelector: (sel) => (sel === '[role="tablist"]' ? tablist : null),
   querySelectorAll: () => [],
-  addEventListener() {},
+  addEventListener(type, fn) { (docListeners[type] = docListeners[type] || []).push(fn); },
   createElement: (tag) => ({ tag, className: "", textContent: "", children: [],
     appendChild(c) { this.children.push(c); return c; }, addEventListener() {}, click() {},
     setAttribute(k, v) { this["attr:" + k] = String(v); }, removeAttribute(k) { delete this["attr:" + k]; },
@@ -158,9 +164,11 @@ const document = {
 };
 const window = { TWProjCal: P, addEventListener() {} };
 const TW = { resolveApiBase: () => "", authHeaders: () => ({}) };
+let DOWN = false;                       // the server cannot be reached ("reading" scenario)
 async function fetch(url, init) {
   fetched.push(url);
   calls.push([(init && init.method) || "GET", url, init && init.body ? JSON.parse(init.body) : null]);
+  if (DOWN) throw new TypeError("Failed to fetch");
   if (url === "/api/project-analytics") {
     return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(DATA)) };
   }
@@ -169,11 +177,20 @@ async function fetch(url, init) {
 }
 const URL_ = { createObjectURL: () => "blob:x", revokeObjectURL() {} };
 
+// The page's timers are kept, never run on their own: a scenario runs the one it means to, so it
+// sees every wait the page asks for. The 5-minute poll is setInterval's.
+const timers = new Map();              // id -> {fn, ms}, the setTimeouts still pending
+let timerSeq = 0;
+const intervals = [];
+const setTimeout_ = (fn, ms) => { timers.set(++timerSeq, { fn, ms }); return timerSeq; };
+const clearTimeout_ = (id) => { timers.delete(id); };
+const setInterval_ = (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; };
+
 // The page itself, unchanged.
 const src = fs.readFileSync(path.join(ROOT, "js", "plan-vs-actual.js"), "utf8");
 new Function("window", "document", "location", "history", "TW", "fetch", "setInterval",
   "setTimeout", "clearTimeout", "URL", "Blob", src)(
-  window, document, location, history, TW, fetch, () => 0, () => 0, () => {},
+  window, document, location, history, TW, fetch, setInterval_, setTimeout_, clearTimeout_,
   Object.assign(function () {}, URL_), Blob);
 
 // Connect Raken, loaded after the page as project-calendar.html loads it, signed in as an admin.
@@ -296,6 +313,54 @@ const pick = (s, keys) => Object.fromEntries(keys.map((k) => [k, s[k]]));
   } else if (SCENARIO === "raken") {
     out = Object.assign(pick(snap(), ["url", "rows", "values"]), {
       posts: calls.filter((c) => c[0] === "POST") });
+  } else if (SCENARIO === "reading") {
+    // Job 26.701's budget is still being read from Dropbox, and its folder's read keeps failing,
+    // so every GET says so again (#954). Each step runs the page's next pending wait, if any.
+    const gets = () => fetched.filter((u) => u === "/api/project-analytics").length;
+    const pending = () => [...timers.values()].map((t) => t.ms);
+    const runNext = async () => {
+      const [id, t] = [...timers.entries()][0];
+      timers.delete(id);
+      t.fn();
+      await settle();
+    };
+    const untilQuiet = async () => {   // run the waits until the page sets none: what they were
+      const waits = [];
+      while (timers.size && waits.length < 30) { waits.push(pending()[0]); await runNext(); }
+      return waits;
+    };
+    const every5min = async () => { intervals.forEach((i) => i.fn()); await settle(); };
+    const showing = /Reading budget from Dropbox…/.test(el("pva-body").innerHTML);
+    let g = 0;                         // the page's first GET is the opening's
+    const steps = {};
+    const step = (name, extra) => {
+      steps[name] = Object.assign({ asks: gets() - g, pending: pending() }, extra || {});
+      g = gets();
+    };
+    step("opened", { showing });
+    step("kept_failing", { waits: await untilQuiet() });
+    await every5min();
+    step("five_minute_poll");
+    PROJECTS[1].budget = readingBudget(PROJECTS[1]);   // another job starts being read
+    await every5min();
+    step("another_job");
+    document.hidden = true;            // the tab goes to the background
+    await runNext();
+    step("hidden");
+    await every5min();
+    step("hidden_five_minute_poll");
+    document.hidden = false;           // and comes back
+    (docListeners.visibilitychange || []).forEach((fn) => fn());
+    await settle();
+    step("shown");
+    DOWN = true;                       // the server cannot be reached
+    step("server_down", { waits: await untilQuiet() });
+    DOWN = false;
+    delete PROJECTS[0].budget;         // both budgets are read
+    delete PROJECTS[1].budget;
+    await every5min();
+    step("read", { showing: /Reading budget from Dropbox…/.test(el("pva-body").innerHTML) });
+    out = steps;
   } else if (SCENARIO === "download") {
     fetched.length = 0;
     fire("pva-download", "click");

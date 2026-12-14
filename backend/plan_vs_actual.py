@@ -216,8 +216,9 @@ def summarise(projects: List[Dict[str, Any]], raken_block: Dict[str, Any],
     """The summary strip, from the rows as the response carries them (their Raken side set).
 
     COUNTS follow each row's own flags: a row Behind and Over budget counts under both, so the
-    counts can add up to more than `jobs`. A row whose Budget pair was not read carries no flag
-    (it could be Over budget) and so is counted under none; `unflagged` says how many rows that
+    counts can add up to more than `jobs`. A row whose Budget pair was not read, or whose budget
+    is still being read from Dropbox (#954), carries no flag (it could be Over budget) and so is
+    counted under none; `unflagged` says how many rows that
     is, so the strip can say why the counts fall short. With Raken not read (`raken_read` false)
     no row carries a flag, so the counts and `unflagged` are no figure (None), never zeros."""
     read = raken_block.get("state") == raken_actuals.STATE_CONNECTED

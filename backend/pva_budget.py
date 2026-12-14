@@ -78,8 +78,8 @@ THE RULES (find, pure; tests/test_pva_budget_rules.py):
      (_folders_ranked).
   6. Nothing found: STATE_NONE, REASON_NO_ESTIMATE, Budgeted hours no figure (never 0).
   WHILE DROPBOX IS READ (#903): a rule that needs a Dropbox folder not read yet answers "none" with
-  "looking" (the page says "Looking in Dropbox"), and rule 4's name match waits for rule 3's
-  folder, so a budget never changes from one estimate to another as Dropbox is read.
+  "looking" (the page says "Reading budget from Dropbox"), and rule 4's name match waits for rule
+  3's folder, so a budget never changes from one estimate to another as Dropbox is read.
   A TIE (#880): when rule 4 or 5 leaves a suggestion with another candidate within TIE_MARGIN of
   it, the budget also carries "tie": the best and every one within TIE_MARGIN of it, at most
   TIE_MAX, best first (each as the suggestion is, with the Central day it was last updated). Rule 5
@@ -322,8 +322,8 @@ def _result(key: str, state: str, how: Optional[str] = None,
     if tie:
         out["tie"] = tie
     if looking:
-        # Dropbox is still being read for this job (#903): the page says "Looking in Dropbox",
-        # never "No estimate found".
+        # Dropbox is still being read for this job (#903): the page says "Reading budget from
+        # Dropbox", never "No estimate found".
         out["looking"] = True
     return out
 
