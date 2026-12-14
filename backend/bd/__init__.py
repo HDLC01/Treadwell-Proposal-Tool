@@ -62,6 +62,11 @@ THE API (#806), on the proposal tool's app, every route under /api/bd/:
   call_summary_worker  its thread, started from main.py's startup hooks (which hand it the Claude CLI
              runner: BD never imports main.py) with BD_ENABLED and BD_CALL_SUMMARY_ENABLED on, never
              under pytest
+  find_email  Find email (#998): a press records a find run; the search's ask, the checks on every
+             result Claude brings back, and the found details kept (find_runs, found_details)
+  find_email_worker  its thread, started from main.py's startup hooks (which hand it the web-only
+             Claude runner) with BD_ENABLED and BD_FIND_EMAIL_ENABLED on, never under pytest; a
+             failed search is never retried on its own
 
 The pure rules have a JavaScript twin, frontend/bd/js/bd-core.js; tests/test_bd_core_js.py is
 the shared table both must answer.

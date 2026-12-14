@@ -254,6 +254,8 @@ def test_a_timeout_is_a_plain_failure_without_the_input(monkeypatch):
         main._bd_find_email_via_cli(CONTACT, PROMPT, "sonnet")
     assert "took too long" in str(err.value)
     assert "acmebuilders" not in str(err.value) and PROMPT not in str(err.value)
+    # BD's worker tells a person "it took too long" by this, without importing the runner (#998).
+    assert isinstance(err.value, TimeoutError)
 
 
 # ── the model comes from its own setting, Sonnet by default ────────────────────────────────────

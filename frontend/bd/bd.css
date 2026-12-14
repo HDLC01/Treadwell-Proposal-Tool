@@ -1561,6 +1561,30 @@
 .bd-app .cd-switch-word { font-size: 13px; }
 .bd-app .cd-edit-btn { margin-top: 14px; }
 
+/* Find email (#998): the button beside a missing email or phone, and the box of what the web search found */
+.bd-app .cd-find-btn { margin-top: 6px; }
+.bd-app .cd-find-btn .tw-ico, .bd-app .cd-find-busy .tw-ico { width: 16px; height: 16px; }
+.bd-app .cd-find-busy { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-weight: 500; color: var(--bd-ink-2); }
+.bd-app .cd-find { margin-top: 14px; padding: 12px; border: 1px solid var(--bd-line); border-radius: var(--bd-r); }
+.bd-app .cd-find-h { margin: 0; font-size: 14px; font-weight: 600; color: var(--bd-ink); }
+.bd-app .cd-find-warn { display: flex; align-items: flex-start; gap: 6px; margin: 8px 0 0; padding: 8px 10px; border-radius: var(--bd-r-sm);
+  background: var(--bd-warn-bg); color: var(--bd-warn); font-size: 13px; font-weight: 600; line-height: 1.4; }
+.bd-app .cd-find-warn .tw-ico { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+.bd-app .cd-find-status, .bd-app .cd-find-none, .bd-app .cd-find-failed { margin: 10px 0 0; font-size: 13px; line-height: 1.4; color: var(--bd-ink-2); }
+.bd-app .cd-find-failed { color: var(--bd-danger); }
+.bd-app .cd-find-list { margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.bd-app .cd-find-item { padding: 8px 0; min-width: 0; }
+.bd-app .cd-find-item + .cd-find-item { border-top: 1px solid var(--bd-line); }
+.bd-app .cd-find-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.bd-app .cd-find-val { font-size: 13px; font-weight: 600; color: var(--bd-ink); overflow-wrap: anywhere; min-width: 0; }
+.bd-app a.cd-find-val { color: var(--bd-link); }
+.bd-app .cd-find-mark { height: 22px; font-size: 12px; }
+.bd-app .cd-find-src { display: inline-block; margin-top: 4px; font-size: 12px; overflow-wrap: anywhere; }
+.bd-app .cd-find-why { margin: 4px 0 0; font-size: 12px; line-height: 1.4; color: var(--bd-ink-2); }
+.bd-app .cd-find-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: 10px; }
+.bd-app .cd-find-when { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--bd-ink-2); }
+.bd-app .cd-find-old { height: 22px; font-size: 12px; }
+
 /* Others at the company, Archive */
 .bd-app .cd-others { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
 .bd-app .cd-other { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 0; }
@@ -1590,7 +1614,8 @@
   .bd-app .cd-layout { margin-top: 14px; }
   .bd-app .cd-tl-links .btn-link, .bd-app .cd-tl-links a, .bd-app .cd-tl-act { min-height: var(--bd-hit); }
   .bd-app .cd-fold-sum { min-height: var(--bd-hit); margin: -12px 0; }
-  .bd-app .cd-fold:not([open]) .cd-kv, .bd-app .cd-fold:not([open]) .cd-edit-btn { display: none; }
+  .bd-app .cd-fold:not([open]) .cd-kv, .bd-app .cd-fold:not([open]) .cd-edit-btn,
+  .bd-app .cd-fold:not([open]) .cd-find { display: none; }
   .bd-app .cd-callbar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--bd-z-callbar);
     display: flex; align-items: center; gap: 8px; padding: 10px 16px; padding-bottom: calc(10px + env(safe-area-inset-bottom));

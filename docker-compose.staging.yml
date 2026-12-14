@@ -67,6 +67,10 @@ services:
       # on its own. QA it with "Run Friday batch now" on This Week (the same build). Prod's
       # compose file leaves it unset (off) until cut-over day turns it on in the prod env.
       - BD_WEEKLY_ENABLED=off
+      # Find email (#998, spec #947 decision 13), ON for staging only until Hanz has tried it on Test
+      # contacts. Staging's BD data holds RJ's real contacts: try it on fixture or Test contacts only.
+      # Prod's compose file leaves it unset (off).
+      - BD_FIND_EMAIL_ENABLED=on
     env_file:
       - .env.staging                    # cloud auth keys + Dropbox + Anthropic + SUPER_ADMIN_EMAIL
     volumes:
