@@ -381,7 +381,10 @@
           <p class="rv-note">The special permissions didn't load, so there is nothing to change here. Reload the page.</p></div>`;
       }
       const cat = store.grants_catalog, held = store.grants || {};
-      const cols = cat.map(g => `<th class="rv-h" title="${e(g.href||g.key)}">${e(g.label)}</th>`).join("");
+      // A tab column's tooltip is its path; a grant that is not a tab ("See full bank numbers", #981)
+      // has no path, so the server sends a hint in words instead.
+      const cols = cat.map(g => `<th class="rv-h" title="${e(g.href||g.hint||g.label)}">${e(g.label)}</th>`).join("");
+      const bank = cat.some(g => g.key === "bank_numbers");
       const rows = (users || []).filter(u => u && u.email).map(u => {
         const email = String(u.email).toLowerCase();
         const admin = u.role === "admin" || u.role === "super_admin";
@@ -396,7 +399,8 @@
           admin?' <span class="rv-lock">Admins have all of these</span>':""}<span class="rv-href">${e(email)}</span></td>${cells}</tr>`;
       }).join("") || `<tr><td colspan="${cat.length+1}" style="padding:24px">No users.</td></tr>`;
       return `<div class="panel" id="sp-panel" style="margin-top:18px;">${head}
-        <p class="rv-note" id="sp-note" style="margin:0;padding:8px 16px 0">Ticking a tab gives that person the tab and every admin-only edit in it, even if their role is unticked above.</p>
+        <p class="rv-note" id="sp-note" style="margin:0;padding:8px 16px 0">Ticking a tab gives that person the tab and every admin-only edit in it, even if their role is unticked above.${
+          bank ? " Ticking See full bank numbers lets them see a customer's full routing and account numbers; everyone else sees only the last four. Every look, and every refused one, is kept in History." : ""}</p>
         <div style="overflow-x:auto;max-width:100%"><table style="white-space:nowrap">
           <thead><tr><th>Person</th>${cols}</tr></thead><tbody>${rows}</tbody>
         </table></div>

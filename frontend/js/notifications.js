@@ -222,7 +222,8 @@
 
   /** May change the team roster and the per-step grid: an admin, or a member given the
    *  Notification Sending tab ("/notifications.html") on the Admin page's Special permissions card
-   *  (/api/me's `grants` are tab hrefs). The server's
+   *  (/api/me's `grants` are tab hrefs followed by abilities that are not hrefs, such as
+   *  "bank_numbers"). The server's
    *  _require_grant agrees. The per-project chips (toggle anyone, Reset to global) follow it too:
    *  the server's _may_set_others_notify opens that route to the same tab grant. */
   function rosterEditFor(me) {

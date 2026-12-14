@@ -1068,6 +1068,32 @@ def test_a_refused_reveal_shows_a_plain_message_and_keeps_the_mask(out):
         "the control did not return to its normal, pressable state after the failure")
 
 
+@needs_node
+def test_only_the_admin_and_see_full_bank_numbers_get_a_show_button(out):
+    """#981. Everyone sees the masked numbers; only the admin and a person given "See full bank
+    numbers" on the Special permissions card get the Show control. A grant of other tabs is not
+    enough."""
+    m = out["depositMasking"]
+    for who in ("memberNoGrant", "memberOtherGrants"):
+        assert "••••8901" in m[who] and "••••0187" in m[who], (
+            "%s lost the masked numbers too" % who)
+        assert 'class="dep-show"' not in m[who], "%s was offered Show without the permission" % who
+    assert 'class="dep-show"' in m["memberGranted"], "the granted person lost their Show control"
+    assert 'class="dep-show"' in m["superAdmin"]
+    assert 'class="dep-show"' in m["masked"], "the admin lost their Show control"
+
+
+@needs_node
+def test_a_reveal_the_server_refuses_says_why_and_keeps_the_mask(out):
+    """A grant taken away while the drawer stayed open: the button was drawn, the server says no.
+    The person reads the server's reason rather than "try again", which would never work."""
+    f = out["depositReveal"]["forbidden"]
+    assert f["errHidden"] is False
+    assert f["errText"] == "Only billing and the admin can see full bank numbers.", f["errText"]
+    assert f["acct"] in ("", f["masked"]), "a refused reveal painted something: %r" % f["acct"]
+    assert f["label"] == "Show"
+
+
 # ── the notification chips: presentation changed, behaviour did not ──────────
 @needs_node
 def test_the_chips_are_still_every_person_with_only_some_on(out):
