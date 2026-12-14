@@ -25,6 +25,7 @@ import pytest
 import main
 import pva_budget
 import supabase_client
+from _log_text import without_timestamps
 from test_plan_vs_actual import FakeDrafts
 from test_raken_actuals import (JOB, _clean, by_key, card, client, fake, get, google,  # noqa: F401
                                 project, refresh)
@@ -340,13 +341,14 @@ def test_the_picker_says_plainly_when_the_estimates_cannot_be_read(
 def test_no_name_job_number_or_figure_reaches_the_log(client, google, drafts, as_admin, caplog):
     caplog.set_level(logging.DEBUG)
     google.events = [JOB]
-    drafts.rows = [estimate("d-1", "Secret Made-up Clinic", "", 4321)]
+    drafts.rows = [estimate("d-secret-907", "Secret Made-up Clinic", "", 98765)]
     get(client)
-    client.post(LINK, json={"key": "job:26.501", "draft_id": "d-1"})
+    client.post(LINK, json={"key": "job:26.501", "draft_id": "d-secret-907"})
     drafts.fail_estimates = True
     get(client)
-    text = caplog.text
-    for secret in ("Secret Made-up Clinic", "26.501", "4321", "d-1"):
+    # Clock readings out: the audit line's "ts" once held "4321" (".432128") and failed CI.
+    text = without_timestamps(caplog.text)
+    for secret in ("Secret Made-up Clinic", "26.501", "98765", "d-secret-907"):
         assert secret not in text
 
 

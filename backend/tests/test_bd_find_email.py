@@ -22,6 +22,7 @@ import logging
 
 import pytest
 
+from _log_text import without_timestamps
 from bd import config as bd_config
 from bd import find_email, find_email_worker
 
@@ -292,7 +293,8 @@ def test_the_raw_reply_never_reaches_the_server_log(on, bd_as_user, caplog):
     tick(FakeClaude(GOOD))
     ok(bd_as_user(AVERY).post(url(RORY)))
     tick(FakeClaude({"results": "Rory's cell is 913-555-0142, gate code 4471"}))
-    text = "\n".join(r.getMessage() for r in caplog.records)
+    # Clock readings out: "4471" can sit in the audit line's ".447123".
+    text = without_timestamps("\n".join(r.getMessage() for r in caplog.records))
     for secret in ("marisa.cole", "Marisa", "linkedin", REASON, "4471", "913-555-0142", "Rory", "Cole"):
         assert secret.lower() not in text.lower(), secret
 
