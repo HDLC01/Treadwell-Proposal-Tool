@@ -58,16 +58,20 @@ def _settings() -> str:
 
 
 def _parse(out: str) -> Dict[str, Any]:
-    """The reply as JSON, with any ```json fence or prose before the object taken off."""
+    """The reply's JSON object. A ```json fence, prose before it and anything after it (web-search
+    replies often end with a source list) are taken off. Raises ValueError when there is no object, or
+    when the reply is a JSON list: a list is refused, never cut down to one of its items."""
     if out.startswith("```"):
         out = out.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
-    brace = out.find("{")
-    if brace > 0:
-        out = out[brace:]
-        end = out.rfind("}")
-        if end >= 0:
-            out = out[:end + 1]
-    return json.loads(out)
+    # A reply that IS a list starts with "[". Prose before an object may hold a "[" ("found [1]:"),
+    # so only the reply's own first character decides that it is a list.
+    start = 0 if out.startswith("[") else out.find("{")
+    if start < 0:
+        raise ValueError("no JSON object in the reply")
+    value, _end = json.JSONDecoder().raw_decode(out, start)
+    if not isinstance(value, dict):
+        raise ValueError("the reply is not a JSON object")
+    return value
 
 
 def run_web_only(user_input: str, system_prompt: str, *, model: str, timeout: int,

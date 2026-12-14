@@ -163,6 +163,38 @@ def test_the_reply_is_json(argv, monkeypatch):
         _Proc.stdout = json.dumps(REPLY)
 
 
+@pytest.mark.parametrize("stdout", [
+    # A web-search reply often ends with the pages it read.
+    json.dumps(REPLY) + "\n\nSources:\n- https://acmebuilders.com/team",
+    "Here is what I found:\n" + json.dumps(REPLY) + "\n\nSources: https://acmebuilders.com/{team}",
+    "```json\n" + json.dumps(REPLY) + "\n```\nI checked two pages.",
+    "I found one email [1]:\n" + json.dumps(REPLY) + "\n[1] https://acmebuilders.com/team",
+])
+def test_a_reply_with_a_source_list_after_the_json_still_counts(argv, stdout):
+    """A successful paid search must not be marked failed because Claude listed its sources after
+    the JSON, even when that list has a brace in it."""
+    _Proc.stdout = stdout
+    try:
+        assert main._bd_find_email_via_cli(CONTACT, PROMPT, "sonnet") == REPLY
+    finally:
+        _Proc.stdout = json.dumps(REPLY)
+
+
+@pytest.mark.parametrize("stdout", [
+    json.dumps(REPLY["results"]),
+    json.dumps(REPLY["results"] * 2),
+    "No luck finding anything.",
+])
+def test_a_reply_that_is_not_one_json_object_is_refused(argv, stdout):
+    """A list is not the object the prompt asks for. It is refused, never cut down to its first item."""
+    _Proc.stdout = stdout
+    try:
+        with pytest.raises(ValueError, match="not JSON"):
+            main._bd_find_email_via_cli(CONTACT, PROMPT, "sonnet")
+    finally:
+        _Proc.stdout = json.dumps(REPLY)
+
+
 def test_the_time_limit_is_long_enough_for_a_web_search(argv):
     _call(argv)
     assert argv["kwargs"]["timeout"] >= 120
