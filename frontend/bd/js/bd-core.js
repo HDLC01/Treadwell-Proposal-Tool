@@ -14,9 +14,10 @@
  *
  * The rules (BD's build plan, docs/bd/api-contract.md):
  *   touch      only a live call (answered / meeting_set), a meeting, or a hosted event
- *   pace       annual = sum of frequencies; each person's pace counts from their own start date (the
- *              stored date in today's year, else January 1, #941); goal = annual x days(start..Dec 31)
- *              / days_in_year; required = annual x days(start..today) / days_in_year
+ *   pace       annual = sum of frequencies; each person has their own start date (the stored date in
+ *              today's year, else January 1, #941); goal = annual x days(start..Dec 31) / days_in_year;
+ *              required = annual x days(start..today) / days_in_year; completed = every touch this
+ *              year (January 1 through today), whatever the start (Hanz, 2026-12-14)
  *   frequency  frequency_per_year, or 4 (bd) / 3 (maintenance) when it is missing, 0 or bad.
  *              A BD contact's frequency is DERIVED, never typed: its active cadence override (until
  *              date on or after today) else the global bd_cadence setting, as weekly 52 / monthly 12 /
@@ -261,11 +262,12 @@
     return year + "-01-01";
   }
 
-  /** The pace over `contacts` (every contact the owner owns, bd and maintenance), from the person's
-   *  start date (`startISO`, see paceStart; none is January 1). Only touches dated from that start up
-   *  to and including today are counted. The goal (target_total) is the whole yearly target (annual_target)
-   *  from January 1, else a whole number of touches: the share of the year from the start. required_to_date is
-   *  0 before the start and never above the goal. */
+  /** The pace over `contacts` (every contact the owner owns, bd and maintenance), with the person's
+   *  start date (`startISO`, see paceStart; none is January 1). Every touch dated January 1 of today's
+   *  year up to and including today is counted, whatever the start: the start never drops a touch
+   *  (Hanz, 2026-12-14). The goal (target_total) is the whole yearly target (annual_target) from
+   *  January 1, else a whole number of touches: the share of the year from the start. required_to_date
+   *  is 0 before the start and never above the goal. */
   function pace(contacts, interactions, todayISO, startISO) {
     var year = +String(todayISO).slice(0, 4);
     var begin = paceStart(startISO, todayISO);
@@ -279,7 +281,7 @@
     (interactions || []).forEach(function (i) {
       if (!isTouch(i) || !ids[i.contact_id]) return;
       var d = bizDateOf(i.occurred_at);
-      if (d && d >= begin && d <= todayISO) completed += 1;
+      if (d && d >= year + "-01-01" && d <= todayISO) completed += 1;    // the year's touches, any start
     });
     var daysLeft = dayNum(year + "-12-31") - dayNum(begin) + 1;                       // start..Dec 31
     var daysSoFar = begin <= todayISO ? dayNum(todayISO) - dayNum(begin) + 1 : 0;     // start..today

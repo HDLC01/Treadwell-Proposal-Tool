@@ -90,7 +90,7 @@
       "unknown calls, imports and duplicates; a manager can view any salesperson's week.",
     "role": "Changes save right away. Taking someone off Salesperson stops their weekly list.",
     "col-pace": "The day this person's yearly pace starts counting. Their goal for the year becomes their share of the " +
-      "year from that day, and only touches from that day count. Empty means January 1. A date from an earlier " +
+      "year from that day; every touch this year still counts. Empty means January 1. A date from an earlier " +
       "year counts as January 1 again, so every New Year starts the full year.",
     "pace-start": "Changes save right away. Clear it to count from January 1.",
     "col-signin": "Turn off to block someone from the BD CRM without deleting anything they added.",

@@ -458,7 +458,8 @@ def test_a_company_is_one_row_and_the_10_counts_companies(tmp_path):
 
 def test_the_pace_card_counts_from_the_persons_start_date(tmp_path):
     """#941: 1,492 a year from Dec 7: the card says "3% of the way to 102", "Today's pace: 16" and
-    "3 of 102 since Dec 7 . 3 weeks left" (it still says "this year" for a January 1 start)."""
+    "3 of 102 this year . 3 weeks left": the count is every touch this year (Hanz, 2026-12-14), so the
+    caption says "this year" whatever the start, never "since Dec 7"."""
     def card(pace, today="2026-12-10"):
         week = empty_week()
         week["body"]["week"]["pace"] = pace
@@ -471,8 +472,8 @@ def test_the_pace_card_counts_from_the_persons_start_date(tmp_path):
     text = card(dict(base, start="2026-12-07"))
     assert "3% of the way to 102" in text, text
     assert "Today's pace: 16" in text, text
-    assert "3 of 102 since Dec 7 · 3 weeks left" in text, text
-    assert "this year" not in text
+    assert "3 of 102 this year · 3 weeks left" in text, text
+    assert "since" not in text
     whole = dict(base, start="2026-01-01", target_total=1492, required_to_date=1406.2, completed=5, pct=0, delta=-1401)
     text = card(whole)
     assert "of the way to 1,492" in text and "5 of 1492 this year · 3 weeks left" in text, text

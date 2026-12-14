@@ -130,13 +130,22 @@ def test_pace_words_ahead_on_and_the_half_up_rule():
     assert empty["pct"] == 0 and empty["state"] == "on"
 
 
-def test_pace_words_from_a_start_date_say_since_it_and_use_the_goal_from_it():
-    # #941: 1,492 a year, counts from Dec 7; on Dec 10 the goal is 102 and 16.4 is due.
+def test_pace_words_from_a_start_date_use_the_goal_from_it_and_say_this_year():
+    # #941: 1,492 a year, counts from Dec 7; on Dec 10 the goal is 102 and 16.4 is due. The count is every
+    # touch this year (Hanz, 2026-12-14), so the caption says "this year", never "since Dec 7".
     p = one("paceWords", {"completed": 3, "required_to_date": 16.4, "target_total": 102, "annual_target": 1492,
                           "start": "2026-12-07"}, "2026-12-10")
     assert (p["pct"], p["target"], p["done"], p["dueToday"], p["delta"], p["state"]) == (3, 102, 3, 16, -13, "behind")
-    assert p["caption"] == "3 of 102 since Dec 7 · 3 weeks left"
+    assert p["caption"] == "3 of 102 this year · 3 weeks left"
     assert p["sentence"] == "13 behind. About 5 extra calls a week catches up."
+
+
+def test_pace_words_for_rj_who_keeps_the_touches_from_before_his_start():
+    # RJ on prod, read Mon Dec 14, 2026: start Dec 7, 71 touches before it and 7 after: 78 of 102, 45 ahead.
+    p = one("paceWords", {"completed": 78, "required_to_date": 32.7, "target_total": 102, "annual_target": 1492,
+                          "start": "2026-12-07"}, "2026-12-14")
+    assert (p["pct"], p["done"], p["dueToday"], p["delta"], p["state"], p["short"]) == (76, 78, 33, 45, "ahead", "45 ahead")
+    assert p["caption"] == "78 of 102 this year · 2 weeks left"
 
 
 def test_pace_words_say_this_year_when_the_start_is_january_first_or_missing():
@@ -150,7 +159,10 @@ def test_pace_words_for_a_start_in_the_future_and_in_the_new_year():
     soon = one("paceWords", {"completed": 0, "required_to_date": 0, "target_total": 49, "annual_target": 1492,
                              "start": "2026-12-20"}, "2026-12-10")
     assert soon["state"] == "on" and soon["short"] == "On pace" and soon["dueToday"] == 0
-    assert soon["caption"] == "0 of 49 since Dec 20 · 3 weeks left"
+    assert soon["caption"] == "0 of 49 this year · 3 weeks left"
+    early = one("paceWords", {"completed": 5, "required_to_date": 0, "target_total": 49, "annual_target": 1492,
+                              "start": "2026-12-20"}, "2026-12-10")      # the year's touches still count
+    assert (early["state"], early["short"], early["caption"]) == ("ahead", "5 ahead", "5 of 49 this year · 3 weeks left")
     jan = one("paceWords", {"completed": 2, "required_to_date": 4.1, "target_total": 1492, "annual_target": 1492,
                             "start": "2027-01-01"}, "2027-01-01")
     assert jan["caption"] == "2 of 1492 this year · 52 weeks left"

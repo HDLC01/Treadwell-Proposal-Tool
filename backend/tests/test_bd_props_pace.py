@@ -138,7 +138,7 @@ def start_texts(day):
 
 
 @given(targets, completed_counts, any_date, st.data())
-def test_a_start_shapes_the_goal_the_due_figure_and_the_count(target, completed, day, data):
+def test_a_start_shapes_the_goal_and_the_due_figure_never_the_count(target, completed, day, data):
     start = data.draw(start_texts(day))
     got = pace.pace_from_totals(target, completed, day, start)
     begin = pace.effective_start(start, day)
@@ -152,10 +152,9 @@ def test_a_start_shapes_the_goal_the_due_figure_and_the_count(target, completed,
         assert got["target_total"] == pace.js_round(Fraction(target) * days_left / diy)   # whole touches
     assert 0 <= got["target_total"] <= Fraction(target)
     assert 0 <= exact(got["required_to_date"]) <= Fraction(got["target_total"])         # never past the goal
+    assert got["completed"] == completed                          # the year's touches, whatever the start
     if begin > day:
-        assert (got["required_to_date"], got["completed"], got["delta"], got["pct"]) == (0.0, 0, 0, 0)
-    else:
-        assert got["completed"] == completed
+        assert got["required_to_date"] == 0.0 and got["delta"] == completed   # nothing due yet
     assert got["delta"] == pace.js_round(got["completed"] - exact(got["required_to_date"]))
     if got["target_total"] > 0:
         assert got["pct"] == pace.js_round(Fraction(100 * got["completed"]) / Fraction(got["target_total"]))
