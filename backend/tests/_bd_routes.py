@@ -156,6 +156,9 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/contacts/{id}/gmail-draft/preview"): _open("salesperson"),
     ("POST", "/api/bd/contacts/{id}/gmail-draft"): _open("salesperson"),
     ("POST", "/api/bd/contacts/{id}/gmail-compose"): _open("salesperson"),
+    # Find email (#998): the edit-contact rule to start; a BD manager reads the results (decision 10)
+    ("POST", "/api/bd/contacts/{id}/find-email"): _open("salesperson", "assistant"),
+    ("GET", "/api/bd/contacts/{id}/find-email"): ANY,
     # A suggested next step, decided by a person: Use it and Dismiss (#848)
     ("POST", "/api/bd/recommendations/{id}/confirm"): _open("salesperson"),
     ("POST", "/api/bd/recommendations/{id}/dismiss"): _open("salesperson"),
