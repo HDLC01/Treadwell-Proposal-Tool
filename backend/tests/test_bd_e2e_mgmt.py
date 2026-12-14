@@ -234,6 +234,9 @@ def test_a_salespersons_pace_date_is_set_and_cleared_in_the_people_table(page_as
     expect(toasts(pg)).to_contain_text("Blair Fenn's pace counts from January 1.")
     assert user(pg, 2)["pace_start"] is None
     expect(pg.locator("#ad-pace-2")).to_have_value("")
+    pg.fill("#ad-pace-2", "2025-12-07")                                # saved, but a past year's date is January 1
+    expect(toasts(pg)).to_contain_text("a date from another year counts as January 1")
+    assert user(pg, 2)["pace_start"] == "2025-12-07"
 
 
 def test_adding_a_person(page_as, expect):

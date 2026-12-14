@@ -76,6 +76,22 @@ def test_a_bad_date_is_refused_before_any_database_is_touched(bad, capsys):
     assert "refusing: --date" in capsys.readouterr().err
 
 
+def test_a_date_outside_this_years_is_warned_about_not_silently_taken(monkeypatch, capsys):
+    """A date from another year is saved but the pace treats it as January 1: say so before touching anything."""
+    from bd import bizdate
+
+    this_year = bizdate.today_central().year
+    assert step.year_warning(dt.date(this_year, 12, 7)) is None
+    msg = step.year_warning(dt.date(this_year - 1, 12, 7))
+    assert msg and "January 1" in msg and str(this_year) in msg
+    from bd import config
+
+    monkeypatch.setattr(config, "BD_DATABASE_URL", "")             # stop at "no database": nothing is touched
+    assert step.main(["--date", "%d-12-07" % (this_year - 1)]) == 2
+    err = capsys.readouterr().err
+    assert "warning:" in err and "no database" in err
+
+
 def test_no_database_is_refused(monkeypatch, capsys):
     from bd import config
 

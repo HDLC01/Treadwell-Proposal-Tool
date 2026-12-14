@@ -735,7 +735,7 @@ Will's metric list, for a date range and optionally one owner.
 | `live_conversations` | Touches in the range (calls answered or meeting set + meetings + hosted). |
 | `call_attempts` | Calls and voicemails in the range, any outcome. |
 | `live_conversation_rate` | Calls answered or meeting set ÷ `call_attempts` (0–1, two decimals). |
-| `interactions_vs_target` | Same numbers as `pace` (the person's `start`, `annual_target` and goal included, #941), for the range's year. |
+| `interactions_vs_target` | Same shape as `pace`'s `completed` / `required_to_date` / `target_total`, for the range's year. Analytics does not show the pace's `start` or `annual_target` (#941 checked: only `GET /api/bd/week` builds them, on `pace`). |
 | `contacts_meeting_cadence` | `cadence_status` `on_track` or `complete`, today. |
 | `contacts_behind_cadence` / `contacts_never_reached` | `behind` / `never`, today. |
 | `contacts_needing_confirmation` | `confirmed = false`, today. |

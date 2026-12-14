@@ -8,6 +8,14 @@ used the BD CRM before December, so a pace from January 1 asked for a goal nobod
 sets that date, once, on staging and (with Hanz's go) on prod, which are two separate BD databases. After
 this each date is the admin's to change on BD Admin (users PATCH).
 
+Scope: every ACTIVE user, whatever their role. Only a salesperson has a pace (BD Admin shows "Not used" for
+the others), but a date held by an assistant or manager does nothing until they are made a salesperson, and
+then it is the date they would have had. A date outside today's Central year is saved but the pace treats it
+as January 1, so the step warns when --date is not in this year.
+
+It SETS the date: a second run puts back any date an admin has changed since, for everyone who differs from
+--date. Run it once, at the start; after that BD Admin owns the dates.
+
 It is a DRY RUN unless --apply is given: it lists who would change and writes nothing. With --apply it
 writes in ONE transaction (all or nothing) and logs a `user_changed` event for each person it changes
 (no actor: it is the system), the same shape BD Admin's own change logs. It touches only people whose
@@ -24,6 +32,17 @@ import argparse
 import sys
 
 DEFAULT_DATE = "2026-12-07"
+
+
+def year_warning(day) -> str | None:
+    """A sentence when `day` is not in today's Central year (the pace would count it as January 1), else None."""
+    from .. import bizdate
+
+    year = bizdate.today_central().year
+    if day.year == year:
+        return None
+    return ("%s is not in %d: the pace counts a date from another year as January 1, so people would still "
+            "count from January 1." % (day.isoformat(), year))
 
 
 def plan(conn, day) -> list:
@@ -63,6 +82,9 @@ def main(argv=None) -> int:
     if day is None or day.year < 2000:
         print("refusing: --date must be a real date like %s" % DEFAULT_DATE, file=sys.stderr)
         return 2
+    warn = year_warning(day)
+    if warn:
+        print("warning: " + warn, file=sys.stderr)
     url = args.url or config.BD_DATABASE_URL
     if not url:
         print("refusing: no database (set BD_DATABASE_URL or pass --url)", file=sys.stderr)

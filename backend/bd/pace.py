@@ -102,7 +102,7 @@ def effective_start(stored: Any, today: Any) -> _dt.date:
     day = _day(today)
     jan_first = _dt.date(day.year, 1, 1)
     if isinstance(stored, _dt.datetime):
-        stored = stored.date()
+        stored = bizdate.biz_date(stored)                          # the Central day, not the naive or UTC one
     if isinstance(stored, str):
         stored = bizdate.exact_date(stored)
     if isinstance(stored, _dt.date) and stored.year == day.year:

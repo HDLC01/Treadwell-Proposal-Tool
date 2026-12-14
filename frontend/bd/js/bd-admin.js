@@ -396,10 +396,15 @@
     var id = Number(inp.closest(".ad-user").getAttribute("data-id"));
     var u = userById(id);
     if (!u) return;
+    if (!inp.value && inp.validity && inp.validity.badInput) return;   // half typed: not "cleared", leave the saved date alone
     var to = inp.value || null, from = u.pace_start || null, keep = inp.id;
     if (to === from) return;
+    var thisYear = String(S.today || BD.bizToday()).slice(0, 4);
     var words = function (nu) {
-      return nu.name + "'s pace counts from " + (nu.pace_start ? BD.fmtBizDate(nu.pace_start) : "January 1") + ".";
+      if (!nu.pace_start) return nu.name + "'s pace counts from January 1.";
+      if (String(nu.pace_start).slice(0, 4) !== thisYear)       // only a date in this year moves the start
+        return nu.name + "'s pace counts from January 1 (a date from another year counts as January 1).";
+      return nu.name + "'s pace counts from " + BD.fmtBizDate(nu.pace_start) + ".";
     };
     patchUser(id, { pace_start: to }, { keep: keep, undo: { pace_start: from }, undoOk: function (nu) { return "Put back: " + words(nu); },
       ok: words });
