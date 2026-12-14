@@ -94,7 +94,10 @@
  * takes about a minute. The page stays usable and checks GET /api/bd/contacts/{id}/find-email every few
  * seconds, only while a search is open and the tab is shown, so the results appear on their own; the
  * line then says what the search the page watched came to ("Found 2 results on the web. See Details.",
- * nothing found, or why it failed). Details shows a missing email or phone as "None" and nothing else.
+ * nothing found, or why it failed), and Draft email's own reason drops its "or press Find email" so the
+ * slot never gives two things to do; once nothing is missing the line goes. If a look is refused (the
+ * contact gone, the sign-in ended) the button comes back and the line says the page lost track of it.
+ * Details shows a missing email or phone as "None" and nothing else.
  * The box of results sits in Details, under Email: "Check this is the right person
  * before you use it." across the top, then each found detail (the email, the phone shown the way the CRM
  * shows every phone, or the profile link), its source page as a link, and "Found on a page" or "A
@@ -157,6 +160,8 @@
     stale: false,         // refresh() read the contact while the person typed: the page waits to redraw (settled)
     audioGone: {},        // recorded calls whose audio the server no longer has (a transcript answered 404)
     findWatched: false,   // this page saw a search open, so the header's line says how it ended
+    findInBox: false,     // the open search was started with the box's Search again, so the box stays
+    findLost: false,      // a look at the open search was refused (gone, signed out): the line says so
   };
   /** Where the words of a refused save wait while the person connects Gmail again (this tab only). */
   var DRAFT_KEY = "bd_gmail_draft";
@@ -992,10 +997,11 @@
   }
 
   /** Why the header's Draft email is off, or "". With no email and Find there to press, it says so
-   *  ("..., or press Find email."); not while a search is open, when the button is off. */
+   *  ("..., or press Find email."); not while Find's own line is under it (a search running, its
+   *  results, or "Press Find email to try again."), so the slot never says two things to do. */
   function headDraftWhy() {
     var why = draftBlock();
-    if (!S.c.email && mayFind() && !findOpen()) {
+    if (!S.c.email && mayFind() && !findSay()) {
       why = "Add an email address for " + first() + " in Details first, or press " + findLabel() + ".";
     }
     return why;
@@ -1715,7 +1721,9 @@
     var f = S.find;
     if (!f) return "";
     if (findOpen()) return esc("Searching the web for " + first() + "'s " + findWhat() + ". It takes about a minute.");
-    if (!S.findWatched) return "";
+    // Once nothing is missing (the found email saved), how the search went is old news.
+    if (!S.findWatched || !findMissing().length) return "";
+    if (S.findLost) return esc("The page lost track of the search. Reload the page to see how it went.");
     var run = f.run || {}, details = f.details || [];
     if (run.state === "failed") {
       return esc(["The search didn't work.", run.failure || "", mayFind() ? "Press " + findLabel() + " to try again." : ""]
@@ -1756,8 +1764,9 @@
 
   function findValueHtml(d) {
     if (d.kind === "phone") return '<span class="cd-find-val">' + esc(BD.fmtPhone(d.value)) + "</span>";
-    // An email may break after its @ and before a dot, not mid-word, in the narrow side column.
-    if (d.kind === "email") return '<span class="cd-find-val">' + esc(d.value).replace(/@/g, "@<wbr>").replace(/\./g, "<wbr>.") + "</span>";
+    // An email may break after its @ and before the domain's first dot, not mid-word (nor before
+    // ".com"), in the narrow side column.
+    if (d.kind === "email") return '<span class="cd-find-val">' + esc(d.value).replace(/@([^.@]*)\./, "@<wbr>$1<wbr>.") + "</span>";
     var href = webHref(d.value);
     return href ? '<a class="cd-find-val cd-find-link" href="' + esc(href) + '"' + NEW_TAB + ">" + esc(linkWords(href)) + "</a>"
       : '<span class="cd-find-val">' + esc(d.value) + "</span>";
@@ -1771,20 +1780,21 @@
       (d.reason ? '<p class="cd-find-why">' + esc(d.reason) + "</p>" : "") + "</li>";
   }
 
-  /** The box in Details, under Email: nothing until a search has ended or found something (while the
-   *  first one runs, the header's line says so). The header's line is the one read out; the box's own
-   *  lines are quiet. */
+  /** The box in Details, under Email (a named group, as See Details takes the focus there): nothing
+   *  until a search has ended or found something (while the first one runs, the header's line says so),
+   *  except that Search again pressed in the box keeps it, so the person is not sent away from it. The
+   *  header's line is the one read out; the box's own lines are quiet. */
   function findBoxHtml() {
     var f = S.find;
     var run = (f && f.run) || {}, details = (f && f.details) || [];
-    if (!f || (!details.length && (!f.run || findOpen()))) return "";
+    var ended = run.state === "done" || run.state === "failed";
+    if (!f || (!details.length && (findOpen() ? !S.findInBox : !ended))) return "";
     var lines = '<p class="cd-find-warn">' + ico("warning", 16) + "Check this is the right person before you use it.</p>";
     if (findOpen()) {
       lines += '<p class="cd-find-wait">Searching the web again. New results will show here.</p>';
     } else if (run.state === "failed") {
-      // "Try Search again." only to whoever has the Search again button below.
-      lines += '<p class="cd-find-failed">' + esc(["The search didn't work.", run.failure || "",
-        mayFind() ? "Try Search again." : ""].filter(Boolean).join(" ")) + "</p>";
+      // What happened only: Search again, right under it, is the way to try again.
+      lines += '<p class="cd-find-failed">' + esc(["The search didn't work.", run.failure || ""].filter(Boolean).join(" ")) + "</p>";
     } else if (run.state === "done" && !details.length) {
       lines += '<p class="cd-find-none">Nothing was found for ' + esc(first()) + " on the web.</p>";
     }
@@ -1792,7 +1802,7 @@
     var when = f.searched_on ? '<p class="cd-find-when">Searched on ' + esc(monDay(f.searched_on)) +
       (f.older_than_90_days ? ' <span class="pill pill-warn cd-find-old">older than 90 days</span>' : "") + "</p>" : "";
     var again = mayFind() && !findOpen() ? '<button type="button" class="btn-link cd-find-again" data-act="find-email">Search again</button>' : "";
-    return '<div id="cd-find" class="cd-find" aria-labelledby="cd-find-h"><h3 class="cd-find-h" id="cd-find-h">Found on the web</h3>' +
+    return '<div id="cd-find" class="cd-find" role="group" aria-labelledby="cd-find-h"><h3 class="cd-find-h" id="cd-find-h">Found on the web</h3>' +
       lines + list + (when || again ? '<div class="cd-find-foot">' + when + again + "</div>" : "") + "</div>";
   }
 
@@ -1822,22 +1832,29 @@
     return n;
   }
 
-  /** Find email's part of the header: the button, Draft email's reason and the line. In place when the
-   *  same pieces are there (so the line, a live region, says its new words where it stands); the whole
-   *  header again when one comes or goes, keeping the focus on the control that had it. */
+  /** Find email's part of the header: the button, Draft email's reason and the line. In place, so the
+   *  line (a live region) says its new words where it stands and the other header buttons are left as
+   *  they are (one mid-save stays off and busy). The line is always the row's last thing, so it comes
+   *  and goes at the end. The whole header again only when the button or Draft email's reason comes or
+   *  goes, keeping the focus on the control that had it. */
   function redrawHeadFind() {
     var head = root.querySelector(".cd-head");
     if (!head) return;
     var row = head.querySelector(".cd-head-actions");
     var btn = row && row.querySelector('[data-act="find-email"]'), say = $("cd-find-say"), why = $("cd-gd-why-" + HEAD);
     var nb = findButtonHtml(), ns = findSay(), nw = headDraftShown() ? headDraftWhy() : "";
-    if (row && !!btn === !!nb && !!say === !!ns && !!why === !!nw) {
+    if (row && !!btn === !!nb && !!why === !!nw) {
       if (btn) {
         var had = document.activeElement === btn;
         btn = swapHtml(btn, nb);
         if (had) focusOn(btn);
       }
-      if (say) swapHtml(say, ns, true);
+      if (say && ns) swapHtml(say, ns, true);
+      else if (say) {
+        var hadSay = document.activeElement === say;
+        row.removeChild(say);
+        if (hadSay) focusOn('.cd-head [data-act="find-email"]', "#cd-title");
+      } else if (ns) row.insertAdjacentHTML("beforeend", findSayHtml());
       if (why && why.textContent !== nw) why.textContent = nw;
       return;
     }
@@ -1895,8 +1912,9 @@
         if (status === 409) { S.find = null; redrawFind(); return; }
         // The contact deleted for good elsewhere, or the sign-in ended: stop looking (and keep a later
         // redraw from starting again). Anything else: look again later.
+        // The button comes back and the line says the page lost track, so no spinner turns for nothing.
         if (status === 401 || status === 403 || status === 404) {
-          if (S.find) S.find.open = false;
+          if (S.find) { S.find.open = false; S.findLost = true; redrawFind(); }
           return;
         }
         pollFind();
@@ -1910,6 +1928,8 @@
     var inBox = !!btn.closest("#cd-find");
     setBusy(btn, true);
     Api.post(Api.path("contacts", S.id, "find-email"), {}).then(function (r) {
+      S.findInBox = inBox;
+      S.findLost = false;
       setFind(r.find_email);
       redrawFind();
       if (inBox) focusOn("#cd-find .cd-find-wait", "#cd-find-say", "#cd-find");

@@ -534,6 +534,18 @@ def test_while_a_search_is_open_the_same_button_says_searching_and_one_line_says
                      .replace("&#39;", "'")), actions_of(html)
 
 
+def test_the_found_box_is_a_named_group_under_email(tmp_path):
+    """See Details sends the focus to the box, so it must have a name a screen reader says."""
+    done = dict(FIND_ON, run={"id": 9, "state": "done", "failure": None}, searched_on="2026-11-04",
+                details=[{"id": 1, "run_id": 9, "kind": "email", "value": "dana@example.com", "source_url": None,
+                          "found": False, "reason": "", "status": "new", "created_at": "2026-11-04T10:00:00-06:00"}])
+    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(done, {"email": None}), name="hf-box")
+    det = details_of(html)
+    assert '<div id="cd-find" class="cd-find" role="group" aria-labelledby="cd-find-h">' in det
+    assert det.index("<dt>Email</dt>") < det.index('id="cd-find"')
+    assert 'id="cd-find-say"' not in html, "results from an earlier visit are the box's to show"
+
+
 def test_a_person_who_edits_but_does_not_call_gets_find_without_draft(tmp_path):
     out, html = contact_page(tmp_path, "assistant", responses=find_responses(FIND_ON, {"email": None}), name="hf-asst")
     assert header_draft(html) is None

@@ -1623,7 +1623,7 @@
 .bd-app .cd-find { margin-top: 12px; padding: 12px 14px 4px; border: 1px solid var(--bd-line); border-radius: var(--bd-r);
   background: var(--bd-paper); }
 .bd-app .cd-find:focus { outline: none; }
-.bd-app .cd-find:focus-visible { outline: 2px solid var(--bd-link); outline-offset: 2px; }
+.bd-app .cd-find:focus-visible { outline: 2px solid var(--bd-red); outline-offset: 2px; }
 .bd-app .cd-find-h { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--bd-ink); }
 .bd-app .cd-find-warn { display: flex; align-items: flex-start; gap: 6px; margin: 8px 0 0; padding: 6px 8px; border-radius: var(--bd-r-sm);
   background: var(--bd-warn-bg); color: var(--bd-warn); font-size: 12px; font-weight: 600; line-height: 1.4; }
@@ -1719,8 +1719,13 @@
 .bd-app .cd-find-words::after { content: attr(data-alt); height: 0; overflow: hidden; visibility: hidden; }
 .bd-app .cd-find-say { overflow-wrap: anywhere; }
 .bd-app .cd-find-say:focus { outline: none; }
-.bd-app .cd-find-say:focus-visible { outline: 2px solid var(--bd-link); outline-offset: 2px; }
+.bd-app .cd-find-say:focus-visible { outline: 2px solid var(--bd-red); outline-offset: 2px; }
 .bd-app .cd-find-see { min-height: 0; font-size: inherit; line-height: inherit; vertical-align: baseline; }
+/* On a phone See Details is a whole thumb tall: its line grows to fit it (the words stay on the line's
+   baseline), so the tap area never reaches over the buttons above. */
+@media (max-width: 767px) {
+  .bd-app .cd-find-see { min-height: var(--bd-hit); }
+}
 @media (prefers-reduced-motion: reduce) {
   .bd-app .cd-find-btn .cd-find-spin { animation: none; }
 }

@@ -133,6 +133,8 @@ def test_pressing_find_shows_searching_and_the_results_appear_on_their_own(page_
     expect(btn).to_be_disabled()
     expect(btn).to_have_attribute("aria-busy", "true")
     expect(btn.locator(".spinner")).to_have_count(1)
+    # Its own searching look, not the faint look of a switched-off button.
+    assert btn.evaluate("b => getComputedStyle(b).opacity") == "1"
     say = pg.locator(SAY)
     expect(say).to_have_text("Searching the web for Marisa's email. It takes about a minute.")
     expect(say).to_have_attribute("role", "status")
@@ -159,12 +161,46 @@ def test_pressing_find_shows_searching_and_the_results_appear_on_their_own(page_
     expect(btn).to_be_enabled()
     expect(btn).not_to_have_attribute("aria-busy", "true")
     expect(say).to_have_text("Found 2 results on the web. See Details.")
+    # One instruction in the slot: the results are waiting, so Draft email's reason no longer says to press Find.
+    expect(pg.locator("#cd-gd-why-contact")).to_have_text("Add an email address for Marisa in Details first.")
+    expect(box).to_have_attribute("role", "group")
+    expect(box).to_have_accessible_name("Found on the web")
     expect(box.locator(".cd-find-warn")).to_have_text(WARNING)
     expect(box.locator(".cd-find-when")).to_contain_text("Searched on Nov 4")
     expect(box.locator(".cd-find-again")).to_have_text("Search again")
     # See Details takes the person to the box.
     say.get_by_role("button", name="See Details").click()
     expect(box).to_be_focused()
+
+    # She saves the found email: nothing is missing, so the button and the line about the search both go.
+    pg.locator('#cd-details [data-act="edit"]').click()
+    sheet = pg.locator("#cd-edit-sheet")
+    sheet.locator("#cd-f-email").fill("marisa.cole@cottonwoodpaving.example.com")
+    sheet.locator('[data-act="edit-save"]').click()
+    expect(pg.locator(".cd-head-actions")).not_to_contain_text("Add an email address")
+    expect(pg.locator(".cd-find-btn")).to_have_count(0)
+    expect(pg.locator(SAY)).to_have_count(0)
+
+
+def test_reduced_motion_keeps_the_searching_spinner_still(page_as, expect):
+    open_, _url = page_as
+    pg = open_(MARISA, AVERY)
+    pg.emulate_media(reduced_motion="reduce")
+    pg.locator(FIND).click()
+    spin = pg.locator(FIND + " .cd-find-spin")
+    expect(spin).to_have_count(1)
+    assert spin.evaluate("s => getComputedStyle(s).animationName") == "none"
+
+
+def test_pressing_find_leaves_the_rest_of_the_header_alone(page_as, expect):
+    # The line under the row comes in place: the other header buttons are the same elements, so one
+    # that is mid-save (off and busy) stays that way.
+    open_, _url = page_as
+    pg = open_(MARISA, AVERY)
+    pg.evaluate("() => { window.__draft = document.querySelector('.cd-head [data-act=\"gmail-draft\"]'); }")
+    pg.locator(FIND).click()
+    expect(pg.locator(SAY)).to_be_visible()
+    assert pg.evaluate("() => !!window.__draft && document.contains(window.__draft)")
 
 
 def _next_look(pg):
@@ -228,6 +264,11 @@ def test_the_page_stops_looking_when_the_contact_is_gone_or_the_sign_in_ended(en
         _next_look(pg)
         pg.wait_for_timeout(5500)                          # longer than one more look would take
         assert len(looks) == 1, looks
+        # No spinner left turning for nothing: the button is back, and the line says plainly what happened.
+        expect(pg.locator(FIND)).to_have_text("Find email")
+        expect(pg.locator(FIND)).to_be_enabled()
+        expect(pg.locator(SAY)).to_have_text("The page lost track of the search. Reload the page to see how it went.")
+        expect(pg.locator("#cd-find")).to_have_count(0)
         assert p.errors == [], p.errors
         assert set(p.bd_errors()) == {(status, "/api/bd/contacts/%d/find-email" % MARISA)}, p.bd_errors()
     finally:
@@ -253,6 +294,9 @@ def test_each_result_shows_its_value_its_source_and_how_far_to_trust_it(page_as,
 
     found = items.nth(0)
     expect(found.locator(".cd-find-val")).to_have_text("marisa.cole@cottonwoodpaving.example.com")
+    # It may break after the @ and before the domain's first dot only, so ".com" is never left on its own.
+    assert found.locator(".cd-find-val").evaluate("v => v.innerHTML") == \
+        "marisa.cole@<wbr>cottonwoodpaving<wbr>.example.com"
     expect(found.locator(".cd-find-mark")).to_have_text("Found on a page")
     src = found.locator("a.cd-find-src")
     expect(src).to_have_attribute("href", TEAM_PAGE)
@@ -306,9 +350,23 @@ def test_nothing_found_and_a_failed_search_say_so_plainly(page_as, expect):
     pg = open_(MARISA, AVERY)
     expect(pg.locator("#cd-find .cd-find-none")).to_have_text("Nothing was found for Marisa on the web.")
     pg = open_(WES, AVERY)
+    # The box says what happened; its Search again button, right under it, is the way to try again.
     expect(pg.locator("#cd-find .cd-find-failed")).to_have_text(
-        "The search didn't work. The search took too long. Try Search again.")
+        "The search didn't work. The search took too long.")
     expect(pg.locator("#cd-find .cd-find-again")).to_be_visible()
+
+
+def test_search_again_after_a_failed_search_keeps_the_box_and_the_focus_in_it(page_as, expect):
+    open_, url = page_as
+    finished_search(url, WES, state="failed", failure="The search took too long.")
+    pg = open_(WES, AVERY)
+    pg.locator("#cd-find .cd-find-again").click()
+    expect(pg.locator(FIND)).to_have_text("Searching…")
+    # The box stays where the person is, with its quiet "searching again" line, and the page does not jump.
+    expect(pg.locator("#cd-find .cd-find-wait")).to_be_focused()
+    expect(pg.locator("#cd-find .cd-find-failed")).to_have_count(0)
+    _next_look(pg)
+    expect(pg.locator("#cd-find .cd-find-wait")).to_be_focused()
 
 
 def test_a_bd_manager_sees_the_box_read_only(page_as, expect):
@@ -352,6 +410,9 @@ def test_a_watched_search_that_fails_or_finds_nothing_says_so_in_the_header(page
     expect(pg.locator(SAY)).to_have_text("The search didn't work. The search took too long. "
                                          "Press Find email and phone to try again.", timeout=15000)
     expect(pg.locator(FIND)).to_be_enabled()
+    # One "press Find" in the slot, not two stacked.
+    expect(pg.locator("#cd-gd-why-contact")).to_have_text("Add an email address for Wes in Details first.")
+    assert pg.locator(".cd-head-actions").inner_text().count("ress Find") == 1
 
     pg = open_(MARISA, AVERY)
     pg.locator(FIND).click()
@@ -398,7 +459,7 @@ def _check_row(pg, phone):
 
 @pytest.mark.parametrize("width", [375, 320])
 def test_on_a_phone_the_row_wraps_with_every_button_44px_and_nothing_overlapping(page_as, expect, width):
-    open_, _url = page_as
+    open_, url = page_as
     pg = open_(MARISA, AVERY, {"width": width, "height": 800})
     expect(pg.locator(FIND)).to_be_visible()
     _check_row(pg, phone=True)
@@ -406,6 +467,19 @@ def test_on_a_phone_the_row_wraps_with_every_button_44px_and_nothing_overlapping
     expect(pg.locator(FIND)).to_have_text("Searching…")
     expect(pg.locator(SAY)).to_be_visible()
     _check_row(pg, phone=True)
+    # The results: See Details, on the line, is a whole thumb tall and clear of the buttons above it.
+    _the_worker_ends_it(url, MARISA, "done")
+    rid = run_sql(url, "select max(id) as id from find_runs where contact_id = %s", (MARISA,))[0]
+    rid = rid["id"] if isinstance(rid, dict) else rid[0]
+    run_sql(url, "insert into found_details (contact_id, run_id, kind, value, source_url, found, reason)"
+                 " values (%s, %s, 'email', %s, %s, true, 'Team page.')", (MARISA, rid, MARISAS[0][1], TEAM_PAGE))
+    see = pg.locator(SAY).get_by_role("button", name="See Details")
+    expect(see).to_be_visible(timeout=15000)
+    kids = _check_row(pg, phone=True)
+    r = see.bounding_box()
+    assert r["height"] >= 44, r
+    assert r["y"] >= max(k["bottom"] for k in kids) - 0.5, ("See Details reaches over a button", r)
+    assert r["x"] >= 0 and r["x"] + r["width"] <= width + 0.5, r
 
 
 @pytest.mark.parametrize("width", [1280, 1600])
