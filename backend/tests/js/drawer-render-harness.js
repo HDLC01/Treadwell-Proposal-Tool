@@ -137,6 +137,9 @@ const FN_NAMES = [
   // clipboard path left to lift and no navigator stub to give it.
   "drawerHead", "customerHtml", "approvalHtml",
   "contactsHtml", "recipientsHtml", "msgHtml", "splitSystem", "depositHtml", "mask4",
+  // Who may press Show on a bank number (#981): depositHtml asks it on every card, so leaving it out
+  // is a ReferenceError on every drawer with a deposit.
+  "mayRevealBank",
   // The attachment renderer and its size formatter (2026-08-26). SIXTH addition to this list for
   // the same reason as the five below: msgHtml is lifted and now calls attHtml, so leaving it out
   // is a ReferenceError on every drawer that has a chat thread -- which is every sent one.
@@ -728,7 +731,7 @@ const net = { requests: [], fails: false };
 // The reveal route's answer, controllable per test independently of the general `net.fails` --
 // a scenario proving the refused-reveal error message must not also break every OTHER request
 // the same drawer makes on the same paint (the estimator picker, the notify chips, ...).
-const revealStub = { fails: false };
+const revealStub = { fails: false, forbid: false };
 const isRevealPost = (p, init) =>
   !!(init && init.method === "POST") && /^\/api\/portal\/deposit\/[^/]+\/reveal$/.test(p);
 // THE SENT VERSIONS, per project, as /api/draft/<id>/revisions serves them: newest first, which is
@@ -802,6 +805,12 @@ const api = (p, init) => {
       : { ok: true, status: 200, blob: () => Promise.resolve({ size: 4, type: "image/png" }) });
   }
   if (isRevealPost(p, init)) {
+    // The server's answer to somebody whose "See full bank numbers" was taken away while their
+    // drawer stayed open (#981): the button was drawn, the route now refuses.
+    if (revealStub.forbid) {
+      return Promise.resolve({ ok: false, status: 403, json: () => Promise.resolve(
+        { detail: "Only billing and the admin can see full bank numbers." }) });
+    }
     return Promise.resolve(revealStub.fails
       ? { ok: false, status: 502, json: () => Promise.resolve({ error: "portal unreachable" }) }
       : { ok: true, status: 200,
@@ -1153,6 +1162,24 @@ async function runScenario(name, s) {
       masked: page.depositHtml({ id: "dep-1", method: "ach", account_name: "Cedar Ridge LLC",
                                   routing_masked: "••••0187", masked_ref: "••••8901" }, 9),
     };
+    // #981: the same masked card as each kind of signed-in person sees it. `me` is what
+    // TWAuth.user() answers; it is put back afterwards so every later scenario is still the admin.
+    {
+      const row = { id: "dep-1", method: "ach", account_name: "Cedar Ridge LLC",
+                    routing_masked: "••••0187", masked_ref: "••••8901" };
+      const was = { role: me.role, had: "grants" in me, grants: me.grants };
+      const as = (role, grants) => {
+        me.role = role;
+        if (grants) me.grants = grants; else delete me.grants;
+        return page.depositHtml(row, 9);
+      };
+      out.depositMasking.memberNoGrant = as("user", null);
+      out.depositMasking.memberOtherGrants = as("user", ["/portal.html", "/library.html"]);
+      out.depositMasking.memberGranted = as("user", ["bank_numbers"]);
+      out.depositMasking.superAdmin = as("super_admin", null);
+      me.role = was.role;
+      if (was.had) me.grants = was.grants; else delete me.grants;
+    }
 
     const s = SCENARIOS.submitted;
     page.open(s.pid);
@@ -1191,7 +1218,24 @@ async function runScenario(name, s) {
     await tick(); await tick();
     revealStub.fails = false;
 
+    // Refused by the server (#981): a fourth payload, so this starts from a fresh masked card too.
+    const movedForbid = JSON.parse(JSON.stringify(s.data));
+    movedForbid.proposal.contacts_status = "received";
+    movedForbid.proposal.project_name = String(movedForbid.proposal.project_name || "") + " (renamed thrice)";
+    page.renderDetail(s.pid, movedForbid);
+    revealStub.forbid = true;
+    const b4 = dom.queryAll(".dep-show")[0];
+    await b4.fire("click");
+    await tick(); await tick();
+    revealStub.forbid = false;
+    const forbidden = { errText: dom.query("#dep-err-0").textContent,
+                        errHidden: dom.query("#dep-err-0").classList.contains("hidden"),
+                        acct: dom.query("#dep-acct-0").textContent,
+                        masked: dom.query("#dep-acct-0").dataset.masked,
+                        label: b4.textContent };
+
     out.depositReveal = {
+      forbidden,
       secondRequest, acctAfterRerenderShow,
       error: { maskedBeforeError, errHiddenBefore,
                masked: { acct: acctCell.dataset.masked, rtg: rtgCell.dataset.masked },

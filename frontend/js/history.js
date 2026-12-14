@@ -56,6 +56,13 @@
       item_categories_changed:"changed the item categories",
       special_permissions_changed:"changed special permissions",
       banned:"banned", unbanned:"unbanned", deleted_user:"deleted",
+      // A look at a customer's full bank numbers (#981), allowed or refused. Kept apart so the feed
+      // never reads a refusal as a look. The allowed row is written BEFORE the portal answers, so it
+      // says "was allowed to", not "saw"; when the portal then fails, a `bank_numbers_failed` row
+      // follows it. These rows carry no project, so the row names the deposit instead (below).
+      bank_numbers_revealed:"was allowed to see the full bank numbers of",
+      bank_numbers_refused:"was refused the full bank numbers of",
+      bank_numbers_failed:"was allowed but couldn't load the full bank numbers of",
       // Create Multiple Proposals (one estimate, a proposal per base bid).
       proposals_created:"made several proposals from", proposal_refreshed:"refreshed the estimate of",
       proposal_moved:"moved a proposal to another sheet on",
@@ -76,7 +83,9 @@
         if(!ev.length){ el.className="empty"; el.textContent="No activity yet."; return; }
         el.className=""; el.innerHTML = ev.map(e => {
           const d = e.detail || {};
-          const proj = d.project_name ? `<span class="proj">${esc(d.project_name)}</span>` : "";
+          // A bank-number look (#981) has no project; what it was about is the deposit.
+          const proj = d.project_name ? `<span class="proj">${esc(d.project_name)}</span>`
+            : d.deposit_id ? `<span class="proj">deposit ${esc(d.deposit_id)}</span>` : "";
           // A proposal's new name (one name = its sheet's, 2026-10-29), so the feed says what it is called now.
           const named = e.action === "scope_renamed" && d.to ? ` <span class="act">to “${esc(d.to)}”</span>` : "";
           return `<div class="row"><span class="dot ${esc(e.action)}"></span>

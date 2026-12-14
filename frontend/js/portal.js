@@ -2741,6 +2741,20 @@
     return s.length > 4 ? "••••" + s.slice(-4) : "••••";
   }
 
+  /** May the signed-in person press Show on a bank number? The admin, and whoever was given "See
+   *  full bank numbers" on the Admin page's Special permissions card (#981; Kylene, for billing).
+   *  The server decides for real (main.py refuses everyone else with a 403); this only keeps the
+   *  drawer from offering a button that would be refused. Not signed in yet: no button. */
+  function mayRevealBank() {
+    try {
+      const who = (window.TWAuth && window.TWAuth.user && window.TWAuth.user()) || {};
+      return who.role === "admin" || who.role === "super_admin" ||
+        (Array.isArray(who.grants) && who.grants.indexOf("bank_numbers") !== -1);
+    } catch (e) {
+      return false;
+    }
+  }
+
   /** One submission card. Both bank numbers ship masked -- routing_masked / masked_ref from the
    *  portal, or a raw legacy value masked right here for an older cached row -- and the full
    *  value only ever enters the DOM through the Show button below, fetched one deposit at a
@@ -2774,8 +2788,9 @@
       add("Account no.", acctMasked, { num: true, id: "dep-acct-" + i, mask: true,
                                        title: "Hidden until you show it" });
       // A Show control needs somewhere to ask: no deposit id, no reveal call, so a row that
-      // predates it -- or one with nothing masked to reveal -- gets no button at all.
-      canReveal = !!x.id && !!(rtgMasked || acctMasked);
+      // predates it -- or one with nothing masked to reveal -- gets no button at all. Nor does a
+      // person who may not look (#981): they keep the masked numbers and nothing to press.
+      canReveal = !!x.id && !!(rtgMasked || acctMasked) && mayRevealBank();
     } else if (m === "check") {
       add("Check no.", x.check_number);
       add("Written by", x.account_name);
@@ -5597,7 +5612,13 @@
         const r = await api("/api/portal/deposit/" + encodeURIComponent(depId) + "/reveal",
                             { method: "POST" });
         const j = await r.json().catch(() => ({}));
-        if (!r.ok || j.ok === false) throw new Error(j.error || j.detail || ("HTTP " + r.status));
+        if (!r.ok || j.ok === false) {
+          const e = new Error(j.error || j.detail || ("HTTP " + r.status));
+          // A refusal (#981: the permission was taken away while this drawer stayed open) is
+          // said in the server's own words; "try again" would never work.
+          if (r.status === 403 && typeof j.detail === "string") e.refused = j.detail;
+          throw e;
+        }
         if (acctEl && j.account_number != null) acctEl.textContent = j.account_number;
         if (rtgEl && j.routing_number != null) rtgEl.textContent = j.routing_number;
         b.setAttribute("aria-pressed", "true");
@@ -5606,7 +5627,7 @@
       } catch (err) {
         b.textContent = "Show";
         if (errEl) {
-          errEl.textContent = "Couldn't load the bank details. Try again.";
+          errEl.textContent = err.refused || "Couldn't load the bank details. Try again.";
           errEl.classList.remove("hidden");
         }
       } finally {
