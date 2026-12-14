@@ -47,11 +47,12 @@ from _bd_browser import (DESKTOP, MOVED_PAGES, NOT_BUILT, PHONE, SECTION_LANDED,
                          sideways, toasts)
 
 AVERY = "avery.quill@example.com"         # salesperson
+BLAIR = "blair.fenn@example.com"          # salesperson, another list
 CASEY = "casey.moret@example.com"         # assistant
 DEVON = "devon.hale@example.com"          # manager
 EMERY = "emery.stoll@example.com"         # admin
 
-DANA, MARISA, PRIYA, LENA, HAL, NORA, WES, DUPE = 21, 23, 25, 27, 30, 31, 32, 33
+DANA, RORY, MARISA, PRIYA, LENA, HAL, NORA, WES, DUPE = 21, 22, 23, 25, 27, 30, 31, 32, 33
 
 MAINT_RULE = "A follow-up comes due 120 days after the last call, meeting, email or text."
 
@@ -506,15 +507,33 @@ def test_done_on_the_contact_page_marks_the_row_done_with_undo(page_as, expect, 
     assert contact(pg, DANA)["open_task"]["status"] == "open"
 
 
-@pytest.mark.parametrize("who,cid", [(AVERY, MARISA), (AVERY, PRIYA), (AVERY, HAL), (DEVON, DANA), (CASEY, DANA)],
-                         ids=["no-task", "already-done", "pinned-maintenance", "manager", "assistant"])
+@pytest.mark.parametrize("who,cid", [(AVERY, MARISA), (AVERY, PRIYA), (AVERY, HAL), (DEVON, DANA), (CASEY, DANA),
+                                     (BLAIR, DANA), (AVERY, RORY)],
+                         ids=["no-task", "already-done", "pinned-maintenance", "manager", "assistant",
+                              "on-averys-list", "on-blairs-list"])
 def test_the_contact_page_has_no_done_without_an_open_row_it_may_close(page_as, who, cid):
     """No Done for a contact with no row this week (Marisa), a row already done (Priya), a pinned
     maintenance follow-up (Hal: logging a call, meeting, email or text clears it), or a viewer who may
-    not act on the row (the manager, the assistant)."""
+    not act on the row (the manager, the assistant, and another salesperson: Dana's row is on Avery's
+    list, Rory's on Blair's, and the done route answers 403 to anyone but its owner or an admin). The
+    Log menu's "Not this week" follows the same rule."""
     _, pg = page_as(contact_path(cid), who)
     pg.wait_for_timeout(200)
     assert pg.locator('[data-act="done"]').count() == 0
+    if who in (AVERY, BLAIR) and cid in (DANA, RORY):
+        pg.locator('.cd-head [data-act="log-menu"]').click()
+        assert "snooze" not in menu_acts(pg)
+
+
+def test_an_admin_gets_done_on_someone_elses_row(page_as, expect):
+    """A BD admin may close any salesperson's row (the done route's rule), so Dana's row on Avery's
+    list shows Done to Emery, and pressing it marks that row done."""
+    _, pg = page_as(contact_path(DANA), EMERY)
+    btn = pg.locator(HEAD_DONE)
+    expect(btn).to_be_visible()
+    btn.click()
+    expect(pg.locator(".cd-done")).to_contain_text("Done this week. Nothing logged.")
+    assert contact(pg, DANA)["open_task"]["status"] == "done"
 
 
 def test_an_email_out_can_be_logged_and_is_not_a_live_talk(page_as, expect):

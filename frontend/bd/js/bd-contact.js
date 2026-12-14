@@ -159,6 +159,15 @@
   function mailHref(email) { return BD.gmailComposeHref(email, S.me && S.me.user && S.me.user.email); }
   var NEW_TAB = ' target="_blank" rel="noopener noreferrer"';
   function taskOpen() { return !!(S.task && S.task.status === "open"); }
+  /** May the signed-in person act on this week's task (Done, "Not this week")? The task routes'
+   *  rule (_salesperson_task): can.send, then a BD admin on anyone's list, else only the salesperson
+   *  whose list it is on (open_task.owner_id). The contact's task can be on someone else's list. */
+  function mayActOnTask() {
+    if (!S.canSend || !S.task) return false;
+    if (S.can && S.can.admin === true) return true;
+    var me = S.me && S.me.user;
+    return !!me && me.id != null && S.task.owner_id === me.id;
+  }
   function wide() { return !!(window.matchMedia && window.matchMedia(WIDE).matches); }
   function fromWeek() { return BD.qs("from") === "week"; }
   // This Week, for a person who came from it (and has one); else Contacts, as BD had it.
@@ -319,7 +328,7 @@
     }
     if (S.canEdit) out.push({ act: "log-note", label: "Add a note", icon: "file" });
     // A due maintenance follow-up cannot be taken off by hand (the server says 409).
-    if (S.canSend && taskOpen() && S.task.kind !== "maintenance") out.push({ act: "snooze", label: "Not this week", icon: "clock" });
+    if (mayActOnTask() && taskOpen() && S.task.kind !== "maintenance") out.push({ act: "snooze", label: "Not this week", icon: "clock" });
     if (S.canEdit) out.push({ act: "nrp", label: "Not the right person", icon: "user-x" });
     return out;
   }
@@ -334,7 +343,7 @@
    *  nothing logged). The same people and rows as "Not this week": never a pinned maintenance follow-up
    *  (logging a call, meeting, email or text clears it; the server says 409). */
   function mayMarkDone() {
-    return S.canSend && !archived() && taskOpen() && S.task.kind !== "maintenance";
+    return mayActOnTask() && !archived() && taskOpen() && S.task.kind !== "maintenance";
   }
 
   function doneButton() {

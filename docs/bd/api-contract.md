@@ -1160,7 +1160,7 @@ switch (`BD_FIND_EMAIL_ENABLED`) is off, when the contact page shows no Find but
 its star (#860): `starred` whether it is a Starred account, `owner` the account's owner (UserRef or
 null, the salesperson whose star it would be: see `PUT /api/bd/contacts/accounts/{id}/star`),
 `starred_by` whose star is on it (UserRef or null). The contact page shows the star control to that
-owner, to the holder and to the BD admins. `open_task` is this week's latest task for the contact, in any state. `missed_call` is the
+owner, to the holder and to the BD admins. `open_task` is this week's latest task for the contact, in any state, from anyone's list, with one more key, `owner_id`: the salesperson whose list it is on. The task routes (`/done`, `/snooze`, `/reopen`) let only that salesperson or a BD admin act on it, so the page shows its Done and "Not this week" to them only. `missed_call` is the
 latest voicemail or no-answer call when nobody has talked live since, it is at most 14 Central days
 old and nobody has sent a follow-up for it.
 
