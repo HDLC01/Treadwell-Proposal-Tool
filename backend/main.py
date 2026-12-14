@@ -2901,14 +2901,9 @@ def _scope_groups(summaries: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, A
     THE DRAFTS DECIDE WHO IS IN A GROUP, as they do for the portal's combined email: a scope taken
     out of its group keeps a stale scope_group on its portal row, and is an ordinary proposal again.
     Who counts is drafts.live_scope_members, the ONE rule the label checks and the portal use too:
-    not archived, and never a Test scope in a real project (or the reverse)."""
-    out: Dict[str, List[Dict[str, Any]]] = {}
-    for s in summaries:
-        gid = s.get("scope_group_id")
-        if gid:
-            out.setdefault(gid, []).append(s)
-    live = {gid: drafts.live_scope_members(members) for gid, members in out.items()}
-    return {gid: members for gid, members in live.items() if members}
+    not archived, and never a Test scope in a real project (or the reverse). The rule lives in
+    project_facts.scope_groups so the bell's Project key (#967) groups exactly as the board does."""
+    return project_facts.scope_groups(summaries)
 
 
 def _scope_pending(groups: Dict[str, List[Dict[str, Any]]],

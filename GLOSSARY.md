@@ -11,7 +11,7 @@ Everything Treadwell is pricing under one name and one address. A Project has at
 _Avoid_: Draft, group, bid (as the unit)
 
 **Project key**:
-What says which Project a Proposal belongs to: its scope group when it has one, else the parent Proposal it was made from (Create Multiple Proposals), else the Proposal itself. Everything on one Project has the same key, so news about one Project can be kept together in one place (the bell's Notification card, #967).
+What says which Project a Proposal belongs to: its scope group when it is a live member of one (an archived scope, or a Test scope in a real Project, is not: the board draws it as its own Proposal), else the parent Proposal it was made from (Create Multiple Proposals), else the Proposal itself. Everything on one Project has the same key, so news about one Project can be kept together in one place (the bell's Notification card, #967).
 _Avoid_: Group id, home (on its own), thread
 
 **Project's estimator**:

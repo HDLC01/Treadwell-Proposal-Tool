@@ -177,49 +177,115 @@ def test_an_unsent_card_with_nobody_assigned_still_says_who_made_it(monkeypatch)
 
 
 # ── which project ───────────────────────────────────────────────────────────
+def _keys(summaries):
+    """Each Proposal's Project key, worked out the way routing will: over the drafts list, with
+    the live-member groups the board itself uses."""
+    groups = pf.scope_groups(summaries)
+    return {s["id"]: pf.project_key_of(s, groups) for s in summaries}
+
+
 def test_the_scopes_of_one_project_share_one_key():
-    lab1 = {"id": "p-lab1", "scope_group_id": "grp1", "scope_label": "Lab 1"}
-    lab2 = {"id": "p-lab2", "scope_group_id": "grp1", "scope_label": "Lab 2"}
-    room = {"id": "p-room", "scope_group_id": "grp1", "scope_label": "Breakroom"}
-    keys = {pf.project_key_of(s) for s in (lab1, lab2, room)}
-    assert len(keys) == 1
+    keys = _keys([
+        {"id": "p-lab1", "scope_group_id": "grp1", "scope_label": "Lab 1", "created_at": "1"},
+        {"id": "p-lab2", "scope_group_id": "grp1", "scope_label": "Lab 2", "created_at": "2"},
+        {"id": "p-room", "scope_group_id": "grp1", "scope_label": "Breakroom", "created_at": "3"}])
+    assert len(set(keys.values())) == 1
 
 
 def test_a_proposal_made_from_another_shares_its_parents_key():
-    parent = {"id": "p-parent"}
-    child = {"id": "p-child", "proposal_of": "p-parent"}
-    assert pf.project_key_of(child) == pf.project_key_of(parent)
+    keys = _keys([{"id": "p-parent"}, {"id": "p-child", "proposal_of": "p-parent"}])
+    assert keys["p-child"] == keys["p-parent"]
 
 
 def test_two_ordinary_projects_have_different_keys():
-    assert pf.project_key_of({"id": "a"}) != pf.project_key_of({"id": "b"})
+    keys = _keys([{"id": "a"}, {"id": "b"}])
+    assert keys["a"] != keys["b"]
 
 
 def test_the_scope_group_wins_over_the_parent():
     """A child made inside a scope group belongs to that group's one Project."""
-    child = {"id": "p-child", "proposal_of": "p-parent", "scope_group_id": "grp1"}
-    other_scope = {"id": "p-other", "scope_group_id": "grp1"}
-    assert pf.project_key_of(child) == pf.project_key_of(other_scope)
+    keys = _keys([
+        {"id": "p-child", "proposal_of": "p-parent", "scope_group_id": "grp1", "created_at": "1"},
+        {"id": "p-other", "scope_group_id": "grp1", "created_at": "2"}])
+    assert keys["p-child"] == keys["p-other"]
 
 
 def test_a_group_id_never_collides_with_a_proposal_id():
     """A scope group whose id happens to equal some Proposal's id is still a different Project."""
-    assert pf.project_key_of({"id": "x1", "scope_group_id": "same"}) != pf.project_key_of({"id": "same"})
+    keys = _keys([{"id": "x1", "scope_group_id": "same"}, {"id": "same"}])
+    assert keys["x1"] != keys["same"]
 
 
 def test_a_saved_project_and_its_list_summary_give_the_same_key():
     """Routing reads both shapes: the drafts list (scope_group_id) and a Project's saved data
     (scope_group: {id, label}). Same Project, same key."""
     summary = {"id": "p1", "scope_group_id": "grp9"}
-    saved = {"scope_group": {"id": "grp9", "label": "Lab 1"}}
-    assert pf.project_key("p1", saved.get("scope_group")) == pf.project_key_of(summary)
-    assert pf.project_key("p1") == pf.project_key_of({"id": "p1"})
+    groups = pf.scope_groups([summary])
+    saved = {"id": "p1", "scope_group": {"id": "grp9", "label": "Lab 1"}}
+    assert pf.project_key_of(saved, groups) == pf.project_key_of(summary, groups)
+    assert pf.project_key("p1", saved["scope_group"]) == pf.project_key_of(summary, groups)
+    assert pf.project_key("p1") == pf.project_key_of({"id": "p1"}, groups)
 
 
 def test_a_blank_or_malformed_group_is_no_group():
-    assert pf.project_key_of({"id": "p1", "scope_group_id": ""}) == pf.project_key_of({"id": "p1"})
+    blank = {"id": "p1", "scope_group_id": ""}
+    assert pf.project_key_of(blank, pf.scope_groups([blank])) == pf.project_key("p1")
     assert pf.project_key("p1", {"label": "no id"}) == pf.project_key("p1")
     assert pf.project_key("p1", None, "p1") == pf.project_key("p1")
+
+
+def test_something_with_no_id_has_no_project_key():
+    """A portal event that arrives without a proposal id belongs to no Project. It must not share
+    one key with every other id-less event."""
+    assert pf.project_key_of({}, {}) == ""
+    assert pf.project_key_of({"proposal_id": "  "}, {}) == ""
+    assert pf.project_key(None) == ""
+    assert pf.project_key("") == ""
+
+
+# An archived scope and a Test scope in a real Project are not members (drafts.live_scope_members),
+# so the board draws them as ordinary proposals. Their news must not fold into the real Project.
+GROUPED = [
+    _draft("g-lab1", scope_group_id="grpA", scope_label="Lab 1", created_at="2026-12-01T00:00:00Z"),
+    _draft("g-lab2", scope_group_id="grpA", scope_label="Lab 2", created_at="2026-12-02T00:00:00Z",
+           archived=True),
+    _draft("g-lab3", scope_group_id="grpA", scope_label="Lab 3", created_at="2026-12-03T00:00:00Z",
+           is_test=True),
+    _draft("g-room", scope_group_id="grpA", scope_label="Breakroom",
+           created_at="2026-12-04T00:00:00Z"),
+]
+GROUPED_ROWS = [_row(d["id"], scope_group="grpA") for d in GROUPED]
+
+
+def test_an_archived_or_test_scope_is_its_own_project_as_on_the_board(monkeypatch):
+    cards = _board(monkeypatch, GROUPED_ROWS, GROUPED)
+    # What the board shows: Lab 1 and Breakroom are the Project's two scopes; Lab 2 (archived) and
+    # Lab 3 (Test, in a real Project) are ordinary proposals.
+    assert cards["g-lab1"]["scope_group"] == cards["g-room"]["scope_group"] == "grpA"
+    assert cards["g-lab1"]["scope_count"] == 2
+    assert not cards["g-lab2"].get("scope_group")
+    assert not cards["g-lab3"].get("scope_group")
+    keys = _keys(GROUPED)
+    assert keys["g-lab1"] == keys["g-room"]
+    assert keys["g-lab2"] not in (keys["g-lab1"], keys["g-lab3"])
+    assert keys["g-lab3"] != keys["g-lab1"]
+    assert keys["g-lab2"] == pf.project_key("g-lab2")
+    assert keys["g-lab3"] == pf.project_key("g-lab3")
+
+
+def test_a_board_card_and_its_draft_give_the_same_key(monkeypatch):
+    """Routing may hold the card or the draft for the same Proposal; either way it is one Project."""
+    cards = _board(monkeypatch, GROUPED_ROWS, GROUPED)
+    groups = pf.scope_groups(GROUPED)
+    for d in GROUPED:
+        assert pf.project_key_of(cards[d["id"]], groups) == pf.project_key_of(d, groups), d["id"]
+
+
+def test_a_project_whose_scopes_are_all_test_is_still_one_project():
+    keys = _keys([
+        {"id": "t1", "scope_group_id": "grpT", "is_test": True, "created_at": "1"},
+        {"id": "t2", "scope_group_id": "grpT", "is_test": True, "created_at": "2"}])
+    assert keys["t1"] == keys["t2"] != pf.project_key("t1")
 
 
 # ── what time is it ─────────────────────────────────────────────────────────
@@ -242,6 +308,15 @@ def test_stamps_are_compared_as_times_not_text():
     a = pf.to_central("2026-12-15T23:00:00-06:00")
     b = pf.to_central("2026-12-16T04:30:00Z")
     assert a > b
+
+
+def test_a_plain_date_is_that_day_in_central():
+    """A deadline or a pause-until date has no time. It is that calendar day in Central, never the
+    evening before (UTC midnight read in Central)."""
+    t = pf.to_central("2026-12-15")
+    assert t.date() == date(2026, 12, 15)
+    assert str(t.tzinfo) == "America/Chicago"
+    assert pf.to_central("2026-07-01").date() == date(2026, 7, 1)
 
 
 def test_an_unreadable_stamp_is_no_time():
