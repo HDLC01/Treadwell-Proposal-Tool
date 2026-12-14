@@ -383,6 +383,48 @@ def sideways(pg) -> int:
     return pg.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
 
 
+# ── Record a Call's Whisper (#885): a stand-in, so no test downloads a speech model ────────────────
+# frontend/bd/js/bd-whisper.js is the one seam between the page and Whisper (window.BDWhisper). A browser
+# test serves this file in its place (stand_in_whisper), and drives it from the test through
+# window.__whisper: `cached` (is the speech model already on this computer?), `mode` ("hold": wait for
+# finish() or fail(); "auto": answer `segments` at once; "fail": refuse at once), progress(phase, pct),
+# finish(segments) and fail(). `calls` counts the transcripts asked for and `samples` holds the length of
+# the audio each one was given (16 kHz samples).
+WHISPER_STAND_IN = r"""(function () {
+  "use strict";
+  var S = window.__whisper = { cached: true, mode: "hold", segments: [], calls: 0, samples: [], pending: null,
+                               onStatus: null };
+  S.progress = function (phase, pct) { if (S.onStatus) S.onStatus({ phase: phase, pct: pct }); };
+  S.finish = function (segments) {
+    var p = S.pending; S.pending = null;
+    if (p) p.resolve(segments || S.segments);
+  };
+  S.fail = function () {
+    var p = S.pending; S.pending = null;
+    if (p) p.reject(new Error("The stand-in failed on purpose."));
+  };
+  window.BDWhisper = {
+    MODEL_MB: 80,
+    cached: function () { return Promise.resolve(!!S.cached); },
+    transcribe: function (samples, onStatus) {
+      S.calls += 1;
+      S.samples.push(samples && samples.length != null ? samples.length : -1);
+      S.onStatus = onStatus;
+      if (S.mode === "fail") return Promise.reject(new Error("The stand-in failed on purpose."));
+      if (S.mode === "auto") return Promise.resolve(S.segments);
+      return new Promise(function (resolve, reject) { S.pending = { resolve: resolve, reject: reject }; });
+    }
+  };
+})();
+"""
+
+
+def stand_in_whisper(page) -> None:
+    """Serve WHISPER_STAND_IN in place of /bd/js/bd-whisper.js on this page (before it loads)."""
+    page.route("**/bd/js/bd-whisper.js*", lambda r: r.fulfill(status=200, body=WHISPER_STAND_IN,
+                                                               content_type="application/javascript"))
+
+
 def focus_is_on_the_page(pg) -> bool:
     """Focus is on something inside the page's own <main id="main">, not on <body> or a removed node."""
     return pg.evaluate("() => { const a = document.activeElement;"

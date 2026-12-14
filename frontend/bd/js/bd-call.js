@@ -24,7 +24,13 @@
  * picked.
  *
  *   BDCall.open({contact, task, mode, focusOutcome, startedAt, recommendation, missed, interaction,
- *                aiEnabled, canSend, onChange, logPast, returnFocus})
+ *                aiEnabled, canSend, onChange, logPast, returnFocus, recorded})
+ *       recorded {interaction, kept} (Record a Call, #885): the call is already filed, and its
+ *       transcript has said how it went. The sheet opens on the call tiles with that outcome pressed
+ *       ("Picked from the recording."): Save (or the same tile, or closing) keeps it, another tile
+ *       changes it (a PATCH, and the person's pick is what the call keeps). `kept` is the contact's
+ *       step as it was before the transcript filed a live talk, given back if the person says it was
+ *       not one.
  *       logPast (the contact page's Log menu): a "Day" field (today or earlier) and, for a call,
  *       "Minutes (optional)" above the tiles, sent as occurred_at (noon Central for an earlier
  *       day) and duration_s, so a call or meeting can be logged after the fact.
@@ -261,6 +267,20 @@
     this.logMin = "";
     this.whenErr = null;               // {field: "day" | "min", text}
 
+    var heard = this.o.recorded || null;
+    if (heard && heard.interaction && this.mode !== "decide") {
+      var ri = heard.interaction;
+      this.recorded = true;
+      this.phase = "saved";
+      this.regrid = true;              // the tiles, the recording's outcome pressed: one click keeps or changes it
+      this.tileSet = "call";
+      this.iid = ri.id;
+      this.at = ri.occurred_at || null;
+      this.outcome = outcomeOf(ri) || "no_answer";
+      this.kept = heard.kept || null;
+      this.keptReady = Promise.resolve();
+      this.fuOn = isMissed(this.outcome) && this.canSend;
+    }
     if (this.mode === "decide" || this.fuOnly) {
       var rec = this.o.recommendation || null;
       var missed = this.o.missed || null;
@@ -347,7 +367,9 @@
   Flow.prototype.headHTML = function () {
     var c = this.contact;
     var meta;
-    if (this.mode === "decide" && this.at) {
+    if (this.recorded && this.at) {
+      meta = "Recorded call on " + BD.fmtDay(this.at, this.today);
+    } else if (this.mode === "decide" && this.at) {
       meta = (SAVED_WORD[this.outcome] || "Call") + " on " + BD.fmtDay(this.at, this.today);
     } else {
       var bits = [];
@@ -572,7 +594,9 @@
     if (this.mode !== "decide") {
       if (this.regrid) {
         var links = this.modeLinksHTML();
-        body += '<div class="call-regrid">' + this.tilesHTML() +
+        body += '<div class="call-regrid">' +
+          (this.recorded && !this.changed ? '<p class="call-heard" data-heard>Picked from the recording. Change it if it\'s wrong.</p>' : "") +
+          this.tilesHTML() +
           (links ? '<div class="call-links">' + links + "</div>" : "") + "</div>";
       } else {
         body += this.savedLineHTML();
@@ -735,7 +759,7 @@
     f.focusSel = '[data-outcome="' + key + '"]';
     render(f, host);
     var saved = function (r) {
-      f.busy = null; f.regrid = false;
+      f.busy = null; f.regrid = false; f.changed = true;
       f.outcome = key;
       f.savedDir = isMessage(key) ? f.msgDir : null;
       f.meetingSet = false; f.meetingSetSaved = false;

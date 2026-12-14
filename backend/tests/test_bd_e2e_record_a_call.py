@@ -34,7 +34,7 @@ import urllib.request
 import pytest
 
 from _bd_browser import (DESKTOP, FAKE_MICROPHONE, PHONE, Page, browser, live_app_db, require_playwright, reseed,
-                         run_sql, sideways)
+                         run_sql, sideways, stand_in_whisper)
 
 AVERY = "avery.quill@example.com"
 CASEY = "casey.moret@example.com"
@@ -68,6 +68,9 @@ def page_as(env):
         opened.append(p)
         p.ctx.grant_permissions(["microphone"], origin=base)
         p.page.add_init_script(COUNT_AUDIO)
+        # Whisper's stand-in, holding (#885): the transcript never arrives in these tests, so a filed call
+        # stays a Recorded call, and no test downloads a speech model.
+        stand_in_whisper(p.page)
         p.page.clock.install(time=T0)          # time flows; the test jumps it ahead with run_for
         pg = p.open_signed_in(path)
         pg.locator("#cd-title").wait_for(timeout=15000)

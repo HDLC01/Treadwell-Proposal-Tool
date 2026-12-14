@@ -709,6 +709,22 @@
   .bd-app .bd-recbar { font-size: 14px; padding: 6px 12px; }
   .bd-app .bd-recbar-btn { min-height: 40px; }
 }
+/* The transcript's progress (bd-transcribe.js, #885): in the Record a Call bar's place, quieter. */
+.bd-app .bd-txbar {
+  position: sticky; top: 52px; z-index: var(--bd-z-recbar); box-sizing: border-box;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 10px 16px; background: var(--bd-card); color: var(--bd-ink); border-bottom: 1px solid var(--bd-line);
+  font: 500 15px/1.35 var(--bd-font); font-variant-numeric: tabular-nums; box-shadow: var(--bd-shadow-menu);
+}
+.bd-app .bd-txbar[hidden] { display: none; }
+.bd-app .bd-txbar-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 12px;
+  max-width: 100%; }
+.bd-app .bd-txbar-text { min-width: 0; text-align: center; overflow-wrap: anywhere; }
+.bd-app .bd-txbar-bar { width: 160px; max-width: 100%; height: 8px; accent-color: var(--bd-red); }
+.bd-app .bd-txbar-note { margin: 0; max-width: 640px; text-align: center; font-size: 13px; color: var(--bd-ink-2); }
+@media (max-width: 767px) {
+  .bd-app .bd-txbar { font-size: 14px; padding: 8px 12px; }
+}
 /* == end: components == */
 
 /* == page: week == */
@@ -1142,6 +1158,8 @@
 /* "Who sent it?" above the Email and Text tiles (#867) */
 .bd-app .call-dir { margin-bottom: 16px; }
 .bd-app .call-regrid { margin-bottom: 20px; }
+/* A recorded call's outcome, picked from its recording (#885), above the tiles */
+.bd-app .call-heard { margin: 0 0 10px; font-size: 14px; color: var(--bd-ink-2); }
 .bd-app .call-saved { align-items: center; margin-bottom: 20px; }
 .bd-app .call-saved .tw-ico { margin-top: 0; flex: none; }
 .bd-app .call-saved-text { flex: 1; min-width: 0; }
@@ -1696,6 +1714,16 @@
 .bd-app .cd-gd-done-title { font-size: 18px; font-weight: 600; }
 .bd-app .cd-gd-done-text { font-size: 14px; line-height: 1.5; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .cd-gd-open { margin-top: 6px; }
+/* A recorded call's transcript (#885): not made yet / Make transcript, and the "Recorded on speaker" mark */
+.bd-app .cd-tl-txstate { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px;
+  font-size: 13px; color: var(--bd-ink-2); }
+.bd-app .cd-tl-txstate .btn-link { min-height: 32px; font-size: 13px; font-weight: 500; text-decoration: underline;
+  text-underline-offset: 3px; }
+.bd-app .cd-tl-tx-mark { margin: 0 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .04em;
+  text-transform: uppercase; white-space: normal; }
+@media (max-width: 767px) {
+  .bd-app .cd-tl-txstate .btn-link { min-height: var(--bd-hit); }
+}
 /* == end: contact == */
 
 /* == page: mgmt == */

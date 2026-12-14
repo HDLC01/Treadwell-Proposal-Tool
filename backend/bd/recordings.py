@@ -16,13 +16,33 @@ never counts as a live talk or moves Last connection before anyone has heard it.
 (#885) decides it with the Call recorder's opening-words rule, and what the person picks in the
 after-a-call box wins. Like any call, it closes the company's row on this week's lists.
 
+THE TRANSCRIPT (#885). After the upload the page runs Whisper in the browser and sends its segments
+({start, end, text}, seconds into the recording) to POST /api/bd/interactions/{id}/transcript.
+save_transcript() keeps them on the call as ONE voice track (the phone was on speaker, so who said what
+is not known): one line per turn (transcript_text), Whisper's notes on sounds dropped ([BLANK_AUDIO],
+(phone ringing), *beep*: NOISE). It decides how the call went (heard_outcome) with the Call recorder's
+own rule, recorder.call_outcome, read through the one track:
+  * a turn ends at a pause of TURN_GAP_S or more (turns());
+  * the first turn is the other side's OPENING (on a call the salesperson places, the other side speaks
+    first: "Hello?", a voicemail greeting, the network), every later turn the salesperson's;
+  * the opening's seconds are how long the other side spoke (a greeting or the network decides only
+    while that is short), and ALL the speech is what counts as someone talking (spoke_seconds), since
+    one track cannot tell the two voices apart.
+A recording with no speech at all is no_answer, with no transcript; its audio stays. The outcome is
+written as a person's edit would be (interactions_service.update_interaction: a live talk moves Last
+connection and meets the next step it reaches), unless a person already picked one
+(call_recordings.outcome_picked_at, set by mark_picked from PATCH /api/bd/interactions/{id}): what they
+picked wins. The transcript is made once: sent again, it changes nothing. The call summary worker
+(call_summary.py) then summarises it like a Call recorder's call.
+
 SENT TWICE. The page names each recording (recording_id, made in the browser) and sends it again
 after a failed answer. The call's external id is "<user id>:<recording_id>" (event_key), unique with
 the provider, so the same recording is filed once and the second copy is thrown away; the same id on
 another contact is a conflict.
 
-NEVER LOGGED: a byte of the audio, or the contact. The router logs one line per call filed (its
-id, the caller's id, the format, the size and the length).
+NEVER LOGGED: a byte of the audio, a word of the transcript, or the contact. The router logs one line
+per call filed (its id, the caller's id, the format, the size and the length) and one per transcript
+(the call's id, the caller's id, the number of segments, the seconds of speech and how it went).
 
 THE BODY LIMIT IN FRONT. BD is served on the tool's own host (/api/bd/), so an upload passes the
 tool's nginx block first. nginx's default body limit is 1 MB (about 6 minutes of a call), so that
@@ -46,7 +66,7 @@ import re
 import secrets
 from typing import NamedTuple
 
-from . import config, interactions_service
+from . import config, interactions_service, recorder
 
 log = logging.getLogger("bd.recordings")
 
@@ -223,3 +243,94 @@ def remove(paths) -> None:
     """Remove these recording files (after the delete that orphaned them has committed)."""
     for p in paths:
         _unlink(pathlib.Path(p))
+
+
+# ── the transcript (#885) ────────────────────────────────────────────────────────────────────────
+TURN_GAP_S = 1.0                   # a pause this long or longer ends a turn
+MAX_SEGMENTS = 10000               # about one every second of a 2-hour call, and more
+SEGMENT_TEXT_MAX = 2000
+# Whisper's notes on what it heard that is not speech: [BLANK_AUDIO], [ Silence ], (phone ringing), *beep*.
+NOISE = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*")
+
+
+def clean_segments(segments) -> list:
+    """The segments that hold speech, in time order, as {start, end, text}: Whisper's notes on sounds
+    removed and the spaces tidied; a segment left with no words is dropped."""
+    out = []
+    for s in segments or ():
+        text = re.sub(r"\s+", " ", NOISE.sub(" ", str(s.get("text") or ""))).strip()
+        if text:
+            out.append({"start": float(s["start"]), "end": float(s["end"]), "text": text})
+    return sorted(out, key=lambda s: (s["start"], s["end"]))
+
+
+def turns(segments) -> list:
+    """The speech, cleaned, in turns: a list of lists of segments, a new one after each pause of
+    TURN_GAP_S or more."""
+    out: list = []
+    for s in clean_segments(segments):
+        if out and s["start"] - out[-1][-1]["end"] < TURN_GAP_S:
+            out[-1].append(s)
+        else:
+            out.append([s])
+    return out
+
+
+def heard_outcome(segments) -> str:
+    """How a one-voice-track call went: answered | voicemail | no_answer, by the Call recorder's rule
+    (recorder.call_outcome) with the first turn as the other side's opening and the later turns as the
+    salesperson's; all the speech counts as someone talking (the module docstring)."""
+    said = turns(segments)
+    if not said:
+        return "no_answer"
+    labelled = [dict(s, speaker="them") for s in said[0]] + [dict(s, speaker="me") for t in said[1:] for s in t]
+    seconds = recorder.speech_seconds(labelled)
+    return recorder.call_outcome(labelled, seconds["them"], spoke_seconds=seconds["them"] + seconds["me"])
+
+
+def transcript_text(segments) -> str | None:
+    """The transcript as the contact page shows it: one voice track, one line per turn. None when
+    nothing was said. Cut to the interactions' TRANSCRIPT_MAX."""
+    lines = [" ".join(s["text"] for s in t) for t in turns(segments)]
+    if not lines:
+        return None
+    out = "\n".join(lines)
+    limit = interactions_service.TRANSCRIPT_MAX
+    if len(out) > limit:
+        out = out[:limit - len(recorder.CUT)].rstrip() + recorder.CUT
+    return out
+
+
+def speech_seconds(segments) -> float:
+    return sum(max(0.0, s["end"] - s["start"]) for s in clean_segments(segments))
+
+
+def step_of(conn, contact_id) -> dict:
+    """The contact's next step, as the after-a-call box gives it back (S15)."""
+    row = conn.execute("select next_step, next_step_date, promised_date from contacts where id = %s",
+                       (contact_id,)).fetchone()
+    return {"next_step": row["next_step"], "next_step_date": row["next_step_date"],
+            "promised_date": row["promised_date"]}
+
+
+def save_transcript(conn, call, rec_row, segments) -> dict:
+    """Keep the transcript on the call and file how it went, in the caller's transaction. `call` is
+    the locked interactions row, `rec_row` its locked call_recordings row, not transcribed yet.
+    Returns {"heard", "interaction": the fresh INTERACTION_SELECT row, "step_before"}."""
+    heard = heard_outcome(segments)
+    step_before = step_of(conn, call["contact_id"])
+    changes = {"transcript": transcript_text(segments)}
+    if rec_row["outcome_picked_at"] is None:
+        changes["kind"], changes["outcome"] = interactions_service.normalize_kind("call", heard)
+    interactions_service.update_interaction(conn, call, changes)
+    conn.execute("update call_recordings set transcribed_at = bd_now(), heard_outcome = %s where interaction_id = %s",
+                 (heard, call["id"]))
+    return {"heard": heard, "interaction": interactions_service.fetch_interaction_row(conn, call["id"]),
+            "step_before": step_before}
+
+
+def mark_picked(conn, interaction_id) -> None:
+    """A person picked this call's outcome (PATCH /api/bd/interactions/{id}): a transcript made later
+    never changes it. A call with no recording has no row, and nothing happens."""
+    conn.execute("update call_recordings set outcome_picked_at = bd_now() where interaction_id = %s",
+                 (interaction_id,))

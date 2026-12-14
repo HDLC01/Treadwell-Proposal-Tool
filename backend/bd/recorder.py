@@ -57,6 +57,9 @@ entry edit:
   * the phone network in their opening saying the call did not get through (NOT_REACHED): no_answer;
   * otherwise answered when they spoke ANSWER_MIN_THEM_SECONDS or more, else no_answer (a call that
     drops after a "Hello?", or nobody at all).
+Record a Call (#885) reads its one voice track through this same rule (recordings.heard_outcome): its
+first turn is the opening, and since that track cannot tell the two voices apart, all its speech is what
+counts as someone talking (call_outcome's spoke_seconds).
 """
 from __future__ import annotations
 
@@ -157,9 +160,12 @@ def _left_a_message(segments, opened) -> bool:
     return any(float(s["start"]) >= end - 0.5 for s in _spoken(segments, "me"))
 
 
-def call_outcome(segments, them_seconds) -> str:
-    """answered | voicemail | no_answer (the module docstring has the rule)."""
+def call_outcome(segments, them_seconds, spoke_seconds=None) -> str:
+    """answered | voicemail | no_answer (the module docstring has the rule). `spoke_seconds`, the speech
+    that counts as the other side answering, is `them_seconds` unless given: a one-voice-track
+    recording (Record a Call) gives all its speech, since it cannot tell whose it is."""
     them = float(them_seconds or 0)
+    spoke = them if spoke_seconds is None else float(spoke_seconds or 0)
     if them < MACHINE_MAX_THEM_SECONDS:
         opened = opening(segments)
         words = " ".join(str(s["text"]).strip() for s in opened)
@@ -167,7 +173,7 @@ def call_outcome(segments, them_seconds) -> str:
             return "voicemail" if _left_a_message(segments, opened) else "no_answer"
         if NOT_REACHED.search(words):
             return "no_answer"
-    return "answered" if them >= ANSWER_MIN_THEM_SECONDS else "no_answer"
+    return "answered" if spoke >= ANSWER_MIN_THEM_SECONDS else "no_answer"
 
 
 def first_name(name) -> str:

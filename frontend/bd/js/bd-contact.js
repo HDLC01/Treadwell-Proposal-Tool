@@ -98,6 +98,14 @@
  * link is ever a link. Then "Searched on" (marked "older than 90 days" after that) and Search again,
  * or a plain line when nothing was found or the search failed. A BD manager sees the box read-only.
  *
+ * A RECORDED CALL'S TRANSCRIPT (#885). Once the call is filed, the page makes the transcript from the recording still
+ * in hand (window.BDTranscribe, bd-transcribe.js: Whisper in this browser, with its progress bar) and
+ * then opens the after-a-call box on the outcome the recording says (BDCall.open's `recorded`): one
+ * click confirms it, another tile changes it. A call whose transcript was not made (it failed, or the
+ * tab closed) reads "Transcript not made yet · Make transcript"; Make transcript (for the person who
+ * recorded it and the admins) runs it again from the saved audio. The transcript shows as one voice
+ * track, marked "Recorded on speaker"; a recording with no speech says so under its No answer.
+ *
  * Counting rule (api-contract.md): only a live call, a meeting or a hosted event counts. Emails and
  * texts are logged as "Not a live talk". AI and the usual rule only suggest; a person confirms.
  *
@@ -390,15 +398,69 @@
       (window.BDRecord.active() ? " disabled" : "") + ">" + ico("mic", 18) + "<span>Record a Call</span></button>";
   }
 
-  /** Record a Call: once the call is filed, the page reads the contact again and its History shows it. */
+  /** Record a Call: once the call is filed, the page reads the contact again and its History shows it;
+   *  then the transcript is made from the recording still in hand (#885). */
   function startRecording() {
     var c = S.c;
     window.BDRecord.start({
       contactId: c.id, name: c.name,
-      onFiled: function () {
-        return reload().then(function () { focusOn("#cd-hist-h"); }, fail);
+      onFiled: function (i, blob) {
+        return reload().then(function () {
+          focusOn("#cd-hist-h");
+          if (i && i.id != null && blob) transcribe(i.id, c.name, { blob: blob });
+        }, fail);
       },
     });
+  }
+
+  /** Make the transcript (BDTranscribe), then read the contact again and open the after-a-call box on
+   *  what the recording says. A failure has said so in a toast; History offers Make transcript. */
+  function transcribe(id, name, from) {
+    if (!window.BDTranscribe) return Promise.resolve(null);
+    return window.BDTranscribe.run({ interactionId: id, name: name, blob: from.blob, url: from.url }).then(function (answer) {
+      return reload().then(function () {
+        if (answer && !answer.duplicate && answer.interaction) openRecorded(answer);
+      }, fail);
+    });
+  }
+
+  /** The after-a-call box on a recorded call, its outcome picked as the recording says (#885). */
+  function openRecorded(answer) {
+    if (!window.BDCall || typeof window.BDCall.open !== "function") return;
+    window.BDCall.open({
+      contact: S.c, task: null, recorded: { interaction: answer.interaction, kept: answer.step_before || null },
+      aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange, returnFocus: callFocusTarget,
+    });
+  }
+
+  /** Make transcript, on a recorded call whose transcript was not made. */
+  function makeTranscript(btn) {
+    var id = Number(btn.getAttribute("data-entry"));
+    var i = S.items.map(function (it) { return it.interaction; }).filter(function (x) { return x && x.id === id; })[0];
+    if (!i || !i.recording || !i.recording.url) return;
+    transcribe(id, S.c.name, { url: i.recording.url });
+  }
+
+  /** May this person make this call's transcript? The one who recorded it, or an admin (the route's rule). */
+  function mayTranscribe(i) {
+    return S.canSend && mayEditEntry(i);
+  }
+
+  /** Under a recorded call: "Transcript not made yet · Make transcript", "Making the transcript…" while
+   *  it is made, or "No speech in the recording." once it was made with nothing in it. */
+  function transcriptStateHtml(i) {
+    var r = i.recording;
+    if (!r || i.kind === "note") return "";
+    if (r.transcribed_at) {
+      return i.transcript ? "" : '<p class="cd-tl-note" data-tx-none>No speech in the recording.</p>';
+    }
+    if (window.BDTranscribe && window.BDTranscribe.working(i.id)) {
+      return '<p class="cd-tl-txstate" data-tx-state>Making the transcript…</p>';
+    }
+    var can = !!r.url && mayTranscribe(i);
+    return '<p class="cd-tl-txstate" data-tx-state>Transcript not made yet' +
+      (can ? ' <span aria-hidden="true">·</span> <button type="button" class="btn-link" data-act="make-transcript" data-entry="' +
+        esc(i.id) + '">Make transcript</button>' : ".") + "</p>";
   }
 
   /** The Record a Call button is off while a recording is on or waits to be saved (one at a time). */
@@ -731,7 +793,7 @@
   function kindWord(i) {
     var inn = i.direction === "in";
     // Made with Record a Call and not heard yet (#884): how it went waits for its transcript (#885).
-    if (i.kind === "call" && i.recording && !i.transcript) return "Recorded call";
+    if (i.kind === "call" && i.recording && !i.recording.transcribed_at) return "Recorded call";
     switch (i.kind) {
       case "call":
         if (i.outcome === "no_answer") return "No answer";
@@ -782,8 +844,12 @@
       (editing ? entryEditorHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>" : "")) +
       (sent && i.user && i.user.name ? '<p class="cd-tl-by">Logged by ' + esc(i.user.name) + ".</p>" : "") +
       (links ? '<p class="cd-tl-links">' + links + "</p>" : "") +
+      transcriptStateHtml(i) +
       (playable ? '<div class="cd-tl-audio" id="cd-audio-' + esc(i.id) + '" hidden></div>' : "") +
-      (i.transcript ? '<div class="cd-tl-transcript" id="cd-tx-' + i.id + '" hidden>' + esc(i.transcript) + "</div>" : "") +
+      (i.transcript ? '<div class="cd-tl-transcript" id="cd-tx-' + i.id + '" hidden>' +
+        // Record a Call hears the phone on speaker: one voice track, nobody's name on a line (#885).
+        (i.recording ? '<p class="cd-tl-tx-mark">Recorded on speaker</p><div class="cd-tl-tx-text">' + esc(i.transcript) + "</div>"
+          : esc(i.transcript)) + "</div>" : "") +
       (editing ? "" : entryActsHtml(i, words)) +
       "</div></li>";
   }
@@ -2258,6 +2324,7 @@
       case "transcript": toggleTranscript(btn); break;
       case "record": startRecording(); break;
       case "play": togglePlay(btn); break;
+      case "make-transcript": makeTranscript(btn); break;
       case "confirm-toggle": toggleConfirm(btn); break;
       case "edit": openEdit(btn, "details"); break;
       case "cadence": openEdit(btn, "cadence"); break;
@@ -2285,6 +2352,8 @@
   function wire() {
     root.addEventListener("click", onClick);
     document.addEventListener("bd:recording", syncRecordButton);
+    // A transcript started, finished or failed (#885): the call's line in History follows.
+    document.addEventListener("bd:transcript", function () { if (S.c) redrawHistory(); });
     root.addEventListener("bd-menu", onMenu);
     // Gmail connected or disconnected elsewhere on the page (the account menu, a refused save).
     document.addEventListener(BD.gmail.EVENT, function (e) {
