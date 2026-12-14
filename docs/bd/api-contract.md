@@ -1154,7 +1154,9 @@ says `"confirmed": true`. The size limits are PATCH's.
 
 `{ "ok": true, "contact": Contact, "open_task": Task | null, "pending_recommendation":
 Recommendation | null, "missed_call": { "interaction_id", "occurred_at", "followup_sent": false } |
-null, "account": { "id", "starred", "owner", "starred_by" } }`. `account` is the contact's company for
+null, "account": { "id", "starred", "owner", "starred_by" }, "find_email": FindEmail | null }`. `find_email`
+is Find email's state and what it found (see `GET /api/bd/contacts/{id}/find-email`), or `null` while its
+switch (`BD_FIND_EMAIL_ENABLED`) is off, when the contact page shows no Find button. `account` is the contact's company for
 its star (#860): `starred` whether it is a Starred account, `owner` the account's owner (UserRef or
 null, the salesperson whose star it would be: see `PUT /api/bd/contacts/accounts/{id}/star`),
 `starred_by` whose star is on it (UserRef or null). The contact page shows the star control to that
@@ -2353,6 +2355,61 @@ has no email or one that doesn't look right. The page opens the full-page Gmail 
 
 ```json
 { "ok": true, "draft": { "id": "r-5571290431958061544", "contact_id": 21, "from": "avery.quill@example.com", "to": "dana.whitlow@prairieridge.example.com", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f2" } }
+```
+
+### Find email (#998)
+
+Find email asks Claude to look on the public web for a contact's missing email or phone (GLOSSARY.md
+"Find email", "Found detail"). A press records a find run and answers at once; a worker in the app
+(`backend/bd/find_email_worker.py`, started from `main.py`'s startup hooks, the rules in
+`backend/bd/find_email.py`) runs the search through the web-only Claude call (web search and web page
+reading only; social sites are never read), which takes 30 to 60 seconds. The page checks
+`GET .../find-email` every few seconds while `open` is true. Nothing is written onto the contact here:
+the found details are only shown. `BD_FIND_EMAIL_ENABLED` (default off, and only with `BD_ENABLED`) is
+the switch; with it off both routes answer 409 `"Find email is not turned on."` (`{"find_email": ...}`
+in `fields`) after the role check, and `GET /api/bd/contacts/{id}` carries `"find_email": null`.
+
+A FindEmail:
+
+- `run`: the contact's latest find run, or `null`: `state` `queued` | `running` | `done` | `failed`,
+  `failure` (a plain sentence, only on a failed run: `"The search took too long."`, `"Claude couldn't
+  search the web just now."`, `"The search came back in a form the CRM can't read."`, `"The search
+  stopped before it finished."`, `"The search's results couldn't be saved."`), `started_by` (UserRef),
+  `created_at` (the press) and `finished_at`.
+- `open`: a search is queued or running. At most one per contact.
+- `searched_on`: the Central date the latest finished search ended, or `null`; `older_than_90_days`
+  whether that is more than 90 days before today (Central).
+- `details`: every found detail kept for the contact, oldest first, from every search (a value is kept
+  once): `kind` `email` | `phone` | `profile` (a link to a page about the person), `value` (an email in
+  lower case, a phone in E.164, or an http/https link), `source_url` (the page it was found on, http or
+  https, or `null`), `found` (`true` "Found on a page"; `false` "A guess"), `reason` (at most 300
+  characters), `status` (`shown` | `used` | `not_them`; a `not_them` one is never listed) and `run_id`.
+
+The server checks each result Claude brings back before keeping it: an email must have an email's
+shape, a phone must parse as the CRM parses phones, every link must be http or https (a result whose
+source page is not is dropped whole), a "found" result with no page is kept as a guess, and only what
+the contact is missing is kept (an email when it has none, a phone when it has none; profile links
+always). A failed search changes nothing on the contact and is never tried again on its own: the person
+presses Search again. The logs name a run by id and a failure by its kind, never the reply.
+
+#### `POST /api/bd/contacts/{id}/find-email` (salesperson, assistant)
+
+Starts a search, the edit-contact rule (no owner check: any contact the person can edit). No body is
+read. `started` is `false` when a search was already open: the answer is that search, and no second
+one starts. 409 `"This contact is archived. Restore them before you search for them."`; 409 `"This
+contact already has an email and a phone."`; 404 `"That contact does not exist."`.
+
+```json
+{ "ok": true, "started": true, "find_email": { "run": { "id": 7, "state": "queued", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": null }, "open": true, "searched_on": null, "older_than_90_days": false, "details": [] } }
+```
+
+#### `GET /api/bd/contacts/{id}/find-email` (any BD role)
+
+The search's state and what it found. A BD manager reads it too (the page shows it read-only, without
+Find or Search again). 404 `"That contact does not exist."`.
+
+```json
+{ "ok": true, "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "older_than_90_days": false, "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00" }, { "id": 4, "run_id": 7, "kind": "profile", "value": "https://www.linkedin.com/in/marisa-cole-example", "source_url": null, "found": false, "reason": "A LinkedIn profile with her name and company.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00" } ] } }
 ```
 
 ### Deciding a suggested next step (#848)

@@ -50,6 +50,12 @@ SOCIAL_SITES = (
 )
 
 
+class WebSearchTimeout(RuntimeError, TimeoutError):
+    """The CLI ran past its time limit. Still a RuntimeError, like every other failure here, and also a
+    TimeoutError, so BD's Find email worker can tell a person "it took too long" without importing this
+    module (BD never imports main.py or the modules it uses to run Claude)."""
+
+
 def _settings() -> str:
     deny = []
     for site in SOCIAL_SITES:
@@ -108,7 +114,7 @@ def run_web_only(user_input: str, system_prompt: str, *, model: str, timeout: in
         )
     except subprocess.TimeoutExpired:
         log.info("Claude web CLI took longer than %s seconds", timeout)
-        raise RuntimeError(f"The web search took too long (over {timeout} seconds).") from None
+        raise WebSearchTimeout(f"The web search took too long (over {timeout} seconds).") from None
 
     out = (proc.stdout or "").strip()
     err = (proc.stderr or "").strip()

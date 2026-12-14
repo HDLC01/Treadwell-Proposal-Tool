@@ -39,14 +39,14 @@ MAINTENANCE_ONLY_ACCOUNT = 17
 
 # Every BD table, children before parents, so plain DELETEs never trip a foreign key.
 # bd.schema_migrations is never touched.
-APP_TABLES = ("events", "tasks", "task_batches", "followup_drafts", "ai_recommendations",
+APP_TABLES = ("found_details", "find_runs", "events", "tasks", "task_batches", "followup_drafts", "ai_recommendations",
               "integration_events", "unmatched_calls", "candidates", "call_intents", "call_summary_runs",
               "call_recordings", "interactions",
               "contacts", "account_pairs_kept", "companies", "imports", "settings", "recorder_keys",
               "gmail_connect_states", "gmail_connections", "users")
 IDENTITY_TABLES = ("users", "companies", "contacts", "interactions", "task_batches", "tasks",
                    "ai_recommendations", "followup_drafts", "candidates", "unmatched_calls",
-                   "events", "imports", "recorder_keys", "call_intents")
+                   "events", "imports", "recorder_keys", "call_intents", "find_runs", "found_details")
 JSON_COLUMNS = frozenset({"payload", "errors", "data", "value", "import_values"})
 
 

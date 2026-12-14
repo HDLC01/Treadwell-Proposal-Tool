@@ -90,7 +90,7 @@ def test_the_browser_server_env_is_the_short_list_it_claims(tmp_path):
     allowed = set(_bd_browser._PASS_THROUGH) | {
         "BD_ENABLED", "BD_DATABASE_URL", "BD_TODAY", "AUTH_ALLOWED_DOMAIN", "SUPABASE_URL",
         "SUPABASE_ANON_KEY", "DRAFTS_DB_PATH", "DIGEST_ENABLED", "PVA_REFRESH_ENABLED",
-        "LEADS_AUTOPILOT", "PYTHONUNBUFFERED", "BD_RECORDINGS_DIR"}
+        "LEADS_AUTOPILOT", "PYTHONUNBUFFERED", "BD_RECORDINGS_DIR", "BD_FIND_EMAIL_ENABLED"}
     assert set(env) <= allowed, sorted(set(env) - allowed)
     assert env["SUPABASE_URL"].endswith(".invalid")
     assert "SUPABASE_SERVICE_ROLE_KEY" not in env and "SUPABASE_DATA_URL" not in env
