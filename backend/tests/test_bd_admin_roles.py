@@ -1,8 +1,8 @@
 """Who may call each route #809 moves under /api/bd/, over HTTP, role by role: BD's checks unchanged.
 
 One table: the People routes, the settings save, the telephony status, the unmatched calls, the
-workbook import and its history, and the two unbuilt sections (Potential BD Contacts and Analytics,
-503 "not built yet" after the role check), with what each BD role gets on the fixture seed
+workbook import and its history, Potential BD Contacts (its list built in #1024, every BD role; Add and
+Not a BD contact still 503 "not built yet" after the role check) and Analytics (503 likewise), with what each BD role gets on the fixture seed
 (bd/ops/fixture_seed.py). Admins and super admins pass every role check. A refusal is BD's 403
 envelope and changes nothing.
 
@@ -47,7 +47,7 @@ TABLE = [
     ("dismiss", "POST", "/api/bd/admin/unmatched-calls/801/dismiss", {}, ASSISTANT),
     ("import", "POST", "/api/bd/admin/import", UPLOAD, IMPORTERS),
     ("imports", "GET", "/api/bd/admin/imports", None, IMPORTERS),
-    ("candidates", "GET", "/api/bd/review/candidates", None, {who: NOT_BUILT for who in ROLES}),
+    ("candidates", "GET", "/api/bd/review/candidates", None, EVERYONE),        # built in #1024: every BD role reads it
     ("add_candidate", "POST", "/api/bd/review/candidates/601/add", {},
      {"avery": NOT_BUILT, "blair": NOT_BUILT, "casey": NOT_BUILT, "devon": NO, "emery": NOT_BUILT,
       "frankie": NOT_BUILT}),

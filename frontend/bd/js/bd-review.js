@@ -1,19 +1,22 @@
-/* Potential BD Contacts, /bd/review.html (#809: BD's js/review.js, moved in as it is today, restyled
- * like the proposal tool by the approved BD mock-up).
+/* Potential BD Contacts, /bd/review.html (#809 moved the page in; #1024 builds its list, spec #1022).
  *
- * Direct quotes from the last 90 days whose contact is not on the BD list yet, in three tabs: To review
- * (new), Added and Not added. One load, GET /api/bd/review/candidates?status=all, gives all three and
- * their counts.
+ * One card per person the tool sent a proposal to in the last 90 days, on the Direct or the GC
+ * pipeline, who is not in BD yet: their name, company, email and phone, and their proposals newest
+ * first (project, scope, pipeline, Bid, sent date, Won / Lost / Waiting). Three tabs, To review, Added
+ * and Not added, each with its count of everyone on it (the search and the filter do not change it: a
+ * count says how many are left to decide, as the Contacts page's tab counts do).
  *
- * AS IT IS TODAY. That route is not built: it answers 503 "This part is not built yet (Phase 6)." after
- * its role check (bd/routers/pending.py), exactly as it does in BD, and the page shows that sentence
- * with Try again, as BD's page does. Building the review, with Add to BD, Not a BD contact and their
- * Undo, is its own ticket (#816), with a spec of its own first. So only what can happen today is
- * carried: the tabs and their counts, the failure, and the list read-only. BD's Add / Not a BD contact
- * buttons, their Undo window and its batching are not, because their routes are placeholders too and
- * nothing could ever reach them (the #809 PR lists them).
+ * ONE LOAD: GET /api/bd/review/candidates, with no query string, gives every tab. The search (name,
+ * company or email) and the All / Direct / GC filter run here over that answer: nothing typed on this
+ * page ever goes in a request, a query string or the page's address (a search is often an email).
  *
- * Every BD role opens this page, as in BD. Routes are under /api/bd/ (docs/bd/api-contract.md).
+ * The answer's `freshness` is the proposal side's: "stale" (the portal could not be reached and the
+ * board's last list answered) shows a note that the list may be out of date; "offline" (nothing could be
+ * read) shows that the proposal list can't be reached right now.
+ *
+ * Every BD role opens this page and reads the same list. Add to BD and Not a BD contact come with their
+ * own tickets (#1027, #1028), with the permission key that shows their buttons (#1026); until then the
+ * cards are read-only for everyone. Routes are under /api/bd/ (docs/bd/api-contract.md).
  */
 (function () {
   "use strict";
@@ -21,47 +24,108 @@
   var BD = window.BD, Api = window.BDApi;
   var esc = BD.esc;
   var VIEWS = {
-    "new": { empty: "All done for this month.", label: "People to review" },
+    to_review: { empty: "No one to review. Everyone we sent a proposal to lately is in BD.", label: "People to review" },
     added: { empty: "No one added yet.", label: "People added to BD" },
-    ignored: { empty: "No one set aside.", label: "People not added" },
+    not_a_bd_contact: { empty: "No one set aside.", label: "People not added" },
+  };
+  var PIPES = { all: "All", direct: "Direct", gc: "GC" };
+  var OUTCOME_PILL = { Won: "ok", Lost: "neutral", Waiting: "info" };
+  var NOTES = {
+    stale: "The proposal list can't be reached right now, so this list may be out of date.",
+    offline: "The proposal list can't be reached right now.",
   };
 
-  var view = "new";
+  var view = "to_review";
+  var pipe = "all";
+  var query = "";
   var items = [];
+  var freshness = "live";
   var loadSeq = 0;
+  var loaded = false;
 
   function $(id) { return document.getElementById(id); }
   function trim(s) { return String(s == null ? "" : s).replace(/\s+/g, " ").trim(); }
 
+  /** Search: every word typed is somewhere in the person's name, company or email (case ignored). */
+  function matchesQuery(p) {
+    var words = query.toLowerCase().split(" ").filter(Boolean);
+    if (!words.length) return true;
+    var hay = [p.name, p.company, p.email].map(function (s) { return trim(s).toLowerCase(); }).join(" ");
+    return words.every(function (w) { return hay.indexOf(w) !== -1; });
+  }
+
+  /** The pipeline filter: a person shows on Direct or GC when one of their proposals is on it. */
+  function matchesPipe(p) {
+    if (pipe === "all") return true;
+    return (p.proposals || []).some(function (x) { return x.pipeline === pipe; });
+  }
+
+  function filtered() { return items.filter(function (p) { return matchesPipe(p) && matchesQuery(p); }); }
+
   function updateCounts() {
-    var n = { "new": 0, added: 0, ignored: 0 };
-    items.forEach(function (c) { if (n[c.status] != null) n[c.status] += 1; });
+    var n = { to_review: 0, added: 0, not_a_bd_contact: 0 };
+    items.forEach(function (p) { if (n[p.state] != null) n[p.state] += 1; });
     Object.keys(n).forEach(function (k) {
       var el = document.querySelector('#rv-views [data-count="' + k + '"]');
       if (el) el.textContent = BD.fmtCount(n[k]);
     });
   }
 
-  /** One person, read-only: who, the company, and the quote. */
-  function rowHtml(c) {
-    var company = trim(c.company) || "No company";
-    return '<article class="card rv-row" data-id="' + esc(c.id) + '" aria-label="' + esc(trim(c.contact_name) || company) + '">' +
-      BD.avatarHTML({ name: c.contact_name || company }) +
-      '<div class="rv-who"><h2 class="rv-name">' + esc(c.contact_name || "No contact name") + "</h2>" +
-      '<div class="rv-company">' + esc(company) + "</div></div>" +
-      '<div class="rv-quote"><div class="rv-project">' + BD.icon("file", 16) + "<span>" + esc(c.project_name || "Direct quote") + "</span></div>" +
-      '<div class="rv-amount"><span class="rv-money">' + esc(BD.money(c.quote_total)) + "</span>" +
-      '<span class="rv-date">' + esc(BD.fmtBizDate(c.quote_date, "short")) + "</span></div></div></article>";
+  function proposalHtml(x) {
+    var name = trim(x.project_name) || "Untitled project";
+    var scope = trim(x.scope_name);
+    var outcome = OUTCOME_PILL[x.outcome] ? x.outcome : "Waiting";
+    return '<li class="rv-prop">' +
+      '<div class="rv-prop-what"><span class="rv-project">' + esc(name) + (scope ? '<span class="rv-scope"> · ' + esc(scope) + "</span>" : "") +
+      "</span>" + BD.pill("outline", x.pipeline === "gc" ? "GC" : "Direct") + "</div>" +
+      '<div class="rv-prop-facts"><span class="rv-money">' + esc(BD.money(x.bid)) + "</span>" +
+      '<span class="rv-date">Sent ' + esc(BD.fmtBizDate(x.sent_at)) + "</span>" +
+      BD.pill(OUTCOME_PILL[outcome], outcome) + "</div></li>";
+  }
+
+  /** One person, read-only: who, how to reach them, and their proposals newest first. */
+  function cardHtml(p, i) {
+    var name = trim(p.name);
+    var company = trim(p.company);
+    var props = p.proposals || [];
+    var phone = trim(p.phone) ? '<span class="rv-phone"><span class="rv-sep" aria-hidden="true"> · </span>' + esc(BD.fmtPhone(p.phone)) + "</span>" : "";
+    return '<article class="card rv-card" data-email="' + esc(p.email) + '" aria-labelledby="rv-n-' + i + '">' +
+      '<div class="rv-card-head">' + BD.avatarHTML({ name: name || p.email }) +
+      '<div class="rv-who"><h2 class="rv-name" id="rv-n-' + i + '">' + esc(name || "No name yet") + "</h2>" +
+      (company ? '<div class="rv-company">' + esc(company) + "</div>" : "") +
+      (p.company_note ? '<div class="rv-company-note">' + esc(p.company_note) + "</div>" : "") +
+      '<div class="rv-reach">' + esc(p.email) + phone + "</div></div>" +
+      '<span class="rv-count">' + esc(BD.plural(props.length, "proposal")) + "</span></div>" +
+      '<ul class="rv-props" aria-label="Proposals sent to ' + esc(name || p.email) + '">' + props.map(proposalHtml).join("") + "</ul>" +
+      "</article>";
+  }
+
+  /** The empty tab: a check when there is nothing left to do, a quiet "i" when nothing matches or the
+   *  proposal list is offline. */
+  function emptyHtml(words, quiet) {
+    return '<div class="card rv-empty"><span class="rv-empty-ico' + (quiet ? " is-quiet" : "") + '" aria-hidden="true">' +
+      BD.icon(quiet ? "info" : "check", 20) + "</span>" +
+      '<p class="rv-empty-title">' + esc(words) + "</p></div>";
+  }
+
+  /** #rv-note is a live region from the page's first paint (role="status" in review.html): only its
+   *  contents change, so a screen reader announces the note when it appears. */
+  function renderNote() {
+    var words = NOTES[freshness];
+    $("rv-note").innerHTML = words ? '<div class="banner rv-fresh">' + BD.icon("info", 18) + "<span>" + esc(words) + "</span></div>" : "";
   }
 
   function render() {
     var body = $("rv-body");
     body.setAttribute("aria-busy", "false");
     body.setAttribute("aria-label", VIEWS[view].label);
-    var shown = items.filter(function (c) { return c.status === view; });
-    body.innerHTML = shown.length ? shown.map(rowHtml).join("")
-      : '<div class="card rv-empty"><span class="rv-empty-ico" aria-hidden="true">' + BD.icon("check", 20) + "</span>" +
-        '<p class="rv-empty-title">' + esc(VIEWS[view].empty) + "</p></div>";
+    var list = filtered();
+    var shown = list.filter(function (p) { return p.state === view; });
+    var empty = VIEWS[view].empty, quiet = true;
+    if (items.some(function (p) { return p.state === view; })) empty = "No one matches.";
+    else if (view === "to_review" && freshness === "offline") empty = "No one to show until the proposal list is back.";
+    else quiet = false;
+    body.innerHTML = shown.length ? shown.map(cardHtml).join("") : emptyHtml(empty, quiet);
     updateCounts();
   }
 
@@ -70,23 +134,34 @@
     var body = $("rv-body");
     body.setAttribute("aria-busy", "true");
     body.innerHTML = '<div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div>';
-    return Api.get("/api/bd/review/candidates?status=all").then(function (res) {
+    return Api.get("/api/bd/review/candidates").then(function (res) {
       if (seq !== loadSeq) return;
-      items = (res.items || []).filter(function (c) { return VIEWS[c.status]; });
+      items = (res.items || []).filter(function (p) { return VIEWS[p.state]; });
+      freshness = res.freshness || "live";
+      loaded = true;
+      $("rv-tools").hidden = false;
+      renderNote();
       render();
     }, function (e) { if (seq === loadSeq) BD.errorBox($("rv-body"), e); });
   }
 
   function setView(next) {
-    view = VIEWS[next] ? next : "new";
+    view = VIEWS[next] ? next : "to_review";
     Array.prototype.forEach.call(document.querySelectorAll("#rv-views button[data-view]"), function (b) {
       b.setAttribute("aria-pressed", b.getAttribute("data-view") === view ? "true" : "false");
     });
     try {
       var u = new URL(location.href);
-      if (view === "new") u.searchParams.delete("show"); else u.searchParams.set("show", view);
+      if (view === "to_review") u.searchParams.delete("show"); else u.searchParams.set("show", view);
       history.replaceState(null, "", u.pathname + u.search + u.hash);
     } catch (err) { /* the address just stays */ }
+  }
+
+  function setPipe(next) {
+    pipe = PIPES[next] ? next : "all";
+    Array.prototype.forEach.call(document.querySelectorAll("#rv-pipes button[data-pipe]"), function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-pipe") === pipe ? "true" : "false");
+    });
   }
 
   var auth = window.TWAuth;
@@ -94,18 +169,28 @@
   auth.ready.then(function () { return auth.bdMe(); }).then(function (res) {
     var ok = res && res.status >= 200 && res.status < 300 && res.body && res.body.ok;
     if (!ok) { BD.note($("rv-body"), auth.bdFailure(res && res.status, res && res.body).message, "rv-note"); return null; }
+    $("rv-q-ico").innerHTML = BD.icon("search", 18);
     $("rv-views").addEventListener("click", function (e) {
       var b = e.target.closest && e.target.closest("button[data-view]");
       if (!b || b.getAttribute("data-view") === view) return;
       setView(b.getAttribute("data-view"));
-      if (loadSeq && !$("rv-body").querySelector(".error-box")) render();
+      if (loaded && !$("rv-body").querySelector(".error-box")) render();
       else load();
+    });
+    $("rv-pipes").addEventListener("click", function (e) {
+      var b = e.target.closest && e.target.closest("button[data-pipe]");
+      if (!b || b.getAttribute("data-pipe") === pipe) return;
+      setPipe(b.getAttribute("data-pipe"));
+      if (loaded) render();
+    });
+    $("rv-q").addEventListener("input", function () {
+      query = trim($("rv-q").value);
+      if (loaded) render();
     });
     $("rv-body").addEventListener("click", function (e) {
       if (e.target.closest && e.target.closest("[data-retry]")) load();
     });
-    view = VIEWS[BD.qs("show")] ? BD.qs("show") : "new";
-    setView(view);
+    setView(VIEWS[BD.qs("show")] ? BD.qs("show") : "to_review");
     return load();
   });
 })();

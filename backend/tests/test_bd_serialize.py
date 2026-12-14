@@ -152,10 +152,14 @@ RECOMMENDATION_SPEC = {
 }
 FOLLOWUP_SPEC = {"id": is_int, "contact_id": is_int, "interaction_id": opt(is_int), "channel": is_str,
                  "to": opt(is_str), "subject": opt(is_str), "body": is_str, "source": is_str, "status": is_str}
-CANDIDATE_SPEC = {
-    "id": is_int, "project_id": is_str, "project_name": opt(is_str), "company": opt(is_str),
-    "contact_name": opt(is_str), "email": opt(is_str), "phone": opt(is_str), "quote_total": opt(is_num),
-    "quote_date": opt(is_date), "status": is_str, "possible_duplicate": opt(is_dict),
+POTENTIAL_SPEC = {
+    "email": is_str, "name": opt(is_str), "company": opt(is_str), "company_source": is_str,
+    "company_note": opt(is_str), "phone": opt(is_str), "state": is_str, "added_by": opt(is_dict),
+    "decided_at": opt(is_ts), "contact": opt(is_dict), "proposals": lambda v: type(v) is list,
+}
+POTENTIAL_PROPOSAL_SPEC = {
+    "project_id": is_str, "project_name": opt(is_str), "scope_name": opt(is_str), "pipeline": is_str,
+    "bid": opt(is_num), "sent_at": is_ts, "outcome": is_str,
 }
 IMPORT_SPEC = {
     "id": is_int, "file_name": is_str, "dry_run": is_bool, "started_at": is_ts, "by": opt(is_dict),
@@ -207,7 +211,8 @@ CONTRACT_EXAMPLES = {
     "week_row_person": (WEEK_ROW_PERSON_SPEC, lambda: _block_after("### WeekRow")["people"][0]),
     "recommendation": (RECOMMENDATION_SPEC, lambda: _block_after("### Recommendation")),
     "followup_draft": (FOLLOWUP_SPEC, lambda: _block_after("### FollowupDraft")),
-    "candidate": (CANDIDATE_SPEC, lambda: _block_after("### Candidate\n")),
+    "potential_contact": (POTENTIAL_SPEC, lambda: _block_after("### PotentialContact\n")),
+    "potential_proposal": (POTENTIAL_PROPOSAL_SPEC, lambda: _block_after("### PotentialContact\n")["proposals"][0]),
     "import_record": (IMPORT_SPEC, _contract_import),
     "unmatched_call": (UNMATCHED_SPEC, _contract_unmatched),
 }
@@ -323,15 +328,16 @@ def draft_row(**kw):
     return row
 
 
-def candidate_row(**kw):
-    row = {"id": 92, "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer",
-           "company": "Switchgrass Construction", "contact_name": "Mia Thornton",
-           "email": "mia.thornton@switchgrass.example.com", "phone": "816-555-0182",
-           "quote_total": D("42800.00"), "quote_date": dt.date(2026, 10, 16), "status": "new",
-           "possible_duplicate_id": 15, "pd_name": "Angela Ruiz", "pd_company": "Switchgrass Construction",
-           "origin": "pull", "payload": {}, "created_at": utc(2026, 10, 17, 15)}
-    row.update(kw)
-    return row
+def potential_person(**kw):
+    """bd/potential_contacts.py's person dict, as the route hands it over."""
+    person = {"email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "phone": "816-555-0182",
+              "company": None, "company_source": "none", "company_note": None, "state": "to_review",
+              "added_by": None, "decided_at": None, "contact": None,
+              "proposals": [{"project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer",
+                             "scope_name": "Office", "pipeline": "direct", "bid": D("42800.00"),
+                             "sent_at": utc(2026, 10, 16, 14, 30), "outcome": "Won"}]}
+    person.update(kw)
+    return person
 
 
 def import_row(**kw):
@@ -997,47 +1003,32 @@ def test_followup_draft_missing_required_column_is_a_key_error(key):
         serialize.followup_draft(without(draft_row(), key))
 
 
-# ══ REVIEW CANDIDATES ════════════════════════════════════════════════════════════════════════════
-def test_candidate_exact_output_money_is_a_float():
-    out = check_shape(serialize.candidate(candidate_row()), CANDIDATE_SPEC)
-    assert out == {
-        "id": 92, "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer",
-        "company": "Switchgrass Construction", "contact_name": "Mia Thornton",
-        "email": "mia.thornton@switchgrass.example.com", "phone": "816-555-0182", "quote_total": 42800.0,
-        "quote_date": "2026-10-16", "status": "new",
-        "possible_duplicate": {"contact_id": 15, "name": "Angela Ruiz", "company": "Switchgrass Construction"},
-    }
-    assert type(out["quote_total"]) is float
-    assert "origin" not in out and "payload" not in out and "pd_name" not in out
+# ══ POTENTIAL BD CONTACTS (#1024) ═══════════════════════════════════════════════════════════════════
+def test_potential_contact_exact_output_money_is_a_float_and_the_send_is_central():
+    out = check_shape(serialize.potential_contact(potential_person()), POTENTIAL_SPEC)
+    [line] = out["proposals"]
+    check_shape(line, POTENTIAL_PROPOSAL_SPEC)
+    assert line == {"project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer",
+                    "scope_name": "Office", "pipeline": "direct", "bid": 42800.0,
+                    "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won"}
+    assert type(line["bid"]) is float
+    assert {k: v for k, v in out.items() if k != "proposals"} == {
+        "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": None,
+        "company_source": "none", "company_note": None, "phone": "816-555-0182", "state": "to_review",
+        "added_by": None, "decided_at": None, "contact": None}
 
 
-@pytest.mark.parametrize("total", [D("0.00"), D("0.05"), D("999999999999.99")])
-def test_candidate_quote_total_round_trips_through_json(total):
-    out = serialize.candidate(candidate_row(quote_total=total))
-    assert json.loads(json.dumps(out))["quote_total"] == float(total)
-
-
-def test_candidate_possible_duplicate_needs_the_id():
-    out = serialize.candidate(candidate_row(possible_duplicate_id=None))
-    assert out["possible_duplicate"] is None            # a stray pd_name alone is not a match
-    out = serialize.candidate(candidate_row(possible_duplicate_id=15, pd_name=None, pd_company=None))
-    assert out["possible_duplicate"] == {"contact_id": 15, "name": None, "company": None}
-    out = serialize.candidate(without(candidate_row(), "possible_duplicate_id", "pd_name", "pd_company"))
-    assert out["possible_duplicate"] is None
-
-
-def test_candidate_minimal_row():
-    minimal = {k: candidate_row()[k] for k in ("id", "project_id", "status")}
-    out = check_shape(serialize.candidate(minimal), CANDIDATE_SPEC)
-    for key in ("project_name", "company", "contact_name", "email", "phone", "quote_total", "quote_date",
-                "possible_duplicate"):
+def test_potential_contact_minimal_person():
+    out = check_shape(serialize.potential_contact({"email": "ann@a.example.com", "state": "to_review"}), POTENTIAL_SPEC)
+    assert out["proposals"] == [] and out["company_source"] == "none"
+    for key in ("name", "company", "company_note", "phone", "added_by", "decided_at", "contact"):
         assert out[key] is None
 
 
-@pytest.mark.parametrize("key", ["id", "project_id", "status"])
-def test_candidate_missing_required_column_is_a_key_error(key):
+@pytest.mark.parametrize("key", ["email", "state"])
+def test_potential_contact_missing_required_key_is_a_key_error(key):
     with pytest.raises(KeyError):
-        serialize.candidate(without(candidate_row(), key))
+        serialize.potential_contact(without(potential_person(), key))
 
 
 # ══ ADMIN ════════════════════════════════════════════════════════════════════════════════════════
@@ -1124,7 +1115,7 @@ def test_every_serializer_output_dumps_with_the_strictest_settings():
         serialize.duplicate_match(contact_row(), "Same email"), serialize.interaction(interaction_row()),
         serialize.task_batch(batch_row()), serialize.task(task_row(), serialize.contact_compact(contact_row())),
         serialize.recommendation(recommendation_row()), serialize.followup_draft(draft_row()),
-        serialize.candidate(candidate_row()), serialize.import_record(import_row()),
+        serialize.potential_contact(potential_person()), serialize.import_record(import_row()),
         serialize.unmatched_call(unmatched_row()),
     ]
     for out in outputs:
@@ -1187,7 +1178,6 @@ SELECT_CASES = {
     "task": ("select * from tasks order by id", serialize.task),
     "recommendation": (serialize.RECOMMENDATION_SELECT + " order by r.id", serialize.recommendation),
     "followup_draft": ("select * from followup_drafts order by id", serialize.followup_draft),
-    "candidate": (serialize.CANDIDATE_SELECT + " order by k.id", serialize.candidate),
     "import_record": (serialize.IMPORT_SELECT + " order by im.id", serialize.import_record),
     "unmatched_call": (serialize.UNMATCHED_SELECT + " order by uc.id", serialize.unmatched_call),
 }
@@ -1209,16 +1199,6 @@ def test_every_select_produces_every_column_its_serializer_reads(bd_seeded, bd_d
         read |= spy.read
     missing = read - set(rows[0])
     assert not missing, "%s reads columns its SELECT does not give: %s" % (name, sorted(missing))
-
-
-def test_candidate_select_gives_the_possible_duplicate_columns(bd_seeded, bd_db):
-    rows = bd_db.execute(serialize.CANDIDATE_SELECT + " where k.possible_duplicate_id is not null").fetchall()
-    assert rows, "the seed has a candidate with a possible duplicate"
-    for row in rows:
-        out = serialize.candidate(row)
-        assert out["possible_duplicate"]["contact_id"] == row["possible_duplicate_id"]
-        assert out["possible_duplicate"]["name"] is not None
-        assert out["possible_duplicate"]["company"] is not None
 
 
 def test_fetch_contact_and_fetch_contacts_agree_and_missing_is_none(bd_seeded, bd_db):
@@ -1323,15 +1303,13 @@ OPTIONAL_FK_CASES = {
     "interaction": ("interactions", "user_id", serialize.INTERACTION_SELECT, "i", serialize.interaction, "user"),
     "recommendation": ("ai_recommendations", "decided_by", serialize.RECOMMENDATION_SELECT, "r",
                        serialize.recommendation, "decided_by"),
-    "candidate": ("candidates", "possible_duplicate_id", serialize.CANDIDATE_SELECT, "k", serialize.candidate,
-                  "possible_duplicate"),
     "import_record": ("imports", "by_id", serialize.IMPORT_SELECT, "im", serialize.import_record, "by"),
 }
 
 
 @pytest.mark.parametrize("name", sorted(OPTIONAL_FK_CASES))
 def test_select_keeps_rows_whose_optional_user_or_contact_is_null(bd_seeded, bd_db, name):
-    """A phone call nobody logged, a pending recommendation, a candidate with no duplicate, an
+    """A phone call nobody logged, a pending recommendation, an
     import with no signed-in user: each must still come out (a LEFT join), with the field None."""
     table, column, select, alias, func, key = OPTIONAL_FK_CASES[name]
     total = bd_db.execute("select count(*) as n from " + table).fetchone()["n"]

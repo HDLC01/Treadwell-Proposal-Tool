@@ -29,7 +29,7 @@ Objects and the functions that make them:
     WeekRowPerson      week_row_person(row, ...)     contacts_summary row: one person on a company row
     Recommendation     recommendation(row)           RECOMMENDATION_SELECT row
     FollowupDraft      followup_draft(row)           followup_drafts row
-    Candidate          candidate(row)                CANDIDATE_SELECT row
+    PotentialContact   potential_contact(person)     bd/potential_contacts.py's person dict
     Import             import_record(row)            IMPORT_SELECT row
     (unmatched call)   unmatched_call(row)           UNMATCHED_SELECT row
     RecorderKey        recorder_key(row)             recorder.key_rows row (never the key or its hash)
@@ -516,32 +516,34 @@ def followup_draft(row: Row) -> dict:
     }
 
 
-# ── review candidates ────────────────────────────────────────────────────────────────────────
-CANDIDATE_SELECT = (
-    "select k.*, pd.name as pd_name, pdco.name as pd_company"
-    " from candidates k"
-    " left join contacts pd on pd.id = k.possible_duplicate_id"
-    " left join companies pdco on pdco.id = pd.company_id"
-)
-
-
-def candidate(row: Row) -> dict:
-    dup = None
-    if row.get("possible_duplicate_id") is not None:
-        dup = {"contact_id": row["possible_duplicate_id"], "name": row.get("pd_name"),
-               "company": row.get("pd_company")}
+# ── Potential BD Contacts (#1024) ────────────────────────────────────────────────────────────────────────
+# One person (bd/potential_contacts.py builds the dict), keyed by the lower-cased email. The old
+# per-project candidates table is no longer read (spec #1022).
+def potential_proposal(p: Mapping[str, Any]) -> dict:
     return {
-        "id": row["id"],
-        "project_id": row["project_id"],
-        "project_name": row.get("project_name"),
-        "company": row.get("company"),
-        "contact_name": row.get("contact_name"),
-        "email": row.get("email"),
-        "phone": row.get("phone"),
-        "quote_total": _num(row.get("quote_total")),
-        "quote_date": iso_date(row.get("quote_date")),
-        "status": row["status"],
-        "possible_duplicate": dup,
+        "project_id": p.get("project_id"),
+        "project_name": p.get("project_name"),
+        "scope_name": p.get("scope_name"),
+        "pipeline": p.get("pipeline"),
+        "bid": _num(p.get("bid")),
+        "sent_at": ts(p.get("sent_at")),
+        "outcome": p.get("outcome"),
+    }
+
+
+def potential_contact(person: Mapping[str, Any]) -> dict:
+    return {
+        "email": person["email"],
+        "name": person.get("name"),
+        "company": person.get("company"),
+        "company_source": person.get("company_source") or "none",
+        "company_note": person.get("company_note"),
+        "phone": person.get("phone"),
+        "state": person["state"],
+        "added_by": person.get("added_by"),
+        "decided_at": ts(person.get("decided_at")),
+        "contact": person.get("contact"),
+        "proposals": [potential_proposal(p) for p in person.get("proposals") or ()],
     }
 
 

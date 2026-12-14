@@ -13,7 +13,7 @@ written out by hand from BD's role checks:
                                   (nothing admin-only is asked for)
               salesperson,        "Admin isn't part of your BD role." and no request: BD's page gate is
               manager             admin_area (#810: the salesperson's import is back on Contacts)
-  Review      every BD role       GET /api/bd/review/candidates?status=all (503 "not built yet" today)
+  Review      every BD role       GET /api/bd/review/candidates, no query string (#1024): one card a person
   Analytics   manager, admins     GET /api/bd/contacts (the owners) and GET /api/bd/analytics
               anyone else         "Analytics isn't part of your BD role." and no request
   a refused /api/bd/me: the server's own sentence, and no request, on all three.
@@ -46,11 +46,10 @@ ADMIN_IDS = ["ad-note", "ad-navbar", "ad-nav", "ad-s-users", "ad-s-friday", "ad-
              "ad-attach-results", "ad-attach-status", "ad-attach-outcome", "ad-attach-save", "ad-attach-save-label",
              "ad-attach-save-hint", "ad-attach-yes", "ad-s-recorders", "ad-recorders", "ad-h-recorders",
              "ad-s-dupes", "ad-dupes", "ad-h-dupes", "ad-dupes-count"]
-REVIEW_IDS = ["rv-body", "rv-views"]
+REVIEW_IDS = ["rv-body", "rv-views", "rv-note", "rv-tools", "rv-q", "rv-q-ico", "rv-pipes"]
 ANALYTICS_IDS = ["an-body", "an-tools", "an-sub", "an-export", "an-period", "an-custom", "an-from", "an-to",
                  "an-range-error", "an-owner"]
 
-NOT_BUILT_6 = {"status": 503, "body": {"ok": False, "error": "unavailable", "message": "This part is not built yet (Phase 6)."}}
 NOT_BUILT_7 = {"status": 503, "body": {"ok": False, "error": "unavailable", "message": "This part is not built yet (Phase 7)."}}
 NO_BD_ROLE = {"status": 403, "body": {"ok": False, "error": "forbidden",
                                       "message": "You don't have a BD role. Ask a BD admin to add you."}}
@@ -91,7 +90,13 @@ RESPONSES = {
         {"a": {"id": 10, "name": "Prairie Ridge Builders LLC", "people_count": 1, "city": "Lenexa"},
          "b": {"id": 11, "name": "Prairie Ridge Builders, Inc.", "people_count": 2, "city": "Lenexa"},
          "hints": {"phones": [], "email_domains": ["prairieridge.example.com"]}}], "total": 1, "merges": []}),
-    "GET /api/bd/review/candidates": NOT_BUILT_6,
+    "GET /api/bd/review/candidates": ok({"items": [
+        {"email": "mia.thornton@switchgrass.example.com", "name": "Mia <b>Thornton</b>", "company": None,
+         "company_source": "none", "company_note": None, "phone": "816-555-0182", "state": "to_review",
+         "added_by": None, "decided_at": None, "contact": None,
+         "proposals": [{"project_id": "p-1", "project_name": "Warehouse <i>2</i>", "scope_name": None,
+                        "pipeline": "gc", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won"}]}],
+        "total": 1, "freshness": "live", "since": "2026-08-06"}),
     "GET /api/bd/analytics": NOT_BUILT_7,
     "GET /api/bd/contacts": ok({"items": [{"id": 21, "name": "Dana Whitlow", "owner": {"id": 1, "name": "Avery <b>Quill</b>"}}],
                                 "total": 1}),
@@ -356,11 +361,42 @@ def test_people_has_a_pace_counts_from_date_for_each_salesperson_only(tmp_path):
 
 # ── Potential BD Contacts ───────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("role", list(PEOPLE))
-def test_review_asks_every_role_and_says_not_built_yet(tmp_path, role):
+def test_review_asks_every_role_once_with_no_query_string_and_shows_the_cards(tmp_path, role):
     out = run(tmp_path, "review.html", REVIEW_IDS, me(role), name=role)
-    assert [f["url"] for f in out["fetches"]] == ["/api/bd/review/candidates?status=all"]
-    assert "This part is not built yet (Phase 6)." in text(out, "rv-body")
-    assert "Try again" in text(out, "rv-body")
+    assert [f["url"] for f in out["fetches"]] == ["/api/bd/review/candidates"]
+    body = out["els"]["rv-body"]["html"]
+    assert "Mia &lt;b&gt;Thornton&lt;/b&gt;" in body and "Warehouse &lt;i&gt;2&lt;/i&gt;" in body, "names go in as text"
+    assert "mia.thornton@switchgrass.example.com" in body and "816-555-0182" in body
+    assert "$42,800" in body and "Won" in body and ">GC<" in body and "1 proposal" in body
+    assert out["els"]["rv-tools"]["hidden"] is False
+    assert text(out, "rv-note") == "", "a live list has no note"
+
+
+@pytest.mark.parametrize("freshness, words", [
+    ("stale", "The proposal list can't be reached right now, so this list may be out of date."),
+    ("offline", "The proposal list can't be reached right now."),
+])
+def test_review_says_when_the_proposal_list_is_stale_or_offline(tmp_path, freshness, words):
+    answer = ok({"items": [], "total": 0, "freshness": freshness, "since": "2026-08-06"})
+    out = run(tmp_path, "review.html", REVIEW_IDS, me("salesperson"), name=freshness,
+              responses={"GET /api/bd/review/candidates": answer})
+    assert out["els"]["rv-note"]["hidden"] is False
+    assert text(out, "rv-note") == words
+    assert "role=" not in out["els"]["rv-note"]["html"], "the box itself is the live region, not the note"
+
+
+def test_reviews_note_box_is_a_live_region_from_the_first_paint():
+    """A live region inserted already holding its words is often not read out: #rv-note is in the page,
+    role="status" and never hidden, and only its contents change."""
+    page = (FRONTEND / "bd" / "review.html").read_text(encoding="utf-8")
+    assert re.search(r'<div id="rv-note" role="status"></div>', page), "role=status, not hidden"
+
+
+def test_review_shows_the_servers_sentence_when_the_list_fails(tmp_path):
+    down = {"status": 503, "body": {"ok": False, "error": "unavailable", "message": "The BD CRM is not turned on."}}
+    out = run(tmp_path, "review.html", REVIEW_IDS, me("manager"), name="down",
+              responses={"GET /api/bd/review/candidates": down})
+    assert "The BD CRM is not turned on." in text(out, "rv-body") and "Try again" in text(out, "rv-body")
 
 
 # ── Analytics ───────────────────────────────────────────────────────────────────────────────────
