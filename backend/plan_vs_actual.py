@@ -112,6 +112,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 import project_calendar as pc
 import pva_budget
 import pva_claude
+import pva_foremen
 import pva_settings
 import pva_snapshots
 import raken_actuals
@@ -157,7 +158,8 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
               stale: bool = False, fetched_at: Optional[str] = None,
               error: Optional[str] = None, notice: Optional[str] = None,
               numbers: Iterable[str] = (), punch_left_out_ids: Iterable[str] = (),
-              punch_left_out: int = 0, punch_alone_left_out: int = 0) -> Dict[str, Any]:
+              punch_left_out: int = 0, punch_alone_left_out: int = 0,
+              foremen_jobs: Iterable[Dict[str, Any]] = ()) -> Dict[str, Any]:
     """The whole response. The Raken side of every row, the response's Raken block (its state, one
     plain message, the "as of" time in Central, and whether a "Refresh now" is running) and the
     Raken-only list come from the last "Refresh now", set beside the rows here; Raken itself is
@@ -166,10 +168,15 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     are the Job numbers of every job read from the calendar; `hours` the hours a day the rows were
     built with (pva_settings), stated as "hours_per_workday". `punch_left_out` is how many jobs with
     a Punch the window would have listed, `punch_alone_left_out` how many Punches that match no
-    job, and `punch_left_out_ids` the bars' event ids of both."""
+    job, and `punch_left_out_ids` the bars' event ids of both. `foremen_jobs` are the Foremen
+    figures' candidates (#951, pva_foremen.candidates): the response's "foremen" is worked out from
+    them, beside the rows, from the same budget rules and kept Raken reads, and never changes a
+    row."""
     first, last = read_window(today)
     numbers = list(numbers)
-    pva_budget.apply(projects, numbers)
+    foremen_jobs = list(foremen_jobs)
+    foremen_side, extra = _foremen_side(foremen_jobs, projects, today)
+    pva_budget.apply(projects, numbers, extra)
     # Claude's pick of a tie (#880), when it has answered: still a suggestion, never a budget. A
     # tie with no answer waits for the next refresh: a page view never asks Claude.
     pva_claude.apply_ties(projects)
@@ -187,8 +194,15 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     except Exception as exc:  # noqa: BLE001 - no strip rather than a 500 or a wrong one
         log.warning("plan vs actual: summary strip not worked out (%s)", type(exc).__name__)
         strip = None
+    try:
+        foremen = (pva_foremen.figures(foremen_jobs, projects, foremen_side)
+                   if foremen_side is not None
+                   else pva_foremen.unavailable(None))
+    except Exception as exc:  # noqa: BLE001 - Plan vs Actual must still show
+        log.warning("plan vs actual: Foremen figures not worked out (%s)", type(exc).__name__)
+        foremen = pva_foremen.unavailable(foremen_side)
     return {"ok": True, "connected": connected, "stale": stale, "fetched_at": fetched_at,
-            "summary": strip,
+            "summary": strip, "foremen": foremen,
             "error": error, "notice": notice, "today": today.isoformat(),
             "so_far_through": (today - _DAY).isoformat(),
             "read_from": first.isoformat(), "read_to": last.isoformat(),
@@ -197,6 +211,20 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
             "punch_left_out_ids": sorted(punch_left_out_ids),
             "work_types": [dict(w) for w in pc.WORK_TYPE_LEGEND], "raken": side["raken"],
             "raken_only": side["raken_only"], "projects": projects}
+
+
+def _foremen_side(jobs: List[Dict[str, Any]], projects: List[Dict[str, Any]],
+                  today: _dt.date) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+    """(the Foremen figures' Raken side from the kept reads, the candidates whose budget
+    pva_budget.apply sets beside the rows' as `extra`). (None, []) when it cannot be worked out:
+    the rows are set as ever."""
+    try:
+        listed = [p["key"] for p in projects]
+        side = raken_actuals.foremen_side(jobs, today, listed)
+        return side, pva_foremen.needs_budget(jobs, listed, side)
+    except Exception as exc:  # noqa: BLE001 - Plan vs Actual must still show
+        log.warning("plan vs actual: Foremen side not set (%s)", type(exc).__name__)
+        return None, []
 
 
 # ─── the summary strip (#788) ─────────────────────────────────────────────────
@@ -216,8 +244,9 @@ def summarise(projects: List[Dict[str, Any]], raken_block: Dict[str, Any],
     """The summary strip, from the rows as the response carries them (their Raken side set).
 
     COUNTS follow each row's own flags: a row Behind and Over budget counts under both, so the
-    counts can add up to more than `jobs`. A row whose Budget pair was not read carries no flag
-    (it could be Over budget) and so is counted under none; `unflagged` says how many rows that
+    counts can add up to more than `jobs`. A row whose Budget pair was not read, or whose budget
+    is still being read from Dropbox (#954), carries no flag (it could be Over budget) and so is
+    counted under none; `unflagged` says how many rows that
     is, so the strip can say why the counts fall short. With Raken not read (`raken_read` false)
     no row carries a flag, so the counts and `unflagged` are no figure (None), never zeros."""
     read = raken_block.get("state") == raken_actuals.STATE_CONNECTED
@@ -781,11 +810,18 @@ def _calendar_side(today: _dt.date,
         return True, [], {"error": ERR_BUILD, "numbers": numbers}
     # One query for the tool Projects the listed Job numbers belong to, as on the Schedule.
     projects = pc.link_projects(projects)
+    # The Foremen figures (#951): this year's finished jobs, from the same read, grouped the same.
+    try:
+        foremen_jobs = pva_foremen.candidates(_group(got["events"]), today, read_window(today)[0])
+    except Exception as exc:  # noqa: BLE001 - Plan vs Actual must still show
+        log.warning("plan vs actual: Foremen jobs not found (%s)", type(exc).__name__)
+        foremen_jobs = []
     return True, projects, {"stale": got["stale"], "fetched_at": got["fetched_at"],
                             "error": got["error"], "notice": got["notice"], "numbers": numbers,
                             "punch_left_out": sum(1 for p in punch_jobs if not p["is_punch"]),
                             "punch_alone_left_out": sum(1 for p in punch_jobs if p["is_punch"]),
-                            "punch_left_out_ids": _bar_ids(punch_jobs)}
+                            "punch_left_out_ids": _bar_ids(punch_jobs),
+                            "foremen_jobs": foremen_jobs}
 
 
 def fetch() -> Dict[str, Any]:
@@ -861,14 +897,20 @@ def _refresh_locked(wait_for_dropbox: bool = False, full_read: bool = False) -> 
                 # last time, so the numbers on screen never shrink during an outage.
                 calendar_failed = not connected or (not projects and bool(meta.get("error")))
                 first, last = raken_actuals.span(projects, today, keep_last=calendar_failed)
-                read = raken_actuals.read_and_keep(first, last, full_read=full_read)
+                # The Foremen figures' longer read (#951) is read apart, after Plan vs Actual's
+                # own span: its failure never fails this refresh.
+                foremen_from = pva_foremen.read_from(meta.get("foremen_jobs") or [],
+                                                     read_window(today)[0])
+                read = raken_actuals.read_and_keep(first, last, full_read=full_read,
+                                                   foremen_from=foremen_from)
         except Exception as exc:  # noqa: BLE001 - "Refresh now" must never 500 the page
             log.warning("plan vs actual: Raken not refreshed (%s)", type(exc).__name__)
     finally:
         _REFRESH_LOCK.release()
     if wait_for_dropbox:
         # settle() runs the budgets once to ask Dropbox for what they need, then waits; _response
-        # runs them again on what was read. Once a day, against Dropbox's minutes of reading.
+        # runs them again on what was read. Once a day, against Dropbox's minutes of reading. The
+        # rows' reads only: the Foremen jobs' (#951) are asked for by _response, after the wait.
         try:
             pva_budget.settle(projects, meta.get("numbers") or (), DROPBOX_WAIT_S)
         except Exception as exc:  # noqa: BLE001 - the run goes on with what is known

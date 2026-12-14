@@ -50,6 +50,7 @@ The rules worth knowing before changing anything here:
 from __future__ import annotations
 
 import copy
+import datetime as _dt
 import re
 from typing import Any
 
@@ -78,7 +79,8 @@ WEEKLY_KEYS = ("new_count", "followup_count", "run_day", "run_hour", "enabled")
 # and it is ignored.
 FREQUENCY_KEYS = ("maintenance",)
 
-USER_COLUMNS = "id, email, name, role, active, last_seen_at"
+USER_COLUMNS = "id, email, name, role, active, last_seen_at, pace_start"
+PACE_START_SENTENCE = "Use a real date like 2026-12-07, or leave it empty."
 NAME_MAX = 120
 EMAIL_MAX = 254                                # the longest address mail allows (RFC 5321)
 USER_NOT_FOUND = "That user does not exist."
@@ -99,6 +101,12 @@ def _fail_fields(fields: dict, messages: dict | None = None, default: str = "Som
     raise errors.bad_request(default, fields)
 
 
+def _person(row) -> dict:
+    """serialize.user plus `pace_start` (#941): the day this person's pace counts from, "YYYY-MM-DD", or
+    null for January 1. Only the Admin routes carry it."""
+    return dict(serialize.user(row), pace_start=bizdate.iso_date(row["pace_start"]))
+
+
 # ── the people (BD logins) ───────────────────────────────────────────────────────────────────
 @router.get("/api/bd/admin/users")
 def list_users(request: Request, user: dict = Depends(ADMIN_ONLY)):
@@ -110,7 +118,7 @@ def list_users(request: Request, user: dict = Depends(ADMIN_ONLY)):
         rows = conn.execute("select " + USER_COLUMNS + " from users order by id limit %s offset %s",
                             (limit, offset)).fetchall()
         gmail = gmail_drafts.connected_people(conn)
-    return {"ok": True, "items": [dict(serialize.user(r), gmail=gmail.get(r["id"])) for r in rows], "total": total}
+    return {"ok": True, "items": [dict(_person(r), gmail=gmail.get(r["id"])) for r in rows], "total": total}
 
 
 @router.post("/api/bd/admin/users")
@@ -148,7 +156,7 @@ def create_user(body: Any = Body(None), me: dict = Depends(ADMIN_ONLY)):
         if row is None:                       # someone added them a moment ago
             raise errors.conflict("That person already has a login.")
         log_event(conn, "user_added", me, data={"user_id": row["id"], "role": role})
-    return {"ok": True, "user": serialize.user(row)}
+    return {"ok": True, "user": _person(row)}
 
 
 @router.patch("/api/bd/admin/users/{id}")
@@ -175,22 +183,42 @@ def patch_user(user_id: str = Path(alias="id"), body: Any = Body(None), me: dict
                 fields["name"], messages["name"] = "Use a name.", "Use a name."
             elif len(nm.strip()) > NAME_MAX:
                 fields["name"] = messages["name"] = "Use at most %d characters." % NAME_MAX
+        pace_start, pace_given = None, "pace_start" in body
+        if pace_given:
+            raw = body["pace_start"]
+            if raw is None or raw == "":
+                pace_start = None                                  # empty clears it: January 1
+            else:
+                pace_start = bizdate.exact_date(raw)               # a real "YYYY-MM-DD", nothing else
+                if pace_start is None or pace_start.year < 1900:
+                    fields["pace_start"] = messages["pace_start"] = PACE_START_SENTENCE
         _fail_fields(fields, messages)
 
         new = {k: body[k] for k in ("role", "active", "name") if k in body}
         if "name" in new:
             new["name"] = new["name"].strip()
         changed = {k: v for k, v in new.items() if v != target[k]}
+        if pace_given and pace_start != target["pace_start"]:
+            changed["pace_start"] = pace_start
+            new["pace_start"] = pace_start
         row = target
         if changed:
             row = conn.execute(
-                "update users set role = %s, active = %s, name = %s where id = %s returning " + USER_COLUMNS,
+                "update users set role = %s, active = %s, name = %s, pace_start = %s where id = %s"
+                " returning " + USER_COLUMNS,
                 (new.get("role", target["role"]), new.get("active", target["active"]),
-                 new.get("name", target["name"]), target["id"])).fetchone()
+                 new.get("name", target["name"]), new.get("pace_start", target["pace_start"]),
+                 target["id"])).fetchone()
             log_event(conn, "user_changed", me,
                       data={"user_id": target["id"],
-                            "changes": {k: {"from": target[k], "to": v} for k, v in changed.items()}})
-    return {"ok": True, "user": serialize.user(row)}
+                            "changes": {k: {"from": _json_value(target[k]), "to": _json_value(v)}
+                                        for k, v in changed.items()}})
+    return {"ok": True, "user": _person(row)}
+
+
+def _json_value(v):
+    """A value for the event log: a date as its "YYYY-MM-DD" text, anything else as it is."""
+    return bizdate.iso_date(v) if isinstance(v, _dt.date) else v
 
 
 # ── settings ─────────────────────────────────────────────────────────────────────────────────

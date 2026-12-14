@@ -14,7 +14,9 @@
  *
  * The rules (BD's build plan, docs/bd/api-contract.md):
  *   touch      only a live call (answered / meeting_set), a meeting, or a hosted event
- *   pace       target = sum of frequencies; required = target x day_of_year / days_in_year
+ *   pace       annual = sum of frequencies; each person's pace counts from their own start date (the
+ *              stored date in today's year, else January 1, #941); goal = annual x days(start..Dec 31)
+ *              / days_in_year; required = annual x days(start..today) / days_in_year
  *   frequency  frequency_per_year, or 4 (bd) / 3 (maintenance) when it is missing, 0 or bad.
  *              A BD contact's frequency is DERIVED, never typed: its active cadence override (until
  *              date on or after today) else the global bd_cadence setting, as weekly 52 / monthly 12 /
@@ -248,10 +250,25 @@
 
   // ── pace and weekly progress ────────────────────────────────────────────────────────────────
 
-  /** The annual pace over `contacts` (every contact the owner owns, bd and maintenance).
-   *  Only touches in the current Central year, up to and including today, are counted. */
-  function pace(contacts, interactions, todayISO) {
+  /** The day a person's pace counts from (#941): their stored "pace counts from" date ("YYYY-MM-DD")
+   *  when it is a real date in today's year, else January 1 of today's year. A date later than today
+   *  is kept (nothing is due until it); an earlier or a later year's date, a date that does not exist
+   *  and anything that is not a bare date are January 1. backend/bd/pace.py effective_start agrees. */
+  function paceStart(stored, todayISO) {
     var year = +String(todayISO).slice(0, 4);
+    var s = stored == null ? "" : String(stored);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s) && +s.slice(0, 4) === year && isoOfDay(dayNum(s)) === s) return s;
+    return year + "-01-01";
+  }
+
+  /** The pace over `contacts` (every contact the owner owns, bd and maintenance), from the person's
+   *  start date (`startISO`, see paceStart; none is January 1). Only touches dated from that start up
+   *  to and including today are counted. The goal (target_total) is the whole yearly target (annual_target)
+   *  from January 1, else a whole number of touches: the share of the year from the start. required_to_date is
+   *  0 before the start and never above the goal. */
+  function pace(contacts, interactions, todayISO, startISO) {
+    var year = +String(todayISO).slice(0, 4);
+    var begin = paceStart(startISO, todayISO);
     var ids = {};
     var target = 0;
     (contacts || []).forEach(function (c) {
@@ -262,18 +279,23 @@
     (interactions || []).forEach(function (i) {
       if (!isTouch(i) || !ids[i.contact_id]) return;
       var d = bizDateOf(i.occurred_at);
-      if (d && +d.slice(0, 4) === year && d <= todayISO) completed += 1;
+      if (d && d >= begin && d <= todayISO) completed += 1;
     });
-    var required = Math.round(10 * target * dayOfYear(todayISO) / daysInYear(year)) / 10;
-    var pct = target > 0 ? Math.round(100 * completed / target) : 0;
+    var daysLeft = dayNum(year + "-12-31") - dayNum(begin) + 1;                       // start..Dec 31
+    var daysSoFar = begin <= todayISO ? dayNum(todayISO) - dayNum(begin) + 1 : 0;     // start..today
+    var goal = begin === year + "-01-01" ? target : Math.round(target * daysLeft / daysInYear(year));
+    var required = Math.min(Math.round(10 * target * daysSoFar / daysInYear(year)) / 10, goal);
+    var pct = goal > 0 ? Math.round(100 * completed / goal) : 0;
     var delta = Math.round(completed - required);
     if (delta === 0) delta = 0;                      // no "-0"
     return {
       year: year,
       as_of: todayISO,
+      start: begin,
+      annual_target: target,
       required_to_date: required,
       completed: completed,
-      target_total: target,
+      target_total: goal,
       pct: pct,
       delta: delta,
       label: paceLabel(year, pct, delta),
@@ -731,6 +753,7 @@
     isTouch: isTouch,
     isAttempt: isAttempt,
     pace: pace,
+    paceStart: paceStart,
     paceLabel: paceLabel,
     weeklyProgress: weeklyProgress,
     freqOf: freqOf,

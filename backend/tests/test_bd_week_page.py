@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+from html import unescape as html_unescape
 
 import pytest
 
@@ -453,6 +454,29 @@ def test_a_company_is_one_row_and_the_10_counts_companies(tmp_path):
     # The maintenance row is Next up, and is not drawn again under "Rest of your 10".
     rest = html[html.index('id="wk-rest"'):]
     assert 'data-task="301"' not in rest and re.findall(r'data-task="(\d+)"', rest)[:2] == ["302", "304"]
+
+
+def test_the_pace_card_counts_from_the_persons_start_date(tmp_path):
+    """#941: 1,492 a year from Dec 7: the card says "3% of the way to 102", "Today's pace: 16" and
+    "3 of 102 since Dec 7 . 3 weeks left" (it still says "this year" for a January 1 start)."""
+    def card(pace, today="2026-12-10"):
+        week = empty_week()
+        week["body"]["week"]["pace"] = pace
+        bd_me = me("Avery Quill", "salesperson")
+        bd_me["body"]["today"] = today
+        out = run(tmp_path, bd_me, responses={"GET /api/bd/week": week, "GET /api/bd/settings": settings()}, name=today)
+        return html_unescape(words(out["els"]["summary"]["html"]))
+    base = {"year": 2026, "as_of": "2026-12-10", "annual_target": 1492, "required_to_date": 16.4, "completed": 3,
+            "target_total": 102, "pct": 3, "delta": -13, "label": "2026 BD Pace: 3%"}
+    text = card(dict(base, start="2026-12-07"))
+    assert "3% of the way to 102" in text, text
+    assert "Today's pace: 16" in text, text
+    assert "3 of 102 since Dec 7 · 3 weeks left" in text, text
+    assert "this year" not in text
+    whole = dict(base, start="2026-01-01", target_total=1492, required_to_date=1406.2, completed=5, pct=0, delta=-1401)
+    text = card(whole)
+    assert "of the way to 1,492" in text and "5 of 1492 this year · 3 weeks left" in text, text
+    assert "since" not in text
 
 
 def test_two_maintenance_rows_of_the_10_are_drawn_once_each_under_due_now(tmp_path):

@@ -106,6 +106,7 @@ import raken_actuals
 import raken_mcp
 import proposal_writer
 import pull_window
+import project_gmail
 import reference_tax
 import supabase_client
 import template_versions
@@ -301,7 +302,7 @@ _AUTH_PUBLIC_PATHS = {"/healthz", "/api/public-config",
 # same path. See backend/raken.py.
 # BD's Gmail callback is the same kind of visit: Google sends the browser back with ?code&state and no
 # sign-in header. Its door is the signed, single-use, 10-minute state (backend/bd/gmail_drafts.py), and
-# it answers only with a redirect to a /bd/ page of this origin.
+# it answers only with a redirect to a /bd/ page of this origin or a project board's Follow-up tab.
 _AUTH_PUBLIC_GET_PATHS = {"/api/raken/callback", bd_gmail.CALLBACK_PATH}
 
 
@@ -11545,6 +11546,11 @@ async def _gc_board(request: Request) -> Response:
 # router's route class, never registered on the app. BD_ENABLED off: every /api/bd/ path answers
 # 503 "not turned on" before touching BD's database. See backend/bd/api.py.
 app.include_router(bd_api.router)
+
+# The Gmail button on a Project's Follow-up tab (#956): the person's own Gmail connection, shared with
+# the BD CRM, under /api/gmail (outside /api/bd/, so the BD switch and BD roles play no part; the
+# tool's sign-in is the door). See backend/project_gmail.py.
+app.include_router(project_gmail.router)
 
 
 # ─── The BD CRM's pages (#806) ────────────────────────────────────────

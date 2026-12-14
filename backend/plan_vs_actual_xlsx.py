@@ -205,7 +205,7 @@ def budget_note(p: Dict[str, Any]) -> str:
         return "Estimate to confirm"
     if st == pva_budget.STATE_NONE:
         if b.get("looking"):
-            return "Looking in Dropbox\u2026"
+            return "Reading budget from Dropbox\u2026"
         return ("Estimate has no man-hours" if b.get("reason") == pva_budget.REASON_NO_MAN_HOURS
                 else "No estimate found")
     return "Budget not read"

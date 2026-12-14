@@ -328,6 +328,32 @@ def test_people_shows_whose_gmail_is_connected_read_only(tmp_path):
     assert "gmail" not in " ".join(re.findall(r'data-act="([^"]+)"', cells[0] + cells[1])), "read only"
 
 
+def test_people_has_a_pace_counts_from_date_for_each_salesperson_only(tmp_path):
+    """#941: the People table's "Pace counts from" column: a date control with the person's date (empty
+    when they have none) for a salesperson, "Not used" for anyone else, hover words on the header, and
+    values going in as text."""
+    users = [{"id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": True,
+              "last_seen_at": None, "pace_start": "2026-12-07", "gmail": None},
+             {"id": 2, "name": "Blair Fenn", "email": "blair.fenn@example.com", "role": "salesperson", "active": True,
+              "last_seen_at": None, "pace_start": None, "gmail": None},
+             {"id": 3, "name": "Casey Moret", "email": "casey.moret@example.com", "role": "assistant", "active": True,
+              "last_seen_at": None, "pace_start": None, "gmail": None},
+             {"id": 5, "name": "Emery Stoll", "email": "emery.stoll@example.com", "role": "admin", "active": True,
+              "last_seen_at": None, "pace_start": None, "gmail": None}]
+    out = run(tmp_path, "admin.html", ADMIN_IDS, me("admin"), name="pace",
+              responses={"GET /api/bd/admin/users": ok({"items": users, "total": 4})})
+    html = out["els"]["ad-users"]["html"]
+    assert re.search(r'<th scope="col"><[^>]*data-help="col-pace"[^>]*>Pace counts from<', html), html[:900]
+    cells = re.findall(r'<td class="ad-c-pace">(.*?)</td>', html)
+    assert len(cells) == 4, cells
+    assert 'type="date"' in cells[0] and 'id="ad-pace-1"' in cells[0] and 'value="2026-12-07"' in cells[0]
+    assert 'type="date"' in cells[1] and 'id="ad-pace-2"' in cells[1] and 'value=""' in cells[1]
+    assert "Pace counts from, for Avery Quill" in cells[0]
+    for plain in cells[2:]:
+        assert "<input" not in plain and "Not used" in plain
+    assert " disabled" not in cells[0] and " disabled" not in cells[1], "a salesperson is never an admin's login"
+
+
 # ── Potential BD Contacts ───────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("role", list(PEOPLE))
 def test_review_asks_every_role_and_says_not_built_yet(tmp_path, role):

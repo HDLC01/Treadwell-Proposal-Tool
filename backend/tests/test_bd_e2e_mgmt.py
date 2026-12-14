@@ -219,6 +219,26 @@ def test_turning_off_sign_in_asks_and_saves(page_as, expect):
     assert user(pg, 2)["active"] is True
 
 
+def test_a_salespersons_pace_date_is_set_and_cleared_in_the_people_table(page_as, expect):
+    """#941: the People table's "Pace counts from" date saves as it is picked; clearing it means January 1;
+    only a salesperson has one."""
+    _, pg = admin(page_as, EMERY)
+    expect(pg.locator("#ad-users thead")).to_contain_text("Pace counts from")
+    expect(pg.locator("#ad-pace-2")).to_have_value("")
+    expect(pg.locator("#ad-pace-3")).to_have_count(0)                 # Casey is an assistant
+    pg.fill("#ad-pace-2", "2026-12-07")
+    expect(toasts(pg)).to_contain_text("Blair Fenn's pace counts from Dec 7, 2026.")
+    assert user(pg, 2)["pace_start"] == "2026-12-07"
+    expect(pg.locator("#ad-pace-2")).to_have_value("2026-12-07")
+    pg.fill("#ad-pace-2", "")
+    expect(toasts(pg)).to_contain_text("Blair Fenn's pace counts from January 1.")
+    assert user(pg, 2)["pace_start"] is None
+    expect(pg.locator("#ad-pace-2")).to_have_value("")
+    pg.fill("#ad-pace-2", "2025-12-07")                                # saved, but a past year's date is January 1
+    expect(toasts(pg)).to_contain_text("a date from another year counts as January 1")
+    assert user(pg, 2)["pace_start"] == "2025-12-07"
+
+
 def test_adding_a_person(page_as, expect):
     _, pg = admin(page_as, EMERY)
     pg.fill("#ad-new-email", "nell.ash@other.example.org")

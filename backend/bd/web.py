@@ -13,6 +13,7 @@ registered on the app, so a proposal-tool route's 404, 422 and 500 keep their ow
 require_enabled is the BD switch (BD_ENABLED, bd/config.py). bd/api.py puts it on the BD router as
 its FIRST dependency, so with the switch off every /api/bd/ path answers 503 "not turned on" before any
 other dependency and any database work: no BD sign-in lookup, no ledger check, no database connection.
+The one exception is OPEN_WHEN_OFF, Google's return from Connect Gmail (see below).
 It is not before EVERYTHING: the tool's auth gate (a middleware) answers first, and FastAPI reads a
 route's JSON body before it solves dependencies, so a body-taking BD route sent malformed JSON while
 the switch is off answers 400, not 503. Neither touches BD's database.
@@ -92,9 +93,17 @@ def is_enabled() -> bool:
     return bool(config.BD_ENABLED)
 
 
-def require_enabled() -> None:
-    """The BD switch. Off: 503 "not turned on", before any other BD dependency and any database work."""
-    if not is_enabled():
+# The one BD route that answers with the switch off (#956): Google's return from Connect Gmail. The
+# Gmail connection is the person's, shared with the project boards' Follow-up tab, which does not
+# depend on the BD CRM being on, and Google has this address registered, so it cannot move. Exact
+# method and path; every other /api/bd/ path, and this path with any other method, is still 503.
+OPEN_WHEN_OFF = frozenset({("GET", "/api/bd/gmail/callback")})
+
+
+def require_enabled(request: Request) -> None:
+    """The BD switch. Off: 503 "not turned on", before any other BD dependency and any database work,
+    on every BD route but OPEN_WHEN_OFF."""
+    if not is_enabled() and (request.method, request.url.path) not in OPEN_WHEN_OFF:
         raise errors.ApiError(503, NOT_TURNED_ON, code="unavailable")
 
 

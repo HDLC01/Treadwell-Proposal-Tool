@@ -108,7 +108,53 @@ PACE_CASES = [
     # A UTC timestamp is read in Central: 03:00Z on Jan 1 is still Dec 31 in Kansas.
     ("utc_new_years_eve_is_last_year", [many(1), [act(1, "meeting", "2026-01-01T03:00:00Z")], "2026-06-01"],
      {"completed": 0}),
+    # No stored date is January 1: the new fields say so, and the goal is the whole yearly target.
+    ("no_date_is_january_first", [many(10), touches(1, 3, "2026-03-02"), "2026-07-02", None],
+     {"start": "2026-01-01", "annual_target": 40, "target_total": 40, "required_to_date": 20.1, "completed": 3}),
 ]
+
+# #941: each person's pace counts from their own date. 373 people x 4 a year = 1,492 (RJ's yearly goal).
+RJ_1492 = many(373)
+RJ_TOUCHES = (touches(1, 2, "2026-12-06") + touches(2, 1, "2026-12-07") + touches(3, 2, "2026-12-10")
+              + touches(4, 1, "2026-12-11"))
+# Dec 7 to Dec 31 is 25 days: 1,492 x 25 / 365 = 102.19, shown as 102 (a prorated goal is a whole number
+# of touches, half up). Dec 7 to Dec 10 is 4 days: 1,492 x 4 / 365 = 16.35, shown as 16.4. Touches before
+# Dec 7 (two on Dec 6) and after today (Dec 11) are not counted.
+PACE_START_CASES = [
+    ("start_dec7_worked_example", [RJ_1492, RJ_TOUCHES, "2026-12-10", "2026-12-07"],
+     {"start": "2026-12-07", "annual_target": 1492, "target_total": 102, "required_to_date": 16.4,
+      "completed": 3, "pct": 3, "delta": -13,
+      "label": "2026 BD Pace: 3% " + DASH + " 13 interactions behind pace"}),
+    ("start_day_is_counted", [RJ_1492, RJ_TOUCHES, "2026-12-07", "2026-12-07"],
+     {"start": "2026-12-07", "target_total": 102, "required_to_date": 4.1, "completed": 1, "pct": 1, "delta": -3}),
+    # A date in an earlier year means January 1 of today's year.
+    ("start_in_2025_is_january_first", [RJ_1492, touches(1, 5, "2026-02-02"), "2026-12-10", "2025-12-07"],
+     {"start": "2026-01-01", "annual_target": 1492, "target_total": 1492, "required_to_date": 1406.2,
+      "completed": 5}),
+    # A date later than today: nothing is due and nothing counts yet, so nobody is behind.
+    ("start_after_today_owes_nothing", [RJ_1492, RJ_TOUCHES, "2026-12-10", "2026-12-20"],
+     {"start": "2026-12-20", "annual_target": 1492, "target_total": 49, "required_to_date": 0.0,
+      "completed": 0, "pct": 0, "delta": 0, "label": "2026 BD Pace: 0% " + DASH + " right on pace"}),
+    # A 2026 date read on Jan 1, 2027 is last year's: the full 2027 year from January 1.
+    ("a_2026_date_on_jan_first_2027", [RJ_1492, touches(1, 1, "2026-12-30") + touches(2, 2, "2027-01-01"),
+                                       "2027-01-01", "2026-12-07"],
+     {"start": "2027-01-01", "target_total": 1492, "required_to_date": 4.1, "completed": 2}),
+    # A later 2027 date is kept in 2027: Mar 8 to Dec 31 is 299 days, 1,492 x 299 / 365 = 1222.2.
+    ("a_2027_date_in_2027", [RJ_1492, touches(1, 2, "2027-03-01") + touches(2, 4, "2027-03-09"),
+                             "2027-03-10", "2027-03-08"],
+     {"start": "2027-03-08", "target_total": 1222, "completed": 4}),
+    # A leap year: Dec 7 to Dec 31 is still 25 days, over 366: 1,492 x 25 / 366 = 101.91 -> 102; 4 days
+    # is 16.3.
+    ("leap_year_start_dec7", [RJ_1492, touches(1, 2, "2028-12-07"), "2028-12-10", "2028-12-07"],
+     {"start": "2028-12-07", "target_total": 102, "required_to_date": 16.3, "completed": 2}),
+    # The last day of the year asks for the whole goal, never a tenth more than it.
+    ("goal_met_on_dec_31", [RJ_1492, [], "2026-12-31", "2026-12-07"],
+     {"target_total": 102, "required_to_date": 102.0, "delta": -102}),
+    # Text that is not a date is no date.
+    ("bad_start_text_is_january_first", [many(10), [], "2026-07-02", "not a date"],
+     {"start": "2026-01-01", "target_total": 40}),
+]
+PACE_CASES = PACE_CASES + PACE_START_CASES
 
 
 # ── cadence ─────────────────────────────────────────────────────────────────────────────────

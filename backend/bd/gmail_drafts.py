@@ -3,10 +3,10 @@ it in the person's OWN Gmail drafts. Nothing is ever sent from here (bd/gmail.py
 
     from bd import gmail_drafts as gd
     gd.setup_problem()                        # None when the feature is on, else the plain reason
-    gd.status(conn, user_id)                  # the person's Gmail connection, for the pages
-    gd.start_connect(user, return_to, redirect_uri)   # -> the Google consent URL
+    gd.status(conn, email)                    # the person's Gmail connection, for the pages
+    gd.start_connect(email, return_to, redirect_uri)  # -> the Google consent URL
     gd.finish_connect(params)                 # Google's callback -> where to send the browser
-    gd.disconnect(user)
+    gd.disconnect(email)
     gd.preview(user, interaction_id)          # Claude's {subject, body}; nothing saved
     gd.save(user, interaction_id, subject, body)      # -> the Gmail draft, and the history line
     gd.preview_for_contact(user, contact_id)  # the header's Draft email: the newest call, or a check-in
@@ -16,14 +16,24 @@ it in the person's OWN Gmail drafts. Nothing is ever sent from here (bd/gmail.py
 ON OR OFF. The feature is on only with BD_GMAIL_CLIENT_ID, BD_GMAIL_CLIENT_SECRET and a valid Fernet
 key in BD_GMAIL_TOKEN_KEY. Off: every route answers the plain reason and no Google call is made.
 
+ONE CONNECTION PER PERSON (#956, spec #955). A connection belongs to the person, keyed by their
+sign-in email (the tool's Google sign-in), not to a BD login: the BD CRM and the Follow-up tab of the
+project boards (Direct Projects, GC Projects) share it. The BD CRM finds a BD login's connection
+through that login's email; a person with no BD login connects from a board. The BD login key is still
+filled in when the person has one (migration 017 kept it, so the code before 017 still works).
+
 CONNECT. The authorization code flow (bd/gmail.auth_url): offline, consent every time, PKCE. The state
 Google hands back is SIGNED (HMAC with a key derived from BD_GMAIL_TOKEN_KEY), lives 10 minutes and
-carries the BD login and the page to return to (a same-origin /bd/ page only). It is single use: the
-Connect click writes a gmail_connect_states row (the PKCE verifier and the redirect address), and the
-callback deletes that row as it reads it. The callback is a top-level browser visit from Google with
-no sign-in header, so it is a public path of the tool's gate, opened by nothing but that state. The
-state proves who started Connect, not who finished it, so the Google account that consented must be
-the BD login's own email; any other is given back to Google and nothing is kept ('wrong_account').
+carries the sign-in email and the page to return to: a same-origin /bd/ page, or the Follow-up tab of
+a Project on one of the two boards (clean_return_to). It is single use: the Connect click writes a
+gmail_connect_states row (the PKCE verifier and the redirect address), and the callback deletes that
+row as it reads it. The callback is a top-level browser visit from Google with no sign-in header, so it
+is a public path of the tool's gate, opened by nothing but that state, and it answers while the BD
+switch is off (bd/web.OPEN_WHEN_OFF), because the boards do not depend on it. Who may finish depends
+on where Connect started: from a BD page, BD's own check (an active BD login that may send); from a
+board, nothing more than the tool's sign-in that started it. The state proves who started Connect, not
+who finished it, so the Google account that consented must be that sign-in email; any other is given
+back to Google and nothing is kept ('wrong_account').
 
 TOKENS. Only Google's refresh token is kept, encrypted at rest (Fernet, BD_GMAIL_TOKEN_KEY); an access
 token is minted for each save and thrown away. No token, code or verifier is ever logged or returned.
@@ -48,6 +58,9 @@ when that call is gone by the time kept words are saved).
 
 HISTORY. Saving writes one quiet event on the contact, "email_drafted" (who, when, the call it came from
 or null): an event, never an interaction, so it never counts as a touch, toward pace, cadence or analytics.
+Connecting and disconnecting write "gmail_connected" / "gmail_disconnected" (and Google dropping it
+"gmail_connection_ended") with no contact: data.email is the person's sign-in email, and the actor is
+their BD login when they have one, else nobody.
 
 THE ENVELOPE (Hanz, 2026-12-09: "Why is it not in my gmail its only the draft"). The envelope's link is
 Gmail's full-page new-email window, which is not the person's own Gmail. With Gmail connected, the page
@@ -111,10 +124,17 @@ CLAUDE_MISSING = "Claude is not available on this server. Write the email yourse
 CLAUDE_FAILED = "Claude couldn't write the email just now. Try again in a minute, or write it yourself."
 GMAIL_DOWN = "Gmail isn't answering. Try again in a minute."
 TOO_MANY = "That's a lot of drafts in a minute. Wait a minute and try again."
-BAD_RETURN = "Use a page of the BD CRM."
+BAD_RETURN = "Use a page of the BD CRM, or a project's Follow-up tab on Direct Projects or GC Projects."
 
 # What the callback tells the page, as ?gmail=<result>.
 RESULTS = ("connected", "denied", "expired", "missing_permission", "failed", "off", "not_allowed", "wrong_account")
+
+# The two project boards Connect may come back to (the tool's pipelines.BOARD_PAGE, written out here
+# because BD reads no tool module; tests/test_bd_gmail_per_person.py pins the two equal), always with the
+# open Project and its Follow-up tab: /portal.html?open=<id>&sec=followup.
+BOARD_PAGES = ("/portal.html", "/gc-projects.html")
+BOARD_TAB = "followup"
+_PROJECT_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 
 _EMAIL = re.compile(r"^[^@\s,;<>\"()\[\]\\]+@[^@\s,;<>\"()\[\]\\]+\.[^@\s,;<>\"()\[\]\\]+$")
 _HOST = re.compile(r"^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$")
@@ -170,20 +190,27 @@ def _decrypt(value: str) -> str | None:
 
 
 # ── the connection ───────────────────────────────────────────────────────────────────────────────
-_CONNECTION = ("select user_id, gmail_address, refresh_token_enc, scopes, connected_at, updated_at,"
-               " disconnected_at, disconnected_reason from gmail_connections where user_id = %s")
+_CONNECTION = ("select email, user_id, gmail_address, refresh_token_enc, scopes, connected_at, updated_at,"
+               " disconnected_at, disconnected_reason from gmail_connections where email = %s")
 
 
-def status(conn, user_id) -> dict:
-    """The person's Gmail connection for the pages. Never holds a token."""
+def person_email(value: Any) -> str:
+    """A sign-in email as the connections are keyed: trimmed, lower case ("" when there is none)."""
+    return str(value or "").strip().lower()
+
+
+def status(conn, email) -> dict:
+    """The person's Gmail connection for the pages, found by their sign-in email. Never holds a token.
+    `dropped`: Google ended it (the page offers Reconnect Gmail)."""
     problem = setup_problem()
-    row = conn.execute(_CONNECTION, (user_id,)).fetchone()
+    row = conn.execute(_CONNECTION, (person_email(email),)).fetchone()
     connected = bool(row) and row["disconnected_at"] is None
+    dropped = row is not None and not connected and row["disconnected_reason"] == "expired"
     if problem:
         message = problem
     elif connected:
         message = None
-    elif row is not None and row["disconnected_reason"] == "expired":
+    elif dropped:
         message = ENDED
     else:
         message = CONNECT_FIRST
@@ -193,26 +220,40 @@ def status(conn, user_id) -> dict:
         "email": row["gmail_address"] if row else None,
         "connected_at": bizdate.to_iso_central(row["connected_at"]) if connected else None,
         "message": message,
+        "dropped": dropped and problem is None,
     }
 
 
+def off_status() -> dict:
+    """The status of a server that cannot hold a connection (no BD database, or Gmail not set up)."""
+    return {"available": False, "connected": False, "email": None, "connected_at": None, "message": OFF,
+            "dropped": False}
+
+
 def connected_people(conn) -> dict:
-    """{user_id: {"email", "connected_at"}} for every live connection (BD Admin's People table)."""
-    return {r["user_id"]: {"email": r["gmail_address"], "connected_at": bizdate.to_iso_central(r["connected_at"])}
-            for r in conn.execute("select user_id, gmail_address, connected_at from gmail_connections"
-                                  " where disconnected_at is null")}
+    """{user_id: {"email", "connected_at"}} for every BD login with a live connection (BD Admin's
+    People table), matched by the login's email, so a connection made from a board counts too."""
+    return {r["id"]: {"email": r["gmail_address"], "connected_at": bizdate.to_iso_central(r["connected_at"])}
+            for r in conn.execute("select u.id, c.gmail_address, c.connected_at from gmail_connections c"
+                                  " join users u on lower(u.email) = c.email where c.disconnected_at is null")}
 
 
-def _end(conn, user_id, reason: str, token_enc: str | None = None) -> bool:
+def _bd_login(conn, email: str) -> dict | None:
+    """The person's BD login (any state), or None when they have none."""
+    return conn.execute("select id, email, name, role, active from users where lower(email) = %s",
+                        (email,)).fetchone()
+
+
+def _end(conn, email: str, reason: str, token_enc: str | None = None) -> bool:
     """End a live connection. With `token_enc`, only while it still holds that token (a Connect made
     meanwhile is never ended by an older failure)."""
     sql = ("update gmail_connections set refresh_token_enc = null, disconnected_at = bd_now(),"
-           " disconnected_reason = %s, updated_at = bd_now() where user_id = %s and disconnected_at is null")
-    args: tuple = (reason, user_id)
+           " disconnected_reason = %s, updated_at = bd_now() where email = %s and disconnected_at is null")
+    args: tuple = (reason, email)
     if token_enc is not None:
         sql += " and refresh_token_enc = %s"
         args += (token_enc,)
-    return conn.execute(sql + " returning user_id", args).fetchone() is not None
+    return conn.execute(sql + " returning email", args).fetchone() is not None
 
 
 def _log_id(value) -> str:
@@ -222,12 +263,18 @@ def _log_id(value) -> str:
     return str(value).replace("\r", "").replace("\n", "")
 
 
-def _ended(user_id, token_enc: str | None) -> errors.ApiError:
+def _who(user_id) -> str:
+    """A person as a log line names them: their BD login's id, never their email."""
+    return "user %s" % _log_id(user_id) if user_id is not None else "a person with no BD login"
+
+
+def _ended(email: str, user_id, token_enc: str | None) -> errors.ApiError:
     """Mark the connection expired and answer the plain "connect again"."""
     with db.connect() as conn:
-        if _end(conn, user_id, "expired", token_enc):
-            log_event(conn, "gmail_connection_ended", actor=None, contact_id=None, data={"user_id": user_id})
-    log.info("gmail: user %s's connection ended; they must connect again", _log_id(user_id))
+        if _end(conn, email, "expired", token_enc):
+            log_event(conn, "gmail_connection_ended", actor=None, contact_id=None,
+                      data={"user_id": user_id, "email": email})
+    log.info("gmail: %s's connection ended; they must connect again", _who(user_id))
     return errors.ApiError(409, ENDED, fields={"gmail": ENDED})
 
 
@@ -243,7 +290,11 @@ def redirect_uri(headers, scheme: str) -> str:
 
 
 def clean_return_to(value: Any) -> str | None:
-    """A same-origin BD page ("/bd/..."), without its fragment, or None when it is anything else."""
+    """Where Connect may come back to, or None when it is anything else:
+      * a same-origin BD page ("/bd/..."), without its fragment;
+      * the Follow-up tab of a Project on one of the two boards, rebuilt as
+        "/portal.html?open=<id>&sec=followup" (or /gc-projects.html): the open Project and the tab are
+        required, and nothing else in the address is kept."""
     if value is None or value == "":
         return DEFAULT_RETURN
     if not isinstance(value, str) or len(value) > RETURN_MAX or any(ord(ch) <= 0x20 or ord(ch) == 0x7f for ch in value):
@@ -252,11 +303,31 @@ def clean_return_to(value: Any) -> str | None:
         return None
     parts = urllib.parse.urlsplit(value)
     path = parts.path
-    if parts.scheme or parts.netloc or not (path == "/bd" or path.startswith("/bd/")):
+    if parts.scheme or parts.netloc:
+        return None
+    if path in BOARD_PAGES:
+        return _board_return(path, parts.query)
+    if not (path == "/bd" or path.startswith("/bd/")):
         return None
     if any(seg in (".", "..") for seg in urllib.parse.unquote(path).split("/")):
         return None
     return urllib.parse.urlunsplit(("", "", path, parts.query, ""))
+
+
+def _board_return(path: str, query: str) -> str | None:
+    try:
+        q = urllib.parse.parse_qs(query, keep_blank_values=True, strict_parsing=bool(query))
+    except ValueError:
+        return None
+    opened, tab = q.get("open", []), q.get("sec", [])
+    if len(opened) != 1 or not _PROJECT_ID.match(opened[0]) or tab != [BOARD_TAB]:
+        return None
+    return "%s?%s" % (path, urllib.parse.urlencode([("open", opened[0]), ("sec", BOARD_TAB)]))
+
+
+def is_board(page: str) -> bool:
+    """True when `page` (a clean return_to) is one of the project boards, not a BD page."""
+    return urllib.parse.urlsplit(page).path in BOARD_PAGES
 
 
 def with_result(page: str, result: str) -> str:
@@ -280,14 +351,46 @@ def _state_key() -> bytes:
     return hashlib.sha256(b"bd-gmail-connect-state\x00" + config.BD_GMAIL_TOKEN_KEY.encode("utf-8")).digest()
 
 
-def sign_state(nonce: str, user_id: int, return_to: str, expires: float) -> str:
-    body = _b64(json.dumps({"n": nonce, "u": int(user_id), "r": return_to, "e": int(expires)},
+def sign_state(nonce: str, email: str, return_to: str, expires: float) -> str:
+    """The state Google hands back: who started Connect (their sign-in email, "m"), where to return,
+    and when it runs out. Signed, never encrypted: it holds nothing secret."""
+    body = _b64(json.dumps({"n": nonce, "m": person_email(email), "r": return_to, "e": int(expires)},
                            separators=(",", ":")).encode("utf-8"))
     return body + "." + _b64(hmac.new(_state_key(), body.encode("ascii"), hashlib.sha256).digest())
 
 
+def _unchecked_return(state: Any) -> str:
+    """Where an "off" answer goes when the key that signs states is gone: the page the state names,
+    read WITHOUT its signature, but only when it is a page clean_return_to allows (a BD page or a
+    board's Follow-up tab of this origin), else /bd/. Nothing is kept or changed on that answer, so a
+    forged state can only pick which allowed page says "not set up"."""
+    try:
+        data = json.loads(_unb64(str(state).split(".")[0])) if isinstance(state, str) and len(state) <= 2000 else None
+    except (ValueError, TypeError, UnicodeError):
+        data = None
+    page = data.get("r") if isinstance(data, dict) else None
+    return page if isinstance(page, str) and page and clean_return_to(page) == page else DEFAULT_RETURN
+
+
 def read_state(state: Any) -> dict | None:
-    """{"n", "u", "r", "e"} from a state this server signed and that has not run out, else None."""
+    """{"n", "m", "r", "e"} from a state this server signed and that has not run out, else None."""
+    data = _signed_state(state)
+    if data is None or data["e"] <= _now():
+        return None
+    return data
+
+
+def _expired_return(state: Any) -> str:
+    """Where an "expired" answer goes: the page a state this server signed names, even when it has run
+    out (the consent screen was left open past STATE_TTL_S), so the board it left says so; /bd/ for
+    any state this server did not sign."""
+    data = _signed_state(state)
+    return data["r"] if data is not None else DEFAULT_RETURN
+
+
+def _signed_state(state: Any) -> dict | None:
+    """{"n", "m", "r", "e"} from a state this server signed, with a page clean_return_to allows,
+    whether or not it has run out; else None."""
     if not isinstance(state, str) or len(state) > 2000 or state.count(".") != 1:
         return None
     body, sig = state.split(".")
@@ -298,49 +401,65 @@ def read_state(state: Any) -> dict | None:
         data = json.loads(_unb64(body))
     except (ValueError, TypeError, UnicodeError):
         return None
-    if not isinstance(data, dict) or not isinstance(data.get("n"), str) or not isinstance(data.get("u"), int) \
-            or not isinstance(data.get("r"), str) or not isinstance(data.get("e"), int):
+    if not isinstance(data, dict) or not isinstance(data.get("n"), str) or not isinstance(data.get("m"), str) \
+            or "@" not in data["m"] or not isinstance(data.get("r"), str) or not isinstance(data.get("e"), int):
         return None
-    if data["e"] <= _now() or clean_return_to(data["r"]) != data["r"]:
+    if clean_return_to(data["r"]) != data["r"]:
         return None
     return data
 
 
 # ── Connect, the callback, Disconnect ────────────────────────────────────────────────────────────
-def start_connect(user: dict, return_to: str, redirect: str) -> str:
-    """The Google consent URL for this person. Writes the single-use state row."""
+def start_connect(email: str, return_to: str, redirect: str) -> str:
+    """The Google consent URL for the person signed in as `email`. Writes the single-use state row
+    (with their BD login too, when they have one)."""
     require_setup()
+    email = person_email(email)
+    if "@" not in email:
+        raise errors.unauthenticated(auth.NOT_SIGNED_IN)
     nonce = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
     challenge = _b64(hashlib.sha256(verifier.encode("ascii")).digest())
     now = _now()
     expires = now + STATE_TTL_S
     with db.connect() as conn:
+        login = _bd_login(conn, email)
         conn.execute("delete from gmail_connect_states where expires_at <= %s", (_utc(now),))
-        conn.execute("insert into gmail_connect_states (nonce, user_id, code_verifier, redirect_uri, expires_at)"
-                     " values (%s, %s, %s, %s, %s)", (nonce, user["id"], verifier, redirect, _utc(expires)))
-    state = sign_state(nonce, user["id"], return_to, expires)
-    return gmail.auth_url(config.BD_GMAIL_CLIENT_ID, redirect, state, challenge, login_hint=user.get("email"))
+        conn.execute("insert into gmail_connect_states (nonce, email, user_id, code_verifier, redirect_uri,"
+                     " expires_at) values (%s, %s, %s, %s, %s, %s)",
+                     (nonce, email, login["id"] if login else None, verifier, redirect, _utc(expires)))
+    state = sign_state(nonce, email, return_to, expires)
+    return gmail.auth_url(config.BD_GMAIL_CLIENT_ID, redirect, state, challenge, login_hint=email)
 
 
 def finish_connect(params) -> str:
     """Google's callback (?code&state, or ?error&state): keep the connection and answer where to send
-    the browser, the page it came from with ?gmail=<result>. Never raises for what Google sent."""
+    the browser, the page it came from with ?gmail=<result>. Never raises for what Google sent, nor
+    when BD's database cannot answer ('off' with none set up, else 'failed'; after Google's code
+    exchange the new grant is revoked first, so nothing is left at Google)."""
     if setup_problem():
-        return with_result(DEFAULT_RETURN, "off")
+        return with_result(_unchecked_return(params.get("state")), "off")
     data = read_state(params.get("state"))
     if data is None:
-        return with_result(DEFAULT_RETURN, "expired")
-    back, uid = data["r"], data["u"]
-    with db.connect() as conn:
-        if ledger.ledger_behind(conn):
-            return with_result(back, "failed")
-        row = conn.execute("delete from gmail_connect_states where nonce = %s and user_id = %s and expires_at > %s"
-                           " returning code_verifier, redirect_uri", (data["n"], uid, _utc(_now()))).fetchone()
-        user = conn.execute("select id, email, name, role, active from users where id = %s", (uid,)).fetchone()
+        return with_result(_expired_return(params.get("state")), "expired")
+    back, email = data["r"], data["m"]
+    try:
+        with db.connect() as conn:
+            if ledger.ledger_behind(conn):
+                return with_result(back, "failed")
+            row = conn.execute("delete from gmail_connect_states where nonce = %s and email = %s"
+                               " and expires_at > %s returning code_verifier, redirect_uri",
+                               (data["n"], email, _utc(_now()))).fetchone()
+            login = _bd_login(conn, email)
+    except db.NotConfigured:
+        return with_result(back, "off")
+    except db.Unavailable:
+        return with_result(back, "failed")
     if row is None:
         return with_result(back, "expired")
-    if user is None or not user["active"] or not auth.can(user)["send"]:
+    # From a BD page, BD's own check, as before: an active BD login that may send. From a board, the
+    # tool's sign-in that started it is enough (no BD role, no BD login needed).
+    if not is_board(back) and (login is None or not login["active"] or not auth.can(login)["send"]):
         return with_result(back, "not_allowed")
     if params.get("error"):
         return with_result(back, "denied" if params.get("error") == "access_denied" else "failed")
@@ -352,46 +471,63 @@ def finish_connect(params) -> str:
                                     row["code_verifier"], row["redirect_uri"])
     except gmail.GoogleError:
         return with_result(back, "failed")
+    uid = login["id"] if login else None
     # The state proves who STARTED Connect, not who finished it at Google (the consent link could be
-    # handed to a colleague): only the Google account of this BD login is ever kept for it.
-    if grant.email != (user["email"] or "").strip().lower():
+    # handed to a colleague): only the Google account of that sign-in email is ever kept for it.
+    if grant.email != email:
         gmail.revoke(grant.refresh_token)
-        log.info("gmail: user %s connected a Google account that is not their login; nothing kept", _log_id(uid))
+        log.info("gmail: %s connected a Google account that is not their sign-in; nothing kept", _who(uid))
         return with_result(back, "wrong_account")
     if not set(gmail.NEEDED_SCOPES) <= set(grant.scopes):
         gmail.revoke(grant.refresh_token)          # a partial grant is not kept, here or at Google
-        log.info("gmail: user %s connected without every permission; nothing kept", _log_id(uid))
+        log.info("gmail: %s connected without every permission; nothing kept", _who(uid))
         return with_result(back, "missing_permission")
-    with db.connect() as conn:
-        conn.execute(
-            "insert into gmail_connections (user_id, gmail_address, refresh_token_enc, scopes, connected_at,"
-            " updated_at) values (%s, %s, %s, %s, bd_now(), bd_now())"
-            " on conflict (user_id) do update set gmail_address = excluded.gmail_address,"
-            " refresh_token_enc = excluded.refresh_token_enc, scopes = excluded.scopes,"
-            " connected_at = excluded.connected_at, updated_at = excluded.updated_at,"
-            " disconnected_at = null, disconnected_reason = null",
-            (uid, grant.email, _encrypt(grant.refresh_token), " ".join(grant.scopes)))
-        log_event(conn, "gmail_connected", actor=uid, contact_id=None, data={"gmail_address": grant.email})
-    log.info("gmail: user %s connected Gmail", _log_id(uid))
+    try:
+        with db.connect() as conn:
+            if uid is not None:
+                # A BD login is on one connection at most: one left under an older email of this login
+                # (its sign-in was changed in BD Admin) lets go of it.
+                conn.execute("update gmail_connections set user_id = null where user_id = %s and email <> %s",
+                             (uid, email))
+            conn.execute(
+                "insert into gmail_connections (email, user_id, gmail_address, refresh_token_enc, scopes,"
+                " connected_at, updated_at) values (%s, %s, %s, %s, %s, bd_now(), bd_now())"
+                " on conflict (email) do update set user_id = excluded.user_id,"
+                " gmail_address = excluded.gmail_address,"
+                " refresh_token_enc = excluded.refresh_token_enc, scopes = excluded.scopes,"
+                " connected_at = excluded.connected_at, updated_at = excluded.updated_at,"
+                " disconnected_at = null, disconnected_reason = null",
+                (email, uid, grant.email, _encrypt(grant.refresh_token), " ".join(grant.scopes)))
+            log_event(conn, "gmail_connected", actor=uid, contact_id=None,
+                      data={"gmail_address": grant.email, "email": email})
+    except db.Unavailable:
+        # Google said yes but nothing could be kept: the grant is given back, not left at Google.
+        gmail.revoke(grant.refresh_token)
+        log.info("gmail: %s's connection could not be kept (BD's database did not answer)", _who(uid))
+        return with_result(back, "failed")
+    log.info("gmail: %s connected Gmail", _who(uid))
     return with_result(back, "connected")
 
 
-def disconnect(user: dict) -> dict:
-    """End the person's connection, then ask Google to forget the grant (only when the feature is on).
-    Answers the new status. Disconnecting with nothing connected is fine."""
+def disconnect(email: str) -> dict:
+    """End the person's connection (for the BD CRM and the boards alike), then ask Google to forget the
+    grant (only when the feature is on). Answers the new status. Disconnecting with nothing connected
+    is fine."""
+    email = person_email(email)
     token = None
     with db.connect() as conn:
-        row = conn.execute(_CONNECTION + " for update", (user["id"],)).fetchone()
+        row = conn.execute(_CONNECTION + " for update", (email,)).fetchone()
         if row is not None and row["disconnected_at"] is None:
             if setup_problem() is None:
                 token = _decrypt(row["refresh_token_enc"])
-            _end(conn, user["id"], "disconnected")
-            log_event(conn, "gmail_disconnected", actor=user, contact_id=None,
-                      data={"gmail_address": row["gmail_address"]})
+            _end(conn, email, "disconnected")
+            login = _bd_login(conn, email)
+            log_event(conn, "gmail_disconnected", actor=login["id"] if login else None, contact_id=None,
+                      data={"gmail_address": row["gmail_address"], "email": email})
     if token:
         gmail.revoke(token)
     with db.connect() as conn:
-        return status(conn, user["id"])
+        return status(conn, email)
 
 
 # ── Claude writes the email ──────────────────────────────────────────────────────────────────────
@@ -814,15 +950,16 @@ def _make_draft(user: dict, to: dict, subject: str, body: str) -> tuple:
     fresh access token, their Gmail signature, a NEW draft To `to` (contact_name, contact_email).
     -> (Gmail's {"id", "message_id"}, the connected address). 409 when not connected or ended, 503
     when Gmail isn't answering."""
+    email = person_email(user.get("email"))
     with db.connect() as conn:
-        row = conn.execute(_CONNECTION, (user["id"],)).fetchone()
+        row = conn.execute(_CONNECTION, (email,)).fetchone()
         if row is None or row["disconnected_at"] is not None:
             message = ENDED if row is not None and row["disconnected_reason"] == "expired" else CONNECT_FIRST
             raise errors.ApiError(409, message, fields={"gmail": message})
         token_enc, sender = row["refresh_token_enc"], row["gmail_address"]
     refresh = _decrypt(token_enc)
     if refresh is None:                     # the key changed: this token can never be read again
-        raise _ended(user["id"], token_enc)
+        raise _ended(email, user.get("id"), token_enc)
     try:
         access = gmail.access_token(config.BD_GMAIL_CLIENT_ID, config.BD_GMAIL_CLIENT_SECRET, refresh)
         signature = gmail.signature_html(access)
@@ -830,7 +967,7 @@ def _make_draft(user: dict, to: dict, subject: str, body: str) -> tuple:
                             subject, body, signature)
         made = gmail.create_draft(access, raw)
     except gmail.GrantEnded:
-        raise _ended(user["id"], token_enc) from None
+        raise _ended(email, user.get("id"), token_enc) from None
     except gmail.GoogleError:
         raise errors.unavailable(GMAIL_DOWN) from None
     return made, sender
