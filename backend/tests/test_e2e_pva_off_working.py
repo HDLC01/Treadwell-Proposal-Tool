@@ -137,7 +137,7 @@ def check_list(pg):
     heads = headings(pg)
     # Each heading is its name alone, on one line, with no small line under it (Hanz, 2026-12-11).
     assert heads == ["JOB", "DEADLINE", "BUDGETED WORKDAYS", "ACTUAL WORKDAYS",
-                     "BUDGETED CREW SIZE", "ACTUAL CREW SIZE", "BUDGETED HOURS SO FAR",
+                     "BUDGETED CREW SIZE", "ACTUAL CREW SIZE", "BUDGETED HOURS",
                      "ACTUAL HOURS", "PROJECTED ADDITIONAL HOURS", "PROJECTED TOTAL HOURS",
                      "STATUS", "HOW FAR OFF"], heads
     assert column_of_off(pg) == len(heads), "the cells sit under their heading"

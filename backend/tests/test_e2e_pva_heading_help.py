@@ -52,8 +52,8 @@ WORKDAYS = ("From the Treadwell Projects calendar: each Monday to Friday the job
             " tell whether the job is Behind.")
 PLANNED = ("Worked out from the Treadwell Projects calendar: each bar's Workdays up to yesterday,"
            " times its Crew size, times 8 hours a day, added up.",
-           "The labor hours the schedule called for so far. Set against Actual hours; a bar with"
-           " no Crew size adds nothing.")
+           "The labor hours the schedule called for so far, not the job's whole Budget. Set against"
+           " Actual hours; a bar with no Crew size adds nothing.")
 
 
 def help_data():
