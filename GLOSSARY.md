@@ -282,7 +282,7 @@ A call, voicemail, meeting, hosted event, email, text or note in a BD contact's 
 _Avoid_: Activity, interaction (the API's word for it), log
 
 **Archived account**:
-A BD account put to sleep, with every person at it and all their history kept. While it is archived nobody there is ever due, it is out of the cadence, and it is on no list: not the Weekly 10, not Give me another, not This Week. An open row it had on This Week is taken off; that row is not Done. Nobody can be added to it, a Workbook import skips it, and an email draft to anyone there is refused with "Restore <Company> first." It is listed on the Contacts page's Archived tab, with who archived it and when. Restore puts it back on the tab it came from, and its cadence starts fresh from the restore day, not from its last talk; restored the same week, its row on this week's list comes back open. It is archived with "Archive company" on any contact page there, after a confirm that names the company and how many people are at it. Only the account's owner or a BD admin archives or restores it. One person is never archived on their own: archive their company, or Delete them for good (Hanz, 2026-12-15).
+A BD account put to sleep, with every person at it and all their history kept. While it is archived nobody there is ever due, it is out of the cadence, and it is on no list: not the Weekly 10, not Give me another, not This Week. An open row it had on This Week is taken off; that row is not Done. Nobody can be added to it, a Workbook import skips it, and an email draft to anyone there is refused with "Restore <Company> first." It cannot be merged, or moved between BD accounts and Maintenance accounts, until it is restored. It is listed on the Contacts page's Archived tab, with who archived it, when and why, and it leaves the Done tab. Restore puts it back on the tab it came from, and its cadence starts fresh from the restore day, not from its last talk; restored the same week, its row on this week's list comes back open. It is archived with "Archive company" on any contact page there, after a confirm that names the company and how many people are at it and asks an optional "Why?". Only the account's owner or a BD admin archives or restores it. Potential BD Contacts still shows a person at it, marked "<Company> is archived in BD", with "Restore <Company> first" in place of Add to BD. One person is never archived on their own: archive their company, or Delete them for good (Hanz, 2026-12-15).
 _Avoid_: Archived contact (there is no archive for one person), deleted account, inactive account, closed account
 
 **Delete for good**:
@@ -319,7 +319,7 @@ The ten rows a salesperson is given to call in one Monday-to-Sunday week: first 
 _Avoid_: The 10, weekly list, weekly-10, Troy's list. (The BD Admin page calls its Friday batch settings "Weekly call list" and its by-hand button "Make a weekly list now"; elsewhere say Weekly 10.)
 
 **Done**:
-A salesperson's own mark that a row on This Week is finished for the week, from the Done button on the row, on Next up or on the contact page. It is the only thing that makes a row done: logging never does, and neither does the no-answer email planned in #988 (Hanz, 2026-12-15). It logs nothing. The CRM keeps who pressed it, and the row, the contact page and the Done tab say "Done by <name>"; a row done before that was kept has no name. Undo puts the row back open. "N of 10 done" and the pace count it.
+A salesperson's own mark that a row on This Week is finished for the week, from the Done button on the row, on Next up or on the contact page. It is the only thing that makes a row done: logging never does, and neither does the planned email after unanswered tries (Hanz, 2026-12-15). It works on maintenance rows too. It logs nothing. The CRM keeps who pressed it, and the row, the contact page and the Done tab say "Done by <name>"; a row closed by a logged call before 2026-12-15 has no name. Undo puts the row back open. "N of 10 done" and the pace count it.
 _Avoid_: Closed, cleared, completed, "Done, nothing to log" (the menu's old wording, from when a logged call also closed a row)
 
 **Done tab**:
@@ -331,7 +331,7 @@ How a Weekly 10 is made: every Friday at 4 PM the BD CRM builds each salesperson
 _Avoid_: Weekly run (that is the job that makes it), weekly list, rollover (it no longer closes what was left open). The BD Admin page shows these settings as "Weekly call list".
 
 **Carried-over row**:
-A row on This Week that came from last week's list because it was neither marked Done, nor taken off with Not this week, nor taken off by archiving its company before the Friday batch. It goes at the top of the new Weekly 10 and counts toward its ten, so the batch picks only enough new rows to reach ten. It comes back whatever its score, the 3-day rest or its due date say: the salesperson kept it, so the list does not drop it.
+A row on This Week that came from last week's list, a Give me another row included, because it was neither marked Done, nor taken off with Not this week, nor taken off by archiving its company before the Friday batch. It goes at the top of the new Weekly 10, marked "From last week", and counts toward its ten, so the batch picks only enough new rows to reach ten; if ten or more carry over, the batch picks nothing new and none is dropped. A carried maintenance row is one of the three maintenance rows. It comes back whatever its score, the 3-day rest or its due date say: the salesperson kept it, so the list does not drop it. Last week's row reads "Carried to next week" and is not Done. Marked Done on last week's list before Monday, it counts for last week and leaves next week's list; from Monday it is marked Done on this week's list (Hanz, 2026-12-15).
 _Avoid_: Overdue row, leftover, backlog
 
 **Primary contact**:
@@ -347,7 +347,7 @@ A task on This Week for one person at a Maintenance account whose follow-up is d
 _Avoid_: Pinned task, maintenance task
 
 **Miss**:
-A call to someone at a BD account that reached nobody: a voicemail, or a call nobody answered. Misses count for the whole BD account, whoever was called, by their Central date, and go back to 0 after a live talk with anyone there. A BD account's misses are the tries part of its score. On the page they read as tries ("Never reached after 2 tries", "2 tries since the last live talk"), the words the salesperson already uses; in code and in talk about the rules, say miss.
+A call to someone at a BD account that reached nobody: a voicemail, or a call nobody answered. Misses count for the whole BD account, whoever was called, by their Central date, and go back to 0 after a live talk with anyone there, or when the account is restored from archive. A BD account's misses are the tries part of its score. On the page they read as tries ("Never reached after 2 tries", "2 tries since the last live talk"), the words the salesperson already uses; in code and in talk about the rules, say miss.
 _Avoid_: Missed call (that is the "Send follow-up" card on one contact), attempt, try (in the rules a try is any call or voicemail, answered or not: what the 3-day rest counts)
 
 **BD Admin page**:
@@ -403,5 +403,17 @@ An email to the Customer about a sent Proposal, saved in the person's own Gmail 
 _Avoid_: Follow-up email draft (that is the BD CRM's), sending an email, auto email
 
 **Potential BD Contacts**:
-The monthly review of people on the proposal tool's recent Direct quotes who are not BD contacts yet, each added to the BD CRM or set aside. The page is in the BD CRM; the review itself is not built yet.
-_Avoid_: Candidates (the API's word), review list, leads
+The BD CRM page that lists everyone the tool has sent a Proposal to in the last 90 days, on Direct Projects and GC Projects, whatever happened to it (Won, Lost or Waiting), who is not a BD contact yet. It is one shared list for every BD user, with three tabs: To review, Added and Not added. Each person is one card, with their name, company, email, phone and their Proposals, newest first. Someone already in BD (same email, or failing that same phone) is not listed; a person whose company is already a BD account shows "<Company> is already in BD". Relay and no-reply addresses and Treadwell's own are never listed, and neither are Test projects. A sent Project's drawer has an Add to BD button that does the same for that one Project, whatever its age (Hanz, 2026-12-08 and 2026-12-15).
+_Avoid_: Candidates (the API's old word), review list, leads, monthly review
+
+**Potential BD contact**:
+One person on Potential BD Contacts: someone the tool sent a Proposal to, found by their email address, with every Proposal sent to them in the window. Add to BD makes them a BD contact owned by the salesperson who pressed it (an admin or an assistant picks the owner on the card), with the Proposal lead source; the card then shows "Added by <name>".
+_Avoid_: Candidate, lead (that is an incoming request for a bid), prospect
+
+**Not a BD contact**:
+The choice on Potential BD Contacts that sets a person aside for good: a later Proposal to them does not bring them back. Move back returns them to To review by hand.
+_Avoid_: Ignored, rejected, dismissed
+
+**Proposal lead source**:
+The lead source "Proposal" on a BD contact added from Potential BD Contacts or a Project's Add to BD, saying they came to BD from a Proposal we sent them.
+_Avoid_: Quote, proposal tool (that is the contact's source, not its lead source)
