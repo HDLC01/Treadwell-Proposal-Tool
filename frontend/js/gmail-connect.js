@@ -19,7 +19,10 @@
  * CONNECT goes to Google's consent page (only that page is ever followed) and asks to come back to
  * the same board with the same Project open on its Follow-up tab: /portal.html?open=<id>&sec=followup.
  * BD's callback adds ?gmail=<result>; this script takes it out of the address at once (a reload never
- * shows it again) and says the result in plain words in the slot.
+ * shows it again) and says the result in plain words in the slot of the Project it came back to.
+ * That line, and what a press says, belong to one Project: another Project's tab never shows them,
+ * and drawing another Project's tab lets them go. On a sent drawer whose portal is not answering the
+ * Follow-up tab still draws the slot (portal.js renderPortalUnknown), so the result is never lost.
  *
  * THE SLOT. portal.js draws the Follow-up tab as markup and repaints it every 12 seconds, so it asks
  * slotHtml(pid) for this block on every paint, and the block always shows what is known now. This
@@ -142,15 +145,20 @@
   function create(env) {
     let status = null;          // the last status that answered, or null
     let unchecked = false;      // the status was asked for and could not be read
-    let notice = null;          // {text, tone}: the line under the buttons
+    let notice = null;          // {text, tone, pid}: the line under the buttons
     let busy = false;
 
     const headers = (extra) => Object.assign({}, extra || {}, env.authHeaders());
-    const say = (text, tone) => { notice = text ? { text: text, tone: tone || "warn" } : null; };
+    // `pid`: the Project the line is about (Google's result, a press), so it shows on that Project's
+    // tab only; null for what is true on every Project (the status could not be read).
+    const say = (text, tone, pid) => {
+      notice = text ? { text: text, tone: tone || "warn", pid: pid ? String(pid) : null } : null;
+    };
+    const shows = (pid) => !!notice && (!notice.pid || pid == null || notice.pid === String(pid));
     const messageOf = (body, fallback) =>
       (body && typeof body.message === "string" && body.message) || fallback;
 
-    function inner() {
+    function inner(pid) {
       const v = view(status, unchecked);
       let html = "";
       if (v === null) {
@@ -167,22 +175,24 @@
         }
         html += "</div>";
       }
-      if (notice) {
+      if (shows(pid)) {
         html += '<p class="note gm-msg gm-' + (notice.tone === "ok" ? "ok" : "warn") + '" role="status">' +
           esc(notice.text) + "</p>";
       }
       return html;
     }
 
-    /** The Follow-up tab's Gmail block, as markup, for the Project `pid`. */
+    /** The Follow-up tab's Gmail block, as markup, for the Project `pid`. Drawing another Project's
+     *  tab lets go of a line that was about a different one: it is old news after that. */
     function slotHtml(pid) {
-      return '<div class="gm-connect" id="' + SLOT_ID + '" data-gmail-pid="' + esc(pid) + '">' + inner() + "</div>";
+      if (notice && notice.pid && notice.pid !== String(pid == null ? "" : pid)) notice = null;
+      return '<div class="gm-connect" id="' + SLOT_ID + '" data-gmail-pid="' + esc(pid) + '">' + inner(pid) + "</div>";
     }
 
     /** Repaint the slot in place, when the drawer has one open. */
     function paint() {
       const el = env.document && env.document.getElementById ? env.document.getElementById(SLOT_ID) : null;
-      if (el) el.innerHTML = inner();
+      if (el) el.innerHTML = inner(el.dataset ? el.dataset.gmailPid : undefined);
     }
 
     async function refresh() {
@@ -217,16 +227,16 @@
         });
         const body = await r.json().catch(() => null);
         if (r.ok && body && isConsentPage(body.url)) { env.go(body.url); return; }
-        say(r.ok ? "Couldn't start the Gmail connect." : messageOf(body, "Couldn't start the Gmail connect."));
+        say(r.ok ? "Couldn't start the Gmail connect." : messageOf(body, "Couldn't start the Gmail connect."), "warn", pid);
       } catch (e) {
-        say("Couldn't reach the server.");
+        say("Couldn't reach the server.", "warn", pid);
       }
       busy = false;
       paint();
     }
 
-    /** Disconnect Gmail, once the person confirms. */
-    async function disconnect() {
+    /** Disconnect Gmail, once the person confirms, pressed on the Project `pid`'s tab. */
+    async function disconnect(pid) {
       if (busy || !env.confirm || !env.confirm(CONFIRM_DISCONNECT)) return;
       busy = true;
       paint();
@@ -235,12 +245,12 @@
         const body = await r.json().catch(() => null);
         if (r.ok && body && body.gmail) {
           status = body.gmail;
-          say("Gmail is disconnected.", "ok");
+          say("Gmail is disconnected.", "ok", pid);
         } else {
-          say(messageOf(body, "Couldn't disconnect Gmail."));
+          say(messageOf(body, "Couldn't disconnect Gmail."), "warn", pid);
         }
       } catch (e) {
-        say("Couldn't reach the server.");
+        say("Couldn't reach the server.", "warn", pid);
       }
       busy = false;
       paint();
@@ -250,12 +260,12 @@
     function onClick(e) {
       const b = e && e.target && e.target.closest ? e.target.closest("[data-gmail-act]") : null;
       if (!b) return undefined;
-      if (b.dataset.gmailAct === "disconnect") return disconnect();
       const slot = b.closest("[data-gmail-pid]");
-      return connect(slot ? slot.dataset.gmailPid : "");
+      const pid = slot ? slot.dataset.gmailPid : "";
+      return b.dataset.gmailAct === "disconnect" ? disconnect(pid) : connect(pid);
     }
 
-    /** Google's result, out of the address first, then into the slot. */
+    /** Google's result, out of the address first, then into the slot of the Project it came back to. */
     function takeResult() {
       const result = resultFrom(env.location.search);
       if (result === null) return;
@@ -263,7 +273,9 @@
         env.history.replaceState(null, "", addressWithoutResult(env.location.pathname,
           env.location.search, env.location.hash));
       } catch (e) { /* an old browser keeps the address; the words still show */ }
-      if (result) say(RESULTS[result], result === "connected" ? "ok" : "warn");
+      let back = null;
+      try { back = new URLSearchParams(String(env.location.search || "")).get("open"); } catch (e) { back = null; }
+      if (result) say(RESULTS[result], result === "connected" ? "ok" : "warn", back);
     }
 
     return { slotHtml, paint, refresh, connect, disconnect, onClick, takeResult,

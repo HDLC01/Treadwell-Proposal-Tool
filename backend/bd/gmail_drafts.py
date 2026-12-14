@@ -130,7 +130,7 @@ BAD_RETURN = "Use a page of the BD CRM, or a project's Follow-up tab on Direct P
 RESULTS = ("connected", "denied", "expired", "missing_permission", "failed", "off", "not_allowed", "wrong_account")
 
 # The two project boards Connect may come back to (the tool's pipelines.BOARD_PAGE, written out here
-# because BD reads no tool module; tests/test_project_gmail.py pins the two equal), always with the
+# because BD reads no tool module; tests/test_bd_gmail_per_person.py pins the two equal), always with the
 # open Project and its Follow-up tab: /portal.html?open=<id>&sec=followup.
 BOARD_PAGES = ("/portal.html", "/gc-projects.html")
 BOARD_TAB = "followup"
@@ -374,6 +374,23 @@ def _unchecked_return(state: Any) -> str:
 
 def read_state(state: Any) -> dict | None:
     """{"n", "m", "r", "e"} from a state this server signed and that has not run out, else None."""
+    data = _signed_state(state)
+    if data is None or data["e"] <= _now():
+        return None
+    return data
+
+
+def _expired_return(state: Any) -> str:
+    """Where an "expired" answer goes: the page a state this server signed names, even when it has run
+    out (the consent screen was left open past STATE_TTL_S), so the board it left says so; /bd/ for
+    any state this server did not sign."""
+    data = _signed_state(state)
+    return data["r"] if data is not None else DEFAULT_RETURN
+
+
+def _signed_state(state: Any) -> dict | None:
+    """{"n", "m", "r", "e"} from a state this server signed, with a page clean_return_to allows,
+    whether or not it has run out; else None."""
     if not isinstance(state, str) or len(state) > 2000 or state.count(".") != 1:
         return None
     body, sig = state.split(".")
@@ -387,7 +404,7 @@ def read_state(state: Any) -> dict | None:
     if not isinstance(data, dict) or not isinstance(data.get("n"), str) or not isinstance(data.get("m"), str) \
             or "@" not in data["m"] or not isinstance(data.get("r"), str) or not isinstance(data.get("e"), int):
         return None
-    if data["e"] <= _now() or clean_return_to(data["r"]) != data["r"]:
+    if clean_return_to(data["r"]) != data["r"]:
         return None
     return data
 
@@ -418,12 +435,13 @@ def start_connect(email: str, return_to: str, redirect: str) -> str:
 def finish_connect(params) -> str:
     """Google's callback (?code&state, or ?error&state): keep the connection and answer where to send
     the browser, the page it came from with ?gmail=<result>. Never raises for what Google sent, nor
-    when BD's database cannot answer ('off' with none set up, else 'failed')."""
+    when BD's database cannot answer ('off' with none set up, else 'failed'; after Google's code
+    exchange the new grant is revoked first, so nothing is left at Google)."""
     if setup_problem():
         return with_result(_unchecked_return(params.get("state")), "off")
     data = read_state(params.get("state"))
     if data is None:
-        return with_result(DEFAULT_RETURN, "expired")
+        return with_result(_expired_return(params.get("state")), "expired")
     back, email = data["r"], data["m"]
     try:
         with db.connect() as conn:
@@ -464,23 +482,29 @@ def finish_connect(params) -> str:
         gmail.revoke(grant.refresh_token)          # a partial grant is not kept, here or at Google
         log.info("gmail: %s connected without every permission; nothing kept", _who(uid))
         return with_result(back, "missing_permission")
-    with db.connect() as conn:
-        if uid is not None:
-            # A BD login is on one connection at most: one left under an older email of this login
-            # (its sign-in was changed in BD Admin) lets go of it.
-            conn.execute("update gmail_connections set user_id = null where user_id = %s and email <> %s",
-                         (uid, email))
-        conn.execute(
-            "insert into gmail_connections (email, user_id, gmail_address, refresh_token_enc, scopes,"
-            " connected_at, updated_at) values (%s, %s, %s, %s, %s, bd_now(), bd_now())"
-            " on conflict (email) do update set user_id = excluded.user_id,"
-            " gmail_address = excluded.gmail_address,"
-            " refresh_token_enc = excluded.refresh_token_enc, scopes = excluded.scopes,"
-            " connected_at = excluded.connected_at, updated_at = excluded.updated_at,"
-            " disconnected_at = null, disconnected_reason = null",
-            (email, uid, grant.email, _encrypt(grant.refresh_token), " ".join(grant.scopes)))
-        log_event(conn, "gmail_connected", actor=uid, contact_id=None,
-                  data={"gmail_address": grant.email, "email": email})
+    try:
+        with db.connect() as conn:
+            if uid is not None:
+                # A BD login is on one connection at most: one left under an older email of this login
+                # (its sign-in was changed in BD Admin) lets go of it.
+                conn.execute("update gmail_connections set user_id = null where user_id = %s and email <> %s",
+                             (uid, email))
+            conn.execute(
+                "insert into gmail_connections (email, user_id, gmail_address, refresh_token_enc, scopes,"
+                " connected_at, updated_at) values (%s, %s, %s, %s, %s, bd_now(), bd_now())"
+                " on conflict (email) do update set user_id = excluded.user_id,"
+                " gmail_address = excluded.gmail_address,"
+                " refresh_token_enc = excluded.refresh_token_enc, scopes = excluded.scopes,"
+                " connected_at = excluded.connected_at, updated_at = excluded.updated_at,"
+                " disconnected_at = null, disconnected_reason = null",
+                (email, uid, grant.email, _encrypt(grant.refresh_token), " ".join(grant.scopes)))
+            log_event(conn, "gmail_connected", actor=uid, contact_id=None,
+                      data={"gmail_address": grant.email, "email": email})
+    except db.Unavailable:
+        # Google said yes but nothing could be kept: the grant is given back, not left at Google.
+        gmail.revoke(grant.refresh_token)
+        log.info("gmail: %s's connection could not be kept (BD's database did not answer)", _who(uid))
+        return with_result(back, "failed")
     log.info("gmail: %s connected Gmail", _who(uid))
     return with_result(back, "connected")
 

@@ -1196,6 +1196,18 @@ def test_the_unsent_drawer_has_no_gmail_button(out):
 
 
 @needs_node
+def test_a_sent_drawer_whose_portal_is_not_answering_still_has_the_gmail_button(out):
+    """The Gmail connection is the person's, not the portal's: back from Google onto a Project whose
+    portal is down, the Follow-up tab still has the button and a place for Google's result."""
+    assert "gmail" not in out["errors"], out["errors"].get("gmail")
+    html = out["gmail"]["unknownHtml"]
+    fu = panel(html, "followup")
+    assert 'id="fu-gmail"' in fu and 'data-gmail-pid="unknown"' in fu
+    assert html.count('id="fu-gmail"') == 1
+    assert "Gmail Connected" in text_of(fu)
+
+
+@needs_node
 def test_without_the_gmail_script_the_sent_drawer_still_renders_and_draws_no_slot(out):
     """Every other scenario runs with no window.TWGmailConnect: a page whose script failed to load."""
     assert 'id="fu-gmail"' not in out["scenarios"]["approved"]["html"]

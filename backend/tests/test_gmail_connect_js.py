@@ -328,3 +328,40 @@ def test_an_unknown_result_still_leaves_the_address_and_says_nothing_made_up():
     got = booted(NOT_YET, search="?open=prop-7c1e&gmail=%3Cb%3Ehi")
     assert got["replaced"] == ["/portal.html?open=prop-7c1e"]
     assert got["slot"]["notes"] == []
+
+
+def test_googles_result_shows_on_the_project_it_came_back_to_and_not_on_the_next_one():
+    """Back from Google on Project A: A's Follow-up tab says the result. Opening Project B shows none,
+    and once another Project was opened the result is old news, on A as well."""
+    got = run("""
+(async () => {
+  const w = world({ search: "?open=prop-7c1e&sec=followup&gmail=connected",
+                    responses: { "GET /api/gmail": { status: 200, body: { ok: true, gmail: %s } } } });
+  const g = await G.boot(w.env);
+  const onA = read(g.slotHtml("prop-7c1e"));
+  const onB = read(g.slotHtml("prop-9a40"));
+  const backOnA = read(g.slotHtml("prop-7c1e"));
+  out({ onA, onB, backOnA });
+})();
+""" % json.dumps(CONNECTED))
+    assert [n["text"] for n in got["onA"]["notes"]] == [RESULTS["connected"]]
+    assert got["onB"]["notes"] == [] and got["backOnA"]["notes"] == []
+    assert [b["text"] for b in got["onB"]["buttons"]] == ["Gmail Connected", "Disconnect Gmail"]
+
+
+def test_what_a_press_says_stays_on_the_project_it_was_pressed_on():
+    got = run("""
+(async () => {
+  const w = world({ confirm: true, responses: {
+    "GET /api/gmail": { status: 200, body: { ok: true, gmail: %s } },
+    "POST /api/gmail/disconnect": { status: 200, body: { ok: true, gmail: %s } } } });
+  const g = await G.boot(w.env);
+  g.slotHtml("prop-55");
+  const button = { dataset: { gmailAct: "disconnect" },
+                   closest: (sel) => (sel === "[data-gmail-pid]" ? { dataset: { gmailPid: "prop-55" } } : button) };
+  await w.listeners.click({ target: { closest: (sel) => (sel === "[data-gmail-act]" ? button : null) } });
+  out({ here: read(g.slotHtml("prop-55")), there: read(g.slotHtml("prop-9a40")) });
+})();
+""" % (json.dumps(CONNECTED), json.dumps(NOT_YET)))
+    assert [n["text"] for n in got["here"]["notes"]] == ["Gmail is disconnected."]
+    assert got["there"]["notes"] == []

@@ -1548,6 +1548,9 @@
     const unavailable = (what) => `<p class="note">${esc(what)} lives in the customer portal, which
       isn't responding. Nothing has been lost — it will be here again as soon as the portal is
       back.</p>`;
+    // The person's own Gmail connection does not live in the portal, so the Follow-up tab keeps its
+    // Gmail button (#956): a return from Google onto this Project still has somewhere to say how it went.
+    const gmailSlot = gmailSlotHtml(row);
     NS_MODE = true;                  // suppresses the Proposal tab's two portal-backed fetches
     d.innerHTML = `
       ${drawerHead(row.project_name, "")}
@@ -1603,6 +1606,7 @@
         <div class="sec" id="dsec-un-followup"><div class="lbl">Follow-up</div>${unavailable("The follow-up history")}
           <p class="note">Chasing itself is unaffected — it runs on the server, not in this page.</p>
         </div>
+        ${gmailSlot ? `<div class="sec">${gmailSlot}</div>` : ""}
        </div>
       </div>`;
     d.querySelector(".dclose").addEventListener("click", closeDrawer);

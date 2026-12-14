@@ -2778,7 +2778,12 @@ async function runScenario(name, s) {
     const sentHtml = dom.html;
     page.open("notsent");
     page.renderNotSent("notsent", BOARD_ROWS.find((r) => r.proposal_id === "notsent"));
-    out.gmail = { sentHtml, notSentHtml: dom.html, pid: s.pid };
+    const notSentHtml = dom.html;
+    // A sent Proposal whose portal is not answering: the connection is the person's, not the
+    // portal's, so its Follow-up tab still draws the slot (and Google's result has somewhere to show).
+    page.open("unknown");
+    page.renderPortalUnknown("unknown", BOARD_ROWS.find((r) => r.proposal_id === "unknown"));
+    out.gmail = { sentHtml, notSentHtml, unknownHtml: dom.html, pid: s.pid };
   } catch (e) {
     out.errors.gmail = e.constructor.name + ": " + e.message + "\n" + (e.stack || "");
   } finally {

@@ -157,6 +157,32 @@ def test_with_gmail_settings_gone_the_return_still_lands_on_the_board_it_left(to
     assert r.headers["location"] == "/bd/?gmail=off"
 
 
+@pytest.mark.parametrize("page", [BOARD, GC_BOARD, "/bd/contact.html?id=21"])
+def test_a_connect_that_ran_out_of_time_lands_back_on_the_page_it_left(tool_client, gmail_set_up, no_bd_database,
+                                                                       monkeypatch, page):
+    """Google's consent screen left open past the 10 minutes: the page Connect started from says it
+    took too long, with the Project still open on its Follow-up tab."""
+    started = 1_800_000_000
+    state = gd.sign_state("nonce-1", RILEY, page, started + gd.STATE_TTL_S)
+    monkeypatch.setattr(gd, "_now", lambda: started + gd.STATE_TTL_S + 1)
+    r = tool_client.get(CALLBACK, params={"code": "c", "state": state}, follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (303, gd.with_result(page, "expired"))
+    assert no_bd_database == [], "a state that ran out keeps and changes nothing"
+
+
+def test_a_state_this_server_did_not_sign_says_expired_on_the_bd_crm_only(tool_client, gmail_set_up,
+                                                                          no_bd_database, monkeypatch):
+    """A made-up or altered state never picks the page: only one this server signed does."""
+    started = 1_800_000_000
+    good = gd.sign_state("nonce-1", RILEY, BOARD, started + gd.STATE_TTL_S)
+    body = base64.urlsafe_b64encode(json.dumps({"n": "x", "m": RILEY, "r": GC_BOARD, "e": started + 60}).encode())
+    forged = body.decode().rstrip("=") + "." + good.split(".")[1]
+    monkeypatch.setattr(gd, "_now", lambda: started + gd.STATE_TTL_S + 1)
+    for state in (forged, "x", ""):
+        r = tool_client.get(CALLBACK, params={"code": "c", "state": state}, follow_redirects=False)
+        assert r.headers["location"] == "/bd/?gmail=expired", state
+
+
 # ── with BD's database ───────────────────────────────────────────────────────────────────────────
 @pytest.fixture
 def as_person(bd_client):
@@ -248,6 +274,16 @@ def test_a_turned_off_bd_login_may_still_connect_from_a_board_but_not_from_a_bd_
     on["google"].email = gale
     _q, landed = board_connect(as_person(gale), bd_client)
     assert landed == board_with("connected")
+    # From a BD page: BD's own Connect turns her away, and a Connect that names a BD page to come
+    # back to (one started before her login was turned off) ends as not allowed, with nothing kept.
+    r = as_person(gale).post("/api/bd/gmail/connect", json={"return_to": "/bd/"}, headers=HEADERS)
+    assert r.status_code == 403 and "turned off" in r.json()["message"]
+    ok(as_person(gale).post(DISCONNECT))
+    url = gd.start_connect(gale, "/bd/contact.html?id=21", "https://staging.proposals.example.com" + CALLBACK)
+    state = dict(httpx.URL(url).params)["state"]
+    r = come_back(bd_client, {"code": CODE, "state": state})
+    assert r.headers["location"] == "/bd/contact.html?id=21&gmail=not_allowed"
+    assert row_of(bd_db, gale)["disconnected_at"] is not None, "the BD page did not connect her again"
 
 
 def test_the_board_gets_every_result_googles_return_can_give(on, bd_client, bd_db, as_person):
@@ -264,6 +300,34 @@ def test_the_board_gets_every_result_googles_return_can_give(on, bd_client, bd_d
     assert landed == board_with("connected")
     again = come_back(bd_client, {"code": CODE, "state": q["state"]})            # a used state
     assert again.headers["location"] == board_with("expired")
+
+
+@pytest.mark.parametrize("trouble", [bd_dbmod.Busy, bd_dbmod.Unavailable])
+def test_a_database_that_cannot_keep_the_connection_says_failed_on_the_board(on, bd_client, bd_db, as_person,
+                                                                            monkeypatch, trouble):
+    """Google said yes, then BD's database could not take the write: the board says it could not be
+    connected, and the grant Google just issued is given back rather than left behind."""
+    on["google"].email = RILEY
+    exchange = gd.gmail.exchange_code
+    real_connect = gd.db.connect
+    after_google = []
+
+    def exchanged(*a, **k):
+        grant = exchange(*a, **k)
+        after_google.append(1)
+        return grant
+
+    def connect(*a, **k):
+        if after_google:
+            raise trouble("made up for the test")
+        return real_connect(*a, **k)
+
+    monkeypatch.setattr(gd.gmail, "exchange_code", exchanged)
+    monkeypatch.setattr(gd.db, "connect", connect)
+    _q, landed = board_connect(as_person(RILEY), bd_client)
+    assert landed == board_with("failed")
+    monkeypatch.setattr(gd.db, "connect", real_connect)
+    assert row_of(bd_db, RILEY) is None and REFRESH in on["google"].revoked
 
 
 def test_wrong_account_is_still_refused_from_a_board(on, bd_client, bd_db, as_person):

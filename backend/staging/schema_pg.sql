@@ -4062,6 +4062,15 @@ set local search_path = bd, pg_catalog;
 --     That is what keeps the code before 017 working (it writes the BD login only), so rolling back
 --     is going back to that code.
 --
+-- ROLLBACK LIMIT (known, accepted). A person who connected from a board with no BD login has a row
+-- with their email and no BD login. If they are later given a BD login and the code is rolled back
+-- to before 017, the old code looks them up by BD login, does not find that row, and its Connect
+-- ("on conflict (user_id)") hits this row's email key: their BD Connect fails until the row is tied
+-- to the login by hand, after which it works as before:
+--   update bd.gmail_connections c set user_id = u.id from bd.users u
+--    where c.user_id is null and c.email = lower(btrim(u.email));
+-- Everyone who connected in the BD CRM (every row before 017) is unaffected.
+--
 -- ADDITIVE ONLY: two columns, a trigger, and the BD login key allowed to be empty (its primary key
 -- becomes a unique key, so it is still one connection per BD login and the old code's
 -- "on conflict (user_id)" still finds it). Nothing is dropped and no row is rewritten but to fill the
