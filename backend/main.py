@@ -112,6 +112,8 @@ import supabase_client
 import template_versions
 from bd import api as bd_api
 from bd import call_summary_worker as bd_call_summary_worker
+from bd import find_email_worker as bd_find_email_worker
+import claude_web_runner
 from bd import web as bd_web
 from bd import weekly_worker as bd_weekly_worker
 from bd.routers import gmail as bd_gmail
@@ -8460,6 +8462,28 @@ def _start_bd_call_summary() -> None:
     Runs with BD_ENABLED and BD_CALL_SUMMARY_ENABLED (default on). Never raises."""
     bd_call_summary_worker.set_runner(_bd_call_summary_via_cli)
     bd_call_summary_worker.ensure_started()
+
+
+# Find email's runner (#997, spec #947). The one Claude call that may use tools: web search and web page
+# reading, nothing else (claude_web_runner.py says why it is a second command builder and not a setting
+# on `_autofill_via_cli`, which stays no-tools). A search reads several pages, so it gets three minutes.
+_BD_FIND_EMAIL_TIMEOUT_S = 180
+
+
+def _bd_find_email_via_cli(user_input: str, system_prompt: str, model: str) -> Dict[str, Any]:
+    """The runner BD's Find email is handed (bd/find_email_worker.py): the web-only runner, with this
+    process's scrubbed environment (`_cli_env`, the no-tools call's), the contact on stdin, the model BD
+    names (BD_FIND_EMAIL_MODEL) and the reply kept out of the log. Guarded by
+    tests/test_bd_find_email_runner.py."""
+    return claude_web_runner.run_web_only(user_input, system_prompt, model=model,
+                                          timeout=_BD_FIND_EMAIL_TIMEOUT_S, env=_cli_env())
+
+
+@app.on_event("startup")
+def _start_bd_find_email() -> None:
+    """Hand BD's Find email its web-only Claude runner, because BD never imports main.py. Nothing on a
+    page uses it yet (#998 adds the search). Never raises."""
+    bd_find_email_worker.set_runner(_bd_find_email_via_cli)
 
 
 @app.on_event("startup")
