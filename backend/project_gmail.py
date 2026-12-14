@@ -699,9 +699,7 @@ def gmail_ai_draft(request: Request, body: Any = Body(None)):
     identity = bd_auth.signed_in_identity(request)
     email = gd.person_email(identity["email"])
     body = json_object(body)
-    pid = body.get("proposal_id")
-    if not isinstance(pid, str) or not _PROPOSAL_ID.match(pid):
-        raise bd_errors.bad_request("Some fields need fixing.", {"proposal_id": NO_PROPOSAL})
+    pid = _safe_pid(body.get("proposal_id"))
     if not _set_up():
         raise bd_errors.ApiError(409, gd.OFF, fields={"gmail": gd.OFF})
     data = _proposal(pid)
