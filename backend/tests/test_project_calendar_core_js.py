@@ -1788,6 +1788,93 @@ def test_the_budget_totals_say_how_many_jobs_they_cover():
     assert got[6]["note"] == got[0]["note"], "last week's state is not the Budget tile's"
 
 
+# ── #954: after a restart the budgets are still being read from Dropbox ──────────────────────
+# The server answers at once with "no estimate" and looking: true while a background read of
+# Dropbox runs (about 80 s on staging). Made-up jobs.
+READING = """
+const reading = (o) => pr(Object.assign({key:"job:26.601", job_number:"26.601", name:"Example Plant",
+  budget:{state:"none", how:null, budgeted_hours:null, reason:"no_estimate", looking:true,
+    key:"job:26.601"},
+  raken:{state:"linked", actual_hours:40, projected_total_hours:120,
+    projected_additional_hours:80, budget:"none", budgeted_hours:null, over_under:null},
+  statuses:[]}, o));
+const noEstimate = (o) => reading(Object.assign({key:"job:26.602", budget:{state:"none",
+  how:null, budgeted_hours:null, reason:"no_estimate", key:"job:26.602"},
+  statuses:["on_plan"]}, o));
+const notRead = (o) => reading(Object.assign({key:"job:26.603", budget:{state:"not_read",
+  key:"job:26.603"}, statuses:[]}, o));
+const found = (o) => reading(Object.assign({key:"job:26.604", budget:{state:"found",
+  how:"job_number", budgeted_hours:200, key:"job:26.604",
+  estimates:[{id:"d-1", name:"Example Yard", job_number:"26.604", man_hours:200}]},
+  statuses:["on_plan"]}, o));
+const unlinked = (o) => reading(Object.assign({key:"job:26.605",
+  raken:{state:"not_linked", reason:"no_raken_project"}, statuses:["not_linked"]}, o));
+const withRows = (d, rows) => Object.assign(d, {projects: rows});
+"""
+
+
+def test_a_row_whose_budget_is_still_read_says_so_where_its_budget_bar_would_be():
+    """Never "No Budget" and never a bar while Dropbox is read; any other budget says nothing."""
+    got = run(PROJECTS + READING + 'out([P.budgetReadingText(reading({})),'
+              ' P.budgetReadingText(noEstimate({})), P.budgetReadingText(notRead({})),'
+              ' P.budgetReadingText(found({})), P.budgetReadingText(null),'
+              ' P.budgetCells(reading({})).bar, P.budgetCells(reading({})).projected])')
+    assert got == ["Reading budget from Dropbox…", "", "", "", "", None, "120"]
+
+
+def test_the_page_knows_while_any_budget_is_still_read_and_once_none_is():
+    """The page asks the server again while this is true (no Raken call: the same GET a page load
+    makes), and stops once it is false."""
+    got = run(PROJECTS + READING + 'out([P.budgetsReading({projects:[noEstimate({}), reading({})]}),'
+              ' P.budgetsReading({projects:[unlinked({})]}),'
+              ' P.budgetsReading({projects:[noEstimate({}), found({}), notRead({})]}),'
+              ' P.budgetsReading({projects:[]}), P.budgetsReading(null),'
+              ' P.budgetsReading({projects:"x"}), P.budgetsReading({projects:[null, 3]})])')
+    assert got == [True, True, False, False, False, False, False]
+
+
+def test_the_budget_tile_says_the_budgets_are_still_read_never_that_no_linked_job_has_one():
+    got = run(PROJECTS + SUMMARY + READING +
+              'const NONE = {budgeted_hours:null, projected_total_hours:null, over_under:null,'
+              ' jobs:0, linked_jobs:2};'
+              'const bt = (b, rows, s) => P.budgetTile(withRows(data(Object.assign({budget:b}, s)),'
+              ' rows));'
+              'out([bt(NONE, [reading({}), noEstimate({})]),'
+              ' bt({budgeted_hours:200, projected_total_hours:120, over_under:80, jobs:1,'
+              '   linked_jobs:4}, [found({}), reading({}), reading({key:"job:26.606"}),'
+              '   noEstimate({})]),'
+              ' bt({budgeted_hours:200, projected_total_hours:120, over_under:80, jobs:1,'
+              '   linked_jobs:2}, [found({}), reading({})]),'
+              ' bt(NONE, [noEstimate({}), unlinked({})]),'
+              ' bt(Object.assign({}, NONE, {linked_jobs:0}), [reading({})], {raken_read:false})])')
+    assert got[0] == {"budgeted": "—", "projected": "—", "over_under": "—", "over": False,
+                      "note": "Still reading the budgets from Dropbox…"}
+    assert got[1]["note"] == ("1 of 4 linked jobs has a Budget. 2 still being read from"
+                              " Dropbox…")
+    assert got[2]["note"] == "1 of 2 linked jobs has a Budget. 1 still being read from Dropbox…"
+    assert got[3]["note"] == "No linked job has a Budget.", "a job not linked is not in the tile"
+    assert got[4]["note"] == "Raken has not been read."
+
+
+def test_the_strip_says_a_job_is_in_no_count_while_its_budget_is_still_read():
+    """A job whose budget is still read is not On plan yet (the server leaves it unflagged); one
+    that is Behind is counted as Behind, so it is not in the note."""
+    got = run(PROJECTS + SUMMARY + READING +
+              'const cn = (n, rows) => P.countsNote(withRows(data({unflagged:n}), rows));'
+              'out([cn(1, [reading({}), noEstimate({})]),'
+              ' cn(2, [reading({}), reading({key:"job:26.606"})]),'
+              ' cn(3, [reading({}), notRead({}), reading({key:"job:26.606"})]),'
+              ' cn(1, [reading({statuses:["behind"]}), notRead({})]),'
+              ' cn(1, [notRead({})])])')
+    assert got == [
+        "1 job is in no count: its budget is still being read from Dropbox.",
+        "2 jobs are in no count: their budgets are still being read from Dropbox.",
+        "3 jobs are in no count: 2 budgets are still being read from Dropbox and 1 could not be"
+        " read.",
+        "1 job is in no count: its budget could not be read.",
+        "1 job is in no count: its budget could not be read."]
+
+
 def test_a_filtered_list_says_how_many_it_shows_and_why_it_is_empty():
     got = run(PROJECTS + 'out([P.listCountText(2, 5, "", ""), P.listCountText(1, 1, "", ""),'
               ' P.listCountText(2, 5, "pat", ""), P.listCountText(2, 5, "", "behind"),'

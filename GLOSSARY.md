@@ -163,7 +163,7 @@ How far a flagged job is from its plan. For a job Behind: the booked days missed
 _Avoid_: Variance, slippage
 
 **On plan**:
-A job linked to Raken that is neither Behind nor Over budget. A job with no Budget can be On plan; whether it is Over budget is then unknown. A job whose estimates could not be read is not On plan: whether it has a Budget is not known.
+A job linked to Raken that is neither Behind nor Over budget. A job with no Budget can be On plan; whether it is Over budget is then unknown. A job whose estimates could not be read is not On plan: whether it has a Budget is not known. Nor is a job whose Budget is still being read from Dropbox (for a minute or two after a restart): the page says so and shows it once it is read.
 
 **Job note**:
 One plain line from Claude under a row that is Behind or Over budget, explaining it from that row's own numbers only, such as "Actual crew size averaged 3 a day against a Budgeted crew size of 6; 2 booked days missed and about 60 hours over budget." Every flagged row gets one after a refresh that read Raken. A job with a Punch is left out of Plan vs Actual, so it never gets a note. Every number in a note is one of the row's own numbers on the page (hours and days as whole numbers), never a new one, and it always reads with its unit: hours as hours, days as days. A note never adds a number, a percent, a day of the week or a date of its own ("a day late", "an hour a day" and "on Monday" are all out). A note never changes a number. It shows only while the row's numbers are still the ones it was written from. A flagged row has no note when Claude cannot be reached, or when what Claude wrote breaks any of these rules.

@@ -178,6 +178,9 @@
     /* The Budget pair (#783): Over/under under Projected total hours, red when over budget. */
     .pva td small.ou { font-weight:600; color:var(--ink-v); }
     .pva td small.ou.over { color:var(--late); }
+    /* After a restart, where the budget bar will be while the budget is still being read from
+       Dropbox (#954): it may wrap rather than widen the column. */
+    .pva td small.reading { white-space:normal; font-style:italic; }
     /* The Projected total hours cell is one button (Hanz, 2026-12-05): it shows where the budget
        came from in the headings' label box. It keeps the cell's look; the dotted line under the
        figure says a label is there, as under a heading. */

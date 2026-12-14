@@ -113,6 +113,7 @@
 
   const POLL_MS = 5 * 60 * 1000;
   const REFRESH_POLL_MS = 5 * 1000;    // while the server says a refresh is reading Raken
+  const READING_POLL_MS = 3 * 1000;    // while any budget is still being read from Dropbox (#954)
 
   let DATA = null;                     // the last good response
   let LOAD_ERR = "";                   // why the last read failed, if it did
@@ -172,6 +173,9 @@
     // A shared link's Work type or Foreman the list does not offer falls back to "All".
     VIEW = P.settleView(VIEW, DATA);
     writeView();
+    // Every answer, a save's included: an admin's pick of a Dropbox estimate not read yet comes
+    // back still being read (#954), and the page asks again until it is.
+    follow();
   }
 
   // ── the view in the address (#819) ────────────────────────────────
@@ -192,10 +196,13 @@
   }
 
   /** While the server says a refresh is reading Raken (someone else's press, or this one's
-   *  answered early), poll the GET until it is done. One timer at a time. */
+   *  answered early), or any job's budget is still being read from Dropbox (#954, after a
+   *  restart), poll the GET until it is done. The GET never reads Raken. One timer at a time. */
   function follow() {
     clearTimeout(FOLLOW);
-    FOLLOW = P.rakenRefreshing(DATA) ? setTimeout(load, REFRESH_POLL_MS) : 0;
+    const wait = P.rakenRefreshing(DATA) ? REFRESH_POLL_MS
+      : P.budgetsReading(DATA) ? READING_POLL_MS : 0;
+    FOLLOW = wait ? setTimeout(load, wait) : 0;
   }
 
   /** The button reads "Refreshing…" while this page's press or the server's refresh runs. */
@@ -318,11 +325,15 @@
    *  (P.budgetSource) in the headings' label box: data-source names the job. */
   function budgetHtml(p) {
     const bc = P.budgetCells(p);
+    // After a restart the budget is still being read from Dropbox (#954): said where the bar
+    // would be, never as no Budget.
+    const reading = P.budgetReadingText(p);
     return '<button type="button" class="tip src" data-source="' + esc(p.key) + '">'
       + "<b>" + esc(bc.projected) + "</b>"
       + (bc.projection
         ? '<small class="ou' + (bc.over ? " over" : "") + '">' + esc(bc.over_under) + "</small>" : "")
-      + budgetBarHtml(bc.bar) + "</button>";
+      + budgetBarHtml(bc.bar)
+      + (reading ? '<small class="reading">' + esc(reading) + "</small>" : "") + "</button>";
   }
 
   /** The line under a job's name: Work type, Foreman, and how many Punches it carries. */

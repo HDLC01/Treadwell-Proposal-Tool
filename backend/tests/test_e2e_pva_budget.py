@@ -35,7 +35,12 @@ What it proves:
     the projection ends, and "465 of 808 h budget used · 58%" under it, at 1280 and at 390;
   * a search for a Dropbox folder not read yet shows it once it is read, without retyping: while
     the server says reads are pending the page asks again a few times, and stops when the picker
-    closes or after its last try.
+    closes or after its last try;
+  * after a restart (#954), a job whose budget is still being read from Dropbox says "Reading
+    budget from Dropbox…" where its budget bar would be, is never On plan, and the Budget tile and
+    the counts say the budgets are still being read; the page asks the list GET again every few
+    seconds (never "Refresh now") and stops once no budget is being read, the bar and the tile
+    then showing with no reload.
 
 PUBLIC REPO: every job, estimate and person below is made up.
 """
@@ -129,6 +134,8 @@ class FakeApi:
         self.puts = []              # the body of every settings PUT (the hours a day, #878)
         self.pending = 0            # this many picker answers say Dropbox is still being read,
                                     # and leave its workbooks out
+        self.gets = 0               # how many times the list GET was asked (#954)
+        self.refreshes = 0          # every "Refresh now" POST: the one route that reads Raken
 
     def handle(self, route):
         req = route.request
@@ -183,7 +190,12 @@ class FakeApi:
             self.data["hours_per_workday"] = int(n)
             return route.fulfill(status=200, content_type="application/json",
                                  body=json.dumps(self.data))
+        if url.path == "/api/project-analytics/refresh":
+            self.refreshes += 1
+            return route.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps(self.data))
         if url.path == "/api/project-analytics":
+            self.gets += 1
             return route.fulfill(status=200, content_type="application/json",
                                  body=json.dumps(self.data))
         return route.fulfill(status=404, content_type="application/json", body="{}")
@@ -293,7 +305,8 @@ def test_the_hover_says_dropbox_is_still_read_or_the_estimates_could_not_be_read
                                     "key": "job:26.502"}
     p, _fake = open_as(MEMBER, data=d)
     pg = p.page
-    assert budget_cell(pg, "job:26.503") == ["—"], "never \"Looking in Dropbox\u2026\" in the list"
+    assert budget_cell(pg, "job:26.503") == ["—", "Reading budget from Dropbox\u2026"], \
+        "where its budget bar would be (#954), never \"No estimate found\""
     assert pg.locator(NOTHING_UNDER).count() == 0
     assert source_of(pg, "job:26.503") == ("Still reading Dropbox for this job's estimate.",
                                            "No Budget until it is read.")
@@ -609,6 +622,65 @@ def test_a_linked_job_with_no_budgeted_hours_still_shows_its_projection(open_as)
     p, _fake = open_as(MEMBER, data=d)
     assert budget_cell(p.page, "job:26.503") == ["32"], "no estimate found: just the projection"
     assert p.page.locator('#pva-body tr[data-key="job:26.503"] .bbar').count() == 0, "no bar"
+    assert p.errors == []
+
+
+# ── after a restart the budgets are still being read from Dropbox (#954) ──────
+def reading_data():
+    """linked_data() just after a restart: the Gym's budget is still being read from Dropbox, so
+    the server sends no estimate found with looking, no Budget pair, and no flag (never On plan)."""
+    d = linked_data()
+    gym = next(r for r in d["projects"] if r["key"] == "job:26.504")
+    gym["budget"] = {"state": "none", "how": None, "budgeted_hours": None, "estimates": [],
+                     "suggestion": None, "reason": "no_estimate", "looking": True,
+                     "key": "job:26.504"}
+    gym.update(raken=dict(linked_side(64, 60, 28), budget="none", budgeted_hours=None,
+                          over_under=None), statuses=[])
+    d["summary"].update(counts={"on_plan": 0, "behind": 0, "over_budget": 1, "not_linked": 2},
+                        unflagged=1)
+    d["summary"]["budget"] = {"budgeted_hours": 1200, "projected_total_hours": 1330,
+                              "over_under": -130, "jobs": 1, "linked_jobs": 2}
+    return d
+
+
+def budget_tile_note(pg):
+    return pg.inner_text("#pva-sum .pd-pair:last-of-type > small:last-of-type")
+
+
+def test_while_a_budget_is_still_read_the_page_says_so_and_asks_again_until_it_is_read(open_as):
+    p, fake = open_as(MEMBER, data=reading_data())
+    pg = p.page
+    gym = '#pva-body tr[data-key="job:26.504"]'
+    assert budget_cell(pg, "job:26.504") == ["60", "Reading budget from Dropbox…"]
+    assert pg.locator(gym + " .bbar").count() == 0, "no budget bar while it is read"
+    assert "On plan" not in pg.inner_text(gym + " td.status")
+    assert "Over budget" not in pg.inner_text(gym + " td.status")
+    assert budget_tile_note(pg) == ("1 of 2 linked jobs has a Budget. 1 still being read from"
+                                    " Dropbox…")
+    assert pg.inner_text("#pva-sum-note") == ("1 job is in no count: its budget is still being"
+                                              " read from Dropbox.")
+
+    # The page asks the server again by itself, every few seconds, with the list's own GET.
+    asked = fake.gets
+    for _ in range(40):                  # up to 10 s
+        if fake.gets > asked:
+            break
+        pg.wait_for_timeout(250)
+    assert fake.gets > asked, "the page never asked again while a budget was being read"
+
+    # Dropbox has answered: the next answer shows the bar and the tile, with no reload.
+    fake.data = linked_data()
+    pg.wait_for_selector(gym + " .bbar", timeout=10000)
+    assert budget_cell(pg, "job:26.504") == ["60", "+4 h", "28 of 64 h budget used · 44%"]
+    assert "On plan" in pg.inner_text(gym + " td.status")
+    assert budget_tile_note(pg) == "2 of 2 linked jobs have a Budget"
+    assert pg.locator("#pva-sum-note").count() == 0
+
+    # And it stops asking once no budget is being read.
+    settled = fake.gets
+    pg.wait_for_timeout(8000)
+    assert fake.gets == settled, "the page kept asking after every budget was read"
+    assert fake.refreshes == 0, "never a Refresh now: Raken is not read for this"
     assert p.errors == []
 
 

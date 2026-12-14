@@ -957,9 +957,11 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
         statuses.append(STATUS_BEHIND)
     if side["over_under"] is not None and side["over_under"] < 0:
         statuses.append(STATUS_OVER_BUDGET)
-    if not statuses and side["budget"] != BUDGET_NOT_READ:
+    budget_looking = isinstance(row.get("budget"), dict) and bool(row["budget"].get("looking"))
+    if not statuses and side["budget"] != BUDGET_NOT_READ and not budget_looking:
         # A Budget pair not read could be Over budget, so it is not On plan: no chip, and the
-        # row's note says the budget was not read.
+        # row's note says the budget was not read. Nor is one whose budget is still being read
+        # from Dropbox (#954, after a restart): the page says so and asks again until it is read.
         statuses.append(STATUS_ON_PLAN)
     side["how_far_off"] = {
         "behind": (_behind_by(row, sorted(booked - set(clocked)), len(booked))
