@@ -1,9 +1,10 @@
-// Project Analytics: the two tabs, and the Plan vs Actual list (#780).
+// Project Analytics: the three tabs, and the Plan vs Actual list (#780).
 // Externalized (no inline scripts; CSP). Do not add inline handlers.
 //
-// THE TABS. [Plan vs Actual] [Schedule]. Plan vs Actual is the default; the address "#schedule"
-// opens the Schedule, which is the calendar drawn by js/project-calendar.js, unchanged except that
-// its old 60-day side list of Deadlines is gone.
+// THE TABS. [Plan vs Actual] [Schedule] [Foremen]. Plan vs Actual is the default; the address
+// "#schedule" opens the Schedule, which is the calendar drawn by js/project-calendar.js, unchanged
+// except that its old 60-day side list of Deadlines is gone, and "#foremen" the Foremen tab (#952,
+// js/foremen.js), which this script hands every response it takes (window.TWForemen).
 //
 // WHAT THE SERVER HAS ALREADY DONE (GET /api/project-analytics, backend/plan_vs_actual.py). It
 // reads a year of the Treadwell Projects calendar, groups it into Projects (Punches with their
@@ -113,6 +114,11 @@
 
   const POLL_MS = 5 * 60 * 1000;
   const REFRESH_POLL_MS = 5 * 1000;    // while the server says a refresh is reading Raken
+  // While any budget is still being read from Dropbox (#954), the waits before each ask again:
+  // twice as long each time, all under the 5-minute poll. A folder whose read keeps failing says
+  // "still being read" on every answer, so the asking stops after the last; it starts over when a
+  // job starts or finishes being read.
+  const READING_POLL_MS = [3, 6, 12, 24, 48, 96, 192].map((s) => s * 1000);
 
   let DATA = null;                     // the last good response
   let LOAD_ERR = "";                   // why the last read failed, if it did
@@ -122,6 +128,8 @@
   let LAST_SIG = "";                   // anti-blink: skip identical repaints
   let REFRESHING = false;              // a "Refresh now" is on its way
   let FOLLOW = 0;                      // the timer polling while the server is refreshing
+  let READING = "";                    // the jobs whose budget was still being read (P.readingKeys)
+  let READING_TRIES = 0;               // the asks made for them so far
   let DETAIL = null;                   // {key, origin, barKey} while a job's detail is open
   let SCROLLED_FOR = "";               // the detail whose chart was last scrolled to today
   // The estimate picker (#877) while it is open in a job's detail: {row, key, name, q, list, msg}.
@@ -147,7 +155,7 @@
       btn.tabIndex = on ? 0 : -1;
       $("panel-" + t.id).hidden = !on;
     });
-    const want = id === "schedule" ? "#schedule" : "";
+    const want = id === "pva" ? "" : "#" + id;
     if (location.hash !== want) {
       try { history.replaceState(null, "", location.pathname + location.search + want); } catch {}
     }
@@ -172,6 +180,9 @@
     // A shared link's Work type or Foreman the list does not offer falls back to "All".
     VIEW = P.settleView(VIEW, DATA);
     writeView();
+    // Every answer, a save's included: an admin's pick of a Dropbox estimate not read yet comes
+    // back still being read (#954), and the page asks again until it is.
+    follow();
   }
 
   // ── the view in the address (#819) ────────────────────────────────
@@ -192,10 +203,30 @@
   }
 
   /** While the server says a refresh is reading Raken (someone else's press, or this one's
-   *  answered early), poll the GET until it is done. One timer at a time. */
+   *  answered early), poll the GET until it is done. While any job's budget is still being read
+   *  from Dropbox (#954, after a restart), ask again after each READING_POLL_MS wait, never while
+   *  the tab is in the background (it asks at once when it is back). The GET never reads Raken.
+   *  One timer at a time. */
   function follow() {
     clearTimeout(FOLLOW);
-    FOLLOW = P.rakenRefreshing(DATA) ? setTimeout(load, REFRESH_POLL_MS) : 0;
+    FOLLOW = 0;
+    if (P.rakenRefreshing(DATA)) {
+      FOLLOW = setTimeout(load, REFRESH_POLL_MS);
+      return;
+    }
+    const reading = P.readingKeys(DATA);
+    if (reading !== READING) {
+      READING = reading;
+      READING_TRIES = 0;
+    }
+    const wait = reading && !document.hidden ? READING_POLL_MS[READING_TRIES] : 0;
+    if (wait) FOLLOW = setTimeout(askAgain, wait);
+  }
+
+  /** One ask again while a budget is still being read: counted, so the asking ends. */
+  function askAgain() {
+    READING_TRIES += 1;
+    load();
   }
 
   /** The button reads "Refreshing…" while this page's press or the server's refresh runs. */
@@ -318,11 +349,15 @@
    *  (P.budgetSource) in the headings' label box: data-source names the job. */
   function budgetHtml(p) {
     const bc = P.budgetCells(p);
+    // After a restart the budget is still being read from Dropbox (#954): said where the bar
+    // would be, never as no Budget.
+    const reading = P.budgetReadingText(p);
     return '<button type="button" class="tip src" data-source="' + esc(p.key) + '">'
       + "<b>" + esc(bc.projected) + "</b>"
       + (bc.projection
         ? '<small class="ou' + (bc.over ? " over" : "") + '">' + esc(bc.over_under) + "</small>" : "")
-      + budgetBarHtml(bc.bar) + "</button>";
+      + budgetBarHtml(bc.bar)
+      + (reading ? '<small class="reading">' + esc(reading) + "</small>" : "") + "</button>";
   }
 
   /** The line under a job's name: Work type, Foreman, and how many Punches it carries. */
@@ -587,6 +622,9 @@
   }
 
   function paint() {
+    // The Foremen tab (js/foremen.js, #952) shows from the same response: handed over on every
+    // paint, it repaints only when the response or its error has changed.
+    if (window.TWForemen) window.TWForemen.take(DATA, LOAD_ERR);
     paintButton();
     paintHours();
     const sig = JSON.stringify([VIEW, LOAD_ERR, DATA, DETAIL, PICK, EST_MSG, SAVING]);

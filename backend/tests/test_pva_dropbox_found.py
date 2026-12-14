@@ -30,7 +30,8 @@ from test_pva_budget import as_admin, drafts, estimate, mob_for  # noqa: F401
 from test_pva_daily_refresh import (_isolate_state, at, linked, raken_clock, rows,  # noqa: F401
                                     snaps)
 from test_pva_dropbox import (CLINIC, GYP, KYLE, LABEL, book, day, dbx, look)  # noqa: F401
-from test_raken_actuals import JOB, _clean, by_key, client, fake, get, google  # noqa: F401
+from test_raken_actuals import (JOB, _clean, by_key, client, fake, get, google,  # noqa: F401
+                                refresh)
 
 PROJECTS = "/2023 Treadwell Team Folder/Projects"
 GYP_PROJECTS = PROJECTS + "/$Gyp Underlayment Projects"
@@ -373,6 +374,32 @@ def test_while_dropbox_is_read_the_job_says_it_is_looking(client, google, dbx): 
     assert b["budgeted_hours"] == 210 and "looking" not in b
 
 
+def test_a_linked_job_whose_budget_is_still_read_is_never_on_plan_until_it_is_read(
+        client, google, fake, dbx):  # noqa: F811
+    """After a restart (#954): its budget is not known yet, so it is not called On plan (it could
+    be Over budget) and the summary counts it under none; once Dropbox has answered, the next GET
+    shows its Budget and calls it On plan, with no refresh of Raken."""
+    import threading
+    google.events = [JOB]
+    linked(fake)
+    dbx.file(CLINIC + "/Numbers/$ estimate sheet - Example Clinic.xlsx",
+             book({"Epoxy": sheet(412)}), day(6, 20))
+    dbx.gate = threading.Event()
+    body = refresh(client)
+    p = by_key(body)["job:26.501"]
+    assert p["raken"]["state"] == "linked" and p["budget"].get("looking") is True
+    assert p["statuses"] == [], "never On plan while its budget is still being read"
+    assert body["summary"]["counts"]["on_plan"] == 0 and body["summary"]["unflagged"] == 1
+    raken_reads = (fake.project_calls, len(fake.card_calls))
+    dbx.gate.set()
+    assert pva_dropbox.wait_idle(10)
+    body = get(client)
+    p = by_key(body)["job:26.501"]
+    assert p["budget"]["budgeted_hours"] == 412 and "looking" not in p["budget"]
+    assert p["statuses"] == ["on_plan"] and body["summary"]["unflagged"] == 0
+    assert (fake.project_calls, len(fake.card_calls)) == raken_reads, "the GET never reads Raken"
+
+
 @pytest.mark.parametrize("down", [False, True], ids=["nothing-there", "dropbox-down"])
 def test_once_dropbox_has_answered_or_failed_the_job_is_no_longer_looking(
         client, google, dbx, down):  # noqa: F811
@@ -414,3 +441,46 @@ def test_the_daily_runs_wait_for_dropbox_is_bounded(
     assert [r["figures"]["budget"] for r in rows(snaps)] == [
         {"state": "none", "how": None, "budgeted_hours": None, "reason": "no_estimate",
          "looking": True}]
+
+
+def test_the_daily_runs_wait_for_dropbox_is_for_plan_vs_actuals_rows_not_the_foremen_jobs(
+        client, google, fake, dbx, snaps, monkeypatch):  # noqa: F811
+    """#951: the Foremen figures add this year's finished jobs to what Dropbox is asked for. The
+    Plaza (finished in March, on Foremen only) has a Dropbox folder that takes past the run's
+    wait to read, and is read first. The day's snapshot still holds the Clinic's budget from
+    Dropbox; the Plaza's is read after the run, and shows on Foremen on the next page load."""
+    import threading
+    from test_plan_vs_actual import mob
+    from test_raken_actuals import card, project
+    google.events = [JOB, mob("pl", "26.050, Northgate Plaza (3) (Sam)", "2026-03-02",
+                              "2026-03-06", EPOXY)]
+    linked(fake)
+    fake.projects.append(project("r-50", "26.050", "Northgate Plaza"))
+    fake.cards.append(card("r-50", "2026-03-03", "w-1", 40))
+    dbx.file(CLINIC + "/Numbers/$ estimate sheet - Example Clinic.xlsx",
+             book({"Epoxy": sheet(412)}), day(6, 20))
+    plaza = KYLE + "/26.02.20 Northgate Plaza"
+    dbx.file(plaza + "/$ estimate sheet - Northgate Plaza.xlsx", book({"Epoxy": sheet(100)}),
+             day(2, 20))
+    # The Plaza's folder is the first Dropbox is asked to read, and its listing hangs.
+    made_id = dbx._id
+    dbx._id = lambda path: ("id:0" if "northgate plaza" in path.lower() else "id:9") + made_id(path)
+    released = threading.Event()
+    listing = dbx.files_list_folder
+
+    def slow(path, recursive=False, **kw):
+        if "northgate plaza" in path.lower():
+            released.wait(10)
+        return listing(path, recursive=recursive, **kw)
+    dbx.files_list_folder = slow
+    monkeypatch.setattr(plan_vs_actual, "DROPBOX_WAIT_S", 1.0)
+    raken_clock(monkeypatch, at(2026, 11, 18, 14, 0))
+    try:
+        worker._tick(at(2026, 11, 18, 14, 0))
+        assert [r["figures"]["budget"] for r in rows(snaps)] == [
+            {"state": "found", "how": "name", "budgeted_hours": 412, "reason": None}]
+    finally:
+        released.set()
+    assert pva_dropbox.wait_idle(10)
+    plaza_job = {j["key"]: j for j in get(client)["foremen"]["jobs"]}["job:26.050"]
+    assert (plaza_job["budget_hours"], plaza_job["actual_hours"]) == (100, 40)

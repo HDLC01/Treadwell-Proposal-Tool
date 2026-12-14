@@ -622,9 +622,11 @@ def _central_stamp() -> str:
 
 
 def load() -> Dict[str, Any]:
-    """{"result": {...} or None, "failure": {...} or None, "public_api_off": bool}: memory first,
-    else the file. public_api_off: the last time the Public API was asked, Raken answered that it
-    is not turned on (#876), so the MCP is what is read."""
+    """{"result": {...} or None, "failure": {...} or None, "public_api_off": bool, "foremen":
+    {...} or None, "foremen_failure": {...} or None}: memory first, else the file. public_api_off:
+    the last time the Public API was asked, Raken answered that it is not turned on (#876), so the
+    MCP is what is read. foremen and foremen_failure: the Foremen figures' own longer read (#951,
+    read_and_keep), kept apart from Plan vs Actual's."""
     with _LOCK:
         if _MEMO["loaded"]:
             return dict(_MEMO["store"])
@@ -637,11 +639,12 @@ def load() -> Dict[str, Any]:
         data = {}
     store = {"result": data.get("result") if isinstance(data, dict) else None,
              "failure": data.get("failure") if isinstance(data, dict) else None,
-             "public_api_off": isinstance(data, dict) and data.get("public_api_off") is True}
-    if not isinstance(store["result"], dict):
-        store["result"] = None
-    if not isinstance(store["failure"], dict):
-        store["failure"] = None
+             "public_api_off": isinstance(data, dict) and data.get("public_api_off") is True,
+             "foremen": data.get("foremen") if isinstance(data, dict) else None,
+             "foremen_failure": data.get("foremen_failure") if isinstance(data, dict) else None}
+    for k in ("result", "failure", "foremen", "foremen_failure"):
+        if not isinstance(store[k], dict):
+            store[k] = None
     with _LOCK:
         # A save that landed while the file was being read is newer than what was read: keep it.
         if not _MEMO["loaded"]:
@@ -662,11 +665,19 @@ def _save(store: Dict[str, Any]) -> None:
         log.warning("raken actuals: the result could not be saved (%s)", type(exc).__name__)
 
 
-def read_and_keep(first: _dt.date, last: _dt.date, full_read: bool = False) -> bool:
+def read_and_keep(first: _dt.date, last: _dt.date, full_read: bool = False,
+                  foremen_from: Optional[_dt.date] = None) -> bool:
     """Read Raken over [first, last] and keep the result, or keep why it failed. True when a good
     read was kept (a snapshot may follow, #784), False when the last good read stays. Never
     raises. `full_read`: read every date of the span, never only what changed (read_cards); the
     Sunday 7:30 AM run asks for it, a "Refresh now" never does.
+
+    `foremen_from` (#951): the earliest Start of this year's finished jobs, for the Foremen
+    figures. When it is before `first`, [foremen_from, last] is read AFTER a good read of
+    [first, last], apart from it, on the same source and the same CALL_CAP (_read_foremen_and_keep):
+    when that read fails, runs past the cap or the day's call budget, Plan vs Actual's read stands,
+    its answer is still True, and the Foremen figures keep their last good read. Plan vs Actual's
+    own figures never read the dates before `first` (decision 12 on #946).
 
     The source (#876): the Public API when it is signed in and answers; Raken's MCP when the Public
     API is not signed in, or gives no answer (not turned on, its sign-in expired, unreachable or an
@@ -723,13 +734,72 @@ def read_and_keep(first: _dt.date, last: _dt.date, full_read: bool = False) -> b
               "resolved": resolved, "days": days, "source": source,
               "cards": cards, "changed_through": changed_through, "full_at": full_at,
               "producer": producer}
-    _save({"result": result, "failure": None,
-           "public_api_off": bool(store.get("public_api_off"))})
+    store = dict(store, result=result, failure=None,
+                 public_api_off=bool(store.get("public_api_off")))
+    _save(store)
     # The read that ran, and counts of date pieces and calls only: nothing derived from the
     # response is logged. A changed read reads no date pieces.
     log.info("raken actuals: %s refresh through %s read %d pieces in %d calls", mode,
              "the MCP" if source == SOURCE_MCP else "the Public API", read, _spent(before))
+    if foremen_from is not None and foremen_from < first:
+        _read_foremen_and_keep(store, foremen_from, last, source, projects, stop_at, full_read,
+                               producer, resolved)
+    elif foremen_from is not None and store.get("foremen_failure"):
+        # Plan vs Actual's own read reaches every Foremen job's Start now: an old failure of the
+        # longer read says nothing about the figures shown. (With no Foremen jobs known, as when
+        # the calendar could not be read, the longer read is kept as it is.)
+        _save(dict(store, foremen_failure=None))
     return True
+
+
+# ─── the Foremen figures' longer read (#951) ──────────────────────────────────
+# The Foremen figures cover every job finished this year, back to its own Start (decision 1 on
+# #946), so they need dates before Plan vs Actual's span. They have a read of their own, kept apart
+# ("foremen") from Plan vs Actual's ("result"), over [the earliest such Start, yesterday], with its
+# own cards, checkpoint and full read, and a failure of its own ("foremen_failure"). Reading it
+# can never fail Plan vs Actual's refresh nor move a Plan vs Actual figure (decisions 12 and 16 on
+# #946), and a failed day keeps the last good read whole, whatever day Plan vs Actual's own span
+# starts on. It runs after Plan vs Actual's read, on the same source, inside the same CALL_CAP and
+# daily call budget, with the same changed-only read (read_cards).
+
+
+def _read_foremen_and_keep(store: Dict[str, Any], first: _dt.date, last: _dt.date, source: str,
+                           projects: List[Dict[str, Any]], stop_at: int, full_read: bool,
+                           producer: str, known: Iterable[Dict[str, Any]]) -> None:
+    """Read [first, last] for the Foremen figures and keep it as "foremen" beside Plan vs Actual's
+    read (which `store` already holds), or keep why it failed as "foremen_failure", the last good
+    "foremen" staying. The projects the cards name that the listing left out are named as
+    read_and_keep names them, Plan vs Actual's names (`known`) reused. Never raises."""
+    kept = store.get("foremen") if isinstance(store.get("foremen"), dict) else {}
+    if kept.get("producer") != producer:
+        kept = {}
+    before = {SOURCE_PUBLIC_API: raken.calls_made(), SOURCE_MCP: raken_mcp.calls_made()}
+    try:
+        cards, changed_through, mode, read, full_at = read_cards(kept, first, last, stop_at,
+                                                                 source, full_read)
+        days = days_from_cards(cards, first, last)
+        resolved = name_unlisted(projects, days, source, stop_at,
+                                 list(kept.get("resolved") or []) + list(known))
+    except raken.ListingTooLong:
+        message = TOO_MANY_MESSAGE
+    except raken.RakenError as exc:
+        # exc.message is one of raken.py's fixed sentences, never text from a response.
+        message = exc.message if exc.message in _FIXED else raken.UNREACHABLE_MESSAGE
+    except Exception as exc:  # noqa: BLE001 - Plan vs Actual's read must stand
+        log.warning("raken actuals: the Foremen read failed (%s)", type(exc).__name__)
+        message = raken.UNREACHABLE_MESSAGE
+    else:
+        foremen = {"as_of": _central_stamp(), "read_from": first.isoformat(),
+                   "through": last.isoformat(), "days": days, "resolved": resolved,
+                   "cards": cards, "changed_through": changed_through, "full_at": full_at,
+                   "producer": producer}
+        _save(dict(store, foremen=foremen, foremen_failure=None))
+        log.info("raken actuals: %s Foremen read read %d pieces in %d calls", mode, read,
+                 _spent(before))
+        return
+    _save(dict(store, foremen_failure={"message": message, "at": _central_stamp()}))
+    log.warning("raken actuals: the Foremen read stopped after %d calls; Plan vs Actual's read "
+                "stands", _spent(before))
 
 
 def _spent(before: Dict[str, int]) -> int:
@@ -823,9 +893,9 @@ def last_read() -> Optional[Dict[str, Any]]:
 
 
 def _fail(store: Dict[str, Any], state: str, message: str) -> None:
-    _save({"result": store.get("result"),
-           "failure": {"state": state, "message": message, "at": _central_stamp()},
-           "public_api_off": bool(store.get("public_api_off"))})
+    _save(dict(store, result=store.get("result"),
+               failure={"state": state, "message": message, "at": _central_stamp()},
+               public_api_off=bool(store.get("public_api_off"))))
 
 
 def reset_for_tests() -> None:
@@ -957,9 +1027,11 @@ def _row(row: Dict[str, Any], result: Dict[str, Any], index: Dict[str, List[Dict
         statuses.append(STATUS_BEHIND)
     if side["over_under"] is not None and side["over_under"] < 0:
         statuses.append(STATUS_OVER_BUDGET)
-    if not statuses and side["budget"] != BUDGET_NOT_READ:
+    budget_looking = isinstance(row.get("budget"), dict) and bool(row["budget"].get("looking"))
+    if not statuses and side["budget"] != BUDGET_NOT_READ and not budget_looking:
         # A Budget pair not read could be Over budget, so it is not On plan: no chip, and the
-        # row's note says the budget was not read.
+        # row's note says the budget was not read. Nor is one whose budget is still being read
+        # from Dropbox (#954, after a restart): the page says so and asks again until it is read.
         statuses.append(STATUS_ON_PLAN)
     side["how_far_off"] = {
         "behind": (_behind_by(row, sorted(booked - set(clocked)), len(booked))
@@ -1179,3 +1251,117 @@ def _raken_only(result: Dict[str, Any], projects: List[Dict[str, Any]], taken: S
                         last_day=max(recent)))
     out.sort(key=lambda x: ((x.get("name") or "").lower(), x.get("number") or "", x["uuid"]))
     return out
+
+
+# ─── the Foremen figures' Raken side (#951) ───────────────────────────────────
+# A Foremen job's Raken side: linked, with its Actual hours; Not linked (the one link rule,
+# _link); or its hours not read, when the reads kept do not reach back to its Start.
+FOREMEN_HOURS_NOT_READ = "hours_not_read"
+
+
+def _stamp(value: Any) -> Optional[_dt.datetime]:
+    try:
+        at = _dt.datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return at if at.tzinfo is not None else None
+
+
+def _day_of(value: Any) -> Optional[_dt.date]:
+    try:
+        return _dt.date.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+
+def foremen_side(rows: List[Dict[str, Any]], today: _dt.date,
+                 listed: Iterable[str] = ()) -> Dict[str, Any]:
+    """The Raken side of the Foremen figures, from the kept reads: never a call to Raken.
+
+    {"read": whether a read is there to show, "raken": the block (state, message, as_of,
+    read_from, through, stale), "jobs": {row key: side}}. A row (one of
+    pva_foremen.candidates()) links by the one link rule. Its Actual hours are every hour read on
+    its Raken projects through the read's last day, as Plan vs Actual's are, from Plan vs Actual's
+    own read when that covers the row from its Start through its Deadline (always, for the rows
+    Plan vs Actual lists, `listed`: a job reads the same on both, decision 12 on #946), else from
+    the Foremen read (_read_foremen_and_keep) when that covers it. A row neither covers, its Start
+    before the read's first day or its Deadline after the read's last (a read failing for more than
+    the 14 days Plan vs Actual keeps a job), is FOREMEN_HOURS_NOT_READ: never shown on part of its
+    hours.
+
+    The block's "as of" is the older of the reads used; a failure of either is its message and
+    makes it stale, while the last good read of each is used."""
+    state, message = connection()
+    store = load() if state == STATE_CONNECTED else {}
+    result, failure = store.get("result"), store.get("failure")
+    if failure and failure.get("state") == STATE_EXPIRED:
+        failure = None
+    block: Dict[str, Any] = {"state": state, "message": message, "as_of": None,
+                             "read_from": None, "through": None, "stale": False}
+    if state == STATE_CONNECTED and result is None:
+        if failure:
+            block["state"], block["message"] = failure.get("state"), failure.get("message")
+            if block["state"] not in ROW_STATES:
+                block["state"] = STATE_UNREACHABLE
+        else:
+            block["state"] = STATE_NOT_REFRESHED
+    if state != STATE_CONNECTED or result is None:
+        return {"read": False, "raken": block, "jobs": {}}
+
+    yesterday = today - _DAY
+    lo, through = _day_of(result.get("read_from")), _day_of(result.get("through"))
+    if lo is None or through is None:
+        lo, hi = yesterday, yesterday - _DAY      # an unreadable result reads as nothing
+    else:
+        hi = min(through, yesterday)
+    longer = store.get("foremen") if isinstance(store.get("foremen"), dict) else {}
+    l_lo, l_to = _day_of(longer.get("read_from")), _day_of(longer.get("through"))
+    l_hi = min(l_to, yesterday) if l_to is not None else None
+    longer_failure = store.get("foremen_failure")
+
+    names = {p["uuid"]: p for p in (result.get("projects") or [])
+             if isinstance(p, dict) and p.get("uuid")}
+    for p in longer.get("resolved") or []:
+        if isinstance(p, dict) and p.get("uuid"):
+            names.setdefault(p["uuid"], _public(p))
+    index = _by_number(list(names.values()))
+    listed = set(listed)
+    floor = today - _dt.timedelta(days=READ_BACK_DAYS)
+    used = [(result, lo, hi)]
+    jobs: Dict[str, Any] = {}
+    for r in rows:
+        number, found, linked = _link(r, index)
+        if linked is None:
+            jobs[r["key"]] = {"state": STATE_NOT_LINKED,
+                              "reason": (REASON_DUPLICATE if found else REASON_NO_RAKEN_PROJECT)
+                              if number else REASON_NO_JOB_NUMBER}
+            continue
+        start = max(_day_of(r.get("start")) or floor, floor)
+        end = _day_of(r.get("deadline")) or yesterday
+        if r["key"] in listed or (start >= lo and end <= hi):
+            read, a, b = result, lo, hi
+        elif l_lo is not None and l_hi is not None and start >= l_lo and end <= l_hi:
+            read, a, b = longer, l_lo, l_hi
+            if len(used) == 1:
+                used.append((longer, l_lo, l_hi))
+        else:
+            jobs[r["key"]] = {"state": FOREMEN_HOURS_NOT_READ}
+            continue
+        a_s, b_s = a.isoformat(), b.isoformat()
+        days = read.get("days") or {}
+        hours = sum(float(slot.get("h") or 0)
+                    for u in {p["uuid"] for p in linked}
+                    for day, slot in (days.get(u) or {}).items()
+                    if a_s <= day <= b_s and isinstance(slot, dict))
+        jobs[r["key"]] = {"state": STATE_LINKED, "actual_hours": round(hours, 2)}
+
+    stamps = [(_stamp(rd.get("as_of")), rd.get("as_of")) for rd, _a, _b in used]
+    known = [x for x in stamps if x[0] is not None]
+    trouble = failure or longer_failure
+    block.update(state=STATE_CONNECTED,
+                 as_of=min(known)[1] if known else result.get("as_of"),
+                 read_from=min(a for _r, a, _b in used).isoformat(),
+                 through=min(b for _r, _a, b in used).isoformat(),
+                 stale=bool(trouble) or any(b < yesterday for _r, _a, b in used),
+                 message=(trouble or {}).get("message"))
+    return {"read": True, "raken": block, "jobs": jobs}

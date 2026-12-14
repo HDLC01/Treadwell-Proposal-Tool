@@ -537,6 +537,35 @@ def test_the_no_match_message_names_the_filters():
     assert got["pager_hidden"] is True and got["count"] == "0 of 60 jobs"
 
 
+
+# ── #954: asking again while a budget is still being read from Dropbox ─────────────────────────
+def test_the_page_asks_again_less_often_while_a_budget_stays_unread_then_stops():
+    """A folder whose read keeps failing makes the server say "still being read" on every GET. The
+    page asks again after 3 s, then twice as long each time, and stops before the 5-minute poll's
+    wait; it never asks every 3 s for as long as the tab stays open."""
+    got = page("reading")
+    assert got["opened"] == {"asks": 1, "pending": [3000], "showing": True}
+    assert got["kept_failing"] == {"asks": 7, "pending": [],
+                                   "waits": [3000, 6000, 12000, 24000, 48000, 96000, 192000]}
+    assert got["five_minute_poll"] == {"asks": 1, "pending": []}, \
+        "the same job still being read: the 5-minute poll alone asks"
+    assert got["another_job"] == {"asks": 1, "pending": [3000]}, \
+        "a job that starts being read is followed from 3 s again"
+    assert got["read"] == {"asks": 1, "pending": [], "showing": False}
+
+
+def test_a_tab_in_the_background_does_not_keep_asking_while_a_budget_is_read():
+    got = page("reading")
+    assert got["hidden"] == {"asks": 1, "pending": []}, "the answer comes back; no wait is set"
+    assert got["hidden_five_minute_poll"] == {"asks": 0, "pending": []}
+    assert got["shown"] == {"asks": 1, "pending": [6000]}, "back in view: asks at once, then waits"
+
+
+def test_the_asking_again_stops_even_while_the_server_cannot_be_reached():
+    got = page("reading")
+    assert got["server_down"] == {"asks": 6, "pending": [],
+                                  "waits": [6000, 12000, 24000, 48000, 96000, 192000]}
+
 # ── markup and layout ───────────────────────────────────────────────────────────────────────────
 def test_the_filters_wrap_and_the_pager_stays_usable_at_phone_width():
     html = PAGE.read_text(encoding="utf-8")
