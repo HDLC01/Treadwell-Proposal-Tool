@@ -483,12 +483,15 @@ def _pva_js():
     return PVA.read_text(encoding="utf-8")
 
 
-def test_the_page_opens_on_plan_vs_actual_unless_the_address_asks_for_the_schedule():
+def test_the_page_opens_on_plan_vs_actual_unless_the_address_names_another_tab():
+    """Three tabs, Foremen last (#952). "#foremen" opens it the way "#schedule" opens the
+    Schedule, in any case; an address naming no tab still opens Plan vs Actual."""
     got = run('out([P.TABS.map(t => [t.id, t.label]), P.tabFromHash(""), P.tabFromHash("#schedule"),'
               ' P.tabFromHash("#Schedule"), P.tabFromHash("#plan"), P.tabFromHash(null),'
-              ' P.tabFromHash("#nonsense")])')
-    assert got == [[["pva", "Plan vs Actual"], ["schedule", "Schedule"]],
-                   "pva", "schedule", "schedule", "pva", "pva", "pva"]
+              ' P.tabFromHash("#nonsense"), P.tabFromHash("#foremen"), P.tabFromHash("#FOREMEN"),'
+              ' P.tabFromHash("#foreman")])')
+    assert got == [[["pva", "Plan vs Actual"], ["schedule", "Schedule"], ["foremen", "Foremen"]],
+                   "pva", "schedule", "schedule", "pva", "pva", "pva", "foremen", "foremen", "pva"]
 
 
 def test_search_filters_the_list_by_job_number_name_foreman_or_work_type():
@@ -654,17 +657,26 @@ def test_the_side_list_of_upcoming_deadlines_is_gone():
         assert "SIDE_DAYS" not in text and "side-body" not in text
 
 
-def test_the_page_has_two_tabs_with_plan_vs_actual_selected_and_the_schedule_hidden():
+def test_the_page_has_three_tabs_with_plan_vs_actual_selected_and_foremen_last():
     html = _page()
+    tablist = html[html.index('role="tablist"'):]
+    tablist = tablist[:tablist.index("</div>")]
+    assert re.findall(r'role="tab" id="tab-([a-z]+)"', tablist) == ["pva", "schedule", "foremen"]
     pva = html.index('id="tab-pva"')
     sched = html.index('id="tab-schedule"')
-    assert pva < sched, "Plan vs Actual comes first"
-    assert 'role="tablist"' in html
+    fore = html.index('id="tab-foremen"')
+    assert pva < sched < fore, "Plan vs Actual first, Foremen last"
     tab_pva = html[html.rfind("<button", 0, pva):html.index(">", pva)]
     tab_sched = html[html.rfind("<button", 0, sched):html.index(">", sched)]
+    tab_fore = html[html.rfind("<button", 0, fore):html.index(">", fore)]
     assert 'aria-selected="true"' in tab_pva and 'aria-selected="false"' in tab_sched
+    assert 'aria-selected="false"' in tab_fore and 'aria-controls="panel-foremen"' in tab_fore
+    assert 'tabindex="-1"' in tab_sched and 'tabindex="-1"' in tab_fore
+    assert html[html.index(">", fore) + 1:].startswith("Foremen</button>")
     panel = html[html.index('id="panel-schedule"') - 80:html.index('id="panel-schedule"') + 120]
     assert "hidden" in panel, "the Schedule panel starts hidden"
+    panel = html[html.index('id="panel-foremen"') - 80:html.index('id="panel-foremen"') + 120]
+    assert "hidden" in panel and 'aria-labelledby="tab-foremen"' in panel, "Foremen starts hidden"
     # The calendar moved behind the Schedule tab, with its toolbar and details panel.
     i, j = html.index('id="panel-schedule"'), html.index('id="grid"')
     assert i < html.index('id="toolbar"') < j
