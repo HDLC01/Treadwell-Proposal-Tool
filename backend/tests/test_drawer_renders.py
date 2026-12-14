@@ -1212,16 +1212,17 @@ def drawer_head(html: str) -> str:
 @needs_node
 def test_the_sent_follow_up_tab_draws_the_gmail_block_with_what_it_knows(out):
     """The REAL gmail-connect.js, connected: its slot sits in the Follow-up panel and nowhere else,
-    says the connection in a line, and offers Disconnect Gmail. Its Connect button moved to the head
-    (2026-12-14), so the panel has none."""
+    and says the connection in a line. Its Connect button (2026-12-14) and its Disconnect button
+    (2026-12-15) moved to the head, so the panel has neither."""
     assert "gmail" not in out["errors"], out["errors"].get("gmail")
     g = out["gmail"]
     fu = panel(g["sentHtml"], "followup")
     assert 'id="fu-gmail"' in fu and 'data-gmail-pid="%s"' % g["pid"] in fu
     assert g["sentHtml"].count('id="fu-gmail"') == 1, "one Gmail block, on the Follow-up tab only"
     words = text_of(fu)
-    assert "Connected as kyle@wetreadwell.com" in words and "Disconnect Gmail" in words
+    assert "Connected as kyle@wetreadwell.com" in words and "Disconnect Gmail" not in words
     assert 'data-gmail-act="connect"' not in fu, "the Connect button is the head's, not the tab's"
+    assert 'data-gmail-act="disconnect"' not in fu, "the Disconnect button is the head's, not the tab's"
     assert TOKEN not in g["sentHtml"], "the customer's portal key is never in the drawer"
 
 
@@ -1238,7 +1239,12 @@ def test_the_gmail_button_sits_in_the_head_just_left_of_the_close_x(out, which):
     [btn] = re.findall(r'<button[^>]*data-gmail-act="connect"[^>]*>', html)
     assert btn in head
     assert re.search(r'<span class="gm-head"[^>]*>\s*<button[^>]*data-gmail-act="connect"[^>]*>[\s\S]*?</button>'
-                     r'\s*</span>\s*<button class="dclose"', head), "the Gmail button sits just left of the X"
+                     r'\s*<button[^>]*data-gmail-act="disconnect"[^>]*>[\s\S]*?</button>'
+                     r'\s*</span>\s*<button class="dclose"', head), (
+        "the Gmail button, then Disconnect Gmail, then the X (Hanz, 2026-12-15: near the x)")
+    [disc] = re.findall(r'<button[^>]*data-gmail-act="disconnect"[^>]*>', html)
+    cls = re.search(r'class="([^"]*)"', disc).group(1).split()
+    assert "btn-o" in cls and "gm-off" not in cls and "btn-p" not in cls, "outlined, never red-filled"
     assert "gm-on" in re.search(r'class="([^"]*)"', btn).group(1).split()
     assert 'aria-label="Gmail connected as kyle@wetreadwell.com"' in btn
     assert "Gmail" in text_of(head) and "Connected" in text_of(head)
@@ -1280,14 +1286,14 @@ def test_the_follow_up_tabs_main_actions_are_primary_and_the_rest_outlined(out):
     fu = panel(out["gmail"]["sentHtml"], "followup")
     for primary in ('id="fu-toggle"', 'id="fu-log"', 'data-gmail-act="ai"', 'data-gmail-act="write"'):
         assert "btn-p" in _btn_classes(fu, primary), primary
-    for outlined in ('id="fu-add-contact-btn"', 'id="fu-reassign"', 'id="fu-delay"',
-                     'data-gmail-act="disconnect"'):
+    for outlined in ('id="fu-add-contact-btn"', 'id="fu-reassign"'):
         cls = _btn_classes(fu, outlined)
         assert "btn-o" in cls and "btn-p" not in cls, outlined
     # Every plain secondary in the panel is outlined: none is left as the bare white .btn-s box.
+    # The three "Where this bid goes" buttons carry their own fill instead (2026-12-15, below).
     for tag in re.findall(r'<button[^>]*class="[^"]*\bbtn-s\b[^"]*"[^>]*>', fu):
         cls = re.search(r'class="([^"]*)"', tag).group(1).split()
-        assert "btn-o" in cls or "btn-dang" in cls, tag
+        assert {"btn-o", "btn-dang", *OUTCOME_CLASSES.values()} & set(cls), tag
 
 
 def test_the_outlined_and_head_button_rules_use_the_apps_own_tokens():
@@ -1298,6 +1304,127 @@ def test_the_outlined_and_head_button_rules_use_the_apps_own_tokens():
     assert CSS.index(".btn-o {") > CSS.index(".btn-s {"), ".btn-o must come after .btn-s to win"
     assert re.search(r"\.gm-head \.btn\s*\{[^}]*white-space:nowrap", CSS)
     assert re.search(r"@media \(max-width:560px\)\s*\{[^}]*\.gm-head \.gm-wide\s*\{\s*display:none", CSS)
+    # Two buttons in the head while connected (Gmail Connected, Disconnect Gmail): spaced by the
+    # span's own gap, never a margin on one of them.
+    assert re.search(r"\.gm-head\s*\{[^}]*display:flex[^}]*gap:", CSS)
+    # Two Gmail buttons and the X beside the title squeezed it to one short word (375px check,
+    # 2026-12-15), so a narrow drawer gives the Gmail buttons their own row under the title and the X
+    # keeps its corner. "Narrow" is the DRAWER's width, not a phone's: #drawer is
+    # clamp(320px,75vw,1400px), so a 600px window (a landscape phone, a small tablet) has a 450px
+    # drawer, and on one row there the title got 58px (review, 2026-12-15). The two-row head holds
+    # while the drawer is 700px or less: 75vw <= 700px, a window of 933px or less.
+    drawer = re.search(r"#drawer\s*\{([^}]*)\}", CSS).group(1)
+    assert "width:clamp(320px,75vw,1400px)" in drawer, "the 933px breakpoint below is worked out from this"
+    narrow = re.search(r"@media \(max-width:933px\)\s*\{([\s\S]*?\})\s*\}", CSS)
+    assert narrow, "the two-row head is keyed to the drawer's width (75vw <= 700px)"
+    narrow = narrow.group(1)
+    assert re.search(r"\.dhead\s*\{[^}]*display:grid", narrow)
+    assert re.search(r"\.dh-acts\s*\{\s*display:contents", narrow)
+    assert re.search(r"\.gm-head\s*\{[^}]*grid-row:2", narrow)
+    assert re.search(r"\.dclose\s*\{[^}]*grid-row:1", narrow)
+    # Only the short labels wait for a phone: on its own row a 420px+ drawer fits the full words.
+    phone = re.search(r"@media \(max-width:560px\)\s*\{([\s\S]*?\})\s*\}", CSS).group(1)
+    assert "display:grid" not in phone and "grid-row" not in phone
+
+
+# "WHERE THIS BID GOES" IN ITS OWN COLOURS. Hanz, 2026-12-15, with a screenshot of the sent drawer's
+# box of three outcome buttons, all white: "change the colors on these as well". Mark delayed is
+# amber with dark ink, Mark as won/approved is the header's Gmail Connected green with white words,
+# Mark closed lost is the brand red with white words. The words stay on every button, so the colour
+# is never the only sign of which one is which.
+OUTCOME_CLASSES = {"fu-delay": "btn-delay", "won-mark": "btn-won", "fu-lost": "btn-lost"}
+OUTCOME_WORDS = {"fu-delay": "Mark delayed", "won-mark": "Mark as won/approved",
+                 "fu-lost": "Mark closed lost"}
+
+
+@needs_node
+def test_each_outcome_button_wears_its_own_colour_and_keeps_its_words(out):
+    # A sent, unwon Proposal: the gmail scenario's is approved, so it offers no won mark.
+    fu = panel(out["won"]["sentOffered"]["html"], "followup")
+    for bid, colour in OUTCOME_CLASSES.items():
+        m = re.search(r'<button[^>]*id="%s"[^>]*>([^<]*)</button>' % bid, fu)
+        assert m, bid + " is not rendered in the Where this bid goes box"
+        cls = _btn_classes(fu, 'id="%s"' % bid)
+        assert colour in cls, "%s should be %s, got %s" % (bid, colour, cls)
+        # One colour each: never left outlined or in the old white-with-red-hairline look.
+        assert not {"btn-o", "btn-dang", "btn-p"} & set(cls), (bid, cls)
+        others = set(OUTCOME_CLASSES.values()) - {colour}
+        assert not others & set(cls), (bid, cls)
+        assert m.group(1).strip() == OUTCOME_WORDS[bid], "the words are the signal, not the colour"
+
+
+def _root_tokens() -> dict:
+    root = re.search(r":root\s*\{([^}]*)\}", CSS).group(1)
+    return dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", root))
+
+
+def _rules_for(cls: str) -> list:
+    """Every declaration block whose selector names the class, hover/focus/disabled included."""
+    return [body for sel, body in re.findall(r"([^{}]+)\{([^}]*)\}", CSS)
+            if re.search(r"\." + re.escape(cls) + r"\b", sel)]
+
+
+def test_the_outcome_colours_come_from_the_token_block_and_nowhere_else():
+    tokens = _root_tokens()
+    # The won green IS the Gmail Connected green, the lost red IS the brand red: one source each.
+    gm_on = re.search(r"\.btn\.gm-on\s*\{([^}]*)\}", CSS).group(1)
+    assert "var(--ok)" in gm_on
+    for t in ("--ok", "--ok-dark", "--red", "--red-dark", "--amber", "--amber-dark", "--amber-line"):
+        assert t in tokens, t + " is not in the :root token block"
+    expect = {"btn-delay": ("var(--amber)", "var(--ink)"), "btn-won": ("var(--ok)", "#fff"),
+              "btn-lost": ("var(--red)", "#fff")}
+    for cls, (fill, ink) in expect.items():
+        rules = _rules_for(cls)
+        assert rules, "." + cls + " has no rule"
+        base = " ".join(rules)
+        assert "background:" + fill in base.replace(" ", ""), (cls, base)
+        assert "color:" + ink in base.replace(" ", ""), (cls, base)
+        for body in rules:
+            # #fff is the page's white, used bare all over this stylesheet; any other hex is a
+            # colour that should have been a token.
+            assert not re.search(r"#[0-9a-fA-F]{3,8}\b", body.replace("#fff", "")), (cls, body)
+        # Its own hover (darker), a visible focus ring, and a disabled look that keeps the fill.
+        assert any(":hover" in sel for sel in _selectors_for(cls)), cls + " has no hover"
+        assert any(":focus-visible" in sel for sel in _selectors_for(cls)), cls + " has no focus ring"
+        assert any(":disabled" in sel for sel in _selectors_for(cls)), cls + " has no disabled state"
+    # They must outrank .btn-s and its hover, which paint a white box.
+    for cls in expect:
+        assert CSS.index("." + cls) > CSS.index(".btn-s:hover"), cls + " loses to .btn-s"
+
+
+def _selectors_for(cls: str) -> list:
+    return [sel for sel, _ in re.findall(r"([^{}]+)\{([^}]*)\}", CSS)
+            if re.search(r"\." + re.escape(cls) + r"\b", sel)]
+
+
+def _lum(hexcol: str) -> float:
+    h = hexcol.strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    out = []
+    for i in (0, 2, 4):
+        c = int(h[i:i + 2], 16) / 255
+        out.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2]
+
+
+def _ratio(a: str, b: str) -> float:
+    la, lb = _lum(a), _lum(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def test_the_outcome_buttons_words_pass_aa_on_every_fill():
+    """WCAG AA for normal text, 4.5:1, at rest and on hover; and the focus ring and the amber
+    edge clear 3:1 against the grey box they sit in."""
+    t = _root_tokens()
+    pairs = {"delay": (t["--ink"], t["--amber"]), "delay hover": (t["--ink"], t["--amber-dark"]),
+             "won": ("#fff", t["--ok"]), "won hover": ("#fff", t["--ok-dark"]),
+             "lost": ("#fff", t["--red"]), "lost hover": ("#fff", t["--red-dark"])}
+    for name, (fg, bg) in pairs.items():
+        assert _ratio(fg, bg) >= 4.5, "%s is %.2f:1" % (name, _ratio(fg, bg))
+    box = t["--surf-low"]
+    assert _ratio(t["--amber-line"], box) >= 3, "the amber button's edge vanishes into the box"
+    assert _ratio(t["--ink"], box) >= 3, "the focus ring vanishes into the box"
 
 
 @needs_node
