@@ -32,13 +32,27 @@ def test_pace_matches_the_shared_table(cid, args, expected):
 
 def test_the_worked_example_from_the_ticket():
     """#941: yearly 1,492, counts from Mon Dec 7, 2026, read on Dec 10: the goal is 102 (102.2 exact,
-    shown whole, half up), 16.4 is due, and the touches before Dec 7 are not counted."""
+    shown whole, half up) and 16.4 is due. The touches before Dec 7 still count (Hanz, 2026-12-14)."""
     contacts = [contact(i, 4) for i in range(1, 374)]
     ints = [act(1, "call", "2026-12-04", "answered"), act(2, "meeting", "2026-12-06T23:59:00-06:00"),
             act(3, "call", "2026-12-07", "answered"), act(4, "meeting", "2026-12-10")]
     got = pace.pace(contacts, ints, "2026-12-10", "2026-12-07")
     assert (got["start"], got["annual_target"], got["target_total"]) == ("2026-12-07", 1492, 102)
-    assert got["required_to_date"] == 16.4 and got["completed"] == 2
+    assert got["required_to_date"] == 16.4 and got["completed"] == 4
+
+
+def test_rj_keeps_his_touches_from_before_the_start():
+    """Hanz, 2026-12-14: "please dont reset it to zero". RJ on prod: 71 touches this year before his
+    Dec 7 start and 7 from it, read on Mon Dec 14: he shows 78 of 102, 32.7 due, 76%, 45 ahead."""
+    contacts = [contact(i, 4) for i in range(1, 374)]
+    ints = ([act(1, "call", "2026-02-%02d" % (d % 28 + 1), "answered") for d in range(71)]
+            + [act(2, "meeting", "2026-12-%02d" % d) for d in (7, 8, 9, 10, 11, 14, 14)]
+            + [act(3, "call", "2025-12-08", "answered"), act(3, "meeting", "2026-12-15")])
+    got = pace.pace(contacts, ints, "2026-12-14", "2026-12-07")
+    assert (got["start"], got["target_total"], got["required_to_date"]) == ("2026-12-07", 102, 32.7)
+    assert (got["completed"], got["pct"], got["delta"]) == (78, 76, 45)
+    assert got["label"] == "2026 BD Pace: 76% " + DASH + " 45 interactions ahead of pace"
+    assert got == pace.pace_from_totals(1492, 78, "2026-12-14", "2026-12-07")
 
 
 @pytest.mark.parametrize("stored, today, want", [
@@ -59,9 +73,10 @@ def test_effective_start(stored, today, want):
     assert pace.effective_start(stored, today).isoformat() == want
 
 
-def test_a_start_after_today_owes_nothing():
+def test_a_start_after_today_owes_nothing_but_keeps_the_years_touches():
+    # Nothing is due before Dec 20, and the 7 touches this year still count: 7 / 49 = 14%, 7 ahead.
     got = pace.pace_from_totals(1492, 7, "2026-12-10", "2026-12-20")
-    assert (got["required_to_date"], got["completed"], got["pct"], got["delta"]) == (0.0, 0, 0, 0)
+    assert (got["required_to_date"], got["completed"], got["pct"], got["delta"]) == (0.0, 7, 14, 7)
     assert got["target_total"] == 49 and got["start"] == "2026-12-20"
 
 

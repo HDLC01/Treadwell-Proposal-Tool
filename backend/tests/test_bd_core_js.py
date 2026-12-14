@@ -118,31 +118,43 @@ RJ_1492 = many(373)
 RJ_TOUCHES = (touches(1, 2, "2026-12-06") + touches(2, 1, "2026-12-07") + touches(3, 2, "2026-12-10")
               + touches(4, 1, "2026-12-11"))
 # Dec 7 to Dec 31 is 25 days: 1,492 x 25 / 365 = 102.19, shown as 102 (a prorated goal is a whole number
-# of touches, half up). Dec 7 to Dec 10 is 4 days: 1,492 x 4 / 365 = 16.35, shown as 16.4. Touches before
-# Dec 7 (two on Dec 6) and after today (Dec 11) are not counted.
+# of touches, half up). Dec 7 to Dec 10 is 4 days: 1,492 x 4 / 365 = 16.35, shown as 16.4. The start
+# date moves only the goal and the due figure (Hanz, 2026-12-14): every touch this year counts, so the
+# two on Dec 6 count too. Touches after today (Dec 11) do not.
+# RJ on prod (read Mon Dec 14, 2026): 71 touches before Dec 7 and 7 from it. He shows 78, not 7.
+# Dec 7 to Dec 14 is 8 days: 1,492 x 8 / 365 = 32.70; 78 / 102 = 76%; 78 - 32.7 = 45.3 -> 45 ahead.
+RJ_YEAR = (touches(1, 30, "2026-03-02") + touches(2, 41, "2026-12-06") + touches(3, 4, "2026-12-07")
+           + touches(4, 3, "2026-12-14") + touches(5, 2, "2026-12-15") + touches(6, 9, "2025-11-02"))
 PACE_START_CASES = [
+    ("rj_keeps_the_years_touches", [RJ_1492, RJ_YEAR, "2026-12-14", "2026-12-07"],
+     {"start": "2026-12-07", "annual_target": 1492, "target_total": 102, "required_to_date": 32.7,
+      "completed": 78, "pct": 76, "delta": 45,
+      "label": "2026 BD Pace: 76% " + DASH + " 45 interactions ahead of pace"}),
     ("start_dec7_worked_example", [RJ_1492, RJ_TOUCHES, "2026-12-10", "2026-12-07"],
      {"start": "2026-12-07", "annual_target": 1492, "target_total": 102, "required_to_date": 16.4,
-      "completed": 3, "pct": 3, "delta": -13,
-      "label": "2026 BD Pace: 3% " + DASH + " 13 interactions behind pace"}),
+      "completed": 5, "pct": 5, "delta": -11,
+      "label": "2026 BD Pace: 5% " + DASH + " 11 interactions behind pace"}),
     ("start_day_is_counted", [RJ_1492, RJ_TOUCHES, "2026-12-07", "2026-12-07"],
-     {"start": "2026-12-07", "target_total": 102, "required_to_date": 4.1, "completed": 1, "pct": 1, "delta": -3}),
+     {"start": "2026-12-07", "target_total": 102, "required_to_date": 4.1, "completed": 3, "pct": 3, "delta": -1}),
     # A date in an earlier year means January 1 of today's year.
     ("start_in_2025_is_january_first", [RJ_1492, touches(1, 5, "2026-02-02"), "2026-12-10", "2025-12-07"],
      {"start": "2026-01-01", "annual_target": 1492, "target_total": 1492, "required_to_date": 1406.2,
       "completed": 5}),
-    # A date later than today: nothing is due and nothing counts yet, so nobody is behind.
-    ("start_after_today_owes_nothing", [RJ_1492, RJ_TOUCHES, "2026-12-10", "2026-12-20"],
+    # A date later than today: nothing is due yet, so nobody is behind, but the year's touches still count.
+    # Dec 20 to Dec 31 is 12 days: 1,492 x 12 / 365 = 49.05 -> 49; 5 / 49 = 10%.
+    ("start_after_today_owes_nothing_but_counts", [RJ_1492, RJ_TOUCHES, "2026-12-10", "2026-12-20"],
      {"start": "2026-12-20", "annual_target": 1492, "target_total": 49, "required_to_date": 0.0,
-      "completed": 0, "pct": 0, "delta": 0, "label": "2026 BD Pace: 0% " + DASH + " right on pace"}),
+      "completed": 5, "pct": 10, "delta": 5,
+      "label": "2026 BD Pace: 10% " + DASH + " 5 interactions ahead of pace"}),
     # A 2026 date read on Jan 1, 2027 is last year's: the full 2027 year from January 1.
     ("a_2026_date_on_jan_first_2027", [RJ_1492, touches(1, 1, "2026-12-30") + touches(2, 2, "2027-01-01"),
                                        "2027-01-01", "2026-12-07"],
      {"start": "2027-01-01", "target_total": 1492, "required_to_date": 4.1, "completed": 2}),
-    # A later 2027 date is kept in 2027: Mar 8 to Dec 31 is 299 days, 1,492 x 299 / 365 = 1222.2.
+    # A later 2027 date is kept in 2027: Mar 8 to Dec 31 is 299 days, 1,492 x 299 / 365 = 1222.2. The two
+    # touches on Mar 1, before the start, still count.
     ("a_2027_date_in_2027", [RJ_1492, touches(1, 2, "2027-03-01") + touches(2, 4, "2027-03-09"),
                              "2027-03-10", "2027-03-08"],
-     {"start": "2027-03-08", "target_total": 1222, "completed": 4}),
+     {"start": "2027-03-08", "target_total": 1222, "completed": 6}),
     # A leap year: Dec 7 to Dec 31 is still 25 days, over 366: 1,492 x 25 / 366 = 101.91 -> 102; 4 days
     # is 16.3.
     ("leap_year_start_dec7", [RJ_1492, touches(1, 2, "2028-12-07"), "2028-12-10", "2028-12-07"],

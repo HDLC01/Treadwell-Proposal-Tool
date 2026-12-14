@@ -214,24 +214,23 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
 
 def owner_pace(conn, owner_id) -> dict:
     """The Pace object over every contact the owner owns (bd and maintenance, not archived),
-    as of bd_today(), counted from the owner's own start date (users.pace_start, #941: the stored date
-    when it is in today's year, else January 1). contacts_summary's effective_frequency is
-    BDCore.freqOf; the touches are counted here, from that start through today, by the same rule
-    as the view's touches_this_year (counts_as_touch, a Central date), which only knows January 1."""
+    as of bd_today(), with the owner's own start date (users.pace_start, #941: the stored date when it
+    is in today's year, else January 1), which moves only the goal and the due figure.
+    contacts_summary's effective_frequency is BDCore.freqOf; the touches are every one this year,
+    January 1 through today (Hanz, 2026-12-14: the start never drops a touch), by the same rule as the
+    view's touches_this_year (counts_as_touch, a Central date)."""
     row = conn.execute(
         "select coalesce(sum(cs.effective_frequency), 0)::bigint as target, bd_today() as today,"
         " (select u.pace_start from users u where u.id = %s) as pace_start"
         " from contacts_summary cs where cs.owner_id = %s and cs.archived_at is null",
         (owner_id, owner_id)).fetchone()
     begin = pacemod.effective_start(row["pace_start"], row["today"])
-    completed = 0
-    if begin <= row["today"]:
-        first, after = bizdate.range_utc(begin, row["today"])
-        completed = conn.execute(
-            "select count(*)::bigint as n from interactions i join contacts c on c.id = i.contact_id"
-            " where c.owner_id = %s and c.archived_at is null and i.counts_as_touch"
-            " and i.occurred_at >= %s and i.occurred_at < %s",
-            (owner_id, first, after)).fetchone()["n"]
+    first, after = bizdate.range_utc(_dt.date(row["today"].year, 1, 1), row["today"])
+    completed = conn.execute(
+        "select count(*)::bigint as n from interactions i join contacts c on c.id = i.contact_id"
+        " where c.owner_id = %s and c.archived_at is null and i.counts_as_touch"
+        " and i.occurred_at >= %s and i.occurred_at < %s",
+        (owner_id, first, after)).fetchone()["n"]
     return pacemod.pace_from_totals(row["target"], completed, row["today"], begin)
 
 

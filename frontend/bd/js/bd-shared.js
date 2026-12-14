@@ -638,11 +638,11 @@
 
   /** The pace in words, one source for This Week (week.pace) and Analytics
    *  (interactions_vs_target): {completed, required_to_date, target_total, start?} in, the contract's
-   *  half-up rounding (-14.5 -> -14). `target_total` is the goal from the person's start (#941), `start`
-   *  the day the pace counts from ("YYYY-MM-DD"). Returns {pct, target, done, dueToday, delta, state
-   *  ("behind" | "ahead" | "on"), short ("15 behind"), sentence ("15 behind. About 2 extra calls a
-   *  week catches up."), caption ("61 of 90 this year · 8 weeks left", or "3 of 102 since Dec 7 · 3
-   *  weeks left" when the start is not January 1)}. */
+   *  half-up rounding (-14.5 -> -14). `target_total` is the goal from the person's start (#941);
+   *  `completed` is every touch this year whatever the start (Hanz, 2026-12-14), so the caption always
+   *  says "this year". Returns {pct, target, done, dueToday, delta, state ("behind" | "ahead" | "on"),
+   *  short ("15 behind"), sentence ("15 behind. About 2 extra calls a week catches up."), caption
+   *  ("61 of 90 this year · 8 weeks left", "78 of 102 this year · 2 weeks left")}. */
   function paceWords(pace, today) {
     var p = pace || {};
     var done = Number(p.completed) || 0;
@@ -664,12 +664,10 @@
       short = "On pace";
       sentence = "Right on pace.";
     }
-    var from = /^\d{4}-(?!01-01$)\d{2}-\d{2}$/.test(String(p.start || "")) ? p.start : "";
     return {
       pct: pct, target: target, done: done, dueToday: Math.round(req), delta: delta, state: state,
       short: short, sentence: sentence,
-      caption: done + " of " + target + (from ? " since " + fmtBizDate(from, "monthday") : " this year") +
-        " · " + plural(weeks, "week") + " left",
+      caption: done + " of " + target + " this year · " + plural(weeks, "week") + " left",
     };
   }
 
