@@ -171,6 +171,12 @@
       LOAD_ERR = typeof why === "string" ? why : "The server refused the request.";
       return;
     }
+    use(body);
+  }
+
+  /** A good response's body, from this script's own requests or handed over by the Foremen tab
+   *  (window.TWPlanVsActual.use), after an admin's confirm there answers with the whole list. */
+  function use(body) {
     body.projects = (Array.isArray(body.projects) ? body.projects : [])
       .filter((p) => p && typeof p === "object");
     body.raken_only = (Array.isArray(body.raken_only) ? body.raken_only : [])
@@ -1408,6 +1414,9 @@
     showTab(ids[next], true);
   });
   window.addEventListener("hashchange", () => showTab(P.tabFromHash(location.hash), false));
+
+  // The Foremen tab's confirm (#953) answers with the whole response: both tabs show it at once.
+  window.TWPlanVsActual = { use: (body) => { use(body); follow(); paint(); } };
 
   writeView();                         // the view's junk values leave the address at once
   showTab(P.tabFromHash(location.hash), false);

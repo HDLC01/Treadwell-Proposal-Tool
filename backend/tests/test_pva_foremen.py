@@ -262,6 +262,48 @@ def test_a_budget_an_admin_confirms_counts_on_the_next_page_load(client, world, 
             len(world[1].changed_calls)) == calls, "no refresh was needed"
 
 
+# ── fixing a missing Budget from the Foremen tab (#953, decision 6 on #946) ────
+def test_a_job_left_out_for_no_budget_carries_its_estimate_so_an_admin_can_confirm_it(
+        client, world):
+    """The Grange's only estimate is a suggestion: its line says which, under the key Plan vs
+    Actual's confirm takes, with the job's Work type for the picker."""
+    row = next(j for j in refresh(client)["foremen"]["left_out"] if j["key"] == "job:26.609")
+    assert (row["job_number"], row["name"], row["deadline"], row["reason"]) == \
+        ("26.609", "Example Grange", "2026-04-10", "no_budget")
+    assert row["work_type"] == "Epoxy"
+    b = row["budget"]
+    assert (b["state"], b["key"], b["budgeted_hours"]) == ("suggested", "job:26.609", None)
+    assert (b["suggestion"]["id"], b["suggestion"]["name"], b["suggestion"]["man_hours"]) == \
+        ("d-69", "Example Grange Hall", 100)
+
+
+def test_a_job_with_no_estimate_at_all_is_sent_with_why(client, world):
+    world[2].rows = [e for e in world[2].rows if e["id"] != "d-69"]
+    row = next(j for j in refresh(client)["foremen"]["left_out"] if j["key"] == "job:26.609")
+    assert row["reason"] == "no_budget"
+    assert (row["budget"]["state"], row["budget"]["reason"]) == ("none", "no_estimate")
+
+
+def test_confirming_from_the_foremen_tab_answers_with_the_job_under_its_foreman(
+        client, world, as_admin):
+    """The same confirm Plan vs Actual uses answers with the whole response: the Grange has left
+    the left-out list and shows under Kim, 90 hours under its 100."""
+    refresh(client)
+    r = client.post(LINK, json={"key": "job:26.609", "draft_id": "d-69"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "job:26.609" not in left_out(body)
+    j = jobs(body)["job:26.609"]
+    assert (j["foreman"], j["budget_hours"], j["hours_under"], j["percent_under"]) == \
+        ("Kim", 100, 90, 90)
+
+
+def test_someone_not_an_admin_cannot_confirm_and_the_job_stays_left_out(client, world):
+    refresh(client)
+    assert client.post(LINK, json={"key": "job:26.609", "draft_id": "d-69"}).status_code == 403
+    assert left_out(get(client))["job:26.609"][0] == "no_budget"
+
+
 # ── reading Raken ─────────────────────────────────────────────────────────────
 def test_opening_the_page_makes_no_raken_call(client, world):
     refresh(client)

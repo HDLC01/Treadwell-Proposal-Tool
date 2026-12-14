@@ -16,16 +16,22 @@ What it proves:
   * the left-out counts show by reason, "Budget still being read" on its own line;
   * a period with no job under budget says so plainly; Raken not read yet says so; the "as of" time
     reads as on Plan vs Actual;
-  * at phone width nothing scrolls the page sideways.
+  * at phone width nothing scrolls the page sideways;
+  * the "No found or confirmed Budget" count opens a list of those jobs (Job number, name, Deadline,
+    why); an admin says Yes to a suggestion or picks an estimate there, through Plan vs Actual's own
+    confirm (the budget-link POST), and the job leaves the list and shows under its Foreman;
+    everyone else reads the list with no buttons (#953).
 
 PUBLIC REPO: every job and person below is made up.
 """
 import copy
+import json
 
 import pytest
 
 from _bd_browser import DESKTOP, PHONE, Page, sideways
-from test_e2e_pva_budget import DATA, MEMBER, PAGE, FakeApi, env  # noqa: F401
+from test_e2e_pva_budget import (ADMIN, ANNEX, DATA, MEMBER, PAGE, FakeApi,  # noqa: F401
+                                 env)
 from test_e2e_pva_heading_help import calendar_handler
 
 
@@ -37,9 +43,16 @@ def job(number, foreman, deadline, budget, actual):
             "percent_under": round(under / budget * 100, 2)}
 
 
-def left(number, deadline, reason):
-    return {"key": "job:" + number, "job_number": number, "name": "Left Job " + number[-3:],
-            "deadline": deadline, "reason": reason}
+def left(number, deadline, reason, **extra):
+    return dict({"key": "job:" + number, "job_number": number, "name": "Left Job " + number[-3:],
+                 "deadline": deadline, "reason": reason}, **extra)
+
+
+# A job left out for no Budget carries its budget as Plan vs Actual's row does (#953).
+SUGGESTED = {"state": "suggested", "how": None, "budgeted_hours": None, "estimates": [],
+             "suggestion": dict(ANNEX, score=0.82), "reason": None, "key": "job:26.903"}
+NO_ESTIMATE = {"state": "none", "how": None, "budgeted_hours": None, "estimates": [],
+               "suggestion": None, "reason": "no_estimate", "key": "job:26.904"}
 
 
 # Today is Wed Nov 18, 2026 (DATA["today"]): This month is November, This quarter Oct to Dec.
@@ -57,8 +70,8 @@ FOREMEN = {
     "left_out": [
         left("26.901", "2026-11-05", "punch"),
         left("26.902", "2026-06-01", "budget_being_read"),
-        left("26.903", "2026-11-12", "no_budget"),
-        left("26.904", "2026-04-01", "no_budget"),
+        left("26.903", "2026-11-12", "no_budget", budget=SUGGESTED, work_type="Epoxy"),
+        left("26.904", "2026-04-01", "no_budget", budget=NO_ESTIMATE, work_type="Polish"),
         left("26.905", "2026-10-20", "not_linked"),
     ],
 }
@@ -80,7 +93,25 @@ class CountingApi(FakeApi):
 
     def handle(self, route):
         self.asked += 1
+        req = route.request
+        if req.url.split("?")[0].endswith("/budget-link") and req.method == "POST" \
+                and not self.refuse:
+            # The server's answer to a confirm: the job, once it has a Budget, leaves the jobs left
+            # out and, under budget, shows under its Foreman (pva_foremen.figures).
+            body = json.loads(req.post_data or "{}")
+            chosen = next((e for e in self.options if e["id"] == body.get("draft_id")), None)
+            f = self.data["foremen"]
+            gone = next((x for x in f["left_out"] if x["key"] == body.get("key")), None)
+            if chosen and gone:
+                f["left_out"].remove(gone)
+                f["jobs"].append(dict(job(gone["job_number"], "Kim", gone["deadline"],
+                                          chosen["man_hours"], ACTUAL[gone["key"]]),
+                                      name=gone["name"]))
         return super().handle(route)
+
+
+# The Actual hours of each job left out for no Budget, once confirmed.
+ACTUAL = {"job:26.903": 60, "job:26.904": 50}
 
 
 @pytest.fixture
@@ -89,8 +120,8 @@ def open_tab(env):  # noqa: F811
     opened = []
 
     def _open(hash_="#foremen", viewport=DESKTOP, data=None,
-              ready='#pva-body tr[data-key="job:26.501"]'):
-        p = Page(b, base, viewport, email=MEMBER)
+              ready='#pva-body tr[data-key="job:26.501"]', email=MEMBER):
+        p = Page(b, base, viewport, email=email)
         opened.append(p)
         fake = CountingApi(data or foremen_data())
         p.page.route("**/api/project-analytics**", fake.handle)
@@ -328,5 +359,117 @@ def test_at_phone_width_the_tab_never_scrolls_the_page_sideways(open_tab):
     p, _fake = open_tab(viewport=PHONE)
     pg = p.page
     pg.wait_for_selector("#fm-table tbody .fm-row")
+    assert sideways(pg) <= 1
+    assert p.errors == []
+
+
+# ── fixing a missing Budget from the Foremen tab (#953) ──────────────────────
+NO_BUDGET = '#fm-out-list [data-fm-open="no_budget"]'
+
+
+def open_no_budget(pg):
+    pg.wait_for_selector(NO_BUDGET)
+    pg.click(NO_BUDGET)
+    pg.wait_for_selector("#fm-nb:not([hidden]) .fm-nb-job")
+
+
+def no_budget_jobs(pg):
+    """Each job on the no-Budget list as [Job number and name, Deadline, why]."""
+    return pg.eval_on_selector_all(
+        "#fm-nb-list .fm-nb-job",
+        "els => els.map(e => ["
+        " e.querySelector('.fm-nb-head').innerText.replace(/\\s+/g, ' ').trim(),"
+        " e.querySelector('.dd').innerText.trim(),"
+        " e.querySelector('.fm-nb-why').innerText.trim()])")
+
+
+def buttons(pg, key):
+    return [t.strip() for t in pg.locator(
+        '#fm-nb-list .fm-nb-job[data-key="%s"] [data-fm-act]' % key).all_inner_texts()]
+
+
+def test_the_no_budget_count_opens_a_list_of_its_jobs_with_why(open_tab):
+    p, _fake = open_tab()
+    pg = p.page
+    pg.wait_for_selector(NO_BUDGET)
+    assert pg.is_hidden("#fm-nb")
+    assert pg.get_attribute(NO_BUDGET, "aria-expanded") == "false"
+    open_no_budget(pg)
+    assert pg.get_attribute(NO_BUDGET, "aria-expanded") == "true"
+    assert no_budget_jobs(pg) == [
+        ["26.903 Left Job 903", "Thu, Nov 12, 2026", "Estimate to confirm"],
+        ["26.904 Left Job 904", "Wed, Apr 1, 2026", "No estimate found"],
+    ]
+    # Someone who is not an admin reads the suggestion and gets no button.
+    assert pg.locator("#fm-nb [data-fm-act], #fm-nb [data-fm-use]").count() == 0
+    job = '#fm-nb-list .fm-nb-job[data-key="job:26.903"]'
+    assert "An estimate waits for an admin to confirm it." in pg.inner_text(job)
+    assert "Example Depot Annex" in pg.inner_text(job)
+    pick(pg, "month")
+    assert [r[0] for r in no_budget_jobs(pg)] == ["26.903 Left Job 903"], "the period picked"
+    pg.click(NO_BUDGET)
+    assert pg.is_hidden("#fm-nb")
+    assert p.errors == []
+
+
+def test_an_admin_says_yes_to_a_suggestion_and_the_job_shows_under_its_foreman(open_tab):
+    p, fake = open_tab(email=ADMIN)
+    pg = p.page
+    open_no_budget(pg)
+    assert buttons(pg, "job:26.903") == ["Yes", "Pick another"]
+    assert buttons(pg, "job:26.904") == ["Pick one"]
+    pg.click('#fm-nb-list [data-fm-act="confirm"][data-fm-key="job:26.903"]')
+    pg.wait_for_function("() => !document.querySelector("
+                         "'#fm-nb-list .fm-nb-job[data-key=\"job:26.903\"]')")
+    assert fake.posts == [{"key": "job:26.903", "draft_id": "d-9"}]
+    assert "Saved." in pg.inner_text("#fm-nb-msg")
+    assert "No found or confirmed Budget: 1 job" in left_out(pg)
+    assert job_rows(pg, "Kim") == [
+        ["26.903 Left Job 903", "Thu, Nov 12, 2026", "90 h", "60 h", "30 h", "33%"]]
+    assert p.errors == []
+
+
+def test_an_admin_picks_an_estimate_for_a_job_with_none(open_tab):
+    p, fake = open_tab(email=ADMIN)
+    pg = p.page
+    open_no_budget(pg)
+    pg.click('#fm-nb-list [data-fm-act="pick"][data-fm-key="job:26.904"]')
+    pg.wait_for_selector("#fm-pick:not([hidden]) #fm-pick-options [data-fm-use]")
+    assert pg.evaluate("document.activeElement.id") == "fm-pick-q"
+    assert "Left Job 904" in pg.inner_text("#fm-pick-title")
+    assert fake.searches[0] == ("Left Job 904", "")
+    assert fake.work_types[0] == "Polish", "a Dropbox workbook is read on the job's Work type"
+    pg.fill("#fm-pick-q", "old")
+    pg.wait_for_function("() => document.querySelectorAll('#fm-pick-options [data-fm-use]')"
+                         ".length === 1")
+    pg.click('#fm-pick-options [data-fm-use="d-7"]')
+    pg.wait_for_selector("#fm-pick", state="hidden")
+    assert fake.posts == [{"key": "job:26.904", "draft_id": "d-7"}]
+    assert [r[0] for r in no_budget_jobs(pg)] == ["26.903 Left Job 903"]
+    assert job_rows(pg, "Kim") == [
+        ["26.904 Left Job 904", "Wed, Apr 1, 2026", "75 h", "50 h", "25 h", "33%"]]
+    assert p.errors == []
+
+
+def test_a_refused_save_shows_the_servers_sentence_and_the_job_stays(open_tab):
+    p, fake = open_tab(email=ADMIN)
+    pg = p.page
+    fake.refuse = "The estimate could not be saved just now. Try again in a minute."
+    open_no_budget(pg)
+    pg.click('#fm-nb-list [data-fm-act="confirm"][data-fm-key="job:26.903"]')
+    pg.wait_for_function("() => document.getElementById('fm-nb-msg').textContent"
+                         ".indexOf('could not') >= 0")
+    assert pg.inner_text("#fm-nb-msg") == fake.refuse
+    assert buttons(pg, "job:26.903") == ["Yes", "Pick another"], "and they work again"
+    assert "No found or confirmed Budget: 2 jobs" in left_out(pg)
+    assert p.errors == []
+
+
+def test_at_phone_width_the_open_list_and_picker_never_scroll_the_page_sideways(open_tab):
+    p, _fake = open_tab(viewport=PHONE, email=ADMIN)
+    pg = p.page
+    open_no_budget(pg)
+    pg.click('#fm-nb-list [data-fm-act="pick"][data-fm-key="job:26.903"]')
+    pg.wait_for_selector("#fm-pick:not([hidden]) #fm-pick-options [data-fm-use]")
     assert sideways(pg) <= 1
     assert p.errors == []
