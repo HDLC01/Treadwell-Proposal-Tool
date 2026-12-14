@@ -388,6 +388,18 @@
   .fu-lbl { margin-top:11px; }
   .fu-alert:empty { display:none; }
   .fu-alert { color:var(--red-dark); margin:0; }
+  /* THE GMAIL BUTTON (#956, js/gmail-connect.js), the Raken button's pattern on this page's own
+     tokens: green connected, red when Google dropped the connection, white never connected. The
+     words and the spoken name say the state too, so the colour is never the only sign. */
+  .gm-connect { display:flex; flex-direction:column; gap:6px; }
+  .btn.gm-on { background:var(--ok); border-color:var(--ok); color:#fff; }
+  .btn.gm-on:hover:not(:disabled) { background:#17602a; }
+  .btn.gm-off { background:var(--red); border-color:var(--red); color:#fff; }
+  .btn.gm-off:hover:not(:disabled) { background:var(--red-dark); }
+  .gm-check { display:inline-flex; margin-right:6px; vertical-align:-2px; }
+  .gm-msg { margin:0; }
+  .gm-ok { color:var(--ok); }
+  .gm-warn { color:var(--red-dark); }
   /* ── the follow-up task card: since 2026-10-28 only the scope decision ──────
      The cadence emails the customer itself, so the remind-only email writer's styles (compose box,
      drawn button, the {link} notices) went with it. The status lines are plain ink until they
@@ -966,6 +978,9 @@
   <!-- Send all builds a proposal that was never built, through the Proposal step's own door
        (send-all-chain.js, window.TWSendAll). Before the page's script, which reads it at a press. -->
   <script src="/js/send-all-chain.js?v=20261029-1"></script>
+  <!-- The Gmail button on a Project's Follow-up tab (#956, window.TWGmailConnect). Before the page's
+       script, which asks it for the button's markup on every paint of that tab. -->
+  <script src="/js/gmail-connect.js"></script>
   <script src="/js/portal.js"></script>
 </body>
 </html>

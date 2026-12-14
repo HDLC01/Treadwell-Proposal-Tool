@@ -155,6 +155,10 @@ const FN_NAMES = [
   // missing separator.
   "threadHtml",
   "followupPanelHtml", "followupContactsHtml", "followupRow", "followupState",
+  // The Gmail button's slot (#956): followupPanelHtml calls it on every sent drawer, so leaving it
+  // out is a ReferenceError on every one of them. It reads window.TWGmailConnect, which only the
+  // gmail scenario at the end sets.
+  "gmailSlotHtml",
   // The hold on a SENT bid (2026-08-21), read out of the follow-up log because portal_proposals
   // stores only the pause DATE. FIFTH addition to this list for the same reason as the four below,
   // and it would be the widest: followupPanelHtml, renderDetail's tab strip and wireFollowup's
@@ -2754,6 +2758,39 @@ async function runScenario(name, s) {
   } finally {
     fuNet.answers = [];
     for (const r of honestAdded) BOARD_ROWS.splice(BOARD_ROWS.indexOf(r), 1);
+  }
+
+  // ── THE GMAIL BUTTON (#956) ────────────────────────────────────────────────────────────────
+  // The sent drawer's Follow-up tab draws the slot of the REAL gmail-connect.js (window.TWGmailConnect),
+  // with the state it last read; the unsent drawer draws none (spec #955, decision 13). Every other
+  // scenario runs WITHOUT the module, which is how a page that failed to load it still renders.
+  try {
+    const G = require(path.join(ROOT, "js", "gmail-connect.js"));
+    const g = G.create({
+      document: {}, location: { pathname: "/portal.html", search: "" }, history: {},
+      fetch: async () => ({ ok: true, json: async () => ({ ok: true, gmail: {
+        available: true, connected: true, email: "kyle@wetreadwell.com",
+        connected_at: "2026-12-03T08:15:00-06:00", message: null, dropped: false } }) }),
+      base: () => "", authHeaders: () => ({}), go() {}, confirm: () => false,
+    });
+    await g.refresh();
+    windowStub.TWGmailConnect = g;
+    const s = SCENARIOS.approved;
+    page.open(s.pid);
+    page.renderDetail(s.pid, JSON.parse(JSON.stringify(s.data)));
+    const sentHtml = dom.html;
+    page.open("notsent");
+    page.renderNotSent("notsent", BOARD_ROWS.find((r) => r.proposal_id === "notsent"));
+    const notSentHtml = dom.html;
+    // A sent Proposal whose portal is not answering: the connection is the person's, not the
+    // portal's, so its Follow-up tab still draws the slot (and Google's result has somewhere to show).
+    page.open("unknown");
+    page.renderPortalUnknown("unknown", BOARD_ROWS.find((r) => r.proposal_id === "unknown"));
+    out.gmail = { sentHtml, notSentHtml, unknownHtml: dom.html, pid: s.pid };
+  } catch (e) {
+    out.errors.gmail = e.constructor.name + ": " + e.message + "\n" + (e.stack || "");
+  } finally {
+    delete windowStub.TWGmailConnect;
   }
 
   // ── "The automatic emails are done for this step" (#959) ─────────────────────────────────────

@@ -199,7 +199,7 @@ def count(bd_db, sql, *args):
 def test_with_the_feature_off_every_route_says_so_and_google_is_never_called(bd_seeded, bd_as_user, google, claude):
     avery = bd_as_user(AVERY)
     assert ok(avery.get(STATUS))["gmail"] == {"available": False, "connected": False, "email": None,
-                                              "connected_at": None, "message": gd.OFF}
+                                              "connected_at": None, "message": gd.OFF, "dropped": False}
     for r in (avery.post(CONNECT, json={}), avery.post(preview_url(DANA_CALL)),
               avery.post(save_url(DANA_CALL), json=REPLY)):
         assert refused(r, 409, gd.OFF)["fields"] == {"gmail": gd.OFF}
@@ -217,7 +217,7 @@ def test_connect_sends_the_browser_to_google_and_the_callback_keeps_the_token_en
         on, bd_as_user, bd_client, bd_db):
     avery = bd_as_user(AVERY)
     assert ok(avery.get(STATUS))["gmail"] == {"available": True, "connected": False, "email": None,
-                                              "connected_at": None, "message": gd.CONNECT_FIRST}
+                                              "connected_at": None, "message": gd.CONNECT_FIRST, "dropped": False}
     q, r = connect(bd_client, avery)
     assert q["redirect_uri"] == "https://staging.proposals.example.com/api/bd/gmail/callback"
     assert (q["client_id"], q["access_type"], q["prompt"], q["login_hint"]) == (
@@ -265,7 +265,7 @@ def test_a_tampered_state_cannot_change_who_or_where(on, bd_as_user, bd_client, 
     q = start(bd_as_user(AVERY))
     body, sig = q["state"].split(".")
     data = json.loads(gd._unb64(body))
-    for change in ({"u": 2}, {"r": "/bd/admin.html"}):
+    for change in ({"m": "someone.else@example.com"}, {"r": "/bd/admin.html"}):
         forged = gd._b64(json.dumps(dict(data, **change), separators=(",", ":")).encode()) + "." + sig
         r = come_back(bd_client, {"code": CODE, "state": forged})
         assert r.headers["location"] == "/bd/?gmail=expired"
@@ -277,7 +277,9 @@ def test_a_state_older_than_ten_minutes_is_refused(on, bd_as_user, bd_client, bd
     real = gd._now
     monkeypatch.setattr(gd, "_now", lambda: real() + gd.STATE_TTL_S + 1)
     r = come_back(bd_client, {"code": CODE, "state": q["state"]})
-    assert r.headers["location"] == "/bd/?gmail=expired" and gmail_row(bd_db) is None
+    # A state this server signed goes back to the page it named (so a board says so too), even
+    # once it has run out; only an unsigned or tampered one falls back to /bd/.
+    assert r.headers["location"] == "/bd/contact.html?id=21&gmail=expired" and gmail_row(bd_db) is None
 
 
 def test_saying_no_at_google_keeps_nothing(on, bd_as_user, bd_client, bd_db):

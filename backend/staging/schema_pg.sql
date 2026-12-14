@@ -4037,6 +4037,216 @@ $bd_sql$;
 end
 $bd_migration$;
 
+-- 017_gmail_per_person.sql
+do $bd_migration$
+begin
+  if not exists (select 1 from bd.schema_migrations where name = '017_gmail_per_person.sql') then
+    execute $bd_sql$
+-- Applied only by backend/bd/migrate.py or by the generated BD part of
+-- backend/staging/schema_pg.sql, each inside ONE transaction, so the SET LOCAL below puts every
+-- object this file creates or changes in schema bd.
+set local search_path = bd, pg_catalog;
+
+-- 017: one Gmail connection per person (#956, spec #955). The Follow-up tab of the project boards
+-- (Direct Projects, GC Projects) saves drafts in the person's own Gmail too, and a person there may
+-- have no BD login. So a connection, and a Connect click's state, belong to the PERSON: their sign-in
+-- email (the tool's Google sign-in). The BD CRM finds a BD login's connection through that login's
+-- email, so a salesperson who already connected is connected on the boards as well.
+--
+--   * gmail_connections.email: the person's sign-in email, lower case. The new key: one connection per
+--     person (the primary key). Filled from the BD login's email on every row already there.
+--   * gmail_connections.user_id: the BD login, when the person has one; empty for a person with no BD
+--     login. Still one connection per BD login (a unique key, where it was the primary key).
+--   * gmail_connect_states.email / user_id: the same, for a Connect click.
+--   * gmail_email_from_login(): a row written with a BD login and no email gets that login's email.
+--     That is what keeps the code before 017 working (it writes the BD login only), so rolling back
+--     is going back to that code.
+--
+-- ROLLBACK LIMIT (known, accepted). A person who connected from a board with no BD login has a row
+-- with their email and no BD login. If they are later given a BD login and the code is rolled back
+-- to before 017, the old code looks them up by BD login, does not find that row, and its Connect
+-- ("on conflict (user_id)") hits this row's email key: their BD Connect fails until the row is tied
+-- to the login by hand, after which it works as before:
+--   update bd.gmail_connections c set user_id = u.id from bd.users u
+--    where c.user_id is null and c.email = lower(btrim(u.email));
+-- Everyone who connected in the BD CRM (every row before 017) is unaffected.
+--
+-- ADDITIVE ONLY: two columns, a trigger, and the BD login key allowed to be empty (its primary key
+-- becomes a unique key, so it is still one connection per BD login and the old code's
+-- "on conflict (user_id)" still finds it). Nothing is dropped and no row is rewritten but to fill the
+-- new email. It applies to a database holding live rows (salespeople's connections) and keeps every
+-- one. grants.sql walks the catalog, so bd_app needs no change and the function's search_path is pinned.
+-- The old BD login key stays until a later cleanup ticket.
+-- tests/test_bd_migrate_017_gmail_per_person.py.
+
+create or replace function gmail_email_from_login() returns trigger
+language plpgsql
+set search_path = bd, pg_catalog
+as $$
+begin
+  if new.email is null and new.user_id is not null then
+    select lower(btrim(u.email)) into new.email from users u where u.id = new.user_id;
+  end if;
+  return new;
+end
+$$;
+
+-- ── the connections ─────────────────────────────────────────────────────────────────────────────
+alter table gmail_connections add column if not exists email text;
+update gmail_connections c set email = lower(btrim(u.email)) from users u where u.id = c.user_id and c.email is null;
+create trigger gmail_connections_email
+  before insert or update on gmail_connections
+  for each row execute function gmail_email_from_login();
+alter table gmail_connections alter column email set not null;
+alter table gmail_connections add constraint gmail_connections_email_check
+  check (email = lower(btrim(email)) and email like '%@%');
+alter table gmail_connections drop constraint gmail_connections_pkey;
+alter table gmail_connections add constraint gmail_connections_user_id_key unique (user_id);
+alter table gmail_connections alter column user_id drop not null;
+alter table gmail_connections add constraint gmail_connections_pkey primary key (email);
+
+-- ── the Connect states ──────────────────────────────────────────────────────────────────────────
+alter table gmail_connect_states add column if not exists email text;
+update gmail_connect_states s set email = lower(btrim(u.email)) from users u where u.id = s.user_id and s.email is null;
+create trigger gmail_connect_states_email
+  before insert or update on gmail_connect_states
+  for each row execute function gmail_email_from_login();
+alter table gmail_connect_states alter column email set not null;
+alter table gmail_connect_states add constraint gmail_connect_states_email_check
+  check (email = lower(btrim(email)) and email like '%@%');
+alter table gmail_connect_states alter column user_id drop not null;
+$bd_sql$;
+    insert into bd.schema_migrations (name) values ('017_gmail_per_person.sql');
+    execute $bd_sql$
+-- THE PRIVILEGE MODEL OF SCHEMA bd (#802, #805). Not a numbered migration: it is re-applied in
+-- full after every run, by backend/bd/migrate.py (inside each migration's transaction and once
+-- more at the end) and by the generated BD part of backend/staging/schema_pg.sql. So it is safe to
+-- run any number of times, and it covers every object a LATER migration adds without being edited:
+-- each step below walks the catalog of schema bd instead of naming objects.
+--
+-- Every grant or revoke that names a role other than public sits in a block that first checks the
+-- role exists: staging has no anon or authenticated roles, and a plain revoke would fail every
+-- staging deploy. bd_app itself is made by hand on prod and by the staging schema file on staging;
+-- when it is missing, its part is skipped and the runner says so.
+--
+-- What this leaves:
+--   public                          nothing on schema bd or anything in it
+--   anon, authenticated, service_role   nothing on schema bd or anything in it (where they exist)
+--   bd_app                          USAGE on the schema; select/insert/update/delete on the tables;
+--                                   select only on the ledger and on the views; USAGE, SELECT and
+--                                   UPDATE on every sequence (UPDATE so the copy tool can set them
+--                                   past the highest id); execute on the functions. Nothing else,
+--                                   and its search_path is bd, pg_catalog on the login itself.
+--   every table                     row level security on, with one policy, bd_app_all, for bd_app
+--   every view                      security_invoker on
+--   every function                  search_path pinned to bd, pg_catalog
+
+-- ── 1. public: nothing ──────────────────────────────────────────────────────────────────────────
+revoke all on schema bd from public;
+revoke all on all tables in schema bd from public;
+revoke all on all sequences in schema bd from public;
+revoke all on all functions in schema bd from public;
+
+-- ── 2. Supabase's API roles: nothing, where they exist ──────────────────────────────────────────
+do $bd_grants$
+declare
+  r text;
+begin
+  foreach r in array array['anon', 'authenticated', 'service_role'] loop
+    if exists (select 1 from pg_catalog.pg_roles where rolname = r) then
+      execute pg_catalog.format('revoke all on schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all tables in schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all sequences in schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all functions in schema bd from %I', r);
+    end if;
+  end loop;
+end
+$bd_grants$;
+
+-- ── 3. functions: search_path pinned; views: security_invoker on ───────────────────────────────
+do $bd_grants$
+declare
+  f regprocedure;
+  v regclass;
+begin
+  for f in
+    select p.oid::regprocedure from pg_catalog.pg_proc p
+     where p.pronamespace = 'bd'::regnamespace
+       and not coalesce('search_path=bd, pg_catalog' = any (p.proconfig), false)
+  loop
+    execute pg_catalog.format('alter function %s set search_path = bd, pg_catalog', f);
+  end loop;
+  for v in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind = 'v'
+       and not coalesce('security_invoker=on' = any (c.reloptions), false)
+  loop
+    execute pg_catalog.format('alter view %s set (security_invoker = on)', v);
+  end loop;
+end
+$bd_grants$;
+
+-- ── 4. row level security on every table, one policy for bd_app ────────────────────────────────
+do $bd_grants$
+declare
+  t regclass;
+  has_app boolean := exists (select 1 from pg_catalog.pg_roles where rolname = 'bd_app');
+begin
+  for t in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind in ('r', 'p')
+  loop
+    if not (select c.relrowsecurity from pg_catalog.pg_class c where c.oid = t) then
+      execute pg_catalog.format('alter table %s enable row level security', t);
+    end if;
+    if has_app and not exists (select 1 from pg_catalog.pg_policy
+                                where polrelid = t and polname = 'bd_app_all') then
+      execute pg_catalog.format(
+        'create policy bd_app_all on %s as permissive for all to bd_app using (true) with check (true)', t);
+    end if;
+  end loop;
+end
+$bd_grants$;
+
+-- ── 5. bd_app: the BD CRM's own login ───────────────────────────────────────────────────────────
+do $bd_grants$
+declare
+  t regclass;
+begin
+  if not exists (select 1 from pg_catalog.pg_roles where rolname = 'bd_app') then
+    return;
+  end if;
+  grant usage on schema bd to bd_app;
+  for t in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind in ('r', 'p', 'v')
+  loop
+    if t = 'bd.schema_migrations'::regclass
+       or (select c.relkind from pg_catalog.pg_class c where c.oid = t) = 'v' then
+      -- The ledger is written only by the admin login, and a view is read-only.
+      execute pg_catalog.format('revoke all on %s from bd_app', t);
+      execute pg_catalog.format('grant select on %s to bd_app', t);
+    else
+      execute pg_catalog.format('revoke truncate, references, trigger on %s from bd_app', t);
+      execute pg_catalog.format('grant select, insert, update, delete on %s to bd_app', t);
+    end if;
+  end loop;
+  grant usage, select, update on all sequences in schema bd to bd_app;
+  grant execute on all functions in schema bd to bd_app;
+  -- Only when it is not already so: the setting is cluster-wide, and rewriting it on every run
+  -- would make runs against two databases of one server collide.
+  if not exists (select 1 from pg_catalog.pg_db_role_setting
+                  where setrole = 'bd_app'::regrole and setdatabase = 0
+                    and 'search_path=bd, pg_catalog' = any (setconfig)) then
+    alter role bd_app set search_path = bd, pg_catalog;
+  end if;
+end
+$bd_grants$;
+$bd_sql$;
+  end if;
+end
+$bd_migration$;
+
 -- grants.sql, re-applied on every deploy
 -- THE PRIVILEGE MODEL OF SCHEMA bd (#802, #805). Not a numbered migration: it is re-applied in
 -- full after every run, by backend/bd/migrate.py (inside each migration's transaction and once

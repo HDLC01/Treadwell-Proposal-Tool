@@ -1548,6 +1548,9 @@
     const unavailable = (what) => `<p class="note">${esc(what)} lives in the customer portal, which
       isn't responding. Nothing has been lost — it will be here again as soon as the portal is
       back.</p>`;
+    // The person's own Gmail connection does not live in the portal, so the Follow-up tab keeps its
+    // Gmail button (#956): a return from Google onto this Project still has somewhere to say how it went.
+    const gmailSlot = gmailSlotHtml(row);
     NS_MODE = true;                  // suppresses the Proposal tab's two portal-backed fetches
     d.innerHTML = `
       ${drawerHead(row.project_name, "")}
@@ -1603,6 +1606,7 @@
         <div class="sec" id="dsec-un-followup"><div class="lbl">Follow-up</div>${unavailable("The follow-up history")}
           <p class="note">Chasing itself is unaffected — it runs on the server, not in this page.</p>
         </div>
+        ${gmailSlot ? `<div class="sec">${gmailSlot}</div>` : ""}
        </div>
       </div>`;
     d.querySelector(".dclose").addEventListener("click", closeDrawer);
@@ -3694,6 +3698,17 @@
       + "off." };
   }
 
+  /** THE GMAIL BUTTON (#956, js/gmail-connect.js). The person's own Gmail connection, shared with the
+   *  BD CRM, on the sent drawer's Follow-up tab only (an unsent Proposal has no portal link and no
+   *  Customer history yet: spec #955, decision 13). The script owns the markup and the presses and
+   *  keeps what it last read, so the 12-second repaint draws the same state. Nothing when the
+   *  script did not load: the rest of the tab still works. */
+  function gmailSlotHtml(p) {
+    const g = window.TWGmailConnect;
+    if (!g || typeof g.slotHtml !== "function") return "";
+    return '<div class="lbl fu-lbl">Your Gmail</div>' + g.slotHtml(p.proposal_id || CUR_PID || "");
+  }
+
   /** "THE AUTOMATIC EMAILS ARE DONE FOR THIS STEP" (#959, spec #955): the in-tool version of the
    *  "Tell the estimator" email, shown above the Follow-up tab's draft buttons. The buttons are
    *  there all the time; this only says when they are most needed.
@@ -3806,6 +3821,7 @@
 
         ${isLost(p) || String(p.proposal_status || "") === "approved" ? "" : followupScheduleHtml(p)}
         ${followupContactsHtml(data.recipient_activity)}
+        ${gmailSlotHtml(p)}
         </div>
 
         <!-- GROUP 2: THE RECORD. The two safest things on the tab, so they read quietest: rank-2

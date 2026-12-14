@@ -27,7 +27,8 @@ EXPECTED_TABLES = {"users", "companies", "contacts", "interactions", "task_batch
                    "unmatched_calls", "settings", "events", "imports", "schema_migrations",
                    "account_pairs_kept"}
 EXPECTED_FUNCTIONS = {"bd_today", "bd_now", "bd_date", "bd_e164", "bd_cadence_frequency",
-                      "contacts_default_frequency", "bd_list_week"}
+                      "contacts_default_frequency", "bd_list_week",
+                      "gmail_email_from_login"}                       # 017_gmail_per_person.sql
 
 
 @pytest.fixture
