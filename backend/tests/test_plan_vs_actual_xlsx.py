@@ -12,8 +12,9 @@ downloaded workbook with openpyxl and reading it back. The claims that cost some
     Punch never is (it is left out of the list).
   * THE SCREEN'S COLUMNS: Job number, name, Work type, Foreman, Deadline, Workdays left, the four
     pairs (Budgeted workdays / Actual workdays, Budgeted crew size / Actual crew size, Budgeted
-    hours so far / Actual hours, Budgeted hours / Projected total hours), Over/under, the statuses
-    as words, and notes.
+    hours so far / Actual hours), then Actual hours | Projected additional hours | Projected total
+    hours read left to right as a sum (#945), Budgeted hours and Over/under beside them, the
+    statuses as words, and notes.
     A figure nobody knows is a blank cell, never 0.
   * THE SUMMARY FIGURES on their own sheet: the four counts, Last week, the Budget totals.
   * DATES ARE CENTRAL and real Excel dates; the file name carries the day it was made, in Central.
@@ -53,7 +54,7 @@ SUMMARY = "Summary"
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
            "Budgeted workdays", "Actual workdays", "Budgeted crew size",
            "Actual crew size (average a day)", "Budgeted hours so far", "Actual hours",
-           "Budgeted hours", "Projected total hours",
+           "Projected additional hours", "Projected total hours", "Budgeted hours",
            "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
            "Notes"]
 
@@ -133,6 +134,8 @@ def test_the_workbook_holds_every_row_of_the_list_with_the_screens_columns(clien
     assert (clinic["Budgeted hours so far"], clinic["Actual hours"]) == (48, 24)
     assert (clinic["Budgeted hours"], clinic["Projected total hours"], clinic["Over/under"]) \
         == (100, 96, 4), "24 Actual hours + Wed (today), Thu and Fri x 3 x 8 (#878)"
+    assert clinic["Projected additional hours"] == 72, \
+        "Actual hours + Projected additional hours = Projected total hours: 24 + 72 = 96"
     assert clinic["Statuses"] == "On plan"
 
     assert depot["Statuses"] == "Behind, Over budget", "8 + 3 x 4 x 8 = 104 of 100"
@@ -160,7 +163,8 @@ def test_a_figure_nobody_knows_is_a_blank_cell_never_zero(client, world):
     by = {x["Name"]: x for x in rows(wb)}
     for name in ("Example Annex", "Example Shop"):          # Not linked: no Raken side
         for col in ("Actual workdays", "Actual crew size (average a day)", "Actual hours",
-                    "Budgeted hours", "Projected total hours", "Over/under"):
+                    "Projected additional hours", "Budgeted hours", "Projected total hours",
+                    "Over/under"):
             assert by[name][col] is None, (name, col)
     gym = by["Example Gym"]
     assert gym["Budgeted crew size"] is None, "no Crew size in the title is not nobody on site"

@@ -123,7 +123,8 @@ def headings_on_screen(pg):
 
 
 ALL = ["job", "deadline", "workdays_so_far", "days_clocked", "crew_size", "on_site",
-       "planned_hours", "actual_hours", "projected_total", "status", "how_far_off"]
+       "planned_hours", "actual_hours", "projected_additional", "projected_total", "status",
+       "how_far_off"]
 
 
 @pytest.mark.parametrize("width", [1280, 1440, 1920])

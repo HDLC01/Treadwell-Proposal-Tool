@@ -623,7 +623,8 @@ def test_the_column_headings_use_the_glossary_words():
     names = re.findall(r'data-help="[a-z_]+">([^<]*)</button></th>', head)
     assert names == ["Job", "Deadline", "Budgeted workdays", "Actual workdays",
                      "Budgeted crew size", "Actual crew size", "Budgeted hours so far",
-                     "Actual hours", "Projected total hours", "Status", "How far off"], names
+                     "Actual hours", "Projected additional hours", "Projected total hours",
+                     "Status", "How far off"], names
     assert "<small" not in head
     for word in ("men", "guys", "Days<small>", "Hours so far", "Planned hours", "Days clocked in",
                  "On site", "booked so far"):
@@ -912,7 +913,8 @@ def test_the_budget_pair_reads_projected_total_against_budgeted_with_over_under(
                       "bar": {"fill": 11.3, "past": 0, "line": 90.2, "mark": 100, "over": False,
                               "label": "150 of 1,200 h used · 13%",
                               "words": "150 of 1,200 h used · 13%, projected to end at 1,330 h"}}
-    assert got[1]["projected"] == "1,050" and got[1]["over_under"] == "+150 h"
+    # Tenths, like Actual hours and Projected additional hours beside it (Hanz, 2026-12-14).
+    assert got[1]["projected"] == "1,050.4" and got[1]["over_under"] == "+150 h"
     assert got[1]["over"] is False
     assert got[2]["budgeted"] == "180" and got[2]["note"] == "Matched by name"
     assert "change" not in got[2], "the list offers no Change: the job's detail does"
@@ -1253,8 +1255,8 @@ def test_the_page_and_the_server_name_the_same_budget_states():
 def test_the_page_shows_the_budget_pair_and_draws_both_bars_through_the_cssom():
     html, js = _page(), _pva_js()
     head = html[html.index('<table class="pva">'):html.index("</thead>")]
-    assert head.index(">Actual hours<") < head.index(">Projected total hours<") \
-        < head.index(">Status<")
+    assert head.index(">Actual hours<") < head.index(">Projected additional hours<") \
+        < head.index(">Projected total hours<") < head.index(">Status<")
     assert "P.budgetCells(p)" in js
     # No bar under Actual hours (Hanz, 2026-12-05): the list's Actual cell is the number alone.
     assert "barHtml(P.hoursBar(p)" not in js
@@ -1940,3 +1942,49 @@ def test_the_download_is_a_get_and_keeps_refresh_now_the_pages_one_write():
     assert js.count("method:") == 4 and js.count('"POST"') == 2, "the download is not a write"
     assert js.count('"PUT"') == 1, "the download is not a write (the PUT is the hours a day)"
     assert js.count('"DELETE"') == 1, "the download is not a write"
+
+
+# ── Projected additional hours (Hanz, 2026-12-14) ─────────────────────────────
+def test_the_projected_additional_hours_cell_is_the_servers_figure_or_a_dash():
+    """Actual hours + Projected additional hours = Projected total hours. The figure is the
+    server's (raken.projected_additional_hours); the cell writes it like Actual hours (tenths,
+    thousands), 0 on a finished job, and a dash wherever Projected total hours show a dash: no
+    projection, Not linked, Raken not read."""
+    dash = "—"
+    got = run(PROJECTS + BUDGETED +
+              'const a = (o) => P.additionalCell(budgeted(o));'
+              'out([a({projected_additional_hours:1180}), a({projected_additional_hours:71.55}),'
+              ' a({projected_additional_hours:0}),'
+              ' a({projected_total_hours:null, projected_additional_hours:null}),'
+              ' a({projected_additional_hours:"12"}),'
+              ' P.additionalCell(pr({raken:{state:"not_linked", reason:"no_raken_project"}})),'
+              ' P.additionalCell(pr({raken:{state:"not_connected"}})),'
+              ' P.additionalCell(null)])')
+    assert got == ["1,180", "71.6", "0", dash, dash, dash, dash, dash]
+
+
+def test_the_three_hours_cells_add_up_as_shown():
+    """#945: all three at tenths, so the row reads Actual + Projected additional = Projected total
+    as printed. The additional hours are whole (every Workday ahead is Crew size x Hours a day, both
+    whole), so a tenths Actual plus them is the tenths total: 139.27 + 72 shows 139.3 + 72 =
+    211.3, and a half in the hundredths rounds the same way on both sides (82.15 + 8: 82.2 + 8 =
+    90.2; 1,136.25 + 160: 1,136.3 + 160 = 1,296.3)."""
+    got = run(PROJECTS + BUDGETED +
+              'const row = (a, x) => budgeted({actual_hours:a, projected_additional_hours:x,'
+              ' projected_total_hours: Math.round((a + x) * 100) / 100});'
+              'out([[139.27, 72], [82.15, 8], [1136.25, 160], [15.92, 160], [30.5, 0],'
+              ' [0.05, 24]].map(([a, x]) => { const p = row(a, x);'
+              ' return [P.rakenCells(p).hours, P.additionalCell(p), P.budgetCells(p).projected]; }))')
+    assert got[:3] == [["139.3", "72", "211.3"], ["82.2", "8", "90.2"],
+                       ["1,136.3", "160", "1,296.3"]]
+    for actual, more, total in got:
+        n = [float(v.replace(",", "")) for v in (actual, more, total)]
+        assert round(n[0] + n[1], 1) == n[2], (actual, more, total)
+
+
+def test_the_list_writes_the_projected_additional_hours_cell_between_actual_and_projected():
+    js = _pva_js()
+    i = js.index("function rowHtml(")
+    body = js[i:js.index("\n  }\n", i)]
+    assert body.index("esc(rc.hours)") < body.index("P.additionalCell(p)") \
+        < body.index("budgetHtml(p)")

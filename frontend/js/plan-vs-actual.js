@@ -30,7 +30,8 @@
 // Statuses are flags: On plan, or any of Behind and
 // Over budget (both when both), or Not linked alone. Projected total hours (#878) are worked out on
 // the server (Actual hours + the Workdays from today on the job's bars x Crew size x the hours a
-// day); the page only shows them.
+// day); the page only shows them. Projected additional hours (Hanz, 2026-12-14), the column between
+// Actual hours and Projected total hours, are the server's too: the hours still to come.
 //
 // THE HOURS A DAY (#878): an admin sees a small box under the list holding the server's number (8
 // until changed); Save PUTs it to /api/project-analytics/settings, which answers with the whole list
@@ -367,6 +368,7 @@
       + '<td class="num rk"><b>' + esc(rc.on_site) + "</b></td>"
       + '<td class="num"><b>' + esc(P.numLabel(p.planned_hours)) + "</b></td>"
       + '<td class="num rk"><b>' + esc(rc.hours) + "</b></td>"
+      + '<td class="num rk"><b>' + esc(P.additionalCell(p)) + "</b></td>"
       + '<td class="num rk">' + budgetHtml(p) + "</td>"
       + '<td class="status">' + flags + (why ? "<small>" + esc(why) + "</small>" : "") + "</td>"
       + '<td class="off">' + offHtml(p) + "</td>"

@@ -124,8 +124,10 @@ def test_the_list_headings_each_name_their_key():
     html = PAGE.read_text(encoding="utf-8")
     head = html[html.index('<table class="pva">'):html.index("</thead>")]
     ths = re.findall(r"<th\b[^>]*>(.*?)</th>", head, re.S)
-    assert len(ths) == 11, "How far off, right after Status, is the eleventh"
-    assert 'data-help="status"' in ths[9] and 'data-help="how_far_off"' in ths[10]
+    assert len(ths) == 12, "How far off, right after Status, is the twelfth"
+    assert 'data-help="actual_hours"' in ths[7] and 'data-help="projected_additional"' in ths[8]
+    assert 'data-help="projected_total"' in ths[9]
+    assert 'data-help="status"' in ths[10] and 'data-help="how_far_off"' in ths[11]
     for th in ths:
         assert re.search(r'<button type="button" class="tip" data-help="[a-z_]+">', th), th
     only = html[html.index('id="pva-only"'):]
@@ -261,6 +263,16 @@ EXPECTED = {
                  " match that is not sure is only a suggestion, with none until an admin"
                  " confirms it, and an admin's pick always wins.",
     },
+    # Hanz, 2026-12-14: the hours still to come, between Actual hours and Projected total hours,
+    # from the calendar alone (#945): each bar's own Crew size, never the people on site.
+    "projected_additional": {
+        "from": "Worked out by Project Analytics from the Treadwell Projects calendar: each"
+                " Workday from today to each bar's last day, times that bar's Crew size, times"
+                " 8 hours a day, plus the plan of any earlier Workday Raken has not read yet.",
+        "tells": "The hours still to come; Actual hours plus these make the Projected total"
+                 " hours. A finished job has 0 once Raken has read every day; a bar with no"
+                 " Crew size adds nothing.",
+    },
     "projected_total": {
         "from": "Worked out by Project Analytics: Actual hours so far, plus each Workday from"
                 " the day after Raken's last read to each bar's last day, times its Crew size,"
@@ -346,8 +358,8 @@ EXPECTED = {
         "from": "Worked out by Project Analytics: Actual hours so far, plus each Workday from"
                 " the day after Raken's last read to each bar's last day, times its Crew size,"
                 " times 8 hours a day.",
-        "tells": "How many hours the job is on track to take in all. A job whose bars have all"
-                 " ended is projected at its Actual hours.",
+        "tells": "How many hours the job is on track to take in all. A finished job is"
+                 " projected at its Actual hours once Raken has read every day.",
     },
     "only_actual": {
         "from": "From Raken time cards: every hour on that project since the date under the"
