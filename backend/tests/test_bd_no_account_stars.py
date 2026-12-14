@@ -255,7 +255,7 @@ def test_the_contacts_rows_and_the_contact_answer_carry_no_account_star(bd_seede
         assert items and all(not ({"starred", "starred_by"} & set(a)) for a in items), category
         assert all("account_owner" in a for a in items), "account delete still names the account's owner"
     body = avery.get("/api/bd/contacts/%d" % DANA).json()
-    assert body["account"] == {"id": PRAIRIE, "owner": {"id": AVERY, "name": "Avery Quill"}}
+    assert "account" not in body, "the contact answer's account key only carried the star"
 
 
 # ── merge and Undo ───────────────────────────────────────────────────────────────────────────────
@@ -333,14 +333,14 @@ def test_start_week_and_delete_still_follow_the_owner(bd_seeded, bd_as_user):
 
 # ── the words ────────────────────────────────────────────────────────────────────────────────────
 STAR_WORDS = re.compile(r"starred account|starred compan|account stars?\b|STARRED ACCOUNT|/accounts/\{id\}/star\b|"
-                        r"load_stars|STARRED_REASON|star_owners|star_holders", re.I)
+                        r"load_stars|STARRED_REASON|STAR_OVERRIDES|star_owners|star_holders|star the merge moved", re.I)
 
 
 @pytest.mark.parametrize("rel", ["docs/bd/api-contract.md", "backend/bd/weekly.py", "backend/bd/routers/week.py",
                                  "backend/bd/routers/accounts.py", "backend/bd/routers/account_merge.py",
                                  "frontend/bd/js/bd-admin.js", "frontend/bd/js/bd-core.js", "frontend/bd/js/bd-week.js",
                                  "frontend/bd/js/bd-contacts.js", "frontend/bd/js/bd-contact.js",
-                                 "frontend/bd/js/bd-shared.js"])
+                                 "frontend/bd/js/bd-shared.js", "backend/bd/priority.py"])
 def test_no_page_doc_or_docstring_describes_account_stars(rel):
     text = (ROOT / rel).read_text(encoding="utf-8")
     hits = [m.group(0) for m in STAR_WORDS.finditer(text)]

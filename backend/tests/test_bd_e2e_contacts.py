@@ -640,6 +640,11 @@ def test_the_whole_move_works_from_the_keyboard(page_as, expect):
     Enter and Enter make the move."""
     p, pg = page_as("/bd/contacts.html", EMERY)
     more = acct(pg, 14).locator("[data-more]")
+    first_stop = acct(pg, 14).evaluate("""el => {
+      var stop = el.querySelector('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])');
+      return stop && stop.className;
+    }""")
+    assert first_stop == "ct-acct-toggle", "the row's first stop is %r, not its company toggle" % first_stop
     acct(pg, 14).locator(".ct-acct-toggle").focus()
     expect(acct(pg, 14).locator(".ct-acct-toggle")).to_be_focused()
     pg.keyboard.press("Tab")

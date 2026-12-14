@@ -1144,11 +1144,10 @@ says `"confirmed": true`. The size limits are PATCH's.
 
 `{ "ok": true, "contact": Contact, "open_task": Task | null, "pending_recommendation":
 Recommendation | null, "missed_call": { "interaction_id", "occurred_at", "followup_sent": false } |
-null, "account": { "id", "owner" }, "find_email": FindEmail | null }`. `find_email`
+null, "find_email": FindEmail | null }`. `find_email`
 is Find email's state and what it found (see `GET /api/bd/contacts/{id}/find-email`), or `null` while its
-switch (`BD_FIND_EMAIL_ENABLED`) is off, when the contact page shows no Find button. `account` is the contact's company:
-its `id` and `owner`, the account's owner (UserRef or null, `contacts_service.account_owner`; the
-`starred` / `starred_by` keys went in #1010). `open_task` is this week's latest task for the contact, in any state, from anyone's list, with one more key, `owner_id`: the salesperson whose list it is on. The task routes (`/done`, `/snooze`, `/reopen`) let only that salesperson or a BD admin act on it, so the page shows its Done and "Not this week" to them only. `missed_call` is the
+switch (`BD_FIND_EMAIL_ENABLED`) is off, when the contact page shows no Find button. The `account` key
+(the company's id and owner, added in #873 to draw the company's star) went in #1010, as nothing reads it. `open_task` is this week's latest task for the contact, in any state, from anyone's list, with one more key, `owner_id`: the salesperson whose list it is on. The task routes (`/done`, `/snooze`, `/reopen`) let only that salesperson or a BD admin act on it, so the page shows its Done and "Not this week" to them only. `missed_call` is the
 latest voicemail or no-answer call when nobody has talked live since, it is at most 14 Central days
 old and nobody has sent a follow-up for it.
 
@@ -1594,8 +1593,10 @@ exist."`; 409 `"This merge is already undone."` (a second press, and so too once
 again after an undo); 409 `"Something changed since this merge, so it can't be undone."` (a person it
 moved is no longer at the survivor, because they moved company or the survivor was merged on with them;
 the survivor was renamed after the merge renamed it; or the account's mark is no longer this merge's).
-A star the merge moved goes back to `{id}` when the survivor still has that very star; when it was
-taken off since, `{id}` comes back without it.
+A Starred contact the merge carried (`"lead"`) goes back to `{id}` when the survivor still has them
+starred; when that star was taken off since, `{id}` comes back without it. A survivor's star on anyone
+Undo moves back comes off. The `"star"` key an older merge event holds (the account's own star, before
+#1010) is ignored: accounts have no star.
 
 #### `POST /api/bd/contacts/accounts/duplicates/keep` (assistant)
 

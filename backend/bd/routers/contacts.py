@@ -30,10 +30,11 @@ people by weekly.lead_first), and the Friday build gives the company's task to t
 puts no company on any list. Stored as companies.starred_contact_id (migration 014): one per company by
 the table's shape, so starring someone else there moves the star in the same update. The contact's
 owner or a BD admin stars and unstars; any other salesperson is 403 and the assistant and the manager
-403 at the door (can.star_account, now the person star's door alone). Starring the starred person again, or taking a star off someone without one, changes
-nothing and logs nothing. One event, "contact_starred" {"company_id", "moved_from": the contact id the
-star moved from, or null} / "contact_unstarred" {"company_id"}, by the caller, on the contact. The
-answer: {"ok", "contact": {id, name}, "company": CompanyRef, "starred", "moved_from": {id, name} or null}.
+403 at the door (can.star_account, now the person star's door alone). Starring the starred person
+again, or taking a star off someone without one, changes nothing and logs nothing. One event,
+"contact_starred" {"company_id", "moved_from": the contact id the star moved from, or null} /
+"contact_unstarred" {"company_id"}, by the caller, on the contact.
+The answer: {"ok", "contact": {id, name}, "company": CompanyRef, "starred", "moved_from": {id, name} or null}.
 """
 from __future__ import annotations
 
@@ -44,7 +45,7 @@ from fastapi import Body, Depends, Request
 from .. import (appsettings, auth, bizdate, company_facts, db, errors, find_email, interactions_service, paging,
                recordings, serialize, web, weekly)
 from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_DELETED_KIND, CONTACT_NOT_FOUND,
-                                DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, account_owner, as_int,
+                                DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, as_int,
                                 check_date, check_tags, check_text, company_spec_ok, create_contact,
                                 default_frequency, erase_contact, find_duplicates, lock_companies, resolve_company,
                                 tags, too_long, user_exists)
@@ -235,12 +236,6 @@ def _missed_call(conn, summary_row):
     return {"interaction_id": i["id"], "occurred_at": serialize.ts(i["occurred_at"]), "followup_sent": False}
 
 
-def _account(conn, company_id) -> dict:
-    """The contact's account: {"id", "owner" (the account's owner, contacts_service.account_owner, or
-    None)}. Accounts have no star since #1010."""
-    return {"id": company_id, "owner": account_owner(conn, company_id)}
-
-
 @router.get("/api/bd/contacts/{id}")
 def get_contact(id: str, user: dict = Depends(auth.current_user)):
     cid = paging.path_id(id, CONTACT_NOT_FOUND)
@@ -251,7 +246,7 @@ def get_contact(id: str, user: dict = Depends(auth.current_user)):
         # Find email (#998): its state and what it found, or null with its switch off (no button then).
         return {"ok": True, "contact": serialize.contact(row), "open_task": _open_task(conn, cid),
                 "pending_recommendation": _pending_recommendation(conn, cid),
-                "missed_call": _missed_call(conn, row), "account": _account(conn, row["company_id"]),
+                "missed_call": _missed_call(conn, row),
                 "find_email": find_email.state(conn, cid) if find_email.enabled() else None}
 
 

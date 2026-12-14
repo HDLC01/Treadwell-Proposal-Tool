@@ -126,8 +126,8 @@ from fastapi import Body, Depends, Path, Request
 from .. import appsettings, auth, bizdate, company_facts, db, errors, paging, recordings, serialize, web, weekly
 from ..bizdate import iso_date
 from ..contacts_service import (ALREADY_MERGED, COMPANY_DELETED_KIND, COMPANY_NOT_FOUND, FIX, account_owner,
-                                account_owners, default_frequency, delete_check, erase_company, lock_companies,
-                                merged_family, people_at, account_owner_refs, too_long)
+                                account_owner_refs, account_owners, default_frequency, delete_check,
+                                erase_company, lock_companies, merged_family, people_at, too_long)
 from ..priority import plural
 from ..events import log_event
 from ..normalize import normalize_company

@@ -1742,7 +1742,7 @@ def test_the_contact_page_has_no_account_star(env, page_as, expect, who):
     expect(pg.locator(".cd-sub .bd-star")).to_have_count(0)
     expect(pg.locator('[data-act="star"]')).to_have_count(0)
     expect(pg.locator("#cd-pstar")).to_have_count(0 if who == CASEY else 1)
-    assert contact(pg, 27)["account"] == {"id": 16, "owner": {"id": 1, "name": "Avery Quill"}}
+    assert "account" not in contact(pg, 27)       # the key only ever carried the account star (#1010)
 
 
 # ── Starred contacts (#861) ───────────────────────────────────────────────────────────────────────

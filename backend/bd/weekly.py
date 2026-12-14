@@ -645,7 +645,8 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
     that week, replaced earlier or not, are snoozed). The rollover runs first, then the week is
     picked by pick_weekly over the owner's company picks (rank_companies): at most 10 rows, up to 3
     due maintenance companies first (a task for each due person there), then the BD companies, one
-    person each, shared by settings.weekly (new_count / followup_count). A batch with no tasks is still created when nobody is left (tasks_created 0), as the mock does.
+    person each, shared by settings.weekly (new_count / followup_count). A batch with no tasks is
+    still created when nobody is left (tasks_created 0), as the mock does.
 
     Returns {"batch": BATCH_SELECT row (serialize.task_batch makes the TaskBatch), "picks": [Pick]
     (one per task, in task order), "tasks_created": int, "snoozed": int (tasks the rollover closed),

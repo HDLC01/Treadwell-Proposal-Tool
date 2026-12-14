@@ -66,7 +66,7 @@ from typing import Any
 
 from . import bizdate
 
-# Two exclusion reasons, named because weekly.STAR_OVERRIDES (#860) lets a star past exactly these.
+# Two exclusion reasons, named because bd-core.js mirrors these exact words.
 TRIED_RECENTLY = "tried in the last 3 days"
 NOT_DUE_YET = "maintenance, not due yet"
 
