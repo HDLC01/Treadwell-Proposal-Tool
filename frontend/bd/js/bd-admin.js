@@ -89,7 +89,7 @@
     "col-role": "What this person can do in the BD CRM. Salespeople get a weekly list; an assistant handles " +
       "unknown calls, imports and duplicates; a manager can view any salesperson's week.",
     "role": "Changes save right away. Taking someone off Salesperson stops their weekly list.",
-    "col-pace": "The day this person's yearly pace starts counting. Their goal for the year becomes their share of the " +
+    "col-pace": "The day this person's goal and Today's pace start from. Their goal for the year becomes their share of the " +
       "year from that day; every touch this year still counts. Empty means January 1. A date from an earlier " +
       "year counts as January 1 again, so every New Year starts the full year.",
     "pace-start": "Changes save right away. Clear it to count from January 1.",
