@@ -30,7 +30,7 @@ people by weekly.lead_first), and the Friday build gives the company's task to t
 puts no company on any list. Stored as companies.starred_contact_id (migration 014): one per company by
 the table's shape, so starring someone else there moves the star in the same update. The contact's
 owner or a BD admin stars and unstars; any other salesperson is 403 and the assistant and the manager
-403 at the door (the same door as a Starred account's, can.star_account). Starring the starred person again, or taking a star off someone without one, changes
+403 at the door (can.star_account, now the person star's door alone). Starring the starred person again, or taking a star off someone without one, changes
 nothing and logs nothing. One event, "contact_starred" {"company_id", "moved_from": the contact id the
 star moved from, or null} / "contact_unstarred" {"company_id"}, by the caller, on the contact. The
 answer: {"ok", "contact": {id, name}, "company": CompanyRef, "starred", "moved_from": {id, name} or null}.
@@ -47,7 +47,7 @@ from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_DELET
                                 DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, account_owner, as_int,
                                 check_date, check_tags, check_text, company_spec_ok, create_contact,
                                 default_frequency, erase_contact, find_duplicates, lock_companies, resolve_company,
-                                star_holders, tags, too_long, user_exists)
+                                tags, too_long, user_exists)
 from ..events import log_event
 from ..normalize import normalize_company
 from ..phone import digits as phone_digits
@@ -236,12 +236,9 @@ def _missed_call(conn, summary_row):
 
 
 def _account(conn, company_id) -> dict:
-    """The contact's account, for its star (#860): {"id", "starred", "owner" (the account's owner, whose
-    star it would be, or None), "starred_by" (whose star is on it, or None)}. The contact page shows the
-    star control to that owner, to the holder and to the admins (BD.mayStar)."""
-    held = star_holders(conn, [company_id]).get(company_id)
-    return {"id": company_id, "starred": held is not None, "owner": account_owner(conn, company_id),
-            "starred_by": held}
+    """The contact's account: {"id", "owner" (the account's owner, contacts_service.account_owner, or
+    None)}. Accounts have no star since #1010."""
+    return {"id": company_id, "owner": account_owner(conn, company_id)}
 
 
 @router.get("/api/bd/contacts/{id}")

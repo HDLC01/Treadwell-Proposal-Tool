@@ -109,8 +109,8 @@
     "weekly-on": "On: the list is made for every salesperson at the day and time below. Off: no list unless you make one below.",
     "run-day": "The day next week's list gets made. Friday, Saturday or Sunday.",
     "run-hour": "The hour the list gets made, in Central time.",
-    "new-count": "How the list is split between new companies (no live talk yet) and follow-ups. Starred companies " +
-      "and up to 3 due maintenance follow-ups go on first; the rest is split this way.",
+    "new-count": "How the list is split between new companies (no live talk yet) and follow-ups. Up to 3 due " +
+      "maintenance follow-ups go on first; the rest is split this way.",
     "fu-count": "Filled in for you: 10 minus the new number. Companies we have had a live talk with before.",
     "weekly-save": "Saves the four settings above. Nothing changes until you save.",
     "run-card": "Use this if the automatic list did not get made or is turned off.",

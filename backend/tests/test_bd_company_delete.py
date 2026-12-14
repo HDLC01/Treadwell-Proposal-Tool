@@ -462,13 +462,15 @@ def test_a_merged_away_account_is_409_and_unchanged(bd_seeded, bd_as_user, bd_db
 
 
 def test_its_kept_pairs_and_account_rows_go_and_other_accounts_keep_theirs(bd_seeded, bd_as_user, bd_db):
-    """Prairie Ridge LLC and Inc. are kept separate; the Cottonwood pair too. Avery stars Bluestem and Blair
-    moves the Inc. to maintenance and back. Deleting the Inc. takes its pair and its own move rows; the
-    Cottonwood pair and Bluestem's star row stay."""
+    """Prairie Ridge LLC and Inc. are kept separate; the Cottonwood pair too. Bluestem has an old
+    account_starred audit row (from before #1010) and Blair moves the Inc. to maintenance and back.
+    Deleting the Inc. takes its pair and its own move rows; the Cottonwood pair and Bluestem's star row
+    stay."""
     casey = bd_as_user(CASEY)
     assert casey.post("/api/bd/contacts/accounts/duplicates/keep", json={"accounts": [PRAIRIE, INC]}).status_code == 200
     assert casey.post("/api/bd/contacts/accounts/duplicates/keep", json={"accounts": [12, 13]}).status_code == 200
-    assert bd_as_user(AVERY).put("/api/bd/contacts/accounts/%d/star" % BLUESTEM).status_code == 200
+    bd_db.execute("insert into bd.events (kind, actor_id, data) values ('account_starred', %s,"
+                  " jsonb_build_object('company_id', %s::bigint, 'owner_id', %s::bigint))", (AVERY, BLUESTEM, AVERY))
     for to in ("maintenance", "bd"):
         r = bd_as_user(BLAIR).post("/api/bd/contacts/accounts/%d/move" % INC, json={"to": to})
         assert r.status_code == 200, r.text

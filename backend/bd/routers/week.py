@@ -33,16 +33,12 @@ row of the 10; a maintenance row on any other list is section "due", outside the
 2026-12-02 nothing puts one there (a company made a maintenance account mid-week waits for the next
 Friday batch); the section stays for the small pin-only lists such a move made before then.
 
-STARRED ACCOUNTS (#860). The Friday build puts the owner's Starred accounts at the top of the 10, one
-task each, with a BD kind ("new" / "followup") even at a maintenance account, so a starred row is done
-as any BD row is (a call, voicemail, meeting or hosted event there this week) and is no "Due now" row.
-Each row says `starred` and `starred_by` (the company is a Starred account NOW, and whose star it is,
-so a star taken off mid-week shows at once, and one added shows on its row though the list is not
-rebuilt), `account_owner` (whose star it would be: the account's owner, contacts_service.star_owners,
-who is not always the week's owner) and `category`, its tab (row_tab): the "Due now" group is
-maintenance, and so is a row the Friday build made for a starred maintenance account (the page draws
-it light green, and it lists the owner's maintenance people there); every other row is "bd", even when
-its first person moved to maintenance mid-week (#870: a mid-week move changes nothing on the week).
+EACH ROW'S ACCOUNT. Each row says `account_owner` (the account's owner, contacts_service.account_owner_refs,
+who is not always the week's owner: the page offers "Delete <account>..." by it) and `category`, its
+tab (row_tab): the "Due now" group is maintenance; every other row is "bd", even when its first person
+moved to maintenance mid-week (#870: a mid-week move changes nothing on the week). Accounts have no
+star since 2026-12-15 (#1010): a row an older build put first with the old star reason (a BD kind, even
+at a maintenance account) is an ordinary BD row, and the page draws it by its category alone.
 
 `done_count` / `total` are EVERY ROW of the LIVE Friday batch, maintenance included (the "did I do
 my 10?" headline: the latest Friday batch of the week; one a forced re-run replaced is still listed
@@ -67,7 +63,7 @@ from fastapi import Body, Depends, Path, Query
 from .. import appsettings, bizdate, company_facts, db, errors, paging, serialize, web, weekly
 from .. import pace as pacemod
 from ..auth import current_user, has_role, is_admin, require_role
-from ..contacts_service import star_holders, star_owners
+from ..contacts_service import account_owner_refs
 from ..events import log_event
 
 router = web.make_router()
@@ -151,15 +147,11 @@ def load_row_people(conn, owner_id, company_ids, contact_ids) -> list:
         (sorted(company_ids), owner_id, sorted(contact_ids))).fetchall()
 
 
-def row_tab(due: bool, first_reasons, first_person) -> str:
-    """The tab a row is on: "maintenance" for a "Due now" row (`due`) and for the row a Friday build made
-    for a starred maintenance account (#860: its first task's first reason is weekly.STARRED_REASON and
-    its first person, a contacts_summary row or None, is a maintenance contact); else "bd". Any other
-    row stays "bd" when its first person moved to maintenance mid-week (#870)."""
-    if due:
-        return "maintenance"
-    star = bool(first_reasons) and list(first_reasons)[0] == weekly.STARRED_REASON
-    return "maintenance" if star and first_person and first_person.get("category") == "maintenance" else "bd"
+def row_tab(due: bool) -> str:
+    """The tab a row is on: "maintenance" for a "Due now" row (`due`), else "bd", whatever its first
+    reason (#1010: an old star-reason row is a BD row) and even when its first person moved to
+    maintenance mid-week (#870)."""
+    return "maintenance" if due else "bd"
 
 
 def row_people(people, owner_id, company_id, tab, task_contact_ids) -> list:
@@ -188,16 +180,14 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
     company_ids = {key[1] for key in groups}
     facts = company_facts.load(conn, company_ids, with_connection=True)
     people = load_row_people(conn, owner_id, company_ids, {t["contact"]["id"] for t in tasks})
-    by_id = {p["id"]: p for p in people}
     flagged = company_facts.flagged(conn, [t["id"] for t in tasks])
-    held = star_holders(conn, company_ids)
-    star_owner = star_owners(conn, company_ids)
+    owner_of = account_owner_refs(conn, company_ids)
     out = []
     for (place, company_id), row in groups.items():
         task_of: dict = {}
         for t in row:
             task_of.setdefault(t["contact"]["id"], t["id"])
-        tab = row_tab(place == "due", row[0]["reasons"], by_id.get(row[0]["contact"]["id"]))
+        tab = row_tab(place == "due")
         persons = [serialize.week_row_person(p, task_of.get(p["id"]), any((p["id"], t["id"]) in flagged for t in row))
                    for p in row_people(people, owner_id, company_id, tab, [t["contact"]["id"] for t in row])]
         # The company's Starred contact leads the row (#861), now, whoever the task is for; anyone marked
@@ -207,8 +197,7 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
         out.append(serialize.week_row(_section(row, live, kinds), row,
                                       company_facts.row_status((t["status"] for t in row), due=place == "due"),
                                       row[0]["contact"]["company"], facts.get(company_id), persons,
-                                      starred_by=held.get(company_id), account_owner=star_owner.get(company_id),
-                                      category=tab))
+                                      account_owner=owner_of.get(company_id), category=tab))
     return out
 
 
@@ -473,8 +462,7 @@ def task_not_right_person(task_id: str = Path(alias="id"), body: Any = Body(None
                                   (task["contact_id"],)).fetchone()["company_id"]
         task_people = [t["contact_id"] for t in tasks]
         loaded = load_row_people(conn, task["owner_id"], [company_id], task_people)
-        tab = row_tab(task["kind"] == "maintenance", tasks[0]["reasons"],
-                      next((p for p in loaded if p["id"] == tasks[0]["contact_id"]), None))
+        tab = row_tab(task["kind"] == "maintenance")
         on_row = [p["id"] for p in row_people(loaded, task["owner_id"], company_id, tab, task_people)]
         who = _row_person(body, on_row, task)
         contact = conn.execute(

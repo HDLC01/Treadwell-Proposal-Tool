@@ -7,8 +7,6 @@ Maintenance tabs (#810).
     POST /api/bd/contacts/accounts/moves/{id}/undo       puts back exactly what that one move changed
     PUT  /api/bd/contacts/accounts/{id}/start-week       {"start_week": "YYYY-MM-DD" | null}: a Maintenance
                                                          account's Start week (#866), set or cleared
-    PUT  /api/bd/contacts/accounts/{id}/star             a Starred account (#860): star it
-    DELETE /api/bd/contacts/accounts/{id}/star           take the star off
     GET  /api/bd/contacts/accounts/{id}/people           everyone at the account: whom its delete takes (#904)
     DELETE /api/bd/contacts/accounts/{id}?people=N&check=C   delete the account and everyone at it for good (#904)
 
@@ -41,29 +39,15 @@ THE ACCOUNT ROW (Q19, Q33, Q34, Q41):
   * start_week     the account's Start week (#866): the Monday of the week its first maintenance
                    follow-up comes up, or null. Stored on the companies row; read only for its
                    maintenance people (the contacts_summary view, migration 011, holds the rule).
-  * starred        the account is a Starred account (#860): someone's star is on it (companies.starred_by,
-                   migration 012). The same on both tabs.
-  * starred_by     whose star it is (UserRef), or null (#860; a previous owner's when it changed hands).
-  * account_owner  whose star it is or would be (UserRef or null, contacts_service.star_owners): on the
-                   BD tab the row's `owner`; on the Maintenance tab the BD tab's owner when the account
-                   has BD people too. The page offers the star to this person, the holder and the admins.
+  * account_owner  the account's owner (UserRef or null, below): on the BD tab the row's `owner`; on the
+                   Maintenance tab the BD tab's owner when the account has BD people too.
 
-THE STAR (#860, GLOSSARY.md "Starred account"). A starred account is on its owner's This Week every
-week, at the top of the 10 (bd/weekly.py). The star belongs to THE ACCOUNT'S OWNER
-(contacts_service.account_owner: the owner the BD tab names, or the Maintenance tab's when nobody there
-is on the BD tab), whoever pressed it, and is stored as companies.starred_by (one owner, so at most one
-star an account). Who: that owner or a BD admin; any other salesperson is 403; the assistant and the
-manager are 403 at the door. Taking it off is also open to the salesperson whose star it still is (the
-account changed hands since). A merged-away account cannot be starred (409), nor one nobody owns (409:
-it has no list to be on), whoever asks; both are checked before who is asking. At
-most MAX_STARS per salesperson, counted over their stars on accounts not merged away: the sixth is 409
-with TOO_MANY_STARS, under a lock of that salesperson's users row, so two stars at once cannot both be
-the fifth. Starring a starred account, or taking a star off an account without one, changes nothing
-and logs nothing. Nothing on any list changes: a star counts from the next Friday list (Hanz,
-2026-12-02: a star added mid-week does not reshuffle this week's 10), and a star taken off leaves the
-week's row where it is. One event, "account_starred" / "account_unstarred", by the caller, no contact:
-{"company_id", "owner_id"}. The answer: {"ok", "company", "starred", "owner" (UserRef: whose star),
-"stars" (how many that salesperson has now)}.
+NO STARS (#1010, 2026-12-15). Accounts have no star: the old star routes are gone, and the
+companies.starred_by / starred_at columns (migration 012) stay in the table, read by nothing, until a
+cleanup drops them. Old "account_starred" / "account_unstarred" events stay as audit rows.
+
+THE ACCOUNT'S OWNER (contacts_service.account_owner): the owner the BD tab names, or the Maintenance
+tab's when nobody there is on the BD tab. The Start week and account delete go by it.
 
 THE START WEEK (#866, GLOSSARY.md). The account's owner (the salesperson the Maintenance tab names, as
 above) or a BD admin sets or clears it; any other salesperson is 403, every other role is 403 at the
@@ -112,7 +96,7 @@ it.
 
 DELETING AN ACCOUNT FOR GOOD (#904, GLOSSARY.md "Delete for good"). This Week's row menu, "Delete
 <account>...", one account at a time: the route takes one id and never a list, and nothing deletes in
-bulk. WHO: the account's owner (contacts_service.account_owner, as for its star) or a BD admin, by
+bulk. WHO: the account's owner (contacts_service.account_owner) or a BD admin, by
 auth.may_delete_company; any other salesperson is 403 (ONLY_YOUR_OWN_ACCOUNTS), the assistant and the
 manager are 403 at the door, and an account nobody owns is the admins'. Unknown, or deleted already:
 404. Merged into another: 409 (it holds nobody; its survivor is the one to delete). The page asks first,
@@ -143,7 +127,7 @@ from .. import appsettings, auth, bizdate, company_facts, db, errors, paging, re
 from ..bizdate import iso_date
 from ..contacts_service import (ALREADY_MERGED, COMPANY_DELETED_KIND, COMPANY_NOT_FOUND, FIX, account_owner,
                                 account_owners, default_frequency, delete_check, erase_company, lock_companies,
-                                merged_family, people_at, star_owners, too_long)
+                                merged_family, people_at, account_owner_refs, too_long)
 from ..priority import plural
 from ..events import log_event
 from ..normalize import normalize_company
@@ -172,12 +156,6 @@ START_WEEK_SET = "start_week_set"
 START_WEEK_FIX = "Use a date (YYYY-MM-DD), or null to clear it."
 NOT_MAINTENANCE = "Nobody at this company is a maintenance contact."   # no start week for a BD account
 NOT_YOUR_ACCOUNT = "Only the account's owner or a BD admin can set its start week."
-STAR_ROLES = ("salesperson",)                  # and admins; a salesperson only on the account they own
-MAX_STARS = 5                                  # Starred accounts a salesperson has at most (#860)
-TOO_MANY_STARS = "You can star up to 5 companies. Take a star off first."
-NOT_YOUR_STAR = "Only the account's owner or a BD admin can star it."
-NO_OWNER_TO_STAR = "Nobody owns anyone at this company yet, so it has no list to be on."
-STARRED, UNSTARRED = "account_starred", "account_unstarred"
 DELETE_ROLES = ("salesperson",)                # and admins; a salesperson only on the account they own (#904)
 ONLY_YOUR_OWN_ACCOUNTS = "You can delete only your own accounts."
 PEOPLE_CHANGED = "Someone was added to or taken off this account since you looked. Look again before you delete it."
@@ -199,19 +177,19 @@ def _accounts(conn, category: str, sort: str, limit: int, offset: int) -> tuple:
     total = conn.execute("select count(*) as n from (" + acc + ") a", params).fetchone()["n"]
     rows = conn.execute(
         "with acc as (" + acc + ")"
-        " select co.id, co.name, co.city, co.industry, co.start_week, co.starred_by, su.name as starred_by_name,"
+        " select co.id, co.name, co.city, co.industry, co.start_week,"
         " acc.people, live.last_live_at, conn.last_connection_at"
-        " from acc join companies co on co.id = acc.company_id left join users su on su.id = co.starred_by"
+        " from acc join companies co on co.id = acc.company_id"
         " left join lateral (" + company_facts.LIVE_AT_COMPANY + ") live on true"
         " left join lateral (" + company_facts.CONNECTION_AT_COMPANY + ") conn on true"
         " order by " + SORTS[sort] + " limit %(limit)s offset %(offset)s", params).fetchall()
     ids = [r["id"] for r in rows]
     owners = account_owners(conn, ids, category)
-    star_owner = star_owners(conn, ids)
+    owner_of = account_owner_refs(conn, ids)
     items = []
     for r in rows:
         owner, others, people = owners[r["id"]]
-        items.append(serialize.account(r, category, owner, others, people, star_owner[r["id"]]))
+        items.append(serialize.account(r, category, owner, others, people, owner_of[r["id"]]))
     return int(total), items
 
 
@@ -401,59 +379,6 @@ def set_start_week(company_id: str = Path(alias="id"), body: Any = Body(None),
                   data={"company_id": cid, "from": iso_date(before), "to": iso_date(week), "tasks_off": off})
     return {"ok": True, "company": serialize.company_ref(company["id"], company["name"]),
             "start_week": iso_date(week), "calls_off": len(off)}
-
-
-# ── the star (#860) ──────────────────────────────────────────────────────────────────────────
-def _star_count(conn, user_id) -> int:
-    return conn.execute("select count(*) as n from companies where starred_by = %s and merged_into is null",
-                        (user_id,)).fetchone()["n"]
-
-
-def _star_answer(company, starred: bool, owner, conn) -> dict:
-    return {"ok": True, "company": serialize.company_ref(company["id"], company["name"]), "starred": starred,
-            "owner": owner, "stars": _star_count(conn, owner["id"]) if owner else 0}
-
-
-@router.put("/api/bd/contacts/accounts/{id}/star")
-def star_account(company_id: str = Path(alias="id"), me: dict = Depends(auth.require_role(*STAR_ROLES))):
-    cid = paging.path_id(company_id, COMPANY_NOT_FOUND)
-    with db.connect() as conn:
-        company = _lock_company(conn, cid)
-        owner = account_owner(conn, cid)
-        if company["merged_into"] is not None:
-            raise errors.conflict(ALREADY_MERGED)
-        if owner is None:
-            raise errors.conflict(NO_OWNER_TO_STAR)
-        if not auth.is_admin(me) and owner["id"] != me["id"]:
-            raise errors.forbidden(NOT_YOUR_STAR)
-        # The owner's row, locked: two stars of one salesperson take turns, so both cannot be the fifth.
-        conn.execute("select id from users where id = %s for update", (owner["id"],))
-        if company["starred_by"] == owner["id"]:
-            return _star_answer(company, True, owner, conn)
-        if _star_count(conn, owner["id"]) >= MAX_STARS:
-            raise errors.conflict(TOO_MANY_STARS)
-        conn.execute("update companies set starred_by = %s, starred_at = bd_now() where id = %s", (owner["id"], cid))
-        log_event(conn, STARRED, actor=me, data={"company_id": cid, "owner_id": owner["id"]})
-        return _star_answer(company, True, owner, conn)
-
-
-@router.delete("/api/bd/contacts/accounts/{id}/star")
-def unstar_account(company_id: str = Path(alias="id"), me: dict = Depends(auth.require_role(*STAR_ROLES))):
-    cid = paging.path_id(company_id, COMPANY_NOT_FOUND)
-    with db.connect() as conn:
-        company = _lock_company(conn, cid)
-        owner = account_owner(conn, cid)
-        held = company["starred_by"]
-        mine = owner is not None and owner["id"] == me["id"]
-        if not auth.is_admin(me) and not mine and held != me["id"]:
-            raise errors.forbidden(NOT_YOUR_STAR)
-        whose = owner
-        if held is not None:
-            row = conn.execute("select id, name from users where id = %s", (held,)).fetchone()
-            whose = serialize.user_ref(row["id"], row["name"])
-            conn.execute("update companies set starred_by = null, starred_at = null where id = %s", (cid,))
-            log_event(conn, UNSTARRED, actor=me, data={"company_id": cid, "owner_id": held})
-        return _star_answer(company, False, whose, conn)
 
 
 def _ids(value) -> list:

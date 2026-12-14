@@ -31,10 +31,8 @@
  *              (maintenance: + 120 days)
  *   score      the priority table; attempted in the last 3 days or already in a batch = skipped.
  *              A promised or next-step date on or before the last live talk is already met.
- *   weekly     at most 10 rows (#859): the Starred accounts first (#860: a person at a starred
- *              company, whatever the score, the 3-day rest or the due clock; a BD kind, never
- *              "maintenance", so a starred maintenance account takes no maintenance slot), then up to
- *              MAX_MAINTENANCE (3) due maintenance contacts, then BD for the room left, split
+ *   weekly     at most 10 rows (#859): up to MAX_MAINTENANCE (3) due maintenance contacts first,
+ *              then BD for the room left, split
  *              between new (never had a live talk) and follow-ups as the settings' 5 : 5 says (bdSplit:
  *              new takes the odd slot), short side filled from the other. An unconfirmed contact
  *              keeps its kind; it only gets +8 and a "Not confirmed" chip.
@@ -57,9 +55,8 @@
   var MAINTENANCE_TOUCH_DAYS = 120;
   var MAINTENANCE_TOUCHES = 3;
   var MAX_MAINTENANCE = 3;           // due maintenance rows a week holds at most (#859); weekly.MAX_MAINTENANCE
-  var STARRED_REASON = "Starred account";   // a starred pick's first reason (#860); weekly.STARRED_REASON
-  // Two of scoreContact's exclusion reasons, named because a star overrides exactly these (#860: the
-  // 3-day rest and the due clock; rankContacts); priority.TRIED_RECENTLY / NOT_DUE_YET.
+  // Two of scoreContact's exclusion reasons (the 3-day rest and the due clock);
+  // priority.TRIED_RECENTLY / NOT_DUE_YET.
   var TRIED_RECENTLY = "tried in the last 3 days";
   var NOT_DUE_YET = "maintenance, not due yet";
   var DEFAULT_FREQUENCY_BD = 4;
@@ -602,14 +599,11 @@
     return isoOfDay(n - ((((n + 3) % 7) + 7) % 7));       // 1970-01-01 was a Thursday
   }
 
-  /** Starred picks first (#860: score, the week's tie key, the lower id), then due maintenance
-   *  contacts (most overdue first: never followed up before anyone followed up, whatever the Start
-   *  week, #857/#866; then the earliest follow-up date, no date before any date; then the lower id),
-   *  then everyone else by score, best first (ties: the week's tie key, then the lower id). The three
-   *  tiers never mix. */
+  /** Due maintenance contacts first (most overdue first: never followed up before anyone followed up,
+   *  whatever the Start week, #857/#866; then the earliest follow-up date, no date before any date;
+   *  then the lower id), then everyone else by score, best first (ties: the week's tie key, then the
+   *  lower id). The two tiers never mix. */
   function rankOrder(a, b) {
-    if (a.starred !== b.starred) return a.starred ? -1 : 1;
-    if (a.starred) return b.score - a.score || a.tie - b.tie || a.contact.id - b.contact.id;
     var am = a.kind === "maintenance", bm = b.kind === "maintenance";
     if (am !== bm) return am ? -1 : 1;
     if (am) {
@@ -622,36 +616,23 @@
     return b.score - a.score || a.tie - b.tie || a.contact.id - b.contact.id;
   }
 
-  /** Every contact that may be suggested, scored, in list order: the people at the `starredIds`
-   *  companies first (#860: whatever their score, 3-day rest or due clock; "new" or "followup", never
-   *  "maintenance"; "Starred account" first in their reasons; still never someone already on the
-   *  list), then due maintenance, then BD by score, equal scores in the random order of `weekStart`
-   *  and `ownerId` (no weekStart: todayISO's week; no owner: ""). A maintenance contact that is not
-   *  due and not starred is not suggested at all. A due one's reasons start with why it is due; its
-   *  score is the normal priority score. */
-  function rankContacts(contacts, interactions, excludeIds, todayISO, bdCadence, weekStart, ownerId, starredIds) {
+  /** Every contact that may be suggested, scored, in list order: due maintenance first, then BD by
+   *  score, equal scores in the random order of `weekStart` and `ownerId` (no weekStart: todayISO's
+   *  week; no owner: ""). A maintenance contact that is not due is not suggested at all. A due one's
+   *  reasons start with why it is due; its score is the normal priority score. */
+  function rankContacts(contacts, interactions, excludeIds, todayISO, bdCadence, weekStart, ownerId) {
     var week = weekStart == null ? mondayOf(todayISO) : weekStart;
     var skip = {};
     (excludeIds || []).forEach(function (id) { skip[id] = true; });
-    var stars = {};
-    (starredIds || []).forEach(function (id) { stars[id] = true; });
     var out = [];
     (contacts || []).forEach(function (raw) {
       var c = interactions ? deriveContact(raw, interactions, todayISO, bdCadence, week) : raw;
       var s = scoreContact(c, { has_open_task: !!skip[c.id] }, todayISO);
-      var star = c.company_id != null && !!stars[c.company_id];
-      // weekly.STAR_OVERRIDES: a star overrides the 3-day rest and the due clock, nothing else.
-      if (s.excluded && !(star && (s.exclude_reason === TRIED_RECENTLY || s.exclude_reason === NOT_DUE_YET))) return;
-      var kind, reasons;
-      if (star) {
-        kind = c.last_live_at ? "followup" : "new";
-        reasons = [STARRED_REASON].concat(s.reasons);
-      } else {
-        kind = taskKind(c);
-        reasons = kind === "maintenance" ? [maintenanceDueReason(c, todayISO)].concat(s.reasons) : s.reasons;
-      }
+      if (s.excluded) return;
+      var kind = taskKind(c);
+      var reasons = kind === "maintenance" ? [maintenanceDueReason(c, todayISO)].concat(s.reasons) : s.reasons;
       out.push({ contact: c, kind: kind, score: s.score, reasons: reasons, reason: reasonText(reasons),
-        starred: star, tie: tieKey(week, ownerId, c) });
+        tie: tieKey(week, ownerId, c) });
     });
     out.sort(rankOrder);
     out.forEach(function (r) { delete r.tie; });
@@ -668,25 +649,23 @@
     return [n, room - n];
   }
 
-  /** The Friday batch: THE WEEK, at most nNew + nFollow rows (10). First every starred pick (#860,
-   *  best first, up to the cap). Then the first MAX_MAINTENANCE due maintenance contacts (most overdue first; the
+  /** The Friday batch: THE WEEK, at most nNew + nFollow rows (10). First the first MAX_MAINTENANCE due
+   *  maintenance contacts (most overdue first; the
    *  rest wait for a later week, still first in the same order), then BD for the room left, shared
    *  by bdSplit, best first. When one BD side is short the other fills the gap, so the week reaches
    *  its 10 whenever enough people are left. `openTaskContactIds` (ids already in a batch this
    *  week) and anyone tried in the last 3 days are left out. `interactions` may be null to trust
    *  the contacts' derived fields. The picks keep the ranking's order (rankContacts: best first,
    *  equal scores by the tie key of weekStart and ownerId): the first takeNew "new" and the first
-   *  takeFollow "followup" of it that are not stars. `starredIds`: the owner's starred company ids.
-   *  Returns [{contact_id, contact, kind, score, reason, reasons, starred}]. */
-  function pickWeekly(contacts, interactions, openTaskContactIds, todayISO, nNew, nFollow, bdCadence, weekStart, ownerId, starredIds) {
+   *  takeFollow "followup" of it.
+   *  Returns [{contact_id, contact, kind, score, reason, reasons}]. */
+  function pickWeekly(contacts, interactions, openTaskContactIds, todayISO, nNew, nFollow, bdCadence, weekStart, ownerId) {
     var wantNew = nNew == null ? 5 : nNew;
     var wantFollow = nFollow == null ? 5 : nFollow;
     var cap = Math.max(wantNew + wantFollow, 0);
-    var ranked = rankContacts(contacts, interactions, openTaskContactIds, todayISO, bdCadence, weekStart, ownerId, starredIds);
-    var stars = ranked.filter(function (r) { return r.starred; }).slice(0, cap);
-    var rest = ranked.filter(function (r) { return !r.starred; });
-    var pinned = rest.filter(function (r) { return r.kind === "maintenance"; }).slice(0, Math.min(MAX_MAINTENANCE, cap - stars.length));
-    var split = bdSplit(cap - stars.length - pinned.length, wantNew, wantFollow);
+    var rest = rankContacts(contacts, interactions, openTaskContactIds, todayISO, bdCadence, weekStart, ownerId);
+    var pinned = rest.filter(function (r) { return r.kind === "maintenance"; }).slice(0, Math.min(MAX_MAINTENANCE, cap));
+    var split = bdSplit(cap - pinned.length, wantNew, wantFollow);
     wantNew = split[0];
     wantFollow = split[1];
     var news = rest.filter(function (r) { return r.kind === "new"; });
@@ -702,15 +681,15 @@
       if (r.kind === "followup" && leftFollow > 0) { leftFollow--; return true; }
       return false;
     });
-    return stars.concat(pinned, picked).map(toTask);
+    return pinned.concat(picked).map(toTask);
   }
 
   /** "Give Me 10 More": the next n BD picks of the same ranking (the same week's tie order). It never
    *  adds a maintenance follow-up (#859): those come only through the week's build, at most
-   *  MAX_MAINTENANCE a week; nor a starred pick (#860): stars come only through the week's build. */
-  function pickNext(contacts, interactions, excludeIds, todayISO, n, bdCadence, weekStart, ownerId, starredIds) {
-    return rankContacts(contacts, interactions, excludeIds, todayISO, bdCadence, weekStart, ownerId, starredIds)
-      .filter(function (r) { return r.kind !== "maintenance" && !r.starred; })
+   *  MAX_MAINTENANCE a week. */
+  function pickNext(contacts, interactions, excludeIds, todayISO, n, bdCadence, weekStart, ownerId) {
+    return rankContacts(contacts, interactions, excludeIds, todayISO, bdCadence, weekStart, ownerId)
+      .filter(function (r) { return r.kind !== "maintenance"; })
       .slice(0, n == null ? 10 : n).map(toTask);
   }
 
@@ -732,7 +711,7 @@
 
   function toTask(r) {
     return { contact_id: r.contact.id, contact: r.contact, kind: r.kind, score: r.score,
-      reason: r.reason, reasons: r.reasons, starred: !!r.starred };
+      reason: r.reason, reasons: r.reasons };
   }
 
   window.BDCore = {
@@ -740,7 +719,6 @@
     MAINTENANCE_TOUCH_DAYS: MAINTENANCE_TOUCH_DAYS,
     MAINTENANCE_TOUCHES: MAINTENANCE_TOUCHES,
     MAX_MAINTENANCE: MAX_MAINTENANCE,
-    STARRED_REASON: STARRED_REASON,
     ATTEMPT_COOLDOWN_DAYS: ATTEMPT_COOLDOWN_DAYS,
     dayNum: dayNum,
     addDays: addDays,
