@@ -1,7 +1,7 @@
 """Plan vs Actual snapshots (#784): one row per listed row (a Project) per Central day, after a
 good run. A job with a Punch is never listed (plan_vs_actual), so it is never snapshotted.
 
-After every GOOD refresh (the 8:00 AM daily run or "Refresh now": the calendar read without an
+After every GOOD refresh (the 7:30 AM daily run or "Refresh now": the calendar read without an
 error or a stale copy, and Raken read and kept), plan_vs_actual hands its listed rows to write(),
 which keeps each row's figures in the `pva_snapshots` table of the data store, so
 trends can be shown later (showing them is not part of #784). The words are GLOSSARY.md's.
