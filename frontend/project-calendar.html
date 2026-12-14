@@ -85,7 +85,7 @@
     .msg b { display:block; color:var(--ink); font:400 18px var(--display); margin-bottom:6px; }
     .note { color:var(--ink-v); font-size:12.5px; margin:0 0 10px; }
 
-    /* ── the two tabs: Plan vs Actual (the default) and Schedule ── */
+    /* ── the three tabs: Plan vs Actual (the default), Schedule and Foremen ── */
     .tabs { display:inline-flex; background:var(--surf-low); border:1px solid var(--line);
       border-radius:12px; padding:3px; gap:3px; margin:0 0 14px; }
     .tab { border:0; background:none; min-height:36px; padding:7px 16px; border-radius:9px;
@@ -239,6 +239,26 @@
     .sum .pd-two b { font-size:20px; }
     .pva-only { margin-top:22px; }
     .pva-h2 { font:400 18px/1.2 var(--display); margin:0 0 4px; }
+    /* ── Foremen (#952): one <tbody> per Foreman, its row on a light wash, its jobs under it ── */
+    .fm-hint { color:var(--ink-v); font-size:13.5px; margin:0 0 12px; max-width:880px; }
+    .pva.fm { min-width:760px; }
+    .pva.fm .fm-row th, .pva.fm .fm-row td { background:var(--surf-low); padding-top:12px;
+      border-bottom:1px solid var(--line); }
+    .pva.fm .fm-row th { text-align:left; font:600 14px system-ui; color:var(--ink);
+      text-transform:none; letter-spacing:0; white-space:normal; vertical-align:top; }
+    .pva.fm .fm-row th small { display:block; font:500 12px system-ui; color:var(--ink-v);
+      margin-top:2px; }
+    .pva.fm .fm-row td.num b { font:600 14px system-ui; color:var(--ink); }
+    .pva.fm td.fm-job { padding-left:28px; }
+    .pva.fm tbody tr:last-child td { border-bottom:1px solid var(--line); }
+    .pva.fm tbody:last-child tr:last-child td { border-bottom:0; }
+    .fm-empty { margin:0; padding:16px 18px; }
+    .fm-out { margin-top:22px; }
+    .fm-out-list { list-style:none; margin:6px 0 0; padding:0; display:flex; flex-wrap:wrap;
+      gap:8px 10px; }
+    .fm-out-list li { background:var(--card); border:1px solid var(--line); border-radius:10px;
+      padding:6px 12px; font-size:13px; color:var(--ink-v); }
+    .fm-out-list li b { color:var(--ink); font-weight:600; font-variant-numeric:tabular-nums; }
     .pva-only .pva { min-width:560px; }
     .chip.warn { background:#fdf5e8; color:var(--warn); }
     .pva-foot { color:var(--ink-mut); font-size:12px; margin:10px 2px 0; }
@@ -538,6 +558,8 @@
               aria-selected="true">Plan vs Actual</button>
       <button type="button" class="tab" role="tab" id="tab-schedule" aria-controls="panel-schedule"
               aria-selected="false" tabindex="-1">Schedule</button>
+      <button type="button" class="tab" role="tab" id="tab-foremen" aria-controls="panel-foremen"
+              aria-selected="false" tabindex="-1">Foremen</button>
     </div>
 
     <!-- Plan vs Actual: the server builds every row (GET /api/project-analytics); the page lays
@@ -765,6 +787,54 @@
       </section>
     </div>
     </section>
+
+    <!-- Foremen (#952, spec #946): who brought finished jobs in under budget. The server sends this
+         year's finished, under-budget jobs, each credited to one Foreman, and the jobs left out
+         (GET /api/project-analytics, "foremen"); js/foremen.js keeps the period picked, adds up
+         each Foreman's jobs and sorts. Picking a period never asks the server again. -->
+    <section id="panel-foremen" role="tabpanel" aria-labelledby="tab-foremen" hidden>
+      <p class="fm-hint">Finished jobs that came in under budget, by the Foreman who ran them. A job
+        counts once today is after its Deadline and its Actual hours are below its Budget. Jobs
+        still running, on budget or over budget are not shown or counted.</p>
+      <div class="pva-bar">
+        <span class="pva-f"><label for="fm-period">Period</label>
+          <select id="fm-period" class="tw-select">
+            <option value="month">This month</option>
+            <option value="quarter">This quarter</option>
+            <option value="year" selected>This year</option>
+          </select></span>
+        <span id="fm-count" class="pva-count" aria-live="polite"></span>
+        <span class="grow"></span>
+        <span id="fm-asof" class="pva-asof"></span>
+      </div>
+      <p id="fm-alert" class="alert" role="status" hidden></p>
+      <div id="fm-state" class="msg">Loading the Foremen figures…</div>
+      <div id="fm-main" hidden>
+        <div class="pva-card">
+          <div class="pva-scroll">
+            <!-- One <tbody> per Foreman: its row first, its jobs under it (js/foremen.js). -->
+            <table id="fm-table" class="pva fm">
+              <thead>
+                <tr>
+                  <th scope="col"><button type="button" class="tip" data-help="fm_foreman">Foreman and job</button></th>
+                  <th scope="col"><button type="button" class="tip" data-help="fm_deadline">Deadline</button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="fm_budget">Budget</button></th>
+                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="fm_actual">Actual hours</button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="fm_under">Hours under</button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="fm_percent">% under</button></th>
+                </tr>
+              </thead>
+            </table>
+          </div>
+          <p id="fm-empty" class="note fm-empty" hidden></p>
+        </div>
+        <section class="fm-out" aria-labelledby="fm-out-title">
+          <h2 id="fm-out-title" class="pva-h2"><button type="button" class="tip" data-help="fm_left_out">Left out</button></h2>
+          <ul id="fm-out-list" class="fm-out-list"></ul>
+          <p id="fm-out-empty" class="note" hidden></p>
+        </section>
+      </div>
+    </section>
   </div>
 
   <!-- The details panel. <dialog> gives focus trapping, Esc and the backdrop for free.
@@ -800,6 +870,8 @@
   <script src="/js/calendar-core.js"></script>
   <script src="/js/project-calendar-core.js"></script>
   <script src="/js/project-calendar.js"></script>
+  <!-- Before plan-vs-actual.js, which hands it each response it takes (window.TWForemen). -->
+  <script src="/js/foremen.js"></script>
   <script src="/js/plan-vs-actual.js"></script>
   <script src="/js/raken-connect.js"></script>
 </body>

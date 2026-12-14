@@ -1,9 +1,10 @@
-// Project Analytics: the two tabs, and the Plan vs Actual list (#780).
+// Project Analytics: the three tabs, and the Plan vs Actual list (#780).
 // Externalized (no inline scripts; CSP). Do not add inline handlers.
 //
-// THE TABS. [Plan vs Actual] [Schedule]. Plan vs Actual is the default; the address "#schedule"
-// opens the Schedule, which is the calendar drawn by js/project-calendar.js, unchanged except that
-// its old 60-day side list of Deadlines is gone.
+// THE TABS. [Plan vs Actual] [Schedule] [Foremen]. Plan vs Actual is the default; the address
+// "#schedule" opens the Schedule, which is the calendar drawn by js/project-calendar.js, unchanged
+// except that its old 60-day side list of Deadlines is gone, and "#foremen" the Foremen tab (#952,
+// js/foremen.js), which this script hands every response it takes (window.TWForemen).
 //
 // WHAT THE SERVER HAS ALREADY DONE (GET /api/project-analytics, backend/plan_vs_actual.py). It
 // reads a year of the Treadwell Projects calendar, groups it into Projects (Punches with their
@@ -147,7 +148,7 @@
       btn.tabIndex = on ? 0 : -1;
       $("panel-" + t.id).hidden = !on;
     });
-    const want = id === "schedule" ? "#schedule" : "";
+    const want = id === "pva" ? "" : "#" + id;
     if (location.hash !== want) {
       try { history.replaceState(null, "", location.pathname + location.search + want); } catch {}
     }
@@ -587,6 +588,9 @@
   }
 
   function paint() {
+    // The Foremen tab (js/foremen.js, #952) shows from the same response: handed over on every
+    // paint, it repaints only when the response or its error has changed.
+    if (window.TWForemen) window.TWForemen.take(DATA, LOAD_ERR);
     paintButton();
     paintHours();
     const sig = JSON.stringify([VIEW, LOAD_ERR, DATA, DETAIL, PICK, EST_MSG, SAVING]);
