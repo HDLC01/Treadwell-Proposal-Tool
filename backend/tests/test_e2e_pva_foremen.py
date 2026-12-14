@@ -465,6 +465,58 @@ def test_a_refused_save_shows_the_servers_sentence_and_the_job_stays(open_tab):
     assert p.errors == []
 
 
+def test_the_last_word_under_the_list_goes_when_the_list_closes_or_the_period_changes(open_tab):
+    """#953 review: a refused save's sentence (or "Saved.") never lingers under the left-out counts
+    once the admin has moved on."""
+    p, fake = open_tab(email=ADMIN)
+    pg = p.page
+    fake.refuse = "The estimate could not be saved just now. Try again in a minute."
+    confirm = '#fm-nb-list [data-fm-act="confirm"][data-fm-key="job:26.903"]'
+    open_no_budget(pg)
+    pg.click(confirm)
+    pg.wait_for_selector("#fm-nb-msg:not([hidden])")
+    assert pg.inner_text("#fm-nb-msg") == fake.refuse
+    pick(pg, "quarter")
+    assert pg.is_hidden("#fm-nb-msg"), "a new period"
+    pg.click(confirm)                                    # still on the list for This quarter
+    pg.wait_for_selector("#fm-nb-msg:not([hidden])")
+    pg.click(NO_BUDGET)
+    assert pg.is_hidden("#fm-nb") and pg.is_hidden("#fm-nb-msg"), "the list closed"
+    assert p.errors == []
+
+
+def test_saved_goes_at_the_next_read_of_the_figures_and_the_job_stays_off_the_list(open_tab):
+    p, fake = open_tab(email=ADMIN)
+    pg = p.page
+    open_no_budget(pg)
+    pg.click('#fm-nb-list [data-fm-act="confirm"][data-fm-key="job:26.903"]')
+    pg.wait_for_function("() => document.getElementById('fm-nb-msg').textContent"
+                         ".indexOf('Saved.') === 0")
+    asked = fake.asked
+    # The page reads the figures again (its five-minute poll, or coming back to the tab).
+    pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    pg.wait_for_selector("#fm-nb-msg", state="hidden")
+    assert fake.asked > asked
+    assert [r[0] for r in no_budget_jobs(pg)] == ["26.904 Left Job 904"]
+    assert p.errors == []
+
+
+def test_a_list_the_period_left_empty_is_closed_when_its_jobs_come_back(open_tab):
+    """#953 review: the list is opened only by pressing its count, never by a period change."""
+    data = foremen_data(left_out=[left("26.904", "2026-04-01", "no_budget", budget=NO_ESTIMATE,
+                                       work_type="Polish")])
+    p, _fake = open_tab(data=data)
+    pg = p.page
+    open_no_budget(pg)                                   # This year: 26.904, Deadline in April
+    pick(pg, "month")                                    # November has no job with no Budget
+    assert pg.locator(NO_BUDGET).count() == 0 and pg.is_hidden("#fm-nb")
+    pick(pg, "year")
+    pg.wait_for_selector(NO_BUDGET)
+    assert pg.get_attribute(NO_BUDGET, "aria-expanded") == "false"
+    assert pg.is_hidden("#fm-nb")
+    assert p.errors == []
+
+
 def test_at_phone_width_the_open_list_and_picker_never_scroll_the_page_sideways(open_tab):
     p, _fake = open_tab(viewport=PHONE, email=ADMIN)
     pg = p.page

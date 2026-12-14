@@ -42,7 +42,10 @@
   let PERIOD = P.FOREMEN_PERIOD;       // This year
   let LAST_SIG = "";                   // anti-blink: skip identical repaints
   let NB_OPEN = false;                 // the no-Budget list is open
-  let NB_MSG = "";                     // its last word: saving, saved, or why not
+  // Its last word: saving, saved, or why not. Kept until the list closes, the period changes or
+  // the next read of the figures that is not the save's own answer (OWN) arrives.
+  let NB_MSG = "";
+  let OWN = null;
   let SAVING = false;
   // The estimate picker while it is open for a job on the list: {job, key, name, work_type, title,
   // q, list, msg}. `key` is the budget's link key, the one Plan vs Actual's confirm takes.
@@ -140,6 +143,8 @@
   /** The no-Budget list (open or not), the picker and the last word, for the period picked. */
   function paintNoBudget(v) {
     const rows = DATA ? P.foremenNoBudget(DATA, PERIOD, isAdmin()) : [];
+    // A period with no such job closes the list: only pressing the count opens it again.
+    if (v && !rows.length) NB_OPEN = false;
     if (PICK && !rows.some((r) => r.key === PICK.job)) PICK = null;
     const open = NB_OPEN && !!rows.length && !!v;
     $("fm-nb").hidden = !open;
@@ -314,6 +319,7 @@
         PICK = null;
         NB_MSG = done;
         SAVING = false;
+        OWN = body;
         handOver(body);
       } else {
         NB_MSG = body && typeof body.detail === "string" ? body.detail
@@ -348,7 +354,7 @@
     const opener = e.target.closest("[data-fm-open]");
     if (opener) {
       NB_OPEN = !NB_OPEN;
-      if (!NB_OPEN) { clearTimeout(PICK_RETRY); PICK = null; }
+      if (!NB_OPEN) { clearTimeout(PICK_RETRY); PICK = null; NB_MSG = ""; }
       paint();
       const again = $("fm-out-list").querySelector("[data-fm-open]");
       if (again) again.focus();
@@ -379,6 +385,7 @@
 
   $("fm-period").addEventListener("change", (e) => {
     PERIOD = String(e.target.value || P.FOREMEN_PERIOD);
+    if (!SAVING) NB_MSG = "";
     paint();
   });
 
@@ -387,6 +394,7 @@
   function take(data, err) {
     const why = typeof err === "string" ? err : "";
     if (data === DATA && why === LOAD_ERR) return;
+    if (data && typeof data === "object" && data !== DATA && data !== OWN && !SAVING) NB_MSG = "";
     if (data && typeof data === "object") DATA = data;
     LOAD_ERR = why;
     paint();
