@@ -360,7 +360,7 @@ def test_the_download_shows_the_projection_of_a_job_with_no_budgeted_hours(
     refresh(client)
     _, wb = download(client)
     hall = {x["Job number"]: x for x in sheet_rows(wb)}["26.503"]
-    assert (hall["Budgeted hours"], hall["Projected total hours"], hall["Over/under"]) == (
+    assert (hall["Budget"], hall["Projected total hours"], hall["Over/under"]) == (
         None, 40, None)
 
 

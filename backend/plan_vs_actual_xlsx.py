@@ -10,16 +10,16 @@ THE WORKBOOK. Two sheets:
   * "Plan vs Actual": one row per job listed, Not linked rows included (a job with a Punch is
     never listed, so it is in no row), with the screen's columns: Job number, name, Work type,
     Foreman, Deadline, Workdays left, the pairs (Budgeted workdays against Actual workdays,
-    Budgeted crew size against Actual crew size, Budgeted hours so far against Actual hours), then
+    Budgeted crew size against Actual crew size, Budgeted hours against Actual hours), then
     Projected additional hours and Projected total hours right after Actual hours, so the three
     read as a sum left to right (#945: Actual + additional = Projected total, the server's own
-    figures), then Budgeted hours and the Over/under worked out from them (Budgeted - Projected
+    figures), then the Budget and the Over/under worked out from it (Budget - Projected
     total) side by side, the statuses in words, How far off
     as four numbers (Behind % and hours, Over budget % and hours: the server's own, raken_actuals'
     how_far_off, which the page words as "9% behind · 48 h") and a Notes column for what the
     screen says in small print.
-    Every figure is single: one column each, at the one Hours a day. Budgeted hours (#877) are
-    the job's own, from its estimate, so they show for a job not linked too. A figure nobody knows
+    Every figure is single: one column each, at the one Hours a day. The Budget (#877) is
+    the job's own, from its estimate, so it shows for a job not linked too. A figure nobody knows
     (a Raken figure for a job not linked, no estimate found, a missing Crew size) is a blank cell,
     never 0.
   * "Summary": when it was made and how fresh Raken's figures are, the filter and search it was
@@ -65,11 +65,11 @@ NOT_CONNECTED = "The Treadwell Projects calendar is not connected yet."
 
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
            "Budgeted workdays", "Actual workdays", "Budgeted crew size",
-           "Actual crew size (average a day)", "Budgeted hours so far", "Actual hours",
-           "Projected additional hours", "Projected total hours", "Budgeted hours",
+           "Actual crew size (average a day)", "Budgeted hours", "Actual hours",
+           "Projected additional hours", "Projected total hours", "Budget",
            "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
            "Notes"]
-_WIDTHS = [12, 36, 14, 14, 13, 18, 18, 16, 19, 31, 21, 11, 26, 21, 15, 11, 22, 10, 10, 13, 13,
+_WIDTHS = [12, 36, 14, 14, 13, 18, 18, 16, 19, 31, 16, 11, 26, 21, 10, 11, 22, 10, 10, 13, 13,
            48]
 
 DATE_FMT = "ddd, mmm d, yyyy"
@@ -79,9 +79,9 @@ TENTH_FMT = "#,##0.0"
 SIGNED_FMT = "+#,##0.0;-#,##0.0;0"
 _FMT = {"Deadline": DATE_FMT, "Budgeted workdays": WHOLE_FMT, "Actual workdays": WHOLE_FMT,
         "Budgeted crew size": WHOLE_FMT, "Actual crew size (average a day)": TENTH_FMT,
-        "Budgeted hours so far": WHOLE_FMT,
+        "Budgeted hours": WHOLE_FMT,
         "Actual hours": TENTH_FMT, "Projected additional hours": TENTH_FMT,
-        "Budgeted hours": TENTH_FMT, "Projected total hours": TENTH_FMT,
+        "Budget": TENTH_FMT, "Projected total hours": TENTH_FMT,
         "Over/under": SIGNED_FMT, "Workdays left": WHOLE_FMT, "Behind %": TENTH_FMT,
         "Behind h": TENTH_FMT, "Over budget %": TENTH_FMT, "Over budget h": TENTH_FMT}
 
@@ -195,7 +195,7 @@ def _raken_note(p: Dict[str, Any], r: Dict[str, Any]) -> str:
 
 
 def budget_note(p: Dict[str, Any]) -> str:
-    """What the page says under a job's Budgeted hours (#877, P.budgetCells' note): how the estimate
+    """What the page says under a job's Budget (#877, P.budgetCells' note): how the estimate
     was found, or why there is none."""
     b = p.get("budget") if isinstance(p.get("budget"), dict) else {}
     st = b.get("state")
@@ -212,7 +212,7 @@ def budget_note(p: Dict[str, Any]) -> str:
 
 
 def _budgeted(p: Dict[str, Any]) -> Optional[float]:
-    """The job's Budgeted hours: its own (row["budget"]), linked to Raken or not."""
+    """The job's Budget: its own (row["budget"]), linked to Raken or not."""
     b = p.get("budget") if isinstance(p.get("budget"), dict) else {}
     return _num(b.get("budgeted_hours")) if b.get("state") == pva_budget.STATE_FOUND else None
 
@@ -260,7 +260,7 @@ def job_row(p: Dict[str, Any]) -> List[Any]:
         _num(r.get("actual_hours")) if linked else None,
         # The hours still to come (Hanz, 2026-12-14), the server's: Projected total - Actual.
         _num(r.get("projected_additional_hours")) if linked else None,
-        # The projection is the job's, budget or not (#878); Over/under needs Budgeted hours.
+        # The projection is the job's, budget or not (#878); Over/under needs a Budget.
         _num(r.get("projected_total_hours")) if linked else None,
         budgeted,
         _num(r.get("over_under")) if shown and budgeted is not None else None,
@@ -405,11 +405,11 @@ def build(data: Dict[str, Any], q: str, status: str, today: _dt.date, work_type:
          _num(lw.get("actual_hours")) if lw.get("raken") == pva.LAST_WEEK_READ else None,
          TENTH_FMT),
         (None,),
-        ("Budget (linked jobs with Budgeted hours)",),
-        ("Budgeted hours", _num(bt.get("budgeted_hours")), TENTH_FMT),
+        ("Budget (linked jobs with a Budget)",),
+        ("Budget", _num(bt.get("budgeted_hours")), TENTH_FMT),
         ("Projected total hours", _num(bt.get("projected_total_hours")), TENTH_FMT),
         ("Over/under", _num(bt.get("over_under")), SIGNED_FMT),
-        ("Jobs with Budgeted hours", _num(bt.get("jobs")) if s.get("raken_read") else None,
+        ("Jobs with a Budget", _num(bt.get("jobs")) if s.get("raken_read") else None,
          WHOLE_FMT),
         ("Linked jobs", _num(bt.get("linked_jobs")) if s.get("raken_read") else None, WHOLE_FMT),
     ]
