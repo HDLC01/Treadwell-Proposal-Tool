@@ -114,7 +114,8 @@ def test_a_call_click_on_this_week_records_a_call_intent_and_still_dials(env, pa
     _base, url, _b = env
     pg = page_as("/bd/", AVERY)
     wait_week(pg)
-    link = pg.locator('[data-task="%d"] [data-act="call"]' % DANA_TASK).first
+    pg.locator("#wk-t-%d" % DANA_TASK).click()                      # the company line has no Call: open it
+    link = pg.locator('[data-task="%d"] [data-person] [data-act="call"]' % DANA_TASK).first
     assert link.get_attribute("href") == "tel:+19135550101"
     before = pg.url
     link.click()
@@ -168,7 +169,8 @@ def test_with_the_recorder_on_a_call_click_on_this_week_opens_no_sheet(env, page
     pg = page_as("/bd/", AVERY)
     wait_week(pg)
     expect(pg.locator(".wk-rec-off")).to_be_hidden()
-    pg.locator('[data-task="%d"] [data-act="call"]' % DANA_TASK).first.click()
+    pg.locator("#wk-t-%d" % DANA_TASK).click()
+    pg.locator('[data-task="%d"] [data-person] [data-act="call"]' % DANA_TASK).first.click()
     assert wait_for(lambda: intents(url), [(1, DANA, "+19135550101")]) == [(1, DANA, "+19135550101")]
     expect(pg.locator(".toast").last).to_contain_text("Recording this call. It shows up here when you hang up.")
     expect(pg.locator("#call-sheet")).to_be_hidden()

@@ -173,6 +173,16 @@ def test_open_task_shows_a_done_task_too(bd_seeded, bd_as_user):
     assert (t["id"], t["status"], t["done_at"]) == (303, "done", "2026-11-03T12:00:00-06:00")
 
 
+@pytest.mark.parametrize("who", [AVERY, BLAIR, EMERY])
+def test_open_task_says_whose_list_it_is_on(bd_seeded, bd_as_user, who):
+    """open_task comes from anyone's list, and the task routes let only its owner or an admin act on
+    it, so the page needs the owner to show Done and "Not this week" only to them: Dana's 302 is on
+    Avery's list, Rory's 304 on Blair's, whoever reads them."""
+    as_who = bd_as_user(who)
+    assert as_who.get("/api/bd/contacts/21").json()["open_task"]["owner_id"] == AVERY
+    assert as_who.get("/api/bd/contacts/22").json()["open_task"]["owner_id"] == BLAIR
+
+
 # ── PATCH /api/bd/contacts/{id} ──────────────────────────────────────────────────────────────
 def test_an_override_on_dana_moves_her_due_date(bd_seeded, bd_as_user):
     """Monthly is 12 a year, an interval of 365 // 12 = 30 days: Oct 20 + 30 = Nov 19."""
