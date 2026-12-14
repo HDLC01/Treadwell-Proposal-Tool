@@ -971,9 +971,14 @@ def test_phone_call_bar_and_folded_details(page_as, expect):
     assert abs(cb["y"] + cb["height"] - PHONE["height"]) <= 1, "the call bar sits at the bottom of the screen"
     fold = pg.locator("#cd-details-fold")
     assert fold.evaluate("d => d.open") is False
-    expect(pg.locator("#cd-details .cd-kv")).to_be_hidden()
+    # Details is two lists (the box of what Find email found sits between them, under Email).
+    kv = pg.locator("#cd-details .cd-kv")
+    expect(kv).to_have_count(2)
+    expect(kv.first).to_be_hidden()
+    expect(kv.last).to_be_hidden()
     pg.locator("#cd-details summary").click()
-    expect(pg.locator("#cd-details .cd-kv")).to_be_visible()
+    expect(kv.first).to_be_visible()
+    expect(kv.last).to_be_visible()
     assert sideways(pg) <= 1, "scrolls sideways at 390 wide"
     callbar.locator('[data-act="log-menu"]').click()
     assert menu_acts(pg)[0] == "log-call"
