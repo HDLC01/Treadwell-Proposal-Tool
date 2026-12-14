@@ -11616,6 +11616,27 @@ app.include_router(bd_api.router)
 # the BD CRM, under /api/gmail (outside /api/bd/, so the BD switch and BD roles play no part; the
 # tool's sign-in is the door). See backend/project_gmail.py.
 app.include_router(project_gmail.router)
+# Write email (#957) reads the Customer's portal link and writes the history line through the same
+# transport as the follow-up proxies, looked up at call time so a test's stand-in for it is the one used.
+project_gmail.set_portal(lambda path, method="GET", body=None: _portal_call(path, method, body))
+
+
+def _board_row_for(proposal_id: str) -> Optional[Dict[str, Any]]:
+    """The board's row for one Proposal, built exactly as the two boards build theirs (the Bid and the
+    sent date a card shows), or None when the boards don't have it. AI draft email (#958) reads it."""
+    for row in api_portal_pipeline().get("proposals") or []:
+        if row.get("proposal_id") == proposal_id:
+            return row
+    return None
+
+
+# AI draft email (#958). Claude runs through the one no-tools runner above (`--tools ""`, no MCP servers,
+# a scrubbed environment, the facts on stdin), with the reply kept out of the log: it is an email to a
+# Customer, written from their own messages. Both looked up at call time, so a test's stand-in for the
+# portal or for subprocess.run is the one used.
+project_gmail.set_board(lambda proposal_id: _board_row_for(proposal_id))
+project_gmail.set_cli(lambda user_input, system_prompt: _autofill_via_cli(
+    user_input, system_prompt, timeout=project_gmail.AI_TIMEOUT_S, log_reply=False))
 
 
 # ─── The BD CRM's pages (#806) ────────────────────────────────────────

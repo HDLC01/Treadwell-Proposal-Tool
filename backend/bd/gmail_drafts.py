@@ -12,6 +12,8 @@ it in the person's OWN Gmail drafts. Nothing is ever sent from here (bd/gmail.py
     gd.preview_for_contact(user, contact_id)  # the header's Draft email: the newest call, or a check-in
     gd.save_for_contact(user, contact_id, subject, body, interaction_id)
     gd.compose_for_contact(user, contact_id)  # the envelope: a BLANK draft, opened in the person's Gmail
+    gd.make_draft(user, to, subject, body, link)      # a Project's Write email (project_gmail.py, #957):
+                                                      # one draft To several contacts, no history here
 
 ON OR OFF. The feature is on only with BD_GMAIL_CLIENT_ID, BD_GMAIL_CLIENT_SECRET and a valid Fernet
 key in BD_GMAIL_TOKEN_KEY. Off: every route answers the plain reason and no Google call is made.
@@ -137,6 +139,7 @@ BOARD_TAB = "followup"
 _PROJECT_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 
 _EMAIL = re.compile(r"^[^@\s,;<>\"()\[\]\\]+@[^@\s,;<>\"()\[\]\\]+\.[^@\s,;<>\"()\[\]\\]+$")
+_PRINTABLE_ASCII = re.compile(r"[!-~]+")
 _HOST = re.compile(r"^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")       # keeps \n
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -242,6 +245,19 @@ def _bd_login(conn, email: str) -> dict | None:
     """The person's BD login (any state), or None when they have none."""
     return conn.execute("select id, email, name, role, active from users where lower(email) = %s",
                         (email,)).fetchone()
+
+
+def bd_login(conn, email: Any) -> dict | None:
+    """The BD login of the person signed in as `email` (any state), or None: a Project's Write email
+    (project_gmail.py, #957) names the presser by it in a log line when they have one."""
+    return _bd_login(conn, person_email(email))
+
+
+def is_plain_address(value: Any) -> bool:
+    """True for one plain email address a draft's To line can carry: the check a BD contact's address
+    gets, in printable ASCII only (formataddr refuses an accented address with a UnicodeEncodeError).
+    js/gmail-connect.js draftAddresses makes the same check, so the pop-up's To line matches."""
+    return isinstance(value, str) and bool(_PRINTABLE_ASCII.fullmatch(value)) and bool(_EMAIL.fullmatch(value))
 
 
 def _end(conn, email: str, reason: str, token_enc: str | None = None) -> bool:
@@ -833,18 +849,28 @@ def body_html(body: str) -> str:
     return "".join("<p>%s</p>" % "<br>".join(html.escape(ln) for ln in p.split("\n")) for p in paras)
 
 
-def build_message(sender_name: str, sender: str, to_name: str, to: str, subject: str, body: str,
-                  signature: str) -> str:
+def build_message(sender_name: str, sender: str, to_name: str, to: str | list | tuple, subject: str, body: str,
+                  signature: str, link: str | None = None) -> str:
     """The draft, as Gmail's base64url `raw`: a new email (no In-Reply-To, no References), text and
     HTML alternatives, the Gmail signature appended to both. The envelope's blank draft has no subject
-    and no body: it has no Subject header at all, and only the signature."""
+    and no body: it has no Subject header at all, and only the signature.
+
+    `to` is one address (named `to_name`, as every BD draft is) or several (a Project's Follow-up tab,
+    #957: every contact on the Proposal, unnamed). `link`, when given, is a web address already in
+    `body` that the HTML part makes clickable (the Customer's portal link); BD's drafts pass none."""
     msg = EmailMessage()
     msg["From"] = formataddr((sender_name or "", sender))
-    msg["To"] = formataddr((to_name or "", to))
+    if isinstance(to, str):
+        msg["To"] = formataddr((to_name or "", to))
+    else:
+        msg["To"] = ", ".join(formataddr(("", address)) for address in to)
     if subject:
         msg["Subject"] = subject
     text = body
     rich = '<div dir="ltr">' + body_html(body)
+    if link:
+        shown = html.escape(link)
+        rich = rich.replace(shown, '<a href="%s">%s</a>' % (shown, shown))
     if signature.strip():
         sig_text = html_to_text(signature)
         if sig_text:
@@ -945,11 +971,12 @@ def _save_draft(user: dict, to: dict, iid: int | None, subject: str, body: str) 
     }
 
 
-def _make_draft(user: dict, to: dict, subject: str, body: str) -> tuple:
-    """The one Gmail write, shared by Claude's save and the envelope: the person's live connection, a
-    fresh access token, their Gmail signature, a NEW draft To `to` (contact_name, contact_email).
-    -> (Gmail's {"id", "message_id"}, the connected address). 409 when not connected or ended, 503
-    when Gmail isn't answering."""
+def _make_draft(user: dict, to: dict, subject: str, body: str, link: str | None = None) -> tuple:
+    """The one Gmail write, shared by Claude's save, the envelope and a Project's Write email (#957):
+    the person's live connection, a fresh access token, their Gmail signature, a NEW draft To `to`
+    (contact_name, contact_email: one address, or a list of them), with `link` clickable (see
+    build_message). -> (Gmail's {"id", "message_id"}, the connected address). 409 when not connected or
+    ended, 503 when Gmail isn't answering."""
     email = person_email(user.get("email"))
     with db.connect() as conn:
         row = conn.execute(_CONNECTION, (email,)).fetchone()
@@ -964,10 +991,16 @@ def _make_draft(user: dict, to: dict, subject: str, body: str) -> tuple:
         access = gmail.access_token(config.BD_GMAIL_CLIENT_ID, config.BD_GMAIL_CLIENT_SECRET, refresh)
         signature = gmail.signature_html(access)
         raw = build_message(user.get("name") or "", sender, to["contact_name"] or "", to["contact_email"],
-                            subject, body, signature)
+                            subject, body, signature, link)
         made = gmail.create_draft(access, raw)
     except gmail.GrantEnded:
         raise _ended(email, user.get("id"), token_enc) from None
     except gmail.GoogleError:
         raise errors.unavailable(GMAIL_DOWN) from None
     return made, sender
+
+
+def make_draft(user: dict, to: dict, subject: str, body: str, link: str | None = None) -> tuple:
+    """_make_draft for a Project's Write email (project_gmail.py, #957): `user` is {id (their BD
+    login's, or None), email (their sign-in), name}; `to` names its addresses in contact_email."""
+    return _make_draft(user, to, subject, body, link)

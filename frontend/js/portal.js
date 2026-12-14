@@ -1189,6 +1189,17 @@
   });
   $("scrim").addEventListener("click", closeAll);              // click the backdrop to close
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAll(); });  // Esc to close
+  document.addEventListener("tw:gmail-draft-saved", onGmailDraftSaved);
+
+  /** Write email saved a draft (#957, js/gmail-connect.js): the portal now holds its history line, so
+   *  the open drawer reads it again. The pop-up lives outside the drawer, so this repaint never touches
+   *  it. Compared as strings: the pop-up hands the pid over as one. A closed drawer (no CUR_PID) and
+   *  another Project's drawer are left alone. */
+  function onGmailDraftSaved(e) {
+    const pid = e && e.detail && e.detail.pid != null ? String(e.detail.pid) : "";
+    if (pid && CUR_PID != null && pid === String(CUR_PID)) return openDetail(CUR_PID);
+    return undefined;
+  }
 
   async function openDetail(pid) {
     if (pid !== CUR_PID) { CUR_PID = pid; ACTIVE_SEC = null; }
@@ -1253,7 +1264,7 @@
       // Through drawerHead like every other panel, so this one keeps the labelled close
       // button. It used to ship a bare `<button class="dclose">×</button>`, which is the only
       // control on screen at that moment and read to a screen reader as "times".
-      d.innerHTML = drawerHead("Could not load this project", "") +
+      d.innerHTML = drawerHead("Could not load this project", "", pid) +
         '<div class="dbody"><div class="dpanel"><p class="note">' + esc(err.message) + '</p></div></div>';
       d.querySelector(".dclose").addEventListener("click", closeDrawer);
       return;
@@ -1307,7 +1318,7 @@
     // with the first.
     NS_MODE = true;
     d.innerHTML = `
-      ${drawerHead(row.project_name, "")}
+      ${drawerHead(row.project_name, "", pid)}
       ${nsTabs}
       <div class="dbody">
        <div class="dpanel" id="dpanel-proposal" role="tabpanel" aria-labelledby="dtab-proposal" tabindex="-1">
@@ -1550,10 +1561,10 @@
       back.</p>`;
     // The person's own Gmail connection does not live in the portal, so the Follow-up tab keeps its
     // Gmail button (#956): a return from Google onto this Project still has somewhere to say how it went.
-    const gmailSlot = gmailSlotHtml(row);
+    const gmailSlot = gmailSlotHtml(row, null);
     NS_MODE = true;                  // suppresses the Proposal tab's two portal-backed fetches
     d.innerHTML = `
-      ${drawerHead(row.project_name, "")}
+      ${drawerHead(row.project_name, "", pid)}
       ${unTabs}
       <div class="dbody">
        <div class="dpanel" id="dpanel-proposal" role="tabpanel" aria-labelledby="dtab-proposal" tabindex="-1">
@@ -1780,6 +1791,12 @@
     // helper beside it would be a fifth name for four of them to bind. The two callers that predate
     // the group pass nothing and get exactly what they got before.
     const open = acts ? '<div class="act">' : "";
+    // On the Follow-up tab's group the buttons are outlined (.btn-o, 2026-12-14: "can we make the
+    // buttons more visible"); the unsent panel keeps its own look. The Mark as won/approved press
+    // itself is green there (.btn-won, 2026-12-15), beside the amber Mark delayed and the red Mark
+    // closed lost; its undo and the hand-off buttons stay outlined.
+    const sec = acts ? "btn btn-s btn-o" : "btn btn-s";
+    const markWon = acts ? "btn btn-s btn-won" : "btn btn-s";
     const close = acts ? "</div>" : "";
     const head = (words) => (acts ? "" : '<div class="' + (lblClass || "lbl") + '">' + words + "</div>");
     /** The control and its sentence, in the order each layout wants them.
@@ -1809,7 +1826,7 @@
     // already left the board.
     if (C.isHandedOff(p)) {
       return `${open}${head("Handed off")}
-        ${control('<div class="fu-line"><button type="button" class="btn btn-s" id="handoff-undo">Bring it back to the board</button></div>',
+        ${control('<div class="fu-line"><button type="button" class="' + sec + '" id="handoff-undo">Bring it back to the board</button></div>',
           acts
           ? "Operations has this one, so it has left the Active board and sits on the Handed Off tab. "
             + (chased ? "But " + stillOn
@@ -1822,7 +1839,7 @@
     }
     // THE HAND-OFF BUTTON, on both won states below. Written once here rather than twice, where the
     // two copies would drift apart the first time the label changed.
-    const handoffBtn = '<button type="button" class="btn btn-s" id="handoff-mark">Hand it off</button>';
+    const handoffBtn = '<button type="button" class="' + sec + '" id="handoff-mark">Hand it off</button>';
     // THE EMAILS STOP, since 2026-10-28. Hanz: "If staff mark a project Won (or Hand it off) by
     // hand in the tool while the portal still says sent/viewed, the automatic customer emails
     // STOP." Until that day these sentences said the opposite, and so did the product. Undoing
@@ -1830,7 +1847,7 @@
     if (C.wonByHand(p)) {
       return `${open}${head("Won/Approved")}
         ${control('<div class="fu-line">' + handoffBtn
-            + '<button type="button" class="btn btn-s" id="won-undo">Undo the won mark</button></div>',
+            + '<button type="button" class="' + sec + '" id="won-undo">Undo the won mark</button></div>',
           acts
           ? "Somebody marked this won, so it sits in the Won/Approved column, "
             + (chased ? "but " + stillOn + " "
@@ -1893,7 +1910,7 @@
         <p class="note" id="won-note"></p>${close}`;
     }
     return `${open}${head("Won it already?")}
-      ${control('<div class="fu-line"><button type="button" class="btn btn-s" id="won-mark">Mark as won/approved</button></div>',
+      ${control('<div class="fu-line"><button type="button" class="' + markWon + '" id="won-mark">Mark as won/approved</button></div>',
         acts
         ? "Moves it to the Won/Approved column and switches the automatic follow-up emails off. It "
           + "stays on the Active board. You can undo the mark, but that does not turn the emails "
@@ -3080,14 +3097,28 @@
    *  who it is for and what it is worth. Both were previously only on the Proposal tab, so
    *  replying to a customer on the Chat tab meant remembering whose job you were looking at.
    *
-   *  `meta` is markup the caller has already escaped, for the same reason `fact` is. */
-  function drawerHead(title, meta) {
+   *  `meta` is markup the caller has already escaped, for the same reason `fact` is.
+   *
+   *  THE GMAIL BUTTON sits immediately left of the close X (Hanz, 2026-12-14: "can we have the
+   *  connect button like on the left of this x button"), so it is on every tab of every Project the
+   *  drawer opens, with "Disconnect Gmail" between it and the X while connected (2026-12-15: "Disconnect
+   *  gmail should be near the x"). js/gmail-connect.js owns their markup, state and presses (headHtml); `pid` is the
+   *  Project a Connect comes back to. Nothing when the script did not load or the server has no
+   *  Gmail set up: the head is then the title and the X, as before. What a press on it (or Google's
+   *  return) came to is said in the script's own line under the title (headNoteHtml), so it is seen
+   *  on every tab of every drawer, not only where the Follow-up block is. */
+  function drawerHead(title, meta, pid) {
+    const g = window.TWGmailConnect;
+    const gpid = pid == null ? "" : pid;
+    const gmail = g && typeof g.headHtml === "function" ? g.headHtml(gpid) : "";
+    const gmailNote = g && typeof g.headNoteHtml === "function" ? g.headNoteHtml(gpid) : "";
     return `<div class="dhead">
         <div class="dh-t">
           <h2>${esc(title || "Proposal")}</h2>
           ${meta ? `<div class="dh-meta">${meta}</div>` : ""}
+          ${gmailNote}
         </div>
-        <button class="dclose" aria-label="Close">&times;</button>
+        <div class="dh-acts">${gmail}<button class="dclose" aria-label="Close">&times;</button></div>
       </div>`;
   }
 
@@ -3713,15 +3744,28 @@
       + "off." };
   }
 
-  /** THE GMAIL BUTTON (#956, js/gmail-connect.js). The person's own Gmail connection, shared with the
-   *  BD CRM, on the sent drawer's Follow-up tab only (an unsent Proposal has no portal link and no
+  /** THE GMAIL BLOCK (#956, js/gmail-connect.js). The person's own Gmail connection, shared with the
+   *  BD CRM, on the sent drawer's Follow-up tab only. Its Connect button moved to the drawer's head on
+   *  2026-12-14 (drawerHead); the block keeps the state line, the draft buttons and Disconnect (an unsent Proposal has no portal link and no
    *  Customer history yet: spec #955, decision 13). The script owns the markup and the presses and
    *  keeps what it last read, so the 12-second repaint draws the same state. Nothing when the
-   *  script did not load: the rest of the tab still works. */
-  function gmailSlotHtml(p) {
+   *  script did not load: the rest of the tab still works.
+   *
+   *  WRITE EMAIL (#957) is drawn there too, from what this drawer already has: the Project's name
+   *  and `data.recipients`, every contact the Proposal went to (ticked under "Who gets chased" or
+   *  not), primary first. NEVER `proposal.url` or `proposal.token`: the portal link holds the
+   *  Customer's portal key, and only the server puts it in the draft. `data` null: the portal isn't
+   *  responding (renderPortalUnknown), so Write email is off and says why. */
+  function gmailSlotHtml(p, data) {
     const g = window.TWGmailConnect;
     if (!g || typeof g.slotHtml !== "function") return "";
-    return '<div class="lbl fu-lbl">Your Gmail</div>' + g.slotHtml(p.proposal_id || CUR_PID || "");
+    const ctx = data
+      ? { project: String(p.project_name || ""),
+          to: (data.recipients || []).filter((a) => typeof a === "string") }
+      : { project: String(p.project_name || ""), to: [],
+          down: "The customer portal isn't responding, so an email can't get its link or its history "
+            + "line. Try again when it's back." };
+    return '<div class="lbl fu-lbl">Your Gmail</div>' + g.slotHtml(p.proposal_id || CUR_PID || "", ctx);
   }
 
   /** "THE AUTOMATIC EMAILS ARE DONE FOR THIS STEP" (#959, spec #955): the in-tool version of the
@@ -3824,7 +3868,7 @@
         ${followupDoneNoteHtml(p, data)}
 
         <div class="fu-line">
-          <button class="btn btn-s" id="fu-toggle" ${isLost(p) ? "disabled" : ""}
+          <button class="btn btn-p" id="fu-toggle" ${isLost(p) ? "disabled" : ""}
             title="${isLost(p) ? "This proposal is closed. Reactivate it first."
                    : enabled ? "Stop sending automatic follow-ups for this project"
                    : f.enrolled ? "Turn the follow-ups back on. They still count from the day the"
@@ -3836,7 +3880,7 @@
 
         ${isLost(p) || String(p.proposal_status || "") === "approved" ? "" : followupScheduleHtml(p)}
         ${followupContactsHtml(data.recipient_activity)}
-        ${gmailSlotHtml(p)}
+        ${gmailSlotHtml(p, data)}
         </div>
 
         <!-- GROUP 2: THE RECORD. The two safest things on the tab, so they read quietest: rank-2
@@ -3857,7 +3901,7 @@
           </select>
           <input id="fu-note" type="text" class="fu-note" maxlength="2000"
                  placeholder="Left a voicemail with Dave, will try Thursday" aria-label="Note" />
-          <button class="btn btn-s" id="fu-log">Log it</button>
+          <button class="btn btn-p" id="fu-log">Log it</button>
         </div>
         <p class="note">Recording a call or a text keeps this proposal out of tomorrow's digest, and tells whoever picks it up next what already happened.</p>
 
@@ -3867,7 +3911,7 @@
           <select id="fu-assign" class="tw-select" aria-label="Assigned estimator">
             <option value="${esc(assignee)}">${assignee ? esc(nameOf(assignee)) : "Loading…"}</option>
           </select>
-          <button class="btn btn-s" id="fu-reassign" disabled>Reassign</button>
+          <button class="btn btn-s btn-o" id="fu-reassign" disabled>Reassign</button>
         </div>
         <p class="note">${assignee
           ? "They get this project's estimator email (the customer's follow-ups are sent automatically) and its line in the morning digest."
@@ -3905,11 +3949,11 @@
         <div class="acts">
           ${isLost(p)
             ? `<div class="act">
-                 <div class="fu-line"><button class="btn btn-s" id="fu-reopen">Reactivate this proposal</button></div>
+                 <div class="fu-line"><button class="btn btn-s btn-o" id="fu-reopen">Reactivate this proposal</button></div>
                  <span class="acts-say">Puts the card back on the Active board and starts the chasing again.</span>
                </div>`
             : `${hold ? `<div class="act">
-                 <div class="fu-line"><button class="btn btn-s" id="fu-reopen">Bring this bid back</button></div>
+                 <div class="fu-line"><button class="btn btn-s btn-o" id="fu-reopen">Bring this bid back</button></div>
                  <span class="acts-say">Lifts the hold, so the reminders start again from today.</span>
                </div>` : ""}
                <div class="act">
@@ -3918,13 +3962,13 @@
                      <option value="1">1 month</option><option value="2">2 months</option>
                      <option value="3">3 months</option><option value="4">4+ months</option>
                    </select>
-                   <button class="btn btn-s" id="fu-delay">Mark delayed</button>
+                   <button class="btn btn-s btn-delay" id="fu-delay">Mark delayed</button>
                  </div>
                  <span class="acts-say">Pauses the chasing. The card stays on the board.</span>
                </div>
                ${wonControlHtml(p, "lbl fu-lbl", true)}
                <div class="act">
-                 <div class="fu-line"><button class="btn btn-s btn-dang" id="fu-lost">Mark closed lost</button></div>
+                 <div class="fu-line"><button class="btn btn-s btn-lost" id="fu-lost">Mark closed lost</button></div>
                  <span class="acts-say">Asks why, then takes the card off the Active board and stops the chasing.</span>
                </div>`}
           <details class="why">
@@ -3977,7 +4021,7 @@
       <div class="fu-line">
         <input id="fu-add-contact" class="tw-input" type="email" autocomplete="off"
                placeholder="Add a contact: name@company.com">
-        <button class="btn btn-s" id="fu-add-contact-btn">Add</button>
+        <button class="btn btn-s btn-o" id="fu-add-contact-btn">Add</button>
       </div>
       <p class="note" id="fu-c-alert"></p>
       <details class="why">
@@ -4126,13 +4170,13 @@
         <p class="note fu-msg" id="fu-task-alert" role="status"></p>
         <div class="fu-line">
           <button class="btn btn-dang" id="fu-dec-close" disabled>Close the ticked scopes as lost</button>
-          <button class="btn btn-s" id="fu-dec-leave">Leave them as they are</button>
+          <button class="btn btn-s btn-o" id="fu-dec-leave">Leave them as they are</button>
         </div>
         <details class="why fu-more" id="fu-dec-keep-box">
           <summary id="fu-dec-keep-sum">${CHEV}Keep chasing them</summary>
           <p class="note">Follow-up emails start again for every scope that is still open.</p>
           <div class="fu-line">
-            <button class="btn btn-s" id="fu-dec-keep">Keep chasing them</button>
+            <button class="btn btn-s btn-o" id="fu-dec-keep">Keep chasing them</button>
           </div>
         </details>
       </div>`;
@@ -5364,7 +5408,7 @@
       (p.customer_name || p.customer_email)
         ? `<span class="dh-who">${esc(p.customer_name || p.customer_email)}</span>` : "",
       headMoney(a && a.total != null ? a.total : null, row ? cardTotal(row) : null),
-    ]));
+    ]), pid);
 
     // The tab strip is a THIRD flex item between .dhead and .dbody, not a child
     // of .dbody: #drawer is a flex column and .dhead pins by flex:0 0 auto, so a
