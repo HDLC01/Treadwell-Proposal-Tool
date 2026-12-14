@@ -3557,18 +3557,39 @@ def log_event(project_id: Optional[str], actor_email: Optional[str],
     """Append an audit event (best-effort; never breaks the main flow).
 
     `strict=True` raises instead, for the one caller that must not act unrecorded: a look at a
-    customer's full bank numbers (#981) is refused when its row cannot be written."""
+    customer's full bank numbers (#981) is refused when its row cannot be written.
+
+    Every listener (add_event_listener) then hears it, with the same time: the bell records what
+    staff do the moment they do it (#970). A listener that fails is logged and ignored."""
+    at = _now_iso()
     try:
         get_client().table("events").insert({
             "project_id": project_id,
             "actor_email": actor_email,
             "action": action,
             "detail": detail or {},
-            "created_at": _now_iso(),
+            "created_at": at,
         }).execute()
     except Exception:  # noqa: BLE001 — logging must not break save/generate
         if strict:
             raise
+    for listener in list(_EVENT_LISTENERS):
+        try:
+            listener(project_id, actor_email, action, dict(detail or {}), at)
+        except Exception as exc:  # noqa: BLE001 — a listener must not break save/generate
+            _log.warning("an event listener failed: %s", type(exc).__name__)
+
+
+# Who hears each audit event as it is written (log_event). The bell is the one listener today
+# (bell.on_tool_event, #970): it turns what staff just did into a notification for the people it
+# concerns, with the real time and who did it, instead of reading the log back on every poll.
+_EVENT_LISTENERS: List[Callable[..., None]] = []
+
+
+def add_event_listener(listener: Callable[..., None]) -> None:
+    """Call `listener(project_id, actor_email, action, detail, at)` after every log_event."""
+    if listener not in _EVENT_LISTENERS:
+        _EVENT_LISTENERS.append(listener)
 
 
 # ── revisions ─────────────────────────────────────────────────────────

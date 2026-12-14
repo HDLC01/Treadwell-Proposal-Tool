@@ -71,6 +71,11 @@ class El {
     return c;
   }
   remove() { if (this.parentNode) this.parentNode.removeChild(this); }
+  setAttribute(k, v) {
+    this.attrs[String(k).toLowerCase()] = String(v);
+    if (String(k).startsWith("data-")) this.dataset[String(k).slice(5)] = String(v);
+  }
+  getAttribute(k) { const v = this.attrs[String(k).toLowerCase()]; return v === undefined ? null : v; }
   set innerHTML(html) {
     this.childNodes.slice().forEach((n) => this.removeChild(n));
     const stack = [this];
@@ -157,7 +162,9 @@ async function page(feed, opts) {
                   keepalive: !!(init && init.keepalive),
                   auth: init && init.headers ? init.headers.Authorization : null };
     sent.push(req);
-    const answer = req.path === "/api/bell" ? feed : { ok: true, set_up: true, badge: o.badgeAfter || 0 };
+    const answer = req.path === "/api/bell" ? feed
+      : req.path === "/api/bell?view=team" ? (o.team || feed)
+      : { ok: true, set_up: true, badge: o.badgeAfter || 0 };
     return { json: async () => JSON.parse(JSON.stringify(answer)) };
   };
   const deps = {
@@ -192,6 +199,9 @@ async function page(feed, opts) {
       styled: c.descendants().filter((e) => "style" in e.attrs).length,
     })),
     empty: (list().querySelector(".tw-notif-empty") || { textContent: null }).textContent,
+    views: body.querySelectorAll(".tw-notif-view").map((b) => ({
+      label: b.textContent, pressed: b.getAttribute("aria-pressed"),
+      on: b.classList.contains("is-on") })),
     toasts: body.querySelectorAll(".tw-toast").map((t) => t.querySelector(".tw-toast-title").textContent),
   });
   const card = (title) => list().querySelectorAll(".tw-notif-card")
@@ -200,6 +210,11 @@ async function page(feed, opts) {
     sent, navigated, view, card,
     openBell: async () => { bellBtn.fire("click"); await settle(); },
     press: async (title, cls) => { card(title).querySelector(cls).fire("click"); await settle(); },
+    switchTo: async (label) => {
+      body.querySelectorAll(".tw-notif-view").find((b) => b.textContent === label).fire("click");
+      await settle();
+    },
+    close: async () => { body.querySelector("#tw-notif-close").fire("click"); await settle(); },
   };
 }
 
@@ -274,6 +289,31 @@ const FEED = { ok: true, set_up: true, badge: 2, cards: [
   // 9. The toast is for a Customer's new message only.
   p = await page(FEED);
   out.toasts = p.view().toasts;
+
+  // 10. All team (#970): its own request, nothing marked seen, and a card that is not this
+  //     person's has nothing to act on. Closing the panel goes back to Mine.
+  const TEAM = { ok: true, set_up: true, view: "team", badge: 2, cards: [
+    C({ id: "project|proposal:p1", event_id: 11, row_id: 14, title: "Dana · Jayhawk", mine: true }),
+    C({ id: "basisboard|bb1", event_id: 20, row_id: 0, kind: "pipeline_stage", level: "info",
+        unread: false, unseen: false, pinned: false, title: "Riverside Clinic",
+        body: "Moved to Bidding", mine: false, link: "/crm.html" }),
+  ] };
+  p = await page(FEED, { team: TEAM });
+  await p.openBell();
+  const before = p.sent.length;
+  await p.switchTo("All team");
+  out.team = { ...p.view(), sent: p.sent.slice(before).map((r) => r.method + " " + r.path) };
+  p.card("Riverside").querySelector("a.tw-notif-item").fire("click");
+  await settle();
+  out.team.afterFollow = p.sent.slice(before).map((r) => r.method + " " + r.path);
+  await p.close();
+  out.team.closed = { views: p.view().views,
+                      last: p.sent.slice(-1).map((r) => r.method + " " + r.path)[0] };
+
+  // 11. Mine is where the panel opens.
+  p = await page(FEED);
+  await p.openBell();
+  out.mineFirst = p.view().views;
 
   process.stdout.write(JSON.stringify(out) + "\n");
 })().catch((e) => { process.stderr.write(String(e && e.stack || e) + "\n"); process.exit(1); });

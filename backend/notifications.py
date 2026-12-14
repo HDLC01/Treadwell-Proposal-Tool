@@ -531,6 +531,7 @@ def _portal_message_notifications(state: Dict[str, Any]) -> List[Dict[str, Any]]
         icon, empty_body = _PORTAL_MSG_TYPES.get(r.get("msg_type") or "", _PORTAL_MSG_DEFAULT)
         out.append({
             "id": f"pmsg:{rid}", "kind": "portal_message", "icon": icon, "proposal_id": pid,
+            "msg_type": r.get("msg_type") or "",
             "severity": "high", "sort": _TIER_MESSAGE, "ts": r.get("created_at") or _EPOCH,
             "title": f"{who} · {proj}",
             "body": r.get("body") or empty_body,
@@ -859,11 +860,16 @@ def _cap_by_group(items: List[Dict[str, Any]], total: int = _MAX_ITEMS) -> List[
     return [items[i] for i in chosen]
 
 
-def collect_items(projects: Optional[List[Dict[str, Any]]] = None) -> Tuple[List[Dict[str, Any]], str]:
+def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
+                  from_audit_log: bool = True) -> Tuple[List[Dict[str, Any]], str]:
     """Today's item builder: refresh every source (throttled, best-effort) and assemble every item,
     unordered and uncapped, with the global last-seen marker the old feed counts against. The old
     feed orders and caps these; the bell (#969) records each one in the notification store.
-    `projects` is the drafts list when the caller already holds it."""
+    `projects` is the drafts list when the caller already holds it.
+
+    `from_audit_log` False leaves out the items read back from the last 100 audit events (closed
+    Lost before sending, reopened, filed to Dropbox): the bell records those the moment they happen
+    (#970, bell.on_tool_event), so only the old feed still reads them back."""
     with _LOCK:
         state = _load_state()
         try:
@@ -899,7 +905,8 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None) -> Tuple[List
     items = _deadline_notifications(projects, _biz_today())
     items.extend(_retier(state.get("pipeline_events"), _TIER_ACTIVITY))
     items.extend(_retier(state.get("lead_events"), _TIER_ACTIVITY))
-    items.extend(_dropbox_notifications())
+    if from_audit_log:
+        items.extend(_dropbox_notifications())
     items.extend(_portal_message_notifications(state))
     # Our own pipeline's steps, from both sides: a proposal the customer has (diffed off the portal)
     # and a bid closed before it was ever sent (our events log).
@@ -909,7 +916,8 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None) -> Tuple[List
     # third party's, and Basisboard alone can produce dozens of rows in a sweep, which is what buried
     # an approval last time. Within a tier the order is newest-first.
     items.extend(_retier(state.get("crm_events"), _TIER_CRM_STEP))
-    items.extend(_draft_event_notifications())
+    if from_audit_log:
+        items.extend(_draft_event_notifications())
     # Follow-ups waiting on somebody here (remind mode): our own pipeline asking for a human.
     items.extend(_followup_task_notifications(state))
     return items, last_seen

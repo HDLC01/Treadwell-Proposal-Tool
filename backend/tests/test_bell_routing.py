@@ -1,0 +1,446 @@
+"""Mine and All team, and tool events recorded when they happen (#970, spec #967, seam 1).
+
+Each event goes to the people it concerns (the routing tables of #967): the Project's estimator,
+the role lists (Billing, Company owner, Estimating head, ...), and the Notification Sending roster's
+step opt-ins and per-project adds and mutes. Mine is a person's own cards; All team is the news on
+every page they may open, and it never changes their badge. What staff do in the tool is recorded
+the moment they do it, with the real time and who did it, and nobody gets a row for their own
+action (decision 19).
+
+Driven through the feed API and the tool's real routes (tests/bell_world.py).
+"""
+from datetime import timedelta
+
+import pytest
+
+import nav_access
+from bell_world import GONE, KYLE, KYLENE, RJ, WILL, client, launch, world  # noqa: F401
+
+
+def mine(w, who):
+    return [c["title"] for c in w.bell(who)["cards"]]
+
+
+def team(w, who):
+    return [c["title"] for c in w.team(who)["cards"]]
+
+
+# ── a Customer's question is the Project's estimator's ───────────────────────
+def test_a_customer_question_reaches_the_projects_estimator_and_nobody_else(world):
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.customer_message("p1", "Jayhawk")
+
+    card = world.card("kyle", "Jayhawk")
+    assert card["level"] == "urgent" and card["unread"] is True
+    assert world.badge("kyle") == 1
+    assert mine(world, "will") == [] and mine(world, "rj") == []
+    assert world.badge("rj") == 0
+
+
+def test_rj_finds_it_on_all_team_and_his_badge_stays_at_nought(world):
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.customer_message("p1", "Jayhawk")
+    world.bell("kyle")
+
+    feed = world.team("rj")
+
+    assert [c["title"] for c in feed["cards"]] == ["Dana · Jayhawk"]
+    assert feed["cards"][0]["unread"] is False and feed["cards"][0]["mine"] is False
+    assert feed["badge"] == 0 and world.badge("rj") == 0
+
+
+def test_all_team_never_touches_your_own_badge(world):
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.customer_message("p1", "Jayhawk")
+
+    feed = world.team("kyle")
+
+    assert feed["badge"] == 1
+    assert [c["unread"] for c in feed["cards"]] == [True], "his own card keeps his own read state"
+    assert world.badge("kyle") == 1
+
+
+def test_a_sent_projects_estimator_is_read_off_the_portal_row(world):
+    """Kyle created it, and the board has since assigned the sent Proposal to RJ."""
+    world.project("p1", "Jayhawk")
+    world.sent("p1", "Jayhawk", assigned_estimator=RJ, estimator_email=RJ)
+    launch(world)
+    world.customer_message("p1", "Jayhawk")
+
+    assert mine(world, "rj") == ["Dana · Jayhawk"]
+    assert mine(world, "kyle") == []
+
+
+def test_an_unsent_projects_estimator_is_its_assignment_before_its_creator(world):
+    world.project("p1", "Jayhawk", assigned_estimator=RJ)
+    launch(world)
+    world.customer_message("p1", "Jayhawk")
+
+    assert mine(world, "rj") == ["Dana · Jayhawk"]
+    assert mine(world, "kyle") == []
+
+
+def test_a_paused_account_is_never_given_a_row(world):
+    world.project("p1", "Jayhawk", owner_email=GONE)
+    launch(world)
+    world.customer_message("p1", "Jayhawk")
+    world.bell("kyle")
+
+    assert GONE not in {r["person_email"] for r in world.store.get("notifications", [])}
+
+
+# ── the role lists ───────────────────────────────────────────────────────────
+def test_an_approval_reaches_the_estimator_billing_and_the_company_owner(world):
+    world.roles(billing=[KYLENE], company_owner=[WILL])
+    world.project("p1", "Jayhawk")
+    world.sent("p1", "Jayhawk", estimator_email=KYLE)
+    launch(world)
+    world.approved("p1", "Jayhawk")
+
+    for who in ("kyle", "kylene", "will"):
+        card = world.card(who, "Jayhawk")
+        assert card["level"] == "urgent" and card["body"] == "Approved the proposal", who
+    assert mine(world, "rj") == []
+
+
+def test_deposit_details_reach_billing_and_the_estimator(world):
+    world.roles(billing=[KYLENE])
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.customer_message("p1", "Jayhawk", body="ACH details sent", msg_type="deposit_submitted")
+
+    assert mine(world, "kylene") == ["Dana · Jayhawk"]
+    assert mine(world, "kyle") == ["Dana · Jayhawk"]
+    assert mine(world, "will") == []
+
+
+def test_basisboard_news_is_the_estimating_heads(world):
+    world.roles(estimating_head=[KYLE])
+    launch(world)
+    world.basisboard_moved("bb1", "Riverside Clinic")
+
+    card = world.card("kyle", "Riverside Clinic")
+    assert card["level"] == "info" and world.badge("kyle") == 0
+    assert mine(world, "will") == []
+
+
+def test_only_an_admin_changes_a_role_list(world):
+    r = client.put("/api/bell/roles", json={"role": "billing", "emails": [RJ]},
+                   headers={"Authorization": "Bearer rj"})
+    assert r.status_code == 403
+
+    world.roles(billing=[KYLENE, KYLENE.upper()])
+
+    lists = {x["role"]: x for x in world.act("rj", "GET", "/api/bell/roles")["roles"]}
+    assert lists["billing"]["emails"] == [KYLENE] and lists["billing"]["label"] == "Billing"
+    assert set(lists) == {"billing", "company_owner", "estimating_head", "bd", "system_alerts"}
+
+
+def test_a_role_list_takes_only_email_addresses(world):
+    r = client.put("/api/bell/roles", json={"role": "billing", "emails": ["not an address"]},
+                   headers={"Authorization": "Bearer admin"})
+    assert r.status_code == 400
+    r = client.put("/api/bell/roles", json={"role": "owner", "emails": [KYLENE]},
+                   headers={"Authorization": "Bearer admin"})
+    assert r.status_code == 400
+
+
+# ── the Notification Sending roster (decision 7) ─────────────────────────────
+def test_a_step_opt_in_adds_that_person_to_the_steps_bell_events(world):
+    world.recipients.append({"id": 1, "email": RJ, "kind": "viewed", "enabled": True})
+    world.recipients.append({"id": 2, "email": WILL, "kind": "general", "enabled": True})
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.opened("p1", "Jayhawk")
+
+    assert world.card("rj", "Jayhawk")["level"] == "normal"
+    assert mine(world, "will") == [], "the team floor is the email list, not a bell rule"
+
+
+def test_a_person_added_to_one_project_hears_its_steps(world):
+    world.overrides.append({"proposal_id": "p1", "email": WILL, "mode": "add"})
+    world.project("p1", "Jayhawk")
+    world.project("p2", "Sysco")
+    launch(world)
+    world.customer_message("p1", "Jayhawk")
+    world.customer_message("p2", "Sysco")
+
+    assert mine(world, "will") == ["Dana · Jayhawk"]
+
+
+def test_a_mute_silences_normal_and_info_but_never_urgent(world):
+    world.overrides.append({"proposal_id": "p1", "email": KYLE, "mode": "mute"})
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.opened("p1", "Jayhawk")
+    world.bell("kyle")
+    assert mine(world, "kyle") == [], "a muted Normal item reached him"
+
+    world.now += timedelta(minutes=1)
+    world.customer_message("p1", "Jayhawk")
+
+    assert world.card("kyle", "Jayhawk")["level"] == "urgent"
+
+
+# ── All team follows page access ─────────────────────────────────────────────
+def _deny(monkeypatch, role, *hrefs):
+    monkeypatch.setattr(nav_access, "get", lambda: {"version": 1, "deny": {role: list(hrefs)}})
+
+
+def test_all_team_leaves_out_a_page_your_role_may_not_open(world, monkeypatch):
+    world.roles(estimating_head=[KYLE])
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.basisboard_moved("bb1", "Riverside Clinic")
+    world.customer_message("p1", "Jayhawk")
+    world.bell("kyle")
+    _deny(monkeypatch, "user", "/crm.html")
+
+    assert team(world, "rj") == ["Dana · Jayhawk"], "RJ's role may not open the Basisboard page"
+    assert sorted(team(world, "will")) == ["Dana · Jayhawk", "Riverside Clinic"]
+
+
+def test_a_gc_project_is_judged_by_the_gc_board(world, monkeypatch):
+    world.project("p1", "Jayhawk")
+    world.project("p2", "Loading Dock", audience="GC")
+    launch(world)
+    world.customer_message("p1", "Jayhawk")
+    world.customer_message("p2", "Loading Dock")
+    world.bell("kyle")
+    _deny(monkeypatch, "user", "/gc-projects.html")
+
+    assert team(world, "rj") == ["Dana · Jayhawk"]
+    assert sorted(team(world, "will")) == ["Dana · Jayhawk", "Dana · Loading Dock"]
+
+
+def test_a_special_permission_opens_the_page_on_all_team_too(world, monkeypatch):
+    import special_permissions
+    world.roles(estimating_head=[KYLE])
+    launch(world)
+    world.basisboard_moved("bb1", "Riverside Clinic")
+    world.bell("kyle")
+    _deny(monkeypatch, "user", "/crm.html")
+    monkeypatch.setattr(special_permissions, "grants_for", lambda email: ["/crm.html"])
+
+    assert team(world, "rj") == ["Riverside Clinic"]
+
+
+# ── what staff do, recorded the moment they do it ────────────────────────────
+def test_assigning_a_project_tells_the_new_estimator_with_the_real_time(world):
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.now += timedelta(hours=1)                    # 11:00 AM Central
+
+    world.act("will", "POST", "/api/draft/p1/assign", {"estimator_email": RJ})
+
+    card = world.card("rj", "Jayhawk")
+    assert card["body"] == "Assigned to you by Will"
+    assert card["level"] == "normal" and card["time_label"] == "11:00 AM"
+    assert world.badge("rj") == 1
+    assert mine(world, "will") == [], "Will did it: it is not news to him"
+
+
+def test_assigning_yourself_makes_no_row(world):
+    world.project("p1", "Jayhawk")
+    launch(world)
+
+    world.act("rj", "POST", "/api/draft/p1/assign", {"estimator_email": RJ})
+
+    assert mine(world, "rj") == []
+
+
+def test_trashing_tells_the_estimator_and_the_creator_not_the_one_who_trashed_it(world):
+    world.project("p1", "Jayhawk", assigned_estimator=RJ)
+    launch(world)
+
+    world.act("will", "DELETE", "/api/draft/p1")
+
+    for who in ("rj", "kyle"):
+        card = world.card(who, "Jayhawk")
+        assert card["body"] == "Moved to the Trash · by Will" and card["level"] == "normal", who
+    assert mine(world, "will") == []
+
+
+def test_won_by_hand_handed_off_and_on_hold_tell_the_company_owner(world):
+    world.roles(company_owner=[WILL])
+    world.project("p1", "Jayhawk")
+    world.project("p2", "Sysco")
+    world.project("p3", "Nearman Creek")
+    launch(world)
+
+    world.act("kyle", "POST", "/api/draft/p1/status", {"status": "won"})
+    world.act("kyle", "POST", "/api/draft/p2/status", {"status": "handed_off"})
+    world.act("kyle", "POST", "/api/draft/p3/status",
+              {"status": "on_hold", "reason": "on_hold", "note": "Owner paused it"})
+
+    bodies = {c["title"]: c["body"] for c in world.bell("will")["cards"]}
+    assert bodies["Jayhawk"] == "Marked Won · by Kyle"
+    assert bodies["Sysco"] == "Handed off · by Kyle"
+    assert bodies["Nearman Creek"].startswith("Put On hold")
+    assert world.badge("will") == 3
+    assert mine(world, "kyle") == []
+
+
+def test_the_company_owner_gets_no_row_for_his_own_hand_off(world):
+    world.roles(company_owner=[WILL])
+    world.project("p1", "Jayhawk")
+    launch(world)
+
+    world.act("will", "POST", "/api/draft/p1/status", {"status": "handed_off"})
+
+    assert mine(world, "will") == []
+
+
+def test_closing_lost_and_reopening_are_info_for_the_estimator(world):
+    world.project("p1", "Jayhawk")
+    launch(world)
+
+    world.act("will", "POST", "/api/draft/p1/status",
+              {"status": "closed_lost", "reason": "not_low_bid", "note": "GC went low"})
+    lost = world.card("kyle", "Jayhawk")
+    assert lost["body"] == "Closed Lost before it was sent · not low bid · by Will"
+    assert lost["level"] == "info" and world.badge("kyle") == 0
+
+    world.now += timedelta(minutes=1)
+    world.act("will", "POST", "/api/draft/p1/status", {"status": "active"})
+    assert world.card("kyle", "Jayhawk")["body"] == "Reopened by staff · by Will"
+
+
+def test_bringing_back_and_the_test_flag_are_info_for_the_estimator(world):
+    world.project("p1", "Jayhawk")
+    world.project("p2", "Sysco")
+    launch(world)
+
+    world.act("will", "POST", "/api/draft/p1/status", {"status": "bring_back"})
+    world.act("will", "POST", "/api/draft/p2/test", {"is_test": True})
+
+    bodies = {c["title"]: c["body"] for c in world.bell("kyle")["cards"]}
+    assert bodies == {"Jayhawk": "Brought back by staff · by Will",
+                      "Sysco": "Filed as a Test Project · by Will"}
+    assert world.badge("kyle") == 0
+
+
+def test_filing_to_dropbox_is_recorded_once_with_who_did_it(world):
+    world.project("p1", "Jayhawk")
+    launch(world)
+
+    world.filed_to_dropbox("p1", "Jayhawk", by=RJ)
+    for _ in range(3):
+        world.bell("kyle")
+
+    card = world.card("kyle", "Jayhawk")
+    assert card["body"] == "Filed to Dropbox · Commercial · by Rj" and card["more"] == 0
+
+
+def test_the_events_log_is_no_longer_read_back_into_the_bell(world):
+    """A row in the events log that no action raised (an old one, from before the deploy) is not
+    news: the bell takes what staff do from the moment they do it, not from the last 100 rows."""
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.store.setdefault("events", []).append({
+        "id": 9, "project_id": "p1", "actor_email": RJ, "action": "to_dropbox",
+        "created_at": world.now.isoformat(), "detail": {"project_name": "Jayhawk"}})
+    world.store["events"].append({
+        "id": 10, "project_id": "p1", "actor_email": RJ, "action": "closed_lost",
+        "created_at": world.now.isoformat(), "detail": {"project_name": "Jayhawk"}})
+
+    assert mine(world, "kyle") == [] and team(world, "kyle") == []
+
+
+def test_no_bid_date_set_comes_once_when_the_project_is_created(world):
+    launch(world)
+
+    world.act("kyle", "PUT", "/api/draft/new1", {"data": {"project_name": "Bluestem"}})
+
+    card = world.card("kyle", "Bluestem")
+    assert card["body"] == "No bid date set" and card["level"] == "info"
+    world.post("kyle", "read", {"card": card["id"]})
+
+    for _ in range(3):
+        world.now += timedelta(minutes=1)
+        world.act("kyle", "PUT", "/api/draft/new1",
+                  {"data": {"project_name": "Bluestem", "notes": "typing"}})
+        world.bell("kyle")
+
+    after = world.card("kyle", "Bluestem")
+    assert after["unread"] is False and after["more"] == 0
+    assert len([e for e in world.store["notification_events"]
+                if e["type"] == "no_bid_date"]) == 1
+
+
+def test_the_proposals_made_from_one_estimate_raise_it_once(world):
+    """Create Multiple Proposals: each other proposal is a new row made from the estimate, sharing
+    its Project (and its bid date). One Project, one line."""
+    import drafts
+    launch(world)
+    world.act("kyle", "PUT", "/api/draft/new1", {"data": {"project_name": "Bluestem"}})
+
+    drafts.save_draft("new2", {"project_name": "Bluestem", "proposal_of": "new1"},
+                      owner_email=KYLE)
+
+    card = world.card("kyle", "Bluestem")
+    assert card["more"] == 0
+    assert len([e for e in world.store["notification_events"]
+                if e["type"] == "no_bid_date"]) == 1
+
+
+def test_a_project_created_with_a_bid_date_raises_no_such_line(world):
+    launch(world)
+
+    world.act("kyle", "PUT", "/api/draft/new1",
+              {"data": {"project_name": "Bluestem", "deadline": "2027-02-01"}})
+
+    assert mine(world, "kyle") == []
+
+
+def test_purging_a_project_closes_its_cards(world):
+    world.project("p1", "Jayhawk")
+    world.project("p2", "Sysco")
+    launch(world)
+    world.act("will", "DELETE", "/api/draft/p1")
+    world.act("will", "DELETE", "/api/draft/p2")
+    assert world.badge("kyle") == 2
+
+    world.act("will", "DELETE", "/api/draft/p1?permanent=true")
+
+    assert mine(world, "kyle") == ["Sysco"]
+    assert world.badge("kyle") == 1
+
+
+def test_a_bell_that_is_not_set_up_never_fails_the_action(world, monkeypatch):
+    import notification_store
+
+    def missing():
+        raise notification_store.NotSetUp()
+    monkeypatch.setattr(notification_store, "record", lambda *a, **k: missing())
+    world.project("p1", "Jayhawk")
+
+    out = world.act("will", "POST", "/api/draft/p1/assign", {"estimator_email": RJ})
+
+    assert out["ok"] is True and out["assigned_estimator"] == RJ
+
+
+@pytest.mark.parametrize("view", ["mine", "team", "anything"])
+def test_the_view_is_named_in_the_answer(world, view):
+    assert world.bell("kyle", view=view)["view"] == ("team" if view == "team" else "mine")
+
+
+def test_assigning_a_sent_project_from_the_board_tells_the_new_estimator(world, monkeypatch):
+    """A sent Project's assignment goes to the portal's row and writes nothing to our events log,
+    so the route itself tells the bell."""
+    import main
+    sent = []
+    monkeypatch.setattr(main, "_portal", lambda path, method="GET", body=None:
+                        sent.append((path, body)) or {"ok": True})
+    world.project("p1", "Jayhawk")
+    world.sent("p1", "Jayhawk", estimator_email=KYLE)
+    launch(world)
+
+    world.act("will", "POST", "/api/portal/proposal/p1/assign", {"estimator_email": RJ})
+
+    assert sent and sent[0][0] == "/api/admin/proposal/p1/assign"
+    assert world.card("rj", "Jayhawk")["body"] == "Assigned to you by Will"
+    assert mine(world, "will") == []
