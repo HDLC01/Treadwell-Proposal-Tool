@@ -1532,7 +1532,9 @@
       lines += '<p class="cd-find-status" role="status">Searching the web for ' + esc(first()) + "'s " +
         esc(findMissing().join(" and ") || "details") + ". This takes about a minute. You can keep using the page.</p>";
     } else if (run.state === "failed") {
-      lines += '<p class="cd-find-failed" role="alert">The search didn\'t work. ' + esc(run.failure || "") + " Try Search again.</p>";
+      // "Try Search again." only to whoever has the Search again button below.
+      lines += '<p class="cd-find-failed" role="alert">' + esc(["The search didn't work.", run.failure || "",
+        mayFind() ? "Try Search again." : ""].filter(Boolean).join(" ")) + "</p>";
     } else if (run.state === "done" && !details.length) {
       lines += '<p class="cd-find-none">Nothing was found for ' + esc(first()) + " on the web.</p>";
     }
@@ -1544,18 +1546,37 @@
       lines + list + (when || again ? '<div class="cd-find-foot">' + when + again + "</div>" : "") + "</div>";
   }
 
-  /** Draw Details again (the buttons and the box), keeping a phone's fold as it was. */
+  /** Where the focus is inside Details, as a selector that finds the same control once it is drawn
+   *  again, or null. */
+  function focusWithin(el) {
+    var a = document.activeElement;
+    if (!a || a === el || !el.contains(a)) return null;
+    if (a.id) return "#" + a.id;
+    if (a.getAttribute("data-act")) return '#cd-details [data-act="' + a.getAttribute("data-act") + '"]';
+    if (a.classList.contains("cd-find-status")) return "#cd-find .cd-find-status";
+    return null;
+  }
+
+  /** Draw Details again (the buttons and the box), keeping a phone's fold as it was and the focus on
+   *  the control that had it (the box itself when that control is gone, as when the results arrive). */
   function redrawFind() {
     var el = $("cd-details");
     if (!el || !S.c) return;
     var fold = $("cd-details-fold"), open = !!(fold && fold.open);
+    var had = focusWithin(el), hadAny = el.contains(document.activeElement);
     el.outerHTML = detailsHtml(S.c);
     var again = $("cd-details-fold");
     if (again && open) again.open = true;
     syncFold();
+    if (hadAny) focusOn(had || "#cd-find", "#cd-find", "#cd-det-h");
   }
 
-  /** While a search is open, look again every few seconds (only while the tab is shown). */
+  /** What Find email shows in Details: the box and the button. */
+  function findShown() { return findBoxHtml() + findButtonHtml(); }
+
+  /** While a search is open, look again every few seconds (only while the tab is shown). Details is
+   *  drawn again only when what it shows changed, so a look that brings nothing new leaves every
+   *  control, and the focus, where they were. */
   function pollFind() {
     if (S.findTimer) { clearTimeout(S.findTimer); S.findTimer = null; }
     if (!findOpen()) return;
@@ -1565,12 +1586,20 @@
       var id = S.id;
       Api.get(Api.path("contacts", id, "find-email")).then(function (r) {
         if (id !== S.id || !S.c) return;
+        var was = findShown();
         S.find = r.find_email || null;
-        redrawFind();
+        if (findShown() !== was) redrawFind();
         pollFind();
       }, function (e) {
-        // Switched off meanwhile: the box and the button go. Anything else: look again later.
-        if (e && e.status === 409) { S.find = null; redrawFind(); return; }
+        var status = e && e.status;
+        // Switched off meanwhile: the box and the button go.
+        if (status === 409) { S.find = null; redrawFind(); return; }
+        // The contact deleted for good elsewhere, or the sign-in ended: stop looking (and keep a later
+        // redraw from starting again). Anything else: look again later.
+        if (status === 401 || status === 403 || status === 404) {
+          if (S.find) S.find.open = false;
+          return;
+        }
         pollFind();
       });
     }, FIND_POLL_MS);

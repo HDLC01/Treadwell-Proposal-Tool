@@ -131,6 +131,73 @@ def test_pressing_find_shows_searching_and_the_results_appear_on_their_own(page_
     expect(box.locator(".cd-find-again")).to_have_text("Search again")
 
 
+def _next_look(pg):
+    """Wait for the page's next look at the open search (a poll), and a moment for it to be drawn."""
+    with pg.expect_response(lambda r: r.request.method == "GET" and r.url.endswith("/find-email"),
+                            timeout=10000):
+        pass
+    pg.wait_for_timeout(300)
+
+
+def test_while_it_searches_the_focus_stays_where_the_person_put_it(page_as, expect):
+    # A keyboard or screen-reader user: the page's looks at the search must not take the focus away.
+    open_, url = page_as
+    pg = open_(MARISA, AVERY)
+    pg.locator(".cd-find-btn").click()
+    status = pg.locator("#cd-find .cd-find-status")
+    expect(status).to_be_focused()
+    _next_look(pg)                                         # nothing new: still queued
+    expect(status).to_be_focused()
+
+    pg.locator("#cd-confirm").focus()
+    [row] = run_sql(url, "select id from find_runs where contact_id = %s and state = 'queued'", (MARISA,))
+    rid = row["id"] if isinstance(row, dict) else row[0]
+    run_sql(url, "update find_runs set state = 'running', started_at = %s where id = %s",
+            ("2026-11-04 16:30:00+00", rid))                # the worker picks it up: still Searching…
+    _next_look(pg)
+    expect(pg.locator("#cd-confirm")).to_be_focused()
+
+    edit = pg.locator('#cd-details [data-act="edit"]')
+    edit.focus()
+    run_sql(url, "update find_runs set state = 'done', finished_at = %s where id = %s",
+            ("2026-11-04 16:31:00+00", rid))
+    for kind, value, source, found, reason in MARISAS[:1]:
+        run_sql(url, "insert into found_details (contact_id, run_id, kind, value, source_url, found, reason)"
+                     " values (%s, %s, %s, %s, %s, %s, %s)", (MARISA, rid, kind, value, source, found, reason))
+    expect(pg.locator("#cd-find .cd-find-item")).to_have_count(1, timeout=10000)
+    expect(edit).to_be_focused()                            # the results arrived around it
+
+
+@pytest.mark.parametrize("status", [404, 401], ids=["contact-gone", "signed-out"])
+def test_the_page_stops_looking_when_the_contact_is_gone_or_the_sign_in_ended(env, expect, status):
+    base, url, b = env
+    reseed(url)
+    run_sql(url, "update contacts set email = null where id = %s", (MARISA,))
+    p = Page(b, base, DESKTOP, email=AVERY)
+    try:
+        pg = p.open_signed_in("/bd/contact.html?id=%d" % MARISA)
+        pg.locator("#cd-title").wait_for(timeout=15000)
+        looks = []
+
+        def answer(route):
+            # Deleted for good in another tab (404), or the sign-in ended (401), after the press.
+            if route.request.method != "GET":
+                route.fallback()
+                return
+            looks.append(route.request.url)
+            route.fulfill(status=status, json={"ok": False, "error": "gone", "message": "Gone."})
+        pg.route("**/api/bd/contacts/%d/find-email" % MARISA, answer)
+        pg.locator(".cd-find-btn").click()
+        expect(pg.locator("#cd-find .cd-find-status")).to_be_visible()
+        _next_look(pg)
+        pg.wait_for_timeout(5500)                          # longer than one more look would take
+        assert len(looks) == 1, looks
+        assert p.errors == [], p.errors
+        assert set(p.bd_errors()) == {(status, "/api/bd/contacts/%d/find-email" % MARISA)}, p.bd_errors()
+    finally:
+        p.close()
+
+
 def test_each_result_shows_its_value_its_source_and_how_far_to_trust_it(page_as, expect):
     open_, url = page_as
     finished_search(url, MARISA, details=MARISAS)
@@ -204,3 +271,17 @@ def test_a_bd_manager_sees_the_box_read_only(page_as, expect):
     expect(pg.locator("#cd-find .cd-find-warn")).to_have_text(WARNING)
     expect(pg.locator("#cd-find button")).to_have_count(0)
     expect(pg.locator(".cd-find-btn")).to_have_count(0)
+
+
+def test_a_failed_search_offers_search_again_only_to_whoever_has_the_button(page_as, expect):
+    open_, url = page_as
+    finished_search(url, WES, state="failed", failure="The search took too long.")
+    pg = open_(WES, DEVON)                                  # a BD manager reads it; no Search again
+    expect(pg.locator("#cd-find .cd-find-failed")).to_have_text(
+        "The search didn't work. The search took too long.")
+    expect(pg.locator("#cd-find button")).to_have_count(0)
+    run_sql(url, "update contacts set archived_at = bd_now() where id = %s", (WES,))
+    pg = open_(WES, AVERY)                                  # archived: no button for anyone
+    expect(pg.locator("#cd-find .cd-find-failed")).to_have_text(
+        "The search didn't work. The search took too long.")
+    expect(pg.locator("#cd-find button")).to_have_count(0)

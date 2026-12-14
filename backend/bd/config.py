@@ -44,7 +44,8 @@ The defaults (#805, #806):
   BD_FIND_EMAIL_ENABLED       off     Find email (#998): the contact page's button that asks Claude
                                       to search the web for a contact's missing email or phone, and
                                       its worker. Runs only with BD_ENABLED on too. Off: the routes
-                                      answer 503 and the contact page shows no button. Staging sets
+                                      answer 409 "Find email is not turned on." and the contact
+                                      page shows no button. Staging sets
                                       it on (docker-compose.staging.yml); prod stays off until Hanz
                                       has tried it on Test contacts
   BD_FIND_EMAIL_MODEL         sonnet  the Claude CLI's --model for Find email (#997): the web-only
