@@ -1964,6 +1964,8 @@
   .bd-app .rv-card-head { grid-template-columns: 40px minmax(0, 1fr); }
   .bd-app .rv-count { grid-column: 2; line-height: 1.45; }
   .bd-app .rv-prop { padding-left: 0; }
+  .bd-app .rv-phone { display: block; }
+  .bd-app .rv-sep { display: none; }
 }
 
 /* ── Analytics ──────────────────────────────────────────────────────────────────────────── */

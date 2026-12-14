@@ -24,7 +24,7 @@ import logging
 
 import pytest
 
-from bd import sent_proposals
+from bd import db, sent_proposals
 
 URL = "/api/bd/review/candidates"
 TODAY = dt.date(2026, 11, 4)
@@ -42,13 +42,16 @@ def row(email, sent_at="2026-10-20T15:00:00+00:00", **kw):
 
 class FakeProvider:
     """What main.py registers, faked: answers its rows and freshness word, records each call. It makes no
-    date cut of its own, so the cut BD makes is the one being tested."""
+    date cut of its own, so the cut BD makes is the one being tested. `held` records, per call, whether
+    this thread held a BD request slot (and so possibly a pooled connection) while the proposal side was
+    read."""
 
     def __init__(self, rows=(), freshness="live", raises=None):
-        self.rows, self.freshness, self.raises, self.calls = list(rows), freshness, raises, []
+        self.rows, self.freshness, self.raises, self.calls, self.held = list(rows), freshness, raises, [], []
 
     def __call__(self, since=None, project_id=None):
         self.calls.append({"since": since, "project_id": project_id})
+        self.held.append(getattr(db._slot_state, "depth", 0))
         if self.raises:
             raise self.raises
         return {"rows": [dict(r) for r in self.rows], "freshness": self.freshness}
@@ -125,6 +128,34 @@ def test_the_name_and_phone_come_from_the_newest_line_that_has_them(bd_seeded, b
 def test_a_row_with_no_usable_email_is_not_a_person(bd_seeded, bd_as_user, provide):
     provide([row(None), row(""), row("   "), row("not-an-address"), row("ann@a.example.com")])
     assert people(listed(bd_as_user)) == ["ann@a.example.com"]
+
+
+@pytest.mark.parametrize("email", [
+    "Mia <noreply@procore.com>",            # a display name: its "domain" would be "procore.com>"
+    "mia thornton@a.example.com",
+    "ann@a.example.com, bo@b.example.com",
+    "ann@a.example.com;bo@b.example.com",
+    "<ann@a.example.com>",
+])
+def test_a_display_string_or_a_list_is_not_an_address(bd_seeded, bd_as_user, provide, email):
+    provide([row(email), row("cy@c.example.com", project_id="p-cy")])
+    assert people(listed(bd_as_user)) == ["cy@c.example.com"]
+
+
+def test_one_proposal_sent_to_one_person_twice_is_one_line(bd_seeded, bd_as_user, provide):
+    provide([row("Ann@A.example.com", project_id="p1", name="Ann Ruiz"),
+             row("ann@a.example.com", project_id="p1"),
+             row("ann@a.example.com", "2026-09-01T15:00:00+00:00", project_id="p2")])
+    [ann] = listed(bd_as_user)["items"]
+    assert [p["project_id"] for p in ann["proposals"]] == ["p1", "p2"]
+
+
+def test_the_proposal_side_is_read_with_no_bd_connection_held(bd_seeded, bd_as_user, provide):
+    """A slow portal must not hold one of BD's few pooled connections (or request slots) while it
+    answers: every other BD page would queue behind it."""
+    fake = provide([row("ann@a.example.com")])
+    assert people(listed(bd_as_user)) == ["ann@a.example.com"]
+    assert fake.held == [0]
 
 
 # ── the 90 days, in Central time ──────────────────────────────────────────────────────────────────

@@ -1,14 +1,14 @@
 """Potential BD Contacts (#1024, spec #1022): the people the tool sent a proposal to who are not in BD yet.
 
     from bd import potential_contacts
-    potential_contacts.listing(conn, since=None, state="all")
+    potential_contacts.listing(since=None, state="all")
         -> {"items": [person, ...], "total": N, "freshness": word, "since": date}
 
 The rows come from the sent-proposal people provider (bd/sent_proposals.py, which main.py registers at
 startup): one row per (proposal, person). This module turns them into ONE CARD PER PERSON:
 
   * A PERSON is a lower-cased, trimmed email address (`email`, the card's key). A row with no usable
-    address is nobody.
+    address is nobody, and nor is a display string ("Mia <mia@...>") or a list of addresses.
   * THE WINDOW: proposals sent since `since` (default 90 days before today, Central), by the row's
     `sent_at` (the latest send). BD asks the provider for that window AND cuts the rows itself, so a
     provider that sends more never widens the list. A row whose `sent_at` cannot be read is left out.
@@ -27,6 +27,9 @@ startup): one row per (proposal, person). This module turns them into ONE CARD P
     newest proposal first. Every person is `to_review` here; the decisions (Added, Not a BD contact)
     and the company come with their own tickets (#1025 to #1028).
 
+THE PROPOSAL SIDE IS READ WITH NO BD CONNECTION HELD: the provider may wait on the portal, and BD's pool
+is small, so `listing` asks it first and only then checks out a connection for the BD side.
+
 Nothing here logs an email, a phone, a name, a company or a project: one line with the counts and the
 freshness word. The provider's own failures are logged by bd/sent_proposals.py, by type only.
 """
@@ -34,9 +37,10 @@ from __future__ import annotations
 
 import datetime as _dt
 import logging
+import re
 from typing import Any, Iterable
 
-from . import auth, bizdate, sent_proposals
+from . import auth, bizdate, db, sent_proposals
 from .phone import to_e164
 
 log = logging.getLogger("bd.potential_contacts")
@@ -53,14 +57,16 @@ SKIP_DOMAINS = ("buildingconnected.com", "isqft.com", "constructconnect.com", "p
 TREADWELL_DOMAIN = "wetreadwell.com"
 SKIP_LOCAL_PARTS = frozenset({"noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon",
                               "notifications", "notification"})
+_NOT_IN_AN_ADDRESS = re.compile(r"[\s<>,;\"()\[\]]")
 
 
 # ── who a row is ───────────────────────────────────────────────────────────────────────────────────
 def person_key(email: Any) -> str | None:
-    """The card's key: the address trimmed and lower-cased, or None when it is not an address."""
+    """The card's key: the address trimmed and lower-cased, or None when it is not one address (a
+    display string or a list is not)."""
     s = str(email or "").strip().lower()
     at = s.rfind("@")
-    return s if 0 < at < len(s) - 1 else None
+    return s if 0 < at < len(s) - 1 and not _NOT_IN_AN_ADDRESS.search(s) else None
 
 
 def _on_domain(domain: str, root: str) -> bool:
@@ -146,14 +152,16 @@ def _people(rows: list, cut: _dt.datetime, own_domains: tuple, logins: set) -> d
     return by_key
 
 
-def listing(conn, since: _dt.date | None = None, state: str = ALL) -> dict:
-    """The page's list (see the module's docstring). `since` is a date (that day's start, Central)."""
+def listing(since: _dt.date | None = None, state: str = ALL) -> dict:
+    """The page's list (see the module's docstring). `since` is a date (that day's start, Central).
+    The provider is asked BEFORE any BD connection is checked out (see the module's docstring)."""
     since = since or default_since()
     cut = bizdate.central_midnight(since)
     answer = sent_proposals.people(since=since)
-    by_key = _people(answer["rows"], cut, _own_domains(), _logins(conn))
-    phones = {k: {p for p in (to_e164(r.get("phone")) for _s, r in lines) if p} for k, lines in by_key.items()}
-    matches = in_bd(conn, by_key, set().union(*phones.values()) if phones else ())
+    with db.connect() as conn:
+        by_key = _people(answer["rows"], cut, _own_domains(), _logins(conn))
+        phones = {k: {p for p in (to_e164(r.get("phone")) for _s, r in lines) if p} for k, lines in by_key.items()}
+        matches = in_bd(conn, by_key, set().union(*phones.values()) if phones else ())
     known_emails = {m["email_lower"] for m in matches if m["email_lower"]}
     known_phones = {m["phone_e164"] for m in matches if m["phone_e164"]}
     items = []
@@ -161,10 +169,10 @@ def listing(conn, since: _dt.date | None = None, state: str = ALL) -> dict:
         if key in known_emails or phones[key] & known_phones:
             continue
         rows = [r for _s, r in lines]
+        # company*, added_by, decided_at and contact are left unset: serialize.potential_contact holds
+        # their empty values (one place) until #1025 to #1028 fill them.
         items.append({"email": key, "name": _first(rows, "name"), "phone": _first(rows, "phone"),
-                      "company": None, "company_source": "none", "company_note": None,
-                      "state": TO_REVIEW, "added_by": None, "decided_at": None, "contact": None,
-                      "proposals": [_proposal(r, s) for s, r in lines]})
+                      "state": TO_REVIEW, "proposals": [_proposal(r, s) for s, r in lines]})
     items.sort(key=lambda p: p["email"])
     items.sort(key=lambda p: p["proposals"][0]["sent_at"], reverse=True)
     log.info("potential BD contacts: %d to review, %d already in BD, provider %s",

@@ -152,7 +152,8 @@ def test_search_by_name_or_email_narrows_the_list_and_asks_nothing(page_as, expe
     p, pg = page_as()
     pg.fill("#rv-q", "thornton")
     expect(pg.locator("#rv-body .rv-card")).to_have_count(1)
-    assert names(pg) == ["Mia Thornton"] and tabs(pg)[0] == "To review 1"
+    assert names(pg) == ["Mia Thornton"]
+    assert tabs(pg) == ["To review 3", "Added 0", "Not added 0"], "a count is everyone left, not the matches"
     pg.fill("#rv-q", "KAWRIVER.example")
     assert names(pg) == ["No name yet"]
     pg.fill("#rv-q", "nobody at all")
@@ -185,7 +186,7 @@ def test_the_pipeline_filter_shows_the_people_with_a_proposal_on_it(page_as, exp
     p, pg = page_as()
     pg.click('#rv-pipes [data-pipe="gc"]')
     expect(pg.locator('#rv-pipes [data-pipe="gc"]')).to_have_attribute("aria-pressed", "true")
-    assert names(pg) == ["Eli Marchetti", "No name yet"] and tabs(pg)[0] == "To review 2"
+    assert names(pg) == ["Eli Marchetti", "No name yet"] and tabs(pg)[0] == "To review 3"
     pg.click('#rv-pipes [data-pipe="direct"]')
     assert names(pg) == ["Mia Thornton", "No name yet"]
     pg.fill("#rv-q", "mia")
@@ -199,6 +200,7 @@ def test_the_pipeline_filter_shows_the_people_with_a_proposal_on_it(page_as, exp
 # ── the proposal side down ────────────────────────────────────────────────────────────────────────
 def test_a_stale_list_says_it_may_be_out_of_date(page_as, expect):
     _, pg = page_as(freshness="stale")
+    expect(pg.locator("#rv-note .rv-fresh")).to_be_visible()
     expect(pg.locator("#rv-note")).to_have_text(
         "The proposal list can't be reached right now, so this list may be out of date.")
     expect(pg.locator("#rv-body .rv-card")).to_have_count(3)
@@ -206,6 +208,7 @@ def test_a_stale_list_says_it_may_be_out_of_date(page_as, expect):
 
 def test_an_offline_list_says_the_proposals_cannot_be_reached(page_as, expect):
     _, pg = page_as(rows=[], freshness="offline")
+    expect(pg.locator("#rv-note .rv-fresh")).to_be_visible()
     expect(pg.locator("#rv-note")).to_have_text("The proposal list can't be reached right now.")
     expect(pg.locator("#rv-body .rv-empty")).to_have_text("No one to show until the proposal list is back.")
     assert tabs(pg) == ["To review 0", "Added 0", "Not added 0"]
@@ -214,6 +217,7 @@ def test_an_offline_list_says_the_proposals_cannot_be_reached(page_as, expect):
 def test_a_live_list_shows_no_note(page_as, expect):
     _, pg = page_as()
     expect(pg.locator("#rv-note")).to_be_hidden()
+    expect(pg.locator("#rv-note .rv-fresh")).to_have_count(0)
 
 
 def test_nobody_to_review_says_so(page_as, expect):
@@ -233,3 +237,12 @@ def test_on_a_phone_it_fits_and_every_control_is_big_enough(page_as, expect):
         bb = controls.nth(i).bounding_box()
         assert bb["height"] >= 44, (i, bb)
         assert bb["x"] >= 0 and bb["x"] + bb["width"] <= PHONE["width"] + 0.5, (i, bb)
+
+
+def test_on_a_phone_the_phone_number_gets_its_own_line_with_no_stray_dot(page_as, expect):
+    _, pg = page_as(viewport=PHONE)
+    mia = pg.locator('#rv-body .rv-card[data-email="%s"]' % MIA)
+    expect(mia.locator(".rv-sep")).to_be_hidden()
+    expect(mia.locator(".rv-phone")).to_have_text("816-555-0182", use_inner_text=True)
+    phone, reach = mia.locator(".rv-phone").bounding_box(), mia.locator(".rv-reach").bounding_box()
+    assert phone["x"] == pytest.approx(reach["x"], abs=0.5), "the number starts its own line"

@@ -5,14 +5,15 @@
 
 Query: `state` (to_review | added | not_a_bd_contact | all, default all: the page reads its three tabs in
 one load), `since` (YYYY-MM-DD, default 90 days ago, Central). No email, name or company ever travels in
-a query string: the page searches and filters what it loaded. Add to BD and Not a BD contact are still
-placeholders (bd/routers/pending.py) until #1027 and #1028.
+a query string: the page searches and filters what it loaded. The route holds no BD connection while the
+proposal side is read (potential_contacts.listing checks one out after). Add to BD and Not a BD contact
+are still placeholders (bd/routers/pending.py) until #1027 and #1028.
 """
 from __future__ import annotations
 
 from fastapi import Depends, Request
 
-from .. import auth, bizdate, db, errors, potential_contacts, serialize, web
+from .. import auth, bizdate, errors, potential_contacts, serialize, web
 
 router = web.make_router()
 
@@ -33,7 +34,6 @@ def list_potential_contacts(request: Request, user: dict = Depends(auth.current_
             fields["since"] = "Use a date (YYYY-MM-DD)."
     if fields:
         raise errors.bad_request("Some fields need fixing.", fields)
-    with db.connect() as conn:
-        out = potential_contacts.listing(conn, since=since, state=state)
+    out = potential_contacts.listing(since=since, state=state)
     return {"ok": True, "items": [serialize.potential_contact(p) for p in out["items"]], "total": out["total"],
             "freshness": out["freshness"], "since": bizdate.iso_date(out["since"])}

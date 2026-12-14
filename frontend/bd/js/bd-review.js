@@ -3,7 +3,8 @@
  * One card per person the tool sent a proposal to in the last 90 days, on the Direct or the GC
  * pipeline, who is not in BD yet: their name, company, email and phone, and their proposals newest
  * first (project, scope, pipeline, Bid, sent date, Won / Lost / Waiting). Three tabs, To review, Added
- * and Not added, each with its count.
+ * and Not added, each with its count of everyone on it (the search and the filter do not change it: a
+ * count says how many are left to decide, as the Contacts page's tab counts do).
  *
  * ONE LOAD: GET /api/bd/review/candidates, with no query string, gives every tab. The search (name,
  * company or email) and the All / Direct / GC filter run here over that answer: nothing typed on this
@@ -61,9 +62,9 @@
 
   function filtered() { return items.filter(function (p) { return matchesPipe(p) && matchesQuery(p); }); }
 
-  function updateCounts(list) {
+  function updateCounts() {
     var n = { to_review: 0, added: 0, not_a_bd_contact: 0 };
-    list.forEach(function (p) { if (n[p.state] != null) n[p.state] += 1; });
+    items.forEach(function (p) { if (n[p.state] != null) n[p.state] += 1; });
     Object.keys(n).forEach(function (k) {
       var el = document.querySelector('#rv-views [data-count="' + k + '"]');
       if (el) el.textContent = BD.fmtCount(n[k]);
@@ -87,7 +88,7 @@
     var name = trim(p.name);
     var company = trim(p.company);
     var props = p.proposals || [];
-    var phone = trim(p.phone) ? '<span class="rv-phone"><span aria-hidden="true"> · </span>' + esc(BD.fmtPhone(p.phone)) + "</span>" : "";
+    var phone = trim(p.phone) ? '<span class="rv-phone"><span class="rv-sep" aria-hidden="true"> · </span>' + esc(BD.fmtPhone(p.phone)) + "</span>" : "";
     return '<article class="card rv-card" data-email="' + esc(p.email) + '" aria-labelledby="rv-n-' + i + '">' +
       '<div class="rv-card-head">' + BD.avatarHTML({ name: name || p.email }) +
       '<div class="rv-who"><h2 class="rv-name" id="rv-n-' + i + '">' + esc(name || "No name yet") + "</h2>" +
@@ -107,11 +108,11 @@
       '<p class="rv-empty-title">' + esc(words) + "</p></div>";
   }
 
+  /** #rv-note is a live region from the page's first paint (role="status" in review.html): only its
+   *  contents change, so a screen reader announces the note when it appears. */
   function renderNote() {
-    var box = $("rv-note");
     var words = NOTES[freshness];
-    box.hidden = !words;
-    box.innerHTML = words ? '<div class="banner rv-fresh" role="status">' + BD.icon("info", 18) + "<span>" + esc(words) + "</span></div>" : "";
+    $("rv-note").innerHTML = words ? '<div class="banner rv-fresh">' + BD.icon("info", 18) + "<span>" + esc(words) + "</span></div>" : "";
   }
 
   function render() {
@@ -125,7 +126,7 @@
     else if (view === "to_review" && freshness === "offline") empty = "No one to show until the proposal list is back.";
     else quiet = false;
     body.innerHTML = shown.length ? shown.map(cardHtml).join("") : emptyHtml(empty, quiet);
-    updateCounts(list);
+    updateCounts();
   }
 
   function load() {

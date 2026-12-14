@@ -369,7 +369,7 @@ def test_review_asks_every_role_once_with_no_query_string_and_shows_the_cards(tm
     assert "mia.thornton@switchgrass.example.com" in body and "816-555-0182" in body
     assert "$42,800" in body and "Won" in body and ">GC<" in body and "1 proposal" in body
     assert out["els"]["rv-tools"]["hidden"] is False
-    assert out["els"]["rv-note"]["hidden"] is True
+    assert text(out, "rv-note") == "", "a live list has no note"
 
 
 @pytest.mark.parametrize("freshness, words", [
@@ -382,6 +382,14 @@ def test_review_says_when_the_proposal_list_is_stale_or_offline(tmp_path, freshn
               responses={"GET /api/bd/review/candidates": answer})
     assert out["els"]["rv-note"]["hidden"] is False
     assert text(out, "rv-note") == words
+    assert "role=" not in out["els"]["rv-note"]["html"], "the box itself is the live region, not the note"
+
+
+def test_reviews_note_box_is_a_live_region_from_the_first_paint():
+    """A live region inserted already holding its words is often not read out: #rv-note is in the page,
+    role="status" and never hidden, and only its contents change."""
+    page = (FRONTEND / "bd" / "review.html").read_text(encoding="utf-8")
+    assert re.search(r'<div id="rv-note" role="status"></div>', page), "role=status, not hidden"
 
 
 def test_review_shows_the_servers_sentence_when_the_list_fails(tmp_path):
