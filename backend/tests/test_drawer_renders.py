@@ -1216,6 +1216,86 @@ def test_the_sent_follow_up_tab_draws_the_gmail_button_with_what_it_knows(out):
 
 
 @needs_node
+def test_write_email_sits_on_the_sent_follow_up_tab_beside_the_gmail_button(out):
+    """#957: connected, so it can be pressed; in the Follow-up panel and nowhere else."""
+    g = out["gmail"]
+    fu = panel(g["sentHtml"], "followup")
+    [write] = re.findall(r'<button[^>]*data-gmail-act="write"[^>]*>', fu)
+    assert "disabled" not in write
+    assert g["sentHtml"].count('data-gmail-act="write"') == 1
+
+
+@needs_node
+def test_write_emails_pop_up_never_holds_the_customers_portal_key(out):
+    """The drawer hands the script the Project's name and the contacts, never the portal link: the
+    pop-up shows where the link will go and nothing of the link itself. To is every contact the
+    Proposal went to, primary first, the one un-ticked under "Who gets chased" included."""
+    g = out["gmail"]
+    html = g["composeHtml"]
+    assert 'role="dialog"' in html, "Write email opened its pop-up"
+    assert TOKEN not in html and PORTAL_URL not in html and "portal.wetreadwell.com" not in html
+    assert "hdlcruz03@gmail.com, ap@x.com" in text_of(html)
+    assert "[Link to your proposal]" in text_of(html)
+    assert TOKEN not in g["sentHtml"] and TOKEN not in g["unknownHtml"]
+
+
+@needs_node
+def test_a_portal_that_is_not_responding_turns_write_email_off_with_the_reason(out):
+    fu = panel(out["gmail"]["unknownHtml"], "followup")
+    [write] = re.findall(r'<button[^>]*data-gmail-act="write"[^>]*>', fu)
+    assert " disabled" in write
+    assert "customer portal isn" in text_of(fu) and "its link or its history line" in text_of(fu)
+
+
+@needs_node
+def test_the_unsent_drawer_has_no_write_email(out):
+    assert 'data-gmail-act="write"' not in out["gmail"]["notSentHtml"]
+
+
+@needs_node
+def test_ai_draft_email_sits_before_write_email_on_the_sent_follow_up_tab(out):
+    """#958: on the Follow-up tab only, before Write email, and pressable while Gmail is connected."""
+    fu = panel(out["gmail"]["sentHtml"], "followup")
+    [ai] = re.findall(r'<button[^>]*data-gmail-act="ai"[^>]*>', fu)
+    assert "disabled" not in ai
+    assert fu.index('data-gmail-act="ai"') < fu.index('data-gmail-act="write"')
+    assert out["gmail"]["sentHtml"].count('data-gmail-act="ai"') == 1
+
+
+@needs_node
+def test_a_portal_that_is_not_responding_turns_ai_draft_email_off_too(out):
+    fu = panel(out["gmail"]["unknownHtml"], "followup")
+    [ai] = re.findall(r'<button[^>]*data-gmail-act="ai"[^>]*>', fu)
+    assert " disabled" in ai and "customer portal isn" in ai
+
+
+@needs_node
+def test_the_unsent_drawer_has_no_ai_draft_email(out):
+    assert 'data-gmail-act="ai"' not in out["gmail"]["notSentHtml"]
+
+
+@needs_node
+def test_a_saved_draft_makes_the_open_drawer_read_its_history_again(out):
+    """#957: Save in the Write email pop-up tells the page, and the open drawer reads its payload
+    again at once, so "What has been done" gains "Email draft saved to Gmail" without waiting for the
+    next 12-second poll. Another Project's saved draft leaves this drawer alone."""
+    g = out["gmail"]
+    assert "gmail" not in out["errors"], out["errors"].get("gmail")
+    assert g["savedOpen"] == ["/api/portal/proposal/" + g["pid"]]
+    assert g["savedOther"] == []
+
+
+def test_the_page_listens_for_the_saved_draft_event_gmail_connect_sends():
+    """The two scripts meet only through the event's name: portal.js must hand the very event
+    gmail-connect.js dispatches to the handler the drawer test above runs."""
+    sent = re.findall(r'new root\.CustomEvent\("([^"]+)"',
+                      (FRONTEND / "js" / "gmail-connect.js").read_text(encoding="utf-8"))
+    portal_js = (FRONTEND / "js" / "portal.js").read_text(encoding="utf-8")
+    assert sent == ["tw:gmail-draft-saved"]
+    assert 'document.addEventListener("%s", onGmailDraftSaved)' % sent[0] in portal_js
+
+
+@needs_node
 def test_the_unsent_drawer_has_no_gmail_button(out):
     """Spec #955, decision 13: an unsent Proposal has no portal link and no Customer history yet."""
     assert 'id="fu-gmail"' not in out["gmail"]["notSentHtml"]

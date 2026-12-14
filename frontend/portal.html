@@ -400,6 +400,18 @@
   .gm-msg { margin:0; }
   .gm-ok { color:var(--ok); }
   .gm-warn { color:var(--red-dark); }
+  /* WRITE EMAIL (#957). The draft buttons above the Gmail button, the reason they are off, and the
+     pop-up, which is the close-out dialog's card (.inv-ov, .inv-dlg, .co-f) appended to the body,
+     outside the drawer, so the drawer's 12-second repaint never touches what is typed in it. */
+  .gm-drafts { margin-bottom:2px; }
+  .gm-why { color:var(--ink-v); }
+  .gm-compose { z-index:10100; }
+  .gm-c .co-f input { font:400 14px system-ui; color:var(--ink); padding:8px 10px;
+    border:1px solid var(--line); border-radius:7px; width:100%; background:#fff; }
+  .gm-c .co-f textarea { min-height:180px; }
+  .gm-c-to { margin:0; font:400 14px system-ui; color:var(--ink); word-break:break-word; }
+  .gm-c-help { margin:8px 0 0; }
+  .gm-c-open { display:inline-flex; align-items:center; text-decoration:none; }
   /* ── the follow-up task card: since 2026-10-28 only the scope decision ──────
      The cadence emails the customer itself, so the remind-only email writer's styles (compose box,
      drawn button, the {link} notices) went with it. The status lines are plain ink until they
