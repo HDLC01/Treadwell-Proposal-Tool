@@ -137,7 +137,7 @@
     /* On paper the copy, measured for the screen, would print over the real headings. */
     @media print { .pva-pin { display:none; } }
     /* While the copy is showing, a heading or a job the keyboard moves to scrolls into sight below
-       it (52px top bar + ~53px heading row + a gap), not under it. Only then, so a scroll made with
+       it (52px top bar + the heading row + a gap), not under it. Only then, so a scroll made with
        the headings in their own place lands where it always did. */
     .pva-card:has(> .pva-pin:not([hidden])) :is(thead .tip, #pva-body :is(a, button, input, select, [tabindex])) {
       scroll-margin-top:var(--pin-bottom, 120px); }
@@ -382,7 +382,7 @@
     .pd-work { margin:0; padding-left:18px; font-size:13px; line-height:1.5;
       font-variant-numeric:tabular-nums; }
     .pd-work li { overflow-wrap:anywhere; }
-    /* The estimate behind Budgeted hours (#877, js/plan-vs-actual.js paintEstimate). */
+    /* The estimate behind the Budget (#877, js/plan-vs-actual.js paintEstimate). */
     .btn.primary { background:var(--red); border-color:var(--red); color:#fff; }
     .btn.primary:hover { background:var(--red-dark); }
     .btn.primary:disabled { color:var(--ink-mut); background:var(--surf-low); border-color:var(--line); }
@@ -590,16 +590,21 @@
                 <tr>
                   <!-- Each heading is a button that shows its label (where the figure comes
                        from, what it tells you) on hover, focus or tap: data-help names its key in
-                       project-calendar-core.js's HEADING_HELP, the one place the words live. -->
+                       project-calendar-core.js's HEADING_HELP, the one place the words live.
+                       A heading is its name alone, with no small line under it (Hanz,
+                       2026-12-11): "so far", "average a day" and the rest live in its label. -->
                   <th scope="col"><button type="button" class="tip" data-help="job">Job</button></th>
                   <th scope="col"><button type="button" class="tip" data-help="deadline">Deadline</button></th>
-                  <th scope="col" class="num"><button type="button" class="tip" data-help="workdays_so_far">Workdays<small>booked so far</small></button></th>
-                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="days_clocked">Days clocked in<small>Raken</small></button></th>
-                  <th scope="col" class="num"><button type="button" class="tip" data-help="crew_size">Crew size<small>planned</small></button></th>
-                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="on_site">On site<small>average a day</small></button></th>
-                  <th scope="col" class="num"><button type="button" class="tip" data-help="planned_hours">Planned hours<small>so far</small></button></th>
-                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="actual_hours">Actual hours<small>so far</small></button></th>
-                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="projected_total">Projected total hours<small>of Budgeted hours, Over/under</small></button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="workdays_so_far">Budgeted workdays</button></th>
+                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="days_clocked">Actual workdays</button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="crew_size">Budgeted crew size</button></th>
+                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="on_site">Actual crew size</button></th>
+                  <th scope="col" class="num"><button type="button" class="tip" data-help="planned_hours">Budgeted hours</button></th>
+                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="actual_hours">Actual hours</button></th>
+                  <!-- Hanz, 2026-12-14: the hours still to come, so the row reads Actual hours +
+                       Projected additional hours = Projected total hours. -->
+                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="projected_additional">Projected additional hours</button></th>
+                  <th scope="col" class="num rk"><button type="button" class="tip" data-help="projected_total">Projected total hours</button></th>
                   <th scope="col"><button type="button" class="tip" data-help="status">Status</button></th>
                   <th scope="col"><button type="button" class="tip" data-help="how_far_off">How far off</button></th>
                 </tr>
@@ -626,7 +631,7 @@
           <input id="pva-hours-n" type="number" inputmode="numeric" min="1" max="24" step="1"
             aria-label="Hours a day" />
           <button type="button" id="pva-hours-save" class="btn">Save</button>
-          <span class="pva-hours-why">Counts for Planned hours and Projected total hours.</span>
+          <span class="pva-hours-why">Counts for Budgeted hours and Projected total hours.</span>
           <span id="pva-hours-msg" class="pva-hours-msg" role="status"></span>
         </p>
       </div>
@@ -671,7 +676,7 @@
         <div id="pd-body">
           <div id="pd-pairs" class="pd-pairs"></div>
           <section id="pd-est" class="pd-card" aria-labelledby="pd-est-title">
-            <h3 id="pd-est-title" class="pd-h3"><button type="button" class="tip" data-help="sec_estimate">Budgeted hours: the estimate</button></h3>
+            <h3 id="pd-est-title" class="pd-h3"><button type="button" class="tip" data-help="sec_estimate">Budget: the estimate</button></h3>
             <p class="note">The man-hours of the job's estimate in the tool, found by its Job
               number, else by its name; with none in the tool, of the newest estimate workbook in
               the job's Dropbox folder.</p>
@@ -696,12 +701,12 @@
           <section class="pd-card" aria-labelledby="pd-chart-title">
             <h3 id="pd-chart-title" class="pd-h3"><button type="button" class="tip" data-help="sec_day_by_day">Day by day</button></h3>
             <p class="note">One column per Workday the calendar booked. Under each day, its
-              Actual hours over its Planned hours.</p>
+              Actual hours over its budgeted hours that day.</p>
             <div class="pd-chart-scroll">
               <div id="pd-chart" class="pd-chart" role="list" aria-label="Day by day"></div>
             </div>
             <p class="pd-key">
-              <span><i class="k-line"></i><button type="button" class="tip" data-help="key_crew_planned">Crew size planned</button></span>
+              <span><i class="k-line"></i><button type="button" class="tip" data-help="key_crew_planned">Budgeted crew that day</button></span>
               <span><i class="k-bar"></i><button type="button" class="tip" data-help="key_clocked_in">People clocked in (Raken)</button></span>
               <span><i class="k-miss"></i><button type="button" class="tip" data-help="key_missed">Booked, nobody clocked in</button></span>
               <span><i class="k-future"></i><button type="button" class="tip" data-help="key_future">From today on: the plan only</button></span>

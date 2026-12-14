@@ -537,7 +537,7 @@ def test_the_raken_side_says_why_it_has_no_numbers():
 
 
 def test_the_footer_and_the_empty_list_word_the_servers_numbers():
-    """Planned hours' and Projected total hours' "x 8" (the admin's hours a day, #878) and the
+    """Budgeted hours' and Projected total hours' "x 8" (the admin's hours a day, #878) and the
     window's "14 days" come from the response, so changing either on the server can never leave
     the page's wording wrong."""
     got = run('const d = {so_far_through:"2026-11-17", hours_per_workday:8, window_days:14};'
@@ -545,20 +545,23 @@ def test_the_footer_and_the_empty_list_word_the_servers_numbers():
               'out([P.pvaFootText(d), P.pvaEmptyText(d), P.pvaFootText(e), P.pvaEmptyText(e),'
               ' P.pvaFootText({}), P.pvaEmptyText(null)])')
     assert got == [
-        "Counts so far run through yesterday, Tue, Nov 17, 2026. Planned hours = Workdays so far"
-        " × Crew size × 8. Projected total hours = Actual hours + Workdays after Raken's last"
-        " read × Crew size × 8. Days clocked in, On site and Actual hours"
-        " come from Raken time cards; Budgeted hours from each job's estimate, in the tool or in Dropbox.",
+        "Counts so far run through yesterday, Tue, Nov 17, 2026. Budgeted hours ="
+        " Workdays so far × Crew size × 8. Projected total hours = Actual hours + Workdays after"
+        " Raken's last read × Crew size × 8. Actual workdays, Actual crew size and Actual hours"
+        " come from Raken time cards; the Budget from each job's estimate, in the tool or in"
+        " Dropbox.",
         "No jobs are running, finished in the last 14 days, or starting in the next 14 days.",
-        "Counts so far run through yesterday, Tue, Nov 17, 2026. Planned hours = Workdays so far"
-        " × Crew size × 10. Projected total hours = Actual hours + Workdays after Raken's last"
-        " read × Crew size × 10. Days clocked in, On site and Actual hours"
-        " come from Raken time cards; Budgeted hours from each job's estimate, in the tool or in Dropbox.",
+        "Counts so far run through yesterday, Tue, Nov 17, 2026. Budgeted hours ="
+        " Workdays so far × Crew size × 10. Projected total hours = Actual hours + Workdays after"
+        " Raken's last read × Crew size × 10. Actual workdays, Actual crew size and Actual hours"
+        " come from Raken time cards; the Budget from each job's estimate, in the tool or in"
+        " Dropbox.",
         "No jobs are running, finished in the last 21 days, or starting in the next 21 days.",
-        "Planned hours = Workdays so far × Crew size × the hours in a workday."
+        "Budgeted hours = Workdays so far × Crew size × the hours in a workday."
         " Projected total hours = Actual hours + Workdays after Raken's last read × Crew size"
-        " × the hours in a workday. Days clocked in, On site and Actual hours"
-        " come from Raken time cards; Budgeted hours from each job's estimate, in the tool or in Dropbox.",
+        " × the hours in a workday. Actual workdays, Actual crew size and Actual hours"
+        " come from Raken time cards; the Budget from each job's estimate, in the tool or in"
+        " Dropbox.",
         "No jobs are running, finished lately, or starting soon.",
     ]
     js = _pva_js()
@@ -612,18 +615,35 @@ def test_the_page_and_the_server_name_the_same_not_linked_reasons():
 
 
 def test_the_column_headings_use_the_glossary_words():
-    """GLOSSARY.md: Workday, Planned hours, Crew size ("people", never "men" or "guys")."""
+    """GLOSSARY.md: Budgeted workdays, Actual workdays, Budgeted crew size, Actual crew size,
+    Budgeted hours ("people", never "men" or "guys"), never "Budgeted hours so far" (Hanz,
+    2026-12-14: "Just say budgeted hours. Don't add so far."). Each heading is its name alone, with
+    no small line under it (Hanz, 2026-12-11): what the line said is in the heading's label."""
     html = _page()
     head = html[html.index('<table class="pva">'):html.index("</thead>")]
-    assert "Workdays<small>booked so far</small>" in head
-    assert "Planned hours<small>so far</small>" in head
-    assert "Crew size<small>planned</small>" in head
-    assert "Days clocked in<small>Raken</small>" in head
-    assert "On site<small>average a day</small>" in head
-    assert "Actual hours<small>so far</small>" in head
-    assert ">Status<" in head
-    for word in ("men", "guys", "Days<small>", "Hours so far"):
+    names = re.findall(r'data-help="[a-z_]+">([^<]*)</button></th>', head)
+    assert names == ["Job", "Deadline", "Budgeted workdays", "Actual workdays",
+                     "Budgeted crew size", "Actual crew size", "Budgeted hours",
+                     "Actual hours", "Projected additional hours", "Projected total hours",
+                     "Status", "How far off"], names
+    assert "<small" not in head
+    for word in ("men", "guys", "Days<small>", "Hours so far", "Planned hours", "Days clocked in",
+                 "On site", "booked so far"):
         assert not re.search(r"(?<![A-Za-z])%s(?![A-Za-z])" % re.escape(word), head), word
+    assert not [n for n in names if "so far" in n], "Budgeted hours, never Budgeted hours so far"
+
+
+def test_the_page_says_budgeted_hours_for_the_calendar_and_budget_for_the_estimate():
+    """Hanz, 2026-12-14: "Just say budgeted hours. Don't add so far." The calendar's figure is
+    Budgeted hours everywhere; the estimate's whole allowance, which the glossary called Budgeted
+    hours before, is the Budget, so the two never share a name."""
+    html, js, core = _page(), _pva_js(), CORE.read_text(encoding="utf-8")
+    for text in (html, js, _page_js(), core):
+        assert "Budgeted hours so far" not in text
+    assert 'data-help="sec_estimate">Budget: the estimate</button>' in html
+    assert "Counts for Budgeted hours and Projected total hours." in html
+    assert '"Saved. Budgeted hours and Projected total hours now count "' in js
+    assert 'planSub: "Budget", actual: bt.projected' in js, "the Budget totals tile"
 
 
 def test_the_side_list_of_upcoming_deadlines_is_gone():
@@ -731,8 +751,8 @@ def test_a_linked_row_shows_days_clocked_people_on_site_and_actual_hours():
 
 
 def test_days_clocked_in_names_the_days_raken_was_compared_against_when_they_differ():
-    """Behind compares days clocked in with the booked days the read covered. When that is fewer
-    than the row's Workdays booked so far (a read from yesterday, a job older than the read), the
+    """Behind compares Actual workdays with the booked days the read covered. When that is fewer
+    than the row's Budgeted workdays (a read from yesterday, a job older than the read), the
     pair says so, or "3 booked, 2 clocked in" with no Behind would look wrong."""
     got = run(PROJECTS + LINKED + 'const c = (p) => P.rakenCells(p);'
               'out([c(linked({days_booked:2, days_clocked:2})),'
@@ -906,9 +926,10 @@ def test_the_budget_pair_reads_projected_total_against_budgeted_with_over_under(
     assert got[0] == {"shown": True, "projection": True, "projected": "1,330",
                       "budgeted": "1,200", "over_under": "−130 h", "over": True, "note": "",
                       "bar": {"fill": 11.3, "past": 0, "line": 90.2, "mark": 100, "over": False,
-                              "label": "150 of 1,200 h used · 13%",
-                              "words": "150 of 1,200 h used · 13%, projected to end at 1,330 h"}}
-    assert got[1]["projected"] == "1,050" and got[1]["over_under"] == "+150 h"
+                              "label": "150 of 1,200 h budget used · 13%",
+                              "words": "150 of 1,200 h budget used · 13%, projected to end at 1,330 h"}}
+    # Tenths, like Actual hours and Projected additional hours beside it (Hanz, 2026-12-14).
+    assert got[1]["projected"] == "1,050.4" and got[1]["over_under"] == "+150 h"
     assert got[1]["over"] is False
     assert got[2]["budgeted"] == "180" and got[2]["note"] == "Matched by name"
     assert "change" not in got[2], "the list offers no Change: the job's detail does"
@@ -931,8 +952,8 @@ def test_budgeted_hours_show_without_a_projection_and_without_raken():
         assert (g["projected"], g["over_under"], g["over"]) == (dash, dash, False)
     assert got[0]["budgeted"] == "1,200" and got[1]["budgeted"] == "64" == got[2]["budgeted"]
     assert got[0]["bar"] == {"fill": 12.5, "past": 0, "line": 100, "mark": None, "over": False,
-                             "label": "150 of 1,200 h used · 13%",
-                             "words": "150 of 1,200 h used · 13%"}
+                             "label": "150 of 1,200 h budget used · 13%",
+                             "words": "150 of 1,200 h budget used · 13%"}
     assert got[1]["bar"] is None and got[2]["bar"] is None
 
 
@@ -992,8 +1013,8 @@ def test_the_budget_bar_under_budget_fills_actual_hours_against_the_budget():
     projection ends, at the same place; nothing past the line. 465 / 808 = 58% used."""
     got = run(PROJECTS + BAR + "out(bb(808, 465, 465))")
     assert got == {"fill": 57.5, "past": 0, "line": 100, "mark": 57.5, "over": False,
-                   "label": "465 of 808 h used · 58%",
-                   "words": "465 of 808 h used · 58%, projected to end at 465 h"}
+                   "label": "465 of 808 h budget used · 58%",
+                   "words": "465 of 808 h budget used · 58%, projected to end at 465 h"}
 
 
 def test_the_budget_bar_over_budget_scales_to_the_largest_and_reddens_past_the_line():
@@ -1001,11 +1022,11 @@ def test_the_budget_bar_over_budget_scales_to_the_largest_and_reddens_past_the_l
     projected to 2,885. Scale 2,885 (the projection, the largest), so nothing overflows: the
     budget line at 2,048 / 2,885 = 70.99% (71), the fill to 2,884.6 / 2,885 = 99.99% (100), grey up
     to the line (71) and red past it (100 - 71 = 29), the mark at 100. 2,884.6 / 2,048 = 140.85%,
-    141%, in whole hours "2,885 of 2,048 h used"."""
+    141%, in whole hours "2,885 of 2,048 h budget used"."""
     got = run(PROJECTS + BAR + "out(bb(2048, 2884.6, 2885))")
     assert got == {"fill": 71, "past": 29, "line": 71, "mark": 100, "over": True,
-                   "label": "2,885 of 2,048 h used · 141%",
-                   "words": "2,885 of 2,048 h used · 141%, projected to end at 2,885 h"}
+                   "label": "2,885 of 2,048 h budget used · 141%",
+                   "words": "2,885 of 2,048 h budget used · 141%, projected to end at 2,885 h"}
 
 
 def test_the_budget_bar_marks_a_projection_past_the_budget_while_actual_is_under_it():
@@ -1014,21 +1035,21 @@ def test_the_budget_bar_marks_a_projection_past_the_budget_while_actual_is_under
     the rest."""
     got = run(PROJECTS + BAR + "out([bb(100, 40, 160), bb(100, 100, 120)])")
     assert got[0] == {"fill": 25, "past": 0, "line": 62.5, "mark": 100, "over": False,
-                      "label": "40 of 100 h used · 40%",
-                      "words": "40 of 100 h used · 40%, projected to end at 160 h"}
+                      "label": "40 of 100 h budget used · 40%",
+                      "words": "40 of 100 h budget used · 40%, projected to end at 160 h"}
     # Exactly on the budget is not over it.
     assert got[1]["over"] is False and got[1]["past"] == 0
     assert (got[1]["fill"], got[1]["line"]) == (83.3, 83.3)
-    assert got[1]["label"] == "100 of 100 h used · 100%"
+    assert got[1]["label"] == "100 of 100 h budget used · 100%"
 
 
 def test_the_budget_bar_says_less_than_one_never_zero_and_has_no_mark_without_a_projection():
     got = run(PROJECTS + BAR + "out([bb(1200, 0.4, 0.4), bb(808, 465, null), bb(808, 0, 0)])")
-    assert got[0]["label"] == "<1 of 1,200 h used · <1%"
+    assert got[0]["label"] == "<1 of 1,200 h budget used · <1%"
     assert got[0]["fill"] == 0 and got[0]["mark"] == 0
     assert got[1] == {"fill": 57.5, "past": 0, "line": 100, "mark": None, "over": False,
-                      "label": "465 of 808 h used · 58%", "words": "465 of 808 h used · 58%"}
-    assert got[2]["label"] == "0 of 808 h used · 0%", "no hours yet is 0, not <1"
+                      "label": "465 of 808 h budget used · 58%", "words": "465 of 808 h budget used · 58%"}
+    assert got[2]["label"] == "0 of 808 h budget used · 0%", "no hours yet is 0, not <1"
 
 
 def test_no_budget_bar_without_budgeted_hours_or_actual_hours():
@@ -1119,14 +1140,14 @@ def test_the_source_of_no_budget_says_why_in_each_state():
               '   skipped:"The folder \u201cExample Plant\u201d holds no estimate workbook."}),'
               ' src({state:"suggested", suggestion:{id:"d-9", name:"Example Plant Annex",'
               '   man_hours:90}, skipped:"The folder was skipped."})])')
-    nothing = "No Budgeted hours, so no budget bar."
+    nothing = "No Budget, so no budget bar."
     pick = " An admin can pick one in the job's detail."
     assert got[0] == {"from": "Suggested estimate, waiting for an admin to confirm: Example Plant"
                               " Annex.",
-                      "tells": "No Budgeted hours until then. An admin confirms it, or picks"
+                      "tells": "No Budget until then. An admin confirms it, or picks"
                                " another, in the job's detail."}
     assert got[1] == {"from": "Still reading Dropbox for this job's estimate.",
-                      "tells": "No Budgeted hours until it is read."}
+                      "tells": "No Budget until it is read."}
     assert got[2] == {"from": "No estimate found.", "tells": nothing + pick}
     assert got[3] == {"from": "Estimate has no man-hours.", "tells": nothing + pick}
     assert got[4] == {"from": "Estimate has no man-hours.",
@@ -1136,7 +1157,7 @@ def test_the_source_of_no_budget_says_why_in_each_state():
     assert got[8] == {"from": "No estimate found.",
                       "tells": "The folder \u201cExample Plant\u201d holds no estimate workbook. "
                                + nothing + pick}, "the server's reason is kept, as in the detail"
-    assert got[9]["tells"] == ("No Budgeted hours until then. The folder was skipped. An admin"
+    assert got[9]["tells"] == ("No Budget until then. The folder was skipped. An admin"
                                " confirms it, or picks another, in the job's detail.")
 
 
@@ -1189,10 +1210,11 @@ def test_claudes_reason_for_a_suggestion_and_a_jobs_note_are_shown_as_sent():
               'and the newest bid "}, ests[0])}, true).reason,'
               ' box({state:"suggested", suggestion:ests[0]}, true).reason,'
               ' box({state:"found", how:"job_number", estimates:ests}, true).reason,'
-              ' P.jobNote(pr({note:" Crew averaged 3 a day against 4 planned. "})),'
+              ' P.jobNote(pr({note:" Actual crew size averaged 3 a day against a Budgeted crew'
+              ' size of 4. "})),'
               ' P.jobNote(pr({})), P.jobNote(pr({note:42}))])')
     assert got == ["Claude's reason: Same building name and the newest bid", "", "",
-                   "Crew averaged 3 a day against 4 planned.", "", ""]
+                   "Actual crew size averaged 3 a day against a Budgeted crew size of 4.", "", ""]
 
 
 def test_a_confirmed_estimate_without_man_hours_can_be_taken_back_too():
@@ -1248,9 +1270,8 @@ def test_the_page_and_the_server_name_the_same_budget_states():
 def test_the_page_shows_the_budget_pair_and_draws_both_bars_through_the_cssom():
     html, js = _page(), _pva_js()
     head = html[html.index('<table class="pva">'):html.index("</thead>")]
-    assert "Projected total hours<small>of Budgeted hours, Over/under</small>" in head
-    assert head.index("Actual hours<small>") < head.index("Projected total hours<small>") \
-        < head.index(">Status<")
+    assert head.index(">Actual hours<") < head.index(">Projected additional hours<") \
+        < head.index(">Projected total hours<") < head.index(">Status<")
     assert "P.budgetCells(p)" in js
     # No bar under Actual hours (Hanz, 2026-12-05): the list's Actual cell is the number alone.
     assert "barHtml(P.hoursBar(p)" not in js
@@ -1314,11 +1335,11 @@ def test_the_chart_names_each_day_and_marks_where_each_week_starts():
     assert got == [["Fri", "13", "Nov 13"], ["Mon", "16", "Nov 16"], ["Tue", "17", ""],
                    ["Wed", "18", ""], ["Thu", "19", ""]]
     got = run(DAYS + 'out(P.dayChart(DAYS).columns.map(x => x.label))')
-    # One Workday's people are "clocked in", never "on site": On site is the GLOSSARY's average a
-    # day, shown in the Crew pair just above the chart.
-    assert got[0] == "Fri, Nov 13: 5 planned, 6 clocked in, 47.5 of 40 hours"
-    assert got[2] == "Tue, Nov 17: 3 planned, nobody clocked in, missed"
-    assert got[3] == "Wed, Nov 18: 3 planned"
+    # One Workday's people are "clocked in", never "on site": Actual crew size is the GLOSSARY's
+    # average a day, shown in the Crew pair just above the chart.
+    assert got[0] == "Fri, Nov 13: 5 budgeted crew, 6 clocked in, 47.5 of 40 hours"
+    assert got[2] == "Tue, Nov 17: 3 budgeted crew, nobody clocked in, missed"
+    assert got[3] == "Wed, Nov 18: 3 budgeted crew"
     assert got[4] == "Thu, Nov 19: Crew size missing"
     assert all("on site" not in g for g in got)
 
@@ -1331,9 +1352,9 @@ def test_a_day_with_one_crew_size_missing_says_so_and_is_marked():
               ' crew_size_missing: true, on_site: 2, hours: 16}), dd("2026-11-17"),'
               ' dd("2026-11-18", {future: true, planned_crew: null, planned_hours: null,'
               ' crew_size_missing: true})]).columns.map(x => [x.warn, x.label]))')
-    assert got == [[True, "Mon, Nov 16: 2 planned, a Crew size is missing, 2 clocked in,"
+    assert got == [[True, "Mon, Nov 16: 2 budgeted crew, a Crew size is missing, 2 clocked in,"
                           " 16 of 16 hours"],
-                   [False, "Tue, Nov 17: 3 planned"],
+                   [False, "Tue, Nov 17: 3 budgeted crew"],
                    [True, "Wed, Nov 18: Crew size missing"]]
     # The column carries only what is drawn: no copies of the server's fields beside it.
     keys = run(DAYS + 'out(Object.keys(P.dayChart(DAYS).columns[0]).sort())')
@@ -1429,11 +1450,15 @@ def test_the_detail_lists_mobilizations_and_punches_with_dates_crew_and_google_l
 
 
 def test_the_detail_shows_the_four_pairs():
+    """Each pair's plan side by its GLOSSARY.md name (Hanz, 2026-12-14): the calendar's hours so
+    far are Budgeted hours, the estimate's whole allowance is the Budget."""
     got = run(PROJECTS + BUDGETED + 'out(P.detailPairs(budgeted()).map(x => [x.id, x.label,'
-              ' x.plan, x.actual]))')
-    assert got == [["days", "Days", "5", "5"], ["crew", "Crew", "4", "4"],
-                   ["hours", "Hours so far", "160", "150"],
-                   ["budget", "Budget", "1,200", "1,330"]]
+              ' x.plan, x.planSub, x.actual, x.actualSub]))')
+    assert got == [["days", "Days", "5", "Budgeted workdays", "5", "Actual workdays"],
+                   ["crew", "Crew", "4", "Budgeted crew size", "4",
+                    "Actual crew size, average a day"],
+                   ["hours", "Hours so far", "160", "Budgeted hours", "150", "Actual hours"],
+                   ["budget", "Budget", "1,200", "Budget", "1,330", "Projected total hours"]]
     got = run(PROJECTS + 'out(P.detailPairs(PROJECTS[0]).map(x => [x.plan, x.actual]))')
     assert got == [["2", "—"], ["4", "—"], ["64", "—"], ["—", "—"]]
 
@@ -1726,7 +1751,7 @@ def test_last_week_reads_planned_against_actual_and_says_plainly_when_raken_was_
     assert got[1] == {"range": "Mon, Nov 9 – Fri, Nov 13", "planned": "344",
                       "actual": "—",
                       "note": "Raken has not been read, so Actual hours are not known. "
-                              "Planned hours are for the 3 jobs with a Job number."}
+                              "Budgeted hours for the week are for the 3 jobs with a Job number."}
     assert got[2]["actual"] == "—"
     assert got[2]["note"] == "Raken's last read stops before the end of last week."
     assert got[3]["note"] == "Over the 1 linked job in the list."
@@ -1735,10 +1760,10 @@ def test_last_week_reads_planned_against_actual_and_says_plainly_when_raken_was_
     # A Workday with no Crew size adds nothing: the figure is short, or no figure, and says so.
     assert got[6]["planned"] == "136"
     assert got[6]["note"] == ("Over the 2 linked jobs in the list. Some Workdays have no Crew size,"
-                              " so Planned hours are short.")
+                              " so Budgeted hours for the week are short.")
     assert got[7]["planned"] == "—"
     assert got[7]["note"] == ("Over the 2 linked jobs in the list. No Workday last week has a"
-                              " Crew size, so Planned hours are not known.")
+                              " Crew size, so Budgeted hours for the week are not known.")
 
 
 def test_the_budget_totals_say_how_many_jobs_they_cover():
@@ -1753,11 +1778,11 @@ def test_the_budget_totals_say_how_many_jobs_they_cover():
               ' linked_jobs: 0}, {raken_read: false, last_week: null}), P.budgetTile(null),'
               ' bt({}, {last_week: {raken: "not_read"}})])')
     assert got[0] == {"budgeted": "1,200", "projected": "1,330", "over_under": "−130 h",
-                      "over": True, "note": "2 of 4 linked jobs have Budgeted hours"}
+                      "over": True, "note": "2 of 4 linked jobs have a Budget"}
     assert got[1]["over_under"] == "+12 h" and got[1]["over"] is False
     assert got[2] == {"budgeted": "—", "projected": "—", "over_under": "—",
-                      "over": False, "note": "No linked job has Budgeted hours."}
-    assert got[3]["note"] == "1 of 1 linked job has Budgeted hours"
+                      "over": False, "note": "No linked job has a Budget."}
+    assert got[3]["note"] == "1 of 1 linked job has a Budget"
     assert got[4]["note"] == "Raken has not been read."
     assert got[5] is None
     assert got[6]["note"] == got[0]["note"], "last week's state is not the Budget tile's"
@@ -1936,3 +1961,49 @@ def test_the_download_is_a_get_and_keeps_refresh_now_the_pages_one_write():
     assert js.count("method:") == 4 and js.count('"POST"') == 2, "the download is not a write"
     assert js.count('"PUT"') == 1, "the download is not a write (the PUT is the hours a day)"
     assert js.count('"DELETE"') == 1, "the download is not a write"
+
+
+# ── Projected additional hours (Hanz, 2026-12-14) ─────────────────────────────
+def test_the_projected_additional_hours_cell_is_the_servers_figure_or_a_dash():
+    """Actual hours + Projected additional hours = Projected total hours. The figure is the
+    server's (raken.projected_additional_hours); the cell writes it like Actual hours (tenths,
+    thousands), 0 on a finished job, and a dash wherever Projected total hours show a dash: no
+    projection, Not linked, Raken not read."""
+    dash = "—"
+    got = run(PROJECTS + BUDGETED +
+              'const a = (o) => P.additionalCell(budgeted(o));'
+              'out([a({projected_additional_hours:1180}), a({projected_additional_hours:71.55}),'
+              ' a({projected_additional_hours:0}),'
+              ' a({projected_total_hours:null, projected_additional_hours:null}),'
+              ' a({projected_additional_hours:"12"}),'
+              ' P.additionalCell(pr({raken:{state:"not_linked", reason:"no_raken_project"}})),'
+              ' P.additionalCell(pr({raken:{state:"not_connected"}})),'
+              ' P.additionalCell(null)])')
+    assert got == ["1,180", "71.6", "0", dash, dash, dash, dash, dash]
+
+
+def test_the_three_hours_cells_add_up_as_shown():
+    """#945: all three at tenths, so the row reads Actual + Projected additional = Projected total
+    as printed. The additional hours are whole (every Workday ahead is Crew size x Hours a day, both
+    whole), so a tenths Actual plus them is the tenths total: 139.27 + 72 shows 139.3 + 72 =
+    211.3, and a half in the hundredths rounds the same way on both sides (82.15 + 8: 82.2 + 8 =
+    90.2; 1,136.25 + 160: 1,136.3 + 160 = 1,296.3)."""
+    got = run(PROJECTS + BUDGETED +
+              'const row = (a, x) => budgeted({actual_hours:a, projected_additional_hours:x,'
+              ' projected_total_hours: Math.round((a + x) * 100) / 100});'
+              'out([[139.27, 72], [82.15, 8], [1136.25, 160], [15.92, 160], [30.5, 0],'
+              ' [0.05, 24]].map(([a, x]) => { const p = row(a, x);'
+              ' return [P.rakenCells(p).hours, P.additionalCell(p), P.budgetCells(p).projected]; }))')
+    assert got[:3] == [["139.3", "72", "211.3"], ["82.2", "8", "90.2"],
+                       ["1,136.3", "160", "1,296.3"]]
+    for actual, more, total in got:
+        n = [float(v.replace(",", "")) for v in (actual, more, total)]
+        assert round(n[0] + n[1], 1) == n[2], (actual, more, total)
+
+
+def test_the_list_writes_the_projected_additional_hours_cell_between_actual_and_projected():
+    js = _pva_js()
+    i = js.index("function rowHtml(")
+    body = js[i:js.index("\n  }\n", i)]
+    assert body.index("esc(rc.hours)") < body.index("P.additionalCell(p)") \
+        < body.index("budgetHtml(p)")

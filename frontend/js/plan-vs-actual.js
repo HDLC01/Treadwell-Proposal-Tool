@@ -8,29 +8,30 @@
 // WHAT THE SERVER HAS ALREADY DONE (GET /api/project-analytics, backend/plan_vs_actual.py). It
 // reads a year of the Treadwell Projects calendar, groups it into Projects (Punches with their
 // jobs), keeps the ones in its window (`window_days` either side of today) and works out each one's calendar side: Deadline,
-// Workdays left, Workdays booked so far, the planned Crew size and Planned hours, all "so far" up to
+// Workdays left, Budgeted workdays, the Budgeted crew size and Budgeted hours, all up to
 // yesterday in Central. This page only lays the rows out, filters them (the search box and the
 // filters below) and splits them into pages.
 //
 // THE RAKEN SIDE (#782) is the server's last "Refresh now" read of Raken's time cards, set beside
-// each row: days clocked in, average on site a day, Actual hours, and the row's statuses (Behind,
+// each row: Actual workdays, Actual crew size, Actual hours, and the row's statuses (Behind,
 // Not linked) as chips; the Raken projects with recent hours and no job in the list get their own
 // section; the read's "as of" time is shown in Central, and when Raken cannot be read the server's
 // one plain sentence goes in the notice. A GET never reads Raken; "Refresh now" does.
 //
-// THE BUDGET PAIR (#783): Projected total hours against Budgeted hours, with Over/under signed
-// ("+12 h", "−130 h"). Budgeted hours (#877) are the job's own, from its estimate in the tool, or
+// THE BUDGET PAIR (#783): Projected total hours against the Budget, with Over/under signed
+// ("+12 h", "−130 h"). The Budget (#877) is the job's own, from its estimate in the tool, or
 // from the estimate workbook in its Dropbox folder (#879). ONE BUDGET BAR, LABELED (Hanz,
-// 2026-12-05): under a job's Projected total hours, when it has Budgeted hours and Actual hours,
+// 2026-12-05): under a job's Projected total hours, when it has a Budget and Actual hours,
 // the budget is the track, Actual hours the fill (red past the budget line), a mark where the
-// projection ends, and "465 of 808 h used · 58%" under it (P.budgetBar); nothing else is written
+// projection ends, and "465 of 808 h budget used · 58%" under it (P.budgetBar); nothing else is written
 // there, and Actual hours have no bar. The Projected cell itself shows where the budget came from
 // (P.budgetSource) in the headings' label box, on hover, focus or tap. The job detail's Hours pair
 // keeps its small bar, the plan a tick and Raken the fill. Widths are set through the CSSOM.
 // Statuses are flags: On plan, or any of Behind and
 // Over budget (both when both), or Not linked alone. Projected total hours (#878) are worked out on
 // the server (Actual hours + the Workdays from today on the job's bars x Crew size x the hours a
-// day); the page only shows them.
+// day); the page only shows them. Projected additional hours (Hanz, 2026-12-14), the column between
+// Actual hours and Projected total hours, are the server's too: the hours still to come.
 //
 // THE HOURS A DAY (#878): an admin sees a small box under the list holding the server's number (8
 // until changed); Save PUTs it to /api/project-analytics/settings, which answers with the whole list
@@ -41,7 +42,7 @@
 // from estimates about equally close, the job detail shows its reason under it. Either is text the
 // server checked; it is escaped like every other value.
 //
-// THE ESTIMATE (#877), in the job detail: where its Budgeted hours come from (P.estimateBox). An
+// THE ESTIMATE (#877), in the job detail: where its Budget comes from (P.estimateBox). An
 // admin can say Yes to a suggested estimate, or pick another (or one, when none was found, or
 // Change one found): the picker lists the
 // estimates closest to the job's name first, with a search box (GET
@@ -54,19 +55,19 @@
 // (a view inside the page, not a new page): the four pairs larger, the status chips, the day-by-day
 // chart (one column per Workday the server sent in `day_by_day`: the planned crew as a tick, the
 // people clocked in that day as a bar, a missed day marked out, a day missing a Crew size marked,
-// Actual hours over Planned hours under it, days from today on the plan only), the Mobilizations
+// Actual hours over budgeted hours under it, days from today on the plan only), the Mobilizations
 // and Punches with their links to Google Calendar, the Foreman, the flags and "Open project". A
 // Schedule bar opens the same detail through window.TWPva.openEvent, found by the bar's EVENT ID
 // (P.pvaLookup). "Back", or Esc, returns to where it was opened from: the list, or the Schedule.
 // Leaving by the tab bar closes the detail.
 //
 // THE SUMMARY STRIP (#788), above the list, from the server's `summary`: four counts (On plan,
-// Behind, Over budget, Not linked; a job Behind and Over budget is counted under both), last week's
-// Planned hours against Actual hours, and the Budget totals. Each count is a button (aria-pressed):
-// pressing it shows only the jobs carrying that status, together with the search box; pressing it
-// again, or "Show all jobs", clears it, and the focus stays on the count. Until Raken is read the
-// counts are not known: each is a dash, cannot be pressed, and a line under them says why. The two
-// figure tiles are the job detail's own pair (pairHtml).
+// Behind, Over budget, Not linked; a job Behind and Over budget is counted under both), Last week
+// (Budgeted hours for the week against Actual hours), and the Budget totals. Each count is a button
+// (aria-pressed): pressing it shows only the jobs carrying that status, together with the search
+// box; pressing it again, or "Show all jobs", clears it, and the focus stays on the count. Until
+// Raken is read the counts are not known: each is a dash, cannot be pressed, and a line under them
+// says why. The two figure tiles are the job detail's own pair (pairHtml).
 //
 // THE FILTERS AND THE PAGER (#819). Beside the search box, three labelled selects: Work type (the
 // server's colour-to-Work-type list and "Work type unknown"), Foreman (the list's own Foremen and
@@ -367,6 +368,7 @@
       + '<td class="num rk"><b>' + esc(rc.on_site) + "</b></td>"
       + '<td class="num"><b>' + esc(P.numLabel(p.planned_hours)) + "</b></td>"
       + '<td class="num rk"><b>' + esc(rc.hours) + "</b></td>"
+      + '<td class="num rk"><b>' + esc(P.additionalCell(p)) + "</b></td>"
       + '<td class="num rk">' + budgetHtml(p) + "</td>"
       + '<td class="status">' + flags + (why ? "<small>" + esc(why) + "</small>" : "") + "</td>"
       + '<td class="off">' + offHtml(p) + "</td>"
@@ -571,12 +573,13 @@
     if (tiles.length && note) html += '<p id="pva-sum-note" class="sum-note">' + esc(note) + "</p>";
     if (tiles.length && lw) {
       html += pairHtml({ label: "Last week", sub: lw.range, plan: lw.planned,
-        planSub: "Planned hours", actual: lw.actual, actualSub: "Actual hours", note: lw.note,
+        planSub: "Budgeted hours for the week", actual: lw.actual, actualSub: "Actual hours",
+        note: lw.note,
         help: { label: "last_week", plan: "last_week_planned", actual: "last_week_actual" } });
     }
     if (tiles.length && bt) {
       html += pairHtml({ label: "Budget", plan: bt.budgeted,
-        planSub: "Budgeted hours", actual: bt.projected, actualSub: "Projected total hours",
+        planSub: "Budget", actual: bt.projected, actualSub: "Projected total hours",
         extra: bt.over_under, over: bt.over, note: bt.note,
         help: { label: "budget_totals", plan: "sum_budgeted", actual: "sum_projected", extra: "over_under" } });
     }
@@ -844,7 +847,7 @@
     $("pd-foot").hidden = !foot;
   }
 
-  // ── the estimate behind Budgeted hours (#877) ─────────────────────
+  // ── the estimate behind the Budget (#877) ─────────────────────────
   const ADMIN_ROLES = ["admin", "super_admin"];
   /** Whether the person signed in is an admin: only they confirm or pick an estimate (the server
    *  refuses anyone else anyway). */
@@ -889,7 +892,8 @@
       if (r.ok) {
         await take(r);
         const n = DATA ? DATA.hours_per_workday : value;
-        HOURS_MSG = "Saved. Planned and Projected total hours now count " + n + " hours a day.";
+        HOURS_MSG = "Saved. Budgeted hours and Projected total hours now count " + n
+          + " hours a day.";
       } else {
         const body = await r.json().catch(() => null);
         HOURS_MSG = body && typeof body.detail === "string" ? body.detail

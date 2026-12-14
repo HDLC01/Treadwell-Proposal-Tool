@@ -42,18 +42,18 @@ HEADINGS = ("#panel-pva th, #panel-pva h2:not(#pd-title), #panel-pva h3, #panel-
 
 DAYS_CLOCKED = ("From Raken time cards, read each morning at 7:30 AM Central and whenever someone"
                 " presses Refresh now.",
-                "How many of the Workdays booked so far had anyone clocked in; fewer"
-                " than booked means the job is Behind. \"2 of 3\" means 2 days clocked in of the"
+                "How many of the Budgeted workdays had anyone clocked in; fewer"
+                " than budgeted means the job is Behind. \"2 of 3\" means 2 Actual workdays of the"
                 " 3 booked days Raken's last read covered, shown when that read stopped before"
                 " yesterday.")
 WORKDAYS = ("From the Treadwell Projects calendar: each Monday to Friday the job's bars cover,"
             " up to yesterday. A day booked on two bars counts once.",
-            "How many days a crew was planned on site so far. Set against Days clocked in to"
+            "How many days a crew was planned on site so far. Set against Actual workdays to"
             " tell whether the job is Behind.")
 PLANNED = ("Worked out from the Treadwell Projects calendar: each bar's Workdays up to yesterday,"
            " times its Crew size, times 8 hours a day, added up.",
-           "The labor hours the schedule called for so far. Set against Actual hours; a bar with"
-           " no Crew size adds nothing.")
+           "The labor hours the schedule called for so far, not the job's whole Budget. Set against"
+           " Actual hours; a bar with no Crew size adds nothing.")
 
 
 def help_data():
@@ -147,7 +147,7 @@ def test_hovering_a_heading_shows_its_label_and_moving_away_hides_it(open_page):
     # A count tile is a heading too: hovering it says what the count is.
     pg.hover('#pva-sum [data-st="over_budget"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1].startswith("Jobs projected past their Budgeted hours.")
+    assert shown(pg)[1].startswith("Jobs projected past their Budget.")
     # The How far off heading, right after Status, says what it is.
     pg.hover('.pva thead [data-help="how_far_off"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
@@ -222,10 +222,11 @@ def test_every_heading_has_a_label_that_shows_the_tables_words(open_page):
     data = help_data()
     listed = walk(pg, data)
     keys = [r["key"] for r in listed]
-    assert len(keys) == 11 + 4 + 2 + 4 + 1 + 1 + 3, keys   # list, counts, pairs, figures, h2, only
+    assert len(keys) == 12 + 4 + 2 + 4 + 1 + 1 + 3, keys   # list, counts, pairs, figures, h2, only
     assert "count_might_go_over" not in keys
     for k in ("job", "deadline", "workdays_so_far", "days_clocked", "crew_size", "on_site",
-              "planned_hours", "actual_hours", "projected_total", "status", "how_far_off",
+              "planned_hours", "actual_hours", "projected_additional", "projected_total",
+              "status", "how_far_off",
               "count_on_plan", "count_behind", "count_over_budget", "count_not_linked",
               "last_week", "last_week_planned", "last_week_actual", "budget_totals",
               "sum_budgeted", "sum_projected", "over_under", "sec_raken_only", "only_project",
@@ -309,7 +310,7 @@ def test_at_phone_width_a_tap_shows_the_label_on_screen_and_a_tap_elsewhere_hide
 
 LIBRARY_SOURCE = ("Budget: 560 h from the estimate in the tool: Example Library.",
                   "Found by Job number. An admin can change it in the job's detail.")
-SOURCE_CELL = '#pva-body tr[data-key="job:26.501"] td:nth-child(9) [data-source]'
+SOURCE_CELL = '#pva-body tr[data-key="job:26.501"] td:nth-child(10) [data-source]'
 
 
 def test_a_jobs_projected_figure_shows_where_its_budget_came_from_on_hover_and_tap(open_page):
@@ -345,7 +346,7 @@ def test_the_admins_hours_a_day_has_a_label(open_page):
     assert "hours_a_day" in keys, keys
     pg.hover('#pva-hours [data-help="hours_a_day"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1].startswith("Planned hours, Projected total hours and Over/under are")
+    assert shown(pg)[1].startswith("Budgeted hours, Projected total hours and Over/under are")
     assert p.errors == []
 
 
@@ -418,7 +419,7 @@ def test_at_phone_width_a_counts_question_mark_shows_its_label_without_pressing_
     assert pg.get_attribute(q, "tabindex") == "-1", "the count itself takes the keyboard's focus"
     pg.locator(q).tap()
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1].startswith("Jobs where crews clocked in on fewer days")
+    assert shown(pg)[1].startswith("Jobs with fewer Actual workdays than Budgeted workdays")
     assert pg.get_attribute('#pva-sum [data-st="behind"]', "aria-pressed") == "false"
     assert pg.locator("#pva-body tr[data-key]").count() == rows
     assert inside(pg)

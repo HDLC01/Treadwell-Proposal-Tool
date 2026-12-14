@@ -43,6 +43,7 @@ def side(days_clocked, days_booked, actual, projected, budgeted, behind=None, ov
             "actual_hours": actual, "last_week_hours": 0, "through": "2026-11-17",
             "not_read_hours": 0, "budget": "shown", "budgeted_hours": budgeted,
             "projected_total_hours": projected, "over_under": round(budgeted - projected, 2),
+            "projected_additional_hours": round(projected - actual, 2),
             "how_far_off": {"behind": behind, "over_budget": over}}
 
 
@@ -99,22 +100,23 @@ def single_data():
 
 
 WORKING = [
-    "Planned hours = 33 days x 2 crew x 8 h = 528",
+    "Budgeted hours = 33 days x 2 crew x 8 h = 528",
     "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582.4",
-    "Over/under = 560 budgeted - 582.4 projected = " + MINUS + "22.4 h",
+    "Projected additional hours = 7 days left x 2 crew x 8 h = 112",
+    "Over/under = 560 budget - 582.4 projected = " + MINUS + "22.4 h",
     "Behind = 3 missed of 33 booked = 9%; 3 days x 2 crew x 8 h = 48 h",
-    "Over budget = 582.4 projected - 560 budgeted = 22.4 h; 22.4 of 560 = 4%",
-    "Days clocked in = 30 of 33 booked weekdays so far (through Nov 17)",
+    "Over budget = 582.4 projected - 560 budget = 22.4 h; 22.4 of 560 = 4%",
+    "Actual workdays = 30 of 33 booked weekdays so far (through Nov 17)",
     "Actual hours = 470.4, from Raken time cards through Nov 17",
-    "Budgeted hours = 560, from the estimate Example Library",
+    "Budget = 560, from the estimate Example Library",
 ]
 
 
 def headings(pg):
-    """The list's column headings (not the In Raken, not on the calendar table's)."""
+    """The list's column headings (not the In Raken, not on the calendar table's), as shown."""
     texts = pg.eval_on_selector(
         "#pva-body", "b => [...b.closest('table').tHead.rows[0].cells].map((th) => th.innerText)")
-    return [t.split("\n")[0].strip() for t in texts]
+    return [t.strip() for t in texts]
 
 
 def off_cell(pg, key):
@@ -133,8 +135,16 @@ def working(pg):
 
 def check_list(pg):
     heads = headings(pg)
-    assert heads[-2:] == ["STATUS", "HOW FAR OFF"], heads
+    # Each heading is its name alone, on one line, with no small line under it (Hanz, 2026-12-11).
+    assert heads == ["JOB", "DEADLINE", "BUDGETED WORKDAYS", "ACTUAL WORKDAYS",
+                     "BUDGETED CREW SIZE", "ACTUAL CREW SIZE", "BUDGETED HOURS",
+                     "ACTUAL HOURS", "PROJECTED ADDITIONAL HOURS", "PROJECTED TOTAL HOURS",
+                     "STATUS", "HOW FAR OFF"], heads
     assert column_of_off(pg) == len(heads), "the cells sit under their heading"
+    # Actual hours + Projected additional hours = Projected total hours (Hanz, 2026-12-14).
+    add = heads.index("PROJECTED ADDITIONAL HOURS") + 1
+    assert [pg.inner_text('#pva-body tr[data-key="%s"] td:nth-child(%d)' % (k, add)).strip()
+            for k in ("job:26.501", "job:26.502", "job:26.503")] == ["112", "96", "24"]
     assert off_cell(pg, "job:26.501") == ["9% behind · 48 h", "4% over · 22 h"]
     assert off_cell(pg, "job:26.502") == ["<1% over · <1 h"]
     assert off_cell(pg, "job:26.503") == ["—"]
@@ -186,11 +196,12 @@ def test_a_job_not_flagged_keeps_a_short_working(open_as):
     open_detail(pg, "job:26.503")
     pg.wait_for_selector("#pd-work li")
     assert working(pg) == [
-        "Planned hours = 2 days x 1 crew x 8 h = 16",
+        "Budgeted hours = 2 days x 1 crew x 8 h = 16",
         "Projected total hours = 16 actual + 3 days left x 1 crew x 8 h = 40",
-        "Over/under = 100 budgeted - 40 projected = +60 h",
-        "Days clocked in = 2 of 2 booked weekdays so far (through Nov 17)",
+        "Projected additional hours = 3 days left x 1 crew x 8 h = 24",
+        "Over/under = 100 budget - 40 projected = +60 h",
+        "Actual workdays = 2 of 2 booked weekdays so far (through Nov 17)",
         "Actual hours = 16, from Raken time cards through Nov 17",
-        "Budgeted hours = 100, from the estimate Example Hall",
+        "Budget = 100, from the estimate Example Hall",
     ]
     assert p.errors == []

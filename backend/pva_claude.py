@@ -11,7 +11,7 @@ every one within TIE_MARGIN of it, in the tool or in Dropbox), the tie is noted 
 the page never asks Claude: the next refresh does (ask_waiting_ties, from the 7:30 AM daily run or
 "Refresh now"), in the background. Claude suggests one of them with one short plain reason ("Same
 building name and the newest bid"). The answer replaces the rules' own suggestion (with "reason"
-added), still STATE_SUGGESTED: no Budgeted hours until an admin says Yes or picks another, exactly
+added), still STATE_SUGGESTED: no Budget until an admin says Yes or picks another, exactly
 as before. A confirmed link wins as it always has (the rules never get as far as a tie for a
 confirmed job). The answer is kept per job and candidate set as Claude saw them (tie_signature: the
 job's link key, and everything sent about the job and each candidate: its id, man-hours, day,
@@ -109,9 +109,10 @@ TIE_PROMPT = (
 NOTE_PROMPT = (
     "You write one plain line explaining a construction job's labor numbers to Treadwell's "
     "operations team. The input is JSON: for each job id, the job's flags and its named figures. "
-    "Behind means booked workdays passed with nobody clocked in; Over budget means the projected "
-    "total hours are above the budgeted hours. For each job write ONE sentence of at most 25 "
-    "words, in plain words a foreman would use, saying why it is flagged. Never write a number, "
+    "Behind means fewer Actual workdays than Budgeted workdays: booked workdays passed with nobody "
+    "clocked in; Over budget means the Projected total hours are above the Budget. For "
+    "each job write ONE sentence of at most 25 words, in plain words a foreman would use, saying "
+    "why it is flagged. Never write a number, "
     "in digits or in words, nor a word that counts (once, both, a couple, several, a few, first, "
     "half, a week), nor a percent (no % and no \"percent\"), nor a day or a date (no weekday, "
     "month, date, yesterday, today, tomorrow or tonight). Never write \"a\" or \"an\" before a "
@@ -119,12 +120,18 @@ NOTE_PROMPT = (
     "\"a day\" allowed is a crew's, straight after its figure: \"{crew_size_planned} a day\". "
     "Write each number as the figure's name in curly braces, exactly as given, and "
     "the tool puts the figure in. Always put the unit right after a figure: hours after an hours "
-    "figure, days after a days figure. For example: \"Crew averaged "
-    "{average_on_site_a_day} a day against {crew_size_planned} planned; {booked_days_missed} "
-    "booked days missed and about {hours_over_budget} hours over budget.\" Use only the figures "
-    "given; never work out a new number, a percentage or a date. Reply with JSON only, no prose "
-    "and no code fence: an object whose keys are exactly the job ids you were given, each value "
-    "the one line as a string."
+    "figure, days after a days figure. Call the figures by the page's names (never \"days clocked "
+    "in\", \"on site\", \"planned hours\" or \"Budgeted hours so far\"): "
+    "{workdays_booked_so_far} is the Budgeted workdays, "
+    "{days_clocked_in} the Actual workdays, {crew_size_planned} the Budgeted crew size, "
+    "{average_on_site_a_day} the Actual crew size, {planned_hours_so_far} the Budgeted hours, "
+    "{actual_hours_so_far} the Actual hours, {budgeted_hours} the Budget (the whole "
+    "job's allowance) and {projected_total_hours} the Projected total hours. For "
+    "example: \"Actual crew size averaged {average_on_site_a_day} a day against a Budgeted crew "
+    "size of {crew_size_planned}; {booked_days_missed} booked days missed and about "
+    "{hours_over_budget} hours over budget.\" Use only the figures given; never work out a new "
+    "number, a percentage or a date. Reply with JSON only, no prose and no code fence: an object "
+    "whose keys are exactly the job ids you were given, each value the one line as a string."
 )
 
 # Each figure a note may name, and its unit: hours and days are checked against the word after it

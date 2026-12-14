@@ -93,7 +93,7 @@ A short Mobilization after the main work to fix or finish items on the Customer'
 _Avoid_: Touch-up
 
 **Crew size**:
-How many people a Mobilization puts on site each workday.
+How many people a Mobilization puts on site each workday. On Project Analytics, the job's figure is its Budgeted crew size.
 _Avoid_: Headcount, guys
 
 **Foreman**:
@@ -106,59 +106,67 @@ _Avoid_: Crew lead, lead (that is an inbound opportunity)
 A Monday to Friday day inside a Duration. Weekends are never workdays.
 _Avoid_: Business day, working day
 
-**Budgeted hours**:
-The labor hours a job is allowed: the man-hours of its estimate, added up when several proposals share its Job number. The estimate is found by Job number (in the tool, then in Dropbox), else by project name (in the tool, then in Dropbox). A match by name says so, and an unsure one waits for an admin to confirm it; a name naming another Work type is never more than a suggestion. A sheet left at the blank template's sample hours, with no square or linear feet typed on it, is never a budget. When two or three estimates are about equally close, Claude suggests one of them with a short plain reason after the next refresh (never just because someone opened the page); that is still only a suggestion for an admin to confirm, and an admin's choice always wins. A job with no estimate found has no Budgeted hours.
-_Avoid_: Labor budget (the budget report's dollar column), allotted hours
+**Budget**:
+The labor hours a job is allowed in all: the man-hours of its estimate, added up when several proposals share its Job number. The estimate is found by Job number (in the tool, then in Dropbox), else by project name (in the tool, then in Dropbox). A match by name says so, and an unsure one waits for an admin to confirm it; a name naming another Work type is never more than a suggestion. A sheet left at the blank template's sample hours, with no square or linear feet typed on it, is never a budget. When two or three estimates are about equally close, Claude suggests one of them with a short plain reason after the next refresh (never just because someone opened the page); that is still only a suggestion for an admin to confirm, and an admin's choice always wins. A job with no estimate found has no Budget.
+_Avoid_: Budgeted hours (total), Labor budget (the budget report's dollar column), allotted hours
 
 **Hours a day**:
-How many hours one crew member's Workday counts for in Planned hours and Projected total hours: one number, the same for everyone, 8 unless an admin changes it (over 8 hours a day, or 40 a week, is overtime). Every figure built from it is a single figure.
+How many hours one crew member's Workday counts for in Budgeted hours and Projected total hours: one number, the same for everyone, 8 unless an admin changes it (over 8 hours a day, or 40 a week, is overtime). Every figure built from it is a single figure.
 _Avoid_: Shift length, hours range
 
-**Planned hours**:
-The labor hours the schedule implies for a job so far: each Mobilization's Workdays up to yesterday, times that Mobilization's Crew size, times the Hours a day, added up. Compared against Actual hours to tell whether a job is on plan.
-_Avoid_: Scheduled hours, expected hours
+**Budgeted workdays**:
+The Workdays the calendar books for a job so far: each Monday to Friday its Mobilizations cover, up to yesterday, a day booked on two bars counted once. Set against the Actual workdays to tell whether a job is Behind.
+_Avoid_: Workdays booked so far, planned days
+
+**Budgeted crew size**:
+How many people the calendar puts on a job each Workday: the Crew size of its Mobilization running today, else the one that started most recently, else the next one to start. Set against the Actual crew size.
+_Avoid_: Planned crew, Crew size planned
+
+**Budgeted hours**:
+The labor hours the schedule implies for a job so far: each Mobilization's Workdays up to yesterday, times that Mobilization's Crew size, times the Hours a day, added up. Compared against Actual hours to tell whether a job is on plan. The name is just Budgeted hours; that it counts up to yesterday is said in its explanation, never added to the name (Hanz, 2026-12-14). Not the job's Budget, which is its whole allowance from its estimate.
+_Avoid_: Budgeted hours so far, Planned hours, scheduled hours, expected hours
 
 **Actual hours**:
 The labor hours recorded against a job on Raken time cards so far.
 _Avoid_: Spent hours, logged hours
 
-**Days clocked in**:
-The Workdays the calendar booked for a job so far on which Raken time cards recorded any hours for it. Set against the Workdays booked so far to tell whether a job is Behind.
-_Avoid_: Days worked, attendance
+**Actual workdays**:
+The Budgeted workdays on which Raken time cards recorded any hours for the job. Set against the Budgeted workdays to tell whether a job is Behind.
+_Avoid_: Days clocked in, days worked, attendance
 
-**On site**:
-How many people Raken time cards put on a job on an average day clocked in: the distinct people with hours on each of those days, added up, divided by the Days clocked in. Set against the planned Crew size.
-_Avoid_: Headcount, guys, crew on site
-
-**Recent crew**:
-How many people were on a job on an average day over the last 5 Days clocked in on which the Mobilization running today was the only one booked, to one decimal (a half rounds up), once there are at least 3 such days. A day another Mobilization was booked too is left out, as its people were on both. The Workdays ahead on the Mobilization running today count at the Recent crew in place of that Mobilization's Crew size, because foremen often send more people (or fewer) than the calendar says. A Mobilization that starts after today keeps its own Crew size, and a Mobilization with no Crew size still adds nothing.
-_Avoid_: Actual crew, real crew
+**Actual crew size**:
+How many people Raken time cards put on a job on an average Actual workday: the distinct people with hours on each of those days, added up, divided by the Actual workdays. Set against the Budgeted crew size.
+_Avoid_: On site, headcount, guys, crew on site
 
 **Projected total hours**:
-The labor hours a job is projected to take in all, worked out by Treadwell every morning: its Actual hours so far, plus the Workdays still ahead (from today) on its calendar bars, each up to that bar's own last day, times that bar's Crew size times the Hours a day (8 unless an admin changes it; the same number counts for Planned hours). The bar running today counts at the Recent crew instead of its Crew size once the job has 3 Days clocked in. The days ahead start today because Actual hours stop at yesterday: Raken is read each morning, so today counts once, at its plan. A Workday before today that Raken has not been read for yet counts at its plan until it is. A job past its deadline is projected at its Actual hours. All bars with one Job number, phases included, count as one job; a job with a Punch is left out of Plan vs Actual. A short note from Claude explains a job that is Behind or Over budget; it never changes the numbers.
+The labor hours a job is projected to take in all, worked out by Treadwell every morning: its Actual hours plus its Projected additional hours. A job with nothing left on its calendar and every day read from Raken is projected at its Actual hours. All bars with one Job number, phases included, count as one job; a job with a Punch is left out of Plan vs Actual. A short note from Claude explains a job that is Behind or Over budget; it never changes the numbers.
 _Avoid_: Forecast, estimated hours
 
+**Projected additional hours**:
+The labor hours still to come on a job, from the calendar alone: the Workdays ahead (from today) on its calendar bars, each up to that bar's own last day, times that bar's Crew size (its Budgeted crew size) times the Hours a day (8 unless an admin changes it; the same number counts for Budgeted hours), plus the plan of any Workday before today that Raken has not been read for yet. Every bar counts at its own Crew size, the one running today too; the people on site never change it. The days ahead start today because Actual hours stop at yesterday: Raken is read each morning, so today counts once, at its plan. A job with nothing left on its calendar and every day read from Raken has none left (0); a bar with no Crew size adds none. A job with no Projected total hours has no Projected additional hours either.
+_Avoid_: Remaining hours, hours to go, forecast
+
 **Over/under**:
-Budgeted hours minus Projected total hours for a job. Below zero, the job is projected to go over budget.
+The Budget minus Projected total hours for a job. Below zero, the job is projected to go over budget.
 _Avoid_: Variance, gain or loss
 
 **Behind**:
-A job on which crews clocked in on fewer days than the calendar booked for it so far: a booked Workday was missed. Fewer hours than planned on its own does not make a job Behind. A job can be Behind and Over budget at once.
+A job with fewer Actual workdays than Budgeted workdays: a booked Workday was missed. Fewer hours than planned on its own does not make a job Behind. A job can be Behind and Over budget at once.
 _Avoid_: Late, slipping
 
 **Over budget**:
-A job whose Projected total hours are above its Budgeted hours, so its Over/under is below zero.
+A job whose Projected total hours are above its Budget, so its Over/under is below zero.
 _Avoid_: In the red, overrun
 
 **How far off**:
-How far a flagged job is from its plan. For a job Behind: the booked days missed as a share of the Workdays booked so far, and the hours those days were planned for (each missed day's planned crew times the Hours a day, added up), as "9% behind · 48 h". For a job Over budget: how far its Projected total hours are past its Budgeted hours, as a share of them and in hours, as "3% over · 12 h". A job with both shows both; any other job a dash. Whole percents and hours; a small amount above zero reads "<1%", never "0%".
+How far a flagged job is from its plan. For a job Behind: the booked days missed as a share of the Budgeted workdays, and the hours those days were budgeted for (each missed day's budgeted crew, every Crew size booked that day together, times the Hours a day, added up), as "9% behind · 48 h". For a job Over budget: how far its Projected total hours are past its Budget, as a share of it and in hours, as "3% over · 12 h". A job with both shows both; any other job a dash. Whole percents and hours; a small amount above zero reads "<1%", never "0%".
 _Avoid_: Variance, slippage
 
 **On plan**:
-A job linked to Raken that is neither Behind nor Over budget. A job with no Budgeted hours can be On plan; whether it is Over budget is then unknown. A job whose estimates could not be read is not On plan: whether it has Budgeted hours is not known.
+A job linked to Raken that is neither Behind nor Over budget. A job with no Budget can be On plan; whether it is Over budget is then unknown. A job whose estimates could not be read is not On plan: whether it has a Budget is not known.
 
 **Job note**:
-One plain line from Claude under a row that is Behind or Over budget, explaining it from that row's own numbers only, such as "Crew averaged 3 a day against 6 planned; 2 booked days missed and about 60 hours over budget." Every flagged row gets one after a refresh that read Raken. A job with a Punch is left out of Plan vs Actual, so it never gets a note. Every number in a note is one of the row's own numbers on the page (hours and days as whole numbers), never a new one, and it always reads with its unit: hours as hours, days as days. A note never adds a number, a percent, a day of the week or a date of its own ("a day late", "an hour a day" and "on Monday" are all out). A note never changes a number. It shows only while the row's numbers are still the ones it was written from. A flagged row has no note when Claude cannot be reached, or when what Claude wrote breaks any of these rules.
+One plain line from Claude under a row that is Behind or Over budget, explaining it from that row's own numbers only, such as "Actual crew size averaged 3 a day against a Budgeted crew size of 6; 2 booked days missed and about 60 hours over budget." Every flagged row gets one after a refresh that read Raken. A job with a Punch is left out of Plan vs Actual, so it never gets a note. Every number in a note is one of the row's own numbers on the page (hours and days as whole numbers), never a new one, and it always reads with its unit: hours as hours, days as days. A note never adds a number, a percent, a day of the week or a date of its own ("a day late", "an hour a day" and "on Monday" are all out). A note never changes a number. It shows only while the row's numbers are still the ones it was written from. A flagged row has no note when Claude cannot be reached, or when what Claude wrote breaks any of these rules.
 _Avoid_: Comment, AI summary, explanation
 
 **Not linked**:
@@ -170,11 +178,11 @@ A Raken project with time cards in the last two weeks whose Job number belongs t
 _Avoid_: Orphan, unscheduled job
 
 **Last week**:
-The latest Monday to Friday that is over, in Central time: the week before this one, or on a Saturday or Sunday, the week just ended. Plan vs Actual sets its Planned hours against its Actual hours, each added up over the jobs linked to Raken: the two figures for one window across those jobs, not one job so far.
+The latest Monday to Friday that is over, in Central time: the week before this one, or on a Saturday or Sunday, the week just ended. Plan vs Actual sets its Budgeted hours for the week (each Workday booked that week times its Crew size times the Hours a day) against its Actual hours, each added up over the jobs linked to Raken: the two figures for one window across those jobs, not one job's Budgeted hours up to yesterday, and not the jobs' Budget.
 _Avoid_: Past 7 days, the last five workdays
 
 **Summary strip**:
-The row above the Plan vs Actual list: how many jobs are On plan, Behind, Over budget and Not linked (a job Behind and Over budget is counted under both), Last week's hours, and the Budgeted hours and Projected total hours added up over the linked jobs with Budgeted hours. Pressing a count shows only its jobs. Until Raken is read, the counts are not known. A job with a Punch is in none of it.
+The row above the Plan vs Actual list: how many jobs are On plan, Behind, Over budget and Not linked (a job Behind and Over budget is counted under both), Last week's hours, and the Budget and Projected total hours added up over the linked jobs with a Budget. Pressing a count shows only its jobs. Until Raken is read, the counts are not known. A job with a Punch is in none of it.
 _Avoid_: Dashboard, KPI bar, scorecard
 
 **Daily refresh**:

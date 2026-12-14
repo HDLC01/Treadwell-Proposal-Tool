@@ -1139,8 +1139,8 @@ def api_project_analytics_budget_unlink(request: Request, key: str = "") -> Dict
     return plan_vs_actual.fetch()
 
 
-# The hours a day (#878): how many hours a crew member's Workday counts for in Planned hours and
-# Projected total hours, 8 until an admin changes it (backend/pva_settings.py). Admin-only; answers
+# The hours a day (#878): how many hours a crew member's Workday counts for in Budgeted hours so
+# far and Projected total hours, 8 until an admin changes it (pva_settings.py). Admin-only; answers
 # the whole list worked out with the new number, as the budget-link routes do. Everyone reads the
 # number in the GET's "hours_per_workday". The value is taken as sent (Any), so a wrong type gets
 # the same plain sentence as a wrong number, never a validation error's wording.

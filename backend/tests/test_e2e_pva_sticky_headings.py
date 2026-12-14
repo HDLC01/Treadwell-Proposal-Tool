@@ -123,7 +123,8 @@ def headings_on_screen(pg):
 
 
 ALL = ["job", "deadline", "workdays_so_far", "days_clocked", "crew_size", "on_site",
-       "planned_hours", "actual_hours", "projected_total", "status", "how_far_off"]
+       "planned_hours", "actual_hours", "projected_additional", "projected_total", "status",
+       "how_far_off"]
 
 
 @pytest.mark.parametrize("width", [1280, 1440, 1920])
@@ -164,7 +165,7 @@ def test_a_stuck_headings_hover_label_shows_whole_and_uncovered(open_list):
     p = open_list(DESKTOP)
     pg = p.page
     scroll_into_list(pg)
-    # The Days clocked in column, under the top bar.
+    # The Actual workdays column, under the top bar.
     x = pg.evaluate("""() => { const t = document.getElementById("pva-body").closest("table");
       const i = [...t.tHead.rows[0].cells].findIndex((th) =>
         th.querySelector('[data-help="days_clocked"]'));
