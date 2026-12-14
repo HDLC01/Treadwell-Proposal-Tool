@@ -254,6 +254,9 @@ const FN_NAMES = [
   "fuScopeNow", "fuScopeOpen", "fuScopeChip", "fuScopeNames",
   "followupDecisionHtml", "fuDecisionReady", "fuDecisionPicked", "fuTaskOf", "fuDecisionErrText",
   "fuDecisionDoneText", "fuDecide", "wireFuDecision",
+  // "The automatic emails are done for this step" (#959). followupPanelHtml paints it on every
+  // sent drawer, so leaving either out is a ReferenceError for the whole drawer.
+  "followupStepDone", "followupDoneNoteHtml",
 ];
 
 // openDetail, RENAMED so the module can hold both it and the stub the action helpers call.
@@ -2751,6 +2754,100 @@ async function runScenario(name, s) {
   } finally {
     fuNet.answers = [];
     for (const r of honestAdded) BOARD_ROWS.splice(BOARD_ROWS.indexOf(r), 1);
+  }
+
+  // ── "The automatic emails are done for this step" (#959) ─────────────────────────────────────
+  // The note above the Follow-up tab's draft buttons, worked out in the browser from what the tab
+  // already has: the follow-up log, the status, the automation switch and the opens. Each case is
+  // a real drawer paint on a board row shaped like the pipeline's (sent_at and the view stamps
+  // live on the ROW, not the detail payload), and the Python side reads the Follow-up panel back.
+  //
+  // The proposal was sent on Aug 1; the cadence's emails follow it. `auto` builds one log line the
+  // way the follow-up worker writes it.
+  const auto = (template, at, audience) => ({ kind: "auto_email", created_at: at,
+    detail: { template, audience: audience || "customer" } });
+  const SENT = "2026-08-01T14:00:00Z";
+  const NV1 = auto("not_viewed", "2026-08-04T14:00:00Z");
+  const NV2 = auto("not_viewed_2", "2026-08-07T14:00:00Z");
+  const OP1 = auto("next_steps", "2026-08-05T14:00:00Z");
+  const OP2 = auto("second_nudge", "2026-08-09T14:00:00Z");
+  const doneCases = {
+    // NOT OPENED STEP. One email gone: the tool is still chasing, so no note yet.
+    notOpenedFirstOnly: { followups: [NV1] },
+    // Both of the not-opened step's emails gone, and still nobody has opened it.
+    notOpenedBoth: { followups: [NV2, NV1] },
+    // A NEW STEP: the customer opened it after the not-opened emails ran out. The opened step's
+    // emails have not gone yet, so the note goes away. Once through the per-contact stamp, once
+    // through the proposal's own first-open stamp.
+    openedAfterBoth: { followups: [NV2, NV1],
+      recipient_activity: [{ email: "dave@x.com", name: "Dave", viewed_at: "2026-08-10T15:00:00Z",
+                             last_viewed_at: "2026-08-10T15:00:00Z", view_count: 1, followups: true }] },
+    openedAfterBothRowStamp: { followups: [NV2, NV1],
+      row: { viewed_at: "2026-08-10T15:00:00Z", last_viewed_at: "2026-08-10T15:00:00Z" } },
+    // OPENED STEP. One email gone: no note. Both gone: the note.
+    openedFirstOnly: { followups: [OP1], row: { viewed_at: "2026-08-02T15:00:00Z" } },
+    openedBoth: { followups: [OP2, OP1], row: { viewed_at: "2026-08-02T15:00:00Z" } },
+    // A saved Gmail draft is a NOTE in the log. It does not move the step, so the note stays.
+    openedBothThenDraftNote: { followups: [
+      { kind: "staff_note", created_at: "2026-08-10T15:00:00Z", by: "kyle@wetreadwell.com",
+        detail: { note: "AI draft saved to Gmail" } }, OP2, OP1],
+      row: { viewed_at: "2026-08-02T15:00:00Z" } },
+    // A REVISION WAS SENT after the step's 2nd email: the latest send starts a new step, so the
+    // emails from before it no longer count.
+    revisedAfterBoth: { followups: [OP2, OP1], row: { viewed_at: "2026-08-02T15:00:00Z",
+                                                     sent_at: "2026-08-11T14:00:00Z" } },
+    // THE 2ND EMAIL WAS SKIPPED (somebody logged a call, so the worker skipped it), or that step's
+    // 2nd email is switched off and the estimator was told after the 1st. Either way the 2nd email
+    // never went, so no note.
+    secondSkipped: { followups: [
+      { kind: "staff_note", created_at: "2026-08-07T14:00:00Z",
+        detail: { action: "followup_skipped" } },
+      { kind: "staff_call", created_at: "2026-08-06T14:00:00Z", by: "kyle@wetreadwell.com",
+        detail: { note: "Talked to Dave" } }, NV1] },
+    secondSwitchedOff: { followups: [
+      auto("staff_followups_done", "2026-08-08T14:00:00Z", "staff"), NV1] },
+    // CLOSED SCOPES: both emails gone, but the Scope is Approved, Lost or on hold.
+    approved: { followups: [OP2, OP1], status: "approved", row: { viewed_at: "2026-08-02T15:00:00Z" } },
+    lost: { followups: [OP2, OP1], status: "closed_lost", row: { viewed_at: "2026-08-02T15:00:00Z" },
+            state: { closed_lost_reason: "price" } },
+    onHold: { followups: [{ kind: "staff_note", created_at: "2026-08-10T12:00:00Z",
+                            detail: { action: "paused", reason: "project_on_hold", until: "2026-12-21" } },
+                          OP2, OP1],
+              row: { viewed_at: "2026-08-02T15:00:00Z" }, state: { paused_until: "2026-12-21" } },
+    // AUTOMATION OFF: nothing was chasing it, so "the automatic emails are done" says nothing true.
+    automationOff: { followups: [NV2, NV1], state: { enabled: false } },
+    // THE GC BOARD: same drawer, same words.
+    gcBoard: { followups: [NV2, NV1], row: { audience: "gc" } },
+  };
+  const doneAdded = [];
+  out.doneNote = {};
+  try {
+    for (const [name, c] of Object.entries(doneCases)) {
+      const pid = "done-" + name;
+      const status = c.status || "sent";
+      const state = Object.assign({ enrolled: true, enabled: true }, c.state || {});
+      const row = Object.assign({ proposal_id: pid, project_name: "Done " + name, proposal_status: status,
+                                  sent_at: SENT, assigned_estimator: "kyle@wetreadwell.com", unread: 0,
+                                  followup_state: state }, c.row || {});
+      BOARD_ROWS.push(row);
+      doneAdded.push(row);
+      page.open(pid);
+      page.renderDetail(pid, payload({
+        proposal: { project_name: row.project_name, customer_email: "dave@x.com", url: PORTAL_URL,
+                    token: URL_TOKEN, proposal_status: status, deposit_status: "pending",
+                    contacts_status: "pending", assigned_estimator: "kyle@wetreadwell.com",
+                    followup_state: state },
+        approval: status === "approved" ? payload().approval : null,
+        contacts: [], deposits: [], messages: [],
+        recipient_activity: c.recipient_activity || [],
+        followups: c.followups,
+      }));
+      out.doneNote[name] = dom.html;
+    }
+  } catch (e) {
+    out.errors.doneNote = e.constructor.name + ": " + e.message + "\n" + (e.stack || "");
+  } finally {
+    for (const r of doneAdded) BOARD_ROWS.splice(BOARD_ROWS.indexOf(r), 1);
   }
 
   console.log(JSON.stringify(out));
