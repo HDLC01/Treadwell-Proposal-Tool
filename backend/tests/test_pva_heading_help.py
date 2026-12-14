@@ -137,7 +137,7 @@ def test_the_list_headings_each_name_their_key():
 
 
 # Hanz, 2026-12-11: the list's headings show only the name. The small line each used to carry
-# ("so far", "in Raken", "a day", "average a day", "of Budgeted hours, Over/under") is said by the
+# ("so far", "in Raken", "a day", "average a day", "of the Budget, Over/under") is said by the
 # heading's label instead: key -> (part, words it must carry).
 SUB_LINE_IN_LABEL = {
     "workdays_so_far": ("from", "up to yesterday"),
@@ -146,7 +146,7 @@ SUB_LINE_IN_LABEL = {
     "on_site": ("tells", "a day, on average"),
     "planned_hours": ("from", "up to yesterday"),
     "actual_hours": ("tells", "so far"),
-    "projected_total": ("tells", "Over/under against its Budgeted hours"),
+    "projected_total": ("tells", "Over/under against its Budget"),
 }
 
 
@@ -224,20 +224,20 @@ EXPECTED = {
     "planned_hours": {
         "from": "Worked out from the Treadwell Projects calendar: each bar's Workdays up to"
                 " yesterday, times its Crew size, times 8 hours a day, added up.",
-        "tells": "The labor hours the schedule called for so far. Set against Actual hours; a bar"
-                 " with no Crew size adds nothing.",
+        "tells": "The labor hours the schedule called for so far, not the job's whole Budget. Set"
+                 " against Actual hours; a bar with no Crew size adds nothing.",
     },
     "count_over_budget": {
         "from": "Counted by Project Analytics from each job's Status, once Raken has been read.",
-        "tells": "Jobs projected past their Budgeted hours. Press it to show only those jobs.",
+        "tells": "Jobs projected past their Budget. Press it to show only those jobs.",
     },
     "how_far_off": {
         "from": "Worked out by Project Analytics from the row's own figures: the booked days"
                 " missed and the hours they were planned for, and Projected total hours past"
-                " Budgeted hours.",
+                " the Budget.",
         "tells": "How far a Behind job is behind (missed days as a share of the Budgeted"
                  " workdays, and the hours booked for them) and how far an Over budget job is"
-                 " over (as a share of its Budgeted hours, and in hours).",
+                 " over (as a share of its Budget, and in hours).",
     },
     "sec_working": {
         "from": "Worked out by Project Analytics from this job's own figures on this page, with"
@@ -252,7 +252,7 @@ EXPECTED = {
                  " list. Press the name to open the job's detail.",
     },
     "over_under": {
-        "from": "Worked out by Project Analytics: Budgeted hours minus Projected total hours.",
+        "from": "Worked out by Project Analytics: the Budget minus Projected total hours.",
         "tells": "Above zero leaves hours to spare; below zero is Over budget.",
     },
     "budgeted_hours": {
@@ -276,11 +276,11 @@ EXPECTED = {
     "projected_total": {
         "from": "Worked out by Project Analytics: Actual hours so far, plus each Workday from"
                 " the day after Raken's last read to each bar's last day, times its Crew size,"
-                " times 8 hours a day. Budgeted hours come from the job's estimate.",
+                " times 8 hours a day. The Budget comes from the job's estimate.",
         # One budget bar, labeled (Hanz, 2026-12-05): the label says what the bar is, and that
         # the figure shows where its budget came from.
         "tells": "How many hours the job is on track to take in all, and Over/under against its"
-                 " Budgeted hours. The bar fills the budget with Actual hours, red past it, and"
+                 " Budget. The bar fills the budget with Actual hours, red past it, and"
                  " marks where the projection ends; hover or tap the figure to see where the"
                  " budget came from.",
     },
@@ -324,10 +324,10 @@ EXPECTED = {
     "actual_hours": {
         "from": "From Raken time cards on the Raken project with the job's Job number, up to"
                 " Raken's last read: yesterday, unless a morning read failed.",
-        # No bar under Actual hours (Hanz, 2026-12-05): they count every day, Budgeted hours so far only
+        # No bar under Actual hours (Hanz, 2026-12-05): they count every day, Budgeted hours only
         # the booked ones, so a bar between the two misled.
         "tells": "The labor hours really recorded on the job so far, on any day, booked or not,"
-                 " so they can run past Budgeted hours so far. They fill the budget bar under Projected"
+                 " so they can run past Budgeted hours. They fill the budget bar under Projected"
                  " total hours.",
     },
     "sec_day_by_day": {
@@ -345,7 +345,7 @@ EXPECTED = {
     "hours_a_day": {
         "from": "From an admin's setting here, the same for everyone: 8 unless an admin"
                 " changes it, as over 8 hours a day is overtime.",
-        "tells": "Budgeted hours so far, Projected total hours and Over/under are all worked out with"
+        "tells": "Budgeted hours, Projected total hours and Over/under are all worked out with"
                  " this one number.",
     },
     "sum_projected": {
@@ -372,7 +372,35 @@ EXPECTED = {
         "tells": "A day the plan booked that nobody clocked in to. Any such day makes the job"
                  " Behind.",
     },
+    # Hanz, 2026-12-14: "Just say budgeted hours. Don't add so far." The calendar's figure is
+    # Budgeted hours; the estimate's whole allowance is the Budget.
+    "pair_hours": {
+        "from": "From the calendar's Budgeted hours, up to yesterday, beside Raken's Actual hours"
+                " up to its last read.",
+        "tells": "Whether the job used more or fewer hours than the schedule called for so far.",
+    },
+    "budget_totals": {
+        "from": "Added up over the jobs linked to Raken that have a Budget.",
+        "tells": "Whether those jobs, taken together, are on track to finish within the hours"
+                 " they are allowed.",
+    },
+    "sec_estimate": {
+        "from": "From the job's estimate in the tool, found by Job number, else by name, else the"
+                " newest estimate workbook in its Dropbox folder.",
+        "tells": "Which estimate the Budget comes from. An admin can confirm a suggested one or"
+                 " pick another.",
+    },
 }
+
+
+def test_no_label_names_budgeted_hours_so_far():
+    """Hanz, 2026-12-14: "Just say budgeted hours. Don't add so far." No label names the old
+    heading, and none calls the estimate's total "Budgeted hours": that is the Budget now."""
+    for key, entry in TABLE.items():
+        for text in entry.values():
+            assert "Budgeted hours so far" not in text, (key, text)
+            assert "their Budgeted hours" not in text and "its Budgeted hours" not in text, (key, text)
+            assert "Budgeted hours come from" not in text, (key, text)
 
 
 def test_no_label_says_treadwell_works_a_figure_out():

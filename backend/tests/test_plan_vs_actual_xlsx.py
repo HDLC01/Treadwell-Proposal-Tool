@@ -12,8 +12,8 @@ downloaded workbook with openpyxl and reading it back. The claims that cost some
     Punch never is (it is left out of the list).
   * THE SCREEN'S COLUMNS: Job number, name, Work type, Foreman, Deadline, Workdays left, the four
     pairs (Budgeted workdays / Actual workdays, Budgeted crew size / Actual crew size, Budgeted
-    hours so far / Actual hours), then Actual hours | Projected additional hours | Projected total
-    hours read left to right as a sum (#945), Budgeted hours and Over/under beside them, the
+    hours / Actual hours), then Actual hours | Projected additional hours | Projected total
+    hours read left to right as a sum (#945), the Budget and Over/under beside them, the
     statuses as words, and notes.
     A figure nobody knows is a blank cell, never 0.
   * THE SUMMARY FIGURES on their own sheet: the four counts, Last week, the Budget totals.
@@ -53,8 +53,8 @@ SHEET = "Plan vs Actual"
 SUMMARY = "Summary"
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
            "Budgeted workdays", "Actual workdays", "Budgeted crew size",
-           "Actual crew size (average a day)", "Budgeted hours so far", "Actual hours",
-           "Projected additional hours", "Projected total hours", "Budgeted hours",
+           "Actual crew size (average a day)", "Budgeted hours", "Actual hours",
+           "Projected additional hours", "Projected total hours", "Budget",
            "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
            "Notes"]
 
@@ -131,15 +131,15 @@ def test_the_workbook_holds_every_row_of_the_list_with_the_screens_columns(clien
     assert clinic["Workdays left"] == 3, "Wednesday to Friday"
     assert (clinic["Budgeted workdays"], clinic["Actual workdays"]) == (2, 2)
     assert (clinic["Budgeted crew size"], clinic["Actual crew size (average a day)"]) == (3, 1.5)
-    assert (clinic["Budgeted hours so far"], clinic["Actual hours"]) == (48, 24)
-    assert (clinic["Budgeted hours"], clinic["Projected total hours"], clinic["Over/under"]) \
+    assert (clinic["Budgeted hours"], clinic["Actual hours"]) == (48, 24)
+    assert (clinic["Budget"], clinic["Projected total hours"], clinic["Over/under"]) \
         == (100, 96, 4), "24 Actual hours + Wed (today), Thu and Fri x 3 x 8 (#878)"
     assert clinic["Projected additional hours"] == 72, \
         "Actual hours + Projected additional hours = Projected total hours: 24 + 72 = 96"
     assert clinic["Statuses"] == "On plan"
 
     assert depot["Statuses"] == "Behind, Over budget", "8 + 3 x 4 x 8 = 104 of 100"
-    assert depot["Budgeted hours"] == 100 and depot["Actual workdays"] == 1
+    assert depot["Budget"] == 100 and depot["Actual workdays"] == 1
     assert (depot["Projected total hours"], depot["Over/under"]) == (104, -4)
     assert (depot["Behind %"], depot["Behind h"], depot["Over budget %"],
             depot["Over budget h"]) == (50, 32, 4, 4), \
@@ -163,12 +163,12 @@ def test_a_figure_nobody_knows_is_a_blank_cell_never_zero(client, world):
     by = {x["Name"]: x for x in rows(wb)}
     for name in ("Example Annex", "Example Shop"):          # Not linked: no Raken side
         for col in ("Actual workdays", "Actual crew size (average a day)", "Actual hours",
-                    "Projected additional hours", "Budgeted hours", "Projected total hours",
+                    "Projected additional hours", "Budget", "Projected total hours",
                     "Over/under"):
             assert by[name][col] is None, (name, col)
     gym = by["Example Gym"]
     assert gym["Budgeted crew size"] is None, "no Crew size in the title is not nobody on site"
-    assert gym["Budgeted hours"] is None and gym["Over/under"] is None, "no estimate found"
+    assert gym["Budget"] is None and gym["Over/under"] is None, "no estimate found"
     assert gym["Actual crew size (average a day)"] is None, "nobody was due on site yet"
 
 
@@ -243,9 +243,13 @@ def test_the_summary_sheet_carries_the_strips_figures(client, world):
     assert (s["On plan"], s["Behind"], s["Over budget"], s["Not linked"]) == (2, 1, 1, 2), \
         "the counts are over the whole list, as on screen, whatever the filter"
     assert s["Jobs in no count"] == s_api["unflagged"] == 0
-    assert (s["Budgeted hours"], s["Projected total hours"], s["Over/under"]) == (200, 200, 0), \
+    assert (s["Budget"], s["Projected total hours"], s["Over/under"]) == (200, 200, 0), \
         "the Clinic 24 + 72 and the Depot 8 + 96 (#878)"
-    assert (s["Jobs with Budgeted hours"], s["Linked jobs"]) == (2, 3)
+    assert (s["Jobs with a Budget"], s["Linked jobs"]) == (2, 3)
+    # Hanz, 2026-12-14: the calendar's figure is Budgeted hours, the estimates' total the Budget.
+    assert "Budget (linked jobs with a Budget)" in s
+    assert not [k for k in s if "Budgeted hours so far" in str(k)
+                or str(k).endswith("Budgeted hours")], s
     lw = s_api["last_week"]
     assert s["Last week from"] == dt.datetime(2026, 11, 9)
     assert s["Last week to"] == dt.datetime(2026, 11, 13)
@@ -442,8 +446,8 @@ def test_the_workbook_words_a_row_as_the_page_does(client, world):
         notes = (row["Notes"] or "").split("; ")
         # The budget's note and figure (#877) are the job's own: every row, linked or not.
         assert (budget_note in notes) if budget_note else True, (p["name"], budget_note, notes)
-        assert budgeted == ("—" if row["Budgeted hours"] is None
-                            else "{:,}".format(round(row["Budgeted hours"]))), p["name"]
+        assert budgeted == ("—" if row["Budget"] is None
+                            else "{:,}".format(round(row["Budget"]))), p["name"]
         assert (row["Statuses"] or "") == statuses, p["name"]
         n = row["Workdays left"]
         assert left == (n if isinstance(n, str) else

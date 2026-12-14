@@ -52,8 +52,8 @@ WORKDAYS = ("From the Treadwell Projects calendar: each Monday to Friday the job
             " tell whether the job is Behind.")
 PLANNED = ("Worked out from the Treadwell Projects calendar: each bar's Workdays up to yesterday,"
            " times its Crew size, times 8 hours a day, added up.",
-           "The labor hours the schedule called for so far. Set against Actual hours; a bar with"
-           " no Crew size adds nothing.")
+           "The labor hours the schedule called for so far, not the job's whole Budget. Set against"
+           " Actual hours; a bar with no Crew size adds nothing.")
 
 
 def help_data():
@@ -147,7 +147,7 @@ def test_hovering_a_heading_shows_its_label_and_moving_away_hides_it(open_page):
     # A count tile is a heading too: hovering it says what the count is.
     pg.hover('#pva-sum [data-st="over_budget"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1].startswith("Jobs projected past their Budgeted hours.")
+    assert shown(pg)[1].startswith("Jobs projected past their Budget.")
     # The How far off heading, right after Status, says what it is.
     pg.hover('.pva thead [data-help="how_far_off"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
@@ -346,7 +346,7 @@ def test_the_admins_hours_a_day_has_a_label(open_page):
     assert "hours_a_day" in keys, keys
     pg.hover('#pva-hours [data-help="hours_a_day"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1].startswith("Budgeted hours so far, Projected total hours and Over/under are")
+    assert shown(pg)[1].startswith("Budgeted hours, Projected total hours and Over/under are")
     assert p.errors == []
 
 
