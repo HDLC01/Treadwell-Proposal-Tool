@@ -465,8 +465,9 @@ What the This Week page draws.
   first batch.
 - Before the first Friday batch exists, `batch` is `null`, `batches`, `tasks` and `rows` are `[]`,
   `total` is 0.
-- `pace` covers every contact the owner owns (bd and maintenance), **counted from that person's own
-  start date** (#941, `users.pace_start`, "Pace counts from" on BD Admin). `start` is the effective start
+- `pace` covers every contact the owner owns (bd and maintenance), with **that person's own start
+  date** (#941, `users.pace_start`, "Pace counts from" on BD Admin), which moves only `target_total` and
+  `required_to_date`, never `completed` (Hanz, 2026-12-14). `start` is the effective start
   (`YYYY-MM-DD`): the stored date when it falls in today's Central year, else January 1 of today's year (no
   date, a date from an earlier or a later year, or a date that does not exist). A start later than today is
   kept. `annual_target = Σ frequency_per_year` (the derived one: a BD contact counts its cadence's 52, 12 or
@@ -474,10 +475,13 @@ What the This Week page draws.
   days_in_year` as a whole number of touches (half up; 1,492 from Dec 7 is 102.2, so 102), and just
   `annual_target` when `start` is January 1; `required_to_date = annual_target × days(start..today) ÷
   days_in_year` (one decimal, Central day, both ends counted; 0 when `start` is after today; never above
-  `target_total`); `completed` = touches dated `start` through today (0 before `start`);
-  `pct = round(100 × completed ÷ target_total)`; `delta = round(completed − required_to_date)`. Worked
-  example: yearly 1,492, `start` 2026-12-07, today 2026-12-10: `target_total` 102, `required_to_date` 16.4
-  (4 days), touches before Dec 7 not counted. The browser (`BDCore.pace`, `BD.paceWords`) and
+  `target_total`); `completed` = **every** touch dated January 1 of today's Central year through today,
+  whatever `start` is (touches before `start` still count, and so do this year's touches when `start` is
+  after today); `pct = round(100 × completed ÷ target_total)`; `delta = round(completed − required_to_date)`.
+  Worked example (RJ on prod): yearly 1,492, `start` 2026-12-07, today 2026-12-14, 71 touches before Dec 7
+  and 7 from it: `target_total` 102, `required_to_date` 32.7 (1,492 × 8 ÷ 365), `completed` 78, `pct` 76,
+  `delta` 45 ("45 ahead"; This Week's caption "78 of 102 this year · 2 weeks left", always "this year").
+  The browser (`BDCore.pace`, `BD.paceWords`) and
   `backend/bd/pace.py` give the same answers from the same case table. On January 1 the stored date is of
   an earlier year, so everyone's pace is the full year again unless an admin gives them a later date in the
   new year. **Every `round` here rounds half up** (JavaScript
