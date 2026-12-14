@@ -2,9 +2,9 @@
 
 GLOSSARY.md, Hours a day: a crew member's Workday is counted as the Hours a day, 8 until an admin
 changes it (Hanz, 2026-12-04: Treadwell's rule is that over 8 hours a day, or 40 a week, is
-overtime). The one number drives Planned hours, each day's plan in the job detail, last week's
-Planned hours and Projected total hours, so the page never says x 8 in one place and x 10 in
-another. The 8-to-10 range of #896 is gone: every figure is single again.
+overtime). The one number drives Budgeted hours so far, each day's plan in the job detail, Last
+week's Budgeted hours for the week and Projected total hours, so the page never says x 8 in one
+place and x 10 in another. The 8-to-10 range of #896 is gone: every figure is single again.
 
 KEPT on the data volume (SETTINGS_FILE, through atomic_json.write_json, as pva_budget keeps its
 confirmed links): {"version": 1, "hours_per_workday": n, "by": the admin's email, "at": when, in

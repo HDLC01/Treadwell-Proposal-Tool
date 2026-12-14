@@ -5,9 +5,9 @@ Hanz, 2026-12-10: foremen often send more people than the calendar says, so a pr
 calendar's Crew size reads low until those days are clocked. For the days ahead:
 
   * the Recent crew is the average people on site (distinct people with Raken hours) over the job's
-    last 5 Days clocked in, rounded to one decimal, and that one-decimal figure is the one
+    last 5 Actual workdays, rounded to one decimal, and that one-decimal figure is the one
     multiplied;
-  * only once the job has at least 3 Days clocked in; before that, the calendar Crew size;
+  * only once the job has at least 3 Actual workdays; before that, the calendar Crew size;
   * only the one bar running today (first day on or before today, last day today or later); a
     bar starting later keeps its own Crew size, and with two bars running today the calendar
     crews stand (the people on site cannot be split between them);
@@ -68,7 +68,7 @@ def test_the_days_ahead_use_the_average_of_the_last_five_days_clocked_in(
     p = by_key(refresh(client))["job:26.501"]
     r = p["raken"]
     assert r["actual_hours"] == 152
-    assert r["avg_on_site"] == 2.7, "the On site figure is still the whole job's"
+    assert r["avg_on_site"] == 2.7, "the Actual crew size is still the whole job's"
     assert p["planned_hours_ahead"] == 48, "the calendar side keeps the calendar crew"
     assert r["recent_crew"] == {"crew": 3.0, "days": 5, "calendar_crew": 2, "bar": "j",
                                 "workdays_ahead": 3, "hours_ahead": 72.0,

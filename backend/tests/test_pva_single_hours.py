@@ -157,7 +157,7 @@ def test_the_download_has_one_column_per_figure(client, google, fake, drafts):
     _r, wb = download(client)
     assert not [h for h in HEADERS if "high" in h.lower() or " to " in h or "might" in h.lower()]
     (x,) = sheet_rows(wb)
-    assert (x["Planned hours"], x["Projected total hours"], x["Over/under"]) == (48, 120, 80)
+    assert (x["Budgeted hours so far"], x["Projected total hours"], x["Over/under"]) == (48, 120, 80)
     labels = [r[0].value for r in wb["Summary"].iter_rows() if r[0].value]
     assert not [label for label in labels if "high" in str(label).lower()
                 or "might" in str(label).lower()]

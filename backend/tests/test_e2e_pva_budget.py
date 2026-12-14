@@ -24,7 +24,7 @@ What it proves:
   * a linked job's Projected total hours (#878, worked out on the server) show against its
     Budgeted hours with Over/under, and an Over budget job is counted and filtered as one;
   * an admin sets the hours a day under the list (a PUT of what they typed), and the footer then
-    words Planned and Projected total hours with the new number; a refusal shows the server's
+    words Budgeted hours so far and Projected total hours with the new number; a refusal shows the server's
     sentence; nobody else sees the box.
   * a budget read from a Dropbox estimate workbook (#879) names the workbook's file in the cell's
     hover and in the detail, and a skipped workbook's plain sentence; a Dropbox
@@ -743,7 +743,7 @@ def test_an_admin_sets_the_hours_a_day_and_the_footer_words_the_new_number(open_
                          " === 0")
     assert fake.puts == [{"hours_per_workday": "10"}]
     assert pg.inner_text("#pva-hours-msg") == \
-        "Saved. Planned and Projected total hours now count 10 hours a day."
+        "Saved. Budgeted hours so far and Projected total hours now count 10 hours a day."
     foot = pg.inner_text("#pva-foot")
     assert "Crew size × 10. Projected total hours" in foot and "× 8" not in foot
     assert pg.input_value("#pva-hours-n") == "10"

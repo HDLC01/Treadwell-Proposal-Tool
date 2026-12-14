@@ -42,13 +42,13 @@ HEADINGS = ("#panel-pva th, #panel-pva h2:not(#pd-title), #panel-pva h3, #panel-
 
 DAYS_CLOCKED = ("From Raken time cards, read each morning at 7:30 AM Central and whenever someone"
                 " presses Refresh now.",
-                "How many of the Workdays booked so far had anyone clocked in; fewer"
-                " than booked means the job is Behind. \"2 of 3\" means 2 days clocked in of the"
+                "How many of the Budgeted workdays had anyone clocked in; fewer"
+                " than budgeted means the job is Behind. \"2 of 3\" means 2 Actual workdays of the"
                 " 3 booked days Raken's last read covered, shown when that read stopped before"
                 " yesterday.")
 WORKDAYS = ("From the Treadwell Projects calendar: each Monday to Friday the job's bars cover,"
             " up to yesterday. A day booked on two bars counts once.",
-            "How many days a crew was planned on site so far. Set against Days clocked in to"
+            "How many days a crew was planned on site so far. Set against Actual workdays to"
             " tell whether the job is Behind.")
 PLANNED = ("Worked out from the Treadwell Projects calendar: each bar's Workdays up to yesterday,"
            " times its Crew size, times 8 hours a day, added up.",
@@ -345,7 +345,7 @@ def test_the_admins_hours_a_day_has_a_label(open_page):
     assert "hours_a_day" in keys, keys
     pg.hover('#pva-hours [data-help="hours_a_day"]')
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1].startswith("Planned hours, Projected total hours and Over/under are")
+    assert shown(pg)[1].startswith("Budgeted hours so far, Projected total hours and Over/under are")
     assert p.errors == []
 
 
@@ -418,7 +418,7 @@ def test_at_phone_width_a_counts_question_mark_shows_its_label_without_pressing_
     assert pg.get_attribute(q, "tabindex") == "-1", "the count itself takes the keyboard's focus"
     pg.locator(q).tap()
     pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
-    assert shown(pg)[1].startswith("Jobs where crews clocked in on fewer days")
+    assert shown(pg)[1].startswith("Jobs with fewer Actual workdays than Budgeted workdays")
     assert pg.get_attribute('#pva-sum [data-st="behind"]', "aria-pressed") == "false"
     assert pg.locator("#pva-body tr[data-key]").count() == rows
     assert inside(pg)

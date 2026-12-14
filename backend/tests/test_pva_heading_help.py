@@ -9,7 +9,7 @@ table against the page's sources, so a heading and its label cannot drift apart,
 labels word for word. What the page does with them (hover, focus, tap, Escape) is
 test_e2e_pva_heading_help.py.
 
-The words are GLOSSARY.md's (Workday, Days clocked in, On site, Hours a day...), plain, with no
+The words are GLOSSARY.md's (Workday, Actual workdays, Actual crew size, Hours a day...), plain, with no
 dash used as punctuation.
 """
 import json
@@ -134,6 +134,29 @@ def test_the_list_headings_each_name_their_key():
     assert len(ths) == 3 and all('data-help="' in th for th in ths), ths
 
 
+# Hanz, 2026-12-11: the list's headings show only the name. The small line each used to carry
+# ("so far", "in Raken", "a day", "average a day", "of Budgeted hours, Over/under") is said by the
+# heading's label instead: key -> (part, words it must carry).
+SUB_LINE_IN_LABEL = {
+    "workdays_so_far": ("from", "up to yesterday"),
+    "days_clocked": ("from", "From Raken time cards"),
+    "crew_size": ("tells", "on site a day"),
+    "on_site": ("tells", "a day, on average"),
+    "planned_hours": ("from", "up to yesterday"),
+    "actual_hours": ("tells", "so far"),
+    "projected_total": ("tells", "Over/under against its Budgeted hours"),
+}
+
+
+@pytest.mark.parametrize("key", sorted(SUB_LINE_IN_LABEL))
+def test_each_list_headings_label_says_what_its_old_small_line_said(key):
+    part, words = SUB_LINE_IN_LABEL[key]
+    entry = run("out(P.headingHelp(%s, %s))" % (json.dumps(key), json.dumps(HOURS)))
+    assert words in entry[part], (key, entry[part])
+    if key == "crew_size":
+        assert entry["from"].startswith("From the Treadwell Projects calendar"), entry["from"]
+
+
 @pytest.mark.parametrize("key", sorted(TABLE))
 def test_each_label_has_both_parts_in_one_or_two_short_plain_sentences(key):
     entry = run("out(P.headingHelp(%s, %s))" % (json.dumps(key), json.dumps(HOURS)))
@@ -185,14 +208,14 @@ EXPECTED = {
     "workdays_so_far": {
         "from": "From the Treadwell Projects calendar: each Monday to Friday the job's bars cover,"
                 " up to yesterday. A day booked on two bars counts once.",
-        "tells": "How many days a crew was planned on site so far. Set against Days clocked in to"
+        "tells": "How many days a crew was planned on site so far. Set against Actual workdays to"
                  " tell whether the job is Behind.",
     },
     "days_clocked": {
         "from": "From Raken time cards, read each morning at 7:30 AM Central and whenever someone"
                 " presses Refresh now.",
-        "tells": "How many of the Workdays booked so far had anyone clocked in; fewer than"
-                 " booked means the job is Behind. \"2 of 3\" means 2 days clocked in of the 3"
+        "tells": "How many of the Budgeted workdays had anyone clocked in; fewer than"
+                 " budgeted means the job is Behind. \"2 of 3\" means 2 Actual workdays of the 3"
                  " booked days Raken's last read covered, shown when that read stopped before"
                  " yesterday.",
     },
@@ -210,9 +233,9 @@ EXPECTED = {
         "from": "Worked out by Project Analytics from the row's own figures: the booked days"
                 " missed and the hours they were planned for, and Projected total hours past"
                 " Budgeted hours.",
-        "tells": "How far a Behind job is behind (missed days as a share of the days booked so"
-                 " far, and their planned hours) and how far an Over budget job is over (as a"
-                 " share of its Budgeted hours, and in hours).",
+        "tells": "How far a Behind job is behind (missed days as a share of the Budgeted"
+                 " workdays, and the hours booked for them) and how far an Over budget job is"
+                 " over (as a share of its Budgeted hours, and in hours).",
     },
     "sec_working": {
         "from": "Worked out by Project Analytics from this job's own figures on this page, with"
@@ -253,7 +276,13 @@ EXPECTED = {
         "from": "From the Treadwell Projects calendar: the crew number on the job's bar running"
                 " today, else on the bar that started most recently, else on the next bar to"
                 " start.",
-        "tells": "How many people the plan puts on site each Workday. Set against On site.",
+        "tells": "How many people the plan puts on site a day. Set against Actual crew size.",
+    },
+    "on_site": {
+        "from": "From Raken time cards: the people with hours on each day clocked in, added up,"
+                " then divided by the Actual workdays.",
+        "tells": "How many people were on the job a day, on average. Below the Budgeted crew size"
+                 " means smaller crews than planned.",
     },
     "deadline": {
         "from": "From the Treadwell Projects calendar: the last day of the job's last"
@@ -277,16 +306,16 @@ EXPECTED = {
         "from": "From the Treadwell Projects calendar and Raken time cards, for the latest Monday"
                 " to Friday that is over, in Central time: on a Saturday or Sunday, the week just"
                 " ended.",
-        "tells": "Last week's planned hours against the hours really recorded, added up over the"
+        "tells": "Budgeted hours for the week against the hours really recorded, added up over the"
                  " jobs linked to Raken.",
     },
     "actual_hours": {
         "from": "From Raken time cards on the Raken project with the job's Job number, up to"
                 " Raken's last read: yesterday, unless a morning read failed.",
-        # No bar under Actual hours (Hanz, 2026-12-05): they count every day, Planned hours only
+        # No bar under Actual hours (Hanz, 2026-12-05): they count every day, Budgeted hours so far only
         # the booked ones, so a bar between the two misled.
         "tells": "The labor hours really recorded on the job so far, on any day, booked or not,"
-                 " so they can run past Planned hours. They fill the budget bar under Projected"
+                 " so they can run past Budgeted hours so far. They fill the budget bar under Projected"
                  " total hours.",
     },
     "sec_day_by_day": {
@@ -304,7 +333,7 @@ EXPECTED = {
     "hours_a_day": {
         "from": "From an admin's setting here, the same for everyone: 8 unless an admin"
                 " changes it, as over 8 hours a day is overtime.",
-        "tells": "Planned hours, Projected total hours and Over/under are all worked out with"
+        "tells": "Budgeted hours so far, Projected total hours and Over/under are all worked out with"
                  " this one number.",
     },
     "sum_projected": {

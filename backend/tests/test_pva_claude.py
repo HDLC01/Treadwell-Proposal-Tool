@@ -341,9 +341,11 @@ FACTS = {"flags": ["Behind", "Over budget"], "workdays_booked_so_far": 2, "days_
          "planned_hours_so_far": 48, "actual_hours_so_far": 8, "budgeted_hours": 20,
          "projected_total_hours": 80, "hours_over_budget": 60, "workdays_left": 3}
 # What Claude writes: every number as its figure's name in braces, its unit right after it.
-TEMPLATE = ("Crew averaged {average_on_site_a_day} a day against {crew_size_planned} planned; "
-            "{booked_days_missed} booked day missed and about {hours_over_budget} hours over budget.")
-LINE = "Crew averaged 1 a day against 3 planned; 1 booked day missed and about 60 hours over budget."
+TEMPLATE = ("Actual crew size averaged {average_on_site_a_day} a day against a Budgeted crew "
+            "size of {crew_size_planned}; {booked_days_missed} booked day missed and about "
+            "{hours_over_budget} hours over budget.")
+LINE = ("Actual crew size averaged 1 a day against a Budgeted crew size of 3; 1 booked day missed "
+        "and about 60 hours over budget.")
 
 
 def flagged(fake, drafts, hours=8):  # noqa: F811
@@ -411,14 +413,15 @@ def test_one_call_covers_every_flagged_job_and_an_on_plan_job_is_not_sent(
             "booked_days_missed": 1, "crew_size_planned": 2, "average_on_site_a_day": 1,
             "planned_hours_so_far": 32, "actual_hours_so_far": 8, "projected_total_hours": 56,
             "workdays_left": 3}
-    claude.reply = {"1": TEMPLATE, "2": "Booked days went unworked: {days_clocked_in} of "
-                                        "{workdays_booked_so_far} booked days clocked in."}
+    claude.reply = {"1": TEMPLATE, "2": "Booked days went unworked: Actual workdays came to "
+                                        "{days_clocked_in} of {workdays_booked_so_far} Budgeted "
+                                        "workdays."}
     _body, after = refreshed(client)
     assert claude.calls == [{"jobs": {"1": FACTS, "2": hall}}]
     rows = by_key(after)
     assert rows["job:26.501"]["note"] == LINE
-    assert rows["job:26.503"]["note"] == ("Booked days went unworked: 1 of 2 booked days "
-                                          "clocked in.")
+    assert rows["job:26.503"]["note"] == ("Booked days went unworked: Actual workdays came to 1 "
+                                          "of 2 Budgeted workdays.")
     assert rows["job:26.502"]["statuses"] == ["on_plan"] and "note" not in rows["job:26.502"]
 
 
