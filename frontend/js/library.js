@@ -57,7 +57,8 @@
   var ADMIN = false;               // may change administration lists; everyone may pick from them
   // May edit an item's price breaks, bulk cost and coverage basis: an admin, or a member given THIS
   // TAB ("/library.html") on the Admin page's Special permissions card (/api/me's `grants` are tab
-  // hrefs). The server agrees: every admin-only edit on this page opens to that one tab grant.
+  // hrefs followed by abilities that are not hrefs, such as "bank_numbers"). The server agrees:
+  // every admin-only edit on this page opens to that one tab grant.
   var ITEMS_PRICING = false;
   // The same rule, the same tab: vendors / divisions / units / labor lines and the labor
   // calculator, and the Defaults tab's condition sliders.

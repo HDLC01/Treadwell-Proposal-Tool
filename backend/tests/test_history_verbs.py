@@ -219,3 +219,44 @@ def test_a_held_bid_is_not_reported_dead_and_a_bring_back_is_not_the_narrow_reop
     assert labels["brought_back"] != labels["reactivated"], (
         "the combined clear and the narrow reopen read identically in the feed: %r"
         % labels["brought_back"])
+
+
+# ── #981: a bank-number look names its deposit, and a look the portal never answered says so ──
+RENDER = BACKEND / "tests" / "js" / "history-render-harness.js"
+
+
+def _feed(events: list) -> str:
+    """The History feed's text, rendered by the real history.js on these events."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed — cannot render the History feed")
+    res = subprocess.run([node, str(RENDER), json.dumps(events)], capture_output=True,
+                         text=True, timeout=60)
+    assert res.returncode == 0, res.stderr
+    return json.loads(res.stdout)["text"]
+
+
+def _look(action: str, deposit: str, allowed: bool) -> dict:
+    return {"action": action, "actor_email": "kylene@wetreadwell.com", "project_id": None,
+            "detail": {"deposit_id": deposit, "allowed": allowed},
+            "created_at": "2026-12-14T16:00:00+00:00"}
+
+
+@pytest.mark.parametrize("action,allowed", [("bank_numbers_revealed", True),
+                                            ("bank_numbers_refused", False),
+                                            ("bank_numbers_failed", True)])
+def test_a_bank_number_look_in_history_says_which_deposit(action, allowed):
+    """The glossary and the Admin card promise History keeps "who, when and which deposit". The
+    row carries no project, so without the deposit the feed could not say whose numbers they were."""
+    text = _feed([_look(action, "dep-7f3a", allowed)])
+    assert "kylene@wetreadwell.com" in text, text
+    assert "dep-7f3a" in text, "History does not say which deposit was looked at: %r" % text
+
+
+def test_a_look_the_portal_never_answered_does_not_read_as_seen():
+    """The allowed row is written before the portal is asked. When the portal then fails, the
+    person saw nothing, so the feed must not tell an auditor they "saw" the numbers."""
+    text = _feed([_look("bank_numbers_failed", "dep-7f3a", True),
+                  _look("bank_numbers_revealed", "dep-7f3a", True)])
+    assert " saw " not in text, text
+    assert "couldn" in text.lower(), text

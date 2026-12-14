@@ -242,6 +242,28 @@ def test_a_look_that_cannot_be_recorded_does_not_happen(monkeypatch, events):
     assert not any(d in r.text for d in DIGITS)
 
 
+@pytest.mark.parametrize("status", [404, 502, 503])
+def test_an_allowed_look_the_portal_never_answered_is_kept_as_a_failed_one(monkeypatch, events,
+                                                                         status):
+    """The allowed row goes in before the portal is asked, so when the portal then fails (an
+    unknown deposit 404, unreachable 502, not configured 503) the person saw nothing. History must
+    say so: a second row, bank_numbers_failed, after the allowed one. The drawer still gets the
+    portal's own failure, unchanged."""
+    def portal_fails(path, method="GET", body=None):
+        raise main.HTTPException(status, "Portal error.")
+
+    monkeypatch.setattr(main, "_portal", portal_fails)
+    sp.save({KYLENE: [sp.BANK_NUMBERS]}, "boss@wetreadwell.com")
+    r = _as(monkeypatch, "user", KYLENE).post("/api/portal/deposit/dep-7/reveal", json={})
+    assert r.status_code == status, r.text
+    assert [row["action"] for row in events["rows"]] == ["bank_numbers_revealed",
+                                                         "bank_numbers_failed"]
+    failed = events["rows"][1]
+    assert failed["actor_email"] == KYLENE
+    assert failed["detail"]["deposit_id"] == "dep-7"
+    assert failed["strict"] is False, "a failed look is already safe; its row is best-effort"
+
+
 def test_no_bank_digits_reach_the_audit_row_or_the_logs(monkeypatch, events, caplog):
     _portal_spy(monkeypatch)
     caplog.set_level(logging.DEBUG)

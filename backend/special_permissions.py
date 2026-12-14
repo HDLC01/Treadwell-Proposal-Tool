@@ -13,7 +13,7 @@ this replaces them. Ticking a tab for a person gives them:
   (b) EVERY ADMIN-ONLY EDIT INSIDE IT: each grantable route names its tab in _require_grant.
 
 THE KEYS ARE nav_access.TABS hrefs, every tab except the Admin page itself, in the matrix's order and
-with its labels. Users, roles, bans, the tab policy, these grants themselves, the digest, health and
+with its labels, followed by the ABILITIES that are not a tab (see the last paragraph). Users, roles, bans, the tab policy, these grants themselves, the digest, health and
 stats stay admin-only and are not grantable on purpose: each of them is either a way to grant
 yourself more, or a way to lock somebody else out.
 

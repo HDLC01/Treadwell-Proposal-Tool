@@ -3491,7 +3491,9 @@ def api_portal_deposit_reveal(deposit_id: str, request: Request, response: Respo
 
     The allowed row is written FIRST and STRICTLY: a look that cannot be recorded does not happen,
     so a failed write keeps the numbers hidden (503) and the portal is never asked. The refused row
-    is best-effort, because the refusal stands whether or not it is written.
+    is best-effort, because the refusal stands whether or not it is written. Because the allowed row
+    goes in before the portal answers, a portal failure adds a best-effort bank_numbers_failed row
+    after it, so History reads that attempt as one that showed nothing.
 
     `Cache-Control: no-store` because this response carries the plaintext numbers — the drawer
     fetches it fresh on every click, never from the browser's HTTP cache."""
@@ -3513,7 +3515,14 @@ def api_portal_deposit_reveal(deposit_id: str, request: Request, response: Respo
                   dep, type(exc).__name__)
         raise HTTPException(503, "Couldn't record this look, so the bank numbers stay hidden. "
                                  "Try again.") from exc
-    return _portal(f"/api/admin/deposit/{dep}/reveal", "POST", {"staff_email": who})
+    try:
+        return _portal(f"/api/admin/deposit/{dep}/reveal", "POST", {"staff_email": who})
+    except Exception:
+        # The allowed row is already in, and the person saw nothing (unknown deposit, portal down
+        # or not configured). A second, best-effort row says so, so History never counts this as
+        # a look; the drawer still gets the portal's own failure.
+        drafts.log_event(None, who, "bank_numbers_failed", {"deposit_id": dep, "allowed": True})
+        raise
 
 
 # The /scheduled proxy was removed on 2026-08-11 with the rest of scheduling. Nothing calls it:
@@ -10816,7 +10825,9 @@ def _caller_profile(request: Request) -> Optional[Dict[str, Any]]:
 
 
 def _granted_tabs(email: Any) -> List[str]:
-    """The tabs this person was given on the Special permissions card. [] on any store trouble."""
+    """What this person was given on the Special permissions card: tab hrefs, then any ability
+    (e.g. "bank_numbers"), which is not an href, matches no denied tab and so changes nothing in
+    _nav_policy_for's subtraction. [] on any store trouble."""
     try:
         return special_permissions.grants_for(email)
     except Exception as exc:  # noqa: BLE001 - a bad store grants nothing
@@ -10890,8 +10901,9 @@ def _require_admin(request: Request) -> Dict[str, Any]:
 
 
 def _require_grant(request: Request, key: str) -> Dict[str, Any]:
-    """_require_admin, OR a member who was given the TAB `key` (a nav_access.TABS href, one of
-    special_permissions.KEYS) on the Admin page's Special permissions card.
+    """_require_admin, OR a member who was given `key` (one of special_permissions.KEYS: a
+    nav_access.TABS href, or an ability that is not a tab such as special_permissions.BANK_NUMBERS)
+    on the Admin page's Special permissions card.
 
     Same profile lookup and the same 403 sentence as _require_admin, so a member without the grant
     sees exactly what they saw before this existed. The grant is read by the caller's email off the
@@ -10907,8 +10919,9 @@ def _require_grant(request: Request, key: str) -> Dict[str, Any]:
 
 
 def _grants_for(role: str, email: str) -> List[str]:
-    """The granted tab hrefs for /api/me: every grantable tab for an admin, the stored grants for
-    anyone else."""
+    """The grants for /api/me: tab hrefs followed by abilities (special_permissions.ABILITIES, which
+    are not hrefs and open no page). Every grantable key for an admin, the stored grants for anyone
+    else."""
     if role in ("admin", "super_admin"):
         return list(special_permissions.KEYS)
     try:

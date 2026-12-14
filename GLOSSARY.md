@@ -70,7 +70,7 @@ The Special permission that lets a person press Show on a Customer's deposit and
 _Avoid_: Reveal permission, bank access
 
 **Bank-number look**:
-One press of Show on a deposit's bank numbers, allowed or refused, kept as a row in History: who, when and which deposit, never the numbers. A look whose row cannot be written does not happen; the numbers stay hidden.
+One press of Show on a deposit's bank numbers, allowed or refused, kept as a row in History: who, when and which deposit (by its deposit id; the row names no project), never the numbers. A look whose row cannot be written does not happen; the numbers stay hidden. The allowed row is written before the portal answers, so an allowed look the portal then fails (unknown deposit, portal down) gets a second row saying it could not load, and History never counts it as a look.
 _Avoid_: Reveal log, audit line (the old log line was lost on every deploy)
 
 ### Scheduling
