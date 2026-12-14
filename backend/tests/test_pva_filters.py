@@ -566,6 +566,18 @@ def test_the_asking_again_stops_even_while_the_server_cannot_be_reached():
     assert got["server_down"] == {"asks": 6, "pending": [],
                                   "waits": [6000, 12000, 24000, 48000, 96000, 192000]}
 
+
+def test_a_read_that_left_before_a_confirms_answer_never_brings_back_the_older_figures():
+    """#953 review: the Foremen tab's confirm answers with the whole list (59 jobs here) while the
+    page's own GET, built before the confirm, is still out. That GET's answer (60 jobs) lands
+    later and is dropped, on Plan vs Actual and on the Foremen tab, so a confirmed job never
+    reappears with no Budget. A GET that leaves after the confirm's answer is shown as usual."""
+    got = page("overtaken")
+    assert got["handed"] == "59 jobs"
+    assert got["after_old_get"] == {"count": "59 jobs", "foremen": 59}
+    assert got["after_new_get"] == {"count": "58 jobs", "foremen": 58}
+
+
 # ── markup and layout ───────────────────────────────────────────────────────────────────────────
 def test_the_filters_wrap_and_the_pager_stays_usable_at_phone_width():
     html = PAGE.read_text(encoding="utf-8")

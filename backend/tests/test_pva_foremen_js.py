@@ -279,3 +279,61 @@ def test_before_rakens_first_read_the_as_of_line_never_asks_for_a_button_the_tab
     d = dict(DATA, raken=dict(raken), foremen=dict(DATA["foremen"], raken=raken, jobs=[],
                                                    left_out=[]))
     assert run("out(P.foremenAsOf(%s))" % json.dumps(d)) == ""
+
+
+# -- fixing a missing Budget from the Foremen tab (#953) ------------------------------------------
+SUGGESTED = {"state": "suggested", "how": None, "budgeted_hours": None, "estimates": [],
+             "suggestion": {"id": "d-9", "name": "Example Grange Hall", "job_number": "",
+                            "man_hours": 90, "score": 0.82},
+             "reason": None, "key": "job:26.203"}
+NO_ESTIMATE = {"state": "none", "how": None, "budgeted_hours": None, "estimates": [],
+               "suggestion": None, "reason": "no_estimate", "key": "job:26.204"}
+
+
+def no_budget_data():
+    left = [dict(x) for x in LEFT_OUT]
+    for x in left:
+        if x["key"] == "job:26.203":
+            x.update(budget=SUGGESTED, work_type="Epoxy")
+        if x["key"] == "job:26.204":
+            x.update(budget=NO_ESTIMATE, work_type="Polish")
+    return dict(DATA, foremen=dict(DATA["foremen"], left_out=left))
+
+
+def no_budget(period, admin):
+    return run("out(P.foremenNoBudget(%s, %s, %s))" % (
+        json.dumps(no_budget_data()), json.dumps(period), json.dumps(admin)))
+
+
+def test_the_no_budget_count_opens_a_list_of_its_jobs_with_number_name_deadline_and_why():
+    got = no_budget("year", False)
+    assert [{k: r[k] for k in ("key", "number", "name", "deadline", "why")} for r in got] == [
+        {"key": "job:26.203", "number": "26.203", "name": "Left 203",
+         "deadline": "Thu, Nov 12, 2026", "why": "Estimate to confirm"},
+        {"key": "job:26.204", "number": "26.204", "name": "Left 204",
+         "deadline": "Wed, Apr 1, 2026", "why": "No estimate found"},
+    ]
+    assert [r["key"] for r in no_budget("quarter", False)] == ["job:26.203"]
+    assert no_budget("month", False)[0]["work_type"] == "Epoxy"
+
+
+def test_an_admin_gets_yes_and_pick_another_on_a_suggestion_and_pick_one_on_none():
+    sug, none = no_budget("year", True)
+    assert (sug["box"]["line"], sug["box"]["actions"], sug["box"]["pick_label"]) == (
+        "Is this the estimate?", ["confirm", "pick"], "Pick another")
+    est = sug["box"]["suggestion"]
+    assert (sug["box"]["key"], est["id"], est["hours"]) == ("job:26.203", "d-9", "90 man-hours")
+    assert (none["box"]["actions"], none["box"]["pick_label"], none["box"]["key"]) == (
+        ["pick"], "Pick one", "job:26.204")
+
+
+def test_someone_not_an_admin_reads_the_same_list_with_no_buttons():
+    sug, none = no_budget("year", False)
+    assert sug["box"]["actions"] == [] and none["box"]["actions"] == []
+    assert sug["box"]["line"] == "An estimate waits for an admin to confirm it."
+    assert sug["box"]["suggestion"]["name"] == "Example Grange Hall"
+
+
+def test_a_job_left_out_for_another_reason_is_never_on_the_no_budget_list():
+    keys = [r["key"] for r in no_budget("year", True)]
+    assert "job:26.202" not in keys and "job:26.201" not in keys
