@@ -474,12 +474,14 @@ def test_the_last_word_under_the_list_goes_when_the_list_closes_or_the_period_ch
     confirm = '#fm-nb-list [data-fm-act="confirm"][data-fm-key="job:26.903"]'
     open_no_budget(pg)
     pg.click(confirm)
-    pg.wait_for_selector("#fm-nb-msg:not([hidden])")
+    pg.wait_for_function("() => document.getElementById('fm-nb-msg').textContent"
+                         ".indexOf('could not') >= 0")   # "Saving…" shows first
     assert pg.inner_text("#fm-nb-msg") == fake.refuse
     pick(pg, "quarter")
     assert pg.is_hidden("#fm-nb-msg"), "a new period"
     pg.click(confirm)                                    # still on the list for This quarter
-    pg.wait_for_selector("#fm-nb-msg:not([hidden])")
+    pg.wait_for_function("() => document.getElementById('fm-nb-msg').textContent"
+                         ".indexOf('could not') >= 0")   # "Saving…" shows first
     pg.click(NO_BUDGET)
     assert pg.is_hidden("#fm-nb") and pg.is_hidden("#fm-nb-msg"), "the list closed"
     assert p.errors == []
