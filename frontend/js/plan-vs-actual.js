@@ -130,6 +130,9 @@
   let FOLLOW = 0;                      // the timer polling while the server is refreshing
   let READING = "";                    // the jobs whose budget was still being read (P.readingKeys)
   let READING_TRIES = 0;               // the asks made for them so far
+  // Answers to a write taken so far: a confirm here or on the Foremen tab, or "Refresh now". A GET
+  // that left before the latest of them was built before that write, so its answer is dropped.
+  let WRITES = 0;
   let DETAIL = null;                   // {key, origin, barKey} while a job's detail is open
   let SCROLLED_FOR = "";               // the detail whose chart was last scrolled to today
   // The estimate picker (#877) while it is open in a job's detail: {row, key, name, q, list, msg}.
@@ -163,14 +166,23 @@
   }
 
   // ── fetch ─────────────────────────────────────────────────────────
-  /** Take a response from the GET or from "Refresh now". */
-  async function take(r) {
+  /** Take a response from the GET (`at`: WRITES when it left) or from a write. A GET overtaken by
+   *  a write's answer is dropped: the older figures never replace the newer ones. */
+  async function take(r, at) {
     const body = await r.json().catch(() => null);
+    if (typeof at === "number" && at !== WRITES) return;
     if (!r.ok || !body || body.ok === false) {
       const why = (body && (body.detail || body.error)) || ("HTTP " + r.status);
       LOAD_ERR = typeof why === "string" ? why : "The server refused the request.";
       return;
     }
+    use(body);
+    if (typeof at !== "number") WRITES++;
+  }
+
+  /** A good response's body, from this script's own requests or handed over by the Foremen tab
+   *  (window.TWPlanVsActual.use), after an admin's confirm there answers with the whole list. */
+  function use(body) {
     body.projects = (Array.isArray(body.projects) ? body.projects : [])
       .filter((p) => p && typeof p === "object");
     body.raken_only = (Array.isArray(body.raken_only) ? body.raken_only : [])
@@ -239,10 +251,11 @@
 
   async function load() {
     if (REFRESHING) return;            // the refresh's own answer is on its way
+    const at = WRITES;
     try {
-      await take(await api("/api/project-analytics"));
+      await take(await api("/api/project-analytics"), at);
     } catch (err) {
-      LOAD_ERR = "Couldn't reach the server.";
+      if (at === WRITES) LOAD_ERR = "Couldn't reach the server.";
     }
     follow();
     paint();
@@ -1408,6 +1421,9 @@
     showTab(ids[next], true);
   });
   window.addEventListener("hashchange", () => showTab(P.tabFromHash(location.hash), false));
+
+  // The Foremen tab's confirm (#953) answers with the whole response: both tabs show it at once.
+  window.TWPlanVsActual = { use: (body) => { use(body); WRITES++; follow(); paint(); } };
 
   writeView();                         // the view's junk values leave the address at once
   showTab(P.tabFromHash(location.hash), false);

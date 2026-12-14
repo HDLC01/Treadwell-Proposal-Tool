@@ -1891,8 +1891,9 @@
     fm_left_out: {
       from: "Counted by Project Analytics from this year's finished jobs with a Deadline in the"
         + " period.",
-      tells: "The jobs that could not be measured, by why. Jobs on or over budget are not counted"
-        + " here." },
+      tells: "The jobs that could not be measured, by why; jobs on or over budget are not counted"
+        + " here. No found or confirmed Budget opens its jobs, where an admin can confirm or pick"
+        + " an estimate." },
   };
 
   /** The label of heading `key`: {from, tells}, with "{hours}" worded as the server's Hours a day
@@ -2271,6 +2272,26 @@
     };
   }
 
+  /** The jobs behind the "No found or confirmed Budget" count for the period `id` (#953), in the
+   *  server's order (Deadline first): {key, number, name, deadline, why, work_type, box}. `why` is
+   *  the few words Plan vs Actual writes under a Budget (budgetNote: "Estimate to confirm", "No
+   *  estimate found", "Estimate has no man-hours"); `box` is the job detail's Estimate box
+   *  (estimateBox) for the same budget, so an admin (`admin`) gets the same Yes / Pick another /
+   *  Pick one, under the key Plan vs Actual's confirm takes, and everyone else the line alone. */
+  function foremenNoBudget(data, id, admin) {
+    var span = foremenSpan(foremenPeriodOf(id).id, foremenToday(data));
+    var f = foremenBlock(data) || {};
+    return (Array.isArray(f.left_out) ? f.left_out : []).filter(function (x) {
+      return !!x && typeof x === "object" && x.reason === "no_budget" && validDay(x.deadline)
+        && x.deadline >= span.from && x.deadline <= span.to;
+    }).map(function (x) {
+      var p = { key: x.key, name: x.name, budget: x.budget };
+      return { key: String(x.key || ""), number: x.job_number ? String(x.job_number) : "",
+        name: String(x.name || ""), deadline: dayLong(x.deadline), why: budgetNote(p),
+        work_type: String(x.work_type || ""), box: estimateBox(p, !!admin) };
+    });
+  }
+
   /** The calendar's own words over the Foremen figures, as Plan vs Actual words them: the last
    *  copy of the calendar when the read was a saved copy, then the calendar's error and notice. */
   function foremenCalendarNotice(data) {
@@ -2382,6 +2403,6 @@
     FOREMEN_PERIODS: FOREMEN_PERIODS, FOREMEN_PERIOD: FOREMEN_PERIOD,
     FOREMEN_REASONS: FOREMEN_REASONS, FOREMEN_READ: FOREMEN_READ,
     FOREMEN_NOT_BUILT: FOREMEN_NOT_BUILT, foremenSpan: foremenSpan, foremenView: foremenView,
-    foremenState: foremenState, foremenAsOf: foremenAsOf,
+    foremenState: foremenState, foremenAsOf: foremenAsOf, foremenNoBudget: foremenNoBudget,
   };
 });

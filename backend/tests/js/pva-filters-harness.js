@@ -163,12 +163,32 @@ const document = {
   body: { firstChild: null, appendChild() {}, insertBefore() {} },
 };
 const window = { TWProjCal: P, addEventListener() {} };
+// What the Foremen tab (js/foremen.js) is handed: the number of jobs in each response.
+const foremenSaw = [];
+if (SCENARIO === "overtaken") window.TWForemen = { take: (d) => foremenSaw.push(d ? d.projects.length : null) };
 const TW = { resolveApiBase: () => "", authHeaders: () => ({}) };
+// "overtaken": the page's first GET is held until the scenario lets it answer (`release`), and
+// each later GET answers with the next body in `laterGets`.
+let release = null;
+const laterGets = [];
+const withJobs = (n) => Object.assign(JSON.parse(JSON.stringify(DATA)), {
+  projects: JSON.parse(JSON.stringify(PROJECTS.slice(0, n))),
+  summary: Object.assign({}, DATA.summary, { jobs: n }) });
 let DOWN = false;                       // the server cannot be reached ("reading" scenario)
 async function fetch(url, init) {
   fetched.push(url);
   calls.push([(init && init.method) || "GET", url, init && init.body ? JSON.parse(init.body) : null]);
   if (DOWN) throw new TypeError("Failed to fetch");
+  if (url === "/api/project-analytics" && SCENARIO === "overtaken") {
+    const n = fetched.filter((u) => u === url).length;
+    if (n === 1) {
+      const body = JSON.parse(JSON.stringify(DATA));
+      await new Promise((r) => { release = r; });
+      return { ok: true, status: 200, json: async () => body };
+    }
+    const body = laterGets.shift() || JSON.parse(JSON.stringify(DATA));
+    return { ok: true, status: 200, json: async () => body };
+  }
   if (url === "/api/project-analytics") {
     return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(DATA)) };
   }
@@ -366,6 +386,18 @@ const pick = (s, keys) => Object.fromEntries(keys.map((k) => [k, s[k]]));
     fire("pva-download", "click");
     await settle();
     out = { fetched: fetched[0] || null };
+  } else if (SCENARIO === "overtaken") {
+    // The Foremen tab's confirm answers with 59 jobs while the GET that left before it is out.
+    window.TWPlanVsActual.use(withJobs(59));
+    const handed = snap().count;
+    release();                       // that GET, built before the confirm, answers 60 jobs
+    await settle();
+    const afterOld = { count: snap().count, foremen: foremenSaw[foremenSaw.length - 1] };
+    laterGets.push(withJobs(58));    // a GET that leaves after the confirm's answer
+    (docListeners.visibilitychange || []).forEach((fn) => fn());
+    await settle();
+    out = { handed, after_old_get: afterOld, after_new_get: { count: snap().count,
+      foremen: foremenSaw[foremenSaw.length - 1] } };
   } else {
     throw new Error("unknown scenario " + SCENARIO);
   }

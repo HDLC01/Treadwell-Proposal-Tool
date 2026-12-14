@@ -264,6 +264,23 @@
     .fm-out-list li { background:var(--card); border:1px solid var(--line); border-radius:10px;
       padding:6px 12px; font-size:13px; color:var(--ink-v); }
     .fm-out-list li b { color:var(--ink); font-weight:600; font-variant-numeric:tabular-nums; }
+    /* The no-Budget count opens its jobs (#953): the count is a button keeping the chip's look. */
+    .fm-out-list li.fm-out-opens { padding:0; }
+    .fm-out-open { font:inherit; color:inherit; background:none; border:0; padding:6px 12px;
+      cursor:pointer; border-radius:10px; text-align:left; }
+    .fm-out-open::after { content:" \25BE"; color:var(--ink-mut); }
+    .fm-out-open[aria-expanded="true"]::after { content:" \25B4"; }
+    .fm-out-open:focus-visible { outline:2px solid var(--red); outline-offset:2px; }
+    .fm-nb { margin-top:12px; background:var(--card); border:1px solid var(--line);
+      border-radius:12px; padding:4px 16px 12px; max-width:880px; }
+    .fm-nb-list { list-style:none; margin:0; padding:0; }
+    .fm-nb-job { padding:12px 0; border-top:1px solid var(--line-soft); font-size:13px;
+      min-width:0; }
+    .fm-nb-job:first-child { border-top:0; }
+    .fm-nb-head { margin:0; font-weight:600; overflow-wrap:anywhere; }
+    .fm-nb-facts { margin:2px 0 6px; color:var(--ink-v); overflow-wrap:anywhere; }
+    .fm-nb-job .pd-est-line { font-weight:500; margin:0 0 4px; }
+    .fm-nb-job .pd-est-list { margin:0 0 4px; }
     .pva-only .pva { min-width:560px; }
     .chip.warn { background:#fdf5e8; color:var(--warn); }
     .pva-foot { color:var(--ink-mut); font-size:12px; margin:10px 2px 0; }
@@ -837,6 +854,25 @@
           <h2 id="fm-out-title" class="pva-h2"><button type="button" class="tip" data-help="fm_left_out">Left out</button></h2>
           <ul id="fm-out-list" class="fm-out-list"></ul>
           <p id="fm-out-empty" class="note" hidden></p>
+          <!-- The jobs behind "No found or confirmed Budget" (#953), opened from its count. An
+               admin confirms or picks a job's estimate here with Plan vs Actual's own confirm;
+               everyone else reads the list. -->
+          <div id="fm-nb" class="fm-nb" hidden>
+            <ul id="fm-nb-list" class="fm-nb-list" aria-label="Jobs with no found or confirmed Budget"></ul>
+            <div id="fm-pick" class="pd-est-pick fm-pick" hidden>
+              <p id="fm-pick-title" class="pd-est-line"></p>
+              <div class="pd-est-search">
+                <label for="fm-pick-q">Find an estimate</label>
+                <input id="fm-pick-q" class="tw-search" type="search" maxlength="200"
+                  autocomplete="off" placeholder="Name or Job number" />
+                <button type="button" id="fm-pick-cancel" class="btn">Cancel</button>
+              </div>
+              <ul id="fm-pick-options" class="pd-est-list" aria-label="Estimates"></ul>
+              <p id="fm-pick-msg" class="pd-est-msg" role="status"></p>
+            </div>
+          </div>
+          <!-- Outside the list, so "Saved." still shows when the last job on it has left. -->
+          <p id="fm-nb-msg" class="pd-est-msg" role="status" tabindex="-1" hidden></p>
         </section>
       </div>
     </section>
