@@ -249,7 +249,7 @@ newest first.
 | `counts_as_touch` | server-set, see the counting rule |
 | `duration_s` | seconds or `null` |
 | `transcript`, `recording_url` | from the phone provider, else `null` |
-| `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted) and `format` `webm` \| `ogg` \| `mp4`; `null` for every other entry |
+| `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes", "transcribed_at" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted), `format` `webm` \| `ogg` \| `mp4`, and `transcribed_at` when its transcript was made (#885; `null` until then, also set for a recording with no speech); `null` for every other entry |
 | `provider` | `manual` (typed in) \| `workbook` (imported) \| `quo` \| `resend` \| other provider names later |
 | `external_id` | the provider's id; `(provider, external_id)` is unique so replays never double-log |
 
@@ -2115,7 +2115,8 @@ kind, and never hold a word of the call or of the reply.
 A salesperson records a call made on their own phone, held on speaker, through the computer's
 microphone in the browser (GLOSSARY.md "Record a Call"). On Stop the page uploads the audio first; the
 call is filed on the contact as a Recorded call. The audio is kept on the tool's data volume
-(`BD_RECORDINGS_DIR`), named by the call's id; its details are in `call_recordings` (migration 013).
+(`BD_RECORDINGS_DIR`), named by the call's id; its details are in `call_recordings` (migration 013; when
+its transcript was made, what the recording said and when a person picked the outcome, migration 021).
 
 #### `POST /api/bd/contacts/{id}/recordings` (salesperson)
 
@@ -2139,8 +2140,9 @@ included) and a recording over 24 MB, which it never sends, the same way: the re
 page with Download (the browser's own file) and Discard.
 
 The call is filed like a logged call: `kind` `call`, `direction` `out`, `outcome` `no_answer` (until
-the transcript says how it went, #885: it never counts as a live talk or moves `last_connection_at`
-before then), `occurred_at` `started_at`, `duration_s`, `transcript` and `summary` `null`, `provider`
+the transcript says how it went, `POST /api/bd/interactions/{id}/transcript`: it never counts as a live
+talk or moves `last_connection_at` before then), `occurred_at` `started_at`, `duration_s`, `transcript`
+and `summary` `null`, `provider`
 `record-a-call`, `external_id` `"<user id>:<recording_id>"`, `user` the caller, and `recording` set. It
 closes this week's company row as a call does. **Idempotent** on (`record-a-call`, the caller,
 `recording_id`): the same recording sent again answers the call it was filed as, with `"duplicate":
@@ -2148,7 +2150,7 @@ true`, and keeps no second copy; the same `recording_id` on another contact is 4
 already saved on another contact."`. Nothing about the audio or the contact is logged.
 
 ```json
-{ "ok": true, "duplicate": false, "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": false, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "no_answer", "summary": null, "transcript": null, "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632 }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } } }
+{ "ok": true, "duplicate": false, "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": false, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "no_answer", "summary": null, "transcript": null, "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": null }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } } }
 ```
 
 #### `GET /api/bd/interactions/{id}/recording` (any BD role)
@@ -2158,6 +2160,83 @@ stored by a cache, for anyone who can see the contact's history. A `Range` reque
 that part, so the player can seek. A call with no recording (or no such call) is 404 `"That call has
 no recording."`; one whose server copy was deleted, or whose file is missing, is 404 `"This recording
 is no longer on the server."`.
+
+#### `POST /api/bd/interactions/{id}/transcript` (salesperson)
+
+The transcript of a call made with Record a Call (#885). After the upload the page turns the recording
+into text in the browser (Whisper, a pinned in-browser build: see "Whisper in the browser" below) and
+sends Whisper's segments, each `start` and `end` in seconds into the recording (numbers from 0 to a
+day, `end` not before `start`) and its `text` (at most 2000 characters), at most 10000 segments:
+
+```json
+{ "segments": [ { "start": 3.0, "end": 3.8, "text": "Hello?" }, { "start": 5.0, "end": 9.0, "text": "Hi Dana, it's Avery at Treadwell. Do you have a minute?" }, { "start": 9.3, "end": 12.1, "text": "Sure, what's up?" } ] }
+```
+
+Who: the person who recorded the call, or a BD admin (anyone else is 403 `"Only the person who logged
+this can change it."`; an assistant or a manager is 403). A bad body is 400 with `fields.segments`; an
+unknown call is 404 `"That interaction does not exist."`; a call with no recording is 404 `"That call
+has no recording."`.
+
+The server keeps the transcript on the call as **one voice track** (the phone was on speaker, so who
+said what is not marked): Whisper's notes on sounds (`[BLANK_AUDIO]`, `(phone ringing)`, `*beep*`) are
+dropped, and each turn (speech up to a pause of 1 second or more, or a sound such as the beep) is one
+line. It decides how the call went with the **Call recorder's opening-words rule** read through the one
+track, a **sentence** at a time (Whisper's segments run on from each other and can hold both voices):
+the other side's opening is the first sentences, up to the first that is followed by a pause of 1
+second or more or a sound, asks a question ("Hello?"), or holds a voicemail greeting or the network's
+words; every later sentence is the salesperson's, and all the speech counts as someone talking. So a
+voicemail greeting in the opening is `voicemail` when the salesperson spoke after it (straight after
+the greeting counts) and `no_answer` when they did not; the phone network's message is `no_answer`;
+otherwise 3 seconds of speech or more, in more than one sentence, is a live talk (`answered`). On the
+one track "voicemail" alone is a greeting only as the first thing heard ("This is Dana's voicemail");
+later it may be the salesperson's ("Did you get my voicemail?"). It is a reading of one voice and can
+be wrong, which is why the after-a-call box opens on it for the person to confirm. **No speech at all is `no_answer`**, with no transcript; the
+audio stays. The outcome is filed as an edit (`kind` `voicemail` for a voicemail): a live talk counts
+toward the week and moves `last_connection_at`, and meets a next step due on or before the call's day.
+**What a person picked wins**: once someone changed the call's outcome (`PATCH
+/api/bd/interactions/{id}` with `kind` or `outcome`), a transcript that arrives later keeps their pick.
+The call summary (#848) then summarises the call like a Call recorder's.
+
+`heard` is what the recording says; `interaction` the call as filed; `step_before` the contact's next
+step as it was before (the after-a-call box gives it back when the person says it was not a talk after
+all). The transcript is made **once**: sent again, the call is answered unchanged, with `"duplicate":
+true` and `step_before` `null`. The log names the call and the caller by id, with the number of segments,
+the seconds of speech and how it went; never a word of the call.
+
+```json
+{ "ok": true, "duplicate": false, "heard": "answered", "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": true, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "answered", "summary": null, "transcript": "Hello?\nHi Dana, it's Avery at Treadwell. Do you have a minute? Sure, what's up?", "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": "2026-11-04T10:09:40-06:00" }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } }, "step_before": { "next_step": "Send the epoxy sample board", "next_step_date": "2026-11-06", "promised_date": "2026-11-05" } }
+```
+
+**Whisper in the browser.** `frontend/bd/js/bd-whisper.js` (window.BDWhisper) is the one seam between the
+page and Whisper; it runs `bd-whisper-worker.js`, a module worker. That worker hears every recorded call,
+so no code it runs comes from outside the tool's own origin: it loads `@huggingface/transformers@3.8.1`
+from `/bd/vendor/transformers-3.8.1/transformers.min.js` (byte for byte the npm package's
+`dist/transformers.min.js`, its SHA-384 pinned by a test; ONNX Runtime's JavaScript is inside it), fetches
+ONNX Runtime's WebAssembly
+(`https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/ort-wasm-simd-threaded.jsep.wasm`,
+21.6 MB) and uses it only when its SHA-384 is the pinned one, handing it to ONNX Runtime as bytes, and
+loads the English Whisper model `onnx-community/whisper-base.en` (8-bit, about 80 MB, pinned to a
+revision) from Hugging Face: about 100 MB once per computer (the browser keeps both). The page decodes the recording to 16 kHz mono (the browser's own
+decoder: WebM/Opus from Chrome and Edge, MP4/AAC from Safari) and hands it to the worker, so the page
+keeps working while Whisper reads it, in 30-second windows; a long call (up to the 2 hours bd-record.js
+allows) is given to the library 10 minutes at a time, with 5 seconds of padding on each side, so the
+worker never holds every window's features at once, and each stretch of speech is kept once, in the
+whole recording's time.
+
+**Its Content-Security-Policy is the worker's alone.** The staff tool's CSP lives in nginx on the VPS (a
+map keyed on the host). A dedicated worker runs under the policy on ITS OWN response, not the page's, so
+only the response for `/bd/js/bd-whisper-worker.js` needs more, and every other page and file keeps
+today's policy unchanged (the page starts the worker under its `script-src 'self'`, which `worker-src`
+falls back to). The worker's response carries exactly:
+
+```
+default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/ort-wasm-simd-threaded.jsep.wasm https://huggingface.co https://*.hf.co
+```
+
+`'self'` is the vendored library; `'wasm-unsafe-eval'` lets ONNX Runtime compile the checked
+WebAssembly; `connect-src` is the engine's one URL and the model's hosts (the model files answer 307 on
+`huggingface.co` and 302 to Hugging Face's CDN on `*.hf.co`; CSP checks each hop). The audio is decoded
+in the page (no `media-src` needed beyond Play's `'self' blob:`), and Cache Storage needs no directive.
 
 ### Gmail follow-up drafts
 

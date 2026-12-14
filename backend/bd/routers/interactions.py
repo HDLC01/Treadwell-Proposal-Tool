@@ -35,9 +35,9 @@ router = web.make_router()
 EARLIEST_OCCURRED = 1990
 _INT_MAX = 2 ** 31 - 1
 ASSISTANT_NOTES_ONLY = "Assistants can add notes only."
-NOT_YOURS = "Only the person who logged this can change it."
+NOT_YOURS = svc.NOT_YOURS
 NO_CONTACT = "That contact does not exist."
-NO_INTERACTION = "That interaction does not exist."
+NO_INTERACTION = svc.NO_INTERACTION
 
 
 # ── input helpers ────────────────────────────────────────────────────────────────────────────
@@ -172,6 +172,8 @@ def patch_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth
             if user.get("role") == "assistant" and kind != "note":
                 raise errors.forbidden(ASSISTANT_NOTES_ONLY)
             changes["kind"], changes["outcome"] = kind, outcome
+            # A person picked how a Record a Call call went (#885): its transcript never changes it.
+            recordings.mark_picked(conn, iid)
         if "direction" in body:
             changes["direction"] = _direction(body["direction"])
         if "occurred_at" in body:

@@ -49,9 +49,10 @@ PAGE_SCRIPT = {
     "bd/index.html": ["/bd/js/bd-call.js", "/bd/js/bd-week.js"],
     # Contacts (#810).
     "bd/contacts.html": ["/bd/js/bd-contacts.js"],
-    # One contact (#808): This Week's call sheet (the one copy), Record a Call (#884), then the page.
+    # One contact (#808): This Week's call sheet (the one copy), Record a Call (#884) and its transcript
+    # (#885: Whisper's seam, then the transcript), then the page.
     "bd/contact.html": ["/bd/js/bd-countries.js", "/bd/js/bd-call.js", "/bd/js/bd-record.js",
-                        "/bd/js/bd-contact.js"],
+                        "/bd/js/bd-whisper.js", "/bd/js/bd-transcribe.js", "/bd/js/bd-contact.js"],
     # Add a contact (#808).
     "bd/add.html": ["/bd/js/bd-countries.js", "/bd/js/bd-add.js"],
     # Admin, Potential BD Contacts and Analytics (#809).
