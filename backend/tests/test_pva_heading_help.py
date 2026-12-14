@@ -265,11 +265,13 @@ EXPECTED = {
     },
     # Hanz, 2026-12-14: the hours still to come, between Actual hours and Projected total hours.
     "projected_additional": {
-        "from": "Worked out by Project Analytics: each Workday from the day after Raken's last"
-                " read to each bar's last day, times its crew (the Recent crew on the bar running"
-                " today, once it has one, else its Crew size), times 8 hours a day.",
+        "from": "Worked out by Project Analytics: each Workday from today to each bar's last"
+                " day, times its crew (the Recent crew on the bar running today, once it has one,"
+                " else its Crew size), times 8 hours a day, plus the plan of any earlier Workday"
+                " Raken has not read yet.",
         "tells": "The hours still to come: Workdays ahead x crew x Hours a day; Actual hours plus"
-                 " these make the Projected total hours. A job whose bars have all ended has 0.",
+                 " these make the Projected total hours. It is 0 once nothing is left on the"
+                 " calendar and Raken has read every day; a bar with no Crew size adds nothing.",
     },
     "projected_total": {
         "from": "Worked out by Project Analytics: Actual hours so far, plus each Workday from"

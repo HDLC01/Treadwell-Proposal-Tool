@@ -147,7 +147,7 @@ The labor hours a job is projected to take in all, worked out by Treadwell every
 _Avoid_: Forecast, estimated hours
 
 **Projected additional hours**:
-The labor hours still to come on a job: the Workdays ahead (from today) on its calendar bars times the crew (the Recent crew on the bar running today once it has one, else each bar's Crew size) times the Hours a day, plus the plan of any Workday before today that Raken has not been read for yet. A job's Actual hours plus its Projected additional hours are its Projected total hours. A job past its deadline has none left (0). A job with no Projected total hours has no Projected additional hours either.
+The labor hours still to come on a job: the Workdays ahead (from today) on its calendar bars times the crew (the Recent crew on the bar running today once it has one, else each bar's Crew size) times the Hours a day, plus the plan of any Workday before today that Raken has not been read for yet. A job's Actual hours plus its Projected additional hours are its Projected total hours. A job with nothing left on its calendar and every day read from Raken has none left (0); a bar with no Crew size adds none. A job with no Projected total hours has no Projected additional hours either.
 _Avoid_: Remaining hours, hours to go, forecast
 
 **Over/under**:

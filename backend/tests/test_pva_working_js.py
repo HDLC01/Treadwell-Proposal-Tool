@@ -405,6 +405,27 @@ def test_a_finished_job_has_no_projected_additional_hours_left():
         "Projected additional hours = nothing left on the calendar = 0")
 
 
+def test_the_no_crew_size_note_shows_once_on_the_projected_total_hours_line():
+    """Days on a bar with no Crew size are noted on the Projected total hours line only: the
+    Projected additional hours line beside it repeats the same terms, not the note."""
+    row = {"key": "job:26.605", "planned_hours": 0, "statuses": ["behind"],
+           "mobilizations": [bar("s", 2, None, None, 3, None)], "punches": [],
+           "budget": {"state": "none", "reason": "no_estimate"},
+           "raken": {"state": "linked", "days_booked": 2, "days_clocked": 0, "actual_hours": 0,
+                     "through": "2026-11-17", "not_read_hours": 0, "projected_total_hours": 0,
+                     "projected_additional_hours": 0, "budget": "none", "budgeted_hours": None,
+                     "over_under": None,
+                     "how_far_off": {"behind": behind(2, 2, 100, 0, [], 2),
+                                     "over_budget": None}}}
+    lines = call("workingLines", row)
+    assert lines[1:3] == [
+        "Projected total hours = 0 actual + nothing left on the calendar = 0"
+        " (3 days on a bar with no Crew size add nothing)",
+        "Projected additional hours = nothing left on the calendar = 0",
+    ]
+    assert len([x for x in lines if "3 days on a bar with no Crew size" in x]) == 1
+
+
 def test_no_projected_additional_hours_line_without_the_figure():
     """A row the server sent no figure for (an older response, or no projection) says nothing."""
     assert not [x for x in call("workingLines", LIBRARY) if "additional" in x]

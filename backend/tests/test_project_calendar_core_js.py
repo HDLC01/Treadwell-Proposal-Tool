@@ -913,7 +913,8 @@ def test_the_budget_pair_reads_projected_total_against_budgeted_with_over_under(
                       "bar": {"fill": 11.3, "past": 0, "line": 90.2, "mark": 100, "over": False,
                               "label": "150 of 1,200 h used · 13%",
                               "words": "150 of 1,200 h used · 13%, projected to end at 1,330 h"}}
-    assert got[1]["projected"] == "1,050" and got[1]["over_under"] == "+150 h"
+    # Tenths, like Actual hours and Projected additional hours beside it (Hanz, 2026-12-14).
+    assert got[1]["projected"] == "1,050.4" and got[1]["over_under"] == "+150 h"
     assert got[1]["over"] is False
     assert got[2]["budgeted"] == "180" and got[2]["note"] == "Matched by name"
     assert "change" not in got[2], "the list offers no Change: the job's detail does"
