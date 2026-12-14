@@ -16,12 +16,14 @@ The fixture seed, Wed 2026-11-04 (bd/ops/fixture_seed.py). Each test takes detai
 """
 import pytest
 
-from _bd_browser import DESKTOP, Page, browser, live_app_db, require_playwright, reseed, run_sql
+from _bd_browser import DESKTOP, Page, browser, live_app_db, require_playwright, reseed, run_sql, sideways
 
 AVERY = "avery.quill@example.com"         # salesperson
 DEVON = "devon.hale@example.com"          # manager
 DANA, MARISA, LENA, HAL, WES = 21, 23, 27, 30, 32
 WARNING = "Check this is the right person before you use it."
+FIND = ".cd-head-actions .cd-find-btn"          # the header's Find button, after Draft email
+SAY = "#cd-find-say"                            # its one status line, in Draft email's hint slot
 TEAM_PAGE = "https://cottonwoodpaving.example.com/about/team"
 PROFILE = "https://www.linkedin.com/in/marisa-cole-example"
 
@@ -48,8 +50,8 @@ def page_as(env):
     run_sql(url, "update contacts set email = null, phone = null where id = %s", (WES,))
     opened = []
 
-    def _open(cid, email):
-        p = Page(b, base, DESKTOP, email=email)
+    def _open(cid, email, viewport=DESKTOP):
+        p = Page(b, base, viewport, email=email)
         opened.append(p)
         pg = p.open_signed_in("/bd/contact.html?id=%d" % cid)
         pg.locator("#cd-title").wait_for(timeout=15000)
@@ -86,7 +88,24 @@ MARISAS = (
 def test_the_button_names_what_is_missing(page_as, expect, cid, label):
     open_, _url = page_as
     pg = open_(cid, AVERY)
-    expect(pg.locator("#cd-details .cd-find-btn")).to_have_text(label)
+    btn = pg.locator(FIND)
+    expect(btn).to_have_text(label)
+    expect(btn).to_be_enabled()
+    expect(btn).to_have_accessible_name(label + " for " + pg.locator("#cd-title").inner_text())
+    # Straight after Draft email, in the header's action row; nothing of Find's left inside Details.
+    assert btn.evaluate("b => b.previousElementSibling && b.previousElementSibling.getAttribute('data-entry')") \
+        == "contact"
+    expect(pg.locator('#cd-details [data-act="find-email"]')).to_have_count(0)
+
+
+def test_details_show_the_missing_value_as_none_and_nothing_else(page_as, expect):
+    open_, _url = page_as
+    pg = open_(MARISA, AVERY)
+    email = pg.locator("#cd-details .cd-kv-item", has=pg.locator("dt", has_text="Email")).locator("dd")
+    expect(email).to_have_text("None")
+    expect(pg.locator("#cd-details button", has_text="Find")).to_have_count(0)
+    expect(pg.locator("#cd-gd-why-contact")).to_have_text(
+        "Add an email address for Marisa in Details first, or press Find email.")
 
 
 def test_no_button_when_both_are_there_on_an_archived_contact_or_for_a_bd_manager(page_as, expect):
@@ -107,10 +126,21 @@ def test_no_button_when_both_are_there_on_an_archived_contact_or_for_a_bd_manage
 def test_pressing_find_shows_searching_and_the_results_appear_on_their_own(page_as, expect):
     open_, url = page_as
     pg = open_(MARISA, AVERY)
-    pg.locator(".cd-find-btn").click()
-    expect(pg.locator("#cd-details .cd-find-busy")).to_have_text("Searching…")
-    expect(pg.locator("#cd-find .cd-find-status")).to_contain_text("This takes about a minute")
-    expect(pg.locator(".cd-find-btn")).to_have_count(0)
+    pg.locator(FIND).click()
+    # The same button, in the same place: off, busy, a spinner and "Searching…".
+    btn = pg.locator(FIND)
+    expect(btn).to_have_text("Searching…")
+    expect(btn).to_be_disabled()
+    expect(btn).to_have_attribute("aria-busy", "true")
+    expect(btn.locator(".spinner")).to_have_count(1)
+    say = pg.locator(SAY)
+    expect(say).to_have_text("Searching the web for Marisa's email. It takes about a minute.")
+    expect(say).to_have_attribute("role", "status")
+    expect(say).to_have_attribute("aria-live", "polite")
+    expect(pg.locator("#cd-gd-why-contact")).to_have_text("Add an email address for Marisa in Details first.")
+    # Details shows only None: no Searching… beside it, and no box until there is something to show.
+    expect(pg.locator("#cd-details")).not_to_contain_text("Searching")
+    expect(pg.locator("#cd-find")).to_have_count(0)
     # The page is still usable while it searches.
     expect(pg.locator('[data-act="edit"]')).to_be_enabled()
 
@@ -125,10 +155,16 @@ def test_pressing_find_shows_searching_and_the_results_appear_on_their_own(page_
 
     box = pg.locator("#cd-find")
     expect(box.locator(".cd-find-item")).to_have_count(2, timeout=15000)
-    expect(pg.locator(".cd-find-busy")).to_have_count(0)
+    expect(btn).to_have_text("Find email")
+    expect(btn).to_be_enabled()
+    expect(btn).not_to_have_attribute("aria-busy", "true")
+    expect(say).to_have_text("Found 2 results on the web. See Details.")
     expect(box.locator(".cd-find-warn")).to_have_text(WARNING)
     expect(box.locator(".cd-find-when")).to_contain_text("Searched on Nov 4")
     expect(box.locator(".cd-find-again")).to_have_text("Search again")
+    # See Details takes the person to the box.
+    say.get_by_role("button", name="See Details").click()
+    expect(box).to_be_focused()
 
 
 def _next_look(pg):
@@ -143,8 +179,8 @@ def test_while_it_searches_the_focus_stays_where_the_person_put_it(page_as, expe
     # A keyboard or screen-reader user: the page's looks at the search must not take the focus away.
     open_, url = page_as
     pg = open_(MARISA, AVERY)
-    pg.locator(".cd-find-btn").click()
-    status = pg.locator("#cd-find .cd-find-status")
+    pg.locator(FIND).click()
+    status = pg.locator(SAY)
     expect(status).to_be_focused()
     _next_look(pg)                                         # nothing new: still queued
     expect(status).to_be_focused()
@@ -187,8 +223,8 @@ def test_the_page_stops_looking_when_the_contact_is_gone_or_the_sign_in_ended(en
             looks.append(route.request.url)
             route.fulfill(status=status, json={"ok": False, "error": "gone", "message": "Gone."})
         pg.route("**/api/bd/contacts/%d/find-email" % MARISA, answer)
-        pg.locator(".cd-find-btn").click()
-        expect(pg.locator("#cd-find .cd-find-status")).to_be_visible()
+        pg.locator(FIND).click()
+        expect(pg.locator(SAY)).to_be_visible()
         _next_look(pg)
         pg.wait_for_timeout(5500)                          # longer than one more look would take
         assert len(looks) == 1, looks
@@ -205,6 +241,15 @@ def test_each_result_shows_its_value_its_source_and_how_far_to_trust_it(page_as,
     items = pg.locator("#cd-find .cd-find-item")
     expect(items).to_have_count(3)
     expect(pg.locator("#cd-find .cd-find-warn")).to_have_text(WARNING)
+    # Results from an earlier visit: the box says it all; the header has no line about them.
+    expect(pg.locator(SAY)).to_have_count(0)
+    # The box sits right under Email, before the rest of the details.
+    assert pg.evaluate("""() => { const box = document.getElementById('cd-find');
+        const dts = [...document.querySelectorAll('#cd-details dt')].map(d => d.textContent);
+        const email = [...document.querySelectorAll('#cd-details dt')].find(d => d.textContent === 'Email');
+        const ind = [...document.querySelectorAll('#cd-details dt')].find(d => d.textContent === 'Industry');
+        return !!(email.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING)
+            && !!(box.compareDocumentPosition(ind) & Node.DOCUMENT_POSITION_FOLLOWING); }""")
 
     found = items.nth(0)
     expect(found.locator(".cd-find-val")).to_have_text("marisa.cole@cottonwoodpaving.example.com")
@@ -245,8 +290,11 @@ def test_an_old_search_is_marked_and_search_again_starts_a_new_one(page_as, expe
     expect(when).to_contain_text("Searched on Jul 1")
     expect(when.locator(".cd-find-old")).to_have_text("older than 90 days")
     pg.locator("#cd-find .cd-find-again").click()
-    expect(pg.locator("#cd-details .cd-find-busy")).to_have_text("Searching…")
+    expect(pg.locator(FIND)).to_have_text("Searching…")
+    expect(pg.locator(FIND)).to_be_disabled()
     expect(pg.locator("#cd-find .cd-find-item")).to_have_count(1)        # the old results stay
+    # Pressed down in Details: the focus stays in the box, on its quiet "searching again" line.
+    expect(pg.locator("#cd-find .cd-find-wait")).to_be_focused()
     rows = run_sql(url, "select state from find_runs where contact_id = %s order by id", (MARISA,))
     assert [r["state"] if isinstance(r, dict) else r[0] for r in rows] == ["done", "queued"]
 
@@ -285,3 +333,94 @@ def test_a_failed_search_offers_search_again_only_to_whoever_has_the_button(page
     expect(pg.locator("#cd-find .cd-find-failed")).to_have_text(
         "The search didn't work. The search took too long.")
     expect(pg.locator("#cd-find button")).to_have_count(0)
+
+
+# ── how a search the page watched ends, in the header's line ─────────────────────────────────────
+def _the_worker_ends_it(url, cid, state, failure=None):
+    [row] = run_sql(url, "select id from find_runs where contact_id = %s and state = 'queued'", (cid,))
+    rid = row["id"] if isinstance(row, dict) else row[0]
+    run_sql(url, "update find_runs set state = %s, started_at = %s, finished_at = %s, failure = %s where id = %s",
+            (state, "2026-11-04 16:30:00+00", "2026-11-04 16:31:00+00", failure, rid))
+
+
+def test_a_watched_search_that_fails_or_finds_nothing_says_so_in_the_header(page_as, expect):
+    open_, url = page_as
+    pg = open_(WES, AVERY)
+    pg.locator(FIND).click()
+    expect(pg.locator(SAY)).to_have_text("Searching the web for Wes's email and phone. It takes about a minute.")
+    _the_worker_ends_it(url, WES, "failed", "The search took too long.")
+    expect(pg.locator(SAY)).to_have_text("The search didn't work. The search took too long. "
+                                         "Press Find email and phone to try again.", timeout=15000)
+    expect(pg.locator(FIND)).to_be_enabled()
+
+    pg = open_(MARISA, AVERY)
+    pg.locator(FIND).click()
+    expect(pg.locator(SAY)).to_be_visible()
+    _the_worker_ends_it(url, MARISA, "done")
+    expect(pg.locator(SAY)).to_have_text("Nothing was found for Marisa on the web.", timeout=15000)
+
+
+# ── the action row's shape at every width ────────────────────────────────────────────────────────
+ROW_SHAPE = """() => {
+  const row = document.querySelector('.cd-head-actions');
+  const kids = [...row.children].filter(e => e.offsetParent !== null && !e.matches('.cd-head-why'))
+    .map(e => { const r = e.getBoundingClientRect(); return {act: e.getAttribute('data-act') || e.className,
+      top: r.top, left: r.left, right: r.right, bottom: r.bottom, h: r.height}; });
+  const hints = [...row.querySelectorAll('.cd-head-why')].map(e => { const r = e.getBoundingClientRect();
+      return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, lines: Math.round(r.height / 16.8)}; });
+  return {kids, hints, vw: window.innerWidth};
+}"""
+
+
+def _overlap(a, b):
+    return a["left"] < b["right"] - 0.5 and b["left"] < a["right"] - 0.5 and a["top"] < b["bottom"] - 0.5 \
+        and b["top"] < a["bottom"] - 0.5
+
+
+def _check_row(pg, phone):
+    shape = pg.evaluate(ROW_SHAPE)
+    kids, vw = shape["kids"], shape["vw"]
+    for i, k in enumerate(kids):
+        assert k["left"] >= 0 and k["right"] <= vw + 0.5, ("clipped", k, vw)
+        if phone:
+            assert k["h"] >= 44, ("under 44px", k)
+        for other in kids[i + 1:]:
+            assert not _overlap(k, other), (k, other)
+    lowest = max(k["bottom"] for k in kids)
+    for h in shape["hints"]:
+        assert h["top"] >= lowest - 0.5, ("a hint line sits beside a button", h, lowest)
+        assert h["right"] <= vw + 0.5
+    for a, b in zip(shape["hints"], shape["hints"][1:]):
+        assert b["top"] >= a["bottom"] - 0.5, ("hint lines overlap", a, b)
+    assert sideways(pg) <= 1
+    return kids
+
+
+@pytest.mark.parametrize("width", [375, 320])
+def test_on_a_phone_the_row_wraps_with_every_button_44px_and_nothing_overlapping(page_as, expect, width):
+    open_, _url = page_as
+    pg = open_(MARISA, AVERY, {"width": width, "height": 800})
+    expect(pg.locator(FIND)).to_be_visible()
+    _check_row(pg, phone=True)
+    pg.locator(FIND).click()
+    expect(pg.locator(FIND)).to_have_text("Searching…")
+    expect(pg.locator(SAY)).to_be_visible()
+    _check_row(pg, phone=True)
+
+
+@pytest.mark.parametrize("width", [1280, 1600])
+def test_on_a_desktop_find_sits_on_draft_emails_line(page_as, expect, width):
+    open_, _url = page_as
+    pg = open_(MARISA, AVERY, {"width": width, "height": 900})
+    expect(pg.locator(FIND)).to_be_visible()
+    widths = []
+    for searching in (False, True):
+        if searching:
+            pg.locator(FIND).click()
+            expect(pg.locator(FIND)).to_have_text("Searching…")
+        kids = {k["act"]: k for k in _check_row(pg, phone=False)}
+        draft, find = kids["gmail-draft"], kids["find-email"]
+        assert abs(draft["top"] - find["top"]) < 1 and abs(draft["h"] - find["h"]) < 1, (draft, find)
+        assert 0 <= find["left"] - draft["right"] <= 9, "the row's own gap"
+        widths.append(find["right"] - find["left"])
+    assert abs(widths[0] - widths[1]) < 1, ("pressing Find changed its width", widths)
