@@ -222,10 +222,11 @@ def test_every_heading_has_a_label_that_shows_the_tables_words(open_page):
     data = help_data()
     listed = walk(pg, data)
     keys = [r["key"] for r in listed]
-    assert len(keys) == 11 + 4 + 2 + 4 + 1 + 1 + 3, keys   # list, counts, pairs, figures, h2, only
+    assert len(keys) == 12 + 4 + 2 + 4 + 1 + 1 + 3, keys   # list, counts, pairs, figures, h2, only
     assert "count_might_go_over" not in keys
     for k in ("job", "deadline", "workdays_so_far", "days_clocked", "crew_size", "on_site",
-              "planned_hours", "actual_hours", "projected_total", "status", "how_far_off",
+              "planned_hours", "actual_hours", "projected_additional", "projected_total",
+              "status", "how_far_off",
               "count_on_plan", "count_behind", "count_over_budget", "count_not_linked",
               "last_week", "last_week_planned", "last_week_actual", "budget_totals",
               "sum_budgeted", "sum_projected", "over_under", "sec_raken_only", "only_project",
@@ -309,7 +310,7 @@ def test_at_phone_width_a_tap_shows_the_label_on_screen_and_a_tap_elsewhere_hide
 
 LIBRARY_SOURCE = ("Budget: 560 h from the estimate in the tool: Example Library.",
                   "Found by Job number. An admin can change it in the job's detail.")
-SOURCE_CELL = '#pva-body tr[data-key="job:26.501"] td:nth-child(9) [data-source]'
+SOURCE_CELL = '#pva-body tr[data-key="job:26.501"] td:nth-child(10) [data-source]'
 
 
 def test_a_jobs_projected_figure_shows_where_its_budget_came_from_on_hover_and_tap(open_page):

@@ -217,11 +217,11 @@ def open_as(env):
 
 
 def budget_cell(pg, key):
-    return pg.inner_text('#pva-body tr[data-key="%s"] td:nth-child(9)' % key).split("\n")
+    return pg.inner_text('#pva-body tr[data-key="%s"] td:nth-child(10)' % key).split("\n")
 
 
 def source_cell(key):
-    return '#pva-body tr[data-key="%s"] td:nth-child(9) [data-source]' % key
+    return '#pva-body tr[data-key="%s"] td:nth-child(10) [data-source]' % key
 
 
 def source_of(pg, key):
@@ -637,7 +637,7 @@ def bar_data():
 
 
 BAR_GEOMETRY = """(key) => {
-  const td = document.querySelector('#pva-body tr[data-key="' + key + '"] td:nth-child(9)');
+  const td = document.querySelector('#pva-body tr[data-key="' + key + '"] td:nth-child(10)');
   const bar = td.querySelector('.bbar');
   if (!bar) return null;
   const t = bar.getBoundingClientRect();
