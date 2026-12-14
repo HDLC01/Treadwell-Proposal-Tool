@@ -7,6 +7,7 @@ is set in Central. What is checked is what a person sees: their cards, their bad
 
 The demo: Kyle opens his bell and Will's badge stays where it was.
 """
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -315,6 +316,127 @@ def test_cards_are_grouped_today_yesterday_earlier_by_central_time(world):
     assert (late["group"], late["time_label"]) == ("yesterday", "Yesterday 11:30 PM")
     assert (morning["group"], morning["time_label"]) == ("today", "8:05 AM")
     assert (old["group"], old["time_label"]) == ("earlier", "Dec 9")
+
+
+# ── bid dates are calendar days in Central ───────────────────────────────────
+def test_a_bid_due_today_is_filed_under_today_not_the_evening_before(world):
+    """A bid date is a day, not a moment in UTC. Read as UTC midnight it lands at 6 PM Central the
+    day before, so a bid due today would sit under Yesterday."""
+    world.project("p1", "Jayhawk", deadline="2026-12-15")
+    world.project("p2", "Sysco", deadline="2026-12-14")      # went overdue at midnight
+
+    due, overdue = world.card("kyle", "Jayhawk"), world.card("kyle", "Sysco")
+
+    assert due["group"] == "today", due["time_label"]
+    assert overdue["group"] == "today", overdue["time_label"]
+    assert "Yesterday" not in due["time_label"] and "Dec 13" not in overdue["time_label"]
+
+
+def test_an_overdue_card_does_not_freeze_a_count_of_days(world):
+    """The card is recorded once, so a "1 day" in it would still say "1 day" a week later."""
+    world.project("p1", "Jayhawk", deadline="2026-12-14")
+    world.bell("kyle")
+    world.now += timedelta(days=5)
+
+    body = world.card("kyle", "Jayhawk")["body"]
+
+    assert "Dec 14" in body and "1 day" not in body
+
+
+def test_a_moved_bid_date_brings_a_new_line(world):
+    """Moving the bid date is news on the same card: the new date, not the old one."""
+    world.project("p1", "Jayhawk", deadline="2026-12-20")
+    launch(world)
+    assert "Dec 20" in world.card("kyle", "Jayhawk")["body"]
+
+    world.projects[0]["deadline"] = "2026-12-21"
+    world.now += timedelta(minutes=1)
+
+    card = world.card("kyle", "Jayhawk")
+    assert "Dec 21" in card["body"] and card["unseen"] is True
+
+
+# ── every card the badge counts can be reached ───────────────────────────────
+def test_news_below_a_long_pinned_list_is_still_in_the_panel(world):
+    """At launch every overdue bid is a pinned Urgent card, recorded as seen. A new Normal card
+    sorts below all of them; it must still be in the panel, or the badge says 1 for a card that
+    can never be opened, and opening the panel never clears it."""
+    for i in range(205):
+        world.project("old%03d" % i, "Old bid %03d" % i, deadline="2026-12-01")
+    launch(world)
+    world.project("new", "Newcomer", deadline="2026-12-19")     # due in 4 days: Normal
+    world.now += timedelta(minutes=1)
+
+    feed = world.bell("kyle")
+    assert feed["badge"] == 1
+    assert any(c["title"] == "Newcomer" and c["unseen"] for c in feed["cards"])
+
+    world.open_panel("kyle")
+    assert world.badge("kyle") == 0
+
+
+# ── two people at once ───────────────────────────────────────────────────────
+class _RacingDb(FakeClient):
+    """Runs `race` once, just before the next card upsert: after a poll has read the cards it is
+    about to change and before it writes them back."""
+    race = None
+
+    def table(self, name):
+        t = super().table(name)
+        if name == "notification_cards":
+            run = t.execute
+
+            def execute():
+                if t._op == "upsert" and self.race:
+                    race, self.race = self.race, None
+                    race()
+                return run()
+            t.execute = execute
+        return t
+
+
+def _racing(world, monkeypatch, action):
+    """Will's poll records news on Jayhawk while Kyle does `action` at the worst moment."""
+    db = _RacingDb(world.store, identity=("notification_events", "notifications"))
+    monkeypatch.setattr(notification_store, "get_client", lambda: db)
+    done = []
+
+    def race():
+        t = threading.Thread(target=lambda: done.append(action()))
+        t.start()
+        t.join(0.5)              # Kyle's request finishes first unless something holds it back
+        done.append(t)
+    db.race = race
+    world.now += timedelta(minutes=1)
+    world.filed_to_dropbox("p1", "Jayhawk")
+    world.bell("will")
+    for x in done:
+        if isinstance(x, threading.Thread):
+            x.join(5)
+
+
+def test_another_persons_poll_cannot_undo_kyle_opening_his_bell(world, monkeypatch):
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.customer_message("p1", "Jayhawk")
+    newest = max(c["row_id"] for c in world.bell("kyle")["cards"])
+    assert world.badge("kyle") == 1
+
+    _racing(world, monkeypatch, lambda: world.post("kyle", "seen", {"up_to": newest}))
+
+    assert world.badge("kyle") == 0, "Will's poll brought Kyle's badge back after he opened it"
+
+
+def test_another_persons_poll_cannot_undo_kyle_marking_a_card_read(world, monkeypatch):
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.customer_message("p1", "Jayhawk")
+    card = world.card("kyle", "Jayhawk")
+
+    _racing(world, monkeypatch, lambda: world.post("kyle", "read", {"card": card["id"]}))
+
+    after = world.card("kyle", "Jayhawk")
+    assert after["unread"] is False and after["pinned"] is False, after
 
 
 # ── the person is the sign-in ────────────────────────────────────────────────

@@ -754,19 +754,19 @@ def _deadline_notifications(projects: List[Dict[str, Any]], today) -> List[Dict[
         if days < 0:
             n = abs(days)
             out.append({
-                "id": f"dl:overdue:{pid}", "kind": "deadline_overdue", "icon": "clock", "proposal_id": pid,
+                "id": f"dl:overdue:{pid}", "kind": "deadline_overdue", "icon": "clock", "proposal_id": pid, "due": dl.isoformat(),
                 "severity": "high", "sort": _TIER_OVERDUE, "ts": _date_iso(dl), "title": name,
                 "body": f"Overdue by {n} day{'s' if n != 1 else ''} ({dl_str})", "link": link,
             })
         elif days == 0:
             out.append({
-                "id": f"dl:today:{pid}", "kind": "deadline_today", "icon": "clock", "proposal_id": pid,
+                "id": f"dl:today:{pid}", "kind": "deadline_today", "icon": "clock", "proposal_id": pid, "due": dl.isoformat(),
                 "severity": "high", "sort": _TIER_DUE_TODAY, "ts": _date_iso(dl), "title": name,
                 "body": f"Due today ({dl_str})", "link": link,
             })
         elif days <= 7:
             out.append({
-                "id": f"dl:soon:{pid}", "kind": "deadline_soon", "icon": "clock", "proposal_id": pid,
+                "id": f"dl:soon:{pid}", "kind": "deadline_soon", "icon": "clock", "proposal_id": pid, "due": dl.isoformat(),
                 "severity": "medium", "sort": _TIER_DUE_SOON, "ts": _date_iso(dl - timedelta(days=7)),
                 "title": name,
                 "body": f"Due in {days} day{'s' if days != 1 else ''} ({dl_str})", "link": link,

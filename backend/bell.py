@@ -24,7 +24,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 import drafts as drafts_mod
@@ -77,6 +77,23 @@ def level_of(item: Mapping[str, Any]) -> str:
     return _KIND_LEVEL.get(kind, _INFO)
 
 
+# A bid date item, recorded once: when it started (days from the bid date) and words that stay
+# true after that day. The builder's own words count days ("Overdue by 1 day"), which a line
+# recorded once would freeze.
+_DEADLINE_LINE = {
+    "deadline_soon": (-7, "Due soon ({day})"),
+    "deadline_today": (0, "Due today ({day})"),
+    "deadline_overdue": (1, "Overdue (bid date {day})"),
+}
+
+
+def _due(item: Mapping[str, Any]) -> Optional[date]:
+    try:
+        return date.fromisoformat(str(item.get("due") or "")[:10])
+    except ValueError:
+        return None
+
+
 def _actor_kind(item: Mapping[str, Any]) -> str:
     iid = str(item.get("id") or "")
     if item.get("kind") == "portal_message" or iid.startswith(_CUSTOMER_STEPS):
@@ -116,6 +133,15 @@ def to_events(items: Iterable[Mapping[str, Any]],
         else:
             subject = ("item", key)
         occurred = project_facts.to_central(it.get("ts")) or now
+        body = it.get("body") or ""
+        due = _due(it) if kind in _DEADLINE_LINE else None
+        if due is not None:
+            # A bid date is a calendar day in Central, never UTC midnight (the evening before).
+            # The date is in the key, so a moved bid date is new news on the same card.
+            offset, words = _DEADLINE_LINE[kind]
+            occurred = project_facts.to_central((due + timedelta(days=offset)).isoformat())
+            body = words.format(day="%s %d" % (due.strftime("%b"), due.day))
+            key = "%s:%s" % (key, due.isoformat())
         out.append({
             "type": kind or "item",
             "level": level_of(it),
@@ -127,7 +153,7 @@ def to_events(items: Iterable[Mapping[str, Any]],
             "occurred_at": occurred.isoformat(),
             "source": SOURCE,
             "source_key": key,
-            "data": {"title": it.get("title") or "", "body": it.get("body") or "",
+            "data": {"title": it.get("title") or "", "body": body,
                      "icon": it.get("icon") or "info", "link": it.get("link") or ""},
             "is_test": bool((summary or {}).get("is_test")),
         })

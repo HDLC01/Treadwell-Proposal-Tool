@@ -64,9 +64,12 @@ _CHUNK = 100                                       # ids per `in` filter, to kee
 _WRITE_CHUNK = 500                                 # rows per insert or upsert
 _FEED_LIMIT = 200                                  # cards one feed read returns
 
-# One app process serves the tool, so one lock makes "is this event already recorded" and "record
-# it" a single step for every request in it. The unique source key is the backstop.
-_LOCK = threading.Lock()
+# One app process serves the tool (uvicorn --workers 1), so one lock makes "is this event already
+# recorded" and "record it" a single step for every request in it; the unique source key is the
+# backstop. Every write to a card takes it too: recording reads a person's card and writes the whole
+# row back, so a seen, read or dismiss landing in between would be undone. Re-entrant, because
+# dismiss marks read.
+_LOCK = threading.RLock()
 
 
 class NotSetUp(Exception):
@@ -305,8 +308,11 @@ def feed(person: str, now: Optional[datetime] = None) -> Dict[str, Any]:
                 -int(c.get("newest_row_id") or 0))
 
     cards.sort(key=order)
+    # Every card the badge counts is in the panel, even below a long pinned list: a count the
+    # person cannot open, and that opening the panel never clears, is worse than a longer list.
+    shown = cards[:_FEED_LIMIT] + [c for c in cards[_FEED_LIMIT:] if _counts(c)]
     out = []
-    for c in cards[:_FEED_LIMIT]:
+    for c in shown:
         ev = events.get(int(c.get("newest_event_id") or 0)) or {}
         data = ev.get("data") or {}
         occurred = _when(ev.get("occurred_at"))
@@ -342,8 +348,9 @@ def mark_seen(person: str, up_to: int) -> int:
     person = _email(person)
     sb = get_client()
     if person and int(up_to) > 0:
-        _run(sb.table(CARDS).update({"seen_up_to": int(up_to)})
-             .eq("person_email", person).lt("seen_up_to", int(up_to)))
+        with _LOCK:
+            _run(sb.table(CARDS).update({"seen_up_to": int(up_to)})
+                 .eq("person_email", person).lt("seen_up_to", int(up_to)))
     return badge(person)
 
 
@@ -366,7 +373,12 @@ def mark_read(person: str, card: Optional[str] = None, event_id: Optional[int] =
               by: str = "person", now: Optional[datetime] = None) -> bool:
     """Mark one card (all its rows) or one event read, for this person only. Answers whether
     there was such a card or event of theirs. Raises NotSetUp."""
-    person = _email(person)
+    with _LOCK:
+        return _mark_read(_email(person), card, event_id, by, now)
+
+
+def _mark_read(person: str, card: Optional[str], event_id: Optional[int], by: str,
+               now: Optional[datetime]) -> bool:
     now_iso = _iso(now or project_facts.now_utc())
     stamp = {"read_at": now_iso, "read_by": by if by in ("person", "system") else "person"}
     sb = get_client()
@@ -401,11 +413,13 @@ def dismiss(person: str, card: str, now: Optional[datetime] = None) -> bool:
     subject = split_card_id(card)
     if not subject:
         return False
-    if not mark_read(person, card=card, now=now):
-        return False
     kind, key = subject
-    _run(get_client().table(CARDS).update({"dismissed_at": _iso(now or project_facts.now_utc())})
-         .eq("person_email", person).eq("subject_kind", kind).eq("subject_key", key))
+    with _LOCK:
+        if not mark_read(person, card=card, now=now):
+            return False
+        _run(get_client().table(CARDS)
+             .update({"dismissed_at": _iso(now or project_facts.now_utc())})
+             .eq("person_email", person).eq("subject_kind", kind).eq("subject_key", key))
     return True
 
 
