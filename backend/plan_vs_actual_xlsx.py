@@ -9,11 +9,12 @@ the screen hold the same rows: every matching job, never one page of them.
 THE WORKBOOK. Two sheets:
   * "Plan vs Actual": one row per job listed, Not linked rows included (a job with a Punch is
     never listed, so it is in no row), with the screen's columns: Job number, name, Work type,
-    Foreman, Deadline, Workdays left, the four pairs (Budgeted workdays against Actual workdays,
-    Budgeted crew size against Actual crew size, Budgeted hours so far against Actual hours,
-    Budgeted hours against Projected total hours), Projected additional hours right after Actual
-    hours (the hours still to come, the server's own: Actual + additional = Projected total),
-    Over/under, the statuses in words, How far off
+    Foreman, Deadline, Workdays left, the pairs (Budgeted workdays against Actual workdays,
+    Budgeted crew size against Actual crew size, Budgeted hours so far against Actual hours), then
+    Projected additional hours and Projected total hours right after Actual hours, so the three
+    read as a sum left to right (#945: Actual + additional = Projected total, the server's own
+    figures), then Budgeted hours and the Over/under worked out from them (Budgeted - Projected
+    total) side by side, the statuses in words, How far off
     as four numbers (Behind % and hours, Over budget % and hours: the server's own, raken_actuals'
     how_far_off, which the page words as "9% behind · 48 h") and a Notes column for what the
     screen says in small print.
@@ -65,10 +66,10 @@ NOT_CONNECTED = "The Treadwell Projects calendar is not connected yet."
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
            "Budgeted workdays", "Actual workdays", "Budgeted crew size",
            "Actual crew size (average a day)", "Budgeted hours so far", "Actual hours",
-           "Projected additional hours", "Budgeted hours", "Projected total hours",
+           "Projected additional hours", "Projected total hours", "Budgeted hours",
            "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
            "Notes"]
-_WIDTHS = [12, 36, 14, 14, 13, 18, 18, 16, 19, 31, 21, 11, 26, 15, 21, 11, 22, 10, 10, 13, 13,
+_WIDTHS = [12, 36, 14, 14, 13, 18, 18, 16, 19, 31, 21, 11, 26, 21, 15, 11, 22, 10, 10, 13, 13,
            48]
 
 DATE_FMT = "ddd, mmm d, yyyy"
@@ -259,9 +260,9 @@ def job_row(p: Dict[str, Any]) -> List[Any]:
         _num(r.get("actual_hours")) if linked else None,
         # The hours still to come (Hanz, 2026-12-14), the server's: Projected total - Actual.
         _num(r.get("projected_additional_hours")) if linked else None,
-        budgeted,
         # The projection is the job's, budget or not (#878); Over/under needs Budgeted hours.
         _num(r.get("projected_total_hours")) if linked else None,
+        budgeted,
         _num(r.get("over_under")) if shown and budgeted is not None else None,
         _statuses(p) or None,
         *(_off(r, "behind") if linked else [None, None]),

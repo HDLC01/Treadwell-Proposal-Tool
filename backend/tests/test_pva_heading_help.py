@@ -263,15 +263,15 @@ EXPECTED = {
                  " match that is not sure is only a suggestion, with none until an admin"
                  " confirms it, and an admin's pick always wins.",
     },
-    # Hanz, 2026-12-14: the hours still to come, between Actual hours and Projected total hours.
+    # Hanz, 2026-12-14: the hours still to come, between Actual hours and Projected total hours,
+    # from the calendar alone (#945): each bar's own Crew size, never the people on site.
     "projected_additional": {
-        "from": "Worked out by Project Analytics: each Workday from today to each bar's last"
-                " day, times its crew (the Recent crew on the bar running today, once it has one,"
-                " else its Crew size), times 8 hours a day, plus the plan of any earlier Workday"
-                " Raken has not read yet.",
-        "tells": "The hours still to come: Workdays ahead x crew x Hours a day; Actual hours plus"
-                 " these make the Projected total hours. It is 0 once nothing is left on the"
-                 " calendar and Raken has read every day; a bar with no Crew size adds nothing.",
+        "from": "Worked out by Project Analytics from the Treadwell Projects calendar: each"
+                " Workday from today to each bar's last day, times that bar's Crew size, times"
+                " 8 hours a day, plus the plan of any earlier Workday Raken has not read yet.",
+        "tells": "The hours still to come; Actual hours plus these make the Projected total"
+                 " hours. A finished job has 0 once Raken has read every day; a bar with no"
+                 " Crew size adds nothing.",
     },
     "projected_total": {
         "from": "Worked out by Project Analytics: Actual hours so far, plus each Workday from"
@@ -358,8 +358,8 @@ EXPECTED = {
         "from": "Worked out by Project Analytics: Actual hours so far, plus each Workday from"
                 " the day after Raken's last read to each bar's last day, times its Crew size,"
                 " times 8 hours a day.",
-        "tells": "How many hours the job is on track to take in all. A job whose bars have all"
-                 " ended is projected at its Actual hours.",
+        "tells": "How many hours the job is on track to take in all. A finished job is"
+                 " projected at its Actual hours once Raken has read every day.",
     },
     "only_actual": {
         "from": "From Raken time cards: every hour on that project since the date under the"

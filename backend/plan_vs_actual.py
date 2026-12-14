@@ -67,9 +67,8 @@ cards against a full planned day):
   * Budgeted hours ahead (#878, hours_ahead): over every Mobilization and Punch, the Workdays FROM
     today up to its own last day x its Crew size x the hours a day (today is in no Raken read, so
     it is one of the days ahead and counts once). raken_actuals adds them to Actual hours for
-    Projected total hours, with the bar running today at the Recent crew once the job has enough
-    Actual workdays (#936: raken_actuals holds each day's people on site, so it works that out);
-    a job whose bars have all ended has none ahead, so it is projected at its Actual hours. The
+    Projected total hours, every bar at its own Crew size, the one running today too (#945: the
+    Recent crew of #936 is gone); a job whose bars have all ended has none ahead. The
     calendar is read READ_AHEAD_DAYS ahead so that a later phase of a job is
     in its projection, and in its Deadline, long before it comes into the window. Each bar carries
     its own Workdays from today ("workdays_ahead") and hours ("hours_ahead", None with no Crew
@@ -175,7 +174,7 @@ def _response(connected: bool, today: _dt.date, projects: List[Dict[str, Any]], 
     # tie with no answer waits for the next refresh: a page view never asks Claude.
     pva_claude.apply_ties(projects)
     try:
-        side = raken_actuals.apply(projects, today, numbers, hours=hours)
+        side = raken_actuals.apply(projects, today, numbers)
     except Exception as exc:  # noqa: BLE001 - the calendar side must still show
         log.warning("plan vs actual: Raken side not set (%s)", type(exc).__name__)
         side = raken_actuals.unavailable(projects)

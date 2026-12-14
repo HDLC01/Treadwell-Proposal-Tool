@@ -12,8 +12,9 @@ downloaded workbook with openpyxl and reading it back. The claims that cost some
     Punch never is (it is left out of the list).
   * THE SCREEN'S COLUMNS: Job number, name, Work type, Foreman, Deadline, Workdays left, the four
     pairs (Budgeted workdays / Actual workdays, Budgeted crew size / Actual crew size, Budgeted
-    hours so far / Actual hours, Budgeted hours / Projected total hours), Over/under, the statuses
-    as words, and notes.
+    hours so far / Actual hours), then Actual hours | Projected additional hours | Projected total
+    hours read left to right as a sum (#945), Budgeted hours and Over/under beside them, the
+    statuses as words, and notes.
     A figure nobody knows is a blank cell, never 0.
   * THE SUMMARY FIGURES on their own sheet: the four counts, Last week, the Budget totals.
   * DATES ARE CENTRAL and real Excel dates; the file name carries the day it was made, in Central.
@@ -53,7 +54,7 @@ SUMMARY = "Summary"
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
            "Budgeted workdays", "Actual workdays", "Budgeted crew size",
            "Actual crew size (average a day)", "Budgeted hours so far", "Actual hours",
-           "Projected additional hours", "Budgeted hours", "Projected total hours",
+           "Projected additional hours", "Projected total hours", "Budgeted hours",
            "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
            "Notes"]
 

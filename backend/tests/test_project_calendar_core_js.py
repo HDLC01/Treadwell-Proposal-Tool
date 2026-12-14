@@ -1963,6 +1963,25 @@ def test_the_projected_additional_hours_cell_is_the_servers_figure_or_a_dash():
     assert got == ["1,180", "71.6", "0", dash, dash, dash, dash, dash]
 
 
+def test_the_three_hours_cells_add_up_as_shown():
+    """#945: all three at tenths, so the row reads Actual + Projected additional = Projected total
+    as printed. The additional hours are whole (every Workday ahead is Crew size x Hours a day, both
+    whole), so a tenths Actual plus them is the tenths total: 139.27 + 72 shows 139.3 + 72 =
+    211.3, and a half in the hundredths rounds the same way on both sides (82.15 + 8: 82.2 + 8 =
+    90.2; 1,136.25 + 160: 1,136.3 + 160 = 1,296.3)."""
+    got = run(PROJECTS + BUDGETED +
+              'const row = (a, x) => budgeted({actual_hours:a, projected_additional_hours:x,'
+              ' projected_total_hours: Math.round((a + x) * 100) / 100});'
+              'out([[139.27, 72], [82.15, 8], [1136.25, 160], [15.92, 160], [30.5, 0],'
+              ' [0.05, 24]].map(([a, x]) => { const p = row(a, x);'
+              ' return [P.rakenCells(p).hours, P.additionalCell(p), P.budgetCells(p).projected]; }))')
+    assert got[:3] == [["139.3", "72", "211.3"], ["82.2", "8", "90.2"],
+                       ["1,136.3", "160", "1,296.3"]]
+    for actual, more, total in got:
+        n = [float(v.replace(",", "")) for v in (actual, more, total)]
+        assert round(n[0] + n[1], 1) == n[2], (actual, more, total)
+
+
 def test_the_list_writes_the_projected_additional_hours_cell_between_actual_and_projected():
     js = _pva_js()
     i = js.index("function rowHtml(")
