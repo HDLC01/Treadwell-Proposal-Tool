@@ -139,6 +139,7 @@ BOARD_TAB = "followup"
 _PROJECT_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 
 _EMAIL = re.compile(r"^[^@\s,;<>\"()\[\]\\]+@[^@\s,;<>\"()\[\]\\]+\.[^@\s,;<>\"()\[\]\\]+$")
+_PRINTABLE_ASCII = re.compile(r"[!-~]+")
 _HOST = re.compile(r"^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")       # keeps \n
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -253,8 +254,10 @@ def bd_login(conn, email: Any) -> dict | None:
 
 
 def is_plain_address(value: Any) -> bool:
-    """True for one plain email address (the check a BD contact's address gets)."""
-    return isinstance(value, str) and bool(_EMAIL.match(value))
+    """True for one plain email address a draft's To line can carry: the check a BD contact's address
+    gets, in printable ASCII only (formataddr refuses an accented address with a UnicodeEncodeError).
+    js/gmail-connect.js draftAddresses makes the same check, so the pop-up's To line matches."""
+    return isinstance(value, str) and bool(_PRINTABLE_ASCII.fullmatch(value)) and bool(_EMAIL.fullmatch(value))
 
 
 def _end(conn, email: str, reason: str, token_enc: str | None = None) -> bool:

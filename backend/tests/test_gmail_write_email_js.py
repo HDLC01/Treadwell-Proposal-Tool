@@ -174,6 +174,25 @@ def test_a_server_without_gmail_drafts_turns_write_email_off_and_says_it_once():
     assert got["notes"].count(OFF["message"]) == 1
 
 
+NO_CONTACT = "This Proposal has no contact with an email address."
+
+
+def test_a_proposal_with_no_contact_email_turns_write_email_off_with_the_reason():
+    """The portal answered with nobody to write to (its own read of the contacts failed, say): the
+    button is off from the start, rather than opening a pop-up whose Save can only be refused."""
+    got = slot(CONNECTED, dict(CTX, to=[]))
+    write = got["buttons"][0]
+    assert write["disabled"] is True and write["tip"] == NO_CONTACT
+    assert write["aria"] == "Write email, " + NO_CONTACT and NO_CONTACT in got["notes"]
+
+
+def test_contacts_whose_addresses_a_draft_cannot_go_to_turn_write_email_off():
+    """An address with an accent or a comma in it can't go on a Gmail draft's To line: with no other
+    contact, there is nobody to write to."""
+    got = slot(CONNECTED, dict(CTX, to=["josé@prairieridge.example.com", "a,b@prairieridge.example.com"]))
+    assert got["buttons"][0]["disabled"] is True and got["buttons"][0]["tip"] == NO_CONTACT
+
+
 def test_no_proposal_from_the_drawer_means_no_write_email():
     """The unsent drawer gives no Proposal: there is no portal link and no Customer to write to."""
     got = run("""
@@ -214,6 +233,41 @@ def test_write_email_opens_a_pop_up_outside_the_drawer_with_to_subject_and_the_l
     assert got["focused"] is True and got["composing"] == PID
     assert [b["text"] for b in got["to"]["buttons"]] == ["Close", "Save to Gmail drafts"]
     assert "http" not in got["html"], "no link of any kind is drawn in the pop-up"
+
+
+# What the portal may hand the drawer as the Proposal's contacts, odd ones included.
+MIXED = [PRIMARY, "josé@prairieridge.example.com", "a,b@prairieridge.example.com", " " + SITE + " ",
+         PRIMARY.upper(), "not-an-address", "", "tab\tin@prairieridge.example.com"]
+
+
+def to_line(ctx):
+    """The pop-up's To line, as a person reads it."""
+    got = run("""
+(async () => {
+  const w = world({ responses: %s });
+  const g = await G.boot(w.env);
+  w.slot.innerHTML = g.slotHtml(%s, %s);
+  press(w, g, "write", %s);
+  const box = w.els["gm-compose"];
+  const m = box ? /id="gm-c-to">([\s\S]*?)<\/p>/.exec(box.innerHTML) : null;
+  out(m ? read("<p>" + m[1] + "</p>").notes[0] : null);
+})();
+""" % (json.dumps(status_answer(CONNECTED)), json.dumps(PID), json.dumps(ctx), json.dumps(PID)))
+    return got
+
+
+def test_the_to_line_lists_only_the_contacts_the_draft_goes_to():
+    """An address Gmail's To line can't carry is left out of the draft, so it is left out of the To
+    line too: the pop-up never names someone the email won't reach. Each address once."""
+    assert to_line(dict(CTX, to=MIXED)) == "%s, %s" % (PRIMARY, SITE)
+
+
+def test_the_to_line_and_the_saved_draft_name_the_same_people():
+    """The page and the server each decide who the email goes to; they must agree, address for
+    address, or the To line would promise a contact the draft leaves out."""
+    import project_gmail
+    server = project_gmail._addresses({"recipients": MIXED})
+    assert to_line(dict(CTX, to=MIXED)) == ", ".join(server)
 
 
 def test_typed_words_survive_the_follow_up_tabs_repaint():

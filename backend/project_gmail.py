@@ -178,7 +178,9 @@ def _portal_link(data: dict) -> str:
 
 def _addresses(data: dict) -> list:
     """Every contact the Proposal went to, primary first (the portal's own order), each address once,
-    any that is not a plain address left out."""
+    any that a draft's To line can't carry left out (not a plain address, or not plain ASCII: an
+    accented address would make the message builder raise). The pop-up's To line is drawn by the
+    same rule (js/gmail-connect.js draftAddresses), so it never names someone the draft leaves out."""
     out, seen = [], set()
     for value in data.get("recipients") or []:
         address = str(value or "").strip()

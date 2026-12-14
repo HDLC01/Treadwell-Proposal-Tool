@@ -281,6 +281,15 @@ if (!/function openDetailReal\(/.test(openDetailRealSrc)) {
   throw new Error("openDetail's declaration changed shape — the deep-link lift needs rewriting");
 }
 
+// THE SAVED-DRAFT EVENT (#957). gmail-connect.js tells the page a Write email draft was saved, and
+// portal.js's handler re-reads the open drawer so "What has been done" gains its line. Lifted with
+// its openDetail call pointed at the REAL one, so the re-read it asks for is a real GET of the
+// drawer payload rather than a call into the no-op stub every action helper here uses.
+const onGmailDraftSavedSrc = fnSrc("onGmailDraftSaved").replace(/\bopenDetail\(/g, "openDetailReal(");
+if (!/openDetailReal\(/.test(onGmailDraftSavedSrc)) {
+  throw new Error("onGmailDraftSaved no longer calls openDetail — the saved-draft lift needs rewriting");
+}
+
 // ── the DOM stub ─────────────────────────────────────────────────────────────
 function makeDom() {
   const dom = {
@@ -906,7 +915,10 @@ const body = `"use strict";
   ${CONST_NAMES.map((n) => declSrc("const", n)).join("\n")}
   ${FN_NAMES.map(fnSrc).join("\n")}
   ${openDetailRealSrc}
+  ${onGmailDraftSavedSrc}
   return {
+    // The page's answer to gmail-connect.js's saved-draft event, as the document hands it over.
+    gmailDraftSaved: (e) => onGmailDraftSaved(e),
     renderDetail, renderNotSent, renderPortalUnknown, focusSection,
     // One card in isolation, for the masking-tolerance checks below (a legacy raw number, a row
     // with nothing to reveal at all) that do not need a whole drawer paint to prove.
@@ -2794,6 +2806,21 @@ async function runScenario(name, s) {
     g.openCompose(s.pid);
     const composeHtml = popBody.kids.map((k) => k.innerHTML).join("");
     g.closeCompose();
+    // The draft was saved (#957): the open drawer reads its payload again, so "What has been done"
+    // gains its line. The event's pid comes from the pop-up as a string; another Project's event
+    // leaves this drawer alone.
+    const detailGets = () => net.requests
+      .filter((r) => r.method === "GET" && /^\/api\/portal\/proposal\/[^/]+$/.test(r.path)).map((r) => r.path);
+    detailFetch.data = JSON.parse(JSON.stringify(sentData));
+    net.requests.length = 0;
+    await page.gmailDraftSaved({ detail: { pid: String(s.pid) } });
+    for (let i = 0; i < 6; i++) await tick();
+    const savedOpen = detailGets();
+    net.requests.length = 0;
+    await page.gmailDraftSaved({ detail: { pid: "another-project" } });
+    for (let i = 0; i < 6; i++) await tick();
+    const savedOther = detailGets();
+    detailFetch.data = null;
     page.open("notsent");
     page.renderNotSent("notsent", BOARD_ROWS.find((r) => r.proposal_id === "notsent"));
     const notSentHtml = dom.html;
@@ -2801,7 +2828,8 @@ async function runScenario(name, s) {
     // portal's, so its Follow-up tab still draws the slot (and Google's result has somewhere to show).
     page.open("unknown");
     page.renderPortalUnknown("unknown", BOARD_ROWS.find((r) => r.proposal_id === "unknown"));
-    out.gmail = { sentHtml, notSentHtml, unknownHtml: dom.html, pid: s.pid, composeHtml };
+    out.gmail = { sentHtml, notSentHtml, unknownHtml: dom.html, pid: s.pid, composeHtml,
+                  savedOpen, savedOther };
   } catch (e) {
     out.errors.gmail = e.constructor.name + ": " + e.message + "\n" + (e.stack || "");
   } finally {

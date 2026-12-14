@@ -1189,12 +1189,17 @@
   });
   $("scrim").addEventListener("click", closeAll);              // click the backdrop to close
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAll(); });  // Esc to close
-  // Write email saved a draft (#957, js/gmail-connect.js): the portal now holds its history line, so the
-  // open drawer reads it again. The pop-up lives outside the drawer, so this repaint never touches it.
-  document.addEventListener("tw:gmail-draft-saved", (e) => {
-    const pid = e && e.detail ? e.detail.pid : "";
-    if (pid && pid === CUR_PID) openDetail(pid);
-  });
+  document.addEventListener("tw:gmail-draft-saved", onGmailDraftSaved);
+
+  /** Write email saved a draft (#957, js/gmail-connect.js): the portal now holds its history line, so
+   *  the open drawer reads it again. The pop-up lives outside the drawer, so this repaint never touches
+   *  it. Compared as strings: the pop-up hands the pid over as one. A closed drawer (no CUR_PID) and
+   *  another Project's drawer are left alone. */
+  function onGmailDraftSaved(e) {
+    const pid = e && e.detail && e.detail.pid != null ? String(e.detail.pid) : "";
+    if (pid && CUR_PID != null && pid === String(CUR_PID)) return openDetail(CUR_PID);
+    return undefined;
+  }
 
   async function openDetail(pid) {
     if (pid !== CUR_PID) { CUR_PID = pid; ACTIVE_SEC = null; }

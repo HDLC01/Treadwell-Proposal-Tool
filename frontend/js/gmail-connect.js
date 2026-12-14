@@ -59,6 +59,26 @@
   const LINK_SPOT = "[Link to your proposal]";                           // project_gmail.LINK_SPOT
   const COMPOSE_ID = "gm-compose";
   const CONNECT_FIRST = "Connect Gmail first.";
+  const NO_CONTACT = "This Proposal has no contact with an email address.";   // project_gmail.NO_CONTACT
+  // The addresses a draft's To line can carry: bd/gmail_drafts.py is_plain_address (its _EMAIL, in
+  // printable ASCII only). The server leaves every other one out of the draft, so the To line does too.
+  const PLAIN_ADDRESS = /^[^@\s,;<>"()\[\]\\]+@[^@\s,;<>"()\[\]\\]+\.[^@\s,;<>"()\[\]\\]+$/;
+  const PRINTABLE_ASCII = /^[!-~]+$/;
+
+  /** Who the draft goes to, as project_gmail._addresses decides it: in the given order (primary
+   *  first), each address once whatever its case, any a draft's To line can't carry left out. */
+  function draftAddresses(list) {
+    const out = [], seen = new Set();
+    for (const value of Array.isArray(list) ? list : []) {
+      if (typeof value !== "string") continue;
+      const address = value.trim();
+      const key = address.toLowerCase();
+      if (!PRINTABLE_ASCII.test(address) || !PLAIN_ADDRESS.test(address) || seen.has(key)) continue;
+      seen.add(key);
+      out.push(address);
+    }
+    return out;
+  }
   const CONSENT_PAGE = "https://accounts.google.com/o/oauth2/v2/auth";   // bd/gmail.py AUTH_URL
   const BOARDS = ["/portal.html", "/gc-projects.html"];
   const TAB = "followup";
@@ -182,6 +202,7 @@
     /** Why Write email can't be pressed on this Project now, or "" when it can. */
     function writeBlocked(c) {
       if (c.down) return c.down;
+      if (!c.to.length) return NO_CONTACT;      // nobody to write to: the save could only be refused
       if (!status) return unchecked ? "Gmail's connection can't be checked right now." : "Checking your Gmail…";
       if (status.available === false) return (typeof status.message === "string" && status.message) || OFF;
       if (!status.connected) return CONNECT_FIRST;
@@ -189,8 +210,9 @@
     }
 
     /** The draft buttons, when the drawer said what this Project is (a sent Proposal). Off, the
-     *  reason is in their spoken name and tooltip, and in words beside them when it is the portal or
-     *  "Connect Gmail first." ("not set up" and "can't be checked" are already the Gmail line's). */
+     *  reason is in their spoken name and tooltip, and in words beside them when it is the portal, no
+     *  contact to write to, or "Connect Gmail first." ("not set up" and "can't be checked" are already
+     *  the Gmail line's). */
     function draftHtml(pid) {
       const c = contexts[String(pid)];
       if (!c) return "";
@@ -198,7 +220,7 @@
       let html = '<div class="fu-line gm-drafts"><button type="button" class="btn btn-s" data-gmail-act="write"' +
         (why ? ' disabled aria-label="Write email, ' + esc(why) + '" title="' + esc(why) + '"' : "") +
         ">Write email</button></div>";
-      const says = !!c.down || (!!status && status.available !== false && !status.connected);
+      const says = !!c.down || !c.to.length || (!!status && status.available !== false && !status.connected);
       if (why && says) html += '<p class="note gm-msg gm-why">' + esc(why) + "</p>";
       return html;
     }
@@ -236,7 +258,7 @@
       if (ctx && typeof ctx === "object") {
         contexts[String(pid == null ? "" : pid)] = {
           project: typeof ctx.project === "string" ? ctx.project : "",
-          to: Array.isArray(ctx.to) ? ctx.to.filter((a) => typeof a === "string" && a.trim()).map((a) => a.trim()) : [],
+          to: draftAddresses(ctx.to),
           down: typeof ctx.down === "string" ? ctx.down : "",
         };
       }

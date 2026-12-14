@@ -269,3 +269,22 @@ def test_a_proposal_with_no_contact_email_is_refused(avery, portal, on):
     portal.read = (200, bare)
     refused(avery.post(DRAFT, json=WRITTEN), 409, "This Proposal has no contact with an email address.")
     assert not getattr(on["google"], "draft_body", None)
+
+
+def test_an_address_a_draft_cannot_carry_is_left_out_and_the_rest_still_get_it(avery, portal, on):
+    """An accent or a comma in an address can't go on Gmail's To line: that contact is left out
+    (the pop-up's To line leaves them out too), and the draft still goes to everyone else."""
+    odd = proposal_payload()
+    odd["recipients"] = [PRIMARY, "jos\u00e9@prairieridge.example.com", "a,b@prairieridge.example.com", SITE]
+    portal.read = (200, odd)
+    got = ok(avery.post(DRAFT, json=WRITTEN))
+    assert got["draft"]["to"] == [PRIMARY, SITE]
+    assert [a.addr_spec for a in saved_message(on["google"])["To"].addresses] == [PRIMARY, SITE]
+
+
+def test_a_proposal_whose_only_address_a_draft_cannot_carry_is_refused_in_plain_words(avery, portal, on):
+    odd = proposal_payload()
+    odd["recipients"] = ["jos\u00e9@prairieridge.example.com"]
+    portal.read = (200, odd)
+    refused(avery.post(DRAFT, json=WRITTEN), 409, "This Proposal has no contact with an email address.")
+    assert not getattr(on["google"], "draft_body", None)

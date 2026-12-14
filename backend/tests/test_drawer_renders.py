@@ -1227,6 +1227,27 @@ def test_the_unsent_drawer_has_no_write_email(out):
 
 
 @needs_node
+def test_a_saved_draft_makes_the_open_drawer_read_its_history_again(out):
+    """#957: Save in the Write email pop-up tells the page, and the open drawer reads its payload
+    again at once, so "What has been done" gains "Email draft saved to Gmail" without waiting for the
+    next 12-second poll. Another Project's saved draft leaves this drawer alone."""
+    g = out["gmail"]
+    assert "gmail" not in out["errors"], out["errors"].get("gmail")
+    assert g["savedOpen"] == ["/api/portal/proposal/" + g["pid"]]
+    assert g["savedOther"] == []
+
+
+def test_the_page_listens_for_the_saved_draft_event_gmail_connect_sends():
+    """The two scripts meet only through the event's name: portal.js must hand the very event
+    gmail-connect.js dispatches to the handler the drawer test above runs."""
+    sent = re.findall(r'new root\.CustomEvent\("([^"]+)"',
+                      (FRONTEND / "js" / "gmail-connect.js").read_text(encoding="utf-8"))
+    portal_js = (FRONTEND / "js" / "portal.js").read_text(encoding="utf-8")
+    assert sent == ["tw:gmail-draft-saved"]
+    assert 'document.addEventListener("%s", onGmailDraftSaved)' % sent[0] in portal_js
+
+
+@needs_node
 def test_the_unsent_drawer_has_no_gmail_button(out):
     """Spec #955, decision 13: an unsent Proposal has no portal link and no Customer history yet."""
     assert 'id="fu-gmail"' not in out["gmail"]["notSentHtml"]
