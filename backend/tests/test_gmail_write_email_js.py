@@ -147,30 +147,36 @@ def slot(status, ctx=CTX):
 
 
 # ── the button ───────────────────────────────────────────────────────────────────────────────────
+def write_button(got):
+    """The Write email button of a slot (AI draft email sits before it, #958)."""
+    [write] = [b for b in got["buttons"] if b["act"] == "write"]
+    return write
+
+
 def test_connected_write_email_sits_beside_the_gmail_button_and_can_be_pressed():
     b = slot(CONNECTED)["buttons"]
-    assert [x["text"] for x in b] == ["Write email", "Gmail Connected", "Disconnect Gmail"]
-    assert b[0]["act"] == "write" and b[0]["disabled"] is False
+    assert [x["text"] for x in b] == ["AI draft email", "Write email", "Gmail Connected", "Disconnect Gmail"]
+    assert b[1]["act"] == "write" and b[1]["disabled"] is False
 
 
 def test_not_connected_write_email_is_off_and_says_connect_gmail_first():
     got = slot(NOT_YET)
-    write = got["buttons"][0]
+    write = write_button(got)
     assert write["text"] == "Write email" and write["disabled"] is True
     assert write["aria"] == "Write email, Connect Gmail first." and write["tip"] == "Connect Gmail first."
     assert "Connect Gmail first." in got["notes"]
-    assert got["buttons"][1]["text"] == "Connect Gmail"
+    assert got["buttons"][2]["text"] == "Connect Gmail"
 
 
 def test_a_portal_that_is_not_responding_turns_write_email_off_with_the_reason():
     got = slot(CONNECTED, dict(CTX, down=DOWN))
-    write = got["buttons"][0]
+    write = write_button(got)
     assert write["disabled"] is True and write["tip"] == DOWN and DOWN in got["notes"]
 
 
 def test_a_server_without_gmail_drafts_turns_write_email_off_and_says_it_once():
     got = slot(OFF)
-    assert got["buttons"][0]["disabled"] is True and got["buttons"][0]["tip"] == OFF["message"]
+    assert write_button(got)["disabled"] is True and write_button(got)["tip"] == OFF["message"]
     assert got["notes"].count(OFF["message"]) == 1
 
 
@@ -181,7 +187,7 @@ def test_a_proposal_with_no_contact_email_turns_write_email_off_with_the_reason(
     """The portal answered with nobody to write to (its own read of the contacts failed, say): the
     button is off from the start, rather than opening a pop-up whose Save can only be refused."""
     got = slot(CONNECTED, dict(CTX, to=[]))
-    write = got["buttons"][0]
+    write = write_button(got)
     assert write["disabled"] is True and write["tip"] == NO_CONTACT
     assert write["aria"] == "Write email, " + NO_CONTACT and NO_CONTACT in got["notes"]
 
@@ -190,7 +196,7 @@ def test_contacts_whose_addresses_a_draft_cannot_go_to_turn_write_email_off():
     """An address with an accent or a comma in it can't go on a Gmail draft's To line: with no other
     contact, there is nobody to write to."""
     got = slot(CONNECTED, dict(CTX, to=["josé@prairieridge.example.com", "a,b@prairieridge.example.com"]))
-    assert got["buttons"][0]["disabled"] is True and got["buttons"][0]["tip"] == NO_CONTACT
+    assert write_button(got)["disabled"] is True and write_button(got)["tip"] == NO_CONTACT
 
 
 def test_no_proposal_from_the_drawer_means_no_write_email():

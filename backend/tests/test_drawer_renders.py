@@ -1227,6 +1227,28 @@ def test_the_unsent_drawer_has_no_write_email(out):
 
 
 @needs_node
+def test_ai_draft_email_sits_before_write_email_on_the_sent_follow_up_tab(out):
+    """#958: on the Follow-up tab only, before Write email, and pressable while Gmail is connected."""
+    fu = panel(out["gmail"]["sentHtml"], "followup")
+    [ai] = re.findall(r'<button[^>]*data-gmail-act="ai"[^>]*>', fu)
+    assert "disabled" not in ai
+    assert fu.index('data-gmail-act="ai"') < fu.index('data-gmail-act="write"')
+    assert out["gmail"]["sentHtml"].count('data-gmail-act="ai"') == 1
+
+
+@needs_node
+def test_a_portal_that_is_not_responding_turns_ai_draft_email_off_too(out):
+    fu = panel(out["gmail"]["unknownHtml"], "followup")
+    [ai] = re.findall(r'<button[^>]*data-gmail-act="ai"[^>]*>', fu)
+    assert " disabled" in ai and "customer portal isn" in ai
+
+
+@needs_node
+def test_the_unsent_drawer_has_no_ai_draft_email(out):
+    assert 'data-gmail-act="ai"' not in out["gmail"]["notSentHtml"]
+
+
+@needs_node
 def test_a_saved_draft_makes_the_open_drawer_read_its_history_again(out):
     """#957: Save in the Write email pop-up tells the page, and the open drawer reads its payload
     again at once, so "What has been done" gains "Email draft saved to Gmail" without waiting for the

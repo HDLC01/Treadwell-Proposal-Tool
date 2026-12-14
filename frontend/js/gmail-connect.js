@@ -44,6 +44,14 @@
  * A saved draft tells the page (env.onSaved), which repaints the drawer so "What has been done" gains
  * its line.
  *
+ * AI DRAFT EMAIL (#958) sits before Write email, off for the same reasons. Pressed, it reads "Claude is
+ * writing…" (both draft buttons wait: one Claude run at a time on this page) while the server asks
+ * Claude (POST /api/gmail/ai-draft {proposal_id} -> {draft: {subject, body}}; the server gathers this
+ * Scope's facts itself, so the page sends nothing else). The answer opens the SAME pop-up, titled "AI
+ * draft email", filled with Claude's subject and body, which ends at LINK_SPOT. Its Save sends source
+ * "ai", so the history line reads "AI draft saved to Gmail". Claude failing, or the person's budget
+ * (10 in 10 minutes) spent, says the server's plain words under the buttons and opens nothing.
+ *
  * Styling is classes only (.gm-connect, .gm-on, .gm-off, .gm-msg, .gm-ok, .gm-warn, .gm-c-*, and the
  * page's own dialog classes .inv-*, .co-f), never a style attribute (the nginx CSP). Every value from
  * the server or the drawer is escaped.
@@ -55,6 +63,8 @@
   const CONNECT = "/api/gmail/connect";
   const DISCONNECT = "/api/gmail/disconnect";
   const DRAFT = "/api/gmail/draft";
+  const AI_DRAFT = "/api/gmail/ai-draft";
+  const CLAUDE_FAILED = "Claude couldn't write the email just now. Try again in a minute, or write it yourself.";
   const GMAIL_PAGE = "https://mail.google.com/";                         // bd/gmail.py drafts_link
   const LINK_SPOT = "[Link to your proposal]";                           // project_gmail.LINK_SPOT
   const COMPOSE_ID = "gm-compose";
@@ -187,7 +197,8 @@
     let notice = null;          // {text, tone, pid}: the line under the buttons
     let busy = false;
     const contexts = new Map();  // pid -> {project, to, down} (a Map: a pid can never name a property): what the drawer last said about it
-    let compose = null;         // the open Write email pop-up: {pid, box, saving, saved}
+    let compose = null;         // the open pop-up: {pid, box, saving, saved, ai}
+    let writing = null;         // the Project Claude is writing an AI draft for, or null
 
     const headers = (extra) => Object.assign({}, extra || {}, env.authHeaders());
     // `pid`: the Project the line is about (Google's result, a press), so it shows on that Project's
@@ -217,8 +228,13 @@
       const c = contexts.get(String(pid));
       if (!c) return "";
       const why = writeBlocked(c);
-      let html = '<div class="fu-line gm-drafts"><button type="button" class="btn btn-s" data-gmail-act="write"' +
-        (why ? ' disabled aria-label="Write email, ' + esc(why) + '" title="' + esc(why) + '"' : "") +
+      const off = (name) => (why ? ' disabled aria-label="' + esc(name + ", " + why) + '" title="' + esc(why) + '"'
+        : writing !== null ? " disabled" : "");
+      const mine = !why && writing === String(pid);
+      let html = '<div class="fu-line gm-drafts"><button type="button" class="btn btn-s" data-gmail-act="ai"' +
+        (mine ? ' disabled aria-label="AI draft email, Claude is writing"' : off("AI draft email")) + ">" +
+        (mine ? "Claude is writing…" : "AI draft email") + "</button>" +
+        '<button type="button" class="btn btn-s" data-gmail-act="write"' + off("Write email") +
         ">Write email</button></div>";
       const says = !!c.down || !c.to.length || (!!status && status.available !== false && !status.connected);
       if (why && says) html += '<p class="note gm-msg gm-why">' + esc(why) + "</p>";
@@ -335,11 +351,12 @@
     // ── Write email: the pop-up ──────────────────────────────────────────────────────────────────
     const byId = (id) => (env.document && env.document.getElementById ? env.document.getElementById(id) : null);
 
-    function composeHtml(c) {
+    function composeHtml(c, ai) {
       return '<div class="inv-dlg gm-c" role="dialog" aria-modal="true" aria-labelledby="gm-c-title">' +
-        '<div class="inv-h" id="gm-c-title">Write email</div>' +
-        '<p class="inv-sub">Saved in your own Gmail drafts, with your signature. Nothing is sent: you send ' +
-        "it from Gmail.</p>" +
+        '<div class="inv-h" id="gm-c-title">' + (ai ? "AI draft email" : "Write email") + "</div>" +
+        '<p class="inv-sub">' + (ai ? "Claude wrote this from this Proposal's own history. Check it and " +
+          "change anything you like. " : "") + "Saved in your own Gmail drafts, with your signature. " +
+        "Nothing is sent: you send it from Gmail.</p>" +
         '<div class="inv-f co-f"><span>To</span><p class="gm-c-to" id="gm-c-to">' +
         c.to.map(esc).join(", ") + "</p></div>" +
         '<label class="inv-f co-f"><span>Subject</span>' +
@@ -357,22 +374,24 @@
     }
 
     /** Write email on the Project `pid`: the pop-up, outside the drawer, with the To line, the
-     *  Project's name as the subject and the link's spot as the body. */
-    function openCompose(pid) {
+     *  Project's name as the subject and the link's spot as the body. `filled` ({subject, body}) is
+     *  Claude's AI draft instead, and makes it the AI draft email pop-up. */
+    function openCompose(pid, filled) {
       const c = contexts.get(String(pid));
       const doc = env.document;
       if (!c || writeBlocked(c) || !doc || !doc.createElement || !doc.body) return;
       closeCompose();
+      const ai = !!filled;
       const box = doc.createElement("div");
       box.className = "inv-ov gm-compose";
       box.id = COMPOSE_ID;
-      box.innerHTML = composeHtml(c);
+      box.innerHTML = composeHtml(c, ai);
       doc.body.appendChild(box);
-      compose = { pid: String(pid), box: box, saving: false, saved: false };
+      compose = { pid: String(pid), box: box, saving: false, saved: false, ai: ai };
       const subject = byId("gm-c-subject"), body = byId("gm-c-body");
-      if (subject) subject.value = c.project;
+      if (subject) subject.value = ai ? filled.subject : c.project;
       if (body) {
-        body.value = LINK_SPOT;
+        body.value = ai ? filled.body : LINK_SPOT;
         if (body.focus) body.focus();
       }
     }
@@ -414,13 +433,14 @@
       const subject = byId("gm-c-subject"), body = byId("gm-c-body");
       mine.saving = true;
       composeSays("Saving to your Gmail drafts…", "ok");
+      const payload = { proposal_id: mine.pid, subject: subject ? subject.value : "", body: body ? body.value : "" };
+      if (mine.ai) payload.source = "ai";            // the history line says "AI draft saved to Gmail"
       let r = null, got = null;
       try {
         r = await env.fetch(env.base() + DRAFT, {
           method: "POST",
           headers: headers({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ proposal_id: mine.pid, subject: subject ? subject.value : "",
-                                 body: body ? body.value : "" }),
+          body: JSON.stringify(payload),
         });
         got = await r.json().catch(() => null);
       } catch (e) {
@@ -446,6 +466,38 @@
       if (r && got && got.fields && got.fields.gmail) await refresh();
     }
 
+    /** AI draft email on the Project `pid`: Claude writes, then the pop-up opens filled. A refusal
+     *  (Claude failed, the budget is spent, Gmail is not connected) is said under the buttons. */
+    async function aiDraft(pid) {
+      const c = contexts.get(String(pid));
+      if (!c || writing !== null || writeBlocked(c)) return;
+      writing = String(pid);
+      if (notice && notice.pid === writing) notice = null;     // an old line about this Project
+      paint();
+      let r = null, got = null;
+      try {
+        r = await env.fetch(env.base() + AI_DRAFT, {
+          method: "POST",
+          headers: headers({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ proposal_id: String(pid) }),
+        });
+        got = await r.json().catch(() => null);
+      } catch (e) {
+        r = null;
+      }
+      writing = null;
+      const d = r && r.ok && got && got.ok && got.draft;
+      if (d && typeof d.subject === "string" && typeof d.body === "string") {
+        paint();
+        openCompose(pid, { subject: d.subject, body: d.body });
+        return;
+      }
+      say(r ? messageOf(got, CLAUDE_FAILED) : "Couldn't reach the server.", "warn", pid);
+      paint();
+      // Not connected, or Google dropped it: the Gmail line catches up with what the server said.
+      if (r && got && got.fields && got.fields.gmail) await refresh();
+    }
+
     /** Escape closes the pop-up, and only the pop-up (the drawer behind it stays open). */
     function onKey(e) {
       if (!compose || !e || e.key !== "Escape") return;
@@ -463,6 +515,7 @@
       const slot = b.closest("[data-gmail-pid]");
       const pid = slot ? slot.dataset.gmailPid : "";
       if (act === "write") return openCompose(pid);
+      if (act === "ai") return aiDraft(pid);
       return act === "disconnect" ? disconnect(pid) : connect(pid);
     }
 
@@ -480,7 +533,7 @@
     }
 
     return { slotHtml, paint, refresh, connect, disconnect, onClick, onKey, takeResult,
-             openCompose, saveCompose, closeCompose,
+             openCompose, saveCompose, closeCompose, aiDraft,
              state: () => ({ status: status, notice: notice, composing: compose ? compose.pid : null }) };
   }
 
