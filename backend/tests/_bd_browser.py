@@ -234,6 +234,16 @@ def _scratch_dir():
             time.sleep(0.25)
 
 
+# The sent-proposals file of each live app (by its base URL), for set_sent_proposals.
+_SENT_PROPOSALS: dict = {}
+
+
+def set_sent_proposals(base: str, rows=(), freshness: str = "live") -> None:
+    """What the live app's fake sent-proposal people provider answers from now on (Potential BD
+    Contacts, #1024; tests/_bd_e2e_server.py reads the file on every call)."""
+    _SENT_PROPOSALS[base].write_text(json.dumps({"rows": list(rows), "freshness": freshness}), encoding="utf-8")
+
+
 @contextlib.contextmanager
 def live_app(tool_roles: dict | None = None):
     """The live app on a fresh, seeded BD test database. Yields its base URL."""
@@ -257,15 +267,18 @@ def live_app_db(tool_roles: dict | None = None):
                          encoding="utf-8")
         port = _free_port()
         log_path = pathlib.Path(tmp) / "server.log"
+        sent = pathlib.Path(tmp) / "sent-proposals.json"
         with open(log_path, "w", encoding="utf-8") as log:
-            proc = subprocess.Popen([sys.executable, str(SERVER), str(port), str(roles)],
+            proc = subprocess.Popen([sys.executable, str(SERVER), str(port), str(roles), str(sent)],
                                     cwd=str(BACKEND), env=server_env(_bd_db.app_login_url(url), tmp),
                                     stdout=log, stderr=subprocess.STDOUT)
             try:
                 base = "http://127.0.0.1:%d" % port
+                _SENT_PROPOSALS[base] = sent
                 _wait_until_up(proc, base, log_path)
                 yield base, url
             finally:
+                _SENT_PROPOSALS.pop("http://127.0.0.1:%d" % port, None)
                 proc.terminate()
                 try:
                     proc.wait(timeout=15)
@@ -349,7 +362,8 @@ MOVED_PAGES = frozenset({"/bd/", "/bd/index.html", "/bd/contacts.html", "/bd/con
 # the sidebar offers (test_bd_e2e_contact, test_bd_e2e_mgmt). A page ticket adds its page here too.
 SECTION_LANDED = {"/bd/": "#summary .wk-progress-in, [data-pick]", "/bd/add.html": "#add-form",
                   "/bd/contacts.html": "#ct-list .ct-acct",
-                  "/bd/review.html": "#rv-body .error-box", "/bd/analytics.html": "#an-body .error-box",
+                  "/bd/review.html": "#rv-body[aria-busy=false] .rv-empty, #rv-body .rv-card",
+                  "/bd/analytics.html": "#an-body .error-box",
                   "/bd/admin.html": ".ad-sec:not([hidden])"}
 
 # What a Phase 5 placeholder route's 503 says, wherever a page shows it.

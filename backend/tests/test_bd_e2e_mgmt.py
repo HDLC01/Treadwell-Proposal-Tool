@@ -24,7 +24,8 @@ What it proves, for the ticket:
     phone status; unmatched calls are attached to a contact through the contacts search, or dismissed;
     the workbook import (a test run, then Import now) and past imports (the salesperson's import is
     on Contacts since #810: test_bd_e2e_contacts);
-  * Potential BD Contacts and Analytics open restyled and say the server's "not built yet";
+  * Analytics opens restyled and says the server's "not built yet" (Potential BD Contacts has its own
+    suite since its list was built, #1024: tests/test_bd_e2e_review.py);
   * each BD section a role can use works and the others are not shown, and no role's view of these
     pages links to a BD page that has not moved; desktop and phone width.
 
@@ -46,7 +47,7 @@ DEVON = "devon.hale@example.com"          # manager
 EMERY = "emery.stoll@example.com"         # admin
 FRANKIE = "frankie.oduya@example.com"     # super admin
 
-REVIEW_NOT_BUILT = "This part is not built yet (Phase 6)."
+REVIEW_LOADED = "#rv-body[aria-busy=false] .rv-empty"      # no proposals sent: the live app's provider is empty
 ANALYTICS_NOT_BUILT = "This part is not built yet (Phase 7)."
 ADMIN_ONLY_ROUTES = ("/api/bd/admin/users", "/api/bd/admin/telephony", "/api/bd/settings",
                      "/api/bd/admin/recorder-keys")
@@ -502,31 +503,6 @@ def test_past_imports_on_a_phone_are_one_card_per_run(page_as, expect):
     assert sideways(pg) <= 1
 
 
-# ── Potential BD Contacts ─────────────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("email", [AVERY, CASEY, DEVON, EMERY], ids=["salesperson", "assistant", "manager", "admin"])
-def test_potential_bd_contacts_opens_and_says_not_built_yet(page_as, expect, email):
-    p, pg = page_as("/bd/review.html", email, wait="#rv-body .error-box")
-    expect(pg.locator("main h1")).to_have_text("Potential BD Contacts")
-    expect(pg.locator("#rv-body .error-box")).to_contain_text(REVIEW_NOT_BUILT)
-    assert [" ".join(t.split()) for t in pg.locator("#rv-views button").all_inner_texts()] == \
-        ["To review 0", "Added 0", "Not added 0"]
-    assert p.bd_errors() == [(503, "/api/bd/review/candidates?status=all")]
-    pg.get_by_role("button", name="Try again").click()
-    expect(pg.locator("#rv-body .error-box")).to_contain_text(REVIEW_NOT_BUILT)
-    assert len(p.bd_errors()) == 2, "Try again asked again"
-    pg.click('#rv-views [data-view="added"]')
-    expect(pg.locator('#rv-views [data-view="added"]')).to_have_attribute("aria-pressed", "true")
-    expect(pg.locator("#rv-body .error-box")).to_contain_text(REVIEW_NOT_BUILT)
-
-
-def test_potential_bd_contacts_on_a_phone_fits(page_as, expect):
-    _, pg = page_as("/bd/review.html", AVERY, PHONE, wait="#rv-body .error-box")
-    assert sideways(pg) <= 1
-    for i in range(3):
-        bb = pg.locator("#rv-views button").nth(i).bounding_box()
-        assert bb["x"] >= 0 and bb["x"] + bb["width"] <= PHONE["width"] + 0.5
-
-
 # ── Analytics ─────────────────────────────────────────────────────────────────────────────────────
 def test_analytics_opens_for_the_manager_and_says_not_built_yet(page_as, expect):
     p, pg = page_as("/bd/analytics.html", DEVON, wait="#an-body .error-box")
@@ -592,7 +568,7 @@ SECTIONS = {
 
 @pytest.mark.parametrize("email", list(SECTIONS), ids=["salesperson", "assistant", "manager", "admin", "super_admin"])
 def test_each_section_a_role_can_use_works_and_no_other_shows(page_as, expect, email):
-    _, pg = page_as("/bd/review.html", email, wait="#rv-body .error-box")
+    _, pg = page_as("/bd/review.html", email, wait=REVIEW_LOADED)
     group = pg.locator("#tw-bd-sections")
     group.locator("a").first.wait_for(timeout=15000)
     hrefs = group.locator("a").evaluate_all("els => els.map(e => e.getAttribute('href'))")
@@ -605,13 +581,13 @@ def test_each_section_a_role_can_use_works_and_no_other_shows(page_as, expect, e
         lit = pg.locator("#tw-sidebar .tw-nav-item.active").evaluate_all("els => els.map(e => e.getAttribute('href'))")
         assert lit == ["/bd/"], (href, lit)
         pg.goto(pg.url.split("/bd/")[0] + "/bd/review.html")
-        pg.locator("#rv-body .error-box").wait_for(timeout=15000)
+        pg.locator(REVIEW_LOADED).wait_for(timeout=15000)
 
 
 @pytest.mark.parametrize("email, path, wait", [
     (EMERY, "/bd/admin.html", "#ad-s-users tr.ad-user"), (CASEY, "/bd/admin.html", ".ad-call"),
     (AVERY, "/bd/admin.html", "#ad-note .ad-note"), (DEVON, "/bd/admin.html", "#ad-note .ad-note"),
-    (AVERY, "/bd/review.html", "#rv-body .error-box"), (DEVON, "/bd/analytics.html", "#an-body .error-box"),
+    (AVERY, "/bd/review.html", REVIEW_LOADED), (DEVON, "/bd/analytics.html", "#an-body .error-box"),
 ], ids=["admin-admin", "admin-assistant", "admin-salesperson", "admin-manager", "review", "analytics"])
 def test_no_link_goes_to_a_bd_page_that_has_not_moved(page_as, email, path, wait):
     """Spec #802, page links: checked against the pages that HAVE moved (MOVED_PAGES): every BD page,
@@ -629,7 +605,7 @@ def test_no_link_goes_to_a_bd_page_that_has_not_moved(page_as, email, path, wait
 def test_nothing_scrolls_sideways(page_as, viewport):
     for path, email, wait in (("/bd/admin.html", EMERY, "#ad-s-users tr.ad-user"),
                               ("/bd/admin.html", CASEY, ".ad-call"),
-                              ("/bd/review.html", AVERY, "#rv-body .error-box"),
+                              ("/bd/review.html", AVERY, REVIEW_LOADED),
                               ("/bd/analytics.html", DEVON, "#an-body .error-box")):
         _, pg = page_as(path, email, viewport, wait=wait)
         pg.evaluate("() => document.fonts.ready.then(() => true)")

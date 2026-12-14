@@ -1,0 +1,295 @@
+"""Potential BD Contacts (#1024, spec #1022) at the HTTP seam: the real app, a real Postgres, the proposal
+side faked at the provider BD holds (bd/sent_proposals.py).
+
+    GET /api/bd/review/candidates     any BD role: one item per person (lower-cased email), the people the
+                                      tool sent a proposal to in the last 90 days who are not in BD yet
+
+main.py hands BD the sent-proposal people provider at startup; here the test hands it a fake through the
+same hook (sent_proposals.set_provider), so what BD does with the rows is all that is tested: grouping by
+person, the 90-day cut (BD makes it too, whatever the provider sends), the skip list, matching on email
+then phone, and the freshness word. tests/test_sent_proposal_people.py tests the real provider.
+
+The fixture seed (bd/ops/fixture_seed.py), Wed 2026-11-04, so the window opens on Thu 2026-08-06, Central.
+    21 Dana Whitlow, dana.whitlow@prairieridge.example.com, 913-555-0101 (BD)
+    27 Lena Ortiz, lena.ortiz@bluestem.example.com, 913-555-0107 (BD)
+    30 Hal Brecken, hal@kawvalley.example.com, 785-555-0110 (Maintenance)
+    32 Wes Calder, wes@osageplains.example.com, 913-555-0112 (archived here)
+    BD logins: avery.quill@ (salesperson) ... gale.ward@ (salesperson, sign-in turned off)
+Everything is made up: example.com addresses, 555-01xx phones.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import logging
+
+import pytest
+
+from bd import sent_proposals
+
+URL = "/api/bd/review/candidates"
+TODAY = dt.date(2026, 11, 4)
+WINDOW_OPENS = dt.date(2026, 8, 6)          # 90 days before the seed's Wednesday
+
+
+def row(email, sent_at="2026-10-20T15:00:00+00:00", **kw):
+    """One provider row: one (proposal, person)."""
+    out = {"project_id": kw.pop("project_id", "p-" + str(sent_at)[:10]), "project_name": "Warehouse 2 Sealer",
+           "scope_name": None, "pipeline": "direct", "bid": 42800.0, "sent_at": sent_at, "outcome": "Waiting",
+           "email": email, "name": None, "phone": None}
+    out.update(kw)
+    return out
+
+
+class FakeProvider:
+    """What main.py registers, faked: answers its rows and freshness word, records each call. It makes no
+    date cut of its own, so the cut BD makes is the one being tested."""
+
+    def __init__(self, rows=(), freshness="live", raises=None):
+        self.rows, self.freshness, self.raises, self.calls = list(rows), freshness, raises, []
+
+    def __call__(self, since=None, project_id=None):
+        self.calls.append({"since": since, "project_id": project_id})
+        if self.raises:
+            raise self.raises
+        return {"rows": [dict(r) for r in self.rows], "freshness": self.freshness}
+
+
+@pytest.fixture
+def provide(monkeypatch):
+    """provide(rows, freshness=...) registers a fake provider for this test (None registers nothing)."""
+    monkeypatch.setattr(sent_proposals, "_PROVIDER", None)
+
+    def _set(rows=(), **kw):
+        fake = FakeProvider(rows, **kw)
+        monkeypatch.setattr(sent_proposals, "_PROVIDER", fake)
+        return fake
+    return _set
+
+
+def ok(r):
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True, body
+    return body
+
+
+def people(body):
+    return [i["email"] for i in body["items"]]
+
+
+def listed(bd_as_user, who="salesperson"):
+    return ok(bd_as_user(who).get(URL))
+
+
+# ── one card per person ───────────────────────────────────────────────────────────────────────────
+def test_two_proposals_to_one_email_make_one_card_with_two_lines_newest_first(bd_seeded, bd_as_user, provide):
+    provide([
+        row("Mia.Thornton@Switchgrass.example.com", "2026-09-02T15:00:00+00:00", project_id="p-old",
+            project_name="Shop Floor", pipeline="gc", bid=18450.0, outcome="Lost", name="Mia Thornton"),
+        row("  mia.thornton@switchgrass.example.com ", "2026-10-16T14:30:00+00:00", project_id="p-new",
+            project_name="Warehouse 2 Sealer", scope_name="Office", outcome="Won", phone="816-555-0182"),
+    ])
+    body = listed(bd_as_user)
+    assert body["total"] == 1 and body["freshness"] == "live" and body["since"] == "2026-08-06"
+    [mia] = body["items"]
+    assert mia == {
+        "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "phone": "816-555-0182",
+        "company": None, "company_source": "none", "company_note": None,
+        "state": "to_review", "added_by": None, "decided_at": None, "contact": None,
+        "proposals": [
+            {"project_id": "p-new", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct",
+             "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won"},
+            {"project_id": "p-old", "project_name": "Shop Floor", "scope_name": None, "pipeline": "gc",
+             "bid": 18450.0, "sent_at": "2026-09-02T10:00:00-05:00", "outcome": "Lost"},
+        ],
+    }
+
+
+def test_people_come_newest_proposal_first(bd_seeded, bd_as_user, provide):
+    provide([row("ann@a.example.com", "2026-09-01T15:00:00+00:00"),
+             row("bo@b.example.com", "2026-10-30T15:00:00+00:00"),
+             row("ann@a.example.com", "2026-08-20T15:00:00+00:00", project_id="p-ann-2"),
+             row("cy@c.example.com", "2026-10-01T15:00:00+00:00")])
+    assert people(listed(bd_as_user)) == ["bo@b.example.com", "cy@c.example.com", "ann@a.example.com"]
+
+
+def test_the_name_and_phone_come_from_the_newest_line_that_has_them(bd_seeded, bd_as_user, provide):
+    provide([row("ann@a.example.com", "2026-10-30T15:00:00+00:00", project_id="p3"),
+             row("ann@a.example.com", "2026-10-01T15:00:00+00:00", project_id="p2", name="Ann Ruiz", phone="913-555-0170"),
+             row("ann@a.example.com", "2026-09-01T15:00:00+00:00", project_id="p1", name="Annie", phone="913-555-0171")])
+    [ann] = listed(bd_as_user)["items"]
+    assert (ann["name"], ann["phone"]) == ("Ann Ruiz", "913-555-0170")
+    assert [p["project_id"] for p in ann["proposals"]] == ["p3", "p2", "p1"]
+
+
+def test_a_row_with_no_usable_email_is_not_a_person(bd_seeded, bd_as_user, provide):
+    provide([row(None), row(""), row("   "), row("not-an-address"), row("ann@a.example.com")])
+    assert people(listed(bd_as_user)) == ["ann@a.example.com"]
+
+
+# ── the 90 days, in Central time ──────────────────────────────────────────────────────────────────
+def test_sent_91_days_ago_is_left_out_and_89_days_ago_is_in(bd_seeded, bd_as_user, provide):
+    fake = provide([
+        # Wed Aug 5, 10 PM CDT: 91 days before Wed Nov 4 in Central, though it is Aug 6 in UTC
+        row("ninety.one@a.example.com", "2026-08-06T03:00:00+00:00"),
+        # Thu Aug 6, 12:00 AM CDT: the window's first moment (90 days)
+        row("ninety@a.example.com", "2026-08-06T05:00:00+00:00"),
+        row("eighty.nine@a.example.com", "2026-08-07T15:00:00+00:00"),
+        row("no.date@a.example.com", None),
+        row("bad.date@a.example.com", "last Tuesday"),
+    ])
+    body = listed(bd_as_user)
+    assert people(body) == ["eighty.nine@a.example.com", "ninety@a.example.com"]
+    assert fake.calls == [{"since": WINDOW_OPENS, "project_id": None}], "BD asks the provider for 90 days"
+
+
+def test_since_moves_the_window_and_must_be_a_date(bd_seeded, bd_as_user, provide):
+    fake = provide([row("old@a.example.com", "2026-07-01T15:00:00+00:00"),
+                    row("new@a.example.com", "2026-10-01T15:00:00+00:00")])
+    body = ok(bd_as_user("salesperson").get(URL + "?since=2026-06-30"))
+    assert people(body) == ["new@a.example.com", "old@a.example.com"] and body["since"] == "2026-06-30"
+    assert fake.calls[-1]["since"] == dt.date(2026, 6, 30)
+    for bad in ("2026-13-01", "yesterday", "2026-6-30", " 2026-06-30"):
+        r = bd_as_user("salesperson").get(URL, params={"since": bad})
+        assert r.status_code == 400, (bad, r.text)
+        assert r.json()["fields"] == {"since": "Use a date (YYYY-MM-DD)."}
+
+
+# ── already in BD: email, then phone; any category, archived, merged ──────────────────────────────
+def test_a_person_whose_email_is_a_bd_contacts_is_not_listed(bd_seeded, bd_as_user, provide):
+    provide([row(" DANA.Whitlow@PrairieRidge.example.com "), row("ann@a.example.com")])
+    assert people(listed(bd_as_user)) == ["ann@a.example.com"]
+
+
+def test_a_person_with_no_email_match_but_a_phone_match_is_not_listed(bd_seeded, bd_as_user, provide):
+    provide([row("lena.personal@a.example.com", phone="(913) 555-0107"),      # Lena Ortiz's phone
+             row("ann@a.example.com", phone="913-555-0199")])
+    assert people(listed(bd_as_user)) == ["ann@a.example.com"]
+
+
+def test_a_phone_on_an_older_line_still_matches(bd_seeded, bd_as_user, provide):
+    provide([row("lena.personal@a.example.com", "2026-10-30T15:00:00+00:00", project_id="p2"),
+             row("lena.personal@a.example.com", "2026-09-01T15:00:00+00:00", project_id="p1", phone="+1 913 555 0107")])
+    assert people(listed(bd_as_user)) == []
+
+
+def test_a_maintenance_contact_and_an_archived_contact_still_count_as_in_bd(bd_seeded, bd_db, bd_as_user, provide):
+    bd_db.execute("update contacts set archived_at = bd_now() where id = 32")                      # Wes Calder
+    provide([row("hal@kawvalley.example.com"),                      # Hal Brecken, a Maintenance contact
+             row("wes@osageplains.example.com"),                    # archived
+             row("someone@a.example.com", phone="785-555-0111"),    # Nora's phone (Maintenance)
+             row("ann@a.example.com")])
+    assert people(listed(bd_as_user)) == ["ann@a.example.com"]
+
+
+def test_a_contact_at_a_merged_away_account_still_counts_as_in_bd(bd_seeded, bd_db, bd_as_user, provide):
+    co = bd_db.execute("insert into companies (name, normalized_name, merged_into, merged_at, merged_by)"
+                       " values ('Old Prairie Ridge', 'old prairie ridge', 10, bd_now(), 5) returning id").fetchone()["id"]
+    bd_db.execute("insert into contacts (company_id, name, email, phone) values (%s, 'Kit Moss', 'kit@oldpr.example.com',"
+                  " '913-555-0177')", (co,))
+    provide([row("kit@oldpr.example.com"), row("kit.other@a.example.com", phone="913.555.0177"),
+             row("ann@a.example.com")])
+    assert people(listed(bd_as_user)) == ["ann@a.example.com"]
+
+
+# ── the skip list (spec decision 7) ──────────────────────────────────────────────────────────────
+SKIPPED = [
+    "team@buildingconnected.com", "bids@isqft.com", "no-reply@constructconnect.com", "projects@planhub.com",
+    "invites@smartbidnet.com", "mail@procore.com", "Updates@APP.Procore.com",
+    "kyle@wetreadwell.com", "estimating@WeTreadwell.com",
+    "noreply@realco.example.com", "no-reply@realco.example.com", "donotreply@realco.example.com",
+    "do-not-reply@realco.example.com", "mailer-daemon@realco.example.com", "notifications@realco.example.com",
+    "notification@realco.example.com", "NoReply+bids@realco.example.com",
+    "avery.quill@example.com", "Gale.Ward@example.com",              # BD logins (Gale's sign-in is turned off)
+]
+
+
+@pytest.mark.parametrize("email", SKIPPED)
+def test_a_relay_no_reply_treadwell_or_login_address_is_left_out(bd_seeded, bd_as_user, provide, email):
+    provide([row(email), row("ann@a.example.com")])
+    assert people(listed(bd_as_user)) == ["ann@a.example.com"]
+
+
+@pytest.mark.parametrize("email", ["estimating@realco.example.com", "bids@realco.example.com",
+                                   "noreply.person@realco.example.com", "pat@buildingconnected.com.example.com",
+                                   "pat@notprocore.com"])
+def test_a_shared_mailbox_at_a_real_company_is_kept(bd_seeded, bd_as_user, provide, email):
+    provide([row(email)])
+    assert people(listed(bd_as_user)) == [email]
+
+
+def test_the_tools_sign_in_domain_is_left_out_too(bd_seeded, bd_as_user, provide, monkeypatch):
+    import supabase_client
+
+    monkeypatch.setattr(supabase_client, "ALLOWED_DOMAIN", "treadwell-staff.example.com")
+    provide([row("rj@treadwell-staff.example.com"), row("ann@a.example.com"),
+             row("pat@crew.treadwell-staff.example.com", "2026-09-01T15:00:00+00:00")])
+    # exactly the sign-in domain: the browser suites sign in on example.com and list x.example.com people
+    assert people(listed(bd_as_user)) == ["ann@a.example.com", "pat@crew.treadwell-staff.example.com"]
+
+
+# ── tabs ──────────────────────────────────────────────────────────────────────────────────────────
+def test_state_picks_a_tab_and_all_is_the_default(bd_seeded, bd_as_user, provide):
+    provide([row("ann@a.example.com")])
+    me = bd_as_user("salesperson")
+    assert people(ok(me.get(URL))) == ["ann@a.example.com"]
+    assert people(ok(me.get(URL + "?state=all"))) == ["ann@a.example.com"]
+    assert people(ok(me.get(URL + "?state=to_review"))) == ["ann@a.example.com"]
+    for decided in ("added", "not_a_bd_contact"):
+        body = ok(me.get(URL + "?state=" + decided))
+        assert body["items"] == [] and body["total"] == 0
+    r = me.get(URL + "?state=ignored")
+    assert r.status_code == 400
+    assert r.json()["fields"] == {"state": "Use to_review, added, not_a_bd_contact or all."}
+
+
+# ── every BD role reads it ────────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("role", ["salesperson", "assistant", "manager", "admin", "super_admin"])
+def test_every_bd_role_reads_the_list(bd_seeded, bd_as_user, provide, role):
+    provide([row("ann@a.example.com")])
+    assert people(listed(bd_as_user, role)) == ["ann@a.example.com"]
+
+
+def test_no_bd_login_is_refused_as_today(bd_seeded, bd_client, provide):
+    from _bd_conftest import bd_token_headers
+
+    fake = provide([row("ann@a.example.com")])
+    r = bd_client.get(URL, headers=bd_token_headers("stranger@example.com"))
+    assert r.status_code == 403 and r.json()["message"] == "You don't have a BD role. Ask a BD admin to add you."
+    assert fake.calls == [], "nobody's people are read for a stranger"
+
+
+# ── stale and offline ─────────────────────────────────────────────────────────────────────────────
+def test_a_stale_provider_still_lists_and_says_so(bd_seeded, bd_as_user, provide):
+    provide([row("ann@a.example.com")], freshness="stale")
+    body = listed(bd_as_user)
+    assert body["freshness"] == "stale" and people(body) == ["ann@a.example.com"]
+
+
+@pytest.mark.parametrize("how", ["offline", "raises", "nothing registered"])
+def test_an_offline_provider_lists_no_one_and_says_so(bd_seeded, bd_as_user, provide, how):
+    if how == "offline":
+        provide([], freshness="offline")
+    elif how == "raises":
+        provide([row("ann@a.example.com")], raises=RuntimeError("portal down for ann@a.example.com"))
+    body = listed(bd_as_user)
+    assert body["freshness"] == "offline" and body["items"] == [] and body["total"] == 0
+
+
+# ── nothing about a person reaches a log ──────────────────────────────────────────────────────────
+def test_a_list_logs_no_email_or_phone(bd_seeded, bd_as_user, provide, caplog):
+    emails = ["mia.thornton@switchgrass.example.com", "ann@a.example.com", "dana.whitlow@prairieridge.example.com",
+              "team@buildingconnected.com", "avery.quill@example.com"]
+    phones = ["816-555-0182", "913-555-0107", "8165550182", "+18165550182", "9135550107"]
+    caplog.set_level(logging.DEBUG)
+    provide([row(emails[0], phone=phones[0], name="Mia Thornton"), row(emails[1]), row(emails[2]),
+             row(emails[3]), row(emails[4]), row("lena.personal@a.example.com", phone=phones[1])])
+    listed(bd_as_user)
+    provide([row(emails[0], phone=phones[0])], freshness="stale")
+    listed(bd_as_user)
+    provide([row(emails[0], phone=phones[0])], raises=ValueError("bad row " + emails[0] + " " + phones[0]))
+    listed(bd_as_user)
+    text = "\n".join(r.getMessage() for r in caplog.records).lower()
+    assert caplog.records, "the list logs its counts"
+    for secret in emails + phones + ["mia thornton", "switchgrass"]:
+        assert secret.lower() not in text, secret

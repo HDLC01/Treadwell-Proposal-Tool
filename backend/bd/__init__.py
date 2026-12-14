@@ -44,8 +44,9 @@ THE API (#806), on the proposal tool's app, every route under /api/bd/:
              save, the manual weekly run, the telephony status, the unmatched calls), imports (the
              workbook import with its 10 MB cap and zip-bomb limits, and its history), recorder (the
              Call recorder's keys, a Call click's intent, and the recorder's own two routes, which
-             take a recorder key instead of a sign-in), pending (503 after the role check: Potential
-             BD Contacts, Analytics and the rest not built yet)
+             take a recorder key instead of a sign-in), potential_contacts (Potential BD Contacts'
+             list, #1024), pending (503 after the role check: Add to BD, Not a BD contact,
+             Analytics and the rest not built yet)
   events     the audit log, which is also a contact timeline's event rows
   contacts_service  what the contacts and companies routers share: the duplicate check, finding or
              making a company, a contact's field checks and size limits, making a contact
@@ -70,6 +71,9 @@ THE API (#806), on the proposal tool's app, every route under /api/bd/:
   sent_proposals  the people on the tool's sent proposals (#1023), for Potential BD Contacts: main.py
              registers its provider at startup (BD never imports main.py) and BD calls it in-process,
              no HTTP and no token; empty and "offline" when nothing is registered
+  potential_contacts  Potential BD Contacts (#1024): the provider's rows as one card per person (by
+             lower-cased email), inside the 90 days, without the skip list or anyone already in BD
+             (email, then phone); its route is routers/potential_contacts
 
 The pure rules have a JavaScript twin, frontend/bd/js/bd-core.js; tests/test_bd_core_js.py is
 the shared table both must answer.

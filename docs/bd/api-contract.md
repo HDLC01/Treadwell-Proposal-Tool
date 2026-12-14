@@ -668,31 +668,42 @@ The missed-call follow-up. Drafted, shown, edited, then sent by a person.
 date, never "today" for an older call: `BDCore.whenPhrase` gives "today", "yesterday", "on Monday"
 (within the past week) or "on Jun 25".
 
-### Candidate
+### PotentialContact
 
-A Direct-sales quote from the proposal tool (last 90 days) whose contact is not yet on the BD list.
-Shown on the monthly **Potential BD Contacts** review.
+One person on **Potential BD Contacts** (#1024, spec #1022; this replaced BD's per-project "Candidate"):
+someone the tool sent a proposal to, on the Direct or the GC pipeline, found by their email address.
+`email` is the key: trimmed and lower-cased. It is sent in a request body, never in a path or a query
+string.
 
 ```json
 {
-  "id": 92,
-  "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
-  "project_name": "Warehouse 2 Sealer",
-  "company": "Switchgrass Construction",
-  "contact_name": "Mia Thornton",
   "email": "mia.thornton@switchgrass.example.com",
+  "name": "Mia Thornton",
+  "company": null,
+  "company_source": "none",
+  "company_note": null,
   "phone": "816-555-0182",
-  "quote_total": 42800.0,
-  "quote_date": "2026-10-16",
-  "status": "new",
-  "possible_duplicate": { "contact_id": 15, "name": "Angela Ruiz", "company": "Switchgrass Construction" }
+  "state": "to_review",
+  "added_by": null,
+  "decided_at": null,
+  "contact": null,
+  "proposals": [
+    { "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" },
+    { "project_id": "0f1e2d3c-4b5a-4968-8776-655443322110", "project_name": "Shop Floor", "scope_name": null, "pipeline": "gc", "bid": 18450.0, "sent_at": "2026-09-02T10:00:00-05:00", "outcome": "Lost" }
+  ]
 }
 ```
 
-`status`: `new` | `added` | `ignored`. `possible_duplicate` is `null` or the closest existing contact
-(same normalized company, or same email). It is a hint; Add still works. It is kept on `ignored`
-candidates too: one whose match has the same name and company was ignored as "Already on the list",
-and the Not added view shows it that way (with a link to that contact) instead of offering to add them.
+- `name`, `phone`: from the newest proposal that has one (only a project's own contact has a phone;
+  a recipient who is not gets `null`, never a guess from the address).
+- `proposals`: every proposal sent to this person inside the window, newest first: the project, the
+  scope's name when the project has several scopes (else `null`), `pipeline` (`direct` | `gc`), the
+  Bid, `sent_at` (the latest send) and `outcome` (`Won` | `Lost` | `Waiting`, as the board reads it).
+- `state`: `to_review` | `added` | `not_a_bd_contact`. Until Add to BD and Not a BD contact are built
+  (#1027, #1028) every person is `to_review`, and `added_by` (a UserRef), `decided_at` and `contact`
+  (the BD contact Add made, `{ "id", "name" }`) are `null`.
+- `company`, `company_source` (`typed` | `intake` | `bd` | `email` | `none`) and `company_note` (the
+  "<Company> is already in BD" line) come with #1025; until then they are `null`, `"none"` and `null`.
 
 ### Analytics
 
@@ -2528,6 +2539,51 @@ Sets the suggestion aside. The contact's step stays as it was.
 { "ok": true, "recommendation": { "id": 74, "status": "dismissed", "decided_at": "2026-11-04T10:52:00-06:00", "decided_by": { "id": 1, "name": "Avery Quill" } } }
 ```
 
+### Potential BD Contacts (#1024)
+
+The people the tool sent a proposal to who are not in BD yet (spec #1022). Only the proposal tool can
+read its drafts and the portal's sent proposals, so it hands BD a provider at startup
+(`backend/bd/sent_proposals.py`) and BD calls it inside the request: no HTTP hop, no service token.
+
+#### `GET /api/bd/review/candidates` (any BD role)
+
+Query: `state` (`to_review` | `added` | `not_a_bd_contact` | `all`, default `all`: the page reads its
+three tabs in one load), `since` (a date, default 90 days ago, Central). Anything else in either is 400
+with `fields`. Response: `{ "ok": true, "items": [PotentialContact], "total": N, "freshness": "live",
+"since": "2026-08-06" }`, people newest proposal first.
+
+```json
+{
+  "ok": true,
+  "items": [
+    { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": null, "company_source": "none", "company_note": null, "phone": "816-555-0181", "state": "to_review", "added_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "direct", "bid": 18450.0, "sent_at": "2026-10-09T14:05:00-05:00", "outcome": "Waiting" }] }
+  ],
+  "total": 1,
+  "freshness": "live",
+  "since": "2026-08-06"
+}
+```
+
+Who is listed (`backend/bd/potential_contacts.py`):
+
+- everyone on a proposal sent since `since` (by its latest send, cut in Central time), Direct and GC,
+  Won, Lost or Waiting; one item per person, by lower-cased email. Test projects, trashed projects and
+  scopes still waiting for their combined email never reach BD (the provider leaves them out);
+- **not** a person already in BD: a BD contact with the same email, or failing that the same
+  `phone_e164` as any phone on their proposals, in any category, archived or not, at a merged-away
+  account too;
+- **not** a relay, no-reply or Treadwell address: the domains buildingconnected.com, isqft.com,
+  constructconnect.com, planhub.com, smartbidnet.com, procore.com (and their subdomains), Treadwell's own
+  (wetreadwell.com) and the tool's sign-in domain; the local parts noreply, no-reply, donotreply,
+  do-not-reply, mailer-daemon, notifications, notification (a `+tag` ignored); and the email of any BD
+  login. A shared mailbox at a real company (estimating@, bids@) is kept.
+
+`freshness` is the provider's word: `live`; `stale` (the portal could not be reached and the board's last
+list answered; the page says the list may be out of date); `offline` (nothing could be read: no items,
+and the page says "The proposal list can't be reached right now"). Search and the Direct / GC filter run
+in the browser over this one answer: no email, name or company ever goes in a query string. Nothing
+about a person is logged: a list logs its counts and the freshness word.
+
 ### Not built yet (503 after the role check)
 
 These routes come over from BD as placeholders (#802, Q1, Q32): each checks the caller's access
@@ -2605,24 +2661,10 @@ follow-up never counts toward pace and never closes a new or follow-up weekly ta
 is a `maintenance` task, which the email or text it logs closes (any logged follow-up does; see
 `POST /api/bd/contacts/{id}/interactions`).
 
-#### `GET /api/bd/review/candidates` (salesperson, assistant, manager; not built yet)
-
-Potential BD Contacts. Query: `status` (`new` (default) | `added` | `ignored` | `all`), `since` (a date,
-default 90 days ago, Central). Pulls fresh Direct quotes from the proposal tool and leaves out anyone
-already on the list by (normalized company, lower-case email). The page asks `?status=all` once and
-splits the answer into its three tabs.
-
-```json
-{
-  "ok": true,
-  "total": 1,
-  "items": [
-    { "id": 601, "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "company": "Brightwater Cider House", "contact_name": "Eli Marchetti", "email": "eli.marchetti@brightwater.example.com", "phone": "816-555-0181", "quote_total": 18450.0, "quote_date": "2026-10-09", "status": "new", "possible_duplicate": null }
-  ]
-}
-```
-
 #### `POST /api/bd/review/candidates/{id}/add` (salesperson, assistant; not built yet)
+
+BD's old per-project add, kept as the placeholder until Add to BD is built (#1027), which keys the
+person by email in the body instead of an id in the path and answers a PotentialContact.
 
 One-click add. Creates the company (if new) and the contact with `source: "proposal_tool"` and
 `last_quote_date` = the quote date. Optional overrides:
@@ -2636,6 +2678,8 @@ One-click add. Creates the company (if new) and the contact with `source: "propo
 ```
 
 #### `POST /api/bd/review/candidates/{id}/ignore` (salesperson, assistant; not built yet)
+
+Becomes Not a BD contact, keyed by email in the body, with a Move back beside it (#1028).
 
 ```json
 { "ok": true, "candidate": { "id": 602, "status": "ignored" } }

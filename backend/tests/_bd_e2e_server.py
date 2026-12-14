@@ -1,6 +1,6 @@
 """The live app for the BD browser suites (#806, Q28). Not a test file: tests/_bd_browser.py starts it.
 
-    python tests/_bd_e2e_server.py <port> <tool-roles.json>
+    python tests/_bd_e2e_server.py <port> <tool-roles.json> [<sent-proposals.json>]
 
 It runs the proposal tool's real app (main.app, BD switched on) under uvicorn on 127.0.0.1:<port>,
 against a BD test database the browser fixture made, migrated and filled with the fixture seed.
@@ -23,6 +23,11 @@ WHAT ELSE IS CUT OFF. backend/.env is never loaded (dotenv's loader is replaced 
 imported), the environment comes from tests/_bd_browser.py's short list, and every module's data
 store client raises: a tool route that needs the store fails here exactly as it would on a box
 without one. The caller's tool profile comes from the roles file ({email: role}, default "user").
+
+THE SENT-PROPOSAL PEOPLE (Potential BD Contacts, #1024) come from a fake provider, registered after the
+app's own at startup: it answers what the test wrote to the sent-proposals file ({"rows": [...],
+"freshness": word}; no file is no rows, "live"), read again on every call, so a test changes what the
+page lists without restarting the server. The real provider would ask the portal, which is cut off here.
 """
 from __future__ import annotations
 
@@ -99,9 +104,27 @@ def install_fakes(tool_roles: dict) -> object:
     return main.app
 
 
+def fake_sent_proposals(path: pathlib.Path):
+    """The provider main.py would register, faked: the file's rows and freshness word, whatever
+    `since` or `project_id` BD asks with (BD makes its own date cut)."""
+    def provide(since=None, project_id=None):
+        if not path.exists():
+            return {"rows": [], "freshness": "live"}
+        return json.loads(path.read_text(encoding="utf-8"))
+    return provide
+
+
+def install_sent_proposals(app, path: pathlib.Path) -> None:
+    """Register the fake provider at startup, after main.py's own registration."""
+    from bd import sent_proposals
+
+    app.router.add_event_handler("startup", lambda: sent_proposals.set_provider(fake_sent_proposals(path)))
+
+
 def main_(argv) -> int:
-    if len(argv) != 3:
-        print("usage: python tests/_bd_e2e_server.py <port> <tool-roles.json>", file=sys.stderr)
+    if len(argv) not in (3, 4):
+        print("usage: python tests/_bd_e2e_server.py <port> <tool-roles.json> [<sent-proposals.json>]",
+              file=sys.stderr)
         return 2
     why = refusal(os.environ.get("BD_DATABASE_URL", ""))
     if why:
@@ -112,6 +135,8 @@ def main_(argv) -> int:
     sys.path[:0] = [str(BACKEND), str(TESTS)]
     os.chdir(BACKEND)
     app = install_fakes({str(k).lower(): str(v) for k, v in roles.items()})
+    if len(argv) == 4:
+        install_sent_proposals(app, pathlib.Path(argv[3]))
 
     import uvicorn
 
