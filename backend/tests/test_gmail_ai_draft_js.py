@@ -43,14 +43,13 @@ def by_act(got, act):
 
 def test_ai_draft_email_sits_beside_write_email_and_can_be_pressed():
     got = slot(CONNECTED)
-    assert [b["text"] for b in got["buttons"]] == ["AI draft email", "Write email", "Gmail Connected",
-                                                    "Disconnect Gmail"]
+    assert [b["text"] for b in got["buttons"]] == ["AI draft email", "Write email", "Disconnect Gmail"]
     [ai] = by_act(got, "ai")
     assert ai["disabled"] is False
 
 
 @pytest.mark.parametrize("status,ctx,why", [
-    (NOT_YET, CTX, "Connect Gmail first."),
+    (NOT_YET, CTX, "Connect Gmail first."),  # said once, by the block's state line
     (CONNECTED, dict(CTX, down=DOWN), DOWN),
     (CONNECTED, dict(CTX, to=[]), "This Proposal has no contact with an email address."),
 ], ids=["not_connected", "portal_down", "no_contact"])
@@ -58,7 +57,8 @@ def test_ai_draft_email_is_off_for_the_same_reasons_as_write_email(status, ctx, 
     got = slot(status, ctx)
     [ai] = by_act(got, "ai")
     assert ai["disabled"] is True and ai["tip"] == why and ai["aria"] == "AI draft email, " + why
-    assert got["notes"].count(why) == 1, "the reason is said once, for both buttons"
+    said = 'Gmail is not connected. Connect it with the Gmail button at the top, beside the close button.' if why == "Connect Gmail first." else why
+    assert got["notes"].count(said) == 1, "the reason is said once, for both buttons"
 
 
 def test_the_unsent_drawer_has_no_ai_draft_email():

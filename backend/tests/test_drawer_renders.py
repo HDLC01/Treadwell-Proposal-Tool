@@ -1174,19 +1174,104 @@ def test_the_panel_spaces_itself_by_layout_rather_than_per_element_margins():
 
 
 # ── the Gmail button on the Follow-up tab (#956) ─────────────────────────────
+def drawer_head(html: str) -> str:
+    """The drawer's head: the title block, the Gmail button and the close X, before the tab strip."""
+    i = html.index('class="dhead"')
+    j = html.find('class="dtabs"', i)
+    k = html.find('class="dbody"', i)
+    ends = [x for x in (j, k) if x != -1]
+    return html[i:min(ends) if ends else len(html)]
+
+
 @needs_node
-def test_the_sent_follow_up_tab_draws_the_gmail_button_with_what_it_knows(out):
+def test_the_sent_follow_up_tab_draws_the_gmail_block_with_what_it_knows(out):
     """The REAL gmail-connect.js, connected: its slot sits in the Follow-up panel and nowhere else,
-    reads "Gmail Connected" in words and in its spoken name, and offers Disconnect Gmail."""
+    says the connection in a line, and offers Disconnect Gmail. Its Connect button moved to the head
+    (2026-12-14), so the panel has none."""
     assert "gmail" not in out["errors"], out["errors"].get("gmail")
     g = out["gmail"]
     fu = panel(g["sentHtml"], "followup")
     assert 'id="fu-gmail"' in fu and 'data-gmail-pid="%s"' % g["pid"] in fu
-    assert g["sentHtml"].count('id="fu-gmail"') == 1, "one Gmail button, on the Follow-up tab only"
+    assert g["sentHtml"].count('id="fu-gmail"') == 1, "one Gmail block, on the Follow-up tab only"
     words = text_of(fu)
-    assert "Gmail Connected" in words and "Disconnect Gmail" in words
-    assert 'aria-label="Gmail connected as kyle@wetreadwell.com"' in fu
+    assert "Connected as kyle@wetreadwell.com" in words and "Disconnect Gmail" in words
+    assert 'data-gmail-act="connect"' not in fu, "the Connect button is the head's, not the tab's"
     assert TOKEN not in g["sentHtml"], "the customer's portal key is never in the drawer"
+
+
+@needs_node
+@pytest.mark.parametrize("which", ["sentHtml", "notSentHtml", "unknownHtml"])
+def test_the_gmail_button_sits_in_the_head_just_left_of_the_close_x(out, which):
+    """Hanz, 2026-12-14: "can we have the connect button like on the left of this x button". On
+    every drawer (sent, unsent, portal not answering), in the head, so on every tab; one button,
+    immediately before .dclose, connected in green with the address in its spoken name."""
+    assert "gmail" not in out["errors"], out["errors"].get("gmail")
+    html = out["gmail"][which]
+    head = drawer_head(html)
+    assert html.count('id="gm-head"') == 1 and 'id="gm-head"' in head
+    [btn] = re.findall(r'<button[^>]*data-gmail-act="connect"[^>]*>', html)
+    assert btn in head
+    assert re.search(r'<span class="gm-head"[^>]*>\s*<button[^>]*data-gmail-act="connect"[^>]*>[\s\S]*?</button>'
+                     r'\s*</span>\s*<button class="dclose"', head), "the Gmail button sits just left of the X"
+    assert "gm-on" in re.search(r'class="([^"]*)"', btn).group(1).split()
+    assert 'aria-label="Gmail connected as kyle@wetreadwell.com"' in btn
+    assert "Gmail" in text_of(head) and "Connected" in text_of(head)
+
+
+@needs_node
+def test_the_gmail_heads_pid_is_the_drawers_project(out):
+    """Connect from the head comes back to THIS Project: the head's span names it."""
+    g = out["gmail"]
+    assert 'id="gm-head" data-gmail-pid="%s"' % g["pid"] in drawer_head(g["sentHtml"])
+    assert 'id="gm-head" data-gmail-pid="notsent"' in drawer_head(g["notSentHtml"])
+    assert 'id="gm-head" data-gmail-pid="unknown"' in drawer_head(g["unknownHtml"])
+
+
+@needs_node
+@pytest.mark.parametrize("which", ["sentHtml", "notSentHtml", "unknownHtml"])
+def test_every_drawers_head_has_the_gmail_line_under_its_title(out, which):
+    """Review, 2026-12-14: what a press on the head's button (or Google's return) came to must be seen
+    on every tab of every drawer, including an unsent Project's, which has no Follow-up Gmail block.
+    So the head draws the script's live region under the title, once, for this drawer's Project."""
+    html = out["gmail"][which]
+    head = drawer_head(html)
+    assert html.count('id="gm-head-note"') == 1
+    assert re.search(r'<div class="dh-t">[\s\S]*<p class="[^"]*\bgm-head-note\b[^"]*" id="gm-head-note" '
+                     r'role="status" data-gmail-pid="[^"]+">[\s\S]*?</p>\s*</div>', head)
+
+
+def _btn_classes(html, attr):
+    m = re.search(r'<button[^>]*' + attr + r'[^>]*>', html)
+    assert m, attr + " is not rendered"
+    return re.search(r'class="([^"]*)"', m.group(0)).group(1).split()
+
+
+@needs_node
+def test_the_follow_up_tabs_main_actions_are_primary_and_the_rest_outlined(out):
+    """Hanz, 2026-12-14: "can we make the buttons more visible". The one main action of each block is
+    the drawer's filled primary (.btn-p); the secondary ones are outlined (.btn-o), never the old
+    white box with a hairline border."""
+    fu = panel(out["gmail"]["sentHtml"], "followup")
+    for primary in ('id="fu-toggle"', 'id="fu-log"', 'data-gmail-act="ai"', 'data-gmail-act="write"'):
+        assert "btn-p" in _btn_classes(fu, primary), primary
+    for outlined in ('id="fu-add-contact-btn"', 'id="fu-reassign"', 'id="fu-delay"',
+                     'data-gmail-act="disconnect"'):
+        cls = _btn_classes(fu, outlined)
+        assert "btn-o" in cls and "btn-p" not in cls, outlined
+    # Every plain secondary in the panel is outlined: none is left as the bare white .btn-s box.
+    for tag in re.findall(r'<button[^>]*class="[^"]*\bbtn-s\b[^"]*"[^>]*>', fu):
+        cls = re.search(r'class="([^"]*)"', tag).group(1).split()
+        assert "btn-o" in cls or "btn-dang" in cls, tag
+
+
+def test_the_outlined_and_head_button_rules_use_the_apps_own_tokens():
+    """.btn-o is a darker border and ink from the page's tokens, never a new colour; the head's
+    button keeps the head on one line and shrinks to "Gmail" on a phone."""
+    rule = re.search(r"\.btn-o\s*\{([^}]*)\}", CSS)
+    assert rule and "var(--ink-v)" in rule.group(1) and "#" not in rule.group(1).replace("#fff", "")
+    assert CSS.index(".btn-o {") > CSS.index(".btn-s {"), ".btn-o must come after .btn-s to win"
+    assert re.search(r"\.gm-head \.btn\s*\{[^}]*white-space:nowrap", CSS)
+    assert re.search(r"@media \(max-width:560px\)\s*\{[^}]*\.gm-head \.gm-wide\s*\{\s*display:none", CSS)
 
 
 @needs_node
@@ -1277,14 +1362,15 @@ def test_the_unsent_drawer_has_no_gmail_button(out):
 
 @needs_node
 def test_a_sent_drawer_whose_portal_is_not_answering_still_has_the_gmail_button(out):
-    """The Gmail connection is the person's, not the portal's: back from Google onto a Project whose
-    portal is down, the Follow-up tab still has the button and a place for Google's result."""
+    """The Gmail connection is the person's, not the portal's: on a Project whose portal is down, the
+    Follow-up tab still has the Gmail block (Google's result is said in the head's line, on every
+    drawer: test_every_drawers_head_has_the_gmail_line_under_its_title)."""
     assert "gmail" not in out["errors"], out["errors"].get("gmail")
     html = out["gmail"]["unknownHtml"]
     fu = panel(html, "followup")
     assert 'id="fu-gmail"' in fu and 'data-gmail-pid="unknown"' in fu
     assert html.count('id="fu-gmail"') == 1
-    assert "Gmail Connected" in text_of(fu)
+    assert "Connected as kyle@wetreadwell.com" in text_of(fu)
 
 
 @needs_node
@@ -1296,9 +1382,10 @@ def test_without_the_gmail_script_the_sent_drawer_still_renders_and_draws_no_slo
 @needs_node
 def test_every_class_the_gmail_button_emits_has_a_rule(out):
     emitted = set()
-    for group in re.findall(r'class="([^"]*)"', panel(out["gmail"]["sentHtml"], "followup")):
+    sent = out["gmail"]["sentHtml"]
+    for group in re.findall(r'class="([^"]*)"', panel(sent, "followup") + drawer_head(sent)):
         emitted.update(c for c in group.split() if c)
-    assert {"gm-connect", "gm-on"} <= emitted
+    assert {"gm-connect", "gm-state", "gm-head", "gm-wide", "gm-on", "btn-o", "btn-p", "dh-acts"} <= emitted
     missing = sorted(emitted - _defined_classes())
     assert not missing, "the Gmail button uses classes nothing styles: %s" % missing
 
