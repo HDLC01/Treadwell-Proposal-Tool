@@ -41,6 +41,9 @@ The defaults (#805, #806):
                                       and names its next step. Runs only with BD_ENABLED on too
   BD_CALL_SUMMARY_MODEL       sonnet  the Claude CLI's --model for the call summary (haiku if the
                                       subscription's allowance gets tight)
+  BD_FIND_EMAIL_MODEL         sonnet  the Claude CLI's --model for Find email (#997): the web-only
+                                      Claude call that searches the web for a contact's missing
+                                      email or phone
   BD_RECORDINGS_DIR           /app/data/bd_recordings
                                       where Record a Call's audio is kept (#884): a folder on the
                                       tool's data volume, outside the repo, one file per recorded
@@ -114,6 +117,8 @@ def reload() -> None:
     # ── the call summary (#848) ──
     g["BD_CALL_SUMMARY_ENABLED"] = _bool("BD_CALL_SUMMARY_ENABLED", True)
     g["BD_CALL_SUMMARY_MODEL"] = _str("BD_CALL_SUMMARY_MODEL") or "sonnet"
+    # ── Find email (#997, spec #947) ──
+    g["BD_FIND_EMAIL_MODEL"] = _str("BD_FIND_EMAIL_MODEL") or "sonnet"
     # ── Record a Call's audio (#884) ──
     g["BD_RECORDINGS_DIR"] = _str("BD_RECORDINGS_DIR") or "/app/data/bd_recordings"
     # ── Gmail follow-up drafts (bd/gmail.py, bd/gmail_drafts.py) ──
@@ -137,6 +142,7 @@ BD_WEEKLY_ENABLED: bool
 BD_WEEKLY_HOUR: int
 BD_CALL_SUMMARY_ENABLED: bool
 BD_CALL_SUMMARY_MODEL: str
+BD_FIND_EMAIL_MODEL: str
 BD_RECORDINGS_DIR: str
 BD_GMAIL_CLIENT_ID: str
 BD_GMAIL_CLIENT_SECRET: str
