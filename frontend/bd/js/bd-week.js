@@ -36,7 +36,9 @@
  * tries and any promised call or next step. Calling someone opens the call sheet on THAT person (it
  * logs on them; logging with anyone there closes the row). "Not the right person" is per person (its
  * contact_id goes to the row's task); Done, Not this week and Reopen act on the whole row (any task id
- * of a row does). Next up is the first open row, drawn as a card, with the others there under it.
+ * of a row does). Done is one click on every open BD row and on Next up (beside Call), and still in
+ * More as "Done, nothing to log". Next up is the first open row, drawn as a card, with the others
+ * there under it.
  * "N of 10 done", the dots and the bar count the live Friday batch's rows (section "ten"), every
  * one of them, maintenance rows included.
  *
@@ -799,6 +801,18 @@
 
   function companyName(r) { return (r && r.company && r.company.name) || ""; }
 
+  /** The one-click Done on an open row and on Next up (Hanz, 2026-12-14: "a manual Done button ... quick
+   *  access on the weekly list"): an email or text leaves the row open, and this closes it with nothing
+   *  logged, as More's "Done, nothing to log" does (doDone; Undo through reopen). Never on a pinned
+   *  maintenance row: logging a call, meeting, email or text clears that one (the server says 409).
+   *  Where its word would not fit (a row beside the tray, a phone) it is a check icon named for the
+   *  company: a row's word shows from a 720px main column up (bd.css .wk-done-word), Next up's off a phone. */
+  function doneBtnHTML(r, onRow) {
+    return '<button type="button" class="btn ' + (onRow ? "wk-row-done" : "wk-next-done") + '" data-act="done" aria-label="' +
+      esc("Done, nothing to log for " + companyName(r)) + '" title="Mark this row done for this week. Nothing is logged.">' +
+      icon("check", 18) + '<span class="' + (onRow ? "wk-done-word" : "hide-phone") + '">Done</span></button>';
+  }
+
   /** One person on a company row (opened, or under Next up): name (to their contact page), title
    *  and phone, their own last live talk and tries, any promised call or next step, and Call. */
   function personHTML(r, p, tasks) {
@@ -869,10 +883,12 @@
     // No phone number: More stays on a phone too, where it takes the call column (bd.css
     // .wk-row-nophone), or a phone user could not take the row off, mark it done or flag the person.
     var noPhone = !o.preview && S.canAct && !BD.telHref(c);
+    var quickDone = !o.preview && S.canAct && !maint && isOpen(r);   // the one-click Done (doneBtnHTML)
     if (o.preview) {
       acts = '<span class="wk-row-meta">' + esc(phoneOf(c)) + "</span>";
     } else if (S.canAct) {
-      acts = '<span class="wk-row-call">' + callBtnHTML(c) + "</span>" +
+      acts = (quickDone ? doneBtnHTML(r, true) : "") +
+        '<span class="wk-row-call">' + callBtnHTML(c) + "</span>" +
         moreBtnHTML("More for " + companyName(r), (noPhone ? "" : "hide-phone ") + "wk-row-more");
     } else {
       acts = '<span class="wk-row-meta"><span>' + esc(phoneOf(c)) + "</span>" +
@@ -894,7 +910,7 @@
     // a button for who may star it, else a plain star, else a same-width gap so the names line up.
     var star = (o.preview ? BD.starHTML(!!r.starred, false, companyName(r)) : starOf(r)) ||
       '<span class="wk-star-gap" aria-hidden="true"></span>';
-    return '<li class="list-row wk-row wk-co' + (isGreen(r) ? " wk-maint" : "") + (opened ? " is-open" : "") + (two ? " wk-row-two" : "") + (noPhone ? " wk-row-nophone" : "") +
+    return '<li class="list-row wk-row wk-co' + (isGreen(r) ? " wk-maint" : "") + (opened ? " is-open" : "") + (two ? " wk-row-two" : "") + (noPhone ? " wk-row-nophone" : "") + (quickDone ? " wk-has-done" : "") +
       (S.canAct && !o.preview ? "" : " is-readonly") + '"' + hook + ">" +
       '<div class="wk-co-head"><span class="wk-who">' + star + toggle + "</span>" +
       '<span class="wk-reason">' + reasonHTML(reason) + "</span>" +
@@ -918,7 +934,8 @@
           ? '<a class="btn btn-primary wk-call" href="' + esc(href) + '" data-act="call">' + icon("phone", 18) + esc("Call " + phoneOf(c)) + "</a>"
           : '<button type="button" class="btn" disabled>No phone number</button>') +
         // A pinned maintenance follow-up cannot be taken off by hand: no "Not this week".
-        (maint ? "" : '<button type="button" class="btn hide-phone" data-act="snooze">' + icon("clock", 18) + "Not this week</button>") +
+        (maint ? "" : '<button type="button" class="btn hide-phone" data-act="snooze">' + icon("clock", 18) + "Not this week</button>" +
+          doneBtnHTML(r, false)) +
         moreBtnHTML("More for " + c.name, "wk-next-more") + "</div>" +
         (maint ? '<p class="wk-next-stays">Stays on your list until you log a call, meeting, email or text.</p>' : "") +
         (S.canPick && r.score != null && !maint ? '<p class="wk-score wk-next-score">' + esc("Priority " + r.score) + "</p>" : "");

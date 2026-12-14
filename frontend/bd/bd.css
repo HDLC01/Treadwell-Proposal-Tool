@@ -850,9 +850,12 @@
 .bd-app .wk-list .wk-row.wk-co { display: block; min-height: 0; padding: 0; }
 .bd-app .wk-co-head {
   display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "who call" "pill call" "reason call";
+  grid-template-areas: "who call" "pill done" "reason done";
   align-items: start; gap: 4px 12px; min-height: 64px; padding: 12px 16px;
 }
+/* A row nobody here can act on (a manager's view, next week's preview) has no Done, no Call and no More. */
+.bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "who call" "pill call" "reason call"; }
 .bd-app .wk-co-toggle { flex: 1 1 auto; display: flex; align-items: flex-start; gap: 12px; min-width: 0; min-height: var(--bd-hit);
   padding: 0; border: 0; background: none; color: var(--bd-ink); font: inherit; text-align: left; cursor: pointer; }
 .bd-app .wk-co-toggle.is-static { cursor: default; }
@@ -915,6 +918,17 @@
 .bd-app .wk-pill .pill + .pill { margin-left: 4px; }
 .bd-app .wk-row-call { grid-area: call; align-self: center; }
 .bd-app .wk-row-more { grid-area: more; align-self: center; }
+/* The one-click Done (2026-12-14), beside Call on every open BD row (bd-week.js doneBtnHTML): a 44px check
+   icon named for the company, with its word once the main column is 720 wide (below that, beside the tray
+   or on a phone, the word would push the company's name onto two lines). Its column keeps its width on a
+   pinned maintenance row too (which has no Done), so the rows of every list keep their columns lined up;
+   beside the tray it has no column and ends the reason's line instead (.wk-has-done, below), and on a
+   phone it sits under Call, by the pill and the reason, so the company keeps the row's width. */
+.bd-app .wk-row-done { grid-area: done; align-self: center; justify-self: end; width: var(--bd-hit); min-width: var(--bd-hit); padding: 0; }
+.bd-app .wk-row-done .wk-done-word { display: none; }
+@media (max-width: 767px) {
+  .bd-app .wk-next-done { width: var(--bd-hit); min-width: var(--bd-hit); padding: 0; }
+}
 .bd-app .wk-row-meta { grid-area: call; align-self: center; display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
   font-size: 13px; color: var(--bd-ink-2); white-space: nowrap; }
 .bd-app .wk-score { font-size: 12px; color: var(--bd-ink-2); }
@@ -922,8 +936,8 @@
 .bd-app .wk-next-score { margin-top: 10px; }
 .bd-app .wk-nophone { font-size: 13px; color: var(--bd-ink-2); }
 @media (min-width: 768px) {
-  .bd-app .wk-co-head { grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas: "who call more" "pill call more" "reason call more"; }
+  .bd-app .wk-co-head { grid-template-columns: minmax(0, 1fr) 44px auto auto;
+    grid-template-areas: "who done call more" "pill done call more" "reason done call more"; }
 }
 /* A row with no phone number on a phone: its More button takes the call column ("No phone" has no
    button to sit beside), so the row can still be taken off, marked done or flagged. */
@@ -947,6 +961,10 @@
   .bd-app .wk-reason { align-self: start; }
   .bd-app .wk-pill .pill { margin: 0; }
   .bd-app .wk-pill:empty + .wk-reason { grid-row: 1 / span 2; align-self: center; }
+  /* The row's Done (2026-12-14) ends the reason's line here, left of Call: a column of its own would push
+     the company's name onto two lines. */
+  .bd-app .wk-row-done { grid-area: reason; align-self: center; }
+  .bd-app .wk-has-done .wk-reason { padding-right: 52px; }
   /* Two pills ("Maintenance . due" and a status pill) side by side need a wider right half. */
   .bd-app .wk-row-two > .wk-co-head { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px 44px; }
   .bd-app .wk-row-two.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(104px, auto); }
@@ -956,8 +974,8 @@
 }
 @container wk-main (min-width: 720px) {
   .bd-app .wk-co-head {
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 140px 44px 44px;
-    grid-template-areas: "who reason pill call more";
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 140px minmax(88px, auto) 44px 44px;
+    grid-template-areas: "who reason pill done call more";
     align-items: center; gap: 0 12px; min-height: 64px; padding: 10px 16px;
   }
   .bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 140px minmax(104px, auto);
@@ -966,6 +984,8 @@
   .bd-app .wk-pill .pill { margin: 0; }
   .bd-app .wk-co-toggle { align-items: center; }
   .bd-app .wk-who { align-items: center; }
+  .bd-app .wk-row-done { width: auto; padding: 0 14px; }
+  .bd-app .wk-row-done .wk-done-word { display: inline; }
   .bd-app .wk-who > .bd-star, .bd-app .wk-who > .wk-star-gap { margin-top: 0; }
 }
 /* A wide main column (1000 and up: a big screen once the page fills it, #837): the company and the
@@ -973,7 +993,7 @@
    nothing floats in the middle at 1920 or 2560. */
 @container wk-main (min-width: 1000px) {
   .bd-app .wk-next { grid-template-columns: minmax(0, 620px) minmax(230px, 1fr); }
-  .bd-app .wk-co-head { grid-template-columns: minmax(0, 460px) minmax(0, 1fr) 180px 44px 44px; }
+  .bd-app .wk-co-head { grid-template-columns: minmax(0, 460px) minmax(0, 1fr) 180px minmax(88px, auto) 44px 44px; }
   .bd-app .wk-co.is-readonly > .wk-co-head { grid-template-columns: minmax(0, 460px) minmax(0, 1fr) 180px minmax(104px, auto); }
   .bd-app .wk-person { grid-template-columns: 32px 32px minmax(0, 380px) minmax(0, 1fr) auto; }
   .bd-app .wk-person.has-del { grid-template-columns: 32px 32px minmax(0, 380px) minmax(0, 1fr) auto 36px; }
@@ -1632,6 +1652,8 @@
 /* Record a Call (#884): the header's button, its microphone in the one red; Play under a recorded call
    and its player. */
 .bd-app .cd-record { padding: 0 14px; }
+/* The header's one-click Done (2026-12-14), while the company's row is open on this week's list. */
+.bd-app .cd-done-btn { padding: 0 14px; }
 .bd-app .cd-record .tw-ico { color: var(--bd-red); }
 .bd-app .cd-record:disabled .tw-ico { color: inherit; }
 .bd-app .cd-tl-links .cd-tl-play { display: inline-flex; align-items: center; gap: 4px; }

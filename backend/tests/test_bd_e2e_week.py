@@ -497,6 +497,121 @@ def test_done_then_undo(page_as, expect):
     assert [t["status"] for t in w["tasks"] if t["id"] == DANA] == ["open"]
 
 
+# ── the one-click Done on a row (Hanz, 2026-12-14: "a manual Done button ... quick access on the weekly
+# list and on the individual contact") ────────────────────────────────────────────────────────────
+# RJ logs an email or a text, the row stays open by design, and he clears it with Done: one click on the
+# row itself, the same as More > "Done, nothing to log" (POST /tasks/{id}/done, Undo through /reopen).
+QUICK_DONE = '.wk-co-head [data-act="done"]'
+QUICK_DONE_TITLE = "Mark this row done for this week. Nothing is logged."
+PRAIRIE_NAME = "Prairie Ridge Builders LLC"
+
+
+def test_a_row_has_a_one_click_done_beside_call_that_acts_as_the_menus(page_as, expect):
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    row = node(pg, DANA)
+    btn = row.locator(QUICK_DONE)
+    expect(btn).to_be_visible()
+    expect(btn).to_have_attribute("aria-label", "Done, nothing to log for " + PRAIRIE_NAME)
+    expect(btn).to_have_attribute("title", QUICK_DONE_TITLE)
+    expect(btn).to_contain_text("Done")
+    assert btn.evaluate("b => b.tagName") == "BUTTON" and btn.get_attribute("type") == "button"
+    acts, _ = open_more(pg, row)
+    assert "done" in acts, "the More menu keeps Done, nothing to log: %r" % acts
+    logged = len(history(pg, DANA_C))
+    btn.focus()
+    pg.keyboard.press("Enter")                                   # a keyboard presses it too
+    done = pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)
+    expect(done).to_be_visible()
+    expect(toasts(pg)).to_contain_text("Done. Nothing logged.")
+    expect(pg.locator("#week-count")).to_have_text("2 of 3 done")
+    assert focus_is_on_the_page(pg), "focus fell to <body> after the row's Done"
+    assert [r["status"] for r in week_json(pg)["rows"] if r["id"] == DANA] == ["done"]
+    assert len(history(pg, DANA_C)) == logged, "nothing is logged"
+    done.locator('[data-act="reopen"]').click()
+    expect(pg.locator('#wk-rest [data-task="%d"][data-status="open"]' % DANA)).to_be_visible()
+    expect(pg.locator("#week-count")).to_have_text("1 of 3 done")
+    expect(node(pg, DANA).locator(QUICK_DONE)).to_be_visible()
+
+
+def test_next_up_has_the_one_click_done_too(page_as, expect):
+    """Hal's follow-up logged, Dana is Next up: her card has Done beside Not this week."""
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    log_by_api(pg, HAL_C, "email")
+    reload_week(pg)
+    btn = pg.locator('#wk-next [data-task="%d"] .wk-next-acts [data-act="done"]' % DANA)
+    expect(btn).to_be_visible()
+    expect(btn).to_have_attribute("aria-label", "Done, nothing to log for " + PRAIRIE_NAME)
+    btn.click()
+    expect(toasts(pg)).to_contain_text("Done. Nothing logged.")
+    expect(pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)).to_have_count(1)
+    expect(pg.locator("#week-count")).to_have_text("All 3 done")
+
+
+def test_a_pinned_maintenance_row_has_no_one_click_done(env, page_as, expect):
+    """Nora (due, never followed up) pinned at a company of her own: a "Due now" row. Neither it nor
+    Hal's pinned Next up has a Done; logging a call, meeting, email or text clears them."""
+    nora_elsewhere(env)
+    pin_on_its_own_list(env, NORA_C)
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    nora_row = pg.locator('#wk-due [data-task]').filter(has=pg.locator('[data-person="%d"]' % NORA_C))
+    expect(nora_row).to_have_count(1)
+    assert nora_row.locator('[data-act="done"]').count() == 0, "a pinned Due now row has no Done"
+    assert pg.locator('#wk-next [data-act="done"]').count() == 0, "Hal's pinned Next up has no Done"
+    expect(node(pg, DANA).locator(QUICK_DONE)).to_be_visible()
+
+
+@pytest.mark.parametrize("email", [DEVON, EMERY], ids=["manager", "admin"])
+def test_only_who_may_act_on_the_row_sees_the_one_click_done(page_as, expect, email):
+    """The manager reads Avery's week and has no Done; the BD admin acts on it and has one."""
+    _, pg = page_as("/bd/?owner=1", email)
+    wait_week(pg)
+    btn = node(pg, DANA).locator(QUICK_DONE)
+    if email == DEVON:
+        assert pg.locator('#main [data-act="done"]').count() == 0, "a read-only viewer has no Done"
+    else:
+        expect(btn).to_be_visible()
+        btn.click()
+        expect(pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)).to_have_count(1)
+
+
+@pytest.mark.parametrize("viewport", [PHONE, {"width": 375, "height": 812}, {"width": 320, "height": 700}],
+                         ids=["390", "375", "320"])
+def test_on_a_phone_the_one_click_done_shows_as_an_icon_and_the_row_fits(env, page_as, expect, viewport):
+    """Not hidden on a phone (the row's More is): a 44px check icon, named for the company, inside the
+    row; nothing scrolls sideways, even with a long company name; one tap closes the row."""
+    add_sue(env, long_name=True)
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    settled(pg)
+    row = node(pg, DANA)
+    btn = row.locator(QUICK_DONE)
+    expect(btn).to_be_visible()
+    expect(btn).to_have_attribute("aria-label", "Done, nothing to log for " + LONG_NAME)
+    assert btn.inner_text().strip() == "", "icon only on a phone"
+    b = btn.bounding_box()
+    assert b["width"] >= 44 - 0.5 and b["height"] >= 44 - 0.5, b
+    card = pg.locator("#wk-rest .card").bounding_box()
+    assert b["x"] + b["width"] <= card["x"] + card["width"] + 0.5, (b, card)
+    def apart(p, q):
+        return (p["x"] + p["width"] <= q["x"] + 0.5 or q["x"] + q["width"] <= p["x"] + 0.5 or
+                p["y"] + p["height"] <= q["y"] + 0.5 or q["y"] + q["height"] <= p["y"] + 0.5)
+    call = row.locator('.wk-co-head [data-act="call"]').bounding_box()
+    assert apart(b, call), ("Done and Call overlap", b, call)
+    for sel in (".wk-co-name", ".wk-co-first", ".wk-pill .pill", ".wk-reason"):
+        for x in row.locator(".wk-co-head " + sel).all():
+            if x.is_visible():
+                assert apart(b, x.bounding_box()), ("Done covers " + sel, b)
+    assert sideways(pg) <= 1, "scrolls sideways at %d" % viewport["width"]
+    btn.click()
+    expect(toasts(pg)).to_contain_text("Done. Nothing logged.")
+    pg.wait_for_selector('[data-task="%d"][data-status="done"]' % DANA, state="attached", timeout=10000)
+    pg.wait_for_timeout(300)
+    assert focus_is_on_the_page(pg), "focus fell to <body> at %d" % viewport["width"]
+
+
 def test_not_this_week_takes_one_off_and_the_list_never_refills(page_as, expect):
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
