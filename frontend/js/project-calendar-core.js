@@ -1519,10 +1519,10 @@
   // used, and every heading in the sources names one. The words are GLOSSARY.md's, and true to
   // backend/plan_vs_actual.py, raken_actuals.py and pva_budget.py: "so far" stops at yesterday,
   // Actual hours at Raken's last read, Workdays are Monday to Friday, a day booked on two bars counts
-  // once, Raken is read at 8 AM Central (the Daily refresh) and on Refresh now. A figure the server
+  // once, Raken is read at 7:30 AM Central (the Daily refresh) and on Refresh now. A figure the server
   // works out is "worked out by Project Analytics", never "by Treadwell" (read as a person, by hand).
   // "{hours}" is the server's Hours a day ("8 hours a day"), filled in by headingHelp().
-  var RAKEN_READ = "read each morning at 8 AM Central and whenever someone presses Refresh now";
+  var RAKEN_READ = "read each morning at 7:30 AM Central and whenever someone presses Refresh now";
   var PRESS_COUNT = "Press it to show only those jobs.";
   var COUNTED = "Counted by Project Analytics from each job's Status, once Raken has been read.";
   // Actual hours stop at Raken's last read, so the plan takes over the day after it: the Workdays

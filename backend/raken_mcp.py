@@ -418,7 +418,7 @@ def finish_sign_in(code: str, state: str, admin_email: str) -> None:
             raise raken.RakenError(raken.CODE_REFUSED_MESSAGE, 400) from None
         refresh = body.get("refresh_token")
         if not refresh:
-            # Without a refresh token the 8:00 AM run could not read Raken tomorrow.
+            # Without a refresh token the 7:30 AM run could not read Raken tomorrow.
             log.warning("raken mcp: the sign-in answered without a refresh token")
             raise raken.RakenError(raken.CODE_REFUSED_MESSAGE, 400)
         # A new sign-in may be another Raken account: the last one's name never carries over.

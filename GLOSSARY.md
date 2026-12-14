@@ -178,7 +178,7 @@ The row above the Plan vs Actual list: how many jobs are On plan, Behind, Over b
 _Avoid_: Dashboard, KPI bar, scorecard
 
 **Daily refresh**:
-The "Refresh now" step run by the tool itself once a day at 8:00 AM Central: it reads the Treadwell Projects calendar and Raken. A run that fails keeps the last good numbers on screen with their "as of" time.
+The "Refresh now" step run by the tool itself once a day at 7:30 AM Central: it reads the Treadwell Projects calendar and Raken. A run that fails keeps the last good numbers on screen with their "as of" time.
 _Avoid_: Sync, cron job, nightly import
 
 **Snapshot**:
