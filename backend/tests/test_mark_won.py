@@ -244,8 +244,8 @@ def test_the_two_shapers_agree_about_the_field_name():
     which read path served the request."""
     slow = drafts._summary({"id": "x", "data": {"won": {"at": "2026-08-19"}}})
     assert "won_at" in slow
-    fast = _block_py("_build_summaries")
-    assert "won_at:data->won->>at" in fast, "the projection names something else"
+    fast = _block_py("_projected_summary")          # the one reading of _build_summaries' projection
+    assert "won_at:data->won->>at" in drafts._SUMMARY_COLS, "the projection names something else"
     assert '"won_at": r.get("won_at") or None' in fast
 
 

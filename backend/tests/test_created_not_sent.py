@@ -341,12 +341,16 @@ def test_the_summary_reports_whether_generate_has_run():
     """has_files is selected as one scalar out of generate_result, not the object: that blob
     carries three download URLs and a totals map, and this list is read 300 rows at a time on
     every Projects page load."""
-    cols = _block_py("_build_summaries", module="drafts")
+    import re
+
+    import drafts
+    cols = drafts._SUMMARY_COLS                  # the projection _build_summaries selects
+    body = _block_py("_projected_summary", module="drafts")     # and its one reading
     assert "has_files:data->generate_result->>work_type" in cols, (
         "the cheap existence probe is gone; check it was not replaced by selecting the blob")
-    assert "data->generate_result\"" not in cols and "data->>generate_result" not in cols, (
+    assert not re.search(r"data->>?generate_result(,|$)", cols), (
         "the whole generate_result object is being selected into the list payload")
-    assert '"has_files": bool(' in cols, "has_files is not coerced to a boolean"
+    assert '"has_files": bool(' in body, "has_files is not coerced to a boolean"
     assert "contact_email:data->>contact_email" in cols
 
 

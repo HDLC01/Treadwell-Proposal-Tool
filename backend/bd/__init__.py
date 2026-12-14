@@ -67,6 +67,9 @@ THE API (#806), on the proposal tool's app, every route under /api/bd/:
   find_email_worker  its thread, started from main.py's startup hooks (which hand it the web-only
              Claude runner) with BD_ENABLED and BD_FIND_EMAIL_ENABLED on, never under pytest; a
              failed search is never retried on its own
+  sent_proposals  the people on the tool's sent proposals (#1023), for Potential BD Contacts: main.py
+             registers its provider at startup (BD never imports main.py) and BD calls it in-process,
+             no HTTP and no token; empty and "offline" when nothing is registered
 
 The pure rules have a JavaScript twin, frontend/bd/js/bd-core.js; tests/test_bd_core_js.py is
 the shared table both must answer.
