@@ -1,9 +1,11 @@
 /* The Gmail button (#956, spec #955), on both boards: Direct Projects (/portal.html) and GC Projects
  * (/gc-projects.html, the same page). Since 2026-12-14 (Hanz: "can we have the connect button like on
  * the left of this x button") the button sits in the drawer's HEAD, immediately left of the close X,
- * on every tab of every Project the drawer opens (headHtml). The Follow-up tab keeps the Gmail BLOCK
- * (slotHtml): a line saying the state, the draft buttons and "Disconnect Gmail", which stays out of
- * the head so it is never hit by accident. One module, one state: paint() repaints both.
+ * on every tab of every Project the drawer opens (headHtml). Since 2026-12-15 (Hanz: "Disconnect gmail
+ * should be near the x") "Disconnect Gmail" sits there too, between that button and the X, outlined
+ * (.btn-o) and only while connected; a confirm still guards it. The Follow-up tab keeps the Gmail
+ * BLOCK (slotHtml): a line saying the state and the draft buttons. One module, one state: paint()
+ * repaints both.
  *
  * ONE CONNECTION PER PERSON. The Gmail connection is the person's own, found by their sign-in email
  * and shared with the BD CRM: a BD salesperson who connected there shows as connected here, and
@@ -14,18 +16,23 @@
  *
  * THE BUTTON CARRIES THE STATE, the way the Raken button on Project Analytics does (raken-connect.js),
  * in words and in its spoken name, never colour alone:
- *   connected       "Gmail Connected" after a check (green, .gm-on), the address in its spoken name;
- *                   "Disconnect Gmail" on the Follow-up tab
+ *   connected       "Gmail Connected" after a check (green, .gm-on), the address in its spoken name,
+ *                   then "Disconnect Gmail" (outlined, .btn-o, icons.js's log-out before the words)
  *   never / ended   "Connect Gmail" (outlined, .btn-o)
  *   Google dropped  "Reconnect Gmail" (red, .gm-off, icons.js's warning before the words)
  *   not set up      no button; "Gmail drafts are not set up on this server yet." on the Follow-up tab
  * On a phone the head button reads "Gmail" (the .gm-wide words hide), its spoken name and tooltip the
- * whole state, and its icon (check, warning) the cue that is not colour. Disconnect asks to confirm.
+ * whole state, and its icon (check, warning) the cue that is not colour; Disconnect reads "Disconnect"
+ * after its icon. Disconnect asks to confirm.
  *
  * THE HEAD'S LINE (headNoteHtml, #gm-head-note, a role="status" live region under the Project's name)
- * says what a press on the head's button, or Google's return, came to: on every tab of every drawer,
- * sent or not, because the Follow-up block is only on a sent drawer's Follow-up tab. After a refused
- * press the focus goes back to the head's button, which the repaint replaced.
+ * says what a press on the head's buttons (Connect, Disconnect), or Google's return, came to: on every
+ * tab of every drawer, sent or not, because the Follow-up block is only on a sent drawer's Follow-up
+ * tab. After a press from the head the focus goes back to the pressed button, which the repaint
+ * replaced, or to the head's first button when the pressed one is gone. THE LINE NEVER CONTRADICTS THE BUTTON: a line that says Gmail is or is not connected
+ * (Google's result, "Gmail is disconnected.") goes the moment the status says otherwise, so a refused
+ * reconnect ("you said no at Google") by someone still connected never sits beside "Gmail Connected"
+ * (Hanz's screenshot, 2026-12-15).
  *
  * CONNECT goes to Google's consent page (only that page is ever followed) and asks to come back to
  * the same board with the same Project open on its Follow-up tab: /portal.html?open=<id>&sec=followup.
@@ -236,7 +243,7 @@
   function create(env) {
     let status = null;          // the last status that answered, or null
     let unchecked = false;      // the status was asked for and could not be read
-    let notice = null;          // {text, tone, pid, head}: the line under the buttons, or under the head's title
+    let notice = null;          // {text, tone, pid, head, claims}: the line under the buttons, or under the head's title
     let busy = false;
     const contexts = new Map();  // pid -> {project, to, down} (a Map: a pid can never name a property): what the drawer last said about it
     let compose = null;         // the open pop-up: {pid, box, saving, saved, ai}
@@ -249,11 +256,23 @@
     // `head`: the line is about the head's Connect button (a refused press, Google's result), so it
     // shows in the head, under the Project's name, on every tab of every drawer. The Follow-up block
     // is only on a sent drawer's Follow-up tab, so a line there would be unseen on the Chat tab or on
-    // an unsent Project. Everything else (Disconnect, the draft buttons) is said in the block.
-    const say = (text, tone, pid, head) => {
-      notice = text ? { text: text, tone: tone || "warn", pid: pid ? String(pid) : null, head: !!head } : null;
+    // an unsent Project. Disconnect is the head's too (2026-12-15); the draft buttons say theirs in the
+    // block. `claims`: true or false when the words say Gmail is or is not connected, so settle() can
+    // let them go once the status says otherwise.
+    const say = (text, tone, pid, head, claims) => {
+      notice = text ? { text: text, tone: tone || "warn", pid: pid ? String(pid) : null, head: !!head,
+                        claims: typeof claims === "boolean" ? claims : null } : null;
     };
-    const shows = (pid) => !!notice && (!notice.pid || pid == null || notice.pid === String(pid));
+    /** Let go of a line that says the opposite of what the status now says: it would contradict the
+     *  head's button ("Gmail was not connected" beside "Gmail Connected"). */
+    const settle = () => {
+      if (notice && notice.claims !== null && status && status.available !== false &&
+          !!status.connected !== notice.claims) notice = null;
+    };
+    const shows = (pid) => {
+      settle();
+      return !!notice && (!notice.pid || pid == null || notice.pid === String(pid));
+    };
     const messageOf = (body, fallback) =>
       (body && typeof body.message === "string" && body.message) || fallback;
 
@@ -298,10 +317,7 @@
         // No Connect button here: it is the head's, beside the close X (2026-12-14).
         const line = stateLine(status, unchecked);
         if (line) html += '<p class="note gm-msg gm-state">' + esc(line) + "</p>";
-        if (v.disconnect) {
-          html += '<div class="fu-line"><button type="button" class="btn btn-s btn-o" data-gmail-act="disconnect"' +
-            (busy ? " disabled" : "") + ">Disconnect Gmail</button></div>";
-        }
+        // No Disconnect button here either: it is the head's, beside the close X (2026-12-15).
       }
       if (shows(pid) && !notice.head) {
         html += '<p class="note gm-msg gm-' + (notice.tone === "ok" ? "ok" : "warn") + '" role="status">' +
@@ -310,14 +326,25 @@
       return html;
     }
 
-    /** The head's button for the Project `pid`, or "" when there is none (not set up). */
+    /** The head's buttons for the Project `pid`, or "" when there is none (not set up): the Gmail
+     *  button, then, while connected, "Disconnect Gmail", so Disconnect is the one beside the X.
+     *  Outlined (.btn-o), a secondary action, never the red fill; on a phone it reads "Disconnect"
+     *  after icons.js's log-out icon, its spoken name and tooltip the whole action. */
     function headInner(pid) {
       const v = view(status, unchecked);
       if (v === null) return "";
       const cls = "btn " + (v.look ? "gm-" + v.look : "btn-s btn-o");
-      return '<button type="button" class="' + cls + '" data-gmail-act="connect" aria-label="' + esc(v.aria) + '"' +
+      let html = '<button type="button" class="' + cls + '" data-gmail-act="connect" aria-label="' + esc(v.aria) + '"' +
         (v.tip ? ' title="' + esc(v.tip) + '"' : "") + (v.disabled || busy ? " disabled" : "") + ">" +
         (v.icon ? stateIcon(v.icon) : "") + headWords(v.text) + "</button>";
+      if (v.disconnect) {
+        const who = typeof status.email === "string" ? status.email : "";
+        html += '<button type="button" class="btn btn-s btn-o" data-gmail-act="disconnect" aria-label="' +
+          esc("Disconnect Gmail" + (who ? ", " + who : "")) + '" title="' +
+          esc("Disconnect Gmail" + (who ? " (" + who + ")" : "")) + '"' + (busy ? " disabled" : "") + ">" +
+          stateIcon("log-out") + 'Disconnect<span class="gm-wide"> Gmail</span></button>';
+      }
+      return html;
     }
 
     /** The Gmail button for the drawer's head, immediately left of the close X, on every tab of the
@@ -387,10 +414,14 @@
       return !!(head && at && (at === head || (head.contains && head.contains(at))));
     }
 
-    /** Give the focus back to the head's button: a repaint replaced the one that had it. */
-    function refocusHead() {
+    /** Give the focus back to the head's button: a repaint replaced the one that had it. `act` names
+     *  the button that was pressed (data-gmail-act): it takes the focus while it is still drawn, so a
+     *  failed Disconnect leaves the focus on Disconnect, never on "Gmail Connected", where a second
+     *  Enter would run Connect and leave for Google. Otherwise the head's first button takes it. */
+    function refocusHead(act) {
       const doc = env.document, head = doc && doc.getElementById ? doc.getElementById(HEAD_ID) : null;
-      const b = head && head.querySelector ? head.querySelector("button") : null;
+      const find = (sel) => (head && head.querySelector ? head.querySelector(sel) : null);
+      const b = (act && find('[data-gmail-act="' + act + '"]')) || find("button");
       if (b && b.focus) b.focus();
     }
 
@@ -439,25 +470,30 @@
       if (hadFocus) refocusHead();
     }
 
-    /** Disconnect Gmail, once the person confirms, pressed on the Project `pid`'s tab. */
+    /** Disconnect Gmail, once the person confirms, pressed in the Project `pid`'s head. What it came
+     *  to is said in the head's line. The focus goes back to Disconnect when it failed (still
+     *  connected, so Disconnect is still drawn), else to the head's one button, "Connect Gmail". */
     async function disconnect(pid) {
       if (busy || !env.confirm || !env.confirm(CONFIRM_DISCONNECT)) return;
+      const hadFocus = headFocused();
       busy = true;
+      if (notice && notice.head) notice = null;      // an old head line: this press says its own
       paint();
       try {
         const r = await env.fetch(env.base() + DISCONNECT, { method: "POST", headers: headers() });
         const body = await r.json().catch(() => null);
         if (r.ok && body && body.gmail) {
           status = body.gmail;
-          say("Gmail is disconnected.", "ok", pid);
+          say("Gmail is disconnected.", "ok", pid, true, false);
         } else {
-          say(messageOf(body, "Couldn't disconnect Gmail."), "warn", pid);
+          say(messageOf(body, "Couldn't disconnect Gmail."), "warn", pid, true);
         }
       } catch (e) {
-        say("Couldn't reach the server.", "warn", pid);
+        say("Couldn't reach the server.", "warn", pid, true);
       }
       busy = false;
       paint();
+      if (hadFocus) refocusHead("disconnect");
     }
 
     // ── Write email: the pop-up ──────────────────────────────────────────────────────────────────
@@ -665,7 +701,11 @@
       } catch (e) { /* an old browser keeps the address; the words still show */ }
       let back = null;
       try { back = new URLSearchParams(String(env.location.search || "")).get("open"); } catch (e) { back = null; }
-      if (result) say(RESULTS[result], result === "connected" ? "ok" : "warn", back, true);
+      // What the result says about the connection: "connected" says it is on; every refusal says
+      // this connect did not happen ("off" says nothing: the button is gone). settle() lets the line
+      // go when the status says otherwise, e.g. a refused reconnect by someone still connected.
+      const claims = result === "connected" ? true : result === "off" ? null : false;
+      if (result) say(RESULTS[result], result === "connected" ? "ok" : "warn", back, true, claims);
     }
 
     return { slotHtml, headHtml, headNoteHtml, paint, refresh, connect, disconnect, onClick, onKey, takeResult,
