@@ -15,8 +15,11 @@
 //   * workdays (Monday to Friday; a weekend never counts) and workdays left from a Central today;
 //   * whether a Deadline has passed, is today, or is still ahead;
 //   * the text filter, and the Work type a bar's colour stands for;
-//   * which of the two tabs (Plan vs Actual, Schedule) the address opens, and the wording and
-//     search of the Plan vs Actual rows, which the SERVER builds (GET /api/project-analytics).
+//   * which of the three tabs (Plan vs Actual, Schedule, Foremen) the address opens, and the
+//     wording and search of the Plan vs Actual rows, which the SERVER builds (GET
+//     /api/project-analytics);
+//   * the Foremen tab's period, sums, order and left-out counts over the server's Foremen
+//     figures (#952).
 //
 // DATES. Every day here is a "YYYY-MM-DD" string on the America/Chicago calendar, and the
 // arithmetic is calendar-core.js's (TWCal): parse as UTC midnight, step in whole UTC days, so no
@@ -312,15 +315,18 @@
     return K.addDays(range.from, Math.floor(K.diffDays(range.from, range.to) / 2));
   }
 
-  // ── the two tabs ─────────────────────────────────────────────────────
-  // Plan vs Actual is the default; the address "#schedule" opens the Schedule (the calendar).
+  // ── the three tabs ───────────────────────────────────────────────────
+  // Plan vs Actual is the default; the address "#schedule" opens the Schedule (the calendar), and
+  // "#foremen" the Foremen tab (#952). Any other address opens Plan vs Actual.
   var TABS = [
     { id: "pva", label: "Plan vs Actual" },
     { id: "schedule", label: "Schedule" },
+    { id: "foremen", label: "Foremen" },
   ];
 
   function tabFromHash(hash) {
-    return String(hash || "").replace(/^#/, "").toLowerCase() === "schedule" ? "schedule" : "pva";
+    var id = String(hash || "").replace(/^#/, "").toLowerCase();
+    return id !== "pva" && TABS.some(function (t) { return t.id === id; }) ? id : "pva";
   }
 
   // ── Plan vs Actual rows (the server builds them; these only word and filter them) ──
@@ -572,6 +578,10 @@
     return pairBar(p.planned_hours, r.actual_hours);
   }
 
+  /** The one wording for a budget still being read from Dropbox (#903, #954): the list's row, the
+   *  job's detail and the Excel download (plan_vs_actual_xlsx.budget_note) all say it. */
+  var BUDGET_READING = "Reading budget from Dropbox\u2026";
+
   /** A row's own budget (#877), or {} when it has none. */
   function budgetOf(p) {
     return p && p.budget && typeof p.budget === "object" ? p.budget : {};
@@ -586,10 +596,47 @@
     if (b.state === EST.suggested) return "Estimate to confirm";
     if (b.state === EST.none) {
       // Dropbox is still being read for the job (#903): never "No estimate found" meanwhile.
-      if (b.looking) return "Looking in Dropbox\u2026";
+      if (b.looking) return BUDGET_READING;
       return b.reason === EST_REASON.no_man_hours ? "Estimate has no man-hours" : "No estimate found";
     }
     return "Budget not read";
+  }
+
+  /** Whether a job's budget is still being read from Dropbox (#903): after a restart the server
+   *  answers at once with no estimate found and `looking`, while it reads Dropbox in the
+   *  background (#954). */
+  function budgetReading(p) {
+    var b = budgetOf(p);
+    return b.state === EST.none && b.looking === true;
+  }
+
+  /** The words the list writes where a job's budget bar would be while its budget is still being
+   *  read (#954), never "No Budget"; "" for any other job. */
+  function budgetReadingText(p) {
+    return budgetReading(p) ? BUDGET_READING : "";
+  }
+
+  /** True while any job's budget is still being read from Dropbox (#954): the page asks the
+   *  server again (the same GET a page load makes, never Raken), less often each time, until none
+   *  is or it has asked READING_POLL_MS.length times. */
+  function budgetsReading(data) {
+    return readingKeys(data) !== "";
+  }
+
+  /** The jobs whose budget is still being read from Dropbox (#954), as one string ("" for none):
+   *  when it changes, a job started or finished being read, and the page's asking starts over. */
+  function readingKeys(data) {
+    var rows = data && Array.isArray(data.projects) ? data.projects : [];
+    return rows.filter(function (p) { return !!p && typeof p === "object" && budgetReading(p); })
+      .map(function (p) { return String(p.key || ""); }).sort().join("\n");
+  }
+
+  /** The linked jobs whose budget is still being read (#954): the Budget tile's jobs. */
+  function linkedReading(data) {
+    var rows = data && Array.isArray(data.projects) ? data.projects : [];
+    return rows.filter(function (p) {
+      return !!p && typeof p === "object" && rakenOf(p).state === RAKEN.linked && budgetReading(p);
+    }).length;
   }
 
   /** The Budget pair: Projected total hours against the Budget, with Over/under and the
@@ -723,7 +770,7 @@
     }
     if (b.state === EST.none) {
       if (b.looking) {
-        return { from: "Still reading Dropbox for this job's estimate.",
+        return { from: "Reading budget from Dropbox.",
           tells: "No Budget until it is read." };
       }
       return { from: b.reason === EST_REASON.no_man_hours ? "Estimate has no man-hours."
@@ -937,15 +984,33 @@
   }
 
   /** The line under the count tiles: why they are not known, or why they add up to fewer jobs
-   *  than the list holds (a job whose budget could not be read is in no count). "" otherwise. */
+   *  than the list holds (a job whose budget could not be read, or is still being read from
+   *  Dropbox (#954), is in no count). "" otherwise. */
   function countsNote(data) {
     var s = summaryOf(data);
     if (!s) return "";
     if (!countsKnown(s)) return "Raken has not been read, so the counts are not known.";
     var n = jobCount(s.unflagged);
     if (!n) return "";
-    return n === 1 ? "1 job is in no count: its budget could not be read."
-      : jobsText(n) + " are in no count: their budgets could not be read.";
+    // Of the jobs in no count, those whose budget is still being read: the server flags none of
+    // them, so they are the ones carrying none of the four counts' flags.
+    var rows = data && Array.isArray(data.projects) ? data.projects : [];
+    var reading = Math.min(n, rows.filter(function (p) {
+      if (!p || typeof p !== "object" || !budgetReading(p)) return false;
+      var flags = Array.isArray(p.statuses) ? p.statuses : [];
+      return !flags.some(function (f) { return SUMMARY_COUNTS.indexOf(f) >= 0; });
+    }).length);
+    var rest = n - reading;
+    if (!reading) {
+      return n === 1 ? "1 job is in no count: its budget could not be read."
+        : jobsText(n) + " are in no count: their budgets could not be read.";
+    }
+    if (!rest) {
+      return n === 1 ? "1 job is in no count: its budget is still being read from Dropbox."
+        : jobsText(n) + " are in no count: their budgets are still being read from Dropbox.";
+    }
+    return jobsText(n) + " are in no count: " + reading + (reading === 1 ? " budget is" : " budgets are")
+      + " still being read from Dropbox and " + rest + " could not be read.";
   }
 
   /** The status filter after a count is pressed: that count, or none when it was already the one
@@ -1235,10 +1300,15 @@
     var out = { budgeted: numLabel(b.budgeted_hours), projected: numLabel(b.projected_total_hours),
       over_under: overUnderLabel(b.over_under),
       over: typeof b.over_under === "number" && b.over_under < 0, note: "" };
+    // Linked jobs whose budget is still being read from Dropbox (#954): never "No linked job has
+    // a Budget." meanwhile.
+    var reading = s.raken_read === false ? 0 : linkedReading(data);
+    var readingWords = reading + " still being read from Dropbox…";
     if (s.raken_read === false) out.note = "Raken has not been read.";
+    else if (!jobs && reading) out.note = "Still reading the budgets from Dropbox…";
     else if (!jobs) out.note = "No linked job has a Budget.";
     else out.note = jobs + " of " + jobsText(linked, "linked") + (jobs === 1 ? " has" : " have")
-      + " a Budget";
+      + " a Budget" + (reading ? ". " + readingWords : "");
     return out;
   }
 
@@ -1793,6 +1863,36 @@
     bar_crew_size: {
       from: "From the Treadwell Projects calendar: the crew number in the bar's title.",
       tells: "How many people this bar puts on site each Workday." },
+
+    // The Foremen tab (#952): finished jobs that came in under budget, by Foreman.
+    fm_foreman: {
+      from: "From the Treadwell Projects calendar: the Foreman named on the job's bars. A job two"
+        + " Foremen shared counts wholly for the one with the most Budgeted workdays on it.",
+      tells: "Each Foreman's row adds up their jobs in the period; their jobs are listed under it." },
+    fm_deadline: {
+      from: "From the Treadwell Projects calendar: the last day of the job's last bar.",
+      tells: "When the job was finished. A job belongs to the period its Deadline falls in." },
+    fm_budget: {
+      from: "From each job's estimate, in the tool or in Dropbox, found or confirmed by an admin.",
+      tells: "The labor hours the job was allowed in all. A Foreman's row adds up their jobs'." },
+    fm_actual: {
+      from: "From Raken time cards on the Raken project with the job's Job number, " + RAKEN_READ
+        + ".",
+      tells: "The labor hours really recorded on the job. Below the Budget means it came in under"
+        + " budget." },
+    fm_under: {
+      from: "Worked out by Project Analytics: the Budget minus the Actual hours.",
+      tells: "How many labor hours the job came in under budget. A Foreman's row adds up their"
+        + " jobs'." },
+    fm_percent: {
+      from: "Worked out by Project Analytics: Hours under divided by the Budget.",
+      tells: "For a Foreman, all their Hours under divided by all their Budget, never an average"
+        + " of their jobs' percents. Foremen are sorted by it." },
+    fm_left_out: {
+      from: "Counted by Project Analytics from this year's finished jobs with a Deadline in the"
+        + " period.",
+      tells: "The jobs that could not be measured, by why. Jobs on or over budget are not counted"
+        + " here." },
   };
 
   /** The label of heading `key`: {from, tells}, with "{hours}" worded as the server's Hours a day
@@ -2026,6 +2126,215 @@
     });
   }
 
+  // ── the Foremen tab (#952, spec #946) ─────────────────────────────────
+  // The SERVER (backend/pva_foremen.py) sends `foremen`: every finished job of this Central year
+  // whose Actual hours came in below its Budget, credited to one Foreman ("jobs"), and every job
+  // left out with its Deadline and reason ("left_out"). The page only keeps the jobs whose Deadline
+  // falls in the period picked, adds up each Foreman's jobs, works out % under and sorts. Picking a
+  // period never asks the server again. The words are GLOSSARY.md's: Foreman, Deadline, Budget,
+  // Actual hours, Hours under, % under.
+  var FOREMEN_PERIODS = [
+    { id: "month", label: "This month" },
+    { id: "quarter", label: "This quarter" },
+    { id: "year", label: "This year" },
+  ];
+  var FOREMEN_PERIOD = "year";               // the dropdown opens on This year
+  // Why a job is left out: pva_foremen.py's REASONS, in its order, each on its own line.
+  var FOREMEN_REASONS = [
+    { id: "punch", label: "Has a Punch" },
+    { id: "not_linked", label: "Not linked to Raken" },
+    { id: "no_budget", label: "No found or confirmed Budget" },
+    { id: "budget_being_read", label: "Budget still being read" },
+    { id: "hours_not_read", label: "Actual hours not read yet" },
+    { id: "no_foreman", label: "No Foreman named" },
+  ];
+  // The Foremen read's Raken state when it was read (raken_actuals.STATE_CONNECTED), and the
+  // server's sentence when the figures could not be worked out at all (pva_foremen.ERR_BUILD).
+  var FOREMEN_READ = "connected";
+  var FOREMEN_NOT_BUILT = "The Foremen figures could not be worked out just now.";
+
+  function foremenPeriodOf(id) {
+    for (var i = 0; i < FOREMEN_PERIODS.length; i++) {
+      if (FOREMEN_PERIODS[i].id === id) return FOREMEN_PERIODS[i];
+    }
+    return foremenPeriodOf(FOREMEN_PERIOD);
+  }
+
+  /** The first and last day of the period `id` holding `today` ("YYYY-MM-DD", Central): the
+   *  calendar month, the calendar quarter (January to March, April to June, July to September,
+   *  October to December) or the year. An unknown period is the year. */
+  function foremenSpan(id, today) {
+    var y = Number(today.slice(0, 4));
+    var m = Number(today.slice(5, 7));
+    var p = foremenPeriodOf(id).id;
+    var first = p === "month" ? m : p === "quarter" ? m - ((m - 1) % 3) : 1;
+    var last = p === "month" ? m : p === "quarter" ? first + 2 : 12;
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    var end = new Date(Date.UTC(y, last, 0)).getUTCDate();
+    return { from: y + "-" + pad(first) + "-01", to: y + "-" + pad(last) + "-" + pad(end) };
+  }
+
+  /** The server's Central today (`today` in the response), else Central today from the clock. */
+  function foremenToday(data) {
+    return data && validDay(data.today) ? data.today : centralToday();
+  }
+
+  function foremenBlock(data) {
+    var f = data && data.foremen;
+    return f && typeof f === "object" ? f : null;
+  }
+
+  function hoursOf(n) {
+    return typeof n === "number" && isFinite(n) ? n : 0;
+  }
+
+  /** What the Foremen tab shows for the period `id`:
+   *    foremen         each Foreman with a job in the period, sorted by % under, then Hours under,
+   *                    then name: {name, jobs ("2 jobs"), budget, actual, under, percent, rows},
+   *                    each figure worded with its unit; % under is the Foreman's total Hours
+   *                    under over their total Budget, never an average of their jobs' percents;
+   *                    rows are their jobs by % under: {key, number, name, deadline, budget,
+   *                    actual, under, percent};
+   *    left_out        the jobs left out in the period, one line per reason that has any, in the
+   *                    server's order: {reason, label, count ("1 job")};
+   *    empty           the plain line for a period with no job under budget ("" when it has one);
+   *    left_out_empty  the same for no job left out. */
+  function foremenView(data, id) {
+    var per = foremenPeriodOf(id);
+    var words = per.label.toLowerCase();
+    var span = foremenSpan(per.id, foremenToday(data));
+    var f = foremenBlock(data) || {};
+    var inSpan = function (x) {
+      return !!x && typeof x === "object" && validDay(x.deadline)
+        && x.deadline >= span.from && x.deadline <= span.to;
+    };
+    var pct = function (under, budget) { return budget > 0 ? under * 100 / budget : 0; };
+    var byKey = {};
+    var order = [];
+    (Array.isArray(f.jobs) ? f.jobs : []).filter(inSpan).forEach(function (j) {
+      var name = String(j.foreman || "").replace(/\s+/g, " ").trim();
+      var k = name.toLowerCase();
+      if (!byKey[k]) { byKey[k] = { name: name, budget: 0, actual: 0, under: 0, jobs: [] }; order.push(k); }
+      var g = byKey[k];
+      g.budget += hoursOf(j.budget_hours);
+      g.actual += hoursOf(j.actual_hours);
+      g.under += hoursOf(j.hours_under);
+      g.jobs.push(j);
+    });
+    var near = function (a, b) { return Math.abs(a - b) < 1e-9; };
+    var groups = order.map(function (k) {
+      var g = byKey[k];
+      g.pct = pct(g.under, g.budget);
+      return g;
+    });
+    groups.sort(function (a, b) {
+      if (!near(a.pct, b.pct)) return b.pct - a.pct;
+      if (!near(a.under, b.under)) return b.under - a.under;
+      var an = a.name.toLowerCase(), bn = b.name.toLowerCase();
+      return an < bn ? -1 : an > bn ? 1 : 0;
+    });
+    var foremen = groups.map(function (g) {
+      var rows = g.jobs.map(function (j) {
+        return { j: j, pct: pct(hoursOf(j.hours_under), hoursOf(j.budget_hours)) };
+      });
+      rows.sort(function (a, b) {
+        if (!near(a.pct, b.pct)) return b.pct - a.pct;
+        if (!near(hoursOf(a.j.hours_under), hoursOf(b.j.hours_under))) {
+          return hoursOf(b.j.hours_under) - hoursOf(a.j.hours_under);
+        }
+        return String(a.j.deadline) < String(b.j.deadline) ? -1
+          : String(a.j.deadline) > String(b.j.deadline) ? 1 : 0;
+      });
+      return {
+        name: g.name, jobs: jobsText(g.jobs.length), budget: wholeHours(g.budget),
+        actual: wholeHours(g.actual), under: wholeHours(g.under), percent: pctText(g.pct),
+        rows: rows.map(function (r) {
+          var j = r.j;
+          return { key: String(j.key || ""), number: j.job_number ? String(j.job_number) : "",
+            name: String(j.name || ""), deadline: dayLong(j.deadline),
+            budget: wholeHours(hoursOf(j.budget_hours)), actual: wholeHours(hoursOf(j.actual_hours)),
+            under: wholeHours(hoursOf(j.hours_under)), percent: pctText(r.pct) };
+        }),
+      };
+    });
+    var counts = {};
+    (Array.isArray(f.left_out) ? f.left_out : []).filter(inSpan).forEach(function (x) {
+      counts[x.reason] = (counts[x.reason] || 0) + 1;
+    });
+    var left = FOREMEN_REASONS.filter(function (r) { return counts[r.id]; }).map(function (r) {
+      return { reason: r.id, label: r.label, count: jobsText(counts[r.id]) };
+    });
+    return {
+      period: per.id, foremen: foremen, left_out: left,
+      empty: foremen.length ? "" : "No finished job came in under budget " + words + ".",
+      left_out_empty: left.length ? "" : "No job was left out " + words + ".",
+    };
+  }
+
+  /** The calendar's own words over the Foremen figures, as Plan vs Actual words them: the last
+   *  copy of the calendar when the read was a saved copy, then the calendar's error and notice. */
+  function foremenCalendarNotice(data) {
+    var out = [];
+    if (data && data.stale) {
+      var at = centralStamp(data.fetched_at);
+      out.push(at ? "Showing the last copy from " + at + " (Central)."
+        : "Showing the last copy of the calendar.");
+    }
+    if (data && typeof data.error === "string" && data.error) out.push(data.error);
+    if (data && typeof data.notice === "string" && data.notice) out.push(data.notice);
+    return out;
+  }
+
+  /** Whether the Foremen figures can show, else the plain message in their place:
+   *  {show, title, text, notice}. They show once Raken has been read; `notice` carries the
+   *  calendar's words (foremenCalendarNotice) and the server's Raken sentence when a later read
+   *  failed and the last good one is shown. A calendar that could not be read, leaving no job and
+   *  no job left out, says so: an empty tab must never read as "nobody came in under budget". */
+  function foremenState(data) {
+    var f = foremenBlock(data);
+    var none = !f || ((!Array.isArray(f.jobs) || !f.jobs.length)
+      && (!Array.isArray(f.left_out) || !f.left_out.length));
+    if (none && data && typeof data.error === "string" && data.error) {
+      return { show: false, title: "Couldn't read the Treadwell Projects calendar",
+        text: data.error, notice: "" };
+    }
+    if (!f) {
+      return { show: false, title: "The Foremen figures are not available",
+        text: "They show here once the server sends them.", notice: "" };
+    }
+    var r = f.raken && typeof f.raken === "object" ? f.raken : {};
+    var message = typeof r.message === "string" ? r.message : "";
+    if (message === FOREMEN_NOT_BUILT) {
+      return { show: false, title: "Couldn't work out the Foremen figures",
+        text: "It will try again in a few minutes.", notice: "" };
+    }
+    if (r.state === FOREMEN_READ) {
+      var notice = foremenCalendarNotice(data);
+      if (message) notice.push(message);
+      return { show: true, title: "", text: "", notice: notice.join(" ") };
+    }
+    if (r.state === RAKEN.not_refreshed) {
+      return { show: false, title: "Raken has not been read yet",
+        text: "The Foremen figures show once Raken is read: each morning at 7:30 AM Central, or"
+          + " when someone presses Refresh now on Plan vs Actual.", notice: "" };
+    }
+    if (r.state === RAKEN.not_connected) {
+      return { show: false, title: "Raken is not connected yet", text: message, notice: "" };
+    }
+    return { show: false, title: "Raken can't be read just now", text: message, notice: "" };
+  }
+
+  /** The Foremen figures' "Raken as of" line, worded as Plan vs Actual's (asOfText), from the
+   *  time of the oldest Raken read they use. Before Raken's first read it is blank: the tab has no
+   *  Refresh now, and its state box already says where to press it. */
+  function foremenAsOf(data) {
+    var f = foremenBlock(data);
+    var r = f && f.raken && typeof f.raken === "object" ? f.raken : {};
+    var refreshing = rakenRefreshing(data);
+    if (r.state === RAKEN.not_refreshed && !centralStamp(r.as_of) && !refreshing) return "";
+    return asOfText({ raken: Object.assign({}, r, { refreshing: refreshing }) });
+  }
+
   return {
     BIZ_TZ: BIZ_TZ, MODES: MODES, GOOGLE_COLORS: GOOGLE_COLORS,
     WORK_TYPE_UNKNOWN_LABEL: WORK_TYPE_UNKNOWN_LABEL,
@@ -2057,7 +2366,8 @@
     decLabel: decLabel, rakenCells: rakenCells, BUDGET: BUDGET, overUnderLabel: overUnderLabel,
     pairBar: pairBar, hoursBar: hoursBar, budgetCells: budgetCells, budgetBar: budgetBar,
     additionalCell: additionalCell,
-    budgetSource: budgetSource,
+    budgetSource: budgetSource, budgetReadingText: budgetReadingText,
+    budgetsReading: budgetsReading, readingKeys: readingKeys,
     EST: EST, EST_HOW: EST_HOW, EST_REASON: EST_REASON, budgetNote: budgetNote,
     estimateBox: estimateBox, estimateLine: estimateLine, manHoursLabel: manHoursLabel,
     dropboxFileLabel: dropboxFileLabel, jobNote: jobNote,
@@ -2069,5 +2379,9 @@
     notInPvaLine: notInPvaLine, detailBack: detailBack, projectHref: projectHref,
     projectFoot: projectFoot,
     httpsLink: httpsLink, detailEvents: detailEvents, detailFlags: detailFlags,
+    FOREMEN_PERIODS: FOREMEN_PERIODS, FOREMEN_PERIOD: FOREMEN_PERIOD,
+    FOREMEN_REASONS: FOREMEN_REASONS, FOREMEN_READ: FOREMEN_READ,
+    FOREMEN_NOT_BUILT: FOREMEN_NOT_BUILT, foremenSpan: foremenSpan, foremenView: foremenView,
+    foremenState: foremenState, foremenAsOf: foremenAsOf,
   };
 });

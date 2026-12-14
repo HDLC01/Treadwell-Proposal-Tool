@@ -73,6 +73,10 @@ _Avoid_: Dashboard, report
 The Project Analytics tab that shows the Treadwell Projects calendar itself. Not a name for Project Analytics as a whole.
 _Avoid_: Calendar view
 
+**Foremen**:
+The Project Analytics tab that shows which Foremen brought finished jobs in under budget this year. A job counts once today (Central) is after its Deadline and its Actual hours are below its Budget; running and over-budget jobs are not on it at all. A job two Foremen shared counts wholly for the one with the most Budgeted workdays on it. Jobs with a Punch, Not linked jobs, jobs with no found or confirmed Budget, jobs whose Budget is still being read, jobs whose Actual hours Raken has not been read for (from their Start through their Deadline) and jobs naming no Foreman are left out, each counted by its reason. A job is never shown on part of its hours.
+_Avoid_: Leaderboard, ranking, scorecard
+
 **Duration**:
 The stretch of days a job is booked for on the Treadwell Projects calendar, from its start date through its last day. Every bar on that calendar is one, coloured by its job's Work type.
 
@@ -158,12 +162,20 @@ _Avoid_: Late, slipping
 A job whose Projected total hours are above its Budget, so its Over/under is below zero.
 _Avoid_: In the red, overrun
 
+**Hours under**:
+For a finished job that came in under budget: its Budget minus its Actual hours. A Foreman's Hours under on the Foremen tab are their jobs' Hours under added up.
+_Avoid_: Savings, hours saved, variance
+
+**% under**:
+Hours under as a share of the Budget. For a Foreman, the Hours under of all their jobs divided by the Budget of all those jobs, never an average of the jobs' own percents. Whole percents; a small amount above zero reads "<1%", never "0%".
+_Avoid_: Savings rate, efficiency
+
 **How far off**:
 How far a flagged job is from its plan. For a job Behind: the booked days missed as a share of the Budgeted workdays, and the hours those days were budgeted for (each missed day's budgeted crew, every Crew size booked that day together, times the Hours a day, added up), as "9% behind · 48 h". For a job Over budget: how far its Projected total hours are past its Budget, as a share of it and in hours, as "3% over · 12 h". A job with both shows both; any other job a dash. Whole percents and hours; a small amount above zero reads "<1%", never "0%".
 _Avoid_: Variance, slippage
 
 **On plan**:
-A job linked to Raken that is neither Behind nor Over budget. A job with no Budget can be On plan; whether it is Over budget is then unknown. A job whose estimates could not be read is not On plan: whether it has a Budget is not known.
+A job linked to Raken that is neither Behind nor Over budget. A job with no Budget can be On plan; whether it is Over budget is then unknown. A job whose estimates could not be read is not On plan: whether it has a Budget is not known. Nor is a job whose Budget is still being read from Dropbox (for a minute or two after a restart): the page says so and shows it once it is read.
 
 **Job note**:
 One plain line from Claude under a row that is Behind or Over budget, explaining it from that row's own numbers only, such as "Actual crew size averaged 3 a day against a Budgeted crew size of 6; 2 booked days missed and about 60 hours over budget." Every flagged row gets one after a refresh that read Raken. A job with a Punch is left out of Plan vs Actual, so it never gets a note. Every number in a note is one of the row's own numbers on the page (hours and days as whole numbers), never a new one, and it always reads with its unit: hours as hours, days as days. A note never adds a number, a percent, a day of the week or a date of its own ("a day late", "an hour a day" and "on Monday" are all out). A note never changes a number. It shows only while the row's numbers are still the ones it was written from. A flagged row has no note when Claude cannot be reached, or when what Claude wrote breaks any of these rules.
@@ -286,6 +298,10 @@ _Avoid_: maintenance contact (that is one person at it), customer
 The Monday-to-Sunday week from which a Maintenance account's first follow-up comes up on This Week. Before that week nobody there is due, whatever their history, and the account is on no list; from that week the usual rule applies, so the Weekly 10 built the Friday before already takes it. Once a follow-up is logged, the next one is due 120 days later; a start week still ahead keeps holding it back until that week. The account's owner or a BD admin sets or clears it from the account's menu on the Maintenance tab, which shows "First follow-up: week of Dec 14" while it is ahead; any day picked counts as its week's Monday. Setting a later week takes the account's follow-ups off this week's list; clearing it adds nothing mid-week. It stays with the account if the account goes back to BD, so made a Maintenance account again, a start week still ahead holds it back again, and the row says so. An account with no start week behaves as before.
 _Avoid_: Start date (it is a week, kept as its Monday), snooze (that takes one task off for a week), due date (that is the 120-day date)
 
+**Pace counts from**:
+The day a salesperson's pace on This Week starts counting. Each person has their own, set by an admin on BD Admin; nobody's moves anyone else's. Their goal for the year becomes their share of the year from that day (1,492 a year counting from Dec 7 is 1,492 x 25 / 365 = 102.2, shown as 102 whole touches, half up), "Today's pace" is the share of the year from that day to today, and only touches dated from that day count. This Week's caption says "N of 102 since Dec 7 · 3 weeks left". No date, or a date from an earlier year, means January 1 of this year, so every New Year starts the full year again unless an admin gives someone a later date in the new year. A date later than today owes nothing and counts nothing until it arrives. Everyone counts from Mon, Dec 7, 2026 (Hanz, 2026-12-11), because nobody used the BD CRM before December.
+_Avoid_: Start week (that is a Maintenance account's), start date (too vague), pace start (the field's name, not what people read)
+
 **This Week**:
 A salesperson's BD home page: their Weekly 10, their Maintenance follow-ups that are due, any companies from Give Me 10 More, and their pace for the year. It shows one row per company, which opens to the people there that the salesperson owns, with the person to call first on top. A BD manager or admin chooses whose week to look at; an assistant's BD home is Contacts instead.
 _Avoid_: Home page, dashboard, the list
@@ -363,8 +379,12 @@ The two or three plain lines Claude writes on top of a Recorded call from its tr
 _Avoid_: Notes, recap (that is a follow-up email), AI summary
 
 **Follow-up email draft**:
-A short thank-you email after a logged call, saved in the salesperson's own Gmail drafts for them to check and send from Gmail. A person asks for it with "Draft follow-up email" on the call, or with "Draft email" in the contact page's header, which writes from the contact's newest call that has a summary or, when there is none, a short check-in that never pretends a call happened; Claude writes it from the Call summary, the contact's name and company and their last few notes (never the transcript), in the salesperson's voice: thanks, what was agreed, the next step. The person edits it, then "Save to Gmail drafts" adds their own Gmail signature and gives an "Open in Gmail" link. The CRM never sends it. The contact's history shows a quiet "Email drafted" line, which never counts as a touch. Each salesperson connects their Gmail once; "Disconnect Gmail" in their account menu ends it, and BD Admin shows who is connected.
+A short thank-you email after a logged call, saved in the salesperson's own Gmail drafts for them to check and send from Gmail. A person asks for it with "Draft follow-up email" on the call, or with "Draft email" in the contact page's header, which writes from the contact's newest call that has a summary or, when there is none, a short check-in that never pretends a call happened; Claude writes it from the Call summary, the contact's name and company and their last few notes (never the transcript), in the salesperson's voice: thanks, what was agreed, the next step. The person edits it, then "Save to Gmail drafts" adds their own Gmail signature and gives an "Open in Gmail" link. The CRM never sends it. The contact's history shows a quiet "Email drafted" line, which never counts as a touch. Each salesperson connects their Gmail once (their Gmail connection); "Disconnect Gmail" in their account menu ends it, and BD Admin shows who is connected.
 _Avoid_: Sending an email, auto email, Gmail sync
+
+**Gmail connection**:
+A person's link from the tool to their own Gmail, used only to save drafts there, never to send or read email. There is one per person, found by the email they sign in with, and the BD CRM and the Follow-up tab of a sent Proposal on Direct Projects and GC Projects share it: connect in either place and both show it, disconnect in either and both lose it. Its button reads "✓ Gmail Connected" (green), "Connect Gmail", or "Reconnect Gmail" when Google ended it. Anyone signed in to the tool may connect their own from a board; that gives them no BD role, so drafting inside the BD CRM still needs a BD salesperson or admin.
+_Avoid_: Gmail sync, Gmail login, BD Gmail
 
 **Potential BD Contacts**:
 The monthly review of people on the proposal tool's recent Direct quotes who are not BD contacts yet, each added to the BD CRM or set aside. The page is in the BD CRM; the review itself is not built yet.

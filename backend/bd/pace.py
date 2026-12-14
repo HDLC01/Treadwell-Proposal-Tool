@@ -2,16 +2,24 @@
 (frontend/bd/js/bd-core.js). The two must give the same answers; tests/test_bd_pace.py runs the same
 case table as tests/test_bd_core_js.py, plus random cases through node against bd-core.js itself.
 
-    pace(contacts, interactions, today)       the full port (dicts in, the Pace object out)
-    pace_from_totals(target, completed, today) the same numbers from SQL sums (GET /api/week)
-    weekly_progress(tasks)                     {"done", "total", "label"}
+    pace(contacts, interactions, today, start)        the full port (dicts in, the Pace object out)
+    pace_from_totals(annual, completed, today, start) the same numbers from SQL sums (GET /api/week)
+    effective_start(stored, today)                    the day a person's pace counts from
+    weekly_progress(tasks)                            {"done", "total", "label"}
 
-The rules (api-contract.md, WeekView):
-    target_total      sum of every owned contact's frequency (missing, 0 or bad = the category
-                      default: 4 bd, 3 maintenance)
-    required_to_date  target x day_of_year / days_in_year, one decimal (Central day)
-    completed         touches (live call, meeting, hosted) dated this Central year, up to today
-    pct               round(100 x completed / target), 0 when there is no target
+The rules (api-contract.md, WeekView; #941 gave each person their own start date):
+    start             the person's stored "pace counts from" date when it is in today's Central year,
+                      else January 1 of today's year (no date, or a date from an earlier or a later
+                      year). A date later than today is kept: nothing is due and nothing counts until it.
+    annual_target     sum of every owned contact's frequency (missing, 0 or bad = the category
+                      default: 4 bd, 3 maintenance): the whole year
+    target_total      the goal from `start` to Dec 31: annual x days(start..Dec 31) / days_in_year, a whole
+                      number of touches (half up) unless start is January 1, when it is annual itself
+    required_to_date  annual x days(start..today) / days_in_year, one decimal (Central day), 0 before
+                      `start`, and never above target_total (a rounded goal must not be passed by its own
+                      due figure on Dec 31)
+    completed         touches (live call, meeting, hosted) dated `start` through today
+    pct               round(100 x completed / target_total), 0 when there is no goal
     delta             round(completed - required_to_date)
 
 Every round() is JavaScript's Math.round, i.e. floor(x + 1/2): halves go UP, towards +infinity,
@@ -86,6 +94,22 @@ def _biz_date_or_none(v: Any) -> _dt.date | None:
         return None
 
 
+def effective_start(stored: Any, today: Any) -> _dt.date:
+    """The day a person's pace counts from, as of Central `today`: `stored` (their "pace counts from"
+    date: a date, an exact "YYYY-MM-DD" or nothing) when it falls in today's year, else January 1 of
+    today's year. A stored date later than today is kept (nothing is due until it); one from an
+    earlier year, from a later year, or that is not a real date is January 1."""
+    day = _day(today)
+    jan_first = _dt.date(day.year, 1, 1)
+    if isinstance(stored, _dt.datetime):
+        stored = bizdate.biz_date(stored)                          # the Central day, not the naive or UTC one
+    if isinstance(stored, str):
+        stored = bizdate.exact_date(stored)
+    if isinstance(stored, _dt.date) and stored.year == day.year:
+        return stored
+    return jan_first
+
+
 def pace_label(year: int, pct: int, delta: int) -> str:
     head = "%d BD Pace: %d%% %s " % (year, pct, DASH)
     if delta == 0:
@@ -102,31 +126,45 @@ def _plain(x: Any) -> Any:
     return x
 
 
-def pace_from_totals(target: Any, completed: Any, today: Any) -> dict:
-    """The Pace object from Σ frequency and the touches this year (both already counted)."""
+def pace_from_totals(annual: Any, completed: Any, today: Any, start: Any = None) -> dict:
+    """The Pace object from Σ frequency (the whole year's target) and the touches counted from the
+    person's start through today (both already counted). `start` is their stored "pace counts from"
+    date, or None (see effective_start); `completed` must already be the touches from that start."""
     day = _day(today)
     year = day.year
-    target_q = Fraction(target or 0)
-    completed = int(completed or 0)
-    required = Fraction(js_round(10 * target_q * bizdate.day_of_year(day) / bizdate.days_in_year(year)), 10)
-    pct = js_round(100 * Fraction(completed) / target_q) if target_q > 0 else 0
+    begin = effective_start(start, day)
+    diy = bizdate.days_in_year(year)
+    annual_q = Fraction(annual or 0)
+    completed = int(completed or 0) if begin <= day else 0       # nothing counts before the start
+    days_left = (_dt.date(year, 12, 31) - begin).days + 1       # start..Dec 31, both ends counted
+    days_so_far = (day - begin).days + 1 if begin <= day else 0  # start..today, both ends counted
+    if begin == _dt.date(year, 1, 1):
+        goal = annual_q                                          # the whole year, as it always was
+    else:
+        goal = Fraction(js_round(annual_q * days_left / diy))    # a share of the year: whole touches
+    required = min(Fraction(js_round(10 * annual_q * days_so_far / diy), 10), goal)
+    pct = js_round(100 * Fraction(completed) / goal) if goal > 0 else 0
     delta = js_round(completed - required)
     return {
         "year": year,
         "as_of": day.isoformat(),
+        "start": begin.isoformat(),
+        "annual_target": _plain(annual_q),
         "required_to_date": float(required),
         "completed": completed,
-        "target_total": _plain(target_q),
+        "target_total": _plain(goal),
         "pct": pct,
         "delta": delta,
         "label": pace_label(year, pct, delta),
     }
 
 
-def pace(contacts: Any, interactions: Any, today: Any) -> dict:
+def pace(contacts: Any, interactions: Any, today: Any, start: Any = None) -> dict:
     """BDCore.pace: `contacts` are the owner's contacts, `interactions` any interactions (only
-    those of these contacts, that are touches, dated this Central year up to today, count)."""
+    those of these contacts, that are touches, dated from the person's start (effective_start of
+    `start`: January 1 without one) up to today, count)."""
     day = _day(today)
+    begin = effective_start(start, day)
     ids: set[Any] = set()
     target = Fraction(0)
     for c in contacts or []:
@@ -137,9 +175,9 @@ def pace(contacts: Any, interactions: Any, today: Any) -> dict:
         if not is_touch(i) or i.get("contact_id") not in ids:
             continue
         d = _biz_date_or_none(i.get("occurred_at"))
-        if d is not None and d.year == day.year and d <= day:
+        if d is not None and begin <= d <= day:
             completed += 1
-    return pace_from_totals(target, completed, day)
+    return pace_from_totals(target, completed, day, begin)
 
 
 def weekly_progress(tasks: Any) -> dict:

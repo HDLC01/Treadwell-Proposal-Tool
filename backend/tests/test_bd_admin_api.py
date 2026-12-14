@@ -83,19 +83,19 @@ def count(db, sql, params=()):
 # 16:15 CDT (the clocks went back on 1 Nov); 16:00 UTC on 12 Mar is 11:00 CDT (forward on 8 Mar).
 SEEDED_USERS = [
     {"id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": True,
-     "last_seen_at": "2026-11-03T09:02:00-06:00"},
+     "last_seen_at": "2026-11-03T09:02:00-06:00", "pace_start": None},
     {"id": 2, "name": "Blair Fenn", "email": "blair.fenn@example.com", "role": "salesperson", "active": True,
-     "last_seen_at": None},
+     "last_seen_at": None, "pace_start": None},
     {"id": 3, "name": "Casey Moret", "email": "casey.moret@example.com", "role": "assistant", "active": True,
-     "last_seen_at": "2026-11-02T08:30:00-06:00"},
+     "last_seen_at": "2026-11-02T08:30:00-06:00", "pace_start": None},
     {"id": 4, "name": "Devon Hale", "email": "devon.hale@example.com", "role": "manager", "active": True,
-     "last_seen_at": "2026-10-30T16:15:00-05:00"},
+     "last_seen_at": "2026-10-30T16:15:00-05:00", "pace_start": None},
     {"id": 5, "name": "Emery Stoll", "email": "emery.stoll@example.com", "role": "admin", "active": True,
-     "last_seen_at": None},
+     "last_seen_at": None, "pace_start": None},
     {"id": 6, "name": "Frankie Oduya", "email": "frankie.oduya@example.com", "role": "super_admin", "active": True,
-     "last_seen_at": None},
+     "last_seen_at": None, "pace_start": None},
     {"id": 7, "name": "Gale Ward", "email": "gale.ward@example.com", "role": "salesperson", "active": False,
-     "last_seen_at": "2026-03-12T11:00:00-05:00"},
+     "last_seen_at": "2026-03-12T11:00:00-05:00", "pace_start": None},
 ]
 
 
@@ -120,7 +120,7 @@ def test_adding_a_person_and_they_can_sign_in(bd_seeded, bd_as_user, bd_client):
                                        json={"email": "nell.ash@example.com", "name": "Nell Ash",
                                              "role": "salesperson"}))
     assert body["user"] == {"id": 8, "name": "Nell Ash", "email": "nell.ash@example.com", "role": "salesperson",
-                            "active": True, "last_seen_at": None}
+                            "active": True, "last_seen_at": None, "pace_start": None}
     me = ok(bd_client.get("/api/bd/me", headers={"Authorization": "Bearer test:nell.ash@example.com"}))
     assert me["user"]["role"] == "salesperson"
 
@@ -131,7 +131,7 @@ def test_adding_trims_lowercases_names_from_the_email_and_logs_it(bd_seeded, bd_
     body = ok(bd_as_user(FRANKIE).post("/api/bd/admin/users",
                                        json={"email": " Rue.Tamsin@Example.COM ", "role": "manager"}))
     assert body["user"] == {"id": 9, "name": "Rue Tamsin", "email": "rue.tamsin@example.com", "role": "manager",
-                            "active": True, "last_seen_at": None}
+                            "active": True, "last_seen_at": None, "pace_start": None}
     ev = bd_db.execute("select actor_id, contact_id, data from bd.events where kind = 'user_added' order by id").fetchall()
     assert [(e["actor_id"], e["contact_id"], e["data"]) for e in ev] == [
         (FRANKIE, None, {"user_id": 8, "role": "salesperson"}), (FRANKIE, None, {"user_id": 9, "role": "manager"})]
@@ -242,6 +242,61 @@ def test_a_patch_changes_role_sign_in_and_name_and_logs_it(bd_seeded, bd_as_user
         {"user_id": 4, "changes": {"active": {"from": False, "to": True}}},
     ]
     assert {e["actor_id"] for e in ev} == {EMERY}
+
+
+# ── pace counts from (#941) ──────────────────────────────────────────────────────────────────
+def test_every_person_in_the_list_carries_their_pace_date_or_null(bd_seeded, bd_as_user, bd_db):
+    assert [u["pace_start"] for u in ok(bd_as_user(EMERY).get("/api/bd/admin/users"))["items"]] == [None] * 7
+    bd_db.execute("update bd.users set pace_start = '2026-12-07' where id = 1")
+    items = ok(bd_as_user(EMERY).get("/api/bd/admin/users"))["items"]
+    assert [u["pace_start"] for u in items] == ["2026-12-07"] + [None] * 6
+
+
+def test_a_patch_sets_and_clears_the_pace_date_and_logs_it(bd_seeded, bd_as_user, bd_db):
+    body = ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"pace_start": "2026-12-07"}))
+    assert body["user"]["pace_start"] == "2026-12-07"
+    assert str(bd_db.execute("select pace_start from bd.users where id = 1").fetchone()["pace_start"]) == "2026-12-07"
+    # the same date again is no change (nothing logged)
+    ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"pace_start": "2026-12-07"}))
+    body = ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"pace_start": None}))
+    assert body["user"]["pace_start"] is None
+    ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"pace_start": "2026-12-14"}))
+    body = ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"pace_start": ""}))     # empty clears too
+    assert body["user"]["pace_start"] is None
+    assert bd_db.execute("select pace_start from bd.users where id = 1").fetchone()["pace_start"] is None
+    ev = bd_db.execute("select data from bd.events where kind = 'user_changed' order by id").fetchall()
+    assert [e["data"] for e in ev] == [
+        {"user_id": 1, "changes": {"pace_start": {"from": None, "to": "2026-12-07"}}},
+        {"user_id": 1, "changes": {"pace_start": {"from": "2026-12-07", "to": None}}},
+        {"user_id": 1, "changes": {"pace_start": {"from": None, "to": "2026-12-14"}}},
+        {"user_id": 1, "changes": {"pace_start": {"from": "2026-12-14", "to": None}}},
+    ]
+
+
+def test_a_pace_date_changes_with_the_other_fields_in_one_patch(bd_seeded, bd_as_user):
+    body = ok(bd_as_user(EMERY).patch("/api/bd/admin/users/2", json={"name": "Blair F.", "pace_start": "2027-01-04"}))
+    assert (body["user"]["name"], body["user"]["pace_start"]) == ("Blair F.", "2027-01-04")
+
+
+PACE_SENTENCE = "Use a real date like 2026-12-07, or leave it empty."
+
+
+@pytest.mark.parametrize("bad", ["2026-02-30", "12/07/2026", "2026-12-7", 20261207, "2026-12-07T10:00:00", " 2026-12-07",
+                                 "soon", True, [], {}, "0000-01-01"])
+def test_a_bad_pace_date_is_400_and_changes_nothing(bd_seeded, bd_as_user, bd_db, bad):
+    envelope(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"pace_start": bad}), 400, "bad_request",
+             PACE_SENTENCE, {"pace_start": PACE_SENTENCE})
+    assert bd_db.execute("select pace_start from bd.users where id = 1").fetchone()["pace_start"] is None
+    assert count(bd_db, "bd.events where kind = 'user_changed'") == 0
+
+
+def test_the_pace_date_follows_the_admin_rules(bd_seeded, bd_as_user):
+    # only a super admin changes an admin's login (the pace date is on it, like everything else)
+    envelope(bd_as_user(EMERY).patch("/api/bd/admin/users/6", json={"pace_start": "2026-12-07"}), 403, "forbidden")
+    ok(bd_as_user(FRANKIE).patch("/api/bd/admin/users/6", json={"pace_start": "2026-12-07"}))
+    # a manager and an assistant may not set it at all
+    for who in (DEVON, CASEY):
+        assert bd_as_user(who).patch("/api/bd/admin/users/1", json={"pace_start": "2026-12-07"}).status_code == 403
 
 
 def test_a_turned_off_login_is_turned_back_on(bd_seeded, bd_as_user, bd_client):
