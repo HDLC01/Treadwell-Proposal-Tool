@@ -1446,10 +1446,15 @@
         }
       });
       // The hours still to come: the days ahead and any day Raken has not read yet.
-      var toCome = ahead.length ? ahead.slice() : ["nothing left on the calendar"];
-      if (isNum(r.not_read_hours) && r.not_read_hours > 0) {
+      // With no day ahead to write, say why only when nothing else is to come: days on a bar with
+      // no Crew size are not "nothing left", and an unread day is itself a term.
+      var toCome = ahead.slice();
+      var unread = isNum(r.not_read_hours) && r.not_read_hours > 0;
+      if (unread) {
         toCome.push(exactLabel(r.not_read_hours)
           + " h booked before today that Raken has not read yet");
+      } else if (!ahead.length) {
+        toCome.push(noCrewAhead ? "no days ahead with a Crew size" : "nothing left on the calendar");
       }
       var parts = [exactLabel(r.actual_hours) + " actual"].concat(toCome);
       // Projected additional hours (Hanz, 2026-12-14): the same terms without the Actual hours,

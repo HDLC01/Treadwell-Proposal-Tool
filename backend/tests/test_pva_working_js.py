@@ -251,12 +251,10 @@ def test_days_raken_has_not_read_yet_and_a_job_with_nothing_ahead():
 # ── the calendar crew (Hanz, 2026-12-14, #945) ──────────────────────────────
 # Every Workday ahead counts at its own bar's Crew size; the Recent crew of #936 is gone, so the
 # working names no Recent crew even if an older response still carries one.
-def test_every_day_left_is_written_at_its_bars_crew_size_and_no_recent_crew_line():
-    """An older response still carrying recent_crew (2.6 people over 5 days): the working writes
-    the bar's own 2 crew, 470.4 + 7 x 2 x 8 = 582.4, and no line about the people on site."""
-    row = with_raken(projected_additional_hours=112,
-                     recent_crew={"crew": 2.6, "days": 5, "calendar_crew": 2, "bar": "m1",
-                                  "workdays_ahead": 7, "hours_ahead": 145.6})
+def test_every_day_left_is_written_at_its_bars_crew_size_and_no_people_on_site_line():
+    """The working writes the bar's own 2 crew, 470.4 + 7 x 2 x 8 = 582.4, and no line about the
+    people on site."""
+    row = with_raken(projected_additional_hours=112)
     lines = call("workingLines", row)
     assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582.4"
     assert lines[2] == "Projected additional hours = 7 days left x 2 crew x 8 h = 112"
@@ -287,7 +285,7 @@ def test_a_bar_with_no_crew_size_adds_nothing_and_says_so():
                                      "over_budget": None}}}
     assert call("workingLines", row)[:3] == [
         "Budgeted hours so far = 0 (2 days on a bar with no Crew size add nothing)",
-        "Projected total hours = 0 actual + nothing left on the calendar = 0"
+        "Projected total hours = 0 actual + no days ahead with a Crew size = 0"
         " (3 days on a bar with no Crew size add nothing)",
         "Behind = 2 missed of 2 booked = 100%; 0 h (2 missed days have no Crew size and add"
         " nothing)",
@@ -378,6 +376,20 @@ def test_a_finished_job_has_no_projected_additional_hours_left():
         "Projected additional hours = nothing left on the calendar = 0")
 
 
+def test_a_finished_job_with_an_unread_day_writes_only_that_day():
+    """Every bar has ended but Raken has not read one booked day: 470.4 Actual + its 16 h plan =
+    486.4. The day is still to come, so the working does not also say nothing is left."""
+    row = with_raken(not_read_hours=16, projected_total_hours=486.4, projected_additional_hours=16)
+    row["mobilizations"] = [bar("m1", 33, 2, 528, 0, 0)]
+    lines = call("workingLines", row)
+    assert lines[1:3] == [
+        "Projected total hours = 470.4 actual"
+        " + 16 h booked before today that Raken has not read yet = 486.4",
+        "Projected additional hours = 16 h booked before today that Raken has not read yet = 16",
+    ]
+    assert not [x for x in lines if "nothing left" in x]
+
+
 def test_the_no_crew_size_note_shows_once_on_the_projected_additional_hours_line():
     """Days on a bar with no Crew size are noted once, on the Projected additional hours line,
     whose terms they are missing from; the Projected total hours line above does not repeat it.
@@ -394,8 +406,8 @@ def test_the_no_crew_size_note_shows_once_on_the_projected_additional_hours_line
                                      "over_budget": None}}}
     lines = call("workingLines", row)
     assert lines[1:3] == [
-        "Projected total hours = 0 actual + nothing left on the calendar = 0",
-        "Projected additional hours = nothing left on the calendar = 0"
+        "Projected total hours = 0 actual + no days ahead with a Crew size = 0",
+        "Projected additional hours = no days ahead with a Crew size = 0"
         " (3 days on a bar with no Crew size add nothing)",
     ]
     assert len([x for x in lines if "3 days on a bar with no Crew size" in x]) == 1
