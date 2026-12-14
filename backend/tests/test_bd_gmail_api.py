@@ -277,7 +277,9 @@ def test_a_state_older_than_ten_minutes_is_refused(on, bd_as_user, bd_client, bd
     real = gd._now
     monkeypatch.setattr(gd, "_now", lambda: real() + gd.STATE_TTL_S + 1)
     r = come_back(bd_client, {"code": CODE, "state": q["state"]})
-    assert r.headers["location"] == "/bd/?gmail=expired" and gmail_row(bd_db) is None
+    # A state this server signed goes back to the page it named (so a board says so too), even
+    # once it has run out; only an unsigned or tampered one falls back to /bd/.
+    assert r.headers["location"] == "/bd/contact.html?id=21&gmail=expired" and gmail_row(bd_db) is None
 
 
 def test_saying_no_at_google_keeps_nothing(on, bd_as_user, bd_client, bd_db):
