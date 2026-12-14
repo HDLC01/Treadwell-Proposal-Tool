@@ -3694,6 +3694,50 @@
       + "off." };
   }
 
+  /** "THE AUTOMATIC EMAILS ARE DONE FOR THIS STEP" (#959, spec #955): the in-tool version of the
+   *  "Tell the estimator" email, shown above the Follow-up tab's draft buttons. The buttons are
+   *  there all the time; this only says when they are most needed.
+   *
+   *  Worked out HERE, from what the tab already has (the log, the status, the switch, the opens),
+   *  because Hanz settled open question 12 on the browser: no portal change. The known gaps of that
+   *  choice are accepted and written in the spec (the worker's cycle stamp and its remind-only
+   *  count are not in this payload; a scope group logs on its home Scope only).
+   *
+   *  A STEP is the two emails of one half of the cadence: "not opened" until somebody opens it,
+   *  "opened" after. Its 2nd email is not_viewed_2 or second_nudge. The note shows only when that
+   *  email ACTUALLY WENT since the latest send (decision 4: a skipped or switched-off 2nd email is
+   *  no note), and goes away when a new step starts:
+   *    - a revision sent after it moves the latest send past it;
+   *    - an open after the not-opened 2nd email starts the opened step, whose emails have not gone.
+   *  The opened step's 2nd email needs no such check: it is the last email the cadence has.
+   *  A saved Gmail draft is a staff NOTE in the log, so it changes nothing here. */
+  function followupStepDone(p, data) {
+    const f = fu(p);
+    if (!f.enrolled || !f.enabled || isLost(p) || C.wonOrApproved(p) || pausedUntil(p)) return false;
+    const at = (v) => { const t = Date.parse(v || ""); return isNaN(t) ? 0 : t; };
+    const sentAt = at(p.sent_at);
+    const went = (template) => ((data && data.followups) || []).reduce((best, r) => {
+      const d = (r && r.detail) || {};
+      const t = at(r && r.created_at);
+      return r && r.kind === "auto_email" && d.template === template && t >= sentAt && t > best
+        ? t : best;
+    }, 0);
+    if (went("second_nudge")) return true;
+    const notOpened2nd = went("not_viewed_2");
+    if (!notOpened2nd) return false;
+    const opens = [p.viewed_at];
+    ((data && data.recipient_activity) || []).forEach((r) => {
+      if (r) opens.push(r.viewed_at, r.last_viewed_at);
+    });
+    return !opens.some((v) => at(v) > notOpened2nd);
+  }
+
+  function followupDoneNoteHtml(p, data) {
+    return followupStepDone(p, data)
+      ? '<p class="note fu-done" id="fu-done-note">The automatic emails are done for this step. Draft the next one with AI.</p>'
+      : "";
+  }
+
   function followupPanelHtml(p, data) {
     const hold = sentHold(p, data);
     const f = fu(p), st = followupState(p, hold), enabled = !!f.enabled && !isLost(p);
@@ -3747,6 +3791,7 @@
         <div id="fu-alert" class="note fu-alert"></div>
         ${fuNoticeHtml()}
         ${followupTaskHtml(p)}
+        ${followupDoneNoteHtml(p, data)}
 
         <div class="fu-line">
           <button class="btn btn-s" id="fu-toggle" ${isLost(p) ? "disabled" : ""}
@@ -5183,6 +5228,10 @@
     // caused. Merging it before the signature is what makes a first view repaint an open drawer,
     // exactly as the won mark does, and a first view is news: it draws the bubble.
     if (row) p.viewed_at = row.viewed_at || p.viewed_at || "";
+    // The latest send, onto the payload for the same reason (#959): the Follow-up tab's "the
+    // automatic emails are done" note counts only the emails since it, so a revision sent while
+    // the drawer is open has to repaint the panel and take the note away.
+    if (row) p.sent_at = row.sent_at || p.sent_at || "";
     // `last_viewed_at` stays a LOCAL, out of `data` and therefore out of the signature below. The
     // portal stamps it on every customer view, so it moves whenever a customer merely reloads the
     // page they were already sent. While it lived on `p` the 12s poll rebuilt the whole drawer for

@@ -398,8 +398,14 @@
   .fu-msg { margin:0; }
   .fu-msg:empty, .fu-notice:empty { display:none; }
   .fu-msg.is-err { color:var(--red-dark); }
-  .fu-notice { margin:0; color:var(--ink); }
+  /* .note.fu-notice / .note.fu-done, not the bare class: these are `.note` paragraphs, and the
+     unconditional `.note` rule further down weighs the same and comes later, so a bare
+     `.fu-notice` lost the tie and painted in the --ink-v grey. */
+  .note.fu-notice { margin:0; color:var(--ink); }
   .fu-notice.is-warn { color:#8a5a00; }
+  /* "The automatic emails are done for this step" (#959): the tool has stopped chasing and it is
+     the estimator's turn, so it reads in full ink and weight, like the panel's other must-read line. */
+  .note.fu-done { margin:0; color:var(--ink); font-weight:600; }
   .fu-sched { display:flex; flex-direction:column; gap:7px; }
   .fu-sched label { font-size:12.5px; color:var(--ink); min-width:118px; }
   .fu-date { flex:0 0 auto; min-height:36px; padding:6px 8px; font:inherit; }
