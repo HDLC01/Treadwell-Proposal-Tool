@@ -106,7 +106,8 @@ function read(html) {
   const text = (s) => unescape(s.replace(/<[^>]*>/g, "")).trim();
   for (const m of html.matchAll(/(<button[^>]*>)([\s\S]*?)<\/button>/g)) {
     out.buttons.push({ text: text(m[2]), aria: attr(m[1], "aria-label"), tip: attr(m[1], "title"),
-                       act: attr(m[1], "data-gmail-act"), disabled: /\sdisabled[\s>]/.test(m[1]) });
+                       act: attr(m[1], "data-gmail-act"), disabled: /\sdisabled[\s>]/.test(m[1]),
+                       cls: (attr(m[1], "class") || "").split(/\s+/) });
   }
   for (const m of html.matchAll(/(<p[^>]*>)([\s\S]*?)<\/p>/g)) out.notes.push(text(m[2]));
   for (const m of html.matchAll(/(<a[^>]*>)([\s\S]*?)<\/a>/g)) {
@@ -153,10 +154,18 @@ def write_button(got):
     return write
 
 
-def test_connected_write_email_sits_beside_the_gmail_button_and_can_be_pressed():
+def test_connected_write_email_sits_beside_disconnect_and_can_be_pressed():
     b = slot(CONNECTED)["buttons"]
-    assert [x["text"] for x in b] == ["AI draft email", "Write email", "Gmail Connected", "Disconnect Gmail"]
+    assert [x["text"] for x in b] == ["AI draft email", "Write email", "Disconnect Gmail"]
     assert b[1]["act"] == "write" and b[1]["disabled"] is False
+
+
+def test_the_draft_buttons_are_the_main_action_and_disconnect_is_outlined():
+    """Hanz, 2026-12-14: "can we make the buttons more visible". The block's main actions are the
+    drawer's filled primary button (.btn-p); Disconnect is the outlined secondary (.btn-o)."""
+    b = {x["act"]: x["cls"] for x in slot(CONNECTED)["buttons"]}
+    assert "btn-p" in b["ai"] and "btn-p" in b["write"]
+    assert "btn-o" in b["disconnect"] and "btn-p" not in b["disconnect"]
 
 
 def test_not_connected_write_email_is_off_and_says_connect_gmail_first():
@@ -164,8 +173,8 @@ def test_not_connected_write_email_is_off_and_says_connect_gmail_first():
     write = write_button(got)
     assert write["text"] == "Write email" and write["disabled"] is True
     assert write["aria"] == "Write email, Connect Gmail first." and write["tip"] == "Connect Gmail first."
-    assert "Connect Gmail first." in got["notes"]
-    assert got["buttons"][2]["text"] == "Connect Gmail"
+    assert 'Gmail is not connected. Connect it with the Gmail button at the top, beside the close button.' in got["notes"], "the block's state line says why, once"
+    assert [b["act"] for b in got["buttons"]] == ["ai", "write"], "no Connect here: it is in the head"
 
 
 def test_a_portal_that_is_not_responding_turns_write_email_off_with_the_reason():

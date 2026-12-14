@@ -279,6 +279,15 @@
   .dh-meta .dh-sep { opacity:.45; }
   .dclose { border:none; background:none; font-size:22px; cursor:pointer; color:var(--ink-v); line-height:1;
     align-self:flex-start; padding:0 2px; }
+  /* THE HEAD'S ACTIONS (2026-12-14): the Gmail button (js/gmail-connect.js headHtml) immediately left
+     of the close X, on every tab. One line that never wraps: the button keeps its words on one line,
+     and on a phone it reads "Gmail" (.gm-wide hides) with its whole state in its spoken name. */
+  .dh-acts { flex:0 0 auto; display:flex; align-items:center; gap:10px; }
+  .dh-acts .dclose { align-self:center; }
+  .gm-head:empty { display:none; }
+  /* Not inline-flex: a flex item trims the space at the start of " Connected" (.gm-wide). */
+  .gm-head .btn { min-height:32px; padding:0 12px; font-size:13px; white-space:nowrap; }
+  @media (max-width:560px) { .gm-head .gm-wide { display:none; } .gm-head .btn { padding:0 10px; } }
   .dclose:hover { color:var(--red-dark); }
   .dbody { flex:1 1 auto; min-height:0; overflow-y:auto; padding:18px 20px; }
   /* drawer section tabs — a third flex item between .dhead and .dbody, so it
@@ -398,6 +407,8 @@
   .btn.gm-off:hover:not(:disabled) { background:var(--red-dark); }
   .gm-check { display:inline-flex; margin-right:6px; vertical-align:-2px; }
   .gm-msg { margin:0; }
+  /* The Follow-up block's line saying the state (2026-12-14), now that its button is in the head. */
+  .gm-state { color:var(--ink); }
   .gm-ok { color:var(--ok); }
   .gm-warn { color:var(--red-dark); }
   /* WRITE EMAIL (#957). The draft buttons above the Gmail button, the reason they are off, and the
@@ -550,7 +561,14 @@
     cursor:pointer; }
   .btn-p { background:var(--red-dark); color:#fff; } .btn-p:hover { background:var(--red); }
   .btn-s { background:#fff; color:var(--ink); border-color:var(--line); } .btn-s:hover { background:var(--surf-low); }
+  /* OUTLINED (2026-12-14). Hanz, on the Follow-up tab: "can we make the buttons more visible". A
+     .btn-s is a white box with a --line hairline, which on a white card barely reads as a button.
+     .btn-o is the same box with the page's own dark ink as its border, so a secondary action is
+     plainly a button without competing with the filled .btn-p main action beside it. Tokens only. */
+  .btn-o { background:#fff; color:var(--ink); border-color:var(--ink-v); }
+  .btn-o:hover:not(:disabled) { background:var(--surf-low); border-color:var(--ink); }
   .btn:disabled { opacity:.5; cursor:not-allowed; }
+  .btn-p:disabled:hover { background:var(--red-dark); }
   /* Delete project (2026-08-24). Outlined in the brand red rather than filled with it: a filled
      button would shout louder than "Send deposit request" two tabs away, and this control is one
      an estimator should have to aim at. The fill only arrives on hover, which is the last moment
