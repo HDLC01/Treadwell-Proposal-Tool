@@ -1190,6 +1190,43 @@ def test_the_sent_follow_up_tab_draws_the_gmail_button_with_what_it_knows(out):
 
 
 @needs_node
+def test_write_email_sits_on_the_sent_follow_up_tab_beside_the_gmail_button(out):
+    """#957: connected, so it can be pressed; in the Follow-up panel and nowhere else."""
+    g = out["gmail"]
+    fu = panel(g["sentHtml"], "followup")
+    [write] = re.findall(r'<button[^>]*data-gmail-act="write"[^>]*>', fu)
+    assert "disabled" not in write
+    assert g["sentHtml"].count('data-gmail-act="write"') == 1
+
+
+@needs_node
+def test_write_emails_pop_up_never_holds_the_customers_portal_key(out):
+    """The drawer hands the script the Project's name and the contacts, never the portal link: the
+    pop-up shows where the link will go and nothing of the link itself. To is every contact the
+    Proposal went to, primary first, the one un-ticked under "Who gets chased" included."""
+    g = out["gmail"]
+    html = g["composeHtml"]
+    assert 'role="dialog"' in html, "Write email opened its pop-up"
+    assert TOKEN not in html and PORTAL_URL not in html and "portal.wetreadwell.com" not in html
+    assert "hdlcruz03@gmail.com, ap@x.com" in text_of(html)
+    assert "[Link to your proposal]" in text_of(html)
+    assert TOKEN not in g["sentHtml"] and TOKEN not in g["unknownHtml"]
+
+
+@needs_node
+def test_a_portal_that_is_not_responding_turns_write_email_off_with_the_reason(out):
+    fu = panel(out["gmail"]["unknownHtml"], "followup")
+    [write] = re.findall(r'<button[^>]*data-gmail-act="write"[^>]*>', fu)
+    assert " disabled" in write
+    assert "customer portal isn" in text_of(fu) and "its link or its history line" in text_of(fu)
+
+
+@needs_node
+def test_the_unsent_drawer_has_no_write_email(out):
+    assert 'data-gmail-act="write"' not in out["gmail"]["notSentHtml"]
+
+
+@needs_node
 def test_the_unsent_drawer_has_no_gmail_button(out):
     """Spec #955, decision 13: an unsent Proposal has no portal link and no Customer history yet."""
     assert 'id="fu-gmail"' not in out["gmail"]["notSentHtml"]

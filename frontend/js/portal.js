@@ -1189,6 +1189,12 @@
   });
   $("scrim").addEventListener("click", closeAll);              // click the backdrop to close
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAll(); });  // Esc to close
+  // Write email saved a draft (#957, js/gmail-connect.js): the portal now holds its history line, so the
+  // open drawer reads it again. The pop-up lives outside the drawer, so this repaint never touches it.
+  document.addEventListener("tw:gmail-draft-saved", (e) => {
+    const pid = e && e.detail ? e.detail.pid : "";
+    if (pid && pid === CUR_PID) openDetail(pid);
+  });
 
   async function openDetail(pid) {
     if (pid !== CUR_PID) { CUR_PID = pid; ACTIVE_SEC = null; }
@@ -1550,7 +1556,7 @@
       back.</p>`;
     // The person's own Gmail connection does not live in the portal, so the Follow-up tab keeps its
     // Gmail button (#956): a return from Google onto this Project still has somewhere to say how it went.
-    const gmailSlot = gmailSlotHtml(row);
+    const gmailSlot = gmailSlotHtml(row, null);
     NS_MODE = true;                  // suppresses the Proposal tab's two portal-backed fetches
     d.innerHTML = `
       ${drawerHead(row.project_name, "")}
@@ -3702,11 +3708,23 @@
    *  BD CRM, on the sent drawer's Follow-up tab only (an unsent Proposal has no portal link and no
    *  Customer history yet: spec #955, decision 13). The script owns the markup and the presses and
    *  keeps what it last read, so the 12-second repaint draws the same state. Nothing when the
-   *  script did not load: the rest of the tab still works. */
-  function gmailSlotHtml(p) {
+   *  script did not load: the rest of the tab still works.
+   *
+   *  WRITE EMAIL (#957) is drawn there too, from what this drawer already has: the Project's name
+   *  and `data.recipients`, every contact the Proposal went to (ticked under "Who gets chased" or
+   *  not), primary first. NEVER `proposal.url` or `proposal.token`: the portal link holds the
+   *  Customer's portal key, and only the server puts it in the draft. `data` null: the portal isn't
+   *  responding (renderPortalUnknown), so Write email is off and says why. */
+  function gmailSlotHtml(p, data) {
     const g = window.TWGmailConnect;
     if (!g || typeof g.slotHtml !== "function") return "";
-    return '<div class="lbl fu-lbl">Your Gmail</div>' + g.slotHtml(p.proposal_id || CUR_PID || "");
+    const ctx = data
+      ? { project: String(p.project_name || ""),
+          to: (data.recipients || []).filter((a) => typeof a === "string") }
+      : { project: String(p.project_name || ""), to: [],
+          down: "The customer portal isn't responding, so an email can't get its link or its history "
+            + "line. Try again when it's back." };
+    return '<div class="lbl fu-lbl">Your Gmail</div>' + g.slotHtml(p.proposal_id || CUR_PID || "", ctx);
   }
 
   /** "THE AUTOMATIC EMAILS ARE DONE FOR THIS STEP" (#959, spec #955): the in-tool version of the
@@ -3821,7 +3839,7 @@
 
         ${isLost(p) || String(p.proposal_status || "") === "approved" ? "" : followupScheduleHtml(p)}
         ${followupContactsHtml(data.recipient_activity)}
-        ${gmailSlotHtml(p)}
+        ${gmailSlotHtml(p, data)}
         </div>
 
         <!-- GROUP 2: THE RECORD. The two safest things on the tab, so they read quietest: rank-2

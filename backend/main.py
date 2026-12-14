@@ -11551,6 +11551,9 @@ app.include_router(bd_api.router)
 # the BD CRM, under /api/gmail (outside /api/bd/, so the BD switch and BD roles play no part; the
 # tool's sign-in is the door). See backend/project_gmail.py.
 app.include_router(project_gmail.router)
+# Write email (#957) reads the Customer's portal link and writes the history line through the same
+# transport as the follow-up proxies, looked up at call time so a test's stand-in for it is the one used.
+project_gmail.set_portal(lambda path, method="GET", body=None: _portal_call(path, method, body))
 
 
 # ─── The BD CRM's pages (#806) ────────────────────────────────────────

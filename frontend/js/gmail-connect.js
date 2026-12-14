@@ -31,8 +31,22 @@
  *
  * The check is icons.js's "check" (window.TWIcon), never a typed glyph (tests/test_ui_icons.py).
  *
- * Styling is classes only (.gm-connect, .gm-on, .gm-off, .gm-msg, .gm-ok, .gm-warn, from portal.html's
- * own stylesheet), never a style attribute (the nginx CSP). Every value from the server is escaped.
+ * WRITE EMAIL (#957). portal.js hands slotHtml(pid, ctx) what the drawer already has: the Project's
+ * name and the contacts the Proposal went to (primary first), or `down`, the reason the portal can't
+ * be asked. NEVER THE PORTAL LINK: it holds the Customer's portal key, and only the server puts it in
+ * the draft (POST /api/gmail/draft, backend/project_gmail.py). The slot draws "Write email", off with
+ * its reason while Gmail isn't connected ("Connect Gmail first.") or the portal isn't responding. It
+ * opens a pop-up appended to the page's body, OUTSIDE the drawer, so neither the drawer's 12-second
+ * repaint nor this slot's own repaint ever touches what is typed in it: To (every contact, read-only),
+ * a subject filled with the Project's name, and a body holding only LINK_SPOT, where the server puts
+ * the link. "Save to Gmail drafts" saves a draft in the person's own Gmail (nothing is ever sent) and
+ * shows "Open in Gmail"; a failure says why in plain words and leaves the typed words as they were.
+ * A saved draft tells the page (env.onSaved), which repaints the drawer so "What has been done" gains
+ * its line.
+ *
+ * Styling is classes only (.gm-connect, .gm-on, .gm-off, .gm-msg, .gm-ok, .gm-warn, .gm-c-*, and the
+ * page's own dialog classes .inv-*, .co-f), never a style attribute (the nginx CSP). Every value from
+ * the server or the drawer is escaped.
  */
 (function (root) {
   "use strict";
@@ -40,6 +54,11 @@
   const STATUS = "/api/gmail";
   const CONNECT = "/api/gmail/connect";
   const DISCONNECT = "/api/gmail/disconnect";
+  const DRAFT = "/api/gmail/draft";
+  const GMAIL_PAGE = "https://mail.google.com/";                         // bd/gmail.py drafts_link
+  const LINK_SPOT = "[Link to your proposal]";                           // project_gmail.LINK_SPOT
+  const COMPOSE_ID = "gm-compose";
+  const CONNECT_FIRST = "Connect Gmail first.";
   const CONSENT_PAGE = "https://accounts.google.com/o/oauth2/v2/auth";   // bd/gmail.py AUTH_URL
   const BOARDS = ["/portal.html", "/gc-projects.html"];
   const TAB = "followup";
@@ -147,6 +166,8 @@
     let unchecked = false;      // the status was asked for and could not be read
     let notice = null;          // {text, tone, pid}: the line under the buttons
     let busy = false;
+    const contexts = {};        // pid -> {project, to, down}: what the drawer last said about it
+    let compose = null;         // the open Write email pop-up: {pid, box, saving, saved}
 
     const headers = (extra) => Object.assign({}, extra || {}, env.authHeaders());
     // `pid`: the Project the line is about (Google's result, a press), so it shows on that Project's
@@ -158,9 +179,33 @@
     const messageOf = (body, fallback) =>
       (body && typeof body.message === "string" && body.message) || fallback;
 
+    /** Why Write email can't be pressed on this Project now, or "" when it can. */
+    function writeBlocked(c) {
+      if (c.down) return c.down;
+      if (!status) return unchecked ? "Gmail's connection can't be checked right now." : "Checking your Gmail…";
+      if (status.available === false) return (typeof status.message === "string" && status.message) || OFF;
+      if (!status.connected) return CONNECT_FIRST;
+      return "";
+    }
+
+    /** The draft buttons, when the drawer said what this Project is (a sent Proposal). Off, the
+     *  reason is in their spoken name and tooltip, and in words beside them when it is the portal or
+     *  "Connect Gmail first." ("not set up" and "can't be checked" are already the Gmail line's). */
+    function draftHtml(pid) {
+      const c = contexts[String(pid)];
+      if (!c) return "";
+      const why = writeBlocked(c);
+      let html = '<div class="fu-line gm-drafts"><button type="button" class="btn btn-s" data-gmail-act="write"' +
+        (why ? ' disabled aria-label="Write email, ' + esc(why) + '" title="' + esc(why) + '"' : "") +
+        ">Write email</button></div>";
+      const says = !!c.down || (!!status && status.available !== false && !status.connected);
+      if (why && says) html += '<p class="note gm-msg gm-why">' + esc(why) + "</p>";
+      return html;
+    }
+
     function inner(pid) {
       const v = view(status, unchecked);
-      let html = "";
+      let html = draftHtml(pid);
       if (v === null) {
         html += '<p class="note gm-msg">' + esc((status && status.message) || OFF) + "</p>";
       } else {
@@ -183,9 +228,18 @@
     }
 
     /** The Follow-up tab's Gmail block, as markup, for the Project `pid`. Drawing another Project's
-     *  tab lets go of a line that was about a different one: it is old news after that. */
-    function slotHtml(pid) {
+     *  tab lets go of a line that was about a different one: it is old news after that.
+     *  `ctx` ({project, to, down}) is what the drawer knows about this sent Proposal; without it
+     *  there are no draft buttons. */
+    function slotHtml(pid, ctx) {
       if (notice && notice.pid && notice.pid !== String(pid == null ? "" : pid)) notice = null;
+      if (ctx && typeof ctx === "object") {
+        contexts[String(pid == null ? "" : pid)] = {
+          project: typeof ctx.project === "string" ? ctx.project : "",
+          to: Array.isArray(ctx.to) ? ctx.to.filter((a) => typeof a === "string" && a.trim()).map((a) => a.trim()) : [],
+          down: typeof ctx.down === "string" ? ctx.down : "",
+        };
+      }
       return '<div class="gm-connect" id="' + SLOT_ID + '" data-gmail-pid="' + esc(pid) + '">' + inner(pid) + "</div>";
     }
 
@@ -256,13 +310,138 @@
       paint();
     }
 
-    /** The one listener: a press on either button, wherever the drawer has drawn it. */
+    // ── Write email: the pop-up ──────────────────────────────────────────────────────────────────
+    const byId = (id) => (env.document && env.document.getElementById ? env.document.getElementById(id) : null);
+
+    function composeHtml(c) {
+      return '<div class="inv-dlg gm-c" role="dialog" aria-modal="true" aria-labelledby="gm-c-title">' +
+        '<div class="inv-h" id="gm-c-title">Write email</div>' +
+        '<p class="inv-sub">Saved in your own Gmail drafts, with your signature. Nothing is sent: you send ' +
+        "it from Gmail.</p>" +
+        '<div class="inv-f co-f"><span>To</span><p class="gm-c-to" id="gm-c-to">' +
+        c.to.map(esc).join(", ") + "</p></div>" +
+        '<label class="inv-f co-f"><span>Subject</span>' +
+        '<input id="gm-c-subject" type="text" maxlength="200" autocomplete="off"></label>' +
+        '<label class="inv-f co-f"><span>Email</span>' +
+        '<textarea id="gm-c-body" rows="10" maxlength="10000"></textarea></label>' +
+        '<p class="note gm-c-help">' + esc(LINK_SPOT) + " is where the Customer's link to their Proposal " +
+        "goes. It is put in when the draft is saved, and never shown here. Delete it and the link goes " +
+        "at the end.</p>" +
+        '<p class="note gm-msg" id="gm-c-msg" role="status"></p>' +
+        '<div class="inv-act"><span id="gm-c-done"></span>' +
+        '<button type="button" class="btn btn-s" data-gmail-act="close">Close</button>' +
+        '<button type="button" class="btn btn-p" id="gm-c-save" data-gmail-act="save">Save to Gmail drafts</button>' +
+        "</div></div>";
+    }
+
+    /** Write email on the Project `pid`: the pop-up, outside the drawer, with the To line, the
+     *  Project's name as the subject and the link's spot as the body. */
+    function openCompose(pid) {
+      const c = contexts[String(pid)];
+      const doc = env.document;
+      if (!c || writeBlocked(c) || !doc || !doc.createElement || !doc.body) return;
+      closeCompose();
+      const box = doc.createElement("div");
+      box.className = "inv-ov gm-compose";
+      box.id = COMPOSE_ID;
+      box.innerHTML = composeHtml(c);
+      doc.body.appendChild(box);
+      compose = { pid: String(pid), box: box, saving: false, saved: false };
+      const subject = byId("gm-c-subject"), body = byId("gm-c-body");
+      if (subject) subject.value = c.project;
+      if (body) {
+        body.value = LINK_SPOT;
+        if (body.focus) body.focus();
+      }
+    }
+
+    function closeCompose() {
+      if (!compose) return;
+      const box = compose.box;
+      compose = null;
+      if (box && box.parentNode && box.parentNode.removeChild) box.parentNode.removeChild(box);
+      else if (box && box.remove) box.remove();
+    }
+
+    /** The line in the pop-up, and the Save button's state. Never touches the subject or the body. */
+    function composeSays(text, tone) {
+      const m = byId("gm-c-msg");
+      if (m) {
+        m.className = "note gm-msg" + (text ? (tone === "ok" ? " gm-ok" : " gm-warn") : "");
+        m.textContent = text || "";
+      }
+      const save = byId("gm-c-save");
+      if (save && compose) {
+        save.disabled = compose.saving || compose.saved;
+        save.textContent = compose.saved ? "Saved" : compose.saving ? "Saving…" : "Save to Gmail drafts";
+      }
+    }
+
+    /** What a refused save says: the fields that need fixing, else the server's own plain words. */
+    function refusal(body) {
+      if (body && body.fields && typeof body.fields === "object") {
+        const words = Object.keys(body.fields).map((k) => body.fields[k]).filter((s) => typeof s === "string");
+        if (words.length && !(body.fields.gmail)) return words.join(" ");
+      }
+      return messageOf(body, "Couldn't save the draft.");
+    }
+
+    async function saveCompose() {
+      if (!compose || compose.saving || compose.saved) return;
+      const mine = compose;
+      const subject = byId("gm-c-subject"), body = byId("gm-c-body");
+      mine.saving = true;
+      composeSays("Saving to your Gmail drafts…", "ok");
+      let r = null, got = null;
+      try {
+        r = await env.fetch(env.base() + DRAFT, {
+          method: "POST",
+          headers: headers({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ proposal_id: mine.pid, subject: subject ? subject.value : "",
+                                 body: body ? body.value : "" }),
+        });
+        got = await r.json().catch(() => null);
+      } catch (e) {
+        r = null;
+      }
+      mine.saving = false;
+      if (compose !== mine) return;                       // closed while it was saving
+      if (r && r.ok && got && got.ok && got.draft) {
+        mine.saved = true;
+        const url = typeof got.draft.gmail_url === "string" ? got.draft.gmail_url : "";
+        const done = byId("gm-c-done");
+        if (done && url.indexOf(GMAIL_PAGE) === 0) {
+          done.innerHTML = '<a class="btn btn-s gm-c-open" href="' + esc(url) +
+            '" target="_blank" rel="noopener noreferrer">Open in Gmail</a>';
+        }
+        composeSays(got.logged === false ? messageOf(got, "The draft is in your Gmail.") :
+          "Saved in your Gmail drafts. Nothing was sent.", got.logged === false ? "warn" : "ok");
+        if (env.onSaved) env.onSaved(mine.pid);
+        return;
+      }
+      composeSays(r ? refusal(got) : "Couldn't reach the server. Your words are still here.", "warn");
+      // Not connected, or Google dropped it: the Gmail line catches up with what the server said.
+      if (r && got && got.fields && got.fields.gmail) await refresh();
+    }
+
+    /** Escape closes the pop-up, and only the pop-up (the drawer behind it stays open). */
+    function onKey(e) {
+      if (!compose || !e || e.key !== "Escape") return;
+      if (e.stopPropagation) e.stopPropagation();
+      closeCompose();
+    }
+
+    /** The one listener: a press on any of the buttons, wherever the drawer or the pop-up drew it. */
     function onClick(e) {
       const b = e && e.target && e.target.closest ? e.target.closest("[data-gmail-act]") : null;
       if (!b) return undefined;
+      const act = b.dataset.gmailAct;
+      if (act === "save") return saveCompose();
+      if (act === "close") return closeCompose();
       const slot = b.closest("[data-gmail-pid]");
       const pid = slot ? slot.dataset.gmailPid : "";
-      return b.dataset.gmailAct === "disconnect" ? disconnect(pid) : connect(pid);
+      if (act === "write") return openCompose(pid);
+      return act === "disconnect" ? disconnect(pid) : connect(pid);
     }
 
     /** Google's result, out of the address first, then into the slot of the Project it came back to. */
@@ -278,20 +457,24 @@
       if (result) say(RESULTS[result], result === "connected" ? "ok" : "warn", back);
     }
 
-    return { slotHtml, paint, refresh, connect, disconnect, onClick, takeResult,
-             state: () => ({ status: status, notice: notice }) };
+    return { slotHtml, paint, refresh, connect, disconnect, onClick, onKey, takeResult,
+             openCompose, saveCompose, closeCompose,
+             state: () => ({ status: status, notice: notice, composing: compose ? compose.pid : null }) };
   }
 
   /** Start on the page: take Google's result, listen for presses, ask the status. */
   async function boot(env) {
     const g = create(env);
     g.takeResult();
-    if (env.document && env.document.addEventListener) env.document.addEventListener("click", g.onClick);
+    if (env.document && env.document.addEventListener) {
+      env.document.addEventListener("click", g.onClick);
+      env.document.addEventListener("keydown", g.onKey, true);
+    }
     await g.refresh();
     return g;
   }
 
-  const api = { RESULTS, resultFrom, addressWithoutResult, returnTo, isConsentPage, view, create, boot };
+  const api = { RESULTS, LINK_SPOT, resultFrom, addressWithoutResult, returnTo, isConsentPage, view, create, boot };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }   // node, for tests
   const env = {
     document: root.document,
@@ -302,11 +485,19 @@
     authHeaders: () => (root.TW && root.TW.authHeaders ? root.TW.authHeaders() : {}),
     go: (url) => root.location.assign(url),
     confirm: (message) => root.confirm(message),
+    // A saved draft: portal.js repaints the open drawer, so "What has been done" gains its line.
+    onSaved: (pid) => {
+      try {
+        root.document.dispatchEvent(new root.CustomEvent("tw:gmail-draft-saved", { detail: { pid: pid } }));
+      } catch (e) { /* the next 12-second repaint shows the line anyway */ }
+    },
   };
   const page = create(env);
   root.TWGmailConnect = page;
   page.takeResult();
   root.document.addEventListener("click", page.onClick);
+  // Capture: Escape closes the pop-up before portal.js's own Escape closes the drawer behind it.
+  root.document.addEventListener("keydown", page.onKey, true);
   // After the sign-in: the status route needs the person's token.
   (async () => {
     try { if (root.TWAuth && root.TWAuth.ready) await root.TWAuth.ready; } catch (e) { return; }

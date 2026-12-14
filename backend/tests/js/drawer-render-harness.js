@@ -2766,8 +2766,13 @@ async function runScenario(name, s) {
   // scenario runs WITHOUT the module, which is how a page that failed to load it still renders.
   try {
     const G = require(path.join(ROOT, "js", "gmail-connect.js"));
+    // Write email's pop-up (#957) is appended to the page's body, outside the drawer: a body that
+    // keeps what is appended to it, so the pop-up's markup can be read back.
+    const popBody = { kids: [], appendChild(n) { this.kids.push(n); n.parentNode = this; return n; },
+                      removeChild(n) { this.kids = this.kids.filter((k) => k !== n); return n; } };
     const g = G.create({
-      document: {}, location: { pathname: "/portal.html", search: "" }, history: {},
+      document: { body: popBody, createElement: () => ({ innerHTML: "" }), getElementById: () => null },
+      location: { pathname: "/portal.html", search: "" }, history: {},
       fetch: async () => ({ ok: true, json: async () => ({ ok: true, gmail: {
         available: true, connected: true, email: "kyle@wetreadwell.com",
         connected_at: "2026-12-03T08:15:00-06:00", message: null, dropped: false } }) }),
@@ -2777,8 +2782,18 @@ async function runScenario(name, s) {
     windowStub.TWGmailConnect = g;
     const s = SCENARIOS.approved;
     page.open(s.pid);
-    page.renderDetail(s.pid, JSON.parse(JSON.stringify(s.data)));
+    // Two contacts, the second un-ticked under "Who gets chased": Write email goes To both.
+    const sentData = JSON.parse(JSON.stringify(s.data));
+    sentData.recipients = ["hdlcruz03@gmail.com", "ap@x.com"];
+    sentData.recipient_activity = [
+      { email: "hdlcruz03@gmail.com", name: "Hanz", followups: true },
+      { email: "ap@x.com", name: "Ann", followups: false }];
+    page.renderDetail(s.pid, sentData);
     const sentHtml = dom.html;
+    // Write email, pressed on that drawer: the pop-up from what the drawer handed the script.
+    g.openCompose(s.pid);
+    const composeHtml = popBody.kids.map((k) => k.innerHTML).join("");
+    g.closeCompose();
     page.open("notsent");
     page.renderNotSent("notsent", BOARD_ROWS.find((r) => r.proposal_id === "notsent"));
     const notSentHtml = dom.html;
@@ -2786,7 +2801,7 @@ async function runScenario(name, s) {
     // portal's, so its Follow-up tab still draws the slot (and Google's result has somewhere to show).
     page.open("unknown");
     page.renderPortalUnknown("unknown", BOARD_ROWS.find((r) => r.proposal_id === "unknown"));
-    out.gmail = { sentHtml, notSentHtml, unknownHtml: dom.html, pid: s.pid };
+    out.gmail = { sentHtml, notSentHtml, unknownHtml: dom.html, pid: s.pid, composeHtml };
   } catch (e) {
     out.errors.gmail = e.constructor.name + ": " + e.message + "\n" + (e.stack || "");
   } finally {
