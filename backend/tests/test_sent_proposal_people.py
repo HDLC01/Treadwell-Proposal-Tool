@@ -4,10 +4,13 @@ sent proposals.
 Potential BD Contacts lists everyone the tool sent a proposal to. Only the proposal tool can read the
 drafts and the portal's sent proposals, so main.py registers a provider with BD at startup
 (bd/sent_proposals.py), the way it hands BD the call-summary runner. BD calls it inside the request:
-no HTTP, no service token. These tests drive it from the outside, through the callable BD holds, over
-a fake portal pipeline and a drafts store that answers PostgREST's named JSON paths:
+no HTTP, no service token. These tests start the real app through the TestClient (its startup hooks
+register the provider) and drive it from the outside, through the callable BD holds, over a fake
+portal pipeline and a drafts store that answers PostgREST's named JSON paths:
 
-  * which proposals come back and which are left out (scope email pending, trashed, not found, Test);
+  * which proposals come back and which are left out (scope email pending, trashed, not found, Test),
+    with scope groups judged by the drafts as the board judges them;
+  * an unreadable "since" lists nobody, and one with no offset is Central time;
   * a draft outside the board's 300 most recent is still found and still Test-checked;
   * the sent date (the latest send), the pipeline, the Bid, the scope;
   * Won / Lost / Waiting, a port of crm-core.js isWon / isLost, run against the JavaScript itself;
@@ -32,7 +35,7 @@ from fastapi import HTTPException
 import conftest
 import drafts
 import main
-import sent_people
+import sent_proposal_people
 from bd import sent_proposals
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -123,9 +126,27 @@ def _row(pid, **kw):
     return r
 
 
+def _quiet_startup(monkeypatch):
+    """Every startup hook's real work replaced by a no-op, so starting the app through the TestClient
+    runs the hooks (the registration among them) and starts no thread (as test_bd_weekly_worker)."""
+    from bd import call_summary_worker, find_email_worker, weekly_worker
+
+    def nothing(*a, **kw):
+        return None
+    for owner, name in ((main.proposal_fonts, "report_once"), (main.drafts, "init_db"),
+                        (main.digest_worker, "set_hooks"), (main.digest_worker, "ensure_started"),
+                        (main.pva_refresh_worker, "ensure_started"), (main.pva_claude, "install"),
+                        (main.basisboard_client, "ensure_refresher_started"),
+                        (main, "_warm_all_sheets"), (weekly_worker, "ensure_started"),
+                        (call_summary_worker, "set_runner"), (call_summary_worker, "ensure_started"),
+                        (find_email_worker, "set_runner"), (find_email_worker, "ensure_started")):
+        monkeypatch.setattr(owner, name, nothing)
+
+
 @pytest.fixture
 def world(monkeypatch):
-    """A fake portal pipeline and drafts store, the provider registered the way startup does."""
+    """A fake portal pipeline and drafts store, the provider registered by starting the real app
+    through the TestClient."""
     state = {"rows": [], "store": {"drafts": []}, "portal_calls": [], "portal_down": None}
 
     def fake_portal(path, method="GET", body=None):
@@ -141,8 +162,10 @@ def world(monkeypatch):
     monkeypatch.setitem(main._PIPELINE_CACHE, "rows", None)
     monkeypatch.setitem(main._PIPELINE_CACHE, "fetched_at", None)
     monkeypatch.setattr(sent_proposals, "_PROVIDER", None)
-    main._register_sent_proposal_people()
-    yield state
+    _quiet_startup(monkeypatch)
+    from fastapi.testclient import TestClient
+    with TestClient(main.app):
+        yield state
     sent_proposals.set_provider(None)
 
 
@@ -183,10 +206,15 @@ def test_a_draft_with_no_audience_is_direct(world):
     assert [r["pipeline"] for r in _call()["rows"]] == ["direct"]
 
 
+def _scope(gid, label):
+    return {"scope_group": {"id": gid, "label": label}}
+
+
 def test_scope_email_pending_trashed_missing_and_test_projects_are_left_out(world):
     world["store"]["drafts"] += [
         _draft("keep"),
-        _draft("pending"),
+        _draft("pending", **_scope("grp-p", "Breakroom")),
+        _draft("pending-sibling", **_scope("grp-p", "Lab 1")),
         _draft("trashed", deleted=True),
         _draft("flagged", is_test=True),                        # the flag says Test
         _draft("named", name="Test garage"),                    # the name rule, nobody said
@@ -198,6 +226,26 @@ def test_scope_email_pending_trashed_missing_and_test_projects_are_left_out(worl
                       _row("missing"), _row("flagged"), _row("named"), _row("named-zz"),
                       _row("real-named"), _row("demolition")]
     assert [r["project_id"] for r in _call()["rows"]] == ["keep", "real-named", "demolition"]
+
+
+def test_scope_email_pending_follows_the_drafts_group_as_the_board_does(world):
+    """The board (main._stamp_scopes) lets the DRAFTS decide who is in a group: a scope taken out of
+    its group keeps a stale scope_group and scope_send_pending on its portal row, and is an ordinary
+    sent proposal again. So is a scope that is no LIVE member of its group (drafts.live_scope_members:
+    an archived scope, or a Test scope beside real ones). The provider asks the same question."""
+    world["store"]["drafts"] += [
+        _draft("waiting", **_scope("grp-a", "Breakroom")),
+        _draft("waiting-sibling", **_scope("grp-a", "Lab 1")),
+        _draft("lone", **_scope("grp-b", "Solo")),                  # the group's one live member
+        _draft("taken-out"),                                         # the draft is in no group now
+        _draft("archived-scope", archived=True, **_scope("grp-c", "Old")),
+        _draft("archived-sibling", **_scope("grp-c", "New")),
+        _draft("test-scope", is_test=True, **_scope("grp-d", "Test one")),
+        _draft("real-sibling", **_scope("grp-d", "Real one")),
+    ]
+    world["rows"] += [_row(pid, scope_send_pending=True, scope_group="grp-stale")
+                      for pid in ("waiting", "lone", "taken-out", "archived-scope")]
+    assert [r["project_id"] for r in _call()["rows"]] == ["taken-out", "archived-scope"]
 
 
 def test_a_draft_outside_the_boards_300_most_recent_is_still_found_and_test_checked(world, monkeypatch):
@@ -221,6 +269,9 @@ def test_with_the_drafts_unreadable_it_answers_offline_with_no_rows(world, monke
         raise RuntimeError("PostgREST is down")
     monkeypatch.setattr(drafts, "get_client", broken)
     assert _call() == {"rows": [], "freshness": "offline"}
+    # The provider's own answer, not BD's catch-all: it does not raise.
+    assert main._sent_proposal_people(since=NOW - timedelta(days=90)) == {
+        "rows": [], "freshness": "offline"}
 
 
 # ── the sent date ────────────────────────────────────────────────────────────────────────────────
@@ -243,6 +294,26 @@ def test_the_since_cut_takes_a_date_in_central_time(world):
     assert [r["project_id"] for r in out["rows"]] == ["in"]
 
 
+def test_a_since_with_no_timezone_is_central_time(world):
+    """BD's own rule (bd/bizdate.parse_ts): a moment with no offset is Central wall-clock time."""
+    world["store"]["drafts"] += [_draft("in"), _draft("out")]
+    world["rows"] += [_row("in", sent_at="2026-09-16T05:00:00+00:00"),
+                      _row("out", sent_at="2026-09-16T04:59:00+00:00")]
+    for since in (datetime(2026, 9, 16), "2026-09-16T00:00:00", "2026-09-16"):
+        assert [r["project_id"] for r in sent_proposals.people(since=since)["rows"]] == ["in"], since
+
+
+@pytest.mark.parametrize("since", ["last 90 days", "2026-13-45", 90, object()])
+def test_an_unreadable_since_lists_nobody_rather_than_all_of_history(world, since, caplog):
+    world["store"]["drafts"].append(_draft("ancient"))
+    world["rows"].append(_row("ancient", sent_at="2020-01-01T12:00:00+00:00"))
+    with pytest.raises(ValueError):
+        main._sent_proposal_people(since=since)
+    caplog.set_level(logging.DEBUG)
+    assert sent_proposals.people(since=since)["rows"] == []
+    assert "ValueError" in _log_text(caplog)
+
+
 def test_one_project_id_ignores_the_date(world):
     world["store"]["drafts"] += [_draft("old"), _draft("new")]
     world["rows"] += [_row("old", sent_at=_ago(400)), _row("new")]
@@ -259,11 +330,32 @@ def test_the_bid_is_the_approved_total_else_the_drafts_bid(world):
     assert [r["bid"] for r in _call()["rows"]] == [27653.0, 12500, None]
 
 
-def test_a_scope_carries_its_name(world):
-    world["store"]["drafts"].append(
-        _draft("s1", scope_group={"id": "grp-1", "label": "Breakroom"}))
-    world["rows"].append(_row("s1"))
-    assert _call()["rows"][0]["scope_name"] == "Breakroom"
+def test_a_scope_carries_its_name_only_when_the_project_has_several_live_scopes(world):
+    """The board names a scope only when its group has more than one live member (portal.js reads
+    scope_count > 1): a lone scope, one whose sibling is archived, Test or trashed, is unnamed."""
+    world["store"]["drafts"] += [
+        _draft("s1", **_scope("grp-1", "Breakroom")), _draft("s2", **_scope("grp-1", "Lab 1")),
+        _draft("lone", **_scope("grp-2", "Solo")),
+        _draft("a1", **_scope("grp-3", "Kept")),
+        _draft("a2", archived=True, **_scope("grp-3", "Archived")),
+        _draft("t1", **_scope("grp-4", "Real")),
+        _draft("t2", is_test=True, **_scope("grp-4", "Test sibling")),
+        _draft("x1", **_scope("grp-5", "Survivor")),
+        _draft("x2", deleted=True, **_scope("grp-5", "Trashed")),
+    ]
+    world["rows"] += [_row(pid) for pid in ("s1", "s2", "lone", "a1", "t1", "x1")]
+    assert [(r["project_id"], r["scope_name"]) for r in _call()["rows"]] == [
+        ("s1", "Breakroom"), ("s2", "Lab 1"), ("lone", None), ("a1", None), ("t1", None),
+        ("x1", None)]
+
+
+def test_the_groups_are_read_once_however_many_scopes(world):
+    world["store"]["drafts"] += [_draft("s%d" % i, **_scope("grp-%d" % (i % 3), "S%d" % i))
+                                 for i in range(9)]
+    world["rows"] += [_row("s%d" % i) for i in range(9)]
+    reads = world["client"].reads
+    assert len(_call()["rows"]) == 9
+    assert world["client"].reads - reads == 2        # the drafts by id, then every group at once
 
 
 # ── Won / Lost / Waiting: a port of crm-core.js isWon / isLost ───────────────────────────────────
@@ -314,7 +406,7 @@ EXPECTED_OUTCOME = {
 
 def test_the_python_outcome_reads_every_fixture_as_the_board_does():
     for name, row in OUTCOME_FIXTURES:
-        assert sent_people.outcome(row) == EXPECTED_OUTCOME[name], name
+        assert sent_proposal_people.outcome(row) == EXPECTED_OUTCOME[name], name
 
 
 @needs_node
@@ -330,7 +422,7 @@ def test_the_python_outcome_agrees_with_crm_core_js_on_every_fixture():
     js = json.loads(proc.stdout.strip().splitlines()[-1])
     assert len(js) == len(OUTCOME_FIXTURES)
     for (name, row), got in zip(OUTCOME_FIXTURES, js):
-        assert got == sent_people.outcome(row), "the two languages disagree about %r" % name
+        assert got == sent_proposal_people.outcome(row), "the two languages disagree about %r" % name
 
 
 def test_the_provider_reads_the_by_hand_won_mark_off_the_draft(world):
@@ -422,20 +514,35 @@ def test_it_writes_nothing_to_the_drafts_or_the_portal(world):
 
 
 # ── registration, and no service token ───────────────────────────────────────────────────────────
-def test_the_startup_hook_hands_bd_a_callable(monkeypatch):
+def test_starting_the_app_hands_bd_a_callable(monkeypatch):
+    """The real startup, through the TestClient: a lifespan in place of the startup hooks, or the
+    hook dropped, leaves BD with nothing and this fails."""
+    from fastapi.testclient import TestClient
     monkeypatch.setattr(sent_proposals, "_PROVIDER", None)
-    assert main._register_sent_proposal_people in main.app.router.on_startup
-    main._register_sent_proposal_people()
+    _quiet_startup(monkeypatch)
     try:
-        got = sent_proposals.provider()
-        assert callable(got)
-        assert got is main._sent_proposal_people
+        with TestClient(main.app):
+            got = sent_proposals.provider()
+            assert callable(got)
+            assert got is main._sent_proposal_people
     finally:
         sent_proposals.set_provider(None)
 
 
+@pytest.mark.parametrize("rows", [5, "abc", None, [1, "x"]])
+def test_a_provider_answering_nonsense_reaches_bd_as_offline(monkeypatch, rows):
+    monkeypatch.setattr(sent_proposals, "_PROVIDER", lambda **kw: {"rows": rows, "freshness": "live"})
+    out = sent_proposals.people(since=NOW)
+    assert out == {"rows": [], "freshness": "offline"}
+
+
+def test_an_unknown_freshness_word_reaches_bd_as_offline(monkeypatch):
+    monkeypatch.setattr(sent_proposals, "_PROVIDER", lambda **kw: {"rows": [], "freshness": "fine"})
+    assert sent_proposals.people(since=NOW) == {"rows": [], "freshness": "offline"}
+
+
 def test_no_service_token_is_added_or_checked():
-    for path in (ROOT / "backend" / "sent_people.py", ROOT / "backend" / "bd" / "sent_proposals.py"):
+    for path in (ROOT / "backend" / "sent_proposal_people.py", ROOT / "backend" / "bd" / "sent_proposals.py"):
         src = path.read_text(encoding="utf-8").lower()
         assert "service_token" not in src and "service-token" not in src, path
     import inspect
@@ -458,17 +565,22 @@ def test_an_offline_and_a_stale_call_log_the_type_and_the_word_and_no_contact_de
                               customer_name="Rita Approver",
                               recipients=["pat@acme-owner.com", "rita@acme-owner.com"]))
     caplog.set_level(logging.DEBUG)
-    world["portal_down"] = HTTPException(502, "Could not reach the customer portal.")
+    # The portal's error text can quote a row: it must not reach the log on a BD call.
+    quoting = HTTPException(502, "Portal error: rita@acme-owner.com 913-555-0101 bounced")
+    world["portal_down"] = quoting
     assert _call()["freshness"] == "offline"
     offline = _log_text(caplog)
     assert "HTTPException" in offline and "offline" in offline
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1, offline
     caplog.clear()
     world["portal_down"] = None
     assert _call()["freshness"] == "live"
-    world["portal_down"] = HTTPException(502, "Could not reach the customer portal.")
+    world["portal_down"] = quoting
     assert _call()["freshness"] == "stale"
     stale = _log_text(caplog)
     assert "HTTPException" in stale and "stale" in stale
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1, stale
+    assert "bounced" not in offline + stale
     for secret in FIXTURE_SECRETS:
         assert secret.lower() not in (offline + stale).lower(), secret
 

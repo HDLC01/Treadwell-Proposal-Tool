@@ -108,7 +108,7 @@ import proposal_writer
 import pull_window
 import project_gmail
 import reference_tax
-import sent_people
+import sent_proposal_people
 import supabase_client
 import template_versions
 from bd import api as bd_api
@@ -1867,15 +1867,19 @@ def _pipeline_snapshot() -> Tuple[List[Dict[str, Any]], str]:
     return rows, status
 
 
-def _pipeline_read() -> Tuple[List[Dict[str, Any]], str, Optional[str]]:
+def _pipeline_read(quiet: bool = False) -> Tuple[List[Dict[str, Any]], str, Optional[str]]:
     """Fetch /api/admin/pipeline, falling back to the shared cache on failure.
 
     Shared by every reader of the pipeline — the Active Projects board, Follow-ups, and the
     digest preview — so a portal outage degrades exactly one way instead of three different
-    ways depending which page you had open. Returns (rows, portal_status), status one of
-    "live" / "stale" / "offline"; see _PIPELINE_CACHE above for why the cache isn't persisted.
-    The third value is the failure's exception TYPE (None when live), for a caller whose own log
-    line may carry a type but never an error's text (the sent-proposal people provider, #1023).
+    ways depending which page you had open. Returns (rows, portal_status, error_type): status one
+    of "live" / "stale" / "offline" (see _PIPELINE_CACHE above for why the cache isn't persisted),
+    error_type the failure's exception TYPE, None when live.
+
+    `quiet` skips this function's own warning, which carries the error's TEXT. The sent-proposal
+    people provider (#1023) reads quietly and logs one line of its own with the type and the
+    freshness word only: BD's rule is that an error's text can quote a row, and its calls must put
+    no customer's email or phone in a log.
 
     The try is deliberately tight — the portal call and nothing else. Widen it and a genuine
     bug in a caller's own decoration starts reporting itself as "the portal is offline".
@@ -1893,8 +1897,9 @@ def _pipeline_read() -> Tuple[List[Dict[str, Any]], str, Optional[str]]:
         return rows, "live", None
     except Exception as exc:  # noqa: BLE001 (the page matters more than the portal)
         # Type AND message: "refused" on its own costs an SSH session to find out what refused.
-        log.warning("portal pipeline unreachable, degrading: %s: %s",
-                    type(exc).__name__, getattr(exc, "detail", None) or exc)
+        if not quiet:
+            log.warning("portal pipeline unreachable, degrading: %s: %s",
+                        type(exc).__name__, getattr(exc, "detail", None) or exc)
         if _PIPELINE_CACHE["rows"] is not None:
             # Tier 1. Full fidelity — real stages, real deposit and approval timestamps — just
             # as of a few minutes ago. This is the common case: a blip, a redeploy, an auto-sleep.
@@ -8537,11 +8542,14 @@ def _start_bd_find_email() -> None:
 def _sent_proposal_people(since: Any = None, project_id: Optional[str] = None) -> Dict[str, Any]:
     """The sent-proposal people provider BD's Potential BD Contacts reads (#1023, spec #1022): one
     row per (sent proposal, person) since `since`, or on one project, with the freshness word. The
-    board's pipeline snapshot (one portal call, its cache on a blip) and the drafts looked up by id;
-    sent_people.py holds the rules. Reads only. BD never imports main.py, so this is handed to
-    bd/sent_proposals.py at startup and called in-process: no HTTP hop, no token."""
-    return sent_people.provide(_pipeline_read, drafts.sent_people_fields,
-                               since=since, project_id=project_id)
+    board's pipeline snapshot (one portal call, its cache on a blip, read quietly: the provider logs
+    the type and the freshness word itself) and the drafts looked up by id; sent_proposal_people.py
+    holds the rules. Reads only. Raises ValueError for a `since` it cannot read. BD never imports
+    main.py, so this is handed to bd/sent_proposals.py at startup and called in-process: no HTTP
+    hop, no token."""
+    return sent_proposal_people.provide(lambda: _pipeline_read(quiet=True),
+                                        drafts.sent_proposal_fields,
+                                        since=since, project_id=project_id)
 
 
 @app.on_event("startup")

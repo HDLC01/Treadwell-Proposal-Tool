@@ -13,8 +13,10 @@ answers {"rows": [...], "freshness": "live" | "stale" | "offline"}, one row per 
 project_id, project_name, scope_name, pipeline ("direct" or "gc"), bid, sent_at (the latest send),
 outcome ("Won", "Lost" or "Waiting"), email, name, phone. The provider reads only; it writes nothing.
 
-With nothing registered (a BD-only test, a start-up that has not run), or a provider that raises, the
-answer is empty and "offline", so a page built on it shows its note instead of breaking. The log line
+With nothing registered (a BD-only test, a start-up that has not run), a provider that raises, or
+one that answers something other than a list of rows and a known freshness word, the answer is empty
+and "offline", so a page built on it shows its note instead of breaking. A `since` the provider cannot
+read is one of those raises (ValueError): never "every proposal ever sent". The log line
 for that carries the exception's TYPE only: an error's text can quote a row, and no email, phone or
 name may reach a log.
 """
@@ -27,7 +29,9 @@ log = logging.getLogger("bd.sent_proposals")
 
 _PROVIDER: Optional[Callable[..., Dict[str, Any]]] = None
 
-OFFLINE = "offline"
+# The freshness words: the one spelling, which the provider (sent_proposal_people.py) imports.
+LIVE, STALE, OFFLINE = "live", "stale", "offline"
+FRESHNESS = (LIVE, STALE, OFFLINE)
 
 
 def set_provider(fn: Optional[Callable[..., Dict[str, Any]]]) -> None:
@@ -52,10 +56,13 @@ def people(since: Any = None, project_id: Optional[str] = None) -> Dict[str, Any
         return _empty()
     try:
         out = fn(since=since, project_id=project_id)
+        rows = out.get("rows")
+        freshness = out.get("freshness")
+        if (not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows)
+                or freshness not in FRESHNESS):
+            raise TypeError("not a provider answer")
     except Exception as exc:  # noqa: BLE001 (BD's page matters more than the proposal side)
         log.warning("sent-proposal people unavailable, answering %s: %s", OFFLINE,
                     type(exc).__name__)
         return _empty()
-    if not isinstance(out, dict):
-        return _empty()
-    return {"rows": list(out.get("rows") or []), "freshness": out.get("freshness") or OFFLINE}
+    return {"rows": list(rows), "freshness": freshness}

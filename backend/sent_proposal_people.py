@@ -3,7 +3,7 @@
 BD's Potential BD Contacts lists the people on sent proposals. Only this app can read the drafts and
 the portal's pipeline, so main.py registers `main._sent_proposal_people` with bd/sent_proposals.py at
 startup, and BD calls it inside a request. This module is the provider's body; main.py hands it the
-two reads (the board's pipeline snapshot, and drafts.sent_people_fields).
+two reads (the board's pipeline snapshot, and drafts.sent_proposal_fields).
 
 ONE ROW PER (PROPOSAL, PERSON), in the portal's order, each recipient in the portal's order (the
 primary first):
@@ -12,22 +12,31 @@ primary first):
 
   * THE PIPELINE IS READ ONCE, from the board's own snapshot (main._pipeline_read: one portal call
     for the whole board, its cache on a blip). Never a portal call per proposal.
-  * THE DRAFTS ARE LOOKED UP BY ID (drafts.sent_people_fields), never through the board's list,
+  * THE DRAFTS ARE LOOKED UP BY ID (drafts.sent_proposal_fields), never through the board's list,
     which is capped at the 300 most recently updated.
-  * LEFT OUT: a proposal still waiting for its project's combined scope email (`scope_send_pending`),
-    one whose draft is in the Trash or cannot be found (nobody can say it is not a Test project), and
-    a Test project by the shared rule (drafts.draft_is_test: the flag wins both ways, else the name).
+  * LEFT OUT: a proposal still waiting for its project's combined scope email, one whose draft is in
+    the Trash or cannot be found (nobody can say it is not a Test project), and a Test project by the
+    shared rule (drafts.draft_is_test: the flag wins both ways, else the name).
+  * SCOPES AS THE BOARD SEES THEM (main._stamp_scopes): the DRAFTS decide who is in a group, by
+    drafts.live_scope_members. A scope that is no live member of its group (taken out of it,
+    archived, a Test scope beside real ones) is an ordinary proposal: its portal row's stale
+    `scope_send_pending` is ignored. A scope is named only when its group has more than one live
+    member, as the board's card names it (portal.js: scope_count > 1).
   * THE SENT DATE is the pipeline's `sent_at`, which the portal fills with the LATEST send (decided
-    3). The "sent since" cut reads the same field; a date is that day's start in Central time.
+    3). The "sent since" cut reads the same field. `since` is a date (that day's start in Central
+    time), a datetime or an ISO string; one with no offset is Central wall-clock time (BD's rule,
+    bd/bizdate.parse_ts). A `since` that cannot be read raises ValueError: it never quietly turns
+    into "since the beginning".
   * THE OUTCOME is the board's: `outcome` below ports crm-core.js isLost / isWon.
   * NAMES AND PHONES: only the draft's own contact has a phone. A name is the draft contact's name
     for the draft contact's email, else the portal's `customer_name` for the portal's
     `customer_email`, else none. Never guessed off the address.
   * THE BID is the approved total when there is one, else the draft's Bid (the card's figure).
 
-Freshness: "live", "stale" (the portal is down and the board's cache answered) or "offline" (no
-cache, or the drafts could not be read: then no rows at all). It never raises for either service,
-and it writes nothing: rows are built fresh, and the cache's row objects are only read.
+Freshness (bd/sent_proposals' words): "live", "stale" (the portal is down and the board's cache
+answered) or "offline" (no cache, or the drafts could not be read: then no rows at all). It never
+raises for either service, and it writes nothing: rows are built fresh, and the cache's row objects
+are only read.
 
 Log lines carry the freshness word and an exception's TYPE, never its text, an email, a phone or a
 name.
@@ -35,24 +44,22 @@ name.
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from zoneinfo import ZoneInfo
 
 import drafts
 import pipelines
+from bd import bizdate
+from bd.sent_proposals import LIVE, OFFLINE
 
-log = logging.getLogger("sent_people")
-
-CENTRAL = ZoneInfo("America/Chicago")
+log = logging.getLogger("sent_proposal_people")
 
 WON, LOST, WAITING = "Won", "Lost", "Waiting"
-LIVE, STALE, OFFLINE = "live", "stale", "offline"
 
 
 # ── Won / Lost / Waiting: crm-core.js isLost / isWon, ported ──────────────────────────────────────
 # tests/test_sent_proposal_people.py runs both over one fixture list. Keep them the same: JavaScript's
-# truthiness is spelled out where Python's would differ.
+# truthiness is spelled out where Python's would differ. migrate_won_to_handed_off.py uses these too.
 def _js_truthy(v: Any) -> bool:
     if isinstance(v, (list, dict)):
         return True                              # [] and {} are truthy in JavaScript
@@ -69,10 +76,14 @@ def is_lost(p: Dict[str, Any]) -> bool:
 
 
 def _approved_in_portal(p: Dict[str, Any]) -> bool:
+    """crm-core approvedInPortal. The stamp as well as the status, because closed_lost REPLACES
+    'approved' in the portal's one terminal column while `approved_at` survives it."""
     return _status(p) == "approved" or _js_truthy(p.get("approved_at"))
 
 
 def _deposit_satisfied(p: Dict[str, Any]) -> bool:
+    """crm-core depositSatisfied. A job that collects no deposit is settled, unless an invoice
+    actually went out, which means money is outstanding whatever the flag says."""
     return (p.get("deposit_status") == "received"
             or (p.get("deposit_required") is False and not _js_truthy(p.get("deposit_requested_at"))))
 
@@ -96,25 +107,41 @@ def outcome(p: Dict[str, Any]) -> str:
 
 
 # ── dates ────────────────────────────────────────────────────────────────────────────────────────
-def _as_utc(v: Any) -> Optional[datetime]:
-    """A moment, from a datetime, a date (its start in Central time) or an ISO string."""
-    if v is None or v == "":
+def _moment(v: Any) -> datetime:
+    """An aware moment from a date (its start in Central time), a datetime or an ISO string. No
+    offset means Central (bd/bizdate.parse_ts). ValueError on anything else; the message never
+    quotes the value."""
+    if isinstance(v, date) and not isinstance(v, datetime):
+        return datetime.combine(v, time.min, tzinfo=bizdate.BIZ_TZ)
+    if isinstance(v, str) and len(v.strip()) == 10:
+        return _moment(date.fromisoformat(v.strip()))
+    if not isinstance(v, (str, datetime)):
+        raise ValueError("not a date or a moment")
+    return bizdate.parse_ts(v)
+
+
+def _since_cut(since: Any) -> Optional[datetime]:
+    """The "sent since" moment, or None for no cut (since None or ""). Raises ValueError for a value
+    it cannot read, so a typo never lists every proposal ever sent."""
+    if since is None or since == "":
         return None
-    if isinstance(v, datetime):
-        return v if v.tzinfo else v.replace(tzinfo=timezone.utc)
-    if isinstance(v, date):
-        return datetime.combine(v, time.min, tzinfo=CENTRAL).astimezone(timezone.utc)
     try:
-        s = str(v).strip().replace("Z", "+00:00")
-        if len(s) == 10:
-            return _as_utc(date.fromisoformat(s))
-        d = datetime.fromisoformat(s)
-    except ValueError:
+        return _moment(since)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("since is not a date or a moment") from None
+
+
+def _sent_moment(v: Any) -> Optional[datetime]:
+    """A pipeline row's sent_at, or None when it has none or it cannot be read."""
+    try:
+        return _moment(v) if v else None
+    except (TypeError, ValueError, OverflowError):
         return None
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 
-def _key(email: Any) -> str:
+# ── people ───────────────────────────────────────────────────────────────────────────────────────
+def _email_key(email: Any) -> str:
+    """An address as two addresses compare: trimmed, case ignored."""
     return str(email or "").strip().lower()
 
 
@@ -129,7 +156,7 @@ def _recipients(row: Dict[str, Any]) -> List[str]:
     for e in raw:
         if not isinstance(e, str):
             continue
-        k = _key(e)
+        k = _email_key(e)
         if k and k not in seen:
             seen.add(k)
             out.append(e.strip())
@@ -148,11 +175,12 @@ FieldsRead = Callable[[List[str]], Dict[str, Dict[str, Any]]]
 
 def provide(read_pipeline: PipelineRead, read_fields: FieldsRead,
             since: Any = None, project_id: Optional[str] = None) -> Dict[str, Any]:
-    """{"rows": [...], "freshness": word}. `project_id` picks one proposal and ignores `since`."""
+    """{"rows": [...], "freshness": word}. `project_id` picks one proposal and ignores `since`.
+    Raises ValueError, before reading anything, for a `since` it cannot read."""
+    cut = None if project_id is not None else _since_cut(since)
     rows, freshness, error_type = read_pipeline()
     if freshness != LIVE:
         log.warning("sent-proposal people: portal pipeline %s (%s)", freshness, error_type)
-    cut = None if project_id else _as_utc(since)
     wanted: List[Dict[str, Any]] = []
     for row in rows or []:
         pid = row.get("proposal_id")
@@ -160,10 +188,8 @@ def provide(read_pipeline: PipelineRead, read_fields: FieldsRead,
             continue
         if project_id is not None and str(pid) != str(project_id):
             continue
-        if row.get("scope_send_pending"):
-            continue
         if cut is not None:
-            sent = _as_utc(row.get("sent_at"))
+            sent = _sent_moment(row.get("sent_at"))
             if sent is None or sent < cut:
                 continue
         wanted.append(row)
@@ -177,33 +203,37 @@ def provide(read_pipeline: PipelineRead, read_fields: FieldsRead,
         return {"rows": [], "freshness": OFFLINE}
     out: List[Dict[str, Any]] = []
     for row in wanted:
-        d = fields.get(str(row["proposal_id"]))
-        if not d or d.get("trashed"):
+        draft = fields.get(str(row["proposal_id"]))
+        if not draft or draft.get("trashed"):
             continue
-        name = d.get("project_name") or _clean(row.get("project_name"))
-        if drafts.draft_is_test({"is_test": d.get("is_test"), "project_name": name}):
+        name = draft.get("project_name") or _clean(row.get("project_name"))
+        if drafts.draft_is_test({"is_test": draft.get("is_test"), "project_name": name}):
             continue
-        judged = dict(row)
-        judged["won_at"] = d.get("won_at")          # the by-hand mark lives on the draft
-        result = outcome(judged)
+        members = draft.get("scope_members") or []
+        in_group = draft.get("id") in members
+        if row.get("scope_send_pending") and in_group:
+            continue                             # waiting for the project's one combined email
+        for_outcome = dict(row)
+        for_outcome["won_at"] = draft.get("won_at")      # the by-hand mark lives on the draft
+        result = outcome(for_outcome)
         approved = row.get("approved_total")
-        bid = approved if approved is not None else d.get("total")
-        contact = _key(d.get("contact_email"))
-        customer = _key(row.get("customer_email"))
+        bid = approved if approved is not None else draft.get("total")
+        contact = _email_key(draft.get("contact_email"))
+        customer = _email_key(row.get("customer_email"))
         for email in _recipients(row):
-            k = _key(email)
+            k = _email_key(email)
             person = None
             phone = None
             if contact and k == contact:
-                person = _clean(d.get("contact_name"))
-                phone = _clean(d.get("contact_phone"))
+                person = _clean(draft.get("contact_name"))
+                phone = _clean(draft.get("contact_phone"))
             if person is None and customer and k == customer:
                 person = _clean(row.get("customer_name"))
             out.append({
                 "project_id": row["proposal_id"],
                 "project_name": name,
-                "scope_name": d.get("scope_label") if d.get("scope_group_id") else None,
-                "pipeline": pipelines.pipeline_of(d.get("audience")),
+                "scope_name": draft.get("scope_label") if in_group and len(members) > 1 else None,
+                "pipeline": pipelines.pipeline_of(draft.get("audience")),
                 "bid": bid,
                 "sent_at": row.get("sent_at"),
                 "outcome": result,
