@@ -88,6 +88,7 @@ import nav_access
 import notifications
 import pdf_writer
 import pipelines
+import project_facts
 import special_permissions
 import v2_pipeline
 import price_rules
@@ -3116,8 +3117,9 @@ def _not_sent_rows(summaries: List[Dict[str, Any]],
             "is_test": s.get("is_test"),
             "assigned_estimator": s.get("assigned_estimator"),
             # estimatorOf falls back to this, which reads right here: with nobody assigned,
-            # the person who priced it is the person to ask about it.
-            "estimator_email": s.get("owner_email"),
+            # the person who priced it is the person to ask about it. project_facts holds the
+            # order (assigned, creator, publisher); an unsent Project has no publisher yet.
+            "estimator_email": project_facts.fallback_estimator(s.get("owner_email")) or None,
             "drafted_at": s.get("updated_at"),
             "last_activity_at": s.get("updated_at"),
             # NOT approved_total: nobody has approved this. cardTotal() reads both.
@@ -3227,7 +3229,7 @@ def _sent_unknown_rows(summaries: List[Dict[str, Any]],
             "assigned_estimator": s.get("assigned_estimator"),
             # Same fallback as the not-sent rows: with nobody assigned, the person who priced it
             # is the person to ask about it.
-            "estimator_email": s.get("owner_email"),
+            "estimator_email": project_facts.fallback_estimator(s.get("owner_email")) or None,
             # No `drafted_at` — that dates the "Created but not sent" column and would be a claim
             # about a bid that HAS been sent. `last_activity_at` only sorts the card, so these
             # land among real proposals by when somebody last touched them instead of piling up

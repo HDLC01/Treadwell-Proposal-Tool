@@ -10,6 +10,14 @@ How Treadwell turns an inbound opportunity into a priced, customer-approved prop
 Everything Treadwell is pricing under one name and one address. A Project has at least one Scope.
 _Avoid_: Draft, group, bid (as the unit)
 
+**Project key**:
+What says which Project a Proposal belongs to: its scope group when it has one, else the parent Proposal it was made from (Create Multiple Proposals), else the Proposal itself. Everything on one Project has the same key, so news about one Project can be kept together in one place (the bell's Notification card, #967).
+_Avoid_: Group id, home (on its own), thread
+
+**Project's estimator**:
+The person a Project is with: its assigned estimator, else whoever created it, else whoever published its Proposal. An unsent Project is read from its own saved data; a sent one from the portal's row, where an assignment made from the board lands. The board shows this name on every card.
+_Avoid_: Owner (the Customer is the owner on a Direct job), assignee (that is only the first of the three)
+
 **Scope**:
 One separately priced, separately approvable piece of a Project, with its own Estimate and its own Proposal. An ordinary bid is a Project with a single Scope.
 _Avoid_: Sibling, draft, room (a Scope may cover several rooms), option

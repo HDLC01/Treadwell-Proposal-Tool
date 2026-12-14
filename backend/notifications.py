@@ -32,6 +32,7 @@ from urllib.parse import quote
 
 import basisboard_client
 import drafts as drafts_mod
+import project_facts
 
 import atomic_json
 
@@ -50,7 +51,6 @@ _LEADS_TTL_S = 55                      # same cadence for the lead-inbox diff
 _PORTAL_MSG_TTL_S = 55                 # don't re-poll the portal for messages more often than this
 _CRM_TTL_S = 55                        # same cadence for the CRM step diff
 _MAX_ITEMS = 60
-_TZ_NAME = "America/Chicago"
 _EPOCH = "1970-01-01T00:00:00+00:00"
 
 
@@ -130,16 +130,10 @@ _TIER_GROUP = {
 
 
 # ── time helpers ──────────────────────────────────────────────────────
-def _biz_tz():
-    try:
-        from zoneinfo import ZoneInfo
-        return ZoneInfo(_TZ_NAME)
-    except Exception:                  # pragma: no cover - tzdata missing
-        return timezone.utc
-
-
+# Central time is project_facts' to decide. These stay as this module's names because the bell's
+# own code (and its tests) move the clock through `_now`.
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return project_facts.now_utc()
 
 
 def _now_iso() -> str:
@@ -147,7 +141,7 @@ def _now_iso() -> str:
 
 
 def _biz_today():
-    return _now().astimezone(_biz_tz()).date()
+    return project_facts.biz_today(_now())
 
 
 def _date_iso(d) -> str:
