@@ -10,7 +10,8 @@
     POST /api/bd/contacts/{id}/found-details/{detail_id}/not-them   salesperson, assistant, admin: Not them
 
 Each answers {"ok": true, "find_email": FindEmail}; the search's POST adds "started" (false when a search
-was already open); use adds "contact" (the full Contact) and "possible_duplicates". With the switch off
+was already open; a new search over the person's limits, 5 a minute and 50 a Central day (#1001), is 429
+with find_email.TOO_MANY / USED_UP_TODAY); use adds "contact" (the full Contact) and "possible_duplicates". With the switch off
 (BD_FIND_EMAIL_ENABLED) all four are 409 "Find email is not turned on." after the role check, and
 GET /api/bd/contacts/{id} carries "find_email": null, so the contact page shows no button.
 """

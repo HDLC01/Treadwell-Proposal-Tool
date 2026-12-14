@@ -53,6 +53,15 @@ company email there is no pattern: Claude may take the domain and pattern from t
 and that is a guess too, naming that page as its source. With no pattern sent, check_reply drops an email
 that names no page: it has nothing to come from. Only a contact missing an email gets either.
 
+LIMITS (#1001, decisions 1 and 2; _check_limits()). A web search on the shared Claude Team seat costs far
+more than a text-only call, so each person may start SEARCHES_PER_MINUTE searches in any minute and
+SEARCHES_PER_DAY in a Central day (bd_today(): the day in Central time, never UTC's). Both are counted from
+the find runs that person started, in the database, so every app process sees the same count. Over either
+the press is refused (429, TOO_MANY / USED_UP_TODAY; the day's first, because waiting a minute won't help)
+and no run is recorded, so the worker has nothing to hand Claude. A press that answers a search already open
+on the contact starts nothing, so it is neither counted nor refused. A per-person transaction lock makes two
+presses at the same moment take turns, so the count never runs one over.
+
 LOGS name the run by id and an error by its class. Never Claude's reply, the contact's name or a value
 found: they are about a real person.
 """
@@ -90,6 +99,9 @@ ALREADY_USED = "That found detail was already used."
 MARKED_NOT_THEM = "That found detail was marked Not them."
 HAS_ONE = {"email": "This contact already has an email.", "phone": "This contact already has a phone."}
 REPLACE = "Details already has %s."
+# The per-person limits (#1001).
+TOO_MANY = "That's a lot of searches in a minute. Wait a minute and try again."
+USED_UP_TODAY = "You've used today's searches. Try again tomorrow."
 # The history line a Use writes (decision 15): "Email found on the web" / "Phone found on the web".
 USED_EVENT = {"email": "email_found", "phone": "phone_found"}
 
@@ -101,6 +113,9 @@ INPUT_MAX = 200             # each fact about the contact that goes to Claude
 URL_MAX = 2000
 EMAIL_MAX = 254
 STALE_DAYS = 90             # "older than 90 days" (decision 3)
+SEARCHES_PER_MINUTE = 5     # per person (decision 2)
+SEARCHES_PER_DAY = 50       # per person, a Central day (decision 1)
+_LIMIT_LOCK = 0x0BDC0018    # pg_advisory_xact_lock(_LIMIT_LOCK, hashtext(user id)): one person's presses take turns
 # A run still running this long after the worker took it outlived the runner's own time limit (three
 # minutes): the app stopped under it. A queued one this old was never picked up.
 STALE_RUNNING = "10 minutes"
@@ -431,11 +446,28 @@ def start(conn, user: dict, contact_id: int) -> tuple:
         raise errors.conflict(ARCHIVED)
     if not missing(contact):
         raise errors.conflict(NOTHING_MISSING)
+    if conn.execute("select 1 from find_runs where contact_id = %s and state in ('queued', 'running')",
+                    (contact_id,)).fetchone() is not None:
+        return state(conn, contact_id), False
+    _check_limits(conn, user)
     made = conn.execute(
         "insert into find_runs (contact_id, started_by) values (%s, %s)"
         " on conflict (contact_id) where state in ('queued', 'running') do nothing returning id",
         (contact_id, user.get("id"))).fetchone()
     return state(conn, contact_id), made is not None
+
+
+def _check_limits(conn, user: dict) -> None:
+    """Refuse a new search over the person's limits (see LIMITS above)."""
+    conn.execute("select pg_advisory_xact_lock(%s, hashtext(%s))", (_LIMIT_LOCK, str(user.get("id"))))
+    row = conn.execute(
+        "select count(*) filter (where bd_date(created_at) = bd_today()) as today,"
+        " count(*) filter (where created_at > bd_now() - interval '1 minute') as last_minute"
+        " from find_runs where started_by = %s", (user.get("id"),)).fetchone()
+    if row["today"] >= SEARCHES_PER_DAY:
+        raise errors.rate_limited(USED_UP_TODAY)
+    if row["last_minute"] >= SEARCHES_PER_MINUTE:
+        raise errors.rate_limited(TOO_MANY)
 
 
 # ── the worker's step ────────────────────────────────────────────────────────────────────────────
