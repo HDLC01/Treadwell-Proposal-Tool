@@ -572,6 +572,10 @@
     return pairBar(p.planned_hours, r.actual_hours);
   }
 
+  /** The one wording for a budget still being read from Dropbox (#903, #954): the list's row, the
+   *  job's detail and the Excel download (plan_vs_actual_xlsx.budget_note) all say it. */
+  var BUDGET_READING = "Reading budget from Dropbox\u2026";
+
   /** A row's own budget (#877), or {} when it has none. */
   function budgetOf(p) {
     return p && p.budget && typeof p.budget === "object" ? p.budget : {};
@@ -586,7 +590,7 @@
     if (b.state === EST.suggested) return "Estimate to confirm";
     if (b.state === EST.none) {
       // Dropbox is still being read for the job (#903): never "No estimate found" meanwhile.
-      if (b.looking) return "Looking in Dropbox\u2026";
+      if (b.looking) return BUDGET_READING;
       return b.reason === EST_REASON.no_man_hours ? "Estimate has no man-hours" : "No estimate found";
     }
     return "Budget not read";
@@ -603,14 +607,22 @@
   /** The words the list writes where a job's budget bar would be while its budget is still being
    *  read (#954), never "No Budget"; "" for any other job. */
   function budgetReadingText(p) {
-    return budgetReading(p) ? "Reading budget from Dropbox…" : "";
+    return budgetReading(p) ? BUDGET_READING : "";
   }
 
   /** True while any job's budget is still being read from Dropbox (#954): the page asks the
-   *  server again every few seconds (the same GET a page load makes, never Raken) until none is. */
+   *  server again (the same GET a page load makes, never Raken), less often each time, until none
+   *  is or it has asked READING_POLL_MS.length times. */
   function budgetsReading(data) {
+    return readingKeys(data) !== "";
+  }
+
+  /** The jobs whose budget is still being read from Dropbox (#954), as one string ("" for none):
+   *  when it changes, a job started or finished being read, and the page's asking starts over. */
+  function readingKeys(data) {
     var rows = data && Array.isArray(data.projects) ? data.projects : [];
-    return rows.some(function (p) { return !!p && typeof p === "object" && budgetReading(p); });
+    return rows.filter(function (p) { return !!p && typeof p === "object" && budgetReading(p); })
+      .map(function (p) { return String(p.key || ""); }).sort().join("\n");
   }
 
   /** The linked jobs whose budget is still being read (#954): the Budget tile's jobs. */
@@ -752,7 +764,7 @@
     }
     if (b.state === EST.none) {
       if (b.looking) {
-        return { from: "Still reading Dropbox for this job's estimate.",
+        return { from: "Reading budget from Dropbox.",
           tells: "No Budget until it is read." };
       }
       return { from: b.reason === EST_REASON.no_man_hours ? "Estimate has no man-hours."
@@ -2110,7 +2122,7 @@
     pairBar: pairBar, hoursBar: hoursBar, budgetCells: budgetCells, budgetBar: budgetBar,
     additionalCell: additionalCell,
     budgetSource: budgetSource, budgetReadingText: budgetReadingText,
-    budgetsReading: budgetsReading,
+    budgetsReading: budgetsReading, readingKeys: readingKeys,
     EST: EST, EST_HOW: EST_HOW, EST_REASON: EST_REASON, budgetNote: budgetNote,
     estimateBox: estimateBox, estimateLine: estimateLine, manHoursLabel: manHoursLabel,
     dropboxFileLabel: dropboxFileLabel, jobNote: jobNote,

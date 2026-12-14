@@ -992,7 +992,7 @@ def test_no_budgeted_hours_shows_dashes_and_says_why():
     assert got[4] == dict(empty, note="Budget not read"), "a row with no budget at all"
     assert got[5]["shown"] is False
     assert got[6] == dict(empty, note="Budget not read")
-    assert got[7] == dict(empty, note="Looking in Dropbox…"),         "while Dropbox is read (#903), never \"No estimate found\""
+    assert got[7] == dict(empty, note="Reading budget from Dropbox…"),         "while Dropbox is read (#903), never \"No estimate found\""
 
 
 # ── One budget bar, labeled (Hanz, 2026-12-05) ───────────────────────────────────────────────
@@ -1146,7 +1146,7 @@ def test_the_source_of_no_budget_says_why_in_each_state():
                               " Annex.",
                       "tells": "No Budget until then. An admin confirms it, or picks"
                                " another, in the job's detail."}
-    assert got[1] == {"from": "Still reading Dropbox for this job's estimate.",
+    assert got[1] == {"from": "Reading budget from Dropbox.",
                       "tells": "No Budget until it is read."}
     assert got[2] == {"from": "No estimate found.", "tells": nothing + pick}
     assert got[3] == {"from": "Estimate has no man-hours.", "tells": nothing + pick}

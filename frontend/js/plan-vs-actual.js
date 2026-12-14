@@ -113,7 +113,11 @@
 
   const POLL_MS = 5 * 60 * 1000;
   const REFRESH_POLL_MS = 5 * 1000;    // while the server says a refresh is reading Raken
-  const READING_POLL_MS = 3 * 1000;    // while any budget is still being read from Dropbox (#954)
+  // While any budget is still being read from Dropbox (#954), the waits before each ask again:
+  // twice as long each time, all under the 5-minute poll. A folder whose read keeps failing says
+  // "still being read" on every answer, so the asking stops after the last; it starts over when a
+  // job starts or finishes being read.
+  const READING_POLL_MS = [3, 6, 12, 24, 48, 96, 192].map((s) => s * 1000);
 
   let DATA = null;                     // the last good response
   let LOAD_ERR = "";                   // why the last read failed, if it did
@@ -123,6 +127,8 @@
   let LAST_SIG = "";                   // anti-blink: skip identical repaints
   let REFRESHING = false;              // a "Refresh now" is on its way
   let FOLLOW = 0;                      // the timer polling while the server is refreshing
+  let READING = "";                    // the jobs whose budget was still being read (P.readingKeys)
+  let READING_TRIES = 0;               // the asks made for them so far
   let DETAIL = null;                   // {key, origin, barKey} while a job's detail is open
   let SCROLLED_FOR = "";               // the detail whose chart was last scrolled to today
   // The estimate picker (#877) while it is open in a job's detail: {row, key, name, q, list, msg}.
@@ -196,13 +202,30 @@
   }
 
   /** While the server says a refresh is reading Raken (someone else's press, or this one's
-   *  answered early), or any job's budget is still being read from Dropbox (#954, after a
-   *  restart), poll the GET until it is done. The GET never reads Raken. One timer at a time. */
+   *  answered early), poll the GET until it is done. While any job's budget is still being read
+   *  from Dropbox (#954, after a restart), ask again after each READING_POLL_MS wait, never while
+   *  the tab is in the background (it asks at once when it is back). The GET never reads Raken.
+   *  One timer at a time. */
   function follow() {
     clearTimeout(FOLLOW);
-    const wait = P.rakenRefreshing(DATA) ? REFRESH_POLL_MS
-      : P.budgetsReading(DATA) ? READING_POLL_MS : 0;
-    FOLLOW = wait ? setTimeout(load, wait) : 0;
+    FOLLOW = 0;
+    if (P.rakenRefreshing(DATA)) {
+      FOLLOW = setTimeout(load, REFRESH_POLL_MS);
+      return;
+    }
+    const reading = P.readingKeys(DATA);
+    if (reading !== READING) {
+      READING = reading;
+      READING_TRIES = 0;
+    }
+    const wait = reading && !document.hidden ? READING_POLL_MS[READING_TRIES] : 0;
+    if (wait) FOLLOW = setTimeout(askAgain, wait);
+  }
+
+  /** One ask again while a budget is still being read: counted, so the asking ends. */
+  function askAgain() {
+    READING_TRIES += 1;
+    load();
   }
 
   /** The button reads "Refreshing…" while this page's press or the server's refresh runs. */

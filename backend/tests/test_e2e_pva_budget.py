@@ -308,7 +308,7 @@ def test_the_hover_says_dropbox_is_still_read_or_the_estimates_could_not_be_read
     assert budget_cell(pg, "job:26.503") == ["—", "Reading budget from Dropbox\u2026"], \
         "where its budget bar would be (#954), never \"No estimate found\""
     assert pg.locator(NOTHING_UNDER).count() == 0
-    assert source_of(pg, "job:26.503") == ("Still reading Dropbox for this job's estimate.",
+    assert source_of(pg, "job:26.503") == ("Reading budget from Dropbox.",
                                            "No Budget until it is read.")
     assert source_of(pg, "job:26.502") == ("The estimates could not be read just now.",
                                            "No Budget, so no budget bar.")
