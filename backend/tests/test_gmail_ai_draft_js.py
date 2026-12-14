@@ -43,7 +43,7 @@ def by_act(got, act):
 
 def test_ai_draft_email_sits_beside_write_email_and_can_be_pressed():
     got = slot(CONNECTED)
-    assert [b["text"] for b in got["buttons"]] == ["AI draft email", "Write email", "Disconnect Gmail"]
+    assert [b["text"] for b in got["buttons"]] == ["AI draft email", "Write email"]
     [ai] = by_act(got, "ai")
     assert ai["disabled"] is False
 

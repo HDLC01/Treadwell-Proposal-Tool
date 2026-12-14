@@ -3098,7 +3098,8 @@
    *
    *  THE GMAIL BUTTON sits immediately left of the close X (Hanz, 2026-12-14: "can we have the
    *  connect button like on the left of this x button"), so it is on every tab of every Project the
-   *  drawer opens. js/gmail-connect.js owns its markup, state and presses (headHtml); `pid` is the
+   *  drawer opens, with "Disconnect Gmail" between it and the X while connected (2026-12-15: "Disconnect
+   *  gmail should be near the x"). js/gmail-connect.js owns their markup, state and presses (headHtml); `pid` is the
    *  Project a Connect comes back to. Nothing when the script did not load or the server has no
    *  Gmail set up: the head is then the title and the X, as before. What a press on it (or Google's
    *  return) came to is said in the script's own line under the title (headNoteHtml), so it is seen

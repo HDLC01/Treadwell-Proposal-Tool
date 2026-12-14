@@ -9,7 +9,11 @@ test_raken_connect_js.py runs the Raken button. What a person must see:
     where the server cannot hold a connection ("Gmail drafts are not set up on this server yet." on
     the Follow-up tab);
   * the Follow-up tab's block says the state in a line and never draws a Connect button of its own;
-  * "Disconnect Gmail" only while connected, on the Follow-up tab only, and only after a confirm;
+  * "Disconnect Gmail" only while connected, in the head between the Gmail button and the close X
+    (Hanz, 2026-12-15: "Disconnect gmail should be near the x"), never on the Follow-up tab, and
+    only after a confirm;
+  * the head's line never contradicts the head's button: an old "Gmail was not connected" goes as
+    soon as the connection is known to be connected;
   * Connect sends the browser to Google's consent page only, and asks to come back to the same board
     with the same Project open on its Follow-up tab;
   * every result Google's return can give, in plain words, taken out of the address at once.
@@ -136,19 +140,38 @@ def booted(status, **opts):
 
 def test_connected_the_head_reads_gmail_connected_in_green_naming_the_address():
     got = booted(CONNECTED)
-    [b] = got["head"]["buttons"]
+    b = got["head"]["buttons"][0]
     assert b["text"] == "Gmail Connected" and b["act"] == "connect"
     assert "gm-on" in b["cls"].split() and b["aria"] == "Gmail connected as avery.quill@example.com"
     assert "avery.quill@example.com" in b["tip"] and "Dec 3, 2026" in b["tip"]
 
 
-def test_connected_the_follow_up_block_says_so_and_offers_disconnect_only():
-    """Disconnect stays on the Follow-up tab, out of the head, so it is never hit by accident; and
-    the tab has no Connect button of its own any more."""
+def test_connected_the_head_offers_disconnect_between_the_gmail_button_and_the_close_x():
+    """Hanz, 2026-12-15: "Disconnect gmail should be near the x". The head's span is drawn just
+    before the close X, so its last button is the one beside the X. Outlined (.btn-o), a secondary
+    action, never the red fill of a dropped connection."""
     got = booted(CONNECTED)
-    b = got["slot"]["buttons"]
-    assert [x["text"] for x in b] == ["Disconnect Gmail"] and b[0]["act"] == "disconnect"
-    assert "btn-o" in b[0]["cls"].split(), "an outlined button, clearly a button"
+    b = got["head"]["buttons"]
+    assert [(x["act"], x["text"]) for x in b] == [("connect", "Gmail Connected"),
+                                                  ("disconnect", "Disconnect Gmail")]
+    cls = b[1]["cls"].split()
+    assert "btn-o" in cls and "gm-off" not in cls and "gm-on" not in cls and "btn-p" not in cls
+    assert b[1]["aria"] == "Disconnect Gmail, avery.quill@example.com"
+    assert b[1]["disabled"] is False
+
+
+@pytest.mark.parametrize("status", [NOT_YET, DROPPED, OFF], ids=["never", "dropped", "off"])
+def test_disconnect_is_in_the_head_only_while_connected(status):
+    got = booted(status)
+    assert "disconnect" not in [x["act"] for x in got["head"]["buttons"]]
+    assert 'data-gmail-act="disconnect"' not in got["headHtml"]
+
+
+def test_connected_the_follow_up_block_says_so_and_has_no_disconnect():
+    """Disconnect moved to the head (2026-12-15); the block keeps the line saying the connection."""
+    got = booted(CONNECTED)
+    assert got["slot"]["buttons"] == []
+    assert 'data-gmail-act="disconnect"' not in got["html"]
     assert "Connected as avery.quill@example.com since Dec 3, 2026. Drafts are saved in your own Gmail." \
         in [n["text"] for n in got["slot"]["notes"]]
     assert [(c["method"], c["url"]) for c in got["calls"]] == [("GET", "/api/gmail")]
@@ -202,11 +225,13 @@ def test_a_server_that_cannot_hold_a_connection_says_not_set_up_and_offers_no_bu
 
 
 @pytest.mark.parametrize("status", [CONNECTED, NOT_YET, DROPPED, OFF], ids=["on", "never", "dropped", "off"])
-def test_the_follow_up_block_never_draws_a_connect_button(status):
-    """The one Connect button is the head's, beside the close X (Hanz, 2026-12-14)."""
+def test_the_follow_up_block_never_draws_a_connect_or_disconnect_button(status):
+    """The Connect and Disconnect buttons are the head's, beside the close X (Hanz, 2026-12-14 and
+    2026-12-15)."""
     got = booted(status)
     assert 'data-gmail-act="connect"' not in got["html"]
-    assert [b["act"] for b in got["slot"]["buttons"]] in ([], ["disconnect"])
+    assert 'data-gmail-act="disconnect"' not in got["html"]
+    assert got["slot"]["buttons"] == []
 
 
 def test_the_state_is_never_colour_alone_each_look_has_its_own_words():
@@ -222,9 +247,28 @@ def test_the_head_can_shrink_to_gmail_on_a_phone_and_keeps_its_full_words_spoken
     head never wraps; the spoken name and the tooltip still say the whole state."""
     for status in (CONNECTED, NOT_YET, DROPPED):
         html = booted(status)["headHtml"]
-        bare = re.sub(r'<span class="gm-wide">[^<]*</span>', "", html)
+        first = re.search(r"<button[\s\S]*?</button>", html).group(0)
+        bare = re.sub(r'<span class="gm-wide">[^<]*</span>', "", first)
         assert re.sub(r"<[^>]*>", "", bare).strip() == "Gmail"
-        assert re.search(r'aria-label="[^"]*Gmail[^"]*"', html)
+        assert re.search(r'aria-label="[^"]*Gmail[^"]*"', first)
+
+
+def test_on_a_phone_disconnect_reads_disconnect_with_its_icon_and_says_gmail_in_its_spoken_name():
+    """Two buttons and the X on a 375px head: Disconnect drops its " Gmail" (.gm-wide) and keeps
+    icons.js's log-out icon before the word; its spoken name and tooltip keep the whole action."""
+    got = run("""
+(async () => {
+  globalThis.TWIcon = (name, size) => '<svg data-icon="' + name + '" aria-hidden="true"></svg>';
+  const w = world({ responses: { "GET /api/gmail": { status: 200, body: { ok: true, gmail: %s } } } });
+  out((await G.boot(w.env)).headHtml("prop-7c1e"));
+})();
+""" % json.dumps(CONNECTED))
+    disc = re.search(r'<button[^>]*data-gmail-act="disconnect"[\s\S]*?</button>', got).group(0)
+    assert 'data-icon="log-out"' in disc
+    bare = re.sub(r'<span class="gm-wide">[^<]*</span>', "", disc)
+    assert re.sub(r"<[^>]*>", "", bare).strip() == "Disconnect"
+    assert re.sub(r"<[^>]*>", "", disc).strip() == "Disconnect Gmail"
+    assert re.search(r'title="Disconnect Gmail[^"]*"', disc)
 
 
 def test_the_drawer_paints_the_same_state_on_every_repaint():
@@ -400,26 +444,113 @@ def test_disconnect_asks_first_and_a_no_changes_nothing():
 """ % json.dumps(CONNECTED))
     [asked] = got["confirms"]
     assert asked.startswith("Disconnect Gmail?") and "BD CRM" in asked
-    assert got["calls"] == 1 and got["head"]["buttons"][0]["text"] == "Gmail Connected"
-    assert [b["text"] for b in got["slot"]["buttons"]] == ["Disconnect Gmail"]
+    assert got["calls"] == 1
+    assert [b["text"] for b in got["head"]["buttons"]] == ["Gmail Connected", "Disconnect Gmail"]
+    assert got["slot"]["buttons"] == []
 
 
-def test_disconnect_once_confirmed_ends_it_and_repaints_the_head_and_the_tab_together():
-    """One module, one state: the Follow-up tab's Disconnect repaints the head's button too."""
+def test_pressing_the_heads_disconnect_ends_it_and_the_head_flips_to_connect_gmail():
+    """The head's Disconnect, pressed through the page's one click listener: the same confirm, the
+    same route; the head then reads "Connect Gmail" with no Disconnect, and the head's line under the
+    title says "Gmail is disconnected." (said once: not again on the Follow-up tab)."""
     got = run("""
 (async () => {
   const w = world({ confirm: true, responses: {
     "GET /api/gmail": { status: 200, body: { ok: true, gmail: %s } },
     "POST /api/gmail/disconnect": { status: 200, body: { ok: true, gmail: %s } } } });
   const g = await G.boot(w.env);
-  await g.disconnect("prop-7c1e");
-  out({ calls: w.calls.map((c) => c.method + " " + c.url), slot: read(w.slot.innerHTML), head: read(w.head.innerHTML) });
+  const before = read(w.head.innerHTML);
+  const button = { dataset: { gmailAct: "disconnect" },
+                   closest: (sel) => (sel === "[data-gmail-pid]" ? { dataset: { gmailPid: "prop-7c1e" } } : button) };
+  await w.listeners.click({ target: { closest: (sel) => (sel === "[data-gmail-act]" ? button : null) } });
+  out({ before, confirms: w.confirms.length, calls: w.calls.map((c) => c.method + " " + c.url),
+        slot: read(w.slot.innerHTML), head: read(w.head.innerHTML),
+        note: { text: w.headNote.textContent, cls: w.headNote.className },
+        drawn: read(g.headNoteHtml("prop-7c1e")) });
 })();
 """ % (json.dumps(CONNECTED), json.dumps(NOT_YET)))
+    assert [b["act"] for b in got["before"]["buttons"]] == ["connect", "disconnect"]
+    assert got["confirms"] == 1
     assert got["calls"] == ["GET /api/gmail", "POST /api/gmail/disconnect"]
     assert [b["text"] for b in got["head"]["buttons"]] == ["Connect Gmail"]
-    assert got["slot"]["buttons"] == []
-    assert said(got["slot"]) == ["Gmail is disconnected."]
+    assert got["note"]["text"] == "Gmail is disconnected." and "gm-ok" in got["note"]["cls"].split()
+    assert said(got["drawn"]) == ["Gmail is disconnected."]
+    assert got["slot"]["buttons"] == [] and said(got["slot"]) == []
+
+
+def test_a_refused_disconnect_is_said_in_the_heads_line_and_the_head_stays_connected():
+    """"Couldn't disconnect Gmail." says nothing about the connection being off, so it stays beside
+    the green button it does not contradict."""
+    got = run("""
+(async () => {
+  const w = world({ confirm: true, responses: {
+    "GET /api/gmail": { status: 200, body: { ok: true, gmail: %s } },
+    "POST /api/gmail/disconnect": { status: 503, body: { ok: false } } } });
+  const g = await G.boot(w.env);
+  await g.disconnect("prop-7c1e");
+  out({ head: read(w.head.innerHTML), note: w.headNote.textContent, drawn: read(g.headNoteHtml("prop-7c1e")) });
+})();
+""" % json.dumps(CONNECTED))
+    assert [b["text"] for b in got["head"]["buttons"]] == ["Gmail Connected", "Disconnect Gmail"]
+    assert got["note"] == "Couldn't disconnect Gmail."
+    assert said(got["drawn"]) == ["Couldn't disconnect Gmail."]
+
+
+def test_a_disconnect_from_the_head_gives_the_focus_back_to_the_heads_button():
+    """The pressed Disconnect is gone after the repaint; a keyboard user's focus stays in the head."""
+    got = run("""
+(async () => {
+  const w = world({ confirm: true, responses: {
+    "GET /api/gmail": { status: 200, body: { ok: true, gmail: %s } },
+    "POST /api/gmail/disconnect": { status: 200, body: { ok: true, gmail: %s } } } });
+  const g = await G.boot(w.env);
+  w.doc.activeElement = { inHead: true };
+  await g.disconnect("prop-7c1e");
+  out({ focused: w.head.focused });
+})();
+""" % (json.dumps(CONNECTED), json.dumps(NOT_YET)))
+    assert got["focused"] is True
+
+
+# ── the head's line never contradicts the head's button (Hanz's screenshot, 2026-12-15) ───────────
+def test_an_old_refusal_from_google_clears_once_the_connection_is_known_to_be_connected():
+    """The screenshot: the head read "Gmail Connected" while its line still said "Gmail was not
+    connected: you said no at Google." (a refused reconnect by someone already connected). Once the
+    status says connected, the line says nothing."""
+    got = booted(CONNECTED, search="?open=prop-7c1e&sec=followup&gmail=denied")
+    assert got["head"]["buttons"][0]["text"] == "Gmail Connected"
+    assert said(got["headNote"]) == []
+
+
+def test_a_refusal_shown_while_not_connected_clears_when_a_later_check_finds_it_connected():
+    got = run("""
+(async () => {
+  const answers = [%s, %s];
+  const w = world({ search: "?open=prop-7c1e&sec=followup&gmail=denied" });
+  const fetch0 = w.env.fetch;
+  w.env.fetch = async (url, o) => {
+    if (url === "/api/gmail") return { ok: true, status: 200, json: async () => ({ ok: true, gmail: answers.shift() }) };
+    return fetch0(url, o);
+  };
+  const g = await G.boot(w.env);
+  const first = { text: w.headNote.textContent, drawn: read(g.headNoteHtml("prop-7c1e")) };
+  await g.refresh();
+  out({ first, after: { text: w.headNote.textContent, cls: w.headNote.className,
+                        drawn: read(g.headNoteHtml("prop-7c1e")) }, head: read(w.head.innerHTML) });
+})();
+""" % (json.dumps(NOT_YET), json.dumps(CONNECTED)))
+    assert got["first"]["text"] == "Gmail was not connected: you said no at Google."
+    assert said(got["first"]["drawn"]) == ["Gmail was not connected: you said no at Google."]
+    assert got["after"]["text"] == "" and "gm-warn" not in got["after"]["cls"].split()
+    assert said(got["after"]["drawn"]) == []
+    assert got["head"]["buttons"][0]["text"] == "Gmail Connected"
+
+
+def test_gmail_is_connected_clears_once_the_connection_is_known_to_be_off():
+    """The other way round: a line saying connected never sits beside a "Connect Gmail" button."""
+    got = booted(NOT_YET, search="?open=prop-7c1e&sec=followup&gmail=connected")
+    assert got["head"]["buttons"][0]["text"] == "Connect Gmail"
+    assert said(got["headNote"]) == []
 
 
 # ── back from Google ─────────────────────────────────────────────────────────────────────────────
@@ -471,12 +602,13 @@ def test_googles_result_shows_on_the_project_it_came_back_to_and_not_on_the_next
   const onA = drawer("prop-7c1e");
   const onB = drawer("prop-9a40");
   const backOnA = drawer("prop-7c1e");
-  out({ onA, onB, backOnA, blockOnB: read(g.slotHtml("prop-9a40")) });
+  out({ onA, onB, backOnA, blockOnB: read(g.slotHtml("prop-9a40")), headOnB: read(g.headHtml("prop-9a40")) });
 })();
 """ % json.dumps(CONNECTED))
     assert said(got["onA"]) == [RESULTS["connected"]]
     assert said(got["onB"]) == [] and said(got["backOnA"]) == []
-    assert [b["text"] for b in got["blockOnB"]["buttons"]] == ["Disconnect Gmail"]
+    assert got["blockOnB"]["buttons"] == []
+    assert [b["text"] for b in got["headOnB"]["buttons"]] == ["Gmail Connected", "Disconnect Gmail"]
 
 
 def test_what_a_press_says_stays_on_the_project_it_was_pressed_on():
@@ -486,11 +618,11 @@ def test_what_a_press_says_stays_on_the_project_it_was_pressed_on():
     "GET /api/gmail": { status: 200, body: { ok: true, gmail: %s } },
     "POST /api/gmail/disconnect": { status: 200, body: { ok: true, gmail: %s } } } });
   const g = await G.boot(w.env);
-  g.slotHtml("prop-55");
+  g.headHtml("prop-55");
   const button = { dataset: { gmailAct: "disconnect" },
                    closest: (sel) => (sel === "[data-gmail-pid]" ? { dataset: { gmailPid: "prop-55" } } : button) };
   await w.listeners.click({ target: { closest: (sel) => (sel === "[data-gmail-act]" ? button : null) } });
-  out({ here: read(g.slotHtml("prop-55")), there: read(g.slotHtml("prop-9a40")) });
+  out({ here: read(g.headNoteHtml("prop-55")), there: read(g.headNoteHtml("prop-9a40")) });
 })();
 """ % (json.dumps(CONNECTED), json.dumps(NOT_YET)))
     assert said(got["here"]) == ["Gmail is disconnected."]

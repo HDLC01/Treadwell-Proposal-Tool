@@ -1212,16 +1212,17 @@ def drawer_head(html: str) -> str:
 @needs_node
 def test_the_sent_follow_up_tab_draws_the_gmail_block_with_what_it_knows(out):
     """The REAL gmail-connect.js, connected: its slot sits in the Follow-up panel and nowhere else,
-    says the connection in a line, and offers Disconnect Gmail. Its Connect button moved to the head
-    (2026-12-14), so the panel has none."""
+    and says the connection in a line. Its Connect button (2026-12-14) and its Disconnect button
+    (2026-12-15) moved to the head, so the panel has neither."""
     assert "gmail" not in out["errors"], out["errors"].get("gmail")
     g = out["gmail"]
     fu = panel(g["sentHtml"], "followup")
     assert 'id="fu-gmail"' in fu and 'data-gmail-pid="%s"' % g["pid"] in fu
     assert g["sentHtml"].count('id="fu-gmail"') == 1, "one Gmail block, on the Follow-up tab only"
     words = text_of(fu)
-    assert "Connected as kyle@wetreadwell.com" in words and "Disconnect Gmail" in words
+    assert "Connected as kyle@wetreadwell.com" in words and "Disconnect Gmail" not in words
     assert 'data-gmail-act="connect"' not in fu, "the Connect button is the head's, not the tab's"
+    assert 'data-gmail-act="disconnect"' not in fu, "the Disconnect button is the head's, not the tab's"
     assert TOKEN not in g["sentHtml"], "the customer's portal key is never in the drawer"
 
 
@@ -1238,7 +1239,12 @@ def test_the_gmail_button_sits_in_the_head_just_left_of_the_close_x(out, which):
     [btn] = re.findall(r'<button[^>]*data-gmail-act="connect"[^>]*>', html)
     assert btn in head
     assert re.search(r'<span class="gm-head"[^>]*>\s*<button[^>]*data-gmail-act="connect"[^>]*>[\s\S]*?</button>'
-                     r'\s*</span>\s*<button class="dclose"', head), "the Gmail button sits just left of the X"
+                     r'\s*<button[^>]*data-gmail-act="disconnect"[^>]*>[\s\S]*?</button>'
+                     r'\s*</span>\s*<button class="dclose"', head), (
+        "the Gmail button, then Disconnect Gmail, then the X (Hanz, 2026-12-15: near the x)")
+    [disc] = re.findall(r'<button[^>]*data-gmail-act="disconnect"[^>]*>', html)
+    cls = re.search(r'class="([^"]*)"', disc).group(1).split()
+    assert "btn-o" in cls and "gm-off" not in cls and "btn-p" not in cls, "outlined, never red-filled"
     assert "gm-on" in re.search(r'class="([^"]*)"', btn).group(1).split()
     assert 'aria-label="Gmail connected as kyle@wetreadwell.com"' in btn
     assert "Gmail" in text_of(head) and "Connected" in text_of(head)
@@ -1280,8 +1286,7 @@ def test_the_follow_up_tabs_main_actions_are_primary_and_the_rest_outlined(out):
     fu = panel(out["gmail"]["sentHtml"], "followup")
     for primary in ('id="fu-toggle"', 'id="fu-log"', 'data-gmail-act="ai"', 'data-gmail-act="write"'):
         assert "btn-p" in _btn_classes(fu, primary), primary
-    for outlined in ('id="fu-add-contact-btn"', 'id="fu-reassign"', 'id="fu-delay"',
-                     'data-gmail-act="disconnect"'):
+    for outlined in ('id="fu-add-contact-btn"', 'id="fu-reassign"', 'id="fu-delay"'):
         cls = _btn_classes(fu, outlined)
         assert "btn-o" in cls and "btn-p" not in cls, outlined
     # Every plain secondary in the panel is outlined: none is left as the bare white .btn-s box.
@@ -1298,6 +1303,17 @@ def test_the_outlined_and_head_button_rules_use_the_apps_own_tokens():
     assert CSS.index(".btn-o {") > CSS.index(".btn-s {"), ".btn-o must come after .btn-s to win"
     assert re.search(r"\.gm-head \.btn\s*\{[^}]*white-space:nowrap", CSS)
     assert re.search(r"@media \(max-width:560px\)\s*\{[^}]*\.gm-head \.gm-wide\s*\{\s*display:none", CSS)
+    # Two buttons in the head while connected (Gmail Connected, Disconnect Gmail): spaced by the
+    # span's own gap, never a margin on one of them.
+    assert re.search(r"\.gm-head\s*\{[^}]*display:flex[^}]*gap:", CSS)
+    # On a phone the two Gmail buttons and the X beside the title squeezed it to one short word
+    # (375px check, 2026-12-15): there the Gmail buttons take their own row under the title and the
+    # X keeps its corner.
+    phone = re.search(r"@media \(max-width:560px\)\s*\{([\s\S]*?\})\s*\}", CSS).group(1)
+    assert re.search(r"\.dhead\s*\{[^}]*display:grid", phone)
+    assert re.search(r"\.dh-acts\s*\{\s*display:contents", phone)
+    assert re.search(r"\.gm-head\s*\{[^}]*grid-row:2", phone)
+    assert re.search(r"\.dclose\s*\{[^}]*grid-row:1", phone)
 
 
 @needs_node

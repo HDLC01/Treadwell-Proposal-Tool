@@ -154,18 +154,18 @@ def write_button(got):
     return write
 
 
-def test_connected_write_email_sits_beside_disconnect_and_can_be_pressed():
+def test_connected_write_email_can_be_pressed_and_disconnect_is_not_in_the_block():
+    """Disconnect moved to the drawer's head, beside the close X (Hanz, 2026-12-15)."""
     b = slot(CONNECTED)["buttons"]
-    assert [x["text"] for x in b] == ["AI draft email", "Write email", "Disconnect Gmail"]
+    assert [x["text"] for x in b] == ["AI draft email", "Write email"]
     assert b[1]["act"] == "write" and b[1]["disabled"] is False
 
 
-def test_the_draft_buttons_are_the_main_action_and_disconnect_is_outlined():
+def test_the_draft_buttons_are_the_main_action():
     """Hanz, 2026-12-14: "can we make the buttons more visible". The block's main actions are the
-    drawer's filled primary button (.btn-p); Disconnect is the outlined secondary (.btn-o)."""
+    drawer's filled primary button (.btn-p)."""
     b = {x["act"]: x["cls"] for x in slot(CONNECTED)["buttons"]}
     assert "btn-p" in b["ai"] and "btn-p" in b["write"]
-    assert "btn-o" in b["disconnect"] and "btn-p" not in b["disconnect"]
 
 
 def test_not_connected_write_email_is_off_and_says_connect_gmail_first():

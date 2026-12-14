@@ -401,7 +401,7 @@ The one Claude call in the tool that may use tools: it can search the web and re
 _Avoid_: web agent, browsing mode, AI search (it is one call, not an agent that keeps going)
 
 **Gmail connection**:
-A person's link from the tool to their own Gmail, used only to save drafts there, never to send or read email. There is one per person, found by the email they sign in with, and the BD CRM and the Follow-up tab of a sent Proposal on Direct Projects and GC Projects share it: connect in either place and both show it, disconnect in either and both lose it. Its button reads "✓ Gmail Connected" (green), "Connect Gmail", or "Reconnect Gmail" when Google ended it. Anyone signed in to the tool may connect their own from a board; that gives them no BD role, so drafting inside the BD CRM still needs a BD salesperson or admin.
+A person's link from the tool to their own Gmail, used only to save drafts there, never to send or read email. There is one per person, found by the email they sign in with, and the BD CRM and the Follow-up tab of a sent Proposal on Direct Projects and GC Projects share it: connect in either place and both show it, disconnect in either and both lose it. Its button reads "✓ Gmail Connected" (green), "Connect Gmail", or "Reconnect Gmail" when Google ended it. On a Project's drawer that button sits beside the close X, and while connected "Disconnect Gmail" sits between the two. Anyone signed in to the tool may connect their own from a board; that gives them no BD role, so drafting inside the BD CRM still needs a BD salesperson or admin.
 _Avoid_: Gmail sync, Gmail login, BD Gmail
 
 **Project email draft**:
