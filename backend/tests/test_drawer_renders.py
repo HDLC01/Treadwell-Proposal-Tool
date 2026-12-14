@@ -1227,6 +1227,19 @@ def test_the_gmail_heads_pid_is_the_drawers_project(out):
     assert 'id="gm-head" data-gmail-pid="unknown"' in drawer_head(g["unknownHtml"])
 
 
+@needs_node
+@pytest.mark.parametrize("which", ["sentHtml", "notSentHtml", "unknownHtml"])
+def test_every_drawers_head_has_the_gmail_line_under_its_title(out, which):
+    """Review, 2026-12-14: what a press on the head's button (or Google's return) came to must be seen
+    on every tab of every drawer, including an unsent Project's, which has no Follow-up Gmail block.
+    So the head draws the script's live region under the title, once, for this drawer's Project."""
+    html = out["gmail"][which]
+    head = drawer_head(html)
+    assert html.count('id="gm-head-note"') == 1
+    assert re.search(r'<div class="dh-t">[\s\S]*<p class="[^"]*\bgm-head-note\b[^"]*" id="gm-head-note" '
+                     r'role="status" data-gmail-pid="[^"]+">[\s\S]*?</p>\s*</div>', head)
+
+
 def _btn_classes(html, attr):
     m = re.search(r'<button[^>]*' + attr + r'[^>]*>', html)
     assert m, attr + " is not rendered"
@@ -1349,8 +1362,9 @@ def test_the_unsent_drawer_has_no_gmail_button(out):
 
 @needs_node
 def test_a_sent_drawer_whose_portal_is_not_answering_still_has_the_gmail_button(out):
-    """The Gmail connection is the person's, not the portal's: back from Google onto a Project whose
-    portal is down, the Follow-up tab still has the button and a place for Google's result."""
+    """The Gmail connection is the person's, not the portal's: on a Project whose portal is down, the
+    Follow-up tab still has the Gmail block (Google's result is said in the head's line, on every
+    drawer: test_every_drawers_head_has_the_gmail_line_under_its_title)."""
     assert "gmail" not in out["errors"], out["errors"].get("gmail")
     html = out["gmail"]["unknownHtml"]
     fu = panel(html, "followup")

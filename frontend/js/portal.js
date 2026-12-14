@@ -3085,14 +3085,19 @@
    *  connect button like on the left of this x button"), so it is on every tab of every Project the
    *  drawer opens. js/gmail-connect.js owns its markup, state and presses (headHtml); `pid` is the
    *  Project a Connect comes back to. Nothing when the script did not load or the server has no
-   *  Gmail set up: the head is then the title and the X, as before. */
+   *  Gmail set up: the head is then the title and the X, as before. What a press on it (or Google's
+   *  return) came to is said in the script's own line under the title (headNoteHtml), so it is seen
+   *  on every tab of every drawer, not only where the Follow-up block is. */
   function drawerHead(title, meta, pid) {
     const g = window.TWGmailConnect;
-    const gmail = g && typeof g.headHtml === "function" ? g.headHtml(pid == null ? "" : pid) : "";
+    const gpid = pid == null ? "" : pid;
+    const gmail = g && typeof g.headHtml === "function" ? g.headHtml(gpid) : "";
+    const gmailNote = g && typeof g.headNoteHtml === "function" ? g.headNoteHtml(gpid) : "";
     return `<div class="dhead">
         <div class="dh-t">
           <h2>${esc(title || "Proposal")}</h2>
           ${meta ? `<div class="dh-meta">${meta}</div>` : ""}
+          ${gmailNote}
         </div>
         <div class="dh-acts">${gmail}<button class="dclose" aria-label="Close">&times;</button></div>
       </div>`;

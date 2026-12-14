@@ -37,15 +37,25 @@ function world(opts) {
   const replaced = [];
   const confirms = [];
   const slot = { innerHTML: "" };
-  const head = { innerHTML: "", dataset: { gmailPid: "prop-7c1e" } };
+  // The head's button, and focus the way a browser keeps it: on the element that was pressed, lost
+  // when a repaint replaces it.
+  const doc = { activeElement: null };
+  const headButton = () => ({ focus() { doc.activeElement = this; head.focused = true; } });
+  const head = { _html: "", dataset: { gmailPid: "prop-7c1e" }, focused: false,
+                 get innerHTML() { return this._html; },
+                 set innerHTML(v) { this._html = v; if (doc.activeElement && doc.activeElement.inHead) doc.activeElement = null; },
+                 contains: (el) => !!(el && el.inHead),
+                 querySelector: (sel) => (sel === "button" && /<button/.test(head._html) ? headButton() : null) };
+  const headNote = { className: "", textContent: "", dataset: { gmailPid: "prop-7c1e" } };
   const listeners = {};
   const responses = opts.responses || {};
   const env = {
-    document: {
+    document: Object.assign(doc, {
       getElementById: (id) => (id === "fu-gmail" && opts.slot !== false ? slot
-        : id === "gm-head" && opts.head !== false ? head : null),
+        : id === "gm-head" && opts.head !== false ? head
+        : id === "gm-head-note" && opts.head !== false ? headNote : null),
       addEventListener: (n, f) => { listeners[n] = f; },
-    },
+    }),
     location: { search: opts.search || "", pathname: opts.pathname || "/portal.html", hash: "" },
     history: { replaceState: (a, b, url) => replaced.push(url) },
     fetch: async (url, o) => {
@@ -62,7 +72,7 @@ function world(opts) {
     go: (u) => went.push(u),
     confirm: (m) => { confirms.push(m); return !!opts.confirm; },
   };
-  return { env, slot, head, calls, went, replaced, confirms, listeners };
+  return { env, slot, head, headNote, doc, calls, went, replaced, confirms, listeners };
 }
 /** What a person reads and hears in a piece of markup: each button's words, class, spoken name and
  *  tooltip, and each note's words. A small reader, not a browser: the markup is the module's own. */
@@ -96,8 +106,9 @@ CONSENT = "https://accounts.google.com/o/oauth2/v2/auth?client_id=x.apps.example
 
 
 def said(block):
-    """The lines a press or Google's return put in the block (role="status"), not its state line."""
-    return [n["text"] for n in block["notes"] if n["role"] == "status"]
+    """The words of the role="status" lines in a piece of markup (a press, Google's return), not the
+    block's state line; an empty live region says nothing."""
+    return [n["text"] for n in block["notes"] if n["role"] == "status" and n["text"]]
 
 
 def run(script: str):
@@ -118,7 +129,7 @@ def booted(status, **opts):
   out({ slot: read(w.slot.innerHTML), page: read(g.slotHtml("prop-7c1e")), calls: w.calls,
         replaced: w.replaced, html: g.slotHtml("prop-7c1e"),
         head: read(w.head.innerHTML), headPage: read(g.headHtml("prop-7c1e")),
-        headHtml: g.headHtml("prop-7c1e") });
+        headHtml: g.headHtml("prop-7c1e"), headNote: read(g.headNoteHtml("prop-7c1e")) });
 })();
 """ % json.dumps(dict(opts, responses=responses)))
 
@@ -282,31 +293,80 @@ def test_connect_follows_only_googles_consent_page(url):
     "POST /api/gmail/connect": { status: 200, body: { ok: true, url: %s } } } });
   const g = await G.boot(w.env);
   await g.connect("prop-9a40");
-  out({ went: w.went, slot: read(w.slot.innerHTML) });
+  out({ went: w.went, note: read(g.headNoteHtml("prop-9a40")) });
 })();
 """ % (json.dumps(NOT_YET), json.dumps(url)))
     assert got["went"] == []
-    assert said(got["slot"]) == ["Couldn't start the Gmail connect."]
+    assert said(got["note"]) == ["Couldn't start the Gmail connect."]
 
 
-def test_a_refused_connect_says_the_servers_words_and_keeps_the_button():
-    """Pressed in the head on any tab: the words show on the Follow-up tab, and the head button
-    itself carries them in its tooltip and spoken name, so a press on the Chat tab is not silent."""
+REFUSED = "Gmail drafts are not set up on this server yet."
+
+
+@pytest.mark.parametrize("block", [True, False], ids=["follow-up-tab-open", "no-follow-up-block"])
+def test_a_refused_connect_is_said_in_the_heads_line_on_every_tab(block):
+    """Review, 2026-12-14: pressed in the head on the Chat tab, or on an unsent Project's drawer (no
+    Follow-up block), a refusal must still be seen and heard. It is said in the head's own line, a
+    role="status" live region under the Project's name, and nowhere that is hidden on that tab."""
+    got = run("""
+(async () => {
+  const w = world({ slot: %s, responses: {
+    "GET /api/gmail": { status: 200, body: { ok: true, gmail: %s } },
+    "POST /api/gmail/connect": { status: 409, body: { ok: false, message: %s } } } });
+  const g = await G.boot(w.env);
+  await g.connect("prop-7c1e");
+  out({ slot: read(w.slot.innerHTML), head: read(w.head.innerHTML),
+        note: { text: w.headNote.textContent, cls: w.headNote.className },
+        drawn: read(g.headNoteHtml("prop-7c1e")) });
+})();
+""" % (json.dumps(block), json.dumps(NOT_YET), json.dumps(REFUSED)))
+    [b] = got["head"]["buttons"]
+    assert b["text"] == "Connect Gmail" and b["disabled"] is False, "the button stays, ready to press again"
+    assert got["note"]["text"] == REFUSED and "gm-warn" in got["note"]["cls"].split()
+    [line] = got["drawn"]["notes"]
+    assert line["role"] == "status" and line["text"] == REFUSED, "the next repaint of the head says it too"
+    assert said(got["slot"]) == [], "said once, in the head, not twice on the Follow-up tab"
+
+
+def test_a_refused_press_gives_the_focus_back_to_the_heads_button():
+    """The repaint replaces the pressed button; a keyboard user's focus must not fall to the page."""
     got = run("""
 (async () => {
   const w = world({ responses: {
     "GET /api/gmail": { status: 200, body: { ok: true, gmail: %s } },
-    "POST /api/gmail/connect": { status: 409, body: { ok: false, message: "Gmail drafts are not set up on this server yet." } } } });
+    "POST /api/gmail/connect": "throw" } });
   const g = await G.boot(w.env);
+  w.doc.activeElement = { inHead: true };          // the head's button has the focus
   await g.connect("prop-7c1e");
-  out({ slot: read(w.slot.innerHTML), head: read(w.head.innerHTML) });
+  out({ focused: w.head.focused, note: w.headNote.textContent });
 })();
 """ % json.dumps(NOT_YET))
-    [b] = got["head"]["buttons"]
-    assert b["text"] == "Connect Gmail" and b["disabled"] is False
-    assert b["tip"] == "Gmail drafts are not set up on this server yet."
-    assert "Gmail drafts are not set up on this server yet." in b["aria"]
-    assert said(got["slot"]) == ["Gmail drafts are not set up on this server yet."]
+    assert got["focused"] is True
+    assert got["note"] == "Couldn't reach the server."
+
+
+def test_a_press_from_elsewhere_does_not_pull_the_focus_to_the_head():
+    got = run("""
+(async () => {
+  const w = world({ responses: {
+    "GET /api/gmail": { status: 200, body: { ok: true, gmail: %s } },
+    "POST /api/gmail/connect": "throw" } });
+  const g = await G.boot(w.env);
+  await g.connect("prop-7c1e");
+  out({ focused: w.head.focused });
+})();
+""" % json.dumps(NOT_YET))
+    assert got["focused"] is False
+
+
+def test_the_heads_line_is_an_empty_live_region_until_there_is_something_to_say():
+    """A live region must exist before its words arrive, or a screen reader never speaks them."""
+    got = booted(NOT_YET)
+    [line] = got["headNote"]["notes"]
+    assert line["role"] == "status" and line["text"] == ""
+    assert 'id="gm-head-note"' in run("""
+(async () => { const w = world({}); out(G.create(w.env).headNoteHtml("prop-7c1e")); })();
+""")
 
 
 def test_a_press_on_the_head_button_reaches_connect_through_the_page():
@@ -380,11 +440,12 @@ def test_each_result_from_google_shows_in_plain_words_and_leaves_the_address(res
     status = CONNECTED if result == "connected" else NOT_YET
     got = booted(status, search="?open=prop-7c1e&sec=followup&gmail=" + result)
     assert got["replaced"] == ["/portal.html?open=prop-7c1e&sec=followup"], "the Project and its tab stay"
-    notes = [n for n in got["slot"]["notes"] if n["role"] == "status"]
+    # In the head's line, so it is seen whichever drawer comes back: an unsent Project's has no block.
+    notes = [n for n in got["headNote"]["notes"] if n["role"] == "status"]
     assert [n["text"] for n in notes] == [RESULTS[result]]
-    assert notes[0]["role"] == "status"
     want = "gm-ok" if result == "connected" else "gm-warn"
     assert want in notes[0]["cls"].split()
+    assert said(got["slot"]) == [], "said once, in the head"
 
 
 def test_an_address_with_no_result_is_left_alone():
@@ -394,26 +455,28 @@ def test_an_address_with_no_result_is_left_alone():
 def test_an_unknown_result_still_leaves_the_address_and_says_nothing_made_up():
     got = booted(NOT_YET, search="?open=prop-7c1e&gmail=%3Cb%3Ehi")
     assert got["replaced"] == ["/portal.html?open=prop-7c1e"]
-    assert said(got["slot"]) == []
+    assert said(got["slot"]) == [] and said(got["headNote"]) == []
 
 
 def test_googles_result_shows_on_the_project_it_came_back_to_and_not_on_the_next_one():
-    """Back from Google on Project A: A's Follow-up tab says the result. Opening Project B shows none,
-    and once another Project was opened the result is old news, on A as well."""
+    """Back from Google on Project A: A's head says the result. Opening Project B shows none, and
+    once another Project was opened the result is old news, on A as well. The drawer draws the head
+    first (drawerHead), so that is the order here."""
     got = run("""
 (async () => {
   const w = world({ search: "?open=prop-7c1e&sec=followup&gmail=connected",
                     responses: { "GET /api/gmail": { status: 200, body: { ok: true, gmail: %s } } } });
   const g = await G.boot(w.env);
-  const onA = read(g.slotHtml("prop-7c1e"));
-  const onB = read(g.slotHtml("prop-9a40"));
-  const backOnA = read(g.slotHtml("prop-7c1e"));
-  out({ onA, onB, backOnA });
+  const drawer = (pid) => { g.headHtml(pid); return read(g.headNoteHtml(pid)); };
+  const onA = drawer("prop-7c1e");
+  const onB = drawer("prop-9a40");
+  const backOnA = drawer("prop-7c1e");
+  out({ onA, onB, backOnA, blockOnB: read(g.slotHtml("prop-9a40")) });
 })();
 """ % json.dumps(CONNECTED))
     assert said(got["onA"]) == [RESULTS["connected"]]
     assert said(got["onB"]) == [] and said(got["backOnA"]) == []
-    assert [b["text"] for b in got["onB"]["buttons"]] == ["Disconnect Gmail"]
+    assert [b["text"] for b in got["blockOnB"]["buttons"]] == ["Disconnect Gmail"]
 
 
 def test_what_a_press_says_stays_on_the_project_it_was_pressed_on():
@@ -432,3 +495,25 @@ def test_what_a_press_says_stays_on_the_project_it_was_pressed_on():
 """ % (json.dumps(CONNECTED), json.dumps(NOT_YET)))
     assert said(got["here"]) == ["Gmail is disconnected."]
     assert said(got["there"]) == []
+
+
+def test_on_a_phone_a_dropped_connection_keeps_a_cue_that_is_not_colour():
+    """Review nit, 2026-12-14: under 560px "Reconnect Gmail" and "Connect Gmail" both read "Gmail".
+    The dropped one keeps icons.js's warning before the word, the way connected keeps its check, and
+    every state has a tooltip that says it in words."""
+    got = run("""
+(async () => {
+  globalThis.TWIcon = (name, size) => '<svg data-icon="' + name + '" aria-hidden="true"></svg>';
+  const html = {};
+  for (const [k, st] of Object.entries(%s)) {
+    const w = world({ responses: { "GET /api/gmail": { status: 200, body: { ok: true, gmail: st } } } });
+    html[k] = (await G.boot(w.env)).headHtml("prop-7c1e");
+  }
+  out(html);
+})();
+""" % json.dumps({"on": CONNECTED, "never": NOT_YET, "dropped": DROPPED,
+                  "never_bare": dict(NOT_YET, message=None), "dropped_bare": dict(DROPPED, message=None)}))
+    assert 'data-icon="warning"' in got["dropped"] and 'data-icon="check"' in got["on"]
+    assert "data-icon" not in got["never"]
+    for k, html in got.items():
+        assert re.search(r'title="[^"]+"', html), k + " has no tooltip"

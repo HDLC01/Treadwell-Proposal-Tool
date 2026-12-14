@@ -17,24 +17,27 @@
  *   connected       "Gmail Connected" after a check (green, .gm-on), the address in its spoken name;
  *                   "Disconnect Gmail" on the Follow-up tab
  *   never / ended   "Connect Gmail" (outlined, .btn-o)
- *   Google dropped  "Reconnect Gmail" (red, .gm-off)
+ *   Google dropped  "Reconnect Gmail" (red, .gm-off, icons.js's warning before the words)
  *   not set up      no button; "Gmail drafts are not set up on this server yet." on the Follow-up tab
- * On a phone the head button reads "Gmail" (the .gm-wide words hide), its spoken name the whole state.
- * A press from the head that is refused says why in the Follow-up tab's block AND in the head button's
- * tooltip and spoken name, so a press on the Chat tab is not silent. Disconnect asks to confirm first.
+ * On a phone the head button reads "Gmail" (the .gm-wide words hide), its spoken name and tooltip the
+ * whole state, and its icon (check, warning) the cue that is not colour. Disconnect asks to confirm.
+ *
+ * THE HEAD'S LINE (headNoteHtml, #gm-head-note, a role="status" live region under the Project's name)
+ * says what a press on the head's button, or Google's return, came to: on every tab of every drawer,
+ * sent or not, because the Follow-up block is only on a sent drawer's Follow-up tab. After a refused
+ * press the focus goes back to the head's button, which the repaint replaced.
  *
  * CONNECT goes to Google's consent page (only that page is ever followed) and asks to come back to
  * the same board with the same Project open on its Follow-up tab: /portal.html?open=<id>&sec=followup.
  * BD's callback adds ?gmail=<result>; this script takes it out of the address at once (a reload never
- * shows it again) and says the result in plain words in the slot of the Project it came back to.
- * That line, and what a press says, belong to one Project: another Project's tab never shows them,
- * and drawing another Project's tab lets them go. On a sent drawer whose portal is not answering the
- * Follow-up tab still draws the slot (portal.js renderPortalUnknown), so the result is never lost.
+ * shows it again) and says the result in plain words in the head's line of the Project it came back to.
+ * That line, and what a press says, belong to one Project: another Project's drawer never shows them,
+ * and drawing another Project's drawer lets them go.
  *
  * THE SLOT AND THE HEAD. portal.js draws the drawer as markup and repaints it every 12 seconds, so it
- * asks headHtml(pid) for the head's button and slotHtml(pid) for the Follow-up block on every paint,
- * and both always show what is known now. This script also repaints both in place (#gm-head,
- * #fu-gmail) when what it knows changes. Presses reach it
+ * asks headHtml(pid) for the head's button, headNoteHtml(pid) for the head's line and slotHtml(pid)
+ * for the Follow-up block on every paint, and all three always show what is known now. This script
+ * also repaints them in place (#gm-head, #gm-head-note, #fu-gmail) when what it knows changes. Presses reach it
  * through one click listener on the document, so a repaint never loses them.
  *
  * The check is icons.js's "check" (window.TWIcon), never a typed glyph (tests/test_ui_icons.py).
@@ -60,7 +63,7 @@
  * "ai", so the history line reads "AI draft saved to Gmail". Claude failing, or the person's budget
  * (10 in 10 minutes) spent, says the server's plain words under the buttons and opens nothing.
  *
- * Styling is classes only (.gm-connect, .gm-head, .gm-wide, .gm-on, .gm-off, .gm-msg, .gm-state, .gm-ok,
+ * Styling is classes only (.gm-connect, .gm-head, .gm-head-note, .gm-wide, .gm-on, .gm-off, .gm-msg, .gm-state, .gm-ok,
  * .gm-warn, .gm-c-*, the page's buttons .btn-p (the block's main actions) and .btn-o (outlined), and
  * its dialog classes .inv-*, .co-f), never a style attribute (the nginx CSP). Every value from
  * the server or the drawer is escaped.
@@ -103,6 +106,7 @@
   const TAB = "followup";
   const SLOT_ID = "fu-gmail";
   const HEAD_ID = "gm-head";
+  const HEAD_NOTE_ID = "gm-head-note";
   const AT_THE_TOP = " with the Gmail button at the top, beside the close button.";
   const OFF = "Gmail drafts are not set up on this server yet.";
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -122,9 +126,11 @@
     wrong_account: "Gmail was not connected: pick the Google account you sign in to the tool with.",
   };
 
-  /** icons.js's check, drawn before "Gmail Connected" (aria-hidden: the words say it), or "". */
-  function checkIcon() {
-    return typeof root.TWIcon === "function" ? '<span class="gm-check">' + root.TWIcon("check", 14) + "</span>" : "";
+  /** icons.js's icon before the head button's words, or "": the check before "Gmail Connected", the
+   *  warning before "Reconnect Gmail" (on a phone both read "Gmail", so the icon is the cue that is
+   *  not colour). aria-hidden by icons.js: the spoken name says the state. */
+  function stateIcon(name) {
+    return typeof root.TWIcon === "function" ? '<span class="gm-check">' + root.TWIcon(name, 14) + "</span>" : "";
   }
 
   function esc(s) {
@@ -187,18 +193,20 @@
     if (status.connected) {
       const who = typeof status.email === "string" ? status.email : "";
       const since = dayText(status.connected_at);
-      return { look: "on", text: "Gmail Connected", check: true,
+      return { look: "on", text: "Gmail Connected", icon: "check",
                aria: "Gmail connected" + (who ? " as " + who : ""),
                tip: "Connected" + (who ? " as " + who : "") + (since ? " since " + since : "") +
                  ". Drafts are saved in your own Gmail. Press to connect again.",
                disconnect: true };
     }
     const msg = typeof status.message === "string" ? status.message : "";
+    // Every state has a tooltip, so a phone's bare "Gmail" can always be explained on hover too.
     if (status.dropped) {
-      return { look: "off", text: "Reconnect Gmail", aria: "Reconnect Gmail, the connection ended", tip: msg,
-               disconnect: false };
+      return { look: "off", text: "Reconnect Gmail", icon: "warning", aria: "Reconnect Gmail, the connection ended",
+               tip: msg || "Your Gmail connection ended. Press to connect it again.", disconnect: false };
     }
-    return { look: "", text: "Connect Gmail", aria: "Connect Gmail, not connected", tip: msg, disconnect: false };
+    return { look: "", text: "Connect Gmail", aria: "Connect Gmail, not connected",
+             tip: msg || "Gmail is not connected. Press to connect it.", disconnect: false };
   }
 
   /** The Follow-up block's line saying the state, now that its button is in the head, or "" when
@@ -228,7 +236,7 @@
   function create(env) {
     let status = null;          // the last status that answered, or null
     let unchecked = false;      // the status was asked for and could not be read
-    let notice = null;          // {text, tone, pid}: the line under the buttons
+    let notice = null;          // {text, tone, pid, head}: the line under the buttons, or under the head's title
     let busy = false;
     const contexts = new Map();  // pid -> {project, to, down} (a Map: a pid can never name a property): what the drawer last said about it
     let compose = null;         // the open pop-up: {pid, box, saving, saved, ai}
@@ -238,8 +246,12 @@
     const headers = (extra) => Object.assign({}, extra || {}, env.authHeaders());
     // `pid`: the Project the line is about (Google's result, a press), so it shows on that Project's
     // tab only; null for what is true on every Project (the status could not be read).
-    const say = (text, tone, pid) => {
-      notice = text ? { text: text, tone: tone || "warn", pid: pid ? String(pid) : null } : null;
+    // `head`: the line is about the head's Connect button (a refused press, Google's result), so it
+    // shows in the head, under the Project's name, on every tab of every drawer. The Follow-up block
+    // is only on a sent drawer's Follow-up tab, so a line there would be unseen on the Chat tab or on
+    // an unsent Project. Everything else (Disconnect, the draft buttons) is said in the block.
+    const say = (text, tone, pid, head) => {
+      notice = text ? { text: text, tone: tone || "warn", pid: pid ? String(pid) : null, head: !!head } : null;
     };
     const shows = (pid) => !!notice && (!notice.pid || pid == null || notice.pid === String(pid));
     const messageOf = (body, fallback) =>
@@ -291,33 +303,48 @@
             (busy ? " disabled" : "") + ">Disconnect Gmail</button></div>";
         }
       }
-      if (shows(pid)) {
+      if (shows(pid) && !notice.head) {
         html += '<p class="note gm-msg gm-' + (notice.tone === "ok" ? "ok" : "warn") + '" role="status">' +
           esc(notice.text) + "</p>";
       }
       return html;
     }
 
-    /** The head's button for the Project `pid`, or "" when there is none (not set up). A refused
-     *  press on this Project is in its tooltip and spoken name too. */
+    /** The head's button for the Project `pid`, or "" when there is none (not set up). */
     function headInner(pid) {
       const v = view(status, unchecked);
       if (v === null) return "";
-      const warn = shows(pid) && notice.tone !== "ok" ? notice.text : "";
-      const tip = warn || v.tip;
       const cls = "btn " + (v.look ? "gm-" + v.look : "btn-s btn-o");
-      return '<button type="button" class="' + cls + '" data-gmail-act="connect" aria-label="' +
-        esc(v.aria + (warn ? ". " + warn : "")) + '"' + (tip ? ' title="' + esc(tip) + '"' : "") +
-        (v.disabled || busy ? " disabled" : "") + ">" + (v.check ? checkIcon() : "") + headWords(v.text) +
-        "</button>";
+      return '<button type="button" class="' + cls + '" data-gmail-act="connect" aria-label="' + esc(v.aria) + '"' +
+        (v.tip ? ' title="' + esc(v.tip) + '"' : "") + (v.disabled || busy ? " disabled" : "") + ">" +
+        (v.icon ? stateIcon(v.icon) : "") + headWords(v.text) + "</button>";
     }
 
     /** The Gmail button for the drawer's head, immediately left of the close X, on every tab of the
      *  Project `pid`. The span is always there, empty when there is no button, so a repaint can fill
-     *  it in place. */
+     *  it in place. Drawing another Project's head lets go of a head line about a different one. */
     function headHtml(pid) {
+      if (notice && notice.head && notice.pid && notice.pid !== String(pid == null ? "" : pid)) notice = null;
       return '<span class="gm-head" id="' + HEAD_ID + '" data-gmail-pid="' + esc(pid) + '">' + headInner(pid) +
         "</span>";
+    }
+
+    /** The words of a head line for the Project `pid` (a refused Connect, Google's result), or "". */
+    function headNoteText(pid) {
+      return shows(pid) && notice.head ? notice.text : "";
+    }
+    function headNoteClass(pid) {
+      const t = headNoteText(pid);
+      return "note gm-msg gm-head-note" + (t ? (notice.tone === "ok" ? " gm-ok" : " gm-warn") : "");
+    }
+
+    /** The head's line, under the Project's name: what a press on the head's button, or Google's
+     *  return, says, seen and heard on every tab of every drawer. A live region (role="status") that
+     *  is always drawn, empty until there is something to say, so a screen reader speaks the words
+     *  when they arrive. */
+    function headNoteHtml(pid) {
+      return '<p class="' + headNoteClass(pid) + '" id="' + HEAD_NOTE_ID + '" role="status" data-gmail-pid="' +
+        esc(pid) + '">' + esc(headNoteText(pid)) + "</p>";
     }
 
     /** The Follow-up tab's Gmail block, as markup, for the Project `pid`. Drawing another Project's
@@ -336,13 +363,35 @@
       return '<div class="gm-connect" id="' + SLOT_ID + '" data-gmail-pid="' + esc(pid) + '">' + inner(pid) + "</div>";
     }
 
-    /** Repaint the head's button and the Follow-up block in place, whichever the drawer has open. */
+    /** Repaint the head's button, the head's line and the Follow-up block in place, whichever the
+     *  drawer has open. The head's line keeps its element (only its words and class change), so the
+     *  live region a screen reader is watching is the one that changes. */
     function paint() {
       const get = (id) => (env.document && env.document.getElementById ? env.document.getElementById(id) : null);
       const head = get(HEAD_ID);
       if (head) head.innerHTML = headInner(head.dataset ? head.dataset.gmailPid : undefined);
+      const note = get(HEAD_NOTE_ID);
+      if (note) {
+        const npid = note.dataset ? note.dataset.gmailPid : undefined;
+        note.className = headNoteClass(npid);
+        note.textContent = headNoteText(npid);
+      }
       const el = get(SLOT_ID);
       if (el) el.innerHTML = inner(el.dataset ? el.dataset.gmailPid : undefined);
+    }
+
+    /** True when the head's button has the keyboard's focus (a press from it, by key or click). */
+    function headFocused() {
+      const doc = env.document, head = doc && doc.getElementById ? doc.getElementById(HEAD_ID) : null;
+      const at = doc ? doc.activeElement : null;
+      return !!(head && at && (at === head || (head.contains && head.contains(at))));
+    }
+
+    /** Give the focus back to the head's button: a repaint replaced the one that had it. */
+    function refocusHead() {
+      const doc = env.document, head = doc && doc.getElementById ? doc.getElementById(HEAD_ID) : null;
+      const b = head && head.querySelector ? head.querySelector("button") : null;
+      if (b && b.focus) b.focus();
     }
 
     async function refresh() {
@@ -364,10 +413,13 @@
       paint();
     }
 
-    /** Connect Gmail: to Google's consent page, coming back to this board and Project. */
+    /** Connect Gmail: to Google's consent page, coming back to this board and Project. A refusal is
+     *  said in the head's line (every tab, every drawer), and the focus goes back to the button. */
     async function connect(pid) {
       if (busy) return;
+      const hadFocus = headFocused();
       busy = true;
+      if (notice && notice.head) notice = null;      // an old head line: this press says its own
       paint();
       try {
         const r = await env.fetch(env.base() + CONNECT, {
@@ -377,12 +429,14 @@
         });
         const body = await r.json().catch(() => null);
         if (r.ok && body && isConsentPage(body.url)) { env.go(body.url); return; }
-        say(r.ok ? "Couldn't start the Gmail connect." : messageOf(body, "Couldn't start the Gmail connect."), "warn", pid);
+        say(r.ok ? "Couldn't start the Gmail connect." : messageOf(body, "Couldn't start the Gmail connect."),
+          "warn", pid, true);
       } catch (e) {
-        say("Couldn't reach the server.", "warn", pid);
+        say("Couldn't reach the server.", "warn", pid, true);
       }
       busy = false;
       paint();
+      if (hadFocus) refocusHead();
     }
 
     /** Disconnect Gmail, once the person confirms, pressed on the Project `pid`'s tab. */
@@ -611,10 +665,10 @@
       } catch (e) { /* an old browser keeps the address; the words still show */ }
       let back = null;
       try { back = new URLSearchParams(String(env.location.search || "")).get("open"); } catch (e) { back = null; }
-      if (result) say(RESULTS[result], result === "connected" ? "ok" : "warn", back);
+      if (result) say(RESULTS[result], result === "connected" ? "ok" : "warn", back, true);
     }
 
-    return { slotHtml, headHtml, paint, refresh, connect, disconnect, onClick, onKey, takeResult,
+    return { slotHtml, headHtml, headNoteHtml, paint, refresh, connect, disconnect, onClick, onKey, takeResult,
              openCompose, saveCompose, closeCompose, aiDraft,
              state: () => ({ status: status, notice: notice, composing: compose ? compose.pid : null }) };
   }
