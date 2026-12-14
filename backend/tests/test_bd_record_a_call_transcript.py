@@ -211,13 +211,14 @@ def test_notes_on_sounds_are_found_exactly_as_the_first_rule_found_them(text):
 
 def test_a_text_full_of_open_brackets_is_read_in_a_moment():
     """An open bracket with no close is not a note, and a text of a hundred thousand of them is read as fast
-    as any other (the first rule took minutes: every "[" looked to the end for its "]")."""
+    as any other (the first rule took minutes: every "[" looked to the end for its "]"). The scan takes under
+    a second here; the bound is loose so a busy CI runner cannot fail it, and still far below the first rule."""
     text = "[" * 100000 + " hi " + "(" * 100000 + " *"
     began = time.perf_counter()
     cleaned = recordings.clean_segments([seg(0.0, 5.0, text)])
     said = recordings.sentences([seg(0.0, 5.0, text)])
     heard = recordings.transcript_text([seg(0.0, 5.0, text), seg(5.0, 6.0, "[" * 50000 + "]")])
-    assert time.perf_counter() - began < 2.0
+    assert time.perf_counter() - began < 10.0
     assert [s["text"] for s in cleaned] == [text] and [s["text"] for s in said] == [text]
     assert heard is not None and heard.startswith("[[[")
 
