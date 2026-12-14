@@ -28,8 +28,8 @@
  * THE HEAD'S LINE (headNoteHtml, #gm-head-note, a role="status" live region under the Project's name)
  * says what a press on the head's buttons (Connect, Disconnect), or Google's return, came to: on every
  * tab of every drawer, sent or not, because the Follow-up block is only on a sent drawer's Follow-up
- * tab. After a press from the head the focus goes back to the head's button, which the repaint
- * replaced. THE LINE NEVER CONTRADICTS THE BUTTON: a line that says Gmail is or is not connected
+ * tab. After a press from the head the focus goes back to the pressed button, which the repaint
+ * replaced, or to the head's first button when the pressed one is gone. THE LINE NEVER CONTRADICTS THE BUTTON: a line that says Gmail is or is not connected
  * (Google's result, "Gmail is disconnected.") goes the moment the status says otherwise, so a refused
  * reconnect ("you said no at Google") by someone still connected never sits beside "Gmail Connected"
  * (Hanz's screenshot, 2026-12-15).
@@ -414,10 +414,14 @@
       return !!(head && at && (at === head || (head.contains && head.contains(at))));
     }
 
-    /** Give the focus back to the head's button: a repaint replaced the one that had it. */
-    function refocusHead() {
+    /** Give the focus back to the head's button: a repaint replaced the one that had it. `act` names
+     *  the button that was pressed (data-gmail-act): it takes the focus while it is still drawn, so a
+     *  failed Disconnect leaves the focus on Disconnect, never on "Gmail Connected", where a second
+     *  Enter would run Connect and leave for Google. Otherwise the head's first button takes it. */
+    function refocusHead(act) {
       const doc = env.document, head = doc && doc.getElementById ? doc.getElementById(HEAD_ID) : null;
-      const b = head && head.querySelector ? head.querySelector("button") : null;
+      const find = (sel) => (head && head.querySelector ? head.querySelector(sel) : null);
+      const b = (act && find('[data-gmail-act="' + act + '"]')) || find("button");
       if (b && b.focus) b.focus();
     }
 
@@ -467,7 +471,8 @@
     }
 
     /** Disconnect Gmail, once the person confirms, pressed in the Project `pid`'s head. What it came
-     *  to is said in the head's line; the focus goes back to the head's button (Disconnect is gone). */
+     *  to is said in the head's line. The focus goes back to Disconnect when it failed (still
+     *  connected, so Disconnect is still drawn), else to the head's one button, "Connect Gmail". */
     async function disconnect(pid) {
       if (busy || !env.confirm || !env.confirm(CONFIRM_DISCONNECT)) return;
       const hadFocus = headFocused();
@@ -488,7 +493,7 @@
       }
       busy = false;
       paint();
-      if (hadFocus) refocusHead();
+      if (hadFocus) refocusHead("disconnect");
     }
 
     // ── Write email: the pop-up ──────────────────────────────────────────────────────────────────

@@ -284,16 +284,20 @@
      and on a phone it reads "Gmail" (.gm-wide hides) with its whole state in its spoken name.
      While connected, "Disconnect Gmail" follows it, between it and the X (2026-12-15: "Disconnect
      gmail should be near the x"); on a phone it reads "Disconnect" after its icon. Two buttons and
-     the X beside the title squeeze a 320px drawer's title to one short word, so on a phone the
-     Gmail buttons take their own row under the title, right-aligned under the X, and the X keeps
-     its corner (.dh-acts steps aside with display:contents so both are the head's grid items). */
+     the X take about 311px beside the title, which leaves a narrow drawer's title one short word a
+     line, so while the DRAWER is 700px or less the Gmail buttons take their own row under the
+     title, right-aligned under the X, and the X keeps its corner (.dh-acts steps aside with
+     display:contents so both are the head's grid items). The drawer is clamp(320px,75vw,1400px),
+     so that is a window of 933px or less (75vw <= 700px), a landscape phone or a small tablet
+     included, not only a phone. Change one, change the other. */
   .dh-acts { flex:0 0 auto; display:flex; align-items:center; gap:10px; }
   .dh-acts .dclose { align-self:center; }
   .gm-head { display:flex; align-items:center; gap:8px; }
   .gm-head:empty { display:none; }
   /* Not inline-flex: a flex item trims the space at the start of " Connected" (.gm-wide). */
   .gm-head .btn { min-height:32px; padding:0 12px; font-size:13px; white-space:nowrap; }
-  @media (max-width:560px) { .gm-head .gm-wide { display:none; } .gm-head .btn { padding:0 10px; }
+  @media (max-width:560px) { .gm-head .gm-wide { display:none; } .gm-head .btn { padding:0 10px; } }
+  @media (max-width:933px) {
     .dhead { display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:12px; row-gap:10px; }
     .dh-acts { display:contents; }
     .dhead .dh-t { grid-column:1; grid-row:1; }

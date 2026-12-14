@@ -44,12 +44,20 @@ function world(opts) {
   // The head's button, and focus the way a browser keeps it: on the element that was pressed, lost
   // when a repaint replaces it.
   const doc = { activeElement: null };
-  const headButton = () => ({ focus() { doc.activeElement = this; head.focused = true; } });
-  const head = { _html: "", dataset: { gmailPid: "prop-7c1e" }, focused: false,
+  // `focusedAct` is the data-gmail-act of the button that took the focus: "button" finds the first
+  // one, [data-gmail-act="..."] that one, the way a browser's querySelector does.
+  const headButton = (act) => ({ focus() { doc.activeElement = this; head.focused = true; head.focusedAct = act; } });
+  const head = { _html: "", dataset: { gmailPid: "prop-7c1e" }, focused: false, focusedAct: null,
                  get innerHTML() { return this._html; },
                  set innerHTML(v) { this._html = v; if (doc.activeElement && doc.activeElement.inHead) doc.activeElement = null; },
                  contains: (el) => !!(el && el.inHead),
-                 querySelector: (sel) => (sel === "button" && /<button/.test(head._html) ? headButton() : null) };
+                 querySelector: (sel) => {
+                   const want = /^\[data-gmail-act="([^"]+)"\]$/.exec(sel);
+                   if (want) return head._html.includes('data-gmail-act="' + want[1] + '"') ? headButton(want[1]) : null;
+                   if (sel !== "button" || !/<button/.test(head._html)) return null;
+                   const first = /<button[^>]*data-gmail-act="([^"]*)"/.exec(head._html);
+                   return headButton(first ? first[1] : null);
+                 } };
   const headNote = { className: "", textContent: "", dataset: { gmailPid: "prop-7c1e" } };
   const listeners = {};
   const responses = opts.responses || {};
@@ -506,10 +514,32 @@ def test_a_disconnect_from_the_head_gives_the_focus_back_to_the_heads_button():
   const g = await G.boot(w.env);
   w.doc.activeElement = { inHead: true };
   await g.disconnect("prop-7c1e");
-  out({ focused: w.head.focused });
+  out({ focused: w.head.focused, act: w.head.focusedAct });
 })();
 """ % (json.dumps(CONNECTED), json.dumps(NOT_YET)))
     assert got["focused"] is True
+    assert got["act"] == "connect", "Disconnect is gone, so the head's one button (Connect Gmail) takes it"
+
+
+@pytest.mark.parametrize("reply", [{"status": 500, "body": {"ok": False}}, "throw"], ids=["refused", "offline"])
+def test_a_failed_disconnect_gives_the_focus_back_to_disconnect_not_to_the_gmail_button(reply):
+    """Review, 2026-12-15: after a failed Disconnect the person is still connected and Disconnect is
+    still there. The focus must go back to it: a second Enter retries the Disconnect, never runs
+    Connect (the first button, "Gmail Connected") and sends the page to Google."""
+    got = run("""
+(async () => {
+  const w = world({ confirm: true, responses: {
+    "GET /api/gmail": { status: 200, body: { ok: true, gmail: %s } },
+    "POST /api/gmail/disconnect": %s } });
+  const g = await G.boot(w.env);
+  w.doc.activeElement = { inHead: true };
+  await g.disconnect("prop-7c1e");
+  out({ focused: w.head.focused, act: w.head.focusedAct, buttons: read(w.head.innerHTML).buttons.map((b) => b.act) });
+})();
+""" % (json.dumps(CONNECTED), json.dumps(reply)))
+    assert got["buttons"] == ["connect", "disconnect"]
+    assert got["focused"] is True
+    assert got["act"] == "disconnect"
 
 
 # ── the head's line never contradicts the head's button (Hanz's screenshot, 2026-12-15) ───────────

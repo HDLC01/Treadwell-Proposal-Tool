@@ -1306,14 +1306,24 @@ def test_the_outlined_and_head_button_rules_use_the_apps_own_tokens():
     # Two buttons in the head while connected (Gmail Connected, Disconnect Gmail): spaced by the
     # span's own gap, never a margin on one of them.
     assert re.search(r"\.gm-head\s*\{[^}]*display:flex[^}]*gap:", CSS)
-    # On a phone the two Gmail buttons and the X beside the title squeezed it to one short word
-    # (375px check, 2026-12-15): there the Gmail buttons take their own row under the title and the
-    # X keeps its corner.
+    # Two Gmail buttons and the X beside the title squeezed it to one short word (375px check,
+    # 2026-12-15), so a narrow drawer gives the Gmail buttons their own row under the title and the X
+    # keeps its corner. "Narrow" is the DRAWER's width, not a phone's: #drawer is
+    # clamp(320px,75vw,1400px), so a 600px window (a landscape phone, a small tablet) has a 450px
+    # drawer, and on one row there the title got 58px (review, 2026-12-15). The two-row head holds
+    # while the drawer is 700px or less: 75vw <= 700px, a window of 933px or less.
+    drawer = re.search(r"#drawer\s*\{([^}]*)\}", CSS).group(1)
+    assert "width:clamp(320px,75vw,1400px)" in drawer, "the 933px breakpoint below is worked out from this"
+    narrow = re.search(r"@media \(max-width:933px\)\s*\{([\s\S]*?\})\s*\}", CSS)
+    assert narrow, "the two-row head is keyed to the drawer's width (75vw <= 700px)"
+    narrow = narrow.group(1)
+    assert re.search(r"\.dhead\s*\{[^}]*display:grid", narrow)
+    assert re.search(r"\.dh-acts\s*\{\s*display:contents", narrow)
+    assert re.search(r"\.gm-head\s*\{[^}]*grid-row:2", narrow)
+    assert re.search(r"\.dclose\s*\{[^}]*grid-row:1", narrow)
+    # Only the short labels wait for a phone: on its own row a 420px+ drawer fits the full words.
     phone = re.search(r"@media \(max-width:560px\)\s*\{([\s\S]*?\})\s*\}", CSS).group(1)
-    assert re.search(r"\.dhead\s*\{[^}]*display:grid", phone)
-    assert re.search(r"\.dh-acts\s*\{\s*display:contents", phone)
-    assert re.search(r"\.gm-head\s*\{[^}]*grid-row:2", phone)
-    assert re.search(r"\.dclose\s*\{[^}]*grid-row:1", phone)
+    assert "display:grid" not in phone and "grid-row" not in phone
 
 
 @needs_node
