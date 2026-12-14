@@ -108,11 +108,13 @@ import proposal_writer
 import pull_window
 import project_gmail
 import reference_tax
+import sent_people
 import supabase_client
 import template_versions
 from bd import api as bd_api
 from bd import call_summary_worker as bd_call_summary_worker
 from bd import find_email_worker as bd_find_email_worker
+from bd import sent_proposals as bd_sent_proposals
 import claude_web_runner
 from bd import web as bd_web
 from bd import weekly_worker as bd_weekly_worker
@@ -1859,12 +1861,21 @@ def _portal(path: str, method: str = "GET", body: Optional[Dict[str, Any]] = Non
 
 
 def _pipeline_snapshot() -> Tuple[List[Dict[str, Any]], str]:
+    """Fetch /api/admin/pipeline, falling back to the shared cache on failure (_pipeline_read, without
+    the failure's type)."""
+    rows, status, _error_type = _pipeline_read()
+    return rows, status
+
+
+def _pipeline_read() -> Tuple[List[Dict[str, Any]], str, Optional[str]]:
     """Fetch /api/admin/pipeline, falling back to the shared cache on failure.
 
     Shared by every reader of the pipeline — the Active Projects board, Follow-ups, and the
     digest preview — so a portal outage degrades exactly one way instead of three different
     ways depending which page you had open. Returns (rows, portal_status), status one of
     "live" / "stale" / "offline"; see _PIPELINE_CACHE above for why the cache isn't persisted.
+    The third value is the failure's exception TYPE (None when live), for a caller whose own log
+    line may carry a type but never an error's text (the sent-proposal people provider, #1023).
 
     The try is deliberately tight — the portal call and nothing else. Widen it and a genuine
     bug in a caller's own decoration starts reporting itself as "the portal is offline".
@@ -1879,7 +1890,7 @@ def _pipeline_snapshot() -> Tuple[List[Dict[str, Any]], str]:
         rows = data.get("proposals") or []
         _PIPELINE_CACHE["rows"] = rows
         _PIPELINE_CACHE["fetched_at"] = time.time()
-        return rows, "live"
+        return rows, "live", None
     except Exception as exc:  # noqa: BLE001 (the page matters more than the portal)
         # Type AND message: "refused" on its own costs an SSH session to find out what refused.
         log.warning("portal pipeline unreachable, degrading: %s: %s",
@@ -1887,9 +1898,9 @@ def _pipeline_snapshot() -> Tuple[List[Dict[str, Any]], str]:
         if _PIPELINE_CACHE["rows"] is not None:
             # Tier 1. Full fidelity — real stages, real deposit and approval timestamps — just
             # as of a few minutes ago. This is the common case: a blip, a redeploy, an auto-sleep.
-            return _PIPELINE_CACHE["rows"], "stale"
+            return _PIPELINE_CACHE["rows"], "stale", type(exc).__name__
         # Tier 2. Nothing cached — a fresh container that has never had a good answer.
-        return [], "offline"
+        return [], "offline", type(exc).__name__
 
 
 # WHAT THE PORTAL ON THE OTHER END CAN DO, asked before anything that only a portal with scope groups
@@ -8521,6 +8532,23 @@ def _start_bd_find_email() -> None:
     imports main.py. Runs with BD_ENABLED and BD_FIND_EMAIL_ENABLED (default off). Never raises."""
     bd_find_email_worker.set_runner(_bd_find_email_via_cli)
     bd_find_email_worker.ensure_started()
+
+
+def _sent_proposal_people(since: Any = None, project_id: Optional[str] = None) -> Dict[str, Any]:
+    """The sent-proposal people provider BD's Potential BD Contacts reads (#1023, spec #1022): one
+    row per (sent proposal, person) since `since`, or on one project, with the freshness word. The
+    board's pipeline snapshot (one portal call, its cache on a blip) and the drafts looked up by id;
+    sent_people.py holds the rules. Reads only. BD never imports main.py, so this is handed to
+    bd/sent_proposals.py at startup and called in-process: no HTTP hop, no token."""
+    return sent_people.provide(_pipeline_read, drafts.sent_people_fields,
+                               since=since, project_id=project_id)
+
+
+@app.on_event("startup")
+def _register_sent_proposal_people() -> None:
+    """Hand BD the sent-proposal people provider (#1023), the way the call summary is handed its
+    runner. No thread, no network: a registration only. Never raises."""
+    bd_sent_proposals.set_provider(_sent_proposal_people)
 
 
 @app.on_event("startup")
