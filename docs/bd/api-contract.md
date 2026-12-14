@@ -2179,12 +2179,18 @@ has no recording."`.
 
 The server keeps the transcript on the call as **one voice track** (the phone was on speaker, so who
 said what is not marked): Whisper's notes on sounds (`[BLANK_AUDIO]`, `(phone ringing)`, `*beep*`) are
-dropped, and each turn (speech up to a pause of 1 second or more) is one line. It decides how the call
-went with the **Call recorder's opening-words rule** read through the one track: the first turn is the
-other side's opening, the later turns the salesperson's, and all the speech counts as someone talking.
-So a voicemail greeting in the opening is `voicemail` when the salesperson spoke after it and
-`no_answer` when they did not; the phone network's message is `no_answer`; otherwise 3 seconds of
-speech or more is a live talk (`answered`). **No speech at all is `no_answer`**, with no transcript; the
+dropped, and each turn (speech up to a pause of 1 second or more, or a sound such as the beep) is one
+line. It decides how the call went with the **Call recorder's opening-words rule** read through the one
+track, a **sentence** at a time (Whisper's segments run on from each other and can hold both voices):
+the other side's opening is the first sentences, up to the first that is followed by a pause of 1
+second or more or a sound, asks a question ("Hello?"), or holds a voicemail greeting or the network's
+words; every later sentence is the salesperson's, and all the speech counts as someone talking. So a
+voicemail greeting in the opening is `voicemail` when the salesperson spoke after it (straight after
+the greeting counts) and `no_answer` when they did not; the phone network's message is `no_answer`;
+otherwise 3 seconds of speech or more, in more than one sentence, is a live talk (`answered`). On the
+one track "voicemail" alone is a greeting only as the first thing heard ("This is Dana's voicemail");
+later it may be the salesperson's ("Did you get my voicemail?"). It is a reading of one voice and can
+be wrong, which is why the after-a-call box opens on it for the person to confirm. **No speech at all is `no_answer`**, with no transcript; the
 audio stays. The outcome is filed as an edit (`kind` `voicemail` for a voicemail): a live talk counts
 toward the week and moves `last_connection_at`, and meets a next step due on or before the call's day.
 **What a person picked wins**: once someone changed the call's outcome (`PATCH
@@ -2202,27 +2208,35 @@ the seconds of speech and how it went; never a word of the call.
 ```
 
 **Whisper in the browser.** `frontend/bd/js/bd-whisper.js` (window.BDWhisper) is the one seam between the
-page and Whisper; it runs `bd-whisper-worker.js`, a module worker that loads
-`@huggingface/transformers@3.8.1` from jsDelivr and the English Whisper model
-`onnx-community/whisper-base.en` (8-bit, about 80 MB, pinned to a revision) from Hugging Face, once per
-computer (the browser keeps it). The page decodes the recording to 16 kHz mono (the browser's own
+page and Whisper; it runs `bd-whisper-worker.js`, a module worker. That worker hears every recorded call,
+so no code it runs comes from outside the tool's own origin: it loads `@huggingface/transformers@3.8.1`
+from `/bd/vendor/transformers-3.8.1/transformers.min.js` (byte for byte the npm package's
+`dist/transformers.min.js`, its SHA-384 pinned by a test; ONNX Runtime's JavaScript is inside it), fetches
+ONNX Runtime's WebAssembly
+(`https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/ort-wasm-simd-threaded.jsep.wasm`,
+21.6 MB) and uses it only when its SHA-384 is the pinned one, handing it to ONNX Runtime as bytes, and
+loads the English Whisper model `onnx-community/whisper-base.en` (8-bit, about 80 MB, pinned to a
+revision) from Hugging Face: about 100 MB once per computer (the browser keeps both). The page decodes the recording to 16 kHz mono (the browser's own
 decoder: WebM/Opus from Chrome and Edge, MP4/AAC from Safari) and hands it to the worker, so the page
 keeps working while Whisper reads it, in 30-second windows; a long call (up to the 2 hours bd-record.js
 allows) is given to the library 10 minutes at a time, with 5 seconds of padding on each side, so the
 worker never holds every window's features at once, and each stretch of speech is kept once, in the
-whole recording's time. The staff tool's Content-Security-Policy lives in nginx on the VPS and must
-allow, on top of what it has:
+whole recording's time.
 
-- `script-src`: `'wasm-unsafe-eval'`,
-  `https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js` and
-  `https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/ort-wasm-simd-threaded.jsep.mjs`;
-- `connect-src`: `https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/ort-wasm-simd-threaded.jsep.wasm`,
-  `https://huggingface.co` and `https://*.hf.co` (the model files redirect to Hugging Face's CDN).
+**Its Content-Security-Policy is the worker's alone.** The staff tool's CSP lives in nginx on the VPS (a
+map keyed on the host). A dedicated worker runs under the policy on ITS OWN response, not the page's, so
+only the response for `/bd/js/bd-whisper-worker.js` needs more, and every other page and file keeps
+today's policy unchanged (the page starts the worker under its `script-src 'self'`, which `worker-src`
+falls back to). The worker's response carries exactly:
 
-The worker is the tool's own script (`script-src 'self'`, which `worker-src` falls back to; an explicit
-`worker-src 'self'` says the same), and the audio is decoded in the page (no `media-src` needed beyond
-Play's `'self' blob:`). The worker's own response carries the same header, so the lines above are what
-the worker itself runs under too.
+```
+default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/ort-wasm-simd-threaded.jsep.wasm https://huggingface.co https://*.hf.co
+```
+
+`'self'` is the vendored library; `'wasm-unsafe-eval'` lets ONNX Runtime compile the checked
+WebAssembly; `connect-src` is the engine's one URL and the model's hosts (the model files answer 307 on
+`huggingface.co` and 302 to Hugging Face's CDN on `*.hf.co`; CSP checks each hop). The audio is decoded
+in the page (no `media-src` needed beyond Play's `'self' blob:`), and Cache Storage needs no directive.
 
 ### Gmail follow-up drafts
 

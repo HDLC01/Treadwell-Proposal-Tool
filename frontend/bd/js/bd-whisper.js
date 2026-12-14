@@ -2,14 +2,16 @@
  * model. bd-transcribe.js asks it; the browser tests serve a stand-in in this file's place, so no test
  * downloads a model.
  *
- *   BDWhisper.MODEL_MB                       the one-time download, about 80 MB (the first-use note says it)
+ *   BDWhisper.MODEL_MB                       the one-time download, about 100 MB (the first-use note says it):
+ *                                            the model (about 80 MB) and ONNX Runtime's engine (21.6 MB)
  *   BDWhisper.cached() -> Promise<boolean>   this browser already has the speech model
  *   BDWhisper.transcribe(samples, onStatus) -> Promise<[{start, end, text}, ...]>
  *       samples: a Float32Array of 16 kHz mono audio; start and end are seconds into it.
  *       onStatus({phase: "download" | "transcribe", pct}) while it works.
  *
- * The work happens in a module worker, bd-whisper-worker.js (Transformers.js and the model, pinned,
- * from jsDelivr and Hugging Face), made on first use only: a page that never makes a transcript never
+ * The work happens in a module worker, bd-whisper-worker.js (Transformers.js from this origin, ONNX
+ * Runtime's engine from jsDelivr checked by its hash, the model from Hugging Face, all pinned), made on
+ * first use only: a page that never makes a transcript never
  * starts it, and loading this file does nothing. A worker that fails (the model could not download,
  * the browser refused it) is dropped, so the next transcript starts a fresh one.
  */
@@ -73,7 +75,7 @@
   }
 
   window.BDWhisper = {
-    MODEL_MB: 80,
+    MODEL_MB: 100,
     cached: function () {
       return ask({ type: "cached" }).then(function (m) { return !!m.cached; }, function () { return false; });
     },

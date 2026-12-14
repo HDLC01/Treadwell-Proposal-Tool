@@ -404,7 +404,7 @@ WHISPER_STAND_IN = r"""(function () {
     if (p) p.reject(new Error("The stand-in failed on purpose."));
   };
   window.BDWhisper = {
-    MODEL_MB: 80,
+    MODEL_MB: 100,
     cached: function () { return Promise.resolve(!!S.cached); },
     transcribe: function (samples, onStatus) {
       S.calls += 1;

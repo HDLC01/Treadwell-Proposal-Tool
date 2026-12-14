@@ -4,3 +4,7 @@
 # continuation, and every comment picks up a literal \r -- see backend/tests/test_zap_baseline.py
 # ::test_the_scan_script_keeps_lf_line_endings for the incident this guards against.
 *.sh text eol=lf
+
+# Third-party files BD serves byte for byte as published (#885): their SHA-384 is pinned by a test,
+# so a checkout must never change a byte of them.
+frontend/bd/vendor/** -text

@@ -11,12 +11,16 @@ and files it: the outcome moves the week's count and Last connection like any ca
 worker picks the call up. What a person picked wins over what the recording says. A recording with no
 speech is a No answer, and its audio stays.
 
-HOW ONE TRACK IS READ (bd.recordings.heard_outcome). A turn ends at a pause of TURN_GAP_S (1 s) or more.
-The first turn is the other side's opening (on a call the salesperson places, the other side speaks
-first: "Hello?", a voicemail greeting, or the network); every later turn is the salesperson's. The
-opening's seconds stand for "they spoke briefly" (under 45 s, a greeting or the network decides), and all
-the speech for "someone talked" (3 s or more is a live talk). Whisper's notes on sounds ([BLANK_AUDIO],
-(phone ringing), *beep*) are not speech.
+HOW ONE TRACK IS READ (bd.recordings.heard_outcome). The speech is read a SENTENCE at a time (Whisper's
+segments run on from each other and often hold both voices, so a segment or a pause alone cannot say
+where the other side stopped). The other side's OPENING is the first sentences, up to the first of: a
+pause of TURN_GAP_S (1 s) or more, a sound such as the beep (Whisper's note on it), a question
+("Hello?"), or a voicemail greeting or the network's message. Everything after it is the salesperson's.
+The opening's seconds stand for "they spoke briefly" (under 45 s, a greeting or the network decides), and
+all the speech for "someone talked" (3 s or more, in more than one sentence, is a live talk: one sentence
+alone is one side, such as the salesperson's "Nobody's picking up"). "Voicemail" alone is a greeting only
+as the first thing heard ("This is Dana's voicemail."); later it may be the salesperson's ("Did you get
+my voicemail?"). Whisper's notes on sounds ([BLANK_AUDIO], (phone ringing), *beep*) are not speech.
 
 The fixture seed (bd/ops/fixture_seed.py), its business day pinned to Wed 2026-11-04:
     users     1 Avery Quill (salesperson)  2 Blair Fenn (salesperson)  3 Casey Moret (assistant)
@@ -83,6 +87,42 @@ CASES = [
     # only Whisper's notes on sounds: 30 s of [BLANK_AUDIO] is no speech at all
     ("only notes on sounds", [seg(0.0, 30.0, "[BLANK_AUDIO]"), seg(30.0, 32.0, "(phone ringing)"),
                               seg(33.0, 34.0, " *beep* ")], "no_answer"),
+    # ── Whisper's timestamps run on from each other (the next start is the last end): no pause to go by ──
+    # the message straight after the greeting: the greeting ends the opening, the message is after it
+    ("voicemail, no pause before the message",
+     [seg(0.0, 7.2, "Hi, you have reached Dana Whitlow. Please leave a message after the tone."),
+      seg(7.2, 16.0, "Hi Dana, it is Avery at Treadwell, call me back at 816-555-0101.")], "voicemail"),
+    # the greeting heard as two segments, then the message, none of them apart
+    ("voicemail, greeting in two segments",
+     [seg(0.0, 3.0, "Hi, you've reached Dana Whitlow."), seg(3.0, 6.0, "Please leave a message after the tone."),
+      seg(6.0, 14.0, "Hi Dana, it's Avery at Treadwell. Call me back.")], "voicemail"),
+    # the beep (Whisper's note on it) between the greeting and the message, 0.6 s in all: the beep ends it
+    ("voicemail, the beep between",
+     [seg(2.0, 6.0, "This is Dana, I can't take your call. Please leave a message after the tone."),
+      seg(6.0, 6.5, "*beep*"), seg(6.6, 14.0, "Hi Dana, it's Avery at Treadwell. Call me back.")], "voicemail"),
+    # "Hello?" and the salesperson in ONE segment: the question ends the opening, so "voicemail" said
+    # after it is the talk
+    ("hello and the reply in one segment",
+     [seg(2.0, 6.5, "Hello? Hi Dana, it is Avery. I left you a voicemail last week."),
+      seg(6.5, 12.0, "Oh right, yes, send it over.")], "answered"),
+    # short pauses (0.4 s, 0.3 s): "not available" and "try again later" said in the talk, never the network
+    ("not available said in a short talk",
+     [seg(2.0, 2.6, "Hello?"), seg(3.0, 6.0, "Hi Dana, it's Avery at Treadwell. Got a minute?"),
+      seg(6.3, 9.0, "Not really, I am not available today, try again later."), seg(9.2, 10.0, "Sure, will do.")],
+     "answered"),
+    # no question, no pause: "voicemail" said by the salesperson inside the opening is not a greeting
+    ("my voicemail, said in the opening",
+     [seg(2.0, 9.0, "Dana speaking. Hi Dana, it's Avery. Did you get my voicemail?"),
+      seg(9.0, 12.0, "I did, thanks.")], "answered"),
+    # "voicemail" as the first thing heard is the greeting
+    ("this is the voicemail of",
+     [seg(1.0, 5.0, "This is the voicemail of Dana Whitlow. I'll call you back."),
+      seg(5.0, 12.0, "Hi Dana, it's Avery at Treadwell. Call me back.")], "voicemail"),
+    # it rang out and only the salesperson spoke, one sentence of 4 s: one side, not a talk
+    ("one sentence alone", [seg(10.0, 14.0, "Nobody is picking up, I will try tomorrow")], "no_answer"),
+    # the network's message in two sentences: it is the opening, and nobody answered
+    ("the network in two sentences",
+     [seg(2.0, 7.0, "We're sorry. The number you have dialed is not in service.")], "no_answer"),
 ]
 
 
@@ -100,15 +140,35 @@ def test_the_segments_are_read_in_time_order():
 
 
 def test_it_is_the_call_recorders_own_rule(monkeypatch):
-    """Reused, not forked: the one-track reading hands the Call recorder's call_outcome its turns."""
+    """Reused, not forked: the one-track reading hands the Call recorder's call_outcome its sentences,
+    the opening as theirs, with the one-track greeting words."""
     seen = []
 
-    def spy(segments, them_seconds, spoke_seconds=None):
-        seen.append(([(s["speaker"], s["text"]) for s in segments], them_seconds, spoke_seconds))
+    def spy(segments, them_seconds, spoke_seconds=None, greeting=recorder.GREETING):
+        seen.append(([(s["speaker"], s["text"]) for s in segments], them_seconds, spoke_seconds, greeting))
         return "voicemail"
     monkeypatch.setattr(recorder, "call_outcome", spy)
     assert recordings.heard_outcome([seg(4.0, 10.5, GREETING), seg(12.0, 20.0, "Call me back.")]) == "voicemail"
-    assert seen == [([("them", GREETING), ("me", "Call me back.")], 6.5, 14.5)]
+    (said, them, spoke, greeting), = seen
+    assert said == [("them", "Hi, you've reached Dana Whitlow."), ("them", "Please leave a message after the tone."),
+                    ("me", "Call me back.")]
+    assert them == pytest.approx(6.5) and spoke == pytest.approx(14.5)
+    assert greeting is recordings.ONE_TRACK_GREETING
+
+
+def test_a_long_segment_is_read_a_sentence_at_a_time_in_its_own_time():
+    """A segment's sentences share its time by their length, and run on from each other."""
+    got = recordings.sentences([seg(2.0, 6.0, "Hello? Hi Dana, it's Avery."), seg(6.0, 7.0, "Hi.")])
+    assert [s["text"] for s in got] == ["Hello?", "Hi Dana, it's Avery.", "Hi."]
+    assert got[0]["start"] == 2.0 and got[1]["start"] == pytest.approx(got[0]["end"]) and got[1]["end"] == 6.0
+    assert got[0]["end"] - got[0]["start"] < got[1]["end"] - got[1]["start"], "the shorter sentence, the less time"
+
+
+def test_one_track_greeting_words():
+    g = recordings.ONE_TRACK_GREETING
+    assert g.search("This is Dana's voicemail. Leave it there.") and g.search("Please leave a message.")
+    assert g.search("You have reached the mailbox of Dana.") and g.search("At the tone, please record your message.")
+    assert not g.search("Dana speaking. Did you get my voicemail?"), "voicemail later on may be the salesperson's"
 
 
 def test_the_call_recorders_rule_is_unchanged_for_two_tracks():
@@ -123,6 +183,10 @@ def test_the_transcript_is_one_voice_track_a_line_per_turn_without_notes_on_soun
     segments = [seg(0.0, 25.0, "[BLANK_AUDIO]"), seg(25.0, 25.8, "Hello?"),
                 seg(27.0, 31.0, "Hi Dana [laughs] it's  Avery at Treadwell."), seg(31.2, 33.0, "Oh, hi Avery.")]
     assert recordings.transcript_text(segments) == "Hello?\nHi Dana it's Avery at Treadwell. Oh, hi Avery."
+    # A sound (the beep) between two stretches of speech starts a new line, however short the pause.
+    assert recordings.transcript_text([seg(0.0, 4.0, "Please leave a message after the tone."), seg(4.0, 4.4, "*beep*"),
+                                       seg(4.5, 8.0, "Hi Dana, it's Avery.")]) == (
+        "Please leave a message after the tone.\nHi Dana, it's Avery.")
     assert recordings.transcript_text([seg(0.0, 2.0, "(silence)")]) is None
     assert recordings.transcript_text([]) is None
 
@@ -396,15 +460,18 @@ WORKER = ROOT / "frontend" / "bd" / "js" / "bd-whisper-worker.js"
 CONTRACT = ROOT / "docs" / "bd" / "api-contract.md"
 
 
-def test_whisper_is_pinned_and_the_contract_names_the_csp_lines_for_it():
+def test_whisper_is_pinned_and_the_contract_names_the_workers_csp_line():
     js = WORKER.read_text(encoding="utf-8")
     lib = re.search(r'const LIB = "([^"]+)";', js).group(1)
-    m = re.fullmatch(r"https://cdn\.jsdelivr\.net/npm/@huggingface/transformers@(\d+\.\d+\.\d+)/dist/transformers\.min\.js",
-                     lib)
-    assert m, "an exact version, the self-contained build: %s" % lib
+    assert re.fullmatch(r"/bd/vendor/transformers-\d+\.\d+\.\d+/transformers\.min\.js", lib), \
+        "an exact version, served from this origin: %s" % lib
+    engine = re.search(r'const ENGINE = "([^"]+)";', js).group(1)
+    assert re.fullmatch(r"https://cdn\.jsdelivr\.net/npm/@huggingface/transformers@\d+\.\d+\.\d+/dist/"
+                        r"ort-wasm-simd-threaded\.jsep\.wasm", engine)
+    assert re.search(r'const ENGINE_SHA384 = "[A-Za-z0-9+/]{64}";', js), "the engine is checked by its hash"
     assert re.search(r'const REVISION = "[0-9a-f]{40}";', js), "the model at a fixed commit"
-    folder = lib.rsplit("/", 1)[0] + "/"
     doc = CONTRACT.read_text(encoding="utf-8")
-    for needed in (lib, folder + "ort-wasm-simd-threaded.jsep.mjs", folder + "ort-wasm-simd-threaded.jsep.wasm",
-                   "'wasm-unsafe-eval'", "https://huggingface.co", "https://*.hf.co"):
-        assert needed in doc, "docs/bd/api-contract.md must name the CSP line for %s" % needed
+    line = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src %s https://huggingface.co "
+            "https://*.hf.co" % engine)
+    assert line in doc, "docs/bd/api-contract.md must give the worker's own CSP line"
+    assert lib in doc and "jsep.mjs" not in doc, "no script of ONNX Runtime's own is loaded"

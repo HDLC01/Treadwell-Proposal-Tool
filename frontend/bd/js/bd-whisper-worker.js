@@ -1,17 +1,26 @@
 /* Whisper in the browser, as a module worker (#885; GLOSSARY.md "Record a Call"). Started by bd-whisper.js
  * (window.BDWhisper), the one seam the page uses; nothing else talks to it.
  *
- * WHAT IT LOADS, all pinned, from the two places the staff tool's Content-Security-Policy allows
- * (docs/bd/api-contract.md, "Whisper in the browser", has the exact nginx lines):
- *   * LIB: Transformers.js 3.8.1 from jsDelivr, its self-contained ES module build. It brings ONNX
- *     Runtime Web, which loads its WebAssembly (ort-wasm-simd-threaded.jsep.mjs and .wasm) from the
- *     same pinned folder;
+ * WHAT IT LOADS, all pinned. This worker hears every recorded call, so no code it runs comes from
+ * anywhere but this origin, and the one binary it fetches from outside is checked byte for byte
+ * (docs/bd/api-contract.md, "Whisper in the browser", has the worker's own nginx CSP line):
+ *   * LIB: Transformers.js 3.8.1, its self-contained ES module build (ONNX Runtime Web's JavaScript is
+ *     inside it), SERVED FROM THIS ORIGIN: frontend/bd/vendor/transformers-3.8.1/, byte for byte the
+ *     npm package's dist/transformers.min.js (SHA-384 in tests/test_bd_whisper_worker.py, checked
+ *     against the npm tarball's own integrity). Its ONNX Runtime uses the copy of its glue inside it
+ *     (wasmPaths unset: it imports no script of its own);
+ *   * ENGINE: ONNX Runtime's WebAssembly (ort-wasm-simd-threaded.jsep.wasm, 21.6 MB) from the same
+ *     package on jsDelivr, fetched here and used only when its SHA-384 is ENGINE_SHA384, then handed to
+ *     ONNX Runtime as bytes (wasmBinary: it fetches nothing itself). Kept in Cache Storage
+ *     (ENGINE_CACHE) and checked again each time it is read from there;
  *   * MODEL: onnx-community/whisper-base.en, English only, 8-bit (q8: encoder_model_quantized.onnx,
- *     23 MB, and decoder_model_merged_quantized.onnx, 54 MB, with its tokenizer: about 80 MB), from
- *     Hugging Face at REVISION, a fixed commit, so the same files load every time. Base is a step up
+ *     23 MB, and decoder_model_merged_quantized.onnx, 54 MB, with its tokenizer), from Hugging Face at
+ *     REVISION, a fixed commit, so the same files load every time. Data, not code. Base is a step up
  *     from tiny on a phone heard through a laptop microphone, and still runs on an office PC's CPU.
- * The browser keeps the model (Cache Storage, "transformers-cache"), so only the first transcript on a
- * computer downloads it; cached() says whether this one already has it.
+ * The first transcript on a computer downloads about 100 MB in all (bd-whisper.js MODEL_MB): the
+ * engine, then the model, in one progress ("download", the engine weighed at its share of the whole).
+ * The browser keeps both (Cache Storage, "transformers-cache" and ENGINE_CACHE), so later transcripts
+ * start right away; cached() says whether this computer already has them.
  *
  * HOW IT RUNS. One thread of WebAssembly on the CPU (no WebGPU, no extra workers: the page is not
  * cross-origin isolated, and a worker of its own keeps the page responsive while Whisper works). The
@@ -31,7 +40,12 @@
  * cached} | {id, type: "done", segments: [{start, end, text}]} | {id, type: "error", name}. Never a word
  * of the audio leaves this worker except as the answer to the page that sent it.
  */
-const LIB = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js";
+const LIB = "/bd/vendor/transformers-3.8.1/transformers.min.js";
+const ENGINE = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/ort-wasm-simd-threaded.jsep.wasm";
+const ENGINE_SHA384 = "u/bDsx39c+wt0LbHmOCydxt4fyiig3118hQgOTfOvrfkgScM4hRo2IwTtlxyoI02";
+const ENGINE_BYTES = 21596019;
+const ENGINE_CACHE = "bd-whisper-engine";
+const MODEL_BYTES = 80000000;      // about: the model's files, to weigh the engine's share of the download
 const MODEL = "onnx-community/whisper-base.en";
 const REVISION = "51eefc0af78b103839eda9e7e4f4186acc6517fe";
 const HUB = "https://huggingface.co/";
@@ -54,16 +68,69 @@ function chunksFor(n) {
   return n <= win ? 1 : 1 + Math.ceil((n - win) / jump);
 }
 
+async function sha384(buf) {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-384", buf));
+  let s = "";
+  for (let i = 0; i < d.length; i++) s += String.fromCharCode(d[i]);
+  return btoa(s);
+}
+
+/** ENGINE's bytes, read as they come so the download shows (onBytes(got)). */
+async function download(url, onBytes) {
+  const res = await fetch(url, { credentials: "omit" });
+  if (!res.ok) throw Object.assign(new Error("The speech engine could not be downloaded."), { name: "EngineDownloadError" });
+  if (!res.body || !res.body.getReader) return res.arrayBuffer();
+  const reader = res.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    got += value.length;
+    onBytes(got);
+  }
+  const out = new Uint8Array(got);
+  let at = 0;
+  parts.forEach((p) => { out.set(p, at); at += p.length; });
+  return out.buffer;
+}
+
+/** ONNX Runtime's WebAssembly, only as ENGINE_SHA384 says it is: this computer's checked copy, else a
+ *  fresh download, checked, then kept. Anything else is refused (IntegrityError) and never run. */
+async function engine(onBytes) {
+  let cache = null;
+  try { cache = await caches.open(ENGINE_CACHE); } catch (e) { cache = null; }
+  if (cache) {
+    try {
+      const hit = await cache.match(ENGINE);
+      const kept = hit ? await hit.arrayBuffer() : null;
+      if (kept && (await sha384(kept)) === ENGINE_SHA384) return kept;
+    } catch (e) { /* read it again from the network */ }
+  }
+  const buf = await download(ENGINE, onBytes);
+  if ((await sha384(buf)) !== ENGINE_SHA384) {
+    throw Object.assign(new Error("The speech engine is not the pinned one."), { name: "IntegrityError" });
+  }
+  if (cache) {
+    try { await cache.put(ENGINE, new Response(buf.slice(0), { headers: { "Content-Type": "application/wasm" } })); } catch (e) { /* kept next time */ }
+  }
+  return buf;
+}
+
 function load() {
   if (!ready) {
     const sizes = {};
-    ready = import(LIB).then((T) => {
+    const share = ENGINE_BYTES / (ENGINE_BYTES + MODEL_BYTES);    // the engine's part of the one download
+    const shown = (frac) => { if (say) say("download", Math.min(99, Math.floor(100 * frac))); };
+    ready = import(LIB).then(async (T) => {
       T.env.allowLocalModels = false;
       T.env.useBrowserCache = true;
       T.env.remoteHost = HUB;
       const wasm = T.env.backends.onnx.wasm;
       wasm.numThreads = 1;
       wasm.proxy = false;
+      wasm.wasmPaths = undefined;              // the glue inside LIB, never a script from elsewhere
+      wasm.wasmBinary = await engine((got) => shown(share * Math.min(1, got / ENGINE_BYTES)));
       return T.pipeline("automatic-speech-recognition", MODEL, {
         revision: REVISION, dtype: "q8", device: "wasm",
         progress_callback: (p) => {
@@ -71,7 +138,7 @@ function load() {
           sizes[p.file] = [p.loaded || 0, p.total];
           let got = 0, all = 0;
           Object.keys(sizes).forEach((k) => { got += sizes[k][0]; all += sizes[k][1]; });
-          if (say) say("download", Math.min(99, Math.floor((100 * got) / all)));
+          shown(share + (1 - share) * (got / all));
         },
       });
     });
@@ -80,10 +147,12 @@ function load() {
   return ready;
 }
 
+/** This computer has the model and the engine already: nothing to download. */
 async function cached() {
   try {
-    const cache = await caches.open("transformers-cache");
-    return !!(await cache.match(BIGGEST));
+    const model = await (await caches.open("transformers-cache")).match(BIGGEST);
+    const kept = await (await caches.open(ENGINE_CACHE)).match(ENGINE);
+    return !!(model && kept);
   } catch (e) {
     return false;
   }

@@ -5,7 +5,8 @@
  *       blob: the recording still in the page (just uploaded); url: its Play address
  *       (i.recording.url), for Make transcript after a failure or a closed tab. The answer is
  *       POST /api/bd/interactions/{id}/transcript's ({heard, interaction, step_before, duplicate});
- *       null when it failed (the call then shows Make transcript).
+ *       null when it failed (the call then shows Make transcript, or, when the server no longer has
+ *       the audio, says so).
  *   BDTranscribe.working(interactionId)     this call's transcript is being made now
  *
  * THE FLOW. The audio is decoded here to 16 kHz mono (the browser's own decoder, OfflineAudioContext),
@@ -18,16 +19,21 @@
  * Nothing is lost when it fails or the tab closes: the audio is on the server, and the call offers
  * Make transcript. Never logged anywhere: the audio or a word of it.
  *
+ * FOR A SCREEN READER the bar's one live region (role=status) holds the name and the phase only, and
+ * changes only when the phase does: the percent and the progress bar beside it move on every tick
+ * without being read out, and the first-use note is outside it (read once, when the bar appears).
+ *
  * Each change is announced on document as "bd:transcript" ({detail: {interactionId, state: working |
- * done | failed}}), so a page can redraw the call's line in its History.
+ * done | failed | gone}}; gone: the saved audio is no longer on the server, so no transcript can be
+ * made), so a page can redraw the call's line in its History.
  */
 (function () {
   "use strict";
 
   var BD = window.BD, Api = window.BDApi;
-  var esc = BD.esc;
   var RATE = 16000;
   var FAILED = "The transcript wasn't made. The recording is saved: press Make transcript on the call to try again.";
+  var GONE = "The recording is no longer on the server, so its transcript can't be made.";
 
   var job = null;   // {id, name, phase: prepare | download | transcribe | save, pct, firstUse}
 
@@ -40,15 +46,20 @@
   function working(id) { return !!job && String(job.id) === String(id); }
 
   // ── the bar ──────────────────────────────────────────────────────────────────────────────────
+  /** The bar, made once: its live region (the name and the phase), the percent and the progress bar
+   *  beside it (not read out on each tick), and the first-use note. */
   function barEl() {
     var el = document.getElementById("bd-txbar");
     if (!el) {
       el = document.createElement("div");
       el.id = "bd-txbar";
       el.className = "bd-txbar";
-      el.setAttribute("role", "status");
-      el.setAttribute("aria-live", "polite");
       el.hidden = true;
+      el.innerHTML = '<div class="bd-txbar-row"><span class="bd-txbar-text" data-tx-text>' +
+        '<span role="status" aria-live="polite" aria-atomic="true" data-tx-phase></span>' +
+        '<span data-tx-pct aria-hidden="true"></span></span>' +
+        '<progress class="bd-txbar-bar" max="100"></progress></div>' +
+        '<p class="bd-txbar-note" data-tx-note hidden></p>';
       var rec = document.getElementById("bd-recbar");
       if (rec && rec.parentNode) rec.parentNode.insertBefore(el, rec.nextSibling);
       else document.body.insertBefore(el, document.body.firstChild);
@@ -57,30 +68,35 @@
   }
 
   function words(j) {
-    if (j.phase === "download") return "Downloading the speech model… " + j.pct + "%";
-    if (j.phase === "transcribe") return "Making the transcript… " + j.pct + "%";
+    if (j.phase === "download") return "Downloading the speech model…";
+    if (j.phase === "transcribe") return "Making the transcript…";
     if (j.phase === "save") return "Saving the transcript…";
     return "Getting the recording ready for the transcript…";
   }
 
+  /** Each part is written only when it changes, so the live region speaks once a phase. */
+  function put(node, text) { if (node.textContent !== text) node.textContent = text; }
+
   function draw() {
     var el = barEl();
+    var phase = el.querySelector("[data-tx-phase]"), pctEl = el.querySelector("[data-tx-pct]");
+    var bar = el.querySelector("progress"), note = el.querySelector("[data-tx-note]");
     if (!job) {
       el.hidden = true;
-      el.innerHTML = "";
+      put(phase, ""); put(pctEl, "");
+      note.hidden = true; put(note, "");
       return;
     }
     var pct = job.phase === "download" || job.phase === "transcribe" ? job.pct : null;
-    var note = job.firstUse
-      ? '<p class="bd-txbar-note" data-tx-note>First time on this computer: BD downloads the speech model once (about ' +
-        esc(window.BDWhisper.MODEL_MB) + " MB). After that, transcripts start right away.</p>"
-      : "";
-    el.innerHTML = '<div class="bd-txbar-row"><span class="bd-txbar-text" data-tx-text>' + esc(job.name) + " · " +
-      esc(words(job)) + "</span>" +
-      (pct == null ? '<progress class="bd-txbar-bar" max="100" aria-label="' + esc(words(job)) + '"></progress>'
-        : '<progress class="bd-txbar-bar" max="100" value="' + pct + '" aria-label="' + esc(words(job)) + '"></progress>') +
-      "</div>" + note;
+    note.hidden = !job.firstUse;
+    put(note, job.firstUse ? "First time on this computer: BD downloads the speech model once (about " +
+      window.BDWhisper.MODEL_MB + " MB). After that, transcripts start right away." : "");
     el.hidden = false;
+    put(phase, job.name + " · " + words(job));
+    put(pctEl, pct == null ? "" : " " + pct + "%");
+    bar.setAttribute("aria-label", words(job));
+    if (pct == null) bar.removeAttribute("value");
+    else if (bar.getAttribute("value") !== String(pct)) bar.setAttribute("value", String(pct));
   }
 
   // ── the audio ────────────────────────────────────────────────────────────────────────────────
@@ -122,7 +138,11 @@
     job = mine;
     draw();
     emit(id, "working");
-    var audio = o.blob ? Promise.resolve(o.blob) : Api.blob(o.url);
+    var gone = false;
+    var audio = o.blob ? Promise.resolve(o.blob) : Api.blob(o.url).then(null, function (e) {
+      gone = !!e && e.status === 404;            // the server no longer has it: trying again cannot help
+      throw e;
+    });
     return audio.then(decode).then(function (samples) {
       return window.BDWhisper.cached().then(function (has) {
         mine.firstUse = !has;
@@ -148,8 +168,8 @@
     }, function () {
       job = null;
       draw();
-      emit(id, "failed");
-      BD.toast(FAILED, { kind: "error" });
+      emit(id, gone ? "gone" : "failed");
+      BD.toast(gone ? GONE : FAILED, { kind: "error" });
       return null;
     });
   }

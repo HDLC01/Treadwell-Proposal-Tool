@@ -22,12 +22,24 @@ save_transcript() keeps them on the call as ONE voice track (the phone was on sp
 is not known): one line per turn (transcript_text), Whisper's notes on sounds dropped ([BLANK_AUDIO],
 (phone ringing), *beep*: NOISE). It decides how the call went (heard_outcome) with the Call recorder's
 own rule, recorder.call_outcome, read through the one track:
-  * a turn ends at a pause of TURN_GAP_S or more (turns());
-  * the first turn is the other side's OPENING (on a call the salesperson places, the other side speaks
-    first: "Hello?", a voicemail greeting, the network), every later turn the salesperson's;
+  * the speech is read a SENTENCE at a time (sentences()): Whisper's segments come at sentence level,
+    ignore who is speaking and usually run on from each other (the next starts where the last ended),
+    so a segment, or a pause between segments, cannot say where one voice stopped;
+  * the other side's OPENING (on a call the salesperson places, the other side speaks first: "Hello?",
+    a voicemail greeting, the network) is the first sentences, up to and including the first that is
+    followed by a pause of TURN_GAP_S or more or by a sound (Whisper's note on the beep), asks a
+    question ("Hello?"), or holds a greeting (ONE_TRACK_GREETING) or the network's words
+    (recorder.NOT_REACHED). Every later sentence is the salesperson's, so a message left straight after
+    the greeting is one, and a "voicemail" or "not available" said after the "Hello?" is the talk;
   * the opening's seconds are how long the other side spoke (a greeting or the network decides only
     while that is short), and ALL the speech is what counts as someone talking (spoke_seconds), since
-    one track cannot tell the two voices apart.
+    one track cannot tell the two voices apart. A live talk also needs more than one sentence: one
+    sentence alone is one side ("Nobody's picking up, I'll try tomorrow");
+  * the greeting words are the Call recorder's, but "voicemail" alone counts only as the first thing
+    heard ("This is Dana's voicemail"): later in the opening it may be the salesperson's ("Did you get
+    my voicemail?").
+It is a reading of one voice, and can be wrong (a greeting with none of the words, a talk with no
+pause or question at the start): the after-a-call box opens on it for the person to confirm or change.
 A recording with no speech at all is no_answer, with no transcript; its audio stays. The outcome is
 written as a person's edit would be (interactions_service.update_interaction: a live talk moves Last
 connection and meets the next step it reaches), unless a person already picked one
@@ -246,11 +258,18 @@ def remove(paths) -> None:
 
 
 # ── the transcript (#885) ────────────────────────────────────────────────────────────────────────
-TURN_GAP_S = 1.0                   # a pause this long or longer ends a turn
+TURN_GAP_S = 1.0                   # a pause this long or longer ends a turn (and the opening)
 MAX_SEGMENTS = 10000               # about one every second of a 2-hour call, and more
 SEGMENT_TEXT_MAX = 2000
 # Whisper's notes on what it heard that is not speech: [BLANK_AUDIO], [ Silence ], (phone ringing), *beep*.
 NOISE = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*")
+SENTENCE_END = re.compile(r"(?<=[.?!])\s+")
+ASKS = re.compile(r"\?[\"')\]]*$")
+# The Call recorder's voicemail words, read on one track (the module docstring): "voicemail" alone only in
+# the first sentence heard (the opening's words are joined from its start, so ^ is its first word).
+ONE_TRACK_GREETING = re.compile(
+    r"\bleave (?:me |us )?(?:a |your )?(?:brief |short |quick )?message\b|\bafter the (?:tone|beep)\b"
+    r"|\bvoice ?mail ?box\b|\bmailbox\b|\brecord your message\b|^[^.?!]*\bvoice ?mail\b", re.I)
 
 
 def clean_segments(segments) -> list:
@@ -264,28 +283,76 @@ def clean_segments(segments) -> list:
     return sorted(out, key=lambda s: (s["start"], s["end"]))
 
 
+def _speech(segments) -> list:
+    """clean_segments, each marked `broken` when a pause of TURN_GAP_S or more, or a sound (a segment
+    that was only Whisper's notes, such as *beep*), comes before it."""
+    out: list = []
+    sound = False
+    for s in sorted(segments or (), key=lambda s: (float(s["start"]), float(s["end"]))):
+        raw = str(s.get("text") or "")
+        text = re.sub(r"\s+", " ", NOISE.sub(" ", raw)).strip()
+        if not text:
+            sound = sound or bool(NOISE.search(raw))
+            continue
+        start, end = float(s["start"]), float(s["end"])
+        broken = bool(out) and (sound or start - out[-1]["end"] >= TURN_GAP_S)
+        out.append({"start": start, "end": end, "text": text, "broken": broken})
+        sound = False
+    return out
+
+
 def turns(segments) -> list:
     """The speech, cleaned, in turns: a list of lists of segments, a new one after each pause of
-    TURN_GAP_S or more."""
+    TURN_GAP_S or more, or a sound."""
     out: list = []
-    for s in clean_segments(segments):
-        if out and s["start"] - out[-1][-1]["end"] < TURN_GAP_S:
+    for s in _speech(segments):
+        if out and not s["broken"]:
             out[-1].append(s)
         else:
             out.append([s])
+    return [[{k: s[k] for k in ("start", "end", "text")} for s in t] for t in out]
+
+
+def sentences(segments) -> list:
+    """The speech, cleaned, a sentence at a time, as {start, end, text, broken}: a segment's sentences
+    share its time by their length, in order; `broken` as in _speech, on a segment's first sentence."""
+    out: list = []
+    for s in _speech(segments):
+        parts = [p for p in SENTENCE_END.split(s["text"]) if p.strip()]
+        total = sum(len(p) for p in parts) or 1
+        span, done = s["end"] - s["start"], 0
+        for k, p in enumerate(parts):
+            start = s["start"] + span * done / total
+            done += len(p)
+            end = s["end"] if k == len(parts) - 1 else s["start"] + span * done / total
+            out.append({"start": start, "end": end, "text": p.strip(), "broken": s["broken"] and k == 0})
     return out
+
+
+def _opening_length(said) -> int:
+    """How many of the first sentences are the other side's opening (the module docstring)."""
+    for k, s in enumerate(said):
+        ends = k + 1 == len(said) or said[k + 1]["broken"] or ASKS.search(s["text"])
+        words = " ".join(x["text"] for x in said[:k + 1])
+        if ends or ONE_TRACK_GREETING.search(words) or recorder.NOT_REACHED.search(s["text"]):
+            return k + 1
+    return len(said)
 
 
 def heard_outcome(segments) -> str:
     """How a one-voice-track call went: answered | voicemail | no_answer, by the Call recorder's rule
-    (recorder.call_outcome) with the first turn as the other side's opening and the later turns as the
-    salesperson's; all the speech counts as someone talking (the module docstring)."""
-    said = turns(segments)
+    (recorder.call_outcome) with the opening's sentences as the other side's and the later ones as the
+    salesperson's; all the speech counts as someone talking, in more than one sentence (the module
+    docstring)."""
+    said = sentences(segments)
     if not said:
         return "no_answer"
-    labelled = [dict(s, speaker="them") for s in said[0]] + [dict(s, speaker="me") for t in said[1:] for s in t]
+    n = _opening_length(said)
+    labelled = [dict(s, speaker="them") for s in said[:n]] + [dict(s, speaker="me") for s in said[n:]]
     seconds = recorder.speech_seconds(labelled)
-    return recorder.call_outcome(labelled, seconds["them"], spoke_seconds=seconds["them"] + seconds["me"])
+    heard = recorder.call_outcome(labelled, seconds["them"], spoke_seconds=seconds["them"] + seconds["me"],
+                                  greeting=ONE_TRACK_GREETING)
+    return "no_answer" if heard == "answered" and len(said) < 2 else heard
 
 
 def transcript_text(segments) -> str | None:

@@ -16,6 +16,11 @@
     DESIGN.md names, on something that floats clear of the page.
 
 BD's glyphs are the tool's: they are in js/icons.js, the app's one icon set (DESIGN.md, Icons).
+
+The one outside library BD ships (VENDORED, #885: Transformers.js for Record a Call's Whisper, served from
+this origin so the worker that hears the calls runs no third-party script) is not BD's own code: these
+rules do not read it. It is pinned byte for byte by tests/test_bd_whisper_worker.py, and nothing else may
+sit beside it.
 """
 from __future__ import annotations
 
@@ -41,8 +46,15 @@ SUPABASE = re.compile(r"^https://cdn\.jsdelivr\.net/npm/@supabase/supabase-js@\d
 PRECONNECT = "https://cdn.jsdelivr.net"
 
 
+VENDORED = {"bd/vendor/transformers-3.8.1/transformers.min.js", "bd/vendor/transformers-3.8.1/LICENSE"}
+
+
 def bd_files():
-    return sorted(p for p in BD.rglob("*") if p.is_file())
+    return sorted(p for p in BD.rglob("*") if p.is_file() and rel(p) not in VENDORED)
+
+
+def test_the_vendor_folder_holds_only_the_pinned_library():
+    assert {rel(p) for p in (BD / "vendor").rglob("*") if p.is_file()} == VENDORED
 
 
 def tool_files():

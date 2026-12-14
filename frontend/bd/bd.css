@@ -1160,6 +1160,7 @@
 .bd-app .call-regrid { margin-bottom: 20px; }
 /* A recorded call's outcome, picked from its recording (#885), above the tiles */
 .bd-app .call-heard { margin: 0 0 10px; font-size: 14px; color: var(--bd-ink-2); }
+.bd-app .call-auto { margin: 0 0 8px; font-size: 14px; color: var(--bd-ink-2); }
 .bd-app .call-saved { align-items: center; margin-bottom: 20px; }
 .bd-app .call-saved .tw-ico { margin-top: 0; flex: none; }
 .bd-app .call-saved-text { flex: 1; min-width: 0; }

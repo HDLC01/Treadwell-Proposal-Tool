@@ -58,8 +58,9 @@ entry edit:
   * otherwise answered when they spoke ANSWER_MIN_THEM_SECONDS or more, else no_answer (a call that
     drops after a "Hello?", or nobody at all).
 Record a Call (#885) reads its one voice track through this same rule (recordings.heard_outcome): its
-first turn is the opening, and since that track cannot tell the two voices apart, all its speech is what
-counts as someone talking (call_outcome's spoke_seconds).
+opening is its first sentences up to a pause, a sound, a question or a greeting, and since that track
+cannot tell the two voices apart, all its speech is what counts as someone talking (call_outcome's
+spoke_seconds) and "voicemail" alone is a greeting only as the first thing heard (its `greeting`).
 """
 from __future__ import annotations
 
@@ -160,16 +161,18 @@ def _left_a_message(segments, opened) -> bool:
     return any(float(s["start"]) >= end - 0.5 for s in _spoken(segments, "me"))
 
 
-def call_outcome(segments, them_seconds, spoke_seconds=None) -> str:
+def call_outcome(segments, them_seconds, spoke_seconds=None, greeting=GREETING) -> str:
     """answered | voicemail | no_answer (the module docstring has the rule). `spoke_seconds`, the speech
     that counts as the other side answering, is `them_seconds` unless given: a one-voice-track
-    recording (Record a Call) gives all its speech, since it cannot tell whose it is."""
+    recording (Record a Call) gives all its speech, since it cannot tell whose it is. `greeting`, the
+    voicemail words, is GREETING unless given: the one track gives its own (recordings.ONE_TRACK_GREETING),
+    since a word the salesperson says may be in its opening."""
     them = float(them_seconds or 0)
     spoke = them if spoke_seconds is None else float(spoke_seconds or 0)
     if them < MACHINE_MAX_THEM_SECONDS:
         opened = opening(segments)
         words = " ".join(str(s["text"]).strip() for s in opened)
-        if GREETING.search(words):
+        if greeting.search(words):
             return "voicemail" if _left_a_message(segments, opened) else "no_answer"
         if NOT_REACHED.search(words):
             return "no_answer"
