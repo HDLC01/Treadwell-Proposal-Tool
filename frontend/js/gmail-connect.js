@@ -186,7 +186,7 @@
     let unchecked = false;      // the status was asked for and could not be read
     let notice = null;          // {text, tone, pid}: the line under the buttons
     let busy = false;
-    const contexts = {};        // pid -> {project, to, down}: what the drawer last said about it
+    const contexts = new Map();  // pid -> {project, to, down} (a Map: a pid can never name a property): what the drawer last said about it
     let compose = null;         // the open Write email pop-up: {pid, box, saving, saved}
 
     const headers = (extra) => Object.assign({}, extra || {}, env.authHeaders());
@@ -214,7 +214,7 @@
      *  contact to write to, or "Connect Gmail first." ("not set up" and "can't be checked" are already
      *  the Gmail line's). */
     function draftHtml(pid) {
-      const c = contexts[String(pid)];
+      const c = contexts.get(String(pid));
       if (!c) return "";
       const why = writeBlocked(c);
       let html = '<div class="fu-line gm-drafts"><button type="button" class="btn btn-s" data-gmail-act="write"' +
@@ -256,11 +256,11 @@
     function slotHtml(pid, ctx) {
       if (notice && notice.pid && notice.pid !== String(pid == null ? "" : pid)) notice = null;
       if (ctx && typeof ctx === "object") {
-        contexts[String(pid == null ? "" : pid)] = {
+        contexts.set(String(pid == null ? "" : pid), {
           project: typeof ctx.project === "string" ? ctx.project : "",
           to: draftAddresses(ctx.to),
           down: typeof ctx.down === "string" ? ctx.down : "",
-        };
+        });
       }
       return '<div class="gm-connect" id="' + SLOT_ID + '" data-gmail-pid="' + esc(pid) + '">' + inner(pid) + "</div>";
     }
@@ -359,7 +359,7 @@
     /** Write email on the Project `pid`: the pop-up, outside the drawer, with the To line, the
      *  Project's name as the subject and the link's spot as the body. */
     function openCompose(pid) {
-      const c = contexts[String(pid)];
+      const c = contexts.get(String(pid));
       const doc = env.document;
       if (!c || writeBlocked(c) || !doc || !doc.createElement || !doc.body) return;
       closeCompose();

@@ -126,7 +126,10 @@ def test_a_server_with_gmail_not_set_up_says_so_and_asks_nobody(tool_client, no_
     ({"body": "x" * (gd.BODY_MAX + 1)}, "body", "Use at most %d characters." % gd.BODY_MAX),
     ({"proposal_id": "../followups"}, "proposal_id", "Open a sent Proposal first."),
     ({"proposal_id": None}, "proposal_id", "Open a sent Proposal first."),
-], ids=["no_subject", "no_body", "long_body", "bad_id", "no_id"])
+    # A trailing line break: "^...$" let it through, so the portal's address could carry it (CodeQL
+    # py/partial-ssrf on #966). The whole value must match.
+    ({"proposal_id": "p-1\n"}, "proposal_id", "Open a sent Proposal first."),
+], ids=["no_subject", "no_body", "long_body", "bad_id", "no_id", "trailing_line_break"])
 def test_what_needs_fixing_is_said_per_field_and_nothing_is_asked(tool_client, gmail_set_up, no_bd_database,
                                                                     portal, monkeypatch, change, field, message):
     monkeypatch.setattr(bd_dbmod, "is_configured", lambda: True)          # a server that is set up

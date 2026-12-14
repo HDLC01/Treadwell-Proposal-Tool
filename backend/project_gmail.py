@@ -153,12 +153,21 @@ def _log_id(value) -> str:
     return str(value).replace("\r", "").replace("\n", "")
 
 
+def _safe_pid(pid: str) -> str:
+    """The Proposal id as it may go into the portal's address: letters, digits, _ and - only, the whole
+    value (fullmatch: a trailing line break is refused too), checked where the address is built so
+    no other path or host can be reached (CodeQL py/partial-ssrf; main.py _safe_id is the same rule)."""
+    if not isinstance(pid, str) or not _PROPOSAL_ID.fullmatch(pid):
+        raise bd_errors.bad_request("Some fields need fixing.", {"proposal_id": NO_PROPOSAL})
+    return pid
+
+
 def _proposal(pid: str) -> dict:
     """The portal's answer for the Proposal the drawer has open (the one the drawer reads)."""
     if _portal_call is None:
         raise bd_errors.unavailable(PORTAL_DOWN)
     try:
-        status, data = _portal_call("/api/admin/proposal/" + pid, "GET")
+        status, data = _portal_call("/api/admin/proposal/" + _safe_pid(pid), "GET")
     except HTTPException:
         raise bd_errors.unavailable(PORTAL_DOWN) from None
     if status == 404:
@@ -203,7 +212,7 @@ def _log_history(pid: str, email: str) -> bool:
     """The history line, through the portal's follow-up log as a note by the presser. False when it
     could not be written (the draft stands either way)."""
     try:
-        status, _data = _portal_call("/api/admin/proposal/%s/followups" % pid, "POST",
+        status, _data = _portal_call("/api/admin/proposal/%s/followups" % _safe_pid(pid), "POST",
                                      {"kind": "note", "note": HISTORY_LINE, "by": email})
     except Exception as exc:  # noqa: BLE001  the draft is saved: say so, whatever the portal did
         log.info("gmail draft: the history line for Proposal %s was not written (%s)", _log_id(pid),
@@ -224,7 +233,7 @@ def gmail_draft(request: Request, body: Any = Body(None)):
         raise bd_errors.ApiError(409, gd.OFF, fields={"gmail": gd.OFF})
     fields: dict = {}
     pid = body.get("proposal_id")
-    if not isinstance(pid, str) or not _PROPOSAL_ID.match(pid):
+    if not isinstance(pid, str) or not _PROPOSAL_ID.fullmatch(pid):
         fields["proposal_id"] = NO_PROPOSAL
     try:
         subject, text = gd.check_text(body.get("subject"), body.get("body"))
