@@ -598,7 +598,7 @@ def test_pace_counts_every_owned_contact_and_only_touches(team, bd_as_user, bd_d
     assert got == pace.pace_from_totals(19, 6, "2026-11-04")
 
 
-# ── pace counts from the person's own date (#941) ────────────────────────────────────────────────────
+# ── the person's own date moves the goal and the due figure (#941); every touch this year counts ──
 def pace_week(db, bd_as_user, who):
     return as_(bd_as_user, who).get("/api/bd/week").json()["week"]["pace"]
 
@@ -609,13 +609,14 @@ def set_start(db, who, value):
 
 def test_the_worked_example_a_goal_of_102_from_dec_7_counted_on_dec_10(team, bd_as_user, bd_db, bd_today):
     """Yearly 1,492 (373 BD people at 4), counts from Mon Dec 7, read on Thu Dec 10: the goal is
-    1,492 x 25 / 365 = 102.2, shown 102; 16.4 is due (4 days); only touches from Dec 7 count."""
+    1,492 x 25 / 365 = 102.2, shown 102; 16.4 is due (4 days); every touch this year counts."""
     db = bd_db
     bd_today("2026-12-10")
     sam = team["sam"]["id"]
     people = [mk_contact(db, sam) for _ in range(373)]
     for when in ("2026-12-04T10:00:00-06:00", "2026-12-06T23:59:00-06:00", "2026-03-02T10:00:00-06:00"):
-        mk_interaction(db, people[0], "call", when, "answered")          # before Dec 7: not counted
+        mk_interaction(db, people[0], "call", when, "answered")          # before Dec 7: still counted
+    mk_interaction(db, people[0], "call", "2025-12-08T10:00:00-06:00", "answered")   # last year: not
     mk_interaction(db, people[1], "call", "2026-12-07T08:00:00-06:00", "answered")
     mk_interaction(db, people[2], "meeting", "2026-12-09T15:00:00-06:00")
     mk_interaction(db, people[3], "call", "2026-12-10T09:00:00-06:00", "meeting_set")
@@ -624,8 +625,30 @@ def test_the_worked_example_a_goal_of_102_from_dec_7_counted_on_dec_10(team, bd_
     set_start(db, team["sam"], "2026-12-07")
     got = pace_week(db, bd_as_user, team["sam"])
     assert (got["start"], got["annual_target"], got["target_total"]) == ("2026-12-07", 1492, 102)
-    assert got["required_to_date"] == 16.4 and got["completed"] == 3
-    assert got == pace.pace_from_totals(1492, 3, "2026-12-10", "2026-12-07")
+    assert got["required_to_date"] == 16.4 and got["completed"] == 6
+    assert got == pace.pace_from_totals(1492, 6, "2026-12-10", "2026-12-07")
+
+
+def test_rj_keeps_the_touches_he_made_before_his_start_date(team, bd_as_user, bd_db, bd_today):
+    """Hanz, 2026-12-14: "please dont reset it to zero. RJ finished some follow ups already". RJ on
+    prod: 71 touches this year before Dec 7 and 7 from it. Read on Mon Dec 14 he shows 78 of 102:
+    32.7 due (1,492 x 8 / 365), 76%, 45 ahead."""
+    db = bd_db
+    bd_today("2026-12-14")
+    sam = team["sam"]["id"]
+    people = [mk_contact(db, sam) for _ in range(373)]
+    for k in range(71):
+        mk_interaction(db, people[k], "call", "2026-%02d-%02dT10:00:00-06:00" % (k % 11 + 1, k % 28 + 1),
+                       "answered")
+    for k, day in enumerate((7, 7, 8, 9, 11, 14, 14)):
+        mk_interaction(db, people[100 + k], "meeting", "2026-12-%02dT10:00:00-06:00" % day)
+    mk_interaction(db, people[200], "call", "2025-11-30T10:00:00-06:00", "answered")   # last year
+    mk_interaction(db, people[201], "call", "2026-12-15T10:00:00-06:00", "answered")   # tomorrow
+    set_start(db, team["sam"], "2026-12-07")
+    got = pace_week(db, bd_as_user, team["sam"])
+    assert (got["start"], got["target_total"], got["required_to_date"]) == ("2026-12-07", 102, 32.7)
+    assert (got["completed"], got["pct"], got["delta"]) == (78, 76, 45)
+    assert got == pace.pace_from_totals(1492, 78, "2026-12-14", "2026-12-07")
 
 
 def test_no_date_counts_from_january_first_and_says_so(team, bd_as_user, bd_db):
@@ -647,25 +670,26 @@ def test_a_date_in_an_earlier_year_counts_from_january_first(team, bd_as_user, b
     assert got["start"] == "2026-01-01" and got["completed"] == 1
 
 
-def test_a_date_later_than_today_owes_nothing_and_counts_nothing(team, bd_as_user, bd_db):
+def test_a_date_later_than_today_owes_nothing_but_keeps_the_years_touches(team, bd_as_user, bd_db):
     db = bd_db
     c = mk_contact(db, team["sam"]["id"])
     mk_interaction(db, c, "call", "2026-11-04T09:00:00-06:00", "answered")
     set_start(db, team["sam"], "2026-11-09")
     got = pace_week(db, bd_as_user, team["sam"])
     assert (got["start"], got["required_to_date"], got["completed"], got["pct"], got["delta"]) == \
-        ("2026-11-09", 0.0, 0, 0, 0)
+        ("2026-11-09", 0.0, 1, 100, 1)
     assert got["annual_target"] == 4 and got["target_total"] == 1        # 4 x 53 / 365 = 0.58, half up
 
 
-def test_the_start_day_itself_counts_and_the_day_before_does_not(team, bd_as_user, bd_db):
+def test_the_days_before_the_start_still_count_but_last_year_does_not(team, bd_as_user, bd_db):
     db = bd_db
     c = mk_contact(db, team["sam"]["id"])
+    mk_interaction(db, c, "call", "2025-12-31T23:59:00-06:00", "answered")   # last year (Central)
     mk_interaction(db, c, "call", "2026-11-01T23:59:00-06:00", "answered")   # Sunday night: before
     mk_interaction(db, c, "call", "2026-11-02T00:01:00-06:00", "answered")   # Monday just after midnight
     mk_interaction(db, c, "call", "2026-11-04T09:00:00-06:00", "answered")
     set_start(db, team["sam"], "2026-11-02")
-    assert pace_week(db, bd_as_user, team["sam"])["completed"] == 2
+    assert pace_week(db, bd_as_user, team["sam"])["completed"] == 3
 
 
 def test_the_year_turning_puts_everyone_back_on_the_full_year(team, bd_as_user, bd_db, bd_today):
@@ -687,10 +711,12 @@ def test_each_person_counts_from_their_own_date_and_a_manager_sees_the_owners(te
         mk_interaction(db, c, "call", "2026-12-02T10:00:00-06:00", "answered")
         mk_interaction(db, c, "call", "2026-12-08T10:00:00-06:00", "answered")
     set_start(db, team["sam"], "2026-12-07")                  # Sue has no date: January 1
-    assert pace_week(db, bd_as_user, team["sam"])["completed"] == 1
+    sam_pace = pace_week(db, bd_as_user, team["sam"])          # the date moves Sam's goal, not his count
+    assert sam_pace["completed"] == 2
+    assert sam_pace == pace.pace_from_totals(sam_pace["annual_target"], 2, "2026-12-10", "2026-12-07")
     assert pace_week(db, bd_as_user, team["sue"])["completed"] == 2
     seen = as_(bd_as_user, team["max"]).get("/api/bd/week?owner=%d" % team["sam"]["id"]).json()["week"]["pace"]
-    assert seen["start"] == "2026-12-07" and seen["completed"] == 1
+    assert seen["start"] == "2026-12-07" and seen["completed"] == 2
     seen = as_(bd_as_user, team["max"]).get("/api/bd/week?owner=%d" % team["sue"]["id"]).json()["week"]["pace"]
     assert seen["start"] == "2026-01-01" and seen["completed"] == 2
 

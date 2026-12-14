@@ -7,10 +7,11 @@ case table as tests/test_bd_core_js.py, plus random cases through node against b
     effective_start(stored, today)                    the day a person's pace counts from
     weekly_progress(tasks)                            {"done", "total", "label"}
 
-The rules (api-contract.md, WeekView; #941 gave each person their own start date):
+The rules (api-contract.md, WeekView; #941 gave each person their own start date, and Hanz, 2026-12-14,
+kept every touch of the year in the count: the start moves only the goal and the due figure):
     start             the person's stored "pace counts from" date when it is in today's Central year,
                       else January 1 of today's year (no date, or a date from an earlier or a later
-                      year). A date later than today is kept: nothing is due and nothing counts until it.
+                      year). A date later than today is kept: nothing is due until it.
     annual_target     sum of every owned contact's frequency (missing, 0 or bad = the category
                       default: 4 bd, 3 maintenance): the whole year
     target_total      the goal from `start` to Dec 31: annual x days(start..Dec 31) / days_in_year, a whole
@@ -18,7 +19,8 @@ The rules (api-contract.md, WeekView; #941 gave each person their own start date
     required_to_date  annual x days(start..today) / days_in_year, one decimal (Central day), 0 before
                       `start`, and never above target_total (a rounded goal must not be passed by its own
                       due figure on Dec 31)
-    completed         touches (live call, meeting, hosted) dated `start` through today
+    completed         touches (live call, meeting, hosted) dated January 1 of today's year through today,
+                      whatever `start` is (touches before the start are never dropped)
     pct               round(100 x completed / target_total), 0 when there is no goal
     delta             round(completed - required_to_date)
 
@@ -127,15 +129,16 @@ def _plain(x: Any) -> Any:
 
 
 def pace_from_totals(annual: Any, completed: Any, today: Any, start: Any = None) -> dict:
-    """The Pace object from Σ frequency (the whole year's target) and the touches counted from the
-    person's start through today (both already counted). `start` is their stored "pace counts from"
-    date, or None (see effective_start); `completed` must already be the touches from that start."""
+    """The Pace object from Σ frequency (the whole year's target) and the touches this year through
+    today (both already counted). `start` is their stored "pace counts from" date, or None (see
+    effective_start); it moves the goal and the due figure, never `completed`, which must already be
+    every touch from January 1 of today's year through today."""
     day = _day(today)
     year = day.year
     begin = effective_start(start, day)
     diy = bizdate.days_in_year(year)
     annual_q = Fraction(annual or 0)
-    completed = int(completed or 0) if begin <= day else 0       # nothing counts before the start
+    completed = int(completed or 0)                              # the year's touches, whatever the start
     days_left = (_dt.date(year, 12, 31) - begin).days + 1       # start..Dec 31, both ends counted
     days_so_far = (day - begin).days + 1 if begin <= day else 0  # start..today, both ends counted
     if begin == _dt.date(year, 1, 1):
@@ -161,10 +164,10 @@ def pace_from_totals(annual: Any, completed: Any, today: Any, start: Any = None)
 
 def pace(contacts: Any, interactions: Any, today: Any, start: Any = None) -> dict:
     """BDCore.pace: `contacts` are the owner's contacts, `interactions` any interactions (only
-    those of these contacts, that are touches, dated from the person's start (effective_start of
-    `start`: January 1 without one) up to today, count)."""
+    those of these contacts, that are touches, dated January 1 of today's year up to today, count).
+    `start` (effective_start: January 1 without one) moves only the goal and the due figure."""
     day = _day(today)
-    begin = effective_start(start, day)
+    jan_first = _dt.date(day.year, 1, 1)
     ids: set[Any] = set()
     target = Fraction(0)
     for c in contacts or []:
@@ -175,9 +178,9 @@ def pace(contacts: Any, interactions: Any, today: Any, start: Any = None) -> dic
         if not is_touch(i) or i.get("contact_id") not in ids:
             continue
         d = _biz_date_or_none(i.get("occurred_at"))
-        if d is not None and begin <= d <= day:
+        if d is not None and jan_first <= d <= day:
             completed += 1
-    return pace_from_totals(target, completed, day, begin)
+    return pace_from_totals(target, completed, day, start)
 
 
 def weekly_progress(tasks: Any) -> dict:
