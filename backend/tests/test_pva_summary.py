@@ -1,5 +1,6 @@
-"""Plan vs Actual, the summary strip (#788): the status counts, last week's Planned hours against
-Actual hours, and the Budget totals, built on the server in the same response as the list.
+"""Plan vs Actual, the summary strip (#788): the status counts, Last week's Budgeted hours for
+the week against Actual hours, and the Budget totals, built on the server in the same response
+as the list.
 
 Exercised THROUGH THE HTTP API with test_raken_actuals' fake Google calendar and fake Raken. The
 claims that cost something when they are wrong:
@@ -9,11 +10,11 @@ claims that cost something when they are wrong:
     could be Over budget), so it is counted under none (test_pva_budget.py); a job with no Budgeted
     hours is never Over budget. With Raken not read, the counts are no figure, never four zeros.
     (#878 projects each job's hours: test_pva_projection.py has Over budget.)
-  * Last week is the previous Monday to Friday in Central: Planned hours from each booked Workday
-    that week (that day's planned crew x 8, the day-by-day's own figure), Actual hours from that
-    week's time cards, both summed over LINKED jobs. A weekend adds nothing to either. With Raken
-    not read, the planned figure still shows and Actual hours are no figure, never 0. A day with
-    no Crew size is flagged, never quietly short.
+  * Last week is the previous Monday to Friday in Central: Budgeted hours for the week from each
+    booked Workday that week (that day's planned crew x 8, the day-by-day's own figure), Actual
+    hours from that week's time cards, both summed over LINKED jobs. A weekend adds nothing to
+    either. With Raken not read, the planned figure still shows and Actual hours are no figure,
+    never 0. A day with no Crew size is flagged, never quietly short.
   * The Budget totals add up the Budgeted hours (#877, from the jobs' estimates) of the linked jobs
     that have them, and say how many jobs that is.
 
@@ -158,7 +159,8 @@ KILN = mob("k1", "26.604, Example Kiln (Kim)", "2026-11-09", "2026-11-13")
 
 def test_a_workday_last_week_with_no_crew_size_is_flagged_never_quietly_short(
         client, google, fake):
-    """Its days add nothing to Planned hours, so the figure is short: the strip says so."""
+    """Its days add nothing to Budgeted hours for the week, so the figure is short: the strip says
+    so."""
     gym_depot_annex(google, fake)
     google.events = google.events + [KILN]
     fake.projects = fake.projects + [project("r-8", "26.604", "Example Kiln")]
@@ -168,7 +170,8 @@ def test_a_workday_last_week_with_no_crew_size_is_flagged_never_quietly_short(
 
 def test_with_no_crew_size_known_all_last_week_planned_hours_are_no_figure(
         client, google, fake):
-    """Every Workday booked last week has no Crew size: Planned hours are unknown, never 0."""
+    """Every Workday booked last week has no Crew size: Budgeted hours for the week are unknown,
+    never 0."""
     google.events = [KILN]
     fake.projects = [project("r-8", "26.604", "Example Kiln")]
     w = summary(refresh(client))["last_week"]

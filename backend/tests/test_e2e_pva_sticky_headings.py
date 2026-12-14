@@ -164,7 +164,7 @@ def test_a_stuck_headings_hover_label_shows_whole_and_uncovered(open_list):
     p = open_list(DESKTOP)
     pg = p.page
     scroll_into_list(pg)
-    # The Days clocked in column, under the top bar.
+    # The Actual workdays column, under the top bar.
     x = pg.evaluate("""() => { const t = document.getElementById("pva-body").closest("table");
       const i = [...t.tHead.rows[0].cells].findIndex((th) =>
         th.querySelector('[data-help="days_clocked"]'));

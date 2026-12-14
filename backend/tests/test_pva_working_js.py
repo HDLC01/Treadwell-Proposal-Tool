@@ -129,12 +129,12 @@ def test_any_other_job_has_nothing_so_the_page_draws_a_dash():
 # ── How these numbers are worked out ─────────────────────────────────────────
 def test_the_working_for_a_job_behind_and_over_budget():
     assert call("workingLines", LIBRARY) == [
-        "Planned hours = 33 days x 2 crew x 8 h = 528",
+        "Budgeted hours so far = 33 days x 2 crew x 8 h = 528",
         "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582.4",
         "Over/under = 560 budgeted - 582.4 projected = −22.4 h",
         "Behind = 3 missed of 33 booked = 9%; 3 days x 2 crew x 8 h = 48 h",
         "Over budget = 582.4 projected - 560 budgeted = 22.4 h; 22.4 of 560 = 4%",
-        "Days clocked in = 30 of 33 booked weekdays so far (through Dec 2)",
+        "Actual workdays = 30 of 33 booked weekdays so far (through Dec 2)",
         "Actual hours = 470.4, from Raken time cards through Dec 2",
         "Budgeted hours = 560, from the estimate Example Library",
     ]
@@ -209,10 +209,10 @@ def test_several_bars_give_one_term_each_then_the_servers_sum():
                      "how_far_off": {"behind": behind(2, 7, 28.57, 48, [(1, 2, 16), (1, 4, 32)]),
                                      "over_budget": None}}}
     assert call("workingLines", row) == [
-        "Planned hours = 5 days x 2 crew x 8 h + 2 days x 4 crew x 8 h = 144",
+        "Budgeted hours so far = 5 days x 2 crew x 8 h + 2 days x 4 crew x 8 h = 144",
         "Projected total hours = 40 actual + 3 days left x 4 crew x 8 h = 136",
         "Behind = 2 missed of 7 booked = 29%; 1 day x 2 crew x 8 h + 1 day x 4 crew x 8 h = 48 h",
-        "Days clocked in = 5 of 7 booked weekdays so far (through Nov 17)",
+        "Actual workdays = 5 of 7 booked weekdays so far (through Nov 17)",
         "Actual hours = 40, from Raken time cards through Nov 17",
     ]
 
@@ -225,7 +225,7 @@ def test_the_working_takes_every_total_from_the_server_never_adds_it_up_itself()
                                   "over_budget": over(560, 600, 7.14, 40)})
     row["planned_hours"] = 530
     lines = call("workingLines", row)
-    assert lines[0] == "Planned hours = 33 days x 2 crew x 8 h = 530"
+    assert lines[0] == "Budgeted hours so far = 33 days x 2 crew x 8 h = 530"
     assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 600"
     assert lines[2] == "Over/under = 560 budgeted - 600 projected = −40 h"
     assert lines[3] == "Behind = 3 missed of 33 booked = 9%; 3 days x 2 crew x 8 h = 50 h"
@@ -234,7 +234,7 @@ def test_the_working_takes_every_total_from_the_server_never_adds_it_up_itself()
 
 def test_the_hours_a_day_in_the_working_are_the_servers():
     assert call("workingLines", LIBRARY, dict(DATA, hours_per_workday=9))[0] \
-        == "Planned hours = 33 days x 2 crew x 9 h = 528"
+        == "Budgeted hours so far = 33 days x 2 crew x 9 h = 528"
 
 
 def test_days_raken_has_not_read_yet_and_a_job_with_nothing_ahead():
@@ -255,15 +255,15 @@ def recent(crew, days, calendar_crew, bar_id, ahead, hours):
 
 
 def test_the_running_bars_days_left_use_the_recent_crew_and_the_working_says_why():
-    """2.6 people on site over the last 5 days clocked in, 2 on the calendar: the running bar's
+    """2.6 people on site over the last 5 Actual workdays, 2 on the calendar: the running bar's
     7 days left count at 2.6, 470.4 + 7 x 2.6 x 8 = 616, and one plain line says why."""
     row = with_raken(projected_total_hours=616, over_under=-56,
                      recent_crew=recent(2.6, 5, 2, "m1", 7, 145.6))
     row["mobilizations"][0]["last_day"] = "2026-12-11"
     lines = call("workingLines", row)
     assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2.6 crew x 8 h = 616"
-    assert lines[2] == ("The 7 days left through Dec 11 use 2.6 people, the average on site over"
-                        " the last 5 days clocked in, not the 2 on the calendar.")
+    assert lines[2] == ("The 7 days left through Dec 11 use 2.6 people, the Recent crew over the"
+                        " last 5 Actual workdays this bar ran alone, not the 2 on the calendar.")
     assert lines[3] == "Over/under = 560 budgeted - 616 projected = −56 h"
 
 
@@ -274,29 +274,29 @@ def test_only_the_running_bar_uses_the_recent_crew_a_later_bar_keeps_its_own():
     lines = call("workingLines", row)
     assert lines[1] == ("Projected total hours = 152 actual + 3 days left x 3 crew x 8 h"
                         " + 3 days left x 2 crew x 8 h = 272")
-    assert lines[2] == ("The 3 days left use 3 people, the average on site over the last 3 days"
-                        " clocked in, not the 2 on the calendar.")
+    assert lines[2] == ("The 3 days left use 3 people, the Recent crew over the last 3 Actual"
+                        " workdays this bar ran alone, not the 2 on the calendar.")
 
 
 def test_the_working_prints_the_servers_rounded_crew():
     row = with_raken(projected_total_hours=599.2, recent_crew=recent(2.3, 4, 2, "m1", 7, 128.8))
     lines = call("workingLines", row)
     assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2.3 crew x 8 h = 599.2"
-    assert lines[2].startswith("The 7 days left use 2.3 people, the average on site over the"
-                               " last 4 days")
+    assert lines[2].startswith("The 7 days left use 2.3 people, the Recent crew over the last 4"
+                               " Actual workdays this bar ran alone")
 
 
 def test_one_person_on_site_reads_as_one_person():
     row = with_raken(projected_total_hours=526.4, recent_crew=recent(1, 5, 2, "m1", 7, 56))
     assert call("workingLines", row)[2] == (
-        "The 7 days left use 1 person, the average on site over the last 5 days clocked in, not"
-        " the 2 on the calendar.")
+        "The 7 days left use 1 person, the Recent crew over the last 5 Actual workdays this bar"
+        " ran alone, not the 2 on the calendar.")
 
 
 def test_with_no_recent_crew_the_working_says_nothing_more():
     lines = call("workingLines", with_raken(recent_crew=None))
     assert lines[1] == "Projected total hours = 470.4 actual + 7 days left x 2 crew x 8 h = 582.4"
-    assert not [x for x in lines if "average on site" in x]
+    assert not [x for x in lines if "Actual crew size" in x]
 
 
 def test_a_bar_with_no_crew_size_adds_nothing_and_says_so():
@@ -309,7 +309,7 @@ def test_a_bar_with_no_crew_size_adds_nothing_and_says_so():
                      "how_far_off": {"behind": behind(2, 2, 100, 0, [], 2),
                                      "over_budget": None}}}
     assert call("workingLines", row)[:3] == [
-        "Planned hours = 0 (2 days on a bar with no Crew size add nothing)",
+        "Budgeted hours so far = 0 (2 days on a bar with no Crew size add nothing)",
         "Projected total hours = 0 actual + nothing left on the calendar = 0"
         " (3 days on a bar with no Crew size add nothing)",
         "Behind = 2 missed of 2 booked = 100%; 0 h (2 missed days have no Crew size and add"
@@ -326,7 +326,7 @@ def test_a_job_not_linked_shows_only_what_the_calendar_and_its_estimate_give():
                 "source": "dropbox", "file": "$ estimate sheet - Example Yard.xlsx"}]},
            "raken": {"state": "not_linked", "reason": "no_raken_project"}}
     assert call("workingLines", row) == [
-        "Planned hours = 2 days x 2 crew x 8 h = 32",
+        "Budgeted hours so far = 2 days x 2 crew x 8 h = 32",
         "Budgeted hours = 300 + 100 = 400, from the estimate Example Yard Base and the Dropbox"
         " workbook $ estimate sheet - Example Yard.xlsx",
     ]

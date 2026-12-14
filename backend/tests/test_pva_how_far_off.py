@@ -8,7 +8,7 @@ so the page and the Download agree:
   * Over budget: (Projected - Budgeted) / Budgeted as a percent, and Projected - Budgeted in hours;
   * a job with both carries both; any other job carries neither.
 The job detail's "How these numbers are worked out" is built only from numbers the server sends for
-the row, so each bar carries its own Planned hours so far and hours still ahead, and the Raken side
+the row, so each bar carries its own Budgeted hours so far and hours still ahead, and the Raken side
 the plan of any day Raken has not been read for yet.
 
 Every expected value below is worked out by hand from the made-up calendar and time cards, never

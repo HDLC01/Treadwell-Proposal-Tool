@@ -9,11 +9,12 @@ the screen hold the same rows: every matching job, never one page of them.
 THE WORKBOOK. Two sheets:
   * "Plan vs Actual": one row per job listed, Not linked rows included (a job with a Punch is
     never listed, so it is in no row), with the screen's columns: Job number, name, Work type,
-    Foreman, Deadline, Workdays left, the four pairs (Workdays booked so far against Days clocked
-    in, Crew size against On site, Planned hours against Actual hours, Budgeted hours against
-    Projected total hours), Over/under, the statuses in words, How far off as four numbers (Behind
-    % and hours, Over budget % and hours: the server's own, raken_actuals' how_far_off, which the
-    page words as "9% behind · 48 h") and a Notes column for what the screen says in small print.
+    Foreman, Deadline, Workdays left, the four pairs (Budgeted workdays against Actual workdays,
+    Budgeted crew size against Actual crew size, Budgeted hours so far against Actual hours,
+    Budgeted hours against Projected total hours), Over/under, the statuses in words, How far off
+    as four numbers (Behind % and hours, Over budget % and hours: the server's own, raken_actuals'
+    how_far_off, which the page words as "9% behind · 48 h") and a Notes column for what the
+    screen says in small print.
     Every figure is single: one column each, at the one Hours a day. Budgeted hours (#877) are
     the job's own, from its estimate, so they show for a job not linked too. A figure nobody knows
     (a Raken figure for a job not linked, no estimate found, a missing Crew size) is a blank cell,
@@ -24,9 +25,10 @@ THE WORKBOOK. Two sheets:
 Dates are real Excel dates on the Central calendar; the Raken "as of" time is Central wall-clock.
 
 THE SCREEN'S WORDS. The statuses, Workdays left, the Notes and the caveat beside Last week's
-Planned hours are the page's own words (js/project-calendar-core.js statusChips, leftLabel,
-rakenLabel, budgetCells, lastWeekTile), written again here. tests/test_plan_vs_actual_xlsx.py runs
-both on the same rows and checks they agree, so rewording one side alone fails there. Two notes are
+Budgeted hours for the week are the page's own words (js/project-calendar-core.js statusChips,
+leftLabel, rakenLabel, budgetCells, lastWeekTile), written again here.
+tests/test_plan_vs_actual_xlsx.py runs both on the same rows and checks they agree, so rewording
+one side alone fails there. Two notes are
 worded for a spreadsheet on purpose: a Job number two Raken projects carry (the file names no Raken
 project) and the booked days a Behind read covered.
 
@@ -59,19 +61,21 @@ ERR_BUILD = "The download could not be built just now. Try again in a minute."
 NOT_CONNECTED = "The Treadwell Projects calendar is not connected yet."
 
 HEADERS = ["Job number", "Name", "Work type", "Foreman", "Deadline", "Workdays left",
-           "Workdays booked so far", "Days clocked in", "Crew size", "On site (average a day)",
-           "Planned hours", "Actual hours", "Budgeted hours", "Projected total hours",
+           "Budgeted workdays", "Actual workdays", "Budgeted crew size",
+           "Actual crew size (average a day)", "Budgeted hours so far", "Actual hours",
+           "Budgeted hours", "Projected total hours",
            "Over/under", "Statuses", "Behind %", "Behind h", "Over budget %", "Over budget h",
            "Notes"]
-_WIDTHS = [12, 36, 14, 14, 13, 18, 12, 11, 10, 12, 11, 11, 12, 13, 11, 22, 10, 10, 13, 13, 48]
+_WIDTHS = [12, 36, 14, 14, 13, 18, 18, 16, 19, 31, 21, 11, 15, 21, 11, 22, 10, 10, 13, 13, 48]
 
 DATE_FMT = "ddd, mmm d, yyyy"
 STAMP_FMT = "mmm d, yyyy h:mm AM/PM"
 WHOLE_FMT = "#,##0"
 TENTH_FMT = "#,##0.0"
 SIGNED_FMT = "+#,##0.0;-#,##0.0;0"
-_FMT = {"Deadline": DATE_FMT, "Workdays booked so far": WHOLE_FMT, "Days clocked in": WHOLE_FMT,
-        "Crew size": WHOLE_FMT, "On site (average a day)": TENTH_FMT, "Planned hours": WHOLE_FMT,
+_FMT = {"Deadline": DATE_FMT, "Budgeted workdays": WHOLE_FMT, "Actual workdays": WHOLE_FMT,
+        "Budgeted crew size": WHOLE_FMT, "Actual crew size (average a day)": TENTH_FMT,
+        "Budgeted hours so far": WHOLE_FMT,
         "Actual hours": TENTH_FMT, "Budgeted hours": TENTH_FMT, "Projected total hours": TENTH_FMT,
         "Over/under": SIGNED_FMT, "Workdays left": WHOLE_FMT, "Behind %": TENTH_FMT,
         "Behind h": TENTH_FMT, "Over budget %": TENTH_FMT, "Over budget h": TENTH_FMT}
@@ -102,13 +106,13 @@ def _day(value: Any) -> Optional[_dt.date]:
 
 
 def _planned_caveat(lw: Dict[str, Any]) -> str:
-    """The caveat beside Last week's Planned hours when a Workday that week has no Crew size (the
-    page's lastWeekTile). "" otherwise."""
+    """The caveat beside Budgeted hours for the week (Last week) when a Workday that week has no
+    Crew size (the page's lastWeekTile). "" otherwise."""
     if lw.get("crew_size_missing") is not True:
         return ""
     if _num(lw.get("planned_hours")) is not None:
-        return "Some Workdays have no Crew size, so Planned hours are short."
-    return "No Workday last week has a Crew size, so Planned hours are not known."
+        return "Some Workdays have no Crew size, so Budgeted hours for the week are short."
+    return "No Workday last week has a Crew size, so Budgeted hours for the week are not known."
 
 
 def _central_stamp(value: Any) -> Optional[_dt.datetime]:
@@ -232,7 +236,7 @@ def job_row(p: Dict[str, Any]) -> List[Any]:
         booked, so_far = r.get("days_booked"), p.get("workdays_so_far")
         if isinstance(booked, int) and booked != so_far:
             through = _day_long(_day(r.get("through")))
-            notes.append("Days clocked in are out of %d booked days%s" % (
+            notes.append("Actual workdays are out of %d booked days%s" % (
                 booked, " through " + through if through else ""))
     notes.append(budget_note(p))
     budgeted = _budgeted(p)
@@ -388,9 +392,9 @@ def build(data: Dict[str, Any], q: str, status: str, today: _dt.date, work_type:
         ("Last week (linked jobs)",),
         ("Last week from", _day(lw.get("from")), DATE_FMT),
         ("Last week to", _day(lw.get("to")), DATE_FMT),
-        ("Last week Planned hours", _num(lw.get("planned_hours")), WHOLE_FMT,
+        ("Budgeted hours for the week", _num(lw.get("planned_hours")), WHOLE_FMT,
          _planned_caveat(lw)),
-        ("Last week Actual hours",
+        ("Actual hours for the week",
          _num(lw.get("actual_hours")) if lw.get("raken") == pva.LAST_WEEK_READ else None,
          TENTH_FMT),
         (None,),

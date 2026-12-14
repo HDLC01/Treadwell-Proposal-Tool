@@ -5,8 +5,8 @@ backend/plan_vs_actual.py builds each Project's plan from the Treadwell Projects
 module reads Raken when someone presses "Refresh now" and at 7:30 AM Central every day (#784, the
 same step: backend/pva_refresh_worker.py), keeps that read on the data volume, and sets it beside
 the plan on every GET. A GET never calls Raken. The words are GLOSSARY.md's: Job number,
-Workday, Actual hours, Days clocked in, On site, Behind, Not linked, In Raken, not on the calendar,
-Budgeted hours, Projected total hours, Over/under, Over budget, On plan.
+Workday, Actual hours, Actual workdays, Actual crew size, Behind, Not linked, In Raken, not on
+the calendar, Budgeted hours, Projected total hours, Over/under, Over budget, On plan.
 
 WHAT IS READ (developer.rakenapp.com/api/docs, "List Projects" and "List Time Cards", read
 2026-11-16, with Raken's Postman collection). Every call
@@ -101,10 +101,10 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     or "duplicate", the duplicates named). A Not linked row has no other status. (A job with a
     Punch is left out of the list, plan_vs_actual, Hanz 2026-12-04, so no listed row has a Punch
     whose Raken hours could join it);
-  * days booked = the row's Workdays so far, cut to the days the read covered (so a read from an
-    earlier day never counts a day it did not read as missed); days clocked in = those days with any
-    hours; average on site = the distinct workers on each of those days, added up, divided by the
-    days clocked in; Actual hours = every hour read up to the read's last day;
+  * days booked = the row's Budgeted workdays, cut to the days the read covered (so a read from an
+    earlier day never counts a day it did not read as missed); Actual workdays = those days with any
+    hours; Actual crew size = the distinct workers on each of those days, added up, divided by the
+    Actual workdays; Actual hours = every hour read up to the read's last day;
   * the day-by-day (#789): each of the row's booked Workdays the read covered (up to its last day)
     gets that day's distinct people with hours (on_site) and its hours, and "missed" when nobody
     clocked in. The kept "days" already hold both per project per day, so nothing more is kept and
@@ -114,7 +114,7 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     backend/pva_budget.py before this runs, from the job's estimates): "shown" when an estimate was
     found, "none" when none was (or only suggested, which an admin has not confirmed), "not_read"
     when the estimates could not be read. Projected total hours are Treadwell's own (#878): the
-    row's Actual hours plus its Planned hours ahead (plan_vs_actual.hours_ahead: the Workdays from
+    row's Actual hours plus its budgeted hours ahead (plan_vs_actual.hours_ahead: the Workdays from
     today on every bar with its Job number, phases and Punches included, x Crew size x the hours a
     day), budget or not. Actual hours stop at yesterday, so today is one of the days ahead. A read
     from an earlier day stops before yesterday, so the plan of each Workday after its last day and
@@ -123,7 +123,7 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     shown; Over budget when it is below zero;
   * the Recent crew (#936, Hanz 2026-12-10: foremen often send more people than the calendar
     says, and the projection read low until those days were clocked): the average people on site
-    over the last RECENT_CREW_DAYS (5) Days clocked in on which the ONE bar running today (its
+    over the last RECENT_CREW_DAYS (5) Actual workdays on which the ONE bar running today (its
     first day on or before today, its last day today or later) was the only bar booked, once there
     are at least RECENT_CREW_MIN_DAYS (3) such days, rounded to one decimal with halves up (2.25 is
     2.3). A day another bar was booked too is left out: its people were on both bars, so they
@@ -139,7 +139,7 @@ THE FIGURES, worked out on every GET against the CURRENT calendar rows (apply())
     row["planned_hours_ahead"] stays the calendar's;
   * last_week_hours (#788): every hour the row's Raken projects' time cards put on last_week()'s
     Monday to Friday, booked or not; None when the read does not cover all five days;
-  * statuses are flags: ["not_linked"] alone; else "behind" when days clocked in < days booked and
+  * statuses are flags: ["not_linked"] alone; else "behind" when Actual workdays < days booked and
     "over_budget" when Over/under < 0, both when both; ["on_plan"] when neither, unless the
     Budget pair was not read (it could be Over budget): then no status at all;
   * how far off a flagged row is (Hanz, 2026-12-04, the list's "How far off" column and the
@@ -190,7 +190,7 @@ PIECE_DAYS = 31            # Raken caps fromDate at 31 days before toDate; a pie
 READ_BACK_DAYS = 365
 RECENT_DAYS = 14
 # The Recent crew (#936, Hanz 2026-12-10): the days ahead on the bar running today count at the
-# average people on site over the job's last RECENT_CREW_DAYS Days clocked in, once it has
+# average people on site over the job's last RECENT_CREW_DAYS Actual workdays, once it has
 # RECENT_CREW_MIN_DAYS of them.
 RECENT_CREW_DAYS = 5
 RECENT_CREW_MIN_DAYS = 3
@@ -1014,7 +1014,7 @@ def _recent_crew(row: Dict[str, Any], clocked: List[str], workers: Dict[str, Set
                  today: _dt.date, hours_a_day: int) -> Optional[Dict[str, Any]]:
     """The Recent crew (#936) and what it does to the one bar running today, or None when it
     changes nothing: no bar running today or more than one, a running bar with no Crew size or no
-    Workdays ahead, fewer than RECENT_CREW_MIN_DAYS Days clocked in (`clocked`, in date order) on
+    Workdays ahead, fewer than RECENT_CREW_MIN_DAYS Actual workdays (`clocked`, in date order) on
     which that bar was the only bar booked, a Recent crew of nobody (time cards that name no
     person), or one equal to its Crew size. The average is over the last RECENT_CREW_DAYS of those
     days, to one decimal with halves up, and that is the figure multiplied."""
