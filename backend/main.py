@@ -3511,8 +3511,8 @@ def api_portal_deposit_reveal(deposit_id: str, request: Request, response: Respo
         drafts.log_event(None, who, "bank_numbers_revealed", {"deposit_id": dep, "allowed": True},
                          strict=True)
     except Exception as exc:  # noqa: BLE001 - no row, no look
-        log.error("bank numbers kept hidden: the audit row for deposit %s was not written (%s)",
-                  dep, type(exc).__name__)
+        # The deposit id stays out of the log line (CodeQL py/log-injection); the error type is enough.
+        log.error("bank numbers kept hidden: the audit row was not written (%s)", type(exc).__name__)
         raise HTTPException(503, "Couldn't record this look, so the bank numbers stay hidden. "
                                  "Try again.") from exc
     try:
