@@ -436,7 +436,8 @@ def erase_contact(conn, contact_id: int) -> list:
     transaction (DELETE /api/bd/contacts/{id} holds the locks, checks who may, and writes the audit
     line). Children first: the unknown calls attached to their calls (those hold the call's words), their
     missed-call drafts, suggestions, tasks (on any week's list), timeline events, call intents and calls
-    (a call's summary bookkeeping goes with it, ON DELETE CASCADE), then the contact. Anyone flagged as
+    (a call's summary bookkeeping goes with it, ON DELETE CASCADE), Find email's found details and runs
+    (#998), then the contact. Anyone flagged as
     their possible duplicate loses the flag. The company stays, even with nobody left: its counts and
     dates are worked out from the people at it whenever they are read, so nothing is stored to
     recompute. An upload's integration event stays with its call link nulled by the schema: it holds no
@@ -465,6 +466,8 @@ def erase_contact(conn, contact_id: int) -> list:
                  " where kind = 'duplicate_cleared' and data->>'duplicate_of' = %(contact_id_text)s", params)
     conn.execute("delete from call_intents where contact_id = %(contact_id)s", params)
     conn.execute("delete from interactions where contact_id = %(contact_id)s", params)
+    conn.execute("delete from found_details where contact_id = %(contact_id)s", params)
+    conn.execute("delete from find_runs where contact_id = %(contact_id)s", params)
     conn.execute("update contacts set duplicate_of = null, duplicate_reason = null"
                  " where duplicate_of = %(contact_id)s", params)
     conn.execute("delete from contacts where id = %(contact_id)s", params)

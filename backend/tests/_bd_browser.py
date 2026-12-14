@@ -134,6 +134,9 @@ def server_env(database_url: str, data_dir: str) -> dict:
         "DRAFTS_DB_PATH": str(pathlib.Path(data_dir) / "drafts.db"),
         # Record a Call's audio (#884): the server's scratch folder, removed with it.
         "BD_RECORDINGS_DIR": str(pathlib.Path(data_dir) / "bd_recordings"),
+        # Find email (#998) on, so the contact page shows its button. Its worker never starts here (the
+        # server imports pytest), so Claude is never asked: a test writes a search's outcome by SQL.
+        "BD_FIND_EMAIL_ENABLED": "on",
         "DIGEST_ENABLED": "off",
         "PVA_REFRESH_ENABLED": "off",
         "LEADS_AUTOPILOT": "off",

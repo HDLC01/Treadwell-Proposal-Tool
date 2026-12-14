@@ -41,6 +41,12 @@ The defaults (#805, #806):
                                       and names its next step. Runs only with BD_ENABLED on too
   BD_CALL_SUMMARY_MODEL       sonnet  the Claude CLI's --model for the call summary (haiku if the
                                       subscription's allowance gets tight)
+  BD_FIND_EMAIL_ENABLED       off     Find email (#998): the contact page's button that asks Claude
+                                      to search the web for a contact's missing email or phone, and
+                                      its worker. Runs only with BD_ENABLED on too. Off: the routes
+                                      answer 503 and the contact page shows no button. Staging sets
+                                      it on (docker-compose.staging.yml); prod stays off until Hanz
+                                      has tried it on Test contacts
   BD_FIND_EMAIL_MODEL         sonnet  the Claude CLI's --model for Find email (#997): the web-only
                                       Claude call that searches the web for a contact's missing
                                       email or phone
@@ -117,7 +123,8 @@ def reload() -> None:
     # ── the call summary (#848) ──
     g["BD_CALL_SUMMARY_ENABLED"] = _bool("BD_CALL_SUMMARY_ENABLED", True)
     g["BD_CALL_SUMMARY_MODEL"] = _str("BD_CALL_SUMMARY_MODEL") or "sonnet"
-    # ── Find email (#997, spec #947) ──
+    # ── Find email (#997, #998, spec #947) ──
+    g["BD_FIND_EMAIL_ENABLED"] = _bool("BD_FIND_EMAIL_ENABLED", False)
     g["BD_FIND_EMAIL_MODEL"] = _str("BD_FIND_EMAIL_MODEL") or "sonnet"
     # ── Record a Call's audio (#884) ──
     g["BD_RECORDINGS_DIR"] = _str("BD_RECORDINGS_DIR") or "/app/data/bd_recordings"
@@ -142,6 +149,7 @@ BD_WEEKLY_ENABLED: bool
 BD_WEEKLY_HOUR: int
 BD_CALL_SUMMARY_ENABLED: bool
 BD_CALL_SUMMARY_MODEL: str
+BD_FIND_EMAIL_ENABLED: bool
 BD_FIND_EMAIL_MODEL: str
 BD_RECORDINGS_DIR: str
 BD_GMAIL_CLIENT_ID: str

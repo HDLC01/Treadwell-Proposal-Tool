@@ -85,6 +85,19 @@
  * When the save is refused because the connection ended, the words typed are kept for this tab
  * (sessionStorage) while the person connects again, and come back in the sheet.
  *
+ * FIND EMAIL (#998, spec #947). In Details, beside a missing email or phone, for a person with
+ * can.edit_contact on a contact that is not archived, while Find email is on (the contact's find_email
+ * is null with its switch off): a button that names what is missing, "Find email", "Find phone" or
+ * "Find email and phone". Pressing it starts a web search (POST /api/bd/contacts/{id}/find-email) and
+ * shows "Searching..." with a note that it takes about a minute; the page stays usable and checks
+ * GET /api/bd/contacts/{id}/find-email every few seconds, only while a search is open and the tab is
+ * shown, so the results appear on their own. The box sits in Details: "Check this is the right person
+ * before you use it." across the top, then each found detail (the email, the phone shown the way the CRM
+ * shows every phone, or the profile link), its source page as a link, and "Found on a page" or "A
+ * guess" ("A guess, not found" for an email); every link opens in a new tab and only an http or https
+ * link is ever a link. Then "Searched on" (marked "older than 90 days" after that) and Search again,
+ * or a plain line when nothing was found or the search failed. A BD manager sees the box read-only.
+ *
  * Counting rule (api-contract.md): only a live call, a meeting or a hosted event counts. Emails and
  * texts are logged as "Not a live talk". AI and the usual rule only suggest; a person confirms.
  *
@@ -96,7 +109,8 @@
  * PATCH | DELETE /api/bd/contacts/{id}, POST /api/bd/contacts/{id}/confirm | archive | interactions,
  * PATCH | DELETE /api/bd/interactions/{id}, POST /api/bd/tasks/{id}/snooze | reopen,
  * GET /api/bd/companies (the Edit details company list), GET /api/bd/companies/{id} (Others),
- * GET /api/bd/users, GET /api/bd/settings; the call sheet's own (bd-call.js).
+ * GET /api/bd/users, GET /api/bd/settings, POST | GET /api/bd/contacts/{id}/find-email; the call
+ * sheet's own (bd-call.js).
  */
 (function () {
   "use strict";
@@ -125,6 +139,8 @@
     can: {},              // /api/bd/me's can, for Delete for good (BD.mayDeleteContact)
     editing: null,        // the id of the logged entry being edited in History, or null
     gmail: null,          // GET /api/bd/gmail's status (can.send only), or null when it was not read
+    find: null,           // Find email's state (the contact's find_email), or null with its switch off
+    findTimer: null,      // the next look at an open search
   };
   /** Where the words of a refused save wait while the person connects Gmail again (this tab only). */
   var DRAFT_KEY = "bd_gmail_draft";
@@ -176,6 +192,7 @@
       S.rec = d.pending_recommendation || null;
       S.missed = d.missed_call || null;
       S.account = d.account || null;
+      S.find = d.find_email || null;
       S.items = r[1].items || [];
     });
   }
@@ -1381,8 +1398,9 @@
       ? '<span class="cd-switch"><button type="button" class="switch" role="switch" id="cd-confirm" data-act="confirm-toggle" aria-checked="' + (c.confirmed ? "true" : "false") +
         '" aria-labelledby="cd-confirm-label"></button><span class="cd-switch-word" aria-hidden="true">' + (c.confirmed ? "Yes" : "No") + "</span></span>"
       : (c.confirmed ? "Yes" : "No");
-    var rows = pair("Phone", phoneVal) + pair("City", plain(c.city)) +
-      pair("Email", c.email && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || ""), "cd-kv-full") +
+    var rows = pair("Phone", phoneVal + (c.email ? findButtonHtml() : "")) + pair("City", plain(c.city)) +
+      pair("Email", (c.email && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || "")) +
+        (c.email ? "" : findButtonHtml()), "cd-kv-full") +
       '<div class="cd-kv-rule" aria-hidden="true"></div>' +
       pair("Industry", plain(c.industry)) + pair("Lead source", plain(c.lead_source)) +
       pair("Stage", plain(c.stage)) + pair("Importance", plain(imp ? imp[1] : "")) +
@@ -1399,7 +1417,7 @@
     return '<section id="cd-details" class="card cd-details" aria-labelledby="cd-det-h">' +
       '<details class="cd-fold" id="cd-details-fold"><summary class="cd-fold-sum"><h2 class="cd-card-title" id="cd-det-h">Details</h2>' +
       '<span class="cd-fold-chev" aria-hidden="true">' + ico("chev-down", 20) + "</span></summary>" +
-      '<dl class="cd-kv">' + rows + "</dl>" +
+      '<dl class="cd-kv">' + rows + "</dl>" + findBoxHtml() +
       (edit ? '<button type="button" class="btn cd-edit-btn" data-act="edit">' + ico("pencil", 18) + esc(edit) + "</button>" : "") +
       "</details></section>";
   }
@@ -1444,6 +1462,133 @@
     return '<div class="cd-callbar show-phone' + (call ? "" : " is-log-only") + '">' + call + log + "</div>";
   }
 
+  // ── Find email (#998) ──────────────────────────────────────────────────────────────────────
+  var FIND_POLL_MS = 4000;
+  /** What the contact is missing, of "email" and "phone". */
+  function findMissing() {
+    var c = S.c || {}, out = [];
+    if (!String(c.email || "").trim()) out.push("email");
+    if (!String(c.phone || "").trim()) out.push("phone");
+    return out;
+  }
+  /** The button's words name what is missing (decision 6). */
+  function findLabel() {
+    var m = findMissing();
+    return m.length === 2 ? "Find email and phone" : m[0] === "phone" ? "Find phone" : "Find email";
+  }
+  /** Find and Search again: Find email on, can.edit_contact (never a BD manager), not archived (Maintenance
+   *  contacts too), and something missing. */
+  function mayFind() { return !!S.find && S.canEdit && !archived() && findMissing().length > 0; }
+  function findOpen() { return !!(S.find && S.find.open); }
+
+  /** The control beside the missing email or phone: the button, or "Searching..." while a search is open. */
+  function findButtonHtml() {
+    if (!mayFind()) return "";
+    if (findOpen()) return '<span class="cd-find-busy">' + ico("search", 16) + "Searching…</span>";
+    return '<button type="button" class="btn btn-sm cd-find-btn" data-act="find-email">' + ico("search", 16) + esc(findLabel()) + "</button>";
+  }
+
+  /** An http or https link as it may be put in an href, or "" (then it is shown as text only). */
+  function webHref(u) {
+    var h = String(u == null ? "" : u).trim();
+    if (!/^https?:\/\/[^\s\/?#]+/i.test(h) || /[\s\u0000-\u001f\u007f]/.test(h)) return "";
+    return h;
+  }
+  /** A link's words: the address without its scheme, cut to a line. */
+  function linkWords(u) {
+    var t = String(u || "").replace(/^https?:\/\//i, "").replace(/\/$/, "");
+    return t.length > 60 ? t.slice(0, 59) + "…" : t;
+  }
+  function hostOf(u) { return String(u || "").replace(/^https?:\/\//i, "").split(/[\/?#]/)[0]; }
+
+  function findMark(d) {
+    if (d.found) return '<span class="pill pill-ok cd-find-mark">Found on a page</span>';
+    return '<span class="pill pill-neutral cd-find-mark">' + (d.kind === "email" ? "A guess, not found" : "A guess") + "</span>";
+  }
+
+  function findValueHtml(d) {
+    if (d.kind === "phone") return '<span class="cd-find-val">' + esc(BD.fmtPhone(d.value)) + "</span>";
+    if (d.kind === "email") return '<span class="cd-find-val">' + esc(d.value) + "</span>";
+    var href = webHref(d.value);
+    return href ? '<a class="cd-find-val cd-find-link" href="' + esc(href) + '"' + NEW_TAB + ">" + esc(linkWords(href)) + "</a>"
+      : '<span class="cd-find-val">' + esc(d.value) + "</span>";
+  }
+
+  function findItemHtml(d) {
+    var src = webHref(d.source_url);
+    return '<li class="cd-find-item" data-detail="' + esc(d.id) + '">' +
+      '<div class="cd-find-top">' + findValueHtml(d) + findMark(d) + "</div>" +
+      (src ? '<a class="cd-find-src" href="' + esc(src) + '"' + NEW_TAB + ">From " + esc(hostOf(src)) + "</a>" : "") +
+      (d.reason ? '<p class="cd-find-why">' + esc(d.reason) + "</p>" : "") + "</li>";
+  }
+
+  /** The box in Details: nothing until a search was asked for. */
+  function findBoxHtml() {
+    var f = S.find;
+    if (!f || (!f.run && !(f.details || []).length)) return "";
+    var run = f.run || {}, details = f.details || [];
+    var lines = '<p class="cd-find-warn">' + ico("warning", 16) + "Check this is the right person before you use it.</p>";
+    if (findOpen()) {
+      lines += '<p class="cd-find-status" role="status">Searching the web for ' + esc(first()) + "'s " +
+        esc(findMissing().join(" and ") || "details") + ". This takes about a minute. You can keep using the page.</p>";
+    } else if (run.state === "failed") {
+      lines += '<p class="cd-find-failed" role="alert">The search didn\'t work. ' + esc(run.failure || "") + " Try Search again.</p>";
+    } else if (run.state === "done" && !details.length) {
+      lines += '<p class="cd-find-none">Nothing was found for ' + esc(first()) + " on the web.</p>";
+    }
+    var list = details.length ? '<ul class="cd-find-list">' + details.map(findItemHtml).join("") + "</ul>" : "";
+    var when = f.searched_on ? '<p class="cd-find-when">Searched on ' + esc(monDay(f.searched_on)) +
+      (f.older_than_90_days ? ' <span class="pill pill-warn cd-find-old">older than 90 days</span>' : "") + "</p>" : "";
+    var again = mayFind() && !findOpen() ? '<button type="button" class="btn-link cd-find-again" data-act="find-email">Search again</button>' : "";
+    return '<div id="cd-find" class="cd-find" aria-labelledby="cd-find-h"><h3 class="cd-find-h" id="cd-find-h">Found on the web</h3>' +
+      lines + list + (when || again ? '<div class="cd-find-foot">' + when + again + "</div>" : "") + "</div>";
+  }
+
+  /** Draw Details again (the buttons and the box), keeping a phone's fold as it was. */
+  function redrawFind() {
+    var el = $("cd-details");
+    if (!el || !S.c) return;
+    var fold = $("cd-details-fold"), open = !!(fold && fold.open);
+    el.outerHTML = detailsHtml(S.c);
+    var again = $("cd-details-fold");
+    if (again && open) again.open = true;
+    syncFold();
+  }
+
+  /** While a search is open, look again every few seconds (only while the tab is shown). */
+  function pollFind() {
+    if (S.findTimer) { clearTimeout(S.findTimer); S.findTimer = null; }
+    if (!findOpen()) return;
+    S.findTimer = setTimeout(function () {
+      S.findTimer = null;
+      if (document.hidden) { pollFind(); return; }
+      var id = S.id;
+      Api.get(Api.path("contacts", id, "find-email")).then(function (r) {
+        if (id !== S.id || !S.c) return;
+        S.find = r.find_email || null;
+        redrawFind();
+        pollFind();
+      }, function (e) {
+        // Switched off meanwhile: the box and the button go. Anything else: look again later.
+        if (e && e.status === 409) { S.find = null; redrawFind(); return; }
+        pollFind();
+      });
+    }, FIND_POLL_MS);
+  }
+
+  function startFind(btn) {
+    setBusy(btn, true);
+    Api.post(Api.path("contacts", S.id, "find-email"), {}).then(function (r) {
+      S.find = r.find_email || null;
+      redrawFind();
+      focusOn("#cd-find .cd-find-status", "#cd-find");
+      pollFind();
+    }, function (e) {
+      setBusy(btn, false);
+      fail(e);
+    });
+  }
+
   // ── the whole page ─────────────────────────────────────────────────────────────────────────
   function render() {
     var c = S.c;
@@ -1459,6 +1604,7 @@
     Array.prototype.forEach.call(root.querySelectorAll("[data-w]"), function (el) { el.style.width = el.getAttribute("data-w") + "%"; });
     mountNext();
     syncFold();
+    pollFind();
   }
 
   function redrawOthers() {
@@ -2037,6 +2183,7 @@
       case "entry-dir": pickEntryDir(btn); break;
       case "entry-delete": deleteEntry(Number(btn.getAttribute("data-entry"))); break;
       case "gmail-draft": startDraft(draftEntry(btn)); break;
+      case "find-email": startFind(btn); break;
       case "retry": location.reload(); break;
       default: break;
     }

@@ -41,8 +41,8 @@ from typing import Any
 
 from fastapi import Body, Depends, Request
 
-from .. import (appsettings, auth, bizdate, company_facts, db, errors, interactions_service, paging, recordings,
-               serialize, web, weekly)
+from .. import (appsettings, auth, bizdate, company_facts, db, errors, find_email, interactions_service, paging,
+               recordings, serialize, web, weekly)
 from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_DELETED_KIND, CONTACT_NOT_FOUND,
                                 DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, account_owner, as_int,
                                 check_date, check_tags, check_text, company_spec_ok, create_contact,
@@ -246,9 +246,11 @@ def get_contact(id: str, user: dict = Depends(auth.current_user)):
         row = _summary_row(conn, cid)
         if row is None:
             raise errors.not_found(CONTACT_NOT_FOUND)
+        # Find email (#998): its state and what it found, or null with its switch off (no button then).
         return {"ok": True, "contact": serialize.contact(row), "open_task": _open_task(conn, cid),
                 "pending_recommendation": _pending_recommendation(conn, cid),
-                "missed_call": _missed_call(conn, row), "account": _account(conn, row["company_id"])}
+                "missed_call": _missed_call(conn, row), "account": _account(conn, row["company_id"]),
+                "find_email": find_email.state(conn, cid) if find_email.enabled() else None}
 
 
 # ── the Starred contact (#861) ───────────────────────────────────────────────────────────────

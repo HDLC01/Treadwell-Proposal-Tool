@@ -31,6 +31,7 @@ DEFAULTS = {
     "BD_WEEKLY_HOUR": 16,
     "BD_CALL_SUMMARY_ENABLED": True,     # the call summary (#848): on, with BD on
     "BD_CALL_SUMMARY_MODEL": "sonnet",   # the Claude CLI's --model for it
+    "BD_FIND_EMAIL_ENABLED": False,      # Find email (#998): off unless switched on (staging only for now)
     "BD_FIND_EMAIL_MODEL": "sonnet",     # Find email's web-only Claude call (#997)
     "BD_RECORDINGS_DIR": "/app/data/bd_recordings",   # Record a Call's audio, on the data volume (#884)
     "BD_GMAIL_CLIENT_ID": "",            # Gmail follow-up drafts: all three unset = the feature is off
