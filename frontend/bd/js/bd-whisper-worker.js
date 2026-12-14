@@ -6,7 +6,7 @@
  * (docs/bd/api-contract.md, "Whisper in the browser", has the worker's own nginx CSP line):
  *   * LIB: Transformers.js 3.8.1, its self-contained ES module build (ONNX Runtime Web's JavaScript is
  *     inside it), SERVED FROM THIS ORIGIN: frontend/bd/vendor/transformers-3.8.1/, byte for byte the
- *     npm package's dist/transformers.min.js (SHA-384 in tests/test_bd_whisper_worker.py, checked
+ *     npm package's dist/transformers.min.js (SHA-384 in tests/test_bd_e2e_whisper_worker.py, checked
  *     against the npm tarball's own integrity). Its ONNX Runtime uses the copy of its glue inside it
  *     (wasmPaths unset: it imports no script of its own);
  *   * ENGINE: ONNX Runtime's WebAssembly (ort-wasm-simd-threaded.jsep.wasm, 21.6 MB) from the same
@@ -212,6 +212,9 @@ async function transcribe(samples) {
 }
 
 self.onmessage = async (e) => {
+  // Only this page's own messages. A dedicated worker's come from the page that started it, with no origin
+  // (""); one that names another origin is not the page's and is not answered.
+  if (e.origin && e.origin !== self.location.origin) return;
   const m = e.data || {};
   const mine = (phase, pct) => post({ id: m.id, type: "status", phase: phase, pct: pct });
   try {

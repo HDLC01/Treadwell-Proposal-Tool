@@ -20,7 +20,7 @@ THE TRANSCRIPT (#885). After the upload the page runs Whisper in the browser and
 ({start, end, text}, seconds into the recording) to POST /api/bd/interactions/{id}/transcript.
 save_transcript() keeps them on the call as ONE voice track (the phone was on speaker, so who said what
 is not known): one line per turn (transcript_text), Whisper's notes on sounds dropped ([BLANK_AUDIO],
-(phone ringing), *beep*: NOISE). It decides how the call went (heard_outcome) with the Call recorder's
+(phone ringing), *beep*: strip_notes). It decides how the call went (heard_outcome) with the Call recorder's
 own rule, recorder.call_outcome, read through the one track:
   * the speech is read a SENTENCE at a time (sentences()): Whisper's segments come at sentence level,
     ignore who is speaking and usually run on from each other (the next starts where the last ended),
@@ -262,7 +262,9 @@ TURN_GAP_S = 1.0                   # a pause this long or longer ends a turn (an
 MAX_SEGMENTS = 10000               # about one every second of a 2-hour call, and more
 SEGMENT_TEXT_MAX = 2000
 # Whisper's notes on what it heard that is not speech: [BLANK_AUDIO], [ Silence ], (phone ringing), *beep*.
-NOISE = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*")
+# A note runs from its opening mark to the first closing one after it (strip_notes).
+NOTE_CLOSE = {"[": "]", "(": ")", "*": "*"}
+NOTE_OPEN = re.compile(r"[\[(*]")
 SENTENCE_END = re.compile(r"(?<=[.?!])\s+")
 ASKS = re.compile(r"\?[\"')\]]*$")
 # The Call recorder's voicemail words, read on one track (the module docstring): "voicemail" alone only in
@@ -272,12 +274,40 @@ ONE_TRACK_GREETING = re.compile(
     r"|\bvoice ?mail ?box\b|\bmailbox\b|\brecord your message\b|^[^.?!]*\bvoice ?mail\b", re.I)
 
 
+def strip_notes(text: str) -> tuple:
+    """(text with each of Whisper's notes on sounds replaced by a space, whether there was one). Read left
+    to right: an opening mark with a closing one after it is a note up to that first closing mark, and the
+    text goes on after it; an opening mark with none after it is kept as text. The same as the expression
+    \\[[^\\]]*\\]|\\([^)]*\\)|\\*[^*]*\\* replaced everywhere, but in time that grows with the text's
+    length, where that expression's grew with its square on a text of "[" with no "]" (each looked to the
+    end): the next closing mark of each kind is looked for once and kept until it is passed."""
+    out, found, at, n = [], False, 0, len(text)
+    close_at: dict = {}            # a closing mark -> where it next is, from the last look (n: nowhere)
+    m = NOTE_OPEN.search(text)
+    while m:
+        i = m.start()
+        close = NOTE_CLOSE[text[i]]
+        j = close_at.get(close, -1)
+        if j <= i:
+            j = text.find(close, i + 1)
+            close_at[close] = j = n if j < 0 else j
+        if j < n:
+            out.append(text[at:i])
+            out.append(" ")
+            found, at = True, j + 1
+            m = NOTE_OPEN.search(text, at)
+        else:
+            m = NOTE_OPEN.search(text, i + 1)
+    out.append(text[at:])
+    return "".join(out), found
+
+
 def clean_segments(segments) -> list:
     """The segments that hold speech, in time order, as {start, end, text}: Whisper's notes on sounds
     removed and the spaces tidied; a segment left with no words is dropped."""
     out = []
     for s in segments or ():
-        text = re.sub(r"\s+", " ", NOISE.sub(" ", str(s.get("text") or ""))).strip()
+        text = re.sub(r"\s+", " ", strip_notes(str(s.get("text") or ""))[0]).strip()
         if text:
             out.append({"start": float(s["start"]), "end": float(s["end"]), "text": text})
     return sorted(out, key=lambda s: (s["start"], s["end"]))
@@ -290,9 +320,10 @@ def _speech(segments) -> list:
     sound = False
     for s in sorted(segments or (), key=lambda s: (float(s["start"]), float(s["end"]))):
         raw = str(s.get("text") or "")
-        text = re.sub(r"\s+", " ", NOISE.sub(" ", raw)).strip()
+        bare, noted = strip_notes(raw)
+        text = re.sub(r"\s+", " ", bare).strip()
         if not text:
-            sound = sound or bool(NOISE.search(raw))
+            sound = sound or noted
             continue
         start, end = float(s["start"]), float(s["end"])
         broken = bool(out) and (sound or start - out[-1]["end"] >= TURN_GAP_S)

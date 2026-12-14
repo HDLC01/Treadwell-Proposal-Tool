@@ -312,6 +312,23 @@ def test_no_audio_is_no_segments(seam):
     assert transcribe(page, 0)["segments"] == []
 
 
+def test_the_worker_answers_only_its_own_page(seam):
+    """A dedicated worker's messages come from the page that started it, with no origin; a message that
+    names another origin is not answered (and one naming this origin is)."""
+    page, _seen, _aborted = seam
+    transcribe(page, 1)                                          # the worker, made on first use
+    got = page.workers[0].evaluate("""async () => {
+      const sent = [], post = self.postMessage;
+      self.postMessage = (m) => sent.push(m);
+      try {
+        for (const [id, origin] of [[901, "https://elsewhere.example"], [902, ""], [903, self.location.origin]])
+          await self.onmessage(new MessageEvent("message", { data: { id: id, type: "cached" }, origin: origin }));
+      } finally { self.postMessage = post; }
+      return sent.map((m) => [m.id, m.type]);
+    }""")
+    assert got == [[902, "done"], [903, "done"]]
+
+
 def test_cached_reads_cache_storage_and_loads_nothing(seam):
     page, seen, _aborted = seam
     assert page.evaluate("window.BDWhisper.cached()") is False

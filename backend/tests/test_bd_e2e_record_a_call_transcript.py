@@ -69,9 +69,13 @@ COUNT_AUDIO = """(() => {
 
 # The browser records only this format, the way Safari offers only MP4 (with AAC in it): bd-record.js asks
 # for "audio/mp4", and Chromium (which would put Opus in it) is made to put AAC in it, as Safari does.
+# window.__recordsNatively is whether this Chromium itself can record that format: Chromium on Linux (CI's)
+# has no AAC encoder, so there MediaRecorder.isTypeSupported("audio/mp4;codecs=mp4a.40.2") is false and
+# the recording could never start (Chromium 156, checked 2026-12-15); on Windows it is true.
 RECORD_ONLY = """(() => {
   const want = %s, R = window.MediaRecorder; if (!R) return;
   const base = want.split(";")[0];
+  window.__recordsNatively = R.isTypeSupported(want);
   class Only extends R {
     constructor(stream, o) {
       if (o && o.mimeType === base && want !== base) o = Object.assign({}, o, { mimeType: want });
@@ -337,6 +341,12 @@ def test_each_format_the_page_uploads_is_decoded_for_whisper_in_hand_and_from_th
         env, page_as, expect, records, fmt):
     _base, url, _b = env
     _p, pg = page_as(AVERY, records=records)
+    natively = pg.evaluate("window.__recordsNatively")
+    if fmt == "webm":
+        assert natively is True, "every Chromium records WebM with Opus"
+    elif not natively:
+        pytest.skip("this Chromium cannot record %s (MediaRecorder.isTypeSupported is false: Chromium on Linux "
+                    "has no AAC encoder), so Safari's format is checked only where it can be recorded" % records)
     assert pg.evaluate("MediaRecorder.isTypeSupported('audio/webm;codecs=opus')") is (fmt == "webm")
     record_a_call(pg, expect)
     whisper_asked(pg)

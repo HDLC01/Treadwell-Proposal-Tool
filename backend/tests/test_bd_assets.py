@@ -19,7 +19,7 @@ BD's glyphs are the tool's: they are in js/icons.js, the app's one icon set (DES
 
 The one outside library BD ships (VENDORED, #885: Transformers.js for Record a Call's Whisper, served from
 this origin so the worker that hears the calls runs no third-party script) is not BD's own code: these
-rules do not read it. It is pinned byte for byte by tests/test_bd_whisper_worker.py, and nothing else may
+rules do not read it. It is pinned byte for byte by tests/test_bd_e2e_whisper_worker.py, and nothing else may
 sit beside it.
 """
 from __future__ import annotations
