@@ -95,8 +95,9 @@ def test_the_year_and_as_of_follow_the_date(target, completed, day, as_text):
     assert got["year"] == day.year
     assert got["as_of"] == day.isoformat()
     assert got["completed"] == completed
-    assert set(got) == {"year", "as_of", "required_to_date", "completed", "target_total", "pct",
-                        "delta", "label"}
+    assert set(got) == {"year", "as_of", "start", "annual_target", "required_to_date", "completed",
+                        "target_total", "pct", "delta", "label"}
+    assert got["start"] == "%d-01-01" % day.year and got["annual_target"] == target   # no date: January 1
     assert got["target_total"] == target                      # echoed exactly (whole or half)
 
 
@@ -125,6 +126,51 @@ def test_on_the_last_day_of_the_year_the_whole_target_is_required(target, comple
     got = pace.pace_from_totals(target, completed, dt.date(year, 12, 31))
     assert exact(got["required_to_date"]) == Fraction(target)
     assert got["delta"] == pace.js_round(completed - Fraction(target))
+
+
+# ── a start date (#941) ───────────────────────────────────────────────────────────────────────
+def start_texts(day):
+    """Starts to try against `day`: none, junk, last year's, next year's, and every kind of this year's."""
+    return st.one_of(
+        st.none(), st.just(""), st.just("soon"),
+        st.just("%d-12-07" % (day.year - 1)), st.just("%d-03-08" % (day.year + 1)),
+        st.dates(min_value=dt.date(day.year, 1, 1), max_value=dt.date(day.year, 12, 31)).map(lambda d: d.isoformat()))
+
+
+@given(targets, completed_counts, any_date, st.data())
+def test_a_start_shapes_the_goal_the_due_figure_and_the_count(target, completed, day, data):
+    start = data.draw(start_texts(day))
+    got = pace.pace_from_totals(target, completed, day, start)
+    begin = pace.effective_start(start, day)
+    assert begin.year == day.year and got["start"] == begin.isoformat()
+    assert got["annual_target"] == target
+    days_left = (dt.date(day.year, 12, 31) - begin).days + 1
+    diy = 366 if calendar.isleap(day.year) else 365
+    if begin == dt.date(day.year, 1, 1):
+        assert got["target_total"] == target                       # the whole year, untouched
+    else:
+        assert got["target_total"] == pace.js_round(Fraction(target) * days_left / diy)   # whole touches
+    assert 0 <= got["target_total"] <= Fraction(target)
+    assert 0 <= exact(got["required_to_date"]) <= Fraction(got["target_total"])         # never past the goal
+    if begin > day:
+        assert (got["required_to_date"], got["completed"], got["delta"], got["pct"]) == (0.0, 0, 0, 0)
+    else:
+        assert got["completed"] == completed
+    assert got["delta"] == pace.js_round(got["completed"] - exact(got["required_to_date"]))
+    if got["target_total"] > 0:
+        assert got["pct"] == pace.js_round(Fraction(100 * got["completed"]) / Fraction(got["target_total"]))
+
+
+@given(targets, any_date)
+def test_a_start_of_january_first_is_the_same_as_no_start(target, day):
+    assert pace.pace_from_totals(target, 5, day, "%d-01-01" % day.year) == pace.pace_from_totals(target, 5, day)
+
+
+@given(any_date, st.dates(min_value=dt.date(2020, 1, 1), max_value=dt.date(2034, 12, 31)))
+def test_the_effective_start_is_a_date_of_todays_year_and_only_this_years_stored_date_survives(day, stored):
+    got = pace.effective_start(stored.isoformat(), day)
+    assert got.year == day.year
+    assert got == (stored if stored.year == day.year else dt.date(day.year, 1, 1))
 
 
 @given(targets, completed_counts, any_date)

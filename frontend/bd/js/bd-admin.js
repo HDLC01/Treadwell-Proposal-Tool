@@ -89,6 +89,10 @@
     "col-role": "What this person can do in the BD CRM. Salespeople get a weekly list; an assistant handles " +
       "unknown calls, imports and duplicates; a manager can view any salesperson's week.",
     "role": "Changes save right away. Taking someone off Salesperson stops their weekly list.",
+    "col-pace": "The day this person's yearly pace starts counting. Their goal for the year becomes their share of the " +
+      "year from that day, and only touches from that day count. Empty means January 1. A date from an earlier " +
+      "year counts as January 1 again, so every New Year starts the full year.",
+    "pace-start": "Changes save right away. Clear it to count from January 1.",
     "col-signin": "Turn off to block someone from the BD CRM without deleting anything they added.",
     "signin": "Off means they cannot open the BD CRM. Their contacts and notes stay.",
     "you": "This is you. You cannot change your own role or sign-in.",
@@ -274,12 +278,26 @@
       '<select class="select ad-role" id="ad-role-' + id + '" data-role' + help("role") + (locked ? " disabled" : "") +
       (why ? ' aria-describedby="ad-why-' + id + '"' : "") + ">" + roleOptions(u.role) + "</select>" +
       (why ? '<span class="ad-why" id="ad-why-' + id + '">' + esc(why) + "</span>" : "") + "</td>" +
+      paceCell(u) +
       '<td class="ad-c-active"><label class="ad-switch"' + help("signin") + '><button type="button" class="switch" role="switch" id="ad-active-' + id +
       '" data-active aria-checked="' + (u.active ? "true" : "false") + '" aria-label="' + (u.active ? "On" : "Off") +
       ", sign-in for " + esc(u.name) + '"' +
       (locked ? " disabled" : "") + "></button>" + "<span>" + (u.active ? "On" : "Off") + "</span></label></td>" +
       '<td class="ad-c-seen">' + (u.last_seen_at ? '<span class="ad-seen-label">Last used </span>' : "") + esc(seen) + "</td>" +
       gmailCell(u) + "</tr>";
+  }
+
+  /** "Pace counts from" (#941): a date control for a salesperson (only they have a weekly list and a pace),
+   *  saved on change; empty means January 1. Anyone else has no pace. */
+  function paceCell(u) {
+    var label = '<span class="ad-pace-label">Pace counts from </span>';
+    if (u.role !== "salesperson") {
+      return '<td class="ad-c-pace">' + label + '<span class="ad-pace-none">Not used</span></td>';
+    }
+    var id = esc(u.id);
+    return '<td class="ad-c-pace">' + label + '<label for="ad-pace-' + id + '" class="sr-only">Pace counts from, for ' + esc(u.name) + "</label>" +
+      '<input class="input ad-pace" type="date" id="ad-pace-' + id + '" data-pace-start value="' + esc(u.pace_start || "") + '"' +
+      help("pace-start") + " /></td>";
   }
 
   /** Whose Gmail is connected for follow-up drafts (read only): the address and since when, or "Not
@@ -301,6 +319,7 @@
       (S.users.length
         ? '<div class="table-wrap ad-table-wrap"><table class="table ad-users"><caption class="sr-only">People who can sign in to the BD CRM</caption><thead><tr>' +
           '<th scope="col">' + tip("col-person", "Person") + '</th><th scope="col">' + tip("col-role", "Role") +
+          '</th><th scope="col">' + tip("col-pace", "Pace counts from") +
           '</th><th scope="col">' + tip("col-signin", "Can sign in") + '</th><th scope="col">' + tip("col-seen", "Last used") +
           '</th><th scope="col">' + tip("col-gmail", "Gmail") + "</th></tr></thead><tbody>" +
           S.users.map(userRow).join("") + "</tbody></table></div>"
@@ -337,7 +356,7 @@
       if (opts.undo) {
         t.ms = 8000;
         t.action = { label: "Undo", onClick: function () {
-          patchUser(id, opts.undo, { keep: opts.keep, ok: function (nu) { return "Put back: " + nu.name + " is " + roleWord(nu.role).toLowerCase() + " again."; } });
+          patchUser(id, opts.undo, { keep: opts.keep, ok: opts.undoOk || function (nu) { return "Put back: " + nu.name + " is " + roleWord(nu.role).toLowerCase() + " again."; } });
         } };
       }
       BD.toast(opts.ok(res.user), t);
@@ -372,6 +391,25 @@
     });
   }
 
+  /** Saves a salesperson's "Pace counts from" date as it is picked; clearing it means January 1. */
+  function changePaceStart(inp) {
+    var id = Number(inp.closest(".ad-user").getAttribute("data-id"));
+    var u = userById(id);
+    if (!u) return;
+    if (!inp.value && inp.validity && inp.validity.badInput) return;   // half typed: not "cleared", leave the saved date alone
+    var to = inp.value || null, from = u.pace_start || null, keep = inp.id;
+    if (to === from) return;
+    var thisYear = String(S.today || BD.bizToday()).slice(0, 4);
+    var words = function (nu) {
+      if (!nu.pace_start) return nu.name + "'s pace counts from January 1.";
+      if (String(nu.pace_start).slice(0, 4) !== thisYear)       // only a date in this year moves the start
+        return nu.name + "'s pace counts from January 1 (a date from another year counts as January 1).";
+      return nu.name + "'s pace counts from " + BD.fmtBizDate(nu.pace_start) + ".";
+    };
+    patchUser(id, { pace_start: to }, { keep: keep, undo: { pace_start: from }, undoOk: function (nu) { return "Put back: " + words(nu); },
+      ok: words });
+  }
+
   function toggleActive(sw) {
     var id = Number(sw.closest(".ad-user").getAttribute("data-id"));
     var u = userById(id);
@@ -395,6 +433,8 @@
     box.addEventListener("change", function (e) {
       var sel = e.target.closest && e.target.closest("select[data-role]");
       if (sel) changeRole(sel);
+      var pace = e.target.closest && e.target.closest("input[data-pace-start]");
+      if (pace) changePaceStart(pace);
     });
     box.addEventListener("click", function (e) {
       var sw = e.target.closest && e.target.closest("button[data-active]");
