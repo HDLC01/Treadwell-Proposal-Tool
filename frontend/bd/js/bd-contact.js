@@ -91,6 +91,10 @@
  * nothing found, or why it failed), and Draft email's own reason drops its "or press Find email" so the
  * slot never gives two things to do; once nothing is missing the line goes. If a look is refused (the
  * contact gone, the sign-in ended) the button comes back and the line says the page lost track of it.
+ * A press over the person's limits (#1001: 5 a minute, 50 a Central day; the server's 429) starts nothing:
+ * the button and the box stay as they were and the line says the server's sentence ("That's a lot of
+ * searches in a minute. Wait a minute and try again." / "You've used today's searches. Try again
+ * tomorrow."), from either button, until a press starts a search.
  * Details shows a missing email or phone as "None" and nothing else.
  * The box of results sits in Details, under Email: "Check this is the right person
  * before you use it." across the top, then each found detail (the email, the phone shown the way the CRM
@@ -163,6 +167,7 @@
     findWatched: false,   // this page saw a search open, so the header's line says how it ended
     findInBox: false,     // the open search was started with the box's Search again, so the box stays
     findLost: false,      // a look at the open search was refused (gone, signed out): the line says so
+    findRefused: "",      // the last press was over the person's limits (#1001): the line says the server's sentence
     findPress: 0,         // counts Use / Not them presses and their answers: a look sent before one is stale
   };
   /** Where the words of a refused save wait while the person connects Gmail again (this tab only). */
@@ -1686,7 +1691,8 @@
   /** Find email's state from the server; a search seen open is watched, so its end gets a line. */
   function setFind(v) {
     S.find = v || null;
-    if (findOpen()) S.findWatched = true;
+    // A search open (from here or another tab) answers any earlier refusal (#1001).
+    if (findOpen()) { S.findWatched = true; S.findRefused = ""; }
   }
 
   /** The header's button, straight after Draft email: what is missing, or the same button off and busy,
@@ -1715,7 +1721,10 @@
     if (!f) return "";
     if (findOpen()) return esc("Searching the web for " + first() + "'s " + findWhat() + ". It takes about a minute.");
     // Once nothing is missing (the found email saved), how the search went is old news.
-    if (!S.findWatched || !findMissing().length) return "";
+    if (!findMissing().length) return "";
+    // The last press was over the person's limits (#1001): the server's sentence, until a press starts one.
+    if (S.findRefused) return esc(S.findRefused);
+    if (!S.findWatched) return "";
     if (S.findLost) return esc("The page lost track of the search. Reload the page to see how it went.");
     var run = f.run || {}, details = f.details || [];
     if (run.state === "failed") {
@@ -1942,6 +1951,7 @@
     Api.post(Api.path("contacts", S.id, "find-email"), {}).then(function (r) {
       S.findInBox = inBox;
       S.findLost = false;
+      S.findRefused = "";
       setFind(r.find_email);
       redrawFind();
       if (inBox) focusOn("#cd-find .cd-find-wait", "#cd-find-say", "#cd-find");
@@ -1949,6 +1959,15 @@
       pollFind();
     }, function (e) {
       setBusy(btn, false);
+      // Over the person's limits (#1001): nothing started, so the button and the box stay as they were and
+      // the header's line says why. The focus goes to that line from either button: it is the press's only
+      // answer, and the box has nothing new to show.
+      if (e && e.status === 429) {
+        S.findRefused = errText(e);
+        redrawHeadFind();
+        focusOn("#cd-find-say", btn);
+        return;
+      }
       fail(e);
     });
   }
