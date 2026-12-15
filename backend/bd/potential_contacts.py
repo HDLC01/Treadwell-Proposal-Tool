@@ -7,6 +7,8 @@
     potential_contacts.add(email_key, actor, owner_id=None) -> (person, Contact, possible duplicates)  (#1027)
     potential_contacts.set_aside(email_key, actor) -> person                              (#1028)
     potential_contacts.move_back(email_key) -> (person, {"listed", "in_bd", "freshness"})  (#1028)
+    potential_contacts.for_project(project_id) -> {"items", "total", "freshness"}           (#1031)
+    (add, correct, set_aside and move_back take `project_id=` too: the drawer's, #1031)
 
 The rows come from the sent-proposal people provider (bd/sent_proposals.py, which main.py registers at
 startup): one row per (proposal, person). This module turns them into ONE CARD PER PERSON:
@@ -57,6 +59,16 @@ startup): one row per (proposal, person). This module turns them into ONE CARD P
     skipped address. A blank clears what was typed, so it needs something typed to clear.
   * ADD TO BD (`add`, #1027): BD's create-contact path makes the person a BD contact (owner `owner_for`,
     lead source "Proposal", the card's name, email, phone and company), and their row becomes added.
+
+THE PROJECT DRAWER (#1031, decided 8): a sent project's drawer on Direct Projects and GC Projects lists
+that ONE proposal's people (`for_project`), whatever its age: the provider is asked for the window and,
+when the project is not in it, for that one project too (`_read`), and the window widens back to the
+project's send. Every person on it shows, in the portal's order, with their BD state: the page's three,
+`in_bd` (a BD contact matches them, by the same rule, `_in_bd_contacts`; the card names that contact) and
+`not_a_person` (a skipped address; nothing else about them is read, and nothing is stored). Add, a
+correction, Not a BD contact and Move back take the drawer's `project_id` and widen the same way, so a
+person on an old proposal can be decided from its drawer, and the page shows the decision (an added or
+set-aside person shows from their snapshot when no proposal of theirs is in the window).
 
 THE PROPOSAL SIDE IS READ WITH NO BD CONNECTION HELD: the provider may wait on the portal, and BD's pool
 is small, so `listing`, `correct` and `add` ask it first and only then check out a connection for the BD
@@ -148,29 +160,74 @@ def _sent(v: Any) -> _dt.datetime | None:
         return None
 
 
+_WORSE = {sent_proposals.LIVE: 0, sent_proposals.STALE: 1, sent_proposals.OFFLINE: 2}
+
+
+def _read(project_id: Optional[str] = None, page_since: Optional[_dt.date] = None) -> tuple[list, _dt.date, str]:
+    """The provider's rows, the window's first day and the freshness word, asked with no BD connection
+    held. The window is the page's 90 days (`page_since`, else default_since); with a drawer's
+    `project_id` (#1031, decided 8) the project's rows are in too (asked for on their own only when the
+    window did not hold them, so a recent project costs one read) and the window opens on its oldest
+    send, so its people are never cut. Two reads give the worse freshness word."""
+    since = page_since or default_since()
+    answer = sent_proposals.people(since=since)
+    rows, freshness = answer["rows"], answer["freshness"]
+    if project_id is None:
+        return rows, since, freshness
+    mine = [r for r in rows if str(r.get("project_id")) == project_id]
+    if not mine:
+        more = sent_proposals.people(project_id=project_id)
+        mine = [r for r in more["rows"] if str(r.get("project_id")) == project_id]
+        rows = rows + mine
+        freshness = max(freshness, more["freshness"], key=_WORSE.__getitem__)
+    for r in mine:
+        sent = _sent(r.get("sent_at"))
+        if sent is not None:
+            since = min(since, bizdate.biz_date(sent))
+    return rows, since, freshness
+
+
+def _on_page(lines: list, page_since: _dt.date) -> bool:
+    """Whether any of a person's lines is inside the page's own 90 days, from `page_since`: the same day
+    the lines were read for, so a call that straddles Central midnight reads one window (a drawer's add or
+    Move back widens the window for itself, never for the page)."""
+    cut = bizdate.central_midnight(page_since)
+    return any(sent >= cut for sent, _r in lines)
+
+
 # ── already in BD ──────────────────────────────────────────────────────────────────────────────────
 def in_bd(conn, emails: Iterable[str], phones: Iterable[str]) -> list:
     """The BD contacts any of these emails (lower-cased) or E.164 phones belong to: every category,
-    archived or not, at any account (a merged-away one too). [{"id", "email_lower", "phone_e164",
+    archived or not, at any account (a merged-away one too). [{"id", "name", "email_lower", "phone_e164",
     "archived_at", "company_id"}]."""
     emails, phones = sorted(set(emails)), sorted(set(phones))
     if not emails and not phones:
         return []
     return conn.execute(
-        "select id, email_lower, phone_e164, archived_at, company_id from contacts"
+        "select id, name, email_lower, phone_e164, archived_at, company_id from contacts"
         " where email_lower = any(%s) or phone_e164 = any(%s)", (emails, phones)).fetchall()
 
 
-def _in_bd_keys(conn, people: dict) -> set:
-    """THE rule for "already in BD" (spec decision 2), the one every tab and every button reads: of
-    `people` ({email key: their E.164 phones}), the keys whose email, or one of whose phones, is a BD
-    contact's (in_bd). #1029 (Archived accounts) changes this and nothing else."""
+def _in_bd_contacts(conn, people: dict) -> dict:
+    """THE rule for "already in BD" (spec decision 2), the one every tab, every button and the drawer
+    read: of `people` ({email key: their E.164 phones}), {key: the BD contact {"id", "name"}} for the keys
+    whose email, or one of whose phones, is a BD contact's (in_bd). The email's contact first, else a
+    phone's; of several, the lowest id. #1029 (Archived accounts) changes this and nothing else."""
     if not people:
-        return set()
-    matches = in_bd(conn, people, set().union(*people.values()))
-    known_emails = {m["email_lower"] for m in matches if m["email_lower"]}
-    known_phones = {m["phone_e164"] for m in matches if m["phone_e164"]}
-    return {k for k, phones in people.items() if k in known_emails or phones & known_phones}
+        return {}
+    matches = sorted(in_bd(conn, people, set().union(*people.values())), key=lambda m: m["id"])
+    out: dict = {}
+    for k, phones in people.items():
+        hit = (next((m for m in matches if m["email_lower"] == k), None)
+               or next((m for m in matches if m["phone_e164"] and m["phone_e164"] in phones), None))
+        if hit is not None:
+            out[k] = {"id": hit["id"], "name": hit["name"]}
+    return out
+
+
+def _in_bd_keys(conn, people: dict) -> set:
+    """The keys of `people` already in BD (_in_bd_contacts, the one rule)."""
+    return set(_in_bd_contacts(conn, people))
 
 
 # ── the people in the window ───────────────────────────────────────────────────────────────────────
@@ -424,6 +481,59 @@ def listing(since: _dt.date | None = None, state: str = ALL) -> dict:
     return {"items": shown, "total": len(shown), "freshness": answer["freshness"], "since": since}
 
 
+# ── one project's people, for its drawer (#1031) ─────────────────────────────────────────────────
+IN_BD, NOT_A_PERSON = "in_bd", "not_a_person"      # the drawer's two states beside the page's three
+
+
+def for_project(project_id: str) -> dict:
+    """The people a sent proposal went to, for Add to BD on its drawer: every one of them, in the
+    portal's order (the primary first), whatever the proposal's age (decided 8), each marked. The page's
+    states (to_review, added, not_a_bd_contact) as the page reads them; `in_bd` for a person already in
+    BD (_in_bd_contacts, so a set-aside person who became a BD contact too; `contact` names the one they
+    match, for its link); `not_a_person` for a skipped address (relay, no-reply, Treadwell's own, a BD
+    login's), of whom only the email and the proposal's name for them are shown. A project the provider
+    does not answer for (a Test, trashed or unknown one) lists nobody. Reads only."""
+    rows, since, freshness = _read(project_id)
+    own = _own_domains()
+    order: list = []
+    names: dict = {}
+    for r in rows:
+        key = person_key(r.get("email")) if str(r.get("project_id")) == project_id else None
+        if key is not None and key not in names:
+            order.append(key)
+            names[key] = _first([r], "name")
+    with db.connect() as conn:
+        logins = _logins(conn)
+        mine = set(order)
+        by_key = _people([r for r in rows if person_key(r.get("email")) in mine],
+                         bizdate.central_midnight(since), own, logins)
+        decisions = _decisions(conn, by_key)
+        matches = _in_bd_contacts(conn, {k: _phones(lines, decisions.get(k)) for k, lines in by_key.items()})
+        accounts = (potential_company.Accounts.load(conn, {normalize.email_domain(k) for k in by_key})
+                    if by_key else None)
+    items = []
+    for key in order:
+        if skipped(key, own, logins):
+            items.append({"email": key, "name": names[key], "company": None, "company_source": potential_company.NONE,
+                          "company_note": None, "phone": None, "state": NOT_A_PERSON, "proposals": []})
+            continue
+        if key not in by_key:
+            continue                     # a line whose send date cannot be read: nobody can be added from it
+        decision = decisions.get(key)
+        card = _card(key, by_key[key], decision, accounts)
+        if state_of(decision) != ADDED and key in matches:
+            # the pop-up shows only the BD contact it links to: no phone, company guess or proposals,
+            # which any BD role (a manager too) reads here
+            card.update(state=IN_BD, contact=matches[key], decided_at=None, added_by=None, set_aside_by=None,
+                        phone=None, company=None, company_source=potential_company.NONE, company_note=None,
+                        proposals=[])
+        items.append(card)
+    log.info("potential BD contacts on one project: %d people (%d in BD, %d not a person), provider %s",
+             len(items), sum(1 for p in items if p["state"] == IN_BD),
+             sum(1 for p in items if p["state"] == NOT_A_PERSON), freshness)
+    return {"items": items, "total": len(items), "freshness": freshness}
+
+
 # ── the guard every change to a person takes ───────────────────────────────────────────────────────
 def _lock_person(conn, key: str, rows: list, since: _dt.date, own: tuple) -> tuple[list, Optional[dict]]:
     """What every change to a person takes first (Add, a correction, a set-aside and Move back), on the
@@ -497,7 +607,7 @@ def owner_for(conn, actor: dict, owner_id: Any = None) -> int:
     raise errors.bad_request(contacts_service.FIX, {"owner_id": PICK_SALESPERSON})
 
 
-def add(key: str, actor: dict, owner_id: Any = None) -> tuple[dict, dict, list]:
+def add(key: str, actor: dict, owner_id: Any = None, project_id: Optional[str] = None) -> tuple[dict, dict, list]:
     """Add to BD: makes the person on a To review card a BD contact through BD's create-contact path
     (contacts_service.create_contact, so the account's find-or-create under its lock, the
     possible-duplicate flag and the history line behave as Add contact does), and moves the card to
@@ -517,14 +627,14 @@ def add(key: str, actor: dict, owner_id: Any = None) -> tuple[dict, dict, list]:
         BD match counts as In BD, spec decision 2.)
 
     Existing BD contacts are never changed (decided 11). The provider is asked first, with no BD
-    connection held; one advisory lock per person makes a double press one contact and one 409."""
+    connection held; one advisory lock per person makes a double press one contact and one 409. A
+    drawer's `project_id` (#1031) widens the window to that proposal (_read), so a person on a proposal of
+    any age is on the list for this add."""
     from . import contacts_service, errors
 
-    # #1031 (the drawer, decision 8) adds on a sent project of any age: it will pass its own `since` here.
-    since = default_since()
-    answer = sent_proposals.people(since=since)
+    rows, since, _freshness = _read(project_id)
     with db.connect() as conn:
-        lines, decision = _hold(conn, key, answer["rows"], since, _own_domains())
+        lines, decision = _hold(conn, key, rows, since, _own_domains())
         if not lines or key in _in_bd_keys(conn, {key: _phones(lines, decision)}):
             raise errors.not_found(NOT_ON_LIST)
         owner = owner_for(conn, actor, owner_id)
@@ -557,7 +667,7 @@ def add(key: str, actor: dict, owner_id: Any = None) -> tuple[dict, dict, list]:
 CORRECTABLE = ("name", "company", "phone")
 
 
-def correct(key: str, changes: dict) -> tuple[dict, bool]:
+def correct(key: str, changes: dict, project_id: Optional[str] = None) -> tuple[dict, bool]:
     """Saves what a person typed on a To review card, for everyone: `changes` holds some of name,
     company and phone, each a trimmed string or None (None clears what was typed, and the card shows the
     proposal's again). `key` is a person_key. Answers (the person's card, whether they now match a BD
@@ -571,14 +681,13 @@ def correct(key: str, changes: dict) -> tuple[dict, bool]:
     say "Saved". Nothing is written on any refusal. The first correction makes the person's row, in
     to_review. The provider is asked first, with no BD connection held; the person's lock (_hold) makes a
     correction and an Add of one person run one after the other, so Add never reads a card a correction is
-    still changing."""
+    still changing. A drawer's `project_id` (#1031) widens the window to that proposal (_read)."""
     from . import errors
 
-    since = default_since()
-    answer = sent_proposals.people(since=since)
+    rows, since, freshness = _read(project_id)
     with db.connect() as conn:
-        lines, decision = _hold(conn, key, answer["rows"], since, _own_domains())
-        if decision is None or answer["freshness"] != "offline":
+        lines, decision = _hold(conn, key, rows, since, _own_domains())
+        if decision is None or freshness != sent_proposals.OFFLINE:
             if not lines or key in _in_bd_keys(conn, {key: _phones(lines, decision)}):
                 raise errors.not_found(NOT_ON_LIST)
         blanked = {k: CANT_BLANK for k, v in changes.items() if v is None and _typed(decision, k) is None}
@@ -620,7 +729,7 @@ def _save(conn, key: str, changes: dict) -> None:
 ALREADY_ON_TO_REVIEW = "That person is already on To review."
 
 
-def set_aside(key: str, actor: dict) -> dict:
+def set_aside(key: str, actor: dict, project_id: Optional[str] = None) -> dict:
     """Not a BD contact: the person on a To review card goes to Not added for good (GLOSSARY "Not a BD
     contact"). Their row becomes not_a_bd_contact with who (`actor`) and when, and a snapshot of the card
     (name, company, the newest five proposals; never a phone or an email) so the Not added tab reads when
@@ -632,13 +741,12 @@ def set_aside(key: str, actor: dict) -> dict:
     decided person 409 with the page's words. (#1029 gives a person at an Archived account a To review card
     of its own: it changes _in_bd_keys, which this, `add` and every tab read.) The provider
     is asked first, with no BD connection held; the person's lock makes it wait for an Add or a correction
-    of the same person."""
+    of the same person. A drawer's `project_id` (#1031) widens the window to that proposal (_read)."""
     from . import errors
 
-    since = default_since()
-    answer = sent_proposals.people(since=since)
+    rows, since, _freshness = _read(project_id)
     with db.connect() as conn:
-        lines, decision = _hold(conn, key, answer["rows"], since, _own_domains())
+        lines, decision = _hold(conn, key, rows, since, _own_domains())
         if not lines or key in _in_bd_keys(conn, {key: _phones(lines, decision)}):
             raise errors.not_found(NOT_ON_LIST)
         accounts = potential_company.Accounts.load(conn, {normalize.email_domain(key)})
@@ -656,7 +764,7 @@ def set_aside(key: str, actor: dict) -> dict:
     return card
 
 
-def move_back(key: str) -> tuple[dict, dict]:
+def move_back(key: str, project_id: Optional[str] = None) -> tuple[dict, dict]:
     """Move back: a person set aside goes back to To review, as if never decided, with what was typed on
     their card kept (their row back to to_review with no decider, date or snapshot; with nothing typed
     the row goes, since an untouched person has none). Answers (their card, {"listed", "in_bd",
@@ -667,13 +775,15 @@ def move_back(key: str) -> tuple[dict, dict]:
 
     Refused, writing nothing: a skipped address 404 NOT_ON_LIST; an added person 409 ALREADY_ADDED; a
     person not set aside 409 ALREADY_ON_TO_REVIEW when they are on the list now, else 404 NOT_ON_LIST.
-    The provider is asked first, with no BD connection held; the person's lock (_lock_person)."""
+    The provider is asked first, with no BD connection held; the person's lock (_lock_person). A drawer's
+    `project_id` (#1031) widens the window to that proposal (_read); `listed` is still the page's To review,
+    so a person only on a proposal older than its 90 days comes back to the drawer and not the page."""
     from . import errors
 
-    since = default_since()
-    answer = sent_proposals.people(since=since)
+    page_since = default_since()
+    rows, since, freshness = _read(project_id, page_since)
     with db.connect() as conn:
-        lines, decision = _lock_person(conn, key, answer["rows"], since, _own_domains())
+        lines, decision = _lock_person(conn, key, rows, since, _own_domains())
         state = state_of(decision)
         if state == ADDED:
             raise errors.conflict(ALREADY_ADDED)
@@ -688,9 +798,9 @@ def move_back(key: str) -> tuple[dict, dict]:
             conn.execute("delete from potential_contacts where email = %s", (key,))
         decision = _decisions(conn, [key]).get(key)
         now_in_bd = key in _in_bd_keys(conn, {key: _phones(lines, decision)})
-        listed = bool(lines) and not now_in_bd
+        listed = _on_page(lines, page_since) and not now_in_bd
         accounts = potential_company.Accounts.load(conn, {normalize.email_domain(key)})
     log.info("potential BD contact moved back: %s", "on To review" if listed
              else "in BD" if now_in_bd else "not listed until a new proposal")
     return _card(key, lines, decision, accounts), {"listed": listed, "in_bd": now_in_bd,
-                                                   "freshness": answer["freshness"]}
+                                                   "freshness": freshness}
