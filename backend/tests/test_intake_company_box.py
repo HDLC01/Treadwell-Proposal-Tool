@@ -127,7 +127,6 @@ def test_an_autofill_on_notes_that_name_the_company_fills_it(monkeypatch):
 @pytest.mark.parametrize("reply", [
     {"contact_company": "Acme Builders"},          # a guess: the notes never say it
     {"contact_company": "Acme"},                   # a guess off the email domain
-    {"contact_company": "Dock Floor"},             # the project's name is not a company
     {"contact_company": ""},
     {"contact_company": ["Acme Builders"]},
     {"contact_company": {"name": "Acme Builders"}},
@@ -139,6 +138,37 @@ def test_an_autofill_on_notes_that_do_not_name_the_company_leaves_it_blank(monke
     assert "contact_company" not in cv
     assert "contact_company" not in cv.get("reasoning", {})
     assert cv["Epoxy!B4"] == "Yes", "the rest of the answer is untouched"
+
+
+@pytest.mark.parametrize("notes", [
+    "Questions to jo@brightwater.com about the warehouse.",
+    "Bid docs at https://www.brightwater.com/bids/412 for the warehouse.",
+    "See www.brightwater.com for the warehouse plans.",
+    "Plans on brightwater.com, warehouse job.",
+])
+def test_an_email_address_or_web_address_in_the_notes_does_not_name_the_company(monkeypatch, notes):
+    """A one-word domain is not the company named outright: "Brightwater" off jo@brightwater.com is the
+    domain guess the guard exists to stop (decided 9)."""
+    cv = _autofill(monkeypatch, {"Epoxy!B4": "Yes", "contact_company": "Brightwater",
+                                 "reasoning": {"contact_company": "domain"}},
+                   notes, "cobox-5-" + re.sub(r"\W", "", notes)[:40])
+    assert "contact_company" not in cv
+    assert "contact_company" not in cv.get("reasoning", {})
+
+
+def test_a_company_named_outright_beside_its_email_address_is_kept(monkeypatch):
+    cv = _autofill(monkeypatch, {"contact_company": "Brightwater"},
+                   "Brightwater asked for a quote. Questions to jo@brightwater.com.", "cobox-6")
+    assert cv["contact_company"] == "Brightwater"
+
+
+def test_a_blank_company_box_leaves_the_estimate_digest_as_it_was():
+    """Both intakes save the blank box as "": an older parent that never had the key must not call its
+    proposals stale the first time its intake is saved again. A typed company does move it."""
+    before = {"job_name": "Dock Floor", "cell_values": {"Epoxy!E20": 4000}}
+    for blank in ("", "   ", None):
+        assert drafts.estimate_digest(dict(before, contact_company=blank)) == drafts.estimate_digest(before)
+    assert drafts.estimate_digest(dict(before, contact_company="Acme Builders")) != drafts.estimate_digest(before)
 
 
 def test_an_autofill_with_no_company_in_its_answer_changes_nothing(monkeypatch):

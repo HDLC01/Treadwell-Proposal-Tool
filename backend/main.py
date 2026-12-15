@@ -5386,18 +5386,32 @@ def _words(text: Any) -> str:
     return " " + " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower())) + " "
 
 
+# Email and web addresses in lead notes: a domain is not the company named outright, so they are taken
+# out before the company is looked for ("Brightwater" off jo@brightwater.com is the domain guess).
+_ADDRESSES_IN_NOTES = re.compile(
+    r"\S+@\S+|\b(?:https?://|www\.)\S+"
+    r"|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|us|co|io|biz|info|edu|gov|construction|build)\b\S*",
+    re.IGNORECASE)
+
+
 def _company_named_in(data: Any, notes: Any) -> Any:
     """The AI's answer with its `contact_company` (the intake's Company box, #1030) kept only when the
-    notes name that company outright, word for word (case, spacing and punctuation aside). The prompt
-    asks for exactly that; this is for a model that guesses anyway (from an email domain, the project's
-    name), so a guess never reaches the page and the box stays blank (decided 9). A company dropped
-    takes its reasoning line with it."""
+    notes name that company outright, word for word (case, spacing and punctuation aside), outside any
+    email or web address. The prompt asks for exactly that; this is for a model that guesses anyway
+    from an email domain, so that guess never reaches the page and the box stays blank (decided 9). A
+    company dropped takes its reasoning line with it.
+
+    It cannot tell a company from other words the notes do contain: a model that answers with the
+    project's name, when the notes repeat it, gets through. Only the prompt stands against that, and a
+    project named after its customer ("Project name / company") would make a guard here drop real
+    answers."""
     if not isinstance(data, dict) or "contact_company" not in data:
         return data
     out = dict(data)
     raw = out.pop("contact_company")
     company = " ".join(raw.split()) if isinstance(raw, str) else ""
-    if company and _words(company).strip() and _words(company) in _words(notes):
+    named = _words(_ADDRESSES_IN_NOTES.sub(" ", str(notes or "")))
+    if company and _words(company).strip() and _words(company) in named:
         out["contact_company"] = company
     elif isinstance(out.get("reasoning"), dict):
         out["reasoning"] = {k: v for k, v in out["reasoning"].items() if k != "contact_company"}

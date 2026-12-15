@@ -480,6 +480,28 @@ def test_every_row_carries_the_projects_company_box_and_says_which_is_the_drafts
     ]
 
 
+def test_every_row_carries_the_contacts_domain_even_when_the_contact_was_not_a_recipient(world):
+    """The box describes the contact's colleagues whether or not the contact got the proposal (spec #1022),
+    so the contact's email domain rides every row of the proposal, lower case; None when the draft has no
+    usable contact email. Only the domain: never the contact's address on someone else's row."""
+    world["store"]["drafts"] += [
+        _draft("p1", contact_email=" Estimating@Acme-Owner.com ", contact_company="Acme Owner Group"),
+        _draft("p2", contact_email="", contact_company="Acme Owner Group"),
+        _draft("p3", contact_email="not an email", contact_company="Acme Owner Group"),
+    ]
+    world["rows"] += [_row("p1", recipients=["pm@acme-owner.com", "ap@acme-owner.com"]),
+                      _row("p2", recipients=["pm@acme-owner.com"]),
+                      _row("p3", recipients=["pm@acme-owner.com"])]
+    rows = _call()["rows"]
+    assert [(r["project_id"], r["email"], r["contact_domain"], r["is_contact"]) for r in rows] == [
+        ("p1", "pm@acme-owner.com", "acme-owner.com", False),
+        ("p1", "ap@acme-owner.com", "acme-owner.com", False),
+        ("p2", "pm@acme-owner.com", None, False),
+        ("p3", "pm@acme-owner.com", None, False),
+    ]
+    assert all("estimating@" not in str(v).lower() for r in rows for v in r.values())
+
+
 def test_the_company_box_is_read_as_a_named_json_path(world, monkeypatch):
     """Never the whole blob: the select names `data->>contact_company`, as it names the contact's
     other fields."""

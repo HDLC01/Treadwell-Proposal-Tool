@@ -717,7 +717,8 @@ string.
   `intake` (#1030): the project's Company box (the intake's optional Company, `contact_company`, which
   the Lead Inbox fills from the bid platform's company and the AI autofill only when the notes name the
   company outright), for the draft's own contact (free mail too) and any other recipient of that proposal
-  at the same email domain as the contact when it is no free mail domain; nobody else, and never a
+  at the same email domain as the contact when it is no free mail domain, whether or not the contact was
+  a recipient; nobody else, and never a
   recipient at another domain. Of a person's proposals, the newest whose box describes them. Shown as
   typed on the intake; `company_note` looks it up as it does a typed company. A blank box is no box.
   `bd`: the BD account
@@ -2589,7 +2590,8 @@ read its drafts and the portal's sent proposals, so it hands BD a provider at st
 (`backend/bd/sent_proposals.py`) and BD calls it inside the request: no HTTP hop, no service token.
 The provider answers one row per (proposal, person): project id, name and scope, pipeline, Bid, sent
 date, outcome, the person's email, name and phone, the project's Company box (`company`, on every row of
-the proposal, `null` when blank) and whether the row is the draft's own contact (`is_contact`). BD
+the proposal, `null` when blank), the email domain of the draft's own contact (`contact_domain`, on every
+row, `null` without one) and whether the row is the draft's own contact (`is_contact`). BD
 decides who the Company box describes (see `company_source` `intake`); none of it is stored for an
 untouched person.
 

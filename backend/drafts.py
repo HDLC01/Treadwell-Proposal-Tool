@@ -1409,10 +1409,15 @@ def estimate_digest(data: Dict[str, Any]) -> str:
 
     Not `updated_at`: every browser save bumps that, and the parent is also Base Bid 1's proposal,
     so typing its wording would call every other proposal stale. Keys sorted, so a jsonb read-back
-    (which reorders keys) gives the same answer."""
+    (which reorders keys) gives the same answer.
+
+    A blank Company box (#1030) is no box: both intakes save it as "", and a parent fanned out before
+    the key existed must not call its proposals stale the first time its intake is saved again."""
     src = data or {}
     picked = {k: src[k] for k in PROPOSAL_ESTIMATE_KEYS
               if k not in PROPOSAL_REFRESH_SKIPS and k in src}
+    if not str(picked.get("contact_company") or "").strip():
+        picked.pop("contact_company", None)
     blob = json.dumps(picked, sort_keys=True, separators=(",", ":"), default=str, ensure_ascii=False)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 

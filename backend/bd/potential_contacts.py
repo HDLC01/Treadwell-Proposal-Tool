@@ -189,13 +189,20 @@ def _first(lines: list, key: str) -> Any:
 
 
 def _contact_domains(rows: list) -> dict:
-    """{project_id: the email domain of that proposal's draft contact} (the provider marks the contact's
-    row `is_contact`), for the proposals whose contact is among their recipients."""
+    """{project_id: the email domain of that proposal's draft contact}: the provider's `contact_domain`,
+    on every row of the proposal whether or not the contact was a recipient, else the domain of the row
+    it marks `is_contact`."""
     out: dict = {}
     for r in rows:
-        key = person_key(r.get("email")) if r.get("is_contact") is True else None
-        if key is not None and r.get("project_id") is not None:
-            out[r["project_id"]] = normalize.email_domain(key)
+        pid = r.get("project_id")
+        if pid is None:
+            continue
+        domain = str(r.get("contact_domain") or "").strip().lower() or None
+        if domain is None and r.get("is_contact") is True:
+            key = person_key(r.get("email"))
+            domain = normalize.email_domain(key) if key is not None else None
+        if domain:
+            out[pid] = domain
     return out
 
 

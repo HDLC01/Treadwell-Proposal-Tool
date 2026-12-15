@@ -2,8 +2,8 @@
 HTTP seam: the real app, a real Postgres, the proposal side faked at the provider BD holds
 (bd/sent_proposals.py), as tests/test_bd_potential_contacts.py does.
 
-The provider passes the project's Company box on every row of a proposal (`company`) and marks the draft's
-own contact's row (`is_contact`). BD decides who the box describes: the draft's own contact (free mail
+The provider passes the project's Company box (`company`) and the email domain of the draft's own contact
+(`contact_domain`) on every row of a proposal, and marks that contact's own row (`is_contact`). BD decides who the box describes: the draft's own contact (free mail
 too: they typed it for that person), and any other recipient of the same proposal at the SAME NON-FREE
 email domain as that contact. Nobody else. On the card it comes right after a company typed on the card
 (source "typed") and before every guess from the email (source "intake"), and is looked up in BD like any
@@ -42,10 +42,21 @@ def row(email, sent_at="2026-10-20T15:00:00+00:00", **kw):
     return out
 
 
+def domain(email):
+    return email.rsplit("@", 1)[1]
+
+
 def proposal(pid, box, contact, *others, sent_at="2026-10-20T15:00:00+00:00", **kw):
-    """One proposal's rows as the provider hands them: the box on every row, the contact's marked."""
-    return ([row(contact, sent_at, project_id=pid, company=box, is_contact=True, **kw)]
-            + [row(e, sent_at, project_id=pid, company=box, **kw) for e in others])
+    """One proposal's rows as the provider hands them: the box and the contact's domain on every row, the
+    contact's own row marked."""
+    kw = dict(kw, project_id=pid, company=box, contact_domain=domain(contact))
+    return [row(contact, sent_at, is_contact=True, **kw)] + [row(e, sent_at, **kw) for e in others]
+
+
+def proposal_without_its_contact(pid, box, contact, *recipients, sent_at="2026-10-20T15:00:00+00:00"):
+    """A proposal whose draft contact is not among its recipients (changed in the portal, or never cc'd):
+    every row carries the contact's domain, none is marked."""
+    return [row(e, sent_at, project_id=pid, company=box, contact_domain=domain(contact)) for e in recipients]
 
 
 class FakeProvider:
@@ -119,8 +130,28 @@ def test_a_recipient_at_the_contacts_domain_on_another_proposal_does_not_get_thi
     """The box is one proposal's: it reaches the same-domain people OF THAT PROPOSAL only."""
     provide(proposal("p-1", "Prairie Switch Partners", PAT)
             + [row(PM, project_id="p-2", company=None, is_contact=False)]
-            + proposal("p-3", None, "owner@riverbend.example.com", PM))
-    assert company_of(cards(bd_as_user)[PM]) == ("Switchgrass", "email", None)
+            + proposal("p-3", "Riverbend Co", "owner@riverbend.example.com", PM))
+    got = cards(bd_as_user)
+    # PM is on p-3, whose box describes riverbend people only; p-1's box describes switchgrass people,
+    # but PM is not on p-1. Neither box is PM's.
+    assert company_of(got[PM]) == ("Switchgrass", "email", None)
+    assert company_of(got["owner@riverbend.example.com"]) == ("Riverbend Co", "intake", None)
+
+
+def test_the_box_reaches_the_contacts_colleagues_when_the_contact_was_not_a_recipient(bd_seeded, bd_as_user,
+                                                                                     provide):
+    """The intake's contact is pat@, but the proposal went to pm@ and est@: the box still describes the
+    people at pat's domain (the spec's "a recipient at the same non-free email domain")."""
+    provide(proposal_without_its_contact("p-1", "Prairie Switch Partners", PAT, PM, GC))
+    got = cards(bd_as_user)
+    assert PAT not in got
+    assert company_of(got[PM]) == ("Prairie Switch Partners", "intake", None)
+    assert company_of(got[GC]) == ("Brightwater", "email", None)
+
+
+def test_a_free_mail_contact_who_was_not_a_recipient_shares_the_box_with_nobody(bd_seeded, bd_as_user, provide):
+    provide(proposal_without_its_contact("p-9", "Owner Storage LLC", SAM, KIM))
+    assert company_of(cards(bd_as_user)[KIM]) == (None, "none", None)
 
 
 @pytest.mark.parametrize("blank", [None, ""])
