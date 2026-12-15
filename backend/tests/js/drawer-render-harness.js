@@ -264,6 +264,10 @@ const FN_NAMES = [
   // "The automatic emails are done for this step" (#959). followupPanelHtml paints it on every
   // sent drawer, so leaving either out is a ReferenceError for the whole drawer.
   "followupStepDone", "followupDoneNoteHtml",
+  // ADD TO BD (#1031): renderDetail asks it for the head's action on every sent drawer, so leaving it
+  // out is a ReferenceError on every one of them. It reads window.TWBdAdd, which only the bdAdd
+  // scenario at the end sets.
+  "bdAddHead",
 ];
 
 // openDetail, RENAMED so the module can hold both it and the stub the action helpers call.
@@ -2878,6 +2882,91 @@ async function runScenario(name, s) {
     out.errors.gmail = e.constructor.name + ": " + e.message + "\n" + (e.stack || "");
   } finally {
     delete windowStub.TWGmailConnect;
+  }
+
+  // ── ADD TO BD (#1031) ──────────────────────────────────────────────────────────────────────────
+  // The REAL bd-drawer-add.js (window.TWBdAdd), told by a stubbed /api/bd/me who is signed in. The head
+  // action is on a sent Direct and a sent GC Project for a BD salesperson, and nowhere else: not on an
+  // unsent drawer, a Test Project (flagged, or by its name), a scope still waiting for its project's one
+  // email, a Project whose portal is not answering, for a tool user with no BD login or for a BD manager.
+  // Every other scenario runs WITHOUT the module, which is how a page that failed to load it renders.
+  out.bdAdd = {};
+  const bdAdded = [];
+  try {
+    const B = require(path.join(ROOT, "js", "bd-drawer-add.js"));
+    const bdMeAs = (status, role, review) => (status === 200
+      ? { status, body: { ok: true, user: { id: 1, name: "Avery Quill", role }, can: { review_potential: review } } }
+      : { status, body: { ok: false, message: "You don't have a BD role." } });
+    const module = async (res) => {
+      const b = B.create({ document: { body: { appendChild() {} }, createElement: () => ({}), getElementById: () => null },
+        fetch: async () => ({ ok: true, json: async () => ({ ok: true, items: [] }) }), base: () => "",
+        authHeaders: () => ({}), bdMe: async () => res });
+      b.headHtml("warm-up", "");
+      for (let i = 0; i < 6; i++) await tick();
+      return b;
+    };
+    const sentPayload = (name) => payload({
+      proposal: { project_name: name, customer_email: "dave@x.com", url: PORTAL_URL, token: URL_TOKEN,
+                  proposal_status: "sent", deposit_status: "pending", contacts_status: "pending",
+                  followup_state: { enrolled: true, enabled: true } },
+      approval: null, contacts: [], deposits: [], recipient_activity: [], followups: [] });
+    const rows = {
+      direct: { proposal_id: "bda-direct", project_name: "Old Mill Retrofit", proposal_status: "sent",
+                audience: "Direct", sent_at: "2026-03-02T15:00:00Z", unread: 0 },
+      gc: { proposal_id: "bda-gc", project_name: "Bluestem Dock", proposal_status: "sent", audience: "GC",
+            sent_at: "2026-10-20T15:00:00Z", unread: 0 },
+      test: { proposal_id: "bda-test", project_name: "Fairway Dock", proposal_status: "sent", is_test: true,
+              audience: "GC", unread: 0 },
+      testByName: { proposal_id: "bda-testname", project_name: "Test Warehouse", proposal_status: "sent",
+                    unread: 0 },
+      scopePending: { proposal_id: "bda-pending", project_name: "Office Wing", proposal_status: "sent",
+                      scope_group: "g-1", scope_label: "Office", scope_index: 1, scope_count: 2,
+                      scope_send_pending: true, unread: 0 },
+    };
+    for (const r of Object.values(rows)) { BOARD_ROWS.push(r); bdAdded.push(r); }
+    const paintAs = async (res, gmail) => {
+      windowStub.TWBdAdd = await module(res);
+      const got = {};
+      for (const [k, r] of Object.entries(rows)) {
+        page.open(r.proposal_id);
+        page.renderDetail(r.proposal_id, sentPayload(r.project_name));
+        got[k] = dom.html;
+      }
+      page.open("notsent");
+      page.renderNotSent("notsent", BOARD_ROWS.find((r) => r.proposal_id === "notsent"));
+      got.notSent = dom.html;
+      page.open("unknown");
+      page.renderPortalUnknown("unknown", BOARD_ROWS.find((r) => r.proposal_id === "unknown"));
+      got.unknown = dom.html;
+      delete windowStub.TWBdAdd;
+      return got;
+    };
+    out.bdAdd.salesperson = await paintAs(bdMeAs(200, "salesperson", true));
+    out.bdAdd.admin = await paintAs(bdMeAs(200, "admin", true));
+    out.bdAdd.manager = await paintAs(bdMeAs(200, "manager", false));
+    out.bdAdd.noLogin = await paintAs(bdMeAs(403));
+    // Beside the REAL Gmail buttons, connected: Add to BD, then Gmail Connected, Disconnect Gmail, the X.
+    const G = require(path.join(ROOT, "js", "gmail-connect.js"));
+    const g = G.create({
+      document: { body: { appendChild() {} }, createElement: () => ({ innerHTML: "" }), getElementById: () => null },
+      location: { pathname: "/portal.html", search: "" }, history: {},
+      fetch: async () => ({ ok: true, json: async () => ({ ok: true, gmail: {
+        available: true, connected: true, email: "kyle@wetreadwell.com",
+        connected_at: "2026-12-03T08:15:00-06:00", message: null, dropped: false } }) }),
+      base: () => "", authHeaders: () => ({}), go() {}, confirm: () => false,
+    });
+    await g.refresh();
+    windowStub.TWGmailConnect = g;
+    windowStub.TWBdAdd = await module(bdMeAs(200, "salesperson", true));
+    page.open("bda-direct");
+    page.renderDetail("bda-direct", sentPayload("Old Mill Retrofit"));
+    out.bdAdd.withGmail = dom.html;
+  } catch (e) {
+    out.errors.bdAdd = e.constructor.name + ": " + e.message + "\n" + (e.stack || "");
+  } finally {
+    delete windowStub.TWBdAdd;
+    delete windowStub.TWGmailConnect;
+    for (const r of bdAdded) BOARD_ROWS.splice(BOARD_ROWS.indexOf(r), 1);
   }
 
   // ── "The automatic emails are done for this step" (#959) ─────────────────────────────────────

@@ -1552,3 +1552,95 @@ def test_the_gmail_buttons_states_have_their_own_rules():
     """Green when connected, red when Google dropped it; the words carry the state too."""
     assert re.search(r"\.btn\.gm-on\s*\{[^}]*background:var\(--ok\)", CSS)
     assert re.search(r"\.btn\.gm-off\s*\{[^}]*background:var\(--red\)", CSS)
+
+
+# ── Add to BD on a sent project's drawer (#1031, spec #1022) ─────────────────
+# The REAL bd-drawer-add.js, told by a stubbed /api/bd/me who is signed in (its pop-up is
+# test_bd_drawer_add_js.py's subject). Criterion: the head action shows on a sent Direct and a sent GC
+# project for a BD salesperson; it is absent on the not-sent drawer, on a Test project, for a tool user
+# with no BD login and for a BD manager.
+BDA_BUTTON = re.compile(r'<button[^>]*data-bda-act="open"[^>]*>Add to BD</button>')
+
+
+def _bda(out, who):
+    assert "bdAdd" not in out["errors"], out["errors"].get("bdAdd")
+    return out["bdAdd"][who]
+
+
+@needs_node
+@pytest.mark.parametrize("who", ["salesperson", "admin"])
+@pytest.mark.parametrize("which", ["direct", "gc"])
+def test_add_to_bd_is_in_the_head_of_a_sent_direct_and_a_sent_gc_project(out, who, which):
+    html = _bda(out, who)[which]
+    head = drawer_head(html)
+    assert len(BDA_BUTTON.findall(html)) == 1 and BDA_BUTTON.search(head), "one Add to BD, in the head"
+    pid = {"direct": "bda-direct", "gc": "bda-gc"}[which]
+    assert 'id="bda-head" data-bda-pid="%s"' % pid in head, "the pop-up opens for this drawer's project"
+
+
+@needs_node
+@pytest.mark.parametrize("which", ["notSent", "test", "testByName", "scopePending", "unknown"])
+def test_add_to_bd_is_never_on_an_unsent_test_waiting_or_unreachable_project(out, which):
+    """Unsent: nobody has our proposal yet (story 71). Test, by its flag or its name: test sends never
+    reach BD (story 72). A scope waiting for its project's one email has not reached the customer. A
+    project whose portal is not answering cannot list who it went to."""
+    html = _bda(out, "salesperson")[which]
+    assert "data-bda-act" not in html and 'id="bda-head"' not in html
+
+
+@needs_node
+@pytest.mark.parametrize("who", ["manager", "noLogin"])
+def test_add_to_bd_is_absent_for_a_bd_manager_and_a_tool_user_with_no_bd_login(out, who):
+    """Decided 13: hidden for a manager, who reads the page; and for Kyle without a BD login (story 73)."""
+    for which in ("direct", "gc"):
+        html = _bda(out, who)[which]
+        assert not BDA_BUTTON.search(html) and "Add to BD" not in text_of(html)
+        assert re.search(r'<span class="bda-head" id="bda-head"[^>]*></span>', drawer_head(html)), \
+            "an empty span, hidden by CSS: nothing to see or tab to"
+
+
+@needs_node
+def test_add_to_bd_keeps_the_gmail_buttons_and_the_close_x_in_their_order(out):
+    """The head's existing actions keep their order: Add to BD comes first, then Gmail Connected and
+    Disconnect Gmail, then the X, so Gmail stays immediately left of the X (2026-12-14, 2026-12-15)."""
+    head = drawer_head(_bda(out, "withGmail"))
+    assert re.search(r'<div class="dh-acts">\s*<span class="bda-head"[^>]*>\s*<button[^>]*data-bda-act="open"'
+                     r'[^>]*>Add to BD</button>\s*</span>\s*<span class="gm-head"[^>]*>\s*'
+                     r'<button[^>]*data-gmail-act="connect"[^>]*>[\s\S]*?</button>\s*'
+                     r'<button[^>]*data-gmail-act="disconnect"[^>]*>[\s\S]*?</button>\s*</span>\s*'
+                     r'<button class="dclose" aria-label="Close">&times;</button>\s*</div>', head), head
+
+
+@needs_node
+def test_without_the_bd_script_the_sent_drawer_draws_no_add_to_bd(out):
+    """Every other scenario runs with no window.TWBdAdd: a page whose script failed to load."""
+    assert 'id="bda-head"' not in out["scenarios"]["approved"]["html"]
+
+
+@needs_node
+def test_every_class_add_to_bd_emits_in_the_head_has_a_rule(out):
+    emitted = set()
+    for group in re.findall(r'class="([^"]*)"', drawer_head(_bda(out, "salesperson")["direct"])):
+        emitted.update(c for c in group.split() if c)
+    assert {"bda-head", "bda-open", "btn-o"} <= emitted
+    missing = sorted(emitted - _defined_classes())
+    assert not missing, "Add to BD uses classes nothing styles: %s" % missing
+
+
+def test_the_board_loads_the_bd_script_before_its_own():
+    i = PORTAL_HTML.index('<script src="/js/bd-drawer-add.js')
+    assert PORTAL_HTML.index('<script src="/auth.js') < i < PORTAL_HTML.index('<script src="/js/portal.js')
+
+
+def test_add_to_bd_has_its_head_and_phone_rules():
+    """An empty span (no BD right yet, or none) takes no room; on a phone every Add to BD control is a
+    44px target; a narrow drawer puts Add to BD on its own row above the Gmail buttons, so neither covers
+    the other and the order on screen is the order of the keys."""
+    assert re.search(r"\.bda-head:empty\s*\{\s*display:none", CSS)
+    narrow = re.search(r"@media \(max-width:933px\)\s*\{([\s\S]*?\})\s*\}", CSS).group(1)
+    assert re.search(r"\.bda-head\s*\{[^}]*grid-row:2", narrow)
+    assert re.search(r"\.dhead:has\(\.bda-open\) \.gm-head\s*\{[^}]*grid-row:3", narrow)
+    phone = re.findall(r"@media \(max-width:767px\)\s*\{([\s\S]*?\})\s*\}", CSS)
+    joined = "\n".join(phone)
+    for sel in (r"\.bda-head \.btn", r"\.bda-dlg \.btn", r"\.bda-dlg input", r"\.bda-dlg select"):
+        assert re.search(sel + r"[^{]*\{[^}]*min-height:44px", joined), sel
