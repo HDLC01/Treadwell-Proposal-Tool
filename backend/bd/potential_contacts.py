@@ -468,8 +468,8 @@ def add(key: str, actor: dict, owner_id: Any = None) -> tuple[dict, dict, list]:
             (key, contact["id"], actor["id"], json.dumps(snapshot(card))))
         decision = _decisions(conn, [key])[key]
         card = _card(key, lines, decision, accounts)
-    log.info("potential BD contact added: contact %d, owner %d, %d possible duplicate(s)", contact["id"], owner,
-             len(dups))
+    # The owner is left out: it came in on the request (CodeQL py/log-injection), and the contact id leads to it.
+    log.info("potential BD contact added: contact %d, %d possible duplicate(s)", contact["id"], len(dups))
     return card, contact, dups
 
 
