@@ -145,8 +145,8 @@ def visible_panels(pg):
 
 
 def foremen_rows(pg):
-    """Each Foreman row as its cells' text: [name and jobs, Budget, Actual hours, Hours under,
-    % under]."""
+    """Each Foreman row as its cells' text: [name and jobs (or, with one job, name and that
+    job), Budget, Actual hours, Hours under, % under]."""
     return pg.eval_on_selector_all(
         "#fm-table tbody .fm-row",
         "rows => rows.map(r => [r.cells[0].innerText.replace(/\\s+/g, ' ').trim()]"
@@ -154,14 +154,44 @@ def foremen_rows(pg):
 
 
 def job_rows(pg, foreman):
-    """The jobs under a Foreman's row, each as its cells' text."""
+    """A Foreman's jobs, each as its cells' text: the rows under their total row, or, with one
+    job, their one row (its first cell the job alone, without the Foreman's name)."""
     return pg.evaluate(
         """(name) => {
           const body = Array.from(document.querySelectorAll('#fm-table tbody'))
             .find(b => b.querySelector('.fm-name').textContent === name);
-          return Array.from(body.querySelectorAll('tr:not(.fm-row)')).map(r =>
-            Array.from(r.cells).map(c => c.innerText.replace(/\\s+/g, ' ').trim()));
+          return Array.from(body.querySelectorAll('tr.fm-job-row, tr.fm-solo')).map(r =>
+            Array.from(r.cells).map((c, i) => {
+              const t = (i === 0 && c.querySelector('.fm-jobline')) || c;
+              return t.innerText.replace(/\\s+/g, ' ').trim();
+            }));
         }""", foreman)
+
+
+def group(pg, foreman):
+    """A Foreman's <tbody>: each row's class and the width of its bar's fill as a share of its
+    track (0 with no fill), and its track's height."""
+    return pg.evaluate(
+        """(name) => {
+          const body = Array.from(document.querySelectorAll('#fm-table tbody'))
+            .find(b => b.querySelector('.fm-name').textContent === name);
+          return Array.from(body.rows).map(r => {
+            const track = r.querySelector('.fm-track');
+            const fill = track.querySelector('.fm-fill');
+            const tw = track.getBoundingClientRect().width;
+            return {cls: r.className,
+                    fill: fill ? Math.round(fill.getBoundingClientRect().width / tw * 100) : 0,
+                    height: track.getBoundingClientRect().height,
+                    hidden: track.getAttribute('aria-hidden')};
+          });
+        }""", foreman)
+
+
+def cards(pg):
+    """The phone's cards, each as its lines of text."""
+    return pg.eval_on_selector_all(
+        "#fm-cards > li",
+        "els => els.map(e => e.innerText.split('\\n').map(t => t.trim()).filter(Boolean))")
 
 
 def left_out(pg):
@@ -218,10 +248,12 @@ def test_this_year_shows_each_foreman_by_percent_under_with_their_jobs_and_units
     # Sam 120/300 = 40%; Pat 410/1,100 = 37% (never the 25% an average of 40% and 10% gives);
     # Lee 50.2/250 = 20%.
     assert foremen_rows(pg) == [
-        ["Sam 1 job", "300 h", "180 h", "120 h", "40%"],
+        ["Sam 26.805 Example Job 805", "300 h", "180 h", "120 h", "40%"],
         ["Pat 2 jobs", "1,100 h", "690 h", "410 h", "37%"],
         ["Lee 2 jobs", "250 h", "200 h", "50 h", "20%"],
     ]
+    assert job_rows(pg, "Sam") == [
+        ["26.805 Example Job 805", "Fri, Feb 20, 2026", "300 h", "180 h", "120 h", "40%"]]
     assert job_rows(pg, "Pat") == [
         ["26.802 Example Job 802", "Fri, Aug 14, 2026", "1,000 h", "600 h", "400 h", "40%"],
         ["26.801 Example Job 801", "Tue, Nov 10, 2026", "100 h", "90 h", "10 h", "10%"],
@@ -251,21 +283,22 @@ def test_picking_a_period_changes_foremen_totals_order_and_counts_with_no_server
     pick(pg, "quarter")
     assert foremen_rows(pg) == [
         ["Lee 2 jobs", "250 h", "200 h", "50 h", "20%"],
-        ["Pat 1 job", "100 h", "90 h", "10 h", "10%"],
+        ["Pat 26.801 Example Job 801", "100 h", "90 h", "10 h", "10%"],
     ]
     assert left_out(pg) == ["Has a Punch: 1 job", "Not linked to Raken: 1 job",
                             "No found or confirmed Budget: 1 job"]
     pick(pg, "month")
     # A small amount above zero reads "<1", never "0".
     assert foremen_rows(pg) == [
-        ["Pat 1 job", "100 h", "90 h", "10 h", "10%"],
-        ["Lee 1 job", "50 h", "50 h", "<1 h", "<1%"],
+        ["Pat 26.801 Example Job 801", "100 h", "90 h", "10 h", "10%"],
+        ["Lee 26.804 Example Job 804", "50 h", "50 h", "<1 h", "<1%"],
     ]
     assert job_rows(pg, "Lee") == [
         ["26.804 Example Job 804", "Mon, Nov 2, 2026", "50 h", "50 h", "<1 h", "<1%"]]
     assert left_out(pg) == ["Has a Punch: 1 job", "No found or confirmed Budget: 1 job"]
     pick(pg, "year")
-    assert [r[0] for r in foremen_rows(pg)] == ["Sam 1 job", "Pat 2 jobs", "Lee 2 jobs"]
+    assert [r[0] for r in foremen_rows(pg)] == ["Sam 26.805 Example Job 805", "Pat 2 jobs",
+                                                "Lee 2 jobs"]
     assert fake.asked == asked, "picking a period asked the server again"
     assert p.errors == []
 
@@ -332,13 +365,96 @@ def test_a_job_under_a_foreman_never_looks_clickable(open_tab):
     p, _fake = open_tab()
     pg = p.page
     pg.wait_for_selector("#fm-table tbody .fm-row")
-    row = pg.locator("#fm-table tbody tr:not(.fm-row)").first
-    cell = row.locator("td").first
-    before = cell.evaluate("c => getComputedStyle(c).backgroundColor")
-    row.hover()
-    assert cell.evaluate("c => getComputedStyle(c).cursor") != "pointer"
-    assert row.evaluate("r => getComputedStyle(r).cursor") != "pointer"
-    assert cell.evaluate("c => getComputedStyle(c).backgroundColor") == before
+    # A job under its Foreman's total row, and a one-job Foreman's one row.
+    for sel in ("#fm-table tbody tr.fm-job-row", "#fm-table tbody tr.fm-solo"):
+        row = pg.locator(sel).first
+        cell = row.locator("td").first
+        before = cell.evaluate("c => getComputedStyle(c).backgroundColor")
+        row.hover()
+        assert cell.evaluate("c => getComputedStyle(c).cursor") != "pointer"
+        assert row.evaluate("r => getComputedStyle(r).cursor") != "pointer"
+        assert cell.evaluate("c => getComputedStyle(c).backgroundColor") == before, sel
+    assert p.errors == []
+
+
+# ── option A (Hanz, 2026-12-16): Hours under as a bar, one row for a one-job Foreman ──────────
+def test_a_one_job_foreman_is_one_row_and_a_two_job_foreman_a_total_row_and_a_row_per_job(open_tab):
+    p, _fake = open_tab()
+    pg = p.page
+    pg.wait_for_selector("#fm-table tbody .fm-row")
+    assert [r["cls"] for r in group(pg, "Sam")] == ["fm-row fm-solo"]
+    assert [r["cls"] for r in group(pg, "Pat")] == ["fm-row fm-sum", "fm-job-row", "fm-job-row"]
+    sam = pg.locator("#fm-table tbody tr.fm-solo").first
+    assert sam.locator("th .fm-name").inner_text() == "Sam"
+    assert "1 job" not in sam.inner_text(), "one job needs no count"
+    pat = pg.locator("#fm-table tbody tr.fm-sum").first
+    assert pat.locator("th").inner_text().split("\n") == ["Pat", "2 jobs"]
+    assert pat.locator("td").first.inner_text().strip() == "", "the total row has no Deadline"
+    assert p.errors == []
+
+
+def test_hours_under_is_a_bar_of_the_budget_filled_with_the_actual_hours_and_a_key_says_so(
+        open_tab):
+    p, _fake = open_tab()
+    pg = p.page
+    pg.wait_for_selector("#fm-table tbody .fm-row")
+    # The fill is Actual hours over Budget: Sam 180 of 300, Pat 690 of 1,100, his jobs 600 of
+    # 1,000 and 90 of 100.
+    sam, = group(pg, "Sam")
+    pat = group(pg, "Pat")
+    assert sam["fill"] == 60 and [r["fill"] for r in pat] == [63, 60, 90]
+    # The bar says nothing a screen reader would read twice: the figures are the cells' text.
+    assert {r["hidden"] for r in pat + [sam]} == {"true"}
+    assert pg.locator("#fm-table .fm-track").evaluate_all(
+        "els => els.every(e => e.innerText.trim() === '')")
+    # The jobs under a total row have a thinner bar than it.
+    assert pat[1]["height"] < pat[0]["height"] and pat[1]["height"] == pat[2]["height"]
+    # The number at the end of the bar is the Hours under, in green and bold.
+    n = pg.locator("#fm-table tr.fm-solo .fm-hu-n").first
+    assert n.inner_text() == "120 h"
+    assert n.evaluate("e => getComputedStyle(e).color") == "rgb(11, 95, 39)"     # --ok-dark
+    assert int(n.evaluate("e => getComputedStyle(e).fontWeight")) >= 700
+    # The key above the table, in words.
+    assert pg.is_visible("#fm-key")
+    assert [t.strip() for t in pg.locator("#fm-key li").all_inner_texts()] == [
+        "Actual hours", "Hours under", "The whole bar is the job's Budget"]
+    assert pg.locator("#fm-key [aria-hidden='true']").count() == 2
+    assert p.errors == []
+
+
+def test_no_foreman_in_the_period_hides_the_key_with_the_table(open_tab):
+    data = foremen_data(jobs=[job("26.805", "Sam", "2026-02-20", 300, 180)], left_out=[])
+    p, _fake = open_tab(data=data)
+    pg = p.page
+    pg.wait_for_selector("#fm-key:not([hidden])")
+    pick(pg, "month")
+    pg.wait_for_selector("#fm-empty:not([hidden])")
+    assert pg.is_hidden("#fm-key") and pg.is_hidden("#fm-cards")
+    assert p.errors == []
+
+
+def test_at_phone_width_each_foreman_is_a_card_with_its_bar_and_figures(open_tab):
+    p, _fake = open_tab(viewport=PHONE)
+    pg = p.page
+    pg.wait_for_selector("#fm-cards > li")
+    assert pg.is_hidden("#fm-table"), "the table gives way to the cards"
+    assert pg.is_visible("#fm-key")
+    got = cards(pg)
+    assert [c[0] for c in got] == ["Sam", "Pat", "Lee"], "the same order as the table"
+    assert got[0] == ["Sam", "40% under", "26.805 Example Job 805", "Deadline Fri, Feb 20, 2026",
+                      "120 h under", "Budget", "300 h", "Actual hours", "180 h"]
+    assert got[1][:7] == ["Pat", "37% under", "2 jobs", "410 h under", "Budget", "1,100 h",
+                          "Actual hours"]
+    assert "26.802 Example Job 802" in got[1] and "26.801 Example Job 801" in got[1]
+    assert "Deadline Fri, Aug 14, 2026" in got[1]
+    tracks = pg.locator("#fm-cards .fm-track")
+    assert tracks.count() == 1 + 3 + 3                  # Sam; Pat and his two; Lee and his two
+    assert tracks.evaluate_all("els => els.every(e => e.getAttribute('aria-hidden') === 'true')")
+    fill = pg.evaluate("""() => { const t = document.querySelector('#fm-cards .fm-track');
+        return Math.round(t.querySelector('.fm-fill').getBoundingClientRect().width
+                          / t.getBoundingClientRect().width * 100); }""")
+    assert fill == 60
+    assert sideways(pg) <= 1
     assert p.errors == []
 
 
@@ -358,7 +474,7 @@ def test_raken_that_cannot_be_read_shows_the_servers_sentence(open_tab):
 def test_at_phone_width_the_tab_never_scrolls_the_page_sideways(open_tab):
     p, _fake = open_tab(viewport=PHONE)
     pg = p.page
-    pg.wait_for_selector("#fm-table tbody .fm-row")
+    pg.wait_for_selector("#fm-cards > li")
     assert sideways(pg) <= 1
     assert p.errors == []
 

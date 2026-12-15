@@ -2195,7 +2195,9 @@
    *                    each figure worded with its unit; % under is the Foreman's total Hours
    *                    under over their total Budget, never an average of their jobs' percents;
    *                    rows are their jobs by % under: {key, number, name, deadline, budget,
-   *                    actual, under, percent};
+   *                    actual, under, percent}. The Foreman and each row also carry the bar's
+   *                    numbers: budget_h, actual_h, under_h (hours) and fill (Actual hours over
+   *                    Budget as a percent, one decimal, 0 to 100; 0 with no Budget);
    *    left_out        the jobs left out in the period, one line per reason that has any, in the
    *                    server's order: {reason, label, count ("1 job")};
    *    empty           the plain line for a period with no job under budget ("" when it has one);
@@ -2234,6 +2236,13 @@
       var an = a.name.toLowerCase(), bn = b.name.toLowerCase();
       return an < bn ? -1 : an > bn ? 1 : 0;
     });
+    // The bar (option A, Hanz 2026-12-16): the whole bar is the Budget, the fill the Actual
+    // hours, the rest the Hours under. Its fill as a percent of the bar, one decimal, never below
+    // none or past the whole bar; no Budget, no fill.
+    var fill = function (actual, budget) {
+      if (!(budget > 0) || !(actual > 0)) return 0;
+      return Math.min(100, Math.round(actual / budget * 1000) / 10);
+    };
     var foremen = groups.map(function (g) {
       var rows = g.jobs.map(function (j) {
         return { j: j, pct: pct(hoursOf(j.hours_under), hoursOf(j.budget_hours)) };
@@ -2249,12 +2258,14 @@
       return {
         name: g.name, jobs: jobsText(g.jobs.length), budget: wholeHours(g.budget),
         actual: wholeHours(g.actual), under: wholeHours(g.under), percent: pctText(g.pct),
+        budget_h: g.budget, actual_h: g.actual, under_h: g.under, fill: fill(g.actual, g.budget),
         rows: rows.map(function (r) {
           var j = r.j;
+          var b = hoursOf(j.budget_hours), a = hoursOf(j.actual_hours), u = hoursOf(j.hours_under);
           return { key: String(j.key || ""), number: j.job_number ? String(j.job_number) : "",
             name: String(j.name || ""), deadline: dayLong(j.deadline),
-            budget: wholeHours(hoursOf(j.budget_hours)), actual: wholeHours(hoursOf(j.actual_hours)),
-            under: wholeHours(hoursOf(j.hours_under)), percent: pctText(r.pct) };
+            budget: wholeHours(b), actual: wholeHours(a), under: wholeHours(u),
+            percent: pctText(r.pct), budget_h: b, actual_h: a, under_h: u, fill: fill(a, b) };
         }),
       };
     });
