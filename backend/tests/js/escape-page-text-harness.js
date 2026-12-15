@@ -367,9 +367,9 @@ const out = { PAY, ATTR_PAY };
   }
 
   // ═══ 4. NOTIFICATION LINKS ═══════════════════════════════════════════════════
-  // The real mountNotifications, polled once against a stub /api/notifications that answers ONE
-  // item: the bell list's <a href> is read off its parsed markup, and the toast is clicked for real
-  // to see where the page is sent.
+  // The real mountNotifications, polled once against a stub /api/bell that answers ONE card (#969):
+  // the bell list's <a href> is read off its parsed markup, and the toast is clicked for real to see
+  // where the page is sent.
   const ORIGIN = "https://proposals.wetreadwell.com";
   const bell = async (link) => {
     const document = makeDocument();
@@ -381,8 +381,9 @@ const out = { PAY, ATTR_PAY };
       get href() { return ORIGIN + "/crm.html"; },
       set href(v) { sent.push(String(v)); },
     };
-    const item = { id: "m1", kind: "portal_message", ts: "2026-09-29T12:00:00Z", icon: "info",
-                   severity: "info", title: "Customer", body: "Hello", link };
+    const card = { id: "project|proposal:m1", event_id: 1, kind: "portal_message", row_id: 1,
+                   unread: true, unseen: true, level: "urgent", icon: "info", group: "today",
+                   time_label: "7:00 AM", title: "Customer", body: "Hello", link };
     const api = bind([
       liftFn(AUTH, "auth.js", "esc", "  "),
       liftFn(AUTH, "auth.js", "safeNotifLink", "  "),
@@ -395,8 +396,8 @@ const out = { PAY, ATTR_PAY };
       requestAnimationFrame: (f) => f(),
       setTimeout: () => 0,
       setInterval: () => 0,
-      fetch: async () => ({ json: async () => ({ ok: true, notifications: [item], unread: 1,
-                                                  last_seen_at: "" }) }),
+      fetch: async () => ({ json: async () => ({ ok: true, set_up: true, cards: [card],
+                                                  badge: 1 }) }),
     }, ["mountNotifications", "safeNotifLink"]);
     api.mountNotifications();
     for (let k = 0; k < 5; k++) await new Promise((r) => setImmediate(r));
