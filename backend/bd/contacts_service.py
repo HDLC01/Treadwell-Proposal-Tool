@@ -452,7 +452,7 @@ def erase_contact(conn, contact_id: int) -> list:
     line). Children first: the unknown calls attached to their calls (those hold the call's words), their
     missed-call drafts, suggestions, tasks (on any week's list), timeline events, call intents and calls
     (a call's summary bookkeeping goes with it, ON DELETE CASCADE), Find email's found details and runs
-    (#998), then the contact. Anyone flagged as
+    (#998), the Potential BD Contacts row Add to BD made them from (#1027), then the contact. Anyone flagged as
     their possible duplicate loses the flag. The company stays, even with nobody left: its counts and
     dates are worked out from the people at it whenever they are read, so nothing is stored to
     recompute. An upload's integration event stays with its call link nulled by the schema: it holds no
@@ -483,6 +483,10 @@ def erase_contact(conn, contact_id: int) -> list:
     conn.execute("delete from interactions where contact_id = %(contact_id)s", params)
     conn.execute("delete from found_details where contact_id = %(contact_id)s", params)
     conn.execute("delete from find_runs where contact_id = %(contact_id)s", params)
+    # Potential BD Contacts' row for the person Add to BD made them from (#1027): their email, what was
+    # typed, who added them and a snapshot with their name and projects. It goes, so their card is
+    # untouched again (spec #1022 decision 14), rather than kept by ON DELETE SET NULL.
+    conn.execute("delete from potential_contacts where contact_id = %(contact_id)s", params)
     conn.execute("update contacts set duplicate_of = null, duplicate_reason = null"
                  " where duplicate_of = %(contact_id)s", params)
     conn.execute("delete from contacts where id = %(contact_id)s", params)

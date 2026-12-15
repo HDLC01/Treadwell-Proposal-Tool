@@ -164,7 +164,7 @@ server from interactions (the `contacts_summary` view) and are read-only.
 | `phone` | string\|null | As typed or imported (`816.555.0110`, `913-555-0117`, `+44 20 7946 0958`). |
 | `phone_e164` | string\|null | *derived*: `+1XXXXXXXXXX` for a US number (10 digits, or 11 starting with 1); `+` and 8 to 15 digits for a number typed with `+` and another country's code; else `null`. Used to match calls and dial. |
 | `industry` | string\|null | One of `settings.industries`. |
-| `lead_source` | string | One of `settings.lead_sources`: `Current Account` \| `DSBC Sales` \| `Website Lead` \| `Other/Misc` \| `Proposal` by default. Add to BD (#1027) always writes `Proposal`, whatever the saved list holds. |
+| `lead_source` | string | One of `settings.lead_sources`: `Current Account` \| `DSBC Sales` \| `Website Lead` \| `Other/Misc` \| `Proposal` by default. Add to BD (#1027) always writes `Proposal`, whatever the saved list holds. Release step: a list already saved gets `Proposal` from a one-off data step, `python -m bd.ops.add_proposal_lead_source` (a dry run) then the same with `--apply`, once per database (prod, and staging if its list was saved); safe to run again. |
 | `stage` | string\|null | `Meeting Set` \| `Met` \| `Proposal` \| `Won` (workbook values). |
 | `category` | string | `bd` \| `maintenance`. |
 | `account_type` | string\|null | Maintenance only (workbook "Account Type"). |
@@ -690,9 +690,13 @@ string.
   their BD contact (#1027, or the old per-project review's add, which 023 copied in by email); Not a BD
   contact comes with #1028. `decided_at` is when a decided person was decided (else `null`); on an
   `added` person `added_by` (a UserRef, or `null` when the old review did not record who) and `contact`
-  (the BD contact Add made, `{ "id", "name" }`: the page links it); `null` otherwise. An `added` person
-  whose BD contact was deleted for good reads as never decided: `to_review`, with those three `null`
-  (spec decision 14).
+  (the BD contact Add made, `{ "id", "name" }`: the page links it); `null` otherwise. Deleting an
+  `added` person's BD contact for good (the contact, or its whole account) deletes their review row too,
+  typed corrections and snapshot included, so nothing leads back to them: they read as never decided,
+  `to_review` with those three `null` (spec decision 14).
+- An `added` card's `company` and `company_source` are the ones it was added with (its snapshot's), and
+  its `company_note` is `null`: their own new contact would otherwise make the next load say
+  "<Account> is already in BD".
 - An `added` person is listed whatever BD holds (their own BD contact matches them), in the window or
   not: when the provider has no proposal for them (out of the window, or `offline`) their card is read
   from the snapshot their add saved: the name, the company and its `company_source` and the newest five
@@ -2693,7 +2697,8 @@ Response 201: the card, now `added`, the new Contact and Add contact's `possible
   own them."`. Never the create path's silent first-salesperson default.
 - The card moves to Added for everyone (`added_by` the person who pressed it, `decided_at`, `contact`),
   and the decision keeps a snapshot (name, company, newest five proposals; never a phone or an email)
-  for when the proposal side is down. Typed corrections stay on the row.
+  for when the proposal side is down. Typed corrections stay on the row. A correction and an Add of one
+  person take the same per-person lock, so Add never reads a card a correction is still changing.
 - 409 `"Already added to BD."` (a second press, from anyone) or `"Already marked as not a BD contact."`;
   one lock per person makes a double press one contact and one 409. An `added` person whose BD contact
   was deleted for good reads as never decided and can be added again (spec decision 14).

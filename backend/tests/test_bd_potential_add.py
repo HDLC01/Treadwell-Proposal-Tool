@@ -393,6 +393,39 @@ def test_two_adds_of_one_person_at_once_make_one_contact(bd_seeded, bd_db, bd_db
     assert len(contacts_with(bd_db, MIA)) == 1
 
 
+def test_a_correction_waits_for_the_persons_lock_so_it_never_races_an_add(bd_seeded, bd_db, bd_db_url, bd_as_user,
+                                                                          provide):
+    """A correction takes the same per-person lock as Add. Without it, a company typed on an untouched card
+    while Add runs is uncommitted when Add reads the card: Add would make the contact at the old company
+    and both would answer as if they had won. With it, one waits for the other."""
+    import threading
+
+    import _bd_db
+    from bd import db as dbmod, potential_contacts
+
+    provide()
+    kyle = bd_as_user("admin")
+    holder = dbmod.direct(_bd_db.app_login_url(bd_db_url), autocommit=False)
+    answer = {}
+    try:
+        holder.execute("select pg_advisory_xact_lock(%s::integer, hashtext(%s::text))",
+                       (potential_contacts.PERSON_LOCK_NS, MIA))
+        t = threading.Thread(target=lambda: answer.setdefault("r", kyle.post(EDIT, json={"email": MIA,
+                                                                                        "company": "Acme Floors"})))
+        t.start()
+        t.join(1.5)
+        assert t.is_alive(), "the correction waits on the person's lock"
+        assert stored(bd_db, MIA) is None, "nothing written while it waits"
+        holder.rollback()
+        t.join(20)
+    finally:
+        holder.close()
+    assert answer["r"].status_code == 200, answer["r"].text
+    ok(add(bd_as_user, MIA), 201)
+    assert bd_db.execute("select c.name from bd.contacts k join bd.companies c on c.id = k.company_id"
+                         " where k.email_lower = %s", (MIA,)).fetchone()["name"] == "Acme Floors"
+
+
 # ── the lead source ───────────────────────────────────────────────────────────────────────────────
 def test_proposal_is_written_even_when_the_saved_list_does_not_hold_it(bd_seeded, bd_db, bd_as_user, provide):
     provide()
@@ -453,6 +486,29 @@ def test_an_added_person_whose_contact_is_deleted_for_good_is_back_on_to_review(
     assert again["item"]["state"] == "added" and len(contacts_with(bd_db, MIA)) == 1
 
 
+@pytest.mark.parametrize("how", ["contact", "account"])
+def test_deleting_an_added_contact_for_good_leaves_nothing_of_them_on_the_review_side(bd_seeded, bd_db, bd_as_user,
+                                                                                    provide, how):
+    """Delete for good promises nothing in BD leads back to them by id or name: the review row (their
+    email, what was typed, who added them, the snapshot with their name and projects) goes with the
+    contact, whether the contact or their whole account is deleted. Their card is untouched again."""
+    provide()
+    ok(bd_as_user("salesperson").post(EDIT, json={"email": MIA, "name": "Mia R. Thornton", "company": "Grassland"}))
+    contact = ok(add(bd_as_user, MIA), 201)["contact"]
+    assert stored(bd_db, MIA)["snapshot"]["name"] == "Mia R. Thornton"
+    admin = bd_as_user("admin")
+    if how == "contact":
+        assert admin.delete("/api/bd/contacts/%d" % contact["id"]).status_code == 200
+    else:
+        cid = contact["company"]["id"]
+        who = ok(admin.get("/api/bd/contacts/accounts/%d/people" % cid))
+        r = admin.delete("/api/bd/contacts/accounts/%d?people=%d&check=%s" % (cid, len(who["people"]), who["check"]))
+        assert r.status_code == 200, r.text
+    assert stored(bd_db, MIA) is None
+    mia = card(bd_as_user, MIA)
+    assert (mia["state"], mia["name"], mia["company"]) == ("to_review", "Mia Thornton", "Switchgrass")
+
+
 def test_existing_bd_contacts_and_accounts_are_never_changed(bd_seeded, bd_db, bd_as_user, provide):
     """Decided 11: Jo joins Bluestem, where Lena Ortiz is; Lena's row, and every other contact's and
     account's, is exactly as it was."""
@@ -479,6 +535,17 @@ def test_the_added_tab_reads_from_its_snapshot_when_the_proposal_list_is_down(bd
     assert (mia["name"], mia["company"], mia["added_by"], mia["contact"], mia["decided_at"]) == (
         "Mia Thornton", "Switchgrass", live["added_by"], live["contact"], live["decided_at"])
     assert mia["proposals"] == live["proposals"], "the newest proposals as they were at the add"
+
+
+@pytest.mark.parametrize("email", [MIA, JO], ids=["new account", "existing account"])
+def test_an_added_card_reads_the_same_after_a_reload(bd_seeded, bd_as_user, provide, email):
+    """The company an Added card shows is the one it was added with. The person's own new contact must not
+    turn it into "<Company> is already in BD" on the next load: that note is for people not in BD."""
+    provide()
+    item = ok(add(bd_as_user, email), 201)["item"]
+    again = card(bd_as_user, email)
+    assert again["company_note"] is None and item["company_note"] is None
+    assert (again["company"], again["company_source"]) == (item["company"], item["company_source"])
 
 
 def test_an_added_person_out_of_the_window_stays_on_added(bd_seeded, bd_as_user, provide):

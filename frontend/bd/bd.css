@@ -2008,9 +2008,6 @@
   line-height: 1.45; color: var(--bd-ok); }
 .bd-app .rv-added .tw-ico { flex: none; }
 @media (max-width: 767px) {
-  .bd-app .rv-owner-select { min-height: var(--bd-hit); }
-}
-@media (max-width: 767px) {
   /* the three tabs share the row, none scrolled out of sight */
   .bd-app .rv-views.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
   .bd-app .rv-views.tabs > button { min-width: 0; gap: 6px; padding: 0 6px; }
@@ -2027,7 +2024,7 @@
   .bd-app .rv-edit-fields { grid-template-columns: minmax(0, 1fr); }
   .bd-app .rv-edit-bar > .btn { flex: 1 1 0; }
   .bd-app .rv-owner { flex: 1 1 100%; margin-right: 0; }
-  .bd-app .rv-owner-select { flex: 1 1 auto; min-width: 0; max-width: none; }
+  .bd-app .rv-owner-select { flex: 1 1 auto; min-width: 0; max-width: none; min-height: var(--bd-hit); }
   .bd-app .rv-actions { flex: 1 1 100%; margin-left: 0; }
   .bd-app .rv-actions > .btn { flex: 1 1 0; }
   .bd-app .rv-added-foot > .btn { flex: 1 1 100%; }

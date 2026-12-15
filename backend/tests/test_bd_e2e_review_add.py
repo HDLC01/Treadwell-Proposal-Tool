@@ -69,9 +69,11 @@ def page_as(env):
     opened = []
     first_company = run_sql(url, "select coalesce(max(id), 0) as n from bd.companies")[0]["n"]
 
-    def _open(email=AVERY, viewport=DESKTOP, rows=ROWS, freshness="live"):
+    def _open(email=AVERY, viewport=DESKTOP, rows=ROWS, freshness="live", setup=None):
         set_sent_proposals(base, rows, freshness)
         p = Page(b, base, viewport, email=email)
+        if setup:
+            setup(p.page)
         p.posted = []
         p.page.on("request", lambda r: r.method == "POST" and r.url.endswith(ADD)
                   and p.posted.append(json.loads(r.post_data)))
@@ -104,7 +106,13 @@ def card_of(pg, email):
 
 
 def shot(pg, name):
+    """A screenshot once the page is still: toasts closed, the tab change and its fade done."""
     if SHOTS:
+        for x in pg.locator("#bd-toasts .toast-x").all():
+            x.click()
+        pg.wait_for_function("() => !document.querySelector('#bd-toasts .toast')", timeout=10000)
+        pg.evaluate("() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null)))")
+        pg.wait_for_timeout(300)
         pathlib.Path(SHOTS).mkdir(parents=True, exist_ok=True)
         pg.screenshot(path=str(pathlib.Path(SHOTS) / name), full_page=True)
 
@@ -131,6 +139,7 @@ def test_add_moves_the_card_to_added_with_who_and_a_link_to_the_new_contact(env,
     assert (made["owner_id"], made["lead_source"], made["source"]) == (1, "Proposal", "proposal_tool")
 
     pg.locator('#rv-views button[data-view="added"]').click()
+    expect(pg.locator('#rv-views button[data-view="added"]')).to_have_attribute("aria-pressed", "true")
     added = card_of(pg, MIA)
     expect(added.locator(".rv-added")).to_contain_text("Added by Avery Quill · ")
     expect(added.locator("button")).to_have_count(0)
@@ -204,6 +213,60 @@ def test_an_assistants_owner_picker_starts_on_the_first_salesperson_and_any_can_
     assert contact_of(env, ELI)["owner_id"] == 2
 
 
+def test_the_list_and_the_salespeople_load_together_and_the_page_draws_once_both_are_in(env, page_as, expect):
+    """The two are asked side by side, not one after the other; the list answering first still draws an
+    assistant's picker with every salesperson in it. The page's own fetch holds the users' answer back."""
+    def slow_users(page):
+        page.add_init_script("""(() => {
+          const real = window.fetch;
+          window.__asked = [];
+          window.fetch = function (u, o) {
+            const url = String((u && u.url) || u);
+            if (url.includes("/api/bd/")) window.__asked.push(url.split("/api/bd/")[1].split("?")[0]);
+            const go = () => real.call(this, u, o);
+            if (!url.includes("/api/bd/users")) return go();
+            return new Promise(r => setTimeout(r, 1500)).then(go).then(res => { window.__asked.push("users answered"); return res; });
+          };
+        })()""")
+    _, pg = page_as(CASEY, setup=slow_users)
+    asked = pg.evaluate("() => window.__asked")
+    pick = card_of(pg, ELI).get_by_label("Owner")
+    expect(pick).to_have_value("1")
+    assert words(pick.locator("option")) == ["Avery Quill", "Blair Fenn"]
+    asked = pg.evaluate("() => window.__asked")
+    assert asked.index("review/candidates") < asked.index("users answered"), asked
+
+
+def test_an_assistant_whose_salespeople_did_not_load_cannot_add_to_an_owner_they_never_saw(env, page_as, expect):
+    """GET /api/bd/users failing must not let the server quietly pick an owner the picker never showed."""
+    def fail_users(page):
+        page.route("**/api/bd/users", lambda r: r.fulfill(status=500, content_type="application/json",
+                                                         body='{"ok": false, "error": "down"}'))
+    p, pg = page_as(CASEY, setup=fail_users)
+    eli = card_of(pg, ELI)
+    expect(eli.get_by_label("Owner")).to_contain_text("Couldn't load salespeople")
+    expect(eli.get_by_role("button", name="Add Eli Marchetti to BD")).to_be_disabled()
+    expect(eli.get_by_role("button", name="Edit Eli Marchetti's name, company or phone")).to_be_enabled()
+    assert p.posted == [] and contact_of(env, ELI) is None
+    assert p.bd_errors() == [(500, "/api/bd/users")]
+    p.http.clear()
+
+
+def test_a_card_someone_else_added_first_reloads_and_keeps_the_keyboard_on_the_page(env, page_as, expect):
+    """Avery's page still shows Mia when Emery adds her: Avery's Add is told "Already added to BD.", the
+    list reloads, and focus goes to the heading rather than falling to the page's body."""
+    p, pg = page_as(AVERY)
+    _, other = page_as(EMERY)
+    card_of(other, MIA).get_by_role("button", name="Add Mia Thornton to BD").click()
+    expect(card_of(other, MIA)).to_have_count(0)
+    card_of(pg, MIA).get_by_role("button", name="Add Mia Thornton to BD").click()
+    expect(pg.locator("#bd-toasts")).to_contain_text("Already added to BD.")
+    expect(card_of(pg, MIA)).to_have_count(0)
+    expect(pg.locator("#rv-title")).to_be_focused()
+    assert p.bd_errors() == [(409, ADD)]
+    p.http.clear()
+
+
 # ── on a phone ───────────────────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("email", [AVERY, EMERY], ids=["salesperson", "admin"])
 def test_on_a_phone_the_card_fits_and_every_control_is_big_enough(page_as, expect, email):
@@ -221,6 +284,7 @@ def test_on_a_phone_the_card_fits_and_every_control_is_big_enough(page_as, expec
         card_of(pg, MIA).get_by_role("button", name="Add Mia Thornton to BD").click()
         expect(card_of(pg, MIA)).to_have_count(0)
         pg.locator('#rv-views button[data-view="added"]').click()
+        expect(pg.locator('#rv-views button[data-view="added"]')).to_have_attribute("aria-pressed", "true")
         link = card_of(pg, MIA).get_by_role("link", name="Open contact Mia Thornton")
         assert link.bounding_box()["height"] >= 44
         assert sideways(pg) <= 1

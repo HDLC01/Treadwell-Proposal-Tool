@@ -86,6 +86,11 @@
   var me = null;
   var users = [];
   var owners = {};
+  // GET /api/bd/users did not answer: an assistant's picker says so and their Add stays off, rather than
+  // the server quietly picking an owner the page never showed.
+  var usersFailed = false;
+  // Settles once the picker's people are in (at once for a page with no picker); load() draws after it.
+  var people = Promise.resolve();
 
   function $(id) { return document.getElementById(id); }
   function trim(s) { return String(s == null ? "" : s).replace(/\s+/g, " ").trim(); }
@@ -109,6 +114,8 @@
     return ids.length ? ids[0] : null;
   }
   function ownerOf(p) { return owners[p.email] != null ? owners[p.email] : defaultOwner(); }
+  /** Add needs an owner the picker shows: none (no salesperson, or the list did not load) keeps it off. */
+  function noOwner(p) { return picksOwner() && ownerOf(p) == null; }
   /** What a box holds, as the server will keep it: a name or company's runs of spaces made one. */
   function clean(key, v) { return key === "phone" ? String(v == null ? "" : v).trim() : trim(v); }
 
@@ -181,6 +188,7 @@
     var who = esc(name || p.email);
     var off = busy() ? " disabled" : "";
     var mine = adding === p.email;
+    var addOff = off || (noOwner(p) ? " disabled" : "");
     var picker = "";
     if (picksOwner()) {
       var id = "rv-o-" + i, pick = ownerOf(p);
@@ -189,12 +197,13 @@
       }).join("");
       picker = '<div class="rv-owner"><label for="' + id + '">Owner</label>' +
         '<select class="select rv-owner-select" id="' + id + '" data-act="owner"' + off + ">" +
-        (opts || '<option value="">No salesperson</option>') + "</select></div>";
+        (opts || '<option value="">' + (usersFailed ? "Couldn't load salespeople" : "No salesperson") + "</option>") +
+        "</select></div>";
     }
     return '<div class="rv-card-foot">' + picker + '<div class="rv-actions">' +
       '<button type="button" class="btn btn-tertiary btn-sm rv-edit-btn" data-act="edit"' + off +
       ' aria-label="Edit ' + who + "'s name, company or phone\">" + BD.icon("pencil", 16) + "<span>Edit</span></button>" +
-      '<button type="button" class="btn btn-primary btn-sm rv-add-btn' + (mine ? " is-busy" : "") + '" data-act="add"' + off +
+      '<button type="button" class="btn btn-primary btn-sm rv-add-btn' + (mine ? " is-busy" : "") + '" data-act="add"' + addOff +
       (mine ? ' aria-busy="true"' : "") + ' aria-label="Add ' + who + ' to BD">' + BD.icon("user-plus", 16) +
       "<span>Add to BD</span></button></div></div>";
   }
@@ -355,9 +364,9 @@
 
   function addToBd(email) {
     var p = find(email);
-    if (!p || !mayEdit(p) || busy()) return;
+    if (!p || !mayEdit(p) || busy() || noOwner(p)) return;
     var body = { email: email };
-    if (picksOwner() && ownerOf(p) != null) body.owner_id = Number(ownerOf(p));
+    if (picksOwner()) body.owner_id = Number(ownerOf(p));
     var shownAt = filtered().filter(function (x) { return x.state === view; }).indexOf(p);
     adding = email;
     render();                                 // this card busy, every other button off
@@ -377,7 +386,8 @@
       var fields = (e && e.fields) || {};
       if (e && (e.status === 409 || e.status === 404)) {
         BD.toast(BD.errText(e), { kind: "error" });
-        load();                               // show what is true now
+        // show what is true now; the pressed button is gone with the redraw, so focus goes to the heading
+        load().then(function () { $("rv-title").focus(); });
         return;
       }
       if (fields.name || fields.company) {
@@ -397,7 +407,9 @@
     var body = $("rv-body");
     body.setAttribute("aria-busy", "true");
     body.innerHTML = '<div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div>';
-    return Api.get("/api/bd/review/candidates").then(function (res) {
+    // the list and the owner picker's people come in together, and the page draws once both are in
+    return Promise.all([Api.get("/api/bd/review/candidates"), people]).then(function (got) {
+      var res = got[0];
       if (seq !== loadSeq) return;
       items = (res.items || []).filter(function (p) { return VIEWS[p.state]; });
       freshness = res.freshness || "live";
@@ -434,12 +446,13 @@
     if (!ok) { BD.note($("rv-body"), auth.bdFailure(res && res.status, res && res.body).message, "rv-note"); return null; }
     can = res.body.can || {};
     me = res.body.user || null;
-    // The owner picker's people, before the first draw (an admin's and an assistant's page only). If they
-    // do not load, the picker is empty and Add sends no owner: the server's start (the admin, or the
-    // first salesperson) still applies.
-    var people = picksOwner()
-      ? Api.get("/api/bd/users").then(function (r) { users = r.items || []; }, function () { users = []; })
-      : null;
+    // The owner picker's people (an admin's and an assistant's page only), asked beside the list, and in
+    // before the first draw. If they do not load, an admin's picker still holds "Me"; an assistant's says
+    // the salespeople did not load and their Add stays off (noOwner).
+    if (picksOwner()) {
+      people = Api.get("/api/bd/users").then(function (r) { users = r.items || []; },
+        function () { users = []; usersFailed = true; });
+    }
     $("rv-q-ico").innerHTML = BD.icon("search", 18);
     $("rv-views").addEventListener("click", function (e) {
       var b = e.target.closest && e.target.closest("button[data-view]");
@@ -493,6 +506,6 @@
       if (form) { e.preventDefault(); closeEdit(form.getAttribute("data-email")); }
     });
     setView(VIEWS[BD.qs("show")] ? BD.qs("show") : "to_review");
-    return people ? people.then(function () { return load(); }) : load();
+    return load();
   });
 })();
