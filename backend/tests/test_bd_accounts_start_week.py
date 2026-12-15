@@ -183,26 +183,27 @@ def _log(client, when):
                        json={"kind": "call", "outcome": "answered", "occurred_at": when})
 
 
-def test_a_backdated_call_on_the_weekend_leaves_next_weeks_follow_up_open(bd_seeded, bd_as_user, bd_db, bd_today):
-    """A call dated last January, logged on Saturday, leaves Nora due on next week's list (120 days
-    are long gone), so that follow-up stays; a call made that Saturday clears it."""
+def test_a_call_on_the_weekend_leaves_next_weeks_follow_up_open_however_it_is_dated(bd_seeded, bd_as_user, bd_db,
+                                                                                    bd_today):
+    """A call dated last January, and a call made that Saturday, both logged on Saturday: next week's
+    follow-up for Nora stays open either way (#1011: only Done closes a row)."""
     avery = bd_as_user(AVERY)
     assert put(avery, {"start_week": "2026-11-09"}).status_code == 200
     bd_today("2026-11-07")
     tid = _next_weeks_task(bd_db)
-    r = _log(avery, "2026-01-05T10:00:00-06:00")
-    assert r.status_code == 200, r.text
-    assert r.json()["task"] is None and _task(bd_db, tid) == ("open", None)
-    r = _log(avery, "2026-11-07T09:00:00-06:00")
-    assert r.json()["task"]["id"] == tid and _task(bd_db, tid)[0] == "done"
+    for when in ("2026-01-05T10:00:00-06:00", "2026-11-07T09:00:00-06:00"):
+        r = _log(avery, when)
+        assert r.status_code == 200, r.text
+        assert r.json()["task"] is None and _task(bd_db, tid) == ("open", None), when
 
 
-def test_next_weeks_follow_up_is_pinned_on_the_weekend_when_that_is_its_start_week(bd_seeded, bd_as_user, bd_db,
-                                                                                   bd_today):
+def test_next_weeks_follow_up_can_be_taken_off_by_hand_on_the_weekend(bd_seeded, bd_as_user, bd_db, bd_today):
+    """Its start week's follow-up is no longer pinned (#1011: Not this week works on a maintenance
+    row): Saturday's "Not this week" takes it off."""
     avery = bd_as_user(AVERY)
     assert put(avery, {"start_week": "2026-11-09"}).status_code == 200
     bd_today("2026-11-07")
     tid = _next_weeks_task(bd_db)
     r = avery.post("/api/bd/tasks/%d/snooze" % tid, json={})
-    assert r.status_code == 409, r.text
-    assert _task(bd_db, tid) == ("open", None)
+    assert r.status_code == 200, r.text
+    assert _task(bd_db, tid)[0] == "snoozed"

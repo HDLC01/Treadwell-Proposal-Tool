@@ -767,10 +767,10 @@ def test_attaching_puts_the_call_on_the_contact_and_saves_the_number(bd_seeded, 
     assert ok(bd_as_user(FRANKIE).get("/api/bd/admin/telephony"))["telephony"]["unmatched_open"] == 0
 
 
-def test_attaching_closes_a_maintenance_task_the_call_cleared(bd_seeded, bd_as_user, bd_db):
-    """The attach never closes a new or follow-up task (close_task False), but a call that clears a due
-    maintenance contact must not leave its pinned task open: it closes with the follow-up (this week's
-    and a later week's). Nora Lindqvist (31) is a maintenance contact never followed up (due)."""
+def test_attaching_leaves_every_task_open_even_a_maintenance_one_the_call_cleared(bd_seeded, bd_as_user, bd_db):
+    """The attach never closes a task (#1011: only Done closes a row): a call that clears a due
+    maintenance contact clears the person's due state and leaves this week's and a later week's task
+    open. Nora Lindqvist (31) is a maintenance contact never followed up (due)."""
     this_week = bd_db.execute("insert into bd.tasks (batch_id, contact_id, kind) values (201, 31, 'maintenance')"
                               " returning id").fetchone()["id"]
     b = bd_db.execute("insert into bd.task_batches (owner_id, week_start, kind) values (1, '2026-11-09', 'friday')"
@@ -785,7 +785,7 @@ def test_attaching_closes_a_maintenance_task_the_call_cleared(bd_seeded, bd_as_u
     def status(t):
         return bd_db.execute("select status from bd.tasks where id = %s", (t,)).fetchone()["status"]
 
-    assert (status(this_week), status(nxt)) == ("done", "done")
+    assert (status(this_week), status(nxt)) == ("open", "open")
     assert bd_db.execute("select maintenance_due from bd.contacts_summary where id = 31").fetchone()["maintenance_due"] \
         is False
     # An attach to a BD contact leaves its task open: Dana Whitlow (21), task 302.

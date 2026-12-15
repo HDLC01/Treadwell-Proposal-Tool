@@ -248,7 +248,7 @@
     this.iid = null;                   // the saved interaction's id
     this.at = null;                    // ...and when
     this.outcome = null;               // its tile key
-    this.taskClosed = false;
+    this.nobodyLeft = false;           // the wrong person was the last one there to call (#1011)
     this.kept = null;                  // the contact's step before the first save (S15)
     this.note = ""; this.noteSaved = ""; this.noteOpen = false;
     this.nrpNote = "";
@@ -399,9 +399,9 @@
         '<button type="button" class="btn-link" data-act="change-outcome" aria-label="Change the call outcome">Change</button></div>';
     }
     var word = isMessage(this.outcome) ? BD.messageWord(this.outcome, this.savedDir, BD.firstName(this.contact)) : (SAVED_WORD[this.outcome] || "Saved");
-    var text = "Saved as " + word + "." + (this.meetingSetSaved || this.outcome === "meeting_set" ? " Meeting set." : "") +
-      (this.taskClosed ? " This one is done." : "");
-    if (!this.task && !this.taskClosed) text = "Saved as " + word + ".";
+    // A logged call leaves the row open (#1011: only Done closes a row), so nothing here says done.
+    var text = "Saved as " + word + "." + (this.meetingSetSaved || this.outcome === "meeting_set" ? " Meeting set." : "");
+    if (!this.task) text = "Saved as " + word + ".";
     return '<div class="panel-ok call-saved" data-saved role="status">' + icon("check-circle", 18) +
       '<span class="call-saved-text">' + esc(text) + "</span>" +
       '<button type="button" class="btn-link" data-act="change-outcome" aria-label="Change the call outcome">Change</button></div>';
@@ -537,7 +537,7 @@
   Flow.prototype.nrpHTML = function () {
     var id = uid("nrp");
     var check = role() === "assistant" ? "" : "An assistant will check. ";
-    var line = this.task ? check + "This counts as done this week." : (check || "It stays marked as needs confirming.");
+    var line = check || "It stays marked as needs confirming.";
     return '<div class="call-block call-nrp"><div class="field"><label for="' + id + '">Who is the right person? <span class="opt">(optional)</span></label>' +
       '<textarea class="textarea" id="' + id + '" data-field="nrp" rows="3" placeholder="A name, a title or a phone number">' + esc(this.nrpNote) + "</textarea></div>" +
       '<p class="call-nrp-note">' + esc(line.trim()) + "</p></div>";
@@ -749,7 +749,6 @@
       f.iid = i.id; f.at = i.occurred_at || null;
       f.outcome = outcomeOf(i) || key;
       f.savedDir = isMessage(f.outcome) ? (i.direction || f.msgDir) : null;
-      f.taskClosed = !!(r && r.task);
       f.rec = (r && r.recommendation) || null;
       f.recState = f.rec ? "pending" : "none";
       f.fuOn = !!(r && r.missed_call) && f.canSend;
@@ -1000,7 +999,7 @@
       f.barBusy = false;
       f.finished = true;
       var msg;
-      if (f.wrong) msg = "Marked as needs confirming.";
+      if (f.wrong) msg = nrpWords(f);
       else {
         var sent = f.sentWhat === "email" ? "Email sent." : (f.sentWhat === "sms" ? "Text sent." : "");
         if (f.done.rec && f.savedStep) {
@@ -1020,9 +1019,16 @@
     });
   }
 
+  /** "Marked as needs confirming.", and when that was the last person at the company who can be
+   *  called (the route's nobody_left, #1011) that nobody is left: the row stays open until Done. */
+  function nrpWords(f) {
+    return "Marked as needs confirming." + (f.nobodyLeft ? " Nobody is left to call there." : "");
+  }
+
   /** Wrong person: the task's not-right-person, naming the person (contact_id: someone on the task's
-   *  company row, #828; it closes the row once nobody else there can be called), or for someone not
-   *  on this week's list the contact's confirm {confirmed: false} and the note as a note. */
+   *  company row, #828; it never closes the row, #1011, and says nobody_left once nobody else there
+   *  can be called), or for someone not on this week's list the contact's confirm {confirmed: false}
+   *  and the note as a note. */
   function sendNotRight(f, note) {
     var c = f.contact;
     var p;
@@ -1036,7 +1042,7 @@
         return f.req("POST", BDApi.path("contacts", c.id, "interactions"), { kind: "note", summary: note });
       });
     }
-    return p.then(function (r) { f.done.nrp = true; return r; });
+    return p.then(function (r) { f.done.nrp = true; f.nobodyLeft = !!(r && r.nobody_left); return r; });
   }
 
   // ── events (one set per host) ────────────────────────────────────────────────────────────
@@ -1123,7 +1129,7 @@
     }
     if (f.wrong && !f.done.nrp) {
       sendNotRight(f, f.nrpNote.trim()).then(function () {
-        toast("Marked as needs confirming.", { kind: "ok" });
+        toast(nrpWords(f), { kind: "ok" });
         f.emit("saved");
       }, function (e) {
         toast((e && e.message) || "Not saved. Try again.", { kind: "error" });

@@ -527,6 +527,13 @@
     return d.toLocaleDateString("en-US", o);
   }
 
+  /** A done row's line (#1011): "Done by Avery Quill · Wed, Nov 4", or "Done · Wed, Nov 4" when nobody is
+   *  recorded (a row a logged call closed before only Done closed a row, or a login since deleted). */
+  function doneWords(name, at, today) {
+    var day = at ? fmtDay(at, today) : "";
+    return (name ? "Done by " + name : "Done") + (day ? " \u00b7 " + day : "");
+  }
+
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   /** "2026-12-31" -> "Dec 31"; "Jan 31, 2027" when the date is not in `today`'s year. The date as
    *  written (no clock, no time zone), for a day the server stores as a date. "" for nothing. */
@@ -2057,6 +2064,7 @@
     messageWord: messageWord,
     whoSentHTML: whoSentHTML,
     fmtDay: fmtDay,
+    doneWords: doneWords,
     fmtMonthDay: fmtMonthDay,
     fmtRel: fmtRel,
     chipDate: chipDate,

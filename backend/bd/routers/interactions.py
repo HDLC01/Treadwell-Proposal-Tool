@@ -143,12 +143,13 @@ def log_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth.c
                                       direction=direction, duration_s=duration, summary=summary,
                                       transcript=transcript)
         crow = svc.recompute_contact(conn, cid)
-    t = out["task"]
+    # `task` is always null: logging never closes a row, only Done does (#1011). The contract keeps the
+    # key (docs/bd/api-contract.md, POST /api/bd/interactions); no page reads it.
     return {
         "ok": True,
         "interaction": serialize.interaction(out["interaction"]),
         "contact": serialize.contact(crow),
-        "task": {"id": t["id"], "status": t["status"], "done_at": serialize.ts(t["done_at"])} if t else None,
+        "task": None,
         "recommendation": serialize.recommendation(out["recommendation"]) if out["recommendation"] else None,
         "missed_call": out["missed_call"],
     }

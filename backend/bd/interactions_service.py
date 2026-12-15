@@ -20,17 +20,15 @@ What "recompute" means here
     transaction:
       * a touch on or after promised_date clears it; one on or after next_step_date clears
         next_step and next_step_date (the mock does both);
-      * a call (any outcome), voicemail, meeting or hosted event closes the company's row on this
-        week's lists (#828): every open new/followup task this week of anyone at the contact's
-        company is marked done, so a second call to someone else there the same week moves nothing
-        (company_facts.ROW_CLOSE_KINDS; a note, email or text never does: they are not touches);
-      * a call, voicemail, meeting, hosted event, email or text closes the contact's open
-        MAINTENANCE tasks on this week's list OR A LATER WEEK'S (the Friday build already made
-        next week's) once that leaves the contact no longer due (settle_maintenance_tasks): the
-        contract's "stays on the list until you log a call, meeting, email or text", and a pinned
-        task never outlives the due state it is pinned for. A backdated or future-dated entry
-        that leaves the contact still due closes nothing;
-      * the same kinds get a pending fallback Recommendation (fallback_next_action).
+      * a call (any outcome), voicemail, meeting or hosted event gets a pending fallback
+        Recommendation (fallback_next_action).
+
+ONLY DONE CLOSES A ROW (#1011, spec #1009 A1; GLOSSARY.md "Done"). Logging or editing an entry, of any
+kind, never closes a task on any week's list, BD or maintenance: the row stays open on This Week until
+someone presses Done (or "Not this week") on it (bd/routers/week.py). A maintenance contact's follow-up
+still clears their due state (the contacts_summary view reads it from the interactions), but their row
+stays for Done. No caller asks for a close: the manual log, the Call recorder, Record a Call, the
+admin's Unmatched call attach and the recorder's join all leave every task as it was.
 
 Every date rule is Central (bizdate); "today" is bizdate.today_central(), which honours BD_TODAY.
 
@@ -42,7 +40,7 @@ from __future__ import annotations
 import datetime as _dt
 import re
 
-from . import bizdate, company_facts, serialize, weekly
+from . import bizdate, company_facts, serialize
 from .events import FOUND_ON_THE_WEB, actor_id
 
 KINDS = ("call", "voicemail", "meeting", "email", "sms", "note", "hosted")
@@ -50,11 +48,9 @@ CALL_OUTCOMES = ("answered", "no_answer", "meeting_set")
 DIRECTIONS = ("in", "out")
 NO_DIRECTION_KINDS = ("meeting", "hosted", "note")
 MESSAGE_KINDS = ("email", "sms")          # the kinds whose direction is "who sent it" (#867)
-# The work of a weekly task: these get a suggested next step, and close the company's row
-# (company_facts.ROW_CLOSE_KINDS is the one place that says which close it).
+# The kinds that get a suggested next step (make_recommendation). None of them closes a row: only
+# Done does (#1011).
 TASK_KINDS = ("call", "voicemail", "meeting", "hosted")
-# A maintenance task closes on any logged follow-up: everything but a note (api.js closesTask).
-MAINTENANCE_CLOSE_KINDS = tuple(k for k in KINDS if k != "note")
 MISSED_KINDS = ("voicemail",)
 
 SUMMARY_MAX = 20000
@@ -206,75 +202,13 @@ def apply_touch(conn, contact_id, occurred_at) -> None:
 
 def current_task(conn, contact_id, today=None):
     """This week's (Monday-Sunday, Central) task for the contact: the latest one, from the latest
-    batch of the week, whatever its status, or None (api.js currentTask)."""
+    batch of the week, whatever its status, or None (api.js currentTask). The contact page's
+    open_task: its Done, "Not this week" and done line act on it."""
     ws = bizdate.week_start(today or bizdate.today_central())
     return conn.execute(
         "select t.* from tasks t join task_batches b on b.id = t.batch_id"
         " where t.contact_id = %s and b.week_start = %s"
         " order by b.id desc, t.id desc limit 1", (contact_id, ws)).fetchone()
-
-
-def closes_task(task_kind, interaction_kind) -> bool:
-    """Whether logging an interaction of `interaction_kind` closes a task of `task_kind`: a
-    maintenance task on anything but a note, a new/followup task (a company's row) on
-    company_facts.ROW_CLOSE_KINDS."""
-    if task_kind == "maintenance":
-        return interaction_kind in MAINTENANCE_CLOSE_KINDS
-    return interaction_kind in company_facts.ROW_CLOSE_KINDS
-
-
-def close_current_task(conn, contact_id, done_at, kind, today=None):
-    """Close the company's row (#828): mark done every OPEN new/followup task on this week's lists
-    (any batch, any owner) of anyone at the contact's company, when an interaction of `kind` closes
-    it (company_facts.ROW_CLOSE_KINDS, answer 4). Any owner on purpose: a call with anyone there
-    reached the company, whoever's list it is on. Returns the contact's own closed task (the latest:
-    from the latest batch, as current_task picks), else the first one closed, or None when nothing was
-    open: a second call to someone else there the same week closes nothing more. A maintenance task is
-    not closed here but by settle_maintenance_tasks: it leaves the list when the contact stops being
-    due, not merely because something was logged."""
-    if kind not in company_facts.ROW_CLOSE_KINDS:
-        return None
-    ws = bizdate.week_start(today or bizdate.today_central())
-    rows = conn.execute(
-        "update tasks t set status = 'done', done_at = %(at)s from task_batches b, contacts c"
-        " where b.id = t.batch_id and c.id = t.contact_id and b.week_start = %(ws)s and t.status = 'open'"
-        " and t.kind <> 'maintenance'"
-        " and c.company_id = (select company_id from contacts where id = %(cid)s) returning t.*",
-        {"at": done_at, "ws": ws, "cid": contact_id}).fetchall()
-    if not rows:
-        return None
-    own = [r for r in rows if r["contact_id"] == contact_id]
-    if own:
-        return max(own, key=lambda r: (r["batch_id"], r["id"]))
-    return min(rows, key=lambda r: r["id"])
-
-
-def settle_maintenance_tasks(conn, contact_id, done_at, kind, today=None) -> list:
-    """Close the contact's open maintenance tasks on this week's list and on any LATER week's list
-    (the Friday build makes next week's on Friday, so a follow-up logged that evening or on the
-    weekend must reach it) when an interaction of `kind` can clear a follow-up (MAINTENANCE_CLOSE_KINDS)
-    AND the contact is no longer maintenance_due ON THAT LIST afterwards (weekly.due_on_list: due is
-    read for each list's own week, so on the weekend next week's list counts an account whose Start
-    week is next week, #866). A backdated or future-dated entry that leaves the contact due closes
-    nothing (the pin stays, as the due state says). Any owner's list: one contact has one pin.
-    Returns the closed tasks rows, earliest week first (this week's before a later week's), then task id."""
-    if kind not in MAINTENANCE_CLOSE_KINDS:
-        return []
-    ws = bizdate.week_start(today or bizdate.today_central())
-    weeks = sorted({r["week_start"] for r in conn.execute(
-        "select b.week_start from tasks t join task_batches b on b.id = t.batch_id"
-        " where t.contact_id = %s and t.kind = 'maintenance' and t.status = 'open' and b.week_start >= %s",
-        (contact_id, ws)).fetchall()})
-    weeks = [w for w in weeks if not weekly.due_on_list(conn, [contact_id], w)]
-    if not weeks:
-        return []
-    rows = conn.execute(
-        "update tasks t set status = 'done', done_at = %s from task_batches b"
-        " where b.id = t.batch_id and t.contact_id = %s and t.kind = 'maintenance' and t.status = 'open'"
-        " and b.week_start = any(%s) returning t.*, b.week_start as list_week",
-        (done_at, contact_id, weeks)).fetchall()
-    rows = sorted(rows, key=lambda r: (r.pop("list_week"), r["id"]))
-    return rows
 
 
 def first_name(name) -> str:
@@ -304,17 +238,17 @@ def fetch_interaction_row(conn, interaction_id):
 
 def log_interaction(conn, contact_id, actor, *, kind, outcome=None, occurred_at=None, direction=None,
                     duration_s=None, summary="", transcript=None, recording_url=None,
-                    provider="manual", external_id=None, close_task=True, recommend=True, now=None):
+                    provider="manual", external_id=None, recommend=True, now=None):
     """Insert one interaction and do everything that follows from it, in the caller's transaction.
 
     `kind`/`outcome` go through normalize_kind (InteractionInputError on bad input). `occurred_at`
     defaults to now (Central). `direction` defaults to "out", and is forced to None for a meeting,
     hosted event or note. The caller has already checked who may log it and that the contact
-    exists (lock it first with `select ... for update` if it matters).
+    exists (lock it first with `select ... for update` if it matters). It never closes a task: only
+    Done does (#1011).
 
     Returns {"interaction": INTERACTION_SELECT row, "contact": contacts_summary row,
-             "task": tasks row | None, "recommendation": RECOMMENDATION_SELECT row | None,
-             "missed_call": bool}.
+             "recommendation": RECOMMENDATION_SELECT row | None, "missed_call": bool}.
     """
     kind, outcome = normalize_kind(kind, outcome)
     now = now or bizdate.now_central().replace(microsecond=0)
@@ -328,16 +262,10 @@ def log_interaction(conn, contact_id, actor, *, kind, outcome=None, occurred_at=
          provider, external_id, actor_id(actor))).fetchone()["id"]
     if is_touch(kind, outcome):
         apply_touch(conn, contact_id, at)
-    task = close_current_task(conn, contact_id, at, kind) if close_task else None
-    # Housekeeping, whatever close_task says (the admin's attach passes False): a maintenance task
-    # never outlives the follow-up that cleared it. `task` shows it only when the caller asked to close.
-    settled = settle_maintenance_tasks(conn, contact_id, at, kind)
-    if task is None and close_task and settled:
-        task = settled[0]
     irow = fetch_interaction_row(conn, iid)
     crow = recompute_contact(conn, contact_id)
     rec = make_recommendation(conn, crow, irow, created_at=now) if recommend and kind in TASK_KINDS else None
-    return {"interaction": irow, "contact": crow, "task": task, "recommendation": rec,
+    return {"interaction": irow, "contact": crow, "recommendation": rec,
             "missed_call": company_facts.is_miss(kind, outcome)}
 
 
@@ -361,6 +289,8 @@ def update_interaction(conn, row, changes: dict):
       * when the edit makes the row a touch, or moves a touch to another time, that touch meets
         the contact's promised_date / next step on or before its Central date (apply_touch), as
         a newly logged touch does. Review finding C1.
+    An edit never closes a task (#1011): a note turned into an email clears a maintenance contact's
+    due state, and their row stays for Done.
     """
     sets, params = [], []
     kind, outcome = row["kind"], row["outcome"]
@@ -385,9 +315,6 @@ def update_interaction(conn, row, changes: dict):
     moved = "occurred_at" in changes and changes["occurred_at"] != row["occurred_at"]
     if is_touch(kind, outcome) and (not was_touch or moved):
         apply_touch(conn, row["contact_id"], changes.get("occurred_at") or row["occurred_at"])
-    # An edit can make this row the follow-up that clears a due maintenance contact (a note turned
-    # into an email): its pinned task goes with it, as a newly logged one would.
-    settle_maintenance_tasks(conn, row["contact_id"], bizdate.now_central().replace(microsecond=0), kind)
     return fetch_interaction_row(conn, row["id"])
 
 

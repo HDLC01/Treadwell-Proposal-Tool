@@ -23,7 +23,8 @@
  *
  * Calling: every Call is a real tel: link whose click also opens the after-a-call sheet
  * (js/call.js, window.BDCall). The sheet saves the outcome and confirms the next step; this page
- * moves the row to Done and refreshes the counts when it hears back (onChange). The click also records
+ * refreshes the row when it hears back (onChange). The row stays open: only Done or Not this week take
+ * a row off (#1011, GLOSSARY.md "Done"). The click also records
  * a call intent for the Call recorder (#846, BD.recorder.called: POST /api/bd/contacts/{id}/call-intents),
  * and a line under the header warns "Recorder is off: this call won't be recorded" while the person's
  * recorder is off (GET /api/bd/me/recorder); neither ever stops the call.
@@ -34,11 +35,11 @@
  * "No connection yet", the row's last_connection_at; Next up shows the same line); opened (its toggle: a button, so click, Enter or Space, with
  * aria-expanded) it shows every person on the row with their title, phone, Call, last live talk,
  * tries and any promised call or next step. Calling someone opens the call sheet on THAT person (it
- * logs on them; logging with anyone there closes the row). "Not the right person" is per person (its
+ * logs on them; logging never closes the row, #1011). "Not the right person" is per person (its
  * contact_id goes to the row's task); Done, Not this week and Reopen act on the whole row (any task id
  * of a row does). The company line has no Call (Hanz, 2026-12-15: "the call icon would be for the
- * contacts only"): its right end holds Not this week, Done and More, one click each, on every open BD
- * row; Next up keeps its Call, beside its own Not this week and Done. Both stay in More too. Next up is
+ * contacts only"): its right end holds Not this week, Done and More, one click each, on every open
+ * row, maintenance included (#1011); Next up keeps its Call, beside its own Not this week and Done. Both stay in More too. Next up is
  * the first open row, drawn as a card, with the others there under it.
  * "N of 10 done", the dots and the bar count the live Friday batch's rows (section "ten"), every
  * one of them, maintenance rows included.
@@ -50,10 +51,9 @@
  * a list of its own (a company move made one before 2026-12-02; nothing makes one now, #859) is
  * outside the 10 (section "due"). Either way the "Due now: N maintenance account(s)" line counts the open maintenance rows,
  * companies (WeekView due_count). The first one is Next up; the rest sit in a "Due now" group at the
- * top, above "Rest of your 10", which then holds the BD rows only. It cannot be taken off by hand:
- * no "Not this week" and no "Done, nothing to log" (the server answers 409 for both), no Undo on a
- * done one; a logged call,
- * meeting, email or text for each person due there clears it and moves it to Done.
+ * top, above "Rest of your 10", which then holds the BD rows only. Like any row it comes off only with
+ * Done or Not this week (#1011: the 409 is gone), and its Done has Undo; a logged call, meeting, email
+ * or text clears the person's due state but leaves the row.
  *
  * Accounts have no star (#1010, 2026-12-15): the 10 is up to 3 "Due now" rows, then BD by score. A row
  * an older build put first for a company's own star (its first reason the old star words) is drawn as
@@ -351,14 +351,16 @@
     return out;
   }
 
-  /** The contacts whose details the page needs: Next up's first person (city, last live talk) and
-   *  everyone on a closed row (the done line's outcome, and the tray). */
+  /** The contacts whose details the page needs: Next up's first person (city, last live talk), and for
+   *  the tray everyone on a closed row and on an open row of the 10 or Due now (a logged call leaves
+   *  its row open since #1011, so its next step waits there too, after a reload as well). An open row
+   *  Give me 10 more added joins the tray once someone on it is called. */
   function wantedIds() {
     var p = parts();
     var ids = [];
     var add = function (id) { if (id != null && ids.indexOf(id) === -1) ids.push(id); };
     if (p.next && firstOf(p.next)) add(firstOf(p.next).id);
-    p.done.concat(p.off).forEach(function (r) { (r.people || []).forEach(function (x) { add(x.id); }); });
+    p.openFri.concat(p.maint, p.done, p.off).forEach(function (r) { (r.people || []).forEach(function (x) { add(x.id); }); });
     return ids;
   }
   /** GET /api/contacts/{id} and its timeline for each id (all in parallel). A failure leaves
@@ -463,51 +465,10 @@
     return null;
   }
 
-  var OUTCOME_WORD = { answered: "Talked", meeting_set: "Meeting set", voicemail: "Voicemail", no_answer: "No answer" };
-
-  /** The words for one logged interaction. A maintenance follow-up is also cleared by an email or
-   *  a text ("Emailed", "Texted"); a kind the page does not know says "Followed up". A note never
-   *  clears one, and is no follow-up for a business-development task either: null. */
-  function interactionWord(it, maint) {
-    var k = it.kind;
-    if (k === "call") return OUTCOME_WORD[it.outcome] || (maint ? "Followed up" : null);
-    if (k === "voicemail") return "Voicemail";
-    if (k === "meeting") return "Meeting";
-    if (k === "hosted") return "Hosted event";
-    if (!maint || k === "note") return null;
-    if (k === "email") return "Emailed";
-    if (k === "sms") return "Texted";
-    return "Followed up";
-  }
-
-  /** "Talked · Mon, Nov 2" for a done row: the newest call, voicemail, meeting or hosted event (or
-   *  "Not the right person"; for a maintenance follow-up also "Emailed" or "Texted") with anyone on
-   *  it since the week began, the person's name first when the row has more than one ("Sue Marlow:
-   *  Voicemail · Mon, Nov 30"); "Done" when nothing was logged. Null while a timeline is still on
-   *  its way. */
+  /** "Done by Avery Quill · Mon, Nov 30" for a done row: who pressed Done (WeekRow.done_by_name, #1011)
+   *  and when. A row a logged call closed before #1011 has no name: "Done · Mon, Nov 30". */
   function doneLine(r) {
-    var ws = S.week.week_start;
-    var people = r.people || [];
-    var best = null;
-    for (var j = 0; j < people.length; j++) {
-      var d = S.details[people[j].id];
-      if (!d) return null;
-      var items = d.timeline || [];
-      for (var i = 0; i < items.length; i++) {
-        var x = items[i], word = null, at = x.at;
-        if (BD.bizDateOf(x.at) < ws) break;
-        if (x.type === "event" && x.event && x.event.action === "unconfirmed") word = "Not the right person";
-        else if (x.type === "interaction" && x.interaction) {
-          word = interactionWord(x.interaction, isMaint(r));
-          at = x.interaction.occurred_at || x.at;
-        }
-        if (!word) continue;
-        if (!best || String(at) > String(best.at)) best = { word: word, at: at, who: people[j] };
-        break;
-      }
-    }
-    if (!best) return "Done" + (r.done_at ? " · " + BD.fmtDay(r.done_at, S.today) : "");
-    return (people.length > 1 ? best.who.name + ": " : "") + best.word + " · " + BD.fmtDay(best.at, S.today);
+    return BD.doneWords(r.done_by_name, r.done_at, S.today);
   }
 
   /** The company's misses (#828: voicemails and calls nobody answered, with anyone there, since the
@@ -546,14 +507,13 @@
   // ── the tray: next steps to confirm ──────────────────────────────────────────────────────
 
   /** Every decision left from this week's calls: a pending suggestion made this week and/or a
-   *  missed call this week with no follow-up yet, one item per person on a closed row, soonest step
-   *  first. */
+   *  missed call this week with no follow-up yet, one item per person whose details are in hand (see
+   *  wantedIds: open rows too, since a logged call leaves its row open, #1011), soonest step first. */
   function trayItems() {
     if (!S.canSend || !S.week) return [];
     var ws = S.week.week_start;
     var seen = {}, items = [];
     rowsOf(S.week).forEach(function (r) {
-      if (r.status === "open") return;
       (r.people || []).forEach(function (p) {
         var cid = p.id;
         if (seen[cid]) return;
@@ -579,11 +539,9 @@
     return items;
   }
 
-  /** The tray has its data: the details of everyone on a closed row have landed. */
+  /** The tray has its data: the details of everyone wantedIds names have landed. */
   function trayReady() {
-    return rowsOf(S.week).every(function (r) {
-      return r.status === "open" || (r.people || []).every(function (p) { return !!S.details[p.id]; });
-    });
+    return wantedIds().every(function (id) { return !!S.details[id]; });
   }
 
   function traySub(it) {
@@ -741,7 +699,7 @@
     var target = dueTarget();
     bannerEl.innerHTML = '<span class="wk-due-banner-ico">' + icon("bell", 20) + "</span>" +
       '<div class="wk-due-banner-text"><h2 class="wk-due-banner-title" id="wk-due-banner-h">' + esc(dueWords(n)) + "</h2>" +
-      '<p class="wk-due-banner-sub">They stay on the list until you log a call, meeting, email or text.</p></div>' +
+      "</div>" +
       (target ? '<button type="button" class="btn wk-due-banner-show" data-act="show-due" data-target="' + target +
         '" aria-describedby="wk-due-banner-h">Show</button>' : "");
     bannerEl.hidden = false;
@@ -778,20 +736,19 @@
   function companyName(r) { return (r && r.company && r.company.name) || ""; }
 
   /** The one-click Done on an open row and on Next up (Hanz, 2026-12-14: "a manual Done button ... quick
-   *  access on the weekly list"): an email or text leaves the row open, and this closes it with nothing
-   *  logged, as More's "Done, nothing to log" does (doDone; Undo through reopen). Never on a pinned
-   *  maintenance row: logging a call, meeting, email or text clears that one (the server says 409).
+   *  access on the weekly list"): the only way a row is finished (#1011: nothing logged closes one), as
+   *  More's "Done" is (doDone; Undo through reopen), on every open row, maintenance included.
    *  Where its word would not fit (a list under 720px, a phone) it is a check icon named for the
    *  company: a row's word shows from a 720px list up (bd.css .wk-row-word), Next up's off a phone. */
   function doneBtnHTML(r, onRow) {
     return '<button type="button" class="btn ' + (onRow ? "wk-row-btn" : "wk-next-done") + '" data-act="done" aria-label="' +
-      esc("Done, nothing to log for " + companyName(r)) + '" title="Mark this row done for this week. Nothing is logged.">' +
+      esc("Done for " + companyName(r)) + '" title="Mark this row done for this week. Nothing is logged.">' +
       icon("check", 18) + '<span class="' + (onRow ? "wk-row-word" : "hide-phone") + '">Done</span></button>';
   }
 
   /** The company line's Not this week (Hanz, 2026-12-15: "quick access buttons for the weekly list"): the
    *  row comes off this week, as More's does (doSnooze; Undo through reopen). Named for the company, its
-   *  word from a 720px list up, as Done's. Never on a pinned maintenance row (the server says 409). */
+   *  word from a 720px list up, as Done's. On every open row, maintenance included (#1011). */
   function offBtnHTML(r) {
     return '<button type="button" class="btn wk-row-btn" data-act="snooze" aria-label="' + esc("Not this week for " + companyName(r)) +
       '" title="Take this row off this week\'s list. It does not count as done.">' + icon("clock", 18) +
@@ -827,13 +784,10 @@
       (flag ? '<span class="wk-p-flag">' + flag + "</span>" : "") + "</div>" + acts + del + "</div>";
   }
 
-  /** An opened row: everyone on it (a "Due now" row says what clears it). Not this week and Done are on
-   *  the company line, so the opened row does not repeat them. */
+  /** An opened row: everyone on it. Not this week and Done are on the company line, so the opened row
+   *  does not repeat them. */
   function bodyHTML(r) {
     var foot = "";
-    if (isMaint(r) && isOpen(r)) {
-      foot = '<p class="wk-co-note">Stays on your list until you log a call, meeting, email or text with each person due here.</p>';
-    }
     // A phone has no "..." button on a row: the account's delete (#904) sits in the opened row instead.
     if (S.canAct && mayDeleteCompany(r)) {
       foot += '<div class="wk-co-foot show-phone"><button type="button" class="btn btn-sm btn-danger" data-act="delete-company">' +
@@ -864,10 +818,10 @@
     // Admin acts AND picks: the manager's "Priority N" caption goes under the pill.
     if (!o.preview && S.canAct && S.canPick && r.score != null && !maint) pill += '<span class="wk-score">' + esc("Priority " + r.score) + "</span>";
     var acts;
-    // The line's buttons (bd.css .wk-row-acts): Not this week and Done on an open BD row, then More. A
-    // phone hides More (the row's Not this week and Done are on the line; a person's own choices are in
-    // their More inside the opened row, the account's delete under them).
-    var quick = !o.preview && S.canAct && !maint && isOpen(r);
+    // The line's buttons (bd.css .wk-row-acts): Not this week and Done on every open row, maintenance
+    // included (#1011), then More. A phone hides More (the row's Not this week and Done are on the line;
+    // a person's own choices are in their More inside the opened row, the account's delete under them).
+    var quick = !o.preview && S.canAct && isOpen(r);
     if (o.preview) {
       acts = '<span class="wk-row-meta">' + esc(phoneOf(c)) + "</span>";
     } else if (S.canAct) {
@@ -912,14 +866,13 @@
         (href
           ? '<a class="btn btn-primary wk-call" href="' + esc(href) + '" data-act="call">' + icon("phone", 18) + esc("Call " + phoneOf(c)) + "</a>"
           : '<button type="button" class="btn" disabled>No phone number</button>') +
-        // A pinned maintenance follow-up cannot be taken off by hand: no "Not this week". The buttons after
-        // Call are one group (bd.css .wk-next-acts-end): on a phone where Call's whole number and they do
-        // not fit one line, they move together under Call instead of squeezing it.
+        // Not this week and Done, maintenance included (#1011). The buttons after Call are one group
+        // (bd.css .wk-next-acts-end): on a phone where Call's whole number and they do not fit one line,
+        // they move together under Call instead of squeezing it.
         '<span class="wk-next-acts-end">' +
-        (maint ? "" : '<button type="button" class="btn hide-phone" data-act="snooze">' + icon("clock", 18) + "Not this week</button>" +
-          doneBtnHTML(r, false)) +
+        '<button type="button" class="btn hide-phone" data-act="snooze">' + icon("clock", 18) + "Not this week</button>" +
+        doneBtnHTML(r, false) +
         moreBtnHTML("More for " + c.name, "wk-next-more") + "</span></div>" +
-        (maint ? '<p class="wk-next-stays">Stays on your list until you log a call, meeting, email or text.</p>' : "") +
         (S.canPick && r.score != null && !maint ? '<p class="wk-score wk-next-score">' + esc("Priority " + r.score) + "</p>" : "");
     } else {
       acts = '<p class="wk-next-phone">' + esc([phoneOf(c), S.canPick && r.score != null && !maint ? "Priority " + r.score : ""].filter(Boolean).join(" · ")) + "</p>";
@@ -1053,13 +1006,13 @@
 
   function doneRowHTML(r) {
     var line = doneLine(r);
-    // No Undo on a done maintenance follow-up: reopening it would leave a pin nobody can clear.
-    var undo = S.canAct && !isMaint(r) && BD.bizDateOf(r.done_at) === S.today
+    // Undo on the day it was marked Done, maintenance included (#1011).
+    var undo = S.canAct && BD.bizDateOf(r.done_at) === S.today
       ? '<button type="button" class="btn-link wk-undo" data-act="reopen" aria-label="' + esc("Undo for " + companyName(r)) + '">Undo</button>' : "";
     return '<li class="list-row wk-row wk-done-row is-done" data-task="' + esc(r.id) + '" data-status="done">' +
       BD.avatarHTML(companyName(r), "", "done") +
       coWhoHTML(r) +
-      '<span class="wk-outcome">' + (line == null ? '<span class="skeleton wk-skel-short"></span>' : esc(line)) + "</span>" + undo + "</li>";
+      '<span class="wk-outcome">' + esc(line) + "</span>" + undo + "</li>";
   }
 
   function offRowHTML(r) {
@@ -1279,6 +1232,7 @@
     if (!r || !x) return;
     if (x.status) r.status = x.status;
     if ("done_at" in x) r.done_at = x.done_at;
+    if ("done_by_name" in x) r.done_by_name = x.done_by_name;
     if ("snoozed_until" in x) r.snoozed_until = x.snoozed_until;
     // "Due now" follows the change at once (the next refresh brings the server's own number).
     if (S.week && typeof S.week.due_count === "number" && isMaint(r)) {
@@ -1487,9 +1441,7 @@
     BD.store.del(CALL_KEY, { session: true });
     var res = ev && ev.result;
     if (!res) return;                                 // closed with nothing sent: nothing changed
-    // A logged call closes a business-development row whole; on a "Due now" row with someone else
-    // still due it closes only that person's follow-up, so the refresh says what the row is now.
-    if (res.task && S.byId[res.task.id] === r && (!isMaint(r) || (r.task_ids || []).length < 2)) applyRow(r, res.task);
+    // A logged call leaves the row open (#1011): the refresh brings its people's new facts.
     refreshAll([c.id]).then(function () {
       // The redraw replaced the focused element: put focus back on the row, not on <body>.
       var a = document.activeElement;
@@ -1659,22 +1611,21 @@
     });
   }
 
-  /** The More menu. A row's (or Next up's): Not this week and Done, nothing to log for the whole
-   *  row, and the person to call first's own choices (named when the row has more than one person).
-   *  A person's, inside an opened row: their own choices only. */
+  /** The More menu. A row's (or Next up's): Not this week and Done for the whole row, maintenance
+   *  included (#1011), and the person to call first's own choices (named when the row has more than one
+   *  person). A person's, inside an opened row: their own choices only. */
   function menuItems(r, where, p) {
     var items = [];
-    var maint = isMaint(r);     // a pinned follow-up cannot be taken off by hand (the server says 409)
     var who = where === "person" ? p : firstOf(r);
     var named = where !== "person" && (r.people || []).length > 1 ? BD.firstName(who) : "";
-    if (where !== "person" && !maint && (where === "row" || isPhone())) items.push({ act: "snooze", label: "Not this week", icon: "clock" });
+    if (where !== "person" && (where === "row" || isPhone())) items.push({ act: "snooze", label: "Not this week", icon: "clock" });
     if (who) {
       items.push({ act: "log-meeting", label: named ? "Log a meeting with " + named : "Log a meeting", icon: "users" });
       // An email or text, either way (#867): one the person sent us moves the row's Last connection.
       items.push({ act: "log-message", label: named ? "Log an email or text with " + named : "Log an email or text", icon: "mail" });
       if (!who.not_right_person) items.push({ act: "nrp", label: named ? named + " is not the right person" : "Not the right person", icon: "user-x" });
     }
-    if (where !== "person" && !maint) items.push({ act: "done", label: "Done, nothing to log", icon: "check" });
+    if (where !== "person") items.push({ act: "done", label: "Done", icon: "check" });
     if (who && contactHref(who)) {
       items.push({ act: "open", label: named ? "Open " + named + "'s contact" : "Open contact", icon: "arrow-right", href: contactHref(who) });
     }

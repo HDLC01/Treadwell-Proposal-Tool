@@ -80,6 +80,17 @@ def test_fmt_day_shows_the_year_only_across_a_year_boundary():
         ["Mon, Nov 9", "Mon, Jan 11, 2027", "Mon, Nov 9"]
 
 
+def test_done_words_name_who_pressed_done_else_just_done_with_its_day():
+    """#1011: a done row reads "Done by <name> · <day>"; a row closed before anyone was recorded (a
+    logged call closed it, or the login is gone) reads "Done · <day>"; no date, no day."""
+    assert call(("doneWords", ["Avery Quill", "2026-11-04T15:00:00Z", TODAY]),
+                ("doneWords", [None, "2026-11-02T15:00:00Z", TODAY]),
+                ("doneWords", ["", "2026-11-02T15:00:00Z", TODAY]),
+                ("doneWords", ["Sam Seller", None, TODAY]),
+                ("doneWords", [None, None, TODAY])) == \
+        ["Done by Avery Quill \u00b7 Wed, Nov 4", "Done \u00b7 Mon, Nov 2", "Done \u00b7 Mon, Nov 2", "Done by Sam Seller", "Done"]
+
+
 def test_fmt_month_day_is_the_date_as_written_with_the_year_only_in_another_year():
     """#810: one month-day formatter for Contacts' "Monthly until Dec 31" pill and the contact page's
     follow-up lines (they had a copy each). A date as written: no clock, no time zone."""
