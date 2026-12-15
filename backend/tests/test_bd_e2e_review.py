@@ -201,6 +201,30 @@ def test_a_card_shows_its_company_and_says_when_the_company_is_already_in_bd(pag
     expect(sam.locator(".rv-company, .rv-company-note")).to_have_count(0)  # free mail never guesses
 
 
+# ── the intake's Company box (#1030) ──────────────────────────────────────────────────────────────
+IVY, PM = "ivy.lane@riverbend.example.com", "pm@riverbend.example.com"
+BOX_ROWS = ROWS + [
+    line(IVY, "2026-10-28T15:00:00+00:00", "p-10", "Mill Floor", name="Ivy Lane", company="Riverbend Holdings",
+         is_contact=True),
+    line(PM, "2026-10-28T15:00:00+00:00", "p-10", "Mill Floor", company="Riverbend Holdings"),
+    line(ELI, "2026-10-28T15:00:00+00:00", "p-10", "Mill Floor", company="Riverbend Holdings"),
+]
+
+
+def test_a_card_shows_the_projects_company_box_and_the_edit_says_where_it_came_from(page_as, expect):
+    """The project's Company box is the company of its own contact and of a colleague at the same
+    domain; a recipient at another domain keeps the email's guess."""
+    _, pg = page_as(rows=BOX_ROWS)
+    expect(card_of(pg, IVY).locator(".rv-company")).to_have_text("Riverbend Holdings")
+    expect(card_of(pg, PM).locator(".rv-company")).to_have_text("Riverbend Holdings")
+    expect(card_of(pg, ELI).locator(".rv-company")).to_have_text("Brightwater")
+    ivy = card_of(pg, IVY)
+    ivy.locator("button[data-act=edit]").click()
+    form = ivy.locator("form.rv-edit")
+    expect(form.get_by_label("Company")).to_have_value("Riverbend Holdings")
+    expect(form.locator(".field-hint")).to_have_text("From the project's Company box.")
+
+
 def test_the_pipeline_filter_shows_the_people_with_a_proposal_on_it(page_as, expect):
     p, pg = page_as()
     pg.click('#rv-pipes [data-pipe="gc"]')

@@ -5089,6 +5089,9 @@ _AUTOFILL_SYSTEM_PROMPT = (
     '  "schedule_notes":  "<one short sentence>",               // "Assumes all areas available at one time, approx. N weeks to complete full scope"\n'
     '  "exclusions":      "<comma-separated list of standard exclusions>", // multi-layer demo, FF&E moving, etc.\n'
     "\n"
+    '  // ─── Intake: the contact\'s company (the Company box) ───\n'
+    '  "contact_company": "<company name as the notes spell it>", // ONLY if named outright, else OMIT\n'
+    "\n"
     '  // ─── Reasoning trail (auditability) ─────────────────\n'
     '  "reasoning": {"<key>": "<short why-this-value>", ...}\n'
     "}\n"
@@ -5132,6 +5135,11 @@ _AUTOFILL_SYSTEM_PROMPT = (
     "Weekend or night work, Credit for Unused mobilizations'.\n"
     "- schedule_notes: estimate duration from SF — ≤5k SF: 1 week, ≤15k: "
     "2 weeks, ≤30k: 3 weeks, >30k: 4+ weeks.\n"
+    "- contact_company: ONLY when the notes name the company the contact\n"
+    "  works for outright (a signature line, 'Pat Owner, Acme Builders',\n"
+    "  'from Acme Builders'), copied as the notes spell it. Never guess it:\n"
+    "  not from an email address or its domain, not from the project's\n"
+    "  name, a city or a product. If the notes do not name it, OMIT the key.\n"
     "- reasoning: one short phrase per filled key citing the source in notes."
 )
 
@@ -5372,6 +5380,30 @@ def _without_hard_bid_flags(data: Any) -> Any:
     return out
 
 
+def _words(text: Any) -> str:
+    """Text as its lower-case words between single spaces, padded, so one name can be looked for in
+    another text word for word: "Acme" is not in "acmebuilders.example.com"."""
+    return " " + " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower())) + " "
+
+
+def _company_named_in(data: Any, notes: Any) -> Any:
+    """The AI's answer with its `contact_company` (the intake's Company box, #1030) kept only when the
+    notes name that company outright, word for word (case, spacing and punctuation aside). The prompt
+    asks for exactly that; this is for a model that guesses anyway (from an email domain, the project's
+    name), so a guess never reaches the page and the box stays blank (decided 9). A company dropped
+    takes its reasoning line with it."""
+    if not isinstance(data, dict) or "contact_company" not in data:
+        return data
+    out = dict(data)
+    raw = out.pop("contact_company")
+    company = " ".join(raw.split()) if isinstance(raw, str) else ""
+    if company and _words(company).strip() and _words(company) in _words(notes):
+        out["contact_company"] = company
+    elif isinstance(out.get("reasoning"), dict):
+        out["reasoning"] = {k: v for k, v in out["reasoning"].items() if k != "contact_company"}
+    return out
+
+
 @app.post("/api/autofill")
 def api_autofill(payload: AutofillIn, request: Request) -> Any:
     """Infer Yes/No flags + system selections from lead notes via the
@@ -5406,7 +5438,7 @@ def api_autofill(payload: AutofillIn, request: Request) -> Any:
     )
 
     try:
-        data = _without_hard_bid_flags(_autofill_via_cli(user_input))
+        data = _company_named_in(_without_hard_bid_flags(_autofill_via_cli(user_input)), payload.notes)
         return {"ok": True, "cell_values": data, "via": "cli"}
     except FileNotFoundError:
         _autofill_rate_refund(bucket)   # error → don't consume the project's budget

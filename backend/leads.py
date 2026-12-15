@@ -679,6 +679,7 @@ def build_base_blob(msg: Dict[str, Any], email_text: str, draft_id: str) -> Dict
     state = _parse_state(location, proj.get("region"))
     contact_name, contact_email = _parse_from(msg.get("fromEmail"))
     bid_date = _biz_date(msg.get("bidDeadlineAt"))
+    company = msg.get("company") if isinstance(msg.get("company"), dict) else {}
 
     return {
         "project_name": _txt(proj.get("name")) or subject,
@@ -689,6 +690,9 @@ def build_base_blob(msg: Dict[str, Any], email_text: str, draft_id: str) -> Dict
         "city_state": _city_state(city, state),
         "architect": "",
         "contact_name": contact_name,
+        # The intake's Company box (#1030, decided 9): the bid platform sends the company's name, so
+        # it comes filled. Not one of the keys the AI may write (_ALLOWED_INTAKE_KEYS).
+        "contact_company": " ".join(_txt(company.get("name")).split()),
         "contact_email": contact_email,
         "contact_phone": "",
         "contact_notes": "",

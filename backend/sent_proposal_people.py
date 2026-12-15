@@ -8,7 +8,8 @@ two reads (the board's pipeline snapshot, and drafts.sent_proposal_fields).
 ONE ROW PER (PROPOSAL, PERSON), in the portal's order, each recipient in the portal's order (the
 primary first):
 
-    project_id, project_name, scope_name, pipeline, bid, sent_at, outcome, email, name, phone
+    project_id, project_name, scope_name, pipeline, bid, sent_at, outcome, email, name, phone, company,
+    is_contact
 
   * THE PIPELINE IS READ ONCE, from the board's own snapshot (main._pipeline_read: one portal call
     for the whole board, its cache on a blip). Never a portal call per proposal.
@@ -32,6 +33,10 @@ primary first):
     for the draft contact's email, else the portal's `customer_name` for the portal's
     `customer_email`, else none. Never guessed off the address.
   * THE BID is the approved total when there is one, else the draft's Bid (the card's figure).
+  * THE COMPANY BOX (#1030): `company` is the project's Company box (the intake's `contact_company`),
+    trimmed, None when blank, on EVERY row of the proposal; `is_contact` is True on the draft's own
+    contact's row. Who the box describes (that contact, and anyone at the same non-free email domain)
+    is BD's to decide (bd/potential_contacts.py), not this module's.
 
 Freshness (bd/sent_proposals' words): "live", "stale" (the portal is down and the board's cache
 answered) or "offline" (no cache, or the drafts could not be read: then no rows at all). It never
@@ -220,6 +225,7 @@ def provide(read_pipeline: PipelineRead, read_fields: FieldsRead,
         bid = approved if approved is not None else draft.get("total")
         contact = _email_key(draft.get("contact_email"))
         customer = _email_key(row.get("customer_email"))
+        box = _clean(draft.get("contact_company"))
         for email in _recipients(row):
             k = _email_key(email)
             person = None
@@ -240,5 +246,7 @@ def provide(read_pipeline: PipelineRead, read_fields: FieldsRead,
                 "email": email,
                 "name": person,
                 "phone": phone,
+                "company": box,
+                "is_contact": bool(contact) and k == contact,
             })
     return {"rows": out, "freshness": freshness}

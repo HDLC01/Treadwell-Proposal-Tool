@@ -714,7 +714,13 @@ string.
   their snapshot, only their email or the typed phone, since a snapshot keeps no phone.
 - `company` and `company_source` (#1025): the first that applies. `typed`: the company typed on the card
   (#1026), whatever the email says, free mail too, shown as typed (`company_note` still looks it up).
-  `intake` (the project's Company box, #1030) comes with its own ticket. `bd`: the BD account
+  `intake` (#1030): the project's Company box (the intake's optional Company, `contact_company`, which
+  the Lead Inbox fills from the bid platform's company and the AI autofill only when the notes name the
+  company outright), for the draft's own contact (free mail too) and any other recipient of that proposal
+  at the same email domain as the contact when it is no free mail domain; nobody else, and never a
+  recipient at another domain. Of a person's proposals, the newest whose box describes them. Shown as
+  typed on the intake; `company_note` looks it up as it does a typed company. A blank box is no box.
+  `bd`: the BD account
   whose people use the person's email domain (any category, archived or not, a merged-away account
   leading to the one it was merged into; two accounts on one domain, the one with more people there,
   then the older); also `bd` when the name made from the email domain is a BD account's name (as
@@ -2581,6 +2587,11 @@ Sets the suggestion aside. The contact's step stays as it was.
 The people the tool sent a proposal to who are not in BD yet (spec #1022). Only the proposal tool can
 read its drafts and the portal's sent proposals, so it hands BD a provider at startup
 (`backend/bd/sent_proposals.py`) and BD calls it inside the request: no HTTP hop, no service token.
+The provider answers one row per (proposal, person): project id, name and scope, pipeline, Bid, sent
+date, outcome, the person's email, name and phone, the project's Company box (`company`, on every row of
+the proposal, `null` when blank) and whether the row is the draft's own contact (`is_contact`). BD
+decides who the Company box describes (see `company_source` `intake`); none of it is stored for an
+untouched person.
 
 #### `GET /api/bd/review/candidates` (any BD role)
 
