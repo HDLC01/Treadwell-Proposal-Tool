@@ -686,8 +686,22 @@ string.
 - `state`: `to_review` | `added` | `not_a_bd_contact`. Until Add to BD and Not a BD contact are built
   (#1027, #1028) every person is `to_review`, and `added_by` (a UserRef), `decided_at` and `contact`
   (the BD contact Add made, `{ "id", "name" }`) are `null`.
-- `company`, `company_source` (`typed` | `intake` | `bd` | `email` | `none`) and `company_note` (the
-  "<Company> is already in BD" line) come with #1025; until then they are `null`, `"none"` and `null`.
+- `company` and `company_source` (#1025): the first that applies. `typed` (typed on the card, #1026)
+  and `intake` (the project's Company box, #1030) come with their own tickets. `bd`: the BD account
+  whose people use the person's email domain (any category, archived or not, a merged-away account
+  leading to the one it was merged into; two accounts on one domain, the one with more people there,
+  then the older); also `bd` when the name made from the email domain is a BD account's name (as
+  `company_note` reads it), and then `company` is that account's name as BD spells it ("Switch Grass
+  Co.", not "Switchgrass"), so adding the person by that name joins the account and never makes a second
+  one. `email`: a name made from the email domain, best effort ("Acme Builders" from acmebuilders.com),
+  that is no BD account's. `none`: `null`, for the person to type. A free mail domain (gmail.com,
+  yahoo.com, outlook.com, hotmail.com, live.com, icloud.com, aol.com, msn.com, comcast.net, att.net,
+  sbcglobal.net, the other big providers and the Kansas and Missouri internet providers, any address
+  under one of them such as mo.rr.com, and the big providers abroad such as gmail.co.uk) never guesses,
+  and a project's name is never the company, not even a Direct job's.
+- `company_note`: `"<Account> is already in BD"` when the company, cleaned the way Likely duplicate
+  accounts cleans names, is a BD account's name, a merged-away account's (naming the account it was
+  merged into) or a name a merge renamed away from; else `null`. It names the account as BD has it now.
 
 ### Analytics
 
@@ -2531,7 +2545,7 @@ with `fields`. Response: `{ "ok": true, "items": [PotentialContact], "total": N,
 {
   "ok": true,
   "items": [
-    { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": null, "company_source": "none", "company_note": null, "phone": "816-555-0181", "state": "to_review", "added_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "direct", "bid": 18450.0, "sent_at": "2026-10-09T14:05:00-05:00", "outcome": "Waiting" }] }
+    { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": "Brightwater", "company_source": "email", "company_note": null, "phone": "816-555-0181", "state": "to_review", "added_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "direct", "bid": 18450.0, "sent_at": "2026-10-09T14:05:00-05:00", "outcome": "Waiting" }] }
   ],
   "total": 1,
   "freshness": "live",
@@ -2552,6 +2566,9 @@ Who is listed (`backend/bd/potential_contacts.py`):
   (wetreadwell.com) and the tool's sign-in domain; the local parts noreply, no-reply, donotreply,
   do-not-reply, mailer-daemon, notifications, notification (a `+tag` ignored); and the email of any BD
   login. A shared mailbox at a real company (estimating@, bids@) is kept.
+
+Each person's company and its "already in BD" note are `backend/bd/potential_company.py`'s (#1025; see
+PotentialContact). They are read, never stored: nothing about an untouched person is written to BD.
 
 `freshness` is the provider's word: `live`; `stale` (the portal could not be reached and the board's last
 list answered; the page says the list may be out of date); `offline` (nothing could be read: no items,

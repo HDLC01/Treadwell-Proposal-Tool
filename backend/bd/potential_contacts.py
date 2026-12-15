@@ -24,8 +24,9 @@ startup): one row per (proposal, person). This module turns them into ONE CARD P
     then every match is a match, so nobody is ever added twice; `in_bd` hands back the matching
     contacts for that.)
   * THE CARD: name and phone from the newest line that has one; the proposals newest first; people
-    newest proposal first. Every person is `to_review` here; the decisions (Added, Not a BD contact)
-    and the company come with their own tickets (#1025 to #1028).
+    newest proposal first. The company, its source and the "<Company> is already in BD" note are
+    bd/potential_company.py's (#1025). Every person is `to_review` here; the decisions (Added, Not a
+    BD contact) come with their own tickets (#1026 to #1028).
 
 THE PROPOSAL SIDE IS READ WITH NO BD CONNECTION HELD: the provider may wait on the portal, and BD's pool
 is small, so `listing` asks it first and only then checks out a connection for the BD side.
@@ -40,7 +41,7 @@ import logging
 import re
 from typing import Any, Iterable
 
-from . import auth, bizdate, db, sent_proposals
+from . import auth, bizdate, db, normalize, potential_company, sent_proposals
 from .phone import to_e164
 
 log = logging.getLogger("bd.potential_contacts")
@@ -162,6 +163,9 @@ def listing(since: _dt.date | None = None, state: str = ALL) -> dict:
         by_key = _people(answer["rows"], cut, _own_domains(), _logins(conn))
         phones = {k: {p for p in (to_e164(r.get("phone")) for _s, r in lines) if p} for k, lines in by_key.items()}
         matches = in_bd(conn, by_key, set().union(*phones.values()) if phones else ())
+        # nobody to list: BD's accounts are not read
+        accounts = (potential_company.Accounts.load(conn, {normalize.email_domain(k) for k in by_key})
+                    if by_key else None)
     known_emails = {m["email_lower"] for m in matches if m["email_lower"]}
     known_phones = {m["phone_e164"] for m in matches if m["phone_e164"]}
     items = []
@@ -169,9 +173,11 @@ def listing(since: _dt.date | None = None, state: str = ALL) -> dict:
         if key in known_emails or phones[key] & known_phones:
             continue
         rows = [r for _s, r in lines]
-        # company*, added_by, decided_at and contact are left unset: serialize.potential_contact holds
-        # their empty values (one place) until #1025 to #1028 fill them.
+        company, source, account = potential_company.card_company(key, accounts)
+        # added_by, decided_at and contact are left unset: serialize.potential_contact holds their empty
+        # values (one place) until #1026 to #1028 fill them.
         items.append({"email": key, "name": _first(rows, "name"), "phone": _first(rows, "phone"),
+                      "company": company, "company_source": source, "company_note": potential_company.note(account),
                       "state": TO_REVIEW, "proposals": [_proposal(r, s) for s, r in lines]})
     items.sort(key=lambda p: p["email"])
     items.sort(key=lambda p: p["proposals"][0]["sent_at"], reverse=True)

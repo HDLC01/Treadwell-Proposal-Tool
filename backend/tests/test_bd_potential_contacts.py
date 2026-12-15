@@ -7,7 +7,8 @@ side faked at the provider BD holds (bd/sent_proposals.py).
 main.py hands BD the sent-proposal people provider at startup; here the test hands it a fake through the
 same hook (sent_proposals.set_provider), so what BD does with the rows is all that is tested: grouping by
 person, the 90-day cut (BD makes it too, whatever the provider sends), the skip list, matching on email
-then phone, and the freshness word. tests/test_sent_proposal_people.py tests the real provider.
+then phone, the card's company and its "already in BD" note (#1025), and the freshness word.
+tests/test_sent_proposal_people.py tests the real provider.
 
 The fixture seed (bd/ops/fixture_seed.py), Wed 2026-11-04, so the window opens on Thu 2026-08-06, Central.
     21 Dana Whitlow, dana.whitlow@prairieridge.example.com, 913-555-0101 (BD)
@@ -15,6 +16,10 @@ The fixture seed (bd/ops/fixture_seed.py), Wed 2026-11-04, so the window opens o
     30 Hal Brecken, hal@kawvalley.example.com, 785-555-0110 (Maintenance)
     32 Wes Calder, wes@osageplains.example.com, 913-555-0112 (archived here)
     BD logins: avery.quill@ (salesperson) ... gale.ward@ (salesperson, sign-in turned off)
+    Accounts: 10 Prairie Ridge Builders LLC, 11 Prairie Ridge Builders, Inc. (one person each on
+    prairieridge.example.com), 14 Cedar Creek Concrete and 15 Cedar Crest Concrete (one person each on
+    cedarcreek.example.com), 16 Bluestem Logistics (three on bluestem.example.com), 17 Kaw Valley Cold
+    Storage (Maintenance), 18 Osage Plains Brewing (its one person archived here)
 Everything is made up: example.com addresses, 555-01xx phones.
 """
 from __future__ import annotations
@@ -24,7 +29,7 @@ import logging
 
 import pytest
 
-from bd import db, sent_proposals
+from bd import db, normalize, sent_proposals
 
 URL = "/api/bd/review/candidates"
 TODAY = dt.date(2026, 11, 4)
@@ -97,7 +102,7 @@ def test_two_proposals_to_one_email_make_one_card_with_two_lines_newest_first(bd
     [mia] = body["items"]
     assert mia == {
         "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "phone": "816-555-0182",
-        "company": None, "company_source": "none", "company_note": None,
+        "company": "Switchgrass", "company_source": "email", "company_note": None,
         "state": "to_review", "added_by": None, "decided_at": None, "contact": None,
         "proposals": [
             {"project_id": "p-new", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct",
@@ -259,6 +264,194 @@ def test_the_tools_sign_in_domain_is_left_out_too(bd_seeded, bd_as_user, provide
     assert people(listed(bd_as_user)) == ["ann@a.example.com", "pat@crew.treadwell-staff.example.com"]
 
 
+# ── the company (#1025): a BD account by the email's domain, else a name from it, else blank ─────
+def card(body, email):
+    [p] = [i for i in body["items"] if i["email"] == email]
+    return p["company"], p["company_source"], p["company_note"]
+
+
+def merge(bd_as_user, loser, into, name_from):
+    r = bd_as_user("admin").post("/api/bd/contacts/accounts/%d/merge" % loser, json={"into": into, "name_from": name_from})
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("email, company", [
+    ("jo.park@bluestem.example.com", "Bluestem Logistics"),          # three people there: the domain's account
+    ("Kit.Ross@BlueStem.example.com", "Bluestem Logistics"),         # case ignored
+    ("rae@kawvalley.example.com", "Kaw Valley Cold Storage"),       # a Maintenance account is a BD account too
+    ("tom@osageplains.example.com", "Osage Plains Brewing"),        # its one person is archived: still its people
+    ("bea@cedarcreek.example.com", "Cedar Creek Concrete"),         # two accounts, one person each: the older
+])
+def test_a_bd_account_whose_people_share_the_email_domain_is_the_company(bd_seeded, bd_db, bd_as_user, provide,
+                                                                          email, company):
+    bd_db.execute("update contacts set archived_at = bd_now() where id = 32")
+    provide([row(email)])
+    assert card(listed(bd_as_user), email.lower()) == (company, "bd", company + " is already in BD")
+
+
+def test_the_account_with_more_people_on_the_domain_wins(bd_seeded, bd_db, bd_as_user, provide):
+    bd_db.execute("insert into contacts (company_id, name, email) values (15, 'Ida Moss', 'ida@cedarcreek.example.com')")
+    provide([row("bea@cedarcreek.example.com")])
+    assert card(listed(bd_as_user), "bea@cedarcreek.example.com")[:2] == ("Cedar Crest Concrete", "bd")
+
+
+def test_people_at_a_merged_away_account_lead_to_the_account_it_was_merged_into(bd_seeded, bd_db, bd_as_user,
+                                                                               provide):
+    co = bd_db.execute("insert into companies (name, normalized_name, merged_into, merged_at, merged_by)"
+                       " values ('Old Prairie Ridge', 'old prairie ridge', 10, bd_now(), 5) returning id").fetchone()["id"]
+    bd_db.execute("insert into contacts (company_id, name, email) values (%s, 'Kit Moss', 'kit@oldpr.example.com')", (co,))
+    provide([row("jo@oldpr.example.com")])
+    assert card(listed(bd_as_user), "jo@oldpr.example.com") == (
+        "Prairie Ridge Builders LLC", "bd", "Prairie Ridge Builders LLC is already in BD")
+
+
+@pytest.mark.parametrize("email, company", [
+    ("mia@switchgrass.example.com", "Switchgrass"),
+    ("pat@acmebuilders.com", "Acme Builders"),
+    ("pat@mail.acmebuilders.com", "Acme Builders"),
+    ("pat@kc-concrete-contractors.com", "KC Concrete Contractors"),
+    ("pat@a1concrete.net", "A1 Concrete"),
+    ("pat@harborfloors.co.uk", "Harbor Floors"),
+    ("pat@olatheschools.org", "Olathe Schools"),
+    ("pat@concrete.com", "Concrete"),
+    ("pat@kcbuilders.com", "KC Builders"),                      # initials in front of a tail word
+    ("pat@olathe.k12.ks.us", "Olathe"),                         # a K-12 district: the district's name
+    # a tail word inside a real word is not split off
+    ("pat@velocityconstruction.com", "Velocity Construction"),
+    ("pat@simplicitydesign.com", "Simplicity Design"),
+    ("pat@electricity.com", "Electricity"),
+    ("pat@occidental.com", "Occidental"),
+    ("pat@redesign.com", "Redesign"),
+    ("pat@mainc.com", "Mainc"),
+])
+def test_with_no_bd_people_on_the_domain_the_company_is_a_name_made_from_it(bd_seeded, bd_as_user, provide,
+                                                                             email, company):
+    provide([row(email)])
+    assert card(listed(bd_as_user), email) == (company, "email", None)
+
+
+@pytest.mark.parametrize("email", ["ann@a.example.com", "ann@example.com", "ann@example.org"])
+def test_a_domain_that_makes_no_name_leaves_the_company_blank(bd_seeded, bd_as_user, provide, email):
+    provide([row(email)])
+    assert card(listed(bd_as_user), email) == (None, "none", None)
+
+
+FREE_MAIL = ["gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "live.com", "icloud.com", "aol.com", "msn.com",
+             "comcast.net", "att.net", "sbcglobal.net"]           # spec decision 7
+
+
+@pytest.mark.parametrize("domain", FREE_MAIL)
+def test_free_mail_never_guesses_and_a_direct_jobs_project_name_is_never_the_company(bd_seeded, bd_db, bd_as_user,
+                                                                                    provide, domain):
+    # a BD person on the same free domain, and a Direct project named like a BD account: neither is used
+    bd_db.execute("insert into contacts (company_id, name, email) values (14, 'Priya Home', %s)", ("priya.n@" + domain,))
+    email = "sam.owner@" + domain
+    provide([row(email.upper(), pipeline="direct", project_name="Cedar Creek Concrete", name="Sam Owner"),
+             row(email, "2026-09-01T15:00:00+00:00", project_id="p-2", pipeline="direct",
+                 project_name="Smith Residence Garage")])
+    assert card(listed(bd_as_user), email) == (None, "none", None)
+
+
+# Free mail beyond decision 7's list: KS/MO internet providers' addresses (a homeowner's on a Direct job)
+# and the big providers in other countries. One BD person on such a domain must not make it a company.
+OTHER_FREE_MAIL = ["centurytel.net", "sunflower.com", "mo.rr.com", "twc.com", "prodigy.net", "tds.net",
+                   "gmail.co.uk", "yahoo.co.uk", "hotmail.co.uk", "outlook.de", "live.ca", "aol.co.uk"]
+
+
+@pytest.mark.parametrize("domain", OTHER_FREE_MAIL)
+def test_an_internet_providers_mail_and_free_mail_abroad_never_guess_either(bd_seeded, bd_db, bd_as_user, provide,
+                                                                          domain):
+    bd_db.execute("insert into contacts (company_id, name, email) values (14, 'Priya Home', %s)", ("priya.n@" + domain,))
+    provide([row("sam.owner@" + domain)])
+    assert card(listed(bd_as_user), "sam.owner@" + domain) == (None, "none", None)
+
+
+def test_a_bd_email_stored_with_a_trailing_tab_still_counts_on_its_domain(bd_seeded, bd_db, bd_as_user, provide):
+    bd_db.execute("insert into contacts (company_id, name, email) values (16, 'Ida Moss', %s)",
+                  ("ida@bluestemfreight.example.com\t",))
+    provide([row("jo@bluestemfreight.example.com")])
+    assert card(listed(bd_as_user), "jo@bluestemfreight.example.com")[:2] == ("Bluestem Logistics", "bd")
+
+
+def joins(bd_db, bd_as_user, company):
+    """The BD account Add contact puts a person at, given the card's company by name (as #1027's Add to BD
+    will send it); and no new account is made. The card's company must lead to the account its note
+    names, never to a duplicate (spec story 32)."""
+    before = bd_db.execute("select count(*) as n from companies").fetchone()["n"]
+    r = bd_as_user("admin").post("/api/bd/contacts", json={"name": "Nell Brandt", "company": {"name": company}})
+    assert r.status_code == 201, r.text
+    assert bd_db.execute("select count(*) as n from companies").fetchone()["n"] == before, "a new account was made"
+    return r.json()["contact"]["company"]["name"]
+
+
+@pytest.mark.parametrize("email, bd_name, account", [
+    # the email's name, cleaned as Likely duplicate accounts cleans names, is a BD account's: the card
+    # shows that account, as BD spells it, so Add joins it rather than making "Switchgrass"
+    ("mia@switchgrass.example.com", "Switch Grass Co.", "Switch Grass Co."),
+    ("pat@cedarcrestconcrete.example.com", None, "Cedar Crest Concrete"),
+    ("pat@tallgrass-const.example.com", "Tallgrass Construction, LLC", "Tallgrass Construction, LLC"),
+])
+def test_a_name_from_the_email_that_is_a_bd_accounts_cleaned_name_is_that_account(bd_seeded, bd_db, bd_as_user,
+                                                                                 provide, email, bd_name, account):
+    if bd_name:
+        bd_db.execute("insert into companies (name, normalized_name) values (%s, %s)",
+                      (bd_name, normalize.normalize_company(bd_name)))
+    provide([row(email)])
+    assert card(listed(bd_as_user), email) == (account, "bd", account + " is already in BD")
+    assert joins(bd_db, bd_as_user, account) == account
+
+
+def test_two_accounts_with_one_cleaned_name_the_one_spelled_the_same_is_named(bd_seeded, bd_db, bd_as_user, provide):
+    for name in ("Acme Bldrs", "Acme Builders"):          # the older one spelled short, the newer in full
+        bd_db.execute("insert into companies (name, normalized_name) values (%s, %s)",
+                      (name, normalize.normalize_company(name)))
+    provide([row("pat@acmebuilders.com")])
+    assert card(listed(bd_as_user), "pat@acmebuilders.com") == ("Acme Builders", "bd", "Acme Builders is already in BD")
+    assert joins(bd_db, bd_as_user, "Acme Builders") == "Acme Builders"
+
+
+def test_a_merged_away_accounts_name_says_the_account_it_was_merged_into(bd_seeded, bd_db, bd_as_user, provide):
+    merge(bd_as_user, 15, 14, name_from=14)              # Cedar Crest Concrete merged into Cedar Creek Concrete
+    provide([row("pat@cedarcrestconcrete.example.com")])
+    assert card(listed(bd_as_user), "pat@cedarcrestconcrete.example.com") == (
+        "Cedar Creek Concrete", "bd", "Cedar Creek Concrete is already in BD")
+    assert joins(bd_db, bd_as_user, "Cedar Creek Concrete") == "Cedar Creek Concrete"
+
+
+def test_a_name_a_merge_renamed_away_still_leads_to_the_account(bd_seeded, bd_db, bd_as_user, provide):
+    merge(bd_as_user, 14, 15, name_from=14)              # 15 survives, renamed "Cedar Creek Concrete"
+    provide([row("pat@cedarcrestconcrete.example.com")])
+    assert card(listed(bd_as_user), "pat@cedarcrestconcrete.example.com") == (
+        "Cedar Creek Concrete", "bd", "Cedar Creek Concrete is already in BD")
+    assert joins(bd_db, bd_as_user, "Cedar Creek Concrete") == "Cedar Creek Concrete"
+
+
+def test_an_undone_merge_leaves_no_trail(bd_seeded, bd_db, bd_as_user, provide):
+    # 14 survives the merge renamed "Cedar Crest Concrete"; Undo puts its name back, and a later rename by
+    # hand frees "Cedar Creek Concrete": a stale trail would still lead that name to 14
+    r = bd_as_user("admin").post("/api/bd/contacts/accounts/15/merge", json={"into": 14, "name_from": 15})
+    assert r.status_code == 200, r.text
+    undo = bd_as_user("admin").post("/api/bd/contacts/accounts/merges/%s/undo" % r.json()["merge"]["id"], json={})
+    assert undo.status_code == 200, undo.text
+    assert bd_as_user("admin").patch("/api/bd/companies/14", json={"name": "Cedar Creek Group"}).status_code == 200
+    provide([row("pat@cedarcreekconcrete.example.com")])
+    assert card(listed(bd_as_user), "pat@cedarcreekconcrete.example.com") == ("Cedarcreek Concrete", "email", None)
+
+
+def test_a_merge_of_a_merge_leads_to_the_last_account(bd_seeded, bd_db, bd_as_user, provide):
+    merge(bd_as_user, 15, 14, name_from=14)
+    merge(bd_as_user, 14, 16, name_from=16)              # Cedar Creek, with Cedar Crest in it, into Bluestem
+    provide([row("pat@cedarcrestconcrete.example.com")])
+    assert card(listed(bd_as_user), "pat@cedarcrestconcrete.example.com") == (
+        "Bluestem Logistics", "bd", "Bluestem Logistics is already in BD")
+    assert joins(bd_db, bd_as_user, "Bluestem Logistics") == "Bluestem Logistics"
+
+
+def test_a_company_bd_has_never_seen_has_no_note(bd_seeded, bd_as_user, provide):
+    provide([row("mia@switchgrass.example.com")])
+    assert card(listed(bd_as_user), "mia@switchgrass.example.com")[2] is None
+
+
 # ── tabs ──────────────────────────────────────────────────────────────────────────────────────────
 def test_state_picks_a_tab_and_all_is_the_default(bd_seeded, bd_as_user, provide):
     provide([row("ann@a.example.com")])
@@ -314,7 +507,8 @@ def test_a_list_logs_no_email_or_phone(bd_seeded, bd_as_user, provide, caplog):
     phones = ["816-555-0182", "913-555-0107", "8165550182", "+18165550182", "9135550107"]
     caplog.set_level(logging.DEBUG)
     provide([row(emails[0], phone=phones[0], name="Mia Thornton"), row(emails[1]), row(emails[2]),
-             row(emails[3]), row(emails[4]), row("lena.personal@a.example.com", phone=phones[1])])
+             row(emails[3]), row(emails[4]), row("lena.personal@a.example.com", phone=phones[1]),
+             row("jo.park@bluestem.example.com"), row("pat@cedarcrestconcrete.example.com")])
     listed(bd_as_user)
     provide([row(emails[0], phone=phones[0])], freshness="stale")
     listed(bd_as_user)
@@ -322,5 +516,5 @@ def test_a_list_logs_no_email_or_phone(bd_seeded, bd_as_user, provide, caplog):
     listed(bd_as_user)
     text = "\n".join(r.getMessage() for r in caplog.records).lower()
     assert caplog.records, "the list logs its counts"
-    for secret in emails + phones + ["mia thornton", "switchgrass"]:
+    for secret in emails + phones + ["mia thornton", "switchgrass", "jo.park", "bluestem", "cedar"]:
         assert secret.lower() not in text, secret
