@@ -30,8 +30,8 @@ TIP = "#bd-tip"
 FRIDAY_TAB = ("When each salesperson's weekly list of 10 companies to call gets made, and what goes "
               "on it.")
 NEW_NAME = "How their name shows across the BD CRM."
-NEW_COUNT = ("How the list is split between new companies (no live talk yet) and follow-ups. Starred "
-             "companies and up to 3 due maintenance follow-ups go on first; the rest is split this way.")
+NEW_COUNT = ("How the list is split between new companies (no live talk yet) and follow-ups. Up to 3 due "
+             "maintenance follow-ups go on first; the rest is split this way.")
 FRIDAY_HEAD = ("Each salesperson gets a list of 10 companies to call every week. Set when it is made "
                "and how it is split.")
 LIST_SAVE = "Saves your changes to this list for everyone."

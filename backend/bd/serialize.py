@@ -259,9 +259,8 @@ def account(row: Row, category: str, owner: dict | None, other_owners: int, peop
             account_owner: dict | None = None) -> dict:
     """An account row of one tab (`category`): the company, its people on that tab, the owner,
     how many other people own someone there ("+N"), the last live talk and the Last connection
-    with anyone there, its Start week (#866; null when it has none), whether it is a Starred
-    account and whose star it is (#860: row["starred_by"], row["starred_by_name"]) and the account's
-    owner, whose star it would be (`account_owner`, contacts_service.star_owners)."""
+    with anyone there, its Start week (#866; null when it has none) and the account's owner
+    (`account_owner`, contacts_service.account_owner_refs: who may delete it besides a BD admin)."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -274,9 +273,6 @@ def account(row: Row, category: str, owner: dict | None, other_owners: int, peop
         "last_live_at": ts(row.get("last_live_at")),
         "last_connection_at": ts(row.get("last_connection_at")),
         "start_week": iso_date(row.get("start_week")),
-        "starred": row.get("starred_by") is not None,
-        "starred_by": (user_ref(row["starred_by"], row.get("starred_by_name"))
-                       if row.get("starred_by") is not None else None),
         "account_owner": account_owner,
         "people": [account_person(p) for p in people],
     }
@@ -334,7 +330,7 @@ INTERACTION_SELECT = (
     " i.transcript, i.recording_url, i.provider, i.external_id, i.user_id, u.name as user_name,"
     " i.followup_status, i.followup_at, i.created_at,"
     " cr.format as recording_format, cr.size_bytes as recording_size, cr.duration_s as recording_duration_s,"
-    " cr.audio_deleted_at as recording_deleted_at"
+    " cr.audio_deleted_at as recording_deleted_at, cr.transcribed_at as recording_transcribed_at"
     " from interactions i"
     " join contacts c on c.id = i.contact_id"
     " join companies co on co.id = c.company_id"
@@ -351,13 +347,14 @@ def recording_url(interaction_id) -> str:
 
 def recording(row: Row) -> dict | None:
     """A call's recording made with Record a Call (#884), from INTERACTION_SELECT's recording_* columns:
-    {url (Play's address, null once the server copy is deleted), format, duration_s, size_bytes}, or
-    None for a call with no recording (every other entry)."""
+    {url (Play's address, null once the server copy is deleted), format, duration_s, size_bytes,
+    transcribed_at (when its transcript was made, #885; null until then, and the page offers Make
+    transcript)}, or None for a call with no recording (every other entry)."""
     if not row.get("recording_format"):
         return None
     return {"url": None if row.get("recording_deleted_at") is not None else recording_url(row["id"]),
             "format": row["recording_format"], "duration_s": row.get("recording_duration_s"),
-            "size_bytes": row.get("recording_size")}
+            "size_bytes": row.get("recording_size"), "transcribed_at": ts(row.get("recording_transcribed_at"))}
 
 
 def interaction(row: Row) -> dict:
@@ -442,14 +439,12 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool) -> dict:
 
 
 def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, people: list,
-             starred_by: dict | None = None, account_owner: dict | None = None, category: str = "bd") -> dict:
+             account_owner: dict | None = None, category: str = "bd") -> dict:
     """A company row of This Week (#828). `tasks` are the row's Task objects in list order (the first
     is the person suggested first: the row's id, kind, reason and score are its), `company` a
-    company_ref, `facts` company_facts.load's Facts, `people` serialised WeekRowPersons, `starred_by`
-    whose star is on the company now (#860; a UserRef, or None: `starred` says whether there is one),
-    `account_owner` the account's owner, whose star it would be (not always the week's owner), and
-    `category` the row's tab ("maintenance" or "bd": the row a Friday build made for a starred
-    maintenance account is "maintenance" though its kind is a BD kind)."""
+    company_ref, `facts` company_facts.load's Facts, `people` serialised WeekRowPersons,
+    `account_owner` the account's owner (not always the week's owner: account delete goes by it), and
+    `category` the row's tab ("maintenance" for a "Due now" row, else "bd")."""
     first = tasks[0]
     facts = facts or {}
     return {
@@ -469,8 +464,6 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
         "misses": int(facts.get("misses") or 0),
         "last_live_at": ts(facts.get("last_live_at")),
         "last_connection_at": ts(facts.get("last_connection_at")),
-        "starred": starred_by is not None,
-        "starred_by": starred_by,
         "account_owner": account_owner,
         "category": category,
         "people": people,

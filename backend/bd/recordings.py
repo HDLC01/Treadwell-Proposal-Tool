@@ -16,13 +16,45 @@ never counts as a live talk or moves Last connection before anyone has heard it.
 (#885) decides it with the Call recorder's opening-words rule, and what the person picks in the
 after-a-call box wins. Like any call, it closes the company's row on this week's lists.
 
+THE TRANSCRIPT (#885). After the upload the page runs Whisper in the browser and sends its segments
+({start, end, text}, seconds into the recording) to POST /api/bd/interactions/{id}/transcript.
+save_transcript() keeps them on the call as ONE voice track (the phone was on speaker, so who said what
+is not known): one line per turn (transcript_text), Whisper's notes on sounds dropped ([BLANK_AUDIO],
+(phone ringing), *beep*: strip_notes). It decides how the call went (heard_outcome) with the Call recorder's
+own rule, recorder.call_outcome, read through the one track:
+  * the speech is read a SENTENCE at a time (sentences()): Whisper's segments come at sentence level,
+    ignore who is speaking and usually run on from each other (the next starts where the last ended),
+    so a segment, or a pause between segments, cannot say where one voice stopped;
+  * the other side's OPENING (on a call the salesperson places, the other side speaks first: "Hello?",
+    a voicemail greeting, the network) is the first sentences, up to and including the first that is
+    followed by a pause of TURN_GAP_S or more or by a sound (Whisper's note on the beep), asks a
+    question ("Hello?"), or holds a greeting (ONE_TRACK_GREETING) or the network's words
+    (recorder.NOT_REACHED). Every later sentence is the salesperson's, so a message left straight after
+    the greeting is one, and a "voicemail" or "not available" said after the "Hello?" is the talk;
+  * the opening's seconds are how long the other side spoke (a greeting or the network decides only
+    while that is short), and ALL the speech is what counts as someone talking (spoke_seconds), since
+    one track cannot tell the two voices apart. A live talk also needs more than one sentence: one
+    sentence alone is one side ("Nobody's picking up, I'll try tomorrow");
+  * the greeting words are the Call recorder's, but "voicemail" alone counts only as the first thing
+    heard ("This is Dana's voicemail"): later in the opening it may be the salesperson's ("Did you get
+    my voicemail?").
+It is a reading of one voice, and can be wrong (a greeting with none of the words, a talk with no
+pause or question at the start): the after-a-call box opens on it for the person to confirm or change.
+A recording with no speech at all is no_answer, with no transcript; its audio stays. The outcome is
+written as a person's edit would be (interactions_service.update_interaction: a live talk moves Last
+connection and meets the next step it reaches), unless a person already picked one
+(call_recordings.outcome_picked_at, set by mark_picked from PATCH /api/bd/interactions/{id}): what they
+picked wins. The transcript is made once: sent again, it changes nothing. The call summary worker
+(call_summary.py) then summarises it like a Call recorder's call.
+
 SENT TWICE. The page names each recording (recording_id, made in the browser) and sends it again
 after a failed answer. The call's external id is "<user id>:<recording_id>" (event_key), unique with
 the provider, so the same recording is filed once and the second copy is thrown away; the same id on
 another contact is a conflict.
 
-NEVER LOGGED: a byte of the audio, or the contact. The router logs one line per call filed (its
-id, the caller's id, the format, the size and the length).
+NEVER LOGGED: a byte of the audio, a word of the transcript, or the contact. The router logs one line
+per call filed (its id, the caller's id, the format, the size and the length) and one per transcript
+(the call's id, the caller's id, the number of segments, the seconds of speech and how it went).
 
 THE BODY LIMIT IN FRONT. BD is served on the tool's own host (/api/bd/), so an upload passes the
 tool's nginx block first. nginx's default body limit is 1 MB (about 6 minutes of a call), so that
@@ -46,7 +78,7 @@ import re
 import secrets
 from typing import NamedTuple
 
-from . import config, interactions_service
+from . import config, interactions_service, recorder
 
 log = logging.getLogger("bd.recordings")
 
@@ -223,3 +255,180 @@ def remove(paths) -> None:
     """Remove these recording files (after the delete that orphaned them has committed)."""
     for p in paths:
         _unlink(pathlib.Path(p))
+
+
+# ── the transcript (#885) ────────────────────────────────────────────────────────────────────────
+TURN_GAP_S = 1.0                   # a pause this long or longer ends a turn (and the opening)
+MAX_SEGMENTS = 10000               # about one every second of a 2-hour call, and more
+SEGMENT_TEXT_MAX = 2000
+# Whisper's notes on what it heard that is not speech: [BLANK_AUDIO], [ Silence ], (phone ringing), *beep*.
+# A note runs from its opening mark to the first closing one after it (strip_notes).
+NOTE_CLOSE = {"[": "]", "(": ")", "*": "*"}
+NOTE_OPEN = re.compile(r"[\[(*]")
+SENTENCE_END = re.compile(r"(?<=[.?!])\s+")
+ASKS = re.compile(r"\?[\"')\]]*$")
+# The Call recorder's voicemail words, read on one track (the module docstring): "voicemail" alone only in
+# the first sentence heard (the opening's words are joined from its start, so ^ is its first word).
+ONE_TRACK_GREETING = re.compile(
+    r"\bleave (?:me |us )?(?:a |your )?(?:brief |short |quick )?message\b|\bafter the (?:tone|beep)\b"
+    r"|\bvoice ?mail ?box\b|\bmailbox\b|\brecord your message\b|^[^.?!]*\bvoice ?mail\b", re.I)
+
+
+def strip_notes(text: str) -> tuple:
+    """(text with each of Whisper's notes on sounds replaced by a space, whether there was one). Read left
+    to right: an opening mark with a closing one after it is a note up to that first closing mark, and the
+    text goes on after it; an opening mark with none after it is kept as text. The same as the expression
+    \\[[^\\]]*\\]|\\([^)]*\\)|\\*[^*]*\\* replaced everywhere, but in time that grows with the text's
+    length, where that expression's grew with its square on a text of "[" with no "]" (each looked to the
+    end): the next closing mark of each kind is looked for once and kept until it is passed."""
+    out, found, at, n = [], False, 0, len(text)
+    close_at: dict = {}            # a closing mark -> where it next is, from the last look (n: nowhere)
+    m = NOTE_OPEN.search(text)
+    while m:
+        i = m.start()
+        close = NOTE_CLOSE[text[i]]
+        j = close_at.get(close, -1)
+        if j <= i:
+            j = text.find(close, i + 1)
+            close_at[close] = j = n if j < 0 else j
+        if j < n:
+            out.append(text[at:i])
+            out.append(" ")
+            found, at = True, j + 1
+            m = NOTE_OPEN.search(text, at)
+        else:
+            m = NOTE_OPEN.search(text, i + 1)
+    out.append(text[at:])
+    return "".join(out), found
+
+
+def clean_segments(segments) -> list:
+    """The segments that hold speech, in time order, as {start, end, text}: Whisper's notes on sounds
+    removed and the spaces tidied; a segment left with no words is dropped."""
+    out = []
+    for s in segments or ():
+        text = re.sub(r"\s+", " ", strip_notes(str(s.get("text") or ""))[0]).strip()
+        if text:
+            out.append({"start": float(s["start"]), "end": float(s["end"]), "text": text})
+    return sorted(out, key=lambda s: (s["start"], s["end"]))
+
+
+def _speech(segments) -> list:
+    """clean_segments, each marked `broken` when a pause of TURN_GAP_S or more, or a sound (a segment
+    that was only Whisper's notes, such as *beep*), comes before it."""
+    out: list = []
+    sound = False
+    for s in sorted(segments or (), key=lambda s: (float(s["start"]), float(s["end"]))):
+        raw = str(s.get("text") or "")
+        bare, noted = strip_notes(raw)
+        text = re.sub(r"\s+", " ", bare).strip()
+        if not text:
+            sound = sound or noted
+            continue
+        start, end = float(s["start"]), float(s["end"])
+        broken = bool(out) and (sound or start - out[-1]["end"] >= TURN_GAP_S)
+        out.append({"start": start, "end": end, "text": text, "broken": broken})
+        sound = False
+    return out
+
+
+def turns(segments) -> list:
+    """The speech, cleaned, in turns: a list of lists of segments, a new one after each pause of
+    TURN_GAP_S or more, or a sound."""
+    out: list = []
+    for s in _speech(segments):
+        if out and not s["broken"]:
+            out[-1].append(s)
+        else:
+            out.append([s])
+    return [[{k: s[k] for k in ("start", "end", "text")} for s in t] for t in out]
+
+
+def sentences(segments) -> list:
+    """The speech, cleaned, a sentence at a time, as {start, end, text, broken}: a segment's sentences
+    share its time by their length, in order; `broken` as in _speech, on a segment's first sentence."""
+    out: list = []
+    for s in _speech(segments):
+        parts = [p for p in SENTENCE_END.split(s["text"]) if p.strip()]
+        total = sum(len(p) for p in parts) or 1
+        span, done = s["end"] - s["start"], 0
+        for k, p in enumerate(parts):
+            start = s["start"] + span * done / total
+            done += len(p)
+            end = s["end"] if k == len(parts) - 1 else s["start"] + span * done / total
+            out.append({"start": start, "end": end, "text": p.strip(), "broken": s["broken"] and k == 0})
+    return out
+
+
+def _opening_length(said) -> int:
+    """How many of the first sentences are the other side's opening (the module docstring)."""
+    for k, s in enumerate(said):
+        ends = k + 1 == len(said) or said[k + 1]["broken"] or ASKS.search(s["text"])
+        words = " ".join(x["text"] for x in said[:k + 1])
+        if ends or ONE_TRACK_GREETING.search(words) or recorder.NOT_REACHED.search(s["text"]):
+            return k + 1
+    return len(said)
+
+
+def heard_outcome(segments) -> str:
+    """How a one-voice-track call went: answered | voicemail | no_answer, by the Call recorder's rule
+    (recorder.call_outcome) with the opening's sentences as the other side's and the later ones as the
+    salesperson's; all the speech counts as someone talking, in more than one sentence (the module
+    docstring)."""
+    said = sentences(segments)
+    if not said:
+        return "no_answer"
+    n = _opening_length(said)
+    labelled = [dict(s, speaker="them") for s in said[:n]] + [dict(s, speaker="me") for s in said[n:]]
+    seconds = recorder.speech_seconds(labelled)
+    heard = recorder.call_outcome(labelled, seconds["them"], spoke_seconds=seconds["them"] + seconds["me"],
+                                  greeting=ONE_TRACK_GREETING)
+    return "no_answer" if heard == "answered" and len(said) < 2 else heard
+
+
+def transcript_text(segments) -> str | None:
+    """The transcript as the contact page shows it: one voice track, one line per turn. None when
+    nothing was said. Cut to the interactions' TRANSCRIPT_MAX."""
+    lines = [" ".join(s["text"] for s in t) for t in turns(segments)]
+    if not lines:
+        return None
+    out = "\n".join(lines)
+    limit = interactions_service.TRANSCRIPT_MAX
+    if len(out) > limit:
+        out = out[:limit - len(recorder.CUT)].rstrip() + recorder.CUT
+    return out
+
+
+def speech_seconds(segments) -> float:
+    return sum(max(0.0, s["end"] - s["start"]) for s in clean_segments(segments))
+
+
+def step_of(conn, contact_id) -> dict:
+    """The contact's next step, as the after-a-call box gives it back (S15)."""
+    row = conn.execute("select next_step, next_step_date, promised_date from contacts where id = %s",
+                       (contact_id,)).fetchone()
+    return {"next_step": row["next_step"], "next_step_date": row["next_step_date"],
+            "promised_date": row["promised_date"]}
+
+
+def save_transcript(conn, call, rec_row, segments) -> dict:
+    """Keep the transcript on the call and file how it went, in the caller's transaction. `call` is
+    the locked interactions row, `rec_row` its locked call_recordings row, not transcribed yet.
+    Returns {"heard", "interaction": the fresh INTERACTION_SELECT row, "step_before"}."""
+    heard = heard_outcome(segments)
+    step_before = step_of(conn, call["contact_id"])
+    changes = {"transcript": transcript_text(segments)}
+    if rec_row["outcome_picked_at"] is None:
+        changes["kind"], changes["outcome"] = interactions_service.normalize_kind("call", heard)
+    interactions_service.update_interaction(conn, call, changes)
+    conn.execute("update call_recordings set transcribed_at = bd_now(), heard_outcome = %s where interaction_id = %s",
+                 (heard, call["id"]))
+    return {"heard": heard, "interaction": interactions_service.fetch_interaction_row(conn, call["id"]),
+            "step_before": step_before}
+
+
+def mark_picked(conn, interaction_id) -> None:
+    """A person picked this call's outcome (PATCH /api/bd/interactions/{id}): a transcript made later
+    never changes it. A call with no recording has no row, and nothing happens."""
+    conn.execute("update call_recordings set outcome_picked_at = bd_now() where interaction_id = %s",
+                 (interaction_id,))

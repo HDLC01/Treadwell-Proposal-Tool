@@ -68,10 +68,8 @@ def test_danas_page(bd_seeded, bd_as_user):
     r = bd_as_user(DEVON).get("/api/bd/contacts/21")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body) == {"ok", "contact", "open_task", "pending_recommendation", "missed_call", "account", "find_email"}
+    assert set(body) == {"ok", "contact", "open_task", "pending_recommendation", "missed_call", "find_email"}
     assert body["find_email"] is None            # Find email (#998) is off unless switched on
-    assert body["account"] == {"id": 10, "starred": False, "owner": {"id": 1, "name": "Avery Quill"},
-                               "starred_by": None}   # #860
     c = body["contact"]
     assert (c["id"], c["name"], c["company"], c["owner"]) == (
         21, "Dana Whitlow", {"id": 10, "name": "Prairie Ridge Builders LLC"}, {"id": AVERY, "name": "Avery Quill"})
@@ -171,6 +169,16 @@ def test_open_task_shows_a_done_task_too(bd_seeded, bd_as_user):
     """This week's task in any state (the call dialog's "done" tick reads it)."""
     t = bd_as_user(AVERY).get("/api/bd/contacts/25").json()["open_task"]
     assert (t["id"], t["status"], t["done_at"]) == (303, "done", "2026-11-03T12:00:00-06:00")
+
+
+@pytest.mark.parametrize("who", [AVERY, BLAIR, EMERY])
+def test_open_task_says_whose_list_it_is_on(bd_seeded, bd_as_user, who):
+    """open_task comes from anyone's list, and the task routes let only its owner or an admin act on
+    it, so the page needs the owner to show Done and "Not this week" only to them: Dana's 302 is on
+    Avery's list, Rory's 304 on Blair's, whoever reads them."""
+    as_who = bd_as_user(who)
+    assert as_who.get("/api/bd/contacts/21").json()["open_task"]["owner_id"] == AVERY
+    assert as_who.get("/api/bd/contacts/22").json()["open_task"]["owner_id"] == BLAIR
 
 
 # ── PATCH /api/bd/contacts/{id} ──────────────────────────────────────────────────────────────

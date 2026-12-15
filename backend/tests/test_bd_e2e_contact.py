@@ -47,11 +47,12 @@ from _bd_browser import (DESKTOP, MOVED_PAGES, NOT_BUILT, PHONE, SECTION_LANDED,
                          sideways, toasts)
 
 AVERY = "avery.quill@example.com"         # salesperson
+BLAIR = "blair.fenn@example.com"          # salesperson, another list
 CASEY = "casey.moret@example.com"         # assistant
 DEVON = "devon.hale@example.com"          # manager
 EMERY = "emery.stoll@example.com"         # admin
 
-DANA, MARISA, PRIYA, LENA, HAL, NORA, WES, DUPE = 21, 23, 25, 27, 30, 31, 32, 33
+DANA, RORY, MARISA, PRIYA, LENA, HAL, NORA, WES, DUPE = 21, 22, 23, 25, 27, 30, 31, 32, 33
 
 MAINT_RULE = "A follow-up comes due 120 days after the last call, meeting, email or text."
 
@@ -470,6 +471,83 @@ def test_not_this_week_takes_the_task_off_with_undo(page_as, expect):
     off.locator('[data-act="snooze-undo"]').click()
     expect(pg.locator(".cd-head")).to_contain_text("On this week's list")
     assert contact(pg, DANA)["open_task"]["status"] == "open"
+
+
+SAM = 28    # the fixture seed: his row is on Blair's list, taken off this week
+
+
+@pytest.mark.parametrize("who, undo", [(AVERY, False), (BLAIR, True), (EMERY, True)],
+                         ids=["another-salesperson", "owner", "admin"])
+def test_taken_off_shows_undo_only_to_who_may_put_it_back(page_as, expect, who, undo):
+    """The reopen route lets only the list's salesperson (Blair) or a BD admin put Sam's row back (403
+    to anyone else), so Avery reads "Taken off this week." with no Undo."""
+    _, pg = page_as(contact_path(SAM), who)
+    off = pg.locator(".cd-off")
+    expect(off).to_contain_text("Taken off this week.")
+    expect(off.locator('[data-act="snooze-undo"]')).to_have_count(1 if undo else 0)
+
+
+# The one-click Done (Hanz, 2026-12-14): on the contact page too, while the company's row is open on this
+# week's list. The same route as This Week's row (POST /tasks/{id}/done), with Undo through /reopen.
+HEAD_DONE = '.cd-head [data-act="done"]'
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_done_on_the_contact_page_marks_the_row_done_with_undo(page_as, expect, viewport):
+    _, pg = page_as(contact_path(DANA, "&from=week"), AVERY, viewport)
+    btn = pg.locator(HEAD_DONE)
+    expect(btn).to_be_visible()
+    expect(btn).to_have_attribute("aria-label", "Done, nothing to log for Prairie Ridge Builders LLC")
+    expect(btn).to_have_attribute("title", "Mark this row done for this week. Nothing is logged.")
+    expect(btn).to_contain_text("Done")
+    b = btn.bounding_box()
+    assert b["height"] >= 44 - 0.5 and b["x"] + b["width"] <= viewport["width"] + 0.5, b
+    logged = len(interactions(pg, DANA))
+    btn.click()
+    expect(toasts(pg)).to_contain_text("Done. Nothing logged.")
+    done = pg.locator(".cd-done")
+    expect(done).to_contain_text("Done this week. Nothing logged.")
+    expect(pg.locator(".cd-head")).to_contain_text("Done this week")
+    expect(pg.locator(".cd-head")).not_to_contain_text("On this week's list")
+    expect(pg.locator(HEAD_DONE)).to_have_count(0)
+    assert contact(pg, DANA)["open_task"]["status"] == "done"
+    assert len(interactions(pg, DANA)) == logged, "nothing is logged"
+    assert focus_is_on_the_page(pg), "focus fell to <body> after Done"
+    assert sideways(pg) <= 1
+    done.locator('[data-act="done-undo"]').click()
+    expect(pg.locator(".cd-head")).to_contain_text("On this week's list")
+    expect(pg.locator(HEAD_DONE)).to_be_visible()
+    expect(pg.locator(".cd-done")).to_have_count(0)
+    assert contact(pg, DANA)["open_task"]["status"] == "open"
+
+
+@pytest.mark.parametrize("who,cid", [(AVERY, MARISA), (AVERY, PRIYA), (AVERY, HAL), (DEVON, DANA), (CASEY, DANA),
+                                     (BLAIR, DANA), (AVERY, RORY)],
+                         ids=["no-task", "already-done", "pinned-maintenance", "manager", "assistant",
+                              "on-averys-list", "on-blairs-list"])
+def test_the_contact_page_has_no_done_without_an_open_row_it_may_close(page_as, who, cid):
+    """No Done for a contact with no row this week (Marisa), a row already done (Priya), a pinned
+    maintenance follow-up (Hal: logging a call, meeting, email or text clears it), or a viewer who may
+    not act on the row (the manager, the assistant, and another salesperson: Dana's row is on Avery's
+    list, Rory's on Blair's, and the done route answers 403 to anyone but its owner or an admin). The
+    Log menu's "Not this week" follows the same rule."""
+    _, pg = page_as(contact_path(cid), who)
+    pg.wait_for_timeout(200)
+    assert pg.locator('[data-act="done"]').count() == 0
+    if who in (AVERY, BLAIR) and cid in (DANA, RORY):
+        pg.locator('.cd-head [data-act="log-menu"]').click()
+        assert "snooze" not in menu_acts(pg)
+
+
+def test_an_admin_gets_done_on_someone_elses_row(page_as, expect):
+    """A BD admin may close any salesperson's row (the done route's rule), so Dana's row on Avery's
+    list shows Done to Emery, and pressing it marks that row done."""
+    _, pg = page_as(contact_path(DANA), EMERY)
+    btn = pg.locator(HEAD_DONE)
+    expect(btn).to_be_visible()
+    btn.click()
+    expect(pg.locator(".cd-done")).to_contain_text("Done this week. Nothing logged.")
+    assert contact(pg, DANA)["open_task"]["status"] == "done"
 
 
 def test_an_email_out_can_be_logged_and_is_not_a_live_talk(page_as, expect):
@@ -893,9 +971,14 @@ def test_phone_call_bar_and_folded_details(page_as, expect):
     assert abs(cb["y"] + cb["height"] - PHONE["height"]) <= 1, "the call bar sits at the bottom of the screen"
     fold = pg.locator("#cd-details-fold")
     assert fold.evaluate("d => d.open") is False
-    expect(pg.locator("#cd-details .cd-kv")).to_be_hidden()
+    # Details is two lists (the box of what Find email found sits between them, under Email).
+    kv = pg.locator("#cd-details .cd-kv")
+    expect(kv).to_have_count(2)
+    expect(kv.first).to_be_hidden()
+    expect(kv.last).to_be_hidden()
     pg.locator("#cd-details summary").click()
-    expect(pg.locator("#cd-details .cd-kv")).to_be_visible()
+    expect(kv.first).to_be_visible()
+    expect(kv.last).to_be_visible()
     assert sideways(pg) <= 1, "scrolls sideways at 390 wide"
     callbar.locator('[data-act="log-menu"]').click()
     assert menu_acts(pg)[0] == "log-call"
@@ -1647,26 +1730,19 @@ def test_editing_an_entry_changes_who_sent_it(page_as, expect):
     assert pg.locator('[data-act="entry-dir"]').count() == 0
 
 
-# ── Starred accounts (#860) ───────────────────────────────────────────────────────────────────────
-def test_the_contact_page_stars_the_account(page_as, expect):
-    _, pg = page_as(contact_path(27), AVERY)
-    btn = pg.locator("#cd-star")
-    expect(btn).to_have_attribute("aria-pressed", "false")
-    expect(btn).to_have_accessible_name("Star Bluestem Logistics")
-    btn.click()
-    expect(pg.locator("#cd-star")).to_have_attribute("aria-pressed", "true")
-    expect(pg.locator("#cd-star")).to_be_focused()
-    expect(toasts(pg)).to_contain_text("Bluestem Logistics is starred.")
-    assert contact(pg, 27)["account"]["starred"] is True
-    pg.locator("#cd-star").click()
-    expect(pg.locator("#cd-star")).to_have_attribute("aria-pressed", "false")
-
-
-def test_the_assistant_sees_the_star_but_cannot_press_it(env, page_as, expect):
+# ── no star on the account (#1010) ────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("who", [AVERY, CASEY, EMERY], ids=["owner", "assistant", "admin"])
+def test_the_contact_page_has_no_account_star(env, page_as, expect, who):
+    """Lena (27) at Bluestem, which still holds an old, inert star: the header names the company with no
+    star after it, for the owner, the assistant and an admin alike; the owner keeps the person star."""
     run_sql(env[1], "update companies set starred_by = 1, starred_at = bd_now() where id = 16")
-    _, pg = page_as(contact_path(27), CASEY)
-    expect(pg.locator(".cd-sub .bd-star.is-static")).to_be_visible()
+    _, pg = page_as(contact_path(27), who)
+    expect(pg.locator(".cd-sub")).to_contain_text("Bluestem Logistics")
+    expect(pg.locator("#cd-star")).to_have_count(0)
+    expect(pg.locator(".cd-sub .bd-star")).to_have_count(0)
     expect(pg.locator('[data-act="star"]')).to_have_count(0)
+    expect(pg.locator("#cd-pstar")).to_have_count(0 if who == CASEY else 1)
+    assert "account" not in contact(pg, 27)       # the key only ever carried the account star (#1010)
 
 
 # ── Starred contacts (#861) ───────────────────────────────────────────────────────────────────────

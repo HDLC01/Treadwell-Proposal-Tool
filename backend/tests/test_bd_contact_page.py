@@ -132,7 +132,7 @@ def acts(html, act):
 def test_the_contact_page_runs_the_bd_shell_then_the_call_sheet_then_the_page():
     assert page_scripts("contact.html") == ["bd/js/bd-api.js", "bd/js/bd-shared.js", "bd/js/bd-core.js",
                                             "bd/js/bd-countries.js", "bd/js/bd-call.js", "bd/js/bd-record.js",
-                                            "bd/js/bd-contact.js"]
+                                            "bd/js/bd-whisper.js", "bd/js/bd-transcribe.js", "bd/js/bd-contact.js"]
     assert page_scripts("add.html") == ["bd/js/bd-api.js", "bd/js/bd-shared.js", "bd/js/bd-core.js",
                                         "bd/js/bd-countries.js", "bd/js/bd-add.js"]
 
@@ -467,6 +467,97 @@ def test_an_archived_contact_has_no_header_draft(tmp_path):
     out, html = contact_page(tmp_path, "salesperson",
                              responses=gmail_responses(contact={"archived_at": "2026-11-03T10:00:00-06:00"}), name="hd-arch")
     assert header_draft(html) is None
+
+
+# ── Find email in the header, after Draft email (Hanz, 2026-12-15) ─────────────────────────────────
+FIND_ON = {"run": None, "open": False, "searched_on": None, "older_than_90_days": False, "details": []}
+FIND_OPEN = dict(FIND_ON, run={"id": 9, "state": "queued", "failure": None}, open=True)
+
+
+def find_responses(find, contact=None, status=GMAIL_ON):
+    res = gmail_responses(status, contact=contact)
+    res["GET /api/bd/contacts/21"]["body"]["find_email"] = find
+    return res
+
+
+def header_find(html):
+    """The header's Find button's opening tag and words, or None."""
+    m = re.search(r'(<button[^>]*?data-act="find-email"[^>]*>)(.*?)</button>', actions_of(html))
+    return m and (m.group(1), re.sub(r"<[^>]+>", "", m.group(2)))
+
+
+def details_of(html):
+    return html[html.index('<section id="cd-details"'):html.index("</section>", html.index('<section id="cd-details"'))]
+
+
+@pytest.mark.parametrize("missing, label", [({"email": None}, "Find email"),
+                                            ({"phone": None, "phone_e164": None}, "Find phone"),
+                                            ({"email": None, "phone": None, "phone_e164": None}, "Find email and phone")],
+                         ids=["email", "phone", "both"])
+def test_find_sits_in_the_header_right_after_draft_email(tmp_path, missing, label):
+    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(FIND_ON, missing), name="hf-" + label[-5:])
+    tag, words = header_find(html)
+    assert words == label
+    assert 'class="btn cd-find-btn"' in tag and "disabled" not in tag
+    assert 'aria-label="%s for Dana Whitlow"' % label in tag
+    row = actions_of(html)
+    draft_end = row.index("</button>", row.index('data-entry="contact"')) + len("</button>")
+    assert row[draft_end:].startswith(tag), "Find comes straight after Draft email"
+    assert 'data-act="find-email"' not in details_of(html), "no Find inside Details any more"
+
+
+def test_details_show_none_and_nothing_else_beside_a_missing_email(tmp_path):
+    for i, find in enumerate((FIND_ON, FIND_OPEN)):
+        out, html = contact_page(tmp_path, "salesperson", responses=find_responses(find, {"email": None}), name="hf-dt%d" % i)
+        det = details_of(html)
+        assert '<dt>Email</dt><dd><span class="cd-none-val">None</span></dd>' in det
+        assert "Searching" not in det and "cd-find-busy" not in det
+
+
+def test_with_no_email_the_draft_reason_points_at_find(tmp_path):
+    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(FIND_ON, {"email": None}), name="hf-why")
+    assert '<span class="cd-head-why" id="cd-gd-why-contact">Add an email address for Dana in Details first, ' \
+           'or press Find email.</span>' in head_of(html)
+    assert 'id="cd-find-say"' not in html, "nothing to say until a search runs"
+
+
+def test_while_a_search_is_open_the_same_button_says_searching_and_one_line_says_why(tmp_path):
+    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(FIND_OPEN, {"email": None}), name="hf-open")
+    tag, words = header_find(html)
+    assert words == "Searching…"
+    assert " disabled" in tag and 'aria-busy="true"' in tag and "Dana Whitlow" in tag
+    assert 'class="spinner cd-find-spin" aria-hidden="true"' in actions_of(html)
+    head = htmlmod.unescape(head_of(html))
+    assert "Add an email address for Dana in Details first.</span>" in head, "no 'or press Find' while it searches"
+    assert re.search(r'<p class="cd-head-why cd-find-say" id="cd-find-say" role="status" aria-live="polite">'
+                     r"Searching the web for Dana's email\. It takes about a minute\.</p></div>$", actions_of(html)
+                     .replace("&#39;", "'")), actions_of(html)
+
+
+def test_the_found_box_is_a_named_group_under_email(tmp_path):
+    """See Details sends the focus to the box, so it must have a name a screen reader says."""
+    done = dict(FIND_ON, run={"id": 9, "state": "done", "failure": None}, searched_on="2026-11-04",
+                details=[{"id": 1, "run_id": 9, "kind": "email", "value": "dana@example.com", "source_url": None,
+                          "found": False, "reason": "", "status": "new", "created_at": "2026-11-04T10:00:00-06:00"}])
+    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(done, {"email": None}), name="hf-box")
+    det = details_of(html)
+    assert '<div id="cd-find" class="cd-find" role="group" aria-labelledby="cd-find-h">' in det
+    assert det.index("<dt>Email</dt>") < det.index('id="cd-find"')
+    assert 'id="cd-find-say"' not in html, "results from an earlier visit are the box's to show"
+
+
+def test_a_person_who_edits_but_does_not_call_gets_find_without_draft(tmp_path):
+    out, html = contact_page(tmp_path, "assistant", responses=find_responses(FIND_ON, {"email": None}), name="hf-asst")
+    assert header_draft(html) is None
+    assert header_find(html)[1] == "Find email"
+    assert "cd-head-why" not in head_of(html)
+
+
+def test_find_switched_off_leaves_the_header_as_it_was(tmp_path):
+    out, html = contact_page(tmp_path, "salesperson", responses=find_responses(None, {"email": None}), name="hf-off")
+    assert header_find(html) is None
+    assert '<span class="cd-head-why" id="cd-gd-why-contact">Add an email address for Dana in Details first.</span>' \
+        in head_of(html)
 
 
 # ── Add a contact ───────────────────────────────────────────────────────────────────────────────

@@ -49,13 +49,7 @@
  * moves from whoever had it, and the toast says so) or takes it off (DELETE), re-reads the page and
  * keeps focus on the star. PUT | DELETE /api/bd/contacts/{id}/star.
  *
- * STARRED ACCOUNT (#860). The company in the header line carries its star (BD.starHTML, the answer's
- * account.starred): a button for whom BD.mayStar allows (a BD admin, the account's owner, account.owner,
- * or the salesperson whose star is on it, account.starred_by), a plain star for anyone else when it is
- * starred. Pressing it stars the account
- * (PUT /api/bd/contacts/accounts/{id}/star) or takes the star off (DELETE), re-reads the page, keeps
- * focus on the star and says it counts from the next Friday list; the sixth star is refused with the
- * server's words.
+ * The company in the header line has no star (#1010, 2026-12-15): only the person's own star above.
  *
  * THE CALL RECORDER (#846). The Call button's click also records a call intent (BD.recorder.called:
  * POST /api/bd/contacts/{id}/call-intents) and the Next step card warns "Recorder is off: this call
@@ -85,18 +79,33 @@
  * When the save is refused because the connection ended, the words typed are kept for this tab
  * (sessionStorage) while the person connects again, and come back in the sheet.
  *
- * FIND EMAIL (#998, spec #947). In Details, beside a missing email or phone, for a person with
- * can.edit_contact on a contact that is not archived, while Find email is on (the contact's find_email
- * is null with its switch off): a button that names what is missing, "Find email", "Find phone" or
- * "Find email and phone". Pressing it starts a web search (POST /api/bd/contacts/{id}/find-email) and
- * shows "Searching..." with a note that it takes about a minute; the page stays usable and checks
- * GET /api/bd/contacts/{id}/find-email every few seconds, only while a search is open and the tab is
- * shown, so the results appear on their own. The box sits in Details: "Check this is the right person
+ * FIND EMAIL (#998, spec #947). In the header's action row, straight after Draft email (Hanz,
+ * 2026-12-15), for a person with can.edit_contact on a contact that is not archived and is missing an
+ * email or phone, while Find email is on (the contact's find_email is null with its switch off): a button
+ * that names what is missing, "Find email", "Find phone" or "Find email and phone". Pressing it starts a
+ * web search (POST /api/bd/contacts/{id}/find-email); the same button then stays where it is, off and
+ * busy with a spinner and "Searching...", and one line in Draft email's hint slot under the row says it
+ * takes about a minute. The page stays usable and checks GET /api/bd/contacts/{id}/find-email every few
+ * seconds, only while a search is open and the tab is shown, so the results appear on their own; the
+ * line then says what the search the page watched came to ("Found 2 results on the web. See Details.",
+ * nothing found, or why it failed), and Draft email's own reason drops its "or press Find email" so the
+ * slot never gives two things to do; once nothing is missing the line goes. If a look is refused (the
+ * contact gone, the sign-in ended) the button comes back and the line says the page lost track of it.
+ * Details shows a missing email or phone as "None" and nothing else.
+ * The box of results sits in Details, under Email: "Check this is the right person
  * before you use it." across the top, then each found detail (the email, the phone shown the way the CRM
  * shows every phone, or the profile link), its source page as a link, and "Found on a page" or "A
  * guess" ("A guess, not found" for an email); every link opens in a new tab and only an http or https
  * link is ever a link. Then "Searched on" (marked "older than 90 days" after that) and Search again,
  * or a plain line when nothing was found or the search failed. A BD manager sees the box read-only.
+ *
+ * A RECORDED CALL'S TRANSCRIPT (#885). Once the call is filed, the page makes the transcript from the recording still
+ * in hand (window.BDTranscribe, bd-transcribe.js: Whisper in this browser, with its progress bar) and
+ * then opens the after-a-call box on the outcome the recording says (BDCall.open's `recorded`): one
+ * click confirms it, another tile changes it. A call whose transcript was not made (it failed, or the
+ * tab closed) reads "Transcript not made yet · Make transcript"; Make transcript (for the person who
+ * recorded it and the admins) runs it again from the saved audio. The transcript shows as one voice
+ * track, marked "Recorded on speaker"; a recording with no speech says so under its No answer.
  *
  * Counting rule (api-contract.md): only a live call, a meeting or a hosted event counts. Emails and
  * texts are logged as "Not a live talk". AI and the usual rule only suggest; a person confirms.
@@ -105,9 +114,8 @@
  * the server holds. Today is /api/bd/me's today (the server's Central date), never the PC clock.
  *
  * Routes (all in docs/bd/api-contract.md): GET /api/bd/contacts/{id} and its /interactions,
- * PUT | DELETE /api/bd/contacts/accounts/{id}/star,
  * PATCH | DELETE /api/bd/contacts/{id}, POST /api/bd/contacts/{id}/confirm | archive | interactions,
- * PATCH | DELETE /api/bd/interactions/{id}, POST /api/bd/tasks/{id}/snooze | reopen,
+ * PATCH | DELETE /api/bd/interactions/{id}, POST /api/bd/tasks/{id}/done | snooze | reopen,
  * GET /api/bd/companies (the Edit details company list), GET /api/bd/companies/{id} (Others),
  * GET /api/bd/users, GET /api/bd/settings, POST | GET /api/bd/contacts/{id}/find-email; the call
  * sheet's own (bd-call.js).
@@ -128,6 +136,7 @@
     me: null, today: "", settings: null, users: null, companies: null,
     id: "", c: null, task: null, rec: null, missed: null, items: [], others: null,
     shown: TIMELINE_STEP, stepEdit: false, suggest: false, composing: false, asking: null,
+    doneByHand: null,     // the task id the header's Done closed on this page (its Undo line)
     // From /api/bd/me's can (bd/auth.py can()), never worked out from a role name.
     canSend: false,
     canEdit: false,       // edit_contact: Edit details, a note, confirm, archive, "Not the right person"
@@ -141,6 +150,11 @@
     gmail: null,          // GET /api/bd/gmail's status (can.send only), or null when it was not read
     find: null,           // Find email's state (the contact's find_email), or null with its switch off
     findTimer: null,      // the next look at an open search
+    stale: false,         // refresh() read the contact while the person typed: the page waits to redraw (settled)
+    audioGone: {},        // recorded calls whose audio the server no longer has (a transcript answered 404)
+    findWatched: false,   // this page saw a search open, so the header's line says how it ended
+    findInBox: false,     // the open search was started with the box's Search again, so the box stays
+    findLost: false,      // a look at the open search was refused (gone, signed out): the line says so
   };
   /** Where the words of a refused save wait while the person connects Gmail again (this tab only). */
   var DRAFT_KEY = "bd_gmail_draft";
@@ -158,6 +172,15 @@
   function mailHref(email) { return BD.gmailComposeHref(email, S.me && S.me.user && S.me.user.email); }
   var NEW_TAB = ' target="_blank" rel="noopener noreferrer"';
   function taskOpen() { return !!(S.task && S.task.status === "open"); }
+  /** May the signed-in person act on this week's task (Done, "Not this week")? The task routes'
+   *  rule (_salesperson_task): can.send, then a BD admin on anyone's list, else only the salesperson
+   *  whose list it is on (open_task.owner_id). The contact's task can be on someone else's list. */
+  function mayActOnTask() {
+    if (!S.canSend || !S.task) return false;
+    if (S.can && S.can.admin === true) return true;
+    var me = S.me && S.me.user;
+    return !!me && me.id != null && S.task.owner_id === me.id;
+  }
   function wide() { return !!(window.matchMedia && window.matchMedia(WIDE).matches); }
   function fromWeek() { return BD.qs("from") === "week"; }
   // This Week, for a person who came from it (and has one); else Contacts, as BD had it.
@@ -191,8 +214,7 @@
       S.task = d.open_task || null;
       S.rec = d.pending_recommendation || null;
       S.missed = d.missed_call || null;
-      S.account = d.account || null;
-      S.find = d.find_email || null;
+      setFind(d.find_email);
       S.items = r[1].items || [];
     });
   }
@@ -201,7 +223,47 @@
     S.stepEdit = false;
     S.suggest = false;
     S.editing = null;
+    S.stale = false;
     return fetchContact().then(render);
+  }
+
+  /** Is the person in the middle of something on the page that a redraw would throw away: an entry,
+   *  the next step or a suggestion being edited, the note box open, or words in any text box? */
+  function typing() {
+    if (S.editing != null || S.stepEdit || S.suggest || S.composing) return true;
+    return Array.prototype.some.call(root.querySelectorAll("textarea, input[type=text], input:not([type])"), function (el) {
+      return !!String(el.value || "").trim();
+    });
+  }
+
+  /** reload(), unless the person is typing (typing()): something they did not start changed the
+   *  contact (Record a Call's transcript, the box it opened, #885). Then the contact is read again and
+   *  only History's timeline is drawn again (the note box is outside it), or, while an entry is being
+   *  edited, just the entries that changed, never that one; the rest of the page waits (S.stale) until
+   *  they save, which reloads, or cancel (settled()). */
+  function refresh() {
+    if (!typing()) return reload();
+    var before = {};
+    S.items.forEach(function (it) { if (it.interaction) before[it.interaction.id] = JSON.stringify(it.interaction); });
+    return fetchContact().then(function () {
+      S.stale = true;
+      var slot = $("cd-tl-slot");
+      if (slot && S.editing == null) { slot.innerHTML = timelineHtml(); return; }
+      S.items.forEach(function (it) {
+        var i = it.interaction;
+        if (!i || i.id === S.editing || before[i.id] === JSON.stringify(i)) return;
+        var li = root.querySelector('#cd-history li[data-interaction="' + i.id + '"]');
+        if (li) li.outerHTML = interactionItem(i, Number(li.getAttribute("data-row")));
+      });
+    });
+  }
+
+  /** After a cancel: when refresh() left the page waiting and nothing else is being typed, read the
+   *  contact again (then `then`) and say so (true); else false, and the caller redraws as usual. */
+  function settled(then) {
+    if (!S.stale || typing()) return false;
+    reload().then(then, fail);
+    return true;
   }
 
   function fetchAll(path) {
@@ -254,35 +316,11 @@
     var company = c.company
       ? (to ? '<a class="cd-company" href="' + esc(to) + '">' : '<span class="cd-company">') + esc(c.company.name) + (to ? "</a>" : "</span>")
       : "";
-    // The account's star (#860), right after its name.
-    if (company && S.account) company += BD.starHTML(!!S.account.starred, mayStar(), c.company.name, "cd-star");
     var who = c.title ? esc(c.title) + (company ? " at " + company : "") : company;
     var parts = [];
     if (who) parts.push(who);
     if (c.city) parts.push(esc(c.city));
     return parts.join(" · ") || "No title or company yet";
-  }
-
-  /** May the signed-in person star or unstar this contact's account (#860)? The route's own rule
-   *  (BD.mayStar: a BD admin, the answer's account.owner, or account.starred_by to take it off). */
-  function mayStar() {
-    var a = S.account;
-    return !!a && BD.mayStar(S.can, S.me && S.me.user, a.owner, a.starred_by);
-  }
-
-  function starAccount(btn) {
-    var a = S.account, c = S.c;
-    if (!a || !c || !c.company) return;
-    var on = !a.starred;
-    setBusy(btn, true);
-    BD.setStar(a.id, on).then(function (r) {
-      var words = BD.starWords(c.company.name, !!r.starred, r.owner, S.me && S.me.user);
-      var said = function () { focusOn("#cd-star", "#cd-title"); BD.toast(words, { kind: "ok" }); BD.announce(words); };
-      return reload().then(said, said);
-    }, function (e) {
-      setBusy(btn, false);
-      fail(e);
-    });
   }
 
   /** May the signed-in person star or unstar this contact (#861)? The route's own rule
@@ -318,7 +356,7 @@
     }
     if (S.canEdit) out.push({ act: "log-note", label: "Add a note", icon: "file" });
     // A due maintenance follow-up cannot be taken off by hand (the server says 409).
-    if (S.canSend && taskOpen() && S.task.kind !== "maintenance") out.push({ act: "snooze", label: "Not this week", icon: "clock" });
+    if (mayActOnTask() && taskOpen() && S.task.kind !== "maintenance") out.push({ act: "snooze", label: "Not this week", icon: "clock" });
     if (S.canEdit) out.push({ act: "nrp", label: "Not the right person", icon: "user-x" });
     return out;
   }
@@ -328,13 +366,29 @@
       ico("pencil", 18) + "<span>Log</span>" + ico("chev-down", 16) + "</button>";
   }
 
+  /** The one-click Done (Hanz, 2026-12-14: "quick access ... on the individual contact"): while the
+   *  company's row is open on this week's list, the same as This Week's Done (POST /tasks/{id}/done,
+   *  nothing logged). The same people and rows as "Not this week": never a pinned maintenance follow-up
+   *  (logging a call, meeting, email or text clears it; the server says 409). */
+  function mayMarkDone() {
+    return mayActOnTask() && !archived() && taskOpen() && S.task.kind !== "maintenance";
+  }
+
+  function doneButton() {
+    var co = (S.c.company && S.c.company.name) || S.c.name;
+    return '<button type="button" class="btn cd-done-btn" data-act="done" aria-label="' + esc("Done, nothing to log for " + co) +
+      '" title="Mark this row done for this week. Nothing is logged.">' + ico("check", 18) + "<span>Done</span></button>";
+  }
+
   function headHtml(c) {
     var score = S.seeScore && S.task && S.task.score != null && S.task.kind !== "maintenance" && !c.archived_at
       ? '<p class="cd-score">Priority ' + esc(S.task.score) + " this week</p>" : "";
     var actions = "";
     if (logItems().length) actions += logButton(" hide-phone");
+    if (mayMarkDone()) actions += doneButton();
     if (mayRecord()) actions += recordButton();
     if (headDraftShown()) actions += headDraftHtml();
+    actions += findButtonHtml();
     if (c.email && mailHref(c.email)) {
       actions += '<a class="btn btn-icon cd-iconbtn" data-act="mail-out" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + ' aria-label="Email ' + esc(c.name) + ' in Gmail">' + ico("mail", 20) + "</a>";
     }
@@ -343,6 +397,7 @@
       actions += '<a class="btn btn-icon cd-iconbtn" data-act="sms-out" href="sms:' + esc(sms) + '" aria-label="Text ' + esc(c.name) + '">' + ico("message", 20) + "</a>";
     }
     if (headDraftShown()) actions += headDraftWhyHtml();
+    actions += findSayHtml();
     return '<header class="cd-head">' +
       '<div class="cd-who">' + BD.avatarHTML(c.name, "xl") +
       '<div class="cd-id"><div class="cd-name-row">' + BD.personStarHTML(c, mayStarPerson(), c.company && c.company.name, "cd-pstar") +
@@ -365,15 +420,98 @@
       (window.BDRecord.active() ? " disabled" : "") + ">" + ico("mic", 18) + "<span>Record a Call</span></button>";
   }
 
-  /** Record a Call: once the call is filed, the page reads the contact again and its History shows it. */
+  /** Record a Call: once the call is filed, the page reads the contact again and its History shows it;
+   *  then the transcript is made from the recording still in hand (#885). */
   function startRecording() {
     var c = S.c;
     window.BDRecord.start({
       contactId: c.id, name: c.name,
-      onFiled: function () {
-        return reload().then(function () { focusOn("#cd-hist-h"); }, fail);
+      onFiled: function (i, blob) {
+        var busy = typing();
+        return refresh().then(function () {
+          if (!busy) focusOn("#cd-hist-h");
+          if (i && i.id != null && blob) transcribe(i.id, c.name, { blob: blob });
+        }, fail);
       },
     });
+  }
+
+  /** Make the transcript (BDTranscribe), then read the contact again and open the after-a-call box on
+   *  what the recording says. It can finish minutes later, while the person types something else on
+   *  the page: refresh() keeps it. A failure has said so in a toast; History offers Make transcript. */
+  function transcribe(id, name, from) {
+    if (!window.BDTranscribe) return Promise.resolve(null);
+    return window.BDTranscribe.run({ interactionId: id, name: name, blob: from.blob, url: from.url }).then(function (answer) {
+      if (!answer) return null;
+      return refresh().then(function () {
+        if (!answer.duplicate && answer.interaction) openRecorded(answer);
+      }, fail);
+    });
+  }
+
+  /** The after-a-call box on a recorded call, its outcome picked as the recording says (#885). It opens
+   *  by itself, so on close focus goes back to where the person was, when that is still there. */
+  function openRecorded(answer) {
+    if (!window.BDCall || typeof window.BDCall.open !== "function") return;
+    var was = document.activeElement;
+    window.BDCall.open({
+      contact: S.c, task: null, recorded: { interaction: answer.interaction, kept: answer.step_before || null },
+      aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange,
+      returnFocus: function () {
+        return was && was !== document.body && document.contains(was) && root.contains(was) ? was : callFocusTarget();
+      },
+    });
+  }
+
+  /** A transcript started, failed or found the audio gone (BDTranscribe's "bd:transcript"): only the
+   *  call's own line under it changes, so nothing typed on the page and nothing focused is touched.
+   *  When focus was on that line (Make transcript pressed), it stays on it. "done" is drawn by
+   *  transcribe(), which reads the contact again. */
+  function onTranscriptState(e) {
+    var d = (e && e.detail) || {};
+    var id = Number(d.interactionId);
+    if (!S.c || d.state === "done") return;
+    if (d.state === "gone") S.audioGone[id] = true;
+    var slot = root.querySelector('[data-tx-slot="' + id + '"]');
+    var i = interactionOf(id);
+    if (!slot || !i) return;
+    var had = slot.contains(document.activeElement);
+    slot.innerHTML = transcriptStateHtml(i);
+    if (had) focusOn(slot.querySelector('[data-act="make-transcript"]') || slot.querySelector("[data-tx-state]") || "#cd-hist-h");
+  }
+
+  /** Make transcript, on a recorded call whose transcript was not made. */
+  function makeTranscript(btn) {
+    var id = Number(btn.getAttribute("data-entry"));
+    var i = S.items.map(function (it) { return it.interaction; }).filter(function (x) { return x && x.id === id; })[0];
+    if (!i || !i.recording || !i.recording.url) return;
+    transcribe(id, S.c.name, { url: i.recording.url });
+  }
+
+  /** May this person make this call's transcript? The one who recorded it, or an admin (the route's rule). */
+  function mayTranscribe(i) {
+    return S.canSend && mayEditEntry(i);
+  }
+
+  /** Under a recorded call: "Transcript not made yet · Make transcript", "Making the transcript…" while
+   *  it is made, "No speech in the recording." once it was made with nothing in it, or, when the
+   *  server no longer has the audio (the 90-day cleanup, or a file lost), that no transcript can be made. */
+  function transcriptStateHtml(i) {
+    var r = i.recording;
+    if (!r || i.kind === "note") return "";
+    if (r.transcribed_at) {
+      return i.transcript ? "" : '<p class="cd-tl-note" data-tx-none>No speech in the recording.</p>';
+    }
+    if (window.BDTranscribe && window.BDTranscribe.working(i.id)) {
+      return '<p class="cd-tl-txstate" data-tx-state>Making the transcript…</p>';
+    }
+    if (!r.url || S.audioGone[i.id]) {
+      return '<p class="cd-tl-txstate" data-tx-state>No transcript. The recording is no longer on the server.</p>';
+    }
+    var can = mayTranscribe(i);
+    return '<p class="cd-tl-txstate" data-tx-state>Transcript not made yet' +
+      (can ? ' <span aria-hidden="true">·</span> <button type="button" class="btn-link" data-act="make-transcript" data-entry="' +
+        esc(i.id) + '">Make transcript</button>' : ".") + "</p>";
   }
 
   /** The Record a Call button is off while a recording is on or waits to be saved (one at a time). */
@@ -427,11 +565,20 @@
       '<button type="button" class="btn btn-tertiary" data-act="log-sent-no">No</button></div>';
   }
 
-  /** Taken off this week ("Not this week"), with Undo while the week lasts. */
+  /** Taken off this week ("Not this week"), with Undo while the week lasts. Undo only for who may put
+   *  the row back (mayActOnTask: the reopen route answers 403 to another salesperson). */
   function snoozedHtml() {
     if (!S.task || S.task.status !== "snoozed" || !S.canSend || archived()) return "";
     return '<div class="cd-off" role="status"><span class="cd-off-text"><span class="cd-off-ring" aria-hidden="true"></span>Taken off this week.</span>' +
-      '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button></div>';
+      (mayActOnTask() ? '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button>' : "") + "</div>";
+  }
+
+  /** Marked done here with the header's Done, with Undo while this page is open (S.doneByHand: a row
+   *  closed by a logged call says only "Done this week" in the header, as before). */
+  function doneHtml() {
+    if (!S.task || S.task.status !== "done" || S.doneByHand !== S.task.id || !mayActOnTask() || archived()) return "";
+    return '<div class="cd-off cd-done" role="status"><span class="cd-off-text">' + ico("check", 16) + "Done this week. Nothing logged.</span>" +
+      '<button type="button" class="btn btn-tertiary cd-undo" data-act="done-undo">Undo</button></div>';
   }
 
   function noticesHtml(c) {
@@ -506,7 +653,12 @@
         promisedLabel: first() + " asked for this date", today: S.today,
         actionLabel: "What's next", dateLabel: "When",
         onSave: e.onSave,
-        onCancel: function () { S.stepEdit = false; mountNext(); focusOn(e.returnTo || '[data-act="step-change"]', "#cd-next-h"); },
+        onCancel: function () {
+          S.stepEdit = false;
+          var back = function () { focusOn(e.returnTo || '[data-act="step-change"]', "#cd-next-h"); };
+          if (settled(back)) return;
+          mountNext(); back();
+        },
       });
     } else if (state === "pending") {
       // A step a person set stays on top and the suggestion shows under it (the call summary's
@@ -648,11 +800,11 @@
   }
 
   /** Any change from BDCall (a saved call, a confirmed or dismissed suggestion, a closed sheet):
-   *  read the contact again. BDCall says what it saved in its own toast; this page only moves
-   *  the focus to what is there now. */
+   *  read the contact again (refresh: what the person is typing on the page stays). BDCall says what
+   *  it saved in its own toast; this page only moves the focus to what is there now. */
   function onCallChange(ev) {
     var type = ev && ev.type;
-    return reload().then(function () {
+    return refresh().then(function () {
       if (type === "confirmed") focusOn(hasStep() ? '[data-act="step-change"]' : '[data-act="suggest"]', "#cd-next-h");
       // The redraw replaced the focused element (the Call button the sheet came from): put focus
       // back on the page, never on <body>.
@@ -697,7 +849,7 @@
   function kindWord(i) {
     var inn = i.direction === "in";
     // Made with Record a Call and not heard yet (#884): how it went waits for its transcript (#885).
-    if (i.kind === "call" && i.recording && !i.transcript) return "Recorded call";
+    if (i.kind === "call" && i.recording && !i.recording.transcribed_at) return "Recorded call";
     switch (i.kind) {
       case "call":
         if (i.outcome === "no_answer") return "No answer";
@@ -748,8 +900,12 @@
       (editing ? entryEditorHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>" : "")) +
       (sent && i.user && i.user.name ? '<p class="cd-tl-by">Logged by ' + esc(i.user.name) + ".</p>" : "") +
       (links ? '<p class="cd-tl-links">' + links + "</p>" : "") +
+      (i.recording && i.kind !== "note" ? '<div class="cd-tl-txslot" data-tx-slot="' + esc(i.id) + '">' + transcriptStateHtml(i) + "</div>" : "") +
       (playable ? '<div class="cd-tl-audio" id="cd-audio-' + esc(i.id) + '" hidden></div>' : "") +
-      (i.transcript ? '<div class="cd-tl-transcript" id="cd-tx-' + i.id + '" hidden>' + esc(i.transcript) + "</div>" : "") +
+      (i.transcript ? '<div class="cd-tl-transcript" id="cd-tx-' + i.id + '" hidden>' +
+        // Record a Call hears the phone on speaker: one voice track, nobody's name on a line (#885).
+        (i.recording ? '<p class="cd-tl-tx-mark">Recorded on speaker</p><div class="cd-tl-tx-text">' + esc(i.transcript) + "</div>"
+          : esc(i.transcript)) + "</div>" : "") +
       (editing ? "" : entryActsHtml(i, words)) +
       "</div></li>";
   }
@@ -808,10 +964,22 @@
       ico("sparkles", 18) + "<span>Draft email</span></button>";
   }
 
-  /** Why the header's Draft email is off, or "". The LAST thing in the action row, so it wraps under
-   *  every button and icon link instead of splitting them. */
-  function headDraftWhyHtml() {
+  /** Why the header's Draft email is off, or "". With no email and Find there to press, it says so
+   *  ("..., or press Find email."); not while Find's own line is under it (a search running, its
+   *  results, or "Press Find email to try again."), so the slot never says two things to do. */
+  function headDraftWhy() {
     var why = draftBlock();
+    if (!S.c.email && mayFind() && !findSay()) {
+      why = "Add an email address for " + first() + " in Details first, or press " + findLabel() + ".";
+    }
+    return why;
+  }
+
+  /** Why the header's Draft email is off, as the first line of the hint slot under the action row: the
+   *  LAST things in the row (this, then Find email's line), so they wrap under every button and icon
+   *  link instead of splitting them. */
+  function headDraftWhyHtml() {
+    var why = headDraftWhy();
     return why ? '<span class="cd-head-why" id="cd-gd-why-' + HEAD + '">' + esc(why) + "</span>" : "";
   }
 
@@ -819,7 +987,7 @@
   function syncHeadDraft() {
     if (!S.c || !draftButton(HEAD)) return;
     var cur = $("cd-gd-why-" + HEAD);
-    if ((cur ? cur.textContent : "") === draftBlock()) return;
+    if ((cur ? cur.textContent : "") === headDraftWhy()) return;
     var head = root.querySelector(".cd-head");
     if (head) head.outerHTML = headHtml(S.c);
   }
@@ -862,17 +1030,22 @@
       (text ? '<p class="cd-tl-note">' + esc(text) + "</p>" : "") + "</div></li>";
   }
 
-  function historyHtml() {
+  /** History's timeline and its Show more, without the note box (refresh() redraws this alone). */
+  function timelineHtml() {
     var items = S.items.slice().sort(function (a, b) { return (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0); });
     var rows = items.slice(0, S.shown).map(function (it, n) {
       return it.type === "event" ? eventItem(it, n) : interactionItem(it.interaction, n);
     }).join("");
     var left = items.length - S.shown;
+    return (items.length ? '<ol class="timeline cd-tl">' + rows + "</ol>" : '<p class="cd-empty-line">Nothing logged yet.</p>') +
+      (left > 0 ? '<div class="cd-more"><button type="button" class="btn" data-act="more-history">Show ' + Math.min(TIMELINE_STEP, left) + " more</button></div>" : "");
+  }
+
+  function historyHtml() {
     return '<section id="cd-history" class="card cd-history" aria-labelledby="cd-hist-h">' +
       '<h2 class="cd-card-title" id="cd-hist-h">History</h2>' +
       '<div id="cd-compose-slot">' + composerHtml() + "</div>" +
-      (items.length ? '<ol class="timeline cd-tl">' + rows + "</ol>" : '<p class="cd-empty-line">Nothing logged yet.</p>') +
-      (left > 0 ? '<div class="cd-more"><button type="button" class="btn" data-act="more-history">Show ' + Math.min(TIMELINE_STEP, left) + " more</button></div>" : "") +
+      '<div id="cd-tl-slot">' + timelineHtml() + "</div>" +
       "</section>";
   }
 
@@ -892,8 +1065,10 @@
 
   function cancelEntry(id) {
     S.editing = null;
+    var back = function () { focusOn('[data-act="entry-edit"][data-entry="' + id + '"]', "#cd-hist-h"); };
+    if (settled(back)) return;
     redrawHistory();
-    focusOn('[data-act="entry-edit"][data-entry="' + id + '"]', "#cd-hist-h");
+    back();
   }
 
   /** Who sent an email or text, picked in the editor; drawn in place so the words typed stay. */
@@ -1398,10 +1573,10 @@
       ? '<span class="cd-switch"><button type="button" class="switch" role="switch" id="cd-confirm" data-act="confirm-toggle" aria-checked="' + (c.confirmed ? "true" : "false") +
         '" aria-labelledby="cd-confirm-label"></button><span class="cd-switch-word" aria-hidden="true">' + (c.confirmed ? "Yes" : "No") + "</span></span>"
       : (c.confirmed ? "Yes" : "No");
-    var rows = pair("Phone", phoneVal + (c.email ? findButtonHtml() : "")) + pair("City", plain(c.city)) +
-      pair("Email", (c.email && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || "")) +
-        (c.email ? "" : findButtonHtml()), "cd-kv-full") +
-      '<div class="cd-kv-rule" aria-hidden="true"></div>' +
+    // Two lists, so the box of what Find email found sits right under Email, before the rest.
+    var reach = pair("Phone", phoneVal) + pair("City", plain(c.city)) +
+      pair("Email", c.email && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || ""), "cd-kv-full");
+    var rows = '<div class="cd-kv-rule" aria-hidden="true"></div>' +
       pair("Industry", plain(c.industry)) + pair("Lead source", plain(c.lead_source)) +
       pair("Stage", plain(c.stage)) + pair("Importance", plain(imp ? imp[1] : "")) +
       pair("Owner", plain(c.owner && c.owner.name)) + pair("Co-owner", plain(c.co_owner && c.co_owner.name)) +
@@ -1417,7 +1592,7 @@
     return '<section id="cd-details" class="card cd-details" aria-labelledby="cd-det-h">' +
       '<details class="cd-fold" id="cd-details-fold"><summary class="cd-fold-sum"><h2 class="cd-card-title" id="cd-det-h">Details</h2>' +
       '<span class="cd-fold-chev" aria-hidden="true">' + ico("chev-down", 20) + "</span></summary>" +
-      '<dl class="cd-kv">' + rows + "</dl>" + findBoxHtml() +
+      '<dl class="cd-kv">' + reach + "</dl>" + findBoxHtml() + '<dl class="cd-kv">' + rows + "</dl>" +
       (edit ? '<button type="button" class="btn cd-edit-btn" data-act="edit">' + ico("pencil", 18) + esc(edit) + "</button>" : "") +
       "</details></section>";
   }
@@ -1480,12 +1655,61 @@
    *  contacts too), and something missing. */
   function mayFind() { return !!S.find && S.canEdit && !archived() && findMissing().length > 0; }
   function findOpen() { return !!(S.find && S.find.open); }
+  /** "email", "phone" or "email and phone". */
+  function findWhat() { return findMissing().join(" and ") || "details"; }
 
-  /** The control beside the missing email or phone: the button, or "Searching..." while a search is open. */
+  /** Find email's state from the server; a search seen open is watched, so its end gets a line. */
+  function setFind(v) {
+    S.find = v || null;
+    if (findOpen()) S.findWatched = true;
+  }
+
+  /** The header's button, straight after Draft email: what is missing, or the same button off and busy,
+   *  with a spinner and "Searching...", while a search is open (so the row keeps its shape). */
   function findButtonHtml() {
     if (!mayFind()) return "";
-    if (findOpen()) return '<span class="cd-find-busy">' + ico("search", 16) + "Searching…</span>";
-    return '<button type="button" class="btn btn-sm cd-find-btn" data-act="find-email">' + ico("search", 16) + esc(findLabel()) + "</button>";
+    if (findOpen()) {
+      return '<button type="button" class="btn cd-find-btn is-searching" data-act="find-email" disabled aria-busy="true" aria-label="' +
+        esc("Searching for " + S.c.name + "'s " + findWhat()) + '"><span class="spinner cd-find-spin" aria-hidden="true"></span>' +
+        findWords("Searching…", findLabel()) + "</button>";
+    }
+    return '<button type="button" class="btn cd-find-btn" data-act="find-email" aria-label="' + esc(findLabel() + " for " + S.c.name) + '">' +
+      ico("search", 18) + findWords(findLabel(), "Searching…") + "</button>";
+  }
+
+  /** The button's words, sized for the other state's words too (bd.css draws `alt` unseen under them),
+   *  so pressing it does not change its width and the row does not reflow. */
+  function findWords(words, alt) {
+    return '<span class="cd-find-words" data-alt="' + esc(alt) + '">' + esc(words) + "</span>";
+  }
+
+  /** The header's one line about a search (HTML), or "": while it runs, and, for a search this page
+   *  watched, how it ended. Results from an earlier visit are the box's to show, not the header's. */
+  function findSay() {
+    var f = S.find;
+    if (!f) return "";
+    if (findOpen()) return esc("Searching the web for " + first() + "'s " + findWhat() + ". It takes about a minute.");
+    // Once nothing is missing (the found email saved), how the search went is old news.
+    if (!S.findWatched || !findMissing().length) return "";
+    if (S.findLost) return esc("The page lost track of the search. Reload the page to see how it went.");
+    var run = f.run || {}, details = f.details || [];
+    if (run.state === "failed") {
+      return esc(["The search didn't work.", run.failure || "", mayFind() ? "Press " + findLabel() + " to try again." : ""]
+        .filter(Boolean).join(" "));
+    }
+    if (run.state !== "done") return "";
+    var n = details.filter(function (d) { return d.run_id === run.id; }).length;
+    if (n) {
+      return esc("Found " + n + (n === 1 ? " result" : " results") + " on the web.") +
+        ' <button type="button" class="btn-link cd-find-see" data-act="find-see">See Details</button>.';
+    }
+    return esc("Nothing " + (details.length ? "new " : "") + "was found for " + first() + " on the web.");
+  }
+
+  /** The line, in Draft email's hint slot under the action row (the row's last thing), or "". */
+  function findSayHtml() {
+    var say = findSay();
+    return say ? '<p class="cd-head-why cd-find-say" id="cd-find-say" role="status" aria-live="polite">' + say + "</p>" : "";
   }
 
   /** An http or https link as it may be put in an href, or "" (then it is shown as text only). */
@@ -1508,7 +1732,9 @@
 
   function findValueHtml(d) {
     if (d.kind === "phone") return '<span class="cd-find-val">' + esc(BD.fmtPhone(d.value)) + "</span>";
-    if (d.kind === "email") return '<span class="cd-find-val">' + esc(d.value) + "</span>";
+    // An email may break after its @ and before the domain's first dot, not mid-word (nor before
+    // ".com"), in the narrow side column.
+    if (d.kind === "email") return '<span class="cd-find-val">' + esc(d.value).replace(/@([^.@]*)\./, "@<wbr>$1<wbr>.") + "</span>";
     var href = webHref(d.value);
     return href ? '<a class="cd-find-val cd-find-link" href="' + esc(href) + '"' + NEW_TAB + ">" + esc(linkWords(href)) + "</a>"
       : '<span class="cd-find-val">' + esc(d.value) + "</span>";
@@ -1522,19 +1748,21 @@
       (d.reason ? '<p class="cd-find-why">' + esc(d.reason) + "</p>" : "") + "</li>";
   }
 
-  /** The box in Details: nothing until a search was asked for. */
+  /** The box in Details, under Email (a named group, as See Details takes the focus there): nothing
+   *  until a search has ended or found something (while the first one runs, the header's line says so),
+   *  except that Search again pressed in the box keeps it, so the person is not sent away from it. The
+   *  header's line is the one read out; the box's own lines are quiet. */
   function findBoxHtml() {
     var f = S.find;
-    if (!f || (!f.run && !(f.details || []).length)) return "";
-    var run = f.run || {}, details = f.details || [];
+    var run = (f && f.run) || {}, details = (f && f.details) || [];
+    var ended = run.state === "done" || run.state === "failed";
+    if (!f || (!details.length && (findOpen() ? !S.findInBox : !ended))) return "";
     var lines = '<p class="cd-find-warn">' + ico("warning", 16) + "Check this is the right person before you use it.</p>";
     if (findOpen()) {
-      lines += '<p class="cd-find-status" role="status">Searching the web for ' + esc(first()) + "'s " +
-        esc(findMissing().join(" and ") || "details") + ". This takes about a minute. You can keep using the page.</p>";
+      lines += '<p class="cd-find-wait">Searching the web again. New results will show here.</p>';
     } else if (run.state === "failed") {
-      // "Try Search again." only to whoever has the Search again button below.
-      lines += '<p class="cd-find-failed" role="alert">' + esc(["The search didn't work.", run.failure || "",
-        mayFind() ? "Try Search again." : ""].filter(Boolean).join(" ")) + "</p>";
+      // What happened only: Search again, right under it, is the way to try again.
+      lines += '<p class="cd-find-failed">' + esc(["The search didn't work.", run.failure || ""].filter(Boolean).join(" ")) + "</p>";
     } else if (run.state === "done" && !details.length) {
       lines += '<p class="cd-find-none">Nothing was found for ' + esc(first()) + " on the web.</p>";
     }
@@ -1542,26 +1770,75 @@
     var when = f.searched_on ? '<p class="cd-find-when">Searched on ' + esc(monDay(f.searched_on)) +
       (f.older_than_90_days ? ' <span class="pill pill-warn cd-find-old">older than 90 days</span>' : "") + "</p>" : "";
     var again = mayFind() && !findOpen() ? '<button type="button" class="btn-link cd-find-again" data-act="find-email">Search again</button>' : "";
-    return '<div id="cd-find" class="cd-find" aria-labelledby="cd-find-h"><h3 class="cd-find-h" id="cd-find-h">Found on the web</h3>' +
+    return '<div id="cd-find" class="cd-find" role="group" aria-labelledby="cd-find-h"><h3 class="cd-find-h" id="cd-find-h">Found on the web</h3>' +
       lines + list + (when || again ? '<div class="cd-find-foot">' + when + again + "</div>" : "") + "</div>";
   }
 
-  /** Where the focus is inside Details, as a selector that finds the same control once it is drawn
-   *  again, or null. */
-  function focusWithin(el) {
+  /** Where the focus is inside `el` (Details, or the header: `scope`, a selector for it), as a selector
+   *  that finds the same control once it is drawn again, or null. */
+  function focusWithin(el, scope) {
     var a = document.activeElement;
     if (!a || a === el || !el.contains(a)) return null;
     if (a.id) return "#" + a.id;
-    if (a.getAttribute("data-act")) return '#cd-details [data-act="' + a.getAttribute("data-act") + '"]';
-    if (a.classList.contains("cd-find-status")) return "#cd-find .cd-find-status";
+    if (a.getAttribute("data-act")) return (scope || "#" + el.id) + ' [data-act="' + a.getAttribute("data-act") + '"]';
+    if (a.classList.contains("cd-find-wait")) return "#cd-find .cd-find-wait";
     return null;
   }
 
-  /** Draw Details again (the buttons and the box), keeping a phone's fold as it was and the focus on
-   *  the control that had it (the box itself when that control is gone, as when the results arrive). */
+  /** Put `html` in place of `el` (its outer markup, or its inner with `inner`) only when it differs, so
+   *  an unchanged line is not read out again. Returns the element now there. */
+  function swapHtml(el, html, inner) {
+    var t = document.createElement("div");
+    t.innerHTML = html;
+    if (inner) {
+      if (t.innerHTML !== el.innerHTML) el.innerHTML = html;
+      return el;
+    }
+    var n = t.firstElementChild;
+    if (!n || n.outerHTML === el.outerHTML) return el;
+    el.parentNode.replaceChild(n, el);
+    return n;
+  }
+
+  /** Find email's part of the header: the button, Draft email's reason and the line. In place, so the
+   *  line (a live region) says its new words where it stands and the other header buttons are left as
+   *  they are (one mid-save stays off and busy). The line is always the row's last thing, so it comes
+   *  and goes at the end. The whole header again only when the button or Draft email's reason comes or
+   *  goes, keeping the focus on the control that had it. */
+  function redrawHeadFind() {
+    var head = root.querySelector(".cd-head");
+    if (!head) return;
+    var row = head.querySelector(".cd-head-actions");
+    var btn = row && row.querySelector('[data-act="find-email"]'), say = $("cd-find-say"), why = $("cd-gd-why-" + HEAD);
+    var nb = findButtonHtml(), ns = findSay(), nw = headDraftShown() ? headDraftWhy() : "";
+    if (row && !!btn === !!nb && !!why === !!nw) {
+      if (btn) {
+        var had = document.activeElement === btn;
+        btn = swapHtml(btn, nb);
+        if (had) focusOn(btn);
+      }
+      if (say && ns) swapHtml(say, ns, true);
+      else if (say) {
+        var hadSay = document.activeElement === say;
+        row.removeChild(say);
+        if (hadSay) focusOn('.cd-head [data-act="find-email"]', "#cd-title");
+      } else if (ns) row.insertAdjacentHTML("beforeend", findSayHtml());
+      if (why && why.textContent !== nw) why.textContent = nw;
+      return;
+    }
+    var sel = focusWithin(head, ".cd-head");
+    head.outerHTML = headHtml(S.c);
+    if (sel) focusOn(sel, "#cd-title");
+  }
+
+  /** Draw Find email's parts again: the header's, then Details (the box), keeping a phone's fold as it
+   *  was and the focus on the control that had it (the box itself when that control is gone, as when
+   *  the results arrive). */
   function redrawFind() {
+    if (!S.c) return;
+    redrawHeadFind();
     var el = $("cd-details");
-    if (!el || !S.c) return;
+    if (!el) return;
     var fold = $("cd-details-fold"), open = !!(fold && fold.open);
     var had = focusWithin(el), hadAny = el.contains(document.activeElement);
     el.outerHTML = detailsHtml(S.c);
@@ -1571,12 +1848,19 @@
     if (hadAny) focusOn(had || "#cd-find", "#cd-find", "#cd-det-h");
   }
 
-  /** What Find email shows in Details: the box and the button. */
-  function findShown() { return findBoxHtml() + findButtonHtml(); }
+  /** What Find email shows: the box, the header's button and its line. */
+  function findShown() { return findBoxHtml() + findButtonHtml() + findSay(); }
 
-  /** While a search is open, look again every few seconds (only while the tab is shown). Details is
-   *  drawn again only when what it shows changed, so a look that brings nothing new leaves every
-   *  control, and the focus, where they were. */
+  /** See Details, on the header's line: the box (Details unfolded on a phone). */
+  function seeFound() {
+    var fold = $("cd-details-fold");
+    if (fold && !fold.open) fold.open = true;
+    focusOn("#cd-find", "#cd-det-h");
+  }
+
+  /** While a search is open, look again every few seconds (only while the tab is shown). Find email's
+   *  parts are drawn again only when what they show changed, so a look that brings nothing new leaves
+   *  every control, and the focus, where they were. */
   function pollFind() {
     if (S.findTimer) { clearTimeout(S.findTimer); S.findTimer = null; }
     if (!findOpen()) return;
@@ -1587,17 +1871,18 @@
       Api.get(Api.path("contacts", id, "find-email")).then(function (r) {
         if (id !== S.id || !S.c) return;
         var was = findShown();
-        S.find = r.find_email || null;
+        setFind(r.find_email);
         if (findShown() !== was) redrawFind();
         pollFind();
       }, function (e) {
         var status = e && e.status;
-        // Switched off meanwhile: the box and the button go.
+        // Switched off meanwhile: the button, the line and the box go.
         if (status === 409) { S.find = null; redrawFind(); return; }
         // The contact deleted for good elsewhere, or the sign-in ended: stop looking (and keep a later
         // redraw from starting again). Anything else: look again later.
+        // The button comes back and the line says the page lost track, so no spinner turns for nothing.
         if (status === 401 || status === 403 || status === 404) {
-          if (S.find) S.find.open = false;
+          if (S.find) { S.find.open = false; S.findLost = true; redrawFind(); }
           return;
         }
         pollFind();
@@ -1605,12 +1890,18 @@
     }, FIND_POLL_MS);
   }
 
+  /** Find (the header) or Search again (the box). The focus goes to the header's line, or, pressed in
+   *  the box, to the box's own "searching again" line so the page does not jump away from it. */
   function startFind(btn) {
+    var inBox = !!btn.closest("#cd-find");
     setBusy(btn, true);
     Api.post(Api.path("contacts", S.id, "find-email"), {}).then(function (r) {
-      S.find = r.find_email || null;
+      S.findInBox = inBox;
+      S.findLost = false;
+      setFind(r.find_email);
       redrawFind();
-      focusOn("#cd-find .cd-find-status", "#cd-find");
+      if (inBox) focusOn("#cd-find .cd-find-wait", "#cd-find-say", "#cd-find");
+      else focusOn("#cd-find-say", "#cd-find");
       pollFind();
     }, function (e) {
       setBusy(btn, false);
@@ -1626,7 +1917,7 @@
     document.body.classList.toggle("cd-has-callbar", !!bar);
     root.removeAttribute("aria-busy");
     root.innerHTML = backHtml() + headHtml(c) +
-      '<div id="cd-ask-slot">' + askHtml() + "</div>" + snoozedHtml() + noticesHtml(c) +
+      '<div id="cd-ask-slot">' + askHtml() + "</div>" + snoozedHtml() + doneHtml() + noticesHtml(c) +
       '<div class="layout-2 cd-layout"><div class="cd-main">' + nextHtml() + historyHtml() + "</div>" +
       '<aside class="cd-side" aria-label="About ' + esc(c.name) + '">' + yearHtml(c) + cadenceHtml(c) + detailsHtml(c) + othersHtml(c) + leaveHtml() + "</aside></div>" +
       bar;
@@ -1718,6 +2009,29 @@
     Api.post(Api.path("tasks", t.id, "reopen"), {}).then(function () {
       return reload().then(function () { focusOn("#cd-title"); BD.toast("Back on this week's list.", { kind: "ok" }); });
     }, function (e) { setBusy(btn, false); fail(e); });
+  }
+
+  function markDone(btn) {
+    var t = S.task;
+    if (!t) return;
+    setBusy(btn, true);
+    Api.post(Api.path("tasks", t.id, "done"), {}).then(function () {
+      S.doneByHand = t.id;
+      return reload().then(function () {
+        focusOn('[data-act="done-undo"]', "#cd-title");
+        BD.toast("Done. Nothing logged.", { kind: "ok", action: { label: "Undo", onClick: function () { undoDone(null); } } });
+      });
+    }, function (e) { setBusy(btn, false); fail(e); });
+  }
+
+  function undoDone(btn) {
+    var t = S.task;
+    if (!t) return;
+    if (btn) setBusy(btn, true);
+    Api.post(Api.path("tasks", t.id, "reopen"), {}).then(function () {
+      S.doneByHand = null;
+      return reload().then(function () { focusOn('[data-act="done"]', "#cd-title"); BD.toast("Back on this week's list.", { kind: "ok" }); });
+    }, function (e) { if (btn) setBusy(btn, false); fail(e); });
   }
 
   function logSent(btn) {
@@ -2170,7 +2484,6 @@
         openCall("call");
         break;
       case "log-menu": openLogMenu(btn); break;
-      case "star": starAccount(btn); break;
       case "star-person": starPerson(btn); break;
       // The envelope: a blank draft in the person's Gmail when it is connected, else the link's window;
       // "Did you send something?" either way.
@@ -2180,13 +2493,18 @@
       case "log-sent": logSent(btn); break;
       case "log-sent-no": S.asking = null; redrawAsk(); focusOn("#cd-title"); break;
       case "snooze-undo": unsnooze(btn); break;
+      case "done": markDone(btn); break;
+      case "done-undo": undoDone(btn); break;
       case "step-change":
         editStep({ action: S.c.next_step || "", date: S.c.next_step_date || "", promised: !!(S.c.promised_date && S.c.promised_date === S.c.next_step_date) },
           '[data-act="step-change"]');
         break;
       case "step-clear": clearStep(btn); break;
       case "suggest": S.suggest = true; mountNext(); focusOn('[data-act="suggest-confirm"]'); break;
-      case "suggest-cancel": S.suggest = false; mountNext(); focusOn('[data-act="suggest"]', "#cd-next-h"); break;
+      case "suggest-cancel":
+        S.suggest = false;
+        if (!settled(function () { focusOn('[data-act="suggest"]', "#cd-next-h"); })) { mountNext(); focusOn('[data-act="suggest"]', "#cd-next-h"); }
+        break;
       case "suggest-confirm": confirmSuggestion(btn); break;
       case "suggest-change": {
         var sug = cadenceSuggestion();
@@ -2194,11 +2512,12 @@
         break;
       }
       case "note-save": saveNote(btn); break;
-      case "note-cancel": S.composing = false; redrawComposer("cd-note"); break;
+      case "note-cancel": S.composing = false; if (!settled(function () { focusOn("#cd-note"); })) redrawComposer("cd-note"); break;
       case "more-history": showMore(); break;
       case "transcript": toggleTranscript(btn); break;
       case "record": startRecording(); break;
       case "play": togglePlay(btn); break;
+      case "make-transcript": makeTranscript(btn); break;
       case "confirm-toggle": toggleConfirm(btn); break;
       case "edit": openEdit(btn, "details"); break;
       case "cadence": openEdit(btn, "cadence"); break;
@@ -2213,6 +2532,7 @@
       case "entry-delete": deleteEntry(Number(btn.getAttribute("data-entry"))); break;
       case "gmail-draft": startDraft(draftEntry(btn)); break;
       case "find-email": startFind(btn); break;
+      case "find-see": seeFound(); break;
       case "retry": location.reload(); break;
       default: break;
     }
@@ -2226,6 +2546,8 @@
   function wire() {
     root.addEventListener("click", onClick);
     document.addEventListener("bd:recording", syncRecordButton);
+    // A transcript started, failed or found its audio gone (#885): the call's line in History follows.
+    document.addEventListener("bd:transcript", onTranscriptState);
     root.addEventListener("bd-menu", onMenu);
     // Gmail connected or disconnected elsewhere on the page (the account menu, a refused save).
     document.addEventListener(BD.gmail.EVENT, function (e) {
@@ -2249,7 +2571,7 @@
       }
       if (e.key === "Escape" && e.target && e.target.id === "cd-note-text" && !e.target.value.trim()) {
         S.composing = false;
-        redrawComposer("cd-note");
+        if (!settled(function () { focusOn("#cd-note"); })) redrawComposer("cd-note");
       }
     });
     if (window.matchMedia) {

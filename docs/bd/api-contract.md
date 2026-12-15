@@ -249,7 +249,7 @@ newest first.
 | `counts_as_touch` | server-set, see the counting rule |
 | `duration_s` | seconds or `null` |
 | `transcript`, `recording_url` | from the phone provider, else `null` |
-| `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted) and `format` `webm` \| `ogg` \| `mp4`; `null` for every other entry |
+| `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes", "transcribed_at" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted), `format` `webm` \| `ogg` \| `mp4`, and `transcribed_at` when its transcript was made (#885; `null` until then, also set for a recording with no speech); `null` for every other entry |
 | `provider` | `manual` (typed in) \| `workbook` (imported) \| `quo` \| `resend` \| other provider names later |
 | `external_id` | the provider's id; `(provider, external_id)` is unique so replays never double-log |
 
@@ -369,17 +369,15 @@ every due person there gets their own `maintenance` task (the follow-up is still
 company takes no BD slot.
 
 **A Friday batch is at most 10 rows (#859; `weekly.pick_weekly`, `BDCore.pickWeekly`).** In order:
-the salesperson's **Starred accounts** first (#860, at most 5, `companies.starred_by`; best first by
-score, then the week's tie key), then **up to 3 due maintenance rows**
+**up to 3 due maintenance rows**
 (`weekly.MAX_MAINTENANCE`), the most overdue first as ranked, each with one `maintenance` task per
 due person there; the ones beyond 3 wait for a later week, still first in the same order. Then BD
 companies by score for the room left (`new_count + followup_count`, always 10, minus the maintenance
-rows and the stars), shared between `new` and `followup` in the settings' proportion with the new side rounded up
+rows), shared between `new` and `followup` in the settings' proportion with the new side rounded up
 (`weekly.bd_split`, `BDCore.bdSplit`): with the default 5 : 5 that is as even as the room allows, new
 taking the odd slot (6 due: 3 maintenance + 4 new + 3 follow-ups; 2 due: 2 + 4 + 4; 12 due: 3 + 4 +
 3). When one side is short the other fills its slots (new first), and the BD picks are listed best
-first. So the batch is the stars, then the maintenance tasks, then the BD picks (task ids ascend in
-that order), never more than 10 rows and never a company twice; with too few companies the week is
+first. So the batch is the maintenance tasks, then the BD picks (task ids ascend in that order), never more than 10 rows and never a company twice; with too few companies the week is
 simply shorter.
 
 A company's **Starred contact** (#861, GLOSSARY.md; `companies.starred_contact_id`) changes only WHO
@@ -390,20 +388,13 @@ theirs (with their own `score` and `reasons`); on a maintenance row, where every
 theirs comes first. A starred person the rules leave out (archived, not due, owned by someone else) leaves
 the best person in front. The rule is `weekly.lead_first` / `BDCore.leadFirst`.
 
-A **Starred account** (GLOSSARY.md) is on the list whatever its score, its 3-day rest or its people's
-due clock: only an archived person, or a company already on the list being built, is left out. It
-takes one row, its best person, with a BD `kind` (`new` while nobody there has had a live talk, else
-`followup`), never `maintenance`, even at a maintenance account: a starred maintenance account counts
-as a star, not as one of the 3 maintenance rows, its due people take no maintenance task that week,
-and its row is done as a BD row is (a call, voicemail, meeting or hosted event there this week). Its
-`reasons` start with `"Starred account"`. A star where the salesperson owns nobody (or only archived
-people) is skipped. Stars are read when the batch is built: one added or taken off mid-week changes
-nothing on this week's list and counts from the next Friday batch (or a forced re-run). The Friday
-worker and an admin's run (`POST /api/bd/admin/weekly/run`, forced or not) build it by the same
-rules. "Give Me 10 More" takes the next `n` **BD** companies of the same ranking: it **never adds a
-`maintenance` task**, so a follow-up the cap held back, or one that fell due mid-week, waits for the
-next week's build. It **never adds a Starred account** either: one already on the week is there, and
-one starred mid-week waits for the next Friday batch (GLOSSARY.md "Give Me 10 More"). A batch is made
+**Accounts have no star (#1010, 2026-12-15).** The account-star routes are gone, and the
+`companies.starred_by` / `starred_at` columns (migration 012) are read by nothing until a cleanup drops
+them. A task an older build made for a company's old star (its `reasons` start with the old star words,
+its `kind` a BD kind) is shown as an ordinary BD row. The Friday worker and an admin's run
+(`POST /api/bd/admin/weekly/run`, forced or not) build the list by the rules above. "Give Me 10 More"
+takes the next `n` **BD** companies of the same ranking: it **never adds a `maintenance` task**, so a
+follow-up the cap held back, or one that fell due mid-week, waits for the next week's build. A batch is made
 even when nobody is left
 (`tasks_created: 0`). There is one Friday batch per salesperson and week; a forced re-run keeps the
 old one (still listed, no longer counted in `done_count`/`total`) and adds the new one after it.
@@ -518,8 +509,6 @@ week built before it can hold two people at one company, and they are one row al
   "misses": 2,
   "last_live_at": "2026-06-01T10:00:00-05:00",
   "last_connection_at": "2026-06-01T10:00:00-05:00",
-  "starred": false,
-  "starred_by": null,
   "account_owner": { "id": 1, "name": "Avery Quill" },
   "category": "bd",
   "people": [
@@ -587,19 +576,14 @@ week built before it can hold two people at one company, and they are one row al
 - `last_connection_at` is the **company's** Last connection (#858): the latest of the
   `last_connection_at` of everyone there who is not archived, whoever owns them. The row and the Next
   up card show it as "Last connection Mar 11, 2026", or "No connection yet" when it is null.
-- `starred` (#860): the company is a **Starred account** now (someone's star is on it). It is read
-  live, so a star added or taken off mid-week shows on the row at once, though the list itself is not
-  rebuilt. This Week draws the open starred rows of the 10 first, under the Next up card, with a filled
-  star.
-- `starred_by` (#860): whose star it is (UserRef), or `null`. Usually the account's owner; a previous
-  owner's when the account changed hands since, who may still take it off.
-- `account_owner` (#860): the account's owner (UserRef or `null`), whose star it is or would be (see
-  `PUT /api/bd/contacts/accounts/{id}/star`). It is not always the week's owner: a row on Blair's week
-  may be at an account Avery owns.
-- `category` (#860): the row's tab, `maintenance` for a maintenance row and for the row a Friday build
-  made for a starred maintenance account (its first reason is `"Starred account"`; its `kind` is a BD
-  kind; the page still draws it light green), else `bd`, even when the row's first person moved to the
-  maintenance tab mid-week (a mid-week move changes nothing on the week).
+- `account_owner`: the account's owner (UserRef or `null`, `contacts_service.account_owner_refs`): the
+  page offers "Delete <account>..." by it (`BD.mayDeleteCompany`). It is not always the week's owner: a
+  row on Blair's week may be at an account Avery owns. (The `starred` / `starred_by` fields went in
+  #1010.)
+- `category`: the row's tab, `maintenance` for a "Due now" maintenance row, else `bd`, even when the
+  row's first person moved to the maintenance tab mid-week (a mid-week move changes nothing on the
+  week), and for a row an older build made for a company's old star (#1010: the page draws a row light
+  green by its category, never by its reason).
 - `people`: the people the row's tasks are for first, in task order (the first is the person to call
   first), then the other people **the week's owner** owns at the company on the row's tab
   (`category`) who are not archived, by name. The company's **Starred contact** (#861), when they are
@@ -922,17 +906,12 @@ BD's chips and sorts for them, with no "Last connection" sort) and one more
 - `move_company`: `POST /api/bd/contacts/accounts/{id}/move` and undoing your own move (Q5: salesperson,
   manager, admins; never the assistant). A company row's "..." menu offers **Make maintenance account**
   or **Move back to BD** only to this person.
-- `star_account`: `PUT` / `DELETE /api/bd/contacts/accounts/{id}/star` (#860: salesperson and admins).
-  The star control shows on a company row of Contacts, on This Week's rows and on the contact page to a
-  person with this key who is a BD admin, the account's owner (the Account's and the WeekRow's
-  `account_owner`, the contact answer's `account.owner`) or the salesperson whose star is on it
-  (`starred_by`, to take it off), so it is there exactly when the route would star or unstar
-  (`BD.mayStar`). Anyone else sees a plain star when the account is starred. The same key opens the
-  **person** star (#861, `PUT` / `DELETE /api/bd/contacts/{id}/star`, the same door) on This Week's
-  person rows and Next up, Contacts' person rows and the contact page, to a BD admin or the contact's
-  `owner` (`BD.mayStarPerson`: owning the account is not enough); anyone else sees a plain star on a
-  starred person. The person star sits left of the person's avatar and name, as the account's star sits
-  left of the account's icon and name.
+- `star_account`: the **person** star (#861, `PUT` / `DELETE /api/bd/contacts/{id}/star`: salesperson
+  and admins). Accounts have no star since #1010; the key keeps its name until Primary contacts
+  (#1015). It opens the person star on This Week's person rows and Next up, Contacts' person rows and
+  the contact page, to a BD admin or the contact's `owner` (`BD.mayStarPerson`: owning the account is
+  not enough); anyone else sees a plain star on a starred person. The person star sits left of the
+  person's avatar and name.
 
 This Week (#904) reads `delete_contact` and one more, with the same owner rules as the routes:
 
@@ -1154,13 +1133,10 @@ says `"confirmed": true`. The size limits are PATCH's.
 
 `{ "ok": true, "contact": Contact, "open_task": Task | null, "pending_recommendation":
 Recommendation | null, "missed_call": { "interaction_id", "occurred_at", "followup_sent": false } |
-null, "account": { "id", "starred", "owner", "starred_by" }, "find_email": FindEmail | null }`. `find_email`
+null, "find_email": FindEmail | null }`. `find_email`
 is Find email's state and what it found (see `GET /api/bd/contacts/{id}/find-email`), or `null` while its
-switch (`BD_FIND_EMAIL_ENABLED`) is off, when the contact page shows no Find button. `account` is the contact's company for
-its star (#860): `starred` whether it is a Starred account, `owner` the account's owner (UserRef or
-null, the salesperson whose star it would be: see `PUT /api/bd/contacts/accounts/{id}/star`),
-`starred_by` whose star is on it (UserRef or null). The contact page shows the star control to that
-owner, to the holder and to the BD admins. `open_task` is this week's latest task for the contact, in any state. `missed_call` is the
+switch (`BD_FIND_EMAIL_ENABLED`) is off, when the contact page shows no Find button. The `account` key
+(the company's id and owner, added in #873 to draw the company's star) went in #1010, as nothing reads it. `open_task` is this week's latest task for the contact, in any state, from anyone's list, with one more key, `owner_id`: the salesperson whose list it is on. The task routes (`/done`, `/snooze`, `/reopen`) let only that salesperson or a BD admin act on it, so the page shows its Done and "Not this week" to them only. `missed_call` is the
 latest voicemail or no-answer call when nobody has talked live since, it is at most 14 Central days
 old and nobody has sent a follow-up for it.
 
@@ -1228,14 +1204,14 @@ unknown contact, or one already deleted, is 404 `"That contact does not exist."`
 Stars the contact as their company's **Starred contact** (#861, GLOSSARY.md): the one to reach first
 there. Whenever the company is on This Week, its row and the Next up card lead with them and its Call
 dials them: at once on this week's rows (`WeekRow.people` is read live), and the Friday batch gives the
-company's task to them. It puts **no company on any list** (only a Starred account does that). No body
+company's task to them. It puts **no company on any list**. No body
 (one is ignored). Stored on the company (`companies.starred_contact_id`, migration 014): **one per
 company**, so starring someone else there moves the star in the same change (`moved_from` names who
 had it). It counts only while the person is still at that company.
 
 Who: the contact's owner or a BD admin (whoever owns the others there). Any other salesperson is 403
 `"Only the contact's owner or a BD admin can star them."`; the assistant and the manager are 403 at the
-door (the same door as `PUT /api/bd/contacts/accounts/{id}/star`, `can.star_account`). An unknown contact
+door (`can.star_account`). An unknown contact
 is 404 `"That contact does not exist."`; one moved to another company while this ran 409 `"This person
 just moved to another company. Try again."`. The company's row is locked while the star moves.
 
@@ -1279,9 +1255,7 @@ seed on its day, Wednesday 2026-11-04.
 | `last_live_at` | timestamp or null | the latest live touch (the one counting rule: a call where someone talked, a meeting, a hosted event) with **anyone** at the account who is not archived, BD or maintenance (Q34), dated on or before today |
 | `last_connection_at` | timestamp or null | the Last connection (#858) with **anyone** at the account who is not archived, BD or maintenance: the latest of their own `last_connection_at`. The page's LAST CONNECTION column |
 | `start_week` | date or null | the account's **Start week** (#866): the Monday of the week its first maintenance follow-up comes up, or `null`. The Maintenance tab shows "First follow-up: week of Dec 14" while it is later than this week |
-| `starred` | bool | a **Starred account** (#860): someone's star is on it. The same on both tabs. The row's star control shows it |
-| `starred_by` | UserRef or null | whose star it is (#860); a previous owner's when the account changed hands since |
-| `account_owner` | UserRef or null | the account's owner, whose star it is or would be (#860): on the BD tab the same as `owner`; on the Maintenance tab the BD tab's owner when the account has BD people too |
+| `account_owner` | UserRef or null | the account's owner (`contacts_service.account_owner`): on the BD tab the same as `owner`; on the Maintenance tab the BD tab's owner when the account has BD people too. Account delete goes by it |
 | `people` | [AccountPerson] | that tab's people, by name (any case), then id |
 
 **AccountPerson**: `id` (the contact page is `/bd/contact.html?id=`), `name`, `title`, `phone`,
@@ -1308,8 +1282,7 @@ it has read (it reads every page); this route's `last_live_at` sort still orders
     {
       "id": 16, "name": "Bluestem Logistics", "city": "Lenexa", "industry": "Warehousing", "category": "bd",
       "people_count": 3, "owner": { "id": 1, "name": "Avery Quill" }, "other_owners": 1, "last_live_at": null,
-      "last_connection_at": null, "start_week": null, "starred": false, "starred_by": null,
-      "account_owner": { "id": 1, "name": "Avery Quill" },
+      "last_connection_at": null, "start_week": null, "account_owner": { "id": 1, "name": "Avery Quill" },
       "people": [
         { "id": 29, "name": "Ines Varga", "title": "Purchasing", "phone": "913-555-0109", "phone_e164": "+19135550109",
           "email": "ines.varga@bluestem.example.com", "category": "bd", "confirmed": false, "importance": 1,
@@ -1441,47 +1414,6 @@ Maintenance account again, a start week still ahead holds it back again, and its
 
 ```json
 { "ok": true, "company": { "id": 17, "name": "Kaw Valley Cold Storage" }, "start_week": "2026-12-14", "calls_off": 1 }
-```
-
-#### `PUT /api/bd/contacts/accounts/{id}/star` (salesperson; only the account's owner, or an admin)
-
-Stars the account (#860, GLOSSARY.md **Starred account**): from the next Friday batch it is on its
-owner's This Week every week, at the top of the 10, until the star is taken off. No body (one is
-ignored). The star belongs to **the account's owner**, whoever pressed it: the salesperson the BD tab's
-row names as `owner`, or the Maintenance tab's when nobody there is on the BD tab. It is stored on the
-company (`companies.starred_by`, `starred_at`, migration 012): one owner, so one star an account.
-
-Who: that owner or a BD admin. The assistant and the manager are 403 at the door. An unknown company is
-404 `"That company does not exist."`; a merged-away one 409 `"This account is already merged into
-another."`; one where no salesperson owns anyone (not archived) 409 `"Nobody owns anyone at this company
-yet, so it has no list to be on."`, to a salesperson too (these two are checked before who is asking).
-Any other salesperson is 403 `"Only the account's owner or a BD admin can star it."`. **A salesperson
-has at most 5 stars** (over accounts not merged away): the sixth is 409 `"You
-can star up to 5 companies. Take a star off first."`, for an admin too, checked under a lock of that
-salesperson's row so two stars at once cannot both be the fifth. Refused, nothing changes.
-
-An account already starred by its owner changes nothing and logs nothing; one still starred by a
-previous owner moves to the current owner (and counts against their 5). Nothing on any list changes:
-the star counts from the next Friday batch. One event, `account_starred`, by the caller, no contact:
-`{ "company_id", "owner_id" }`.
-
-```json
-{ "ok": true, "company": { "id": 16, "name": "Bluestem Logistics" }, "starred": true, "owner": { "id": 1, "name": "Avery Quill" }, "stars": 1 }
-```
-
-`owner` is whose star it is; `stars` how many that salesperson has now.
-
-#### `DELETE /api/bd/contacts/accounts/{id}/star` (salesperson; the account's owner, whose star it is, or an admin)
-
-Takes the star off. Who: the account's owner, the salesperson whose star it still is (the account changed
-hands since), or a BD admin; any other salesperson is 403 `"Only the account's owner or a BD admin can
-star it."`, the assistant and the manager 403 at the door; an unknown company 404. An account without a
-star changes nothing and logs nothing. Nothing on any list changes: this week's row stays where it is
-(its `starred` reads false) and the next Friday batch scores the company like any other. One event,
-`account_unstarred`, by the caller, no contact: `{ "company_id", "owner_id" }` (whose star it was).
-
-```json
-{ "ok": true, "company": { "id": 16, "name": "Bluestem Logistics" }, "starred": false, "owner": { "id": 1, "name": "Avery Quill" }, "stars": 0 }
 ```
 
 #### `GET /api/bd/contacts/accounts/{id}/people` (salesperson; the delete's door)
@@ -1619,12 +1551,13 @@ import never put a person on it: its name or id leads to the account it was merg
 can edit it (`PATCH /api/bd/companies/{id}` is 409). When the survivor takes `{id}`'s name, its old
 name still leads to it (Add contact above). One event,
 `company_merged`, by the caller, with no contact: `{ "company_id", "into", "name_from", "name_before",
-"name_after", "contacts": [ids moved], "people" }`, plus `"star": { "by", "at" }` when a star moved.
-Ids and account names only, never a person's name, phone or email.
+"name_after", "contacts": [ids moved], "people" }`, plus `"lead"` (a contact id) when the merged-away
+account's Starred contact (#861) became the survivor's. Ids and account names only, never a person's
+name, phone or email.
 
-**A star moves with the merge (#860).** When `{id}` is a Starred account and `into` is not, the star
-moves to `into` (the same salesperson, the same `starred_at`), so it stays on their list and in their
-count of 5. When both are starred, `into` keeps its own.
+**No star moves with the merge (#1010).** Accounts have no star; the old `companies.starred_by` /
+`starred_at` columns are left as they are. Undo ignores the `"star"` key an older merge event holds,
+and still puts back a Starred contact the merge carried (`"lead"`).
 
 ```json
 { "into": 11, "name_from": 10 }
@@ -1649,8 +1582,10 @@ exist."`; 409 `"This merge is already undone."` (a second press, and so too once
 again after an undo); 409 `"Something changed since this merge, so it can't be undone."` (a person it
 moved is no longer at the survivor, because they moved company or the survivor was merged on with them;
 the survivor was renamed after the merge renamed it; or the account's mark is no longer this merge's).
-A star the merge moved goes back to `{id}` when the survivor still has that very star; when it was
-taken off since, `{id}` comes back without it.
+A Starred contact the merge carried (`"lead"`) goes back to `{id}` when the survivor still has them
+starred; when that star was taken off since, `{id}` comes back without it. A survivor's star on anyone
+Undo moves back comes off. The `"star"` key an older merge event holds (the account's own star, before
+#1010) is ignored: accounts have no star.
 
 #### `POST /api/bd/contacts/accounts/duplicates/keep` (assistant)
 
@@ -2115,7 +2050,8 @@ kind, and never hold a word of the call or of the reply.
 A salesperson records a call made on their own phone, held on speaker, through the computer's
 microphone in the browser (GLOSSARY.md "Record a Call"). On Stop the page uploads the audio first; the
 call is filed on the contact as a Recorded call. The audio is kept on the tool's data volume
-(`BD_RECORDINGS_DIR`), named by the call's id; its details are in `call_recordings` (migration 013).
+(`BD_RECORDINGS_DIR`), named by the call's id; its details are in `call_recordings` (migration 013; when
+its transcript was made, what the recording said and when a person picked the outcome, migration 021).
 
 #### `POST /api/bd/contacts/{id}/recordings` (salesperson)
 
@@ -2139,8 +2075,9 @@ included) and a recording over 24 MB, which it never sends, the same way: the re
 page with Download (the browser's own file) and Discard.
 
 The call is filed like a logged call: `kind` `call`, `direction` `out`, `outcome` `no_answer` (until
-the transcript says how it went, #885: it never counts as a live talk or moves `last_connection_at`
-before then), `occurred_at` `started_at`, `duration_s`, `transcript` and `summary` `null`, `provider`
+the transcript says how it went, `POST /api/bd/interactions/{id}/transcript`: it never counts as a live
+talk or moves `last_connection_at` before then), `occurred_at` `started_at`, `duration_s`, `transcript`
+and `summary` `null`, `provider`
 `record-a-call`, `external_id` `"<user id>:<recording_id>"`, `user` the caller, and `recording` set. It
 closes this week's company row as a call does. **Idempotent** on (`record-a-call`, the caller,
 `recording_id`): the same recording sent again answers the call it was filed as, with `"duplicate":
@@ -2148,7 +2085,7 @@ true`, and keeps no second copy; the same `recording_id` on another contact is 4
 already saved on another contact."`. Nothing about the audio or the contact is logged.
 
 ```json
-{ "ok": true, "duplicate": false, "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": false, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "no_answer", "summary": null, "transcript": null, "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632 }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } } }
+{ "ok": true, "duplicate": false, "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": false, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "no_answer", "summary": null, "transcript": null, "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": null }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } } }
 ```
 
 #### `GET /api/bd/interactions/{id}/recording` (any BD role)
@@ -2158,6 +2095,83 @@ stored by a cache, for anyone who can see the contact's history. A `Range` reque
 that part, so the player can seek. A call with no recording (or no such call) is 404 `"That call has
 no recording."`; one whose server copy was deleted, or whose file is missing, is 404 `"This recording
 is no longer on the server."`.
+
+#### `POST /api/bd/interactions/{id}/transcript` (salesperson)
+
+The transcript of a call made with Record a Call (#885). After the upload the page turns the recording
+into text in the browser (Whisper, a pinned in-browser build: see "Whisper in the browser" below) and
+sends Whisper's segments, each `start` and `end` in seconds into the recording (numbers from 0 to a
+day, `end` not before `start`) and its `text` (at most 2000 characters), at most 10000 segments:
+
+```json
+{ "segments": [ { "start": 3.0, "end": 3.8, "text": "Hello?" }, { "start": 5.0, "end": 9.0, "text": "Hi Dana, it's Avery at Treadwell. Do you have a minute?" }, { "start": 9.3, "end": 12.1, "text": "Sure, what's up?" } ] }
+```
+
+Who: the person who recorded the call, or a BD admin (anyone else is 403 `"Only the person who logged
+this can change it."`; an assistant or a manager is 403). A bad body is 400 with `fields.segments`; an
+unknown call is 404 `"That interaction does not exist."`; a call with no recording is 404 `"That call
+has no recording."`.
+
+The server keeps the transcript on the call as **one voice track** (the phone was on speaker, so who
+said what is not marked): Whisper's notes on sounds (`[BLANK_AUDIO]`, `(phone ringing)`, `*beep*`) are
+dropped, and each turn (speech up to a pause of 1 second or more, or a sound such as the beep) is one
+line. It decides how the call went with the **Call recorder's opening-words rule** read through the one
+track, a **sentence** at a time (Whisper's segments run on from each other and can hold both voices):
+the other side's opening is the first sentences, up to the first that is followed by a pause of 1
+second or more or a sound, asks a question ("Hello?"), or holds a voicemail greeting or the network's
+words; every later sentence is the salesperson's, and all the speech counts as someone talking. So a
+voicemail greeting in the opening is `voicemail` when the salesperson spoke after it (straight after
+the greeting counts) and `no_answer` when they did not; the phone network's message is `no_answer`;
+otherwise 3 seconds of speech or more, in more than one sentence, is a live talk (`answered`). On the
+one track "voicemail" alone is a greeting only as the first thing heard ("This is Dana's voicemail");
+later it may be the salesperson's ("Did you get my voicemail?"). It is a reading of one voice and can
+be wrong, which is why the after-a-call box opens on it for the person to confirm. **No speech at all is `no_answer`**, with no transcript; the
+audio stays. The outcome is filed as an edit (`kind` `voicemail` for a voicemail): a live talk counts
+toward the week and moves `last_connection_at`, and meets a next step due on or before the call's day.
+**What a person picked wins**: once someone changed the call's outcome (`PATCH
+/api/bd/interactions/{id}` with `kind` or `outcome`), a transcript that arrives later keeps their pick.
+The call summary (#848) then summarises the call like a Call recorder's.
+
+`heard` is what the recording says; `interaction` the call as filed; `step_before` the contact's next
+step as it was before (the after-a-call box gives it back when the person says it was not a talk after
+all). The transcript is made **once**: sent again, the call is answered unchanged, with `"duplicate":
+true` and `step_before` `null`. The log names the call and the caller by id, with the number of segments,
+the seconds of speech and how it went; never a word of the call.
+
+```json
+{ "ok": true, "duplicate": false, "heard": "answered", "interaction": { "id": 1110, "contact_id": 21, "contact": { "id": 21, "name": "Dana Whitlow", "company": { "id": 10, "name": "Prairie Ridge Builders LLC" } }, "kind": "call", "direction": "out", "counts_as_touch": true, "occurred_at": "2026-11-04T10:05:09-06:00", "duration_s": 192, "outcome": "answered", "summary": null, "transcript": "Hello?\nHi Dana, it's Avery at Treadwell. Do you have a minute? Sure, what's up?", "recording_url": null, "recording": { "url": "/api/bd/interactions/1110/recording", "format": "webm", "duration_s": 192, "size_bytes": 581632, "transcribed_at": "2026-11-04T10:09:40-06:00" }, "provider": "record-a-call", "external_id": "1:9f2c4e1a-5b7d-4f0e-8a3c-2d6b1e9f7a40", "user": { "id": 1, "name": "Avery Quill" } }, "step_before": { "next_step": "Send the epoxy sample board", "next_step_date": "2026-11-06", "promised_date": "2026-11-05" } }
+```
+
+**Whisper in the browser.** `frontend/bd/js/bd-whisper.js` (window.BDWhisper) is the one seam between the
+page and Whisper; it runs `bd-whisper-worker.js`, a module worker. That worker hears every recorded call,
+so no code it runs comes from outside the tool's own origin: it loads `@huggingface/transformers@3.8.1`
+from `/bd/vendor/transformers-3.8.1/transformers.min.js` (byte for byte the npm package's
+`dist/transformers.min.js`, its SHA-384 pinned by a test; ONNX Runtime's JavaScript is inside it), fetches
+ONNX Runtime's WebAssembly
+(`https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/ort-wasm-simd-threaded.jsep.wasm`,
+21.6 MB) and uses it only when its SHA-384 is the pinned one, handing it to ONNX Runtime as bytes, and
+loads the English Whisper model `onnx-community/whisper-base.en` (8-bit, about 80 MB, pinned to a
+revision) from Hugging Face: about 100 MB once per computer (the browser keeps both). The page decodes the recording to 16 kHz mono (the browser's own
+decoder: WebM/Opus from Chrome and Edge, MP4/AAC from Safari) and hands it to the worker, so the page
+keeps working while Whisper reads it, in 30-second windows; a long call (up to the 2 hours bd-record.js
+allows) is given to the library 10 minutes at a time, with 5 seconds of padding on each side, so the
+worker never holds every window's features at once, and each stretch of speech is kept once, in the
+whole recording's time.
+
+**Its Content-Security-Policy is the worker's alone.** The staff tool's CSP lives in nginx on the VPS (a
+map keyed on the host). A dedicated worker runs under the policy on ITS OWN response, not the page's, so
+only the response for `/bd/js/bd-whisper-worker.js` needs more, and every other page and file keeps
+today's policy unchanged (the page starts the worker under its `script-src 'self'`, which `worker-src`
+falls back to). The worker's response carries exactly:
+
+```
+default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/ort-wasm-simd-threaded.jsep.wasm https://huggingface.co https://*.hf.co
+```
+
+`'self'` is the vendored library; `'wasm-unsafe-eval'` lets ONNX Runtime compile the checked
+WebAssembly; `connect-src` is the engine's one URL and the model's hosts (the model files answer 307 on
+`huggingface.co` and 302 to Hugging Face's CDN on `*.hf.co`; CSP checks each hop). The audio is decoded
+in the page (no `media-src` needed beyond Play's `'self' blob:`), and Cache Storage needs no directive.
 
 ### Gmail follow-up drafts
 
