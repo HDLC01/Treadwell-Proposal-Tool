@@ -2337,147 +2337,78 @@ def test_the_start_weeks_own_list_has_it(page_as, expect):
     assert MAINT_PILL in visible_pills(rows.first)
 
 
-# ── Starred accounts (#860) ───────────────────────────────────────────────────────────────────────
-STAR_WORDS = "from the next Friday list"
-
-
-def star_companies(url, companies, owner=1):
-    run_sql(url, "update companies set starred_by = %s, starred_at = bd_now() where id = any(%s)", (owner, companies))
-
-
-def star_btn(pg, task_id):
-    return pg.locator('#main [data-task="%s"] [data-act="star"]' % task_id).first
-
-
-def test_starred_accounts_head_the_10_and_a_starred_maintenance_account_stays_green(env, page_as, expect):
-    """Avery stars Cedar Creek (Priya, resting since her Nov 3 call) and Kaw Valley (maintenance); the
-    admin's forced run of this week puts both at the top, Lena and Marisa after them. Next up is the
-    first star, the other sits under "Starred" above "Rest of your 10"; Kaw Valley is light green but
-    no "Due now" row (a star, not one of the 3 maintenance slots); the dots start with a Starred group."""
-    star_companies(env[1], [14, 17])
-    _, admin = page_as("/bd/?owner=1", EMERY)
-    wait_week(admin)
-    assert post_status(admin, "/api/bd/admin/weekly/run", {"owner": 1, "week_start": "2026-11-02", "force": True}) == {"ok": True}
-    _, pg = page_as("/bd/", AVERY)
-    wait_week(pg)
-    rows = [r for r in week_json(pg)["rows"] if r["section"] == "ten"]
-    assert {r["company"]["id"] for r in rows[:2]} == {14, 17} and [r["company"]["id"] for r in rows[2:]] == [16, 12]
-    assert all(r["starred"] and r["kind"] != "maintenance" for r in rows[:2])
-    first, second = rows[0], rows[1]
-    kaw = [r for r in rows if r["company"]["id"] == 17][0]
-    expect(pg.locator("#wk-next .wk-next")).to_have_attribute("data-task", str(first["id"]))
-    expect(pg.locator("#wk-starred-h")).to_have_text("Starred")
-    expect(pg.locator("#wk-starred [data-task]")).to_have_count(1)
-    expect(pg.locator('#wk-starred [data-task="%d"]' % second["id"])).to_be_visible()
-    expect(pg.locator("#wk-rest [data-task]")).to_have_count(2)
-    expect(pg.locator("#wk-due-line")).to_have_count(0)
-    expect(pg.locator('#main [data-task="%d"]' % kaw["id"]).first).to_have_class(re.compile(r"\bwk-maint\b"))
-    expect(star_btn(pg, first["id"])).to_have_attribute("aria-pressed", "true")
-    expect(star_btn(pg, second["id"])).to_have_attribute("aria-pressed", "true")
-    expect(star_btn(pg, rows[2]["id"])).to_have_attribute("aria-pressed", "false")
-    assert "Starred: 0 of 2" in summary(pg)
-    expect(pg.locator("#week-count")).to_have_text(re.compile(r"0\s*of 4\s*done"))
-
-
-def test_a_star_pressed_on_this_week_changes_no_row(page_as, expect):
-    """Avery stars Prairie Ridge (Dana's row, in the Rest of her 10): the star fills, the toast says it
-    counts from the next Friday list, the row stays where it is, and the server keeps it. Pressed
-    again, the star comes off."""
-    _, pg = page_as("/bd/", AVERY)
-    wait_week(pg)
-    btn = star_btn(pg, DANA)
-    expect(btn).to_have_attribute("aria-pressed", "false")
-    expect(btn).to_have_accessible_name("Star Prairie Ridge Builders LLC")
-    btn.click()
-    expect(star_btn(pg, DANA)).to_have_attribute("aria-pressed", "true")
-    expect(star_btn(pg, DANA)).to_be_focused()
-    expect(toasts(pg)).to_contain_text(STAR_WORDS)
-    expect(pg.locator('#wk-rest [data-task="%d"]' % DANA)).to_be_visible()
-    expect(pg.locator("#wk-starred")).to_have_count(0)
-    reload_week(pg)
-    expect(star_btn(pg, DANA)).to_have_attribute("aria-pressed", "true")
-    star_btn(pg, DANA).click()
-    expect(star_btn(pg, DANA)).to_have_attribute("aria-pressed", "false")
-    expect(toasts(pg)).to_contain_text("Prairie Ridge Builders LLC is no longer starred.")
-    assert [r["starred"] for r in week_json(pg)["rows"] if r["id"] == DANA] == [False]
-
-
-def test_a_manager_sees_the_star_but_cannot_press_it(env, page_as, expect):
-    star_companies(env[1], [10])
-    _, pg = page_as("/bd/?owner=1", DEVON)
-    wait_week(pg)
-    expect(pg.locator('#main [data-task="%d"] .bd-star.is-static' % DANA)).to_be_visible()
-    expect(pg.locator('#main [data-act="star"]')).to_have_count(0)
-
-
-@pytest.mark.parametrize("vp", [PHONE, DESKTOP], ids=["390", "1280"])
-def test_the_star_fits_the_row(page_as, expect, vp):
-    _, pg = page_as("/bd/", AVERY, viewport=vp)
-    wait_week(pg)
-    btn = star_btn(pg, DANA)
-    expect(btn).to_be_visible()
-    box = btn.bounding_box()
-    assert box["width"] >= 24 and box["height"] >= 24
-    assert not sideways(pg)
-
-
 def reopen_sam(url):
     """Sam's Bluestem task (305, Blair's, taken off in the seed) back on Blair's list, open."""
     run_sql(url, "update tasks set status = 'open', snoozed_until = null, snooze_reason = null where id = 305")
 
 
-def test_on_blairs_week_the_star_follows_the_accounts_owner(env, page_as, expect):
-    """Review #1 and #2. Sam's Bluestem row (305) is on Blair's week, but Bluestem is Avery's account, so
-    Blair gets no star button there (the route would refuse him); Rory's row (304) is his own account.
-    Once Blair holds an old star on Bluestem (the account changed hands), the button is there for him to
-    take it off, and then it is gone. (Sam's row is put back on the list first: a taken-off row has no
-    star.)"""
-    reopen_sam(env[1])
-    _, pg = page_as("/bd/", "blair.fenn@example.com")
+# ── No account stars (#1010) ──────────────────────────────────────────────────────────────────────
+# Accounts have no star since 2026-12-15. A list built before that still holds rows whose reason reads
+# "Starred account"; the page draws them as ordinary rows, green by their category only.
+OLD_REASON = "Starred account"
+
+
+def old_star_rows(url):
+    """This week as a Friday build before #1010 left it: Kaw Valley's row (Hal, 301) an old star pick (a BD
+    kind on a maintenance account, first reason "Starred account"), Prairie Ridge's (Dana, 302) too, and
+    both companies still holding the old, inert starred_by."""
+    run_sql(url, "update companies set starred_by = 1, starred_at = bd_now() where id = any(%s)", ([10, 17],))
+    run_sql(url, "update tasks set kind = 'followup', reason = %s, reasons = %s where id = %s",
+            (OLD_REASON + " · Key account", [OLD_REASON, "Key account"], HAL))
+    run_sql(url, "update tasks set reason = %s, reasons = %s where id = %s", (OLD_REASON, [OLD_REASON], DANA))
+
+
+def test_an_old_starred_row_is_drawn_as_an_ordinary_row(env, page_as, expect):
+    old_star_rows(env[1])
+    _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
-    expect(pg.locator('#main [data-task="305"]').first).to_be_attached()
-    expect(pg.locator('#main [data-task="305"] [data-act="star"]')).to_have_count(0)
-    expect(star_btn(pg, 304)).to_have_attribute("aria-pressed", "false")
-    star_companies(env[1], [16], owner=2)
-    reload_week(pg)
-    expect(star_btn(pg, 305)).to_have_attribute("aria-pressed", "true")
-    star_btn(pg, 305).click()
-    expect(toasts(pg)).to_contain_text("Bluestem Logistics is no longer starred.")
-    expect(pg.locator('#main [data-task="305"] .wk-who .bd-star')).to_have_count(0)
-    expect(pg.locator("#wk-t-305")).to_be_focused()     # the button went away: focus goes to its row
+    rows = {r["id"]: r for r in week_json(pg)["rows"]}
+    assert rows[HAL]["category"] == "bd" and rows[DANA]["category"] == "bd"
+    assert all("starred" not in r for r in rows.values())
+    expect(pg.locator("#wk-starred")).to_have_count(0)
+    expect(pg.locator("#wk-starred-h")).to_have_count(0)
+    assert "Starred" not in summary(pg), "no Starred group in the dots"
+    expect(pg.locator("#wk-due-line")).to_have_count(0)
+    for tid in (HAL, DANA):
+        expect(pg.locator('#main [data-task="%d"]' % tid).first).not_to_have_class(re.compile(r"\bwk-maint\b"))
+    expect(pg.locator('#main [data-act="star"]')).to_have_count(0)
+    expect(pg.locator("#main .wk-star-gap, #main .wk-next-star")).to_have_count(0)
+    assert OLD_REASON not in pg.inner_text("#main"), "the page ignores the old star reason"
 
 
-def test_an_admin_starring_on_someone_elses_week_is_told_whose_list_it_goes_on(env, page_as, expect):
-    """Review #1: the star is the account's owner's, whoever pressed it. The admin on Blair's week stars
-    Bluestem (Avery's account), and the toast names Avery."""
-    reopen_sam(env[1])
-    _, pg = page_as("/bd/?owner=2", EMERY)
+def test_a_due_maintenance_row_is_still_green(page_as, expect):
+    """The seed's Kaw Valley row (Hal, 301) is a due maintenance row: green, under Next up, by its category."""
+    _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
-    star_btn(pg, 305).click()
-    expect(toasts(pg)).to_contain_text("Bluestem Logistics is starred for Avery Quill.")
+    assert [r["category"] for r in week_json(pg)["rows"] if r["id"] == HAL] == ["maintenance"]
+    expect(pg.locator('#main [data-task="%d"]' % HAL).first).to_have_class(re.compile(r"\bwk-maint\b"))
 
 
-# ── the star left of the company's name (Hanz, 2026-12-04) ────────────────────────────────────────
-@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
-def test_a_rows_star_sits_left_of_the_company_icon_and_name(page_as, viewport):
-    """On a Rest of your 10 row the star comes before the company's icon and name, level with the icon,
-    and draws its icon full size (18 x 18)."""
+@pytest.mark.parametrize("viewport", [PHONE, DESKTOP, WIDE], ids=["390", "1280", "1600"])
+def test_the_row_head_has_no_star_column(page_as, viewport):
+    """Every company row's head starts with the company's toggle: no star and no empty gap before it, so
+    the toggle starts at the head's own padding. Nothing scrolls sideways, and on a phone every button on
+    the line is a 44px target."""
     _, pg = page_as("/bd/", AVERY, viewport)
-    # One read inside the page: the list redraws once after it loads, so separate reads could straddle it.
-    got = pg.wait_for_function("""id => {
-      const row = document.querySelector('#wk-rest [data-task="' + id + '"]');
-      const star = row && row.querySelector('.wk-who .bd-star');
-      if (!star) return null;
-      const b = s => { const r = (s === star ? star : row.querySelector(s)).getBoundingClientRect();
-        return {x: r.left, y: r.top, width: r.width, height: r.height}; };
-      return {star: b(star), ico: b('.bd-co-ico'), name: b('.wk-co-name'), svg: b('.wk-who .bd-star svg'),
-              in_pill: row.querySelectorAll('.wk-pill .bd-star').length};
-    }""", arg=DANA, timeout=15000).json_value()
-    star, ico, name, svg = got["star"], got["ico"], got["name"], got["svg"]
-    assert star["x"] + star["width"] <= ico["x"] < name["x"], "star, then the company's icon, then its name"
-    assert abs((star["y"] + star["height"] / 2) - (ico["y"] + ico["height"] / 2)) <= 2, "level with the icon"
-    assert (round(svg["width"]), round(svg["height"])) == (18, 18)
-    assert got["in_pill"] == 0, "no longer in the pill cell"
+    wait_week(pg)
+    settled(pg)
+    got = pg.evaluate("""() => [...document.querySelectorAll('#main .wk-co-head')].map(h => {
+      const who = h.querySelector('.wk-who'), first = who && who.firstElementChild;
+      const hb = h.getBoundingClientRect(), fb = first ? first.getBoundingClientRect() : null;
+      const pad = parseFloat(getComputedStyle(h).paddingLeft);
+      return {first: first ? first.className : null, stars: h.querySelectorAll('.bd-star, .wk-star-gap').length,
+              lead: fb ? fb.left - hb.left - pad : null,
+              acts: [...h.querySelectorAll('.wk-row-acts > *')].filter(b => b.offsetParent)
+                      .map(b => { const r = b.getBoundingClientRect(); return [r.width, r.height]; })};
+    })""")
+    assert got, "the week has rows"
+    for g in got:
+        assert "wk-co-toggle" in (g["first"] or ""), g
+        assert g["stars"] == 0, g
+        assert abs(g["lead"]) <= 1, "the toggle starts at the head's padding: %r" % g
+        if viewport == PHONE:
+            assert g["acts"] and all(w >= 44 - 0.5 and h >= 44 - 0.5 for w, h in g["acts"]), g
+    assert sideways(pg) <= 1
 
 
 # ── Starred contacts (#861) ───────────────────────────────────────────────────────────────────────

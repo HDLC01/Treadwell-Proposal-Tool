@@ -3,7 +3,7 @@
 GLOSSARY.md "Starred contact": the one person at an account a salesperson has starred as the one to
 reach first. Whenever the account is on This Week, its row leads with them (and its Call dials them),
 ahead of whoever scores best. Starring someone else there moves the star (one per company). It does
-NOT put the account on This Week: only a Starred account does that.
+NOT put the account on This Week (accounts have no star of their own since #1010).
 
   * PURE: weekly.lead_first (who a company's row leads with) and weekly.rank_companies with `leads`
     (the starred contact ids): the company is picked, or not, and keeps its place by its best person
@@ -117,16 +117,6 @@ def test_a_starred_person_who_cannot_be_suggested_leaves_the_best_in_front():
     assert ids(picks) == [1, 3]
 
 
-def test_a_starred_account_leads_with_its_starred_person_whatever_their_rest():
-    """A Starred account (#860) is on the list whatever its people's rest; its row leads with the starred
-    person even though they were tried yesterday and score lower."""
-    people = [at(contact(1, confirmed=False, importance=3), 1600),
-              at(contact(2, last_attempt_at=RECENT, attempts_since_live=1), 1600)] + world()[2:]
-    picks = weekly.rank_companies(people, {}, {}, TODAY, (), WEEK, PAT, starred=[1600], leads={2})
-    assert (picks[0]["company_id"], picks[0]["contact_id"], picks[0]["starred"]) == (1600, 2, True)
-    assert picks[0]["reasons"][0] == "Starred account"
-
-
 def test_a_maintenance_row_puts_its_starred_due_person_first():
     """Every due person at a maintenance account keeps a task; the starred one is the row's first."""
     people = [at(mdue(10, "2026-09-01"), 1800), at(mdue(11, "2026-10-01"), 1800)] + world()
@@ -213,14 +203,13 @@ def _random_people(rnd):
 def test_random_weeks_pick_the_same_companies_with_or_without_starred_people(seed):
     rnd = random.Random(seed)
     people = _random_people(rnd)
-    starred = rnd.sample(range(3000, 3010), rnd.randint(0, 3))
     busy = set(rnd.sample(range(3000, 3010), rnd.randint(0, 2)))
     by_co: dict = {}
     for p in people:
         by_co.setdefault(p["company_id"], []).append(p["id"])
     leads = {rnd.choice(v) for v in by_co.values() if rnd.random() < 0.6}
-    plain = weekly.rank_companies(people, {}, {}, TODAY, busy, WEEK, PAT, starred=starred)
-    led = weekly.rank_companies(people, {}, {}, TODAY, busy, WEEK, PAT, starred=starred, leads=leads)
+    plain = weekly.rank_companies(people, {}, {}, TODAY, busy, WEEK, PAT)
+    led = weekly.rank_companies(people, {}, {}, TODAY, busy, WEEK, PAT, leads=leads)
     assert companies_of(led) == companies_of(plain)
     assert [p["kind"] for p in led] == [p["kind"] for p in plain]
     week_plain = weekly.pick_weekly(plain)

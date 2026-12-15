@@ -355,56 +355,9 @@
   function coIconHTML() { return '<span class="bd-co-ico" aria-hidden="true">' + icon("building", 18) + "</span>"; }
   function coChevHTML() { return '<span class="bd-co-chev" aria-hidden="true">' + icon("chev-right", 18) + "</span>"; }
 
-  /** The star of a Starred account (#860), the same on This Week, Contacts and the contact page
-   *  (bd.css .bd-star). A toggle button (data-act="star", aria-pressed, a filled star when on) for a
-   *  person who may star the account; else, when it is starred, a plain filled star with its words;
-   *  else nothing. `name` is the company's name, for the button's label ("Star Bluestem Logistics").
-   *  `id` is an optional id for the button (a page puts focus back on it after a redraw). */
-  function starHTML(on, may, name, id) {
-    if (!may) {
-      return on ? '<span class="bd-star is-on is-static" role="img" aria-label="Starred" title="Starred">' + icon("star", 16) + "</span>" : "";
-    }
-    return '<button type="button" class="btn btn-icon btn-sm bd-star' + (on ? " is-on" : "") + '"' + (id ? ' id="' + esc(id) + '"' : "") +
-      ' data-act="star" aria-pressed="' + (on ? "true" : "false") + '" aria-label="' + esc("Star " + (name || "this company")) +
-      '" title="' + (on ? "Starred: on your list every week. Click to take the star off." : "Star it: on your list every week") + '">' +
-      icon("star", 18) + "</button>";
-  }
-
-  /** Star (on) or take the star off (off) account `companyId` (#860): PUT or DELETE
-   *  /api/bd/contacts/accounts/{id}/star. Resolves the server's answer ({starred, owner, stars}). */
-  function setStar(companyId, on) {
-    var Api = window.BDApi;
-    if (on) return Api.put(Api.path("contacts", "accounts", companyId, "star"));
-    return Api.del(Api.path("contacts", "accounts", companyId, "star"));
-  }
-
-  /** May the signed-in person (`me`, /api/bd/me's user) star or unstar an account (#860)? The rule PUT
-   *  and DELETE /api/bd/contacts/accounts/{id}/star apply, in one place for the three pages:
-   *  can.star_account, then a BD admin on any account, else the account's owner (`owner`, a UserRef:
-   *  the Account's or WeekRow's account_owner, the contact answer's account.owner) or the salesperson
-   *  whose star is on it (`holder`, starred_by: they may take an old star off). */
-  function mayStar(can, me, owner, holder) {
-    if (!can || can.star_account !== true) return false;
-    if (can.admin === true) return true;
-    if (!me || me.id == null) return false;
-    return !!((owner && owner.id === me.id) || (holder && holder.id === me.id));
-  }
-
-  /** What the page says after a star (#860): starring counts from the next Friday list (this week's is
-   *  not rebuilt); taking it off leaves this week's list as it is. `owner` (the answer's owner, whose
-   *  star it is) and `me` are optional: an admin who stars someone else's account is told whose list it
-   *  goes on. */
-  function starWords(name, on, owner, me) {
-    if (on && owner && owner.name && !(me && owner.id === me.id)) {
-      return name + " is starred for " + owner.name + ". It comes up at the top of their list every week, from the next Friday list.";
-    }
-    return on ? name + " is starred. It comes up at the top of your list every week, from the next Friday list."
-      : name + " is no longer starred. This week's list stays as it is.";
-  }
-
   /** The star of a Starred contact (#861, GLOSSARY.md): the one person at a company to reach first. The
    *  same on This Week (left of a person's avatar and name, and of Next up's name), on Contacts' person
-   *  rows and on the contact page, drawn full size like the company's star (bd.css .bd-star .bd-pstar).
+   *  rows and on the contact page, drawn full size (bd.css .bd-star .bd-pstar).
    *  A toggle button (data-act="star-person", data-contact-star = the contact's id, aria-pressed) for
    *  whom mayStarPerson allows; else, when `p` is starred, a plain filled star; else nothing. `p` is the
    *  person ({id, name, starred}); `company` the company's name, for the words; `id` an optional id for
@@ -432,7 +385,7 @@
   }
 
   /** May the signed-in person (`me`) star or unstar a contact (#861)? The rule PUT and DELETE
-   *  /api/bd/contacts/{id}/star apply: can.star_account (the same door as an account's star), then a BD
+   *  /api/bd/contacts/{id}/star apply: can.star_account (the person star's door), then a BD
    *  admin on anyone, else the contact's owner (`owner`, a UserRef) only. Owning the account is not it. */
   function mayStarPerson(can, me, owner) {
     if (!can || can.star_account !== true) return false;
@@ -704,12 +657,14 @@
 
   /** The first "why this one" reason, without its trailing period; "" when none. It skips "Key account"
    *  (the status pill says it) and "Needs confirming: ...": no pill says that one any more, and the skip
-   *  keeps it off This Week's reason line too (Hanz, 2026-12-02), so it is not dead code. */
+   *  keeps it off This Week's reason line too (Hanz, 2026-12-02), so it is not dead code. It skips the
+   *  old star reason too: a row built before #1010 (2026-12-15) may still hold it, and accounts have no
+   *  star now, so the page ignores it until those rows age out. */
   function firstReason(task) {
     var rs = (task && task.reasons) || (task && task.reason ? [task.reason] : []);
     for (var i = 0; i < rs.length; i++) {
       var r = String(rs[i] || "").trim();
-      if (!r || /^key account/i.test(r) || /^needs confirming/i.test(r)) continue;
+      if (!r || /^key account/i.test(r) || /^needs confirming/i.test(r) || /^starred\s+account\b/i.test(r)) continue;
       return r.replace(/\.+$/, "");
     }
     return "";
@@ -2084,10 +2039,6 @@
     avatarHTML: avatarHTML,
     coIconHTML: coIconHTML,
     coChevHTML: coChevHTML,
-    starHTML: starHTML,
-    setStar: setStar,
-    starWords: starWords,
-    mayStar: mayStar,
     personStarHTML: personStarHTML,
     setPersonStar: setPersonStar,
     mayStarPerson: mayStarPerson,
