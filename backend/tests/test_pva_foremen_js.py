@@ -128,7 +128,8 @@ def test_a_foremans_percent_under_is_total_hours_under_over_total_budget_never_a
 
 def test_each_foremans_jobs_are_listed_under_it_by_percent_under_with_every_figure():
     pat = next(f for f in view("year")["foremen"] if f["name"] == "Pat")
-    assert pat["rows"] == [
+    words = ("key", "number", "name", "deadline", "budget", "actual", "under", "percent")
+    assert [{k: r[k] for k in words} for r in pat["rows"]] == [
         {"key": "job:26.102", "number": "26.102", "name": "Example 102",
          "deadline": "Fri, Aug 14, 2026", "budget": "1,000 h", "actual": "600 h",
          "under": "400 h", "percent": "40%"},
@@ -136,6 +137,43 @@ def test_each_foremans_jobs_are_listed_under_it_by_percent_under_with_every_figu
          "deadline": "Tue, Nov 10, 2026", "budget": "100 h", "actual": "90 h",
          "under": "10 h", "percent": "10%"},
     ]
+
+
+# -- the bars (option A, 2026-12-16): the whole bar is the Budget, the fill the Actual hours ------
+def bar(x):
+    return [x["budget_h"], x["actual_h"], x["under_h"], x["fill"]]
+
+
+def test_each_foreman_and_job_carries_its_hours_as_numbers_and_the_bars_fill_percent():
+    """The words stay as they were; the bar needs the numbers: fill is Actual hours over Budget,
+    as a percent to one decimal."""
+    pat = next(f for f in view("year")["foremen"] if f["name"] == "Pat")
+    assert bar(pat) == [1100, 690, 410, 62.7]                 # 690 / 1,100 = 62.7%
+    assert [bar(r) for r in pat["rows"]] == [[1000, 600, 400, 60], [100, 90, 10, 90]]
+    lee = view("month")["foremen"][1]                          # 49.8 of 50: 99.6%
+    assert bar(lee) == [50, 49.8, 0.2, 99.6] and bar(lee["rows"][0]) == [50, 49.8, 0.2, 99.6]
+
+
+def test_the_foreman_label_says_where_a_one_job_foremans_job_sits_and_where_more_jobs_go():
+    """Option A: a one-job Foreman's job sits under their name in the same row (or card); only a
+    Foreman with more jobs has a total and a row per job under it. The label says so."""
+    tells = run('out(P.headingHelp("fm_foreman", null).tells)')
+    assert "listed under it" not in tells
+    assert tells == ("A Foreman with one job shows it under their name. With more, their figures"
+                     " add up their jobs in the period and each job is listed under them.")
+
+
+def test_the_fill_stays_between_none_and_the_whole_bar_and_a_missing_budget_has_no_fill():
+    odd = [
+        dict(job("job:26.111", "Ana", "2026-11-03", 100, 60), actual_hours=150),   # past Budget
+        dict(job("job:26.112", "Bo", "2026-11-04", 100, 60), actual_hours=-5),     # below zero
+        dict(job("job:26.113", "Cy", "2026-11-05", 100, 60), budget_hours=0),
+        dict(job("job:26.114", "Di", "2026-11-06", 100, 60), budget_hours=None),
+        dict(job("job:26.115", "Ed", "2026-11-07", 100, 60), actual_hours=None),
+    ]
+    d = dict(DATA, foremen=dict(DATA["foremen"], jobs=odd, left_out=[]))
+    got = {f["name"]: (f["fill"], f["rows"][0]["fill"]) for f in view("month", d)["foremen"]}
+    assert got == {"Ana": (100, 100), "Bo": (0, 0), "Cy": (0, 0), "Di": (0, 0), "Ed": (0, 0)}
 
 
 def test_this_quarter_and_this_month_keep_only_the_jobs_whose_deadline_falls_in_them():
