@@ -195,10 +195,11 @@ def post_contact(body: Any = Body(None), user: dict = Depends(auth.require_role(
 # ── one contact ───────────────────────────────────────────────────────────────────────────────
 def _open_task(conn, contact_id):
     """api.js currentTask: the contact's latest task on this week's lists (any owner), or None.
-    The same rule (interactions_service.current_task) that logging a call uses to close the task,
-    so the contact page and the logger can never disagree about which task is "this week's".
-    Carries `owner_id`, whose list it is on: the task routes (done, snooze, reopen) let only that
-    salesperson or a BD admin act on it, and the page shows its Done and "Not this week" to them only."""
+    The one rule (interactions_service.current_task) for which task is "this week's". Logging never
+    closes it (#1011: only Done closes a row); its `done_by_name` names who pressed Done, for the
+    page's done line. Carries `owner_id`, whose list it is on: the task routes (done, snooze, reopen)
+    let only that salesperson or a BD admin act on it, and the page shows its Done, Undo and "Not this
+    week" to them only."""
     from psycopg import sql
 
     row = interactions_service.current_task(conn, contact_id)
@@ -526,8 +527,8 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
 def _release_pinned_tasks(conn, contact_id, new_owner_id) -> None:
     """A contact changed hands: the previous owner's open maintenance tasks for it (this week's list
     and later ones) are snoozed to the following Monday, as the weekly rollover does, so the pin sits
-    on exactly one list. They are not the old owner's to do any more and cannot be taken off by hand.
-    The new owner gets the pin at the next Friday build, or from Give Me 10 More at once (their
+    on exactly one list. They are not the old owner's to do any more (decided 17 of #1009: a change of
+    owner still takes the row off, though since #1011 the old owner could also press Done). The new owner gets the pin at the next Friday build, or from Give Me 10 More at once (their
     ranking sees a due maintenance contact that is on none of their lists)."""
     conn.execute(
         "update tasks t set status = 'snoozed', snoozed_until = b.week_start + 7, closed_by_archive = false"

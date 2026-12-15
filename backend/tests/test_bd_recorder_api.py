@@ -598,6 +598,39 @@ def test_the_sheet_saved_after_the_recording_changes_that_call_instead_of_adding
     assert again["interaction"]["id"] != filed["interaction_id"] and calls.on() == 2
 
 
+DANA_TASK = 302                                  # Dana's open follow-up on Avery's live Friday batch
+
+
+def task_state(db, tid=DANA_TASK):
+    row = db.execute("select status, done_at, done_by from bd.tasks where id = %s", (tid,)).fetchone()
+    return (row["status"], row["done_at"], row["done_by"])
+
+
+@pytest.mark.parametrize("first", ["recording", "sheet"])
+def test_a_recorded_call_leaves_this_weeks_row_open_whichever_is_saved_first(calls, bd_as_user, bd_client, bd_db,
+                                                                             first):
+    """#1011 (only Done closes a row): the recorder's own filing (recording first, file_upload) and the
+    recorder's join (the sheet saved second, join_own_log) both leave Dana's row open on This Week; the
+    sheet's answer carries `task: null`. Saved the other way round (the sheet first, then the
+    recording joins it) it stays open too."""
+    key, _ = make_key(bd_as_user)
+    assert task_state(bd_db) == ("open", None, None)
+    intent = click_call(bd_as_user)
+    if first == "recording":
+        filed = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0111", intent["id"])))
+        assert filed["result"] == "interaction_created"
+        assert task_state(bd_db) == ("open", None, None)
+        out = log_own_call(bd_as_user, "answered")              # the join
+        assert out["interaction"]["id"] == filed["interaction_id"]
+    else:
+        out = log_own_call(bd_as_user, "answered")
+        filed = ok(bd_client.post(UPLOAD, headers=bearer(key), json=recorded("PC1-0112", intent["id"])))
+        assert filed["result"] == "interaction_updated"
+    assert out["task"] is None
+    assert task_state(bd_db) == ("open", None, None)
+    assert calls.on() == 1
+
+
 def test_a_call_logged_before_the_click_or_on_another_contact_is_not_joined(calls, bd_as_user, bd_client, bd_db):
     key, _ = make_key(bd_as_user)
     earlier = log_own_call(bd_as_user, "no_answer")["interaction"]

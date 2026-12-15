@@ -121,8 +121,9 @@ def test_the_timeline_shows_central_offsets_across_dst(bd_seeded, bd_as_user, bd
 
 # ── POST /api/bd/contacts/{id}/interactions ──────────────────────────────────────────────────
 def test_logging_a_voicemail_for_rory(bd_seeded, bd_as_user, bd_db, monkeypatch):
-    """The contract's example, on Rory: a voicemail is a call attempt, not a touch. It closes his
-    task 304, suggests trying again in a week (Nov 11), and offers the missed-call card."""
+    """The contract's example, on Rory: a voicemail is a call attempt, not a touch. It leaves his
+    task 304 open (only Done closes a row, #1011), suggests trying again in a week (Nov 11), and
+    offers the missed-call card."""
     monkeypatch.setenv("BD_NOW", "2026-11-04T10:30:00-06:00")
     r = bd_as_user(BLAIR).post("/api/bd/contacts/22/interactions", json=VM_BODY)
     assert r.status_code == 200, r.text
@@ -141,14 +142,14 @@ def test_logging_a_voicemail_for_rory(bd_seeded, bd_as_user, bd_db, monkeypatch)
     c = got["contact"]
     assert (c["id"], c["last_attempt_at"], c["attempts_since_live"], c["last_live_at"], c["cadence_status"]) == (
         22, "2026-11-04T10:05:00-06:00", 1, None, "never")
-    assert got["task"] == {"id": 304, "status": "done", "done_at": "2026-11-04T10:05:00-06:00"}
+    assert got["task"] is None
     rec = got["recommendation"]
     assert (rec["id"], rec["interaction_id"], rec["action"], rec["due_date"], rec["reason"], rec["source"],
             rec["status"], rec["created_at"]) == (403, 109, "Try Rory again", "2026-11-11",
                                                   "Voicemail. Try again in a week.", "fallback", "pending",
                                                   "2026-11-04T10:30:00-06:00")
     assert got["missed_call"] is True
-    assert task_row(bd_db, 304)["status"] == "done"
+    assert task_row(bd_db, 304)["status"] == "open"
 
 
 def test_a_logged_call_shows_in_the_contacts_history(bd_seeded, bd_as_user):
@@ -200,10 +201,9 @@ def test_the_counting_rule_is_the_servers_and_ignores_the_client(bd_seeded, bd_a
     else:
         assert c["last_attempt_at"] is None
     assert i["direction"] == (None if stored_kind in ("meeting", "hosted", "note") else "out")
-    closes = stored_kind in ("call", "voicemail", "meeting", "hosted")
-    assert (r.json()["task"] is not None) == closes
-    assert task_row(bd_db, 304)["status"] == ("done" if closes else "open")
-    assert (r.json()["recommendation"] is not None) == closes
+    assert r.json()["task"] is None
+    assert task_row(bd_db, 304)["status"] == "open"
+    assert (r.json()["recommendation"] is not None) == (stored_kind in ("call", "voicemail", "meeting", "hosted"))
     assert r.json()["missed_call"] == (stored_kind == "voicemail" or stored_outcome == "no_answer")
 
 
@@ -211,7 +211,6 @@ def test_occurred_at_defaults_to_now_central(bd_seeded, bd_as_user, monkeypatch)
     monkeypatch.setenv("BD_NOW", "2026-11-04T16:20:07Z")
     r = log(bd_as_user(BLAIR), 22, kind="call", outcome="answered")
     assert r.json()["interaction"]["occurred_at"] == "2026-11-04T10:20:07-06:00"
-    assert r.json()["task"]["done_at"] == "2026-11-04T10:20:07-06:00"
     assert r.json()["recommendation"]["created_at"] == "2026-11-04T10:20:07-06:00"
 
 
@@ -351,49 +350,6 @@ def test_a_touch_before_the_promise_keeps_it(bd_seeded, bd_as_user):
     assert c["promised_date"] == "2026-11-05" and c["next_step_date"] == "2026-11-06"
 
 
-def test_a_done_task_is_not_closed_again(bd_seeded, bd_as_user, bd_db):
-    before = task_row(bd_db, 303)
-    r = log(bd_as_user(AVERY), 25, kind="call", outcome="answered", occurred_at="2026-11-04T09:00:00-06:00")
-    assert r.json()["task"] is None
-    assert task_row(bd_db, 303)["done_at"] == before["done_at"]
-
-
-def test_only_this_weeks_task_closes(bd_seeded, bd_as_user, bd_db):
-    b = bd_db.execute("insert into bd.task_batches (owner_id, week_start, kind) values (1, '2026-10-26', 'friday')"
-                      " returning id").fetchone()["id"]
-    old = bd_db.execute("insert into bd.tasks (batch_id, contact_id, kind) values (%s, 27, 'new') returning id",
-                        (b,)).fetchone()["id"]
-    r = log(bd_as_user(AVERY), 27, kind="call", outcome="answered", occurred_at="2026-11-04T09:00:00-06:00")
-    assert r.json()["task"] is None
-    assert task_row(bd_db, old)["status"] == "open"
-
-
-def test_the_week_is_central_monday_to_sunday(bd_seeded, bd_as_user, bd_today, bd_db):
-    bd_today("2026-11-08")                     # Sunday Nov 8 is still the week of Nov 2
-    assert log(bd_as_user(BLAIR), 22, kind="voicemail").json()["task"]["id"] == 304
-    bd_db.execute("update bd.tasks set status = 'open', done_at = null where id = 304")
-    bd_today("2026-11-09")                     # Monday Nov 9 is not
-    assert log(bd_as_user(BLAIR), 22, kind="voicemail").json()["task"] is None
-    assert task_row(bd_db, 304)["status"] == "open"
-
-
-def test_a_backdated_call_still_closes_this_weeks_task_at_its_time(bd_seeded, bd_as_user):
-    r = log(bd_as_user(BLAIR), 22, kind="call", outcome="no_answer", occurred_at="2026-10-28T10:00:00-05:00")
-    assert r.json()["task"] == {"id": 304, "status": "done", "done_at": "2026-10-28T10:00:00-05:00"}
-
-
-def test_every_open_task_of_the_company_this_week_closes_and_the_latest_is_answered(bd_seeded, bd_as_user, bd_db):
-    """#828: a meeting with Rory (22) closes the company's row: his Friday task 304 and a later list's
-    task for him both close, and the answer is the latest of his own."""
-    b = bd_db.execute("insert into bd.task_batches (owner_id, week_start, kind) values (2, '2026-11-02', 'ten_more')"
-                      " returning id").fetchone()["id"]
-    t = bd_db.execute("insert into bd.tasks (batch_id, contact_id, kind) values (%s, 22, 'new') returning id",
-                      (b,)).fetchone()["id"]
-    r = log(bd_as_user(BLAIR), 22, kind="meeting", occurred_at="2026-11-04T09:00:00-06:00")
-    assert r.json()["task"]["id"] == t
-    assert task_row(bd_db, 304)["status"] == "done"
-
-
 def _maintenance_task(db, cid=31):
     """An open maintenance task for Nora (due) on Avery's live Friday batch 201."""
     return db.execute("insert into bd.tasks (batch_id, contact_id, kind, reason, reasons, score)"
@@ -408,115 +364,114 @@ def _later_maintenance_task(db, week_start="2026-11-09", cid=31):
                       (b, cid)).fetchone()["id"]
 
 
-@pytest.mark.parametrize("body, closes", [
-    ({"kind": "email", "summary": "Sent the spring schedule."}, True),
-    ({"kind": "sms", "summary": "Texted to confirm."}, True),
-    ({"kind": "call", "outcome": "answered"}, True),
-    ({"kind": "call", "outcome": "no_answer"}, True),
-    ({"kind": "call", "outcome": "voicemail"}, True),
-    ({"kind": "call", "outcome": "meeting_set"}, True),
-    ({"kind": "voicemail"}, True),
-    ({"kind": "meeting"}, True),
-    ({"kind": "hosted"}, True),
-    ({"kind": "note", "summary": "Thinking about this one."}, False),
-])
-def test_any_follow_up_but_a_note_closes_a_maintenance_task(bd_seeded, bd_as_user, bd_db, body, closes):
+# ── Only Done closes a row (#1011, spec #1009 A1) ────────────────────────────────────────────────
+# Logging never takes a row off This Week, BD or maintenance: only Done (or "Not this week") does.
+# The answer's `task` is always null (kept one release for old pages).
+ALL_KINDS = [
+    {"kind": "call", "outcome": "answered"},
+    {"kind": "call", "outcome": "no_answer"},
+    {"kind": "call", "outcome": "voicemail"},
+    {"kind": "call", "outcome": "meeting_set"},
+    {"kind": "voicemail"},
+    {"kind": "meeting"},
+    {"kind": "hosted"},
+    {"kind": "email", "summary": "Sent the spring schedule."},
+    {"kind": "sms", "summary": "Texted to confirm."},
+    {"kind": "note", "summary": "Thinking about this one."},
+]
+
+
+def _ids(body):
+    return body["kind"] + ("-" + body["outcome"] if "outcome" in body else "")
+
+
+def _untouched(db, tid):
+    t = task_row(db, tid)
+    assert (t["status"], t["done_at"], t["done_by"]) == ("open", None, None), dict(t)
+
+
+@pytest.mark.parametrize("body", ALL_KINDS, ids=_ids)
+def test_logging_any_kind_leaves_every_bd_task_open(bd_seeded, bd_as_user, bd_db, body):
+    """A new task (Rory 22, 304), a follow-up task (Dana 21, 302), a later list's task at Rory's company
+    and an earlier week's: none closes, whatever is logged."""
+    b = bd_db.execute("insert into bd.task_batches (owner_id, week_start, kind) values (2, '2026-11-02', 'ten_more')"
+                      " returning id").fetchone()["id"]
+    more = bd_db.execute("insert into bd.tasks (batch_id, contact_id, kind) values (%s, 22, 'new') returning id",
+                         (b,)).fetchone()["id"]
+    old_b = bd_db.execute("insert into bd.task_batches (owner_id, week_start, kind) values (1, '2026-10-26', 'friday')"
+                          " returning id").fetchone()["id"]
+    old = bd_db.execute("insert into bd.tasks (batch_id, contact_id, kind) values (%s, 21, 'followup') returning id",
+                        (old_b,)).fetchone()["id"]
+    for who, cid in ((BLAIR, 22), (AVERY, 21)):
+        r = log(bd_as_user(who), cid, occurred_at="2026-11-04T09:00:00-06:00", **body)
+        assert r.status_code == 200, r.text
+        assert r.json()["task"] is None
+    for tid in (304, 302, more, old):
+        _untouched(bd_db, tid)
+
+
+@pytest.mark.parametrize("body", ALL_KINDS, ids=_ids)
+def test_logging_any_kind_leaves_a_maintenance_task_open(bd_seeded, bd_as_user, bd_db, body):
+    """Nora (31) is due and pinned this week and on next week's list. A follow-up clears her due state
+    (the cadence is the view's) but her row stays: only Done takes it off."""
     tid = _maintenance_task(bd_db)
+    nxt = _later_maintenance_task(bd_db)
     assert contact_row(bd_db, 31)["maintenance_due"] is True
     r = log(bd_as_user(AVERY), 31, occurred_at="2026-11-04T09:00:00-06:00", **body)
     assert r.status_code == 200, r.text
-    assert (r.json()["task"] is not None) == closes
-    assert task_row(bd_db, tid)["status"] == ("done" if closes else "open")
-    if closes:
-        assert r.json()["task"] == {"id": tid, "status": "done", "done_at": "2026-11-04T09:00:00-06:00"}
-    assert contact_row(bd_db, 31)["maintenance_due"] is (not closes)
+    assert r.json()["task"] is None
+    _untouched(bd_db, tid)
+    _untouched(bd_db, nxt)
+    assert contact_row(bd_db, 31)["maintenance_due"] is (body["kind"] == "note")
     assert (r.json()["recommendation"] is not None) == (body["kind"] in ("call", "voicemail", "meeting", "hosted"))
 
 
-def test_an_email_leaves_a_new_or_followup_task_open(bd_seeded, bd_as_user, bd_db):
-    for who, cid, tid in ((BLAIR, 22, 304), (AVERY, 21, 302)):     # a "new" task and a "followup" task
-        for kind in ("email", "sms", "note"):
-            r = log(bd_as_user(who), cid, kind=kind, summary="x", occurred_at="2026-11-04T09:00:00-06:00")
-            assert r.status_code == 200 and r.json()["task"] is None, (cid, kind)
-            assert task_row(bd_db, tid)["status"] == "open"
-    assert log(bd_as_user(BLAIR), 22, kind="call", outcome="answered").json()["task"]["id"] == 304
+def test_a_done_task_keeps_its_done_at_when_something_is_logged(bd_seeded, bd_as_user, bd_db):
+    before = task_row(bd_db, 303)
+    r = log(bd_as_user(AVERY), 25, kind="call", outcome="answered", occurred_at="2026-11-04T09:00:00-06:00")
+    assert r.json()["task"] is None
+    after = task_row(bd_db, 303)
+    assert (after["status"], after["done_at"], after["done_by"]) == ("done", before["done_at"], before["done_by"])
 
 
-def test_a_maintenance_task_that_is_done_is_not_closed_again(bd_seeded, bd_as_user, bd_db):
-    tid = _maintenance_task(bd_db)
-    first = log(bd_as_user(AVERY), 31, kind="email", summary="a", occurred_at="2026-11-04T09:00:00-06:00")
-    assert first.json()["task"]["id"] == tid
-    done_at = task_row(bd_db, tid)["done_at"]
-    second = log(bd_as_user(AVERY), 31, kind="email", summary="b", occurred_at="2026-11-04T09:30:00-06:00")
-    assert second.json()["task"] is None and task_row(bd_db, tid)["done_at"] == done_at
+def test_a_backdated_call_leaves_this_weeks_task_open(bd_seeded, bd_as_user, bd_db):
+    r = log(bd_as_user(BLAIR), 22, kind="call", outcome="no_answer", occurred_at="2026-10-28T10:00:00-05:00")
+    assert r.status_code == 200 and r.json()["task"] is None
+    _untouched(bd_db, 304)
 
 
-def test_a_follow_up_closes_the_pinned_task_of_next_weeks_list_too(bd_seeded, bd_as_user, bd_db, bd_today):
-    """Next week's list is built on Friday; an email logged on the Saturday clears Nora, so it
-    clears that task too."""
-    bd_today("2026-11-07")
-    nxt = _later_maintenance_task(bd_db)
-    mine = _maintenance_task(bd_db)
-    r = log(bd_as_user(AVERY), 31, kind="email", summary="Sent the price.", occurred_at="2026-11-07T09:00:00-06:00")
-    assert r.status_code == 200, r.text
-    assert r.json()["task"] == {"id": mine, "status": "done", "done_at": "2026-11-07T09:00:00-06:00"}
-    assert task_row(bd_db, nxt)["status"] == "done" and task_row(bd_db, mine)["status"] == "done"
-    assert contact_row(bd_db, 31)["maintenance_due"] is False
+def test_the_contact_pages_task_is_this_central_weeks(bd_seeded, bd_as_user, bd_today, bd_db):
+    """open_task (interactions_service.current_task) is the week Monday to Sunday, Central."""
+    bd_today("2026-11-08")                     # Sunday Nov 8 is still the week of Nov 2
+    assert bd_as_user(BLAIR).get("/api/bd/contacts/22").json()["open_task"]["id"] == 304
+    bd_today("2026-11-09")                     # Monday Nov 9 is not
+    assert bd_as_user(BLAIR).get("/api/bd/contacts/22").json()["open_task"] is None
 
 
-def test_the_answer_names_next_weeks_task_when_it_is_the_only_one(bd_seeded, bd_as_user, bd_db, bd_today):
-    bd_today("2026-11-07")
-    nxt = _later_maintenance_task(bd_db)
-    r = log(bd_as_user(AVERY), 31, kind="sms", summary="Texted.", occurred_at="2026-11-07T09:00:00-06:00")
-    assert r.json()["task"] == {"id": nxt, "status": "done", "done_at": "2026-11-07T09:00:00-06:00"}
-
-
-def test_a_follow_up_leaves_an_earlier_weeks_maintenance_task_alone(bd_seeded, bd_as_user, bd_db):
-    old = _later_maintenance_task(bd_db, "2026-10-26")
-    r = log(bd_as_user(AVERY), 31, kind="email", summary="x", occurred_at="2026-11-04T09:00:00-06:00")
-    assert r.json()["task"] is None and task_row(bd_db, old)["status"] == "open"
-
-
-def test_a_note_leaves_next_weeks_maintenance_task_open(bd_seeded, bd_as_user, bd_db):
-    nxt = _later_maintenance_task(bd_db)
-    r = log(bd_as_user(AVERY), 31, kind="note", summary="Thinking.", occurred_at="2026-11-04T09:00:00-06:00")
-    assert r.json()["task"] is None and task_row(bd_db, nxt)["status"] == "open"
-    assert contact_row(bd_db, 31)["maintenance_due"] is True
-
-
-def test_a_backdated_email_that_leaves_the_contact_due_closes_nothing(bd_seeded, bd_as_user, bd_db):
-    """An email dated May 1 puts the next follow-up at Aug 29, still before today: Nora stays due
-    and her pinned task stays (and still refuses to be taken off by hand)."""
-    tid = _maintenance_task(bd_db)
-    r = log(bd_as_user(AVERY), 31, kind="email", summary="Old thread.", occurred_at="2026-05-01T09:00:00-05:00")
-    assert r.status_code == 200, r.text
-    assert r.json()["task"] is None and task_row(bd_db, tid)["status"] == "open"
-    assert contact_row(bd_db, 31)["maintenance_due"] is True
-    assert bd_as_user(AVERY).post("/api/bd/tasks/%d/snooze" % tid, json={}).status_code == 409
-    r = log(bd_as_user(AVERY), 31, kind="email", summary="Today.", occurred_at="2026-11-04T09:00:00-06:00")
-    assert r.json()["task"]["id"] == tid and task_row(bd_db, tid)["status"] == "done"
-
-
-def test_editing_a_note_into_an_email_closes_the_pinned_task(bd_seeded, bd_as_user, bd_db):
+def test_editing_a_note_into_an_email_leaves_the_pinned_task_open(bd_seeded, bd_as_user, bd_db):
     tid = _maintenance_task(bd_db)
     nxt = _later_maintenance_task(bd_db)
     iid = log(bd_as_user(AVERY), 31, kind="note", summary="Draft.",
               occurred_at="2026-11-04T09:00:00-06:00").json()["interaction"]["id"]
-    assert task_row(bd_db, tid)["status"] == "open"
     r = bd_as_user(AVERY).patch("/api/bd/interactions/%d" % iid, json={"kind": "email"})
     assert r.status_code == 200, r.text
-    assert contact_row(bd_db, 31)["maintenance_due"] is False
-    assert task_row(bd_db, tid)["status"] == "done" and task_row(bd_db, nxt)["status"] == "done"
+    assert contact_row(bd_db, 31)["maintenance_due"] is False      # the email cleared her follow-up
+    _untouched(bd_db, tid)                                         # ... and her row stays for Done
+    _untouched(bd_db, nxt)
 
 
-def test_the_close_rule_by_kind():
+def test_the_close_rules_are_gone():
+    """The kind lists and the predicate that only served closing are gone; the task kinds stay for the
+    suggested next step. No caller can ask log_interaction to close a task."""
+    import inspect
+
+    from bd import company_facts
     from bd import interactions_service as svc
-    assert svc.MAINTENANCE_CLOSE_KINDS == ("call", "voicemail", "meeting", "email", "sms", "hosted")
+    for name in ("MAINTENANCE_CLOSE_KINDS", "closes_task", "close_current_task", "settle_maintenance_tasks"):
+        assert not hasattr(svc, name), name
+    assert not hasattr(company_facts, "ROW_CLOSE_KINDS")
     assert svc.TASK_KINDS == ("call", "voicemail", "meeting", "hosted")
-    for k in ("call", "voicemail", "meeting", "email", "sms", "note", "hosted"):
-        assert svc.closes_task("maintenance", k) == (k != "note")
-        assert svc.closes_task("new", k) == (k in ("call", "voicemail", "meeting", "hosted"))
-        assert svc.closes_task("followup", k) == (k in ("call", "voicemail", "meeting", "hosted"))
+    assert "close_task" not in inspect.signature(svc.log_interaction).parameters
 
 
 def test_recommendations_follow_the_fallback_table(bd_seeded, bd_as_user):
@@ -747,7 +702,8 @@ def test_log_interaction_is_reusable_for_a_provider_call(bd_seeded, bd_db):
                               recording_url="https://example.com/r.mp3", recommend=False)
     assert out["interaction"]["provider"] == "quo" and out["interaction"]["user_id"] is None
     assert out["interaction"]["counts_as_touch"] is True
-    assert out["task"]["id"] == 304 and out["recommendation"] is None
+    assert "task" not in out and out["recommendation"] is None
+    assert task_row(bd_db, 304)["status"] == "open"
     assert out["contact"]["last_live_at"] is not None and out["contact"]["cadence_status"] != "never"
     with pytest.raises(svc.InteractionInputError):
         svc.log_interaction(bd_db, 22, None, kind="call", outcome=None)
