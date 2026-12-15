@@ -169,12 +169,13 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/interactions/{id}/recommend"): _open("salesperson"),
     ("POST", "/api/bd/interactions/{id}/draft-followup"): _open("salesperson"),
     ("POST", "/api/bd/interactions/{id}/send-followup"): _open("salesperson"),
-    # Potential BD Contacts (#1024): every BD role reads the list; Edit (#1026) and Add to BD (#1027) for
-    # salesperson and assistant (and admins); Not a BD contact is not built yet
+    # Potential BD Contacts (#1024): every BD role reads the list; Edit (#1026), Add to BD (#1027), Not a
+    # BD contact and Move back (#1028) for salesperson and assistant (and admins)
     ("GET", "/api/bd/review/candidates"): ANY,
     ("POST", "/api/bd/review/candidates/edit"): _open("salesperson", "assistant"),
     ("POST", "/api/bd/review/candidates/add"): _open("salesperson", "assistant"),
-    ("POST", "/api/bd/review/candidates/{id}/ignore"): _open("salesperson", "assistant"),
+    ("POST", "/api/bd/review/candidates/set-aside"): _open("salesperson", "assistant"),
+    ("POST", "/api/bd/review/candidates/move-back"): _open("salesperson", "assistant"),
     # Analytics (not built yet)
     ("GET", "/api/bd/analytics"): _open("manager"),
     ("GET", "/api/bd/analytics/export.csv"): _open("manager"),

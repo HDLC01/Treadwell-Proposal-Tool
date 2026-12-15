@@ -670,6 +670,7 @@ string.
   "phone": "816-555-0182",
   "state": "to_review",
   "added_by": null,
+  "set_aside_by": null,
   "decided_at": null,
   "contact": null,
   "proposals": [
@@ -687,10 +688,12 @@ string.
   Bid, `sent_at` (the latest send) and `outcome` (`Won` | `Lost` | `Waiting`, as the board reads it).
 - `state`: `to_review` | `added` | `not_a_bd_contact`, from the person's row in `bd.potential_contacts`
   (migration 023, #1026): `to_review` with no row or a correction only; `added` once Add to BD made
-  their BD contact (#1027, or the old per-project review's add, which 023 copied in by email); Not a BD
-  contact comes with #1028. `decided_at` is when a decided person was decided (else `null`); on an
+  their BD contact (#1027, or the old per-project review's add, which 023 copied in by email);
+  `not_a_bd_contact` once somebody pressed Not a BD contact (#1028, or the old review's ignore, which 023
+  copied in), until Move back. `decided_at` is when a decided person was decided (else `null`); on an
   `added` person `added_by` (a UserRef, or `null` when the old review did not record who) and `contact`
-  (the BD contact Add made, `{ "id", "name" }`: the page links it); `null` otherwise. Deleting an
+  (the BD contact Add made, `{ "id", "name" }`: the page links it); on a `not_a_bd_contact` person
+  `set_aside_by` (a UserRef, or `null` when the old review did not record who); `null` otherwise. Deleting an
   `added` person's BD contact for good (the contact, or its whole account) deletes their review row too,
   typed corrections and snapshot included, so nothing leads back to them: they read as never decided,
   `to_review` with those three `null` (spec decision 14).
@@ -703,6 +706,12 @@ string.
   proposals as they were, `phone` only as typed, `company_note` `null`. A snapshot 023 copied from the
   old review saved no source (`none`) and dates its proposals by day: their `sent_at` is that day's
   start in Central, their `outcome` `null`.
+- A `not_a_bd_contact` person (#1028) stays on Not added whatever is sent to them later: in the window
+  their card shows their proposals live (a new one too), otherwise (or with the provider `offline`) the
+  snapshot the set-aside saved, read as an `added` snapshot is. Unlike an `added` person they are matched
+  against BD like anyone: one who becomes a BD contact another way is not listed at all. Shown from their
+  proposals, that is their email, a phone on their proposals or the phone typed on their card; shown from
+  their snapshot, only their email or the typed phone, since a snapshot keeps no phone.
 - `company` and `company_source` (#1025): the first that applies. `typed`: the company typed on the card
   (#1026), whatever the email says, free mail too, shown as typed (`company_note` still looks it up).
   `intake` (the project's Company box, #1030) comes with its own ticket. `bd`: the BD account
@@ -975,8 +984,10 @@ Potential BD Contacts (#1026, spec #1022) reads one key; every BD role reads the
   To review card's **Edit** (`POST /api/bd/review/candidates/edit`) and **Add to BD**
   (`POST /api/bd/review/candidates/add`, #1027), both salesperson, assistant, admins. An admin's and an
   assistant's card also shows the owner picker (Add to BD's `owner_id`); a salesperson's never does (they
-  own what they add). Not a BD contact and Move back join it as they are built (#1028), and the project
-  drawer's Add to BD reads it too (#1031).
+  own what they add). A To review card's **Not a BD contact**
+  (`POST /api/bd/review/candidates/set-aside`) and a Not added card's **Move back**
+  (`POST /api/bd/review/candidates/move-back`) read it too (#1028), and the project drawer's Add to BD
+  will (#1031).
 
 #### `GET /api/bd/settings` (any BD role)
 
@@ -2582,7 +2593,7 @@ with `fields`. Response: `{ "ok": true, "items": [PotentialContact], "total": N,
 {
   "ok": true,
   "items": [
-    { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": "Brightwater", "company_source": "email", "company_note": null, "phone": "816-555-0181", "state": "to_review", "added_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "direct", "bid": 18450.0, "sent_at": "2026-10-09T14:05:00-05:00", "outcome": "Waiting" }] }
+    { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": "Brightwater", "company_source": "email", "company_note": null, "phone": "816-555-0181", "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "direct", "bid": 18450.0, "sent_at": "2026-10-09T14:05:00-05:00", "outcome": "Waiting" }] }
   ],
   "total": 1,
   "freshness": "live",
@@ -2610,8 +2621,9 @@ person somebody corrected or decided about has one row in `bd.potential_contacts
 lower-cased email; its typed name, company and phone come first on the card, and its state is the
 person's. An `added` person (their own BD contact matches them, so they are not "in BD" here) shows on
 Added always: in the window from their proposals, otherwise (or with the provider `offline`) from the
-snapshot their add saved (#1027; see PotentialContact). A person set aside shows on Not added while they
-are in the window (its snapshots come with #1028). The old per-project `candidates` table is
+snapshot their add saved (#1027; see PotentialContact). A person set aside shows on Not added always,
+unless they are in BD now: in the window from their proposals, otherwise from the snapshot their
+set-aside saved (#1028). The old per-project `candidates` table is
 read by nothing (023 copied its added and ignored rows in) and is not dropped. A snapshot 023 copied
 from the old review differs from a live one in two ways whoever reads snapshots must handle: each
 proposal's `sent_at` is a date (`YYYY-MM-DD`, the old quote date) and its `outcome` is `null` (the old
@@ -2639,7 +2651,7 @@ company as `company_source: "typed"`. `in_bd` is `true` when the person now matc
 phone counts, as on the list): they leave the list on the next load, and the page says why:
 
 ```json
-{ "ok": true, "item": { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass Holdings", "company_source": "typed", "company_note": null, "phone": "816-555-0182", "state": "to_review", "added_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" }] }, "in_bd": false }
+{ "ok": true, "item": { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass Holdings", "company_source": "typed", "company_note": null, "phone": "816-555-0182", "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" }] }, "in_bd": false }
 ```
 
 - The first correction of a person makes their row in `bd.potential_contacts`, in state `to_review`; a
@@ -2674,7 +2686,7 @@ assistant's pick:
 Response 201: the card, now `added`, the new Contact and Add contact's `possible_duplicates`:
 
 ```json
-{ "ok": true, "item": { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass", "company_source": "email", "company_note": null, "phone": "816-555-0182", "state": "added", "added_by": { "id": 1, "name": "Avery Quill" }, "decided_at": "2026-11-04T10:12:00-06:00", "contact": { "id": 37, "name": "Mia Thornton" }, "proposals": [{ "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" }] }, "contact": { "id": 37, "name": "Mia Thornton", "company": { "id": 37, "name": "Switchgrass" }, "email": "mia.thornton@switchgrass.example.com", "phone": "816-555-0182", "lead_source": "Proposal", "category": "bd", "owner": { "id": 1, "name": "Avery Quill" }, "industry": null, "account_type": null, "source": "proposal_tool", "last_quote_date": "2026-10-16", "duplicate_of": null }, "possible_duplicates": [] }
+{ "ok": true, "item": { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass", "company_source": "email", "company_note": null, "phone": "816-555-0182", "state": "added", "added_by": { "id": 1, "name": "Avery Quill" }, "set_aside_by": null, "decided_at": "2026-11-04T10:12:00-06:00", "contact": { "id": 37, "name": "Mia Thornton" }, "proposals": [{ "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" }] }, "contact": { "id": 37, "name": "Mia Thornton", "company": { "id": 37, "name": "Switchgrass" }, "email": "mia.thornton@switchgrass.example.com", "phone": "816-555-0182", "lead_source": "Proposal", "category": "bd", "owner": { "id": 1, "name": "Avery Quill" }, "industry": null, "account_type": null, "source": "proposal_tool", "last_quote_date": "2026-10-16", "duplicate_of": null }, "possible_duplicates": [] }
 ```
 
 (`contact` is the full Contact, shortened here.)
@@ -2710,6 +2722,67 @@ Response 201: the card, now `added`, the new Contact and Add contact's `possible
   (`"Restore <Company> first."`) comes with #1029.
 - A manager is 403. The log line carries the new contact's id, the owner's id and how many possible
   duplicates: never an email, a phone, a name, a company or a project.
+
+#### `POST /api/bd/review/candidates/set-aside` (salesperson, assistant)
+
+Not a BD contact (#1028): the person on a To review card goes to Not added for good (GLOSSARY "Not a BD
+contact"). The person is their email, in the body:
+
+```json
+{ "email": "eli.marchetti@brightwater.example.com" }
+```
+
+Response: the card, now `not_a_bd_contact`, with who set them aside and when:
+
+```json
+{ "ok": true, "item": { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": "Brightwater", "company_source": "email", "company_note": null, "phone": null, "state": "not_a_bd_contact", "added_by": null, "set_aside_by": { "id": 1, "name": "Avery Quill" }, "decided_at": "2026-11-04T10:12:00-06:00", "contact": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "gc", "bid": 21300.0, "sent_at": "2026-10-30T10:00:00-05:00", "outcome": "Lost" }] } }
+```
+
+- Sticky: a later proposal to the same person (inside the 90 days or not) never puts them back on To
+  review; their Not added card shows it among their proposals. Only Move back returns them.
+- The decision keeps who and when and a snapshot of the card (name, company, newest five proposals;
+  never a phone or an email), so the Not added tab reads when the proposal side is down. What was typed
+  on the card stays on the row.
+- A set-aside person who becomes a BD contact another way (Add contact, an import) drops off Not added:
+  already in BD is checked first, from their proposals (email, a proposal's phone, the typed phone) or
+  from their snapshot (email or the typed phone only: a snapshot keeps no phone).
+- 409 `"Already marked as not a BD contact."` (a second press, from anyone) or `"Already added to BD."`.
+  The same per-person lock as Add and a correction, so two decisions about one person never clash
+  silently: the second is told what the first decided.
+- 404 `"That person is not on the review list."`: no proposal in the 90 days, already in BD, a skipped
+  address, or the proposal list `offline`. Nothing is written.
+- 400 `email` `"Use one email address."`. A manager is 403.
+- The log line says a person was set aside and how many proposals their card had: never an email, a
+  phone, a name, a company or a project.
+
+#### `POST /api/bd/review/candidates/move-back` (salesperson, assistant)
+
+Move back (#1028): a person set aside goes back to To review, as if never decided, with what was typed on
+their card (name, company, phone) kept. The person is their email, in the body:
+
+```json
+{ "email": "eli.marchetti@brightwater.example.com" }
+```
+
+Response: the card, `to_review` again; `listed`: whether they are on To review now (a proposal in the
+90 days and not in BD); `in_bd`: whether a BD contact matches them (so they never will be); and
+`freshness`, the proposal side's word, as the list gives it. With the proposal list `offline`, or no
+proposal in the window, `listed` is `false` and the card has no proposals: they show on To review again
+once a proposal in the window lists them. The page's toast says which of the three it was from these
+fields, not from its last load.
+
+```json
+{ "ok": true, "item": { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": "Brightwater", "company_source": "email", "company_note": null, "phone": null, "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "gc", "bid": 21300.0, "sent_at": "2026-10-30T10:00:00-05:00", "outcome": "Lost" }] }, "listed": true, "in_bd": false, "freshness": "live" }
+```
+
+- The row goes back to `to_review` with no decider, date or snapshot; with nothing typed on the card the
+  row is deleted, since an untouched person has none.
+- 409 `"That person is already on To review."` for a person on the list who is not set aside;
+  `"Already added to BD."` for an added person.
+- 404 `"That person is not on the review list."`: a skipped address, or a person neither set aside nor on
+  the list now. Nothing is written.
+- 400 `email` `"Use one email address."`. A manager is 403.
+- The log line says a person was moved back and whether they are listed: never an email or a phone.
 
 ### Not built yet (503 after the role check)
 
@@ -2786,18 +2859,6 @@ otherwise). `{"channel": "none"}` records "Nothing" and hides the card.
 A second send for the same call is 409 ("A follow-up was already handled for this call."). A
 follow-up never counts toward pace and never closes a weekly task (only Done does, #1011; see
 `POST /api/bd/contacts/{id}/interactions`).
-
-#### `POST /api/bd/review/candidates/{id}/ignore` (salesperson, assistant; not built yet)
-
-Becomes Not a BD contact, keyed by email in the body, with a Move back beside it (#1028).
-
-```json
-{ "ok": true, "candidate": { "id": 602, "status": "ignored" } }
-```
-
-Ignore on a candidate that is no longer `new` is 409 with the page's own words: "Already added to
-BD." or "Already marked as not a BD contact." An unknown id is 404 ("That person is not on the review
-list."). (Add to BD is built: `POST /api/bd/review/candidates/add`, above.)
 
 #### `GET /api/bd/analytics` (manager; not built yet)
 

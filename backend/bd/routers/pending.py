@@ -42,7 +42,6 @@ PENDING_ROUTES = (
     ("POST", "/api/bd/interactions/{id}/recommend", 5, SALES),
     ("POST", "/api/bd/interactions/{id}/draft-followup", 5, SALES),
     ("POST", "/api/bd/interactions/{id}/send-followup", 5, SALES),
-    ("POST", "/api/bd/review/candidates/{id}/ignore", 6, ("salesperson", "assistant")),
     ("GET", "/api/bd/analytics", 7, ("manager",)),
     ("GET", "/api/bd/analytics/export.csv", 7, ("manager",)),
     ("POST", "/api/bd/contacts/{id}/merge", "later", ("assistant",)),

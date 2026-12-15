@@ -543,6 +543,7 @@ def potential_contact(person: Mapping[str, Any]) -> dict:
         "phone": person.get("phone"),
         "state": person["state"],
         "added_by": person.get("added_by"),
+        "set_aside_by": person.get("set_aside_by"),
         "decided_at": ts(person.get("decided_at")),
         "contact": person.get("contact"),
         "proposals": [potential_proposal(p) for p in person.get("proposals") or ()],

@@ -2007,6 +2007,13 @@
 .bd-app .rv-added { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600;
   line-height: 1.45; color: var(--bd-ok); }
 .bd-app .rv-added .tw-ico { flex: none; }
+/* #1028: Not a BD contact on a To review card, and a Not added card's foot with Move back
+   (bd-review.js reviewFootHtml, asideFootHtml) */
+.bd-app .rv-aside-btn, .bd-app .rv-back-btn { gap: 6px; }
+.bd-app .rv-aside-foot { justify-content: space-between; }
+.bd-app .rv-aside { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600;
+  line-height: 1.45; color: var(--bd-ink-2); }
+.bd-app .rv-aside .tw-ico { flex: none; }
 @media (max-width: 767px) {
   /* the three tabs share the row, none scrolled out of sight */
   .bd-app .rv-views.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
@@ -2027,7 +2034,7 @@
   .bd-app .rv-owner-select { flex: 1 1 auto; min-width: 0; max-width: none; min-height: var(--bd-hit); }
   .bd-app .rv-actions { flex: 1 1 100%; margin-left: 0; }
   .bd-app .rv-actions > .btn { flex: 1 1 0; }
-  .bd-app .rv-added-foot > .btn { flex: 1 1 100%; }
+  .bd-app .rv-added-foot > .btn, .bd-app .rv-aside-foot > .btn { flex: 1 1 100%; }
 }
 
 /* ── Analytics ──────────────────────────────────────────────────────────────────────────── */

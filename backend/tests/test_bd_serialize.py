@@ -156,7 +156,7 @@ FOLLOWUP_SPEC = {"id": is_int, "contact_id": is_int, "interaction_id": opt(is_in
 POTENTIAL_SPEC = {
     "email": is_str, "name": opt(is_str), "company": opt(is_str), "company_source": is_str,
     "company_note": opt(is_str), "phone": opt(is_str), "state": is_str, "added_by": opt(is_dict),
-    "decided_at": opt(is_ts), "contact": opt(is_dict), "proposals": lambda v: type(v) is list,
+    "set_aside_by": opt(is_dict), "decided_at": opt(is_ts), "contact": opt(is_dict), "proposals": lambda v: type(v) is list,
 }
 POTENTIAL_PROPOSAL_SPEC = {
     "project_id": is_str, "project_name": opt(is_str), "scope_name": opt(is_str), "pipeline": is_str,
@@ -333,7 +333,7 @@ def potential_person(**kw):
     """bd/potential_contacts.py's person dict, as the route hands it over."""
     person = {"email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "phone": "816-555-0182",
               "company": None, "company_source": "none", "company_note": None, "state": "to_review",
-              "added_by": None, "decided_at": None, "contact": None,
+              "added_by": None, "set_aside_by": None, "decided_at": None, "contact": None,
               "proposals": [{"project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer",
                              "scope_name": "Office", "pipeline": "direct", "bid": D("42800.00"),
                              "sent_at": utc(2026, 10, 16, 14, 30), "outcome": "Won"}]}
@@ -1046,13 +1046,13 @@ def test_potential_contact_exact_output_money_is_a_float_and_the_send_is_central
     assert {k: v for k, v in out.items() if k != "proposals"} == {
         "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": None,
         "company_source": "none", "company_note": None, "phone": "816-555-0182", "state": "to_review",
-        "added_by": None, "decided_at": None, "contact": None}
+        "added_by": None, "set_aside_by": None, "decided_at": None, "contact": None}
 
 
 def test_potential_contact_minimal_person():
     out = check_shape(serialize.potential_contact({"email": "ann@a.example.com", "state": "to_review"}), POTENTIAL_SPEC)
     assert out["proposals"] == [] and out["company_source"] == "none"
-    for key in ("name", "company", "company_note", "phone", "added_by", "decided_at", "contact"):
+    for key in ("name", "company", "company_note", "phone", "added_by", "set_aside_by", "decided_at", "contact"):
         assert out[key] is None
 
 

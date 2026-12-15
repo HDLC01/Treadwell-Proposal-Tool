@@ -376,6 +376,7 @@ def test_review_asks_every_role_once_with_no_query_string_and_shows_the_cards(tm
     else:
         assert "<select" not in body
     assert ('data-act="add"' in body) is (role != "manager")
+    assert ('data-act="set-aside"' in body) is (role != "manager"), "Not a BD contact (#1028)"
     assert "Mia &lt;b&gt;Thornton&lt;/b&gt;" in body and "Warehouse &lt;i&gt;2&lt;/i&gt;" in body, "names go in as text"
     assert "mia.thornton@switchgrass.example.com" in body and "816-555-0182" in body
     assert "$42,800" in body and "Won" in body and ">GC<" in body and "1 proposal" in body
