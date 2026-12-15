@@ -1661,7 +1661,8 @@
     wrap.className = "bd-gmail";
     wrap.id = "bd-gmail";
     wrap.innerHTML = '<button type="button" class="bd-gmail-btn" id="bd-gmail-btn" aria-label="Gmail" hidden>' +
-      icon("mail", 16) + '<span class="bd-gmail-label">Gmail</span>' + icon("chev-down", 14) + "</button>";
+      '<span class="bd-gmail-check">' + icon("check", 16) + '</span><span class="bd-gmail-mail">' + icon("mail", 16) + "</span>" +
+      '<span class="bd-gmail-label">Gmail Connected</span>' + icon("chev-down", 14) + "</button>";
     var before = document.getElementById("bd-rec") || document.getElementById("tw-bell");
     bar.insertBefore(wrap, before && before.parentNode === bar ? before : null);
     var btn = document.getElementById("bd-gmail-btn");

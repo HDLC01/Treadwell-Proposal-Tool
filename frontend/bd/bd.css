@@ -219,18 +219,22 @@
   .bd-app .bd-rec-pop { position: fixed; top: 58px; right: 16px; }
 }
 /* The account menu's Gmail button (Gmail follow-up drafts), left of the recorder chip while the person's
-   Gmail is connected; its menu holds Disconnect Gmail. A phone shows the envelope only. */
+   Gmail is connected; its menu holds Disconnect Gmail. A phone shows the envelope only. Green with a check and
+   "Gmail Connected", as the project drawer's Follow-up tab shows it (Hanz, 2026-12-15). */
 .bd-app .bd-gmail { display: flex; align-items: center; margin-right: 8px; }
 .bd-app .bd-gmail-btn {
   display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px 0 12px;
-  border: 1px solid var(--bd-line); border-radius: var(--bd-r-pill); background: var(--bd-card); color: var(--bd-ink);
+  border: 1px solid rgba(15, 123, 52, .35); border-radius: var(--bd-r-pill); background: var(--bd-ok-bg); color: var(--bd-ok);
   font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer;
 }
-.bd-app .bd-gmail-btn:hover { background: var(--bd-recessed); }
+.bd-app .bd-gmail-btn:hover { border-color: var(--bd-ok); }
+.bd-app .bd-gmail-btn .bd-gmail-mail { display: none; }
 .bd-app .bd-gmail-btn:focus-visible { outline: 2px solid var(--bd-ink); outline-offset: 2px; }
 .bd-app .bd-gmail-btn .tw-ico { flex: none; }
 @media (max-width: 767px) {
   .bd-app .bd-gmail-label { display: none; }
+  .bd-app .bd-gmail-btn .bd-gmail-check { display: none; }
+  .bd-app .bd-gmail-btn .bd-gmail-mail { display: inline-flex; }
   .bd-app .bd-gmail-btn { height: 36px; min-width: 36px; padding: 0 8px; justify-content: center; }
 }
 
@@ -254,6 +258,14 @@
 .bd-app .btn-tertiary:hover, .bd-app .btn-ghost:hover { background: var(--bd-recessed); border-color: transparent; color: var(--bd-link-hover); }
 .bd-app .btn-danger { background: var(--bd-card); border-color: var(--bd-danger-edge); color: var(--bd-danger); }
 .bd-app .btn-danger:hover { background: var(--bd-danger-bg); border-color: var(--bd-danger); color: var(--bd-danger); }
+/* Done and Not this week (This Week and the contact page; Hanz, 2026-12-15: "can we put colors on these?"):
+   green for Done, bronze for Not this week. Tinted, not filled, so Call stays the page's one filled button. */
+.bd-app .btn-ok { background: var(--bd-ok-bg); border-color: rgba(15, 123, 52, .35); color: var(--bd-ok); }
+.bd-app .btn-ok:hover { background: var(--bd-ok-bg); border-color: var(--bd-ok); color: var(--bd-ok); }
+.bd-app .btn-ok:active { background: var(--bd-ok); border-color: var(--bd-ok); color: var(--bd-white); }
+.bd-app .btn-warn { background: var(--bd-warn-bg); border-color: rgba(122, 92, 0, .35); color: var(--bd-warn); }
+.bd-app .btn-warn:hover { background: var(--bd-warn-bg); border-color: var(--bd-warn); color: var(--bd-warn); }
+.bd-app .btn-warn:active { background: var(--bd-warn); border-color: var(--bd-warn); color: var(--bd-white); }
 .bd-app .btn-danger-fill { background: var(--bd-danger); border-color: var(--bd-danger); color: var(--bd-white); }
 .bd-app .btn-danger-fill:hover { background: var(--bd-danger-press); border-color: var(--bd-danger-press); color: var(--bd-white); }
 .bd-app .btn-link {
