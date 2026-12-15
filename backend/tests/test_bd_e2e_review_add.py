@@ -274,7 +274,7 @@ def test_on_a_phone_the_card_fits_and_every_control_is_big_enough(page_as, expec
     pg.evaluate("() => document.fonts.ready.then(() => true)")
     assert sideways(pg) <= 1
     controls = pg.locator("#rv-body .rv-card-foot button, #rv-body .rv-card-foot select")
-    assert controls.count() == (9 if email == EMERY else 6)
+    assert controls.count() == (12 if email == EMERY else 9)       # Edit, Not a BD contact (#1028), Add; a picker
     for i in range(controls.count()):
         bb = controls.nth(i).bounding_box()
         assert bb["height"] >= 44, (i, bb)

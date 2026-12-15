@@ -31,8 +31,16 @@
  * once, the counts follow, and the Added card says "Added by <name>" with the date and links to the new
  * contact's page. A blank name or company opens the card's form with the server's words under the box to
  * fill; "Already added to BD." and "not on the review list" reload the list, so the page shows what is
- * true now. One Add or Save at a time. Not a BD contact comes with its own ticket (#1028). Routes are under
- * /api/bd/ (docs/bd/api-contract.md).
+ * true now.
+ *
+ * NOT A BD CONTACT and MOVE BACK (#1028): a To review card's Not a BD contact sends
+ * POST /api/bd/review/candidates/set-aside, the email in the body; the card moves to Not added at once
+ * and says who set them aside and when ("Set aside by <name> · <date>"). A Not added card's Move back sends
+ * POST /api/bd/review/candidates/move-back; the card goes back to To review with what was typed on it, or,
+ * when the answer's `listed` is false (no proposal in the window, or the proposal list is down), leaves the
+ * page with a toast saying when it will show again. A 409 or 404 says why and reloads the list.
+ *
+ * One Add, set-aside, Move back or Save at a time. Routes are under /api/bd/ (docs/bd/api-contract.md).
  */
 (function () {
   "use strict";
@@ -53,6 +61,8 @@
 
   var EDIT_ROUTE = "/api/bd/review/candidates/edit";
   var ADD_ROUTE = "/api/bd/review/candidates/add";
+  var SET_ASIDE_ROUTE = "/api/bd/review/candidates/set-aside";
+  var MOVE_BACK_ROUTE = "/api/bd/review/candidates/move-back";
   var ADMIN_ROLES = ["admin", "super_admin"];
   // The form's boxes, in order, with the server's limits (bd/routers/potential_contacts.py LIMITS).
   var FIELDS = [
@@ -81,6 +91,8 @@
   var saving = null;
   // The card whose Add to BD is out (its email), or null: one add at a time, and none while a save is out.
   var adding = null;
+  // The card whose Not a BD contact or Move back is out (its email), or null: one decision at a time.
+  var deciding = null;
   // Who is signed in (/api/bd/me's user), the active BD logins (GET /api/bd/users, for the owner picker)
   // and each card's picked owner by email (a redraw keeps the pick).
   var me = null;
@@ -96,7 +108,9 @@
   function trim(s) { return String(s == null ? "" : s).replace(/\s+/g, " ").trim(); }
   function find(email) { return items.filter(function (p) { return p.email === email; })[0] || null; }
   function mayEdit(p) { return can.review_potential === true && p.state === "to_review"; }
-  function busy() { return !!(saving || adding); }
+  function busy() { return !!(saving || adding || deciding); }
+  /** Move back is for a Not added card, for a person with review_potential. */
+  function mayMoveBack(p) { return can.review_potential === true && p.state === "not_a_bd_contact"; }
   function isAdmin() { return !!me && ADMIN_ROLES.indexOf(me.role) !== -1; }
   /** An admin and an assistant pick the owner of the person they add; a salesperson owns them. */
   function picksOwner() { return can.review_potential === true && !!me && (isAdmin() || me.role === "assistant"); }
@@ -182,12 +196,14 @@
       (busy ? ' aria-busy="true"' : "") + ">Save</button></div></form>";
   }
 
-  /** A To review card's foot for a person with review_potential: the owner picker (admin, assistant), Edit
-   *  and Add to BD. While an Add or a Save is out every button is off and the card being added is busy. */
+  /** A To review card's foot for a person with review_potential: the owner picker (admin, assistant), Edit,
+   *  Not a BD contact and Add to BD. While an Add, a set-aside or a Save is out every button is off and the
+   *  card being decided is busy. */
   function reviewFootHtml(p, i, name) {
     var who = esc(name || p.email);
     var off = busy() ? " disabled" : "";
     var mine = adding === p.email;
+    var aside = deciding === p.email;
     var addOff = off || (noOwner(p) ? " disabled" : "");
     var picker = "";
     if (picksOwner()) {
@@ -203,6 +219,9 @@
     return '<div class="rv-card-foot">' + picker + '<div class="rv-actions">' +
       '<button type="button" class="btn btn-tertiary btn-sm rv-edit-btn" data-act="edit"' + off +
       ' aria-label="Edit ' + who + "'s name, company or phone\">" + BD.icon("pencil", 16) + "<span>Edit</span></button>" +
+      '<button type="button" class="btn btn-secondary btn-sm rv-aside-btn' + (aside ? " is-busy" : "") + '" data-act="set-aside"' + off +
+      (aside ? ' aria-busy="true"' : "") + ' aria-label="' + who + ' is not a BD contact">' + BD.icon("user-x", 16) +
+      "<span>Not a BD contact</span></button>" +
       '<button type="button" class="btn btn-primary btn-sm rv-add-btn' + (mine ? " is-busy" : "") + '" data-act="add"' + addOff +
       (mine ? ' aria-busy="true"' : "") + ' aria-label="Add ' + who + ' to BD">' + BD.icon("user-plus", 16) +
       "<span>Add to BD</span></button></div></div>";
@@ -220,6 +239,24 @@
         '<span class="sr-only"> ' + esc(trim(p.contact.name) || trim(p.name) || p.email) + "</span></a>" : "") + "</div>";
   }
 
+  /** A Not added card's foot: who set them aside and when, and Move back for a person with
+   *  review_potential (busy while its answer is out, off while anything else is). */
+  function asideFootHtml(p) {
+    var by = p.set_aside_by && trim(p.set_aside_by.name);
+    var when = p.decided_at ? BD.fmtBizDate(p.decided_at) : "";
+    var words = (by ? "Set aside by " + by : "Set aside") + (when ? " · " + when : "");
+    var btn = "";
+    if (mayMoveBack(p)) {
+      var mine = deciding === p.email;
+      btn = '<button type="button" class="btn btn-secondary btn-sm rv-back-btn' + (mine ? " is-busy" : "") + '" data-act="move-back"' +
+        (busy() ? " disabled" : "") + (mine ? ' aria-busy="true"' : "") +
+        ' aria-label="Move ' + esc(trim(p.name) || p.email) + ' back to To review">' + BD.icon("undo", 16) +
+        "<span>Move back</span></button>";
+    }
+    return '<div class="rv-card-foot rv-aside-foot"><p class="rv-aside">' + BD.icon("user-x", 16) +
+      "<span>" + esc(words) + "</span></p>" + btn + "</div>";
+  }
+
   /** One person: who, how to reach them, and their proposals newest first. A person with
    *  review_potential gets Edit on a To review card, which turns the card's details into a form. */
   function cardHtml(p, i) {
@@ -228,7 +265,8 @@
     var props = p.proposals || [];
     var open = editing === p.email && mayEdit(p);
     var phone = trim(p.phone) ? '<span class="rv-phone"><span class="rv-sep" aria-hidden="true"> · </span>' + esc(BD.fmtPhone(p.phone)) + "</span>" : "";
-    var foot = mayEdit(p) && !open ? reviewFootHtml(p, i, name) : (p.state === "added" ? addedFootHtml(p) : "");
+    var foot = mayEdit(p) && !open ? reviewFootHtml(p, i, name)
+      : p.state === "added" ? addedFootHtml(p) : p.state === "not_a_bd_contact" ? asideFootHtml(p) : "";
     return '<article class="card rv-card' + (open ? " is-editing" : "") + '" data-email="' + esc(p.email) + '" aria-labelledby="rv-n-' + i + '">' +
       '<div class="rv-card-head">' + BD.avatarHTML({ name: name || p.email }) +
       '<div class="rv-who"><h2 class="rv-name" id="rv-n-' + i + '">' + esc(name || "No name yet") + "</h2>" +
@@ -333,7 +371,8 @@
     if (!changed) { closeEdit(email); return; }
     saving = email;                           // a redraw keeps this form busy and every Edit off
     var off = function (b) { b.disabled = true; };
-    Array.prototype.forEach.call(document.querySelectorAll("#rv-body [data-act=edit], #rv-body [data-act=add], #rv-body [data-act=owner]"), off);
+    Array.prototype.forEach.call(document.querySelectorAll("#rv-body [data-act=edit], #rv-body [data-act=add], #rv-body [data-act=owner]," +
+      " #rv-body [data-act=set-aside], #rv-body [data-act=move-back]"), off);
     Array.prototype.forEach.call(form.querySelectorAll("button"), off);
     BD.setBusy(form.querySelector("button[data-act=save]"), true);
     Api.post(EDIT_ROUTE, body).then(function (res) {
@@ -399,6 +438,64 @@
       }
       render();
       BD.toast(BD.errText(e), { kind: "error" });
+    });
+  }
+
+  // ── Not a BD contact and Move back (#1028) ─────────────────────────────────────────────────
+  /** After a card leaves its tab, focus goes to the same place on the next card (or the heading). */
+  function focusAfter(selector, at) {
+    var btns = document.querySelectorAll("#rv-body " + selector);
+    var next = btns[Math.min(at, btns.length - 1)];
+    if (next) next.focus(); else $("rv-title").focus();
+  }
+
+  /** One decision about a person: the POST, the card swapped for the answer (or dropped when `drop` says
+   *  so), the toast. A 409 or 404 says why and reloads the list, so the page shows what is true now. */
+  function decide(email, route, focusSel, done) {
+    var p = find(email);
+    if (!p || busy()) return;
+    var shownAt = filtered().filter(function (x) { return x.state === view; }).indexOf(p);
+    deciding = email;
+    render();                                 // this card busy, every other button off
+    Api.post(route, { email: email }).then(function (res) {
+      deciding = null;
+      var at = items.indexOf(find(email));
+      var words = done(res);
+      if (at !== -1) {
+        if (res.listed === false) items.splice(at, 1);
+        else if (res.item) items[at] = res.item;
+      }
+      render();
+      focusAfter(focusSel, Math.max(shownAt, 0));
+      BD.toast(words, { kind: "ok" });
+    }, function (e) {
+      deciding = null;
+      BD.toast(BD.errText(e), { kind: "error" });
+      if (e && (e.status === 409 || e.status === 404)) {
+        load().then(function () { $("rv-title").focus(); });
+        return;
+      }
+      render();
+    });
+  }
+
+  function setAside(email) {
+    var p = find(email);
+    if (!p || !mayEdit(p)) return;
+    decide(email, SET_ASIDE_ROUTE, "button[data-act=set-aside]", function (res) {
+      return "Set " + (trim(res.item && res.item.name) || trim(p.name) || email) + " aside. They're on Not added.";
+    });
+  }
+
+  function moveBack(email) {
+    var p = find(email);
+    if (!p || !mayMoveBack(p)) return;
+    decide(email, MOVE_BACK_ROUTE, "button[data-act=move-back]", function (res) {
+      // a person not listed comes back with nothing but what was typed: the name is the card's as it was
+      var name = trim(res.item && res.item.name) || trim(p.name) || email;
+      if (res.listed !== false) return "Moved " + name + " back to To review.";
+      return "Moved " + name + " back. They'll show on To review " +
+        (freshness === "offline" ? "when the proposal list is back." : "with their next proposal.");
     });
   }
 
@@ -479,6 +576,8 @@
       if (e.target.closest("button[data-act=edit]")) openEdit(email);
       else if (e.target.closest("button[data-act=cancel]")) closeEdit(email);
       else if (e.target.closest("button[data-act=add]")) addToBd(email);
+      else if (e.target.closest("button[data-act=set-aside]")) setAside(email);
+      else if (e.target.closest("button[data-act=move-back]")) moveBack(email);
     });
     $("rv-body").addEventListener("change", function (e) {
       var pick = e.target.closest && e.target.closest("select[data-act=owner]");

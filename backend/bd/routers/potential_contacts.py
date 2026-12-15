@@ -8,12 +8,15 @@
                                           and `in_bd` (a typed phone made them a BD contact's match)
     POST /api/bd/review/candidates/add    the same roles (#1027): Add to BD. Body {email, owner_id?}; 201 with
                                           the card (now Added), the new Contact and its possible duplicates
+    POST /api/bd/review/candidates/set-aside   the same roles (#1028): Not a BD contact. Body {email}; the
+                                          card, now on Not added for good (until Move back)
+    POST /api/bd/review/candidates/move-back   the same roles (#1028): Move back. Body {email}; the card, back
+                                          on To review with what was typed kept, and `listed` (on To review now)
 
 Query: `state` (to_review | added | not_a_bd_contact | all, default all: the page reads its three tabs in
 one load), `since` (YYYY-MM-DD, default 90 days ago, Central). No email, name or company ever travels in
 a query string: the page searches and filters what it loaded. The route holds no BD connection while the
-proposal side is read (potential_contacts.listing checks one out after). Not a BD contact is still a
-placeholder (bd/routers/pending.py) until #1028.
+proposal side is read (potential_contacts.listing checks one out after).
 
 A person is their email, in the BODY of a correction, never in its path: a person nobody has decided
 about has no row and so no id, and an email in a path would reach nginx's access log.
@@ -105,3 +108,23 @@ def add_potential_contact(body: Any = Body(None),
     body = paging.json_object(body)
     card, contact, dups = potential_contacts.add(_person(body), user, body.get("owner_id"))
     return {"ok": True, "item": serialize.potential_contact(card), "contact": contact, "possible_duplicates": dups}
+
+
+@router.post("/api/bd/review/candidates/set-aside")
+def set_aside_potential_contact(body: Any = Body(None),
+                                user: dict = Depends(auth.require_role("salesperson", "assistant"))):
+    """Not a BD contact (#1028): the person on a To review card goes to Not added for good, until Move back
+    (potential_contacts.set_aside holds the rules)."""
+    body = paging.json_object(body)
+    card = potential_contacts.set_aside(_person(body), user)
+    return {"ok": True, "item": serialize.potential_contact(card)}
+
+
+@router.post("/api/bd/review/candidates/move-back")
+def move_back_potential_contact(body: Any = Body(None),
+                                user: dict = Depends(auth.require_role("salesperson", "assistant"))):
+    """Move back (#1028): a person set aside goes back to To review with what was typed kept. `listed` says
+    whether they are on To review now (a proposal in the window, not in BD)."""
+    body = paging.json_object(body)
+    card, listed = potential_contacts.move_back(_person(body))
+    return {"ok": True, "item": serialize.potential_contact(card), "listed": listed}

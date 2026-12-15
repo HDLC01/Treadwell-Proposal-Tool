@@ -5,6 +5,8 @@
         -> {"items": [person, ...], "total": N, "freshness": word, "since": date}
     potential_contacts.correct(email_key, {"name"?, "company"?, "phone"?}) -> person     (#1026)
     potential_contacts.add(email_key, actor, owner_id=None) -> (person, Contact, possible duplicates)  (#1027)
+    potential_contacts.set_aside(email_key, actor) -> person                              (#1028)
+    potential_contacts.move_back(email_key) -> (person, listed)                           (#1028)
 
 The rows come from the sent-proposal people provider (bd/sent_proposals.py, which main.py registers at
 startup): one row per (proposal, person). This module turns them into ONE CARD PER PERSON:
@@ -37,9 +39,12 @@ startup): one row per (proposal, person). This module turns them into ONE CARD P
     is read by nothing here.
   * AN ADDED PERSON (#1027) is listed whatever BD holds (their own BD contact matches them): in the
     window from their lines, else (out of the window, or the provider down) from the SNAPSHOT their add
-    saved (`snapshot`: name, company, the newest five proposals; never a phone or an email). Not a BD
-    contact, its snapshots and Move back are #1028's; until then a set-aside person shows on their tab
-    only while they are in the window.
+    saved (`snapshot`: name, company, the newest five proposals; never a phone or an email).
+  * A PERSON SET ASIDE (Not a BD contact, #1028) stays on Not added whatever is sent to them later, until
+    Move back: in the window from their live lines (a new proposal shows on their card, and never puts
+    them on To review), else from the snapshot the set-aside saved. Unlike an added person they are
+    matched against BD like anyone: one who becomes a BD contact another way drops off Not added, from
+    their lines or from their snapshot (by their email, or the phone typed on their card).
   * A CORRECTION (`correct`, #1026): the name, company and phone typed on a To review card, saved for
     everyone. Only for a person on the list (or with a row, while the proposal list is offline); never a
     skipped address. A blank clears what was typed, so it needs something typed to clear.
@@ -233,12 +238,14 @@ def _card(key: str, lines: list, decision: Optional[dict], accounts) -> dict:
             "phone": _typed(decision, "phone") or _first(rows, "phone"),
             "company": company, "company_source": source, "company_note": note,
             "state": state, "proposals": [_proposal(r, s) for s, r in lines]}
-    # added_by, decided_at and contact unset are serialize.potential_contact's empty values (one place)
+    # added_by, set_aside_by, decided_at and contact unset are serialize.potential_contact's empty values
+    # (one place)
     if state != TO_REVIEW:
         card["decided_at"] = decision["decided_at"]
+        by = ({"id": decision["decided_by"], "name": decision.get("decided_by_name")}
+              if decision["decided_by"] is not None else None)
+        card["added_by" if state == ADDED else "set_aside_by"] = by
     if state == ADDED:
-        card["added_by"] = ({"id": decision["decided_by"], "name": decision["decided_by_name"]}
-                            if decision["decided_by"] is not None else None)
         card["contact"] = {"id": decision["contact_id"], "name": decision["contact_name"]}
     return card
 
@@ -249,11 +256,11 @@ def _phones(lines: list, decision: Optional[dict]) -> set:
     return {p for p in (to_e164(v) for v in raw if v) if p}
 
 
-# ── a decided card from its snapshot (#1027) ───────────────────────────────────────────────────────
+# ── a decided card from its snapshot (#1027, #1028) ───────────────────────────────────────────────────
 SNAPSHOT_PROPOSALS = 5     # the newest proposal lines a snapshot keeps (spec "What BD stores")
 # The decided states whose people show from their snapshot when they are not in the window, or the
-# proposal side is down. Added people (#1027); Not a BD contact joins with its own ticket (#1028).
-SNAPSHOT_STATES = (ADDED,)
+# proposal side is down: added people (#1027) and people set aside (#1028).
+SNAPSHOT_STATES = (ADDED, NOT_A_BD_CONTACT)
 
 
 def snapshot(card: dict) -> dict:
@@ -302,12 +309,19 @@ def _snapshot_card(decision: dict) -> dict:
 def _held_elsewhere(conn, listed: Iterable[str], own_domains: tuple, logins: set) -> list:
     """The people decided into SNAPSHOT_STATES who are not among `listed` (out of the window, or the
     provider down), with the decider's and the BD contact's names. An added row whose BD contact is
-    gone is no longer added (state_of); a skipped address is never shown."""
+    gone is no longer added (state_of); a skipped address is never shown; a person set aside who is in BD
+    now (their email, or the phone typed on their card, is a BD contact's) is not shown either (#1028)."""
     rows = conn.execute(
         "select p.*, u.name as decided_by_name, c.name as contact_name from potential_contacts p"
         " left join users u on u.id = p.decided_by left join contacts c on c.id = p.contact_id"
         " where p.state = any(%s) and not (p.email = any(%s))", (list(SNAPSHOT_STATES), sorted(set(listed)))).fetchall()
-    return [r for r in rows if state_of(r) in SNAPSHOT_STATES and not skipped(r["email"], own_domains, logins)]
+    rows = [r for r in rows if state_of(r) in SNAPSHOT_STATES and not skipped(r["email"], own_domains, logins)]
+    aside = [r for r in rows if r["state"] == NOT_A_BD_CONTACT]
+    matches = in_bd(conn, [r["email"] for r in aside], set().union(*(_phones([], r) for r in aside)) if aside else ())
+    known_emails = {m["email_lower"] for m in matches if m["email_lower"]}
+    known_phones = {m["phone_e164"] for m in matches if m["phone_e164"]}
+    return [r for r in rows if r["state"] != NOT_A_BD_CONTACT
+            or (r["email"] not in known_emails and not _phones([], r) & known_phones)]
 
 
 def _newest(card: dict) -> _dt.datetime:
@@ -321,8 +335,9 @@ def listing(since: _dt.date | None = None, state: str = ALL) -> dict:
     The provider is asked BEFORE any BD connection is checked out (see the module's docstring).
 
     An ADDED person is listed whatever BD holds (their own BD contact matches them); everyone else who
-    matches a BD contact is in BD and not listed. Added people the provider gives no lines for (out of
-    the window, or the provider down) show from their snapshot (#1027)."""
+    matches a BD contact is in BD and not listed, a person set aside too (#1028). Decided people the
+    provider gives no lines for (out of the window, or the provider down) show from their snapshot
+    (#1027, #1028)."""
     since = since or default_since()
     cut = bizdate.central_midnight(since)
     answer = sent_proposals.people(since=since)
@@ -355,7 +370,7 @@ def listing(since: _dt.date | None = None, state: str = ALL) -> dict:
 
 # ── the guard every change to a person takes ───────────────────────────────────────────────────────
 def _hold(conn, key: str, rows: list, since: _dt.date, own: tuple) -> tuple[list, Optional[dict]]:
-    """What Add and a correction (and #1028's set-aside and Move back) check first, on the caller's
+    """What Add, a correction and a set-aside (#1028) check first, on the caller's
     transaction: a skipped address is 404 NOT_ON_LIST; then the person's lock (PERSON_LOCK_NS), so two
     changes to one person run one after the other even when there is no row yet to lock; then their lines
     in the window (`rows`, the provider's, read before the connection) and their row FOR UPDATE. A decided
@@ -534,3 +549,84 @@ def _save(conn, key: str, changes: dict) -> None:
     if conn.execute(statement, {"email": key, **{c: changes[c] for c in cols}}).fetchone() is None:
         held = conn.execute("select state from potential_contacts where email = %s", (key,)).fetchone()
         raise errors.conflict(ALREADY_SET_ASIDE if held and held["state"] == NOT_A_BD_CONTACT else ALREADY_ADDED)
+
+
+# ── Not a BD contact and Move back (#1028) ─────────────────────────────────────────────────────────
+ALREADY_ON_TO_REVIEW = "That person is already on To review."
+
+
+def set_aside(key: str, actor: dict) -> dict:
+    """Not a BD contact: the person on a To review card goes to Not added for good (GLOSSARY "Not a BD
+    contact"). Their row becomes not_a_bd_contact with who (`actor`) and when, and a snapshot of the card
+    (name, company, the newest five proposals; never a phone or an email) so the Not added tab reads when
+    the proposal side is down. What was typed on the card stays. A later proposal to them never brings them
+    back to To review (`listing`); only Move back does. Answers the card, now on Not added.
+
+    Refused, writing nothing, as Add is (_hold, then the list): a skipped address or a person not on the
+    list now 404 NOT_ON_LIST (no proposal in the window, already in BD, or the proposal list offline); a
+    decided person 409 with the page's words. (#1029 gives a person at an Archived account a To review card
+    of its own; when it lands, its in-BD rule is the one to change here and in `add` alike.) The provider
+    is asked first, with no BD connection held; the person's lock makes it wait for an Add or a correction
+    of the same person."""
+    from . import errors
+
+    since = default_since()
+    answer = sent_proposals.people(since=since)
+    with db.connect() as conn:
+        lines, decision = _hold(conn, key, answer["rows"], since, _own_domains())
+        if not lines or in_bd(conn, [key], _phones(lines, decision)):
+            raise errors.not_found(NOT_ON_LIST)
+        accounts = potential_company.Accounts.load(conn, {normalize.email_domain(key)})
+        card = _card(key, lines, decision, accounts)
+        conn.execute(
+            "insert into potential_contacts (email, state, decided_by, decided_at, snapshot)"
+            " values (%s, 'not_a_bd_contact', %s, bd_now(), %s::jsonb)"
+            " on conflict (email) do update set state = 'not_a_bd_contact', contact_id = null,"
+            " decided_by = excluded.decided_by, decided_at = excluded.decided_at, snapshot = excluded.snapshot,"
+            " updated_at = bd_now()",
+            (key, actor["id"], json.dumps(snapshot(card))))
+        decision = _decisions(conn, [key])[key]
+        card = _card(key, lines, decision, accounts)
+    log.info("potential BD contact set aside: %d proposal(s) on the card", len(lines))
+    return card
+
+
+def move_back(key: str) -> tuple[dict, bool]:
+    """Move back: a person set aside goes back to To review, as if never decided, with what was typed on
+    their card kept (their row back to to_review with no decider, date or snapshot; with nothing typed
+    the row goes, since an untouched person has none). Answers (their card, whether they are on To review
+    now: a proposal in the window and not in BD). With the proposal list offline, or out of the window,
+    they come back with no proposals and are not listed until a proposal in the window lists them again.
+
+    Refused, writing nothing: a skipped address 404 NOT_ON_LIST; an added person 409 ALREADY_ADDED; a
+    person not set aside 409 ALREADY_ON_TO_REVIEW when they are on the list now, else 404 NOT_ON_LIST.
+    The provider is asked first, with no BD connection held; the person's lock (as _hold takes it)."""
+    from . import errors
+
+    since = default_since()
+    answer = sent_proposals.people(since=since)
+    own = _own_domains()
+    with db.connect() as conn:
+        logins = _logins(conn)
+        if skipped(key, own, logins):
+            raise errors.not_found(NOT_ON_LIST)
+        conn.execute("select pg_advisory_xact_lock(%s::integer, hashtext(%s::text))", (PERSON_LOCK_NS, key))
+        lines = _people(answer["rows"], bizdate.central_midnight(since), own, logins).get(key, [])
+        decision = conn.execute("select * from potential_contacts where email = %s for update", (key,)).fetchone()
+        state = state_of(decision)
+        if state == ADDED:
+            raise errors.conflict(ALREADY_ADDED)
+        if state != NOT_A_BD_CONTACT:
+            if lines and not in_bd(conn, [key], _phones(lines, decision)):
+                raise errors.conflict(ALREADY_ON_TO_REVIEW)
+            raise errors.not_found(NOT_ON_LIST)
+        if any(_typed(decision, k) for k in CORRECTABLE):
+            conn.execute("update potential_contacts set state = 'to_review', contact_id = null, decided_by = null,"
+                         " decided_at = null, snapshot = null, updated_at = bd_now() where email = %s", (key,))
+        else:
+            conn.execute("delete from potential_contacts where email = %s", (key,))
+        decision = _decisions(conn, [key]).get(key)
+        listed = bool(lines) and not in_bd(conn, [key], _phones(lines, decision))
+        accounts = potential_company.Accounts.load(conn, {normalize.email_domain(key)})
+    log.info("potential BD contact moved back: %s", "on To review" if listed else "not listed until a new proposal")
+    return _card(key, lines, decision, accounts), listed

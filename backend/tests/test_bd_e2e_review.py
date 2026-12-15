@@ -140,8 +140,8 @@ def test_to_review_shows_one_card_per_person_with_their_proposals_newest_first(p
     assert pg.locator("#rv-body").inner_text().count("dana.whitlow") == 0, "already in BD"
     assert "buildingconnected" not in pg.locator("#rv-body").inner_text(), "a relay address"
     assert p.asked == ["GET " + ROUTE], "one load, no query string"
-    assert pg.locator("#rv-body button:not([data-act=edit]):not([data-act=add]), #rv-body a").count() == 0, \
-        "Not a BD contact comes later (#1028); Add to BD is #1027's"
+    assert pg.locator("#rv-body button:not([data-act=edit]):not([data-act=add]):not([data-act=set-aside]),"
+                      " #rv-body a").count() == 0, "Edit (#1026), Add to BD (#1027) and Not a BD contact (#1028) only"
 
 
 def test_the_other_tabs_are_empty_until_people_are_decided(page_as, expect):
@@ -370,7 +370,7 @@ def test_the_edit_control_follows_review_potential(page_as, expect, email, may):
 
 
 def set_aside(env, email):
-    """Somebody else's Not a BD contact, straight in the database (#1028 builds the button)."""
+    """Somebody else's Not a BD contact, straight in the database, while this page still shows the card."""
     run_sql(env[1], "insert into bd.potential_contacts (email, state, decided_at)"
                     " values (%s, 'not_a_bd_contact', now())", (email,))
 

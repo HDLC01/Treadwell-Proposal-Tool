@@ -2,7 +2,7 @@
 
 One table: the People routes, the settings save, the telephony status, the unmatched calls, the
 workbook import and its history, Potential BD Contacts (its list built in #1024, every BD role; Add to BD
-in #1027; Not a BD contact still 503 "not built yet" after the role check) and Analytics (503 likewise), with what each BD role gets on the fixture seed
+in #1027; Not a BD contact and Move back in #1028) and Analytics (503 "not built yet" after the role check), with what each BD role gets on the fixture seed
 (bd/ops/fixture_seed.py). Admins and super admins pass every role check. A refusal is BD's 403
 envelope and changes nothing.
 
@@ -51,9 +51,11 @@ TABLE = [
     # built in #1027: past the role check, a body naming nobody is 400 (test_bd_potential_add.py adds people)
     ("add_candidate", "POST", "/api/bd/review/candidates/add", {},
      {"avery": BAD, "blair": BAD, "casey": BAD, "devon": NO, "emery": BAD, "frankie": BAD}),
-    ("ignore_candidate", "POST", "/api/bd/review/candidates/601/ignore", {},
-     {"avery": NOT_BUILT, "blair": NOT_BUILT, "casey": NOT_BUILT, "devon": NO, "emery": NOT_BUILT,
-      "frankie": NOT_BUILT}),
+    # built in #1028: past the role check, a body naming nobody is 400 (test_bd_potential_set_aside.py)
+    ("set_aside_candidate", "POST", "/api/bd/review/candidates/set-aside", {},
+     {"avery": BAD, "blair": BAD, "casey": BAD, "devon": NO, "emery": BAD, "frankie": BAD}),
+    ("move_back_candidate", "POST", "/api/bd/review/candidates/move-back", {},
+     {"avery": BAD, "blair": BAD, "casey": BAD, "devon": NO, "emery": BAD, "frankie": BAD}),
     ("analytics", "GET", "/api/bd/analytics", None,
      {"avery": NO, "blair": NO, "casey": NO, "devon": NOT_BUILT, "emery": NOT_BUILT, "frankie": NOT_BUILT}),
     ("analytics_csv", "GET", "/api/bd/analytics/export.csv", None,
@@ -119,7 +121,8 @@ def test_the_table_covers_every_route_this_ticket_moved():
              ("POST", "/api/bd/admin/unmatched-calls/{id}/dismiss"), ("POST", "/api/bd/admin/import"),
              ("GET", "/api/bd/admin/imports")}
     unbuilt = {("GET", "/api/bd/review/candidates"), ("POST", "/api/bd/review/candidates/add"),
-               ("POST", "/api/bd/review/candidates/{id}/ignore"), ("GET", "/api/bd/analytics"),
+               ("POST", "/api/bd/review/candidates/set-aside"), ("POST", "/api/bd/review/candidates/move-back"),
+               ("GET", "/api/bd/analytics"),
                ("GET", "/api/bd/analytics/export.csv")}
     served = {(m, r.path) for r in api.bd_routes() for m in r.methods}
     assert moved | unbuilt <= served
