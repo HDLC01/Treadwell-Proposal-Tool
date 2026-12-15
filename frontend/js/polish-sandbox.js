@@ -242,7 +242,7 @@
   var COPYABLE_KEYS = [
     "project_name", "address", "city", "state", "zip", "city_state", "architect", "approx_start_date",
     "bid_date", "deadline", "source", "work_areas", "audience", "work_type",
-    "contact_name", "contact_email", "contact_phone", "contact_notes",
+    "contact_name", "contact_company", "contact_email", "contact_phone", "contact_notes",
     "drawings_dated", "spec_section", "finish_tag", "plan_sheet", "addenda_count",
     "system_1_sf", "system_2_sf", "polish_sf", "polish_2_sf", "cove_1_lf", "cove_2_lf",
     "gyp_soft_sf", "gyp_hard_sf", "gyp_corridor_sf", "system_thickness", "num_systems",

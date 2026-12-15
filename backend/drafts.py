@@ -839,7 +839,7 @@ SIBLING_INTAKE_KEYS = (
     "address", "city", "state", "zip", "city_state",
     "county", "county_tax_rate", "county_remodel_rate", "county_notes",
     "architect", "drawings_dated", "addenda_count", "spec_section", "finish_tag", "plan_sheet",
-    "contact_name", "contact_email", "contact_phone", "source", "contact_notes",
+    "contact_name", "contact_company", "contact_email", "contact_phone", "source", "contact_notes",
 )
 # The JOB's conditions, as the workbook cells both intakes read back (the cell wins over the model:
 # js/work-types.js CONDITIONS, polish-estimate.js adopt). Local, prevailing wage, taxable, remodel tax
@@ -1409,10 +1409,15 @@ def estimate_digest(data: Dict[str, Any]) -> str:
 
     Not `updated_at`: every browser save bumps that, and the parent is also Base Bid 1's proposal,
     so typing its wording would call every other proposal stale. Keys sorted, so a jsonb read-back
-    (which reorders keys) gives the same answer."""
+    (which reorders keys) gives the same answer.
+
+    A blank Company box (#1030) is no box: both intakes save it as "", and a parent fanned out before
+    the key existed must not call its proposals stale the first time its intake is saved again."""
     src = data or {}
     picked = {k: src[k] for k in PROPOSAL_ESTIMATE_KEYS
               if k not in PROPOSAL_REFRESH_SKIPS and k in src}
+    if not str(picked.get("contact_company") or "").strip():
+        picked.pop("contact_company", None)
     blob = json.dumps(picked, sort_keys=True, separators=(",", ":"), default=str, ensure_ascii=False)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -3501,15 +3506,17 @@ def _build_summaries(trashed: bool, limit: int) -> List[Dict[str, Any]]:
 # Potential BD Contacts reads sent proposals back 90 days and more, so it cannot go through
 # list_drafts: that is the board's list, capped at the 300 most recently updated, and a proposal sent
 # 80 days ago whose draft nobody has touched since is not on it. These are looked up BY ID instead,
-# through the board's own projection (_SUMMARY_COLS, _projected_summary) plus the contact's name and
-# phone: named JSON paths, never the whole blob, which carries every edited grid cell.
-_SENT_PROPOSAL_COLS = _SUMMARY_COLS + ",contact_name:data->>contact_name,contact_phone:data->>contact_phone"
+# through the board's own projection (_SUMMARY_COLS, _projected_summary) plus the contact's name, phone
+# and the intake's Company box (#1030): named JSON paths, never the whole blob, which carries every
+# edited grid cell.
+_SENT_PROPOSAL_COLS = (_SUMMARY_COLS + ",contact_name:data->>contact_name,contact_phone:data->>contact_phone"
+                       ",contact_company:data->>contact_company")
 _SENT_PROPOSAL_CHUNK = 100     # ids per request: PostgREST puts an in.() filter in the URL
 
 
 def sent_proposal_fields(ids: List[str]) -> Dict[str, Dict[str, Any]]:
-    """{draft id: its card fields (_projected_summary) + contact_name, contact_phone, `trashed` and
-    `scope_members`} for the drafts among `ids`, trashed ones INCLUDED and marked, so the caller can
+    """{draft id: its card fields (_projected_summary) + contact_name, contact_phone, contact_company,
+    `trashed` and `scope_members`} for the drafts among `ids`, trashed ones INCLUDED and marked, so the caller can
     tell "in the Trash" from "not found" (absent).
 
     `scope_members` is the ids of its scope group's LIVE members (live_scope_members, the board's
@@ -3529,6 +3536,7 @@ def sent_proposal_fields(ids: List[str]) -> Dict[str, Dict[str, Any]]:
             card.update(trashed=card.get("deleted_at") is not None,
                         contact_name=r.get("contact_name") or None,
                         contact_phone=r.get("contact_phone") or None,
+                        contact_company=r.get("contact_company") or None,
                         scope_members=[])
             out[card["id"]] = card
     gids = {d["scope_group_id"] for d in out.values() if d.get("scope_group_id") and not d["trashed"]}

@@ -2311,6 +2311,26 @@ out.engineMoves = (function () {
       syncsAfterBoot: syncsAfterBoot,
       formNames: elements.map((e) => e.name),
     };
+
+    // ── the Company box (#1030): a typed company reaches the saved draft and comes back on a reopen;
+    // a blank one saves blank. Through the same real readForm over the real page's inputs.
+    const companyBox = el("contact_company");
+    if (companyBox) {
+      companyBox.value = "Nearman Builders";
+      b.api.save();
+      const withCompany = JSON.parse(JSON.stringify(b.store.blob));
+      const reopened = build({ blob: withCompany, readForm: () => ({}) });
+      await reopened.api.boot();
+      companyBox.value = "";
+      b.api.save();
+      out.company = {
+        saved: withCompany.contact_company,
+        reopenedWith: reopened.rec.written.map((w) => w.values.contact_company)[0],
+        blankSaved: b.store.blob.contact_company,
+      };
+    } else {
+      out.company = { missing: true };
+    }
   }
 
   console.log(JSON.stringify(out));

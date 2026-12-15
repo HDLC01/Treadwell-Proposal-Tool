@@ -11,7 +11,10 @@ and no service token between the two.
 
 answers {"rows": [...], "freshness": "live" | "stale" | "offline"}, one row per (proposal, person):
 project_id, project_name, scope_name, pipeline ("direct" or "gc"), bid, sent_at (the latest send),
-outcome ("Won", "Lost" or "Waiting"), email, name, phone. The provider reads only; it writes nothing.
+outcome ("Won", "Lost" or "Waiting"), email, name, phone, company (the project's Company box, #1030, on
+every row of the proposal, None when blank), contact_domain (the email domain of the draft's own contact,
+on every row, None without one) and is_contact (True on the draft's own contact's row). The
+provider reads only; it writes nothing.
 
 With nothing registered (a BD-only test, a start-up that has not run), a provider that raises, or
 one that answers something other than a list of rows and a known freshness word, the answer is empty

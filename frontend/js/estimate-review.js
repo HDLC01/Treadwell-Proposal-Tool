@@ -5091,6 +5091,21 @@ document.getElementById("autofill-btn").addEventListener("click", async (e) => {
           if (iso) TW.setState({ drawings_dated: iso });
         }
       } catch (e) { /* a draft that cannot be written keeps the sheet's value only */ }
+      // THE CONTACT'S COMPANY (#1030) fills the intake's Company box, which Potential BD Contacts reads.
+      // The server keeps it only when the notes name the company outright (main._company_named_in), and
+      // it is written ONLY when the box is blank: a company the estimator typed is theirs and wins.
+      let filledCompany = "";
+      try {
+        const aiCompany = String(j.cell_values.contact_company == null ? "" : j.cell_values.contact_company).trim();
+        const liveCompany = (TW.getState() || {}).contact_company;
+        if (aiCompany && !(liveCompany && String(liveCompany).trim())) {
+          TW.setState({ contact_company: aiCompany });
+          // The page's own copy too: the proposal-text save below spreads `state`, which still holds the
+          // blank box from when the page loaded, and would put it back over this.
+          state.contact_company = aiCompany;
+          filledCompany = aiCompany;
+        }
+      } catch (e) { /* a draft that cannot be written keeps its Company box as it was */ }
       const narrativeKeys = ["system_name","texture","scope_notes","schedule_notes","exclusions"];
       const carriedNarrative = {};
       const filledFlags = [];
@@ -5152,6 +5167,7 @@ document.getElementById("autofill-btn").addEventListener("click", async (e) => {
         `<div style="font-weight:700;color:#0f5132;margin-bottom:4px;">${icon("check", 13)} Autofilled ${n} value${n===1?"":"s"}</div>` +
         `<div style="margin:4px 0;"><b>Flags:</b><br>${filledFlags.join("<br>")}</div>` +
         (narrFilled.length ? `<div style="margin:4px 0;"><b>Proposal text:</b><br>${narrFilled.map(escHtml).join(", ")}</div>` : "") +
+        (filledCompany ? `<div><b>Company:</b> ${escHtml(filledCompany)}</div>` : "") +
         (missingFlags.length ? `<div style="margin-top:6px;color:#a16207;"><b>AI skipped:</b> ${missingFlags.map(escHtml).join(", ")}<br><span style="font-size:11px;">(re-click Autofill to retry, or edit manually)</span></div>` : "");
       showAutofillBanner(html, "success");
       btn.innerHTML = icon("check", 13) + ` Filled ${n}`;

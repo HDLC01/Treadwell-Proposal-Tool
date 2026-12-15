@@ -325,6 +325,20 @@ def test_base_blob_splits_the_sender_and_drops_the_company_parenthetical():
     assert blob["contact_email"] == "team@buildingconnected.com"
 
 
+def test_base_blob_fills_the_company_box_from_the_platforms_company_name():
+    """#1030 (decided 9): the bid platform already sends the company, so the intake's Company box comes
+    filled; a message with no company leaves it blank. The "Project name / company" box is untouched."""
+    blob = leads.build_base_blob(_full_msg(), "", "d1")
+    assert blob["contact_company"] == "Lemartec Corporation"
+    assert blob["project_name"] == "Edgerton Logistics Center"
+    sparse = leads.build_base_blob(_sparse_msg(), "", "d2")
+    assert sparse["contact_company"] == ""
+    padded = _full_msg()
+    padded["company"] = {"name": "  Lemartec   Corporation "}
+    assert leads.build_base_blob(padded, "", "d3")["contact_company"] == "Lemartec Corporation"
+    assert leads.build_base_blob(dict(_full_msg(), company={"name": "N/A"}), "", "d4")["contact_company"] == ""
+
+
 def test_base_blob_converts_the_deadline_to_a_central_calendar_date(central):
     """2026-08-05T02:30Z is still 2026-08-04 in Olathe — every date this app shows
     a human is a Central date (TW.fmtBizDate), so intake must agree."""
@@ -739,6 +753,18 @@ def test_create_estimate_saves_a_prefilled_draft(monkeypatch, db, inbox, lead_te
     assert "Distance from the Olathe office: 20.0 mi" in calls[0][0]
     assert _EMAIL_TEXT in calls[0][0]
     assert "created_from_lead" in [e["action"] for e in db["events"]]
+
+
+def test_a_lead_inbox_draft_has_the_platforms_company_in_the_company_box(monkeypatch, db, inbox, lead_text):
+    """#1030: the draft built from a message with a company name has it in the Company box, and the
+    lead extraction cannot write over it (it is not one of the keys the AI may fill)."""
+    _stub_cli(monkeypatch, {"contact_name": "Lorena Fonseca", "contact_email": "lorena@lemartec.example",
+                            "contact_company": "MasTec"})
+    out = client.post("/api/leads/m1/create-estimate").json()
+    assert out["ok"] is True
+    blob = db["drafts"][0]["data"]
+    assert blob["contact_company"] == "Lemartec Corporation"
+    assert blob["contact_email"] == "lorena@lemartec.example"
 
 
 def test_create_estimate_still_ships_the_draft_when_the_ai_dies(monkeypatch, db, inbox, lead_text):

@@ -31,6 +31,11 @@ startup): one row per (proposal, person). This module turns them into ONE CARD P
   * THE CARD: name and phone as typed on the card, else from the newest line that has one; the
     proposals newest first; people newest proposal first. The company, its source ("typed" first) and
     the "<Company> is already in BD" note are bd/potential_company.py's (#1025, #1026).
+  * THE COMPANY BOX (#1030): the provider passes the project's Company box on every row of a proposal
+    and marks the draft's own contact's row (`is_contact`). It describes that contact (free mail too: the
+    estimator typed it for them) and any other recipient of THAT proposal whose email is at the contact's
+    domain, when that domain is no free mail one (_intake_for); nobody else. On the card it comes right
+    after a typed company, from the newest proposal whose box describes the person (source "intake").
   * DECISIONS AND CORRECTIONS live in bd.potential_contacts (migration 023), one row per person, made
     only once somebody corrects or decides about them: an untouched person has no row, and a skipped
     address never gets one. A row's state is the person's (`state_of`): to_review, added or
@@ -183,15 +188,51 @@ def _first(lines: list, key: str) -> Any:
     return None
 
 
+def _contact_domains(rows: list) -> dict:
+    """{project_id: the email domain of that proposal's draft contact}: the provider's `contact_domain`,
+    on every row of the proposal whether or not the contact was a recipient, else the domain of the row
+    it marks `is_contact`."""
+    out: dict = {}
+    for r in rows:
+        pid = r.get("project_id")
+        if pid is None:
+            continue
+        domain = str(r.get("contact_domain") or "").strip().lower() or None
+        if domain is None and r.get("is_contact") is True:
+            key = person_key(r.get("email"))
+            domain = normalize.email_domain(key) if key is not None else None
+        if domain:
+            out[pid] = domain
+    return out
+
+
+def _intake_for(key: str, r: dict, contact_domains: dict) -> Optional[str]:
+    """The project's Company box (#1030) when it describes the person at `key` on this proposal: they are
+    the draft's own contact (free mail too: the estimator typed it for them), or their email is at the
+    contact's domain and that domain is no free mail one. Anyone else gets None."""
+    box = " ".join(str(r.get("company") or "").split())
+    if not box:
+        return None
+    if r.get("is_contact") is True:
+        return box
+    domain = normalize.email_domain(key)
+    if domain and not potential_company.free_mail(domain) and contact_domains.get(r.get("project_id")) == domain:
+        return box
+    return None
+
+
 def _people(rows: list, cut: _dt.datetime, own_domains: tuple, logins: set) -> dict:
-    """{key: [(sent, row), ...] newest first} for the rows inside the window, skipped addresses out."""
+    """{key: [(sent, row), ...] newest first} for the rows inside the window, skipped addresses out. Each
+    row is a copy carrying `intake`: the project's Company box when it describes this person (_intake_for),
+    else None."""
+    contact_domains = _contact_domains(rows)
     by_key: dict = {}
     for r in rows:
         key = person_key(r.get("email"))
         sent = _sent(r.get("sent_at"))
         if key is None or sent is None or sent < cut or skipped(key, own_domains, logins):
             continue
-        by_key.setdefault(key, []).append((sent, r))
+        by_key.setdefault(key, []).append((sent, dict(r, intake=_intake_for(key, r, contact_domains))))
     for key, lines in by_key.items():
         seen, kept = set(), []
         for sent, r in sorted(lines, key=lambda x: (x[0], str(x[1].get("project_id"))), reverse=True):
@@ -231,12 +272,20 @@ def _typed(decision: Optional[dict], key: str) -> Optional[str]:
 
 
 # ── the card ───────────────────────────────────────────────────────────────────────────────────────
+def _company_of(key: str, lines: list, decision: Optional[dict], accounts) -> tuple:
+    """(company, source, account) for the card (bd/potential_company.card_company): what was typed on the
+    card, then the newest of the person's proposals whose Company box describes them (#1030), then the
+    guesses from the email."""
+    return potential_company.card_company(key, accounts, typed=_typed(decision, "company"),
+                                          intake=_first([r for _s, r in lines], "intake"))
+
+
 def _card(key: str, lines: list, decision: Optional[dict], accounts) -> dict:
     """One person's card from their lines in the window ([(sent, row)] newest first, maybe none) and their
     row in bd.potential_contacts (or None). What a person typed comes first. `accounts` None (a card read
     from its snapshot, _snapshot_card) leaves the company to the caller."""
     rows = [r for _s, r in lines]
-    company, source, account = (potential_company.card_company(key, accounts, typed=_typed(decision, "company"))
+    company, source, account = (_company_of(key, lines, decision, accounts)
                                 if accounts is not None else (None, potential_company.NONE, None))
     state = state_of(decision)
     note = potential_company.note(account)
@@ -481,7 +530,7 @@ def add(key: str, actor: dict, owner_id: Any = None) -> tuple[dict, dict, list]:
         owner = owner_for(conn, actor, owner_id)
         accounts = potential_company.Accounts.load(conn, {normalize.email_domain(key)})
         card = _card(key, lines, decision, accounts)
-        _company, _source, account = potential_company.card_company(key, accounts, typed=_typed(decision, "company"))
+        _company, _source, account = _company_of(key, lines, decision, accounts)
         newest = lines[0][1]
         body = {"name": card["name"],
                 "company": {"id": account["id"]} if account else {"name": card["company"]},

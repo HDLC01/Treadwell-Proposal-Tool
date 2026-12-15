@@ -457,6 +457,67 @@ def test_only_the_drafts_contact_has_a_phone_and_names_follow_the_spec_order(wor
     assert world["portal_calls"] == [("GET", "/api/admin/pipeline")]
 
 
+def test_every_row_carries_the_projects_company_box_and_says_which_is_the_drafts_own_contact(world):
+    """The Company box (#1030) is the PROJECT's, so the provider passes it on every row of the proposal,
+    trimmed, and None when blank or missing (an older project). It also says which row is the draft's own
+    contact: BD decides who the box describes (that contact, and recipients at the same non-free domain).
+    The fake store answers only named JSON paths and raises on a whole blob, so the box reaching a row at
+    all proves it was read as `data->>contact_company`."""
+    world["store"]["drafts"] += [
+        _draft("p1", contact_email="Pat@Acme-Owner.com", contact_company="  Acme Owner Group  "),
+        _draft("p2", contact_company="   "),                 # typed blank: nothing
+        _draft("p3"),                                         # no box at all: an older project
+    ]
+    world["rows"] += [_row("p1", recipients=["pat@acme-owner.com", "pm@acme-owner.com", "gc@elsewhere.com"]),
+                      _row("p2"), _row("p3")]
+    rows = _call()["rows"]
+    assert [(r["project_id"], r["email"], r["company"], r["is_contact"]) for r in rows] == [
+        ("p1", "pat@acme-owner.com", "Acme Owner Group", True),
+        ("p1", "pm@acme-owner.com", "Acme Owner Group", False),
+        ("p1", "gc@elsewhere.com", "Acme Owner Group", False),
+        ("p2", "pat@acme-owner.com", None, True),
+        ("p3", "pat@acme-owner.com", None, True),
+    ]
+
+
+def test_every_row_carries_the_contacts_domain_even_when_the_contact_was_not_a_recipient(world):
+    """The box describes the contact's colleagues whether or not the contact got the proposal (spec #1022),
+    so the contact's email domain rides every row of the proposal, lower case; None when the draft has no
+    usable contact email. Only the domain: never the contact's address on someone else's row."""
+    world["store"]["drafts"] += [
+        _draft("p1", contact_email=" Estimating@Acme-Owner.com ", contact_company="Acme Owner Group"),
+        _draft("p2", contact_email="", contact_company="Acme Owner Group"),
+        _draft("p3", contact_email="not an email", contact_company="Acme Owner Group"),
+    ]
+    world["rows"] += [_row("p1", recipients=["pm@acme-owner.com", "ap@acme-owner.com"]),
+                      _row("p2", recipients=["pm@acme-owner.com"]),
+                      _row("p3", recipients=["pm@acme-owner.com"])]
+    rows = _call()["rows"]
+    assert [(r["project_id"], r["email"], r["contact_domain"], r["is_contact"]) for r in rows] == [
+        ("p1", "pm@acme-owner.com", "acme-owner.com", False),
+        ("p1", "ap@acme-owner.com", "acme-owner.com", False),
+        ("p2", "pm@acme-owner.com", None, False),
+        ("p3", "pm@acme-owner.com", None, False),
+    ]
+    assert all("estimating@" not in str(v).lower() for r in rows for v in r.values())
+
+
+def test_the_company_box_is_read_as_a_named_json_path(world, monkeypatch):
+    """Never the whole blob: the select names `data->>contact_company`, as it names the contact's
+    other fields."""
+    seen = []
+    real = _ProjTable.select
+
+    def spy(self, cols="*", *a, **k):
+        seen.append(cols)
+        return real(self, cols, *a, **k)
+    monkeypatch.setattr(_ProjTable, "select", spy)
+    world["store"]["drafts"].append(_draft("p1", contact_company="Acme Owner Group"))
+    world["rows"].append(_row("p1"))
+    assert _call()["rows"][0]["company"] == "Acme Owner Group"
+    assert any("contact_company:data->>contact_company" in c for c in seen), seen
+
+
 def test_a_row_with_no_recipients_list_falls_back_to_the_customer_email(world):
     world["store"]["drafts"].append(_draft("p1"))
     row = _row("p1")

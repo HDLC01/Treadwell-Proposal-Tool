@@ -5089,6 +5089,9 @@ _AUTOFILL_SYSTEM_PROMPT = (
     '  "schedule_notes":  "<one short sentence>",               // "Assumes all areas available at one time, approx. N weeks to complete full scope"\n'
     '  "exclusions":      "<comma-separated list of standard exclusions>", // multi-layer demo, FF&E moving, etc.\n'
     "\n"
+    '  // ─── Intake: the contact\'s company (the Company box) ───\n'
+    '  "contact_company": "<company name as the notes spell it>", // ONLY if named outright, else OMIT\n'
+    "\n"
     '  // ─── Reasoning trail (auditability) ─────────────────\n'
     '  "reasoning": {"<key>": "<short why-this-value>", ...}\n'
     "}\n"
@@ -5132,6 +5135,11 @@ _AUTOFILL_SYSTEM_PROMPT = (
     "Weekend or night work, Credit for Unused mobilizations'.\n"
     "- schedule_notes: estimate duration from SF — ≤5k SF: 1 week, ≤15k: "
     "2 weeks, ≤30k: 3 weeks, >30k: 4+ weeks.\n"
+    "- contact_company: ONLY when the notes name the company the contact\n"
+    "  works for outright (a signature line, 'Pat Owner, Acme Builders',\n"
+    "  'from Acme Builders'), copied as the notes spell it. Never guess it:\n"
+    "  not from an email address or its domain, not from the project's\n"
+    "  name, a city or a product. If the notes do not name it, OMIT the key.\n"
     "- reasoning: one short phrase per filled key citing the source in notes."
 )
 
@@ -5372,6 +5380,73 @@ def _without_hard_bid_flags(data: Any) -> Any:
     return out
 
 
+def _words(text: Any) -> str:
+    """Text as its lower-case words between single spaces, padded, so one name can be looked for in
+    another text word for word: "Acme" is not in "acmebuilders.example.com"."""
+    return " " + " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower())) + " "
+
+
+# Email and web addresses in lead notes: a domain is not the company named outright, so they are taken
+# out before the company is looked for ("Brightwater" off jo@brightwater.com is the domain guess).
+# Word by word, with no regular expression: the notes are pasted text, and a pattern like \S+@\S+ runs
+# in quadratic time on a long run of punctuation (CodeQL py/polynomial-redos).
+_ADDRESS_TLDS = frozenset(("com", "net", "org", "us", "co", "io", "biz", "info", "edu", "gov",
+                           "construction", "build"))
+_DOMAIN_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.-")
+
+
+def _is_domain(piece: str) -> bool:
+    """brightwater.com, mail.acme.build: labels joined by dots, ending in a known top-level name."""
+    labels = piece.strip(".-").split(".")
+    return len(labels) > 1 and labels[-1] in _ADDRESS_TLDS and all(labels)
+
+
+def _without_addresses(notes: Any) -> str:
+    """The notes with every email address, web address and bare domain left out: a word holding "@",
+    "://" or "www." goes whole, and any run of domain characters inside a word that reads as a domain
+    goes too ("(brightwater.com)." keeps nothing of the domain)."""
+    kept = []
+    for word in str(notes or "").split():
+        low = word.lower()
+        if "@" in low or "://" in low or "www." in low:
+            continue
+        piece, pieces = [], []
+        for ch in low + " ":
+            if ch in _DOMAIN_CHARS:
+                piece.append(ch)
+                continue
+            run = "".join(piece)
+            pieces.append(" " if _is_domain(run) else run)
+            pieces.append(ch)
+            piece = []
+        kept.append("".join(pieces))
+    return " ".join(kept)
+
+
+def _company_named_in(data: Any, notes: Any) -> Any:
+    """The AI's answer with its `contact_company` (the intake's Company box, #1030) kept only when the
+    notes name that company outright, word for word (case, spacing and punctuation aside), outside any
+    email or web address. The prompt asks for exactly that; this is for a model that guesses anyway
+    from an email domain, so that guess never reaches the page and the box stays blank (decided 9). A
+    company dropped takes its reasoning line with it.
+
+    It cannot tell a company from other words the notes do contain: a model that answers with the
+    project's name, when the notes repeat it, gets through. Only the prompt stands against that, and a
+    project named after its customer ("Project name / company") would make a guard here drop real
+    answers."""
+    if not isinstance(data, dict) or "contact_company" not in data:
+        return data
+    out = dict(data)
+    raw = out.pop("contact_company")
+    company = " ".join(raw.split()) if isinstance(raw, str) else ""
+    named = _words(_without_addresses(notes))
+    if company and _words(company).strip() and _words(company) in named:
+        out["contact_company"] = company
+    elif isinstance(out.get("reasoning"), dict):
+        out["reasoning"] = {k: v for k, v in out["reasoning"].items() if k != "contact_company"}
+    return out
+
+
 @app.post("/api/autofill")
 def api_autofill(payload: AutofillIn, request: Request) -> Any:
     """Infer Yes/No flags + system selections from lead notes via the
@@ -5406,7 +5481,7 @@ def api_autofill(payload: AutofillIn, request: Request) -> Any:
     )
 
     try:
-        data = _without_hard_bid_flags(_autofill_via_cli(user_input))
+        data = _company_named_in(_without_hard_bid_flags(_autofill_via_cli(user_input)), payload.notes)
         return {"ok": True, "cell_values": data, "via": "cli"}
     except FileNotFoundError:
         _autofill_rate_refund(bucket)   # error → don't consume the project's budget

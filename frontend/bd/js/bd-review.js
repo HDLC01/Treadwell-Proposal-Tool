@@ -73,6 +73,7 @@
   var COMPANY_HINTS = {
     email: "A guess from the email address.",
     bd: "Their email matches this BD account.",
+    intake: "From the project's Company box.",
   };
 
   var view = "to_review";
