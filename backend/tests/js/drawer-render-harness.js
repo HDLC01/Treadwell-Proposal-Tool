@@ -2922,6 +2922,8 @@ async function runScenario(name, s) {
       scopePending: { proposal_id: "bda-pending", project_name: "Office Wing", proposal_status: "sent",
                       scope_group: "g-1", scope_label: "Office", scope_index: 1, scope_count: 2,
                       scope_send_pending: true, unread: 0 },
+      pendingAlone: { proposal_id: "bda-alone", project_name: "Kiln Room", proposal_status: "sent",
+                      scope_send_pending: true, unread: 0 },
     };
     for (const r of Object.values(rows)) { BOARD_ROWS.push(r); bdAdded.push(r); }
     const paintAs = async (res, gmail) => {

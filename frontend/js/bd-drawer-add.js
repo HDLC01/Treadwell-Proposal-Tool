@@ -25,12 +25,17 @@
  * and an assistant's pop-up picks the owner (decided 5: an admin's starts on themselves, an assistant's on
  * the first salesperson, from GET /api/bd/users); a salesperson owns what they add. One press at a time;
  * after each the list is read again, so it shows what is true now, and a line (role="status") says what
- * the press came to, in the server's words when it refused.
+ * the press came to, in the page's words (a possible duplicate, where Move back took someone), or the
+ * server's when it refused. A changed name or company is saved first for Not a BD contact too, so the
+ * Not added snapshot keeps what was typed. While a press is out focus sits on that line ("Saving…"); a
+ * refused field's words are focused and read out (role="alert") on its row.
  *
  * The pop-up is appended to the page's body, outside the drawer, so the drawer's 12-second repaint never
- * touches what is typed in it. Escape closes the pop-up only (a capture listener, before portal.js's own
- * Escape closes the drawer). Styling is classes only (.bda-*, the page's .btn, .inv-*, .co-f), never a
- * style attribute or an inline handler (the nginx CSP). Every value is escaped. Nothing here logs.
+ * touches what is typed in it. Tab stays inside it. The X, Close, Escape and a press on the backdrop
+ * close it, and focus goes back to the head's Add to BD. Escape closes the pop-up only (a capture
+ * listener, before portal.js's own Escape closes the drawer). Styling is classes only (.bda-*, the page's
+ * .btn, .inv-*, .co-f), never a style attribute or an inline handler (the nginx CSP). Every value is
+ * escaped. Nothing here logs.
  */
 (function (root) {
   "use strict";
@@ -38,7 +43,7 @@
   const LIST = "/api/bd/review/candidates";
   const ROUTE = { add: LIST + "/add", edit: LIST + "/edit", "set-aside": LIST + "/set-aside",
                   "move-back": LIST + "/move-back" };
-  const USERS = "/api/bd/users";
+  const USERS = "/api/bd/users?limit=500";     // every active login on one page (the route's largest)
   const HEAD_ID = "bda-head";
   const POP_ID = "bda-pop";
   const MSG_ID = "bda-msg";
@@ -48,6 +53,8 @@
     offline: "The proposal list can't be reached right now. Try again in a minute.",
   };
   const NO_SELLERS = "The list of salespeople can't be loaded, so Add to BD is off. Close this and try again.";
+  const NOBODY_SELLS = "No salesperson to own them, so Add to BD is off. An admin can add a salesperson in BD.";
+  const ROW_MSG_ID = "bda-row-msg";
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const LIMIT = 200;   // the longest name and company the server takes (bd/routers/potential_contacts.py)
 
@@ -176,13 +183,17 @@
           '" aria-label="' + esc("Mark " + who + " as not a BD contact") + '"' + busy +
           ">Not a BD contact</button></div>";
       }
-      if (says) html += '<p class="note gm-warn bda-row-msg">' + esc(says) + "</p>";
+      if (says) {
+        html += '<p class="note gm-warn bda-row-msg" id="' + ROW_MSG_ID + '" role="alert" tabindex="-1">' +
+          esc(says) + "</p>";
+      }
       return html + "</li>";
     }
 
     function ownerHtml() {
       if (!picksOwner()) return "";
       if (sellersFailed && !isAdmin()) return '<p class="note gm-warn bda-line">' + esc(NO_SELLERS) + "</p>";
+      if (!isAdmin() && !(sellers || []).length) return '<p class="note gm-warn bda-line">' + esc(NOBODY_SELLS) + "</p>";
       const choices = [];
       if (isAdmin()) choices.push({ id: me.user.id, name: "Me (" + (me.user.name || "you") + ")" });
       (sellers || []).forEach((u) => { if (!isAdmin() || u.id !== me.user.id) choices.push(u); });
@@ -203,11 +214,12 @@
       const note = pop.loaded && pop.freshness === "stale" ? '<p class="note bda-line">' + esc(NOTES.stale) + "</p>" : "";
       const says = pop.says;
       return '<div class="inv-dlg bda-dlg" role="dialog" aria-modal="true" aria-labelledby="bda-title">' +
-        '<div class="inv-h" id="bda-title">Add to BD</div>' +
+        '<div class="bda-h"><div class="inv-h" id="bda-title">Add to BD</div>' +
+        '<button type="button" class="dclose bda-x" data-bda-act="close" aria-label="Close">&times;</button></div>' +
         '<p class="inv-sub">Everyone <strong>' + esc(pop.project || "this proposal") + "</strong> went to, and " +
         "where they stand in BD. A choice here is the same as on Potential BD Contacts.</p>" +
         ownerHtml() + note +
-        '<p class="note gm-msg bda-msg' + (says ? (says.tone === "ok" ? " gm-ok" : " gm-warn") : "") + '" id="' +
+        '<p class="note gm-msg bda-msg' + (says ? ({ ok: " gm-ok", warn: " gm-warn" }[says.tone] || "") : "") + '" id="' +
         MSG_ID + '" role="status" tabindex="-1">' + esc(says ? says.text : "") + "</p>" + list +
         '<div class="inv-act"><a class="btn btn-s btn-o bda-page" href="/bd/review.html">Potential BD Contacts</a>' +
         '<button type="button" class="btn btn-s btn-o" data-bda-act="close">Close</button></div></div>';
@@ -267,7 +279,7 @@
     /** Open the pop-up for the project `pid` (its name, `project`, for the heading). */
     async function open(pid, project) {
       if (!may() || !env.document || !env.document.createElement || !env.document.body) return;
-      close();
+      close(true);
       const box = env.document.createElement("div");
       box.className = "inv-ov bda-pop";
       box.id = POP_ID;
@@ -283,12 +295,23 @@
       if (first && first.focus) first.focus();
     }
 
-    function close() {
+    /** Close the pop-up; focus goes back to the head's Add to BD (found again: the drawer's repaint
+     *  replaces it), unless `quiet` (another pop-up is opening). */
+    function close(quiet) {
       if (!pop) return;
       const box = pop.box;
       pop = null;
       if (box && box.parentNode && box.parentNode.removeChild) box.parentNode.removeChild(box);
       else if (box && box.remove) box.remove();
+      if (quiet === true) return;
+      const head = byId(HEAD_ID);
+      const opener = head && head.querySelector ? head.querySelector(".bda-open") : null;
+      if (opener && opener.focus) opener.focus();
+    }
+
+    function focusId(id) {
+      const el = byId(id);
+      if (el && el.focus) el.focus();
     }
 
     async function post(kind, body) {
@@ -296,13 +319,21 @@
                                     body: JSON.stringify(body) });
     }
 
+    /** What a press came to, in the page's words (frontend/bd/js/bd-review.js): a possible duplicate, and
+     *  where Move back took the person (the page's To review, BD, or nowhere until a new proposal). */
     const DONE = {
-      add: (who) => "Added " + who + " to BD.",
+      add: (who, res) => "Added " + who + " to BD." + ((res && res.possible_duplicates || []).length
+        ? " They may be a duplicate: check their contact page." : ""),
       "set-aside": (who) => who + " is set aside: not a BD contact.",
-      "move-back": (who) => "Moved " + who + " back to To review.",
+      "move-back": (who, res) => {
+        if (!res || res.listed !== false) return "Moved " + who + " back to To review.";
+        if (res.in_bd) return "Moved " + who + " back. They're in BD now, so they won't show on To review.";
+        return "Moved " + who + " back. They'll show on To review " +
+          (res.freshness === "offline" ? "when the proposal list is back." : "with their next proposal.");
+      },
     };
 
-    /** A press on a row: Add (a changed name or company saved first), Not a BD contact or Move back. */
+    /** A press on a row: Add or Not a BD contact (a changed name or company saved first), or Move back. */
     async function act(kind, i) {
       const mine = pop;
       if (!mine || mine.busy || !ROUTE[kind]) return;
@@ -310,13 +341,14 @@
       if (!p) return;
       if (kind === "add" && picksOwner() && owner == null) return;
       mine.busy = true;
-      mine.says = null;
+      mine.says = { text: "Saving…", tone: "busy" };
       delete mine.rows[p.email];
       render();
+      focusId(MSG_ID);                 // the pressed button is redrawn: focus waits on the status line
       const base = { email: p.email, project_id: mine.pid };
       let who = p.name || p.email;
       let failed = null;
-      if (kind === "add") {
+      if (kind === "add" || kind === "set-aside") {
         const changes = {};
         ["name", "company"].forEach((f) => {
           const now = trim(typedOf(p, f));
@@ -338,18 +370,19 @@
       const ok = done.r && done.r.ok;
       if (ok) {
         delete mine.typed[p.email];
-        mine.says = { text: DONE[kind](who), tone: "ok" };
+        mine.says = { text: DONE[kind](who, done.body), tone: "ok" };
       } else if (done.r && done.r.status === 400) {
+        mine.says = null;
         mine.rows[p.email] = refusal(done.body, "Couldn't save that.");          // kept: what was typed stays
         render();
+        focusId(ROW_MSG_ID);           // read out, and the next Tab is the row's own boxes
         return;
       } else {
         mine.says = { text: done.r ? refusal(done.body, "Something went wrong.") :
           "Can't reach the server. Check your connection and try again.", tone: "warn" };
       }
       await load(mine);
-      const msg = byId(MSG_ID);
-      if (msg && msg.focus) msg.focus();
+      focusId(MSG_ID);
     }
 
     /** What is typed in a row's boxes (kept across every redraw), and the owner picker's choice. */
@@ -369,6 +402,7 @@
 
     /** The one listener: a press on the head's button or on anything the pop-up drew. */
     function onClick(e) {
+      if (pop && e && e.target && e.target === pop.box) return close();     // the backdrop, not the card
       const b = e && e.target && e.target.closest ? e.target.closest("[data-bda-act]") : null;
       if (!b) return undefined;
       const kind = b.dataset.bdaAct;
@@ -380,11 +414,31 @@
       return act(kind, Number(b.dataset.bdaI));
     }
 
-    /** Escape closes the pop-up, and only the pop-up (the drawer behind it stays open). */
+    /** Escape closes the pop-up, and only the pop-up (the drawer behind it stays open). Tab stays in
+     *  the pop-up: from its last control to its first, Shift+Tab the other way, and back in when focus
+     *  is outside it. */
     function onKey(e) {
-      if (!pop || !e || e.key !== "Escape") return;
-      if (e.stopPropagation) e.stopPropagation();
-      close();
+      if (!pop || !e) return;
+      if (e.key === "Escape") {
+        if (e.stopPropagation) e.stopPropagation();
+        close();
+        return;
+      }
+      if (e.key !== "Tab" || !pop.box || !pop.box.querySelectorAll) return;
+      const all = Array.prototype.filter.call(
+        pop.box.querySelectorAll("button, input, select, a[href], [tabindex]:not([tabindex='-1'])"),
+        (el) => !el.disabled);
+      if (!all.length) return;
+      const first = all[0], last = all[all.length - 1];
+      const at = env.document.activeElement;
+      const inside = !!(at && pop.box.contains && pop.box.contains(at));
+      let to = null;
+      if (!inside) to = e.shiftKey ? last : first;
+      else if (e.shiftKey && at === first) to = last;
+      else if (!e.shiftKey && at === last) to = first;
+      if (!to) return;
+      if (e.preventDefault) e.preventDefault();
+      to.focus();
     }
 
     return { headHtml, paintHead, open, close, onClick, onInput, onKey,

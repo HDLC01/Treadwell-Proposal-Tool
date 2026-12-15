@@ -463,6 +463,11 @@
      chip (never colour alone), the page's own tokens only. */
   .bda-pop { z-index:10100; }
   .bda-dlg { width:min(680px,96vw); }
+  /* the heading and its X stay in view while the list scrolls under them */
+  .bda-h { position:sticky; top:-22px; z-index:1; background:#fff; margin:-22px -22px 0; padding:22px 22px 6px;
+    display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
+  .bda-x { min-width:32px; min-height:32px; display:inline-flex; align-items:center; justify-content:center;
+    margin:-6px -6px 0 0; }
   .bda-list { list-style:none; margin:12px 0 0; padding:0; display:flex; flex-direction:column; gap:10px; }
   .bda-row { border:1px solid var(--line); border-radius:10px; padding:12px 14px; display:flex;
     flex-direction:column; gap:8px; }
@@ -476,7 +481,7 @@
   .bda-s-in_bd, .bda-s-added { color:var(--ok); }
   .bda-s-not_a_bd_contact { color:var(--red-dark); }
   .bda-line { margin:0; }
-  .bda-link { color:var(--red-dark); font-weight:700; }
+  .bda-link { color:var(--red-dark); font-weight:700; white-space:nowrap; }
   .bda-fields { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
   .bda-fields .co-f, .bda-owner { margin-top:0; }
   .bda-dlg .co-f input { font:400 14px system-ui; color:var(--ink); padding:8px 10px;
@@ -493,6 +498,8 @@
   @media (max-width:767px) {
     .bda-head .btn, .bda-dlg .btn, .bda-acts .btn, .bda-dlg .inv-act .btn { min-height:44px; }
     .bda-dlg input, .bda-dlg select { min-height:44px; }
+    .bda-link { display:inline-flex; align-items:center; min-height:44px; }
+    .bda-x { min-width:44px; min-height:44px; }
     .bda-dlg .inv-act { flex-wrap:wrap; } }
   /* ── the follow-up task card: since 2026-10-28 only the scope decision ──────
      The cadence emails the customer itself, so the remind-only email writer's styles (compose box,

@@ -1589,6 +1589,15 @@ def test_add_to_bd_is_never_on_an_unsent_test_waiting_or_unreachable_project(out
 
 
 @needs_node
+def test_add_to_bd_shows_on_a_send_pending_project_that_is_not_in_a_scope_group(out):
+    """The provider skips a scope waiting for its project's one email only when it is IN a group
+    (sent_proposal_people: scope_send_pending and in_group); the drawer reads the same rule, so the two
+    never drift."""
+    html = _bda(out, "salesperson")["pendingAlone"]
+    assert BDA_BUTTON.search(drawer_head(html))
+
+
+@needs_node
 @pytest.mark.parametrize("who", ["manager", "noLogin"])
 def test_add_to_bd_is_absent_for_a_bd_manager_and_a_tool_user_with_no_bd_login(out, who):
     """Decided 13: hidden for a manager, who reads the page; and for Kyle without a BD login (story 73)."""
@@ -1642,5 +1651,6 @@ def test_add_to_bd_has_its_head_and_phone_rules():
     assert re.search(r"\.dhead:has\(\.bda-open\) \.gm-head\s*\{[^}]*grid-row:3", narrow)
     phone = re.findall(r"@media \(max-width:767px\)\s*\{([\s\S]*?\})\s*\}", CSS)
     joined = "\n".join(phone)
-    for sel in (r"\.bda-head \.btn", r"\.bda-dlg \.btn", r"\.bda-dlg input", r"\.bda-dlg select"):
+    for sel in (r"\.bda-head \.btn", r"\.bda-dlg \.btn", r"\.bda-dlg input", r"\.bda-dlg select", r"\.bda-link",
+                r"\.bda-x"):
         assert re.search(sel + r"[^{]*\{[^}]*min-height:44px", joined), sel

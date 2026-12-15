@@ -2664,7 +2664,7 @@ string holds nothing about a person. `state` and `since` are ignored.
   "ok": true,
   "items": [
     { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass Holdings", "company_source": "intake", "company_note": null, "phone": "816-555-0182", "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000910", "project_name": "Old Mill Retrofit", "scope_name": null, "pipeline": "gc", "bid": 61200.0, "sent_at": "2026-03-02T09:00:00-06:00", "outcome": "Lost" }] },
-    { "email": "dana.whitlow@prairieridge.example.com", "name": null, "company": "Prairie Ridge Builders LLC", "company_source": "bd", "company_note": "Prairie Ridge Builders LLC is already in BD", "phone": null, "state": "in_bd", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": { "id": 21, "name": "Dana Whitlow" }, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000910", "project_name": "Old Mill Retrofit", "scope_name": null, "pipeline": "gc", "bid": 61200.0, "sent_at": "2026-03-02T09:00:00-06:00", "outcome": "Lost" }] },
+    { "email": "dana.whitlow@prairieridge.example.com", "name": null, "company": null, "company_source": "none", "company_note": null, "phone": null, "state": "in_bd", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": { "id": 21, "name": "Dana Whitlow" }, "proposals": [] },
     { "email": "bids@buildingconnected.com", "name": null, "company": null, "company_source": "none", "company_note": null, "phone": null, "state": "not_a_person", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "proposals": [] }
   ],
   "total": 3,
@@ -2681,7 +2681,8 @@ string holds nothing about a person. `state` and `since` are ignored.
   `added` and `not_a_bd_contact` as the page reads them; `in_bd` for a person already in BD by the
   page's one rule (email, then a phone; any category, archived or not; a person set aside who became a
   BD contact too), with `contact` the BD contact they match (`{ "id", "name" }`, the pop-up's link to
-  their page); `not_a_person` for a skipped address (relay, no-reply, Treadwell's own, a BD login's), of
+  their page) and no `phone`, `company` guess or `proposals` (the pop-up shows none of them, and any BD
+  role reads this list); `not_a_person` for a skipped address (relay, no-reply, Treadwell's own, a BD login's), of
   whom only `email` and the proposal's `name` for them are sent, and nothing is ever stored.
 - A Test, trashed or unknown project lists nobody (the provider leaves it out): `items` `[]`.
   `freshness` as the page's list; two reads give the worse word.

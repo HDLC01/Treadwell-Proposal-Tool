@@ -71,14 +71,18 @@ function world(opts) {
   const calls = [];
   const body = { kids: [], appendChild(n) { this.kids.push(n); n.parentNode = this; return n; },
                  removeChild(n) { this.kids = this.kids.filter((k) => k !== n); n.parentNode = null; return n; } };
-  const head = { innerHTML: "" };
+  const focused = [];
+  const opener = { focus() { focused.push("opener"); } };
+  const head = { innerHTML: "",
+                 querySelector: (sel) => (sel === ".bda-open" && /bda-open/.test(head.innerHTML) ? opener : null) };
   const listeners = {};
   const responses = opts.responses || {};
   const env = {
     document: {
       body,
       createElement: (tag) => ({ tag, innerHTML: "", className: "", id: "" }),
-      getElementById: (id) => (id === "bda-head" && opts.head !== false ? head : null),
+      getElementById: (id) => (id === "bda-head" ? (opts.head !== false ? head : null)
+        : { id, focus() { focused.push(id); } }),
       addEventListener: (n, f) => { listeners[n] = f; },
     },
     fetch: async (url, o) => {
@@ -95,7 +99,7 @@ function world(opts) {
     authHeaders: () => ({ Authorization: "Bearer made-up" }),
     bdMe: async () => opts.me,
   };
-  return { env, body, head, calls, listeners };
+  return { env, body, head, calls, listeners, focused };
 }
 const tick = () => new Promise((r) => setImmediate(r));
 async function settle() { for (let i = 0; i < 12; i++) await tick(); }
@@ -132,13 +136,14 @@ def listed(items=ITEMS, freshness="live"):
 
 
 GET_LIST = "GET " + LIST + "?project_id=" + PID
+USERS_URL = "/api/bd/users?limit=500"         # every active login on one page (the route's largest page)
+GET_USERS = "GET " + USERS_URL
 
 
 def opened(role="salesperson", items=ITEMS, freshness="live", responses=None, then=""):
     """Boot with /api/bd/me answering as `role`, open the pop-up on PID, run `then`, and answer what the
     pop-up shows and every call it made."""
-    r = {GET_LIST: listed(items, freshness), "GET /api/bd/users": {"status": 200, "body": {"ok": True,
-                                                                                           "items": USERS}}}
+    r = {GET_LIST: listed(items, freshness), GET_USERS: {"status": 200, "body": {"ok": True, "items": USERS}}}
     r.update(responses or {})
     return run("""
 (async () => {
@@ -151,7 +156,8 @@ def opened(role="salesperson", items=ITEMS, freshness="live", responses=None, th
   const first = pop(w);
   %s
   await settle();
-  out({ first, html: pop(w), calls: w.calls, open: w.body.kids.length, head: w.head.innerHTML });
+  out({ first, html: pop(w), calls: w.calls, open: w.body.kids.length, head: w.head.innerHTML,
+        focused: w.focused, during: typeof during === "undefined" ? null : during });
 })();
 """ % (json.dumps({"me": me(role), "responses": r}), json.dumps(PID), json.dumps(PID), then))
 
@@ -392,7 +398,7 @@ def test_one_press_at_a_time():
 # ── the owner (decided 5) ─────────────────────────────────────────────────────────────────────────
 def test_a_salesperson_has_no_owner_picker():
     got = opened("salesperson")
-    assert 'id="bda-owner"' not in got["html"] and "/api/bd/users" not in [c["url"] for c in got["calls"]]
+    assert 'id="bda-owner"' not in got["html"] and not [c for c in got["calls"] if "/api/bd/users" in c["url"]]
 
 
 @pytest.mark.parametrize("role,first", [("admin", 5), ("assistant", 1)])
@@ -414,7 +420,7 @@ await g.onClick({ target: el({ bdaAct: "add", bdaI: "0" }) });""")
 
 
 def test_an_assistant_whose_salespeople_did_not_load_cannot_add():
-    got = opened("assistant", responses={"GET /api/bd/users": {"status": 500, "body": {"ok": False}}},
+    got = opened("assistant", responses={GET_USERS: {"status": 500, "body": {"ok": False}}},
                  then='await g.onClick({ target: el({ bdaAct: "add", bdaI: "0" }) });')
     assert posts(got) == []
     assert "salespeople can't be loaded" in got["html"].replace("&#39;", "'")
@@ -455,3 +461,139 @@ def test_the_head_press_opens_the_pop_up_for_that_project():
 """ % (json.dumps({"me": me("salesperson"), "responses": {GET_LIST: listed()}}), PID, PID))
     assert got["calls"] == [LIST + "?project_id=" + PID]
     assert "Old Mill Retrofit" in got["html"] and len(rows(got["html"])) == 6
+
+
+# ── the review's findings (#1031) ─────────────────────────────────────────────────────────────────
+def test_the_owner_picker_reads_every_active_login_on_one_page():
+    got = opened("assistant")
+    assert [c["url"] for c in got["calls"] if "/api/bd/users" in c["url"]] == [USERS_URL]
+
+
+def test_an_assistant_with_no_salesperson_is_told_why_add_is_off():
+    got = opened("assistant", responses={GET_USERS: {"status": 200, "body": {"ok": True, "items": [USERS[2]]}}},
+                 then='await g.onClick({ target: el({ bdaAct: "add", bdaI: "0" }) });')
+    assert posts(got) == []
+    assert "No salesperson to own them" in got["html"]
+    import re
+
+    assert re.search(r'<button[^>]*data-bda-act="add"[^>]*disabled', row_html(got["html"], 0))
+
+
+@pytest.mark.parametrize("answer,words", [
+    ({"listed": True, "in_bd": False, "freshness": "live"}, "Moved Eli Marchetti back to To review."),
+    ({"listed": False, "in_bd": True, "freshness": "live"},
+     "Moved Eli Marchetti back. They're in BD now, so they won't show on To review."),
+    ({"listed": False, "in_bd": False, "freshness": "live"},
+     "Moved Eli Marchetti back. They'll show on To review with their next proposal."),
+    ({"listed": False, "in_bd": False, "freshness": "offline"},
+     "Moved Eli Marchetti back. They'll show on To review when the proposal list is back."),
+], ids=["listed", "in-bd", "old-proposal", "offline"])
+def test_move_back_says_where_the_person_went_as_the_page_does(answer, words):
+    body = dict({"ok": True, "item": dict(ITEMS[4], state="to_review", set_aside_by=None)}, **answer)
+    got = opened(responses={MOVE_BACK: {"status": 200, "body": body}},
+                 then='await g.onClick({ target: el({ bdaAct: "move-back", bdaI: "4" }) });')
+    assert words in got["html"].replace("&#39;", "'")
+
+
+def test_an_add_that_may_be_a_duplicate_says_so_as_the_page_does():
+    got = opened(responses={ADD: {"status": 201, "body": {"ok": True, "item": ITEMS[0],
+                                                          "possible_duplicates": [{"id": 9}]}}},
+                 then='await g.onClick({ target: el({ bdaAct: "add", bdaI: "0" }) });')
+    assert "Added Mia Thornton to BD. They may be a duplicate: check their contact page." in got["html"]
+
+
+def test_a_press_keeps_focus_in_the_pop_up_and_a_refused_field_is_announced():
+    got = opened(responses={ADD: {"status": 400, "body": {"ok": False, "message": "Some fields need fixing.",
+                                                          "fields": {"name": "Type the person's name."}}}},
+                 then='await g.onClick({ target: el({ bdaAct: "add", bdaI: "5" }) });')
+    assert got["focused"] == ["bda-msg", "bda-row-msg"], "the status line while it works, then the refusal"
+    row = row_html(got["html"], 5)
+    assert 'id="bda-row-msg"' in row and 'role="alert"' in row and 'tabindex="-1"' in row
+    assert "Saving" not in got["html"], "the working line is gone once the answer is in"
+
+
+def test_the_working_line_shows_while_a_press_is_out():
+    got = opened(responses={ADD: {"status": 201, "body": {"ok": True, "item": ITEMS[0]}}},
+                 then='const p = g.onClick({ target: el({ bdaAct: "add", bdaI: "0" }) }); '
+                      'var during = pop(w); await p;')
+    assert "Saving" in got["during"]
+    assert got["focused"][0] == "bda-msg" and got["focused"][-1] == "bda-msg"
+
+
+def test_a_changed_name_is_saved_before_not_a_bd_contact_too():
+    got = opened(responses={EDIT: {"status": 200, "body": {"ok": True, "item": ITEMS[5], "in_bd": False}}},
+                 then='''
+g.onInput({ target: el({ bdaI: "5", bdaField: "name", value: "Ann Roe" }) });
+await g.onClick({ target: el({ bdaAct: "set-aside", bdaI: "5" }) });''')
+    assert posts(got) == [
+        (EDIT, {"email": "ann.roe@kawriver.example.com", "project_id": PID, "name": "Ann Roe"}),
+        (SET_ASIDE, {"email": "ann.roe@kawriver.example.com", "project_id": PID}),
+    ]
+    assert "Ann Roe is set aside" in got["html"]
+
+
+def test_the_heading_has_its_own_close_x():
+    import re
+
+    html = opened()["html"]
+    head = html[:html.index('id="bda-msg"')]
+    assert re.search(r'<button type="button"[^>]*data-bda-act="close"[^>]*aria-label="Close"', head), head
+
+
+CLOSING = """
+(async () => {
+  const w = world(%s);
+  const g = M.create(w.env);
+  g.headHtml("%s", "X");
+  await settle();
+  await g.open("%s", "X"); await settle();
+  %s
+  await settle();
+  out({ open: w.body.kids.length, focused: w.focused });
+})();
+"""
+
+
+@pytest.mark.parametrize("how", [
+    'await g.onClick({ target: el({ bdaAct: "close" }) });',
+    'g.onKey({ key: "Escape", stopPropagation() {} });',
+    'await g.onClick({ target: w.body.kids[0] });',
+], ids=["close", "escape", "backdrop"])
+def test_closing_returns_focus_to_add_to_bd_and_the_backdrop_closes(how):
+    got = run(CLOSING % (json.dumps({"me": me("salesperson"), "responses": {GET_LIST: listed()}}), PID, PID, how))
+    assert got["open"] == 0
+    assert got["focused"][-1:] == ["opener"]
+
+
+def test_a_press_inside_the_card_does_not_close_it():
+    got = run(CLOSING % (json.dumps({"me": me("salesperson"), "responses": {GET_LIST: listed()}}), PID, PID,
+                         "await g.onClick({ target: { closest: () => null } });"))
+    assert got["open"] == 1
+
+
+TRAP = """
+(async () => {
+  const w = world(%s);
+  const g = M.create(w.env);
+  g.headHtml("%s", "X"); await settle();
+  await g.open("%s", "X"); await settle();
+  const moved = [];
+  const a = { focus() { moved.push("a"); } }, b = { focus() { moved.push("b"); } };
+  const box = w.body.kids[0];
+  box.querySelectorAll = () => [a, b];
+  box.contains = (n) => n === a || n === b;
+  let prevented = 0;
+  const key = (shiftKey, active) => { w.env.document.activeElement = active;
+    g.onKey({ key: "Tab", shiftKey, preventDefault() { prevented++; } }); };
+  key(false, b);          // Tab on the last: back to the first
+  key(true, a);           // Shift+Tab on the first: to the last
+  key(false, a);          // Tab in the middle: the browser's own
+  key(false, { outside: true });   // focus fell out of the card: back in
+  out({ moved, prevented });
+})();
+"""
+
+
+def test_tab_stays_inside_the_pop_up():
+    got = run(TRAP % (json.dumps({"me": me("salesperson"), "responses": {GET_LIST: listed()}}), PID, PID))
+    assert got == {"moved": ["a", "b", "a"], "prevented": 3}

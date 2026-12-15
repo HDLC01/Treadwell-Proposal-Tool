@@ -198,6 +198,32 @@ def test_offline_lists_nobody_and_says_so(bd_seeded, bd_as_user, provide):
     assert (body["items"], body["freshness"]) == ([], "offline")
 
 
+def test_an_old_project_whose_own_read_is_offline_says_offline(bd_seeded, bd_as_user, monkeypatch):
+    """The 90-day read answers, but the separate read for a project older than the window does not: the
+    pop-up must say the list can't be reached, not "nobody to list". Two reads give the worse word."""
+
+    class Split(FakeProvider):
+        def __call__(self, since=None, project_id=None):
+            got = super().__call__(since=since, project_id=project_id)
+            return {"rows": [], "freshness": "offline"} if project_id is not None else got
+
+    monkeypatch.setattr(sent_proposals, "_PROVIDER", Split(ROWS))
+    body = drawer(bd_as_user)
+    assert (body["items"], body["freshness"]) == ([], "offline")
+
+
+def test_an_in_bd_row_carries_nothing_the_pop_up_does_not_show(bd_seeded, bd_as_user, provide):
+    """Any BD role (a manager too) reads the drawer's list: a person already in BD comes back with the BD
+    contact it links to and no phone, company guess or proposals, the way a Not a person row does."""
+    provide()
+    by = {i["email"]: i for i in drawer(bd_as_user, who="manager")["items"]}
+    for email in (DANA, LENA2):
+        item = by[email]
+        assert item["state"] == "in_bd" and item["contact"]["id"], email
+        assert (item["phone"], item["company"], item["company_note"], item["proposals"]) == (None, None, None, []), \
+            email
+
+
 def test_decided_people_show_their_decision_on_the_drawer(bd_seeded, bd_db, bd_as_user, provide):
     provide()
     ok(bd_as_user("salesperson").post(ADD, json={"email": MIA, "project_id": OLD}), 201)
@@ -283,6 +309,26 @@ def test_a_correction_set_aside_and_move_back_work_from_the_drawer(bd_seeded, bd
     assert back["item"]["state"] == "to_review" and back["item"]["name"] == "Eli Marchetti"
     assert back["listed"] is False, "listed is the page's To review, whose 90 days the old proposal is outside"
     assert [i["state"] for i in drawer(bd_as_user)["items"] if i["email"] == ELI] == ["to_review"]
+
+
+def test_move_back_reads_the_window_once_so_midnight_cannot_split_it(bd_seeded, bd_as_user, provide,
+                                                                     monkeypatch):
+    """listed is "on the page's To review now", judged against the same 90 days the person's lines were
+    read for: a Move back that straddles Central midnight must not read the window twice."""
+    from bd import potential_contacts
+
+    provide()
+    ok(bd_as_user("salesperson").post(SET_ASIDE, json={"email": JO}))
+    first = potential_contacts.default_since()
+    later = bizdate.add_days(bizdate.parse_ts("2026-10-20T15:00:00+00:00").date(), 1)
+    asked = []
+
+    def ticking():
+        asked.append(1)
+        return first if len(asked) == 1 else later        # the day after Jo's only recent send
+    monkeypatch.setattr(potential_contacts, "default_since", ticking)
+    back = ok(bd_as_user("salesperson").post(MOVE_BACK, json={"email": JO}))
+    assert back["listed"] is True, "Jo's proposal is inside the window this Move back read"
 
 
 def test_a_skipped_or_in_bd_person_cannot_be_added_from_the_drawer(bd_seeded, bd_db, bd_as_user, provide):

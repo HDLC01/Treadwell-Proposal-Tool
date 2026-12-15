@@ -163,13 +163,13 @@ def _sent(v: Any) -> _dt.datetime | None:
 _WORSE = {sent_proposals.LIVE: 0, sent_proposals.STALE: 1, sent_proposals.OFFLINE: 2}
 
 
-def _read(project_id: Optional[str] = None) -> tuple[list, _dt.date, str]:
+def _read(project_id: Optional[str] = None, page_since: Optional[_dt.date] = None) -> tuple[list, _dt.date, str]:
     """The provider's rows, the window's first day and the freshness word, asked with no BD connection
-    held. The window is the page's 90 days; with a drawer's `project_id` (#1031, decided 8) the project's
-    rows are in too (asked for on their own only when the window did not hold them, so a recent project
-    costs one read) and the window opens on its oldest send, so its people are never cut. Two reads give
-    the worse freshness word."""
-    since = default_since()
+    held. The window is the page's 90 days (`page_since`, else default_since); with a drawer's
+    `project_id` (#1031, decided 8) the project's rows are in too (asked for on their own only when the
+    window did not hold them, so a recent project costs one read) and the window opens on its oldest
+    send, so its people are never cut. Two reads give the worse freshness word."""
+    since = page_since or default_since()
     answer = sent_proposals.people(since=since)
     rows, freshness = answer["rows"], answer["freshness"]
     if project_id is None:
@@ -187,10 +187,11 @@ def _read(project_id: Optional[str] = None) -> tuple[list, _dt.date, str]:
     return rows, since, freshness
 
 
-def _on_page(lines: list) -> bool:
-    """Whether any of a person's lines is inside the page's own 90 days (a drawer's add or Move back
-    widens the window for itself, never for the page)."""
-    cut = bizdate.central_midnight(default_since())
+def _on_page(lines: list, page_since: _dt.date) -> bool:
+    """Whether any of a person's lines is inside the page's own 90 days, from `page_since`: the same day
+    the lines were read for, so a call that straddles Central midnight reads one window (a drawer's add or
+    Move back widens the window for itself, never for the page)."""
+    cut = bizdate.central_midnight(page_since)
     return any(sent >= cut for sent, _r in lines)
 
 
@@ -521,7 +522,11 @@ def for_project(project_id: str) -> dict:
         decision = decisions.get(key)
         card = _card(key, by_key[key], decision, accounts)
         if state_of(decision) != ADDED and key in matches:
-            card.update(state=IN_BD, contact=matches[key], decided_at=None, added_by=None, set_aside_by=None)
+            # the pop-up shows only the BD contact it links to: no phone, company guess or proposals,
+            # which any BD role (a manager too) reads here
+            card.update(state=IN_BD, contact=matches[key], decided_at=None, added_by=None, set_aside_by=None,
+                        phone=None, company=None, company_source=potential_company.NONE, company_note=None,
+                        proposals=[])
         items.append(card)
     log.info("potential BD contacts on one project: %d people (%d in BD, %d not a person), provider %s",
              len(items), sum(1 for p in items if p["state"] == IN_BD),
@@ -775,7 +780,8 @@ def move_back(key: str, project_id: Optional[str] = None) -> tuple[dict, dict]:
     so a person only on a proposal older than its 90 days comes back to the drawer and not the page."""
     from . import errors
 
-    rows, since, freshness = _read(project_id)
+    page_since = default_since()
+    rows, since, freshness = _read(project_id, page_since)
     with db.connect() as conn:
         lines, decision = _lock_person(conn, key, rows, since, _own_domains())
         state = state_of(decision)
@@ -792,7 +798,7 @@ def move_back(key: str, project_id: Optional[str] = None) -> tuple[dict, dict]:
             conn.execute("delete from potential_contacts where email = %s", (key,))
         decision = _decisions(conn, [key]).get(key)
         now_in_bd = key in _in_bd_keys(conn, {key: _phones(lines, decision)})
-        listed = _on_page(lines) and not now_in_bd
+        listed = _on_page(lines, page_since) and not now_in_bd
         accounts = potential_company.Accounts.load(conn, {normalize.email_domain(key)})
     log.info("potential BD contact moved back: %s", "on To review" if listed
              else "in BD" if now_in_bd else "not listed until a new proposal")

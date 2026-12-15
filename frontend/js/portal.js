@@ -3127,14 +3127,15 @@
 
   /** ADD TO BD on a sent project's drawer (#1031, spec #1022): js/bd-drawer-add.js's head action, which it
    *  shows only to a person whose BD login has `review_potential` (never a BD manager, decided 13, nor a
-   *  tool user with no BD login). Only on a SENT project the customer has (not one waiting for its
-   *  project's one scope email) that is not a Test one (crm-core isTest: the flag, else the name), since
-   *  test sends never reach BD. It works on a project of any age (decided 8). Nothing when the script
-   *  did not load, or there is no board row to say what the project is. */
+   *  tool user with no BD login). Only on a SENT project the customer has (not a scope of a group still
+   *  waiting for its project's one email: the provider's own rule, sent_proposal_people.py, so the two
+   *  never drift) that is not a Test one (crm-core isTest: the flag, else the name), since test sends
+   *  never reach BD. It works on a project of any age (decided 8). Nothing when the script did not load,
+   *  or there is no board row to say what the project is. */
   function bdAddHead(pid, row) {
     const b = window.TWBdAdd;
     if (!b || typeof b.headHtml !== "function" || !row) return "";
-    if (row.not_sent || row.portal_unknown || row.scope_send_pending || isTest(row)) return "";
+    if (row.not_sent || row.portal_unknown || (row.scope_group && row.scope_send_pending) || isTest(row)) return "";
     return b.headHtml(pid, row.project_name || "");
   }
 
