@@ -17,6 +17,9 @@ What it proves:
   * a period with no job under budget says so plainly; Raken not read yet says so; the "as of" time
     reads as on Plan vs Actual;
   * at phone width nothing scrolls the page sideways;
+  * the table shows only where it fits beside the sidebar, % under and the Hours under number in
+    view without scrolling sideways; where it would not fit, the cards show instead;
+  * with the cards, every column's label still opens from a help line above them;
   * the "No found or confirmed Budget" count opens a list of those jobs (Job number, name, Deadline,
     why); an admin says Yes to a suggestion or picks an estimate there, through Plan vs Actual's own
     confirm (the budget-link POST), and the job leaves the list and shows under its Foreman;
@@ -390,6 +393,15 @@ def test_a_one_job_foreman_is_one_row_and_a_two_job_foreman_a_total_row_and_a_ro
     pat = pg.locator("#fm-table tbody tr.fm-sum").first
     assert pat.locator("th").inner_text().split("\n") == ["Pat", "2 jobs"]
     assert pat.locator("td").first.inner_text().strip() == "", "the total row has no Deadline"
+    # Bold Budget and Actual hours mark a total row. A one-job row has them in regular weight,
+    # with only its % under (and the green Hours under number) bold.
+    weights = """r => Array.from(r.cells).slice(2).map(c =>
+        parseInt(getComputedStyle(c.querySelector('b') || c).fontWeight, 10))"""
+    sam_w = sam.evaluate(weights)          # Budget, Actual hours, Hours under, % under
+    pat_w = pat.evaluate(weights)
+    assert sam_w[0] < 600 and sam_w[1] < 600, sam_w
+    assert sam_w[2] >= 700 and sam_w[3] >= 600, sam_w
+    assert pat_w[0] >= 600 and pat_w[1] >= 600 and pat_w[3] >= 600, pat_w
     assert p.errors == []
 
 
@@ -417,7 +429,7 @@ def test_hours_under_is_a_bar_of_the_budget_filled_with_the_actual_hours_and_a_k
     # The key above the table, in words.
     assert pg.is_visible("#fm-key")
     assert [t.strip() for t in pg.locator("#fm-key li").all_inner_texts()] == [
-        "Actual hours", "Hours under", "The whole bar is the job's Budget"]
+        "Actual hours", "Hours under", "The whole bar is the Budget"]
     assert pg.locator("#fm-key [aria-hidden='true']").count() == 2
     assert p.errors == []
 
@@ -476,6 +488,81 @@ def test_at_phone_width_the_tab_never_scrolls_the_page_sideways(open_tab):
     pg = p.page
     pg.wait_for_selector("#fm-cards > li")
     assert sideways(pg) <= 1
+    assert p.errors == []
+
+
+# What the Foremen tab shows at a width: the table or the cards, the sidebar's state, and, with
+# the table, how far past its scroll box's right edge its % under cell and Hours under number end.
+FIT = """() => {
+  const vis = (e) => !!e && e.getClientRects().length > 0;
+  const box = document.querySelector('#fm-main .pva-scroll');
+  const t = document.querySelector('#fm-table');
+  const out = {table: vis(t) && vis(box), cards: vis(document.querySelector('#fm-cards > li')),
+               sidebar: document.documentElement.classList.contains('tw-nav-open')};
+  if (out.table) {
+    const right = box.getBoundingClientRect().right;
+    const past = (sel) => Math.max(...Array.from(t.querySelectorAll(sel))
+      .map((e) => Math.round(e.getBoundingClientRect().right - right)));
+    out.pct = past('tbody tr > :last-child');
+    out.hu = past('tbody .fm-hu-n');
+    out.scrolls = box.scrollWidth - box.clientWidth;
+  }
+  return out;
+}"""
+
+
+@pytest.mark.parametrize("width", [721, 800, 900, 1024, 1146, 1280])
+def test_the_table_shows_only_where_it_fits_and_the_cards_show_where_it_would_not(open_tab, width):
+    """At laptop and tablet widths the sidebar (open from 768px) takes room from the table. The
+    table shows only where % under, the column the list is sorted by, and the Hours under number
+    are in view without scrolling sideways; anywhere narrower the cards show instead."""
+    p, _fake = open_tab(viewport={"width": width, "height": 900})
+    pg = p.page
+    pg.wait_for_selector("#fm-main:not([hidden])")
+    got = pg.evaluate(FIT)
+    assert got["sidebar"] == (width >= 768), got
+    assert got["table"] != got["cards"], got
+    if got["table"]:
+        assert got["pct"] <= 0 and got["hu"] <= 0 and got["scrolls"] <= 1, got
+    if width >= 1024:
+        assert got["table"], "a laptop with the sidebar open still gets the table: %r" % got
+    assert sideways(pg) <= 1
+    assert p.errors == []
+
+
+def test_with_the_cards_every_columns_label_still_opens(open_tab):
+    """The table's headings are its labels. With the cards in its place they show as a help line
+    above the cards, the same words and keys in the same order, and open the same box by
+    keyboard focus, as the headings do."""
+    p, _fake = open_tab(viewport=PHONE)
+    pg = p.page
+    pg.wait_for_selector("#fm-cards > li")
+    assert pg.is_visible("#fm-card-help")
+    heads = pg.eval_on_selector_all("#fm-table thead [data-help]",
+                                    "els => els.map(e => [e.dataset.help, e.innerText.trim()])")
+    helps = pg.eval_on_selector_all("#fm-card-help .tip[data-help]",
+                                    "els => els.map(e => [e.dataset.help, e.innerText.trim()])")
+    assert helps == heads and len(helps) == 6
+    for key, _label in helps:
+        sel = '#fm-card-help [data-help="%s"]' % key
+        pg.keyboard.press("Shift")         # a key first: the keyboard is in use
+        pg.focus(sel)
+        pg.wait_for_selector("#pva-tip", state="visible", timeout=3000)
+        want = pg.evaluate("(k) => window.TWProjCal.headingHelp(k, null)", key)
+        assert pg.inner_text("#pva-tip .tip-from") == want["from"]
+        assert pg.inner_text("#pva-tip .tip-tells") == want["tells"]
+        assert pg.get_attribute(sel, "aria-describedby") == "pva-tip"
+        pg.keyboard.press("Escape")
+        pg.wait_for_selector("#pva-tip", state="hidden", timeout=3000)
+    assert sideways(pg) <= 1
+    assert p.errors == []
+
+
+def test_with_the_table_the_cards_help_line_is_hidden(open_tab):
+    p, _fake = open_tab()
+    pg = p.page
+    pg.wait_for_selector("#fm-table tbody .fm-row")
+    assert pg.is_hidden("#fm-card-help"), "the table's own headings carry the labels"
     assert p.errors == []
 
 

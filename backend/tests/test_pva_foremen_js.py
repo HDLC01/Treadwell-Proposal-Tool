@@ -154,6 +154,15 @@ def test_each_foreman_and_job_carries_its_hours_as_numbers_and_the_bars_fill_per
     assert bar(lee) == [50, 49.8, 0.2, 99.6] and bar(lee["rows"][0]) == [50, 49.8, 0.2, 99.6]
 
 
+def test_the_foreman_label_says_where_a_one_job_foremans_job_sits_and_where_more_jobs_go():
+    """Option A: a one-job Foreman's job sits under their name in the same row (or card); only a
+    Foreman with more jobs has a total and a row per job under it. The label says so."""
+    tells = run('out(P.headingHelp("fm_foreman", null).tells)')
+    assert "listed under it" not in tells
+    assert tells == ("A Foreman with one job shows it under their name. With more, their figures"
+                     " add up their jobs in the period and each job is listed under them.")
+
+
 def test_the_fill_stays_between_none_and_the_whole_bar_and_a_missing_budget_has_no_fill():
     odd = [
         dict(job("job:26.111", "Ana", "2026-11-03", 100, 60), actual_hours=150),   # past Budget

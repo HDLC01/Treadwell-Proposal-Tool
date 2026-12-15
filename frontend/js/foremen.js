@@ -101,13 +101,17 @@
       + '<span class="jname">' + esc(r.name) + "</span>";
   }
 
-  /** Budget, Actual hours, the Hours under bar and % under: the last four cells of a row. */
-  function figureCells(x, bold) {
-    const b = (s) => (bold ? "<b>" + esc(s) + "</b>" : esc(s));
-    return '<td class="num">' + b(x.budget) + "</td>"
-      + '<td class="num rk">' + b(x.actual) + "</td>"
+  /** Budget, Actual hours, the Hours under bar and % under: the last four cells of a row. `row`
+   *  says which figures are bold: "sum" (a Foreman's total row) all of them, "solo" (a one-job
+   *  Foreman's one row) only % under, so a one-job row never reads as a total; a job under a total
+   *  row none. The Hours under number is always bold (.fm-hu-n). */
+  function figureCells(x, row) {
+    const b = (s, on) => (on ? "<b>" + esc(s) + "</b>" : esc(s));
+    const sum = row === "sum";
+    return '<td class="num">' + b(x.budget, sum) + "</td>"
+      + '<td class="num rk">' + b(x.actual, sum) + "</td>"
       + '<td class="fm-under">' + barHtml(x, false) + "</td>"
-      + '<td class="num">' + b(x.percent) + "</td>";
+      + '<td class="num">' + b(x.percent, sum || row === "solo") + "</td>";
   }
 
   /** One Foreman's <tbody>. With one job, one row: their name with the job under it, then that
@@ -122,16 +126,16 @@
         + '<th scope="row"><span class="fm-name">' + esc(f.name) + "</span>"
         + '<span class="fm-jobline">' + jobHtml(r) + "</span></th>"
         + '<td><span class="dd">' + esc(r.deadline) + "</span></td>"
-        + figureCells(f, true) + "</tr></tbody>";
+        + figureCells(f, "solo") + "</tr></tbody>";
     }
     const head = '<tr class="fm-row fm-sum">'
       + '<th scope="rowgroup"><span class="fm-name">' + esc(f.name) + "</span>"
       + "<small>" + esc(f.jobs) + "</small></th>"
-      + "<td></td>" + figureCells(f, true) + "</tr>";
+      + "<td></td>" + figureCells(f, "sum") + "</tr>";
     const rows = f.rows.map((r) => '<tr class="fm-job-row">'
       + '<td class="fm-job">' + jobHtml(r) + "</td>"
       + '<td><span class="dd">' + esc(r.deadline) + "</span></td>"
-      + figureCells(r, false) + "</tr>").join("");
+      + figureCells(r, "job") + "</tr>").join("");
     return '<tbody class="fm-group">' + head + rows + "</tbody>";
   }
 
@@ -285,6 +289,8 @@
     $("fm-cards").innerHTML = v.foremen.map(cardHtml).join("");
     $("fm-cards").hidden = !v.foremen.length;
     $("fm-key").hidden = !v.foremen.length;
+    // The headings' labels for when the cards stand in for the table (shown by the page's CSS).
+    $("fm-card-help").hidden = !v.foremen.length;
     paintFills(table);
     paintFills($("fm-cards"));
     $("fm-empty").textContent = v.empty;

@@ -1868,7 +1868,8 @@
     fm_foreman: {
       from: "From the Treadwell Projects calendar: the Foreman named on the job's bars. A job two"
         + " Foremen shared counts wholly for the one with the most Budgeted workdays on it.",
-      tells: "Each Foreman's row adds up their jobs in the period; their jobs are listed under it." },
+      tells: "A Foreman with one job shows it under their name. With more, their figures add up"
+        + " their jobs in the period and each job is listed under them." },
     fm_deadline: {
       from: "From the Treadwell Projects calendar: the last day of the job's last bar.",
       tells: "When the job was finished. A job belongs to the period its Deadline falls in." },

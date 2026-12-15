@@ -249,7 +249,17 @@
        the whole track is the Budget, the grey fill the Actual hours, the green rest the Hours
        under, its number at the end. ── */
     .fm-hint { color:var(--ink-v); font-size:13.5px; margin:0 0 12px; max-width:880px; }
-    .pva.fm { min-width:860px; }
+    /* The table or the cards is decided by the room #fm-main has, not the screen's width: from
+       768px the sidebar is open and takes about 260px, so an 800px screen has less room than a
+       721px one with the sidebar shut. Below FM_TABLE_MIN (700px of room) the cards show (the
+       @container rule below); from there up the table fits with % under and the Hours under
+       number in view, no sideways scroll. */
+    #fm-main { container:fm / inline-size; }
+    .pva.fm { min-width:680px; }
+    /* So the table's narrowest is set by its figures and not by its words: a heading may wrap
+       ("Actual / hours"), and a long name or job name breaks rather than widen its column. */
+    .pva.fm thead th { white-space:normal; }
+    .pva.fm .fm-row th, .pva.fm td.fm-job { overflow-wrap:anywhere; }
     .pva.fm td { vertical-align:middle; }
     .pva.fm .fm-row th { text-align:left; font:600 14px system-ui; color:var(--ink);
       text-transform:none; letter-spacing:0; white-space:normal; vertical-align:middle;
@@ -264,18 +274,20 @@
     .pva.fm .fm-row td.num b { font:600 14px system-ui; color:var(--ink); }
     .pva.fm td.fm-job { padding-left:28px; }
     .pva.fm .fm-job .jname { font-weight:400; }
-    .pva.fm th.fm-under { width:36%; }
+    /* With room to spare the bar takes the most of it; near FM_TABLE_MIN the other columns come
+       first and the bar gives up space. */
+    @container fm (min-width:800px) { .pva.fm th.fm-under { width:36%; } }
     /* The figures open nothing (spec #946 decision 13): no hover wash that reads as clickable. */
     .pva.fm tbody tr.fm-job-row:hover td, .pva.fm tbody tr.fm-solo:hover td { background:transparent; }
     .pva.fm tbody tr:last-child td { border-bottom:1px solid var(--line); }
     .pva.fm tbody:last-child tr:last-child :is(td, th) { border-bottom:0; }
     /* The bar and its number. The fill's width is set by js/foremen.js through the CSSOM. */
     .fm-hu { display:flex; align-items:center; gap:12px; }
-    .fm-track { position:relative; flex:1 1 auto; min-width:120px; height:12px; border-radius:999px;
+    .fm-track { position:relative; flex:1 1 auto; min-width:72px; height:12px; border-radius:999px;
       background:var(--ok-wash); box-shadow:inset 0 0 0 1px var(--ok); overflow:hidden; }
     .fm-fill { position:absolute; left:0; top:0; bottom:0; width:0; background:var(--ink-mut);
       border-right:2px solid var(--card); }
-    .fm-hu-n { flex:none; min-width:72px; text-align:right; font:700 14px system-ui;
+    .fm-hu-n { flex:none; min-width:60px; text-align:right; font:700 14px system-ui;
       color:var(--ok-dark); font-variant-numeric:tabular-nums; white-space:nowrap; }
     .fm-hu-n small { font:500 12px system-ui; color:var(--ok-dark); }
     .pva.fm tr.fm-job-row .fm-track { height:8px; }
@@ -287,7 +299,13 @@
     .fm-sw { display:inline-block; width:22px; height:10px; border-radius:999px; }
     .fm-sw-act { background:var(--ink-mut); }
     .fm-sw-und { background:var(--ok-wash); box-shadow:inset 0 0 0 1px var(--ok); }
-    /* The phone's cards, one per Foreman (shown under 720px, below). */
+    /* With the cards in the table's place, its headings' labels as one line above them: the same
+       .tip buttons and keys, so every label still opens by mouse, keyboard and screen reader.
+       The row gap keeps each label's 26px tap box clear of the next row's. */
+    .fm-card-help { display:none; flex-wrap:wrap; align-items:baseline; gap:12px 14px;
+      margin:0 0 12px; font-size:12.5px; color:var(--ink-v); }
+    .fm-card-help .tip { color:var(--ink); }
+    /* The cards, one per Foreman (shown when the table would not fit, below). */
     .fm-cards { display:none; list-style:none; margin:0; padding:0; counter-reset:fm; }
     .fm-card { counter-increment:fm; background:var(--card); border:1px solid var(--line);
       border-radius:14px; box-shadow:var(--shadow); padding:14px 14px 12px 36px; margin:0 0 10px;
@@ -314,10 +332,12 @@
     .fm-card-jobs .fm-hu-n { font-size:13px; }
     .fm-card-sub { margin:4px 0 0; font-size:12px; color:var(--ink-v);
       font-variant-numeric:tabular-nums; }
-    @media (max-width:720px) {
+    /* FM_TABLE_MIN: .pva.fm's min-width (680px) plus the card's border and some slack. */
+    @container fm (max-width:699.98px) {
       .fm-cards { display:block; }
-      #fm-main .fm-desk .pva-scroll { display:none; }
-      #fm-main .fm-desk:has(> #fm-empty[hidden]) { display:none; }
+      .fm-card-help:not([hidden]) { display:flex; }
+      .fm-desk .pva-scroll { display:none; }
+      .fm-desk:has(> #fm-empty[hidden]) { display:none; }
     }
     .fm-empty { margin:0; padding:16px 18px; }
     .fm-out { margin-top:22px; }
@@ -898,9 +918,19 @@
         <ul id="fm-key" class="fm-key" aria-label="How to read the bars" hidden>
           <li><span class="fm-sw fm-sw-act" aria-hidden="true"></span>Actual hours</li>
           <li><span class="fm-sw fm-sw-und" aria-hidden="true"></span>Hours under</li>
-          <li>The whole bar is the job's Budget</li>
+          <li>The whole bar is the Budget</li>
         </ul>
-        <!-- On a phone the table gives way to one card per Foreman, in the same order. -->
+        <!-- With the cards in the table's place (less than 700px of room), the table's headings'
+             labels: the same .tip buttons, keys and order as its <thead>. -->
+        <p id="fm-card-help" class="fm-card-help" hidden><span>What each figure means:</span>
+          <button type="button" class="tip" data-help="fm_foreman">Foreman and job</button>
+          <button type="button" class="tip" data-help="fm_deadline">Deadline</button>
+          <button type="button" class="tip" data-help="fm_budget">Budget</button>
+          <button type="button" class="tip" data-help="fm_actual">Actual hours</button>
+          <button type="button" class="tip" data-help="fm_under">Hours under</button>
+          <button type="button" class="tip" data-help="fm_percent">% under</button></p>
+        <!-- Where the table would not fit, it gives way to one card per Foreman, in the same
+             order. -->
         <ol id="fm-cards" class="fm-cards" aria-label="Foremen, by % under" hidden></ol>
         <div class="pva-card fm-desk">
           <div class="pva-scroll">
