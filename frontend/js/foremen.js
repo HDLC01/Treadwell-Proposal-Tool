@@ -81,27 +81,96 @@
     $("fm-alert").hidden = !text;
   }
 
-  /** One Foreman's <tbody>: their row first (name, how many jobs, and the totals), their jobs
-   *  under it. The job rows open nothing (figures only, spec #946 decision 13), so they carry no
-   *  data-key: that is the mark Plan vs Actual's rows use for "click to open". */
+  // ── the table and the phone's cards (option A, Hanz 2026-12-16) ──
+  // Hours under is a bar and its number. The whole bar (.fm-track) is the Budget, its grey fill
+  // (.fm-fill) the Actual hours, the green rest the Hours under; the number at its end is the
+  // Hours under. Every figure is also text in its own cell or line, so the bar is aria-hidden.
+  // The fill's width is set through the CSSOM (paintFills): the CSP forbids style attributes.
+
+  /** A bar and its number. `fill` is the core's percent (0 to 100); 0 draws no fill. */
+  function barHtml(x, unit) {
+    return '<span class="fm-hu"><span class="fm-track" aria-hidden="true">'
+      + (x.fill > 0 ? '<i class="fm-fill" data-w="' + esc(x.fill) + '"></i>' : "")
+      + '</span><b class="fm-hu-n">' + esc(x.under)
+      + (unit ? " <small>under</small>" : "") + "</b></span>";
+  }
+
+  /** A job's number and name. */
+  function jobHtml(r) {
+    return (r.number ? '<span class="jn">' + esc(r.number) + "</span> " : "")
+      + '<span class="jname">' + esc(r.name) + "</span>";
+  }
+
+  /** Budget, Actual hours, the Hours under bar and % under: the last four cells of a row. `row`
+   *  says which figures are bold: "sum" (a Foreman's total row) all of them, "solo" (a one-job
+   *  Foreman's one row) only % under, so a one-job row never reads as a total; a job under a total
+   *  row none. The Hours under number is always bold (.fm-hu-n). */
+  function figureCells(x, row) {
+    const b = (s, on) => (on ? "<b>" + esc(s) + "</b>" : esc(s));
+    const sum = row === "sum";
+    return '<td class="num">' + b(x.budget, sum) + "</td>"
+      + '<td class="num rk">' + b(x.actual, sum) + "</td>"
+      + '<td class="fm-under">' + barHtml(x, false) + "</td>"
+      + '<td class="num">' + b(x.percent, sum || row === "solo") + "</td>";
+  }
+
+  /** One Foreman's <tbody>. With one job, one row: their name with the job under it, then that
+   *  job's figures. With more, their total row first (name, how many jobs, the totals, on a light
+   *  wash), then a row per job with a thinner bar. No row opens anything (figures only, spec #946
+   *  decision 13), so none carries a data-key: the mark Plan vs Actual's rows use for "click to
+   *  open". */
   function groupHtml(f) {
-    const head = '<tr class="fm-row">'
+    if (f.rows.length === 1) {
+      const r = f.rows[0];
+      return '<tbody class="fm-group"><tr class="fm-row fm-solo">'
+        + '<th scope="row"><span class="fm-name">' + esc(f.name) + "</span>"
+        + '<span class="fm-jobline">' + jobHtml(r) + "</span></th>"
+        + '<td><span class="dd">' + esc(r.deadline) + "</span></td>"
+        + figureCells(f, "solo") + "</tr></tbody>";
+    }
+    const head = '<tr class="fm-row fm-sum">'
       + '<th scope="rowgroup"><span class="fm-name">' + esc(f.name) + "</span>"
       + "<small>" + esc(f.jobs) + "</small></th>"
-      + "<td></td>"
-      + '<td class="num">' + esc(f.budget) + "</td>"
-      + '<td class="num rk">' + esc(f.actual) + "</td>"
-      + '<td class="num"><b>' + esc(f.under) + "</b></td>"
-      + '<td class="num"><b>' + esc(f.percent) + "</b></td></tr>";
+      + "<td></td>" + figureCells(f, "sum") + "</tr>";
     const rows = f.rows.map((r) => '<tr class="fm-job-row">'
-      + '<td class="fm-job">' + (r.number ? '<span class="jn">' + esc(r.number) + "</span> " : "")
-      + '<span class="jname">' + esc(r.name) + "</span></td>"
+      + '<td class="fm-job">' + jobHtml(r) + "</td>"
       + '<td><span class="dd">' + esc(r.deadline) + "</span></td>"
-      + '<td class="num">' + esc(r.budget) + "</td>"
-      + '<td class="num rk">' + esc(r.actual) + "</td>"
-      + '<td class="num">' + esc(r.under) + "</td>"
-      + '<td class="num">' + esc(r.percent) + "</td></tr>").join("");
+      + figureCells(r, "job") + "</tr>").join("");
     return '<tbody class="fm-group">' + head + rows + "</tbody>";
+  }
+
+  /** Budget and Actual hours as a small list under a card's bar. */
+  function figuresHtml(x) {
+    return '<dl class="fm-card-figs"><div><dt>Budget</dt><dd>' + esc(x.budget) + "</dd></div>"
+      + "<div><dt>Actual hours</dt><dd>" + esc(x.actual) + "</dd></div></dl>";
+  }
+
+  /** One Foreman as a phone card, in the table's order: name and % under, the job (or how many
+   *  jobs), the bar, Budget and Actual hours; with more than one job, each job under it with its
+   *  own thinner bar and its figures in one line. */
+  function cardHtml(f) {
+    const one = f.rows.length === 1 ? f.rows[0] : null;
+    const head = '<div class="fm-card-head"><p class="fm-name">' + esc(f.name) + "</p>"
+      + '<span class="fm-card-pct">' + esc(f.percent) + " under</span></div>";
+    const what = one
+      ? '<p class="fm-card-job">' + jobHtml(one) + '<span class="dd">Deadline '
+        + esc(one.deadline) + "</span></p>"
+      : '<p class="fm-card-job fm-card-n">' + esc(f.jobs) + "</p>";
+    const jobs = one ? "" : '<ul class="fm-card-jobs">' + f.rows.map((r) => "<li>"
+      + '<p class="fm-card-job">' + jobHtml(r) + '<span class="dd">Deadline ' + esc(r.deadline)
+      + "</span></p>" + barHtml(r, true)
+      + '<p class="fm-card-sub">Budget ' + esc(r.budget) + " · Actual hours " + esc(r.actual)
+      + " · " + esc(r.percent) + " under</p></li>").join("") + "</ul>";
+    return '<li class="fm-card">' + head + what + barHtml(f, true) + figuresHtml(f) + jobs
+      + "</li>";
+  }
+
+  /** The fills' widths, through the CSSOM: a percent from 0 to 100, else none. */
+  function paintFills(root) {
+    root.querySelectorAll(".fm-fill[data-w]").forEach((el) => {
+      const n = Number(el.dataset.w);
+      el.style.width = isFinite(n) && n >= 0 && n <= 100 ? n + "%" : "";
+    });
   }
 
   /** One estimate as a list item: its name, Job number, a Dropbox workbook's file name and its
@@ -217,6 +286,13 @@
     table.querySelectorAll("tbody").forEach((b) => b.remove());
     table.insertAdjacentHTML("beforeend", v.foremen.map(groupHtml).join(""));
     table.hidden = !v.foremen.length;
+    $("fm-cards").innerHTML = v.foremen.map(cardHtml).join("");
+    $("fm-cards").hidden = !v.foremen.length;
+    $("fm-key").hidden = !v.foremen.length;
+    // The headings' labels for when the cards stand in for the table (shown by the page's CSS).
+    $("fm-card-help").hidden = !v.foremen.length;
+    paintFills(table);
+    paintFills($("fm-cards"));
     $("fm-empty").textContent = v.empty;
     $("fm-empty").hidden = !v.empty;
     // The no-Budget count opens its jobs (#953); the other counts are counts only.
