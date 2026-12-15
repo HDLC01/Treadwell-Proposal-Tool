@@ -74,7 +74,8 @@ def _resolved_data_host() -> str:
 # Every module that talks to the store binds the factory by name at import time
 # (`from supabase_client import get_client`), so each binding has to be closed off separately —
 # patching only `supabase_client.get_client` would leave drafts.py holding the original.
-_CLIENT_HOLDERS = ("supabase_client", "drafts", "calendar_events", "leads", "profiles")
+_CLIENT_HOLDERS = ("supabase_client", "drafts", "calendar_events", "leads", "profiles",
+                   "notification_store")
 
 
 @pytest.fixture(autouse=True)
@@ -232,10 +233,12 @@ def assert_callable_accepts(fn, args=(), kwargs=None):
 # A tiny stand-in for the supabase-py client so the profiles/admin logic can be
 # unit-tested without a network round-trip (local can't reach Supabase anyway).
 # Supports the exact chains profiles.py uses: table().select()/insert()/update()/
-# delete() with .eq()/.in_()/.order()/.limit()/.or_()/.execute(), and upsert(rows,
-# on_conflict="a,b") as PostgREST's merge-duplicates does it (pva_snapshots.py). Records every
-# .or_() filter string in `.captures` so the injection-sanitization test can
-# assert what actually reached PostgREST.
+# delete() with .eq()/.in_()/.lt()/.gt()/.order()/.limit()/.or_()/.execute(), and upsert(rows,
+# on_conflict="a,b") as PostgREST's merge-duplicates does it (pva_snapshots.py). An insert takes one
+# row or a list of them; a table named in FakeClient(identity=...) numbers each inserted row's `id`
+# 1, 2, 3... as a Postgres identity column does (the notification store, #969, reads its row ids
+# back from the insert). Records every .or_() filter string in `.captures` so the
+# injection-sanitization test can assert what actually reached PostgREST.
 class FakeResult:
     def __init__(self, data=None, count=None):
         self.data = data
@@ -248,6 +251,7 @@ class FakeTable:
         self._op = self._payload = None
         self._filters = []
         self._negate_next = False
+        self.identity = False          # FakeClient sets it for the tables it numbers
 
     def select(self, *a, **k):
         self._op = "select"; return self
@@ -271,6 +275,12 @@ class FakeTable:
 
     def in_(self, k, vals):
         self._filters.append((k, list(vals))); return self
+
+    def lt(self, k, v):
+        self._filters.append((k, "__lt__", v)); return self
+
+    def gt(self, k, v):
+        self._filters.append((k, "__gt__", v)); return self
 
     @property
     def not_(self):
@@ -297,6 +307,10 @@ class FakeTable:
             if len(f) == 3 and f[1] == "__isnull__":
                 k, _, neg = f
                 sel = [r for r in sel if (r.get(k) is not None) == bool(neg)]
+            elif len(f) == 3 and f[1] in ("__lt__", "__gt__"):
+                k, op, v = f
+                sel = [r for r in sel if r.get(k) is not None
+                       and (r.get(k) < v if op == "__lt__" else r.get(k) > v)]
             else:
                 k, v = f
                 if isinstance(v, list):
@@ -308,8 +322,15 @@ class FakeTable:
     def execute(self):
         rows = self.store.setdefault(self.name, [])
         if self._op == "insert":
-            self.store[self.name].append(dict(self._payload))
-            return FakeResult(data=[self._payload])
+            batch = self._payload if isinstance(self._payload, list) else [self._payload]
+            made = []
+            for row in batch:
+                row = dict(row)
+                if self.identity:
+                    row["id"] = max([r.get("id") or 0 for r in rows] + [0]) + 1
+                rows.append(row)
+                made.append(dict(row))
+            return FakeResult(data=made)
         if self._op == "upsert":
             # A row whose conflict columns match an existing one updates it in place (the columns
             # sent replace theirs); any other row is inserted.
@@ -335,12 +356,15 @@ class FakeTable:
 
 
 class FakeClient:
-    def __init__(self, store=None):
+    def __init__(self, store=None, identity=()):
         self.store = store if store is not None else {}
         self.captures = []
+        self.identity = set(identity)
 
     def table(self, name):
-        return FakeTable(self.store, name, self.captures)
+        t = FakeTable(self.store, name, self.captures)
+        t.identity = name in self.identity
+        return t
 
 
 @pytest.fixture
