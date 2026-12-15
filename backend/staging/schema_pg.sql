@@ -470,6 +470,116 @@ create table if not exists public.pva_snapshots (
 -- fails.
 grant select, insert, update, delete on public.pva_snapshots to service_role;
 
+-- THE BELL (#969, spec #967). Mirrors supabase_schema.sql; see backend/notification_store.py.
+-- One row per thing that happened, recorded once. The source key is unique, so a replay or a
+-- retry never makes a second event.
+create table if not exists public.notification_events (
+  id           bigint generated always as identity primary key,
+  -- What happened ("portal_message", "deadline_overdue", ...) and its default level.
+  type         text not null,
+  level        text not null check (level in ('urgent','normal','info')),
+  -- What the card is about: "project" (the Project key), "basisboard", "lead", "item", ...
+  subject_kind text not null,
+  subject_key  text not null,
+  project_key  text,
+  proposal_id  text,
+  -- Who caused it.
+  actor_kind   text not null default 'system' check (actor_kind in ('customer','staff','system')),
+  actor_email  text,
+  -- When it really happened, and when the tool found out.
+  occurred_at  timestamptz not null,
+  detected_at  timestamptz not null default now(),
+  source       text not null,
+  source_key   text not null unique,
+  -- The card's plain text: title, body, icon, link.
+  data         jsonb not null default '{}'::jsonb,
+  is_test      boolean not null default false
+);
+create index if not exists notification_events_subject_idx
+  on public.notification_events (subject_kind, subject_key);
+
+-- One row per (event, person). The id only ever grows: "seen" is up to a row id, never a time.
+create table if not exists public.notifications (
+  id           bigint generated always as identity primary key,
+  event_id     bigint not null references public.notification_events (id) on delete cascade,
+  person_email text not null,
+  level        text not null check (level in ('urgent','normal','info')),
+  -- The event's subject, kept here so a card's rows are read and marked in one statement.
+  subject_kind text not null,
+  subject_key  text not null,
+  read_at      timestamptz,
+  read_by      text check (read_by in ('person','system')),
+  email_due_at timestamptz,
+  emailed_at   timestamptz,
+  created_at   timestamptz not null default now(),
+  unique (event_id, person_email)
+);
+create index if not exists notifications_person_subject_idx
+  on public.notifications (person_email, subject_kind, subject_key);
+create index if not exists notifications_unread_urgent_idx
+  on public.notifications (person_email) where level = 'urgent' and read_at is null;
+
+-- One card per (person, subject), updated whenever one of its rows is written or read.
+create table if not exists public.notification_cards (
+  person_email    text not null,
+  subject_kind    text not null,
+  subject_key     text not null,
+  newest_event_id bigint references public.notification_events (id) on delete set null,
+  -- The newest row on the card, and the newest Urgent or Normal one (what the badge counts).
+  newest_row_id   bigint not null default 0,
+  counted_row_id  bigint not null default 0,
+  unread_count    integer not null default 0,
+  -- The highest unread level; null when nothing on the card is unread.
+  level           text check (level in ('urgent','normal','info')),
+  last_changed_at timestamptz not null default now(),
+  seen_up_to      bigint not null default 0,
+  read_at         timestamptz,
+  dismissed_at    timestamptz,
+  -- Set while the card holds an unread Urgent event.
+  pinned          boolean not null default false,
+  primary key (person_email, subject_kind, subject_key)
+);
+create index if not exists notification_cards_order_idx
+  on public.notification_cards (person_email, pinned desc, unread_count desc, last_changed_at desc);
+
+-- Each source's cursor and health: the first-run baseline, the last good read, the first failure.
+create table if not exists public.notification_sources (
+  source           text primary key,
+  read_cursor      text,
+  baseline_at      timestamptz,
+  last_good_at     timestamptz,
+  first_failure_at timestamptz,
+  updated_at       timestamptz not null default now()
+);
+
+-- The role lists: Billing, Company owner, Estimating head, BD and system alerts.
+create table if not exists public.notification_roles (
+  role       text not null check (role in ('billing','company_owner','estimating_head','bd',
+                                           'system_alerts')),
+  email      text not null,
+  created_at timestamptz not null default now(),
+  primary key (role, email)
+);
+
+-- The Foreman directory: the name as written on the calendar bar, other spellings, and whether
+-- the Foreman has a sign-in (an email-only Foreman is emailed and gets no bell row).
+create table if not exists public.notification_foremen (
+  name            text primary key,
+  email           text,
+  other_spellings text[] not null default '{}',
+  has_sign_in     boolean not null default false,
+  updated_at      timestamptz not null default now()
+);
+-- Beside the tables, per the measured lesson this file already records: the blanket grant above
+-- only covers tables that existed when it ran, so a table added later reads fine and every write
+-- fails.
+grant select, insert, update, delete on public.notification_events to service_role;
+grant select, insert, update, delete on public.notifications to service_role;
+grant select, insert, update, delete on public.notification_cards to service_role;
+grant select, insert, update, delete on public.notification_sources to service_role;
+grant select, insert, update, delete on public.notification_roles to service_role;
+grant select, insert, update, delete on public.notification_foremen to service_role;
+
 -- >>> BD CRM: schema bd. GENERATED by backend/bd/ops/staging_schema.py; do not edit by hand. >>>
 -- The BD CRM's private schema (#802, #805), made from backend/bd/migrations/:
 -- tests/test_bd_staging_schema.py fails when this part and those files differ. Regenerate it
@@ -4492,6 +4602,163 @@ alter table call_recordings
   add constraint call_recordings_heard_check check ((transcribed_at is null) = (heard_outcome is null));
 $bd_sql$;
     insert into bd.schema_migrations (name) values ('021_recording_transcript.sql');
+    execute $bd_sql$
+-- THE PRIVILEGE MODEL OF SCHEMA bd (#802, #805). Not a numbered migration: it is re-applied in
+-- full after every run, by backend/bd/migrate.py (inside each migration's transaction and once
+-- more at the end) and by the generated BD part of backend/staging/schema_pg.sql. So it is safe to
+-- run any number of times, and it covers every object a LATER migration adds without being edited:
+-- each step below walks the catalog of schema bd instead of naming objects.
+--
+-- Every grant or revoke that names a role other than public sits in a block that first checks the
+-- role exists: staging has no anon or authenticated roles, and a plain revoke would fail every
+-- staging deploy. bd_app itself is made by hand on prod and by the staging schema file on staging;
+-- when it is missing, its part is skipped and the runner says so.
+--
+-- What this leaves:
+--   public                          nothing on schema bd or anything in it
+--   anon, authenticated, service_role   nothing on schema bd or anything in it (where they exist)
+--   bd_app                          USAGE on the schema; select/insert/update/delete on the tables;
+--                                   select only on the ledger and on the views; USAGE, SELECT and
+--                                   UPDATE on every sequence (UPDATE so the copy tool can set them
+--                                   past the highest id); execute on the functions. Nothing else,
+--                                   and its search_path is bd, pg_catalog on the login itself.
+--   every table                     row level security on, with one policy, bd_app_all, for bd_app
+--   every view                      security_invoker on
+--   every function                  search_path pinned to bd, pg_catalog
+
+-- ── 1. public: nothing ──────────────────────────────────────────────────────────────────────────
+revoke all on schema bd from public;
+revoke all on all tables in schema bd from public;
+revoke all on all sequences in schema bd from public;
+revoke all on all functions in schema bd from public;
+
+-- ── 2. Supabase's API roles: nothing, where they exist ──────────────────────────────────────────
+do $bd_grants$
+declare
+  r text;
+begin
+  foreach r in array array['anon', 'authenticated', 'service_role'] loop
+    if exists (select 1 from pg_catalog.pg_roles where rolname = r) then
+      execute pg_catalog.format('revoke all on schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all tables in schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all sequences in schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all functions in schema bd from %I', r);
+    end if;
+  end loop;
+end
+$bd_grants$;
+
+-- ── 3. functions: search_path pinned; views: security_invoker on ───────────────────────────────
+do $bd_grants$
+declare
+  f regprocedure;
+  v regclass;
+begin
+  for f in
+    select p.oid::regprocedure from pg_catalog.pg_proc p
+     where p.pronamespace = 'bd'::regnamespace
+       and not coalesce('search_path=bd, pg_catalog' = any (p.proconfig), false)
+  loop
+    execute pg_catalog.format('alter function %s set search_path = bd, pg_catalog', f);
+  end loop;
+  for v in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind = 'v'
+       and not coalesce('security_invoker=on' = any (c.reloptions), false)
+  loop
+    execute pg_catalog.format('alter view %s set (security_invoker = on)', v);
+  end loop;
+end
+$bd_grants$;
+
+-- ── 4. row level security on every table, one policy for bd_app ────────────────────────────────
+do $bd_grants$
+declare
+  t regclass;
+  has_app boolean := exists (select 1 from pg_catalog.pg_roles where rolname = 'bd_app');
+begin
+  for t in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind in ('r', 'p')
+  loop
+    if not (select c.relrowsecurity from pg_catalog.pg_class c where c.oid = t) then
+      execute pg_catalog.format('alter table %s enable row level security', t);
+    end if;
+    if has_app and not exists (select 1 from pg_catalog.pg_policy
+                                where polrelid = t and polname = 'bd_app_all') then
+      execute pg_catalog.format(
+        'create policy bd_app_all on %s as permissive for all to bd_app using (true) with check (true)', t);
+    end if;
+  end loop;
+end
+$bd_grants$;
+
+-- ── 5. bd_app: the BD CRM's own login ───────────────────────────────────────────────────────────
+do $bd_grants$
+declare
+  t regclass;
+begin
+  if not exists (select 1 from pg_catalog.pg_roles where rolname = 'bd_app') then
+    return;
+  end if;
+  grant usage on schema bd to bd_app;
+  for t in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind in ('r', 'p', 'v')
+  loop
+    if t = 'bd.schema_migrations'::regclass
+       or (select c.relkind from pg_catalog.pg_class c where c.oid = t) = 'v' then
+      -- The ledger is written only by the admin login, and a view is read-only.
+      execute pg_catalog.format('revoke all on %s from bd_app', t);
+      execute pg_catalog.format('grant select on %s to bd_app', t);
+    else
+      execute pg_catalog.format('revoke truncate, references, trigger on %s from bd_app', t);
+      execute pg_catalog.format('grant select, insert, update, delete on %s to bd_app', t);
+    end if;
+  end loop;
+  grant usage, select, update on all sequences in schema bd to bd_app;
+  grant execute on all functions in schema bd to bd_app;
+  -- Only when it is not already so: the setting is cluster-wide, and rewriting it on every run
+  -- would make runs against two databases of one server collide.
+  if not exists (select 1 from pg_catalog.pg_db_role_setting
+                  where setrole = 'bd_app'::regrole and setdatabase = 0
+                    and 'search_path=bd, pg_catalog' = any (setconfig)) then
+    alter role bd_app set search_path = bd, pg_catalog;
+  end if;
+end
+$bd_grants$;
+$bd_sql$;
+  end if;
+end
+$bd_migration$;
+
+-- 022_task_done_by.sql
+do $bd_migration$
+begin
+  if not exists (select 1 from bd.schema_migrations where name = '022_task_done_by.sql') then
+    execute $bd_sql$
+-- Applied only by backend/bd/migrate.py or by the generated BD part of
+-- backend/staging/schema_pg.sql, each inside ONE transaction, so the SET LOCAL below puts every
+-- object this file touches in schema bd.
+set local search_path = bd, pg_catalog;
+
+-- 022: who pressed Done (#1011, spec #1009; GLOSSARY.md "Done"). Only Done takes a row off This Week
+-- now (logging a call, meeting, email or text leaves it open), so every Done is a person's: the task
+-- routes set done_by with done_at on every task of the row (POST /api/bd/tasks/{id}/done), and Undo
+-- (reopen) clears both. This Week and the contact page read "Done by <name>".
+--
+--   * done_by: the BD login who pressed Done, or null. A row closed by a logged call before this ships
+--     keeps null: nobody can say who finished it, so the CRM does not guess, and it reads "Done" with
+--     its date only. When that login is deleted the Done stays and its name goes (on delete set null).
+--
+-- ADDITIVE ONLY, so it applies to a database holding live rows and keeps every one: one new nullable
+-- column on tasks (001), nothing else is written or changed. grants.sql walks the catalog, so bd_app's
+-- grants on the table cover the new column with no change to that file.
+-- tests/test_bd_migrate_022_task_done_by.py.
+alter table tasks
+  add column done_by bigint references users (id) on delete set null;
+$bd_sql$;
+    insert into bd.schema_migrations (name) values ('022_task_done_by.sql');
     execute $bd_sql$
 -- THE PRIVILEGE MODEL OF SCHEMA bd (#802, #805). Not a numbered migration: it is re-applied in
 -- full after every run, by backend/bd/migrate.py (inside each migration's transaction and once

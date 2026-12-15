@@ -488,7 +488,8 @@ def test_taken_off_shows_undo_only_to_who_may_put_it_back(page_as, expect, who, 
 
 
 # The one-click Done (Hanz, 2026-12-14): on the contact page too, while the company's row is open on this
-# week's list. The same route as This Week's row (POST /tasks/{id}/done), with Undo through /reopen.
+# week's list. The same route as This Week's row (POST /tasks/{id}/done), with Undo through /reopen. A
+# maintenance row has it too (#1011: only Done closes a row), and the done line names who pressed Done.
 HEAD_DONE = '.cd-head [data-act="done"]'
 
 
@@ -497,7 +498,7 @@ def test_done_on_the_contact_page_marks_the_row_done_with_undo(page_as, expect, 
     _, pg = page_as(contact_path(DANA, "&from=week"), AVERY, viewport)
     btn = pg.locator(HEAD_DONE)
     expect(btn).to_be_visible()
-    expect(btn).to_have_attribute("aria-label", "Done, nothing to log for Prairie Ridge Builders LLC")
+    expect(btn).to_have_attribute("aria-label", "Done for Prairie Ridge Builders LLC")
     expect(btn).to_have_attribute("title", "Mark this row done for this week. Nothing is logged.")
     expect(btn).to_contain_text("Done")
     b = btn.bounding_box()
@@ -506,7 +507,7 @@ def test_done_on_the_contact_page_marks_the_row_done_with_undo(page_as, expect, 
     btn.click()
     expect(toasts(pg)).to_contain_text("Done. Nothing logged.")
     done = pg.locator(".cd-done")
-    expect(done).to_contain_text("Done this week. Nothing logged.")
+    expect(done.locator(".cd-off-text")).to_have_text("Done by Avery Quill · Wed, Nov 4")
     expect(pg.locator(".cd-head")).to_contain_text("Done this week")
     expect(pg.locator(".cd-head")).not_to_contain_text("On this week's list")
     expect(pg.locator(HEAD_DONE)).to_have_count(0)
@@ -521,16 +522,16 @@ def test_done_on_the_contact_page_marks_the_row_done_with_undo(page_as, expect, 
     assert contact(pg, DANA)["open_task"]["status"] == "open"
 
 
-@pytest.mark.parametrize("who,cid", [(AVERY, MARISA), (AVERY, PRIYA), (AVERY, HAL), (DEVON, DANA), (CASEY, DANA),
+@pytest.mark.parametrize("who,cid", [(AVERY, MARISA), (AVERY, PRIYA), (DEVON, DANA), (CASEY, DANA),
                                      (BLAIR, DANA), (AVERY, RORY)],
-                         ids=["no-task", "already-done", "pinned-maintenance", "manager", "assistant",
+                         ids=["no-task", "already-done", "manager", "assistant",
                               "on-averys-list", "on-blairs-list"])
 def test_the_contact_page_has_no_done_without_an_open_row_it_may_close(page_as, who, cid):
-    """No Done for a contact with no row this week (Marisa), a row already done (Priya), a pinned
-    maintenance follow-up (Hal: logging a call, meeting, email or text clears it), or a viewer who may
-    not act on the row (the manager, the assistant, and another salesperson: Dana's row is on Avery's
-    list, Rory's on Blair's, and the done route answers 403 to anyone but its owner or an admin). The
-    Log menu's "Not this week" follows the same rule."""
+    """No Done for a contact with no row this week (Marisa), a row already done (Priya), or a viewer
+    who may not act on the row (the manager, the assistant, and another salesperson: Dana's row is on
+    Avery's list, Rory's on Blair's, and the done route answers 403 to anyone but its owner or an
+    admin). A maintenance row has Done (#1011: test_a_maintenance_contact_has_done_and_not_this_week).
+    The Log menu's "Not this week" follows the same rule."""
     _, pg = page_as(contact_path(cid), who)
     pg.wait_for_timeout(200)
     assert pg.locator('[data-act="done"]').count() == 0
@@ -546,8 +547,39 @@ def test_an_admin_gets_done_on_someone_elses_row(page_as, expect):
     btn = pg.locator(HEAD_DONE)
     expect(btn).to_be_visible()
     btn.click()
-    expect(pg.locator(".cd-done")).to_contain_text("Done this week. Nothing logged.")
+    expect(pg.locator(".cd-done .cd-off-text")).to_have_text("Done by Emery Stoll · Wed, Nov 4")
     assert contact(pg, DANA)["open_task"]["status"] == "done"
+    assert contact(pg, DANA)["open_task"]["done_by_name"] == "Emery Stoll"
+
+
+def test_a_row_done_on_this_week_reads_done_by_there_and_here_with_undo_here(page_as, expect):
+    """#1011: Done pressed on This Week. The week's done line and the contact page's both read "Done by
+    Avery Quill · Wed, Nov 4", and the contact page offers Undo for it (not only for a Done pressed on
+    the page), which puts the row back on the week."""
+    p, wk = page_as("/bd/", AVERY, wait="#summary .wk-progress-in")
+    wk.locator('#wk-rest [data-task="302"] .wk-co-head [data-act="done"]').click()
+    expect(wk.locator('#wk-done [data-task="302"] .wk-outcome')).to_have_text("Done by Avery Quill · Wed, Nov 4")
+    pg = p.open(contact_path(DANA))
+    pg.locator("#cd-title").wait_for(timeout=15000)
+    done = pg.locator(".cd-done")
+    expect(done.locator(".cd-off-text")).to_have_text("Done by Avery Quill · Wed, Nov 4")
+    expect(pg.locator(".cd-head")).to_contain_text("Done this week")
+    done.locator('[data-act="done-undo"]').click()
+    expect(pg.locator(".cd-head")).to_contain_text("On this week's list")
+    expect(pg.locator(".cd-done")).to_have_count(0)
+    expect(pg.locator(HEAD_DONE)).to_be_visible()
+    assert contact(pg, DANA)["open_task"]["status"] == "open"
+    assert contact(pg, DANA)["open_task"]["done_by_name"] is None
+
+
+def test_a_row_closed_before_anyone_was_recorded_reads_done_and_its_day(page_as, expect):
+    """Priya's row in the seed was closed before #1011 recorded who pressed Done: "Done · Tue, Nov 3",
+    with Undo for Avery, whose list it is on."""
+    _, pg = page_as(contact_path(PRIYA), AVERY)
+    done = pg.locator(".cd-done")
+    expect(done.locator(".cd-off-text")).to_have_text("Done · Tue, Nov 3")
+    expect(done.locator('[data-act="done-undo"]')).to_have_count(1)
+    assert contact(pg, PRIYA)["open_task"]["done_by_name"] is None
 
 
 def test_an_email_out_can_be_logged_and_is_not_a_live_talk(page_as, expect):
@@ -1114,16 +1146,35 @@ def test_a_maintenance_contact_shows_due_now_then_the_next_due_date(page_as, exp
     assert cad_card(pg2).locator(".pill").count() == 0
 
 
-def test_a_pinned_maintenance_contact_has_one_maintenance_pill_and_no_take_off(env, page_as, expect):
+def test_a_pinned_maintenance_contact_has_one_maintenance_pill(env, page_as, expect):
     """Hal is pinned on Avery's week: the header says "Maintenance · due" once (the neutral Maintenance
-    pill gives way, a Key account pill stays), and the Log menu cannot take him off this week. He is
-    made a confirmed key account here, so his status pill is Key account."""
+    pill gives way, a Key account pill stays). He is made a confirmed key account here, so his status
+    pill is Key account."""
     run_sql(env[1], "update contacts set importance = 3, confirmed = true where id = %s", (HAL,))
     _, pg = page_as(contact_path(HAL), AVERY)
     pills = [re.sub(r"\s+", " ", t).strip() for t in pg.locator(".cd-head .pill").all_inner_texts()]
     assert pills.count("Maintenance · due") == 1 and "Maintenance" not in pills and "Key account" in pills, pills
-    pg.locator('.cd-head [data-act="log-menu"]').click()
-    assert "snooze" not in menu_acts(pg)
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_a_maintenance_contact_has_done_and_not_this_week(page_as, expect, viewport):
+    """#1011: only Done closes a row, so Hal's maintenance row has the header's Done and the Log menu's
+    Not this week like any row. Done takes it off ("Done by Avery Quill"), and Undo puts it back."""
+    _, pg = page_as(contact_path(HAL), AVERY, viewport)
+    btn = pg.locator(HEAD_DONE)
+    expect(btn).to_be_visible()
+    expect(btn).to_have_attribute("aria-label", "Done for Kaw Valley Cold Storage")
+    if viewport is DESKTOP:
+        pg.locator('.cd-head [data-act="log-menu"]').click()
+        assert "snooze" in menu_acts(pg)
+        pg.keyboard.press("Escape")
+    btn.click()
+    done = pg.locator(".cd-done")
+    expect(done.locator(".cd-off-text")).to_have_text("Done by Avery Quill · Wed, Nov 4")
+    assert contact(pg, HAL)["open_task"]["status"] == "done"
+    done.locator('[data-act="done-undo"]').click()
+    expect(pg.locator(HEAD_DONE)).to_be_visible()
+    assert contact(pg, HAL)["open_task"]["status"] == "open"
 
 
 def test_the_override_sheet_shows_the_server_words_for_a_bad_date(page_as, expect):

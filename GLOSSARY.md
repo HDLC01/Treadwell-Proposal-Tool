@@ -10,6 +10,14 @@ How Treadwell turns an inbound opportunity into a priced, customer-approved prop
 Everything Treadwell is pricing under one name and one address. A Project has at least one Scope.
 _Avoid_: Draft, group, bid (as the unit)
 
+**Project key**:
+What says which Project a Proposal belongs to: its scope group when it is a live member of one (an archived scope, or a Test scope in a real Project, is not: the board draws it as its own Proposal), else the parent Proposal it was made from (Create Multiple Proposals), else the Proposal itself. Everything on one Project has the same key, so news about one Project can be kept together in one place (the bell's Notification card, #967).
+_Avoid_: Group id, home (on its own), thread
+
+**Project's estimator**:
+The person a Project is with: its assigned estimator, else whoever created it, else whoever published its Proposal. An unsent Project is read from its own saved data; a sent one from the portal's row, where an assignment made from the board lands. The board shows this name on every card.
+_Avoid_: Owner (the Customer is the owner on a Direct job), assignee (that is only the first of the three)
+
 **Scope**:
 One separately priced, separately approvable piece of a Project, with its own Estimate and its own Proposal. An ordinary bid is a Project with a single Scope.
 _Avoid_: Sibling, draft, room (a Scope may cover several rooms), option
@@ -58,6 +66,28 @@ The pipeline for Projects where the Customer is the owner.
 
 **GC**:
 The pipeline for Projects where the Customer is a general contractor.
+
+### The bell
+
+**Bell**:
+The notifications button at the top of every signed-in page, BD pages included, and the panel it opens. Each person has their own: what one person reads, sees or dismisses never changes anybody else's (#969).
+_Avoid_: Inbox (the Lead inbox is a page), feed (that is the route behind it)
+
+**Notification card**:
+One line in a person's Bell for one subject: a Project (all its news, keyed on its Project key), a Basisboard opportunity, a Lead, and so on. It shows the newest thing that happened, "and N more", and when it really happened, in Central. Something new on it marks it unread and brings it back to the top, even after a Dismiss.
+_Avoid_: Notification (on its own: that is one event for one person), row, item
+
+**Urgent**, **Normal**, **Info**:
+A notification's level. Urgent and Normal count in the Bell's badge; Info is listed and never counted. A card takes the highest level among its unread events.
+_Avoid_: Severity, priority, high/medium/low
+
+**Seen**:
+The Bell's badge has been cleared up to the newest thing the open panel showed. Seen is not read: the card stays unread until it is opened or marked read. Anything found after the panel was drawn is still new, however long ago it happened.
+_Avoid_: Viewed (that is a Customer opening a Proposal)
+
+**Dismiss**:
+Taking one Notification card off your own Bell (it counts as read) until something new happens on it.
+_Avoid_: Delete, archive (that is a Project)
 
 ### Access and privacy
 
@@ -401,12 +431,20 @@ The one Claude call in the tool that may use tools: it can search the web and re
 _Avoid_: web agent, browsing mode, AI search (it is one call, not an agent that keeps going)
 
 **Find email**:
-The button in a BD contact's header, straight after Draft email, that asks Claude to look on the public web for that one person. Its words name what is missing: "Find email", "Find phone" or "Find email and phone". It shows to the people who can edit a contact (salesperson, assistant, BD admin, on anyone's contact), also on Maintenance contacts, and never on an archived contact, on a contact that has both, or to a BD manager, who sees the results read-only. A search runs in the background (about a minute) through the web-only Claude call, one at a time per contact; meanwhile the button reads "Searching…" and one line under the header says so, then how it ended. What it brings back shows as found details in a box in Details, under Email, with "Check this is the right person before you use it." across the top, the day it was "Searched on" (marked "older than 90 days" after that) and Search again. A failed search changes nothing and is not tried again until someone presses Search again. Nothing is written on the contact by the search itself. It has its own on/off switch, on in staging only for now.
+The button in a BD contact's header, straight after Draft email, that asks Claude to look on the public web for that one person. Its words name what is missing: "Find email", "Find phone" or "Find email and phone". It shows to the people who can edit a contact (salesperson, assistant, BD admin, on anyone's contact), also on Maintenance contacts, and never on an archived contact, on a contact that has both, or to a BD manager, who sees the results read-only. A search runs in the background (about a minute) through the web-only Claude call, one at a time per contact; meanwhile the button reads "Searching…" and one line under the header says so, then how it ended. What it brings back shows as found details in a box in Details, under Email, with "Check this is the right person before you use it." across the top, the day it was "Searched on" (marked "older than 90 days" after that) and Search again. A failed search changes nothing and is not tried again until someone presses Search again. Nothing is written on the contact by the search itself. Each person may start 5 searches a minute and 50 a day (the day in Central time); over either, the press starts nothing, the button stays as it was, and the line under the header says "That's a lot of searches in a minute. Wait a minute and try again." or "You've used today's searches. Try again tomorrow." Pressing again on a search that is already running is not a new search and never counts. It has its own on/off switch, on in staging only for now.
 _Avoid_: email finder, enrich, lookup, AI search
 
 **Found detail**:
-One thing a Find email search brought back for a contact: an email, a phone number, or a link to a page about the person (a LinkedIn profile, a team page, a news story). Each shows the page it came from and is marked "Found on a page" (it is written on that page) or "A guess" (worked out, such as an email built from the company's address pattern; a guessed email reads "A guess, not found"). The server checks each one before keeping it: a real email shape, a phone the CRM can read, ordinary web links only, and "found" with no page counts as a guess. LinkedIn links stay in the box and are never saved onto the contact. The page calls the box "suggestions", but the code and this glossary say found detail, because a Suggestion is the Call summary's next step.
+One thing a Find email search brought back for a contact: an email, a phone number, or a link to a page about the person (a LinkedIn profile, a team page, a news story). Each shows the page it came from and is marked "Found on a page" (it is written on that page) or "A guess" (worked out, such as an email built from the company's address pattern; a guessed email reads "A guess, not found"). The server checks each one before keeping it: a real email shape, a phone the CRM can read, ordinary web links only, and "found" with no page counts as a guess. LinkedIn links stay in the box and are never saved onto the contact. Only a person's "Use this email" or "Use this phone" puts a found email or phone onto the contact: it fills Details (an email turns Draft email on), marks the found detail "Used", runs the possible-duplicate check Details runs, and adds "Email found on the web" or "Phone found on the web" to the contact's history with who used it and the page it came from. If Details already holds another value by then, Use asks before replacing it. The page calls the box "suggestions", but the code and this glossary say found detail, because a Suggestion is the Call summary's next step.
 _Avoid_: suggestion, result, lead, enrichment
+
+**Company email pattern**:
+How the people at one BD account write their email addresses: a domain and an address shape, such as first.last@acmebuilders.com or flast@acmebuilders.com. BD accounts have no website or domain field, so the CRM reads it from the emails of a contact's co-workers (the other contacts at the same BD account, archived ones too), leaving out free mail addresses such as Gmail or Yahoo. Find email tells Claude each pattern, the most common first (never the co-workers' own addresses), and Claude builds one likely email from each, so co-workers who disagree give one guess per pattern. When no co-worker has a company email, Claude may take the pattern from the company's own website, and the guess names that page; a guess with neither a co-worker pattern nor a page behind it is made up, and the server drops it. Every email built this way is a found detail marked "A guess, not found". Contacts at another BD account never count, even one with a look-alike name.
+_Avoid_: email format, domain guess, template
+
+**Not them**:
+The button on one found detail that says it belongs to a different person. It hides that found detail for good on that contact: the next search tells Claude every value marked Not them, and the server drops any that come back anyway. It changes nothing on the contact. It is not "Not the right person", which says the contact themself is the wrong person at the company.
+_Avoid_: Not the right person, wrong person, reject, dismiss
 
 **Gmail connection**:
 A person's link from the tool to their own Gmail, used only to save drafts there, never to send or read email. There is one per person, found by the email they sign in with, and the BD CRM and the Follow-up tab of a sent Proposal on Direct Projects and GC Projects share it: connect in either place and both show it, disconnect in either and both lose it. Its button reads "✓ Gmail Connected" (green), "Connect Gmail", or "Reconnect Gmail" when Google ended it. On a Project's drawer that button sits beside the close X, and while connected "Disconnect Gmail" sits between the two. Anyone signed in to the tool may connect their own from a board; that gives them no BD role, so drafting inside the BD CRM still needs a BD salesperson or admin.

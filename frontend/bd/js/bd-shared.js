@@ -324,6 +324,8 @@
     restored: "restored this contact", added_from_quote: "added this contact from a quote",
     // A follow-up email saved in the person's Gmail drafts: never a live talk, never sent by the CRM.
     email_drafted: "drafted a follow-up email in Gmail",
+    // A Find email found detail someone used (#999).
+    email_found: "used an email found on the web", phone_found: "used a phone found on the web",
   };
 
   // ── the redesign's helpers (docs: the apply plan, section 1.6) ───────────────────────────
@@ -523,6 +525,13 @@
     var t = ymd(today), p = ymd(iso);
     if (t && p && t.y !== p.y) o.year = "numeric";
     return d.toLocaleDateString("en-US", o);
+  }
+
+  /** A done row's line (#1011): "Done by Avery Quill · Wed, Nov 4", or "Done · Wed, Nov 4" when nobody is
+   *  recorded (a row a logged call closed before only Done closed a row, or a login since deleted). */
+  function doneWords(name, at, today) {
+    var day = at ? fmtDay(at, today) : "";
+    return (name ? "Done by " + name : "Done") + (day ? " \u00b7 " + day : "");
   }
 
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -2055,6 +2064,7 @@
     messageWord: messageWord,
     whoSentHTML: whoSentHTML,
     fmtDay: fmtDay,
+    doneWords: doneWords,
     fmtMonthDay: fmtMonthDay,
     fmtRel: fmtRel,
     chipDate: chipDate,

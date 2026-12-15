@@ -81,13 +81,16 @@ import info_sheet_writer
 import invoice_writer
 import leads
 import leads_worker
+import bell
 import library
 import item_categories
 import markup
 import nav_access
+import notification_store
 import notifications
 import pdf_writer
 import pipelines
+import project_facts
 import special_permissions
 import v2_pipeline
 import price_rules
@@ -2884,14 +2887,9 @@ def _scope_groups(summaries: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, A
     THE DRAFTS DECIDE WHO IS IN A GROUP, as they do for the portal's combined email: a scope taken
     out of its group keeps a stale scope_group on its portal row, and is an ordinary proposal again.
     Who counts is drafts.live_scope_members, the ONE rule the label checks and the portal use too:
-    not archived, and never a Test scope in a real project (or the reverse)."""
-    out: Dict[str, List[Dict[str, Any]]] = {}
-    for s in summaries:
-        gid = s.get("scope_group_id")
-        if gid:
-            out.setdefault(gid, []).append(s)
-    live = {gid: drafts.live_scope_members(members) for gid, members in out.items()}
-    return {gid: members for gid, members in live.items() if members}
+    not archived, and never a Test scope in a real project (or the reverse). The rule lives in
+    project_facts.scope_groups so the bell's Project key (#967) groups exactly as the board does."""
+    return project_facts.scope_groups(summaries)
 
 
 def _scope_pending(groups: Dict[str, List[Dict[str, Any]]],
@@ -3100,8 +3098,9 @@ def _not_sent_rows(summaries: List[Dict[str, Any]],
             "is_test": s.get("is_test"),
             "assigned_estimator": s.get("assigned_estimator"),
             # estimatorOf falls back to this, which reads right here: with nobody assigned,
-            # the person who priced it is the person to ask about it.
-            "estimator_email": s.get("owner_email"),
+            # the person who priced it is the person to ask about it. project_facts holds the
+            # order (assigned, creator, publisher); an unsent Project has no publisher yet.
+            "estimator_email": project_facts.fallback_estimator(s.get("owner_email")) or None,
             "drafted_at": s.get("updated_at"),
             "last_activity_at": s.get("updated_at"),
             # NOT approved_total: nobody has approved this. cardTotal() reads both.
@@ -3211,7 +3210,7 @@ def _sent_unknown_rows(summaries: List[Dict[str, Any]],
             "assigned_estimator": s.get("assigned_estimator"),
             # Same fallback as the not-sent rows: with nobody assigned, the person who priced it
             # is the person to ask about it.
-            "estimator_email": s.get("owner_email"),
+            "estimator_email": project_facts.fallback_estimator(s.get("owner_email")) or None,
             # No `drafted_at` — that dates the "Created but not sent" column and would be a claim
             # about a bid that HAS been sent. `last_activity_at` only sorts the card, so these
             # land among real proposals by when somebody last touched them instead of piling up
@@ -10467,6 +10466,81 @@ def api_notifications_seen(request: Request) -> Dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         log.warning("notifications seen failed: %s", exc)
         return {"ok": False, "error": "Couldn't mark notifications as seen."}
+
+
+# ─── The bell (#969, spec #967): each person's own read state ─────────────
+# The two routes above stay as they are for one release, for tabs opened before this shipped. These
+# read and act for the VERIFIED sign-in only (request.state.user_email, set by _auth_gate); an email
+# in the query or the body is never read. A bell table missing on this database answers
+# "set_up": false, never a 500.
+class BellSeenIn(BaseModel):
+    up_to: int = 0                    # the newest row id the panel actually showed
+
+
+class BellCardIn(BaseModel):
+    card: Optional[str] = None        # a card's id, from the feed
+    event_id: Optional[int] = None    # or one event on it
+
+
+def _bell_person(request: Request) -> str:
+    who = (_user_email(request) or "").strip().lower()
+    if not who:
+        raise HTTPException(401, "Sign in to see your notifications.")
+    return who
+
+
+def _bell_action(request: Request, act) -> Dict[str, Any]:
+    person = _bell_person(request)
+    try:
+        found = act(person)
+        return {"ok": True, "set_up": True, "found": found,
+                "badge": notification_store.badge(person)}
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell action failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't update your notifications. Try again."}
+
+
+@app.get("/api/bell")
+def api_bell(request: Request) -> Dict[str, Any]:
+    """The signed-in person's cards and badge. Every page polls it, so, like the old route, it is
+    where the lead autopilot wakes up after a deploy."""
+    leads_worker.ensure_started(create_estimate=_create_estimate_from_lead,
+                                prequalify=_prequalify_lead)
+    person = _bell_person(request)
+    try:
+        return bell.feed(person)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell feed failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't load your notifications.", "cards": [], "badge": 0}
+
+
+@app.post("/api/bell/seen")
+def api_bell_seen(body: BellSeenIn, request: Request) -> Dict[str, Any]:
+    """Seen, up to the newest row the panel showed. Clears only the caller's own badge."""
+    person = _bell_person(request)
+    try:
+        return {"ok": True, "set_up": True,
+                "badge": notification_store.mark_seen(person, max(int(body.up_to or 0), 0))}
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell seen failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't update your notifications. Try again."}
+
+
+@app.post("/api/bell/read")
+def api_bell_read(body: BellCardIn, request: Request) -> Dict[str, Any]:
+    """Mark one card, or one event on it, read for the caller."""
+    return _bell_action(request, lambda person: notification_store.mark_read(
+        person, card=body.card, event_id=body.event_id))
+
+
+@app.post("/api/bell/dismiss")
+def api_bell_dismiss(body: BellCardIn, request: Request) -> Dict[str, Any]:
+    """Take a card off the caller's list until something new happens on it."""
+    return _bell_action(request, lambda person: notification_store.dismiss(person, body.card or ""))
 
 
 class ToDropboxIn(BaseModel):

@@ -501,16 +501,6 @@ def _transaction(conn: Any, today: Any, list_week: Any = None) -> Iterator[None]
             conn.execute("select set_config('bd.list_week', %s, true)", (row["week"] or "",))
 
 
-def due_on_list(conn: Any, contact_ids: Any, week_start: Any) -> bool:
-    """Is anyone of `contact_ids` maintenance-due ON the list of the week starting `week_start`:
-    contacts_summary.maintenance_due read with bd_list_week() set to that Monday (#866). From the
-    Friday build to Sunday, next week's list is already made, and a person whose account's Start
-    week is next week is due on it though not on this week's. The business date is unchanged."""
-    with _transaction(conn, None, week_start):
-        return conn.execute("select 1 from contacts_summary where id = any(%s) and maintenance_due limit 1",
-                            (list(contact_ids),)).fetchone() is not None
-
-
 def _lock_owner(conn: Any, owner_id: Any) -> None:
     """Builders of one owner's list take turns until their transaction ends."""
     conn.execute("select pg_advisory_xact_lock(%s, hashtext(%s))", (_LOCK_KEY, str(owner_id)))

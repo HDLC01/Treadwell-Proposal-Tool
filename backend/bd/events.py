@@ -8,7 +8,9 @@
 `kind` is the timeline's event.action. The contract's words (docs/bd/api-contract.md, labelled by
 the page's VERB map): created, confirmed, unconfirmed, duplicate_cleared, owner_changed,
 frequency_changed, merged, archived, restored, added_from_quote, email_drafted (a follow-up email
-saved in the person's Gmail drafts: never an interaction, never a touch). Other kinds (settings_changed,
+saved in the person's Gmail drafts: never an interaction, never a touch), email_found and phone_found
+(#999: a person pressed Use this email / Use this phone on a Find email found detail; "data" holds the
+value, its source_url and whether it was found on that page, and the timeline shows the page). Other kinds (settings_changed,
 user_added, interaction_deleted, ...) are fine for audit rows without a contact; the timeline shows
 only rows with a contact_id.
 
@@ -22,7 +24,10 @@ import json
 from typing import Any
 
 TIMELINE_KINDS = ("created", "confirmed", "unconfirmed", "duplicate_cleared", "owner_changed",
-                  "frequency_changed", "merged", "archived", "restored", "added_from_quote", "email_drafted")
+                  "frequency_changed", "merged", "archived", "restored", "added_from_quote", "email_drafted",
+                  "email_found", "phone_found")
+# A found detail a person used (Find email, #999): the timeline's event carries its source_url and found.
+FOUND_ON_THE_WEB = ("email_found", "phone_found")
 
 
 def actor_id(actor: Any) -> Any:

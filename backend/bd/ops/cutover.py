@@ -33,6 +33,8 @@ So are companies.starred_by and starred_at (012, #860): a rollback loses the sta
 none), which only means those accounts are scored again like any other.
 And companies.starred_contact_id (014, #861): a rollback loses the Starred contacts, which only means
 those accounts' rows lead with their best person again.
+And tasks.done_by (022, #1011): a rollback loses who pressed Done, which only means those rows read
+"Done" with their date and no name.
 Generated columns (contacts.email_lower and phone_e164, interactions.counts_as_touch) are never
 written: the database fills them. The old migrations table (public.schema_migrations) is never copied,
 and bd.schema_migrations is never written.
@@ -226,7 +228,8 @@ MAP: tuple = (
     Table("tasks", "tasks", (
         ("id", BIGINT), ("batch_id", BIGINT), ("contact_id", BIGINT), ("kind", TEXT), ("reason", TEXT),
         ("reasons", TEXTS), ("score", INT), ("status", TEXT), ("done_at", TS), ("snoozed_until", DATE),
-        ("snooze_reason", TEXT), ("closed_by_archive", BOOL), ("created_at", TS))),
+        ("snooze_reason", TEXT), ("closed_by_archive", BOOL), ("created_at", TS)),
+        tool_only=(("done_by", BIGINT),)),
     Table("ai_recommendations", "ai_recommendations", (
         ("id", BIGINT), ("contact_id", BIGINT), ("interaction_id", BIGINT), ("action", TEXT), ("due_date", DATE),
         ("reason", TEXT), ("source", TEXT), ("status", TEXT), ("created_at", TS), ("decided_at", TS),

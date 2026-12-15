@@ -36,8 +36,8 @@ HANZ'S ANSWERS TO #828'S OPEN POINTS (2026-11-23), one name each:
                             is left out of a new list and out of Give Me 10 More.
      (2 and 3 are for the BD picks only: a due maintenance person keeps their own facts, as before
      #828, until the maintenance ticket makes that cycle the company's.)
-  4. ROW_CLOSE_KINDS        a company's row on the list closes when a call (any outcome), a
-                            voicemail, a meeting or a hosted event is logged with anyone there.
+  4. (gone, #1011)          nothing logged closes a company's row: only Done (or "Not this week")
+                            takes it off This Week (bd/routers/week.py).
      company_kind()         a company is "new" only when nobody there has had a live talk.
      (weekly.rank_companies) a company's place is its best person's score, with 2 and 3 applied;
                             equal scores in the week's random order (weekly.tie_key on the company).
@@ -53,12 +53,13 @@ And the row rules This Week and its buttons share:
 
      row_status(statuses, due)  a row of several tasks (a week built before #828, or after a #810
                             move or a #811 merge, can hold two people at one company). A BD row is done
-                            once any task is done (someone there was reached, answer 4), else open
-                            while any is open, else snoozed (taken off). A "Due now" row is open while
-                            any task is open (the maintenance cycle is still per person).
+                            once any task is done, else open while any is open, else snoozed (taken
+                            off). A "Due now" row is open while any task is open. Only Done sets a task
+                            done (#1011), on every task of the row.
      NRP_EVENT, flagged(),  "Not the right person" on a row: the event not-right-person logs, and who
-     CALLABLE_SQL           was marked on which task; a row stays open while someone else on it can be
-                            called: a phone number, and not marked not the right person there.
+     CALLABLE_SQL           was marked on which task; who on a row can still be called: a phone number,
+                            and not marked not the right person there. With nobody left the row stays
+                            open all the same (#1011) and the answer says so: only Done takes it off.
 
 PURE apart from load(); no clock: bd_today() is the caller's business date.
 """
@@ -75,8 +76,6 @@ MISS_SQL = "(" + " or ".join(
     for k, outs in MISS_OUTCOMES.items()) + ")"
 # A try, for the 3-day rest: a call (any outcome) or a voicemail (contacts_summary.last_attempt_at's rule).
 TRY_SQL = "i.kind in ('call', 'voicemail')"
-# 4. What closes a company's row (a person's new or follow-up task closed on the same kinds before #828).
-ROW_CLOSE_KINDS = ("call", "voicemail", "meeting", "hosted")
 
 # A live talk BD counts (interactions.counts_as_touch), dated on or before today, with someone at
 # company `co` who is not archived (#810's account last_live_at).
@@ -181,9 +180,11 @@ def company_kind(company: Any) -> str:
 
 
 def row_status(statuses: Any, due: bool = False) -> str:
-    """The status of a row of tasks. A BD row (due False): done once any task is done (anyone there
-    was reached), else open while any is open, else snoozed. A "Due now" row (due True): open while
-    any is open (someone there is still due), else done when any is done, else snoozed."""
+    """The status of a row of tasks. A BD row (due False): done once any task is done, else open while
+    any is open, else snoozed. A "Due now" row (due True): open while any is open, else done when any is
+    done, else snoozed. Done, "Not this week" and Undo act on every task of a row at once, so a row's
+    tasks share one status since #1011 (only Done closes a row); the order matters only for a row that
+    an account change took part of (a move, a merge or a Start week)."""
     found = set(statuses or ())
     order = ("open", "done") if due else ("done", "open")
     return next((s for s in order if s in found), "snoozed")

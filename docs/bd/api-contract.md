@@ -283,6 +283,7 @@ suggested first there, the company comes from that person, and This Week shows t
   "score": 75,
   "status": "open",
   "done_at": null,
+  "done_by_name": null,
   "snoozed_until": null
 }
 ```
@@ -292,18 +293,13 @@ suggested first there, the company comes from that person, and This Week shows t
   (everyone else). Whether the contact is confirmed does **not** change the kind: an unconfirmed
   contact gets +8 points and a "Needs confirming" reason instead (`BDCore.taskKind`, and the
   `unconfirmed_with_live_talk_is_followup` case in `backend/tests/test_bd_core_js.py`).
-- **A maintenance task is pinned.** It is on the list only while the contact's follow-up is due
-  (`maintenance_due`); it is made first in a Friday batch, sits above the business-development
-  picks, is **one of the 10** (#859: a week holds at most 10 rows, up to 3 of them maintenance; see
-  WeekView `done_count`/`total`/`due_count`), and **cannot be
-  taken off by hand** while the contact is still due: the task's snooze and done routes
-  answer `409` on it. It closes when a call (any outcome), voicemail,
-  meeting, hosted event, **email or text** is logged for the contact (a note does not) **and that
-  leaves the contact no longer due**: it closes on this week's list **and on a later week's** (the
-  Friday build has already made next week's, so a text sent on the Saturday clears it there too).
-  An entry dated so long ago (or in the future) that the contact is still due closes nothing. A
-  maintenance task whose contact is no longer due (a stale one: reopened after its follow-up, or the
-  contact became a BD contact) is not pinned and can be skipped or marked done like any task. When a
+- **A maintenance task is made for a due contact.** It is put on a list only while the contact's
+  follow-up is due (`maintenance_due`); it is made first in a Friday batch, sits above the
+  business-development picks and is **one of the 10** (#859: a week holds at most 10 rows, up to 3 of
+  them maintenance; see WeekView `done_count`/`total`/`due_count`). **Only Done closes it** (#1011):
+  Done, "Not this week" and Undo work on it as on any task, also while the contact is still due, and
+  nothing logged closes it (a follow-up clears the contact's `maintenance_due`, and the row stays for
+  Done). Done logs nothing, so a contact still due stays due and comes up again in a later Weekly 10. When a
   contact changes hands (an edit with a new `owner_id`) the previous owner's open
   maintenance tasks for it are snoozed to the following Monday, so the pin sits on one list; the new
   owner gets it at the next Friday build (Give Me 10 More never adds one). The rollover still snoozes last
@@ -318,6 +314,9 @@ suggested first there, the company comes from that person, and This Week shows t
   reference). Shown to managers only. The cadence part is `min(40, round(30 × days_since_live ÷ interval))`
   rounded half up, where `interval` is the **unfloored** `365 / frequency` (91.25 days for 4 a year) or
   120 for maintenance; only `next_due_date` floors it.
+- `done_at` / `done_by_name` (#1011): when the task was marked Done, and the name of who pressed Done
+  (`tasks.done_by`, migration 022). `done_by_name` is `null` for an open or snoozed task, and for a task
+  a logged call closed before #1011: nobody can say who finished it, so the CRM does not guess.
 - `status`: `open` | `done` | `snoozed`. Unfinished tasks are closed as `snoozed` when the next Friday
   batch is built, and the contact is simply scored again. Nothing carries over as overdue.
   Precisely (the rollover, `api.js runWeekly` and `backend/weekly.py`): building the Friday batch
@@ -444,16 +443,15 @@ What the This Week page draws.
   first task: what This Week draws. `tasks` still lists every task.
 - `done_count`/`total` are **every ROW of the live Friday batch** (`section` `ten`: the latest Friday
   batch of the week, its maintenance rows included since #859; one a forced re-run replaced is still
-  listed but not counted): the headline "did I do my 10?", counted in companies. A maintenance row is
-  done once nobody on it is still due.
+  listed but not counted): the headline "did I do my 10?", counted in companies. Only Done and Undo
+  move `done_count` (#1011): nothing logged, no "Not the right person" and no "Not this week" does.
   Asking for more never makes the 10 look half done; each `ten_more` batch's count is worked out by the
   page from its own rows. A snoozed row stays in `total` (a slot is never refilled). `task_done`/
   `task_snooze` answer with the same numbers. A follow-up pinned on a list of its own (a company move
   made before #859) is not one of the 10, so `tasks` can hold more than `total`.
 - `due_count` is the number of **open maintenance rows** (`kind` `maintenance`, in the 10 or not), one
-  per company (the "Due now: N" line beside the headline). It drops when a call, meeting, email or text is logged for
-  the last due person there (or the row is closed with "not the right person"). It is `0` before the
-  first batch.
+  per company (the "Due now: N" line beside the headline). It drops when such a row is marked Done or
+  taken off with "Not this week" (#1011: logging never closes it). It is `0` before the first batch.
 - Before the first Friday batch exists, `batch` is `null`, `batches`, `tasks` and `rows` are `[]`,
   `total` is 0.
 - `pace` covers every contact the owner owns (bd and maintenance), with **that person's own start
@@ -501,6 +499,7 @@ week built before it can hold two people at one company, and they are one row al
   "kind": "followup",
   "status": "open",
   "done_at": null,
+  "done_by_name": null,
   "snoozed_until": null,
   "reason": "Never contacted. Key account.",
   "reasons": ["Never contacted", "Key account"],
@@ -564,11 +563,13 @@ week built before it can hold two people at one company, and they are one row al
 - `kind`, `reason`, `reasons`, `score`, `batch_id` are the first task's: the person suggested first.
   `kind` is the company's (`new` only while nobody there has had a live talk). `score` is shown to
   managers only.
-- `status`: a BD row is `done` once any of its tasks is done (someone there was reached), else `open`
-  while any is open, else `snoozed` (taken off); a maintenance row is `open` while any task is open
-  (someone there is still due), else `done` when any is done, else `snoozed`.
+- `status`: a BD row is `done` once any of its tasks is done, else `open` while any is open, else
+  `snoozed` (taken off); a maintenance row is `open` while any task is open, else `done` when any is
+  done, else `snoozed`. Only Done makes a row `done` (#1011), on every task of the row at once.
   A row of several tasks comes from a week built before #828, a #810 move or a #811 merge.
-  `done_at` / `snoozed_until` are the first of its tasks that has one.
+  `done_at` / `snoozed_until` are the first of its tasks that has one; `done_by_name` (#1011) is who
+  pressed Done on that done task, `null` when nobody is recorded (a row a logged call closed before
+  #1011). The page reads "Done by <name>", or "Done" with the date alone.
 - `misses` and `last_live_at` are the **company's**, over everyone there who is not archived, whoever
   owns them, as of today (Central): the misses since the last live talk with anyone there. The page
   words it "Never reached after N tries" when `last_live_at` is null, else "N tries since the last
@@ -967,16 +968,18 @@ left is 409 `"Everyone on your list is already covered this week."`.
 For all three: the task is looked up first (404 `"That task does not exist."`), then the role (403),
 then the list (403 `"That task is on someone else's list."`). Each acts on the task's **whole company
 row** (WeekRow, #828): done marks every task of the row done, snooze takes every open one off, reopen
-opens them all, and the state checks read the row's `status`. `snooze` takes `{ "reason"? }` (text,
-500 characters at most) and runs to the Monday after the task's week. A maintenance row with someone
-still due cannot be marked done or skipped: 409 `"A maintenance follow-up stays on the list until you
-log a call, meeting, email or text."`. Done twice is 409 `"That task is already done."`; only an open
-row can be skipped; reopening an open row is 409 `"That task is already open."`. The list is never
+opens them all, and the state checks read the row's `status`. **Only Done closes a row** (#1011): these
+work on any row of the asker's week, a maintenance row included while its people are still due (the
+old 409 for a due maintenance row is gone; Done logs nothing, so they stay due). Done stores who
+pressed it (`done_by`, the salesperson or the BD admin acting on the week) with `done_at` on every task
+of the row; reopen (Undo) clears both. `snooze` takes `{ "reason"? }` (text, 500 characters at most) and
+runs to the Monday after the task's week. Done twice is 409 `"That task is already done."`; only an
+open row can be skipped; reopening an open row is 409 `"That task is already open."`. The list is never
 refilled. Each answers with the task named in the path:
 
-- done: `{ "ok": true, "task": { "id", "batch_id", "status": "done", "done_at" }, "done_count", "total" }`
+- done: `{ "ok": true, "task": { "id", "batch_id", "status": "done", "done_at", "done_by_name" }, "done_count", "total" }`
 - snooze: `{ "ok": true, "task": { "id", "status": "snoozed", "snoozed_until" }, "done_count", "total" }`
-- reopen: `{ "ok": true, "task": { "id", "status": "open", "done_at": null, "snoozed_until": null } }`
+- reopen: `{ "ok": true, "task": { "id", "status": "open", "done_at": null, "snoozed_until": null, "done_by_name": null } }`
 
 #### `POST /api/bd/tasks/{id}/not-right-person` (salesperson, assistant; any list)
 
@@ -984,10 +987,11 @@ Body `{ "note"?, "contact_id"? }` (note: text, 2000 characters at most). The rol
 the task is looked up. `contact_id` names the person on the task's company row (WeekRow `people`; any
 one else is 400 with `fields.contact_id` `"Pick someone on this row."`); without it, the task's own
 person. That person becomes unconfirmed (the note is added to their notes, an `unconfirmed` event is
-logged with the task id). The row **stays open while someone else on it can be called** (a phone
-number, and not marked not the right person on this row); with nobody left, every task of the row is
-marked done (#828): `{ "ok": true, "task": { "id", "status", "done_at" }, "contact": { "id",
-"confirmed": false, "notes" } }`, `task` being the task in the path.
+logged with the task id). The row **never closes here** (#1011): it stays open even when nobody on it
+can be called any more (a phone number, and not marked not the right person on this row), and
+`nobody_left` says so, so the page can say nobody is left to call; RJ marks it Done himself. "N of 10
+done" does not move: `{ "ok": true, "task": { "id", "status", "done_at" }, "contact": { "id",
+"confirmed": false, "notes" }, "nobody_left": bool }`, `task` being the task in the path.
 
 #### `POST /api/bd/admin/weekly/run` (admin)
 
@@ -1004,7 +1008,11 @@ build as the Friday worker (the rollover first). A week that already has a Frida
 The contact's timeline, newest first: `{ "ok": true, "items": [{ "type": "interaction", "at",
 "interaction": Interaction } | { "type": "event", "at", "event": { "action", "by": UserRef|null,
 "detail" } }] }`. A workbook contact with no logged `created` event gets one at its `created_at`. An `email_drafted` event is a follow-up email saved in the person's Gmail drafts ("Gmail
-follow-up drafts", below): a quiet line, never a touch.
+follow-up drafts", below): a quiet line, never a touch. An `email_found` or `phone_found` event (#999) is
+a Find email found detail a person used ("Email found on the web" / "Phone found on the web"): its
+`detail` is the email or phone written onto the contact, `by` who pressed Use, and the event also carries
+`source_url` (the page it came from, or `null`) and `found` (`true` when it was written on that page,
+`false` for a guess).
 
 #### `POST /api/bd/contacts/{id}/interactions` (salesperson; an assistant logs notes only)
 
@@ -1012,13 +1020,12 @@ Body `{ "kind", "outcome"?, "occurred_at"?, "direction"?, "duration_s"?, "summar
 `direction` is `out` (the default) or `in`; anything else is 400 `{"direction": "Use in or out."}`. An
 email or text the contact sent us is logged with `in` ("They sent it", #867): it moves the contact's
 `last_connection_at` (the Last live talk, the cadence and the score never read the direction).
-`occurred_at` defaults to now and may not be after today (Central). A call (any outcome), voicemail,
-meeting or hosted event closes the contact's **company row** (#828): every open new or follow-up task
-this week of anyone at the contact's company, any list, so a second call to someone else there the same
-week moves nothing; `task` is the contact's own task it closed, else the first one, else null. Anything
-but a note closes the contact's maintenance tasks once the contact is no longer due. Answers `{ "ok": true, "interaction": Interaction,
-"contact": Contact, "task": { "id", "status", "done_at" } | null, "recommendation": Recommendation |
-null, "missed_call": bool }`. A manager is 403; an assistant logging anything but a note is 403
+`occurred_at` defaults to now and may not be after today (Central). **Logging never closes a task**
+(#1011, spec #1009 A1), whatever the kind, BD or maintenance, on any week's list: only Done (or "Not
+this week") takes a row off This Week. A follow-up still clears a maintenance contact's
+`maintenance_due`. Answers `{ "ok": true, "interaction": Interaction, "contact": Contact, "task": null,
+"recommendation": Recommendation | null, "missed_call": bool }`; `task` is always `null`, kept for one
+release for pages that still read it. PATCH never closes one either. A manager is 403; an assistant logging anything but a note is 403
 `"Assistants can add notes only."`.
 
 #### `PATCH /api/bd/interactions/{id}` (whoever logged it; admin)
@@ -1136,7 +1143,7 @@ Recommendation | null, "missed_call": { "interaction_id", "occurred_at", "follow
 null, "find_email": FindEmail | null }`. `find_email`
 is Find email's state and what it found (see `GET /api/bd/contacts/{id}/find-email`), or `null` while its
 switch (`BD_FIND_EMAIL_ENABLED`) is off, when the contact page shows no Find button. The `account` key
-(the company's id and owner, added in #873 to draw the company's star) went in #1010, as nothing reads it. `open_task` is this week's latest task for the contact, in any state, from anyone's list, with one more key, `owner_id`: the salesperson whose list it is on. The task routes (`/done`, `/snooze`, `/reopen`) let only that salesperson or a BD admin act on it, so the page shows its Done and "Not this week" to them only. `missed_call` is the
+(the company's id and owner, added in #873 to draw the company's star) went in #1010, as nothing reads it. `open_task` is this week's latest task for the contact, in any state, from anyone's list, with one more key, `owner_id`: the salesperson whose list it is on. The task routes (`/done`, `/snooze`, `/reopen`) let only that salesperson or a BD admin act on it, so the page shows its Done and "Not this week" to them only, maintenance included (#1011). When it is `done`, its `done_by_name` is the page's done line ("Done by <name>"; "Done" with its date when `null`), with Undo for any done row of this week, wherever it was marked Done. `missed_call` is the
 latest voicemail or no-answer call when nobody has talked live since, it is at most 14 Central days
 old and nobody has sent a follow-up for it.
 
@@ -1368,7 +1375,7 @@ Friday batch built since the move keeps what it took. `{ "ok": true, "undone": {
 too); 409 `"This move is already undone."`; 409 `"It's too late to undo this move."` (more than two
 minutes after it); 409 `"Something changed since this move, so it can't be undone."` (a later move of
 the company, a person's category or follow-ups a year changed by hand, or a call it took off put back
-or marked done). A call logged or a task closed at the same moment as the
+or marked done). A task marked Done or reopened at the same moment as the
 Undo is either seen (409) or waits until the Undo is done.
 
 #### `PUT /api/bd/contacts/accounts/{id}/start-week` (salesperson; only the account's owner, or an admin)
@@ -1759,8 +1766,8 @@ assistant says (400 `"Pick how the call went."` otherwise). Without it, a record
 the outcome the recorder's rule gave it, and any other call counts as `answered` only when it lasted
 **60 seconds or more**, else `no_answer`: a 40-second voicemail must never count as a live
 conversation. A recorded call is filed as the person whose recorder sent it (`user`); any other is
-filed with no person. A text keeps no outcome. The attach closes no weekly task and suggests no next
-step, except that a due maintenance contact's pinned task closes with the follow-up. An unknown call
+filed with no person. A text keeps no outcome. The attach closes no weekly task (only Done does,
+#1011) and suggests no next step. An unknown call
 is 404 `"That call does not exist."`; one already attached or dismissed is 409 `"That call was already
 handled."`; one the phone system has already put on a timeline is 409 `"That call is already on a
 contact's timeline."`.
@@ -1967,7 +1974,8 @@ contact as an Interaction: `kind` `call` (or `voicemail`), `direction` `out`, `d
 times, `provider` `treadwell-recorder`, `external_id` `"<user id>:<recorder_call_id>"`, `user` the
 key's person, `summary` `null` (the call summary, #848, writes it), `recording_url` `null`, and
 `transcript` one line per turn, in time order, labelled with first names (`"Avery: ...\nDana: ..."`).
-It counts and closes this week's row as a logged call does, and uses the intent up. When the person
+It counts as a logged call does (and, like one, leaves this week's row open: only Done closes it,
+#1011), and uses the intent up. When the person
 already logged that call from the after-a-call sheet, the recording joins it instead (see "One Call
 click, one call" above; `result` `interaction_updated`, `outcome` the person's). Without a usable
 intent it lands in the **unmatched calls** (`provider` `treadwell-recorder`, direction `out`, the other
@@ -2078,8 +2086,8 @@ The call is filed like a logged call: `kind` `call`, `direction` `out`, `outcome
 the transcript says how it went, `POST /api/bd/interactions/{id}/transcript`: it never counts as a live
 talk or moves `last_connection_at` before then), `occurred_at` `started_at`, `duration_s`, `transcript`
 and `summary` `null`, `provider`
-`record-a-call`, `external_id` `"<user id>:<recording_id>"`, `user` the caller, and `recording` set. It
-closes this week's company row as a call does. **Idempotent** on (`record-a-call`, the caller,
+`record-a-call`, `external_id` `"<user id>:<recording_id>"`, `user` the caller, and `recording` set. Like
+any call it leaves this week's company row open (only Done closes it, #1011). **Idempotent** on (`record-a-call`, the caller,
 `recording_id`): the same recording sent again answers the call it was filed as, with `"duplicate":
 true`, and keeps no second copy; the same `recording_id` on another contact is 409 `"That recording was
 already saved on another contact."`. Nothing about the audio or the contact is logged.
@@ -2371,17 +2379,18 @@ has no email or one that doesn't look right. The page opens the full-page Gmail 
 { "ok": true, "draft": { "id": "r-5571290431958061544", "contact_id": 21, "from": "avery.quill@example.com", "to": "dana.whitlow@prairieridge.example.com", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f2" } }
 ```
 
-### Find email (#998)
+### Find email (#998, #999)
 
 Find email asks Claude to look on the public web for a contact's missing email or phone (GLOSSARY.md
 "Find email", "Found detail"). A press records a find run and answers at once; a worker in the app
 (`backend/bd/find_email_worker.py`, started from `main.py`'s startup hooks, the rules in
 `backend/bd/find_email.py`) runs the search through the web-only Claude call (web search and web page
 reading only; social sites are never read), which takes 30 to 60 seconds. The page checks
-`GET .../find-email` every few seconds while `open` is true. Nothing is written onto the contact here:
-the found details are only shown. `BD_FIND_EMAIL_ENABLED` (default off, and only with `BD_ENABLED`) is
-the switch; with it off both routes answer 409 `"Find email is not turned on."` (`{"find_email": ...}`
-in `fields`) after the role check, and `GET /api/bd/contacts/{id}` carries `"find_email": null`.
+`GET .../find-email` every few seconds while `open` is true. Nothing a search brings back is written onto
+the contact until a person presses Use this email / Use this phone (`.../use` below); Not them hides one
+found detail for good. `BD_FIND_EMAIL_ENABLED` (default off, and only with `BD_ENABLED`) is the switch;
+with it off all four routes answer 409 `"Find email is not turned on."` (`{"find_email": ...}` in
+`fields`) after the role check, and `GET /api/bd/contacts/{id}` carries `"find_email": null`.
 
 A FindEmail:
 
@@ -2399,6 +2408,10 @@ A FindEmail:
   https, or `null`), `found` (`true` "Found on a page"; `false` "A guess"), `reason` (at most 300
   characters), `status` (`shown` | `used` | `not_them`; a `not_them` one is never listed) and `run_id`.
 
+Claude is given every value marked Not them on the contact, so it does not offer them again, and the
+server drops them again from whatever it returns: Not them is matched by contact, kind and value, so a
+later search can never bring one back. A search keeps the statuses of what earlier searches found.
+
 The server checks each result Claude brings back before keeping it: an email must have an email's
 shape, a phone must parse as the CRM parses phones, every link must be http or https (a result whose
 source page is not is dropped whole), a "found" result with no page is kept as a guess, and only what
@@ -2413,6 +2426,12 @@ read. `started` is `false` when a search was already open: the answer is that se
 one starts. 409 `"This contact is archived. Restore them before you search for them."`; 409 `"This
 contact already has an email and a phone."`; 404 `"That contact does not exist."`.
 
+Per-person limits (#1001), counted from the searches that person started: 429 `"You've used today's
+searches. Try again tomorrow."` after 50 in a day (the day in Central time), and 429 `"That's a lot of
+searches in a minute. Wait a minute and try again."` after 5 in a minute. A refusal records no search.
+A press that answers a search already open on the contact is not a new search: it is never counted and
+never refused.
+
 ```json
 { "ok": true, "started": true, "find_email": { "run": { "id": 7, "state": "queued", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": null }, "open": true, "searched_on": null, "older_than_90_days": false, "details": [] } }
 ```
@@ -2425,6 +2444,37 @@ Find or Search again). 404 `"That contact does not exist."`.
 ```json
 { "ok": true, "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "older_than_90_days": false, "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00" }, { "id": 4, "run_id": 7, "kind": "profile", "value": "https://www.linkedin.com/in/marisa-cole-example", "source_url": null, "found": false, "reason": "A LinkedIn profile with her name and company.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00" } ] } }
 ```
+
+#### `POST /api/bd/contacts/{id}/found-details/{detail_id}/use` (salesperson, assistant)
+
+Use this email / Use this phone: writes the found detail's value into the contact's `email` (as found, in
+lower case) or `phone` (shown the way the CRM shows phones, `"913-555-0142"`), marks it `used`, and logs an
+`email_found` / `phone_found` event on the contact (who, the source page; see the timeline above). The
+edit-contact rule, no owner check. Body `{ "replace"?: bool }`. The possible-duplicate check Details runs
+(`PATCH /api/bd/contacts/{id}`) runs on the new value: the matches come back in `possible_duplicates`, and
+the contact is flagged with the first one when it has no flag yet.
+
+When the field already holds another value (someone typed one into Details meanwhile), it is 409 `"This
+contact already has an email."` / `"This contact already has a phone."` with `{"replace": "Details already
+has marisa@typed.example.com."}` in `fields`, and nothing changes; the page asks, and sends `"replace":
+true` on yes. 409 `"Only a found email or phone can be used."` (a profile link); 409 `"That found detail was
+already used."`; 409 `"That found detail was marked Not them."`; 409 `"This contact is archived. Restore
+them first."`; 400 `{"replace": "Use true or false."}`; 404 `"That found detail does not exist."` (also one
+of another contact's); 404 `"That contact does not exist."`.
+
+```json
+{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": "marisa.cole@cottonwoodpaving.example.com", "duplicate_of": null }, "possible_duplicates": [], "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "older_than_90_days": false, "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "used", "created_at": "2026-11-04T10:30:52-06:00" } ] } }
+```
+
+(The example's `contact` is cut short: it is the full Contact.)
+
+#### `POST /api/bd/contacts/{id}/found-details/{detail_id}/not-them` (salesperson, assistant)
+
+Not them: marks that one found detail `not_them`, so it is no longer listed and never offered again on this
+contact. It never marks the contact "Not the right person" and changes nothing on the contact. No body is
+read. Twice changes nothing. 409 `"That found detail was already used."`; 409 `"This contact is archived.
+Restore them first."`; 404 `"That found detail does not exist."`; 404 `"That contact does not exist."`.
+Answers `{ "ok": true, "find_email": FindEmail }`.
 
 ### Deciding a suggested next step (#848)
 
@@ -2536,8 +2586,7 @@ otherwise). `{"channel": "none"}` records "Nothing" and hides the card.
 ```
 
 A second send for the same call is 409 ("A follow-up was already handled for this call."). A
-follow-up never counts toward pace and never closes a new or follow-up weekly task; the one exception
-is a `maintenance` task, which the email or text it logs closes (any logged follow-up does; see
+follow-up never counts toward pace and never closes a weekly task (only Done does, #1011; see
 `POST /api/bd/contacts/{id}/interactions`).
 
 #### `GET /api/bd/review/candidates` (salesperson, assistant, manager; not built yet)

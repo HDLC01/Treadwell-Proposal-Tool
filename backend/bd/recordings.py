@@ -14,7 +14,8 @@ name only ever points at a complete file).
 HOW IT WENT. A call must have an outcome, and nobody knows it yet: it is filed as no_answer, so it
 never counts as a live talk or moves Last connection before anyone has heard it. The transcript
 (#885) decides it with the Call recorder's opening-words rule, and what the person picks in the
-after-a-call box wins. Like any call, it closes the company's row on this week's lists.
+after-a-call box wins. Like any call, it leaves the company's row on this week's lists open: only Done
+closes a row (#1011).
 
 THE TRANSCRIPT (#885). After the upload the page runs Whisper in the browser and sends its segments
 ({start, end, text}, seconds into the recording) to POST /api/bd/interactions/{id}/transcript.
@@ -219,7 +220,7 @@ def file_call(conn, person: dict, contact_id: int, *, recording_id: str, started
     logged = interactions_service.log_interaction(
         conn, contact_id, person, kind="call", outcome="no_answer", occurred_at=started_at, direction="out",
         duration_s=duration_s, summary=None, transcript=None, provider=PROVIDER,
-        external_id=event_key(person["id"], recording_id), close_task=True, recommend=False)
+        external_id=event_key(person["id"], recording_id), recommend=False)
     iid = logged["interaction"]["id"]
     conn.execute("insert into call_recordings (interaction_id, file_name, format, size_bytes, duration_s)"
                  " values (%s, %s, %s, %s, %s)",

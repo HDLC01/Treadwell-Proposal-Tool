@@ -336,17 +336,17 @@ def test_the_events_are_pruned_so_the_state_file_cannot_grow_forever(monkeypatch
 
 # ── the frontend needs no change, and that is a claim worth pinning ──────────
 def test_the_bell_renderer_is_generic_so_a_step_needs_no_frontend_change():
-    """auth.js's renderList reads icon/title/body/ts/link off every item and knows nothing about
-    `kind`. That is why this feature is backend-only — and it stops being true the moment somebody
-    special-cases a kind in there."""
+    """auth.js's card renderer reads icon/title/body/time/link/level off every card and knows
+    nothing about `kind` (#969: the bell draws cards, one per Project). That is why this feature is
+    backend-only — and it stops being true the moment somebody special-cases a kind in there."""
     import pathlib
     js = (pathlib.Path(__file__).resolve().parents[2] / "frontend" / "auth.js") \
         .read_text(encoding="utf-8")
-    body = js[js.index("function renderList()"):js.index("async function poll()")]
-    for field in ("n.icon", "n.title", "n.body", "n.ts", "n.link", "n.severity"):
-        assert field in body, "renderList no longer reads %s" % field
+    body = js[js.index("function cardHtml(c)"):js.index("function readCard(")]
+    for field in ("c.icon", "c.title", "c.body", "c.time_label", "c.link", "c.level"):
+        assert field in body, "the card renderer no longer reads %s" % field
     assert "kind" not in body, (
-        "renderList now branches on `kind`, so a CRM step may not render like everything else")
+        "the card renderer now branches on `kind`, so a CRM step may not render like everything else")
 
 
 def test_a_crm_step_does_not_fire_a_toast():
@@ -360,6 +360,6 @@ def test_a_crm_step_does_not_fire_a_toast():
     js = (pathlib.Path(__file__).resolve().parents[2] / "frontend" / "auth.js") \
         .read_text(encoding="utf-8")
     body = js[js.index("function maybeToast("):]
-    body = body[:body.index("async function markSeen()")]
+    body = body[:body.index("function openP()")]
     assert 'x.kind === "portal_message"' in body, "the toast filter has changed shape"
     assert "crm_step" not in body, "CRM steps now toast — was that deliberate?"
