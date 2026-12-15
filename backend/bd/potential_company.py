@@ -6,8 +6,10 @@
     potential_company.note(account)                              # "<Account> is already in BD", or None
 
 THE COMPANY, the first that applies (the spec's "Company on the card"):
-  * typed on the card (#1026, source "typed") and the project's Company box (#1030, source "intake")
-    come with their own tickets and go in front of the rest, in `card_company`;
+  * "typed": the company a person typed on the card (#1026, bd.potential_contacts), whatever the
+    email says, free mail too. BD looks it up like any other name (`Accounts.named`) for the note, but
+    the card shows it as typed;
+  * the project's Company box (#1030, source "intake") comes with its own ticket, right after typed;
   * "bd": the BD account whose people use the same email domain, following merges to the account a
     merged-away one was merged into. Every person counts, any category, archived or not (a match is a
     match, spec decision 2). Two accounts on one domain: the one with more people there, then the older.
@@ -30,9 +32,9 @@ the name of
   3. a name a merge that still stands renamed its survivor away from (the merge's event, as Add contact
      follows it in contacts_service).
 `account` is that BD account, {"id", "name"}; the note names it as BD has it now, so whoever adds the
-person sees the account they will join. #1026's typed company and #1030's Company box are to be looked
-up the same way (`Accounts.named`). (An Archived account's "is archived in BD" is #1029's: `note` is
-where it goes.)
+person sees the account they will join. A typed company (#1026) is looked up the same way
+(`Accounts.named`), and #1030's Company box is to be. (An Archived account's "is archived in BD" is
+#1029's: `note` is where it goes.)
 
 Reads only. Nothing here logs: a company name can name a person.
 """
@@ -218,9 +220,12 @@ class Accounts:
 
 
 # ── the card ───────────────────────────────────────────────────────────────────────────────────────
-def card_company(email: str, accounts: Accounts) -> tuple:
+def card_company(email: str, accounts: Accounts, typed: Optional[str] = None) -> tuple:
     """(company, source, account) for the person at `email` (a person_key): see the module's docstring.
-    #1026's typed company and #1030's Company box go first, here, and are looked up with accounts.named."""
+    `typed` (a company typed on the card, #1026) goes first; #1030's Company box goes right after it,
+    here, looked up with accounts.named the same way."""
+    if typed:
+        return typed, TYPED, accounts.named(typed)
     domain = normalize.email_domain(email)
     if not domain or free_mail(domain):
         return None, NONE, None

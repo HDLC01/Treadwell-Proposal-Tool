@@ -1,23 +1,35 @@
 """Potential BD Contacts (#1024, spec #1022): the routes. The rules are bd/potential_contacts.py's.
 
-    GET /api/bd/review/candidates   any BD role: one item per person the tool sent a proposal to in the
-                                    window who is not in BD yet, with the provider's freshness word
+    GET /api/bd/review/candidates         any BD role: one item per person the tool sent a proposal to in
+                                          the window who is not in BD yet, with the provider's freshness word
+    POST /api/bd/review/candidates/edit   salesperson, assistant (and admins; auth.can's review_potential):
+                                          the name, company and phone typed on a To review card, for
+                                          everyone. Body {email, name?, company?, phone?}; answers the card
 
 Query: `state` (to_review | added | not_a_bd_contact | all, default all: the page reads its three tabs in
 one load), `since` (YYYY-MM-DD, default 90 days ago, Central). No email, name or company ever travels in
 a query string: the page searches and filters what it loaded. The route holds no BD connection while the
 proposal side is read (potential_contacts.listing checks one out after). Add to BD and Not a BD contact
 are still placeholders (bd/routers/pending.py) until #1027 and #1028.
+
+A person is their email, in the BODY of a correction, never in its path: a person nobody has decided
+about has no row and so no id, and an email in a path would reach nginx's access log.
 """
 from __future__ import annotations
 
-from fastapi import Depends, Request
+from typing import Any
 
-from .. import auth, bizdate, errors, potential_contacts, serialize, web
+from fastapi import Body, Depends, Request
+
+from .. import auth, bizdate, contacts_service, errors, paging, potential_contacts, serialize, web
 
 router = web.make_router()
 
 STATE_WORDS = "Use to_review, added, not_a_bd_contact or all."
+ONE_EMAIL = "Use one email address."
+NOTHING_TO_SAVE = "Send a name, a company or a phone to save."
+# The longest name and company Add contact takes (Add to BD, #1027, writes them), and a phone.
+LIMITS = {"name": contacts_service.NAME_MAX, "company": contacts_service.NAME_MAX, "phone": 40}
 
 
 @router.get("/api/bd/review/candidates")
@@ -37,3 +49,37 @@ def list_potential_contacts(request: Request, user: dict = Depends(auth.current_
     out = potential_contacts.listing(since=since, state=state)
     return {"ok": True, "items": [serialize.potential_contact(p) for p in out["items"]], "total": out["total"],
             "freshness": out["freshness"], "since": bizdate.iso_date(out["since"])}
+
+def _corrections(body: dict) -> dict:
+    """{field: trimmed text or None} for the name, company and phone in the body (blank is None: the
+    card shows the proposal's again). A name or company's runs of spaces become one. 400 with `fields`."""
+    fields: dict = {}
+    out: dict = {}
+    for key in potential_contacts.CORRECTABLE:
+        if key not in body:
+            continue
+        v = body[key]
+        if v is not None and not isinstance(v, str):
+            fields[key] = "Use text."
+            continue
+        v = " ".join((v or "").split()) if key != "phone" else (v or "").strip()
+        if len(v) > LIMITS[key]:
+            fields[key] = contacts_service.too_long(LIMITS[key])
+            continue
+        out[key] = v or None
+    if fields:
+        raise errors.bad_request("Some fields need fixing.", fields)
+    return out
+
+
+@router.post("/api/bd/review/candidates/edit")
+def correct_potential_contact(body: Any = Body(None),
+                              user: dict = Depends(auth.require_role("salesperson", "assistant"))):
+    body = paging.json_object(body)
+    key = potential_contacts.person_key(body.get("email")) if isinstance(body.get("email"), str) else None
+    if key is None:
+        raise errors.bad_request("Some fields need fixing.", {"email": ONE_EMAIL})
+    changes = _corrections(body)
+    if not changes:
+        raise errors.bad_request(NOTHING_TO_SAVE)
+    return {"ok": True, "item": serialize.potential_contact(potential_contacts.correct(key, changes))}

@@ -3,6 +3,7 @@
     from bd import potential_contacts
     potential_contacts.listing(since=None, state="all")
         -> {"items": [person, ...], "total": N, "freshness": word, "since": date}
+    potential_contacts.correct(email_key, {"name"?, "company"?, "phone"?}) -> person     (#1026)
 
 The rows come from the sent-proposal people provider (bd/sent_proposals.py, which main.py registers at
 startup): one row per (proposal, person). This module turns them into ONE CARD PER PERSON:
@@ -19,27 +20,36 @@ startup): one row per (proposal, person). This module turns them into ONE CARD P
     the email of any BD login, active or not. A shared mailbox at a real company (estimating@, bids@)
     is kept: it reaches real people.
   * ALREADY IN BD (`in_bd`): a BD contact with the same email (case ignored), or failing that the same
-    `phone_e164` as any phone on the person's lines. Any category, archived or not, at a merged-away
+    `phone_e164` as any phone on the person's lines or the phone typed on their card. Any category, archived or not, at a merged-away
     account too. Those people are not listed. (Archived accounts get their own card in #1029: until
     then every match is a match, so nobody is ever added twice; `in_bd` hands back the matching
     contacts for that.)
-  * THE CARD: name and phone from the newest line that has one; the proposals newest first; people
-    newest proposal first. The company, its source and the "<Company> is already in BD" note are
-    bd/potential_company.py's (#1025). Every person is `to_review` here; the decisions (Added, Not a
-    BD contact) come with their own tickets (#1026 to #1028).
+  * THE CARD: name and phone as typed on the card, else from the newest line that has one; the
+    proposals newest first; people newest proposal first. The company, its source ("typed" first) and
+    the "<Company> is already in BD" note are bd/potential_company.py's (#1025, #1026).
+  * DECISIONS AND CORRECTIONS live in bd.potential_contacts (migration 023), one row per person, made
+    only once somebody corrects or decides about them: an untouched person has no row, and a skipped
+    address never gets one. A row's state is the person's (`state_of`): to_review, added or
+    not_a_bd_contact; an added person whose BD contact was deleted for good reads as never decided
+    (spec decision 14). 023 copied the old per-project review's decisions in; the old candidates table
+    is read by nothing here. Add to BD and Not a BD contact, and the decided tabs' snapshots when the
+    proposal side is down, are #1027 and #1028's; today a decided person shows on their tab only while
+    they are in the window.
+  * A CORRECTION (`correct`, #1026): the name, company and phone typed on a To review card, saved for
+    everyone. Only for a person on the list or with a row already; never a skipped address.
 
 THE PROPOSAL SIDE IS READ WITH NO BD CONNECTION HELD: the provider may wait on the portal, and BD's pool
-is small, so `listing` asks it first and only then checks out a connection for the BD side.
+is small, so `listing` and `correct` ask it first and only then check out a connection for the BD side.
 
-Nothing here logs an email, a phone, a name, a company or a project: one line with the counts and the
-freshness word. The provider's own failures are logged by bd/sent_proposals.py, by type only.
+Nothing here logs an email, a phone, a name, a company or a project: a list logs its counts and the
+freshness word, a correction the names of the fields it changed. The provider's own failures are logged by bd/sent_proposals.py, by type only.
 """
 from __future__ import annotations
 
 import datetime as _dt
 import logging
 import re
-from typing import Any, Iterable
+from typing import Any, Iterable, Optional
 
 from . import auth, bizdate, db, normalize, potential_company, sent_proposals
 from .phone import to_e164
@@ -51,6 +61,11 @@ WINDOW_DAYS = 90
 TO_REVIEW, ADDED, NOT_A_BD_CONTACT = "to_review", "added", "not_a_bd_contact"
 STATES = (TO_REVIEW, ADDED, NOT_A_BD_CONTACT)
 ALL = "all"
+
+# The page's own words (spec "Errors keep the page's words").
+NOT_ON_LIST = "That person is not on the review list."
+ALREADY_ADDED = "Already added to BD."
+ALREADY_SET_ASIDE = "Already marked as not a BD contact."
 
 # Spec decision 7. Fixed in code, not a setting: Hanz adds a platform here.
 SKIP_DOMAINS = ("buildingconnected.com", "isqft.com", "constructconnect.com", "planhub.com", "smartbidnet.com",
@@ -117,7 +132,7 @@ def in_bd(conn, emails: Iterable[str], phones: Iterable[str]) -> list:
         " where email_lower = any(%s) or phone_e164 = any(%s)", (emails, phones)).fetchall()
 
 
-# ── the list ───────────────────────────────────────────────────────────────────────────────────────
+# ── the people in the window ───────────────────────────────────────────────────────────────────────
 def _proposal(r: dict, sent: _dt.datetime) -> dict:
     return {"project_id": r.get("project_id"), "project_name": r.get("project_name"),
             "scope_name": r.get("scope_name"), "pipeline": r.get("pipeline"), "bid": r.get("bid"),
@@ -153,6 +168,60 @@ def _people(rows: list, cut: _dt.datetime, own_domains: tuple, logins: set) -> d
     return by_key
 
 
+# ── decisions (migration 023) ──────────────────────────────────────────────────────────────────────
+def _decisions(conn, keys: Iterable[str]) -> dict:
+    """{email: row} of bd.potential_contacts for these people, with the decider's and the BD contact's
+    names. Only people somebody corrected or decided about have a row."""
+    keys = sorted(set(keys))
+    if not keys:
+        return {}
+    rows = conn.execute(
+        "select p.*, u.name as decided_by_name, c.name as contact_name from potential_contacts p"
+        " left join users u on u.id = p.decided_by left join contacts c on c.id = p.contact_id"
+        " where p.email = any(%s)", (keys,)).fetchall()
+    return {r["email"]: r for r in rows}
+
+
+def state_of(decision: Optional[dict]) -> str:
+    """A person's state. No row, or only a correction: to_review. An added person whose BD contact was
+    deleted for good reads as never decided (spec decision 14): the Added card would point at nothing."""
+    if decision is None or (decision["state"] == ADDED and decision["contact_id"] is None):
+        return TO_REVIEW
+    return decision["state"]
+
+
+def _typed(decision: Optional[dict], key: str) -> Optional[str]:
+    return (decision or {}).get(key) or None
+
+
+# ── the card ───────────────────────────────────────────────────────────────────────────────────────
+def _card(key: str, lines: list, decision: Optional[dict], accounts) -> dict:
+    """One person's card from their lines in the window ([(sent, row)] newest first, maybe none) and their
+    row in bd.potential_contacts (or None). What a person typed comes first."""
+    rows = [r for _s, r in lines]
+    company, source, account = potential_company.card_company(key, accounts, typed=_typed(decision, "company"))
+    state = state_of(decision)
+    card = {"email": key, "name": _typed(decision, "name") or _first(rows, "name"),
+            "phone": _typed(decision, "phone") or _first(rows, "phone"),
+            "company": company, "company_source": source, "company_note": potential_company.note(account),
+            "state": state, "proposals": [_proposal(r, s) for s, r in lines]}
+    # added_by, decided_at and contact unset are serialize.potential_contact's empty values (one place)
+    if state != TO_REVIEW:
+        card["decided_at"] = decision["decided_at"]
+    if state == ADDED:
+        card["added_by"] = ({"id": decision["decided_by"], "name": decision["decided_by_name"]}
+                            if decision["decided_by"] is not None else None)
+        card["contact"] = {"id": decision["contact_id"], "name": decision["contact_name"]}
+    return card
+
+
+def _phones(lines: list, decision: Optional[dict]) -> set:
+    """The person's phones as BD matches them (E.164): every line's, and the one typed on the card."""
+    raw = [r.get("phone") for _s, r in lines] + [_typed(decision, "phone")]
+    return {p for p in (to_e164(v) for v in raw if v) if p}
+
+
+# ── the list ───────────────────────────────────────────────────────────────────────────────────────
 def listing(since: _dt.date | None = None, state: str = ALL) -> dict:
     """The page's list (see the module's docstring). `since` is a date (that day's start, Central).
     The provider is asked BEFORE any BD connection is checked out (see the module's docstring)."""
@@ -161,27 +230,82 @@ def listing(since: _dt.date | None = None, state: str = ALL) -> dict:
     answer = sent_proposals.people(since=since)
     with db.connect() as conn:
         by_key = _people(answer["rows"], cut, _own_domains(), _logins(conn))
-        phones = {k: {p for p in (to_e164(r.get("phone")) for _s, r in lines) if p} for k, lines in by_key.items()}
+        decisions = _decisions(conn, by_key)
+        phones = {k: _phones(lines, decisions.get(k)) for k, lines in by_key.items()}
         matches = in_bd(conn, by_key, set().union(*phones.values()) if phones else ())
         # nobody to list: BD's accounts are not read
         accounts = (potential_company.Accounts.load(conn, {normalize.email_domain(k) for k in by_key})
                     if by_key else None)
     known_emails = {m["email_lower"] for m in matches if m["email_lower"]}
     known_phones = {m["phone_e164"] for m in matches if m["phone_e164"]}
-    items = []
-    for key, lines in by_key.items():
-        if key in known_emails or phones[key] & known_phones:
-            continue
-        rows = [r for _s, r in lines]
-        company, source, account = potential_company.card_company(key, accounts)
-        # added_by, decided_at and contact are left unset: serialize.potential_contact holds their empty
-        # values (one place) until #1026 to #1028 fill them.
-        items.append({"email": key, "name": _first(rows, "name"), "phone": _first(rows, "phone"),
-                      "company": company, "company_source": source, "company_note": potential_company.note(account),
-                      "state": TO_REVIEW, "proposals": [_proposal(r, s) for s, r in lines]})
+    items = [_card(key, lines, decisions.get(key), accounts) for key, lines in by_key.items()
+             if key not in known_emails and not phones[key] & known_phones]
     items.sort(key=lambda p: p["email"])
     items.sort(key=lambda p: p["proposals"][0]["sent_at"], reverse=True)
-    log.info("potential BD contacts: %d to review, %d already in BD, provider %s",
-             len(items), len(by_key) - len(items), answer["freshness"])
+    log.info("potential BD contacts: %d listed (%d decided), %d already in BD, provider %s",
+             len(items), sum(1 for p in items if p["state"] != TO_REVIEW), len(by_key) - len(items),
+             answer["freshness"])
     shown = [p for p in items if state == ALL or p["state"] == state]
     return {"items": shown, "total": len(shown), "freshness": answer["freshness"], "since": since}
+
+
+# ── a correction (#1026) ───────────────────────────────────────────────────────────────────────────
+CORRECTABLE = ("name", "company", "phone")
+
+
+def correct(key: str, changes: dict) -> dict:
+    """Saves what a person typed on a To review card, for everyone: `changes` holds some of name,
+    company and phone, each a trimmed string or None (None clears it, and the card shows the proposal's
+    again). `key` is a person_key. Answers the person's card.
+
+    The person must be on the list (in the window, not skipped, not in BD) or already have a row: else
+    404 NOT_ON_LIST, and nothing is written. The first correction makes their row, in state to_review.
+    A decided person is 409 with the page's words; an added person whose BD contact is gone reads as never
+    decided, and the correction puts their row back to to_review. The provider is asked first, with no
+    BD connection held."""
+    from . import errors
+
+    since = default_since()
+    answer = sent_proposals.people(since=since)
+    with db.connect() as conn:
+        logins = _logins(conn)
+        if skipped(key, _own_domains(), logins):
+            raise errors.not_found(NOT_ON_LIST)
+        lines = _people(answer["rows"], bizdate.central_midnight(since), _own_domains(), logins).get(key, [])
+        decision = conn.execute("select * from potential_contacts where email = %s for update", (key,)).fetchone()
+        if decision is None:
+            phones = _phones(lines, None)
+            if not lines or in_bd(conn, [key], phones):
+                raise errors.not_found(NOT_ON_LIST)
+        elif state_of(decision) == ADDED:
+            raise errors.conflict(ALREADY_ADDED)
+        elif state_of(decision) == NOT_A_BD_CONTACT:
+            raise errors.conflict(ALREADY_SET_ASIDE)
+        _save(conn, key, changes)
+        decision = _decisions(conn, [key])[key]
+        accounts = potential_company.Accounts.load(conn, {normalize.email_domain(key)})
+    log.info("potential BD contact corrected: %s", ", ".join(sorted(changes)))
+    return _card(key, lines, decision, accounts)
+
+
+def _save(conn, key: str, changes: dict) -> None:
+    """Insert or update the person's row with `changes`, back in to_review (the row was to_review, or an
+    added row whose BD contact is gone). Never touches a decided row: a decision that lands between the
+    check and here leaves the row as it is, and the 409 reads it."""
+    from psycopg import sql
+
+    from . import errors
+
+    cols = [c for c in CORRECTABLE if c in changes]
+    statement = sql.SQL(
+        "insert into potential_contacts (email, {cols}) values (%(email)s, {vals})"
+        " on conflict (email) do update set {sets}, state = 'to_review', contact_id = null, decided_by = null,"
+        " decided_at = null, snapshot = null, updated_at = bd_now()"
+        " where potential_contacts.state = 'to_review'"
+        " or (potential_contacts.state = 'added' and potential_contacts.contact_id is null)"
+        " returning email").format(
+        cols=sql.SQL(", ").join(sql.Identifier(c) for c in cols),
+        vals=sql.SQL(", ").join(sql.Placeholder(c) for c in cols),
+        sets=sql.SQL(", ").join(sql.SQL("{c} = excluded.{c}").format(c=sql.Identifier(c)) for c in cols))
+    if conn.execute(statement, {"email": key, **{c: changes[c] for c in cols}}).fetchone() is None:
+        raise errors.conflict(ALREADY_ADDED)

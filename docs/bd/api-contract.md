@@ -679,16 +679,22 @@ string.
 }
 ```
 
-- `name`, `phone`: from the newest proposal that has one (only a project's own contact has a phone;
-  a recipient who is not gets `null`, never a guess from the address).
+- `name`, `phone`: as typed on the card (#1026, `POST /api/bd/review/candidates/edit`), else from the
+  newest proposal that has one (only a project's own contact has a phone; a recipient who is not gets
+  `null`, never a guess from the address).
 - `proposals`: every proposal sent to this person inside the window, newest first: the project, the
   scope's name when the project has several scopes (else `null`), `pipeline` (`direct` | `gc`), the
   Bid, `sent_at` (the latest send) and `outcome` (`Won` | `Lost` | `Waiting`, as the board reads it).
-- `state`: `to_review` | `added` | `not_a_bd_contact`. Until Add to BD and Not a BD contact are built
-  (#1027, #1028) every person is `to_review`, and `added_by` (a UserRef), `decided_at` and `contact`
-  (the BD contact Add made, `{ "id", "name" }`) are `null`.
-- `company` and `company_source` (#1025): the first that applies. `typed` (typed on the card, #1026)
-  and `intake` (the project's Company box, #1030) come with their own tickets. `bd`: the BD account
+- `state`: `to_review` | `added` | `not_a_bd_contact`, from the person's row in `bd.potential_contacts`
+  (migration 023, #1026): `to_review` with no row or a correction only. Add to BD and Not a BD contact
+  are built in #1027 and #1028; until then the only decided people are the old per-project review's,
+  which 023 copied in by email. `decided_at` is when a decided person was decided (else `null`); on an
+  `added` person `added_by` (a UserRef, or `null` when the old review did not record who) and `contact`
+  (the BD contact Add made, `{ "id", "name" }`); `null` otherwise. An `added` person whose BD contact was
+  deleted for good reads as never decided: `to_review`, with those three `null` (spec decision 14).
+- `company` and `company_source` (#1025): the first that applies. `typed`: the company typed on the card
+  (#1026), whatever the email says, free mail too, shown as typed (`company_note` still looks it up).
+  `intake` (the project's Company box, #1030) comes with its own ticket. `bd`: the BD account
   whose people use the person's email domain (any category, archived or not, a merged-away account
   leading to the one it was merged into; two accounts on one domain, the one with more people there,
   then the older); also `bd` when the name made from the email domain is a BD account's name (as
@@ -864,7 +870,8 @@ BD route serves that path with another method.
   "user": { "id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": true, "last_seen_at": "2026-11-04T08:12:00-06:00" },
   "can": { "send": true, "analytics": false, "admin": false, "admin_area": false, "import": true, "run_batch": false, "week": true, "pick_owner": false,
            "add_contact": true, "edit_contact": true, "clear_duplicate": false, "cadence": true, "manage_entries": false,
-           "manage_admins": false, "move_company": true, "merge_companies": false, "delete_contact": true, "star_account": true, "delete_company": true },
+           "manage_admins": false, "move_company": true, "merge_companies": false, "delete_contact": true, "star_account": true, "delete_company": true,
+           "review_potential": true },
   "today": "2026-11-04",
   "timezone": "America/Chicago"
 }
@@ -872,13 +879,13 @@ BD route serves that path with another method.
 
 `can` per BD role:
 
-| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies | delete_contact | star_account | delete_company |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | | yes | yes | yes |
-| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes | | | |
-| manager | | yes | | | | | yes | yes | | | | yes | | | yes | | | | |
-| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes | yes | yes | yes |
-| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies | delete_contact | star_account | delete_company | review_potential |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | | yes | yes | yes | yes |
+| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes | | | | yes |
+| manager | | yes | | | | | yes | yes | | | | yes | | | yes | | | | | |
+| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes | yes | yes | yes | yes |
+| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 
 `pick_owner`: may look at any salesperson's week (`GET /api/bd/week?owner=`); This Week shows the
 "Whose week?" picker. A salesperson sees only their own week. This Week and the contact page show
@@ -950,6 +957,13 @@ This Week (#904) reads `delete_contact` and one more, with the same owner rules 
   a phone, where a row has no "..." button, an opened row's foot carries the same button.
 
 Since 2026-12-02 (Hanz) the Contacts page reads neither `clear_duplicate` nor `merge_companies`.
+
+Potential BD Contacts (#1026, spec #1022) reads one key; every BD role reads the page itself:
+
+- `review_potential`: the page's buttons, so a manager (who reads all three tabs) sees none. Today the
+  To review card's **Edit** (`POST /api/bd/review/candidates/edit`: salesperson, assistant, admins);
+  Add to BD, Not a BD contact and Move back join it as they are built (#1027, #1028), and the project
+  drawer's Add to BD reads it too (#1031).
 
 #### `GET /api/bd/settings` (any BD role)
 
@@ -2569,8 +2583,8 @@ Who is listed (`backend/bd/potential_contacts.py`):
   Won, Lost or Waiting; one item per person, by lower-cased email. Test projects, trashed projects and
   scopes still waiting for their combined email never reach BD (the provider leaves them out);
 - **not** a person already in BD: a BD contact with the same email, or failing that the same
-  `phone_e164` as any phone on their proposals, in any category, archived or not, at a merged-away
-  account too;
+  `phone_e164` as any phone on their proposals or the phone typed on their card, in any category,
+  archived or not, at a merged-away account too;
 - **not** a relay, no-reply or Treadwell address: the domains buildingconnected.com, isqft.com,
   constructconnect.com, planhub.com, smartbidnet.com, procore.com (and their subdomains), Treadwell's own
   (wetreadwell.com) and the tool's sign-in domain; the local parts noreply, no-reply, donotreply,
@@ -2578,13 +2592,52 @@ Who is listed (`backend/bd/potential_contacts.py`):
   login. A shared mailbox at a real company (estimating@, bids@) is kept.
 
 Each person's company and its "already in BD" note are `backend/bd/potential_company.py`'s (#1025; see
-PotentialContact). They are read, never stored: nothing about an untouched person is written to BD.
+PotentialContact). They are read, never stored: nothing about an untouched person is written to BD. A
+person somebody corrected or decided about has one row in `bd.potential_contacts` (migration 023), by
+lower-cased email; its typed name, company and phone come first on the card, and its state is the
+person's. A decided person shows on their tab while they are in the window (the decided tabs' snapshots
+for when the proposal side is down come with #1027 and #1028). The old per-project `candidates` table is
+read by nothing (023 copied its added and ignored rows in) and is not dropped.
 
 `freshness` is the provider's word: `live`; `stale` (the portal could not be reached and the board's last
 list answered; the page says the list may be out of date); `offline` (nothing could be read: no items,
 and the page says "The proposal list can't be reached right now"). Search and the Direct / GC filter run
 in the browser over this one answer: no email, name or company ever goes in a query string. Nothing
 about a person is logged: a list logs its counts and the freshness word.
+
+#### `POST /api/bd/review/candidates/edit` (salesperson, assistant)
+
+Corrects the name, company and phone on a To review card, for everyone (#1026). The person is their
+email, in the body (never a path or a query string). Send any of `name`, `company`, `phone`; a field
+left out is kept, and a blank one (`""` or `null`) clears what was typed, so the card shows the
+proposal's again. Runs of spaces in a name or company become one.
+
+```json
+{ "email": "mia.thornton@switchgrass.example.com", "company": "Switchgrass Holdings" }
+```
+
+Response: the person's card, `{ "ok": true, "item": PotentialContact }`, with a typed company as
+`company_source: "typed"`:
+
+```json
+{ "ok": true, "item": { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass Holdings", "company_source": "typed", "company_note": null, "phone": "816-555-0182", "state": "to_review", "added_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" }] } }
+```
+
+- The first correction of a person makes their row in `bd.potential_contacts`, in state `to_review`; a
+  person nobody corrects or decides about never has one.
+- 404 `"That person is not on the review list."`: a person with no row who is not on the list now (no
+  proposal in the 90 days, already in BD, or the proposal list can't be reached), and always a skipped
+  address (relay, no-reply, Treadwell's own, a BD login's), which is never written. A person with a row
+  can be corrected while the proposal list is down (the card comes back with no proposals).
+- 409 `"Already added to BD."` or `"Already marked as not a BD contact."` for a decided person. An
+  `added` person whose BD contact is gone reads as never decided and is corrected (their row goes back to
+  `to_review`).
+- 400 with `fields`: `email` `"Use one email address."` (missing, not text, a display string or a
+  list); `name`, `company`, `phone` `"Use text."` or `"Keep this to N characters or fewer."` (200 for a
+  name or a company, as Add contact takes; 40 for a phone). Nothing to save is 400 `"Send a name, a
+  company or a phone to save."`.
+- A manager is 403: every BD role reads the page, but only `review_potential`'s roles change it.
+- The log line names the fields that changed, never their values or the email.
 
 ### Not built yet (503 after the role check)
 

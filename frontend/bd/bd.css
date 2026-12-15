@@ -1941,7 +1941,7 @@
   .bd-app .ad-imports-cards { display: block; }
 }
 
-/* ── Potential BD Contacts (#1024: one card per person, their proposals inside) ────────────────────── */
+/* ── Potential BD Contacts (#1024: one card per person, their proposals inside; #1026 Edit) ────────── */
 .bd-app .rv-views { margin-bottom: 14px; }
 .bd-app .rv-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; }
 .bd-app .rv-tools[hidden] { display: none; }
@@ -1974,6 +1974,15 @@
   background: var(--bd-ok-bg); color: var(--bd-ok); }
 .bd-app .rv-empty-ico.is-quiet { background: var(--bd-neutral-bg); color: var(--bd-neutral); }
 .bd-app .rv-empty-title { flex: 1 1 200px; font-size: 15px; font-weight: 600; color: var(--bd-ink); }
+.bd-app .rv-card-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; padding-top: 12px;
+  border-top: 1px solid var(--bd-line); }
+.bd-app .rv-edit-btn { gap: 6px; }
+/* #1026: the card's details, corrected in place (bd-review.js editHtml) */
+.bd-app .rv-edit { margin: 14px 0 0 52px; }
+.bd-app .rv-edit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 14px; }
+.bd-app .rv-edit-err { margin-top: 10px; }
+.bd-app .rv-edit-err[hidden] { display: none; }
+.bd-app .rv-edit-bar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 @media (max-width: 767px) {
   /* the three tabs share the row, none scrolled out of sight */
   .bd-app .rv-views.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
@@ -1987,6 +1996,9 @@
   .bd-app .rv-prop { padding-left: 0; }
   .bd-app .rv-phone { display: block; }
   .bd-app .rv-sep { display: none; }
+  .bd-app .rv-edit { margin-left: 0; }
+  .bd-app .rv-edit-fields { grid-template-columns: minmax(0, 1fr); }
+  .bd-app .rv-edit-bar > .btn { flex: 1 1 0; }
 }
 
 /* ── Analytics ──────────────────────────────────────────────────────────────────────────── */
