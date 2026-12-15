@@ -686,7 +686,9 @@ string.
 - `proposals`: every proposal sent to this person inside the window, newest first: the project, the
   scope's name when the project has several scopes (else `null`), `pipeline` (`direct` | `gc`), the
   Bid, `sent_at` (the latest send) and `outcome` (`Won` | `Lost` | `Waiting`, as the board reads it).
-- `state`: `to_review` | `added` | `not_a_bd_contact`, from the person's row in `bd.potential_contacts`
+- `state`: `to_review` | `added` | `not_a_bd_contact` (on the project drawer's list only, #1031, also
+  `in_bd` and `not_a_person`: see "The project drawer's list" under Potential BD Contacts), from the person's row in
+  `bd.potential_contacts`
   (migration 023, #1026): `to_review` with no row or a correction only; `added` once Add to BD made
   their BD contact (#1027, or the old per-project review's add, which 023 copied in by email);
   `not_a_bd_contact` once somebody pressed Not a BD contact (#1028, or the old review's ignore, which 023
@@ -993,8 +995,10 @@ Potential BD Contacts (#1026, spec #1022) reads one key; every BD role reads the
   assistant's card also shows the owner picker (Add to BD's `owner_id`); a salesperson's never does (they
   own what they add). A To review card's **Not a BD contact**
   (`POST /api/bd/review/candidates/set-aside`) and a Not added card's **Move back**
-  (`POST /api/bd/review/candidates/move-back`) read it too (#1028), and the project drawer's Add to BD
-  will (#1031).
+  (`POST /api/bd/review/candidates/move-back`) read it too (#1028), and so does the project drawer's
+  **Add to BD** (#1031): the head action on a sent, non-Test project's drawer on Direct Projects and GC
+  Projects shows only to a person with this key, so never to a BD manager (decided 13) or to a tool user
+  with no BD login. Its pop-up calls the same routes as the page.
 
 #### `GET /api/bd/settings` (any BD role)
 
@@ -2600,7 +2604,8 @@ untouched person.
 Query: `state` (`to_review` | `added` | `not_a_bd_contact` | `all`, default `all`: the page reads its
 three tabs in one load), `since` (a date, default 90 days ago, Central). Anything else in either is 400
 with `fields`. Response: `{ "ok": true, "items": [PotentialContact], "total": N, "freshness": "live",
-"since": "2026-08-06" }`, people newest proposal first.
+"since": "2026-08-06" }`, people newest proposal first. With `project_id` instead, the project drawer's
+list (#1031, below).
 
 ```json
 {
@@ -2647,6 +2652,47 @@ list answered; the page says the list may be out of date); `offline` (nothing co
 and the page says "The proposal list can't be reached right now"). Search and the Direct / GC filter run
 in the browser over this one answer: no email, name or company ever goes in a query string. Nothing
 about a person is logged: a list logs its counts and the freshness word.
+
+**The project drawer's list: `GET /api/bd/review/candidates` with `project_id` (any BD role).** The
+project drawer's **Add to BD** (#1031): everyone ONE sent proposal went to, for the pop-up on its
+drawer on Direct Projects and GC Projects. `project_id` is the proposal's draft id (letters, digits, `-`
+and `_`, at most 100; else 400 `project_id` `"Use a project id."`): an id, never an email, so the query
+string holds nothing about a person. `state` and `since` are ignored.
+
+```json
+{
+  "ok": true,
+  "items": [
+    { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass Holdings", "company_source": "intake", "company_note": null, "phone": "816-555-0182", "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000910", "project_name": "Old Mill Retrofit", "scope_name": null, "pipeline": "gc", "bid": 61200.0, "sent_at": "2026-03-02T09:00:00-06:00", "outcome": "Lost" }] },
+    { "email": "dana.whitlow@prairieridge.example.com", "name": null, "company": "Prairie Ridge Builders LLC", "company_source": "bd", "company_note": "Prairie Ridge Builders LLC is already in BD", "phone": null, "state": "in_bd", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": { "id": 21, "name": "Dana Whitlow" }, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000910", "project_name": "Old Mill Retrofit", "scope_name": null, "pipeline": "gc", "bid": 61200.0, "sent_at": "2026-03-02T09:00:00-06:00", "outcome": "Lost" }] },
+    { "email": "bids@buildingconnected.com", "name": null, "company": null, "company_source": "none", "company_note": null, "phone": null, "state": "not_a_person", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "proposals": [] }
+  ],
+  "total": 3,
+  "freshness": "live",
+  "since": null,
+  "project_id": "00000000-0000-4000-8000-000000000910"
+}
+```
+
+- **Any age** (decided 8): the 90 days are the page's alone. The provider is asked for the window and,
+  when the proposal is not in it, for that one proposal too; the person's other proposals in the window
+  are on their card as well, so the drawer and the page agree about them.
+- **Every person, in the portal's order** (the primary first), each once, each marked: `to_review`,
+  `added` and `not_a_bd_contact` as the page reads them; `in_bd` for a person already in BD by the
+  page's one rule (email, then a phone; any category, archived or not; a person set aside who became a
+  BD contact too), with `contact` the BD contact they match (`{ "id", "name" }`, the pop-up's link to
+  their page); `not_a_person` for a skipped address (relay, no-reply, Treadwell's own, a BD login's), of
+  whom only `email` and the proposal's `name` for them are sent, and nothing is ever stored.
+- A Test, trashed or unknown project lists nobody (the provider leaves it out): `items` `[]`.
+  `freshness` as the page's list; two reads give the worse word.
+- Logged: counts and the freshness word only.
+
+Every POST below also takes the drawer's `project_id` in its body (`{ "email": ..., "project_id": ... }`,
+the same rule, 400 `project_id` `"Use a project id."`; `null` is none): the window widens to that
+proposal's send, so a person only on a proposal older than the 90 days can be added, corrected, set aside
+or moved back from its drawer. The decision is the page's: an add from the drawer is on the page's Added
+tab, Added by whoever pressed it (from its snapshot when the proposal is older than the window). Without
+`project_id`, the 90 days hold as before.
 
 #### `POST /api/bd/review/candidates/edit` (salesperson, assistant)
 
@@ -2778,7 +2824,7 @@ their card (name, company, phone) kept. The person is their email, in the body:
 ```
 
 Response: the card, `to_review` again; `listed`: whether they are on To review now (a proposal in the
-90 days and not in BD); `in_bd`: whether a BD contact matches them (so they never will be); and
+90 days and not in BD; the page's To review even when the drawer's `project_id` widened the window); `in_bd`: whether a BD contact matches them (so they never will be); and
 `freshness`, the proposal side's word, as the list gives it. With the proposal list `offline`, or no
 proposal in the window, `listed` is `false` and the card has no proposals: they show on To review again
 once a proposal in the window lists them. The page's toast says which of the three it was from these
