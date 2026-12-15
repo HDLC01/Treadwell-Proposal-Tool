@@ -219,6 +219,11 @@ def can(user) -> dict:
         # admins. The page shows the item by this key and then by the row's account_owner
         # (bd-shared.js BD.mayDeleteCompany), so it is there exactly when the route would delete.
         "delete_company": may_delete_company(user),
+        # Potential BD Contacts' buttons (#1026, spec #1022): correct a card's name, company and phone
+        # (POST /api/bd/review/candidates/edit), and Add to BD, Not a BD contact and Move back as they
+        # are built (#1027, #1028; the project drawer's Add to BD, #1031). Every BD role reads the page;
+        # a manager sees no buttons.
+        "review_potential": a or role in ("salesperson", "assistant"),
     }
 
 

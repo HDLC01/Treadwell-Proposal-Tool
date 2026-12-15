@@ -269,7 +269,8 @@ MAP: tuple = (
 # summary's attempts (008, #848), Record a Call's recordings (013, #884; their transcript's times and
 # what was heard, 021, #885) and the Gmail connections and Connect states of the follow-up drafts (015;
 # keyed by the person's sign-in email since 017) and Find email's runs and found details (018, #998)
-# have no place in the old app:
+# have no place in the old app, nor have Potential BD Contacts' per-person decisions (023, #1026; the old
+# per-project candidates table is still copied as it was, and nothing reads it any more):
 # a rollback leaves them in schema bd, where the next forward copy's preflight names them like any table
 # holding rows.
 TOOL_ONLY_TABLES: tuple = (
@@ -306,6 +307,10 @@ TOOL_ONLY_TABLES: tuple = (
         ("id", BIGINT), ("contact_id", BIGINT), ("run_id", BIGINT), ("kind", TEXT), ("value", TEXT),
         ("source_url", TEXT), ("found", BOOL), ("reason", TEXT), ("status", TEXT), ("status_by", BIGINT),
         ("status_at", TS), ("created_at", TS)), identity=False),
+    Table("", "potential_contacts", (
+        ("email", TEXT), ("state", TEXT), ("name", TEXT), ("company", TEXT), ("phone", TEXT), ("contact_id", BIGINT),
+        ("decided_by", BIGINT), ("decided_at", TS), ("snapshot", JSONB), ("created_at", TS), ("updated_at", TS)),
+        key=("email",), identity=False),
 )
 
 # bd_carry in the OLD database (see BD_CARRY): the BD-only state a reverse copy saves for the next

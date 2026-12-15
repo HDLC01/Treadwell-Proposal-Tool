@@ -14,17 +14,24 @@ The made-up people on the proposals:
   Sam Owner       sam.owner@gmail.com                    (COMPANY_ROWS) free mail: no company
   Dana Whitlow    dana.whitlow@prairieridge.example.com  already in BD (the seed's contact 21): not listed
   team@buildingconnected.com                             a bid platform's relay: not listed
+
+Corrections (#1026): a To review card's Edit (salesperson, assistant, admin: /api/bd/me's review_potential)
+saves the name, company and phone for everyone (bd.potential_contacts). Each test starts with no
+corrections: the module's database is cleared of them after every test.
 """
 import pytest
 
-from _bd_browser import (DESKTOP, PHONE, Page, browser, live_app_db, require_playwright, set_sent_proposals,
-                         sideways)
+import json
+
+from _bd_browser import (DESKTOP, PHONE, Page, browser, live_app_db, require_playwright, run_sql,
+                         set_sent_proposals, sideways)
 
 AVERY = "avery.quill@example.com"         # salesperson
 CASEY = "casey.moret@example.com"         # assistant
 DEVON = "devon.hale@example.com"          # manager
 EMERY = "emery.stoll@example.com"         # admin
 ROUTE = "/api/bd/review/candidates"
+EDIT = ROUTE + "/edit"
 
 MIA, ELI, ANN = ("mia.thornton@switchgrass.example.com", "eli.marchetti@brightwater.example.com",
                  "ann.roe@kawriver.example.com")
@@ -88,6 +95,7 @@ def page_as(env):
         pg.locator("#rv-body[aria-busy=false]").wait_for(timeout=15000)
         return p, pg
     yield _open
+    run_sql(env[1], "delete from bd.potential_contacts")
     for p in opened:
         assert p.errors == [], p.errors
         assert p.bd_errors() == [], p.bd_errors()
@@ -132,7 +140,8 @@ def test_to_review_shows_one_card_per_person_with_their_proposals_newest_first(p
     assert pg.locator("#rv-body").inner_text().count("dana.whitlow") == 0, "already in BD"
     assert "buildingconnected" not in pg.locator("#rv-body").inner_text(), "a relay address"
     assert p.asked == ["GET " + ROUTE], "one load, no query string"
-    assert pg.locator("#rv-body button, #rv-body a").count() == 0, "Add and Not a BD contact come later"
+    assert pg.locator("#rv-body button:not([data-act=edit]), #rv-body a").count() == 0, \
+        "Add and Not a BD contact come later"
 
 
 def test_the_other_tabs_are_empty_until_people_are_decided(page_as, expect):
@@ -256,3 +265,233 @@ def test_on_a_phone_the_phone_number_gets_its_own_line_with_no_stray_dot(page_as
     expect(mia.locator(".rv-phone")).to_have_text("816-555-0182", use_inner_text=True)
     phone, reach = mia.locator(".rv-phone").bounding_box(), mia.locator(".rv-reach").bounding_box()
     assert phone["x"] == pytest.approx(reach["x"], abs=0.5), "the number starts its own line"
+
+
+# ── correcting a card (#1026) ────────────────────────────────────────────────────────────────────
+def card_of(pg, email):
+    return pg.locator('#rv-body .rv-card[data-email="%s"]' % email)
+
+
+def test_a_correction_shows_on_another_fixture_users_page_after_reload(page_as, expect):
+    p, pg = page_as(AVERY)
+    posted = []
+    pg.on("request", lambda r: r.method == "POST" and r.url.endswith(EDIT) and posted.append(json.loads(r.post_data)))
+    mia = card_of(pg, MIA)
+    mia.locator("button[data-act=edit]").click()
+    form = mia.locator("form.rv-edit")
+    expect(form).to_be_visible()
+    expect(form.get_by_label("Name")).to_have_value("Mia Thornton")
+    expect(form.get_by_label("Company")).to_have_value("Switchgrass")
+    expect(form.get_by_label("Phone")).to_have_value("816-555-0182")
+    expect(form.get_by_label("Company")).to_be_focused()
+    expect(form.locator(".field-hint")).to_have_text("A guess from the email address.")
+    form.get_by_label("Company").fill("Switchgrass Holdings")
+    expect(form.locator(".field-hint")).to_be_hidden()
+    form.get_by_role("button", name="Save").click()
+    expect(mia.locator(".rv-company")).to_have_text("Switchgrass Holdings")
+    expect(mia.locator("form.rv-edit")).to_have_count(0)
+    expect(mia.locator("button[data-act=edit]")).to_be_focused()
+    assert posted == [{"email": MIA, "company": "Switchgrass Holdings"}], "only what changed is sent"
+    assert p.asked == ["GET " + ROUTE, "POST " + EDIT], "the email goes in the body, never the address"
+    assert "switchgrass" not in pg.url.lower()
+    _, other = page_as(CASEY)                                    # another fixture user, a fresh load
+    expect(card_of(other, MIA).locator(".rv-company")).to_have_text("Switchgrass Holdings")
+    pg.reload()
+    expect(card_of(pg, MIA).locator(".rv-company")).to_have_text("Switchgrass Holdings")
+
+
+def test_the_name_and_phone_are_corrected_the_same_way(page_as, expect):
+    _, pg = page_as(EMERY)                                       # an admin
+    ann = card_of(pg, ANN)
+    ann.locator("button[data-act=edit]").click()
+    form = ann.locator("form.rv-edit")
+    expect(form.get_by_label("Name")).to_have_value("")
+    form.get_by_label("Name").fill("Ann Roe")
+    form.get_by_label("Phone").fill("785-555-0144")
+    form.get_by_label("Phone").press("Enter")
+    expect(ann.locator(".rv-name")).to_have_text("Ann Roe")
+    expect(ann.locator(".rv-reach")).to_have_text(ANN + " · 785-555-0144")
+    assert names(pg) == ["Eli Marchetti", "Mia Thornton", "Ann Roe"]
+
+
+def test_cancel_and_escape_leave_the_card_as_it_was(page_as, expect):
+    p, pg = page_as(CASEY)                                       # an assistant
+    mia = card_of(pg, MIA)
+    mia.locator("button[data-act=edit]").click()
+    mia.locator("form.rv-edit").get_by_label("Company").fill("Somebody Else")
+    mia.locator("form.rv-edit").get_by_role("button", name="Cancel").click()
+    expect(mia.locator(".rv-company")).to_have_text("Switchgrass")
+    expect(mia.locator("button[data-act=edit]")).to_be_focused()
+    mia.locator("button[data-act=edit]").click()
+    expect(mia.locator("form.rv-edit").get_by_label("Company")).to_have_value("Switchgrass")
+    mia.locator("form.rv-edit").get_by_label("Name").press("Escape")
+    expect(mia.locator("form.rv-edit")).to_have_count(0)
+    assert p.asked == ["GET " + ROUTE], "nothing was saved"
+
+
+def test_saving_with_nothing_changed_sends_nothing(page_as, expect):
+    p, pg = page_as()
+    eli = card_of(pg, ELI)
+    eli.locator("button[data-act=edit]").click()
+    eli.locator("form.rv-edit").get_by_role("button", name="Save").click()
+    expect(eli.locator("form.rv-edit")).to_have_count(0)
+    assert p.asked == ["GET " + ROUTE]
+
+
+def test_a_search_while_editing_keeps_what_was_typed(page_as, expect):
+    _, pg = page_as()
+    mia = card_of(pg, MIA)
+    mia.locator("button[data-act=edit]").click()
+    mia.locator("form.rv-edit").get_by_label("Company").fill("Switchgrass Holdings")
+    pg.fill("#rv-q", "mia")
+    expect(card_of(pg, MIA).locator("form.rv-edit").get_by_label("Company")).to_have_value("Switchgrass Holdings")
+
+
+def test_a_manager_sees_no_edit_control(page_as, expect):
+    _, pg = page_as(DEVON)
+    expect(pg.locator("#rv-body .rv-card")).to_have_count(3)
+    assert pg.locator("#rv-body button, #rv-body form, #rv-body input").count() == 0
+    _, sales = page_as(AVERY)
+    expect(sales.locator("#rv-body .rv-card button[data-act=edit]")).to_have_count(3)
+
+
+@pytest.mark.parametrize("email,may", [(AVERY, False), (DEVON, True)], ids=["salesperson-without", "manager-with"])
+def test_the_edit_control_follows_review_potential(page_as, expect, email, may):
+    """The page reads /api/bd/me's review_potential, not a role or another key: flip it and Edit follows."""
+    def flip(page):
+        def answer(route):
+            body = route.fetch().json()
+            body["can"]["review_potential"] = may
+            route.fulfill(status=200, json=body)
+        page.route("**/api/bd/me", answer)
+    _, pg = page_as(email, before=flip)
+    expect(pg.locator("#rv-body .rv-card")).to_have_count(3)
+    expect(pg.locator("#rv-body .rv-card button[data-act=edit]")).to_have_count(3 if may else 0)
+
+
+def set_aside(env, email):
+    """Somebody else's Not a BD contact, straight in the database (#1028 builds the button)."""
+    run_sql(env[1], "insert into bd.potential_contacts (email, state, decided_at)"
+                    " values (%s, 'not_a_bd_contact', now())", (email,))
+
+
+def hold_saves(pg):
+    """Every correction's POST waits in `held` until the test lets it go (route.continue_())."""
+    held = []
+    pg.route("**" + EDIT, lambda route: held.append(route))
+    return held
+
+
+def wait_for(pg, held):
+    for _ in range(100):
+        if held:
+            return held[0]
+        pg.wait_for_timeout(50)
+    raise AssertionError("the page never sent the correction")
+
+
+def test_while_a_save_is_out_no_other_card_opens_and_its_answer_lands_on_its_own_card(page_as, expect):
+    _, pg = page_as()
+    held = hold_saves(pg)
+    mia, eli = card_of(pg, MIA), card_of(pg, ELI)
+    mia.locator("button[data-act=edit]").click()
+    mia.locator("form.rv-edit").get_by_label("Company").fill("Switchgrass Holdings")
+    mia.locator("form.rv-edit").get_by_role("button", name="Save").click()
+    route = wait_for(pg, held)
+    expect(eli.locator("button[data-act=edit]")).to_be_disabled()
+    mia.locator("form.rv-edit").get_by_label("Name").press("Escape")
+    expect(mia.locator("form.rv-edit")).to_have_count(1)
+    expect(mia.locator("form.rv-edit button[data-act=save]")).to_be_disabled()
+    pg.fill("#rv-q", "switch")                                  # a redraw while the save is out
+    expect(card_of(pg, MIA).locator("form.rv-edit button[data-act=cancel]")).to_be_disabled()
+    pg.fill("#rv-q", "")
+    expect(card_of(pg, ELI).locator("button[data-act=edit]")).to_be_disabled()   # and after a redraw
+    route.continue_()
+    expect(mia.locator(".rv-company")).to_have_text("Switchgrass Holdings")
+    expect(pg.locator("#bd-toasts")).to_contain_text("Saved. Everyone sees the change.")
+    expect(eli.locator("button[data-act=edit]")).to_be_enabled()
+    eli.locator("button[data-act=edit]").click()
+    expect(eli.locator("form.rv-edit")).to_have_count(1)
+
+
+def test_a_refused_save_says_why_even_when_its_card_is_out_of_sight(env, page_as, expect):
+    """Somebody else sets Mia aside while RJ's correction is out: the 409's words reach him."""
+    p, pg = page_as()
+    held = hold_saves(pg)
+    mia = card_of(pg, MIA)
+    mia.locator("button[data-act=edit]").click()
+    mia.locator("form.rv-edit").get_by_label("Company").fill("Switchgrass Holdings")
+    mia.locator("form.rv-edit").get_by_role("button", name="Save").click()
+    route = wait_for(pg, held)
+    pg.fill("#rv-q", "eli")                                     # Mia's card is filtered away
+    expect(mia).to_have_count(0)
+    set_aside(env, MIA)
+    route.continue_()
+    expect(pg.locator("#bd-toasts")).to_contain_text("Already marked as not a BD contact.")
+    pg.fill("#rv-q", "")
+    form = card_of(pg, MIA).locator("form.rv-edit")
+    expect(form.get_by_label("Company")).to_have_value("Switchgrass Holdings")
+    expect(form.locator("button[data-act=save]")).to_be_enabled()
+    assert p.bd_errors() == [(409, EDIT)]
+    p.http.clear()                                              # the one refusal this test asked for
+
+
+def test_a_refused_save_shows_its_words_on_the_open_card(env, page_as, expect):
+    p, pg = page_as()
+    held = hold_saves(pg)
+    mia = card_of(pg, MIA)
+    mia.locator("button[data-act=edit]").click()
+    mia.locator("form.rv-edit").get_by_label("Company").fill("Switchgrass Holdings")
+    mia.locator("form.rv-edit").get_by_role("button", name="Save").click()
+    route = wait_for(pg, held)
+    set_aside(env, MIA)
+    route.continue_()
+    expect(mia.locator("form.rv-edit .rv-edit-err")).to_have_text("Already marked as not a BD contact.")
+    expect(mia.locator("form.rv-edit button[data-act=save]")).to_be_enabled()
+    assert p.bd_errors() == [(409, EDIT)]
+    p.http.clear()
+
+
+def test_blanking_the_proposals_phone_is_refused_in_place(page_as, expect):
+    """Nothing typed, so a blank has nothing to clear: the Phone box says so and nothing says Saved."""
+    p, pg = page_as()
+    mia = card_of(pg, MIA)
+    mia.locator("button[data-act=edit]").click()
+    form = mia.locator("form.rv-edit")
+    form.get_by_label("Phone").fill("")
+    form.get_by_role("button", name="Save").click()
+    expect(form.locator('[data-field="phone"] .field-error')).to_have_text(
+        "This came from the proposal, so it can't be left blank. Type a new one instead.")
+    expect(form.get_by_label("Phone")).to_be_focused()
+    expect(pg.locator("#bd-toasts .toast-ok")).to_have_count(0)
+    assert p.bd_errors() == [(400, EDIT)]
+    p.http.clear()
+
+
+def test_a_typed_phone_that_is_a_bd_contacts_says_the_person_is_in_bd(page_as, expect):
+    """913-555-0107 is the seed's Lena Ortiz: Mia now matches a BD contact and leaves To review."""
+    _, pg = page_as()
+    mia = card_of(pg, MIA)
+    mia.locator("button[data-act=edit]").click()
+    mia.locator("form.rv-edit").get_by_label("Phone").fill("913.555.0107")
+    mia.locator("form.rv-edit").get_by_role("button", name="Save").click()
+    expect(pg.locator("#bd-toasts")).to_contain_text(
+        "Saved. A BD contact already has that phone, so this person is in BD now.")
+    expect(card_of(pg, MIA)).to_have_count(0)
+    expect(pg.locator('#rv-views [data-count="to_review"]')).to_have_text("2")
+
+
+def test_on_a_phone_the_correction_form_fits_and_every_control_is_big_enough(page_as, expect):
+    _, pg = page_as(viewport=PHONE)
+    mia = card_of(pg, MIA)
+    edit_btn = mia.locator("button[data-act=edit]")
+    assert edit_btn.bounding_box()["height"] >= 44
+    edit_btn.click()
+    pg.evaluate("() => document.fonts.ready.then(() => true)")
+    assert sideways(pg) <= 1
+    controls = mia.locator("form.rv-edit input, form.rv-edit button")
+    assert controls.count() == 5
+    for i in range(controls.count()):
+        bb = controls.nth(i).bounding_box()
+        assert bb["height"] >= 44, (i, bb)
+        assert bb["x"] >= 0 and bb["x"] + bb["width"] <= PHONE["width"] + 0.5, (i, bb)

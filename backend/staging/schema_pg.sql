@@ -4889,6 +4889,251 @@ $bd_sql$;
 end
 $bd_migration$;
 
+-- 023_potential_contacts.sql
+do $bd_migration$
+begin
+  if not exists (select 1 from bd.schema_migrations where name = '023_potential_contacts.sql') then
+    execute $bd_sql$
+-- Applied only by backend/bd/migrate.py or by the generated BD part of
+-- backend/staging/schema_pg.sql, each inside ONE transaction, so the SET LOCAL below puts every
+-- object this file creates in schema bd.
+set local search_path = bd, pg_catalog;
+
+-- 023: Potential BD Contacts' decisions (#1026, spec #1022; GLOSSARY.md "Potential BD Contacts",
+-- "Potential BD contact", "Not a BD contact"). The page lists everyone the tool sent a proposal to in
+-- the last 90 days who is not in BD yet, one card per PERSON, found by their email address. The people
+-- themselves come from the proposal side on every load (bd/sent_proposals.py) and are never stored.
+-- What BD stores is what its people did about a person, one row each:
+--
+-- potential_contacts: one row per person somebody corrected or decided about. AN UNTOUCHED PERSON HAS
+-- NO ROW, and an address the page never lists (a bid platform's relay, a no-reply sender, Treadwell's
+-- own, a BD login's: bd/potential_contacts.skipped) is never written here.
+--   * email: the person, trimmed and lower-cased (bd/potential_contacts.person_key). The key.
+--   * state: to_review (only corrected), added (Add to BD made `contact_id`), not_a_bd_contact (set
+--     aside for good, until Move back). A decided row says when (`decided_at`) and, when known, who
+--     (`decided_by`; an old review's row may not know).
+--   * name, company, phone: what a person typed on the card, shown to everyone in place of the
+--     proposal's (a typed company is the card's company, source "typed"). Null when nothing was typed;
+--     never an empty string.
+--   * contact_id: the BD contact Add to BD made, only on an added row. ON DELETE SET NULL, so Delete for
+--     good still works on that contact; an added row left pointing at nothing reads as never decided
+--     (spec decision 14).
+--   * snapshot: the card as it was at the decision, so the Added and Not added tabs read when the
+--     proposal side is down: {"name", "company", "proposals": [at most the newest five, each
+--     {project_id, project_name, scope_name, pipeline, bid, sent_at, outcome}]}. Never a phone or an
+--     email. Null until somebody decides.
+--
+-- THE COPY (spec decision 6): the old per-project review (candidates, 001) kept a decision per project
+-- and email. Every person with an added or ignored row gets ONE row here, by the trimmed, lower-cased
+-- email, the latest decision winning (decided_at, else when the old row was made, then the newest row):
+-- added -> added with its BD contact, ignored -> not_a_bd_contact. The old rows' name and company were
+-- the tool's, not typed, so they go in the snapshot, not the overrides (a phone never goes in a
+-- snapshot); the snapshot's proposals are that person's newest five old rows (Direct only: the old
+-- review read Direct quotes), sent_at being the old quote date as YYYY-MM-DD and outcome null (the old
+-- review never knew it), where a live snapshot will hold a timestamp and Won / Lost / Waiting. An
+-- address the page never lists is not copied: the same rule as bd/potential_contacts.person_key and
+-- skipped, which tests/test_bd_migrate_023_potential_contacts.py holds to the Python lists. With no
+-- decided rows the copy writes nothing.
+--
+-- ADDITIVE ONLY: one new table and the copy into it; the candidates table is read, never written or
+-- dropped (nothing reads it any more). grants.sql walks the catalog, so bd_app gets the table (row
+-- level security, its policy, select/insert/update/delete) with no change to that file.
+-- tests/test_bd_migrate_023_potential_contacts.py.
+create table potential_contacts (
+  email        text primary key
+                 check (email = lower(btrim(email)) and length(email) <= 254 and email ~ '^.+@[^@]+$'),
+  state        text not null default 'to_review' check (state in ('to_review', 'added', 'not_a_bd_contact')),
+  name         text check (name is null or length(name) between 1 and 200),
+  company      text check (company is null or length(company) between 1 and 200),
+  phone        text check (phone is null or length(phone) between 1 and 200),
+  contact_id   bigint references contacts (id) on delete set null,
+  decided_by   bigint references users (id),
+  decided_at   timestamptz,
+  snapshot     jsonb check (snapshot is null or jsonb_typeof(snapshot) = 'object'),
+  created_at   timestamptz not null default bd_now(),
+  updated_at   timestamptz not null default bd_now(),
+  check (state = 'to_review' or decided_at is not null),
+  check (contact_id is null or state = 'added')
+);
+create index potential_contacts_contact_idx on potential_contacts (contact_id) where contact_id is not null;
+
+-- ── the copy of the old review's decisions ─────────────────────────────────────────────────────────
+with old as (
+  select c.*, k.person, substring(k.person from '@([^@]*)$') as domain,
+         split_part(substring(k.person from '^(.*)@[^@]*$'), '+', 1) as local_part
+    from candidates c cross join lateral (select lower(btrim(c.email)) as person) k
+   where c.email is not null
+),
+listable as (
+  select * from old
+   where person ~ '^.+@[^@]+$'
+     and person !~ '[[:space:]<>,;"()]' and position('[' in person) = 0 and position(']' in person) = 0
+     and length(person) <= 254
+     and local_part not in ('noreply', 'no-reply', 'donotreply', 'do-not-reply', 'mailer-daemon',
+                            'notifications', 'notification')
+     and domain <> 'wetreadwell.com'
+     and not exists (
+       select 1 from unnest(array['buildingconnected.com', 'isqft.com', 'constructconnect.com', 'planhub.com',
+                                  'smartbidnet.com', 'procore.com']) as d (root)
+        where domain = d.root or right(domain, length(d.root) + 1) = '.' || d.root)
+     and not exists (select 1 from users u where lower(btrim(u.email)) = person)
+),
+decided as (
+  select distinct on (person) person, status, contact_id, added_by, coalesce(decided_at, created_at) as decided_at,
+         nullif(btrim(contact_name), '') as name, nullif(btrim(company), '') as company
+    from listable
+   where status in ('added', 'ignored')
+   order by person, coalesce(decided_at, created_at) desc, id desc
+)
+insert into potential_contacts (email, state, contact_id, decided_by, decided_at, snapshot)
+select d.person,
+       case d.status when 'added' then 'added' else 'not_a_bd_contact' end,
+       case d.status when 'added' then d.contact_id end,
+       d.added_by,
+       d.decided_at,
+       jsonb_build_object(
+         'name', d.name,
+         'company', d.company,
+         'proposals', coalesce((
+           select jsonb_agg(jsonb_build_object(
+                    'project_id', p.project_id, 'project_name', p.project_name, 'scope_name', null,
+                    'pipeline', 'direct', 'bid', p.quote_total, 'sent_at', to_char(p.quote_date, 'YYYY-MM-DD'),
+                    'outcome', null) order by p.quote_date desc nulls last, p.id desc)
+             from (select * from listable l where l.person = d.person
+                    order by l.quote_date desc nulls last, l.id desc limit 5) p), '[]'::jsonb))
+  from decided d;
+$bd_sql$;
+    insert into bd.schema_migrations (name) values ('023_potential_contacts.sql');
+    execute $bd_sql$
+-- THE PRIVILEGE MODEL OF SCHEMA bd (#802, #805). Not a numbered migration: it is re-applied in
+-- full after every run, by backend/bd/migrate.py (inside each migration's transaction and once
+-- more at the end) and by the generated BD part of backend/staging/schema_pg.sql. So it is safe to
+-- run any number of times, and it covers every object a LATER migration adds without being edited:
+-- each step below walks the catalog of schema bd instead of naming objects.
+--
+-- Every grant or revoke that names a role other than public sits in a block that first checks the
+-- role exists: staging has no anon or authenticated roles, and a plain revoke would fail every
+-- staging deploy. bd_app itself is made by hand on prod and by the staging schema file on staging;
+-- when it is missing, its part is skipped and the runner says so.
+--
+-- What this leaves:
+--   public                          nothing on schema bd or anything in it
+--   anon, authenticated, service_role   nothing on schema bd or anything in it (where they exist)
+--   bd_app                          USAGE on the schema; select/insert/update/delete on the tables;
+--                                   select only on the ledger and on the views; USAGE, SELECT and
+--                                   UPDATE on every sequence (UPDATE so the copy tool can set them
+--                                   past the highest id); execute on the functions. Nothing else,
+--                                   and its search_path is bd, pg_catalog on the login itself.
+--   every table                     row level security on, with one policy, bd_app_all, for bd_app
+--   every view                      security_invoker on
+--   every function                  search_path pinned to bd, pg_catalog
+
+-- ── 1. public: nothing ──────────────────────────────────────────────────────────────────────────
+revoke all on schema bd from public;
+revoke all on all tables in schema bd from public;
+revoke all on all sequences in schema bd from public;
+revoke all on all functions in schema bd from public;
+
+-- ── 2. Supabase's API roles: nothing, where they exist ──────────────────────────────────────────
+do $bd_grants$
+declare
+  r text;
+begin
+  foreach r in array array['anon', 'authenticated', 'service_role'] loop
+    if exists (select 1 from pg_catalog.pg_roles where rolname = r) then
+      execute pg_catalog.format('revoke all on schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all tables in schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all sequences in schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all functions in schema bd from %I', r);
+    end if;
+  end loop;
+end
+$bd_grants$;
+
+-- ── 3. functions: search_path pinned; views: security_invoker on ───────────────────────────────
+do $bd_grants$
+declare
+  f regprocedure;
+  v regclass;
+begin
+  for f in
+    select p.oid::regprocedure from pg_catalog.pg_proc p
+     where p.pronamespace = 'bd'::regnamespace
+       and not coalesce('search_path=bd, pg_catalog' = any (p.proconfig), false)
+  loop
+    execute pg_catalog.format('alter function %s set search_path = bd, pg_catalog', f);
+  end loop;
+  for v in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind = 'v'
+       and not coalesce('security_invoker=on' = any (c.reloptions), false)
+  loop
+    execute pg_catalog.format('alter view %s set (security_invoker = on)', v);
+  end loop;
+end
+$bd_grants$;
+
+-- ── 4. row level security on every table, one policy for bd_app ────────────────────────────────
+do $bd_grants$
+declare
+  t regclass;
+  has_app boolean := exists (select 1 from pg_catalog.pg_roles where rolname = 'bd_app');
+begin
+  for t in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind in ('r', 'p')
+  loop
+    if not (select c.relrowsecurity from pg_catalog.pg_class c where c.oid = t) then
+      execute pg_catalog.format('alter table %s enable row level security', t);
+    end if;
+    if has_app and not exists (select 1 from pg_catalog.pg_policy
+                                where polrelid = t and polname = 'bd_app_all') then
+      execute pg_catalog.format(
+        'create policy bd_app_all on %s as permissive for all to bd_app using (true) with check (true)', t);
+    end if;
+  end loop;
+end
+$bd_grants$;
+
+-- ── 5. bd_app: the BD CRM's own login ───────────────────────────────────────────────────────────
+do $bd_grants$
+declare
+  t regclass;
+begin
+  if not exists (select 1 from pg_catalog.pg_roles where rolname = 'bd_app') then
+    return;
+  end if;
+  grant usage on schema bd to bd_app;
+  for t in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind in ('r', 'p', 'v')
+  loop
+    if t = 'bd.schema_migrations'::regclass
+       or (select c.relkind from pg_catalog.pg_class c where c.oid = t) = 'v' then
+      -- The ledger is written only by the admin login, and a view is read-only.
+      execute pg_catalog.format('revoke all on %s from bd_app', t);
+      execute pg_catalog.format('grant select on %s to bd_app', t);
+    else
+      execute pg_catalog.format('revoke truncate, references, trigger on %s from bd_app', t);
+      execute pg_catalog.format('grant select, insert, update, delete on %s to bd_app', t);
+    end if;
+  end loop;
+  grant usage, select, update on all sequences in schema bd to bd_app;
+  grant execute on all functions in schema bd to bd_app;
+  -- Only when it is not already so: the setting is cluster-wide, and rewriting it on every run
+  -- would make runs against two databases of one server collide.
+  if not exists (select 1 from pg_catalog.pg_db_role_setting
+                  where setrole = 'bd_app'::regrole and setdatabase = 0
+                    and 'search_path=bd, pg_catalog' = any (setconfig)) then
+    alter role bd_app set search_path = bd, pg_catalog;
+  end if;
+end
+$bd_grants$;
+$bd_sql$;
+  end if;
+end
+$bd_migration$;
+
 -- grants.sql, re-applied on every deploy
 -- THE PRIVILEGE MODEL OF SCHEMA bd (#802, #805). Not a numbered migration: it is re-applied in
 -- full after every run, by backend/bd/migrate.py (inside each migration's transaction and once
