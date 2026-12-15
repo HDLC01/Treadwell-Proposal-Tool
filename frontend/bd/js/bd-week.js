@@ -741,7 +741,7 @@
    *  Where its word would not fit (a list under 720px, a phone) it is a check icon named for the
    *  company: a row's word shows from a 720px list up (bd.css .wk-row-word), Next up's off a phone. */
   function doneBtnHTML(r, onRow) {
-    return '<button type="button" class="btn ' + (onRow ? "wk-row-btn" : "wk-next-done") + '" data-act="done" aria-label="' +
+    return '<button type="button" class="btn btn-ok ' + (onRow ? "wk-row-btn" : "wk-next-done") + '" data-act="done" aria-label="' +
       esc("Done for " + companyName(r)) + '" title="Mark this row done for this week. Nothing is logged.">' +
       icon("check", 18) + '<span class="' + (onRow ? "wk-row-word" : "hide-phone") + '">Done</span></button>';
   }
@@ -750,7 +750,7 @@
    *  row comes off this week, as More's does (doSnooze; Undo through reopen). Named for the company, its
    *  word from a 720px list up, as Done's. On every open row, maintenance included (#1011). */
   function offBtnHTML(r) {
-    return '<button type="button" class="btn wk-row-btn" data-act="snooze" aria-label="' + esc("Not this week for " + companyName(r)) +
+    return '<button type="button" class="btn btn-warn wk-row-btn" data-act="snooze" aria-label="' + esc("Not this week for " + companyName(r)) +
       '" title="Take this row off this week\'s list. It does not count as done.">' + icon("clock", 18) +
       '<span class="wk-row-word">Not this week</span></button>';
   }
@@ -870,7 +870,7 @@
         // (bd.css .wk-next-acts-end): on a phone where Call's whole number and they do not fit one line,
         // they move together under Call instead of squeezing it.
         '<span class="wk-next-acts-end">' +
-        '<button type="button" class="btn hide-phone" data-act="snooze">' + icon("clock", 18) + "Not this week</button>" +
+        '<button type="button" class="btn btn-warn hide-phone" data-act="snooze">' + icon("clock", 18) + "Not this week</button>" +
         doneBtnHTML(r, false) +
         moreBtnHTML("More for " + c.name, "wk-next-more") + "</span></div>" +
         (S.canPick && r.score != null && !maint ? '<p class="wk-score wk-next-score">' + esc("Priority " + r.score) + "</p>" : "");

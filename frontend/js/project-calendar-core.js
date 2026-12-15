@@ -1868,7 +1868,8 @@
     fm_foreman: {
       from: "From the Treadwell Projects calendar: the Foreman named on the job's bars. A job two"
         + " Foremen shared counts wholly for the one with the most Budgeted workdays on it.",
-      tells: "Each Foreman's row adds up their jobs in the period; their jobs are listed under it." },
+      tells: "A Foreman with one job shows it under their name. With more, their figures add up"
+        + " their jobs in the period and each job is listed under them." },
     fm_deadline: {
       from: "From the Treadwell Projects calendar: the last day of the job's last bar.",
       tells: "When the job was finished. A job belongs to the period its Deadline falls in." },
@@ -1891,8 +1892,9 @@
     fm_left_out: {
       from: "Counted by Project Analytics from this year's finished jobs with a Deadline in the"
         + " period.",
-      tells: "The jobs that could not be measured, by why. Jobs on or over budget are not counted"
-        + " here." },
+      tells: "The jobs that could not be measured, by why; jobs on or over budget are not counted"
+        + " here. No found or confirmed Budget opens its jobs, where an admin can confirm or pick"
+        + " an estimate." },
   };
 
   /** The label of heading `key`: {from, tells}, with "{hours}" worded as the server's Hours a day
@@ -2194,7 +2196,9 @@
    *                    each figure worded with its unit; % under is the Foreman's total Hours
    *                    under over their total Budget, never an average of their jobs' percents;
    *                    rows are their jobs by % under: {key, number, name, deadline, budget,
-   *                    actual, under, percent};
+   *                    actual, under, percent}. The Foreman and each row also carry the bar's
+   *                    numbers: budget_h, actual_h, under_h (hours) and fill (Actual hours over
+   *                    Budget as a percent, one decimal, 0 to 100; 0 with no Budget);
    *    left_out        the jobs left out in the period, one line per reason that has any, in the
    *                    server's order: {reason, label, count ("1 job")};
    *    empty           the plain line for a period with no job under budget ("" when it has one);
@@ -2233,6 +2237,13 @@
       var an = a.name.toLowerCase(), bn = b.name.toLowerCase();
       return an < bn ? -1 : an > bn ? 1 : 0;
     });
+    // The bar (option A, Hanz 2026-12-16): the whole bar is the Budget, the fill the Actual
+    // hours, the rest the Hours under. Its fill as a percent of the bar, one decimal, never below
+    // none or past the whole bar; no Budget, no fill.
+    var fill = function (actual, budget) {
+      if (!(budget > 0) || !(actual > 0)) return 0;
+      return Math.min(100, Math.round(actual / budget * 1000) / 10);
+    };
     var foremen = groups.map(function (g) {
       var rows = g.jobs.map(function (j) {
         return { j: j, pct: pct(hoursOf(j.hours_under), hoursOf(j.budget_hours)) };
@@ -2248,12 +2259,14 @@
       return {
         name: g.name, jobs: jobsText(g.jobs.length), budget: wholeHours(g.budget),
         actual: wholeHours(g.actual), under: wholeHours(g.under), percent: pctText(g.pct),
+        budget_h: g.budget, actual_h: g.actual, under_h: g.under, fill: fill(g.actual, g.budget),
         rows: rows.map(function (r) {
           var j = r.j;
+          var b = hoursOf(j.budget_hours), a = hoursOf(j.actual_hours), u = hoursOf(j.hours_under);
           return { key: String(j.key || ""), number: j.job_number ? String(j.job_number) : "",
             name: String(j.name || ""), deadline: dayLong(j.deadline),
-            budget: wholeHours(hoursOf(j.budget_hours)), actual: wholeHours(hoursOf(j.actual_hours)),
-            under: wholeHours(hoursOf(j.hours_under)), percent: pctText(r.pct) };
+            budget: wholeHours(b), actual: wholeHours(a), under: wholeHours(u),
+            percent: pctText(r.pct), budget_h: b, actual_h: a, under_h: u, fill: fill(a, b) };
         }),
       };
     });
@@ -2269,6 +2282,26 @@
       empty: foremen.length ? "" : "No finished job came in under budget " + words + ".",
       left_out_empty: left.length ? "" : "No job was left out " + words + ".",
     };
+  }
+
+  /** The jobs behind the "No found or confirmed Budget" count for the period `id` (#953), in the
+   *  server's order (Deadline first): {key, number, name, deadline, why, work_type, box}. `why` is
+   *  the few words Plan vs Actual writes under a Budget (budgetNote: "Estimate to confirm", "No
+   *  estimate found", "Estimate has no man-hours"); `box` is the job detail's Estimate box
+   *  (estimateBox) for the same budget, so an admin (`admin`) gets the same Yes / Pick another /
+   *  Pick one, under the key Plan vs Actual's confirm takes, and everyone else the line alone. */
+  function foremenNoBudget(data, id, admin) {
+    var span = foremenSpan(foremenPeriodOf(id).id, foremenToday(data));
+    var f = foremenBlock(data) || {};
+    return (Array.isArray(f.left_out) ? f.left_out : []).filter(function (x) {
+      return !!x && typeof x === "object" && x.reason === "no_budget" && validDay(x.deadline)
+        && x.deadline >= span.from && x.deadline <= span.to;
+    }).map(function (x) {
+      var p = { key: x.key, name: x.name, budget: x.budget };
+      return { key: String(x.key || ""), number: x.job_number ? String(x.job_number) : "",
+        name: String(x.name || ""), deadline: dayLong(x.deadline), why: budgetNote(p),
+        work_type: String(x.work_type || ""), box: estimateBox(p, !!admin) };
+    });
   }
 
   /** The calendar's own words over the Foremen figures, as Plan vs Actual words them: the last
@@ -2382,6 +2415,6 @@
     FOREMEN_PERIODS: FOREMEN_PERIODS, FOREMEN_PERIOD: FOREMEN_PERIOD,
     FOREMEN_REASONS: FOREMEN_REASONS, FOREMEN_READ: FOREMEN_READ,
     FOREMEN_NOT_BUILT: FOREMEN_NOT_BUILT, foremenSpan: foremenSpan, foremenView: foremenView,
-    foremenState: foremenState, foremenAsOf: foremenAsOf,
+    foremenState: foremenState, foremenAsOf: foremenAsOf, foremenNoBudget: foremenNoBudget,
   };
 });

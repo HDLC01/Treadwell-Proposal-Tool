@@ -128,7 +128,8 @@ def test_a_foremans_percent_under_is_total_hours_under_over_total_budget_never_a
 
 def test_each_foremans_jobs_are_listed_under_it_by_percent_under_with_every_figure():
     pat = next(f for f in view("year")["foremen"] if f["name"] == "Pat")
-    assert pat["rows"] == [
+    words = ("key", "number", "name", "deadline", "budget", "actual", "under", "percent")
+    assert [{k: r[k] for k in words} for r in pat["rows"]] == [
         {"key": "job:26.102", "number": "26.102", "name": "Example 102",
          "deadline": "Fri, Aug 14, 2026", "budget": "1,000 h", "actual": "600 h",
          "under": "400 h", "percent": "40%"},
@@ -136,6 +137,43 @@ def test_each_foremans_jobs_are_listed_under_it_by_percent_under_with_every_figu
          "deadline": "Tue, Nov 10, 2026", "budget": "100 h", "actual": "90 h",
          "under": "10 h", "percent": "10%"},
     ]
+
+
+# -- the bars (option A, 2026-12-16): the whole bar is the Budget, the fill the Actual hours ------
+def bar(x):
+    return [x["budget_h"], x["actual_h"], x["under_h"], x["fill"]]
+
+
+def test_each_foreman_and_job_carries_its_hours_as_numbers_and_the_bars_fill_percent():
+    """The words stay as they were; the bar needs the numbers: fill is Actual hours over Budget,
+    as a percent to one decimal."""
+    pat = next(f for f in view("year")["foremen"] if f["name"] == "Pat")
+    assert bar(pat) == [1100, 690, 410, 62.7]                 # 690 / 1,100 = 62.7%
+    assert [bar(r) for r in pat["rows"]] == [[1000, 600, 400, 60], [100, 90, 10, 90]]
+    lee = view("month")["foremen"][1]                          # 49.8 of 50: 99.6%
+    assert bar(lee) == [50, 49.8, 0.2, 99.6] and bar(lee["rows"][0]) == [50, 49.8, 0.2, 99.6]
+
+
+def test_the_foreman_label_says_where_a_one_job_foremans_job_sits_and_where_more_jobs_go():
+    """Option A: a one-job Foreman's job sits under their name in the same row (or card); only a
+    Foreman with more jobs has a total and a row per job under it. The label says so."""
+    tells = run('out(P.headingHelp("fm_foreman", null).tells)')
+    assert "listed under it" not in tells
+    assert tells == ("A Foreman with one job shows it under their name. With more, their figures"
+                     " add up their jobs in the period and each job is listed under them.")
+
+
+def test_the_fill_stays_between_none_and_the_whole_bar_and_a_missing_budget_has_no_fill():
+    odd = [
+        dict(job("job:26.111", "Ana", "2026-11-03", 100, 60), actual_hours=150),   # past Budget
+        dict(job("job:26.112", "Bo", "2026-11-04", 100, 60), actual_hours=-5),     # below zero
+        dict(job("job:26.113", "Cy", "2026-11-05", 100, 60), budget_hours=0),
+        dict(job("job:26.114", "Di", "2026-11-06", 100, 60), budget_hours=None),
+        dict(job("job:26.115", "Ed", "2026-11-07", 100, 60), actual_hours=None),
+    ]
+    d = dict(DATA, foremen=dict(DATA["foremen"], jobs=odd, left_out=[]))
+    got = {f["name"]: (f["fill"], f["rows"][0]["fill"]) for f in view("month", d)["foremen"]}
+    assert got == {"Ana": (100, 100), "Bo": (0, 0), "Cy": (0, 0), "Di": (0, 0), "Ed": (0, 0)}
 
 
 def test_this_quarter_and_this_month_keep_only_the_jobs_whose_deadline_falls_in_them():
@@ -279,3 +317,61 @@ def test_before_rakens_first_read_the_as_of_line_never_asks_for_a_button_the_tab
     d = dict(DATA, raken=dict(raken), foremen=dict(DATA["foremen"], raken=raken, jobs=[],
                                                    left_out=[]))
     assert run("out(P.foremenAsOf(%s))" % json.dumps(d)) == ""
+
+
+# -- fixing a missing Budget from the Foremen tab (#953) ------------------------------------------
+SUGGESTED = {"state": "suggested", "how": None, "budgeted_hours": None, "estimates": [],
+             "suggestion": {"id": "d-9", "name": "Example Grange Hall", "job_number": "",
+                            "man_hours": 90, "score": 0.82},
+             "reason": None, "key": "job:26.203"}
+NO_ESTIMATE = {"state": "none", "how": None, "budgeted_hours": None, "estimates": [],
+               "suggestion": None, "reason": "no_estimate", "key": "job:26.204"}
+
+
+def no_budget_data():
+    left = [dict(x) for x in LEFT_OUT]
+    for x in left:
+        if x["key"] == "job:26.203":
+            x.update(budget=SUGGESTED, work_type="Epoxy")
+        if x["key"] == "job:26.204":
+            x.update(budget=NO_ESTIMATE, work_type="Polish")
+    return dict(DATA, foremen=dict(DATA["foremen"], left_out=left))
+
+
+def no_budget(period, admin):
+    return run("out(P.foremenNoBudget(%s, %s, %s))" % (
+        json.dumps(no_budget_data()), json.dumps(period), json.dumps(admin)))
+
+
+def test_the_no_budget_count_opens_a_list_of_its_jobs_with_number_name_deadline_and_why():
+    got = no_budget("year", False)
+    assert [{k: r[k] for k in ("key", "number", "name", "deadline", "why")} for r in got] == [
+        {"key": "job:26.203", "number": "26.203", "name": "Left 203",
+         "deadline": "Thu, Nov 12, 2026", "why": "Estimate to confirm"},
+        {"key": "job:26.204", "number": "26.204", "name": "Left 204",
+         "deadline": "Wed, Apr 1, 2026", "why": "No estimate found"},
+    ]
+    assert [r["key"] for r in no_budget("quarter", False)] == ["job:26.203"]
+    assert no_budget("month", False)[0]["work_type"] == "Epoxy"
+
+
+def test_an_admin_gets_yes_and_pick_another_on_a_suggestion_and_pick_one_on_none():
+    sug, none = no_budget("year", True)
+    assert (sug["box"]["line"], sug["box"]["actions"], sug["box"]["pick_label"]) == (
+        "Is this the estimate?", ["confirm", "pick"], "Pick another")
+    est = sug["box"]["suggestion"]
+    assert (sug["box"]["key"], est["id"], est["hours"]) == ("job:26.203", "d-9", "90 man-hours")
+    assert (none["box"]["actions"], none["box"]["pick_label"], none["box"]["key"]) == (
+        ["pick"], "Pick one", "job:26.204")
+
+
+def test_someone_not_an_admin_reads_the_same_list_with_no_buttons():
+    sug, none = no_budget("year", False)
+    assert sug["box"]["actions"] == [] and none["box"]["actions"] == []
+    assert sug["box"]["line"] == "An estimate waits for an admin to confirm it."
+    assert sug["box"]["suggestion"]["name"] == "Example Grange Hall"
+
+
+def test_a_job_left_out_for_another_reason_is_never_on_the_no_budget_list():
+    keys = [r["key"] for r in no_budget("year", True)]
+    assert "job:26.202" not in keys and "job:26.201" not in keys

@@ -36,6 +36,9 @@ THE BUDGET. The job's Budget is pva_budget's, by the same rules as Plan vs Actua
 Actual lists takes its row's budget; the others are set by pva_budget.apply's `extra` (needs_budget
 says which), after Plan vs Actual's rows, and are never handed to pva_claude: the Foremen jobs'
 budget lookup asks Claude nothing (decision 17). An admin's confirmed link counts on the next GET.
+A job left out for no Budget carries its budget and Work type, so an admin confirms or picks its
+estimate from the Foremen tab with Plan vs Actual's own confirm (#953, decision 6): the budget-link
+route, admin-only, which answers with these figures worked out again.
 """
 from __future__ import annotations
 
@@ -171,7 +174,8 @@ def _budget_reason(budget: Any) -> Optional[str]:
 def figures(jobs: Iterable[Dict[str, Any]], listed_rows: Iterable[Dict[str, Any]],
             side: Dict[str, Any]) -> Dict[str, Any]:
     """The response's "foremen": {"raken": the Raken block (raken_actuals.foremen_side), "jobs":
-    the jobs shown, "left_out": the jobs left out, each with its Deadline and reason}. `jobs` are
+    the jobs shown, "left_out": the jobs left out, each with its Deadline and reason, and one left
+    out for no Budget with its "budget" and "work_type" (#953)}. `jobs` are
     the candidates, the extra ones with their budget set; `listed_rows` Plan vs Actual's rows,
     whose budget a listed job takes. Nothing is shown until Raken has been read."""
     out: Dict[str, Any] = {"raken": side["raken"], "jobs": [], "left_out": []}
@@ -180,9 +184,15 @@ def figures(jobs: Iterable[Dict[str, Any]], listed_rows: Iterable[Dict[str, Any]
     budgets = {r["key"]: r.get("budget") for r in listed_rows}
     sides = side.get("jobs") or {}
 
-    def leave(j: Dict[str, Any], reason: str) -> None:
-        out["left_out"].append({"key": j["key"], "job_number": j["job_number"],
-                                "name": j["name"], "deadline": j["deadline"], "reason": reason})
+    def leave(j: Dict[str, Any], reason: str, budget: Any = None) -> None:
+        row = {"key": j["key"], "job_number": j["job_number"], "name": j["name"],
+               "deadline": j["deadline"], "reason": reason}
+        if reason == REASON_NO_BUDGET:
+            # What an admin needs to confirm or pick its estimate from the Foremen tab (#953):
+            # the budget as Plan vs Actual's row carries it (its link key, the suggestion, why
+            # none) and the Work type the picker reads a Dropbox workbook on.
+            row.update(budget=budget, work_type=j.get("work_type"))
+        out["left_out"].append(row)
 
     for j in jobs:
         if j["punch"]:
@@ -195,7 +205,7 @@ def figures(jobs: Iterable[Dict[str, Any]], listed_rows: Iterable[Dict[str, Any]
         budget = budgets[j["key"]] if j["key"] in budgets else j.get("budget")
         why = _budget_reason(budget)
         if why:
-            leave(j, why)
+            leave(j, why, budget)
             continue
         if r["state"] == REASON_HOURS_NOT_READ:
             leave(j, REASON_HOURS_NOT_READ)

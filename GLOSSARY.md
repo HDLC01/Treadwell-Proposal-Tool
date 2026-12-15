@@ -118,7 +118,7 @@ The Project Analytics tab that shows the Treadwell Projects calendar itself. Not
 _Avoid_: Calendar view
 
 **Foremen**:
-The Project Analytics tab that shows which Foremen brought finished jobs in under budget this year. A job counts once today (Central) is after its Deadline and its Actual hours are below its Budget; running and over-budget jobs are not on it at all. A job two Foremen shared counts wholly for the one with the most Budgeted workdays on it. Jobs with a Punch, Not linked jobs, jobs with no found or confirmed Budget, jobs whose Budget is still being read, jobs whose Actual hours Raken has not been read for (from their Start through their Deadline) and jobs naming no Foreman are left out, each counted by its reason. A job is never shown on part of its hours.
+The Project Analytics tab that shows which Foremen brought finished jobs in under budget this year. A job counts once today (Central) is after its Deadline and its Actual hours are below its Budget; running and over-budget jobs are not on it at all. A job two Foremen shared counts wholly for the one with the most Budgeted workdays on it. Jobs with a Punch, Not linked jobs, jobs with no found or confirmed Budget, jobs whose Budget is still being read, jobs whose Actual hours Raken has not been read for (from their Start through their Deadline) and jobs naming no Foreman are left out, each counted by its reason. A job is never shown on part of its hours. The count of jobs with no found or confirmed Budget opens a list of them; there an admin can confirm a suggested estimate or pick one, as on Plan vs Actual, and the job then counts.
 _Avoid_: Leaderboard, ranking, scorecard
 
 **Duration**:
