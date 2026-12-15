@@ -952,6 +952,18 @@ def test_week_row_takes_the_first_task_and_the_companys_facts():
     assert (out["account_owner"], out["category"]) == (avery, "maintenance")
 
 
+def test_week_row_reads_the_done_task_that_has_a_name_over_an_older_nameless_one():
+    """Deploy week (#1011): one task of a maintenance row closed by the old auto-close (no name, an
+    earlier day), the other marked Done by a salesperson after the deploy. The row reads that Done and its day,
+    not the nameless one, so the line agrees with what the Done answer said."""
+    old = serialize.task(task_row(status="done", done_at=utc(2026, 11, 2, 16, 0)))
+    pressed = serialize.task(task_row(id=402, contact_id=3, status="done", done_at=utc(2026, 11, 4, 16, 0), done_by=2,
+                                      done_by_name="Avery Quill"))
+    out = serialize.week_row("due", [old, pressed], "done", serialize.company_ref(10, "X"), None, [], category="maintenance")
+    assert (out["done_at"], out["done_by_name"]) == ("2026-11-04T10:00:00-06:00", "Avery Quill")
+    out = serialize.week_row("due", [old], "done", serialize.company_ref(10, "X"), None, [])
+    assert (out["done_at"], out["done_by_name"]) == ("2026-11-02T10:00:00-06:00", None)
+
 @pytest.mark.parametrize("key", ["id", "batch_id", "kind", "status"])
 def test_task_missing_required_column_is_a_key_error(key):
     with pytest.raises(KeyError):

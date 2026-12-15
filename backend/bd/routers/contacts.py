@@ -527,8 +527,8 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
 def _release_pinned_tasks(conn, contact_id, new_owner_id) -> None:
     """A contact changed hands: the previous owner's open maintenance tasks for it (this week's list
     and later ones) are snoozed to the following Monday, as the weekly rollover does, so the pin sits
-    on exactly one list. They are not the old owner's to do any more and cannot be taken off by hand.
-    The new owner gets the pin at the next Friday build, or from Give Me 10 More at once (their
+    on exactly one list. They are not the old owner's to do any more (decided 17 of #1009: a change of
+    owner still takes the row off, though since #1011 the old owner could also press Done). The new owner gets the pin at the next Friday build, or from Give Me 10 More at once (their
     ranking sees a due maintenance contact that is on none of their lists)."""
     conn.execute(
         "update tasks t set status = 'snoozed', snoozed_until = b.week_start + 7, closed_by_archive = false"

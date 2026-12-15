@@ -450,6 +450,11 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
     `category` the row's tab ("maintenance" for a "Due now" row, else "bd")."""
     first = tasks[0]
     facts = facts or {}
+    # The done task the row reads: one with a name first (#1011). In the week #1011 ships, a row can hold
+    # a task the old auto-close shut (no name) beside one somebody pressed Done on; the line follows the
+    # pressed one, its name and its day together.
+    done = [t for t in tasks if t["status"] == "done" and t["done_at"]]
+    pressed = next((t for t in done if t.get("done_by_name")), done[0] if done else None)
     return {
         "id": first["id"],
         "section": section,
@@ -457,9 +462,9 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
         "task_ids": [t["id"] for t in tasks],
         "kind": first["kind"],
         "status": status,
-        "done_at": next((t["done_at"] for t in tasks if t["status"] == "done" and t["done_at"]), None),
-        # Who pressed Done (#1011): the done task's, beside its done_at; null when nobody is recorded.
-        "done_by_name": next((t.get("done_by_name") for t in tasks if t["status"] == "done" and t["done_at"]), None),
+        "done_at": pressed["done_at"] if pressed else None,
+        # Who pressed Done (#1011), beside its done_at; null when nobody is recorded.
+        "done_by_name": pressed.get("done_by_name") if pressed else None,
         "snoozed_until": next((t["snoozed_until"] for t in tasks if t["status"] == "snoozed" and t["snoozed_until"]),
                               None),
         "reason": first["reason"],

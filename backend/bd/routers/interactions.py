@@ -143,8 +143,8 @@ def log_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth.c
                                       direction=direction, duration_s=duration, summary=summary,
                                       transcript=transcript)
         crow = svc.recompute_contact(conn, cid)
-    # `task` is always null: logging never closes a row, only Done does (#1011). Kept one release for
-    # pages that still read it.
+    # `task` is always null: logging never closes a row, only Done does (#1011). The contract keeps the
+    # key (docs/bd/api-contract.md, POST /api/bd/interactions); no page reads it.
     return {
         "ok": True,
         "interaction": serialize.interaction(out["interaction"]),

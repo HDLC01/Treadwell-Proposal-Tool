@@ -554,6 +554,30 @@ def test_a_row_has_a_one_click_done_beside_call_that_acts_as_the_menus(page_as, 
     expect(node(pg, DANA).locator(QUICK_DONE)).to_be_visible()
 
 
+def test_done_names_who_pressed_it_from_its_own_answer_before_the_refresh(page_as, expect):
+    """#1011: the done line reads "Done by Avery Quill" from the Done answer itself (applyRow), not only
+    once the week's refresh lands. The refresh's GET /api/bd/week is held until the line is checked."""
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    held, week_get = [], re.compile(r".*/api/bd/week(\?.*)?$")
+    def hold(route):
+        held.append(route)
+    pg.route(week_get, hold)
+    node(pg, DANA).locator(QUICK_DONE).click()
+    done = pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)
+    expect(done.locator(".wk-outcome")).to_have_text("Done by Avery Quill · Wed, Nov 4")
+    for _ in range(50):
+        if held:
+            break
+        pg.wait_for_timeout(100)
+    assert held, "the refresh's week GET was held while the line was read"
+    expect(done.locator(".wk-outcome")).to_have_text("Done by Avery Quill · Wed, Nov 4")
+    pg.unroute(week_get)
+    for r in held:
+        r.continue_()
+    expect(done.locator(".wk-outcome")).to_have_text("Done by Avery Quill · Wed, Nov 4")
+
+
 def test_next_up_has_the_one_click_done_too_maintenance_included(page_as, expect):
     """Hal's maintenance row is Next up and has Done (#1011); an email to him leaves it Next up, and
     its Done takes it off. Then Dana is Next up: her card has Done beside Not this week."""
