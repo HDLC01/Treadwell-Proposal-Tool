@@ -234,6 +234,16 @@ def test_kind_pill_and_first_reason():
     assert none == ""
 
 
+def test_an_old_star_reason_is_never_the_rows_reason():
+    """Accounts have no star (#1010): a row built before then still holds the reason "Starred account";
+    the page skips it, as it skips "Key account", so the next real reason (or none) is shown."""
+    after, alone, lower = call(
+        ("firstReason", [{"reasons": ["Starred account", "Key account", "Last live talk 7 months ago"]}]),
+        ("firstReason", [{"reasons": ["Starred account"]}]),
+        ("firstReason", [{"reason": "starred account."}]))
+    assert (after, alone, lower) == ("Last live talk 7 months ago", "", "")
+
+
 def test_plural_count_duration_tel():
     p1, p2, c, d1, d2, d3, tel, tel2 = call(
         ("plural", [1, "call"]), ("plural", [1234, "call"]), ("fmtCount", [1234567]),
@@ -437,27 +447,20 @@ def test_may_delete_contact_is_the_flag_and_then_an_admin_on_anyone_else_the_own
     assert got == [want for *_, want in cases]
 
 
-def test_may_star_is_the_flag_and_then_an_admin_the_accounts_owner_or_whoever_holds_the_star():
-    """BD.mayStar (#860), the star control on This Week, Contacts and the contact page: can.star_account,
-    then can.admin on any account, else the account's owner (whose star it would be) or the salesperson
-    whose star it still is (to take it off), the rule PUT / DELETE .../star apply (review #1, #2, #5)."""
-    me, avery, blair = {"id": 1}, {"id": 1}, {"id": 2}
-    seller, admin, other = {"star_account": True}, {"star_account": True, "admin": True}, {"star_account": False}
-    cases = [
-        (seller, me, avery, None, True), (seller, me, blair, None, False), (seller, me, None, None, False),
-        (seller, me, blair, avery, True), (seller, me, None, avery, True), (seller, me, blair, blair, False),
-        (seller, None, avery, None, False), (seller, {"id": "1"}, avery, None, False),
-        (admin, me, blair, None, True), (admin, me, None, None, True),
-        (other, me, avery, avery, False), ({"admin": True}, me, avery, None, False), (None, me, avery, None, False),
-    ]
-    got = call(*[("mayStar", [can, who, owner, holder]) for can, who, owner, holder, _ in cases])
-    assert got == [want for *_, want in cases]
+def test_no_account_star_helper_is_left():
+    """Accounts have no star since #1010: BD.starHTML / setStar / mayStar / starWords are gone; only the
+    person star's helpers stay (until #1015)."""
+    src = pathlib.Path(SHARED_JS).read_text(encoding="utf-8")
+    for name in ("starHTML", "setStar", "mayStar", "starWords"):
+        assert "function %s(" % name not in src and "    %s: %s," % (name, name) not in src, name
+    for name in ("personStarHTML", "setPersonStar", "mayStarPerson", "personStarWords"):
+        assert "    %s: %s," % (name, name) in src, name
 
 
 # ── the person star (#861, GLOSSARY.md "Starred contact") ────────────────────────────────────────
 def test_may_star_a_person_is_the_flag_then_an_admin_or_the_contacts_owner():
     """BD.mayStarPerson, the person star on This Week, Contacts and the contact page: can.star_account
-    (the same door as an account's star), then can.admin on anyone, else the contact's owner only, the
+    (the person star's door), then can.admin on anyone, else the contact's owner only, the
     rule PUT / DELETE /api/bd/contacts/{id}/star apply. Owning the ACCOUNT is not enough."""
     me, avery, blair = {"id": 1}, {"id": 1}, {"id": 2}
     seller, admin, other = {"star_account": True}, {"star_account": True, "admin": True}, {"star_account": False}

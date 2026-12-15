@@ -243,11 +243,11 @@ def _accounts_named(conn, normalized_name: str) -> list:
 
 def lock_companies(conn, ids) -> dict:
     """Lock these companies FOR UPDATE, in id order (so two callers never wait on each other in a
-    ring), and return them by id: {id, name, normalized_name, merged_into, merged_at, starred_by,
-    starred_at, starred_contact_id}. 404 when one does not exist. A company move and a merge, Undo or Keep
-    separate (#810, #811) take it first, and so do star and unstar (#860, #861)."""
+    ring), and return them by id: {id, name, normalized_name, merged_into, merged_at,
+    starred_contact_id}. 404 when one does not exist. A company move and a merge, Undo or Keep separate
+    (#810, #811) take it first, and so does a person's star (#861)."""
     want = sorted(set(ids))
-    rows = conn.execute("select id, name, normalized_name, merged_into, merged_at, starred_by, starred_at,"
+    rows = conn.execute("select id, name, normalized_name, merged_into, merged_at,"
                         " starred_contact_id from companies where id = any(%s) order by id for update",
                         (want,)).fetchall()
     if len(rows) != len(want):
@@ -532,7 +532,7 @@ def erase_company(conn, family: list, people: list) -> list:
     return sorted(unused)
 
 
-# ── who owns an account (#810 Q33, Q41; the star's owner, #860) ─────────────────────────────────
+# ── who owns an account (#810 Q33, Q41) ─────────────────────────────────────────────────────────
 def pick_owner(people: list, talks: dict, sellers: set) -> tuple:
     """(owner UserRef or None, other_owners) of one account's people (contacts_summary rows). Only
     salespeople own an account (Q33): `sellers` is the ids of the salespeople among the owners.
@@ -581,27 +581,17 @@ def account_owners(conn, ids: list, category: str) -> dict:
     return out
 
 
-def star_owners(conn, ids) -> dict:
-    """{company id: the account's owner as a UserRef, or None}: whose star the account's is or would be
-    (#860). The owner its BD tab row names, or its Maintenance tab row's when nobody there (not
-    archived) is on the BD tab (pick_owner). The star route, This Week's rows, the Contacts rows and the
-    contact page all read it here, so the page offers the star exactly to whom the route lets star."""
+def account_owner_refs(conn, ids) -> dict:
+    """{company id: the account's owner as a UserRef, or None}. The owner its BD tab row names, or its
+    Maintenance tab row's when nobody there (not archived) is on the BD tab (pick_owner). Account
+    delete (#904), the Start week (#866), This Week's rows and the contact page all read it here, so the
+    page offers an account's actions exactly to whom the routes let act."""
     ids = sorted(set(ids))
     bd = account_owners(conn, ids, "bd")
     maintenance = account_owners(conn, [i for i in ids if not bd[i][2]], "maintenance")
     return {i: bd[i][0] if bd[i][2] else maintenance[i][0] for i in ids}
 
 
-def star_holders(conn, ids) -> dict:
-    """{company id: the salesperson whose star is on it, as a UserRef, or None} (#860,
-    companies.starred_by). Usually the account's owner; a previous owner's when the account changed
-    hands since, who may still take it off."""
-    rows = conn.execute("select c.id, c.starred_by, u.name from companies c left join users u on u.id = c.starred_by"
-                        " where c.id = any(%s)", (sorted(set(ids)),)).fetchall()
-    return {r["id"]: serialize.user_ref(r["starred_by"], r["name"]) if r["starred_by"] is not None else None
-            for r in rows}
-
-
 def account_owner(conn, company_id) -> dict | None:
-    """The account's owner as a UserRef, or None (star_owners). The star is theirs."""
-    return star_owners(conn, [company_id])[company_id]
+    """The account's owner as a UserRef, or None (account_owner_refs)."""
+    return account_owner_refs(conn, [company_id])[company_id]

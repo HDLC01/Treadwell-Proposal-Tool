@@ -1730,26 +1730,19 @@ def test_editing_an_entry_changes_who_sent_it(page_as, expect):
     assert pg.locator('[data-act="entry-dir"]').count() == 0
 
 
-# ── Starred accounts (#860) ───────────────────────────────────────────────────────────────────────
-def test_the_contact_page_stars_the_account(page_as, expect):
-    _, pg = page_as(contact_path(27), AVERY)
-    btn = pg.locator("#cd-star")
-    expect(btn).to_have_attribute("aria-pressed", "false")
-    expect(btn).to_have_accessible_name("Star Bluestem Logistics")
-    btn.click()
-    expect(pg.locator("#cd-star")).to_have_attribute("aria-pressed", "true")
-    expect(pg.locator("#cd-star")).to_be_focused()
-    expect(toasts(pg)).to_contain_text("Bluestem Logistics is starred.")
-    assert contact(pg, 27)["account"]["starred"] is True
-    pg.locator("#cd-star").click()
-    expect(pg.locator("#cd-star")).to_have_attribute("aria-pressed", "false")
-
-
-def test_the_assistant_sees_the_star_but_cannot_press_it(env, page_as, expect):
+# ── no star on the account (#1010) ────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("who", [AVERY, CASEY, EMERY], ids=["owner", "assistant", "admin"])
+def test_the_contact_page_has_no_account_star(env, page_as, expect, who):
+    """Lena (27) at Bluestem, which still holds an old, inert star: the header names the company with no
+    star after it, for the owner, the assistant and an admin alike; the owner keeps the person star."""
     run_sql(env[1], "update companies set starred_by = 1, starred_at = bd_now() where id = 16")
-    _, pg = page_as(contact_path(27), CASEY)
-    expect(pg.locator(".cd-sub .bd-star.is-static")).to_be_visible()
+    _, pg = page_as(contact_path(27), who)
+    expect(pg.locator(".cd-sub")).to_contain_text("Bluestem Logistics")
+    expect(pg.locator("#cd-star")).to_have_count(0)
+    expect(pg.locator(".cd-sub .bd-star")).to_have_count(0)
     expect(pg.locator('[data-act="star"]')).to_have_count(0)
+    expect(pg.locator("#cd-pstar")).to_have_count(0 if who == CASEY else 1)
+    assert "account" not in contact(pg, 27)       # the key only ever carried the account star (#1010)
 
 
 # ── Starred contacts (#861) ───────────────────────────────────────────────────────────────────────

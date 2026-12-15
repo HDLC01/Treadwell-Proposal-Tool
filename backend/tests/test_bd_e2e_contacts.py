@@ -635,13 +635,17 @@ def test_move_back_to_bd_says_which_follow_up_came_off_and_undo_puts_it_back(pag
 
 
 def test_the_whole_move_works_from_the_keyboard(page_as, expect):
-    """Tab from the row's star (#860, at the row's left) past the row to its "..." button, Enter opens the
+    """Tab from the row's company toggle (the row's first stop since #1010) to its "..." button, Enter opens the
     menu on its item, Enter asks, Escape cancels and puts focus back on the row's button; then Space,
     Enter and Enter make the move."""
     p, pg = page_as("/bd/contacts.html", EMERY)
     more = acct(pg, 14).locator("[data-more]")
-    acct(pg, 14).locator('[data-act="star"]').focus()
-    pg.keyboard.press("Tab")
+    first_stop = acct(pg, 14).evaluate("""el => {
+      var stop = el.querySelector('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])');
+      return stop && stop.className;
+    }""")
+    assert first_stop == "ct-acct-toggle", "the row's first stop is %r, not its company toggle" % first_stop
+    acct(pg, 14).locator(".ct-acct-toggle").focus()
     expect(acct(pg, 14).locator(".ct-acct-toggle")).to_be_focused()
     pg.keyboard.press("Tab")
     expect(more).to_be_focused()
@@ -1514,81 +1518,35 @@ def test_the_last_connection_column_shows_exact_dates_for_accounts_and_people(pa
     expect(row.locator('.ct-person[data-contact="30"] .ct-p-last')).to_have_text("Aug 20, 2026")
 
 
-# ── Starred accounts (#860) ───────────────────────────────────────────────────────────────────────
-TOO_MANY = "You can star up to 5 companies. Take a star off first."
+# ── no star on a company (#1010) ──────────────────────────────────────────────────────────────────
+def test_no_company_row_has_a_star_even_one_starred_before(env, page_as, expect):
+    """Bluestem still holds an old, inert star (companies.starred_by): neither its owner, someone else,
+    nor an admin sees a star or an empty star gap on any company row, on either tab."""
+    run_sql(env[1], "update companies set starred_by = 1, starred_at = bd_now() where id = any(%s)", ([16, 17],))
+    for who in (AVERY, CASEY, EMERY):
+        _, pg = page_as("/bd/contacts.html", who)
+        expect(accounts(pg)).to_have_count(8)
+        expect(acct(pg, 16)).to_be_visible()
+        assert no_company_star(pg)
+        pg.get_by_role("tab", name=re.compile("Maintenance")).click()
+        expect(acct(pg, 17)).to_be_visible()
+        assert no_company_star(pg)
 
 
-def star_of(pg, cid):
-    return acct(pg, cid).locator('[data-act="star"]')
+def no_company_star(pg):
+    return pg.evaluate("""() => document.querySelectorAll('#ct-list .ct-acct-head [data-act="star"],'
+      + ' #ct-list .ct-acct-head .bd-star, #ct-list .ct-star-gap').length === 0""")
 
 
-def test_the_owner_stars_an_account_on_both_tabs_and_the_sixth_is_refused(env, page_as, expect):
-    run_sql(env[1], "update contacts set owner_id = 1 where id = 32")       # Osage Plains is Avery's too
-    _, pg = page_as("/bd/contacts.html", AVERY)
-    expect(accounts(pg)).to_have_count(8)
-    btn = star_of(pg, 16)
-    expect(btn).to_have_attribute("aria-pressed", "false")
-    expect(btn).to_have_accessible_name("Star Bluestem Logistics")
-    btn.click()
-    expect(star_of(pg, 16)).to_have_attribute("aria-pressed", "true")
-    expect(star_of(pg, 16)).to_be_focused()
-    expect(toasts(pg)).to_contain_text("Bluestem Logistics is starred.")
-    for cid in (10, 12, 14):
-        star_of(pg, cid).click()
-        expect(star_of(pg, cid)).to_have_attribute("aria-pressed", "true")
-    pg.get_by_role("tab", name=re.compile("Maintenance")).click()
-    star_of(pg, 17).click()
-    expect(star_of(pg, 17)).to_have_attribute("aria-pressed", "true")
-    pg.get_by_role("tab", name=re.compile("BD accounts")).click()
-    star_of(pg, 18).click()
-    expect(toasts(pg)).to_contain_text(TOO_MANY)
-    expect(star_of(pg, 18)).to_have_attribute("aria-pressed", "false")
-    star_of(pg, 16).click()
-    expect(star_of(pg, 16)).to_have_attribute("aria-pressed", "false")
-    star_of(pg, 18).click()
-    expect(star_of(pg, 18)).to_have_attribute("aria-pressed", "true")
-    got = run_sql(env[1], "select id from companies where starred_by = 1 order by id")
-    assert [r["id"] for r in got] == [10, 12, 14, 17, 18]
-
-
-def test_someone_else_sees_the_star_but_has_no_button(env, page_as, expect):
-    run_sql(env[1], "update companies set starred_by = 1, starred_at = bd_now() where id = 16")
-    _, pg = page_as("/bd/contacts.html", CASEY)
-    expect(accounts(pg)).to_have_count(8)
-    expect(acct(pg, 16).locator(".bd-star.is-static")).to_be_visible()
-    expect(pg.locator('#ct-list [data-act="star"]')).to_have_count(0)
-    _, admin = page_as("/bd/contacts.html", EMERY)
-    expect(star_of(admin, 16)).to_have_attribute("aria-pressed", "true")
-    expect(star_of(admin, 18)).to_have_count(1)
-
-
-def test_the_star_follows_the_accounts_owner_and_whoever_holds_it(env, page_as, expect):
-    """Review #2 and #5. Nora (31) moves to Kaw Valley's BD tab as Blair's, so the account's star would
-    be Blair's: Avery's Maintenance row for Kaw Valley offers her none. Blair holds an old star on
-    Bluestem (Avery's account): his Contacts row offers it to him, and once he takes it off it is gone."""
-    run_sql(env[1], "update contacts set category = 'bd', owner_id = 2 where id = 31")
-    run_sql(env[1], "update companies set starred_by = 2, starred_at = bd_now() where id = 16")
-    _, pg = page_as("/bd/contacts.html", AVERY)
-    expect(star_of(pg, 16)).to_have_attribute("aria-pressed", "true")
-    pg.get_by_role("tab", name=re.compile("Maintenance")).click()
-    expect(acct(pg, 17)).to_be_visible()
-    expect(star_of(pg, 17)).to_have_count(0)
-    _, blair = page_as("/bd/contacts.html", "blair.fenn@example.com")
-    expect(star_of(blair, 16)).to_have_attribute("aria-pressed", "true")
-    star_of(blair, 16).click()
-    expect(toasts(blair)).to_contain_text("Bluestem Logistics is no longer starred.")
-    expect(star_of(blair, 16)).to_have_count(0)
-    expect(blair.locator("#ct-a-bd-16")).to_be_focused()     # the button went away: focus goes to its row
-    assert run_sql(env[1], "select starred_by from companies where id = 16")[0]["starred_by"] is None
-
-
-# ── the star heads the row; icon buttons are square (Hanz, 2026-12-04) ─────────────────────────────
+# ── the company's icon heads the row; icon buttons are square (Hanz, 2026-12-04) ──────────────────
 ROW_LAYOUT = """() => {
   const row = document.querySelector('#ct-list .ct-acct[data-acct="16"]');
   const box = el => el.getBoundingClientRect();
   const glyph = sel => [...document.querySelectorAll(sel)].map(b => {
     const r = box(b.querySelector('svg')); return [Math.round(r.width), Math.round(r.height)]; });
-  return {star: box(row.querySelector('[data-act="star"]')).right, icon: box(row.querySelector('.ct-acct-toggle')).left,
+  const head = row.querySelector('.ct-acct-head');
+  return {first: head.firstElementChild.className, icon: box(row.querySelector('.ct-acct-toggle')).left,
+          left: box(row).left,
           name: Math.round(box(row.querySelector('.ct-acct-name')).left),
           person: Math.round(box(row.querySelector('.ct-person .ct-p-who')).left),
           heading: Math.round(box(document.querySelector('.ct-colhead span:nth-child(2)')).left),
@@ -1597,16 +1555,17 @@ ROW_LAYOUT = """() => {
 
 
 @pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
-def test_the_star_is_left_of_the_name_and_icon_buttons_draw_their_icons_full_size(page_as, viewport):
-    """The star sits at the row's left, before the company's icon and name; the Account heading and an
-    open account's people still line up with the name; the star, the trash and the "..." icons are drawn
-    18 x 18 (a small icon button once squeezed them to 10px wide)."""
+def test_the_company_icon_heads_the_row_and_icon_buttons_draw_their_icons_full_size(page_as, viewport):
+    """The row starts with the company's toggle (no star column before it, #1010), near the row's left
+    edge; the Account heading and an open account's people still line up with the name; the person
+    stars, the trash and the "..." icons are drawn 18 x 18."""
     _, pg = page_as("/bd/contacts.html", EMERY, viewport)
     acct(pg, 16).locator(".ct-acct-toggle").click()
     acct(pg, 16).locator(".ct-person").first.wait_for(timeout=15000)
     got = pg.evaluate(ROW_LAYOUT)
-    assert got["star"] <= got["icon"], "the star comes before the company's icon and name"
-    if viewport is DESKTOP:
+    assert "ct-acct-toggle" in got["first"], got
+    assert got["icon"] - got["left"] <= 16, "no empty star column before the company: %r" % got
+    if viewport == DESKTOP:
         assert got["heading"] == got["name"] == got["person"], "the Account heading, the name and the people line up"
     assert got["glyphs"] and set(map(tuple, got["glyphs"])) == {(18, 18)}, got["glyphs"]
     assert sideways(pg) <= 1

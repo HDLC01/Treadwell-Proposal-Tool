@@ -55,24 +55,15 @@
  * done one; a logged call,
  * meeting, email or text for each person due there clears it and moves it to Done.
  *
- * Starred accounts (#860, GLOSSARY.md): the Friday build puts the owner's stars at the top of the 10.
- * Such a row (its first reason is BDCore.STARRED_REASON, "Starred account": the build's own mark, so
- * starring or unstarring mid-week never moves a row, as this week's 10 is not rebuilt) is Next up
- * before any maintenance row, and the other open ones sit in a "Starred" group above "Due now". A
- * starred maintenance account's row (WeekRow.category "maintenance") is light green, though it is a
- * BD-kind row that goes done as any BD row does. Every row, and Next up, shows the company's star
- * (BD.starHTML) from WeekRow.starred, read live: a button for whom BD.mayStar allows (a BD admin, the
- * account's owner, WeekRow.account_owner, who is not always the week's owner, or the salesperson whose
- * star is on it, WeekRow.starred_by), a plain star for anyone else when it is starred. Pressing it stars or
- * takes the star off (PUT / DELETE /api/bd/contacts/accounts/{id}/star) and says it counts from the
- * next Friday list; the sixth star is refused with the server's words. The dots get a "Starred"
- * group, first.
+ * Accounts have no star (#1010, 2026-12-15): the 10 is up to 3 "Due now" rows, then BD by score. A row
+ * an older build put first for a company's own star (its first reason the old star words) is drawn as
+ * any row of its kind: light green only by WeekRow.category / a maintenance row, never by its reason.
  *
  * Starred contacts (#861, GLOSSARY.md): the one person at a company starred as the one to reach first.
  * Every person on a row (opened, or under Next up's "Also at") and Next up's own person carry a person
- * star (BD.personStarHTML, WeekRow.people[].starred) LEFT of their avatar and name, as the company's
- * star sits left of the company's icon and name: a button for whom BD.mayStarPerson allows (a BD admin,
- * or the person's owner, WeekRow.people[].owner: not the account's owner), a plain star for anyone else
+ * star (BD.personStarHTML, WeekRow.people[].starred) LEFT of their avatar and name: a button for whom
+ * BD.mayStarPerson allows (a BD admin, or the person's owner, WeekRow.people[].owner: not the account's
+ * owner), a plain star for anyone else
  * when it is on, else a same-width gap so the names line up. Pressing it stars them (PUT
  * /api/bd/contacts/{id}/star; one per company, so it moves) or takes it off (DELETE), and counts at once:
  * every row of that company leads with them (BDCore.leadFirst, the server's weekly.lead_first), so the
@@ -253,17 +244,8 @@
   function isOpen(r) { return r.status === "open"; }
   /** A "Due now" row: maintenance follow-ups, pinned at the top (inside the 10 or on a pin's own list). */
   function isMaint(r) { return r.section === "due" || r.kind === "maintenance"; }
-  var STARRED_REASON = (window.BDCore && window.BDCore.STARRED_REASON) || "Starred account";
-  /** A row the Friday build put there for a Starred account (#860): its first reason says so. Not
-   *  WeekRow.starred, which is live: a star added or taken off mid-week never moves this week's rows. */
-  function isStarPick(r) { return !isMaint(r) && !!(r.reasons && r.reasons[0] === STARRED_REASON); }
-  /** Light green: a maintenance row, or a starred maintenance account's row (WeekRow.category, #860). */
+  /** Light green: a maintenance row, by its kind or section or WeekRow.category, never by its reason. */
   function isGreen(r) { return isMaint(r) || r.category === "maintenance"; }
-  /** May the person looking star or unstar row `r`'s company? The route's own rule (BD.mayStar): a BD
-   *  admin, the account's owner (WeekRow.account_owner, not the week's owner: a row on Blair's week can
-   *  be Avery's account) or the salesperson whose star is on it (WeekRow.starred_by). */
-  function mayStar(r) { return BD.mayStar(S.can, S.me && S.me.user, r.account_owner, r.starred_by); }
-  function starOf(r, id) { return BD.starHTML(!!r.starred, mayStar(r), companyName(r), id); }
   /** May the person looking star or unstar person `p` on a row (#861)? The route's own rule
    *  (BD.mayStarPerson): a BD admin, or the person's owner (WeekRow.people[].owner). */
   function mayStarPerson(p) { return BD.mayStarPerson(S.can, S.me && S.me.user, p && p.owner); }
@@ -290,11 +272,9 @@
     var openFri = fri.filter(isOpen);
     var extras = extraBatches();
     var openExtra = rows.filter(function (r) { return r.section === "more" && isOpen(r); });
-    // The open Starred rows of the 10 (#860), then the open "Due now" rows (the server's order: they
-    // head every list) come first.
-    var stars = openFri.filter(isStarPick);
+    // The open "Due now" rows (the server's order: they head every list) come first.
     var maint = rows.filter(function (r) { return isMaint(r) && isOpen(r); });
-    var next = stars[0] || maint[0] || openFri[0] || openExtra[0] || null;
+    var next = maint[0] || openFri[0] || openExtra[0] || null;
     var order = {};
     rows.forEach(function (r, i) { order[r.id] = i; });
     var done = rows.filter(function (r) { return r.status === "done"; }).sort(function (a, b) {
@@ -307,9 +287,8 @@
     return {
       rows: rows, fri: fri, openFri: openFri, openExtra: openExtra, extras: extras, next: next,
       maint: maint, due: maint.filter(function (r) { return r !== next; }),
-      starred: stars.filter(function (r) { return r !== next; }),
-      // The 10's own maintenance and Starred rows are drawn in their groups, never again here.
-      rest: openFri.filter(function (r) { return r !== next && !isMaint(r) && !isStarPick(r); }),
+      // The 10's own maintenance rows are drawn in their group, never again here.
+      rest: openFri.filter(function (r) { return r !== next && !isMaint(r); }),
       done: done, off: off, friDone: friDone, friOff: friOff,
     };
   }
@@ -680,12 +659,10 @@
       weekZone = '<div class="wk-week"><p class="wk-zone-label hide-phone">This week</p>' +
         '<p class="wk-count" id="week-count">No list yet</p>' + dueLine + "</div>";
     } else {
-      // One group of dots per kind: the 10's Starred rows first (#860), then maintenance (#859), then
-      // new, then follow-ups.
-      var starsFri = fri.filter(isStarPick);
+      // One group of dots per kind: maintenance (#859), then new, then follow-ups.
       var maints = fri.filter(isMaint);
-      var news = fri.filter(function (r) { return !isMaint(r) && !isStarPick(r) && r.kind === "new"; });
-      var follows = fri.filter(function (r) { return !isMaint(r) && !isStarPick(r) && r.kind !== "new"; });
+      var news = fri.filter(function (r) { return !isMaint(r) && r.kind === "new"; });
+      var follows = fri.filter(function (r) { return !isMaint(r) && r.kind !== "new"; });
       var group = function (list, label) {
         if (!list.length) return "";
         var d = list.filter(function (t) { return t.status === "done"; }).length;
@@ -704,7 +681,6 @@
       var count = all
         ? '<p class="wk-count is-all" id="week-count">' + esc("All " + total + " done") + "</p>"
         : '<p class="wk-count" id="week-count"><span class="wk-count-n">' + done + '</span> <span class="wk-count-of">of ' + total + "</span> done</p>";
-      var sd = starsFri.filter(function (t) { return t.status === "done"; }).length;
       var md = maints.filter(function (t) { return t.status === "done"; }).length;
       var nd = news.filter(function (t) { return t.status === "done"; }).length;
       var fd = follows.filter(function (t) { return t.status === "done"; }).length;
@@ -712,10 +688,9 @@
       weekZone = '<div class="wk-week"><p class="wk-zone-label hide-phone">This week</p>' +
         '<div class="wk-week-line">' + count +
         '<div class="dots wk-dots" role="img" aria-label="' + esc(done + " of " + total + " done: " +
-          (starsFri.length ? sd + " of " + starsFri.length + " starred, " : "") +
           (maints.length ? md + " of " + maints.length + " maintenance, " : "") + nd + " of " + news.length +
           " new, " + fd + " of " + follows.length + " follow-ups") + '">' +
-        group(starsFri, "Starred") + group(maints, "Maintenance") + group(news, "New") + group(follows, "Follow-ups") +
+        group(maints, "Maintenance") + group(news, "New") + group(follows, "Follow-ups") +
         "</div></div>" + dueLine +
         // The goal is the weekly meetings goal, so the count beside it is meetings (weekly_meetings.count).
         (m.goal ? '<p class="wk-live hide-phone">' + esc("Meetings this week: " + (Number(m.count) || 0) + " of " + m.goal) + "</p>" : "") +
@@ -841,8 +816,8 @@
       esc("Delete " + c.name + " for good") + '" title="Delete for good">' + icon("trash", 16) + "</button>" :
       '<span class="wk-p-del-gap" aria-hidden="true"></span>';
     var acts = S.canAct ? '<div class="wk-p-acts">' + callBtnHTML(c) + moreBtnHTML("More for " + c.name, "wk-p-more") + "</div>" : "";
-    // The person's star (#861) left of their avatar and name, as the company's star sits on the row:
-    // a button for who may star them, else a plain star, else a same-width gap so the names line up.
+    // The person's star (#861) left of their avatar and name: a button for who may star them, else a
+    // plain star, else a same-width gap so the names line up.
     var star = pStarOf(r, p, "wk-ps-" + r.id + "-" + p.id) || '<span class="wk-pstar-gap" aria-hidden="true"></span>';
     return '<div class="wk-person' + (del ? " has-del" : "") + (del && !mayDel ? " no-del" : "") + '" role="listitem" data-person="' + esc(p.id) + '">' + star + BD.avatarHTML(c.name || "", "sm") +
       '<div class="wk-p-who">' + (href ? '<a class="wk-p-name" href="' + esc(href) + '">' + esc(c.name) + "</a>" :
@@ -914,13 +889,9 @@
     var toggle = o.preview ? '<span class="wk-co-toggle is-static">' + main + "</span>"
       : '<button type="button" class="wk-co-toggle" data-act="toggle" id="wk-t-' + esc(r.id) + '" aria-expanded="' + opened +
         '" aria-controls="wk-p-' + esc(r.id) + '">' + main + BD.coChevHTML() + "</button>";
-    // The company's star (#860) left of the company's icon and name (Hanz, 2026-12-04, as on Contacts):
-    // a button for who may star it, else a plain star, else a same-width gap so the names line up.
-    var star = (o.preview ? BD.starHTML(!!r.starred, false, companyName(r)) : starOf(r)) ||
-      '<span class="wk-star-gap" aria-hidden="true"></span>';
     return '<li class="list-row wk-row wk-co' + (isGreen(r) ? " wk-maint" : "") + (opened ? " is-open" : "") + (two ? " wk-row-two" : "") +
       (S.canAct && !o.preview ? "" : " is-readonly") + '"' + hook + ">" +
-      '<div class="wk-co-head"><span class="wk-who">' + star + toggle + "</span>" +
+      '<div class="wk-co-head"><span class="wk-who">' + toggle + "</span>" +
       '<span class="wk-reason">' + reasonHTML(reason) + "</span>" +
       '<span class="wk-pill">' + pill + "</span>" + acts + "</div>" +
       (o.preview ? "" : bodyHTML(r)) + "</li>";
@@ -984,7 +955,7 @@
       // Next up's person's own star (#861), left of their name.
       '<div class="wk-next-id"><div class="wk-next-namerow">' + pStarOf(r, first, "wk-next-pstar") + '<h2 class="wk-next-name" id="wk-next-name">' +
       (contactHref(c) ? '<a href="' + esc(contactHref(c)) + '">' + esc(c.name) + "</a>" : esc(c.name)) + "</h2>" +
-      '<span class="wk-next-kind">' + kind + "</span>" + starOf(r, "wk-next-star") + "</div>" +
+      '<span class="wk-next-kind">' + kind + "</span></div>" +
       '<p class="wk-next-meta wk-meta-wide">' + esc(metaWide) + "</p>" +
       '<p class="wk-next-meta wk-meta-narrow"><span>' + esc(companyName(r)) + "</span>" +
       (c.title ? "<span>" + esc(c.title) + "</span>" : "") + "</p></div></div>" +
@@ -1022,16 +993,6 @@
       h = '<p class="wk-end-title">' + esc("Nothing left this week. " + nDone + " done, " + nOff + " taken off.") + "</p>" + tenMoreHTML("Optional.");
     }
     return '<section class="wk-next-sec" id="wk-next" aria-label="This week"><div class="card wk-end' + (st === "alldone" ? " is-all" : "") + '">' + h + "</div></section>";
-  }
-
-  /** "Starred": the other open rows the Friday build put in the 10 for a Starred account (#860), at the
-   *  very top, above "Due now". */
-  function starredHTML(p) {
-    if (!p.starred.length) return "";
-    return '<section class="section wk-starred" id="wk-starred" aria-labelledby="wk-starred-h">' +
-      '<div class="section-head"><h2 class="section-title" id="wk-starred-h">Starred</h2>' +
-      '<span class="section-meta">' + esc(p.starred.length + " to go") + "</span></div>" +
-      '<div class="card card-flush"><ul class="list wk-list wk-starred-list">' + p.starred.map(function (r) { return rowHTML(r); }).join("") + "</ul></div></section>";
   }
 
   /** "Due now": the other open maintenance companies, from any batch of the week, at the top. */
@@ -1214,7 +1175,6 @@
       h = emptyHTML();
     } else {
       h += st === "normal" ? nextHTML(p.next) : endHTML(st, p);
-      h += starredHTML(p);
       h += dueHTML(p);
       h += restHTML(p);
       h += extrasHTML(p);
@@ -1324,33 +1284,6 @@
     if (S.week && typeof S.week.due_count === "number" && isMaint(r)) {
       S.week.due_count = rowsOf(S.week).filter(function (y) { return isMaint(y) && isOpen(y); }).length;
     }
-  }
-
-  /** Star a row's company, or take its star off (#860). Every row of that company, on this week's lists
-   *  and next week's, shows the new star at once; no row moves (this week's 10 is not rebuilt). */
-  function toggleStar(r, btn) {
-    var co = r.company || {};
-    var on = !r.starred;
-    BD.setBusy(btn, true);
-    BD.setStar(co.id, on).then(function (res) {
-      [S.week, S.nextWeek].forEach(function (w) {
-        rowsOf(w).forEach(function (x) {
-          if (x.company && x.company.id === co.id) { x.starred = !!res.starred; x.starred_by = res.starred ? res.owner : null; }
-        });
-      });
-      renderMain();
-      // The pressed button was disabled while it waited, which took focus off it: put it back. When it
-      // went away (a holder took an old star off an account that is not theirs), the row's own toggle,
-      // or the Next up card, takes focus.
-      var sel = '#main [data-task="' + r.id + '"] [data-act="star"]';
-      focusLater($(sel) ? sel : ($("#wk-t-" + r.id) ? "#wk-t-" + r.id : "#wk-next"));
-      var words = BD.starWords(companyName(r), !!res.starred, res.owner, S.me && S.me.user);
-      toast(words, { kind: "ok" });
-      BD.announce(words);
-    }, function (e) {
-      BD.setBusy(btn, false);
-      fail(e);
-    });
   }
 
   /** Star a person on a row, or take their star off (#861). One per company: every row of that company,
@@ -1810,7 +1743,6 @@
     if (act === "tray-more") { S.trayAll = true; renderTray(); focusLater(".wk-tray-item:nth-child(4) .wk-tray-line"); return; }
     if (act === "tray-sheet") return openTraySheet();
     if (!r || !S.canAct) return;
-    if (act === "star") return toggleStar(r, btn);
     if (act === "star-person") return togglePersonStar(r, btn);
     if (act === "delete-person") return deletePerson(r, btn);
     if (act === "delete-company") return deleteCompany(r, btn);
@@ -2014,7 +1946,7 @@
       }
       S.canRun = me.can.run_batch === true;
       S.canPick = me.can.pick_owner === true;
-      S.can = me.can;                                  // the star control (#860): mayStar(r)
+      S.can = me.can;                                  // the person star (#861): mayStarPerson(p)
       // ai_enabled only shows or hides "Suggest from my note", and the run day and hour only word the
       // empty week: a failure is just "off" and the default. A week drawn before they answer is
       // drawn again.
