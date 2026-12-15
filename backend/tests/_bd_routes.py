@@ -161,6 +161,9 @@ ROUTE_ROLES = {
     # Find email (#998): the edit-contact rule to start; a BD manager reads the results (decision 10)
     ("POST", "/api/bd/contacts/{id}/find-email"): _open("salesperson", "assistant"),
     ("GET", "/api/bd/contacts/{id}/find-email"): ANY,
+    # Use this email / phone and Not them (#999): the edit-contact rule, as Find is.
+    ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/use"): _open("salesperson", "assistant"),
+    ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/not-them"): _open("salesperson", "assistant"),
     # A suggested next step, decided by a person: Use it and Dismiss (#848)
     ("POST", "/api/bd/recommendations/{id}/confirm"): _open("salesperson"),
     ("POST", "/api/bd/recommendations/{id}/dismiss"): _open("salesperson"),

@@ -1036,7 +1036,11 @@ build as the Friday worker (the rollover first). A week that already has a Frida
 The contact's timeline, newest first: `{ "ok": true, "items": [{ "type": "interaction", "at",
 "interaction": Interaction } | { "type": "event", "at", "event": { "action", "by": UserRef|null,
 "detail" } }] }`. A workbook contact with no logged `created` event gets one at its `created_at`. An `email_drafted` event is a follow-up email saved in the person's Gmail drafts ("Gmail
-follow-up drafts", below): a quiet line, never a touch.
+follow-up drafts", below): a quiet line, never a touch. An `email_found` or `phone_found` event (#999) is
+a Find email found detail a person used ("Email found on the web" / "Phone found on the web"): its
+`detail` is the email or phone written onto the contact, `by` who pressed Use, and the event also carries
+`source_url` (the page it came from, or `null`) and `found` (`true` when it was written on that page,
+`false` for a guess).
 
 #### `POST /api/bd/contacts/{id}/interactions` (salesperson; an assistant logs notes only)
 
@@ -2447,17 +2451,18 @@ has no email or one that doesn't look right. The page opens the full-page Gmail 
 { "ok": true, "draft": { "id": "r-5571290431958061544", "contact_id": 21, "from": "avery.quill@example.com", "to": "dana.whitlow@prairieridge.example.com", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f2" } }
 ```
 
-### Find email (#998)
+### Find email (#998, #999)
 
 Find email asks Claude to look on the public web for a contact's missing email or phone (GLOSSARY.md
 "Find email", "Found detail"). A press records a find run and answers at once; a worker in the app
 (`backend/bd/find_email_worker.py`, started from `main.py`'s startup hooks, the rules in
 `backend/bd/find_email.py`) runs the search through the web-only Claude call (web search and web page
 reading only; social sites are never read), which takes 30 to 60 seconds. The page checks
-`GET .../find-email` every few seconds while `open` is true. Nothing is written onto the contact here:
-the found details are only shown. `BD_FIND_EMAIL_ENABLED` (default off, and only with `BD_ENABLED`) is
-the switch; with it off both routes answer 409 `"Find email is not turned on."` (`{"find_email": ...}`
-in `fields`) after the role check, and `GET /api/bd/contacts/{id}` carries `"find_email": null`.
+`GET .../find-email` every few seconds while `open` is true. Nothing a search brings back is written onto
+the contact until a person presses Use this email / Use this phone (`.../use` below); Not them hides one
+found detail for good. `BD_FIND_EMAIL_ENABLED` (default off, and only with `BD_ENABLED`) is the switch;
+with it off all four routes answer 409 `"Find email is not turned on."` (`{"find_email": ...}` in
+`fields`) after the role check, and `GET /api/bd/contacts/{id}` carries `"find_email": null`.
 
 A FindEmail:
 
@@ -2474,6 +2479,10 @@ A FindEmail:
   lower case, a phone in E.164, or an http/https link), `source_url` (the page it was found on, http or
   https, or `null`), `found` (`true` "Found on a page"; `false` "A guess"), `reason` (at most 300
   characters), `status` (`shown` | `used` | `not_them`; a `not_them` one is never listed) and `run_id`.
+
+Claude is given every value marked Not them on the contact, so it does not offer them again, and the
+server drops them again from whatever it returns: Not them is matched by contact, kind and value, so a
+later search can never bring one back. A search keeps the statuses of what earlier searches found.
 
 The server checks each result Claude brings back before keeping it: an email must have an email's
 shape, a phone must parse as the CRM parses phones, every link must be http or https (a result whose
@@ -2501,6 +2510,37 @@ Find or Search again). 404 `"That contact does not exist."`.
 ```json
 { "ok": true, "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "older_than_90_days": false, "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00" }, { "id": 4, "run_id": 7, "kind": "profile", "value": "https://www.linkedin.com/in/marisa-cole-example", "source_url": null, "found": false, "reason": "A LinkedIn profile with her name and company.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00" } ] } }
 ```
+
+#### `POST /api/bd/contacts/{id}/found-details/{detail_id}/use` (salesperson, assistant)
+
+Use this email / Use this phone: writes the found detail's value into the contact's `email` (as found, in
+lower case) or `phone` (shown the way the CRM shows phones, `"913-555-0142"`), marks it `used`, and logs an
+`email_found` / `phone_found` event on the contact (who, the source page; see the timeline above). The
+edit-contact rule, no owner check. Body `{ "replace"?: bool }`. The possible-duplicate check Details runs
+(`PATCH /api/bd/contacts/{id}`) runs on the new value: the matches come back in `possible_duplicates`, and
+the contact is flagged with the first one when it has no flag yet.
+
+When the field already holds another value (someone typed one into Details meanwhile), it is 409 `"This
+contact already has an email."` / `"This contact already has a phone."` with `{"replace": "Details already
+has marisa@typed.example.com."}` in `fields`, and nothing changes; the page asks, and sends `"replace":
+true` on yes. 409 `"Only a found email or phone can be used."` (a profile link); 409 `"That found detail was
+already used."`; 409 `"That found detail was marked Not them."`; 409 `"This contact is archived. Restore
+them first."`; 400 `{"replace": "Use true or false."}`; 404 `"That found detail does not exist."` (also one
+of another contact's); 404 `"That contact does not exist."`.
+
+```json
+{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": "marisa.cole@cottonwoodpaving.example.com", "duplicate_of": null }, "possible_duplicates": [], "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "older_than_90_days": false, "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "used", "created_at": "2026-11-04T10:30:52-06:00" } ] } }
+```
+
+(The example's `contact` is cut short: it is the full Contact.)
+
+#### `POST /api/bd/contacts/{id}/found-details/{detail_id}/not-them` (salesperson, assistant)
+
+Not them: marks that one found detail `not_them`, so it is no longer listed and never offered again on this
+contact. It never marks the contact "Not the right person" and changes nothing on the contact. No body is
+read. Twice changes nothing. 409 `"That found detail was already used."`; 409 `"This contact is archived.
+Restore them first."`; 404 `"That found detail does not exist."`; 404 `"That contact does not exist."`.
+Answers `{ "ok": true, "find_email": FindEmail }`.
 
 ### Deciding a suggested next step (#848)
 
