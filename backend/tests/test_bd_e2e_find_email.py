@@ -318,6 +318,32 @@ def test_each_result_shows_its_value_its_source_and_how_far_to_trust_it(page_as,
                          for h, t, r in hrefs), hrefs
 
 
+def test_likely_emails_from_the_company_pattern_each_say_a_guess_not_found_in_the_order_kept(page_as, expect):
+    """#1000: one guess per co-worker pattern, most common first, and one from the company's own website
+    (it names the page it took the pattern from). Each is "A guess, not found" and can be used."""
+    open_, url = page_as
+    site = "https://cottonwoodpaving.example.com/contact"
+    finished_search(url, MARISA, details=[
+        ("email", "marisa.cole@cottonwoodpaving.example.com", None, False,
+         "Built from first.last, the pattern most co-workers use."),
+        ("email", "mcole@cottonwoodpaving.example.com", None, False, "Built from flast, a second pattern."),
+        ("email", "marisa@cottonwoodpaving.example.com", site, False,
+         "Built from the pattern on the company's contact page."),
+    ])
+    pg = open_(MARISA, AVERY)
+    items = pg.locator("#cd-find .cd-find-item")
+    expect(items.locator(".cd-find-val")).to_have_text([
+        "marisa.cole@cottonwoodpaving.example.com", "mcole@cottonwoodpaving.example.com",
+        "marisa@cottonwoodpaving.example.com"])
+    expect(items.locator(".cd-find-mark")).to_have_text(["A guess, not found"] * 3)
+    expect(items.nth(0).locator("a")).to_have_count(0)
+    src = items.nth(2).locator("a.cd-find-src")
+    expect(src).to_have_attribute("href", site)
+    expect(src).to_have_text("From cottonwoodpaving.example.com")
+    for i in range(3):
+        expect(items.nth(i).locator("button")).to_have_text(["Use this email", "Not them"])
+
+
 def test_a_found_phone_is_shown_the_way_the_crm_shows_every_phone(page_as, expect):
     open_, url = page_as
     finished_search(url, LENA, details=[("phone", "+19135550142", "https://bluestem.example.com/contact", True,
