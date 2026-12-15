@@ -131,7 +131,7 @@ def test_not_a_bd_contact_then_move_back_round_trips_a_card_with_the_counts_righ
     mia.locator("form.rv-edit").get_by_role("button", name="Save").click()
     expect(mia.locator(".rv-company")).to_have_text("Switchgrass Holdings")
 
-    mia.get_by_role("button", name="Mia Thornton is not a BD contact").click()
+    mia.get_by_role("button", name="Mark Mia Thornton as not a BD contact").click()
     expect(card_of(pg, MIA)).to_have_count(0)
     expect(pg.locator("#rv-views")).to_contain_text("Not added 1")
     assert tabs(pg) == ["To review 2", "Added 0", "Not added 1"]
@@ -145,7 +145,7 @@ def test_not_a_bd_contact_then_move_back_round_trips_a_card_with_the_counts_righ
     assert words(aside.locator(".rv-project")) == ["Warehouse 2 Sealer · Office", "Shop Floor"], "newest first"
     shot(pg, "review-not-added-desktop.png")
 
-    aside.get_by_role("button", name="Move Mia Thornton back to To review").click()
+    aside.get_by_role("button", name="Move back Mia Thornton to To review").click()
     expect(card_of(pg, MIA)).to_have_count(0)
     expect(pg.locator("#rv-views")).to_contain_text("Not added 0")
     assert tabs(pg) == ["To review 3", "Added 0", "Not added 0"]
@@ -165,7 +165,7 @@ def test_not_a_bd_contact_then_move_back_round_trips_a_card_with_the_counts_righ
 
 def test_a_new_proposal_does_not_bring_a_set_aside_person_back(env, page_as, expect):
     _, pg = page_as(AVERY)
-    card_of(pg, ELI).get_by_role("button", name="Eli Marchetti is not a BD contact").click()
+    card_of(pg, ELI).get_by_role("button", name="Mark Eli Marchetti as not a BD contact").click()
     expect(pg.locator("#rv-views")).to_contain_text("Not added 1")
     later = ROWS + [line(ELI, "2026-11-03T15:00:00+00:00", "p-12", "Barrel Room", pipeline="gc", name="Eli Marchetti")]
     _, again = page_as(CASEY, rows=later)
@@ -176,7 +176,7 @@ def test_a_new_proposal_does_not_bring_a_set_aside_person_back(env, page_as, exp
 
 def test_with_the_proposal_list_down_not_added_still_shows_from_its_snapshot(env, page_as, expect):
     _, pg = page_as(AVERY)
-    card_of(pg, ELI).get_by_role("button", name="Eli Marchetti is not a BD contact").click()
+    card_of(pg, ELI).get_by_role("button", name="Mark Eli Marchetti as not a BD contact").click()
     expect(pg.locator("#rv-views")).to_contain_text("Not added 1")
     _, down = page_as(DEVON, rows=[], freshness="offline")
     expect(down.locator("#rv-note")).to_have_text("The proposal list can't be reached right now.")
@@ -191,16 +191,46 @@ def test_with_the_proposal_list_down_not_added_still_shows_from_its_snapshot(env
 
 def test_moving_back_while_the_list_is_down_says_when_they_will_show(env, page_as, expect):
     _, pg = page_as(AVERY)
-    card_of(pg, ELI).get_by_role("button", name="Eli Marchetti is not a BD contact").click()
+    card_of(pg, ELI).get_by_role("button", name="Mark Eli Marchetti as not a BD contact").click()
     expect(pg.locator("#rv-views")).to_contain_text("Not added 1")
     _, down = page_as(EMERY, rows=[], freshness="offline")
     show(down, "not_a_bd_contact", expect)
-    card_of(down, ELI).get_by_role("button", name="Move Eli Marchetti back to To review").click()
+    card_of(down, ELI).get_by_role("button", name="Move back Eli Marchetti to To review").click()
     expect(down.locator("#bd-toasts")).to_contain_text(
         "Moved Eli Marchetti back. They'll show on To review when the proposal list is back.")
     assert tabs(down) == ["To review 0", "Added 0", "Not added 0"]
     assert state_of(env, ELI) is None
 
+
+
+def test_moving_back_someone_now_in_bd_says_so(env, page_as, expect):
+    """A Not added card left open while the person became a BD contact's match (here the phone typed on
+    their card is the seed's Lena Ortiz's, 913-555-0107): the toast says they won't show because they are in
+    BD, from the server's answer."""
+    _, pg = page_as(AVERY)
+    card_of(pg, ELI).get_by_role("button", name="Mark Eli Marchetti as not a BD contact").click()
+    expect(pg.locator("#rv-views")).to_contain_text("Not added 1")
+    show(pg, "not_a_bd_contact", expect)
+    run_sql(env[1], "update bd.potential_contacts set phone = '913-555-0107' where email = %s", (ELI,))
+    card_of(pg, ELI).get_by_role("button", name="Move back Eli Marchetti to To review").click()
+    expect(pg.locator("#bd-toasts")).to_contain_text(
+        "Moved Eli Marchetti back. They're in BD now, so they won't show on To review.")
+    expect(card_of(pg, ELI)).to_have_count(0)
+    assert tabs(pg) == ["To review 2", "Added 0", "Not added 0"]
+
+
+def test_the_move_back_toast_reads_the_servers_freshness_not_the_last_load(env, page_as, expect):
+    """The page loaded live, then the proposal list went down: the toast says why from the Move back's own
+    answer."""
+    _, pg = page_as(AVERY)
+    card_of(pg, ELI).get_by_role("button", name="Mark Eli Marchetti as not a BD contact").click()
+    expect(pg.locator("#rv-views")).to_contain_text("Not added 1")
+    show(pg, "not_a_bd_contact", expect)
+    set_sent_proposals(env[0], [], "offline")
+    card_of(pg, ELI).get_by_role("button", name="Move back Eli Marchetti to To review").click()
+    expect(pg.locator("#bd-toasts")).to_contain_text(
+        "Moved Eli Marchetti back. They'll show on To review when the proposal list is back.")
+    expect(card_of(pg, ELI)).to_have_count(0)
 
 # ── who sees what ────────────────────────────────────────────────────────────────────────────────
 def test_a_manager_sees_no_not_a_bd_contact_and_no_move_back(env, page_as, expect):
@@ -217,9 +247,9 @@ def test_a_manager_sees_no_not_a_bd_contact_and_no_move_back(env, page_as, expec
 def test_someone_else_deciding_first_says_why_and_reloads(env, page_as, expect):
     p, pg = page_as(AVERY)
     _, other = page_as(CASEY)
-    card_of(other, MIA).get_by_role("button", name="Mia Thornton is not a BD contact").click()
+    card_of(other, MIA).get_by_role("button", name="Mark Mia Thornton as not a BD contact").click()
     expect(card_of(other, MIA)).to_have_count(0)
-    card_of(pg, MIA).get_by_role("button", name="Mia Thornton is not a BD contact").click()
+    card_of(pg, MIA).get_by_role("button", name="Mark Mia Thornton as not a BD contact").click()
     expect(pg.locator("#bd-toasts")).to_contain_text("Already marked as not a BD contact.")
     expect(pg.locator("#rv-views")).to_contain_text("Not added 1")
     expect(pg.locator("#rv-title")).to_be_focused()
@@ -231,7 +261,7 @@ def test_while_a_set_aside_is_out_every_other_button_waits(env, page_as, expect)
     _, pg = page_as(AVERY)
     held = []
     pg.route("**" + SET_ASIDE, lambda route: held.append(route))
-    card_of(pg, MIA).get_by_role("button", name="Mia Thornton is not a BD contact").click()
+    card_of(pg, MIA).get_by_role("button", name="Mark Mia Thornton as not a BD contact").click()
     for _ in range(100):
         if held:
             break
@@ -257,10 +287,10 @@ def test_on_a_phone_both_buttons_fit_and_are_big_enough(env, page_as, expect):
         assert bb["height"] >= 44, (i, bb)
         assert bb["x"] >= 0 and bb["x"] + bb["width"] <= PHONE["width"] + 0.5, (i, bb)
     shot(pg, "review-to-review-phone.png")
-    card_of(pg, MIA).get_by_role("button", name="Mia Thornton is not a BD contact").click()
+    card_of(pg, MIA).get_by_role("button", name="Mark Mia Thornton as not a BD contact").click()
     expect(card_of(pg, MIA)).to_have_count(0)
     show(pg, "not_a_bd_contact", expect)
-    back = card_of(pg, MIA).get_by_role("button", name="Move Mia Thornton back to To review")
+    back = card_of(pg, MIA).get_by_role("button", name="Move back Mia Thornton to To review")
     bb = back.bounding_box()
     assert bb["height"] >= 44 and bb["x"] >= 0 and bb["x"] + bb["width"] <= PHONE["width"] + 0.5, bb
     assert sideways(pg) <= 1

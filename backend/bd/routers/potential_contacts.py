@@ -11,7 +11,8 @@
     POST /api/bd/review/candidates/set-aside   the same roles (#1028): Not a BD contact. Body {email}; the
                                           card, now on Not added for good (until Move back)
     POST /api/bd/review/candidates/move-back   the same roles (#1028): Move back. Body {email}; the card, back
-                                          on To review with what was typed kept, and `listed` (on To review now)
+                                          on To review with what was typed kept, `listed` (on To review now),
+                                          `in_bd` (a BD contact matches them, so never) and `freshness`
 
 Query: `state` (to_review | added | not_a_bd_contact | all, default all: the page reads its three tabs in
 one load), `since` (YYYY-MM-DD, default 90 days ago, Central). No email, name or company ever travels in
@@ -124,7 +125,9 @@ def set_aside_potential_contact(body: Any = Body(None),
 def move_back_potential_contact(body: Any = Body(None),
                                 user: dict = Depends(auth.require_role("salesperson", "assistant"))):
     """Move back (#1028): a person set aside goes back to To review with what was typed kept. `listed` says
-    whether they are on To review now (a proposal in the window, not in BD)."""
+    whether they are on To review now (a proposal in the window, not in BD); when it is false, `in_bd` and
+    `freshness` say why (a BD contact matches them, or the proposal list is offline, else no proposal in
+    the window)."""
     body = paging.json_object(body)
-    card, listed = potential_contacts.move_back(_person(body))
-    return {"ok": True, "item": serialize.potential_contact(card), "listed": listed}
+    card, why = potential_contacts.move_back(_person(body))
+    return {"ok": True, "item": serialize.potential_contact(card), **why}

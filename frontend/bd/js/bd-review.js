@@ -220,7 +220,7 @@
       '<button type="button" class="btn btn-tertiary btn-sm rv-edit-btn" data-act="edit"' + off +
       ' aria-label="Edit ' + who + "'s name, company or phone\">" + BD.icon("pencil", 16) + "<span>Edit</span></button>" +
       '<button type="button" class="btn btn-secondary btn-sm rv-aside-btn' + (aside ? " is-busy" : "") + '" data-act="set-aside"' + off +
-      (aside ? ' aria-busy="true"' : "") + ' aria-label="' + who + ' is not a BD contact">' + BD.icon("user-x", 16) +
+      (aside ? ' aria-busy="true"' : "") + ' aria-label="Mark ' + who + ' as not a BD contact">' + BD.icon("user-x", 16) +
       "<span>Not a BD contact</span></button>" +
       '<button type="button" class="btn btn-primary btn-sm rv-add-btn' + (mine ? " is-busy" : "") + '" data-act="add"' + addOff +
       (mine ? ' aria-busy="true"' : "") + ' aria-label="Add ' + who + ' to BD">' + BD.icon("user-plus", 16) +
@@ -250,7 +250,7 @@
       var mine = deciding === p.email;
       btn = '<button type="button" class="btn btn-secondary btn-sm rv-back-btn' + (mine ? " is-busy" : "") + '" data-act="move-back"' +
         (busy() ? " disabled" : "") + (mine ? ' aria-busy="true"' : "") +
-        ' aria-label="Move ' + esc(trim(p.name) || p.email) + ' back to To review">' + BD.icon("undo", 16) +
+        ' aria-label="Move back ' + esc(trim(p.name) || p.email) + ' to To review">' + BD.icon("undo", 16) +
         "<span>Move back</span></button>";
     }
     return '<div class="rv-card-foot rv-aside-foot"><p class="rv-aside">' + BD.icon("user-x", 16) +
@@ -393,14 +393,14 @@
     });
   }
 
-  // ── Add to BD (#1027) ────────────────────────────────────────────────────────────────────────
-  /** After a card leaves To review, focus goes to the next card's Add to BD (or the heading). */
-  function focusAfterAdd(at) {
-    var adds = document.querySelectorAll("#rv-body button[data-act=add]");
-    var next = adds[Math.min(at, adds.length - 1)];
+  /** After a card leaves its tab, focus goes to the same button on the next card (or the heading). */
+  function focusAfter(selector, at) {
+    var btns = document.querySelectorAll("#rv-body " + selector);
+    var next = btns[Math.min(at, btns.length - 1)];
     if (next) next.focus(); else $("rv-title").focus();
   }
 
+  // ── Add to BD (#1027) ────────────────────────────────────────────────────────────────────────
   function addToBd(email) {
     var p = find(email);
     if (!p || !mayEdit(p) || busy() || noOwner(p)) return;
@@ -415,7 +415,7 @@
       if (at !== -1 && res.item) items[at] = res.item;
       delete owners[email];
       render();
-      focusAfterAdd(Math.max(shownAt, 0));
+      focusAfter("button[data-act=add]", Math.max(shownAt, 0));
       var name = trim(res.item && res.item.name) || email;
       var dups = (res.possible_duplicates || []).length;
       BD.toast(dups ? "Added " + name + " to BD. They may be a duplicate: check their contact page."
@@ -442,13 +442,6 @@
   }
 
   // ── Not a BD contact and Move back (#1028) ─────────────────────────────────────────────────
-  /** After a card leaves its tab, focus goes to the same place on the next card (or the heading). */
-  function focusAfter(selector, at) {
-    var btns = document.querySelectorAll("#rv-body " + selector);
-    var next = btns[Math.min(at, btns.length - 1)];
-    if (next) next.focus(); else $("rv-title").focus();
-  }
-
   /** One decision about a person: the POST, the card swapped for the answer (or dropped when `drop` says
    *  so), the toast. A 409 or 404 says why and reloads the list, so the page shows what is true now. */
   function decide(email, route, focusSel, done) {
@@ -491,11 +484,13 @@
     var p = find(email);
     if (!p || !mayMoveBack(p)) return;
     decide(email, MOVE_BACK_ROUTE, "button[data-act=move-back]", function (res) {
-      // a person not listed comes back with nothing but what was typed: the name is the card's as it was
+      // a person not listed comes back with nothing but what was typed: the name is the card's as it was.
+      // Why they are not listed is the server's answer, not this page's last load.
       var name = trim(res.item && res.item.name) || trim(p.name) || email;
       if (res.listed !== false) return "Moved " + name + " back to To review.";
+      if (res.in_bd) return "Moved " + name + " back. They're in BD now, so they won't show on To review.";
       return "Moved " + name + " back. They'll show on To review " +
-        (freshness === "offline" ? "when the proposal list is back." : "with their next proposal.");
+        (res.freshness === "offline" ? "when the proposal list is back." : "with their next proposal.");
     });
   }
 

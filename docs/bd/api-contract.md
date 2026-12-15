@@ -709,8 +709,9 @@ string.
 - A `not_a_bd_contact` person (#1028) stays on Not added whatever is sent to them later: in the window
   their card shows their proposals live (a new one too), otherwise (or with the provider `offline`) the
   snapshot the set-aside saved, read as an `added` snapshot is. Unlike an `added` person they are matched
-  against BD like anyone: one who becomes a BD contact another way (their email, a phone on their
-  proposals, or the phone typed on their card) is not listed at all.
+  against BD like anyone: one who becomes a BD contact another way is not listed at all. Shown from their
+  proposals, that is their email, a phone on their proposals or the phone typed on their card; shown from
+  their snapshot, only their email or the typed phone, since a snapshot keeps no phone.
 - `company` and `company_source` (#1025): the first that applies. `typed`: the company typed on the card
   (#1026), whatever the email says, free mail too, shown as typed (`company_note` still looks it up).
   `intake` (the project's Company box, #1030) comes with its own ticket. `bd`: the BD account
@@ -2743,7 +2744,8 @@ Response: the card, now `not_a_bd_contact`, with who set them aside and when:
   never a phone or an email), so the Not added tab reads when the proposal side is down. What was typed
   on the card stays on the row.
 - A set-aside person who becomes a BD contact another way (Add contact, an import) drops off Not added:
-  already in BD is checked first, from their proposals or their snapshot.
+  already in BD is checked first, from their proposals (email, a proposal's phone, the typed phone) or
+  from their snapshot (email or the typed phone only: a snapshot keeps no phone).
 - 409 `"Already marked as not a BD contact."` (a second press, from anyone) or `"Already added to BD."`.
   The same per-person lock as Add and a correction, so two decisions about one person never clash
   silently: the second is told what the first decided.
@@ -2762,13 +2764,15 @@ their card (name, company, phone) kept. The person is their email, in the body:
 { "email": "eli.marchetti@brightwater.example.com" }
 ```
 
-Response: the card, `to_review` again, and `listed`: whether they are on To review now (a proposal in the
-90 days and not in BD). With the proposal list `offline`, or no proposal in the window, `listed` is
-`false` and the card has no proposals: they show on To review again once a proposal in the window lists
-them.
+Response: the card, `to_review` again; `listed`: whether they are on To review now (a proposal in the
+90 days and not in BD); `in_bd`: whether a BD contact matches them (so they never will be); and
+`freshness`, the proposal side's word, as the list gives it. With the proposal list `offline`, or no
+proposal in the window, `listed` is `false` and the card has no proposals: they show on To review again
+once a proposal in the window lists them. The page's toast says which of the three it was from these
+fields, not from its last load.
 
 ```json
-{ "ok": true, "item": { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": "Brightwater", "company_source": "email", "company_note": null, "phone": null, "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "gc", "bid": 21300.0, "sent_at": "2026-10-30T10:00:00-05:00", "outcome": "Lost" }] }, "listed": true }
+{ "ok": true, "item": { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": "Brightwater", "company_source": "email", "company_note": null, "phone": null, "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "gc", "bid": 21300.0, "sent_at": "2026-10-30T10:00:00-05:00", "outcome": "Lost" }] }, "listed": true, "in_bd": false, "freshness": "live" }
 ```
 
 - The row goes back to `to_review` with no decider, date or snapshot; with nothing typed on the card the

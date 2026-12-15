@@ -162,7 +162,7 @@ def test_move_back_returns_them_to_to_review_with_the_corrections_kept(bd_seeded
     provide(ROWS + [row(ANN, "2026-11-02T15:00:00+00:00", project_id="p-11", project_name="Clinic Annex")])
     body = ok(move_back(bd_as_user, ANN))
     item = body["item"]
-    assert body["listed"] is True
+    assert (body["listed"], body["in_bd"], body["freshness"]) == (True, False, "live")
     assert (item["state"], item["set_aside_by"], item["decided_at"], item["added_by"]) == ("to_review", None, None,
                                                                                            None)
     assert (item["name"], item["company"], item["company_source"], item["phone"]) == (
@@ -322,7 +322,26 @@ def test_move_back_while_the_proposal_list_is_down_says_they_are_not_listed_yet(
     provide([], freshness="offline")
     body = ok(move_back(bd_as_user, MIA))
     assert (body["listed"], body["item"]["state"], body["item"]["proposals"]) == (False, "to_review", [])
+    assert (body["in_bd"], body["freshness"]) == (False, "offline"), "not listed because the list is down"
     assert stored(bd_db, MIA) is None and listing(bd_as_user)["items"] == []
+
+
+@pytest.mark.parametrize("how", ["email", "typed phone"])
+def test_move_back_on_someone_now_in_bd_says_they_are_in_bd(bd_seeded, bd_as_user, provide, how):
+    """A Not added card left open while the person became a BD contact another way (by their email, or the
+    phone typed on their card): Move back still clears the decision, and says they are not listed because
+    they are in BD, not for want of a proposal."""
+    provide()
+    if how == "typed phone":
+        ok(bd_as_user("salesperson").post(EDIT, json={"email": ANN, "phone": "785-555-0144"}))
+        who, contact = ANN, {"name": "Ann Roe", "phone": "(785) 555-0144", "company": {"name": "Kaw River Clinic"}}
+    else:
+        who, contact = ELI, {"name": "Eli Marchetti", "email": ELI, "company": {"name": "Brightwater"}}
+    ok(set_aside(bd_as_user, who))
+    ok(bd_as_user("salesperson").post("/api/bd/contacts", json=contact), 201)
+    body = ok(move_back(bd_as_user, who))
+    assert (body["listed"], body["in_bd"], body["freshness"]) == (False, True, "live")
+    assert card(bd_as_user, who) is None
 
 
 # ── roles ─────────────────────────────────────────────────────────────────────────────────────────
@@ -383,6 +402,35 @@ def test_a_set_aside_takes_the_persons_lock(bd_seeded, bd_db, bd_db_url, bd_as_u
         t.join(15)
         refused(out["r"], 409, ALREADY_SET_ASIDE)
         assert stored(bd_db, MIA)["decided_by"] == CASEY
+    finally:
+        holder.close()
+
+
+def test_a_move_back_takes_the_persons_lock(bd_seeded, bd_db, bd_db_url, bd_as_user, provide):
+    """Move back takes the same per-person lock as a set-aside, Add and a correction: while another
+    transaction holds it (here, a set-aside of Mia not yet committed, so there is no row to lock), the Move
+    back waits, and then answers with what that transaction decided."""
+    import threading
+
+    import _bd_db
+    from bd import db as dbmod, potential_contacts
+
+    provide()
+    holder = dbmod.direct(_bd_db.app_login_url(bd_db_url), autocommit=False)
+    try:
+        holder.execute("select pg_advisory_xact_lock(%s::integer, hashtext(%s::text))",
+                       (potential_contacts.PERSON_LOCK_NS, MIA))
+        out = {}
+        t = threading.Thread(target=lambda: out.setdefault("r", move_back(bd_as_user, MIA)))
+        t.start()
+        t.join(1.5)
+        assert t.is_alive(), "the Move back waits for the person's lock"
+        holder.execute("insert into bd.potential_contacts (email, state, decided_by, decided_at)"
+                       " values (%s, 'not_a_bd_contact', 3, now())", (MIA,))
+        holder.commit()
+        t.join(15)
+        assert ok(out["r"])["listed"] is True, "it moved back the set-aside that won the lock"
+        assert stored(bd_db, MIA) is None
     finally:
         holder.close()
 
