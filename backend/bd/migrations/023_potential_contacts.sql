@@ -30,12 +30,14 @@ set local search_path = bd, pg_catalog;
 -- THE COPY (spec decision 6): the old per-project review (candidates, 001) kept a decision per project
 -- and email. Every person with an added or ignored row gets ONE row here, by the trimmed, lower-cased
 -- email, the latest decision winning (decided_at, else when the old row was made, then the newest row):
--- added -> added with its BD contact, ignored -> not_a_bd_contact. The old rows' name, company and phone
--- were the tool's, not typed, so they go in the snapshot, not the overrides; the snapshot's proposals
--- are that person's newest five old rows (Direct only: the old review read Direct quotes), sent_at being
--- the old quote date. An address the page never lists is not copied: the same rule as
--- bd/potential_contacts.person_key and skipped, which tests/test_bd_migrate_023_potential_contacts.py
--- holds to the Python lists. With no decided rows the copy writes nothing.
+-- added -> added with its BD contact, ignored -> not_a_bd_contact. The old rows' name and company were
+-- the tool's, not typed, so they go in the snapshot, not the overrides (a phone never goes in a
+-- snapshot); the snapshot's proposals are that person's newest five old rows (Direct only: the old
+-- review read Direct quotes), sent_at being the old quote date as YYYY-MM-DD and outcome null (the old
+-- review never knew it), where a live snapshot will hold a timestamp and Won / Lost / Waiting. An
+-- address the page never lists is not copied: the same rule as bd/potential_contacts.person_key and
+-- skipped, which tests/test_bd_migrate_023_potential_contacts.py holds to the Python lists. With no
+-- decided rows the copy writes nothing.
 --
 -- ADDITIVE ONLY: one new table and the copy into it; the candidates table is read, never written or
 -- dropped (nothing reads it any more). grants.sql walks the catalog, so bd_app gets the table (row

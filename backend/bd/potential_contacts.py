@@ -36,7 +36,8 @@ startup): one row per (proposal, person). This module turns them into ONE CARD P
     proposal side is down, are #1027 and #1028's; today a decided person shows on their tab only while
     they are in the window.
   * A CORRECTION (`correct`, #1026): the name, company and phone typed on a To review card, saved for
-    everyone. Only for a person on the list or with a row already; never a skipped address.
+    everyone. Only for a person on the list (or with a row, while the proposal list is offline); never a
+    skipped address. A blank clears what was typed, so it needs something typed to clear.
 
 THE PROPOSAL SIDE IS READ WITH NO BD CONNECTION HELD: the provider may wait on the portal, and BD's pool
 is small, so `listing` and `correct` ask it first and only then check out a connection for the BD side.
@@ -66,6 +67,7 @@ ALL = "all"
 NOT_ON_LIST = "That person is not on the review list."
 ALREADY_ADDED = "Already added to BD."
 ALREADY_SET_ASIDE = "Already marked as not a BD contact."
+CANT_BLANK = "This came from the proposal, so it can't be left blank. Type a new one instead."
 
 # Spec decision 7. Fixed in code, not a setting: Hanz adds a platform here.
 SKIP_DOMAINS = ("buildingconnected.com", "isqft.com", "constructconnect.com", "planhub.com", "smartbidnet.com",
@@ -74,15 +76,16 @@ TREADWELL_DOMAIN = "wetreadwell.com"
 SKIP_LOCAL_PARTS = frozenset({"noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon",
                               "notifications", "notification"})
 _NOT_IN_AN_ADDRESS = re.compile(r"[\s<>,;\"()\[\]]")
+MAX_EMAIL = 254   # the longest address there is; bd.potential_contacts' check holds the same
 
 
 # ── who a row is ───────────────────────────────────────────────────────────────────────────────────
 def person_key(email: Any) -> str | None:
     """The card's key: the address trimmed and lower-cased, or None when it is not one address (a
-    display string or a list is not)."""
+    display string, a list, or longer than any address can be is not)."""
     s = str(email or "").strip().lower()
     at = s.rfind("@")
-    return s if 0 < at < len(s) - 1 and not _NOT_IN_AN_ADDRESS.search(s) else None
+    return s if 0 < at < len(s) - 1 and len(s) <= MAX_EMAIL and not _NOT_IN_AN_ADDRESS.search(s) else None
 
 
 def _on_domain(domain: str, root: str) -> bool:
@@ -253,16 +256,19 @@ def listing(since: _dt.date | None = None, state: str = ALL) -> dict:
 CORRECTABLE = ("name", "company", "phone")
 
 
-def correct(key: str, changes: dict) -> dict:
+def correct(key: str, changes: dict) -> tuple[dict, bool]:
     """Saves what a person typed on a To review card, for everyone: `changes` holds some of name,
-    company and phone, each a trimmed string or None (None clears it, and the card shows the proposal's
-    again). `key` is a person_key. Answers the person's card.
+    company and phone, each a trimmed string or None (None clears what was typed, and the card shows the
+    proposal's again). `key` is a person_key. Answers (the person's card, whether they now match a BD
+    contact): a typed phone can be a BD contact's, and then the person leaves the list on the next load.
 
-    The person must be on the list (in the window, not skipped, not in BD) or already have a row: else
-    404 NOT_ON_LIST, and nothing is written. The first correction makes their row, in state to_review.
-    A decided person is 409 with the page's words; an added person whose BD contact is gone reads as never
-    decided, and the correction puts their row back to to_review. The provider is asked first, with no
-    BD connection held."""
+    A skipped address is 404 NOT_ON_LIST, always. A decided person is 409 with the page's words; an added
+    person whose BD contact is gone reads as never decided, and the correction puts their row back to
+    to_review. Otherwise the person must be on the list now (in the window, not in BD), else 404; only a
+    person with a row may be corrected while the proposal list is offline (their card comes back with no
+    proposals). A blank for a field with nothing typed is 400 CANT_BLANK: it would change nothing and
+    say "Saved". Nothing is written on any refusal. The first correction makes the person's row, in
+    to_review. The provider is asked first, with no BD connection held."""
     from . import errors
 
     since = default_since()
@@ -273,25 +279,28 @@ def correct(key: str, changes: dict) -> dict:
             raise errors.not_found(NOT_ON_LIST)
         lines = _people(answer["rows"], bizdate.central_midnight(since), _own_domains(), logins).get(key, [])
         decision = conn.execute("select * from potential_contacts where email = %s for update", (key,)).fetchone()
-        if decision is None:
-            phones = _phones(lines, None)
-            if not lines or in_bd(conn, [key], phones):
-                raise errors.not_found(NOT_ON_LIST)
-        elif state_of(decision) == ADDED:
+        if state_of(decision) == ADDED:
             raise errors.conflict(ALREADY_ADDED)
-        elif state_of(decision) == NOT_A_BD_CONTACT:
+        if state_of(decision) == NOT_A_BD_CONTACT:
             raise errors.conflict(ALREADY_SET_ASIDE)
+        if decision is None or answer["freshness"] != "offline":
+            if not lines or in_bd(conn, [key], _phones(lines, decision)):
+                raise errors.not_found(NOT_ON_LIST)
+        blanked = {k: CANT_BLANK for k, v in changes.items() if v is None and _typed(decision, k) is None}
+        if blanked:
+            raise errors.bad_request("Some fields need fixing.", blanked)
         _save(conn, key, changes)
         decision = _decisions(conn, [key])[key]
+        now_in_bd = bool(in_bd(conn, [key], _phones(lines, decision)))
         accounts = potential_company.Accounts.load(conn, {normalize.email_domain(key)})
-    log.info("potential BD contact corrected: %s", ", ".join(sorted(changes)))
-    return _card(key, lines, decision, accounts)
+    log.info("potential BD contact corrected: %s%s", ", ".join(sorted(changes)), " (now in BD)" if now_in_bd else "")
+    return _card(key, lines, decision, accounts), now_in_bd
 
 
 def _save(conn, key: str, changes: dict) -> None:
     """Insert or update the person's row with `changes`, back in to_review (the row was to_review, or an
     added row whose BD contact is gone). Never touches a decided row: a decision that lands between the
-    check and here leaves the row as it is, and the 409 reads it."""
+    check and here leaves the row as it is, and the 409 names the decision the row holds."""
     from psycopg import sql
 
     from . import errors
@@ -308,4 +317,5 @@ def _save(conn, key: str, changes: dict) -> None:
         vals=sql.SQL(", ").join(sql.Placeholder(c) for c in cols),
         sets=sql.SQL(", ").join(sql.SQL("{c} = excluded.{c}").format(c=sql.Identifier(c)) for c in cols))
     if conn.execute(statement, {"email": key, **{c: changes[c] for c in cols}}).fetchone() is None:
-        raise errors.conflict(ALREADY_ADDED)
+        held = conn.execute("select state from potential_contacts where email = %s", (key,)).fetchone()
+        raise errors.conflict(ALREADY_SET_ASIDE if held and held["state"] == NOT_A_BD_CONTACT else ALREADY_ADDED)

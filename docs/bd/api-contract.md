@@ -2597,7 +2597,10 @@ person somebody corrected or decided about has one row in `bd.potential_contacts
 lower-cased email; its typed name, company and phone come first on the card, and its state is the
 person's. A decided person shows on their tab while they are in the window (the decided tabs' snapshots
 for when the proposal side is down come with #1027 and #1028). The old per-project `candidates` table is
-read by nothing (023 copied its added and ignored rows in) and is not dropped.
+read by nothing (023 copied its added and ignored rows in) and is not dropped. A snapshot 023 copied
+from the old review differs from a live one in two ways whoever reads snapshots must handle: each
+proposal's `sent_at` is a date (`YYYY-MM-DD`, the old quote date) and its `outcome` is `null` (the old
+review never knew it). Prod held no old decided rows on 2026-12-15, so only staging has such snapshots.
 
 `freshness` is the provider's word: `live`; `stale` (the portal could not be reached and the board's last
 list answered; the page says the list may be out of date); `offline` (nothing could be read: no items,
@@ -2616,26 +2619,29 @@ proposal's again. Runs of spaces in a name or company become one.
 { "email": "mia.thornton@switchgrass.example.com", "company": "Switchgrass Holdings" }
 ```
 
-Response: the person's card, `{ "ok": true, "item": PotentialContact }`, with a typed company as
-`company_source: "typed"`:
+Response: the person's card, `{ "ok": true, "item": PotentialContact, "in_bd": false }`, with a typed
+company as `company_source: "typed"`. `in_bd` is `true` when the person now matches a BD contact (a typed
+phone counts, as on the list): they leave the list on the next load, and the page says why:
 
 ```json
-{ "ok": true, "item": { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass Holdings", "company_source": "typed", "company_note": null, "phone": "816-555-0182", "state": "to_review", "added_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" }] } }
+{ "ok": true, "item": { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass Holdings", "company_source": "typed", "company_note": null, "phone": "816-555-0182", "state": "to_review", "added_by": null, "decided_at": null, "contact": null, "proposals": [{ "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" }] }, "in_bd": false }
 ```
 
 - The first correction of a person makes their row in `bd.potential_contacts`, in state `to_review`; a
   person nobody corrects or decides about never has one.
-- 404 `"That person is not on the review list."`: a person with no row who is not on the list now (no
-  proposal in the 90 days, already in BD, or the proposal list can't be reached), and always a skipped
-  address (relay, no-reply, Treadwell's own, a BD login's), which is never written. A person with a row
-  can be corrected while the proposal list is down (the card comes back with no proposals).
+- 404 `"That person is not on the review list."`: a person who is not on the list now (no proposal in
+  the 90 days, or already in BD), and always a skipped address (relay, no-reply, Treadwell's own, a BD
+  login's), which is never written. While the proposal list can't be reached (`offline`), a person with
+  a row can still be corrected (the card comes back with no proposals) and a person with none is 404.
 - 409 `"Already added to BD."` or `"Already marked as not a BD contact."` for a decided person. An
   `added` person whose BD contact is gone reads as never decided and is corrected (their row goes back to
   `to_review`).
-- 400 with `fields`: `email` `"Use one email address."` (missing, not text, a display string or a
-  list); `name`, `company`, `phone` `"Use text."` or `"Keep this to N characters or fewer."` (200 for a
-  name or a company, as Add contact takes; 40 for a phone). Nothing to save is 400 `"Send a name, a
-  company or a phone to save."`.
+- 400 with `fields`: `email` `"Use one email address."` (missing, not text, a display string, a list,
+  or longer than 254 characters); `name`, `company`, `phone` `"Use text."` or `"Keep this to N characters
+  or fewer."` (200 for a name or a company, as Add contact takes; 40 for a phone), or `"This came from the
+  proposal, so it can't be left blank. Type a new one instead."` for a blank where nothing was typed (a
+  blank only clears what somebody typed). Nothing is written when any field is refused. Nothing to
+  save is 400 `"Send a name, a company or a phone to save."`.
 - A manager is 403: every BD role reads the page, but only `review_potential`'s roles change it.
 - The log line names the fields that changed, never their values or the email.
 

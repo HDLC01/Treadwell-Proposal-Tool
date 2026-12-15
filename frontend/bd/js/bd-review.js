@@ -18,8 +18,11 @@
  * assistant, admin; never the manager) shows the cards' buttons. Today that is a To review card's Edit
  * (#1026): the card opens a small form in place for the name, company and phone, and Save sends only
  * what changed to POST /api/bd/review/candidates/edit, the email in the body. The answer is the card as
- * everyone now sees it (a typed company first). Add to BD and Not a BD contact come with their own
- * tickets (#1027, #1028). Routes are under /api/bd/ (docs/bd/api-contract.md).
+ * everyone now sees it (a typed company first), and `in_bd` when a typed phone is a BD contact's (the
+ * card leaves, and a toast says why). While one save is out no other card opens and its own form stays
+ * as it is, so the answer always lands on the card it belongs to; a refusal for a card the search or the
+ * tab has hidden comes as a toast. Add to BD and Not a BD contact come with their own tickets (#1027,
+ * #1028). Routes are under /api/bd/ (docs/bd/api-contract.md).
  */
 (function () {
   "use strict";
@@ -62,6 +65,8 @@
   // so a search or a tab change while editing loses nothing).
   var editing = null;
   var draft = null;
+  // The card whose Save is out (its email), or null: one save at a time.
+  var saving = null;
 
   function $(id) { return document.getElementById(id); }
   function trim(s) { return String(s == null ? "" : s).replace(/\s+/g, " ").trim(); }
@@ -107,8 +112,11 @@
       BD.pill(OUTCOME_PILL[outcome], outcome) + "</div></li>";
   }
 
-  /** The correction form, in place on the card (#1026): name, company and phone, Save and Cancel. */
+  /** The correction form, in place on the card (#1026): name, company and phone, Save and Cancel. A form
+   *  whose save is out is drawn with its buttons off and Save busy, whatever redraws it. */
   function editHtml(p, i) {
+    var busy = saving === p.email;
+    var off = busy ? " disabled" : "";
     var boxes = FIELDS.map(function (f) {
       var id = "rv-f-" + i + "-" + f.key;
       var hint = f.key === "company" && COMPANY_HINTS[p.company_source] && draft.company === clean("company", p.company)
@@ -124,8 +132,10 @@
     return '<form class="rv-edit" data-email="' + esc(p.email) + '" novalidate aria-label="Correct ' + esc(trim(p.name) || p.email) + '">' +
       '<div class="rv-edit-fields">' + boxes + "</div>" +
       '<p class="field-error rv-edit-err" role="alert" hidden></p>' +
-      '<div class="rv-edit-bar"><button type="button" class="btn btn-tertiary btn-sm" data-act="cancel">Cancel</button>' +
-      '<button type="submit" class="btn btn-primary btn-sm" data-act="save">Save</button></div></form>';
+      '<div class="rv-edit-bar">' +
+      '<button type="button" class="btn btn-tertiary btn-sm" data-act="cancel"' + off + ">Cancel</button>" +
+      '<button type="submit" class="btn btn-primary btn-sm' + (busy ? " is-busy" : "") + '" data-act="save"' + off +
+      (busy ? ' aria-busy="true"' : "") + ">Save</button></div></form>";
   }
 
   /** One person: who, how to reach them, and their proposals newest first. A person with
@@ -137,7 +147,8 @@
     var open = editing === p.email && mayEdit(p);
     var phone = trim(p.phone) ? '<span class="rv-phone"><span class="rv-sep" aria-hidden="true"> · </span>' + esc(BD.fmtPhone(p.phone)) + "</span>" : "";
     var foot = mayEdit(p) && !open
-      ? '<div class="rv-card-foot"><button type="button" class="btn btn-tertiary btn-sm rv-edit-btn" data-act="edit" aria-label="Edit ' +
+      ? '<div class="rv-card-foot"><button type="button" class="btn btn-tertiary btn-sm rv-edit-btn" data-act="edit"' +
+        (saving ? " disabled" : "") + ' aria-label="Edit ' +
         esc(name || p.email) + "'s name, company or phone\">" + BD.icon("pencil", 16) + "<span>Edit</span></button></div>"
       : "";
     return '<article class="card rv-card' + (open ? " is-editing" : "") + '" data-email="' + esc(p.email) + '" aria-labelledby="rv-n-' + i + '">' +
@@ -196,7 +207,7 @@
 
   function openEdit(email) {
     var p = find(email);
-    if (!p || !mayEdit(p)) return;
+    if (!p || !mayEdit(p)) return;           // while a save is out every Edit is off
     editing = email;
     draft = {};
     FIELDS.forEach(function (f) { draft[f.key] = clean(f.key, p[f.key]); });
@@ -205,6 +216,7 @@
   }
 
   function closeEdit(email) {
+    if (saving === email) return;            // its answer is on the way: the form waits for it
     editing = null;
     draft = null;
     render();
@@ -241,21 +253,26 @@
       if (v !== clean(f.key, p[f.key])) { body[f.key] = v; changed = true; }
     });
     if (!changed) { closeEdit(email); return; }
-    var btns = form.querySelectorAll("button");
-    Array.prototype.forEach.call(btns, function (b) { b.disabled = true; });
+    saving = email;                           // a redraw keeps this form busy and every Edit off
+    var off = function (b) { b.disabled = true; };
+    Array.prototype.forEach.call(document.querySelectorAll("#rv-body button[data-act=edit]"), off);
+    Array.prototype.forEach.call(form.querySelectorAll("button"), off);
     BD.setBusy(form.querySelector("button[data-act=save]"), true);
     Api.post(EDIT_ROUTE, body).then(function (res) {
+      saving = null;
       var at = items.indexOf(find(email));
       if (at !== -1 && res.item) items[at] = res.item;
-      closeEdit(email);
-      BD.toast("Saved. Everyone sees the change.", { kind: "ok" });
+      if (res.in_bd && at !== -1) items.splice(at, 1);   // a BD contact has the typed phone: off the list
+      if (editing === email) closeEdit(email); else render();
+      BD.toast(res.in_bd ? "Saved. A BD contact already has that phone, so this person is in BD now."
+        : "Saved. Everyone sees the change.", { kind: "ok" });
     }, function (e) {
+      saving = null;
+      render();
       var live = cardEl(email);
-      var f = live && live.querySelector("form.rv-edit");
-      if (!f) return;
-      Array.prototype.forEach.call(f.querySelectorAll("button"), function (b) { b.disabled = false; });
-      BD.setBusy(f.querySelector("button[data-act=save]"), false);
-      showErrors(f, e);
+      var f = editing === email && live && live.querySelector("form.rv-edit");
+      if (f) showErrors(f, e);
+      else BD.toast(BD.errText(e), { kind: "error" });   // the card is out of sight: still say why
     });
   }
 

@@ -151,10 +151,34 @@ def test_a_typed_company_beats_free_mail(bd_seeded, bd_as_user, provide):
 
 
 def test_a_typed_phone_that_is_a_bd_contacts_takes_the_person_off_the_list(bd_seeded, bd_as_user, provide):
-    """Already in BD is the same email, or failing that the same phone: the typed phone is the person's."""
+    """Already in BD is the same email, or failing that the same phone: the typed phone is the person's.
+    The answer says so (`in_bd`), so the page can say why the card leaves rather than "Saved" and a card
+    that is gone on the next load."""
     provide()
-    ok(edit(bd_as_user, {"email": MIA, "phone": "913.555.0107"}))
+    assert ok(edit(bd_as_user, {"email": MIA, "company": "Switchgrass Holdings"}))["in_bd"] is False
+    assert ok(edit(bd_as_user, {"email": MIA, "phone": "913.555.0107"}))["in_bd"] is True
     assert card(bd_as_user, MIA) is None
+    r = edit(bd_as_user, {"email": MIA, "name": "Mia R. Thornton"})
+    assert r.status_code == 404 and r.json()["message"] == NOT_ON_LIST, "off the list: no more corrections"
+
+
+# ── a blank puts back the proposal's, so it needs something typed to clear ────────────────────────
+CANT_BLANK = "This came from the proposal, so it can't be left blank. Type a new one instead."
+
+
+@pytest.mark.parametrize("field", ["name", "company", "phone"])
+def test_blanking_what_the_proposal_says_is_refused_and_writes_nothing(bd_seeded, bd_db, bd_as_user, provide, field):
+    """Mia's proposal gives her name, phone and (a guess from the email) company: nothing is typed, so a
+    blank would save an empty row and still show the proposal's value under "Saved"."""
+    provide()
+    r = edit(bd_as_user, {"email": MIA, field: ""})
+    assert r.status_code == 400 and r.json()["fields"] == {field: CANT_BLANK}, r.text
+    assert stored(bd_db) == [], "an untouched person still has no row"
+    ok(edit(bd_as_user, {"email": MIA, "company" if field != "company" else "name": "Typed"}))
+    before = dict(stored(bd_db, MIA))
+    r = edit(bd_as_user, {"email": MIA, field: None, "company" if field != "company" else "name": "Typed Again"})
+    assert r.status_code == 400 and r.json()["fields"] == {field: CANT_BLANK}, r.text
+    assert dict(stored(bd_db, MIA)) == before, "nothing of a refused correction is written"
 
 
 # ── who may ───────────────────────────────────────────────────────────────────────────────────────
@@ -214,6 +238,40 @@ def test_a_person_with_a_row_can_be_corrected_while_the_proposal_list_is_down(bd
     assert r.status_code == 404 and r.json()["message"] == NOT_ON_LIST
 
 
+@pytest.mark.parametrize("left", ["window", "in_bd"])
+def test_a_person_with_a_row_who_has_left_the_list_is_404(bd_seeded, bd_db, bd_as_user, provide, left):
+    """While the proposal list answers, a row is no pass: a person no longer listed is not corrected."""
+    provide()
+    ok(edit(bd_as_user, {"email": MIA, "company": "Switchgrass Holdings"}))
+    if left == "window":
+        provide([r for r in ROWS if r["email"] != MIA])
+    else:
+        bd_db.execute("update bd.contacts set email = %s where id = 27", (MIA,))
+    r = edit(bd_as_user, {"email": MIA, "name": "Mia R. Thornton"})
+    assert r.status_code == 404 and r.json()["message"] == NOT_ON_LIST, r.text
+    assert stored(bd_db, MIA)["name"] is None
+
+
+def test_a_row_whose_address_became_a_bd_login_is_never_written_even_offline(bd_seeded, bd_db, bd_as_user, provide):
+    """A skipped address is 404 before anything else, even with a row and the proposal list down."""
+    provide([], freshness="offline")
+    bd_db.execute("insert into bd.potential_contacts (email) values ('avery.quill@example.com')")
+    r = edit(bd_as_user, {"email": "avery.quill@example.com", "name": "Somebody"})
+    assert r.status_code == 404 and r.json()["message"] == NOT_ON_LIST, r.text
+    assert stored(bd_db, "avery.quill@example.com")["name"] is None
+
+
+def test_a_decision_that_lands_mid_save_answers_with_its_own_words(bd_seeded, bd_db, provide):
+    """_save never touches a decided row; its 409 names the decision the row holds now."""
+    from bd import db as bd_db_mod, errors, potential_contacts
+
+    _decide(bd_db, ELI, "not_a_bd_contact")
+    with bd_db_mod.connect() as conn, pytest.raises(errors.ApiError) as raised:
+        potential_contacts._save(conn, ELI, {"name": "Eli M."})
+    assert raised.value.status == 409 and raised.value.message == "Already marked as not a BD contact."
+    assert stored(bd_db, ELI)["name"] is None
+
+
 def test_the_proposal_side_is_read_with_no_bd_connection_held(bd_seeded, bd_as_user, provide):
     fake = provide()
     ok(edit(bd_as_user, {"email": MIA, "company": "Switchgrass Holdings"}))
@@ -271,13 +329,14 @@ def test_a_decided_person_is_not_corrected(bd_seeded, bd_db, bd_as_user, provide
     ({"company": "X"}, {"email": "Use one email address."}),
     ({"email": "Mia <mia@switchgrass.example.com>", "company": "X"}, {"email": "Use one email address."}),
     ({"email": 7, "company": "X"}, {"email": "Use one email address."}),
+    ({"email": "m" * 250 + "@switchgrass.example.com", "company": "X"}, {"email": "Use one email address."}),
     ({"email": MIA, "name": 5}, {"name": "Use text."}),
     ({"email": MIA, "company": ["X"]}, {"company": "Use text."}),
     ({"email": MIA, "name": "x" * 201}, {"name": "Keep this to 200 characters or fewer."}),
     ({"email": MIA, "company": "x" * 201}, {"company": "Keep this to 200 characters or fewer."}),
     ({"email": MIA, "phone": "1" * 41}, {"phone": "Keep this to 40 characters or fewer."}),
-], ids=["no-email", "display-string", "not-text", "name-type", "company-type", "long-name", "long-company",
-        "long-phone"])
+], ids=["no-email", "display-string", "not-text", "too-long", "name-type", "company-type", "long-name",
+        "long-company", "long-phone"])
 def test_a_bad_correction_is_400_with_its_field(bd_seeded, bd_db, bd_as_user, provide, body, fields):
     provide()
     r = edit(bd_as_user, body)

@@ -5,6 +5,7 @@
     POST /api/bd/review/candidates/edit   salesperson, assistant (and admins; auth.can's review_potential):
                                           the name, company and phone typed on a To review card, for
                                           everyone. Body {email, name?, company?, phone?}; answers the card
+                                          and `in_bd` (a typed phone made them a BD contact's match)
 
 Query: `state` (to_review | added | not_a_bd_contact | all, default all: the page reads its three tabs in
 one load), `since` (YYYY-MM-DD, default 90 days ago, Central). No email, name or company ever travels in
@@ -50,6 +51,7 @@ def list_potential_contacts(request: Request, user: dict = Depends(auth.current_
     return {"ok": True, "items": [serialize.potential_contact(p) for p in out["items"]], "total": out["total"],
             "freshness": out["freshness"], "since": bizdate.iso_date(out["since"])}
 
+
 def _corrections(body: dict) -> dict:
     """{field: trimmed text or None} for the name, company and phone in the body (blank is None: the
     card shows the proposal's again). A name or company's runs of spaces become one. 400 with `fields`."""
@@ -82,4 +84,5 @@ def correct_potential_contact(body: Any = Body(None),
     changes = _corrections(body)
     if not changes:
         raise errors.bad_request(NOTHING_TO_SAVE)
-    return {"ok": True, "item": serialize.potential_contact(potential_contacts.correct(key, changes))}
+    card, now_in_bd = potential_contacts.correct(key, changes)
+    return {"ok": True, "item": serialize.potential_contact(card), "in_bd": now_in_bd}

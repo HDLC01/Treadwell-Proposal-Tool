@@ -175,6 +175,7 @@ def _skipped_addresses():
     out += ["team@mail." + d for d in potential_contacts.SKIP_DOMAINS]
     out += [local + "@brightwater.example.com" for local in sorted(potential_contacts.SKIP_LOCAL_PARTS)]
     out += ["noreply+bids@brightwater.example.com"]
+    out += ["m" * 250 + "@brightwater.example.com"]                # longer than an address can be (254)
     return out
 
 

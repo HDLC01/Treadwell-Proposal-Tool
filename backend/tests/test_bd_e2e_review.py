@@ -355,6 +355,132 @@ def test_a_manager_sees_no_edit_control(page_as, expect):
     expect(sales.locator("#rv-body .rv-card button[data-act=edit]")).to_have_count(3)
 
 
+@pytest.mark.parametrize("email,may", [(AVERY, False), (DEVON, True)], ids=["salesperson-without", "manager-with"])
+def test_the_edit_control_follows_review_potential(page_as, expect, email, may):
+    """The page reads /api/bd/me's review_potential, not a role or another key: flip it and Edit follows."""
+    def flip(page):
+        def answer(route):
+            body = route.fetch().json()
+            body["can"]["review_potential"] = may
+            route.fulfill(status=200, json=body)
+        page.route("**/api/bd/me", answer)
+    _, pg = page_as(email, before=flip)
+    expect(pg.locator("#rv-body .rv-card")).to_have_count(3)
+    expect(pg.locator("#rv-body .rv-card button[data-act=edit]")).to_have_count(3 if may else 0)
+
+
+def set_aside(env, email):
+    """Somebody else's Not a BD contact, straight in the database (#1028 builds the button)."""
+    run_sql(env[1], "insert into bd.potential_contacts (email, state, decided_at)"
+                    " values (%s, 'not_a_bd_contact', now())", (email,))
+
+
+def hold_saves(pg):
+    """Every correction's POST waits in `held` until the test lets it go (route.continue_())."""
+    held = []
+    pg.route("**" + EDIT, lambda route: held.append(route))
+    return held
+
+
+def wait_for(pg, held):
+    for _ in range(100):
+        if held:
+            return held[0]
+        pg.wait_for_timeout(50)
+    raise AssertionError("the page never sent the correction")
+
+
+def test_while_a_save_is_out_no_other_card_opens_and_its_answer_lands_on_its_own_card(page_as, expect):
+    _, pg = page_as()
+    held = hold_saves(pg)
+    mia, eli = card_of(pg, MIA), card_of(pg, ELI)
+    mia.locator("button[data-act=edit]").click()
+    mia.locator("form.rv-edit").get_by_label("Company").fill("Switchgrass Holdings")
+    mia.locator("form.rv-edit").get_by_role("button", name="Save").click()
+    route = wait_for(pg, held)
+    expect(eli.locator("button[data-act=edit]")).to_be_disabled()
+    mia.locator("form.rv-edit").get_by_label("Name").press("Escape")
+    expect(mia.locator("form.rv-edit")).to_have_count(1)
+    expect(mia.locator("form.rv-edit button[data-act=save]")).to_be_disabled()
+    pg.fill("#rv-q", "switch")                                  # a redraw while the save is out
+    expect(card_of(pg, MIA).locator("form.rv-edit button[data-act=cancel]")).to_be_disabled()
+    pg.fill("#rv-q", "")
+    expect(card_of(pg, ELI).locator("button[data-act=edit]")).to_be_disabled()   # and after a redraw
+    route.continue_()
+    expect(mia.locator(".rv-company")).to_have_text("Switchgrass Holdings")
+    expect(pg.locator("#bd-toasts")).to_contain_text("Saved. Everyone sees the change.")
+    expect(eli.locator("button[data-act=edit]")).to_be_enabled()
+    eli.locator("button[data-act=edit]").click()
+    expect(eli.locator("form.rv-edit")).to_have_count(1)
+
+
+def test_a_refused_save_says_why_even_when_its_card_is_out_of_sight(env, page_as, expect):
+    """Somebody else sets Mia aside while RJ's correction is out: the 409's words reach him."""
+    p, pg = page_as()
+    held = hold_saves(pg)
+    mia = card_of(pg, MIA)
+    mia.locator("button[data-act=edit]").click()
+    mia.locator("form.rv-edit").get_by_label("Company").fill("Switchgrass Holdings")
+    mia.locator("form.rv-edit").get_by_role("button", name="Save").click()
+    route = wait_for(pg, held)
+    pg.fill("#rv-q", "eli")                                     # Mia's card is filtered away
+    expect(mia).to_have_count(0)
+    set_aside(env, MIA)
+    route.continue_()
+    expect(pg.locator("#bd-toasts")).to_contain_text("Already marked as not a BD contact.")
+    pg.fill("#rv-q", "")
+    form = card_of(pg, MIA).locator("form.rv-edit")
+    expect(form.get_by_label("Company")).to_have_value("Switchgrass Holdings")
+    expect(form.locator("button[data-act=save]")).to_be_enabled()
+    assert p.bd_errors() == [(409, EDIT)]
+    p.http.clear()                                              # the one refusal this test asked for
+
+
+def test_a_refused_save_shows_its_words_on_the_open_card(env, page_as, expect):
+    p, pg = page_as()
+    held = hold_saves(pg)
+    mia = card_of(pg, MIA)
+    mia.locator("button[data-act=edit]").click()
+    mia.locator("form.rv-edit").get_by_label("Company").fill("Switchgrass Holdings")
+    mia.locator("form.rv-edit").get_by_role("button", name="Save").click()
+    route = wait_for(pg, held)
+    set_aside(env, MIA)
+    route.continue_()
+    expect(mia.locator("form.rv-edit .rv-edit-err")).to_have_text("Already marked as not a BD contact.")
+    expect(mia.locator("form.rv-edit button[data-act=save]")).to_be_enabled()
+    assert p.bd_errors() == [(409, EDIT)]
+    p.http.clear()
+
+
+def test_blanking_the_proposals_phone_is_refused_in_place(page_as, expect):
+    """Nothing typed, so a blank has nothing to clear: the Phone box says so and nothing says Saved."""
+    p, pg = page_as()
+    mia = card_of(pg, MIA)
+    mia.locator("button[data-act=edit]").click()
+    form = mia.locator("form.rv-edit")
+    form.get_by_label("Phone").fill("")
+    form.get_by_role("button", name="Save").click()
+    expect(form.locator('[data-field="phone"] .field-error')).to_have_text(
+        "This came from the proposal, so it can't be left blank. Type a new one instead.")
+    expect(form.get_by_label("Phone")).to_be_focused()
+    expect(pg.locator("#bd-toasts .toast-ok")).to_have_count(0)
+    assert p.bd_errors() == [(400, EDIT)]
+    p.http.clear()
+
+
+def test_a_typed_phone_that_is_a_bd_contacts_says_the_person_is_in_bd(page_as, expect):
+    """913-555-0107 is the seed's Lena Ortiz: Mia now matches a BD contact and leaves To review."""
+    _, pg = page_as()
+    mia = card_of(pg, MIA)
+    mia.locator("button[data-act=edit]").click()
+    mia.locator("form.rv-edit").get_by_label("Phone").fill("913.555.0107")
+    mia.locator("form.rv-edit").get_by_role("button", name="Save").click()
+    expect(pg.locator("#bd-toasts")).to_contain_text(
+        "Saved. A BD contact already has that phone, so this person is in BD now.")
+    expect(card_of(pg, MIA)).to_have_count(0)
+    expect(pg.locator('#rv-views [data-count="to_review"]')).to_have_text("2")
+
+
 def test_on_a_phone_the_correction_form_fits_and_every_control_is_big_enough(page_as, expect):
     _, pg = page_as(viewport=PHONE)
     mia = card_of(pg, MIA)
