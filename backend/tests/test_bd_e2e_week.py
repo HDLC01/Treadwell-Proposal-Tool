@@ -701,6 +701,9 @@ def test_the_company_line_has_not_this_week_and_done_in_words_and_no_call(env, p
     expect(off).to_have_attribute("aria-label", "Not this week for " + PRAIRIE_NAME)
     expect(done).to_have_attribute("aria-label", "Done for " + PRAIRIE_NAME)
     assert (off.inner_text().strip(), done.inner_text().strip()) == ("Not this week", "Done"), "with their words"
+    # Coloured (Hanz, 2026-12-15): Done in ledger green, Not this week in caution bronze (bd.css .btn-ok, .btn-warn).
+    colour = lambda b: b.evaluate("el => getComputedStyle(el).color")
+    assert (colour(off), colour(done)) == ("rgb(122, 92, 0)", "rgb(15, 123, 52)"), "bronze Not this week, green Done"
     for b in (off, done):
         assert b.evaluate("el => el.scrollWidth <= el.clientWidth"), "a button's words are cut"
     o, d, m = (b.bounding_box() for b in (off, done, more))

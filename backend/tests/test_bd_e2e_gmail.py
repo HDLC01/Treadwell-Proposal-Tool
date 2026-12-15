@@ -436,6 +436,10 @@ def test_disconnect_gmail_is_in_the_account_menu_while_connected(env, open_as, e
     acct = pg.locator("#bd-gmail-btn")
     expect(acct).to_be_visible()
     expect(acct).to_have_attribute("aria-label", "Gmail, connected as " + AVERY)
+    # Green, as the project drawer's Follow-up tab (Hanz, 2026-12-15); its words from 768 up, the envelope below.
+    assert acct.evaluate("el => getComputedStyle(el).color") == "rgb(15, 123, 52)"
+    if viewport == DESKTOP:
+        expect(acct).to_have_text("Gmail Connected")
     acct.click()
     item = pg.get_by_role("menuitem", name=re.compile("Disconnect Gmail"))
     expect(item).to_contain_text(AVERY)

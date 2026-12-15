@@ -389,7 +389,7 @@
 
   function doneButton() {
     var co = (S.c.company && S.c.company.name) || S.c.name;
-    return '<button type="button" class="btn cd-done-btn" data-act="done" aria-label="' + esc("Done for " + co) +
+    return '<button type="button" class="btn btn-ok cd-done-btn" data-act="done" aria-label="' + esc("Done for " + co) +
       '" title="Mark this row done for this week. Nothing is logged.">' + ico("check", 18) + "<span>Done</span></button>";
   }
 
