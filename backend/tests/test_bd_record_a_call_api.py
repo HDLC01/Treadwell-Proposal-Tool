@@ -111,8 +111,9 @@ def test_stop_saves_the_audio_first_and_files_a_recorded_call(bd_seeded, bd_as_u
     assert (row["file_name"], row["format"], row["size_bytes"], row["duration_s"]) == ("%d.webm" % iid, "webm",
                                                                                          len(WEBM), 192)
     assert row["dropbox_path"] is None and row["dropbox_copied_at"] is None and row["audio_deleted_at"] is None
-    # A call of any outcome closes the company's row on this week's list; a no answer is no live talk.
-    assert bd_db.execute("select status from bd.tasks where id = %s", (DANA_TASK,)).fetchone()["status"] == "done"
+    # A recorded call leaves the company's row open on this week's list (#1011: only Done closes a row);
+    # a no answer is no live talk.
+    assert bd_db.execute("select status from bd.tasks where id = %s", (DANA_TASK,)).fetchone()["status"] == "open"
     after = bd_db.execute("select last_connection_at from bd.contacts_summary where id = %s", (DANA,)).fetchone()
     assert after == before
     # It is in the contact's History, with its recording.

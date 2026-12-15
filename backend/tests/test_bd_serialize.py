@@ -131,7 +131,7 @@ INTERACTION_SPEC = {
 BATCH_SPEC = {"id": is_int, "kind": is_str, "owner": is_dict, "week_start": is_date, "generated_at": is_ts}
 TASK_SPEC = {"id": is_int, "batch_id": is_int, "contact": opt(is_dict), "kind": is_str, "reason": is_str,
              "reasons": is_str_list, "score": is_int, "status": is_str, "done_at": opt(is_ts),
-             "snoozed_until": opt(is_date)}
+             "done_by_name": opt(is_str), "snoozed_until": opt(is_date)}
 WEEK_ROW_PERSON_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "phone": opt(is_str), "phone_e164": opt(is_str),
     "email": opt(is_str), "confirmed": is_bool, "last_live_at": opt(is_ts), "attempts_since_live": is_int,
@@ -140,7 +140,8 @@ WEEK_ROW_PERSON_SPEC = {
 }
 WEEK_ROW_SPEC = {
     "id": is_int, "section": is_str, "batch_id": is_int, "task_ids": lambda v: type(v) is list and all(map(is_int, v)),
-    "kind": is_str, "status": is_str, "done_at": opt(is_ts), "snoozed_until": opt(is_date), "reason": is_str,
+    "kind": is_str, "status": is_str, "done_at": opt(is_ts), "done_by_name": opt(is_str),
+    "snoozed_until": opt(is_date), "reason": is_str,
     "reasons": is_str_list, "score": is_int, "company": is_dict, "misses": is_int, "last_live_at": opt(is_ts),
     "last_connection_at": opt(is_ts), "account_owner": opt(is_dict),
     "category": is_str, "people": lambda v: type(v) is list,
@@ -859,8 +860,19 @@ def test_task_exact_output_passes_the_contact_through_untouched():
     assert without(out, "contact") == {
         "id": 401, "batch_id": 41, "kind": "followup", "reason": "Promised a call by Fri, Nov 6.",
         "reasons": ["Promised a call by Fri, Nov 6"], "score": 75, "status": "open", "done_at": None,
-        "snoozed_until": None,
+        "done_by_name": None, "snoozed_until": None,
     }
+
+
+def test_task_done_by_name_is_who_pressed_done_and_null_when_nobody_is_recorded():
+    """#1011: fetch_tasks joins the name of tasks.done_by; a task with no done_by (a row a logged call
+    closed before #1011) answers null, whatever name a join might carry."""
+    done = dict(status="done", done_at=utc(2026, 11, 4, 16, 0))
+    out = check_shape(serialize.task(task_row(done_by=1, done_by_name="Avery Quill", **done)), TASK_SPEC)
+    assert out["done_by_name"] == "Avery Quill"
+    assert serialize.task(task_row(done_by=None, done_by_name=None, **done))["done_by_name"] is None
+    assert serialize.task(task_row(done_by=None, done_by_name="Stale", **done))["done_by_name"] is None
+    assert serialize.task(task_row(**done))["done_by_name"] is None
 
 
 def test_task_contact_defaults_to_none():
@@ -921,12 +933,19 @@ def test_week_row_takes_the_first_task_and_the_companys_facts():
                                          facts, people), WEEK_ROW_SPEC)
     assert (out["id"], out["task_ids"], out["batch_id"], out["kind"], out["score"]) == (401, [401, 402], 41, "followup", 75)
     assert (out["done_at"], out["snoozed_until"]) == ("2026-11-04T10:00:00-06:00", "2026-11-09")
+    assert out["done_by_name"] is None
     assert (out["misses"], out["last_live_at"]) == (2, "2026-06-01T10:00:00-05:00")
     assert out["people"] is people and out["company"] == {"id": 10, "name": "Prairiefold Foods"}
     assert (out["account_owner"], out["category"]) == (None, "bd")
     assert "starred" not in out and "starred_by" not in out       # no account star (#1010)
     out = serialize.week_row("due", [serialize.task(task_row())], "open", serialize.company_ref(10, "X"), None, [])
     assert (out["misses"], out["last_live_at"], out["done_at"], out["snoozed_until"]) == (0, None, None, None)
+    assert out["done_by_name"] is None
+    pressed = serialize.task(task_row(status="done", done_at=utc(2026, 11, 4, 16, 0), done_by=2,
+                                      done_by_name="Blair Fenn"))
+    out = serialize.week_row("ten", [serialize.task(task_row(id=402)), pressed], "done",
+                             serialize.company_ref(10, "X"), None, [])
+    assert (out["done_at"], out["done_by_name"]) == ("2026-11-04T10:00:00-06:00", "Blair Fenn")   # #1011
     avery = serialize.user_ref(1, "Avery Quill")
     out = serialize.week_row("ten", [first], "open", serialize.company_ref(10, "X"), None, [],
                              account_owner=avery, category="maintenance")

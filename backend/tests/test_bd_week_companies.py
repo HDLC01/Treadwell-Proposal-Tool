@@ -8,9 +8,11 @@ Hanz's answers to #828's open points (2026-11-23), each pinned by a test below:
   * the cadence part of the score stays per person (only misses and the new/follow-up split move);
   * the 3-day rest is the company's (anyone there tried in the last 3 days keeps it off a new list
     and off Give Me 10 More);
-  * a row closes when a call, voicemail, meeting or hosted event is logged with anyone there; a
-    company is "new" only when nobody there has had a live talk; its score is its best person's,
+  * a company is "new" only when nobody there has had a live talk; its score is its best person's,
     with the tries counted for the company.
+  (#828's "a row closes when a call, voicemail, meeting or hosted event is logged with anyone there" was
+  replaced by #1011, spec #1009 A1: logging never closes a row; only Done or "Not this week" do, and
+  Done records who pressed it.)
 
 THE WORLD (made up: example.com emails, 555-01xx phones), Reed Jansen's (RJ) people unless noted, the
 batch built Fri 2026-11-27 16:00 Central for the week of Mon Nov 30. Scores by hand with
@@ -50,7 +52,6 @@ from bd import weekly
 D = dt.date.fromisoformat
 FRIDAY_RUN = "2026-11-27T16:00:00-06:00"
 WEEK = "2026-11-30"
-STAYS = "A maintenance follow-up stays on the list until you log a call, meeting, email or text."
 
 
 # ── the world ──────────────────────────────────────────────────────────────────────────────────
@@ -251,28 +252,27 @@ def test_misses_count_for_the_company_and_a_live_talk_resets_them(built, bd_as_u
         assert r.status_code == 200, r.text
         return r.json()
 
-    # A voicemail on Jim closes ABC's row and "N of 10 done" moves by one.
+    # A voicemail on Jim is ABC's miss; the row stays open (only Done closes it, #1011).
     out = log("jim", "voicemail")
-    assert out["task"]["id"] == t["jim"] and out["task"]["status"] == "done"
+    assert out["task"] is None
     w = get_week(rj)
-    assert row_of(w, co["abc"])["status"] == "done" and headline(w) == (1, 4, 1)
-    # A call nobody answered with Sue the same day: the row stays closed, the count stays at 1, and
-    # ABC has 2 misses since Sue's live talk in June.
+    assert row_of(w, co["abc"])["status"] == "open" and headline(w) == (0, 4, 1)
+    # A call nobody answered with Sue the same day: ABC has 2 misses since Sue's live talk in June.
     assert log("sue", "call", "no_answer")["task"] is None
     w = get_week(rj)
-    assert headline(w) == (1, 4, 1)
+    assert headline(w) == (0, 4, 1)
     assert row_of(w, co["abc"])["misses"] == 2
     # A voicemail on Pat at XYZ is XYZ's miss, never ABC's.
     log("pat", "voicemail")
     w = get_week(rj)
     assert (row_of(w, co["abc"])["misses"], row_of(w, co["xyz"])["misses"]) == (2, 1)
-    assert headline(w) == (2, 4, 1)
+    assert headline(w) == (0, 4, 1)
     # A live talk with either one sets ABC back to 0.
     log("sue", "call", "answered")
     w = get_week(rj)
     assert row_of(w, co["abc"])["misses"] == 0
     assert row_of(w, co["abc"])["last_live_at"] == "2026-11-30T10:00:00-06:00"
-    assert headline(w) == (2, 4, 1)
+    assert headline(w) == (0, 4, 1)
 
 
 def test_misses_are_counted_by_their_central_date(built, bd_db, bd_as_user, bd_today):
@@ -287,27 +287,111 @@ def test_misses_are_counted_by_their_central_date(built, bd_db, bd_as_user, bd_t
     assert row_of(get_week(rj), co["abc"])["misses"] == 2
 
 
-# ── a row closes once; the buttons act on the whole row ──────────────────────────────────────
+# ── only Done closes a row (#1011); the buttons act on the whole row ─────────────────────────
 @pytest.mark.parametrize("kind, outcome", [("call", "answered"), ("call", "no_answer"), ("voicemail", None),
-                                           ("meeting", None), ("hosted", None)])
-def test_each_closing_kind_with_anyone_there_closes_the_row(built, bd_as_user, monkeypatch, kind, outcome):
+                                           ("meeting", None), ("hosted", None), ("email", None), ("sms", None),
+                                           ("note", None)])
+def test_logging_any_kind_with_anyone_there_leaves_the_row_open(built, bd_as_user, monkeypatch, kind, outcome):
     monkeypatch.setenv("BD_NOW", "2026-11-30T11:00:00-06:00")
     rj = as_(bd_as_user, built, "rj")
-    body = {"kind": kind, **({"outcome": outcome} if outcome else {})}
-    r = rj.post("/api/bd/contacts/%d/interactions" % built["p"]["sue"], json=body)     # Sue has no task
-    assert r.status_code == 200, r.text
-    assert r.json()["task"]["id"] == built["t"]["jim"]
+    body = {"kind": kind, "summary": "Hi.", **({"outcome": outcome} if outcome else {})}
+    for who in ("sue", "jim", "quinn"):                    # Sue has no task; Jim's and Quinn's are rows
+        r = rj.post("/api/bd/contacts/%d/interactions" % built["p"][who], json=body)
+        assert r.status_code == 200, r.text
+        assert r.json()["task"] is None
     w = get_week(rj)
-    assert row_of(w, built["co"]["abc"])["status"] == "done" and headline(w) == (1, 4, 1)
+    assert row_of(w, built["co"]["abc"])["status"] == "open" and row_of(w, built["co"]["qrs"])["status"] == "open"
+    assert headline(w) == (0, 4, 1)
 
 
-@pytest.mark.parametrize("kind", ["email", "sms", "note"])
-def test_an_email_a_text_or_a_note_leaves_the_row_open(built, bd_as_user, kind):
+def test_n_of_10_done_moves_only_on_done_and_undo(built, bd_as_user, monkeypatch):
+    """#1011 (A3): logging every kind, "Not the right person" with nobody left, and "Not this week" leave
+    "N of 10 done" where it is; Done moves it up and Undo moves it back."""
+    monkeypatch.setenv("BD_NOW", "2026-11-30T11:00:00-06:00")
     rj = as_(bd_as_user, built, "rj")
-    r = rj.post("/api/bd/contacts/%d/interactions" % built["p"]["sue"], json={"kind": kind, "summary": "Hi."})
+    p, t, co = built["p"], built["t"], built["co"]
+    for who, body in (("sue", {"kind": "call", "outcome": "answered"}), ("ann", {"kind": "voicemail"}),
+                      ("bob", {"kind": "call", "outcome": "no_answer"}), ("pat", {"kind": "email", "summary": "x"}),
+                      ("quinn", {"kind": "meeting"}), ("rae", {"kind": "sms", "summary": "x"}),
+                      ("jim", {"kind": "hosted"})):
+        assert rj.post("/api/bd/contacts/%d/interactions" % p[who], json=body).status_code == 200
+    assert headline(get_week(rj)) == (0, 4, 1)
+    r = rj.post("/api/bd/tasks/%d/not-right-person" % t["pat"], json={})
+    assert r.json()["nobody_left"] is True and headline(get_week(rj)) == (0, 4, 1)
+    r = rj.post("/api/bd/tasks/%d/snooze" % t["ann"], json={})
+    assert (r.json()["done_count"], r.json()["total"]) == (0, 4)
+    r = rj.post("/api/bd/tasks/%d/done" % t["jim"], json={})
+    assert (r.json()["done_count"], r.json()["total"]) == (1, 4)
+    r = rj.post("/api/bd/tasks/%d/done" % t["rae"], json={})             # the maintenance row, both still due
+    assert (r.json()["done_count"], r.json()["total"]) == (2, 4)
+    assert headline(get_week(rj)) == (2, 4, 0)
+    assert rj.post("/api/bd/tasks/%d/reopen" % t["jim"], json={}).status_code == 200
+    assert headline(get_week(rj)) == (1, 4, 0)
+    assert row_of(get_week(rj), co["xyz"])["status"] == "open"
+
+
+def _done_by(db, ids):
+    return [tuple(db.execute("select status, done_by from bd.tasks where id = %s", (i,)).fetchone().values())
+            for i in ids]
+
+
+@pytest.mark.parametrize("who", ["rj", "abe", "sky"])
+def test_done_records_who_pressed_it_on_every_task_of_the_row(world, bd_db, bd_as_user, bd_today, monkeypatch, who):
+    """#1011 (D1): Done by RJ on his own week, or by a BD admin or super admin acting on it, stores that
+    person as done_by on every task of the row (a legacy row holds Jim's and Sue's), with done_at. The
+    Done answer, the WeekRow and the contact page's done line (open_task) carry done_by_name; Undo
+    clears done_by and done_at."""
+    bd_today(WEEK)
+    monkeypatch.setenv("BD_NOW", "2026-11-30T09:00:00-06:00")
+    batch, t = legacy_week(bd_db, world)
+    me = as_(bd_as_user, world, who)
+    uid, name = world["u"][who]["id"], world["u"][who]["name"]
+    r = me.post("/api/bd/tasks/%d/done" % t["sue"], json={})
     assert r.status_code == 200, r.text
-    assert r.json()["task"] is None
-    assert row_of(get_week(rj), built["co"]["abc"])["status"] == "open"
+    assert r.json()["task"] == {"id": t["sue"], "batch_id": batch, "status": "done",
+                                "done_at": "2026-11-30T09:00:00-06:00", "done_by_name": name}
+    assert _done_by(bd_db, [t["jim"], t["sue"], t["pat"]]) == [("done", uid), ("done", uid), ("open", None)]
+    abc = row_of(get_week(as_(bd_as_user, world, "rj")), world["co"]["abc"])
+    assert (abc["status"], abc["done_at"], abc["done_by_name"]) == ("done", "2026-11-30T09:00:00-06:00", name)
+    for person in ("jim", "sue"):
+        task = me.get("/api/bd/contacts/%d" % world["p"][person]).json()["open_task"]
+        assert (task["status"], task["done_by_name"]) == ("done", name), person
+    r = me.post("/api/bd/tasks/%d/reopen" % t["jim"], json={})
+    assert r.status_code == 200 and r.json()["task"]["done_by_name"] is None
+    rows = bd_db.execute("select status, done_at, done_by from bd.tasks where id = any(%s) order by id",
+                         ([t["jim"], t["sue"]],)).fetchall()
+    assert rows == [{"status": "open", "done_at": None, "done_by": None}] * 2
+    assert row_of(get_week(as_(bd_as_user, world, "rj")), world["co"]["abc"])["done_by_name"] is None
+
+
+def test_an_assistant_still_cannot_press_done_and_nothing_is_stored(built, bd_db, bd_as_user):
+    """The role table is unchanged by #1011 (an assistant has no weekly list, docs/bd/api-contract.md):
+    her Done is refused at the door and no done_by is written."""
+    r = as_(bd_as_user, built, "ava").post("/api/bd/tasks/%d/done" % built["t"]["jim"], json={})
+    assert (r.status_code, r.json()["message"]) == (403, "Your role can't do that.")
+    assert _done_by(bd_db, [built["t"]["jim"]]) == [("open", None)]
+
+
+def test_a_row_closed_by_a_logged_call_before_this_shipped_has_no_name(world, bd_db, bd_as_user, bd_today):
+    """A done task with done_by null (closed by a logged call before #1011) answers done_by_name null on
+    the WeekRow and on the contact page: nobody can say who finished it, so the CRM does not guess."""
+    bd_today(WEEK)
+    batch, t = legacy_week(bd_db, world)
+    bd_db.execute("update bd.tasks set status = 'done', done_at = '2026-11-30T09:15:00-06:00' where id = any(%s)",
+                  ([t["jim"], t["sue"]],))
+    rj = as_(bd_as_user, world, "rj")
+    abc = row_of(get_week(rj), world["co"]["abc"])
+    assert (abc["status"], abc["done_at"], abc["done_by_name"]) == ("done", "2026-11-30T09:15:00-06:00", None)
+    task = rj.get("/api/bd/contacts/%d" % world["p"]["jim"]).json()["open_task"]
+    assert (task["status"], task["done_by_name"]) == ("done", None)
+
+
+def test_a_deleted_login_leaves_the_done_and_drops_its_name(built, bd_db, bd_as_user):
+    abe = built["u"]["abe"]
+    assert as_(bd_as_user, built, "abe").post("/api/bd/tasks/%d/done" % built["t"]["pat"], json={}).status_code == 200
+    bd_db.execute("delete from bd.users where id = %s", (abe["id"],))
+    xyz = row_of(get_week(as_(bd_as_user, built, "rj")), built["co"]["xyz"])
+    assert (xyz["status"], xyz["done_by_name"]) == ("done", None)
 
 
 def legacy_week(db, world):
@@ -337,7 +421,7 @@ def test_a_legacy_week_with_two_people_at_abc_is_one_row(world, bd_db, bd_as_use
         ("ABC Construction", [t["jim"], t["sue"]]), ("XYZ Builders", [t["pat"]])]
     assert [x["task_id"] for x in row_of(w, world["co"]["abc"])["people"]] == [t["jim"], t["sue"]]
     assert headline(w) == (0, 2, 0) and len(w["tasks"]) == 3
-    # "Done, nothing to log" on Sue's task closes the whole row: 1 of 2.
+    # Done on Sue's task closes the whole row: 1 of 2.
     r = rj.post("/api/bd/tasks/%d/done" % t["sue"], json={})
     assert r.status_code == 200, r.text
     assert (r.json()["done_count"], r.json()["total"]) == (1, 2)
@@ -354,12 +438,12 @@ def test_a_legacy_week_with_two_people_at_abc_is_one_row(world, bd_db, bd_as_use
     w = get_week(rj)
     assert row_of(w, world["co"]["abc"])["status"] == "snoozed" and len(w["tasks"]) == 3
     assert bd_db.execute("select count(*) as n from bd.task_batches").fetchone()["n"] == 1
-    # A call logged with Sue closes the row of every task there at once (reopened first).
+    # A call logged with Sue leaves every task there open (reopened first): only Done closes a row.
     rj.post("/api/bd/tasks/%d/reopen" % t["sue"], json={})
     out = rj.post("/api/bd/contacts/%d/interactions" % world["p"]["sue"], json={"kind": "voicemail"}).json()
-    assert out["task"]["id"] == t["sue"]
-    assert statuses(bd_db, [t["jim"], t["sue"]]) == ["done", "done"]
-    assert headline(get_week(rj)) == (1, 2, 0)
+    assert out["task"] is None
+    assert statuses(bd_db, [t["jim"], t["sue"]]) == ["open", "open"]
+    assert headline(get_week(rj)) == (0, 2, 0)
 
 
 def test_a_legacy_week_half_done_before_the_deploy_stays_done(world, bd_db, bd_as_user, bd_today, monkeypatch):
@@ -386,13 +470,13 @@ def test_a_legacy_week_half_done_before_the_deploy_stays_done(world, bd_db, bd_a
 
 
 def test_a_merge_of_an_open_row_into_a_done_one_keeps_it_done(built, bd_db, bd_as_user, monkeypatch):
-    """#811's merge after #828: Pat's voicemail closed XYZ's row (1 of 3). An admin then merges ABC
+    """#811's merge after #828: Done on Pat's row closed XYZ (1 of 3). An admin then merges ABC
     (Jim's row, open) into XYZ. Both tasks sit on one XYZ row now, which stays done: 1 of 3 (QRS is one
     of the 10, #859), never 0."""
     monkeypatch.setenv("BD_NOW", "2026-11-30T10:00:00-06:00")
     co, p, t = built["co"], built["p"], built["t"]
     rj = as_(bd_as_user, built, "rj")
-    assert rj.post("/api/bd/contacts/%d/interactions" % p["pat"], json={"kind": "voicemail"}).status_code == 200
+    assert rj.post("/api/bd/tasks/%d/done" % t["pat"], json={}).status_code == 200
     assert headline(get_week(rj)) == (1, 4, 1)
     r = as_(bd_as_user, built, "abe").post("/api/bd/contacts/accounts/%d/merge" % co["abc"],
                                            json={"into": co["xyz"], "name_from": co["xyz"]})
@@ -638,23 +722,35 @@ def test_no_weeks_ten_ever_holds_two_rows_for_one_company(bd_db, bd_today, seed)
 
 
 # ── maintenance: one row per company under Due now ───────────────────────────────────────────
-def test_qrs_foods_is_one_row_under_due_now_until_both_are_followed_up(built, bd_as_user, monkeypatch):
+def test_qrs_foods_is_one_row_under_due_now_until_it_is_marked_done(built, bd_db, bd_as_user, monkeypatch):
+    """#1011 (A1): following both people up clears their due state but leaves the row; Done (or "Not this
+    week") takes it off, and works while both are still due."""
     monkeypatch.setenv("BD_NOW", "2026-11-30T10:00:00-06:00")
     rj = as_(bd_as_user, built, "rj")
     co, p, t = built["co"], built["p"], built["t"]
-    # Neither button takes a due row off by hand.
-    for action in ("done", "snooze"):
-        r = rj.post("/api/bd/tasks/%d/%s" % (t["rae"], action), json={})
-        assert (r.status_code, r.json()["message"]) == (409, STAYS)
-    assert rj.post("/api/bd/contacts/%d/interactions" % p["quinn"],
-                   json={"kind": "call", "outcome": "answered"}).json()["task"]["id"] == t["quinn"]
-    w = get_week(rj)
-    qrs = row_of(w, co["qrs"])
-    assert qrs["status"] == "open" and headline(w) == (0, 4, 1)      # Rae is still due
-    assert rj.post("/api/bd/contacts/%d/interactions" % p["rae"],
-                   json={"kind": "email", "summary": "Checking in."}).json()["task"]["id"] == t["rae"]
+
+    def due(name):
+        return bd_db.execute("select maintenance_due from bd.contacts_summary where id = %s",
+                             (p[name],)).fetchone()["maintenance_due"]
+
+    # Done while both are due: the row closes, both stay due; Undo puts it back.
+    r = rj.post("/api/bd/tasks/%d/done" % t["rae"], json={})
+    assert r.status_code == 200, r.text
     w = get_week(rj)
     assert row_of(w, co["qrs"])["status"] == "done" and headline(w) == (1, 4, 0)
+    assert due("quinn") and due("rae")
+    assert rj.post("/api/bd/tasks/%d/reopen" % t["quinn"], json={}).status_code == 200
+    assert headline(get_week(rj)) == (0, 4, 1)
+    # Following both up clears their due state; the row stays open for Done.
+    for name, body in (("quinn", {"kind": "call", "outcome": "answered"}), ("rae", {"kind": "email", "summary": "Hi."})):
+        assert rj.post("/api/bd/contacts/%d/interactions" % p[name], json=body).json()["task"] is None
+    assert not due("quinn") and not due("rae")
+    w = get_week(rj)
+    assert row_of(w, co["qrs"])["status"] == "open" and headline(w) == (0, 4, 1)
+    # "Not this week" takes it off too, and does not count as done.
+    r = rj.post("/api/bd/tasks/%d/snooze" % t["quinn"], json={})
+    assert r.status_code == 200 and (r.json()["done_count"], r.json()["total"]) == (0, 4)
+    assert row_of(get_week(rj), co["qrs"])["status"] == "snoozed"
 
 
 def test_due_now_counts_companies(world, bd_db, bd_today, bd_as_user):
@@ -689,28 +785,31 @@ def test_not_the_right_person_keeps_the_row_open_while_someone_else_can_be_calle
     # Sue, who can still be called, is now first: the row's Call and Next up's Call dial her, not Jim.
     assert [(x["name"], x["confirmed"], x["not_right_person"]) for x in abc["people"]] == [
         ("Sue Baird", True, False), ("Jim Ash", False, True)]
-    # Sue is not the right person either: nobody is left to call, so the row closes.
+    assert body["nobody_left"] is False
+    # Sue is not the right person either: nobody is left to call, and the row stays open (#1011): RJ
+    # marks it Done himself.
     r = rj.post("/api/bd/tasks/%d/not-right-person" % t["jim"], json={"contact_id": p["sue"]})
-    assert r.status_code == 200 and r.json()["task"]["status"] == "done"
-    assert r.json()["contact"]["id"] == p["sue"]
+    assert r.status_code == 200 and r.json()["task"] == {"id": t["jim"], "status": "open", "done_at": None}
+    assert r.json()["contact"]["id"] == p["sue"] and r.json()["nobody_left"] is True
     w = get_week(rj)
-    assert row_of(w, co["abc"])["status"] == "done" and headline(w) == (1, 4, 1)
+    assert row_of(w, co["abc"])["status"] == "open" and headline(w) == (0, 4, 1)
     kinds = bd_db.execute("select kind, contact_id from bd.events order by id").fetchall()
     assert [(e["kind"], e["contact_id"]) for e in kinds] == [("unconfirmed", p["jim"]), ("unconfirmed", p["sue"])]
 
 
-def test_not_the_right_person_with_nobody_else_closes_the_row(built, bd_as_user):
+def test_not_the_right_person_with_nobody_else_leaves_the_row_open(built, bd_as_user):
     rj = as_(bd_as_user, built, "rj")
     r = rj.post("/api/bd/tasks/%d/not-right-person" % built["t"]["pat"], json={})
-    assert r.json()["task"]["status"] == "done"
-    assert headline(get_week(rj)) == (1, 4, 1)
+    assert r.json()["task"]["status"] == "open" and r.json()["nobody_left"] is True
+    assert headline(get_week(rj)) == (0, 4, 1)
+    assert row_of(get_week(rj), built["co"]["xyz"])["status"] == "open"
 
 
 def test_someone_with_no_phone_is_nobody_left_to_call(built, bd_db, bd_as_user):
     mk_person(bd_db, built["co"]["xyz"], built["rj"], "Val Ward", phone=False)
     rj = as_(bd_as_user, built, "rj")
     r = rj.post("/api/bd/tasks/%d/not-right-person" % built["t"]["pat"], json={})
-    assert r.json()["task"]["status"] == "done"
+    assert r.json()["task"]["status"] == "open" and r.json()["nobody_left"] is True
 
 
 @pytest.mark.parametrize("value", ["pat", 999999, "x", True])

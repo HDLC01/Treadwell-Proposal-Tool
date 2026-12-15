@@ -544,7 +544,7 @@ def test_the_company_line_has_not_this_week_done_and_more_but_no_call(tmp_path):
     assert 'data-act="call"' not in head and "tel:" not in head, "no Call on the company line"
     acts = re.findall(r'<button[^>]*data-act="(snooze|done|more)"[^>]*aria-label="([^"]*)"', head)
     assert acts == [("snooze", "Not this week for Prairie Ridge Builders LLC"),
-                    ("done", "Done, nothing to log for Prairie Ridge Builders LLC"),
+                    ("done", "Done for Prairie Ridge Builders LLC"),
                     ("more", "More for Prairie Ridge Builders LLC")], acts
     assert "Key account Not this week Done" in words(head), "each button says what it does: " + words(head)
     assert re.findall(r'<a[^>]*href="(tel:[^"]+)"[^>]*data-act="call"', panel) == ["tel:+19135550101", "tel:+19135550107"]
@@ -596,7 +596,6 @@ def test_a_long_company_name_goes_in_as_text(tmp_path):
 # looked at has open "Due now" rows (WeekView due_count, companies), a banner under the page header and
 # above the progress card says how many and offers Show, which takes focus to the first due row.
 BANNER = "wk-due-banner"
-STAYS = "They stay on the list until you log a call, meeting, email or text."
 OSAGE = {"id": 18, "name": "Osage Plains Brewing"}
 BLUESTEM = {"id": 22, "name": "Bluestem Logistics"}
 
@@ -675,7 +674,7 @@ def test_one_maintenance_account_due_shows_the_banner_and_show_goes_to_next_up(t
     assert b["hidden"] is False
     text = words(b["html"])
     assert "1 maintenance account due this week" in text and "accounts" not in text, text
-    assert STAYS in text, text
+    assert "stay on the list" not in text, text           # #1011: only Done closes a row
     assert re.search(r'<h2[^>]*id="wk-due-banner-h"[^>]*>1 maintenance account due this week</h2>', b["html"]), b["html"]
     tag, label = show_button(b["html"])
     assert label == "Show" and 'data-target="wk-next"' in tag and 'type="button"' in tag, tag

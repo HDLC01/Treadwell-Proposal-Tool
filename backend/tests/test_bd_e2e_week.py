@@ -34,8 +34,8 @@ Contacts-is-coming page, which links to Add contact; desktop and phone width, wh
 number keeps its More menu.
 
 One row per company (#828): the Friday batch gives a company with two people one slot and one row;
-a row opens by click, Enter or Space; a voicemail on one person closes the row and moves "N of 10
-done" once, a second call the same week does not; Not this week, Done and Undo act on the whole row;
+a row opens by click, Enter or Space; a voicemail on one person leaves the row open and "N of 10
+done" where it was (#1011: only Done closes a row); Not this week, Done and Undo act on the whole row;
 "Due now" is one row per maintenance company; Give Me 10 More never adds a company already on the
 list in any state; a manager opens a row but cannot act on it; a long company name fits at 390 and
 320. The second person at a company (Sue Marlow, Tess Rowan) is added inside each test, so the
@@ -71,8 +71,6 @@ MAINT_PILL = "Maintenance · due"
 DUE_ONE = "Due now: 1 maintenance account"           # "Due now: N" counts companies (#828)
 NEXT_CALL = '#wk-next .wk-next-acts [data-act="call"]'
 NEXT_MORE = '#wk-next .wk-next-acts [data-act="more"]'
-STAYS_LINE = "Stays on your list until you log a call, meeting, email or text."
-STAYS_409 = "A maintenance follow-up stays on the list until you log a call, meeting, email or text."
 
 
 @pytest.fixture(scope="module")
@@ -149,6 +147,11 @@ def post_status(pg, path, body=None):
                        " catch (e) { return {status: e.status, message: e.message}; } }", [path, body or {}])
 
 
+def mark_done(pg, task_id):
+    """Done on a row through the page's BDApi (#1011: only Done takes a row out of the open part)."""
+    assert post_status(pg, "/api/bd/tasks/%d/done" % task_id) == {"ok": True}
+
+
 def log_by_api(pg, cid, kind, outcome=None):
     """Log an interaction now through the page's BDApi (the page shows it after a reload)."""
     body = {"kind": kind}
@@ -183,14 +186,16 @@ def open_more(pg, nd):
     return acts, text
 
 
-def assert_no_take_off(pg, nd, who):
-    """A due maintenance task has no "Not this week" and no "Done, nothing to log", as a button or in
-    its More menu; logging a meeting and "Not the right person" stay."""
+def assert_take_off(pg, nd, who):
+    """A due maintenance row has Not this week and Done like any row (#1011: only Done closes a row,
+    so nothing else would take it off): both as buttons, and Done in its More menu (Next up's menu
+    leaves out the Not this week its button holds), beside logging a meeting and "Not the right
+    person"."""
     for act in ("snooze", "done"):
-        assert nd.locator('[data-act="%s"]' % act).count() == 0, "%s: a %s button" % (who, act)
+        assert nd.locator('[data-act="%s"]' % act).count() >= 1, "%s: no %s button" % (who, act)
     acts, text = open_more(pg, nd)
-    assert "snooze" not in acts and "done" not in acts, "%s: take-off in the menu %r" % (who, acts)
-    assert "Not this week" not in text and "Done, nothing to log" not in text, (who, text)
+    assert "done" in acts, "%s: no Done in the menu %r" % (who, acts)
+    assert "Done" in text and "nothing to log" not in text, (who, text)
     assert "log-meeting" in acts and "nrp" in acts, (who, acts)
 
 
@@ -245,23 +250,28 @@ def test_the_week_reads_like_the_fixture_seed(page_as, expect):
                   "4 of 29 this year · 8 weeks left"):
         assert words in s, (words, s)
     assert pg.locator("[data-dot-task]").count() == 3, "the maintenance row is one of the 10 (#859)"
-    # Next up: the pinned maintenance follow-up, which cannot be taken off by hand.
+    # Next up: the maintenance follow-up, with Not this week and Done like any row (#1011).
     nxt = pg.locator("#wk-next")
     assert nxt.locator("[data-task]").get_attribute("data-task") == str(HAL)
     assert pg.inner_text("#wk-next-name") == "Hal Brecken"
     expect(nxt).to_contain_text(MAINT_PILL)
-    expect(nxt).to_contain_text(STAYS_LINE)
-    assert nxt.locator('[data-act="snooze"], [data-act="done"]').count() == 0
-    # The rest of the 10, and what is done, with the done line read from Priya's own history.
+    assert nxt.locator("p.wk-next-stays").count() == 0, "no stays line: only Done closes a row"
+    expect(nxt.locator('.wk-next-acts [data-act="done"]')).to_be_visible()
+    expect(nxt.locator('.wk-next-acts [data-act="snooze"]')).to_be_visible()
+    # The rest of the 10, and what is done: Priya's row was closed before anyone was recorded as
+    # pressing Done, so it reads "Done" and its day (#1011).
     dana = pg.locator('#wk-rest [data-task="%d"]' % DANA)
     assert dana.get_attribute("data-status") == "open"
     assert re.sub(r"\s+", " ", dana.inner_text()).count("Key account") == 1
     expect(dana.locator(".wk-reason")).to_have_text("Quote out 3 weeks")
     priya = pg.locator('#wk-done [data-task="%d"][data-status="done"]' % PRIYA)
-    expect(priya.locator(".wk-outcome")).to_have_text("No answer · Tue, Nov 3")
+    expect(priya.locator(".wk-outcome")).to_have_text("Done · Tue, Nov 3")
     assert priya.locator('[data-act="reopen"]').count() == 0, "Undo is offered only on the day it was done"
-    # Priya's missed call is waiting for a decision in the tray (her contact detail has loaded).
-    expect(pg.locator("#wk-tray .wk-tray-head .count")).to_have_text(re.compile(r"^1"))
+    # Priya's missed call is waiting for a decision in the tray (her contact detail has loaded), and
+    # Dana's voicemail of Nov 2 on her open row (#1011: a logged call leaves a row open, so the tray
+    # reads open rows too).
+    expect(pg.locator("#wk-tray .wk-tray-head .count")).to_have_text(re.compile(r"^2"))
+    expect(pg.locator('#wk-tray .wk-tray-item[data-contact="%d"]' % DANA_C)).to_have_count(1)
     expect(pg.locator('#wk-tray .wk-tray-item[data-contact="%d"]' % PRIYA_C)).to_contain_text("Send a follow-up?")
     assert pg.locator("#owner-field").is_hidden(), "a salesperson has no picker"
 
@@ -333,7 +343,7 @@ def test_no_link_goes_to_a_bd_page_that_has_not_moved(env, page_as, email, path)
 
 
 # ── a call from the call sheet ──────────────────────────────────────────────────────────────────
-def test_a_call_logged_from_this_week_shows_in_the_contacts_history(page_as, expect):
+def test_a_call_logged_from_this_week_shows_in_the_contacts_history_and_leaves_the_row_open(page_as, expect):
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     before = len(history(pg, DANA_C))
@@ -343,17 +353,20 @@ def test_a_call_logged_from_this_week_shows_in_the_contacts_history(page_as, exp
     assert pg.url == url, "a tel: link must not navigate the page"
     assert sheet(pg).locator('[data-outcome][aria-pressed="true"]').count() == 0, "nothing is preselected"
     sheet(pg).locator('[data-outcome="answered"]').click()
-    expect(sheet(pg).locator("[data-saved]")).to_contain_text("Saved as Talked. This one is done.")
+    expect(sheet(pg).locator("[data-saved]")).to_contain_text("Saved as Talked.")
+    expect(sheet(pg).locator("[data-saved]")).not_to_contain_text("done")
     calls = history(pg, DANA_C)
     assert len(calls) == before + 1
     assert (calls[0]["kind"], calls[0]["outcome"]) == ("call", "answered")
     assert calls[0]["occurred_at"].startswith("2026-11-04")
-    # The week follows: Dana is done (a live talk), 2 of the 3 rows (Hal's follow-up is still due),
-    # and the pace counts one more.
-    done = pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)
-    expect(done.locator(".wk-outcome")).to_have_text("Talked · Wed, Nov 4")
-    expect(pg.locator("#week-count")).to_have_text("2 of 3 done")
+    # The week follows: the pace counts one more (a live talk), and Dana's row stays in the open part
+    # of the list with its Done (#1011: only Done closes a row): still 1 of the 3 done.
     expect(pg.locator("#pace-caption")).to_have_text("5 of 29 this year · 8 weeks left")
+    expect(pg.locator('#wk-rest [data-task="%d"][data-status="open"]' % DANA)).to_have_count(1)
+    expect(pg.locator('#wk-done [data-task="%d"]' % DANA)).to_have_count(0)
+    expect(node(pg, DANA).locator('.wk-co-head [data-act="done"]')).to_be_visible()
+    expect(pg.locator("#week-count")).to_have_text("1 of 3 done")
+    assert [r["status"] for r in week_json(pg)["rows"] if r["id"] == DANA] == ["open"]
     # The suggested step's Confirm makes it her next step (#848) and closes the sheet.
     expect(sheet(pg).locator("[data-rec]")).to_contain_text("Usual rule")
     sheet(pg).locator('.call-bar [data-act="rec-confirm"]').click()
@@ -382,7 +395,7 @@ def test_changing_a_calls_outcome_after_a_touch_saves(page_as, expect):
     assert (back["next_step"], back["next_step_date"], back["promised_date"]) == \
         ("Send the epoxy sample board", "2026-11-06", "2026-11-05")
     expect(pg.locator("#pace-caption")).to_have_text("4 of 29 this year · 8 weeks left")
-    expect(pg.locator('#wk-done [data-task="%d"] .wk-outcome' % DANA)).to_have_text("No answer · Wed, Nov 4")
+    expect(pg.locator('#wk-rest [data-task="%d"][data-status="open"]' % DANA)).to_have_count(1)
     # Swapping the suggested step is the part not built yet: said, and the outcome stays saved.
     expect(sheet(pg).locator(".call-bar-err")).to_have_text(NOT_BUILT)
 
@@ -504,8 +517,9 @@ def test_done_then_undo(page_as, expect):
 
 # ── the one-click Done on a row (Hanz, 2026-12-14: "a manual Done button ... quick access on the weekly
 # list and on the individual contact") ────────────────────────────────────────────────────────────
-# RJ logs an email or a text, the row stays open by design, and he clears it with Done: one click on the
-# row itself, the same as More > "Done, nothing to log" (POST /tasks/{id}/done, Undo through /reopen).
+# RJ logs a call, an email or a text, the row stays open by design (#1011: only Done closes a row), and he
+# clears it with Done: one click on the row itself, the same as More > "Done" (POST /tasks/{id}/done,
+# Undo through /reopen). A maintenance row has it too.
 QUICK_DONE = '.wk-co-head [data-act="done"]'
 QUICK_DONE_TITLE = "Mark this row done for this week. Nothing is logged."
 PRAIRIE_NAME = "Prairie Ridge Builders LLC"
@@ -517,18 +531,19 @@ def test_a_row_has_a_one_click_done_beside_call_that_acts_as_the_menus(page_as, 
     row = node(pg, DANA)
     btn = row.locator(QUICK_DONE)
     expect(btn).to_be_visible()
-    expect(btn).to_have_attribute("aria-label", "Done, nothing to log for " + PRAIRIE_NAME)
+    expect(btn).to_have_attribute("aria-label", "Done for " + PRAIRIE_NAME)
     expect(btn).to_have_attribute("title", QUICK_DONE_TITLE)
     expect(btn).to_contain_text("Done")
     assert btn.evaluate("b => b.tagName") == "BUTTON" and btn.get_attribute("type") == "button"
-    acts, _ = open_more(pg, row)
-    assert "done" in acts, "the More menu keeps Done, nothing to log: %r" % acts
+    acts, text = open_more(pg, row)
+    assert "done" in acts and "nothing to log" not in text, "the More menu keeps Done: %r %r" % (acts, text)
     logged = len(history(pg, DANA_C))
     btn.focus()
     pg.keyboard.press("Enter")                                   # a keyboard presses it too
     done = pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)
     expect(done).to_be_visible()
     expect(toasts(pg)).to_contain_text("Done. Nothing logged.")
+    expect(done.locator(".wk-outcome")).to_have_text("Done by Avery Quill · Wed, Nov 4")
     expect(pg.locator("#week-count")).to_have_text("2 of 3 done")
     assert focus_is_on_the_page(pg), "focus fell to <body> after the row's Done"
     assert [r["status"] for r in week_json(pg)["rows"] if r["id"] == DANA] == ["done"]
@@ -539,36 +554,52 @@ def test_a_row_has_a_one_click_done_beside_call_that_acts_as_the_menus(page_as, 
     expect(node(pg, DANA).locator(QUICK_DONE)).to_be_visible()
 
 
-def test_next_up_has_the_one_click_done_too(page_as, expect):
-    """Hal's follow-up logged, Dana is Next up: her card has Done beside Not this week."""
+def test_next_up_has_the_one_click_done_too_maintenance_included(page_as, expect):
+    """Hal's maintenance row is Next up and has Done (#1011); an email to him leaves it Next up, and
+    its Done takes it off. Then Dana is Next up: her card has Done beside Not this week."""
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     log_by_api(pg, HAL_C, "email")
     reload_week(pg)
+    hal = pg.locator('#wk-next [data-task="%d"] .wk-next-acts [data-act="done"]' % HAL)
+    expect(hal).to_be_visible()
+    expect(hal).to_have_attribute("aria-label", "Done for Kaw Valley Cold Storage")
+    hal.click()
+    expect(pg.locator('#wk-done [data-task="%d"][data-status="done"]' % HAL)).to_have_count(1)
+    expect(pg.locator("#week-count")).to_have_text("2 of 3 done")
     btn = pg.locator('#wk-next [data-task="%d"] .wk-next-acts [data-act="done"]' % DANA)
     expect(btn).to_be_visible()
-    expect(btn).to_have_attribute("aria-label", "Done, nothing to log for " + PRAIRIE_NAME)
+    expect(btn).to_have_attribute("aria-label", "Done for " + PRAIRIE_NAME)
     btn.click()
     expect(toasts(pg)).to_contain_text("Done. Nothing logged.")
     expect(pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)).to_have_count(1)
     expect(pg.locator("#week-count")).to_have_text("All 3 done")
 
 
-def test_a_pinned_maintenance_row_has_no_one_click_done(env, page_as, expect):
-    """Nora (due, never followed up) pinned at a company of her own: a "Due now" row. Neither it nor
-    Hal's pinned Next up has a Done; logging a call, meeting, email or text clears them."""
+def test_a_due_maintenance_row_has_the_one_click_done(env, page_as, expect):
+    """Nora (due, never followed up) at a company of her own: a "Due now" row. It and Hal's maintenance
+    Next up both have Done and Not this week (#1011: only Done closes a row; the 409 is gone). Nora's
+    Done takes the row off while she is still due, names who pressed it, and Undo puts it back."""
     nora_elsewhere(env)
     pin_on_its_own_list(env, NORA_C)
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     nora_row = pg.locator('#wk-due [data-task]').filter(has=pg.locator('[data-person="%d"]' % NORA_C))
     expect(nora_row).to_have_count(1)
-    assert nora_row.locator('[data-act="done"]').count() == 0, "a pinned Due now row has no Done"
-    # nor Not this week: the server refuses to take a pinned follow-up off by hand (409), and no Call
-    assert nora_row.locator('[data-act="snooze"]').count() == 0, "a pinned Due now row has no Not this week"
-    assert nora_row.locator('.wk-co-head [data-act="call"]').count() == 0
-    assert pg.locator('#wk-next [data-act="done"]').count() == 0, "Hal's pinned Next up has no Done"
+    expect(nora_row.locator(QUICK_DONE)).to_be_visible()
+    expect(nora_row.locator(QUICK_DONE)).to_have_attribute("aria-label", "Done for Osage Plains Brewing")
+    expect(nora_row.locator(LINE_OFF)).to_be_visible()
+    assert nora_row.locator('.wk-co-head [data-act="call"]').count() == 0, "no Call on the company line"
+    expect(pg.locator('#wk-next .wk-next-acts [data-act="done"]')).to_be_visible()
     expect(node(pg, DANA).locator(QUICK_DONE)).to_be_visible()
+    tid = int(nora_row.get_attribute("data-task"))
+    nora_row.locator(QUICK_DONE).click()
+    expect(toasts(pg)).to_contain_text("Done. Nothing logged.")
+    done = pg.locator('#wk-done [data-task="%d"][data-status="done"]' % tid)
+    expect(done.locator(".wk-outcome")).to_have_text("Done by Avery Quill · Wed, Nov 4")
+    assert api(pg, "/api/bd/contacts/%d" % NORA_C)["contact"]["maintenance_due"] is True, "she is still due"
+    done.locator('[data-act="reopen"]').click()
+    expect(pg.locator('#wk-due [data-task="%d"][data-status="open"]' % tid)).to_have_count(1)
 
 
 @pytest.mark.parametrize("email", [DEVON, EMERY], ids=["manager", "admin"])
@@ -597,7 +628,7 @@ def test_on_a_phone_the_one_click_done_shows_as_an_icon_and_the_row_fits(env, pa
     row = node(pg, DANA)
     btn = row.locator(QUICK_DONE)
     expect(btn).to_be_visible()
-    expect(btn).to_have_attribute("aria-label", "Done, nothing to log for " + LONG_NAME)
+    expect(btn).to_have_attribute("aria-label", "Done for " + LONG_NAME)
     assert btn.inner_text().strip() == "", "icon only on a phone"
     b = btn.bounding_box()
     assert b["width"] >= 44 - 0.5 and b["height"] >= 44 - 0.5, b
@@ -644,7 +675,7 @@ def test_the_company_line_has_not_this_week_and_done_in_words_and_no_call(env, p
     for b in (off, done, more):
         expect(b).to_be_visible()
     expect(off).to_have_attribute("aria-label", "Not this week for " + PRAIRIE_NAME)
-    expect(done).to_have_attribute("aria-label", "Done, nothing to log for " + PRAIRIE_NAME)
+    expect(done).to_have_attribute("aria-label", "Done for " + PRAIRIE_NAME)
     assert (off.inner_text().strip(), done.inner_text().strip()) == ("Not this week", "Done"), "with their words"
     for b in (off, done):
         assert b.evaluate("el => el.scrollWidth <= el.clientWidth"), "a button's words are cut"
@@ -705,7 +736,7 @@ def test_the_panel_beside_next_up_never_pushes_the_lists_down(page_as, expect, s
     _, pg = page_as("/bd/", AVERY, DESKTOP)
     wait_week(pg)
     if state == "end-of-week":
-        log_by_api(pg, HAL_C, "email")
+        mark_done(pg, HAL)
         assert post_status(pg, "/api/bd/tasks/%d/done" % DANA) == {"ok": True}
         reload_week(pg)
         expect(pg.locator("#week-count")).to_have_text("All 3 done")
@@ -751,12 +782,12 @@ def test_the_lines_not_this_week_keeps_focus_by_the_list_when_next_up_has_no_pho
 @pytest.mark.parametrize("viewport", [PHONE, {"width": 375, "height": 812}, {"width": 320, "height": 700}],
                          ids=["390", "375", "320"])
 def test_on_a_phone_next_ups_call_shows_its_whole_number_beside_done(page_as, expect, viewport):
-    """Dana is Next up (Hal's follow-up logged): her card's Call keeps its whole label and phone number,
+    """Dana is Next up (Hal's row marked Done): her card's Call keeps its whole label and phone number,
     even at 320 beside the Done icon and More; every button is a 44px target inside the card, none on
     another."""
     _, pg = page_as("/bd/", AVERY, viewport)
     wait_week(pg)
-    log_by_api(pg, HAL_C, "email")
+    mark_done(pg, HAL)
     reload_week(pg)
     settled(pg)
     call_btn = pg.locator(NEXT_CALL)
@@ -806,7 +837,7 @@ def test_on_a_phone_the_company_lines_buttons_are_named_icons(env, page_as, expe
     head = row.locator(".wk-co-head")
     assert head.locator('[data-act="call"], a[href^="tel:"]').count() == 0
     card = pg.locator("#wk-rest .card").bounding_box()
-    for act, name in (("snooze", "Not this week for "), ("done", "Done, nothing to log for ")):
+    for act, name in (("snooze", "Not this week for "), ("done", "Done for ")):
         b = head.locator('[data-act="%s"]' % act)
         expect(b).to_be_visible()
         expect(b).to_have_attribute("aria-label", name + LONG_NAME)
@@ -834,19 +865,21 @@ def test_not_this_week_takes_one_off_and_the_list_never_refills(page_as, expect)
     expect(pg.locator('#wk-rest [data-task="%d"][data-status="open"]' % DANA)).to_be_visible()
 
 
-def test_not_the_right_person_from_the_menu_closes_the_task_and_flags_the_contact(page_as, expect):
+def test_not_the_right_person_from_the_menu_flags_the_contact_and_leaves_the_row_open(page_as, expect):
+    """Dana is the only person at Prairie Ridge: marked not the right person, she needs confirming, the
+    toast says nobody is left to call there, and the row stays open until Done (#1011)."""
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     assert api(pg, "/api/bd/contacts/%d" % DANA_C)["contact"]["confirmed"] is True
     choose(pg, node(pg, DANA), "nrp")
     expect(sheet(pg).locator('[data-field="nrp"]')).to_be_visible()
-    expect(sheet(pg)).to_contain_text("An assistant will check. This counts as done this week.")
+    expect(sheet(pg).locator(".call-nrp-note")).to_have_text("An assistant will check.")
     sheet(pg).locator('[data-field="nrp"]').fill("Ask for the estimator, Jo Pell.")
     expect(sheet(pg).locator('[data-act="rec-confirm"]')).to_have_text("Save")
     sheet(pg).locator('[data-act="rec-confirm"]').click()
-    expect(toasts(pg)).to_contain_text("Marked as needs confirming.")
-    done = pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)
-    expect(done.locator(".wk-outcome")).to_have_text("Not the right person · Wed, Nov 4")
+    expect(toasts(pg)).to_contain_text("Marked as needs confirming. Nobody is left to call there.")
+    expect(pg.locator('#wk-rest [data-task="%d"][data-status="open"]' % DANA)).to_have_count(1)
+    assert "1 of 3 done" in summary(pg)
     c = api(pg, "/api/bd/contacts/%d" % DANA_C)["contact"]
     assert c["confirmed"] is False
     assert "Ask for the estimator, Jo Pell." in (c["notes"] or "")
@@ -985,7 +1018,9 @@ def test_on_a_phone_the_week_fits_and_the_call_sheet_is_a_bottom_sheet(page_as, 
     over = sideways(pg)
     assert over <= 1, "scrolls sideways by %dpx" % over
     assert pg.locator("#wk-tray").is_hidden(), "on a phone the tray is a banner"
-    expect(pg.locator("#wk-tray-banner")).to_contain_text("1 next step to confirm")
+    # Priya's missed call, and Dana's on her open row (#1011: a logged call leaves a row open, so the
+    # tray reads open rows too).
+    expect(pg.locator("#wk-tray-banner")).to_contain_text("2 next steps to confirm")
     pg.locator("#wk-next .wk-call").click()
     expect(sheet(pg)).to_be_visible()
     pg.wait_for_timeout(400)                                    # the slide in
@@ -1051,14 +1086,19 @@ def test_the_tracker_counts_every_row_of_the_10(page_as, expect):
     line = pg.locator("#summary #wk-due-line")
     expect(line).to_have_text(DUE_ONE)
     assert line.bounding_box()["y"] >= pg.locator("#week-count").bounding_box()["y"], "under the headline"
-    # A voicemail on Next up (Hal) is a follow-up: the line goes, and his row is done: 2 of 3.
+    # A voicemail on Next up (Hal) leaves his row open (#1011): the line stays, still 1 of 3. Its Done
+    # takes it off: the line goes, 2 of 3.
     call(pg.locator("#wk-next"))
     sheet(pg).locator('[data-outcome="voicemail"]').click()
+    expect(sheet(pg).locator("[data-saved]")).to_contain_text("Saved as Voicemail")
+    sheet(pg).locator('[data-act="close"]').click()
+    expect(sheet(pg)).to_be_hidden()
+    expect(line).to_have_text(DUE_ONE)
+    expect(pg.locator("#week-count")).to_have_text("1 of 3 done")
+    pg.locator('#wk-next [data-task="%d"] .wk-next-acts [data-act="done"]' % HAL).click()
     expect(pg.locator("#wk-due-line")).to_have_count(0)
     expect(pg.locator("#week-count")).to_have_text("2 of 3 done")
     assert pg.locator("[data-dot-task]").count() == 3
-    sheet(pg).locator('[data-act="close"]').click()
-    expect(sheet(pg)).to_be_hidden()
     nxt = pg.locator("#wk-next [data-task]")
     expect(nxt).to_have_attribute("data-task", str(DANA))
     assert nxt.locator("p.wk-next-stays").count() == 0, "the stays line belongs to a pinned task only"
@@ -1068,8 +1108,9 @@ def test_the_tracker_counts_every_row_of_the_10(page_as, expect):
     expect(pg.locator("#week-count")).to_have_text("All 3 done")
 
 
-def test_the_due_line_follows_a_logged_follow_up_without_waiting_for_the_server(page_as, expect):
-    """"Due now" follows from what the save returned, even when every later read of the week fails."""
+def test_the_due_line_follows_done_without_waiting_for_the_server(page_as, expect):
+    """"Due now" follows from what Done returned, even when every later read of the week fails; a
+    logged call before it moves nothing (#1011: only Done closes a row)."""
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     pg.evaluate("() => { const get = BDApi.get; BDApi.get = (p, ...a) => p.indexOf('/api/bd/week') === 0"
@@ -1077,6 +1118,12 @@ def test_the_due_line_follows_a_logged_follow_up_without_waiting_for_the_server(
     expect(pg.locator("#wk-due-line")).to_have_text(DUE_ONE)
     call(pg.locator("#wk-next"))
     sheet(pg).locator('[data-outcome="no_answer"]').click()
+    expect(sheet(pg).locator("[data-saved]")).to_contain_text("Saved as No answer")
+    sheet(pg).locator('[data-act="close"]').click()
+    expect(sheet(pg)).to_be_hidden()
+    expect(pg.locator("#wk-due-line")).to_have_text(DUE_ONE)
+    expect(pg.locator("#week-count")).to_have_text("1 of 3 done")
+    pg.locator('#wk-next .wk-next-acts [data-act="done"]').click()
     expect(pg.locator("#wk-due-line")).to_have_count(0)
     expect(pg.locator("#week-count")).to_have_text("2 of 3 done")
 
@@ -1103,15 +1150,15 @@ def test_the_admin_sees_priority_numbers_and_can_act(page_as):
     assert pg2.locator(".wk-score").count() == 0, "a salesperson never sees the score"
 
 
-def test_a_due_maintenance_contact_is_next_up_with_no_take_off(page_as, expect):
+def test_a_due_maintenance_contact_is_next_up_with_its_take_off(page_as, expect):
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     card = pg.locator("#wk-next [data-task]")
     expect(card).to_have_attribute("data-task", str(HAL))
     pills = visible_pills(card)
     assert MAINT_PILL in pills and "Maintenance" not in pills, pills
-    assert card.locator("p.wk-next-stays").text_content().strip() == STAYS_LINE
-    assert_no_take_off(pg, card, "Next up")
+    assert card.locator("p.wk-next-stays").count() == 0
+    assert_take_off(pg, card, "Next up")
     acts, _ = open_more(pg, node(pg, DANA))
     assert "snooze" in acts and "done" in acts, "a BD task keeps both: %r" % acts
 
@@ -1137,11 +1184,9 @@ def test_maintenance_accounts_are_light_green_and_bd_accounts_are_not(env, page_
     assert bd.evaluate("e => getComputedStyle(e).backgroundColor") != green
 
 
-def test_a_maintenance_task_cannot_be_taken_off_even_when_forced(env, page_as, expect):
-    """The page never offers them; forced, the server refuses both with one sentence while the contact
-    is due, and the task stays open and pinned. A BD task through the same call still closes. The
-    due contact is Nora, pinned on a list of her own: she has never been followed up. (The seed's Hal
-    task is a stale one: his last follow-up, Aug 20, is not due again yet, so it could be taken off.)"""
+def test_a_maintenance_task_whose_person_is_due_takes_done_not_this_week_and_undo(env, page_as, expect):
+    """#1011: the 409 is gone. Nora, pinned on a list of her own, has never been followed up (due); her
+    task takes Not this week and Done like any task, Undo puts it back each time, and she stays due."""
     pin_on_its_own_list(env, NORA_C)
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
@@ -1149,23 +1194,23 @@ def test_a_maintenance_task_cannot_be_taken_off_even_when_forced(env, page_as, e
     expect(pg.locator("#wk-due-line")).to_have_text(DUE_ONE)
     nora = [t["id"] for t in week_json(pg)["tasks"] if t["contact"]["id"] == NORA_C]
     assert len(nora) == 1
-    for act in ("snooze", "done"):
-        r = post_status(pg, "/api/bd/tasks/%d/%s" % (nora[0], act))
-        assert r == {"status": 409, "message": STAYS_409}, (act, r)
+    for act, status in (("snooze", "snoozed"), ("done", "done")):
+        assert post_status(pg, "/api/bd/tasks/%d/%s" % (nora[0], act)) == {"ok": True}, act
+        assert [t["status"] for t in week_json(pg)["tasks"] if t["id"] == nora[0]] == [status]
+        assert api(pg, "/api/bd/contacts/%d" % NORA_C)["contact"]["maintenance_due"] is True, act
+        assert post_status(pg, "/api/bd/tasks/%d/reopen" % nora[0]) == {"ok": True}, act
     w = week_json(pg)
     assert [t["status"] for t in w["tasks"] if t["id"] == nora[0]] == ["open"]
     assert (w["due_count"], w["done_count"]) == (1, 1)        # one company: Kaw Valley (#828)
     reload_week(pg)
     expect(pg.locator('#wk-next [data-task="%d"][data-status="open"] [data-person="%d"]' % (HAL, NORA_C))).to_have_count(1)
-    assert post_status(pg, "/api/bd/tasks/%d/done" % DANA) == {"ok": True}, "a BD task still closes"
 
 
-def test_logging_an_email_on_a_due_maintenance_contact_moves_it_to_done(page_as, expect):
-    """The rule, through the real contact page (#808; #807 used the route until the page moved): a
-    NOTE added in the History box does not clear Hal's due maintenance follow-up (task 301, pinned on
-    Avery's week), an EMAIL (the Email button, then "Did you send something?") does. The task leaves
-    Next up and shows in Done as "Emailed" with no Undo (reopening it would leave a pin nobody can
-    clear), and "Due now" goes."""
+def test_logging_a_note_or_an_email_on_a_maintenance_contact_leaves_the_row_open_until_done(page_as, expect):
+    """Through the real contact page (#808): a NOTE added in the History box and an EMAIL (the Email
+    button, then "Did you send something?") both leave Hal's maintenance row (task 301) open as Next up
+    (#1011: only Done closes a row). Its Done takes it off: "Done by Avery Quill", with Undo, and "Due
+    now" goes."""
     p, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     expect(pg.locator("#wk-next [data-task]")).to_have_attribute("data-task", str(HAL))
@@ -1192,26 +1237,31 @@ def test_logging_an_email_on_a_due_maintenance_contact_moves_it_to_done(page_as,
     assert sorted(i["kind"] for i in history(pg, HAL_C)[:2]) == ["email", "note"], "the note and the email, on top"
     pg = p.open("/bd/")
     wait_week(pg)
-    expect(pg.locator("#wk-next [data-task]")).to_have_attribute("data-task", str(DANA))
+    expect(pg.locator("#wk-next [data-task]")).to_have_attribute("data-task", str(HAL))
+    assert node(pg, HAL).first.get_attribute("data-status") == "open", "an email leaves the row open"
+    assert "1 of 3 done" in summary(pg)
+    pg.locator('#wk-next .wk-next-acts [data-act="done"]').click()
     row = pg.locator('#wk-done [data-task="%d"][data-status="done"]' % HAL)
-    expect(row.locator(".wk-outcome")).to_have_text("Hal Brecken: Emailed · Wed, Nov 4")
-    assert row.locator('[data-act="reopen"]').count() == 0, "no Undo on a done maintenance row"
+    expect(row.locator(".wk-outcome")).to_have_text("Done by Avery Quill · Wed, Nov 4")
+    expect(row.locator('[data-act="reopen"]')).to_have_count(1)
+    expect(pg.locator("#wk-next [data-task]")).to_have_attribute("data-task", str(DANA))
     assert pg.locator("#wk-due-line").count() == 0 and pg.locator("#wk-due").count() == 0
     assert "2 of 3 done" in summary(pg), "the headline is the 10, Hal's row in it"
 
 
-@pytest.mark.parametrize("kind, outcome, word", [
-    ("email", None, "Emailed"), ("sms", None, "Texted"), ("call", "answered", "Talked"),
-    ("call", "voicemail", "Voicemail"), ("meeting", None, "Meeting"), ("hosted", None, "Hosted event"),
+@pytest.mark.parametrize("kind, outcome", [
+    ("email", None), ("sms", None), ("call", "answered"), ("call", "voicemail"), ("meeting", None), ("hosted", None),
 ])
-def test_a_done_maintenance_row_says_how_it_was_followed_up(page_as, expect, kind, outcome, word):
+def test_a_follow_up_of_any_kind_leaves_the_maintenance_row_open(page_as, expect, kind, outcome):
+    """#1011: whatever is logged with Hal, his maintenance row stays Next up, open, with its Done."""
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     log_by_api(pg, HAL_C, kind, outcome)
     reload_week(pg)
-    row = pg.locator('#wk-done [data-task="%d"][data-status="done"]' % HAL)
-    expect(row.locator(".wk-outcome")).to_have_text("Hal Brecken: " + word + " · Wed, Nov 4")   # Nora is on the row too
-    assert row.locator('[data-act="reopen"]').count() == 0, "no Undo on a done maintenance row"
+    expect(pg.locator('#wk-next [data-task="%d"][data-status="open"]' % HAL)).to_have_count(1)
+    expect(pg.locator('#wk-next .wk-next-acts [data-act="done"]')).to_be_visible()
+    assert pg.locator('#wk-done [data-task="%d"]' % HAL).count() == 0
+    assert "1 of 3 done" in summary(pg)
 
 
 @pytest.mark.parametrize("email", [DEVON, EMERY], ids=["manager", "admin"])
@@ -1230,12 +1280,12 @@ def test_a_manager_and_the_admin_see_the_pin_on_a_salespersons_week(page_as, exp
             assert pg.locator(sel).count() == 0, sel
     else:
         expect(card.locator('.wk-next-acts [data-act="call"]')).to_be_visible()
-        assert_no_take_off(pg, card, "Next up (admin)")
+        assert_take_off(pg, card, "Next up (admin)")
 
 
 def test_the_week_with_every_bd_task_done_is_not_all_done_while_a_maintenance_row_is_due(page_as, expect):
-    """Every BD row done: 2 of 3, since Hal's maintenance row is one of the 10 (#859). Once he is
-    followed up, all 3 are done."""
+    """Every BD row done: 2 of 3, since Hal's maintenance row is one of the 10 (#859). Once his row is
+    marked Done, all 3 are done (#1011: a logged follow-up leaves it open)."""
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     assert post_status(pg, "/api/bd/tasks/%d/done" % DANA) == {"ok": True}
@@ -1247,6 +1297,9 @@ def test_the_week_with_every_bd_task_done_is_not_all_done_while_a_maintenance_ro
     expect(pg.locator("#wk-due-line")).to_have_text(DUE_ONE)
     log_by_api(pg, HAL_C, "sms")
     reload_week(pg)
+    assert pg.inner_text("#week-count").strip() == "2 of 3 done", "a text leaves the row open"
+    mark_done(pg, HAL)
+    reload_week(pg)
     expect(pg.locator(".wk-end.is-all")).to_have_count(1)
     assert pg.inner_text("#week-count").strip() == "All 3 done"
     assert pg.locator("#wk-due-line").count() == 0 and pg.locator("#wk-due").count() == 0
@@ -1254,7 +1307,7 @@ def test_the_week_with_every_bd_task_done_is_not_all_done_while_a_maintenance_ro
 
 def test_due_now_group_sits_above_the_rest_of_the_10(env, page_as, expect):
     """Nora pinned on a list of her own is listed under "Due now", between Next up (Hal) and "Rest of
-    your 10" (Dana only), with no take-off; once she is followed up the group is gone. Nora is moved
+    your 10" (Dana only), with Not this week and Done (#1011); once her row is Done the group is gone. Nora is moved
     to a company of her own first (Osage Plains Brewing): at Kaw Valley she would be on Hal's row."""
     nora_elsewhere(env)
     pin_on_its_own_list(env, NORA_C)
@@ -1268,8 +1321,11 @@ def test_due_now_group_sits_above_the_rest_of_the_10(env, page_as, expect):
     assert pg.locator("#wk-rest [data-task]").evaluate_all("els => els.map(e => e.dataset.task)") == [str(DANA)]
     nora = pg.locator("#wk-due [data-task]")
     expect(nora).to_have_count(1)
-    assert_no_take_off(pg, nora, "Due now row")
+    assert_take_off(pg, nora, "Due now row")
     log_by_api(pg, NORA_C, "call", "no_answer")
+    reload_week(pg)
+    expect(pg.locator("#wk-due [data-task]")).to_have_count(1)
+    mark_done(pg, int(pg.locator("#wk-due [data-task]").get_attribute("data-task")))
     reload_week(pg)
     assert pg.locator("#wk-due").count() == 0 and pg.locator("#wk-due-h").count() == 0
 
@@ -1360,7 +1416,7 @@ def test_closing_after_a_tap_keeps_the_call_and_the_step_waits(page_as, expect):
     expect(sheet(pg).locator("[data-saved]")).to_be_visible()
     sheet(pg).locator('[data-act="close"]').click()
     expect(toasts(pg)).to_contain_text("The next step waits in Next steps to confirm.")
-    expect(pg.locator("#week-count")).to_have_text("2 of 3 done")
+    expect(pg.locator("#week-count")).to_have_text("1 of 3 done")             # #1011: the row stays open
     assert api(pg, "/api/bd/contacts/%d" % DANA_C)["pending_recommendation"] is not None
     more = pg.locator('#wk-tray [data-act="tray-more"]')
     if more.count():
@@ -1462,10 +1518,10 @@ def test_at_1600_the_rows_stay_two_lines_with_the_buttons_words(page_as):
 
 def test_at_1280_beside_the_tray_rows_stay_two_lines(page_as):
     """Beside the tray a row is name over company on the left and the pill over the reason on the
-    right: never the four-line stack. On the pinned Next up, More sits beside Call. With nothing
-    pinned, BD put Not this week beside Call too; beside the tool's sidebar and the tray the card is
-    narrower, so Call has its own line and Not this week and More share the next (two lines, never
-    three: a deviation from BD noted for Hanz in the PR). Measured in DejaVu Sans, the font CI's
+    right: never the four-line stack. BD put Not this week beside Call on Next up; beside the tool's
+    sidebar and the tray the card is narrower, so Call has its own line and Not this week, Done and
+    More share the next (two lines, never three: a deviation from BD noted for Hanz in the PR). The
+    maintenance Next up (Hal) has the same buttons since #1011, so it is measured the same way. Measured in DejaVu Sans, the font CI's
     Linux falls back to and wider than Windows' or a Mac's: a company name that fits there fits
     everywhere (#838: "Prairie Ridge Builders LLC" wrapped on CI and passed on Windows)."""
     _, pg = page_as("/bd/", AVERY, DESKTOP)
@@ -1478,20 +1534,22 @@ def test_at_1280_beside_the_tray_rows_stay_two_lines(page_as):
     for act, word in (("snooze", "Not this week"), ("done", "Done")):
         b = node(pg, DANA).locator('.wk-co-head [data-act="%s"]' % act)
         assert b.inner_text().strip() == word and b.evaluate("el => el.scrollWidth <= el.clientWidth"), act
-    call_box = pg.locator(NEXT_CALL).bounding_box()
-    more = pg.locator(NEXT_MORE).bounding_box()
-    assert abs(more["y"] - call_box["y"]) <= 24, "More sits beside Call"
-    log_by_api(pg, HAL_C, "email")
+    def next_up_two_lines():
+        call_box = pg.locator(NEXT_CALL).bounding_box()
+        snooze = pg.locator('#wk-next [data-act="snooze"]').bounding_box()
+        more = pg.locator(NEXT_MORE).bounding_box()
+        assert abs(more["y"] - snooze["y"]) <= 4, "Not this week and More share a line"
+        assert snooze["y"] - call_box["y"] <= call_box["height"] + 16, "the buttons take two lines at most"
+        card = pg.locator("#wk-next .wk-next").bounding_box()
+        assert more["x"] + more["width"] <= card["x"] + card["width"], "nothing runs out of the card"
+    assert node(pg, HAL).first.evaluate("el => !!el.closest('#wk-next')")
+    next_up_two_lines()
+    mark_done(pg, HAL)
     reload_week(pg)
+    pg.add_style_tag(content='#main, #main * { font-family: "DejaVu Sans", sans-serif !important; }')
     settled(pg)
     assert node(pg, DANA).evaluate("el => !!el.closest('#wk-next')")
-    call_box = pg.locator(NEXT_CALL).bounding_box()
-    snooze = pg.locator('#wk-next [data-act="snooze"]').bounding_box()
-    more = pg.locator(NEXT_MORE).bounding_box()
-    assert abs(more["y"] - snooze["y"]) <= 4, "Not this week and More share a line"
-    assert snooze["y"] - call_box["y"] <= call_box["height"] + 16, "the buttons take two lines at most"
-    card = pg.locator("#wk-next .wk-next").bounding_box()
-    assert more["x"] + more["width"] <= card["x"] + card["width"], "nothing runs out of the card"
+    next_up_two_lines()
 
 
 def test_on_a_phone_the_pin_fits_and_its_buttons_stay_tappable(page_as, expect):
@@ -1499,16 +1557,16 @@ def test_on_a_phone_the_pin_fits_and_its_buttons_stay_tappable(page_as, expect):
     wait_week(pg)
     card = pg.locator("#wk-next [data-task]")
     expect(pg.locator("#wk-due-line")).to_have_text(DUE_ONE)
-    expect(card.locator("p.wk-next-stays")).to_be_visible()
+    assert card.locator("p.wk-next-stays").count() == 0
     assert MAINT_PILL in visible_pills(card)
     for name, sel in (("Call", NEXT_CALL), ("More", NEXT_MORE + ":visible")):
         b = pg.locator(sel).first.bounding_box()
         assert b["height"] >= 44 - 0.5 and b["width"] >= 44 - 0.5, "%s is %sx%s" % (name, b["width"], b["height"])
-    for name, sel in (("stays line", "#wk-next p.wk-next-stays"), ("due line", "#wk-due-line")):
+    for name, sel in (("Done", '#wk-next .wk-next-acts [data-act="done"]'), ("due line", "#wk-due-line")):
         b = pg.locator(sel).first.bounding_box()
         assert b["x"] >= -0.5 and b["x"] + b["width"] <= PHONE["width"] + 0.5, "%s is off screen: %r" % (name, b)
     acts, text = open_more(pg, card)
-    assert "snooze" not in acts and "done" not in acts and "Not this week" not in text, (acts, text)
+    assert "snooze" in acts and "done" in acts, (acts, text)
 
 
 def test_on_a_phone_a_row_with_no_phone_number_can_still_be_taken_off(env, page_as, expect):
@@ -1572,9 +1630,9 @@ def test_a_company_row_opens_with_a_click_enter_or_space_and_says_so(env, page_a
     assert pg.locator("[data-task]").count() == 3, "Hal's Kaw Valley row, Dana's company row and Priya's done row"
 
 
-def test_calling_someone_else_there_logs_on_them_and_closes_the_row(env, page_as, expect):
+def test_calling_someone_else_there_logs_on_them_and_leaves_the_row_open(env, page_as, expect):
     """The call sheet logs on the person called (Sue), not the person to call first (Dana); the row
-    closes once (2 of the 3 done: Hal's maintenance row is still due), and its done line names Sue."""
+    stays open (#1011: only Done closes a row), still 1 of the 3 done."""
     sue = add_sue(env)
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
@@ -1587,11 +1645,10 @@ def test_calling_someone_else_there_logs_on_them_and_closes_the_row(env, page_as
     calls = history(pg, sue)
     assert [(c["kind"], c["outcome"]) for c in calls] == [("voicemail", "voicemail")], calls
     assert len(history(pg, DANA_C)) == dana_before, "nothing logged on Dana"
-    done = pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)
-    expect(done.locator(".wk-outcome")).to_have_text("Sue Marlow: Voicemail · Wed, Nov 4")
-    expect(pg.locator("#week-count")).to_have_text("2 of 3 done")
+    expect(pg.locator('#wk-rest [data-task="%d"][data-status="open"]' % DANA)).to_have_count(1)
+    expect(pg.locator("#week-count")).to_have_text("1 of 3 done")
     w = week_json(pg)
-    assert (w["done_count"], w["total"]) == (2, 3)
+    assert (w["done_count"], w["total"]) == (1, 3)
 
 
 def test_not_the_right_person_flags_that_person_and_the_row_stays_open(env, page_as, expect):
@@ -1837,11 +1894,11 @@ def test_a_week_with_seven_maintenance_accounts_due_holds_ten_rows_three_of_them
     expect(pg.locator("#week-count")).to_have_text("0 of 10 done")
 
 
-def test_a_voicemail_on_one_person_closes_the_row_once(env, page_as, expect):
-    """Lena (Bluestem) is added to the 10 so the count can move without filling up: 1 of 4 done
-    (Priya; Hal's maintenance row is one of the 10). A voicemail on Dana from Prairie Ridge's row
-    (opened: its line has no Call) closes the row: 2 of 4. A call to Sue the same week (logged on her
-    contact, as the Contacts page would) changes nothing: still 2 of 4, and Bluestem's row stays open."""
+def test_a_voicemail_on_one_person_leaves_the_row_open(env, page_as, expect):
+    """Lena (Bluestem) is added to the 10: 1 of 4 done (Priya; Hal's maintenance row is one of the 10).
+    A voicemail on Dana from Prairie Ridge's row (opened: its line has no Call) leaves the row open:
+    still 1 of 4 (#1011). A call to Sue the same week (logged on her contact, as the Contacts page
+    would) changes nothing either; Done on the row makes it 2 of 4."""
     sue = add_sue(env)
     _add_tasks(env[1], (27, "new", "open"))
     _, pg = page_as("/bd/", AVERY)
@@ -1854,16 +1911,18 @@ def test_a_voicemail_on_one_person_closes_the_row_once(env, page_as, expect):
     expect(sheet(pg).locator("[data-saved]")).to_contain_text("Saved as Voicemail")
     sheet(pg).locator('[data-act="close"]').click()
     expect(sheet(pg)).to_be_hidden()
-    done = pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)
-    expect(done.locator(".wk-outcome")).to_have_text("Dana Whitlow: Voicemail · Wed, Nov 4")
-    expect(pg.locator("#summary")).to_contain_text("2 of 4 done")
+    expect(pg.locator('#wk-rest [data-task="%d"][data-status="open"]' % DANA)).to_have_count(1)
+    expect(pg.locator("#summary")).to_contain_text("1 of 4 done")
     assert [(c["kind"], c["outcome"]) for c in history(pg, DANA_C)][0] == ("voicemail", "voicemail")
     log_by_api(pg, sue, "call", "no_answer")
     reload_week(pg)
-    assert "2 of 4 done" in summary(pg), summary(pg)
+    assert "1 of 4 done" in summary(pg), summary(pg)
     w = week_json(pg)
-    assert (w["done_count"], w["total"]) == (2, 4)
-    assert row_status(w, PRAIRIE) == ["done"] and row_status(w, BLUESTEM) == ["open"]
+    assert (w["done_count"], w["total"]) == (1, 4)
+    assert row_status(w, PRAIRIE) == ["open"] and row_status(w, BLUESTEM) == ["open"]
+    mark_done(pg, DANA)
+    reload_week(pg)
+    assert "2 of 4 done" in summary(pg), summary(pg)
     expect(pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)).to_have_count(1)
 
 
@@ -1896,8 +1955,8 @@ def test_not_this_week_and_undo_act_on_the_company_row(env, page_as, expect):
 
 def test_due_now_is_one_row_per_maintenance_company(env, page_as, expect):
     """Nora moved to Osage Plains and Tess added there, both pinned on a list of their own: ONE Osage
-    row under "Due now" ("Due now: 2 maintenance accounts": Kaw Valley and Osage). Following Nora up
-    leaves the row while Tess is still due; following Tess up clears it."""
+    row under "Due now" ("Due now: 2 maintenance accounts": Kaw Valley and Osage). Following both up
+    leaves the row (#1011: only Done closes a row); its Done clears it."""
     nora_elsewhere(env)
     tess = add_tess(env)
     pin_on_its_own_list(env, NORA_C, tess)
@@ -1915,6 +1974,9 @@ def test_due_now_is_one_row_per_maintenance_company(env, page_as, expect):
     expect(pg.locator("#wk-due [data-task]")).to_have_count(1)
     expect(pg.locator("#wk-due-line")).to_have_text("Due now: 2 maintenance accounts")
     log_by_api(pg, tess, "meeting")
+    reload_week(pg)
+    expect(pg.locator("#wk-due [data-task]")).to_have_count(1)
+    mark_done(pg, int(due.get_attribute("data-task")))
     reload_week(pg)
     assert pg.locator("#wk-due").count() == 0
     expect(pg.locator("#wk-due-line")).to_have_text(DUE_ONE)
@@ -1948,16 +2010,18 @@ def test_give_me_10_more_never_adds_a_company_already_on_the_list(env, page_as, 
 def test_a_menu_choice_made_while_the_week_refreshes_still_acts(page_as, expect):
     """The cause of a flaky run: after a save, This Week refreshes in the background and redraws its
     rows. A More menu opened before that redraw (it sits on <body>) used to send its choice from the
-    old, removed button, so "Done, nothing to log" did nothing. The week read that closing the call
-    sheet starts is held back here until the menu is open."""
+    old, removed button, so its Done did nothing. The week read that closing the call sheet starts
+    is held back here until the menu is open. Dana is made Next up first (Hal's row Done)."""
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
+    mark_done(pg, HAL)
+    reload_week(pg)
     pg.evaluate("() => { window.__hold = false; window.__gate = new Promise(r => { window.__open = r; });"
                 " const get = BDApi.get; BDApi.get = (p, ...a) => window.__hold && p.indexOf('/api/bd/week') === 0"
                 " ? window.__gate.then(() => get.call(BDApi, p, ...a)) : get.call(BDApi, p, ...a); }")
     call(pg.locator("#wk-next"))
     sheet(pg).locator('[data-outcome="voicemail"]').click()
-    expect(pg.locator("#wk-due-line")).to_have_count(0)
+    expect(sheet(pg).locator("[data-saved]")).to_contain_text("Saved as Voicemail")
     pg.evaluate("() => { window.__hold = true; }")
     sheet(pg).locator('[data-act="close"]').click()
     expect(sheet(pg)).to_be_hidden()
@@ -1998,7 +2062,6 @@ def test_a_manager_opens_a_company_row_but_cannot_act_on_it(env, page_as, expect
 # week"; Nora pinned on a list of her own (moved to Osage Plains first: a company of her own) makes 2.
 BANNER = "#wk-due-banner"
 BANNER_ONE = "1 maintenance account due this week"
-BANNER_STAYS = "They stay on the list until you log a call, meeting, email or text."
 DEJAVU = '#main, #main * { font-family: "DejaVu Sans", sans-serif !important; }'
 
 
@@ -2012,7 +2075,7 @@ def test_the_banner_shows_the_seeds_due_count_above_the_progress_card(page_as, e
     banner = pg.locator(BANNER)
     expect(banner).to_be_visible()
     expect(banner.locator("#wk-due-banner-h")).to_have_text(BANNER_ONE)
-    expect(banner).to_contain_text(BANNER_STAYS)
+    expect(banner).not_to_contain_text("stay on the list")      # #1011: only Done closes a row
     assert banner.get_attribute("aria-labelledby") == "wk-due-banner-h"
     assert banner.evaluate("el => el.tagName") == "SECTION"
     assert banner.locator("svg").count() == 1, "one icon"
@@ -2074,9 +2137,8 @@ def test_a_redraw_keeps_focus_on_show(page_as, expect):
 
 
 def test_when_a_refresh_takes_the_banner_away_from_under_show_focus_stays_on_the_page(page_as, expect):
-    """Focus is on Show while a held refresh (the one "Done, nothing to log" on Dana starts) comes back
-    with nothing due: Hal was followed up elsewhere meanwhile, so Next up's Call (his) goes with the
-    repaint. Focus lands on a control on show after the repaint, never on <body>."""
+    """Focus is on Show while a held refresh (the one Done on Dana starts) comes back with nothing due:
+    Hal's row was marked Done elsewhere meanwhile, so Next up's Call (his) goes with the repaint. Focus lands on a control on show after the repaint, never on <body>."""
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     pg.evaluate("() => { window.__hold = false; window.__gate = new Promise(r => { window.__open = r; });"
@@ -2085,7 +2147,7 @@ def test_when_a_refresh_takes_the_banner_away_from_under_show_focus_stays_on_the
     pg.evaluate("() => { window.__hold = true; }")
     choose(pg, node(pg, DANA), "done")
     expect(pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)).to_be_visible()
-    log_by_api(pg, HAL_C, "call", "voicemail")      # Hal followed up elsewhere: the week now has 0 due
+    mark_done(pg, HAL)                              # Hal's row Done elsewhere: the week now has 0 due
     pg.locator(BANNER + ' [data-act="show-due"]').focus()
     pg.evaluate("() => { window.__open(); }")
     expect(pg.locator(BANNER)).to_be_hidden()
@@ -2095,9 +2157,10 @@ def test_when_a_refresh_takes_the_banner_away_from_under_show_focus_stays_on_the
     assert pg.evaluate("() => document.activeElement.getClientRects().length > 0"), "focus is on a control on show"
 
 
-def test_the_banner_goes_at_once_when_the_last_due_row_is_followed_up(page_as, expect):
-    """A voicemail on Hal follows up Kaw Valley: the banner goes from what the save returned, even when
-    every later read of the week fails, and the change is said in the page's live region."""
+def test_the_banner_goes_at_once_when_the_last_due_row_is_done(page_as, expect):
+    """A voicemail on Hal leaves Kaw Valley's row open (#1011), so the banner stays; its Done takes it
+    off: the banner goes from what Done returned, even when every later read of the week fails, and
+    the change is said in the page's live region."""
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     expect(pg.locator(BANNER)).to_be_visible()
@@ -2106,6 +2169,11 @@ def test_the_banner_goes_at_once_when_the_last_due_row_is_followed_up(page_as, e
                 " ? Promise.reject(new Error('offline')) : get.call(BDApi, p, ...a); }")
     call(pg.locator("#wk-next"))
     sheet(pg).locator('[data-outcome="voicemail"]').click()
+    expect(sheet(pg).locator("[data-saved]")).to_contain_text("Saved as Voicemail")
+    sheet(pg).locator('[data-act="close"]').click()
+    expect(sheet(pg)).to_be_hidden()
+    expect(pg.locator(BANNER)).to_be_visible()
+    pg.locator('#wk-next .wk-next-acts [data-act="done"]').click()
     expect(pg.locator(BANNER)).to_be_hidden()
     expect(pg.locator("#live")).to_have_text("No maintenance accounts due this week.")
     assert pg.locator(BANNER + " *").count() == 0
@@ -2158,7 +2226,8 @@ def test_on_a_phone_the_banner_wraps_and_show_is_reachable(page_as, expect, view
     assert over <= 1, "scrolls sideways by %dpx at %d wide" % (over, viewport["width"])
     box = banner.bounding_box()
     assert box["x"] >= 0 and box["x"] + box["width"] <= viewport["width"] + 0.5, box
-    for sel in ("#wk-due-banner-h", ".wk-due-banner-sub", '[data-act="show-due"]'):
+    assert banner.locator(".wk-due-banner-sub").count() == 0, "#1011: no stays line"
+    for sel in ("#wk-due-banner-h", '[data-act="show-due"]'):
         b = banner.locator(sel).bounding_box()
         assert b["x"] >= box["x"] - 0.5 and b["x"] + b["width"] <= box["x"] + box["width"] + 0.5, (sel, b, box)
     ico, h = banner.locator(".wk-due-banner-ico").bounding_box(), banner.locator("#wk-due-banner-h").bounding_box()

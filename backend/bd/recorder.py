@@ -399,7 +399,7 @@ def file_upload(conn, person: dict, up: dict) -> dict:
     if own is not None:
         # The person saved the sheet first: their entry is this call. It gains the transcript, the
         # measured length and the recording's ids; their outcome and words stay, and nothing that
-        # followed from their log (the touch, the closed row, the next step) happens twice.
+        # followed from their log (the touch, the next step) happens twice.
         conn.execute("update interactions set transcript = %s, duration_s = %s, provider = %s, external_id = %s"
                      " where id = %s", (transcript, up["duration_s"], PROVIDER, key, own["id"]))
         conn.execute("update call_intents set used_at = bd_now(), recorder_call_id = %s, interaction_id = %s,"
@@ -409,12 +409,13 @@ def file_upload(conn, person: dict, up: dict) -> dict:
                      " where provider = %s and event_id = %s", (own["id"], own["outcome"], PROVIDER, key))
         return _answer("interaction_updated", False, own["outcome"], interaction_id=own["id"])
 
-    # Filed like a call the person logged: this week's row closes, a touch meets a promise. No next
-    # step is suggested here: the call summary (#848) writes it from the transcript.
+    # Filed like a call the person logged: a touch meets a promise, and this week's row stays open (only
+    # Done closes it, #1011). No next step is suggested here: the call summary (#848) writes it from the
+    # transcript.
     logged = interactions_service.log_interaction(
         conn, contact["id"], person, kind="call", outcome=outcome, occurred_at=up["started_at"], direction="out",
         duration_s=up["duration_s"], summary=None, transcript=transcript,
-        provider=PROVIDER, external_id=key, close_task=True, recommend=False)
+        provider=PROVIDER, external_id=key, recommend=False)
     iid = logged["interaction"]["id"]
     conn.execute("update call_intents set used_at = bd_now(), recorder_call_id = %s, interaction_id = %s where id = %s",
                  (up["recorder_call_id"], iid, intent["id"]))
@@ -448,5 +449,5 @@ def join_own_log(conn, contact_id, person, *, kind, outcome, occurred_at=None, d
     conn.execute("update call_intents set merged_at = bd_now() where id = %s", (row["intent_id"],))
     crow = interactions_service.recompute_contact(conn, contact_id)
     rec = interactions_service.make_recommendation(conn, crow, irow)
-    return {"interaction": irow, "contact": crow, "task": None, "recommendation": rec,
+    return {"interaction": irow, "contact": crow, "recommendation": rec,
             "missed_call": company_facts.is_miss(irow["kind"], irow["outcome"])}

@@ -43,7 +43,8 @@ The rules worth knowing before changing anything here:
     ANSWER_MIN_SECONDS (a 40-second voicemail must never count as a live conversation). A recorded
     call is filed as the person whose recorder sent it; any other call has no person. The
     interaction goes in through interactions_service.log_interaction (one place for the
-    interaction rules) WITHOUT closing this week's task or suggesting a next step. counts_as_touch
+    interaction rules) WITHOUT suggesting a next step; like every log it closes no task (only Done
+    does, #1011). counts_as_touch
     is a generated column (the counting rule is the database's), and the contact's derived fields
     (last live, cadence, ...) come from the contacts_summary view.
 """
@@ -487,15 +488,14 @@ def attach_unmatched(call_id: str = Path(alias="id"), body: Any = Body(None), me
             raise errors.conflict("That call is already on a contact's timeline.")
         try:
             with conn.transaction():          # a savepoint: the webhook may store it meanwhile
-                # The attach neither closes this week's task nor suggests a next step; a touch still
-                # meets a kept promise (apply_touch). A maintenance task is the one exception: it
-                # closes with the due state it was pinned for.
+                # The attach neither closes a task (only Done does, #1011) nor suggests a next step;
+                # a touch still meets a kept promise (apply_touch).
                 logged = interactions_service.log_interaction(
                     conn, contact_id, by, kind=kind, outcome=outcome, occurred_at=call["occurred_at"],
                     direction=call["direction"], duration_s=duration, summary=call["summary"] or "",
                     transcript=call["transcript"], recording_url=call["recording_url"],
                     provider=call["provider"], external_id=call["external_id"],
-                    close_task=False, recommend=False)
+                    recommend=False)
         except psycopg.errors.UniqueViolation:
             raise errors.conflict("That call is already on a contact's timeline.") from None
         interaction_id = logged["interaction"]["id"]

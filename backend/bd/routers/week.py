@@ -12,7 +12,7 @@ checks run in its order:
                            back to is not a salesperson) -> a non-admin on someone else's list
                            (403) -> nobody left (409)
     done/snooze            task (404) -> salesperson or admin (403) -> own list (403)
-                           -> body (400) -> a maintenance row (409) -> state (409)
+                           -> body (400) -> state (409)
     reopen                 task (404) -> salesperson or admin (403) -> own list (403)
                            -> body (400) -> state (409)
     not-right-person       salesperson, assistant or admin (403) -> task (404) -> body (400);
@@ -25,7 +25,15 @@ one task (a due maintenance company: one per due person); a week built before it
 at one company, and is shown as one row all the same. The task buttons act on the WHOLE row of the
 task named in the path: done, "Not this week" and Reopen change every task of the row, and the row's
 status is company_facts.row_status of its tasks. "Not the right person" marks one person (body
-`contact_id`, default the task's) and keeps the row open while someone else on it can be called.
+`contact_id`, default the task's) and never closes the row: its answer says `nobody_left` when nobody
+else on it can be called.
+
+ONLY DONE CLOSES A ROW (#1011, spec #1009 A1; GLOSSARY.md "Done"). Logging a call, voicemail, meeting,
+hosted event, email or text never takes a row off (bd/interactions_service.py): only Done or "Not this
+week" do, on any open row of the asker's week, maintenance included. Done records who pressed it
+(tasks.done_by, migration 022) with done_at on every task of the row, and Undo (reopen) clears both;
+the Done answer, the WeekRow and the contact page's open_task carry `done_by_name` (null for a row a
+logged call closed before #1011: nobody can say who finished it).
 
 THE 10 HOLDS MAINTENANCE (#859). The week's build puts up to 3 due maintenance rows inside the 10
 (bd/weekly.py pick_weekly), so a maintenance row on the live Friday batch is section "ten" like any
@@ -42,11 +50,10 @@ at a maintenance account) is an ordinary BD row, and the page draws it by its ca
 
 `done_count` / `total` are EVERY ROW of the LIVE Friday batch, maintenance included (the "did I do
 my 10?" headline: the latest Friday batch of the week; one a forced re-run replaced is still listed
-but no longer counted); a "Give Me 10 More" batch never moves them. `due_count` is the number of
-OPEN maintenance rows, in the 10 or not, one per company ("Due now: N"). A
-maintenance row with a person still due cannot be snoozed or marked done by hand (409): it leaves
-the list when a call, meeting, email or text is logged and nobody on it is due any more; a stale one
-can be taken off like any row. Every date is Central (bd_today(), bd_now()).
+but no longer counted); a "Give Me 10 More" batch never moves them, and only Done and Undo move
+`done_count`. `due_count` is the number of OPEN maintenance rows, in the 10 or not, one per company
+("Due now: N"). Done on a maintenance row logs nothing, so a person still due stays due (the view's
+maintenance_due) and comes up again in a later Weekly 10. Every date is Central (bd_today(), bd_now()).
 
 GET /api/bd/week never builds anything: a week with no batch is the empty state ("No list yet").
 Batches are made only by the Friday worker (bd/weekly_worker.py), the admin's run and "Give Me 10
@@ -82,20 +89,6 @@ def _parse_week_start(value) -> _dt.date:
     return d
 
 
-MAINTENANCE_STAYS = "A maintenance follow-up stays on the list until you log a call, meeting, email or text."
-
-
-def _refuse_if_pinned(conn, row, week_start) -> None:
-    """409 for a maintenance row with a person STILL due on its list (the week `week_start`; read for
-    that week, weekly.due_on_list, so a Start week, #866, that has come for that list counts): it
-    cannot be taken off by hand. A row whose maintenance people are no longer due (a stale one:
-    reopened after its follow-up, or the contact became a BD contact) is not pinned and can be skipped
-    or marked done like any other, so nothing is ever stuck on the list."""
-    ids = [t["contact_id"] for t in row if t["kind"] == "maintenance"]
-    if ids and weekly.due_on_list(conn, ids, week_start):
-        raise errors.conflict(MAINTENANCE_STAYS)
-
-
 def friday_counts(conn, owner_id, week_start) -> dict:
     """{"done_count", "total"} of the owner's live Friday batch that week, in COMPANY ROWS (#828), every
     row of it, its maintenance rows included (#859: they are inside the 10) (BDCore.weeklyProgress over
@@ -119,8 +112,7 @@ def friday_counts(conn, owner_id, week_start) -> dict:
 def _row_key(kind, batch_id, company_id) -> tuple:
     """THE ROW: which row a task is on. The maintenance group for a maintenance task, else its batch;
     then its company (its person's company now). week_rows and friday_counts group by it, _row_tasks
-    finds the same tasks in SQL. (Logging a call closes more than one row on purpose: every open BD
-    row at the company this week, interactions_service.close_current_task.)"""
+    finds the same tasks in SQL."""
     return ("due", company_id) if kind == "maintenance" else (batch_id, company_id)
 
 
@@ -384,17 +376,20 @@ def task_done(task_id: str = Path(alias="id"), body: Any = Body(None), me: dict 
         task = _salesperson_task(conn, me, task_id)
         paging.json_object(body)
         tasks = _row_tasks(conn, task)
-        _refuse_if_pinned(conn, tasks, task["week_start"])
         if _row_status(tasks) == "done":
             raise errors.conflict("That task is already done.")
+        # Who pressed it, on every task of the row (#1011): the salesperson on their own week, or a BD
+        # admin acting on it.
         conn.execute(
-            "update tasks set status = 'done', done_at = bd_now(), snoozed_until = null,"
-            " closed_by_archive = false where id = any(%s) and status <> 'done'", (_ids(tasks),))
-        row = conn.execute("select id, batch_id, status, done_at from tasks where id = %s", (task["id"],)).fetchone()
+            "update tasks set status = 'done', done_at = bd_now(), done_by = %s, snoozed_until = null,"
+            " closed_by_archive = false where id = any(%s) and status <> 'done'", (me["id"], _ids(tasks)))
+        row = conn.execute(
+            "select t.id, t.batch_id, t.status, t.done_at, u.name as done_by_name from tasks t"
+            " left join users u on u.id = t.done_by where t.id = %s", (task["id"],)).fetchone()
         n = friday_counts(conn, task["owner_id"], task["week_start"])
         return {"ok": True,
                 "task": {"id": row["id"], "batch_id": row["batch_id"], "status": row["status"],
-                         "done_at": serialize.ts(row["done_at"])},
+                         "done_at": serialize.ts(row["done_at"]), "done_by_name": row["done_by_name"]},
                 "done_count": n["done_count"], "total": n["total"]}
 
 
@@ -404,7 +399,6 @@ def task_snooze(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
         task = _salesperson_task(conn, me, task_id)
         reason = _body_text(body, "reason", MAX_REASON, "reason")
         tasks = _row_tasks(conn, task)
-        _refuse_if_pinned(conn, tasks, task["week_start"])
         if _row_status(tasks) != "open":
             raise errors.conflict("Only an open task can be skipped.")
         # Back on the next week's Monday: the company is simply scored again on Friday.
@@ -429,11 +423,11 @@ def task_reopen(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
         if _row_status(tasks) == "open":
             raise errors.conflict("That task is already open.")
         conn.execute(
-            "update tasks set status = 'open', done_at = null, snoozed_until = null,"
+            "update tasks set status = 'open', done_at = null, done_by = null, snoozed_until = null,"
             " snooze_reason = null, closed_by_archive = false where id = any(%s)", (_ids(tasks),))
         row = conn.execute("select id, status from tasks where id = %s", (task["id"],)).fetchone()
         return {"ok": True, "task": {"id": row["id"], "status": row["status"], "done_at": None,
-                                     "snoozed_until": None}}
+                                     "snoozed_until": None, "done_by_name": None}}
 
 
 def _row_person(body, on_row: list, task) -> int:
@@ -474,15 +468,13 @@ def task_not_right_person(task_id: str = Path(alias="id"), body: Any = Body(None
             {"note": note, "id": who}).fetchone()
         log_event(conn, "unconfirmed", actor=me, contact_id=who, detail=note,
                   data={"task_id": task["id"], "via": "not_right_person"})
-        # The row stays open while someone else on it can be called; with nobody left it closes.
+        # The row stays open, even with nobody left to call (#1011, A1: only Done or "Not this week" take
+        # a row off); the answer says when nobody else on it can be called, so the page can say so.
         left = conn.execute("select p.id from contacts p where p.id = any(%(people)s) and " + company_facts.CALLABLE_SQL,
                             {"people": on_row, "tasks": [str(i) for i in _ids(tasks)]}).fetchall()
-        if not left:
-            conn.execute(
-                "update tasks set status = 'done', done_at = bd_now(), snoozed_until = null,"
-                " closed_by_archive = false where id = any(%s) and status <> 'done'", (_ids(tasks),))
         row = conn.execute("select id, status, done_at from tasks where id = %s", (task["id"],)).fetchone()
         return {"ok": True,
                 "task": {"id": row["id"], "status": row["status"], "done_at": serialize.ts(row["done_at"])},
                 "contact": {"id": contact["id"], "confirmed": bool(contact["confirmed"]),
-                            "notes": contact["notes"]}}
+                            "notes": contact["notes"]},
+                "nobody_left": not left}

@@ -144,7 +144,6 @@
     me: null, today: "", settings: null, users: null, companies: null,
     id: "", c: null, task: null, rec: null, missed: null, items: [], others: null,
     shown: TIMELINE_STEP, stepEdit: false, suggest: false, composing: false, asking: null,
-    doneByHand: null,     // the task id the header's Done closed on this page (its Undo line)
     // From /api/bd/me's can (bd/auth.py can()), never worked out from a role name.
     canSend: false,
     canEdit: false,       // edit_contact: Edit details, a note, confirm, archive, "Not the right person"
@@ -364,8 +363,8 @@
       out.push({ act: "log-message", label: "Log an email or text", icon: "mail" });
     }
     if (S.canEdit) out.push({ act: "log-note", label: "Add a note", icon: "file" });
-    // A due maintenance follow-up cannot be taken off by hand (the server says 409).
-    if (mayActOnTask() && taskOpen() && S.task.kind !== "maintenance") out.push({ act: "snooze", label: "Not this week", icon: "clock" });
+    // A maintenance row too (#1011: only Done closes a row, so nothing else would take it off).
+    if (mayActOnTask() && taskOpen()) out.push({ act: "snooze", label: "Not this week", icon: "clock" });
     if (S.canEdit) out.push({ act: "nrp", label: "Not the right person", icon: "user-x" });
     return out;
   }
@@ -377,15 +376,15 @@
 
   /** The one-click Done (Hanz, 2026-12-14: "quick access ... on the individual contact"): while the
    *  company's row is open on this week's list, the same as This Week's Done (POST /tasks/{id}/done,
-   *  nothing logged). The same people and rows as "Not this week": never a pinned maintenance follow-up
-   *  (logging a call, meeting, email or text clears it; the server says 409). */
+   *  nothing logged). The same people and rows as "Not this week", a maintenance row included (#1011:
+   *  only Done closes a row; a logged call, meeting, email or text leaves it open). */
   function mayMarkDone() {
-    return mayActOnTask() && !archived() && taskOpen() && S.task.kind !== "maintenance";
+    return mayActOnTask() && !archived() && taskOpen();
   }
 
   function doneButton() {
     var co = (S.c.company && S.c.company.name) || S.c.name;
-    return '<button type="button" class="btn cd-done-btn" data-act="done" aria-label="' + esc("Done, nothing to log for " + co) +
+    return '<button type="button" class="btn cd-done-btn" data-act="done" aria-label="' + esc("Done for " + co) +
       '" title="Mark this row done for this week. Nothing is logged.">' + ico("check", 18) + "<span>Done</span></button>";
   }
 
@@ -582,12 +581,14 @@
       (mayActOnTask() ? '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button>' : "") + "</div>";
   }
 
-  /** Marked done here with the header's Done, with Undo while this page is open (S.doneByHand: a row
-   *  closed by a logged call says only "Done this week" in the header, as before). */
+  /** This week's row is done, here or on This Week (#1011): "Done by Avery Quill · Mon, Nov 30" (who
+   *  pressed Done; "Done · Mon, Nov 30" for a row closed before anyone was recorded), with Undo for who
+   *  may put the row back (mayActOnTask: the reopen route answers 403 to another salesperson). */
   function doneHtml() {
-    if (!S.task || S.task.status !== "done" || S.doneByHand !== S.task.id || !mayActOnTask() || archived()) return "";
-    return '<div class="cd-off cd-done" role="status"><span class="cd-off-text">' + ico("check", 16) + "Done this week. Nothing logged.</span>" +
-      '<button type="button" class="btn btn-tertiary cd-undo" data-act="done-undo">Undo</button></div>';
+    if (!S.task || S.task.status !== "done" || !S.canSend || archived()) return "";
+    return '<div class="cd-off cd-done" role="status"><span class="cd-off-text">' + ico("check", 16) +
+      esc(BD.doneWords(S.task.done_by_name, S.task.done_at, S.today)) + "</span>" +
+      (mayActOnTask() ? '<button type="button" class="btn btn-tertiary cd-undo" data-act="done-undo">Undo</button>' : "") + "</div>";
   }
 
   function noticesHtml(c) {
@@ -2115,7 +2116,6 @@
     if (!t) return;
     setBusy(btn, true);
     Api.post(Api.path("tasks", t.id, "done"), {}).then(function () {
-      S.doneByHand = t.id;
       return reload().then(function () {
         focusOn('[data-act="done-undo"]', "#cd-title");
         BD.toast("Done. Nothing logged.", { kind: "ok", action: { label: "Undo", onClick: function () { undoDone(null); } } });
@@ -2128,7 +2128,6 @@
     if (!t) return;
     if (btn) setBusy(btn, true);
     Api.post(Api.path("tasks", t.id, "reopen"), {}).then(function () {
-      S.doneByHand = null;
       return reload().then(function () { focusOn('[data-act="done"]', "#cd-title"); BD.toast("Back on this week's list.", { kind: "ok" }); });
     }, function (e) { if (btn) setBusy(btn, false); fail(e); });
   }

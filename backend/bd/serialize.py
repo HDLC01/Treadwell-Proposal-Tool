@@ -397,7 +397,9 @@ def task_batch(row: Row) -> dict:
 
 
 def task(row: Row, contact: Any = None) -> dict:
-    """Task from a tasks row; `contact` is the ContactCompact (serialised) or None."""
+    """Task from a tasks row; `contact` is the ContactCompact (serialised) or None. `done_by_name` is
+    who pressed Done (#1011: the row's done_by_name column, fetch_tasks joins it), null for an open or
+    snoozed task and for one a logged call closed before #1011."""
     return {
         "id": row["id"],
         "batch_id": row["batch_id"],
@@ -408,6 +410,7 @@ def task(row: Row, contact: Any = None) -> dict:
         "score": int(row.get("score") or 0),
         "status": row["status"],
         "done_at": ts(row.get("done_at")),
+        "done_by_name": row.get("done_by_name") if row.get("done_by") is not None else None,
         "snoozed_until": iso_date(row.get("snoozed_until")),
     }
 
@@ -455,6 +458,8 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
         "kind": first["kind"],
         "status": status,
         "done_at": next((t["done_at"] for t in tasks if t["status"] == "done" and t["done_at"]), None),
+        # Who pressed Done (#1011): the done task's, beside its done_at; null when nobody is recorded.
+        "done_by_name": next((t.get("done_by_name") for t in tasks if t["status"] == "done" and t["done_at"]), None),
         "snoozed_until": next((t["snoozed_until"] for t in tasks if t["status"] == "snoozed" and t["snoozed_until"]),
                               None),
         "reason": first["reason"],
@@ -692,7 +697,8 @@ def fetch_tasks(conn: Any, where: Any = None, params: Any = (), order: str = "id
     """Tasks with their ContactCompact. `where` is a psycopg sql.Composable on the tasks table as `t`
     and task_batches as `b` (None: every row), with its values in `params`; `order` is a
     TASK_ORDERS key."""
-    query = _list_sql("select t.* from tasks t join task_batches b on b.id = t.batch_id",
+    query = _list_sql("select t.*, du.name as done_by_name from tasks t join task_batches b on b.id = t.batch_id"
+                      " left join users du on du.id = t.done_by",
                       _true() if where is None else where, order, TASK_ORDERS, limit)
     rows = conn.execute(query, params).fetchall()
     if not rows:

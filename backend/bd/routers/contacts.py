@@ -195,10 +195,11 @@ def post_contact(body: Any = Body(None), user: dict = Depends(auth.require_role(
 # ── one contact ───────────────────────────────────────────────────────────────────────────────
 def _open_task(conn, contact_id):
     """api.js currentTask: the contact's latest task on this week's lists (any owner), or None.
-    The same rule (interactions_service.current_task) that logging a call uses to close the task,
-    so the contact page and the logger can never disagree about which task is "this week's".
-    Carries `owner_id`, whose list it is on: the task routes (done, snooze, reopen) let only that
-    salesperson or a BD admin act on it, and the page shows its Done and "Not this week" to them only."""
+    The one rule (interactions_service.current_task) for which task is "this week's". Logging never
+    closes it (#1011: only Done closes a row); its `done_by_name` names who pressed Done, for the
+    page's done line. Carries `owner_id`, whose list it is on: the task routes (done, snooze, reopen)
+    let only that salesperson or a BD admin act on it, and the page shows its Done, Undo and "Not this
+    week" to them only."""
     from psycopg import sql
 
     row = interactions_service.current_task(conn, contact_id)
