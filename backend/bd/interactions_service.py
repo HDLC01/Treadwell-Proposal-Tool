@@ -43,7 +43,7 @@ import datetime as _dt
 import re
 
 from . import bizdate, company_facts, serialize, weekly
-from .events import actor_id
+from .events import FOUND_ON_THE_WEB, actor_id
 
 KINDS = ("call", "voicemail", "meeting", "email", "sms", "note", "hosted")
 CALL_OUTCOMES = ("answered", "no_answer", "meeting_set")
@@ -411,13 +411,18 @@ def timeline(conn, contact_row) -> list:
                                          "interaction": serialize.interaction(r)}))
     has_created = False
     for e in conn.execute(
-            "select e.id, e.kind, e.at, e.detail, e.actor_id, u.name as actor_name"
+            "select e.id, e.kind, e.at, e.detail, e.data, e.actor_id, u.name as actor_name"
             " from events e left join users u on u.id = e.actor_id"
             " where e.contact_id = %s order by e.id", (cid,)):
         has_created = has_created or e["kind"] == "created"
         by = serialize.user_ref(e["actor_id"], e["actor_name"]) if e["actor_id"] is not None else None
-        items.append((e["at"], {"type": "event", "at": serialize.ts(e["at"]),
-                                "event": {"action": e["kind"], "by": by, "detail": e["detail"]}}))
+        event = {"action": e["kind"], "by": by, "detail": e["detail"]}
+        if e["kind"] in FOUND_ON_THE_WEB:
+            # Where a used found detail came from (#999): the page, and whether it was written there.
+            data = e["data"] or {}
+            event["source_url"] = data.get("source_url")
+            event["found"] = data.get("found") is True
+        items.append((e["at"], {"type": "event", "at": serialize.ts(e["at"]), "event": event}))
     if contact_row["source"] == "workbook" and contact_row.get("created_at") is not None and not has_created:
         imp = conn.execute(
             "select im.by_id, u.name as by_name from imports im left join users u on u.id = im.by_id"

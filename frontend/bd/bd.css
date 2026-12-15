@@ -1635,6 +1635,11 @@
 .bd-app .cd-find-again { font-size: 13px; }
 .bd-app .cd-find-when { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--bd-ink-2); }
 .bd-app .cd-find-old { height: 22px; font-size: 12px; }
+.bd-app .cd-find-used { height: 22px; font-size: 12px; }
+.bd-app .cd-find-acts { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 8px; }
+.bd-app .cd-tl-found { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.bd-app .cd-tl-src { overflow-wrap: anywhere; }
+.bd-app .cd-tl-guess { font-size: 12px; color: var(--bd-ink-2); }
 
 /* Others at the company, Archive */
 .bd-app .cd-others { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
