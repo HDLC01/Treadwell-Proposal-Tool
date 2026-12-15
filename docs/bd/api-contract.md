@@ -164,7 +164,7 @@ server from interactions (the `contacts_summary` view) and are read-only.
 | `phone` | string\|null | As typed or imported (`816.555.0110`, `913-555-0117`, `+44 20 7946 0958`). |
 | `phone_e164` | string\|null | *derived*: `+1XXXXXXXXXX` for a US number (10 digits, or 11 starting with 1); `+` and 8 to 15 digits for a number typed with `+` and another country's code; else `null`. Used to match calls and dial. |
 | `industry` | string\|null | One of `settings.industries`. |
-| `lead_source` | string | `Current Account` \| `DSBC Sales` \| `Website Lead` \| `Other/Misc`. |
+| `lead_source` | string | One of `settings.lead_sources`: `Current Account` \| `DSBC Sales` \| `Website Lead` \| `Other/Misc` \| `Proposal` by default. Add to BD (#1027) always writes `Proposal`, whatever the saved list holds. Release step: a list already saved gets `Proposal` from a one-off data step, `python -m bd.ops.add_proposal_lead_source` (a dry run) then the same with `--apply`, once per database (prod, and staging if its list was saved); safe to run again. |
 | `stage` | string\|null | `Meeting Set` \| `Met` \| `Proposal` \| `Won` (workbook values). |
 | `category` | string | `bd` \| `maintenance`. |
 | `account_type` | string\|null | Maintenance only (workbook "Account Type"). |
@@ -686,12 +686,23 @@ string.
   scope's name when the project has several scopes (else `null`), `pipeline` (`direct` | `gc`), the
   Bid, `sent_at` (the latest send) and `outcome` (`Won` | `Lost` | `Waiting`, as the board reads it).
 - `state`: `to_review` | `added` | `not_a_bd_contact`, from the person's row in `bd.potential_contacts`
-  (migration 023, #1026): `to_review` with no row or a correction only. Add to BD and Not a BD contact
-  are built in #1027 and #1028; until then the only decided people are the old per-project review's,
-  which 023 copied in by email. `decided_at` is when a decided person was decided (else `null`); on an
+  (migration 023, #1026): `to_review` with no row or a correction only; `added` once Add to BD made
+  their BD contact (#1027, or the old per-project review's add, which 023 copied in by email); Not a BD
+  contact comes with #1028. `decided_at` is when a decided person was decided (else `null`); on an
   `added` person `added_by` (a UserRef, or `null` when the old review did not record who) and `contact`
-  (the BD contact Add made, `{ "id", "name" }`); `null` otherwise. An `added` person whose BD contact was
-  deleted for good reads as never decided: `to_review`, with those three `null` (spec decision 14).
+  (the BD contact Add made, `{ "id", "name" }`: the page links it); `null` otherwise. Deleting an
+  `added` person's BD contact for good (the contact, or its whole account) deletes their review row too,
+  typed corrections and snapshot included, so nothing leads back to them: they read as never decided,
+  `to_review` with those three `null` (spec decision 14).
+- An `added` card's `company` and `company_source` are the ones it was added with (its snapshot's), and
+  its `company_note` is `null`: their own new contact would otherwise make the next load say
+  "<Account> is already in BD".
+- An `added` person is listed whatever BD holds (their own BD contact matches them), in the window or
+  not: when the provider has no proposal for them (out of the window, or `offline`) their card is read
+  from the snapshot their add saved: the name, the company and its `company_source` and the newest five
+  proposals as they were, `phone` only as typed, `company_note` `null`. A snapshot 023 copied from the
+  old review saved no source (`none`) and dates its proposals by day: their `sent_at` is that day's
+  start in Central, their `outcome` `null`.
 - `company` and `company_source` (#1025): the first that applies. `typed`: the company typed on the card
   (#1026), whatever the email says, free mail too, shown as typed (`company_note` still looks it up).
   `intake` (the project's Company box, #1030) comes with its own ticket. `bd`: the BD account
@@ -774,7 +785,7 @@ Will's metric list, for a date range and optionally one owner.
   "maintenance_touch_days": 120,
   "weekly": { "new_count": 5, "followup_count": 5, "run_day": "friday", "run_hour": 16, "enabled": true },
   "weekly_meeting_goal": 5,
-  "lead_sources": ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc"],
+  "lead_sources": ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc", "Proposal"],
   "industries": ["Manufacturing", "Other", "Food Processing", "GC", "Life Science", "Restaurant", "Education", "Warehouse", "Retail", "Healthcare"],
   "stages": ["Meeting Set", "Met", "Proposal", "Won"],
   "account_types": ["Utility", "Manufacturing", "Pharma", "GC"],
@@ -961,8 +972,10 @@ Since 2026-12-02 (Hanz) the Contacts page reads neither `clear_duplicate` nor `m
 Potential BD Contacts (#1026, spec #1022) reads one key; every BD role reads the page itself:
 
 - `review_potential`: the page's buttons, so a manager (who reads all three tabs) sees none. Today the
-  To review card's **Edit** (`POST /api/bd/review/candidates/edit`: salesperson, assistant, admins);
-  Add to BD, Not a BD contact and Move back join it as they are built (#1027, #1028), and the project
+  To review card's **Edit** (`POST /api/bd/review/candidates/edit`) and **Add to BD**
+  (`POST /api/bd/review/candidates/add`, #1027), both salesperson, assistant, admins. An admin's and an
+  assistant's card also shows the owner picker (Add to BD's `owner_id`); a salesperson's never does (they
+  own what they add). Not a BD contact and Move back join it as they are built (#1028), and the project
   drawer's Add to BD reads it too (#1031).
 
 #### `GET /api/bd/settings` (any BD role)
@@ -2595,8 +2608,10 @@ Each person's company and its "already in BD" note are `backend/bd/potential_com
 PotentialContact). They are read, never stored: nothing about an untouched person is written to BD. A
 person somebody corrected or decided about has one row in `bd.potential_contacts` (migration 023), by
 lower-cased email; its typed name, company and phone come first on the card, and its state is the
-person's. A decided person shows on their tab while they are in the window (the decided tabs' snapshots
-for when the proposal side is down come with #1027 and #1028). The old per-project `candidates` table is
+person's. An `added` person (their own BD contact matches them, so they are not "in BD" here) shows on
+Added always: in the window from their proposals, otherwise (or with the provider `offline`) from the
+snapshot their add saved (#1027; see PotentialContact). A person set aside shows on Not added while they
+are in the window (its snapshots come with #1028). The old per-project `candidates` table is
 read by nothing (023 copied its added and ignored rows in) and is not dropped. A snapshot 023 copied
 from the old review differs from a live one in two ways whoever reads snapshots must handle: each
 proposal's `sent_at` is a date (`YYYY-MM-DD`, the old quote date) and its `outcome` is `null` (the old
@@ -2644,6 +2659,57 @@ phone counts, as on the list): they leave the list on the next load, and the pag
   save is 400 `"Send a name, a company or a phone to save."`.
 - A manager is 403: every BD role reads the page, but only `review_potential`'s roles change it.
 - The log line names the fields that changed, never their values or the email.
+
+#### `POST /api/bd/review/candidates/add` (salesperson, assistant)
+
+Add to BD (#1027): the person on a To review card becomes a BD contact, through the same create-contact
+path as `POST /api/bd/contacts` (the company found or created under its lock, the possible-duplicate
+flag, the history line). The person is their email, in the body; `owner_id` is an admin's or an
+assistant's pick:
+
+```json
+{ "email": "mia.thornton@switchgrass.example.com", "owner_id": 2 }
+```
+
+Response 201: the card, now `added`, the new Contact and Add contact's `possible_duplicates`:
+
+```json
+{ "ok": true, "item": { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass", "company_source": "email", "company_note": null, "phone": "816-555-0182", "state": "added", "added_by": { "id": 1, "name": "Avery Quill" }, "decided_at": "2026-11-04T10:12:00-06:00", "contact": { "id": 37, "name": "Mia Thornton" }, "proposals": [{ "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" }] }, "contact": { "id": 37, "name": "Mia Thornton", "company": { "id": 37, "name": "Switchgrass" }, "email": "mia.thornton@switchgrass.example.com", "phone": "816-555-0182", "lead_source": "Proposal", "category": "bd", "owner": { "id": 1, "name": "Avery Quill" }, "industry": null, "account_type": null, "source": "proposal_tool", "last_quote_date": "2026-10-16", "duplicate_of": null }, "possible_duplicates": [] }
+```
+
+(`contact` is the full Contact, shortened here.)
+
+- The new contact: the card's name, email (the lower-cased key), phone and company; category `bd`;
+  `source` `proposal_tool`; `lead_source` `"Proposal"`, written whatever the admins' saved list holds
+  (it is in the default list); `last_quote_date` the person's latest send, as a Central date; industry
+  and account type blank, even when the account has an industry (spec decisions 12 and 15). The history
+  line (`added_from_quote`) reads `"Added from a proposal: <project>"`, the newest proposal's project.
+- The company: the BD account the card's note named (`"<Account> is already in BD"`, by its cleaned name
+  or the email domain, following merges), so the person joins it; otherwise the card's company by name,
+  found or created under the same per-name lock as Add contact. The possible-duplicate flag is Add
+  contact's (same company name, else email, else phone).
+- The owner (spec decision 5), always sent to the create path explicitly: a salesperson owns what they
+  add (naming anyone else is 400 `owner_id` `"A salesperson owns the people they add."`); an admin owns
+  it unless they name an active salesperson; an assistant's goes to the first active salesperson (by id,
+  as Add contact starts) unless they name another. Anyone else (a turned-off login, a manager, an
+  assistant, another admin, an id that is not one) is 400 `owner_id` `"Pick an active salesperson."`;
+  an assistant with no active salesperson to pick is 400 `owner_id` `"There is no active salesperson to
+  own them."`. Never the create path's silent first-salesperson default.
+- The card moves to Added for everyone (`added_by` the person who pressed it, `decided_at`, `contact`),
+  and the decision keeps a snapshot (name, company, newest five proposals; never a phone or an email)
+  for when the proposal side is down. Typed corrections stay on the row. A correction and an Add of one
+  person take the same per-person lock, so Add never reads a card a correction is still changing.
+- 409 `"Already added to BD."` (a second press, from anyone) or `"Already marked as not a BD contact."`;
+  one lock per person makes a double press one contact and one 409. An `added` person whose BD contact
+  was deleted for good reads as never decided and can be added again (spec decision 14).
+- 404 `"That person is not on the review list."`: no proposal in the 90 days, already in BD (a BD
+  contact with the same email, or the same phone), a skipped address, or the proposal list `offline`.
+- 400 with `fields` and Add contact's words: `name` `"Type the person's name."`, `company` `"Pick or
+  type a company."` (Edit the card first); `email` `"Use one email address."`.
+- Existing BD contacts and accounts are never changed (spec decision 11). An Archived account's refusal
+  (`"Restore <Company> first."`) comes with #1029.
+- A manager is 403. The log line carries the new contact's id, the owner's id and how many possible
+  duplicates: never an email, a phone, a name, a company or a project.
 
 ### Not built yet (503 after the role check)
 
@@ -2721,22 +2787,6 @@ A second send for the same call is 409 ("A follow-up was already handled for thi
 follow-up never counts toward pace and never closes a weekly task (only Done does, #1011; see
 `POST /api/bd/contacts/{id}/interactions`).
 
-#### `POST /api/bd/review/candidates/{id}/add` (salesperson, assistant; not built yet)
-
-BD's old per-project add, kept as the placeholder until Add to BD is built (#1027), which keys the
-person by email in the body instead of an id in the path and answers a PotentialContact.
-
-One-click add. Creates the company (if new) and the contact with `source: "proposal_tool"` and
-`last_quote_date` = the quote date. Optional overrides:
-
-```json
-{ "category": "bd", "owner_id": 1, "lead_source": "Current Account" }
-```
-
-```json
-{ "ok": true, "candidate": { "id": 601, "status": "added" }, "contact": { "id": 37, "name": "Eli Marchetti", "company": { "id": 37, "name": "Brightwater Cider House" }, "source": "proposal_tool", "last_quote_date": "2026-10-09", "duplicate_of": null } }
-```
-
 #### `POST /api/bd/review/candidates/{id}/ignore` (salesperson, assistant; not built yet)
 
 Becomes Not a BD contact, keyed by email in the body, with a Move back beside it (#1028).
@@ -2745,9 +2795,9 @@ Becomes Not a BD contact, keyed by email in the body, with a Move back beside it
 { "ok": true, "candidate": { "id": 602, "status": "ignored" } }
 ```
 
-Add or ignore on a candidate that is no longer `new` is 409 with the page's own words: "Already added
-to BD." or "Already marked as not a BD contact." An unknown id is 404 ("That person is not on the
-review list.").
+Ignore on a candidate that is no longer `new` is 409 with the page's own words: "Already added to
+BD." or "Already marked as not a BD contact." An unknown id is 404 ("That person is not on the review
+list."). (Add to BD is built: `POST /api/bd/review/candidates/add`, above.)
 
 #### `GET /api/bd/analytics` (manager; not built yet)
 

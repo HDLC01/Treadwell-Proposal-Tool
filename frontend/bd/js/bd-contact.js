@@ -878,7 +878,7 @@
   }
 
   var EVENT = {
-    created: ["Added", "user-plus"], added_from_quote: ["Added from a quote", "user-plus"],
+    created: ["Added", "user-plus"], added_from_quote: ["Added from a proposal", "user-plus"],
     confirmed: ["Confirmed", "check-circle"], unconfirmed: ["Needs confirming", "help-circle"],
     duplicate_cleared: ["Not a duplicate", "copy"], owner_changed: ["Owner changed", "user"],
     frequency_changed: ["Cadence changed", "clock"], merged: ["Merged", "layers"],

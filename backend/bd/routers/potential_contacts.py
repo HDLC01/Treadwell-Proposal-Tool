@@ -6,12 +6,14 @@
                                           the name, company and phone typed on a To review card, for
                                           everyone. Body {email, name?, company?, phone?}; answers the card
                                           and `in_bd` (a typed phone made them a BD contact's match)
+    POST /api/bd/review/candidates/add    the same roles (#1027): Add to BD. Body {email, owner_id?}; 201 with
+                                          the card (now Added), the new Contact and its possible duplicates
 
 Query: `state` (to_review | added | not_a_bd_contact | all, default all: the page reads its three tabs in
 one load), `since` (YYYY-MM-DD, default 90 days ago, Central). No email, name or company ever travels in
 a query string: the page searches and filters what it loaded. The route holds no BD connection while the
-proposal side is read (potential_contacts.listing checks one out after). Add to BD and Not a BD contact
-are still placeholders (bd/routers/pending.py) until #1027 and #1028.
+proposal side is read (potential_contacts.listing checks one out after). Not a BD contact is still a
+placeholder (bd/routers/pending.py) until #1028.
 
 A person is their email, in the BODY of a correction, never in its path: a person nobody has decided
 about has no row and so no id, and an email in a path would reach nginx's access log.
@@ -78,11 +80,28 @@ def _corrections(body: dict) -> dict:
 def correct_potential_contact(body: Any = Body(None),
                               user: dict = Depends(auth.require_role("salesperson", "assistant"))):
     body = paging.json_object(body)
-    key = potential_contacts.person_key(body.get("email")) if isinstance(body.get("email"), str) else None
-    if key is None:
-        raise errors.bad_request("Some fields need fixing.", {"email": ONE_EMAIL})
+    key = _person(body)
     changes = _corrections(body)
     if not changes:
         raise errors.bad_request(NOTHING_TO_SAVE)
     card, now_in_bd = potential_contacts.correct(key, changes)
     return {"ok": True, "item": serialize.potential_contact(card), "in_bd": now_in_bd}
+
+
+def _person(body: dict) -> str:
+    """The person a body names (its `email`, as person_key reads it), else 400."""
+    key = potential_contacts.person_key(body.get("email")) if isinstance(body.get("email"), str) else None
+    if key is None:
+        raise errors.bad_request("Some fields need fixing.", {"email": ONE_EMAIL})
+    return key
+
+
+@router.post("/api/bd/review/candidates/add", status_code=201)
+def add_potential_contact(body: Any = Body(None),
+                          user: dict = Depends(auth.require_role("salesperson", "assistant"))):
+    """Add to BD (#1027): the person on a To review card becomes a BD contact (potential_contacts.add holds
+    the rules). `owner_id` is an admin's or an assistant's pick on the card; a salesperson owns what they
+    add."""
+    body = paging.json_object(body)
+    card, contact, dups = potential_contacts.add(_person(body), user, body.get("owner_id"))
+    return {"ok": True, "item": serialize.potential_contact(card), "contact": contact, "possible_duplicates": dups}

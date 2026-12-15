@@ -321,7 +321,7 @@
     unconfirmed: "marked this contact as not confirmed", duplicate_cleared: "marked this as not a duplicate",
     owner_changed: "changed the owner", frequency_changed: "changed how often to follow up",
     merged: "merged a duplicate into this contact", archived: "archived this contact",
-    restored: "restored this contact", added_from_quote: "added this contact from a quote",
+    restored: "restored this contact", added_from_quote: "added this contact from a proposal",
     // A follow-up email saved in the person's Gmail drafts: never a live talk, never sent by the CRM.
     email_drafted: "drafted a follow-up email in Gmail",
     // A Find email found detail someone used (#999).
@@ -1013,7 +1013,7 @@
   /** The pick lists and the maintenance number a page offers when GET /api/bd/settings did not
    *  answer: bd/appsettings.py's defaults (test_bd_shared_helpers_js keeps the two the same). */
   var SETTING_FALLBACK = {
-    lead_sources: ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc"],
+    lead_sources: ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc", "Proposal"],
     industries: ["Manufacturing", "Other", "Food Processing", "GC", "Life Science", "Restaurant", "Education", "Warehouse", "Retail", "Healthcare"],
     stages: ["Meeting Set", "Met", "Proposal", "Won"],
     account_types: ["Utility", "Manufacturing", "Pharma", "GC"],
