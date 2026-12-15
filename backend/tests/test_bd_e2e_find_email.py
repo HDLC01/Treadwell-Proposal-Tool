@@ -524,3 +524,75 @@ def test_on_a_desktop_find_sits_on_draft_emails_line(page_as, expect, width):
         assert 0 <= find["left"] - draft["right"] <= 9, "the row's own gap"
         widths.append(find["right"] - find["left"])
     assert abs(widths[0] - widths[1]) < 1, ("pressing Find changed its width", widths)
+
+# ── the per-person limits (#1001) ────────────────────────────────────────────────────────────────
+LIMITS = [
+    # Five searches in the last minute (the live app's clock is the real one).
+    ("select %s, 1, t, 'done', t, t from generate_series(now() - interval '50 seconds', now(),"
+     " interval '10 seconds') t limit 5", "That's a lot of searches in a minute. Wait a minute and try again."),
+    # Fifty on the fixture day (the live app's today), from 9 AM Central.
+    ("select %s, 1, t, 'done', t, t from generate_series(timestamptz '2026-11-04 15:00:00+00',"
+     " timestamptz '2026-11-04 15:00:00+00' + interval '49 minutes', interval '1 minute') t",
+     "You've used today's searches. Try again tomorrow."),
+]
+
+
+def _used_up(url, earlier):
+    """Avery's earlier searches, all on Dana, so Marisa has none of her own."""
+    reseed(url)
+    run_sql(url, "update contacts set email = null where id = %s", (MARISA,))
+    run_sql(url, "insert into find_runs (contact_id, started_by, created_at, state, started_at, finished_at) "
+            + earlier, (DANA,))
+
+
+@pytest.mark.parametrize("earlier,sentence", LIMITS, ids=["five-a-minute", "fifty-a-day"])
+def test_over_a_limit_the_header_line_says_so_plainly_and_starts_nothing(env, expect, earlier, sentence):
+    base, url, b = env
+    _used_up(url, earlier)
+    p = Page(b, base, DESKTOP, email=AVERY)
+    try:
+        pg = p.open_signed_in("/bd/contact.html?id=%d" % MARISA)
+        pg.locator("#cd-title").wait_for(timeout=15000)
+        pg.locator(FIND).click()
+        # The sentence is the header's one line, under the row, not a toast and nothing in Details.
+        expect(pg.locator(SAY)).to_have_text(sentence)
+        expect(pg.locator(SAY)).to_be_focused()
+        expect(pg.locator("#bd-toasts > *", has_text=sentence)).to_have_count(0)
+        expect(pg.locator("#cd-find")).to_have_count(0)
+        expect(pg.locator("#cd-details", has_text=sentence)).to_have_count(0)
+        # Nothing is searching: the button is as it was, and the slot gives one thing to do.
+        expect(pg.locator(FIND)).to_be_enabled()
+        expect(pg.locator(FIND)).to_have_text("Find email")
+        expect(pg.locator(FIND)).not_to_have_attribute("aria-busy", "true")
+        expect(pg.locator("#cd-gd-why-contact")).to_have_text("Add an email address for Marisa in Details first.")
+        assert run_sql(url, "select id from find_runs where contact_id = %s", (MARISA,)) == []
+        # Once the limit has passed, the next press searches and the line says so instead.
+        run_sql(url, "delete from find_runs where contact_id = %s", (DANA,))
+        pg.locator(FIND).click()
+        expect(pg.locator(SAY)).to_have_text("Searching the web for Marisa's email. It takes about a minute.")
+        assert p.errors == [], p.errors
+        assert p.bd_errors() == [(429, "/api/bd/contacts/%d/find-email" % MARISA)], p.bd_errors()
+    finally:
+        p.close()
+
+
+def test_search_again_over_a_limit_says_so_in_the_header_line_and_leaves_the_box(env, expect):
+    base, url, b = env
+    earlier, sentence = LIMITS[0]
+    _used_up(url, earlier)
+    finished_search(url, MARISA, details=MARISAS[:1], finished="2026-11-03 15:00:00+00")
+    p = Page(b, base, DESKTOP, email=AVERY)
+    try:
+        pg = p.open_signed_in("/bd/contact.html?id=%d" % MARISA)
+        pg.locator("#cd-title").wait_for(timeout=15000)
+        box = pg.locator("#cd-find").inner_text()
+        pg.locator("#cd-find .cd-find-again").click()
+        expect(pg.locator(SAY)).to_have_text(sentence)
+        expect(pg.locator(SAY)).to_be_focused()
+        assert pg.locator("#cd-find").inner_text() == box          # the box is as it was
+        expect(pg.locator("#cd-find .cd-find-again")).to_be_enabled()
+        expect(pg.locator("#cd-find .cd-find-item button", has_text="Use this email")).to_be_enabled()
+        assert p.errors == [], p.errors
+        assert p.bd_errors() == [(429, "/api/bd/contacts/%d/find-email" % MARISA)], p.bd_errors()
+    finally:
+        p.close()

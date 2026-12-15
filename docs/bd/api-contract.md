@@ -2422,6 +2422,12 @@ read. `started` is `false` when a search was already open: the answer is that se
 one starts. 409 `"This contact is archived. Restore them before you search for them."`; 409 `"This
 contact already has an email and a phone."`; 404 `"That contact does not exist."`.
 
+Per-person limits (#1001), counted from the searches that person started: 429 `"You've used today's
+searches. Try again tomorrow."` after 50 in a day (the day in Central time), and 429 `"That's a lot of
+searches in a minute. Wait a minute and try again."` after 5 in a minute. A refusal records no search.
+A press that answers a search already open on the contact is not a new search: it is never counted and
+never refused.
+
 ```json
 { "ok": true, "started": true, "find_email": { "run": { "id": 7, "state": "queued", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": null }, "open": true, "searched_on": null, "older_than_90_days": false, "details": [] } }
 ```
