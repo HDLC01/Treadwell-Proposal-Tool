@@ -98,6 +98,14 @@
  * guess" ("A guess, not found" for an email); every link opens in a new tab and only an http or https
  * link is ever a link. Then "Searched on" (marked "older than 90 days" after that) and Search again,
  * or a plain line when nothing was found or the search failed. A BD manager sees the box read-only.
+ * USE AND NOT THEM (#999). Under each found detail, for the same people as Find (never a BD manager, never
+ * on an archived contact): "Use this email" / "Use this phone" on an email or a phone (POST .../found-details/
+ * {id}/use) writes it into Details, so Draft email comes on with an email, and the history gets "Email found
+ * on the web" / "Phone found on the web" with who used it and a link to the page it came from. When Details
+ * already holds another value (typed in meanwhile), the server refuses and the page asks "Replace Marisa's
+ * email?" and sends it again only on Replace. A used one is marked "Used". "Not them" on any found detail
+ * (POST .../not-them) hides it for good and changes nothing on the contact. A found email that belongs to
+ * someone else flags the contact as a possible duplicate, as an edit in Details does.
  *
  * A RECORDED CALL'S TRANSCRIPT (#885). Once the call is filed, the page makes the transcript from the recording still
  * in hand (window.BDTranscribe, bd-transcribe.js: Whisper in this browser, with its progress bar) and
@@ -117,8 +125,8 @@
  * PATCH | DELETE /api/bd/contacts/{id}, POST /api/bd/contacts/{id}/confirm | archive | interactions,
  * PATCH | DELETE /api/bd/interactions/{id}, POST /api/bd/tasks/{id}/done | snooze | reopen,
  * GET /api/bd/companies (the Edit details company list), GET /api/bd/companies/{id} (Others),
- * GET /api/bd/users, GET /api/bd/settings, POST | GET /api/bd/contacts/{id}/find-email; the call
- * sheet's own (bd-call.js).
+ * GET /api/bd/users, GET /api/bd/settings, POST | GET /api/bd/contacts/{id}/find-email,
+ * POST /api/bd/contacts/{id}/found-details/{id}/use | not-them; the call sheet's own (bd-call.js).
  */
 (function () {
   "use strict";
@@ -155,6 +163,7 @@
     findWatched: false,   // this page saw a search open, so the header's line says how it ended
     findInBox: false,     // the open search was started with the box's Search again, so the box stays
     findLost: false,      // a look at the open search was refused (gone, signed out): the line says so
+    findPress: 0,         // counts Use / Not them presses and their answers: a look sent before one is stale
   };
   /** Where the words of a refused save wait while the person connects Gmail again (this tab only). */
   var DRAFT_KEY = "bd_gmail_draft";
@@ -869,6 +878,8 @@
     frequency_changed: ["Cadence changed", "clock"], merged: ["Merged", "layers"],
     archived: ["Archived", "archive"], restored: ["Restored", "undo"],
     email_drafted: ["Email drafted", "mail"],
+    // A found detail someone used (Find email, #999, decision 15).
+    email_found: ["Email found on the web", "search"], phone_found: ["Phone found on the web", "search"],
   };
 
   function interactionItem(i, n) {
@@ -1023,11 +1034,22 @@
     var m = EVENT[e.action] || [String(e.action || "").replace(/_/g, " "), "history"];
     var by = e.by && e.by.name;
     var text = e.detail ? e.detail + (by ? " by " + by : "") + "." : (by ? by + " " + (BD.VERB[e.action] || "changed this contact") + "." : "");
+    if (FOUND_EVENT[e.action]) text = (e.detail || "") + (by ? ", used by " + by : "") + ".";
     return '<li class="tl-item cd-tl-item is-event" data-row="' + n + '">' +
       '<span class="cd-tl-ico" aria-hidden="true">' + ico(m[1], 20) + "</span>" +
       '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(m[0].charAt(0).toUpperCase() + m[0].slice(1)) + "</span></span>" +
       '<span class="cd-tl-when">' + esc(dayWord(it.at)) + "</span></div>" +
-      (text ? '<p class="cd-tl-note">' + esc(text) + "</p>" : "") + "</div></li>";
+      (text ? '<p class="cd-tl-note">' + esc(text) + "</p>" : "") + (FOUND_EVENT[e.action] ? foundSourceHtml(e) : "") + "</div></li>";
+  }
+
+  /** Where a used found detail came from (#999): a link to its page (new tab, http or https only), and
+   *  "A guess" when it was not written there. */
+  var FOUND_EVENT = { email_found: true, phone_found: true };
+  function foundSourceHtml(e) {
+    var src = webHref(e.source_url);
+    var link = src ? '<a class="cd-tl-src" href="' + esc(src) + '"' + NEW_TAB + ">From " + esc(hostOf(src)) + "</a>" : "";
+    var guess = e.found ? "" : (src ? "A guess." : "A guess, not found on a page.");
+    return link || guess ? '<p class="cd-tl-links cd-tl-found">' + link + (guess ? '<span class="cd-tl-guess">' + esc(guess) + "</span>" : "") + "</p>" : "";
   }
 
   /** History's timeline and its Show more, without the note box (refresh() redraws this alone). */
@@ -1654,6 +1676,9 @@
   /** Find and Search again: Find email on, can.edit_contact (never a BD manager), not archived (Maintenance
    *  contacts too), and something missing. */
   function mayFind() { return !!S.find && S.canEdit && !archived() && findMissing().length > 0; }
+  /** Use and Not them under a found detail (#999): the same people as Find, on a contact not archived,
+   *  whether or not anything is still missing. */
+  function mayTake() { return !!S.find && S.canEdit && !archived(); }
   function findOpen() { return !!(S.find && S.find.open); }
   /** "email", "phone" or "email and phone". */
   function findWhat() { return findMissing().join(" and ") || "details"; }
@@ -1740,12 +1765,26 @@
       : '<span class="cd-find-val">' + esc(d.value) + "</span>";
   }
 
+  var USE_WORDS = { email: "Use this email", phone: "Use this phone" };
+  /** Use this email / Use this phone on a shown email or phone, Not them on any shown one. */
+  function findActsHtml(d) {
+    if (d.status !== "shown" || !mayTake()) return "";
+    var shown = d.kind === "phone" ? BD.fmtPhone(d.value) : d.value;
+    var use = USE_WORDS[d.kind]
+      ? '<button type="button" class="btn btn-sm" data-act="find-use" data-detail="' + esc(d.id) + '" aria-label="' +
+        esc(USE_WORDS[d.kind] + ": " + shown) + '">' + esc(USE_WORDS[d.kind]) + "</button>" : "";
+    return '<div class="cd-find-acts">' + use +
+      '<button type="button" class="btn btn-sm btn-tertiary" data-act="find-not-them" data-detail="' + esc(d.id) +
+      '" aria-label="' + esc("Not them: " + shown) + '">Not them</button></div>';
+  }
+
   function findItemHtml(d) {
     var src = webHref(d.source_url);
     return '<li class="cd-find-item" data-detail="' + esc(d.id) + '">' +
-      '<div class="cd-find-top">' + findValueHtml(d) + findMark(d) + "</div>" +
+      '<div class="cd-find-top">' + findValueHtml(d) + findMark(d) +
+      (d.status === "used" ? '<span class="pill pill-ok cd-find-used">Used</span>' : "") + "</div>" +
       (src ? '<a class="cd-find-src" href="' + esc(src) + '"' + NEW_TAB + ">From " + esc(hostOf(src)) + "</a>" : "") +
-      (d.reason ? '<p class="cd-find-why">' + esc(d.reason) + "</p>" : "") + "</li>";
+      (d.reason ? '<p class="cd-find-why">' + esc(d.reason) + "</p>" : "") + findActsHtml(d) + "</li>";
   }
 
   /** The box in Details, under Email (a named group, as See Details takes the focus there): nothing
@@ -1780,7 +1819,9 @@
     var a = document.activeElement;
     if (!a || a === el || !el.contains(a)) return null;
     if (a.id) return "#" + a.id;
-    if (a.getAttribute("data-act")) return (scope || "#" + el.id) + ' [data-act="' + a.getAttribute("data-act") + '"]';
+    // A found detail's Use / Not them (#999): that detail's own button, not the first of its kind.
+    var det = a.getAttribute("data-detail") ? '[data-detail="' + a.getAttribute("data-detail") + '"]' : "";
+    if (a.getAttribute("data-act")) return (scope || "#" + el.id) + ' [data-act="' + a.getAttribute("data-act") + '"]' + det;
     if (a.classList.contains("cd-find-wait")) return "#cd-find .cd-find-wait";
     return null;
   }
@@ -1867,9 +1908,12 @@
     S.findTimer = setTimeout(function () {
       S.findTimer = null;
       if (document.hidden) { pollFind(); return; }
-      var id = S.id;
+      var id = S.id, press = S.findPress;
       Api.get(Api.path("contacts", id, "find-email")).then(function (r) {
         if (id !== S.id || !S.c) return;
+        // Use or Not them was pressed after this look went out: its answer is older than what is on
+        // screen, and would bring back the buttons or the hidden detail. Look again from now instead.
+        if (press !== S.findPress) { pollFind(); return; }
         var was = findShown();
         setFind(r.find_email);
         if (findShown() !== was) redrawFind();
@@ -1907,6 +1951,61 @@
       setBusy(btn, false);
       fail(e);
     });
+  }
+
+  function foundDetail(id) {
+    return ((S.find && S.find.details) || []).filter(function (d) { return String(d.id) === String(id); })[0] || null;
+  }
+
+  /** Use this email / Use this phone (#999). Details holding another value by now (typed in meanwhile) is
+   *  the server's 409 with fields.replace: ask, and send again with replace only on yes. */
+  function useFound(btn, replace) {
+    var d = foundDetail(btn.getAttribute("data-detail"));
+    if (!d) return;
+    var shown = d.kind === "phone" ? BD.fmtPhone(d.value) : d.value;
+    setBusy(btn, true);
+    S.findPress++;
+    Api.post(Api.path("contacts", S.id, "found-details", d.id, "use"), replace ? { replace: true } : {}).then(function (r) {
+      S.findPress++;      // a look sent while the server was saving may not have seen it either
+      var dup = (r && r.possible_duplicates || [])[0];
+      // On a phone Details is a fold the person opened to press Use: the page drawn again keeps it open.
+      var fold = $("cd-details-fold"), open = !!(fold && fold.open);
+      return reload().then(function () {
+        var again = $("cd-details-fold");
+        if (again && open) again.open = true;
+        focusOn(d.kind === "email" ? '#cd-details [data-act="mail-detail"]' : "#cd-details .cd-tel", "#cd-find", "#cd-det-h");
+        if (dup) BD.toast("Saved. This may be the same person as " + dup.name + " at " + dup.company + ".", { kind: "info", ms: 8000 });
+        else BD.toast(d.kind === "email" ? "Email saved to Details." : "Phone saved to Details.", { kind: "ok" });
+      });
+    }, function (e) {
+      S.findPress++;
+      setBusy(btn, false);
+      if (!replace && e && e.status === 409 && e.fields && e.fields.replace) {
+        return BD.dialog({ title: "Replace " + first() + "'s " + d.kind + "?",
+          text: e.fields.replace.replace(/\.$/, "") + ". Use " + shown + " instead?", yes: "Replace", no: "Keep it" })
+          .then(function (yes) {
+            if (yes) useFound(btn, true);
+            else focusOn(btn);
+          });
+      }
+      fail(e);
+    });
+  }
+
+  /** Not them (#999): that one found detail is hidden for good; nothing on the contact changes. */
+  function notThem(btn) {
+    var d = foundDetail(btn.getAttribute("data-detail"));
+    if (!d) return;
+    setBusy(btn, true);
+    S.findPress++;
+    Api.post(Api.path("contacts", S.id, "found-details", d.id, "not-them"), {}).then(function (r) {
+      S.findPress++;
+      setFind(r.find_email);
+      redrawFind();
+      focusOn("#cd-find", "#cd-det-h");
+      BD.toast("Hidden. It won't be suggested again.", { kind: "ok" });
+      pollFind();         // a look this answer made stale was dropped; keep looking while the search is open
+    }, function (e) { S.findPress++; setBusy(btn, false); fail(e); });
   }
 
   // ── the whole page ─────────────────────────────────────────────────────────────────────────
@@ -2533,6 +2632,8 @@
       case "gmail-draft": startDraft(draftEntry(btn)); break;
       case "find-email": startFind(btn); break;
       case "find-see": seeFound(); break;
+      case "find-use": useFound(btn, false); break;
+      case "find-not-them": notThem(btn); break;
       case "retry": location.reload(); break;
       default: break;
     }

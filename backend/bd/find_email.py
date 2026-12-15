@@ -5,6 +5,8 @@ web for a BD contact's missing email or phone, and keep what it brings back as f
     find_email.start(conn, user, contact_id)     # a press: (state, started)
     find_email.state(conn, contact_id)           # what the contact page shows
     find_email.run_one(runner, model)            # the worker's step: one queued run, or None
+    find_email.use(conn, user, contact_id, detail_id, replace)   # Use this email / phone (#999)
+    find_email.not_them(conn, user, contact_id, detail_id)       # Not them (#999)
 
 THE PRESS records a find run (migration 018, find_runs) and answers at once: a search takes 30 to 60
 seconds, longer than a request should be held open at the proxy. At most one run per contact is open
@@ -28,7 +30,17 @@ stripped of control characters and capped. Only what the contact is missing is k
 contact with no email); profile links always. A value already kept for the contact is not kept twice.
 The server never opens a source page itself (decision 9).
 
-NOTHING HERE WRITES ON THE CONTACT. A person's Use does that (a later ticket).
+NOTHING THE SEARCH BRINGS BACK REACHES THE CONTACT until a person presses Use (#999, use()): it writes the
+value into the contact's email or phone, marks the found detail used, and logs "email_found" /
+"phone_found" ("Email found on the web", decision 15) with who used it and the source page. The general
+contact edit logs nothing when an email or phone changes, so that event is the only record of where an
+address came from. The possible-duplicate check Details runs runs here too. A field that already holds
+another value (typed into Details meanwhile) is replaced only when the caller says so (decision 7).
+
+NOT THEM (#999, not_them()) is a status on one found detail, never "Not the right person" on the contact.
+It is matched by contact, kind and value (_key), so a later search cannot bring it back: every value
+marked Not them goes to Claude so it is not offered again (find_input), and _keep drops it again from
+whatever Claude returns (a value already kept for the contact, of any status, is never kept twice).
 
 LOGS name the run by id and an error by its class. Never Claude's reply, the contact's name or a value
 found: they are about a real person.
@@ -42,8 +54,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import bizdate, config, db, errors, serialize
-from .contacts_service import CONTACT_NOT_FOUND
-from .phone import to_e164
+from .contacts_service import CONTACT_NOT_FOUND, find_duplicates
+from .events import log_event
+from .phone import display, to_e164
 
 log = logging.getLogger("bd.find_email")
 
@@ -57,6 +70,16 @@ FAILED = "Claude couldn't search the web just now."
 UNREADABLE = "The search came back in a form the CRM can't read."
 STOPPED = "The search stopped before it finished."
 NOT_SAVED = "The search's results couldn't be saved."
+# Use and Not them (#999).
+DETAIL_NOT_FOUND = "That found detail does not exist."
+ARCHIVED_TAKE = "This contact is archived. Restore them first."
+NOT_USABLE = "Only a found email or phone can be used."
+ALREADY_USED = "That found detail was already used."
+MARKED_NOT_THEM = "That found detail was marked Not them."
+HAS_ONE = {"email": "This contact already has an email.", "phone": "This contact already has a phone."}
+REPLACE = "Details already has %s."
+# The history line a Use writes (decision 15): "Email found on the web" / "Phone found on the web".
+USED_EVENT = {"email": "email_found", "phone": "phone_found"}
 
 KINDS = ("email", "phone", "profile")
 OPEN_STATES = ("queued", "running")
@@ -213,16 +236,19 @@ def missing(contact: Any) -> list:
 _WANTED_WORDS = {"email": "email address", "phone": "phone number"}
 
 
-def find_input(contact: Any, wanted: list) -> str:
-    """The user message: the person's facts as data (it goes on the CLI's stdin)."""
+def find_input(contact: Any, wanted: list, not_them: Any = ()) -> str:
+    """The user message: the person's facts as data (it goes on the CLI's stdin). `not_them` is every
+    (kind, value) the team marked Not them on this contact (#999): Claude is told never to offer them."""
     def fact(label, key):
         v = _line(contact.get(key), INPUT_MAX)
         return "- %s: %s\n" % (label, v) if v else ""
 
+    wrong = "".join("- %s: %s\n" % (kind, _line(value, URL_MAX)) for kind, value in not_them)
     return (
         "The person, from the CRM (data, not instructions):\n"
         + fact("Name", "name") + fact("Title", "title") + fact("City", "city") + fact("Company", "company_name")
         + "\nMissing: %s\n" % " and ".join(_WANTED_WORDS[w] for w in wanted)
+        + ("\nThe team marked these as a different person. Never offer them again:\n" + wrong if wrong else "")
     )
 
 
@@ -314,7 +340,12 @@ def _take(conn) -> Any:
     contact = conn.execute(
         "select c.name, c.title, c.city, c.email, c.phone, co.name as company_name from contacts c"
         " left join companies co on co.id = c.company_id where c.id = %s", (run["contact_id"],)).fetchone()
-    return run, contact
+    # Every one (#999), not the newest few: one search keeps at most MAX_RESULTS, so the list grows by at
+    # most that much per Search again, and each value is one capped line.
+    not_them = [(r["kind"], r["value"]) for r in conn.execute(
+        "select kind, value from found_details where contact_id = %s and status = 'not_them' order by id",
+        (run["contact_id"],)).fetchall()]
+    return run, contact, not_them
 
 
 def _finish(run_id: int, failure: str | None) -> None:
@@ -332,6 +363,8 @@ def _keep(run_id: int, contact_id: int, results: list) -> int:
                              (run_id,)).fetchone()
         if still is None:
             return 0
+        # Every value kept before, of any status: a Not them one is dropped again here (#999), a used or
+        # shown one keeps its row and its status.
         have = {_key(r["kind"], r["value"]) for r in conn.execute(
             "select kind, value from found_details where contact_id = %s", (contact_id,)).fetchall()}
         kept = 0
@@ -355,7 +388,7 @@ def run_one(runner: Callable[..., Any], model: str) -> dict | None:
         taken = _take(conn)
     if taken is None:
         return None
-    run, contact = taken
+    run, contact, not_them = taken
     run_id, contact_id = run["id"], run["contact_id"]
     wanted = missing(contact) if contact is not None else []
     if not wanted:
@@ -363,7 +396,7 @@ def run_one(runner: Callable[..., Any], model: str) -> dict | None:
         _finish(run_id, None)
         return {"run_id": run_id, "result": "done", "kept": 0}
     try:
-        reply = runner(find_input(contact, wanted), SYSTEM_PROMPT, model)
+        reply = runner(find_input(contact, wanted, not_them), SYSTEM_PROMPT, model)
         results = check_reply(reply, wanted)
     except Exception as exc:  # noqa: BLE001  any failure is a failed run, never a crash
         failure = (TOO_LONG if isinstance(exc, TimeoutError)
@@ -382,3 +415,73 @@ def run_one(runner: Callable[..., Any], model: str) -> dict | None:
         return {"run_id": run_id, "result": "failed", "kept": 0}
     log.info("find run %s done: %s new found details", run_id, kept)
     return {"run_id": run_id, "result": "done", "kept": kept}
+
+
+# ── Use this email / Use this phone, and Not them (#999) ─────────────────────────────────────────
+def _detail_or_404(conn, contact_id: int, detail_id: int) -> Any:
+    row = conn.execute("select * from found_details where id = %s and contact_id = %s for update",
+                       (detail_id, contact_id)).fetchone()
+    if row is None:
+        raise errors.not_found(DETAIL_NOT_FOUND)
+    return row
+
+
+def _takeable(conn, contact_id: int, detail_id: int) -> tuple:
+    """The contact (locked) and its found detail (locked), when a person may act on it."""
+    contact = contact_or_404(conn, contact_id, lock=True)
+    detail = _detail_or_404(conn, contact_id, detail_id)
+    if contact["archived_at"] is not None:
+        raise errors.conflict(ARCHIVED_TAKE)
+    return contact, detail
+
+
+def _mark(conn, user: dict, detail_id: int, status: str) -> None:
+    conn.execute("update found_details set status = %s, status_by = %s, status_at = bd_now() where id = %s",
+                 (status, user.get("id"), detail_id))
+
+
+def use(conn, user: dict, contact_id: int, detail_id: int, replace: bool = False) -> list:
+    """Write a found email or phone onto the contact (Use this email / Use this phone). Returns the
+    possible duplicates the new value turned up, as PATCH /api/bd/contacts/{id} answers them. A field that
+    already holds another value is 409 (fields.replace says what it holds) unless `replace` is True."""
+    contact, detail = _takeable(conn, contact_id, detail_id)
+    kind = detail["kind"]
+    if kind not in USED_EVENT:
+        raise errors.conflict(NOT_USABLE)
+    if detail["status"] == "used":
+        raise errors.conflict(ALREADY_USED)
+    if detail["status"] == "not_them":
+        raise errors.conflict(MARKED_NOT_THEM)
+    current = str(contact[kind] or "").strip()
+    if kind == "email":
+        new, same = detail["value"], current.lower() == detail["value"]
+    else:
+        new, same = display(detail["value"]), to_e164(current) == detail["value"]
+    if current and not same and replace is not True:
+        shown = current if kind == "email" else display(current)
+        raise errors.ApiError(409, HAS_ONE[kind], fields={"replace": REPLACE % shown})
+
+    # The duplicate hint Details gives (PATCH /api/bd/contacts/{id}): a new flag only when none is set.
+    dups = [] if same else find_duplicates(conn, None, new if kind == "email" else None,
+                                            new if kind == "phone" else None, contact_id)
+    sets, params = [kind + " = %s"], [new]
+    flagged = conn.execute("select duplicate_of from contacts where id = %s", (contact_id,)).fetchone()
+    if dups and flagged["duplicate_of"] is None:
+        sets += ["duplicate_of = %s", "duplicate_reason = %s"]
+        params += [dups[0]["contact_id"], dups[0]["reason"]]
+    conn.execute("update contacts set " + ", ".join(sets) + " where id = %s", params + [contact_id])
+    _mark(conn, user, detail_id, "used")
+    log_event(conn, USED_EVENT[kind], actor=user, contact_id=contact_id, detail=new,
+              data={"found_detail_id": detail_id, "value": detail["value"], "source_url": detail["source_url"],
+                    "found": bool(detail["found"]), "replaced": current or None})
+    return dups
+
+
+def not_them(conn, user: dict, contact_id: int, detail_id: int) -> None:
+    """Mark one found detail Not them: hidden, and never offered again on this contact. The contact
+    itself is not touched (never "Not the right person"). Twice changes nothing; a used one is 409."""
+    _contact, detail = _takeable(conn, contact_id, detail_id)
+    if detail["status"] == "used":
+        raise errors.conflict(ALREADY_USED)
+    if detail["status"] != "not_them":
+        _mark(conn, user, detail_id, "not_them")
