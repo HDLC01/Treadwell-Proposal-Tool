@@ -2000,7 +2000,11 @@
     Api.post(Api.path("contacts", S.id, "found-details", d.id, "use"), replace ? { replace: true } : {}).then(function (r) {
       S.findPress++;      // a look sent while the server was saving may not have seen it either
       var dup = (r && r.possible_duplicates || [])[0];
+      // On a phone Details is a fold the person opened to press Use: the page drawn again keeps it open.
+      var fold = $("cd-details-fold"), open = !!(fold && fold.open);
       return reload().then(function () {
+        var again = $("cd-details-fold");
+        if (again && open) again.open = true;
         focusOn(d.kind === "email" ? '#cd-details [data-act="mail-detail"]' : "#cd-details .cd-tel", "#cd-find", "#cd-det-h");
         if (dup) BD.toast("Saved. This may be the same person as " + dup.name + " at " + dup.company + ".", { kind: "info", ms: 8000 });
         else BD.toast(d.kind === "email" ? "Email saved to Details." : "Phone saved to Details.", { kind: "ok" });

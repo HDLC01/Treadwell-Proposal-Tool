@@ -15,7 +15,7 @@ import re
 
 import pytest
 
-from _bd_browser import DESKTOP, Page, run_sql, reseed
+from _bd_browser import DESKTOP, PHONE, Page, run_sql, reseed
 from test_bd_e2e_find_email import (AVERY, DEVON, LENA, MARISA, MARISAS, TEAM_PAGE, env, expect,  # noqa: F401
                                     finished_search)
 
@@ -33,8 +33,8 @@ def open_page(env):
     opened = []
     expected = []           # BD answers of 400 and up a test means to get: (status, path)
 
-    def _open(cid, email):
-        p = Page(b, base, DESKTOP, email=email)
+    def _open(cid, email, viewport=DESKTOP):
+        p = Page(b, base, viewport, email=email)
         opened.append(p)
         # Gmail connected, so Draft email is off only for want of an address.
         p.page.route(re.compile(r"/api/bd/gmail(\?.*)?$"),
@@ -72,7 +72,8 @@ def test_use_this_email_fills_details_turns_draft_email_on_and_writes_the_histor
     pg = open_(MARISA, AVERY)
     draft = pg.locator(".cd-head .cd-draft")
     expect(draft).to_be_disabled()
-    expect(pg.locator("#cd-gd-why-contact")).to_have_text("Add an email address for Marisa in Details first.")
+    expect(pg.locator("#cd-gd-why-contact")).to_have_text(
+        "Add an email address for Marisa in Details first, or press Find email.")
 
     pg.locator("#cd-find .cd-find-item").nth(0).get_by_role("button", name="Use this email").click()
 
@@ -190,7 +191,9 @@ def test_a_look_sent_before_a_press_never_undoes_it(open_page, expect, press):
     pg.wait_for_timeout(1000)
     if press == "Not them":
         expect(item).to_have_count(0)
-        expect(pg.locator("#cd-find")).not_to_contain_text("913-555-0142")
+        # The box goes with its last result while a search it did not start runs (#1042): the header's
+        # line says it is searching. The hidden phone is nowhere in Details either way.
+        expect(pg.locator("#cd-details")).not_to_contain_text("913-555-0142")
     else:
         expect(item.locator(".cd-find-used")).to_have_text("Used")
         expect(item.locator("button")).to_have_count(0)
@@ -212,3 +215,43 @@ def test_a_found_email_matching_another_contact_shows_the_duplicate_flag(open_pa
     expect(pg.locator(".cd-dupe")).to_have_count(0)
     pg.get_by_role("button", name="Use this email").click()
     expect(pg.locator(".cd-dupe .cd-notice-text")).to_have_text("Possible duplicate of Dana Whitlow (Same email).")
+
+
+def test_new_results_arriving_keep_the_focus_on_the_same_results_button(open_page, expect):
+    # A keyboard user rests on the second email's Use this email while Search again still runs. When the
+    # next look brings a new result the box is drawn again, and the focus stays on that same button, not
+    # the first Use this email in the box.
+    open_, url = open_page
+    finished_search(url, MARISA, finished="2026-11-03 15:00:00+00", details=MARISAS)
+    [row] = run_sql(url, "insert into find_runs (contact_id, started_by, state, started_at)"
+                         " values (%s, 1, 'running', bd_now()) returning id", (MARISA,))
+    rid = row["id"] if isinstance(row, dict) else row[0]
+    pg = open_(MARISA, AVERY)
+    did = db_value(url, "select id from found_details where contact_id = %s and value = %s",
+                   (MARISA, "mcole@cottonwoodpaving.example.com"))
+    use = pg.locator('#cd-find .cd-find-item[data-detail="%d"] [data-act="find-use"]' % did)
+    use.focus()
+    expect(use).to_be_focused()
+
+    run_sql(url, "insert into found_details (contact_id, run_id, kind, value, source_url, found, reason)"
+                 " values (%s, %s, 'email', 'marisa@cottonwood.example.com', null, false, 'Another guess.')",
+            (MARISA, rid))
+    expect(pg.locator("#cd-find .cd-find-item")).to_have_count(4, timeout=10000)
+    expect(use).to_be_focused()
+
+
+def test_on_a_phone_use_keeps_details_open_and_lands_on_the_new_email(open_page, expect):
+    # On a phone Details is folded until opened. Pressing Use this email inside it must not fold it shut
+    # again: the person sees the email it saved, with the focus on it.
+    open_, url = open_page
+    finished_search(url, MARISA, details=MARISAS)
+    pg = open_(MARISA, AVERY, PHONE)
+    fold = pg.locator("#cd-details-fold")
+    expect(fold).not_to_have_attribute("open", "")
+    pg.locator("#cd-details-fold summary").click()
+    pg.locator("#cd-find .cd-find-item").nth(0).get_by_role("button", name="Use this email").click()
+    mail = pg.locator('#cd-details [data-act="mail-detail"]')
+    expect(mail).to_have_text(FOUND)
+    expect(fold).to_have_attribute("open", "")
+    expect(mail).to_be_visible()
+    expect(mail).to_be_focused()
