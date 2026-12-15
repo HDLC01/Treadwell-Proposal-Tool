@@ -361,6 +361,38 @@ def test_add_to_a_new_company_waits_for_the_company_lock(bd_seeded, bd_db_url, b
     assert answer["r"].status_code == 201, answer["r"].text
 
 
+def test_two_adds_of_one_person_at_once_make_one_contact(bd_seeded, bd_db, bd_db_url, bd_as_user, provide):
+    """Nobody has decided about Mia yet, so there is no row to lock: Add takes a lock per person. While
+    another transaction holds it, both presses wait; once it is let go, one adds her and the other is told
+    she is already added."""
+    import threading
+
+    import _bd_db
+    from bd import db as dbmod, potential_contacts
+
+    provide()
+    callers = [bd_as_user("salesperson"), bd_as_user("admin")]
+    holder = dbmod.direct(_bd_db.app_login_url(bd_db_url), autocommit=False)
+    answers = {}
+    try:
+        holder.execute("select pg_advisory_xact_lock(%s::integer, hashtext(%s::text))",
+                       (potential_contacts.PERSON_LOCK_NS, MIA))
+        threads = [threading.Thread(target=lambda i=i, c=c: answers.setdefault(i, c.post(ADD, json={"email": MIA})))
+                   for i, c in enumerate(callers)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(1.5)
+        assert all(t.is_alive() for t in threads), "both presses wait on the person's lock"
+        holder.rollback()
+        for t in threads:
+            t.join(20)
+    finally:
+        holder.close()
+    assert sorted(a.status_code for a in answers.values()) == [201, 409]
+    assert len(contacts_with(bd_db, MIA)) == 1
+
+
 # ── the lead source ───────────────────────────────────────────────────────────────────────────────
 def test_proposal_is_written_even_when_the_saved_list_does_not_hold_it(bd_seeded, bd_db, bd_as_user, provide):
     provide()
