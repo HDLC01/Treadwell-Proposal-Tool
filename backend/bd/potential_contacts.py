@@ -163,7 +163,9 @@ def listing(since: _dt.date | None = None, state: str = ALL) -> dict:
         by_key = _people(answer["rows"], cut, _own_domains(), _logins(conn))
         phones = {k: {p for p in (to_e164(r.get("phone")) for _s, r in lines) if p} for k, lines in by_key.items()}
         matches = in_bd(conn, by_key, set().union(*phones.values()) if phones else ())
-        accounts = potential_company.Accounts.load(conn, {normalize.email_domain(k) for k in by_key})
+        # nobody to list: BD's accounts are not read
+        accounts = (potential_company.Accounts.load(conn, {normalize.email_domain(k) for k in by_key})
+                    if by_key else None)
     known_emails = {m["email_lower"] for m in matches if m["email_lower"]}
     known_phones = {m["phone_e164"] for m in matches if m["phone_e164"]}
     items = []

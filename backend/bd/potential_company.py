@@ -10,13 +10,17 @@ THE COMPANY, the first that applies (the spec's "Company on the card"):
     come with their own tickets and go in front of the rest, in `card_company`;
   * "bd": the BD account whose people use the same email domain, following merges to the account a
     merged-away one was merged into. Every person counts, any category, archived or not (a match is a
-    match, spec decision 2). Two accounts on one domain: the one with more people there, then the older;
+    match, spec decision 2). Two accounts on one domain: the one with more people there, then the older.
+    Also "bd": the name made from the domain (below) when it is a BD account's name (ALREADY IN BD):
+    the card then shows the account as BD spells it, so Add to BD (#1027), which finds the company by
+    that name the way Add contact does, joins that account and never makes a second one (story 32);
   * "email": a name made from the email's domain, best effort ("Acme Builders" from acmebuilders.com,
-    "Switchgrass" from switchgrass.example.com);
+    "Switchgrass" from switchgrass.example.com), that BD has no account for;
   * "none": blank, for the person to type.
-FREE MAIL NEVER GUESSES (spec decision 7): a free mail domain (normalize.FREE_MAIL_DOMAINS, which holds
-every one the spec lists) gives neither a BD account nor a name. A project's name is never the company,
-not even a Direct job's (decided 4): nothing here reads one.
+FREE MAIL NEVER GUESSES (spec decision 7): a free mail domain gives neither a BD account nor a name
+(`free_mail`: normalize.FREE_MAIL_DOMAINS, which holds every one the spec lists and the KS/MO internet
+providers, any address under one of them, and the big free providers in other countries, gmail.co.uk).
+A project's name is never the company, not even a Direct job's (decided 4): nothing here reads one.
 
 ALREADY IN BD: the company, cleaned the way Likely duplicate accounts cleans names (normalize.account_key:
 "Cedarcrest Concrete" is "Cedar Crest Concrete", "Tallgrass Const" is "Tallgrass Construction, LLC"), is
@@ -26,7 +30,8 @@ the name of
   3. a name a merge that still stands renamed its survivor away from (the merge's event, as Add contact
      follows it in contacts_service).
 `account` is that BD account, {"id", "name"}; the note names it as BD has it now, so whoever adds the
-person sees the account they will join. (An Archived account's "is archived in BD" is #1029's: `note` is
+person sees the account they will join. #1026's typed company and #1030's Company box are to be looked
+up the same way (`Accounts.named`). (An Archived account's "is archived in BD" is #1029's: `note` is
 where it goes.)
 
 Reads only. Nothing here logs: a company name can name a person.
@@ -41,8 +46,6 @@ from . import contacts_service, normalize
 TYPED, INTAKE, BD, EMAIL, NONE = "typed", "intake", "bd", "email", "none"
 SOURCES = (TYPED, INTAKE, BD, EMAIL, NONE)
 
-_MAX_HOPS = 100
-
 # ── a name from an email domain ────────────────────────────────────────────────────────────────────
 # RFC 2606's test domains: the name is the label in front of them (the fixtures' "switchgrass.example.com").
 _RESERVED_SUFFIXES = (("example", "com"), ("example", "net"), ("example", "org"))
@@ -50,8 +53,10 @@ _RESERVED_SUFFIXES = (("example", "com"), ("example", "net"), ("example", "org")
 _SECOND_LEVEL = frozenset({"co", "com", "org", "net", "gov", "edu", "ac", "ltd", "plc"})
 
 # Words split off the end of a run-together domain name ("acmebuilders" is "acme builders"), longest
-# first. A best effort for the trades and the owners Treadwell bids to; a word only splits off when at
-# least two letters are left in front of it.
+# first. A best effort for the trades and the owners Treadwell bids to. A word only splits off when what
+# is left in front is a word of three letters or more, or initials ("kc", "a1"), so "redesign" and
+# "mainc" stay whole. Words that end too many real words ("city": velocity, electricity; "school":
+# preschool; "dental": occidental) are left out.
 _TAIL_WORDS = sorted({
     "builders", "builder", "building", "buildings", "construction", "constructors", "contracting",
     "contractors", "contractor", "group", "homes", "home", "development", "developers", "properties",
@@ -59,14 +64,17 @@ _TAIL_WORDS = sorted({
     "systems", "engineering", "engineers", "architects", "architecture", "design", "electric", "electrical",
     "mechanical", "plumbing", "roofing", "concrete", "flooring", "floors", "floor", "coatings", "coating",
     "paving", "painting", "logistics", "storage", "brewing", "brewery", "foods", "farms", "holdings",
-    "investments", "capital", "ventures", "companies", "company", "schools", "school", "district",
-    "church", "hospital", "health", "medical", "dental", "clinic", "university", "college", "county",
-    "city", "restaurants", "restaurant", "hotels", "hotel", "apartments", "living",
+    "investments", "capital", "ventures", "companies", "company", "schools", "district",
+    "church", "hospital", "health", "medical", "clinic", "university", "college", "county",
+    "restaurants", "restaurant", "hotels", "hotel", "apartments", "living",
     "llc", "pllc", "inc", "corp", "ltd",
 }, key=len, reverse=True)
 _SAID_AS = {"llc": "LLC", "pllc": "PLLC", "inc": "Inc", "corp": "Corp", "ltd": "Ltd"}
 _RUN = re.compile(r"[a-z0-9]+")
 _VOWEL = re.compile(r"[aeiouy]")
+# The big free providers by the name they register in every country: gmail.co.uk, outlook.de, live.ca.
+_FREE_MAIL_NAMES = frozenset({"gmail", "googlemail", "yahoo", "ymail", "hotmail", "outlook", "live", "msn", "aol",
+                              "icloud", "protonmail", "gmx", "yandex"})
 
 
 def _registered_label(domain: str) -> Optional[str]:
@@ -80,16 +88,31 @@ def _registered_label(domain: str) -> Optional[str]:
         if len(labels) >= 3 and (len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL
                                  or labels[-1] in ("gov", "us") and len(labels[-2]) == 2):
             labels = labels[:-2]
+            if len(labels) >= 2 and labels[-1] == "k12":          # olathe.k12.ks.us: the district
+                labels = labels[:-1]
         else:
             labels = labels[:-1]
     return labels[-1] if labels else None
+
+
+def free_mail(domain: Any) -> bool:
+    """True for a free mail domain, which never gives a company: one on normalize.FREE_MAIL_DOMAINS, an
+    address under one of them (mo.rr.com under rr.com), or a big free provider in another country."""
+    labels = [part for part in str(domain or "").strip().lower().split(".") if part]
+    if any(".".join(labels[i:]) in normalize.FREE_MAIL_DOMAINS for i in range(max(len(labels) - 1, 0))):
+        return True
+    return _registered_label(".".join(labels)) in _FREE_MAIL_NAMES if labels else False
+
+
+def _splits_off(front: str) -> bool:
+    return len(front) >= 3 or len(front) == 2 and (not front.isalpha() or not _VOWEL.search(front))
 
 
 def _split(run: str) -> list:
     tail: list = []
     while True:
         for word in _TAIL_WORDS:
-            if run.endswith(word) and len(run) - len(word) >= 2:
+            if run.endswith(word) and _splits_off(run[:-len(word)]):
                 tail.insert(0, word)
                 run = run[:-len(word)]
                 break
@@ -108,7 +131,7 @@ def _said(word: str) -> str:
 def name_from_domain(domain: Any) -> Optional[str]:
     """A company name made from an email domain, or None (a free mail domain, or too little to go on)."""
     domain = str(domain or "").strip().lower()
-    if not domain or domain in normalize.FREE_MAIL_DOMAINS:
+    if not domain or free_mail(domain):
         return None
     label = _registered_label(domain)
     runs = _RUN.findall(label or "")
@@ -123,6 +146,8 @@ class Accounts:
     of their people. Load once per list, with the BD connection the list holds."""
 
     def __init__(self, companies: Iterable, renamed: Iterable, on_domains: Iterable):
+        """companies: rows {id, name, normalized_name, merged_into}; renamed: contacts_service.merge_renames;
+        on_domains: rows {domain, company_id, n}, how many people of each account use each domain."""
         self._by_id = {r["id"]: r for r in companies}
         self._live: dict = {}
         self._merged: dict = {}
@@ -131,8 +156,7 @@ class Accounts:
             if key:
                 (self._live if r["merged_into"] is None else self._merged).setdefault(key, []).append(r)
         # [(the name's key, survivor id)], newest merge first
-        self._renamed = [(normalize.account_key(r["name_before"]), int(r["into_id"])) for r in renamed
-                         if str(r["into_id"] or "").isdigit()]
+        self._renamed = [(normalize.account_key(before), into) for before, into in renamed]
         self._domains: dict = {}
         for r in on_domains:
             survivor = self._survivor(r["company_id"])
@@ -143,22 +167,20 @@ class Accounts:
     @classmethod
     def load(cls, conn, domains: Iterable[str]) -> "Accounts":
         """`domains`: the email domains the list's people use (a free mail one is never looked up)."""
-        wanted = sorted({d for d in domains if d and d not in normalize.FREE_MAIL_DOMAINS})
+        wanted = sorted({d for d in domains if d and not free_mail(d)})
         companies = conn.execute("select id, name, normalized_name, merged_into from companies").fetchall()
-        renamed = conn.execute(
-            "select e.data->>'name_before' as name_before, e.data->>'into' as into_id from events e"
-            " where e.kind = %s and e.data->>'name_before' is distinct from e.data->>'name_after'"
-            " and not exists (select 1 from events x where x.kind = %s and (x.data->>'merge_id')::bigint = e.id)"
-            " order by e.id desc", (contacts_service.MERGED_EVENT, contacts_service.UNDONE_EVENT)).fetchall()
+        # the domain as normalize.email_domain reads it: email_lower trims spaces only, so a stored tab or
+        # line break after the address is left out here too
+        domain = "substring(email_lower from '@([^@[:space:]]+)[[:space:]]*$')"
         on_domains = conn.execute(
-            "select substring(email_lower from '@([^@]+)$') as domain, company_id, count(*)::integer as n"
-            " from contacts where substring(email_lower from '@([^@]+)$') = any(%s) group by 1, 2",
+            "select " + domain + " as domain, company_id, count(*)::integer as n"
+            " from contacts where " + domain + " = any(%s) group by 1, 2",
             (wanted,)).fetchall() if wanted else []
-        return cls(companies, renamed, on_domains)
+        return cls(companies, contacts_service.merge_renames(conn), on_domains)
 
     def _survivor(self, company_id: Any) -> Optional[dict]:
         row, hops = self._by_id.get(company_id), 0
-        while row is not None and row["merged_into"] is not None and hops < _MAX_HOPS:
+        while row is not None and row["merged_into"] is not None and hops < contacts_service.MAX_MERGE_HOPS:
             row, hops = self._by_id.get(row["merged_into"]), hops + 1
         return None if row is None or row["merged_into"] is not None else row
 
@@ -200,15 +222,18 @@ def card_company(email: str, accounts: Accounts) -> tuple:
     """(company, source, account) for the person at `email` (a person_key): see the module's docstring.
     #1026's typed company and #1030's Company box go first, here, and are looked up with accounts.named."""
     domain = normalize.email_domain(email)
-    if not domain or domain in normalize.FREE_MAIL_DOMAINS:
+    if not domain or free_mail(domain):
         return None, NONE, None
     account = accounts.on_domain(domain)
     if account is not None:
         return account["name"], BD, account
     guess = name_from_domain(domain)
-    if guess:
-        return guess, EMAIL, accounts.named(guess)
-    return None, NONE, None
+    if not guess:
+        return None, NONE, None
+    account = accounts.named(guess)
+    if account is not None:        # the account as BD spells it: Add by this name joins it (story 32)
+        return account["name"], BD, account
+    return guess, EMAIL, None
 
 
 def note(account: Optional[dict]) -> Optional[str]:

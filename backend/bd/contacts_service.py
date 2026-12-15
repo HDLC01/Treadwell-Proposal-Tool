@@ -198,7 +198,7 @@ def find_duplicates(conn, company=None, email=None, phone=None, except_id=None) 
 # merge stands, so Add contact and the import do not make a new duplicate of it (verifier, #811).
 # An account that really has the name always wins over that trail.
 _COMPANY_COLUMNS = "id, name, city, industry, normalized_name, merged_into"
-_MAX_HOPS = 100
+MAX_MERGE_HOPS = 100          # how far a chain of merges is followed (bd/potential_company.py too)
 MERGED_EVENT = "company_merged"
 UNDONE_EVENT = "company_merge_undone"
 
@@ -210,23 +210,31 @@ def _company_row(conn, company_id, lock=True):
 
 def _survivor(conn, row, lock=True):
     hops = 0
-    while row is not None and row["merged_into"] is not None and hops < _MAX_HOPS:
+    while row is not None and row["merged_into"] is not None and hops < MAX_MERGE_HOPS:
         row = _company_row(conn, row["merged_into"], lock)
         hops += 1
     return row
 
 
-def _renamed_into(conn, normalized_name: str):
-    """The survivor's id of the newest merge, not undone, that renamed its survivor away from this
-    normalized name; None when there is none."""
+def merge_renames(conn) -> list:
+    """Every merge that still stands (not undone) and renamed its survivor, newest first:
+    [(name_before, survivor id)]. The one reading of the rename trail: Add contact follows it here
+    and Potential BD Contacts' "already in BD" note follows it in bd/potential_company.py, so the two
+    never disagree on where an old name leads."""
     rows = conn.execute(
         "select e.data->>'into' as into_id, e.data->>'name_before' as name_before from events e"
         " where e.kind = %s and e.data->>'name_before' is distinct from e.data->>'name_after'"
         " and not exists (select 1 from events x where x.kind = %s and (x.data->>'merge_id')::bigint = e.id)"
         " order by e.id desc", (MERGED_EVENT, UNDONE_EVENT)).fetchall()
-    for r in rows:
-        if normalize_company(r["name_before"]) == normalized_name and str(r["into_id"] or "").isdigit():
-            return int(r["into_id"])
+    return [(r["name_before"], int(r["into_id"])) for r in rows if str(r["into_id"] or "").isdigit()]
+
+
+def _renamed_into(conn, normalized_name: str):
+    """The survivor's id of the newest merge, not undone, that renamed its survivor away from this
+    normalized name; None when there is none."""
+    for name_before, into in merge_renames(conn):
+        if normalize_company(name_before) == normalized_name:
+            return into
     return None
 
 

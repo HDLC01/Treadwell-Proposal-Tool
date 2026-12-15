@@ -690,11 +690,15 @@ string.
   and `intake` (the project's Company box, #1030) come with their own tickets. `bd`: the BD account
   whose people use the person's email domain (any category, archived or not, a merged-away account
   leading to the one it was merged into; two accounts on one domain, the one with more people there,
-  then the older). `email`: a name made from the email domain, best effort ("Acme Builders" from
-  acmebuilders.com). `none`: `null`, for the person to type. A free mail domain (gmail.com, yahoo.com,
-  outlook.com, hotmail.com, live.com, icloud.com, aol.com, msn.com, comcast.net, att.net, sbcglobal.net
-  and the other big providers) never guesses, and a project's name is never the company, not even a
-  Direct job's.
+  then the older); also `bd` when the name made from the email domain is a BD account's name (as
+  `company_note` reads it), and then `company` is that account's name as BD spells it ("Switch Grass
+  Co.", not "Switchgrass"), so adding the person by that name joins the account and never makes a second
+  one. `email`: a name made from the email domain, best effort ("Acme Builders" from acmebuilders.com),
+  that is no BD account's. `none`: `null`, for the person to type. A free mail domain (gmail.com,
+  yahoo.com, outlook.com, hotmail.com, live.com, icloud.com, aol.com, msn.com, comcast.net, att.net,
+  sbcglobal.net, the other big providers and the Kansas and Missouri internet providers, any address
+  under one of them such as mo.rr.com, and the big providers abroad such as gmail.co.uk) never guesses,
+  and a project's name is never the company, not even a Direct job's.
 - `company_note`: `"<Account> is already in BD"` when the company, cleaned the way Likely duplicate
   accounts cleans names, is a BD account's name, a merged-away account's (naming the account it was
   merged into) or a name a merge renamed away from; else `null`. It names the account as BD has it now.
