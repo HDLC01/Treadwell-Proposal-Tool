@@ -21,8 +21,18 @@
  * everyone now sees it (a typed company first), and `in_bd` when a typed phone is a BD contact's (the
  * card leaves, and a toast says why). While one save is out no other card opens and its own form stays
  * as it is, so the answer always lands on the card it belongs to; a refusal for a card the search or the
- * tab has hidden comes as a toast. Add to BD and Not a BD contact come with their own tickets (#1027,
- * #1028). Routes are under /api/bd/ (docs/bd/api-contract.md).
+ * tab has hidden comes as a toast.
+ *
+ * ADD TO BD (#1027): a To review card's Add to BD sends POST /api/bd/review/candidates/add, the email in
+ * the body. A salesperson owns what they add, so their card has no owner picker; an admin's and an
+ * assistant's card has one ("Owner"), the active salespeople from GET /api/bd/users, starting on the admin
+ * themselves (listed first as "Me") or, for an assistant, on the first salesperson (lowest id, as the
+ * server and Add contact start). The answer is the person's card, now Added: it moves to the Added tab at
+ * once, the counts follow, and the Added card says "Added by <name>" with the date and links to the new
+ * contact's page. A blank name or company opens the card's form with the server's words under the box to
+ * fill; "Already added to BD." and "not on the review list" reload the list, so the page shows what is
+ * true now. One Add or Save at a time. Not a BD contact comes with its own ticket (#1028). Routes are under
+ * /api/bd/ (docs/bd/api-contract.md).
  */
 (function () {
   "use strict";
@@ -42,6 +52,8 @@
   };
 
   var EDIT_ROUTE = "/api/bd/review/candidates/edit";
+  var ADD_ROUTE = "/api/bd/review/candidates/add";
+  var ADMIN_ROLES = ["admin", "super_admin"];
   // The form's boxes, in order, with the server's limits (bd/routers/potential_contacts.py LIMITS).
   var FIELDS = [
     { key: "name", label: "Name", max: 200, type: "text", auto: "off" },
@@ -67,11 +79,36 @@
   var draft = null;
   // The card whose Save is out (its email), or null: one save at a time.
   var saving = null;
+  // The card whose Add to BD is out (its email), or null: one add at a time, and none while a save is out.
+  var adding = null;
+  // Who is signed in (/api/bd/me's user), the active BD logins (GET /api/bd/users, for the owner picker)
+  // and each card's picked owner by email (a redraw keeps the pick).
+  var me = null;
+  var users = [];
+  var owners = {};
 
   function $(id) { return document.getElementById(id); }
   function trim(s) { return String(s == null ? "" : s).replace(/\s+/g, " ").trim(); }
   function find(email) { return items.filter(function (p) { return p.email === email; })[0] || null; }
   function mayEdit(p) { return can.review_potential === true && p.state === "to_review"; }
+  function busy() { return !!(saving || adding); }
+  function isAdmin() { return !!me && ADMIN_ROLES.indexOf(me.role) !== -1; }
+  /** An admin and an assistant pick the owner of the person they add; a salesperson owns them. */
+  function picksOwner() { return can.review_potential === true && !!me && (isAdmin() || me.role === "assistant"); }
+  function byName(a, b) { return String(a.name || "").localeCompare(String(b.name || "")); }
+  /** The owner picker's choices: an admin first ("Me"), then the active salespeople by name. */
+  function ownerChoices() {
+    var sellers = BD.withRole(users, ["salesperson"]).slice().sort(byName);
+    if (isAdmin()) return [{ id: me.id, name: "Me (" + (me.name || "you") + ")" }].concat(sellers.filter(function (u) { return u.id !== me.id; }));
+    return sellers;
+  }
+  /** Where the picker starts: the admin themselves, else the first salesperson by id (the server's rule). */
+  function defaultOwner() {
+    if (isAdmin()) return me.id;
+    var ids = BD.withRole(users, ["salesperson"]).map(function (u) { return u.id; }).sort(function (a, b) { return a - b; });
+    return ids.length ? ids[0] : null;
+  }
+  function ownerOf(p) { return owners[p.email] != null ? owners[p.email] : defaultOwner(); }
   /** What a box holds, as the server will keep it: a name or company's runs of spaces made one. */
   function clean(key, v) { return key === "phone" ? String(v == null ? "" : v).trim() : trim(v); }
 
@@ -138,6 +175,42 @@
       (busy ? ' aria-busy="true"' : "") + ">Save</button></div></form>";
   }
 
+  /** A To review card's foot for a person with review_potential: the owner picker (admin, assistant), Edit
+   *  and Add to BD. While an Add or a Save is out every button is off and the card being added is busy. */
+  function reviewFootHtml(p, i, name) {
+    var who = esc(name || p.email);
+    var off = busy() ? " disabled" : "";
+    var mine = adding === p.email;
+    var picker = "";
+    if (picksOwner()) {
+      var id = "rv-o-" + i, pick = ownerOf(p);
+      var opts = ownerChoices().map(function (u) {
+        return '<option value="' + esc(u.id) + '"' + (u.id === pick ? " selected" : "") + ">" + esc(u.name) + "</option>";
+      }).join("");
+      picker = '<div class="rv-owner"><label for="' + id + '">Owner</label>' +
+        '<select class="select rv-owner-select" id="' + id + '" data-act="owner"' + off + ">" +
+        (opts || '<option value="">No salesperson</option>') + "</select></div>";
+    }
+    return '<div class="rv-card-foot">' + picker + '<div class="rv-actions">' +
+      '<button type="button" class="btn btn-tertiary btn-sm rv-edit-btn" data-act="edit"' + off +
+      ' aria-label="Edit ' + who + "'s name, company or phone\">" + BD.icon("pencil", 16) + "<span>Edit</span></button>" +
+      '<button type="button" class="btn btn-primary btn-sm rv-add-btn' + (mine ? " is-busy" : "") + '" data-act="add"' + off +
+      (mine ? ' aria-busy="true"' : "") + ' aria-label="Add ' + who + ' to BD">' + BD.icon("user-plus", 16) +
+      "<span>Add to BD</span></button></div></div>";
+  }
+
+  /** An Added card's foot: who added them and when, and a link to the BD contact Add made. */
+  function addedFootHtml(p) {
+    var by = p.added_by && trim(p.added_by.name);
+    var when = p.decided_at ? BD.fmtBizDate(p.decided_at) : "";
+    var words = (by ? "Added by " + by : "Added to BD") + (when ? " · " + when : "");
+    var href = p.contact && p.contact.id != null ? BD.pageHref("/bd/contact.html?id=", p.contact.id) : "";
+    return '<div class="rv-card-foot rv-added-foot"><p class="rv-added">' + BD.icon("check-circle", 16) +
+      "<span>" + esc(words) + "</span></p>" +
+      (href ? '<a class="btn btn-secondary btn-sm rv-open" href="' + esc(href) + '">' + "Open contact" +
+        '<span class="sr-only"> ' + esc(trim(p.contact.name) || trim(p.name) || p.email) + "</span></a>" : "") + "</div>";
+  }
+
   /** One person: who, how to reach them, and their proposals newest first. A person with
    *  review_potential gets Edit on a To review card, which turns the card's details into a form. */
   function cardHtml(p, i) {
@@ -146,11 +219,7 @@
     var props = p.proposals || [];
     var open = editing === p.email && mayEdit(p);
     var phone = trim(p.phone) ? '<span class="rv-phone"><span class="rv-sep" aria-hidden="true"> · </span>' + esc(BD.fmtPhone(p.phone)) + "</span>" : "";
-    var foot = mayEdit(p) && !open
-      ? '<div class="rv-card-foot"><button type="button" class="btn btn-tertiary btn-sm rv-edit-btn" data-act="edit"' +
-        (saving ? " disabled" : "") + ' aria-label="Edit ' +
-        esc(name || p.email) + "'s name, company or phone\">" + BD.icon("pencil", 16) + "<span>Edit</span></button></div>"
-      : "";
+    var foot = mayEdit(p) && !open ? reviewFootHtml(p, i, name) : (p.state === "added" ? addedFootHtml(p) : "");
     return '<article class="card rv-card' + (open ? " is-editing" : "") + '" data-email="' + esc(p.email) + '" aria-labelledby="rv-n-' + i + '">' +
       '<div class="rv-card-head">' + BD.avatarHTML({ name: name || p.email }) +
       '<div class="rv-who"><h2 class="rv-name" id="rv-n-' + i + '">' + esc(name || "No name yet") + "</h2>" +
@@ -207,7 +276,7 @@
 
   function openEdit(email) {
     var p = find(email);
-    if (!p || !mayEdit(p)) return;           // while a save is out every Edit is off
+    if (!p || !mayEdit(p) || busy()) return;  // while a save or an add is out every Edit is off
     editing = email;
     draft = {};
     FIELDS.forEach(function (f) { draft[f.key] = clean(f.key, p[f.key]); });
@@ -255,7 +324,7 @@
     if (!changed) { closeEdit(email); return; }
     saving = email;                           // a redraw keeps this form busy and every Edit off
     var off = function (b) { b.disabled = true; };
-    Array.prototype.forEach.call(document.querySelectorAll("#rv-body button[data-act=edit]"), off);
+    Array.prototype.forEach.call(document.querySelectorAll("#rv-body [data-act=edit], #rv-body [data-act=add], #rv-body [data-act=owner]"), off);
     Array.prototype.forEach.call(form.querySelectorAll("button"), off);
     BD.setBusy(form.querySelector("button[data-act=save]"), true);
     Api.post(EDIT_ROUTE, body).then(function (res) {
@@ -273,6 +342,53 @@
       var f = editing === email && live && live.querySelector("form.rv-edit");
       if (f) showErrors(f, e);
       else BD.toast(BD.errText(e), { kind: "error" });   // the card is out of sight: still say why
+    });
+  }
+
+  // ── Add to BD (#1027) ────────────────────────────────────────────────────────────────────────
+  /** After a card leaves To review, focus goes to the next card's Add to BD (or the heading). */
+  function focusAfterAdd(at) {
+    var adds = document.querySelectorAll("#rv-body button[data-act=add]");
+    var next = adds[Math.min(at, adds.length - 1)];
+    if (next) next.focus(); else $("rv-title").focus();
+  }
+
+  function addToBd(email) {
+    var p = find(email);
+    if (!p || !mayEdit(p) || busy()) return;
+    var body = { email: email };
+    if (picksOwner() && ownerOf(p) != null) body.owner_id = Number(ownerOf(p));
+    var shownAt = filtered().filter(function (x) { return x.state === view; }).indexOf(p);
+    adding = email;
+    render();                                 // this card busy, every other button off
+    Api.post(ADD_ROUTE, body).then(function (res) {
+      adding = null;
+      var at = items.indexOf(find(email));
+      if (at !== -1 && res.item) items[at] = res.item;
+      delete owners[email];
+      render();
+      focusAfterAdd(Math.max(shownAt, 0));
+      var name = trim(res.item && res.item.name) || email;
+      var dups = (res.possible_duplicates || []).length;
+      BD.toast(dups ? "Added " + name + " to BD. They may be a duplicate: check their contact page."
+        : "Added " + name + " to BD.", { kind: "ok" });
+    }, function (e) {
+      adding = null;
+      var fields = (e && e.fields) || {};
+      if (e && (e.status === 409 || e.status === 404)) {
+        BD.toast(BD.errText(e), { kind: "error" });
+        load();                               // show what is true now
+        return;
+      }
+      if (fields.name || fields.company) {
+        render();
+        openEdit(email);                      // the box to fill, with the server's words under it
+        var card = cardEl(email);
+        var form = card && card.querySelector("form.rv-edit");
+        if (form) { showErrors(form, e); return; }
+      }
+      render();
+      BD.toast(BD.errText(e), { kind: "error" });
     });
   }
 
@@ -317,6 +433,13 @@
     var ok = res && res.status >= 200 && res.status < 300 && res.body && res.body.ok;
     if (!ok) { BD.note($("rv-body"), auth.bdFailure(res && res.status, res && res.body).message, "rv-note"); return null; }
     can = res.body.can || {};
+    me = res.body.user || null;
+    // The owner picker's people, before the first draw (an admin's and an assistant's page only). If they
+    // do not load, the picker is empty and Add sends no owner: the server's start (the admin, or the
+    // first salesperson) still applies.
+    var people = picksOwner()
+      ? Api.get("/api/bd/users").then(function (r) { users = r.items || []; }, function () { users = []; })
+      : null;
     $("rv-q-ico").innerHTML = BD.icon("search", 18);
     $("rv-views").addEventListener("click", function (e) {
       var b = e.target.closest && e.target.closest("button[data-view]");
@@ -342,6 +465,12 @@
       var email = card && card.getAttribute("data-email");
       if (e.target.closest("button[data-act=edit]")) openEdit(email);
       else if (e.target.closest("button[data-act=cancel]")) closeEdit(email);
+      else if (e.target.closest("button[data-act=add]")) addToBd(email);
+    });
+    $("rv-body").addEventListener("change", function (e) {
+      var pick = e.target.closest && e.target.closest("select[data-act=owner]");
+      var card = pick && pick.closest(".rv-card");
+      if (card && pick.value) owners[card.getAttribute("data-email")] = Number(pick.value);
     });
     $("rv-body").addEventListener("submit", function (e) {
       var form = e.target.closest && e.target.closest("form.rv-edit");
@@ -364,6 +493,6 @@
       if (form) { e.preventDefault(); closeEdit(form.getAttribute("data-email")); }
     });
     setView(VIEWS[BD.qs("show")] ? BD.qs("show") : "to_review");
-    return load();
+    return people ? people.then(function () { return load(); }) : load();
   });
 })();

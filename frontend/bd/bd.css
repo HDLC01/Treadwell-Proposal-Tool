@@ -1995,6 +1995,21 @@
 .bd-app .rv-edit-err { margin-top: 10px; }
 .bd-app .rv-edit-err[hidden] { display: none; }
 .bd-app .rv-edit-bar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+/* #1027: Add to BD with an admin's or an assistant's owner picker, and an Added card's foot
+   (bd-review.js reviewFootHtml, addedFootHtml) */
+.bd-app .rv-card-foot { align-items: center; }
+.bd-app .rv-owner { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; }
+.bd-app .rv-owner > label { font-size: 14px; font-weight: 600; color: var(--bd-ink); }
+.bd-app .rv-owner-select { width: auto; min-width: 180px; max-width: 280px; min-height: 36px; font-size: 14px; }
+.bd-app .rv-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
+.bd-app .rv-add-btn { gap: 6px; }
+.bd-app .rv-added-foot { justify-content: space-between; }
+.bd-app .rv-added { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600;
+  line-height: 1.45; color: var(--bd-ok); }
+.bd-app .rv-added .tw-ico { flex: none; }
+@media (max-width: 767px) {
+  .bd-app .rv-owner-select { min-height: var(--bd-hit); }
+}
 @media (max-width: 767px) {
   /* the three tabs share the row, none scrolled out of sight */
   .bd-app .rv-views.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
@@ -2011,6 +2026,11 @@
   .bd-app .rv-edit { margin-left: 0; }
   .bd-app .rv-edit-fields { grid-template-columns: minmax(0, 1fr); }
   .bd-app .rv-edit-bar > .btn { flex: 1 1 0; }
+  .bd-app .rv-owner { flex: 1 1 100%; margin-right: 0; }
+  .bd-app .rv-owner-select { flex: 1 1 auto; min-width: 0; max-width: none; }
+  .bd-app .rv-actions { flex: 1 1 100%; margin-left: 0; }
+  .bd-app .rv-actions > .btn { flex: 1 1 0; }
+  .bd-app .rv-added-foot > .btn { flex: 1 1 100%; }
 }
 
 /* ── Analytics ──────────────────────────────────────────────────────────────────────────── */

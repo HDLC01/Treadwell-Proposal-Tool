@@ -60,7 +60,8 @@ _CREATED_EVENT = {
     "manual": ("created", "Added by hand"),
     "workbook": ("created", "Added by hand"),
     "import": ("created", "Imported from a file"),
-    "proposal_tool": ("added_from_quote", "Added from a quote"),
+    # Potential BD Contacts' Add to BD (#1027) names the proposal: "Added from a proposal: <project>".
+    "proposal_tool": ("added_from_quote", "Added from a proposal"),
 }
 
 
@@ -376,10 +377,15 @@ def validate_new(body: dict) -> dict:
     return fields
 
 
-def create_contact(conn, actor, body: dict, source: str = "manual"):
+def create_contact(conn, actor, body: dict, source: str = "manual", detail: str | None = None,
+                   account_industry: bool = True):
     """Insert a contact the way POST /api/bd/contacts does (validation, the duplicate hint, the
     company found or created, settings defaults, the "created" event). Returns
-    (Contact, possible_duplicates). `source` is set by the caller, never by the request."""
+    (Contact, possible_duplicates). `source` is set by the caller, never by the request.
+
+    `detail` replaces the history line's words for `source` (Add to BD, #1027: "Added from a
+    proposal: <project>"). `account_industry=False` leaves the industry blank unless the body sends
+    one, instead of copying the account's (Add to BD: spec #1022 decision 15)."""
     fields = validate_new(body)
     if fields:
         raise errors.bad_request(FIX, fields)
@@ -419,15 +425,16 @@ def create_contact(conn, actor, body: dict, source: str = "manual"):
         " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
         " %s, %s, %s) returning id",
         (co["id"], body["name"].strip(), body.get("title") or None, email, body.get("phone") or None,
-         body.get("city") or co.get("city") or None, body.get("industry") or co.get("industry") or None,
+         body.get("city") or co.get("city") or None,
+         body.get("industry") or (co.get("industry") if account_industry else None) or None,
          body.get("lead_source") or "Other/Misc", body.get("stage") or None, cat,
          body.get("account_type") or None, owner_id, co_owner_id, freq, body.get("confirmed") is True,
          as_int(body.get("importance")) or 1, body.get("next_step") or None,
          body.get("next_step_date") or None, body.get("promised_date") or None,
          body.get("last_quote_date") or None, dup_id, dup_reason, source,
          tags(body.get("tags")), body.get("notes") or "")).fetchone()
-    kind, detail = _CREATED_EVENT[source]
-    log_event(conn, kind, actor=actor, contact_id=row["id"], detail=detail,
+    kind, words = _CREATED_EVENT[source]
+    log_event(conn, kind, actor=actor, contact_id=row["id"], detail=detail or words,
               data={"source": source, "company_id": co["id"]})
     return serialize.fetch_contact(conn, row["id"]), dups
 

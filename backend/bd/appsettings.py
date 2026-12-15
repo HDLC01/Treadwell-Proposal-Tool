@@ -39,7 +39,8 @@ _BASE: dict[str, Any] = {
     "maintenance_touch_days": 120,
     "weekly": {"new_count": 5, "followup_count": 5, "run_day": "friday", "run_hour": 16, "enabled": True},
     "weekly_meeting_goal": 5,
-    "lead_sources": ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc"],
+    # "Proposal": what Potential BD Contacts' Add to BD writes (#1027, spec #1022 decision 10).
+    "lead_sources": ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc", "Proposal"],
     "industries": ["Manufacturing", "Other", "Food Processing", "GC", "Life Science", "Restaurant",
                    "Education", "Warehouse", "Retail", "Healthcare"],
     "stages": ["Meeting Set", "Met", "Proposal", "Won"],

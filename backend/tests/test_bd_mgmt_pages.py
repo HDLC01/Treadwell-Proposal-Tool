@@ -97,6 +97,10 @@ RESPONSES = {
          "proposals": [{"project_id": "p-1", "project_name": "Warehouse <i>2</i>", "scope_name": None,
                         "pipeline": "gc", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won"}]}],
         "total": 1, "freshness": "live", "since": "2026-08-06"}),
+    # Potential BD Contacts' owner picker (#1027: an admin's and an assistant's page)
+    "GET /api/bd/users": ok({"items": [{"id": 1, "name": "Avery Quill", "role": "salesperson"},
+                                       {"id": 2, "name": "Blair <b>Fenn</b>", "role": "salesperson"},
+                                       {"id": 4, "name": "Devon Hale", "role": "manager"}], "total": 3}),
     "GET /api/bd/analytics": NOT_BUILT_7,
     "GET /api/bd/contacts": ok({"items": [{"id": 21, "name": "Dana Whitlow", "owner": {"id": 1, "name": "Avery <b>Quill</b>"}}],
                                 "total": 1}),
@@ -363,8 +367,15 @@ def test_people_has_a_pace_counts_from_date_for_each_salesperson_only(tmp_path):
 @pytest.mark.parametrize("role", list(PEOPLE))
 def test_review_asks_every_role_once_with_no_query_string_and_shows_the_cards(tmp_path, role):
     out = run(tmp_path, "review.html", REVIEW_IDS, me(role), name=role)
-    assert [f["url"] for f in out["fetches"]] == ["/api/bd/review/candidates"]
+    picks_owner = role in ("assistant", "admin", "super_admin")      # Add to BD's owner picker (#1027)
+    assert [f["url"] for f in out["fetches"]] == (["/api/bd/users"] if picks_owner else []) + [
+        "/api/bd/review/candidates"]
     body = out["els"]["rv-body"]["html"]
+    if picks_owner:
+        assert "Blair &lt;b&gt;Fenn&lt;/b&gt;" in body and "Devon Hale" not in body, "salespeople only, as text"
+    else:
+        assert "<select" not in body
+    assert ('data-act="add"' in body) is (role != "manager")
     assert "Mia &lt;b&gt;Thornton&lt;/b&gt;" in body and "Warehouse &lt;i&gt;2&lt;/i&gt;" in body, "names go in as text"
     assert "mia.thornton@switchgrass.example.com" in body and "816-555-0182" in body
     assert "$42,800" in body and "Won" in body and ">GC<" in body and "1 proposal" in body
