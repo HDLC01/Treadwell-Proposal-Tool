@@ -145,6 +145,8 @@ def test_an_autofill_on_notes_that_do_not_name_the_company_leaves_it_blank(monke
     "Bid docs at https://www.brightwater.com/bids/412 for the warehouse.",
     "See www.brightwater.com for the warehouse plans.",
     "Plans on brightwater.com, warehouse job.",
+    "Plans online (Brightwater.com). Warehouse job.",
+    "Bid site:brightwater.com for the warehouse.",
 ])
 def test_an_email_address_or_web_address_in_the_notes_does_not_name_the_company(monkeypatch, notes):
     """A one-word domain is not the company named outright: "Brightwater" off jo@brightwater.com is the
@@ -160,6 +162,18 @@ def test_a_company_named_outright_beside_its_email_address_is_kept(monkeypatch):
     cv = _autofill(monkeypatch, {"contact_company": "Brightwater"},
                    "Brightwater asked for a quote. Questions to jo@brightwater.com.", "cobox-6")
     assert cv["contact_company"] == "Brightwater"
+
+
+@pytest.mark.parametrize("filler", ["!" * 200_000, "a" * 200_000, "a." * 100_000, "a@" * 100_000],
+                         ids=["bangs", "letters", "dots", "ats"])
+def test_long_pasted_notes_are_read_in_linear_time(filler):
+    """Pasted notes are user text: the address scan is word by word, never a backtracking pattern that
+    runs in quadratic time on a long run of one character (CodeQL py/polynomial-redos)."""
+    import time
+    started = time.perf_counter()
+    out = main._company_named_in({"contact_company": "Brightwater"}, "Brightwater asked. " + filler)
+    assert time.perf_counter() - started < 2.0
+    assert out == {"contact_company": "Brightwater"}
 
 
 def test_a_blank_company_box_leaves_the_estimate_digest_as_it_was():

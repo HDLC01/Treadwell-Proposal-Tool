@@ -5388,10 +5388,39 @@ def _words(text: Any) -> str:
 
 # Email and web addresses in lead notes: a domain is not the company named outright, so they are taken
 # out before the company is looked for ("Brightwater" off jo@brightwater.com is the domain guess).
-_ADDRESSES_IN_NOTES = re.compile(
-    r"\S+@\S+|\b(?:https?://|www\.)\S+"
-    r"|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|us|co|io|biz|info|edu|gov|construction|build)\b\S*",
-    re.IGNORECASE)
+# Word by word, with no regular expression: the notes are pasted text, and a pattern like \S+@\S+ runs
+# in quadratic time on a long run of punctuation (CodeQL py/polynomial-redos).
+_ADDRESS_TLDS = frozenset(("com", "net", "org", "us", "co", "io", "biz", "info", "edu", "gov",
+                           "construction", "build"))
+_DOMAIN_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.-")
+
+
+def _is_domain(piece: str) -> bool:
+    """brightwater.com, mail.acme.build: labels joined by dots, ending in a known top-level name."""
+    labels = piece.strip(".-").split(".")
+    return len(labels) > 1 and labels[-1] in _ADDRESS_TLDS and all(labels)
+
+
+def _without_addresses(notes: Any) -> str:
+    """The notes with every email address, web address and bare domain left out: a word holding "@",
+    "://" or "www." goes whole, and any run of domain characters inside a word that reads as a domain
+    goes too ("(brightwater.com)." keeps nothing of the domain)."""
+    kept = []
+    for word in str(notes or "").split():
+        low = word.lower()
+        if "@" in low or "://" in low or "www." in low:
+            continue
+        piece, pieces = [], []
+        for ch in low + " ":
+            if ch in _DOMAIN_CHARS:
+                piece.append(ch)
+                continue
+            run = "".join(piece)
+            pieces.append(" " if _is_domain(run) else run)
+            pieces.append(ch)
+            piece = []
+        kept.append("".join(pieces))
+    return " ".join(kept)
 
 
 def _company_named_in(data: Any, notes: Any) -> Any:
@@ -5410,7 +5439,7 @@ def _company_named_in(data: Any, notes: Any) -> Any:
     out = dict(data)
     raw = out.pop("contact_company")
     company = " ".join(raw.split()) if isinstance(raw, str) else ""
-    named = _words(_ADDRESSES_IN_NOTES.sub(" ", str(notes or "")))
+    named = _words(_without_addresses(notes))
     if company and _words(company).strip() and _words(company) in named:
         out["contact_company"] = company
     elif isinstance(out.get("reasoning"), dict):
