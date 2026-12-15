@@ -3,20 +3,18 @@
 The live app runs on the fixture seed (Wed 2026-11-04, so the 90 days open on Thu 2026-08-06) with the
 sent-proposal people provider faked at the one hook BD reads (tests/_bd_e2e_server.py): each test writes
 what the proposal side "sent" with set_sent_proposals, and BD does the rest for real (one card per
-person, the window, the skip list, matching against the seed's BD contacts). Nothing is stubbed between
-the page and BD's route, except in the one search test that gives a card a company (#1025 builds the
-company; until then the server sends none), where the real answer is fetched and only `company` is set.
+person, the window, the skip list, matching against the seed's BD contacts, the company and its "already
+in BD" note). Nothing is stubbed between the page and BD's route.
 
 The made-up people on the proposals:
-  Mia Thornton    mia.thornton@switchgrass.example.com   two Direct proposals (Won, Waiting)
-  Eli Marchetti   eli.marchetti@brightwater.example.com  one GC proposal (Lost)
-  (no name)       ann.roe@kawriver.example.com           one Direct and one GC proposal
+  Mia Thornton    mia.thornton@switchgrass.example.com   two Direct proposals (Won, Waiting); "Switchgrass"
+  Eli Marchetti   eli.marchetti@brightwater.example.com  one GC proposal (Lost); "Brightwater"
+  (no name)       ann.roe@kawriver.example.com           one Direct and one GC proposal; "Kawriver"
+  Jo Park         jo.park@bluestem.example.com           (COMPANY_ROWS) the seed's Bluestem Logistics, in BD
+  Sam Owner       sam.owner@gmail.com                    (COMPANY_ROWS) free mail: no company
   Dana Whitlow    dana.whitlow@prairieridge.example.com  already in BD (the seed's contact 21): not listed
   team@buildingconnected.com                             a bid platform's relay: not listed
 """
-import json
-import re
-
 import pytest
 
 from _bd_browser import (DESKTOP, PHONE, Page, browser, live_app_db, require_playwright, set_sent_proposals,
@@ -49,6 +47,13 @@ ROWS = [
     line(ANN, "2026-09-20T15:00:00+00:00", "p-5", "Clinic Annex", pipeline="gc", bid=12000.0),
     line("dana.whitlow@prairieridge.example.com", "2026-10-20T15:00:00+00:00", "p-6", "Dock Floor"),
     line("team@buildingconnected.com", "2026-10-20T15:00:00+00:00", "p-7", "Dock Floor"),
+]
+
+
+JO, SAM = "jo.park@bluestem.example.com", "sam.owner@gmail.com"
+COMPANY_ROWS = ROWS + [
+    line(JO, "2026-10-25T15:00:00+00:00", "p-8", "Dock Floor", name="Jo Park", phone="913-555-0150"),
+    line(SAM, "2026-10-24T15:00:00+00:00", "p-9", "Bluestem Logistics", name="Sam Owner"),  # a project name
 ]
 
 
@@ -165,21 +170,26 @@ def test_search_by_name_or_email_narrows_the_list_and_asks_nothing(page_as, expe
 
 
 def test_search_by_company_narrows_the_list(page_as, expect):
-    def give_eli_a_company(page):
-        def fulfill(route):
-            res = route.fetch()
-            body = res.json()
-            for item in body["items"]:
-                if item["email"] == ELI:
-                    item["company"] = "Brightwater Cider House"
-            route.fulfill(response=res, body=json.dumps(body))
-        page.route(re.compile(r".*/api/bd/review/candidates$"), fulfill)
-
-    _, pg = page_as(before=give_eli_a_company)
-    expect(pg.locator('#rv-body .rv-card[data-email="%s"] .rv-company' % ELI)).to_have_text("Brightwater Cider House")
-    pg.fill("#rv-q", "cider")
+    _, pg = page_as(rows=COMPANY_ROWS)
+    expect(pg.locator('#rv-body .rv-card[data-email="%s"] .rv-company' % JO)).to_have_text("Bluestem Logistics")
+    pg.fill("#rv-q", "logistics")                     # in Jo's company, not in Jo's email
     expect(pg.locator("#rv-body .rv-card")).to_have_count(1)
-    assert names(pg) == ["Eli Marchetti"]
+    assert names(pg) == ["Jo Park"]
+
+
+# ── the company (#1025) ───────────────────────────────────────────────────────────────────────────
+def test_a_card_shows_its_company_and_says_when_the_company_is_already_in_bd(page_as, expect):
+    _, pg = page_as(rows=COMPANY_ROWS)
+    jo = pg.locator('#rv-body .rv-card[data-email="%s"]' % JO)
+    expect(jo.locator(".rv-company")).to_have_text("Bluestem Logistics")
+    expect(jo.locator(".rv-company-note")).to_be_visible()
+    expect(jo.locator(".rv-company-note")).to_have_text("Bluestem Logistics is already in BD")
+    mia = pg.locator('#rv-body .rv-card[data-email="%s"]' % MIA)
+    expect(mia.locator(".rv-company")).to_have_text("Switchgrass")         # a name from the email: BD has none
+    expect(mia.locator(".rv-company-note")).to_have_count(0)
+    sam = pg.locator('#rv-body .rv-card[data-email="%s"]' % SAM)
+    expect(sam.locator(".rv-name")).to_have_text("Sam Owner")
+    expect(sam.locator(".rv-company, .rv-company-note")).to_have_count(0)  # free mail never guesses
 
 
 def test_the_pipeline_filter_shows_the_people_with_a_proposal_on_it(page_as, expect):
