@@ -2,7 +2,7 @@
 
 The bell's "New lead" and "Scored pursue" cards link to /leads.html?open=<id>. This checks the page:
 it opens that Lead's drawer once the list holds it, takes the id out of the address (a reload shows
-the list), shows the Lead's text as text, and does nothing for an id the list does not hold. The
+the list), shows the Lead's text as text, and says so for an id the list no longer holds. The
 page is served by the live app (tests/_bd_browser.py); /api/leads is answered inside the test's
 browser context, so no Basisboard is asked.
 
@@ -70,10 +70,12 @@ def test_a_lead_name_holding_markup_is_shown_as_text(page):
     assert pg.evaluate("() => window.__ran") is None
 
 
-def test_an_id_the_list_does_not_hold_opens_nothing(page):
+def test_an_id_the_list_does_not_hold_opens_nothing_and_says_so(page):
     p = page("/leads.html?open=gone")
     pg = p.page
-    pg.wait_for_selector("#lead-rows tr, #lead-rows [data-id]", timeout=15000)
-    pg.wait_for_timeout(300)
+    pg.wait_for_selector("#alert:not([hidden])", timeout=15000)
+    assert pg.inner_text("#alert").strip() == ("That lead is no longer in the inbox. It may have "
+                                               "been linked to a project already.")
     assert "open" not in (pg.get_attribute("#drawer", "class") or "").split()
+    assert "open=" not in pg.url, "a reload shows the list"
     assert p.errors == []

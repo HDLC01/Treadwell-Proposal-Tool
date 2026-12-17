@@ -56,6 +56,7 @@ Read contract (https://api.basisboard.com/v1, `Authorization: Bearer <key>`):
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import os
@@ -267,16 +268,44 @@ _BREAKER = _Breaker()
 
 # ── how many requests this process has made ──────────────────────────
 # Every request that leaves for Basisboard, retries included, is counted here, at the one place
-# they all leave from (`_get`). The bell's worker reads it before and after its own read to keep
-# within its daily request budget (#973, notification_worker): 10,000 a day is the whole account's,
-# and our own polling once spent it by mid-afternoon (basisboard-quota-is-self-inflicted).
+# they all leave from (`_get`): in all, and on the meter of whoever asked (`metered`). The bell's
+# worker reads its own meter to keep within its daily request budget (#973, notification_worker):
+# 10,000 a day is the whole account's, and our own polling once spent it by mid-afternoon
+# (basisboard-quota-is-self-inflicted). A meter is a context variable, not a thread's, because a
+# read's pages go out from a pool (`_Pool` carries the asker's context onto its threads); a page or
+# the Analytics refresh asking at the same moment is never charged to the worker.
 _REQUESTS_LOCK = threading.Lock()
 _REQUESTS = {"n": 0}
+_METER: "contextvars.ContextVar[Optional[Dict[str, int]]]" = contextvars.ContextVar(
+    "basisboard_meter", default=None)
 
 
 def _count_request() -> None:
+    meter = _METER.get()
     with _REQUESTS_LOCK:
         _REQUESTS["n"] += 1
+        if meter is not None:
+            meter["n"] += 1
+
+
+@contextmanager
+def metered():
+    """Count the Basisboard requests made by what runs inside this block, on this thread and on
+    the pools it starts, and nobody else's: `with metered() as m: ...; m["n"]`."""
+    meter = {"n": 0}
+    token = _METER.set(meter)
+    try:
+        yield meter
+    finally:
+        _METER.reset(token)
+
+
+class _Pool(ThreadPoolExecutor):
+    """A thread pool whose tasks run in the submitter's context, so a page fetched on a pool thread
+    is counted on the meter of whoever asked for the read (`metered`)."""
+
+    def submit(self, fn, /, *args, **kwargs):
+        return super().submit(contextvars.copy_context().run, fn, *args, **kwargs)
 
 
 def requests_made() -> int:
@@ -601,7 +630,7 @@ def _shape_project(p: Dict[str, Any], stages: Dict[str, Dict[str, Any]],
 
 def _build_pipeline() -> Dict[str, Any]:
     """Fetch everything concurrently over one pooled client, then shape + sort."""
-    with _session() as client, ThreadPoolExecutor(max_workers=_CONCURRENCY) as ex:
+    with _session() as client, _Pool(max_workers=_CONCURRENCY) as ex:
         f_stages = ex.submit(_fetch_stages, client)
         f_users = ex.submit(_fetch_users, client)
         pids, total = _fetch_project_ids(client, _max_projects(), ex)
@@ -664,7 +693,7 @@ def get_pipeline() -> Dict[str, Any]:
 # ── inbox (lead messages) ─────────────────────────────────────────────
 def _build_inbox(status: str) -> Dict[str, Any]:
     """Fetch the message pages + the stats header over one pooled client."""
-    with _session() as client, ThreadPoolExecutor(max_workers=_CONCURRENCY) as ex:
+    with _session() as client, _Pool(max_workers=_CONCURRENCY) as ex:
         f_stats = ex.submit(_fetch_message_stats, client)
         messages, total = _fetch_messages(client, status, _max_messages(), ex)
         try:
@@ -997,7 +1026,7 @@ def _row_in_pull_window(row: Dict[str, Any], win: Dict[str, Any], today: str) ->
 
 def _build_analytics() -> Dict[str, Any]:
     """Fetch the bid history concurrently over one pooled client, then shape."""
-    with _session() as client, ThreadPoolExecutor(max_workers=_CONCURRENCY) as ex:
+    with _session() as client, _Pool(max_workers=_CONCURRENCY) as ex:
         f_stages = ex.submit(_fetch_stages, client)
         f_users = ex.submit(_fetch_users, client)
         f_trade = ex.submit(_fetch_trade_field_id, client)

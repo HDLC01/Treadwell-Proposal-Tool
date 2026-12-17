@@ -32,13 +32,16 @@ polling once spent them by mid-afternoon. A tick reads Basisboard and the Lead i
   * in Central office hours (Monday to Friday, 7 AM to 5 PM; project_facts.in_office_hours),
   * BELL_BASISBOARD_EVERY_MIN (15) minutes after its last read, and
   * while the day's spend plus the last read's cost stays within BELL_BASISBOARD_DAILY_BUDGET
-    (1,000). The spend is counted in real requests (basisboard_client.requests_made, before and
-    after the read: a read the board's 60-second cache answers costs nothing) and kept in the
+    (1,000). The spend is counted in real requests, the worker's own only
+    (basisboard_client.metered: a read the board's 60-second cache answers costs nothing, and a
+    page or the Analytics refresh asking at the same moment is not charged here), and kept in the
     store (notification_sources, source "basisboard"), so a restart does not start the day again.
+    A spent budget is a plain line on the bell until the next Central day (source_lines).
 An office day is 40 reads of about 20 requests. No tab, visible or hidden, causes a read, and the
 Lead autopilot no longer reads the inbox itself: it works from this read (leads_worker.offer_inbox).
 The reads go through the same basisboard_client calls, with their breaker, caches and pacer. The
-first read is a baseline: what Basisboard holds then is not news.
+first read is a baseline: what Basisboard holds then is not news. The board and the Lead inbox
+each take their own: one that did not answer then takes it at its next answer (FIRST_READS).
 
 THE SWITCHES:
   BELL_WORKER_ENABLED  on | off  (default ON: the bell gets nothing new without it. It sends no
@@ -46,7 +49,9 @@ THE SWITCHES:
   BELL_WORKER_ONLY     emails    (bell.only_people: when set, only these people get bell rows, for
                                   staging's fixture users)
   BELL_BASISBOARD_ENABLED       on | off  (default ON: Basisboard and the Lead inbox on the clock
-                                           above, and the Lead autopilot started)
+                                           above, and the Lead autopilot started. OFF, or the
+                                           worker off, means no Lead is scored by the autopilot:
+                                           it works only from this worker's read)
   BELL_BASISBOARD_EVERY_MIN     minutes between reads (default 15, 5 to 240)
   BELL_BASISBOARD_DAILY_BUDGET  requests a Central day (default 1000, 0 to 10000)
 Staging's compose keeps the worker and Basisboard off unless the box's .env switches them on:
@@ -68,7 +73,7 @@ import sys
 import threading
 import time
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 import basisboard_client
 import bell
@@ -85,9 +90,12 @@ DOWN_LINE_AFTER = timedelta(minutes=15)       # decision 10: the source-down lin
 STALLED_AFTER = timedelta(minutes=15)         # no tick for this long: the bell says it stopped
 PORTAL = "portal"                             # the portal, as a source in notification_sources
 BASISBOARD = bell.BASISBOARD_SOURCE           # Basisboard: the first read's baseline, today's spend
+FIRST_READS = ("pipeline", "inbox")           # each takes its own baseline (_first_reads)
 
 OFF_LINE = ("News from the portal and BasisBoard is switched off on this server; "
             "items may be missing.")
+PAUSED_LINE = ("News from BasisBoard and the Lead inbox is paused until tomorrow: today's "
+               "request budget is spent.")
 
 _LOCK = threading.Lock()
 _TICK_LOCK = threading.Lock()
@@ -139,8 +147,9 @@ def basisboard_budget() -> int:
 
 def _bb_state() -> Dict[str, Any]:
     """Basisboard's read clock: when it was last read, the Central day and that day's spend, the
-    last read's cost, and when the first read's baseline was taken. Loaded from the store once
-    (a restart keeps the day's spend), then kept here. Raises NotSetUp."""
+    last read's cost, which of FIRST_READS have taken their baseline, and when both had. Loaded
+    from the store once (a restart keeps the day's spend), then kept here. Raises NotSetUp, and
+    whatever reading the store raises."""
     with _LOCK:
         known = _CLOCK["bb"]
     if known is not None:
@@ -152,9 +161,12 @@ def _bb_state() -> Dict[str, Any]:
         saved = {}
     if not isinstance(saved, dict):
         saved = {}
+    based = saved.get("based")
+    if not isinstance(based, list):
+        based = list(FIRST_READS) if row.get("baseline_at") else []
     found = {"at": project_facts.to_central(saved.get("at")), "day": str(saved.get("day") or ""),
              "spent": int(saved.get("spent") or 0), "cost": int(saved.get("cost") or 0),
-             "baseline_at": row.get("baseline_at")}
+             "based": [b for b in based if b in FIRST_READS], "baseline_at": row.get("baseline_at")}
     with _LOCK:
         if _CLOCK["bb"] is None:
             _CLOCK["bb"] = found
@@ -172,39 +184,59 @@ def basisboard_due(now: datetime) -> bool:
     at = st["at"]
     if at is not None and at <= now < at + basisboard_every():
         return False
+    return not _budget_spent(st, now)
+
+
+def _budget_spent(st: Dict[str, Any], now: datetime) -> bool:
+    """Would one more read, costing what the last one did, pass today's budget?"""
     spent = st["spent"] if st["day"] == project_facts.biz_today(now).isoformat() else 0
-    return spent + max(st["cost"], 1) <= basisboard_budget()
+    return spent + max(st["cost"], 1) > basisboard_budget()
 
 
-def _note_read(now: datetime, cost: int, baseline: bool) -> None:
-    """Keep one read on the clock and in the store: the day's spend, and the baseline once the
-    first read has found something."""
+def _first_reads() -> frozenset:
+    """Which of FIRST_READS this read takes its baseline for: those that have not yet answered a
+    read of this worker. Raises NotSetUp."""
+    based = set(_bb_state()["based"])
+    return frozenset(s for s in FIRST_READS if s not in based)
+
+
+def _note_read(now: datetime, cost: int, based: Iterable[str]) -> None:
+    """Keep one read on the clock and in the store: the day's spend, and which sources have taken
+    their baseline. The clock is kept here first, so a store that fails to save it still holds the
+    worker to its interval and its budget until a restart. Raises NotSetUp."""
     st = dict(_bb_state())
     day = project_facts.biz_today(now).isoformat()
     spent = (st["spent"] if st["day"] == day else 0) + max(cost, 0)
-    st.update(at=now, day=day, spent=spent, cost=max(cost, 0))
+    done = sorted(set(st["based"]) | set(based))
+    st.update(at=now, day=day, spent=spent, cost=max(cost, 0), based=done)
     fields: Dict[str, Any] = {"read_cursor": json.dumps(
-        {"at": now.isoformat(), "day": day, "spent": spent, "cost": st["cost"]})}
-    if baseline:
+        {"at": now.isoformat(), "day": day, "spent": spent, "cost": st["cost"], "based": done})}
+    if not st.get("baseline_at") and set(done) >= set(FIRST_READS):
         st["baseline_at"] = now.isoformat()
         fields["baseline_at"] = st["baseline_at"]
     with _LOCK:
         _CLOCK["bb"] = st
-    store.save_source(BASISBOARD, now=now, **fields)
-    if spent + max(st["cost"], 1) > basisboard_budget():
+    try:
+        store.save_source(BASISBOARD, now=now, **fields)
+    except store.NotSetUp:
+        raise
+    except Exception as exc:  # noqa: BLE001 - kept in memory above; saved again on the next read
+        log.warning("bell: Basisboard's read clock was not saved (%s)", type(exc).__name__)
+    if _budget_spent(st, now):
         log.warning("bell: Basisboard's daily budget is spent (%d requests); next read tomorrow",
                     spent)
 
 
-def _read_basisboard(now: datetime, found: Dict[str, Any], first: bool, before: int) -> int:
-    """After a Basisboard read: the Bid Calendar's opportunities with no Project, the Lead
-    autopilot handed the inbox and started, and the read kept on the clock. Answers how many events
-    were new. Raises NotSetUp."""
-    cost = basisboard_client.requests_made() - before
+def _after_basisboard_read(now: datetime, found: Dict[str, Any], first: frozenset,
+                           cost: int) -> int:
+    """After a Basisboard read (`found`: what it read, `first`: which of FIRST_READS it was a
+    baseline for, `cost`: its own requests): the Bid Calendar's opportunities with no Project, the
+    Lead autopilot handed the inbox and started, and the read kept on the clock. Answers how many
+    events were new. Raises NotSetUp."""
     new = 0
     if "pipeline" in found:
         try:
-            new += bell.scan_basisboard(found["pipeline"], now, first=first)
+            new += bell.scan_basisboard(found["pipeline"], now, first="pipeline" in first)
         except store.NotSetUp:
             raise
         except Exception as exc:  # noqa: BLE001 - tried again on the next read
@@ -215,7 +247,7 @@ def _read_basisboard(now: datetime, found: Dict[str, Any], first: bool, before: 
             leads_worker.ensure_started()
         except Exception as exc:  # noqa: BLE001 - the autopilot is not worth the tick
             log.warning("bell: the Lead autopilot did not start (%s)", type(exc).__name__)
-    _note_read(now, cost, baseline=first and bool(found))
+    _note_read(now, cost, based=first & set(found))
     return new
 
 
@@ -272,8 +304,9 @@ def _clock_words(when: datetime, now: datetime) -> str:
 
 
 def source_lines(now: Optional[datetime] = None) -> List[Dict[str, str]]:
-    """The plain lines the bell shows above the cards: the switch off, this worker stopped, or the
-    portal down for DOWN_LINE_AFTER. Read from this process's own knowledge (and the store once).
+    """The plain lines the bell shows above the cards: the switch off, this worker stopped, the
+    portal down for DOWN_LINE_AFTER, or Basisboard's daily budget spent (office hours). Read from
+    this process's own knowledge (and the store once).
     Raises NotSetUp."""
     now = now or project_facts.now_utc()
     if not enabled():
@@ -288,6 +321,16 @@ def source_lines(now: Optional[datetime] = None) -> List[Dict[str, str]]:
     if first is not None and now - first >= DOWN_LINE_AFTER:
         out.append({"source": PORTAL, "line": "Can't reach the portal since %s; items may be "
                     "missing." % _clock_words(first, now)})
+    if basisboard_enabled() and basisboard_client.is_configured() and \
+            project_facts.in_office_hours(now):
+        try:
+            if _budget_spent(_bb_state(), now):
+                out.append({"source": BASISBOARD, "line": PAUSED_LINE})
+        except store.NotSetUp:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a line is not worth the feed
+            log.warning("bell: Basisboard's read clock could not be read (%s)",
+                        type(exc).__name__)
     return out
 
 
@@ -317,21 +360,27 @@ def _tick(now: datetime, scan: Optional[bool]) -> Dict[str, Any]:
         rows = bell._portal_rows(refresh=False)
     if not configured:
         rost = rost if rost is not None else dict(bell._EMPTY_ROSTER)
-    wants_basisboard = basisboard_due(now)
-    first_read = wants_basisboard and not _bb_state().get("baseline_at")
-    before = basisboard_client.requests_made()
+    try:
+        wants_basisboard = basisboard_due(now)
+        first: frozenset = _first_reads() if wants_basisboard else frozenset()
+    except store.NotSetUp:
+        raise
+    except Exception as exc:  # noqa: BLE001 - not read without knowing the day's spend
+        log.warning("bell: Basisboard's read clock could not be read (%s)", type(exc).__name__)
+        wants_basisboard, first = False, frozenset()
     health: Dict[str, Any] = {}
     found: Dict[str, Any] = {}
     new = 0
-    try:
-        new = bell.record_todays_items(basisboard=wants_basisboard, rost=rost, rows=rows,
-                                       health=health, baseline=first_read, found=found)
-    except store.NotSetUp:
-        raise
-    except Exception as exc:  # noqa: BLE001 - the scan and the health still run
-        log.warning("bell: today's items were not recorded (%s)", type(exc).__name__)
+    with basisboard_client.metered() as meter:
+        try:
+            new = bell.record_todays_items(basisboard=wants_basisboard, rost=rost, rows=rows,
+                                           health=health, baseline=first, found=found)
+        except store.NotSetUp:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the scan and the health still run
+            log.warning("bell: today's items were not recorded (%s)", type(exc).__name__)
     if wants_basisboard:
-        new += _read_basisboard(now, found, first_read, before)
+        new += _after_basisboard_read(now, found, first, meter["n"])
     if configured:
         note_health(PORTAL, rost_ok and rows_ok and health.get("portal") is not False, now)
     scanned = False

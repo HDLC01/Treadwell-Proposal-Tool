@@ -174,12 +174,15 @@
   }
 
   // A bell card for a Lead links here as /leads.html?open=<id> (#973): open that Lead's drawer once
-  // the list holds it, then drop the id from the address so a reload shows the list.
+  // the list holds it, then drop the id from the address so a reload shows the list. A Lead the
+  // server's own list no longer holds (linked to a project since) says so instead of doing nothing.
   let OPEN_ID = "";
   try { OPEN_ID = new URL(window.location.href).searchParams.get("open") || ""; } catch { OPEN_ID = ""; }
 
-  function openFromAddress() {
-    if (!OPEN_ID || !byId(OPEN_ID)) return;
+  function openFromAddress(fresh) {
+    if (!OPEN_ID) return;
+    const found = !!byId(OPEN_ID);
+    if (!found && !fresh) return;            // the cached list may be behind: wait for the server's
     const id = OPEN_ID;
     OPEN_ID = "";
     try {
@@ -187,13 +190,15 @@
       url.searchParams.delete("open");
       window.history.replaceState(null, "", url.pathname + url.search + url.hash);
     } catch { /* the drawer still opens */ }
-    openLead(id);
+    if (found) openLead(id);
+    else showAlert("That lead is no longer in the inbox. " +
+                   "It may have been linked to a project already.");
   }
 
-  function applyData(j) {
+  function applyData(j, fresh) {
     ALL = Array.isArray(j.leads) ? j.leads : [];
     paint();
-    openFromAddress();
+    openFromAddress(fresh);
   }
 
   async function load() {
@@ -227,7 +232,7 @@
       return;
     }
     showAlert("");
-    applyData(j);
+    applyData(j, true);
     writeCache();
   }
 

@@ -45,7 +45,7 @@ import re
 import threading
 import time
 from datetime import date, datetime, timedelta
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, Iterable, List, Mapping, Optional, Tuple
 from urllib.parse import quote
 
 import drafts as drafts_mod
@@ -908,14 +908,15 @@ drafts_mod.add_event_listener(on_tool_event)
 # ── today's items, recorded by the worker ──────────────────────────────────
 def record_todays_items(*, basisboard: bool, rost: Optional[Mapping[str, Any]],
                         rows: Optional[Mapping[str, Mapping[str, Any]]],
-                        health: Optional[Dict[str, Any]] = None, baseline: bool = False,
+                        health: Optional[Dict[str, Any]] = None, baseline: Collection[str] = (),
                         found: Optional[Dict[str, Any]] = None) -> int:
     """Run today's builder and record what is new, routed: the notification worker's job on its own
     clock (#972), never a feed request's. `rost` and `rows` are the roster and the sent Proposals'
     rows as the worker holds them (None: not known yet, see to_events). `basisboard` says whether
     this run reads Basisboard and the Lead inbox (the worker decides, on its office-hours clock,
-    #973); `baseline` makes that read a first read, which announces nothing, and `found` is given
-    what it read (notifications.collect_items). `health` collects whether the portal answered.
+    #973); `baseline` names the sources ("pipeline", "inbox") that read is a first read for, which
+    announces nothing, and `found` is given what it read (notifications.collect_items). `health`
+    collects whether the portal answered.
     A sweep's Basisboard moves and new opportunities are one item (group_sweeps).
 
     The first run is the baseline: everything that already exists is recorded as seen, so nobody's
@@ -966,7 +967,7 @@ def _plural(n: int, word: str) -> str:
 def _sweep_item(ts: str, members: List[Mapping[str, Any]]) -> Dict[str, Any]:
     """One sweep's moves and new opportunities as one item, its own card. A sweep of one keeps that
     opportunity's own line, on that opportunity's card (where its Awarded or no-Project item goes
-    too); more read "Basisboard: 20 moves, 2 new" and name the first few."""
+    too); more read "BasisBoard: 20 moves, 2 new" and name the first few."""
     ref = "sweep:" + ts
     if len(members) == 1:
         title, body = str(members[0].get("title") or ""), str(members[0].get("body") or "")
@@ -976,7 +977,7 @@ def _sweep_item(ts: str, members: List[Mapping[str, Any]]) -> Dict[str, Any]:
         new = [m for m in members if m.get("kind") == "pipeline_new"]
         parts = ([_plural(len(moves), "move")] if moves else []) + (
             ["%d new" % len(new)] if new else [])
-        title = "Basisboard: " + ", ".join(parts)
+        title = "BasisBoard: " + ", ".join(parts)
         named = ["%s to %s" % (m.get("title") or "A bid", m.get("stage") or "a new stage")
                  for m in moves] + ["%s new" % (m.get("title") or "A bid") for m in new]
         body = ", ".join(named[:_SWEEP_SHOWN])
@@ -1015,7 +1016,13 @@ def _name_key(name: Any) -> str:
 def _has_project(name: str, projects: Iterable[str]) -> bool:
     """Is there a Project of this opportunity's name: the same words, or one name holding the other
     as whole words ("Riverside Clinic" and "Riverside Clinic Phase 2"), when the shorter one is long
-    enough to mean something. An opportunity with no name is never raised."""
+    enough to mean something. An opportunity with no name is never raised.
+
+    A guess, because nothing links an opportunity to a Project today (an open question on #967).
+    It errs both ways: a Project filed under another name (the GC's, an address) leaves the item
+    raised, and an older Project whose name holds this one ("Walmart" in "Walmart Remodel Topeka")
+    hides it. Only the board's newest opportunities (basisboard_client._max_projects, 300) are
+    checked, not the Bid Calendar's whole history: reading that would cost Basisboard requests."""
     if not name:
         return True
     for other in projects:
@@ -1055,8 +1062,9 @@ def scan_basisboard(opportunities: Iterable[Mapping[str, Any]], now: datetime, *
         "source_key": "bb:no_project:" + oid,
         "data": {"title": str(o.get("name") or "A bid"),
                  "body": "Bid date %s on the Bid Calendar, no Project started" % _day_words(day),
+                 # Its page is the one it opens, so All team shows it only to people who may.
                  "icon": "calendar", "link": "/calendar.html", "rule": NO_PROJECT,
-                 "page": _page("basisboard", NO_PROJECT, None), "ref": oid},
+                 "page": "/calendar.html", "ref": oid},
         "to": to,
     } for oid, (o, day) in due.items()]
     new = store.record(events, seen=first, now=now)

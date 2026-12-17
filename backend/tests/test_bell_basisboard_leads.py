@@ -20,12 +20,14 @@ breaker) and every Basisboard request the server makes is counted.
 
 PUBLIC REPO: every Project, opportunity and person below is made up.
 """
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 import basisboard_client
+import bell
 import leads
 import leads_worker
 import main
@@ -285,7 +287,7 @@ def test_twenty_moves_in_one_sweep_are_one_info_item(world, bb):
 
     cards = world.bell("kyle", tick=False)["cards"]
     assert len(cards) == 1 and cards[0]["level"] == "info", cards
-    assert cards[0]["title"] == "Basisboard: 20 moves, 2 new"
+    assert cards[0]["title"] == "BasisBoard: 20 moves, 2 new", "spelt as the app spells it"
     assert cards[0]["body"] == ("Old bid 100 to Submitted, Old bid 101 to Submitted, "
                                 "Old bid 102 to Submitted, plus 19 others")
     assert world.bell("kyle", tick=False)["badge"] == 0
@@ -350,6 +352,8 @@ def test_a_bid_calendar_opportunity_with_no_project_is_a_normal_item(world, bb):
         "no Project started"
     assert card["link"] == "/calendar.html"
     assert len(events(world, "basisboard_no_project")) == 1, "raised once"
+    assert events(world, "basisboard_no_project")[0]["data"]["page"] == "/calendar.html", \
+        "All team shows it to the people who may open the page it links to"
 
 
 @pytest.mark.parametrize("flags", [{"awardedAt": "2026-12-14T15:00:00.000Z"},
@@ -549,3 +553,154 @@ def test_with_basisboard_off_the_worker_never_starts_the_autopilot(world, bb, mo
     world.now = central(15, 7)
     run(world, central(15, 7), 120, every=5)
     assert started == []
+
+
+# ── what a read costs, a partial first read, a failing store (#973 review) ──────
+def test_only_the_workers_own_requests_are_charged_to_its_budget(world, bb, monkeypatch):
+    """The day's spend is the worker's own Basisboard requests, its pool's pages included. A page,
+    the Analytics refresh or the autopilot asking Basisboard on another thread during the worker's
+    read is not charged to the bell's budget (it would stop the bell's reads early)."""
+    world.now = central(15, 7)
+    world.tick(scan=False)
+    first = notification_worker._bb_state()["spent"]
+    assert first == bb.count() > 20, "every page of the read, from every pool thread, is counted"
+
+    real, others = bell.record_todays_items, []
+
+    def read_beside_a_busy_page(**kw):
+        before = bb.count()
+        page = threading.Thread(target=basisboard_client.get_inbox, args=("linked",))
+        page.start()
+        page.join()
+        others.append(bb.count() - before)
+        return real(**kw)
+    monkeypatch.setattr(bell, "record_todays_items", read_beside_a_busy_page)
+    world.now = central(15, 7, 15)
+    before = bb.count()
+    world.tick(scan=False)
+
+    own = bb.count() - before - others[0]
+    assert others[0] > 0 and own > 0, (others, own)
+    assert notification_worker._bb_state()["cost"] == own
+    assert notification_worker._bb_state()["spent"] == first + own
+
+
+@pytest.mark.parametrize("missed", ["pipeline", "inbox", "both"])
+def test_a_source_the_first_read_missed_takes_its_baseline_on_its_next_read(
+        world, bb, monkeypatch, missed):
+    """The first read after the deploy is a baseline for the board and for the Lead inbox, each on
+    its own: when one of them did not answer, its next answer is the baseline, never compared with
+    the old bell's days-old snapshot (a flood of moves, Leads and "no Project" items on launch
+    day)."""
+    world.state["pipeline_snapshot"] = {"o1": {"stage_id": "s3", "stage_name": "Won",
+                                               "awarded": False, "name": "Old bid 1"}}
+    world.state["leads_snapshot"] = ["m1"]
+    bb.opportunity("n1", "Riverside Clinic", deadline=central(18, 14))
+    real_board, real_inbox = basisboard_client.get_pipeline, basisboard_client.get_inbox
+    if missed in ("pipeline", "both"):
+        monkeypatch.setattr(basisboard_client, "get_pipeline", lambda: {
+            "ok": False, "configured": True, "busy": True})
+    if missed in ("inbox", "both"):
+        monkeypatch.setattr(basisboard_client, "get_inbox", lambda status="unlinked": {
+            "ok": False, "configured": True, "messages": [], "stats": {}, "busy": True})
+    world.now = central(15, 10)
+    launch(world)
+
+    monkeypatch.setattr(basisboard_client, "get_pipeline", real_board)
+    monkeypatch.setattr(basisboard_client, "get_inbox", real_inbox)
+    later(world)
+
+    assert events(world, "basisboard_moved") == [] and events(world, "lead_new") == []
+    assert [e for e in events(world, "basisboard_no_project") if not _seen_by(world, e)] == []
+    assert world.bell("kyle", tick=False)["badge"] == 0
+
+    bb.move("o2", "s2")
+    bb.lead("m900", "Nearman Creek")
+    later(world)
+    assert len(events(world, "basisboard_moved")) == 1 and len(events(world, "lead_new")) == 1, \
+        "the read after the baseline is news"
+
+
+def test_a_copy_kept_from_an_outage_is_not_read_as_news(world, bb, monkeypatch):
+    """While Basisboard is down the client serves its last good copy, flagged stale. The bell
+    neither compares it nor checks it for "no Project" (the opportunity was submitted since), and
+    the Lead autopilot is not handed the old inbox."""
+    world.now = central(15, 10)
+    launch(world)
+    bb.opportunity("n1", "Riverside Clinic", deadline=central(23, 14))     # 8 days out
+    later(world)
+    assert events(world, "basisboard_no_project") == []
+    offered = []
+    monkeypatch.setattr(leads_worker, "offer_inbox", offered.append)
+
+    bb.opps["n1"]["submittedAt"] = "2026-12-16T15:00:00.000Z"
+    bb.down = True
+    world.now = central(16, 10)                                           # 7 days out
+    world.tick(scan=False)
+
+    assert events(world, "basisboard_no_project") == []
+    assert offered == [], "the outage's inbox is not handed to the autopilot"
+
+
+def test_a_failed_write_of_the_read_clock_does_not_stop_the_tick(world, bb, monkeypatch):
+    world.now = central(15, 10)
+    launch(world)
+    real = notification_store.save_source
+
+    def flaky(name, **kw):
+        if name == notification_worker.BASISBOARD:
+            raise RuntimeError("a database blip")
+        return real(name, **kw)
+    monkeypatch.setattr(notification_store, "save_source", flaky)
+    world.now = central(15, 10, 15)
+    out = world.tick(scan=True)
+
+    assert out["ran"] is True and out["set_up"] is True and out["basisboard"] is True
+    assert out["scanned"] is True, "the Project scan still ran"
+    monkeypatch.setattr(notification_store, "save_source", real)
+    before = bb.builds("pipeline")
+    world.now = central(15, 10, 20)
+    world.tick(scan=False)
+    assert bb.builds("pipeline") == before, "the read is still on the clock, and in the spend"
+    assert notification_worker._bb_state()["spent"] > 0
+
+
+def test_a_failed_read_of_the_read_clock_skips_basisboard_for_that_tick_only(
+        world, bb, monkeypatch):
+    world.now = central(15, 10)
+    launch(world)
+    notification_worker.reset_for_tests()                             # a restart
+    real = notification_store.source
+
+    def flaky(name):
+        if name == notification_worker.BASISBOARD:
+            raise RuntimeError("a database blip")
+        return real(name)
+    monkeypatch.setattr(notification_store, "source", flaky)
+    before = bb.count()
+    world.now = central(15, 10, 30)
+    out = world.tick(scan=True)
+
+    assert out["ran"] is True and out["basisboard"] is False and out["scanned"] is True
+    assert bb.count() == before, "no read without knowing the day's spend"
+    monkeypatch.setattr(notification_store, "source", real)
+    world.now = central(15, 10, 31)
+    assert world.tick(scan=False)["basisboard"] is True
+
+
+# ── the budget, said on the bell ─────────────────────────────────────────────
+PAUSED = {"source": "basisboard",
+          "line": "News from BasisBoard and the Lead inbox is paused until tomorrow: today's "
+                  "request budget is spent."}
+
+
+def test_a_spent_budget_says_so_on_the_bell(world, bb, monkeypatch):
+    monkeypatch.setenv("BELL_BASISBOARD_DAILY_BUDGET", "100")
+    world.now = central(15, 7)
+    assert PAUSED not in world.bell("kyle", tick=False)["sources"]
+    run(world, central(15, 7), 3 * 60, every=5)
+
+    assert PAUSED in world.bell("kyle", tick=False)["sources"], "never a quiet-looking day"
+
+    world.now = central(16, 7)                                            # a new Central day
+    assert PAUSED not in world.bell("kyle", tick=False)["sources"]

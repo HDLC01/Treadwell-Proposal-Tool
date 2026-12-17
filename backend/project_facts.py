@@ -54,7 +54,7 @@ def biz_today(now: Optional[datetime] = None) -> date:
     return biz_now(now).date()
 
 
-# Office hours (GLOSSARY, decision 1 on #967): Monday to Friday, 7 AM to 5 PM Central. Holidays
+# Office hours (GLOSSARY.md, decision 1 on #967): Monday to Friday, 7 AM to 5 PM Central. Holidays
 # count, for now. Not "Workday", which is a weekday inside a job's Duration.
 OFFICE_OPENS, OFFICE_CLOSES = 7, 17
 

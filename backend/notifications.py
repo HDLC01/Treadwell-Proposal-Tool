@@ -32,7 +32,7 @@ import os
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Collection, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
 import basisboard_client
@@ -888,7 +888,7 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
                   from_audit_log: bool = True,
                   basisboard: bool = True,
                   health: Optional[Dict[str, Any]] = None,
-                  baseline: bool = False,
+                  baseline: Collection[str] = (),
                   found: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], str]:
     """Today's item builder: refresh every source (throttled, best-effort) and assemble every item,
     unordered and uncapped, with the global last-seen marker the old feed counts against. The old
@@ -900,9 +900,10 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
     (#970, bell.on_tool_event), so only the old feed still reads them back.
 
     `basisboard` False refreshes neither Basisboard nor the Lead inbox; what they already found is
-    still listed. Since #973 only the bell's worker passes True, on its office-hours clock; `baseline`
-    makes that read a first read (nothing announced), and `found` is given what it read
-    (`pipeline`: the opportunities, `inbox`: the inbox answer).
+    still listed. Since #973 only the bell's worker passes True, on its office-hours clock;
+    `baseline` names the sources that read is a first read for ("pipeline", "inbox": nothing
+    announced), and `found` is given what it read (`pipeline`: the opportunities, `inbox`: the inbox
+    answer).
 
     `health`, when given, is told whether the portal answered this run (#972: the bell's "Can't
     reach the portal since ..." line): health["portal"] is False when any portal read failed, True
@@ -911,11 +912,11 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
         state = _load_state()
         if basisboard:
             try:
-                _refresh_pipeline(state, baseline=baseline, found=found)
+                _refresh_pipeline(state, baseline="pipeline" in baseline, found=found)
             except Exception as exc:   # noqa: BLE001 - never let the pipeline break the bell
                 log.warning("pipeline refresh failed: %s", exc)
             try:
-                _refresh_leads(state, baseline=baseline, found=found)
+                _refresh_leads(state, baseline="inbox" in baseline, found=found)
             except Exception as exc:   # noqa: BLE001 - never let the lead inbox break the bell
                 log.warning("lead refresh failed: %s", exc)
         answers = []
