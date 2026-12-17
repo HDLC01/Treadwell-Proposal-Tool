@@ -2,8 +2,10 @@
 
 Driven through the feed API as a signed-in person, the way the bell on every page drives it. The
 sources are faked where the bell reads them: the Projects (the drafts table and the drafts list),
-the portal's message cache and the old bell's state, the Notification Sending roster (through a
-fake portal call), and the role lists (the store's own table). The store is the in-memory
+the portal's message cache and the old bell's state, the Notification Sending roster and the
+portal's rows of sent Proposals (through a fake portal call), and the role lists (the store's own
+table). The bell reads the portal away from the feed request (#970 review): here that read runs at
+once and is never kept, so each poll sees the portal as the test has just left it. The store is the in-memory
 data-store fake with identity ids, and the clock is set in Central.
 
 Staff act through the real routes (assign, status, trash, test flag), so what they do reaches the
@@ -44,6 +46,7 @@ class World:
         self.portal_rows = []              # the board's cached portal rows (sent Proposals)
         self.recipients = []               # the Notification Sending roster's rows
         self.overrides = []                # its per-project adds and mutes
+        self.portal_down = False           # the portal answers nothing while this is set
         self.store = {"profiles": [
             {"id": "u%d" % i, "email": e, "role": role, "status": s}
             for i, (e, role, s) in enumerate([
@@ -166,6 +169,10 @@ class World:
 
 def _fake_portal(world):
     def portal(path, method="GET", body=None):
+        if world.portal_down:
+            raise RuntimeError("the portal is down")
+        if path == "/api/admin/pipeline":
+            return {"ok": True, "proposals": list(world.portal_rows)}
         if path == "/api/admin/notify-recipients":
             return {"ok": True, "recipients": list(world.recipients)}
         if path == "/api/admin/notify-overrides":
@@ -194,6 +201,9 @@ def world(monkeypatch):
     monkeypatch.setattr(nav_access, "get", lambda: {"version": 1, "deny": {}})
     monkeypatch.setitem(bell._HOOKS, "portal", _fake_portal(w))
     monkeypatch.setitem(bell._HOOKS, "portal_rows", lambda: list(w.portal_rows))
+    monkeypatch.setitem(bell._HOOKS, "portal_ready", lambda: True)
+    monkeypatch.setattr(bell, "_spawn", lambda read: read())
+    monkeypatch.setattr(bell, "_TTL_S", 0)
     main._PROFILE_CACHE.clear()
     bell.reset_for_tests()
     yield w

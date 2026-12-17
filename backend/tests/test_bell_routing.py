@@ -350,25 +350,50 @@ def test_the_events_log_is_no_longer_read_back_into_the_bell(world):
     assert mine(world, "kyle") == [] and team(world, "kyle") == []
 
 
-def test_no_bid_date_set_comes_once_when_the_project_is_created(world):
+def _new_project(world, pid="new1", **data):
+    """Kyle starts a Project on the intake: its first autosave makes the row."""
+    world.act("kyle", "PUT", "/api/draft/" + pid,
+              {"data": dict({"project_name": "Bluestem"}, **data)})
+
+
+def _no_bid_date_lines(world):
+    return [e for e in world.store["notification_events"] if e["type"] == "no_bid_date"]
+
+
+def test_no_bid_date_set_waits_while_the_intake_is_still_being_filled_in(world):
+    """The intake autosaves seconds after the first keystroke, before the bid date is typed. A line
+    raised then would sit on the bell saying something false."""
     launch(world)
+    _new_project(world)
+    world.bell("kyle")
 
-    world.act("kyle", "PUT", "/api/draft/new1", {"data": {"project_name": "Bluestem"}})
+    world.now += timedelta(seconds=10)
+    _new_project(world, deadline="2027-02-01")
+    world.now += timedelta(hours=2)
 
+    assert mine(world, "kyle") == []
+
+
+def test_no_bid_date_set_comes_once_when_the_project_still_has_none_half_an_hour_on(world):
+    launch(world)
+    _new_project(world)                                 # 10:00 AM Central
+    world.now += timedelta(minutes=20)
+    assert mine(world, "kyle") == []
+
+    world.now += timedelta(minutes=15)
     card = world.card("kyle", "Bluestem")
     assert card["body"] == "No bid date set" and card["level"] == "info"
+    assert card["time_label"] == "10:30 AM"
     world.post("kyle", "read", {"card": card["id"]})
 
     for _ in range(3):
         world.now += timedelta(minutes=1)
-        world.act("kyle", "PUT", "/api/draft/new1",
-                  {"data": {"project_name": "Bluestem", "notes": "typing"}})
+        _new_project(world, notes="typing")
         world.bell("kyle")
 
     after = world.card("kyle", "Bluestem")
     assert after["unread"] is False and after["more"] == 0
-    assert len([e for e in world.store["notification_events"]
-                if e["type"] == "no_bid_date"]) == 1
+    assert len(_no_bid_date_lines(world)) == 1
 
 
 def test_the_proposals_made_from_one_estimate_raise_it_once(world):
@@ -376,24 +401,55 @@ def test_the_proposals_made_from_one_estimate_raise_it_once(world):
     its Project (and its bid date). One Project, one line."""
     import drafts
     launch(world)
-    world.act("kyle", "PUT", "/api/draft/new1", {"data": {"project_name": "Bluestem"}})
-
+    _new_project(world)
     drafts.save_draft("new2", {"project_name": "Bluestem", "proposal_of": "new1"},
                       owner_email=KYLE)
+    world.now += timedelta(minutes=31)
 
     card = world.card("kyle", "Bluestem")
     assert card["more"] == 0
-    assert len([e for e in world.store["notification_events"]
-                if e["type"] == "no_bid_date"]) == 1
+    assert len(_no_bid_date_lines(world)) == 1
+
+
+def test_a_new_scope_does_not_raise_no_bid_date_set_a_second_time(world):
+    """The Project became a scope group after its line was raised: it is the same Project."""
+    launch(world)
+    _new_project(world)
+    world.now += timedelta(minutes=31)
+    world.bell("kyle")
+
+    world.set("new1", scope_group={"id": "g1", "label": "Floor A"})
+    world.project("new2", "Bluestem", deadline=None, scope_group={"id": "g1", "label": "Floor B"})
+    world.now += timedelta(minutes=31)
+    world.bell("kyle")
+
+    assert len(_no_bid_date_lines(world)) == 1
 
 
 def test_a_project_created_with_a_bid_date_raises_no_such_line(world):
     launch(world)
 
-    world.act("kyle", "PUT", "/api/draft/new1",
-              {"data": {"project_name": "Bluestem", "deadline": "2027-02-01"}})
+    _new_project(world, deadline="2027-02-01")
+    world.now += timedelta(hours=1)
 
     assert mine(world, "kyle") == []
+
+
+def test_trashing_one_scope_folds_into_the_projects_card(world):
+    """A trashed scope has left the drafts list, but it was part of this Project a moment ago:
+    the line belongs on the Project's card, not on a card of its own."""
+    world.project("p1", "Jayhawk", scope_group={"id": "g1", "label": "Floor A"})
+    world.project("p2", "Jayhawk", scope_group={"id": "g1", "label": "Floor B"})
+    launch(world)
+    world.customer_message("p1", "Jayhawk")
+    world.bell("kyle")
+    world.now += timedelta(minutes=1)
+
+    world.act("will", "DELETE", "/api/draft/p2")
+
+    cards = world.bell("kyle")["cards"]
+    assert len(cards) == 1, [c["title"] for c in cards]
+    assert cards[0]["body"] == "Moved to the Trash · by Will"
 
 
 def test_purging_a_project_closes_its_cards(world):
@@ -444,3 +500,78 @@ def test_assigning_a_sent_project_from_the_board_tells_the_new_estimator(world, 
     assert sent and sent[0][0] == "/api/admin/proposal/p1/assign"
     assert world.card("rj", "Jayhawk")["body"] == "Assigned to you by Will"
     assert mine(world, "will") == []
+
+
+# ── facts the bell has to go and find (#970 review) ──────────────────────────
+def _outside_the_list(world, monkeypatch, *pids):
+    """The drafts list holds the 300 most recently updated Projects; these are older."""
+    import drafts
+    monkeypatch.setattr(drafts, "list_drafts", lambda *a, **k: [
+        s for s in world.summaries() if s["id"] not in pids])
+
+
+def test_a_question_on_an_old_sent_proposal_reaches_its_estimator_before_anyone_opens_the_board(
+        world, monkeypatch):
+    """After a deploy nobody has opened Direct Projects, so the board's copy of the portal rows is
+    empty, and the Proposal is older than the drafts list's 300. Kyle created it; the board has
+    since given it to RJ."""
+    import bell
+    monkeypatch.setitem(bell._HOOKS, "portal_rows", lambda: None)
+    world.project("p1", "Jayhawk")
+    world.sent("p1", "Jayhawk", assigned_estimator=RJ, estimator_email=RJ)
+    _outside_the_list(world, monkeypatch, "p1")
+    launch(world)
+
+    world.customer_message("p1", "Jayhawk")
+
+    assert mine(world, "rj") == ["Dana · Jayhawk"]
+    assert mine(world, "kyle") == []
+
+
+def test_a_question_waits_for_the_portal_instead_of_being_recorded_with_nobody_to_tell(
+        world, monkeypatch):
+    """Just after a restart the portal has not answered yet: who the Project is with, and who is
+    opted in to questions, are not known. The question waits for the next poll; it is not recorded
+    once, with nobody on it, for good."""
+    import bell
+    world.recipients.append({"id": 1, "email": WILL, "kind": "question", "enabled": True})
+    world.project("p1", "Jayhawk")
+    world.sent("p1", "Jayhawk", assigned_estimator=RJ, estimator_email=RJ)
+    launch(world)
+    bell.reset_for_tests()                                  # the restart
+    pending = []
+    monkeypatch.setattr(bell, "_spawn", pending.append)     # the portal has not answered yet
+    world.customer_message("p1", "Jayhawk")
+
+    assert world.badge("rj") == 0 and world.badge("kyle") == 0
+
+    for read in pending:
+        read()
+    assert mine(world, "rj") == ["Dana · Jayhawk"]
+    assert mine(world, "will") == ["Dana · Jayhawk"]
+
+
+def test_a_roster_the_portal_cannot_give_this_minute_is_the_last_one_it_gave(world):
+    world.recipients.append({"id": 1, "email": RJ, "kind": "question", "enabled": True})
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.portal_down = True
+
+    world.customer_message("p1", "Jayhawk")
+
+    assert mine(world, "kyle") == ["Dana · Jayhawk"]
+    assert mine(world, "rj") == ["Dana · Jayhawk"]
+
+
+def test_a_gc_project_outside_the_drafts_list_is_still_judged_by_the_gc_board(world, monkeypatch):
+    world.project("p1", "Jayhawk")
+    world.project("p2", "Loading Dock", audience="GC")
+    _outside_the_list(world, monkeypatch, "p2")
+    launch(world)
+    world.customer_message("p2", "Loading Dock")
+    world.bell("kyle")
+    _deny(monkeypatch, "user", "/gc-projects.html")
+
+    assert team(world, "rj") == []
+    assert team(world, "will") == ["Dana · Loading Dock"]
+    assert mine(world, "kyle") == ["Dana · Loading Dock"]

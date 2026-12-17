@@ -77,11 +77,13 @@ def ran():
 # ── the page has three cards, and the deposit card is not one of them ─────────
 @needs_node
 def test_the_page_renders_the_team_card_the_matrix_and_the_per_project_card(ran):
-    """And, since #970, the bell's role lists between the matrix and the per-project card."""
+    """And, since #970, the bell's role lists: the last card on the page, after the per-project
+    card, because the page is about who the portal emails and the bell's lists never send one."""
     r = ran["render"]
     assert r["cards"] == 4
     assert "Per step" in r["labels"][2]
-    assert "The bell" in r["labels"][3]
+    assert "Per-project" in r["labels"][3]
+    assert "The bell" in r["labels"][-1]
     ids = r["ids"]
     for want in ("nn-chips", "nn-email", "nn-add", "nn-alert", "mx-grid", "mx-legend",
                  "mx-alert", "pp-list", "pp-tabs"):

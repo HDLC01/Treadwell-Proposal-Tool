@@ -194,10 +194,7 @@ def record(events: Iterable[Mapping[str, Any]], people: Iterable[str] = (), *, s
         return 0
     sb = get_client()
     with _LOCK:
-        known = set()
-        for part in _chunks(list(wanted)):
-            res = _run(sb.table(EVENTS).select("source_key").in_("source_key", part))
-            known.update(str(r.get("source_key")) for r in (res.data or []))
+        known = _known(sb, list(wanted))
         fresh = [ev for key, ev in wanted.items() if key not in known]
         if not fresh:
             return 0
@@ -213,6 +210,24 @@ def record(events: Iterable[Mapping[str, Any]], people: Iterable[str] = (), *, s
             _give(sb, events_in_order, to, seen=seen, now_iso=now_iso)
     log.info("notification store: %d new event(s)", len(events_in_order))
     return len(events_in_order)
+
+
+def _known(sb, keys: List[str]) -> set:
+    known = set()
+    for part in _chunks(keys):
+        res = _run(sb.table(EVENTS).select("source_key").in_("source_key", part))
+        known.update(str(r.get("source_key")) for r in (res.data or []))
+    return known
+
+
+def known_keys(keys: Iterable[Any]) -> set:
+    """Which of these source keys are already recorded: a caller with work to do before it can
+    record an event (reading one Project on its own) does it only for the new ones. Raises
+    NotSetUp."""
+    wanted = [k for k in dict.fromkeys(str(k or "") for k in keys) if k]
+    if not wanted:
+        return set()
+    return _known(get_client(), wanted)
 
 
 def _give(sb, events: List[Dict[str, Any]], to: Mapping[str, List[Tuple[str, str]]], *,

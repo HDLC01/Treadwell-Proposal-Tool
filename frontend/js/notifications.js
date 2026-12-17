@@ -368,7 +368,6 @@
       'notified the next time a customer replies, approves, or pays.</p>' +
       GROUPS.map(rosterCardHtml).join("") +
       matrixCardHtml() +
-      bellRolesCardHtml() +
       '<div class="card">' +
         '<div class="lbl">Per-project — assign specific people</div>' +
         '<p class="note" style="margin:0 0 8px">Green = receives THIS project’s emails. Overrides the team list above for that project only. ' +
@@ -395,7 +394,10 @@
           '<span class="pp-pgn" id="pp-pgn" aria-live="polite"></span>' +
           '<button type="button" class="pp-pg" id="pp-next">Next ' + icon("chev-right", 13) + '</button>' +
         '</nav>' +
-      '</div>';
+      '</div>' +
+      // The bell's role lists come last: everything above is who the portal EMAILS, and these
+      // lists never send an email.
+      bellRolesCardHtml();
     if (ROSTER_EDIT) {
       GROUPS.forEach((g) => {
         $(g.btn).addEventListener("click", () => addEmail(g));
