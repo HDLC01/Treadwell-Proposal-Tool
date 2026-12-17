@@ -62,8 +62,8 @@ from typing import Any
 
 from fastapi import Body, Depends, Path, Query, Request
 
-from .. import (appsettings, auth, bizdate, config, db, errors, gmail_drafts, interactions_service, serialize, web,
-               weekly)
+from .. import (appsettings, auth, bizdate, config, db, errors, gmail_drafts, interactions_service, notify, serialize,
+               web, weekly)
 from ..auth import ROLES, name_of_email, refuse_login_change, refuse_new_login, require_role
 from ..events import log_event
 from ..paging import as_id, json_object, page_or_400, path_id
@@ -402,8 +402,14 @@ def weekly_run(body: Any = Body(None), me: dict = Depends(ADMIN_ONLY)):
             res = weekly.build_batch(conn, who, today, week_start=ws, force=_js_truthy(b.get("force")))
         except weekly.BatchExists:
             raise errors.conflict("A Friday batch already exists for %s that week." % who["name"]) from None
-        return {"ok": True, "batches": [serialize.task_batch(res["batch"])],
-                "tasks_created": res["tasks_created"]}
+        owner = conn.execute("select email from users where id = %s", (who["id"],)).fetchone()
+    # Committed, and the connection closed: only now the bell (#979). The owner hears of it, the admin
+    # who ran their own list does not (nobody is told what they did themselves).
+    notify.send("friday_built", owner_id=who["id"], owner_email=owner["email"] if owner else "",
+                owner_name=who.get("name"), week_start=ws.isoformat(), batch_id=res["batch"]["id"],
+                tasks_created=res["tasks_created"], actor_email=me.get("email"))
+    return {"ok": True, "batches": [serialize.task_batch(res["batch"])],
+            "tasks_created": res["tasks_created"]}
 
 
 # ── the phone system ─────────────────────────────────────────────────────────────────────────

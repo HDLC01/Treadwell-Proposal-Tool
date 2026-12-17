@@ -38,6 +38,11 @@ WHAT IS WRITTEN (in one transaction, after the reply, never while Claude runs):
   * the outcome check only flags a disagreement with the call's outcome in the log; it never changes
     the outcome (a person changes that).
 
+THE BELL (#979, spec #967). A suggestion left PENDING (a person's own step is still ahead) is an Info
+item for the salesperson: the one who made the call, else the contact's owner. It is told through
+bd/notify.py once the write has committed and its connection is closed, never inside it; a bell that
+cannot record never undoes the summary.
+
 FAILURES (the CLI errors or times out, no token, a limit reached, a reply that is not the JSON asked
 for, or writing the reply fails: a database error or a constraint) write nothing on the call or the
 contact. They count an attempt in call_summary_runs and set when
@@ -55,7 +60,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from . import bizdate, db, interactions_service, recorder, recordings
+from . import bizdate, db, interactions_service, notify, recorder, recordings
 from .events import log_event
 
 log = logging.getLogger("bd.call_summary")
@@ -184,10 +189,12 @@ def backoff_minutes(attempts: int) -> int:
 # ── the database ─────────────────────────────────────────────────────────────────────────────────
 _DUE_SQL = (
     "select i.id, i.contact_id, i.kind, i.outcome, i.occurred_at, i.transcript, i.provider, c.name as contact_name,"
-    " co.name as company_name, u.name as user_name, coalesce(r.attempts, 0) as attempts"
+    " co.name as company_name, u.name as user_name, coalesce(u.email, o.email) as salesperson_email,"
+    " coalesce(r.attempts, 0) as attempts"
     " from interactions i join contacts c on c.id = i.contact_id"
     " left join companies co on co.id = c.company_id"
     " left join users u on u.id = i.user_id"
+    " left join users o on o.id = c.owner_id"
     " left join call_summary_runs r on r.interaction_id = i.id"
     " where i.provider = any(%s) and btrim(coalesce(i.transcript, '')) <> '' and btrim(coalesce(i.summary, '')) = ''"
     " and (r.interaction_id is null or (r.done_at is null and (r.next_at is null or r.next_at <= bd_now())))"
@@ -315,6 +322,11 @@ def run_one(runner: Callable[..., Any], model: str, connect: Callable[[], Any] |
         log.warning("call summary: interaction %s was not written (%s), attempt %s; trying again in %s min",
                     iid, error, int(call["attempts"]) + 1, wait)
         return {"interaction_id": iid, "result": "failed", "step": None, "error": error}
+    if done["step"] == "pending":
+        # Committed, and the connection closed: only now the bell.
+        notify.send("next_step_pending", contact_id=call["contact_id"], contact_name=call.get("contact_name"),
+                    person_email=call.get("salesperson_email"), action=reply["next_step"]["action"],
+                    interaction_id=iid)
     heard = heard_outcome(call["kind"], call["outcome"])
     if done["result"] == "summarized" and reply["outcome"] != heard:
         log.info("call summary: interaction %s is %s, Claude heard %s; they disagree, the call keeps %s",

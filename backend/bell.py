@@ -1143,8 +1143,9 @@ def has_bd_role(email: str) -> bool:
 def team_filter(person: str, denied_pages: Iterable[str], *, bd_role: bool,
                 roles: Mapping[str, List[str]]) -> Callable[[Mapping[str, Any]], bool]:
     """Which events All team shows this person: those on a page they may open. BD items need a BD
-    role, system alerts the system-alerts list; every other item is judged by its page against
-    the pages the person's role is denied (a GC Project's page is the GC board)."""
+    role, system alerts the system-alerts list, and a Gmail connection's item is its owner's alone
+    (#979: nobody else's business); every other item is judged by its page against the pages the
+    person's role is denied (a GC Project's page is the GC board)."""
     denied = {str(p).lower() for p in denied_pages}
     alerts = {e.lower() for e in roles.get(routing.SYSTEM_ALERTS, [])}
 
@@ -1154,6 +1155,8 @@ def team_filter(person: str, denied_pages: Iterable[str], *, bd_role: bool,
             return bd_role
         if kind == "system":
             return person in alerts
+        if kind == "gmail":
+            return bool(person) and str(ev.get("subject_key") or "").lower() == person
         data = ev.get("data") or {}
         # Events recorded before #970 carry no page: judged by what they are about.
         page = str(data.get("page") or _page(kind, str(data.get("rule") or ""), None)).lower()

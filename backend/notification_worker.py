@@ -18,6 +18,9 @@ EVERY MINUTE, one tick:
     answer from that same tick: only the portal knows what is sent, so while it can't be reached,
     or answers without its rows, the scan waits (it never treats everything as unsent, which would
     raise "Overdue" on sent jobs).
+  * once a Central office day, from 7 AM, the BD morning list (#979, bell_bd.calls_due): one Normal
+    item for each salesperson listing their This Week calls due, read from BD's own database (never
+    BasisBoard) on a connection closed before anything is recorded.
 
 THE FEED NEVER CALLS A SOURCE. It reads the store, plus the plain lines this module gives it
 (source_lines): "Can't reach the portal since 2:14 PM; items may be missing" once the portal has
@@ -54,6 +57,9 @@ THE SWITCHES:
                                            it works only from this worker's read)
   BELL_BASISBOARD_EVERY_MIN     minutes between reads (default 15, 5 to 240)
   BELL_BASISBOARD_DAILY_BUDGET  requests a Central day (default 1000, 0 to 10000)
+  BELL_BD_MORNING_ENABLED       on | off  (default ON: the BD morning list above. Staging's compose
+                                           keeps it OFF, whatever its .env says: staging's BD data
+                                           holds RJ's real contacts)
 Staging's compose keeps the worker and Basisboard off unless the box's .env switches them on:
 staging shares prod's Basisboard key, so its reads spend prod's quota.
 
@@ -77,6 +83,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 import basisboard_client
 import bell
+import bell_bd
 import leads_worker
 import notification_store as store
 import project_facts
@@ -109,7 +116,8 @@ def reset_for_tests() -> None:
     with _LOCK:
         _CLOCK.clear()
         # bb: Basisboard's read clock, loaded from the store once (_bb_state).
-        _CLOCK.update(bb=None, scan_at=None, scan_day=None, tick_at=None)
+        # bd_day: the Central day the BD morning list was read (bd_morning_due).
+        _CLOCK.update(bb=None, scan_at=None, scan_day=None, tick_at=None, bd_day=None)
         _HEALTH.clear()
 
 
@@ -249,6 +257,24 @@ def _after_basisboard_read(now: datetime, found: Dict[str, Any], first: frozense
             log.warning("bell: the Lead autopilot did not start (%s)", type(exc).__name__)
     _note_read(now, cost, based=first & set(found))
     return new
+
+
+# ── the BD morning list: once a Central office day ───────────────────────────
+def bd_morning_enabled() -> bool:
+    """BELL_BD_MORNING_ENABLED: ON unless switched off (staging's compose switches it off)."""
+    return (os.environ.get("BELL_BD_MORNING_ENABLED") or "on").strip().lower() not in (
+        "off", "0", "false", "no")
+
+
+def bd_morning_due(now: datetime) -> bool:
+    """Is the BD morning list due this tick? Switched on, inside Central office hours (a weekday,
+    from 7 AM: before then the day's list is not "this morning", and the weekend has no calls), and
+    not yet read today. Read once a day by this process; a restart reads it again and tells nothing
+    twice (each item's source key is its person and its day)."""
+    if not (bd_morning_enabled() and project_facts.in_office_hours(now)):
+        return False
+    with _LOCK:
+        return _CLOCK["bd_day"] != project_facts.biz_today(now)
 
 
 # ── the Project scan's own clock ─────────────────────────────────────────────
@@ -396,6 +422,15 @@ def _tick(now: datetime, scan: Optional[bool]) -> Dict[str, Any]:
             raise
         except Exception as exc:  # noqa: BLE001 - tried again on the next tick
             log.warning("bell: the Project scan failed (%s)", type(exc).__name__)
+    if bd_morning_due(now):
+        try:
+            new += bell_bd.calls_due(now)
+            with _LOCK:
+                _CLOCK["bd_day"] = project_facts.biz_today(now)
+        except store.NotSetUp:
+            raise
+        except Exception as exc:  # noqa: BLE001 - tried again on the next tick
+            log.warning("bell: the BD morning list was not read (%s)", type(exc).__name__)
     return {"ran": True, "set_up": True, "new": new, "scanned": scanned,
             "basisboard": wants_basisboard}
 
