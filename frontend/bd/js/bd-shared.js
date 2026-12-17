@@ -2116,6 +2116,27 @@
     return '<span class="unc-val" data-unc-field="' + esc(o.kind) + '">' + uncSignHTML(o) + '<span class="unc-text">' + inner + "</span></span>";
   }
 
+  // The "Call <number>" buttons (#1067, settled question 20): an Unconfirmed phone shows the warning icon
+  // inside the button, and "not confirmed" in its spoken label. Not a sign of its own: the button still calls.
+  var UNC_CALL_WORDS = ", not confirmed";
+  /** The warning icon to put after a Call button's words (hidden from a screen reader, which hears
+   *  uncCallAttr's label): "" for a normal phone. */
+  function uncCallHTML(on) { return on ? '<span class="unc-call" aria-hidden="true">' + icon("warning", 16) + "</span>" : ""; }
+  /** ' aria-label="Call 913-555-0101, not confirmed"' for a Call button whose words are `words`; "" for a
+   *  normal phone, whose words are its name. */
+  function uncCallAttr(words, on) { return on ? ' aria-label="' + esc(words + UNC_CALL_WORDS) + '"' : ""; }
+  /** Words to add to an icon-only Call button's aria-label: "" for a normal phone. */
+  function uncCallWords(on) { return on ? UNC_CALL_WORDS : ""; }
+
+  // What Confirmed and Wrong, remove change on a person a list page holds (the Contacts page's account
+  // person, This Week's person and task contact): the server's answer's full Contact carries them all.
+  var UNC_KEYS = ["email", "phone", "phone_e164", "unconfirmed_email", "unconfirmed_phone"];
+  /** Copy the email, the phone and their unconfirmed marks of `contact` onto `who`, when it is that person. */
+  function uncPatch(who, contact) {
+    if (!who || !contact || String(who.id) !== String(contact.id)) return;
+    UNC_KEYS.forEach(function (k) { if (Object.prototype.hasOwnProperty.call(contact, k)) who[k] = contact[k]; });
+  }
+
   /** Under the sign on a wide screen, above it when there is no room below, inside the screen; on a phone
    *  bd.css makes it a sheet at the bottom and nothing is set here. A sign redrawn away closes it. */
   function uncPlace() {
@@ -2332,6 +2353,7 @@
     safeHref: safeHref, gmailComposeHref: gmailComposeHref,
     webHref: webHref, hostOf: hostOf,
     unconfirmed: { words: uncWords, label: uncLabel, signHTML: uncSignHTML, valueHTML: uncValueHTML, emailHTML: uncEmailHTML,
+                   callHTML: uncCallHTML, callAttr: uncCallAttr, callWords: uncCallWords, patch: uncPatch,
                    open: uncOpen, close: uncClose },
     pageHref: pageHref,
     setting: setting,

@@ -621,7 +621,11 @@
     var href = BD.telHref(c);
     if (!S.canSend || archived() || !href) return "";
     var num = BD.fmtPhone(c.phone || c.phone_e164);
-    return '<a class="btn btn-primary cd-call' + (cls || "") + '" data-act="call" href="' + esc(href) + '">' + ico("phone", 18) + "Call " + esc(num) + "</a>";
+    // An Unconfirmed phone (#1067, settled question 20): the warning icon inside, "not confirmed" in the
+    // spoken label; it still calls.
+    var unc = !!c.unconfirmed_phone;
+    return '<a class="btn btn-primary cd-call' + (cls || "") + '" data-act="call" href="' + esc(href) + '"' + BD.unconfirmed.callAttr("Call " + num, unc) + ">" +
+      ico("phone", 18) + "Call " + esc(num) + BD.unconfirmed.callHTML(unc) + "</a>";
   }
 
   /** The date line: a calendar pill, then why ("Marcus asked for this date") or how far off. */
