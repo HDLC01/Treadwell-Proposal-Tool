@@ -422,9 +422,9 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool, score: Any =
     """One person on a This Week company row (#828), from a contacts_summary row: how to reach them,
     their own last live talk, tries and Last connection, any promised call or next step, the task
     this row holds for them (or None), whether they were marked not the right person on this row,
-    whether they are a Primary contact and who owns them (#1015: the page's primary star), and their
-    priority `score` now (scored as the Friday build scores them), which orders the row's people
-    (weekly.lead_first, BDCore.leadFirst)."""
+    whether they are a Primary contact and who owns them (#1015: the page's primary star), whether they
+    are a maintenance contact due now, and their priority `score` now (scored as the Friday build scores
+    them): these order the row's people (weekly.lead_first, BDCore.leadFirst)."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -442,6 +442,7 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool, score: Any =
         "task_id": task_id,
         "not_right_person": bool(not_right_person),
         "primary": bool(row.get("is_primary")),
+        "maintenance_due": bool(row.get("maintenance_due")),
         "score": score,
         "owner": user_ref(row.get("owner_id"), row.get("owner_name")) if row.get("owner_id") is not None else None,
     }

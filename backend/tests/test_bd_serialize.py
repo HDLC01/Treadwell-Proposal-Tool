@@ -137,7 +137,7 @@ WEEK_ROW_PERSON_SPEC = {
     "email": opt(is_str), "confirmed": is_bool, "last_live_at": opt(is_ts), "attempts_since_live": is_int,
     "last_connection_at": opt(is_ts), "promised_date": opt(is_date), "next_step": opt(is_str), "next_step_date": opt(is_date),
     "task_id": opt(is_int), "not_right_person": is_bool, "primary": is_bool, "owner": opt(is_dict),
-    "score": is_int,
+    "maintenance_due": is_bool, "score": is_int,
 }
 WEEK_ROW_SPEC = {
     "id": is_int, "section": is_str, "batch_id": is_int, "task_ids": lambda v: type(v) is list and all(map(is_int, v)),
@@ -922,7 +922,9 @@ def test_week_row_person_exact_output():
     out = check_shape(serialize.week_row_person(contact_row(attempts_since_live=None), None, False),
                       WEEK_ROW_PERSON_SPEC)
     assert (out["task_id"], out["not_right_person"], out["attempts_since_live"]) == (None, False, 0)
-    assert (out["primary"], out["score"]) == (False, 0)
+    assert (out["primary"], out["maintenance_due"], out["score"]) == (False, False, 0)
+    out = serialize.week_row_person(contact_row(category="maintenance", maintenance_due=True), None, False)
+    assert out["maintenance_due"] is True, "a due maintenance person says so: a due row leads with them"
 
 
 def test_primary_rides_the_contact_the_compact_contact_and_the_week_person():

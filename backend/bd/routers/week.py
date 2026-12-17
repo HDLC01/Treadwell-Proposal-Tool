@@ -177,8 +177,8 @@ def row_tab(due: bool) -> str:
 def row_people(people, owner_id, company_id, tab, task_contact_ids) -> list:
     """The people a row shows (`people` from load_row_people): the row's task people first, in task
     order (the first is the person to call first), then the owner's other people at the company on
-    the row's tab (`tab`, row_tab), by name. (week_rows then moves anyone marked not the right person
-    on the row to the end.)"""
+    the row's tab (`tab`, row_tab), by name. (week_rows then puts them in the order the row leads with
+    them, weekly.lead_first.)"""
     by_id = {p["id"]: p for p in people}
     first = [by_id[c] for c in dict.fromkeys(task_contact_ids) if c in by_id]
     seen = {p["id"] for p in first}
@@ -219,11 +219,12 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
         persons = [serialize.week_row_person(p, task_of.get(p["id"]), any((p["id"], t["id"]) in flagged for t in row),
                                              person_score(p, facts.get(company_id)))
                    for p in row_people(people, owner_id, company_id, tab, [t["contact"]["id"] for t in row])]
-        # The row's people in the order the Friday build gives them, now, whoever the task is for (#1015):
-        # the Primary contacts by score, then everyone else by score; anyone marked not the right person on
-        # this row last. The first is whom the row's Call and Next up's Call dial (weekly.lead_first,
-        # BDCore.leadFirst).
-        persons = weekly.lead_first(persons)
+        # The row's people in the order it leads with them, now, whoever the first task is for (#1015):
+        # the Primary contacts by score, then everyone else by score (on a Due now row, the people the row
+        # is for, holding its task or due now, before the owner's other maintenance people there); anyone
+        # marked not the right person on this row last. The first is whom the row's Call and Next up's
+        # Call dial (weekly.lead_first, BDCore.leadFirst).
+        persons = weekly.lead_first(persons, due=place == "due")
         out.append(serialize.week_row(_section(row, live, kinds), row,
                                       company_facts.row_status((t["status"] for t in row), due=place == "due"),
                                       row[0]["contact"]["company"], facts.get(company_id), persons,

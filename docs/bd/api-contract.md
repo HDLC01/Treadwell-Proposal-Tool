@@ -582,6 +582,7 @@ week built before it can hold two people at one company, and they are one row al
       "task_id": 401,
       "not_right_person": false,
       "primary": true,
+      "maintenance_due": false,
       "score": 48,
       "owner": { "id": 1, "name": "Avery Quill" }
     },
@@ -602,6 +603,7 @@ week built before it can hold two people at one company, and they are one row al
       "task_id": null,
       "not_right_person": false,
       "primary": false,
+      "maintenance_due": false,
       "score": 61,
       "owner": { "id": 1, "name": "Avery Quill" }
     }
@@ -645,15 +647,19 @@ week built before it can hold two people at one company, and they are one row al
   week), and for a row an older build made for a company's old star (#1010: the page draws a row light
   green by its category, never by its reason).
 - `people`: the people the row's tasks are for, and the other people **the week's owner** owns at the
-  company on the row's tab (`category`) who are not archived, in the order the Friday build gives a
-  company's people, read live (#1015, `weekly.lead_first` / `BDCore.leadFirst`): the **Primary
-  contacts** by `score`, then everyone else by `score` (equal scores: the lower id first); anyone marked
-  not the right person on this row goes last, primary or not. The first is the row's lead, whom its
+  company on the row's tab (`category`) who are not archived, in the order the row leads with them,
+  read live (#1015, `weekly.lead_first` / `BDCore.leadFirst`): the **Primary contacts** by `score`,
+  then everyone else by `score` (equal scores: the lower id first); on a `maintenance` row, after the
+  primaries come the people the row is for (holding a `task_id` here, or `maintenance_due`) and only
+  then the owner's other maintenance people there, so a coworker who is not due never leads a due row
+  on score alone; anyone marked not the right person on this row goes last, primary or not. A primary
+  leads a maintenance row whether or not they are due. The first is the row's lead, whom its
   Call and Next up's Call dial. Marking someone primary mid-week re-leads the row at once (its `id`,
   `kind` and `reasons` stay the first task's). Each person's `last_live_at`, `attempts_since_live` and
   `last_connection_at` are their own; `task_id` is this row's task for them, or null;
   `not_right_person` is true once they were marked not the right person on this row; `primary`
-  (#1015) whether they are a Primary contact (the page draws their line gold); `score` their priority
+  (#1015) whether they are a Primary contact (the page draws their line gold); `maintenance_due` whether
+  they are a maintenance contact due now (as on a Contact); `score` their priority
   score now, scored as the Friday build scores them (`priority.score` with the company's facts, as of
   today); `owner` (UserRef or null) who owns them, for the primary star (`BD.mayMarkPrimary`).
 

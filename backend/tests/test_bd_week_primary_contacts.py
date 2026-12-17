@@ -47,12 +47,13 @@ def companies_of(picks):
     return [p["company_id"] for p in picks]
 
 
-def person(pid, score=0, primary=False, nrp=False):
-    return {"id": pid, "name": "Person %d" % pid, "score": score, "primary": primary, "not_right_person": nrp}
+def person(pid, score=0, primary=False, nrp=False, task=None, due=False):
+    return {"id": pid, "name": "Person %d" % pid, "score": score, "primary": primary, "not_right_person": nrp,
+            "task_id": task, "maintenance_due": due}
 
 
-def order(people):
-    return [p["id"] for p in weekly.lead_first(people)]
+def order(people, due=False):
+    return [p["id"] for p in weekly.lead_first(people, due=due)]
 
 
 # ── pure: a row's people in order ────────────────────────────────────────────────────────────
@@ -75,6 +76,26 @@ def test_someone_marked_not_the_right_person_goes_last_primary_or_not():
 def test_equal_scores_go_by_the_lower_id_and_a_missing_score_is_0():
     assert order([person(9, 40), person(3, 40), person(5)]) == [3, 9, 5]
     assert order([{"id": 2, "score": None}, {"id": 1, "score": "abc"}, {"id": 3, "score": 1}]) == [3, 1, 2]
+
+
+def test_on_a_due_row_the_people_it_is_for_go_before_a_better_scoring_coworker():
+    """A "Due now" maintenance row is for the people due there (its tasks were made for them). A coworker
+    on the maintenance tab who is not due and holds no task never leads it, however well they score: the
+    row's Call dials someone the row is for. A task holder followed up mid-week (no longer due) and
+    someone who fell due mid-week (no task yet) are both the row's people."""
+    due_one, coworker = person(1, 33, task=301, due=True), person(2, 40)
+    assert order([due_one, coworker], due=True) == [1, 2]
+    assert order([due_one, coworker]) == [2, 1], "a BD row goes by score alone"
+    people = [person(1, 27, task=301), person(2, 48, due=True), person(3, 90)]
+    assert order(people, due=True) == [2, 1, 3], "both the row's people by score, the coworker after"
+    assert order([person(1, 33, task=301, due=True), person(2, 40, nrp=True, task=302, due=True)], due=True) == [1, 2]
+
+
+def test_on_a_due_row_a_primary_still_leads_due_or_not():
+    """As the old person star did: a Primary contact leads the row, then the row's own people, then the
+    rest (the open question for Hanz is whether a primary who is not due should)."""
+    people = [person(1, 33, task=301, due=True), person(2, 10, primary=True), person(3, 90)]
+    assert order(people, due=True) == [2, 1, 3]
 
 
 def test_lead_first_reads_any_key_and_leaves_its_input_alone():
@@ -175,12 +196,16 @@ def _cases():
         {"id": "odd", "args": [[{"id": 2, "score": None}, {"id": 1, "score": "abc"}, {"id": 3, "score": 1}]]},
         {"id": "empty", "args": [[]]},
         {"id": "none", "args": [None]},
+        {"id": "due-row", "args": [[person(1, 33, task=301, due=True), person(2, 40)], True]},
+        {"id": "due-row-mixed", "args": [[person(1, 27, task=301), person(2, 48, due=True), person(3, 90)], True]},
+        {"id": "bd-row", "args": [[person(1, 33, task=301, due=True), person(2, 40)], False]},
     ]
     for k in range(120):
         people = [person(i, rnd.choice([0, 8, 27, 27, 48, 68, 90, rnd.randint(-5, 120)]),
-                         rnd.random() < 0.3, rnd.random() < 0.2)
+                         rnd.random() < 0.3, rnd.random() < 0.2,
+                         rnd.choice([None, None, 300 + i]), rnd.random() < 0.4)
                   for i in rnd.sample(range(1, 40), rnd.randint(0, 8))]
-        out.append({"id": "r%d" % k, "args": [people]})
+        out.append({"id": "r%d" % k, "args": [people, rnd.random() < 0.5]})
     for c in out:
         c["fn"] = "leadFirst"
     return out
@@ -190,7 +215,8 @@ def test_the_page_orders_a_row_the_same_way(tmp_path):
     cases = _cases()
     js = _js(cases, tmp_path)
     for case in cases:
-        assert js[case["id"]] == weekly.lead_first(*case["args"]), case["id"]
+        people, *due = case["args"]
+        assert js[case["id"]] == weekly.lead_first(people, due=bool(due and due[0])), case["id"]
 
 
 # ── property: a primary moves a person, never a company ──────────────────────────────────────

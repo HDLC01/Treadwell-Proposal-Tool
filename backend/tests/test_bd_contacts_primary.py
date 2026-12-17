@@ -195,6 +195,21 @@ def test_a_primary_leads_the_row_at_once_and_the_best_scoring_of_two_leads(bd_se
     assert people(week_rows(avery)[KAW]) == [(NORA, False, 48), (HAL, False, 27)]
 
 
+def test_a_coworker_who_is_not_due_never_leads_a_due_row(bd_seeded, bd_as_user, bd_db):
+    """Kaw Valley's "Due now" row is for Hal (task 301) and Nora (due). Avery's new coworker there, on
+    the maintenance tab, was emailed two weeks ago, so is not due and holds no task: they score above
+    Hal but come after both of the row's people, so neither the row's Call nor Next up's dials them."""
+    x = bd_db.execute("insert into bd.contacts (company_id, name, category, owner_id, source)"
+                      " values (%s, 'Wes Coworker', 'maintenance', %s, 'manual') returning id", (KAW, AVERY)).fetchone()["id"]
+    bd_db.execute("insert into bd.interactions (contact_id, kind, occurred_at, summary)"
+                  " values (%s, 'email', '2026-10-21T10:00:00-05:00', 'Test.')", (x,))
+    row = week_rows(bd_as_user(AVERY))[KAW]
+    got = {p["id"]: p for p in row["people"]}
+    assert got[x]["score"] > got[HAL]["score"] and got[x]["maintenance_due"] is False
+    assert got[NORA]["maintenance_due"] is True and got[HAL]["task_id"] == 301
+    assert [p["id"] for p in row["people"]] == [NORA, HAL, x]
+
+
 def test_a_primary_marked_not_the_right_one_does_not_lead(bd_seeded, bd_as_user):
     avery = bd_as_user(AVERY)
     assert mark(avery, NORA).status_code == 200
@@ -233,6 +248,26 @@ def test_moving_to_another_company_clears_primary(bd_seeded, bd_as_user, bd_db):
                                  {"company_id": BLUESTEM, "moved_to": COTTONWOOD})
     r = avery.patch("/api/bd/contacts/%d" % LENA, json={"company": {"id": BLUESTEM}})
     assert r.status_code == 200 and r.json()["contact"]["primary"] is False, "moving back brings nothing back"
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_a_move_logs_the_removal_from_the_locked_row_not_an_earlier_read(bd_seeded, bd_as_user, bd_db,
+                                                                          monkeypatch, stale):
+    """A mark or unmark that commits between the PATCH's first read and its update: the history follows
+    the person as the move found them (their row locked), so it never ends on "Made a primary contact"
+    for someone who is not one, and never logs a removal twice."""
+    from bd.routers import contacts as route
+    avery = bd_as_user(AVERY)
+    if not stale:
+        assert mark(avery, LENA).status_code == 200
+    real = route._summary_row
+    monkeypatch.setattr(route, "_summary_row", lambda conn, cid: dict(real(conn, cid), is_primary=stale))
+    before = len(events(bd_db))
+    r = avery.patch("/api/bd/contacts/%d" % LENA, json={"company": {"id": COTTONWOOD}})
+    assert r.status_code == 200, r.text
+    assert primaries(bd_db) == {}
+    removed = [e for e in events(bd_db)[before:] if e[0] == "contact_primary_removed"]
+    assert len(removed) == (0 if stale else 1)
 
 
 def test_a_patch_that_keeps_the_company_keeps_primary(bd_seeded, bd_as_user, bd_db):

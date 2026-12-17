@@ -2400,10 +2400,13 @@ def test_next_up_and_every_row_show_the_companys_last_connection(page_as, expect
         expect(extra.locator('[data-company="12"] .wk-co-conn')).to_have_text("Last connection Jun 15, 2026")
 
 
-def test_a_text_from_anyone_at_the_company_moves_its_last_connection_and_one_we_sent_does_not(page_as, expect):
-    """Nora (Kaw Valley, never talked live) texts us on Tue Nov 3: Next up, which she leads by score
-    (#1015), reads Nov 3. A text we send Dana on Nov 3 leaves Prairie Ridge on her Oct 20 call; the
-    score's Last live talk beside Next up is Nora's own, and a text is not one: none yet."""
+def test_a_text_from_anyone_at_the_company_moves_its_last_connection_and_one_we_sent_does_not(env, page_as,
+                                                                                               expect):
+    """Nora (Kaw Valley, never talked live, a Primary contact so she leads Next up whether or not she is
+    still due, #1015) texts us on Tue Nov 3: Next up reads Nov 3. A text we send Dana on Nov 3 leaves
+    Prairie Ridge on her Oct 20 call; the score's Last live talk beside Next up is Nora's own, and a
+    text is not one: none yet."""
+    make_primary(env[1], NORA_C)
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     log_at(pg, NORA_C, "sms", "in")
@@ -2639,6 +2642,9 @@ def test_marking_a_primary_on_next_up_makes_them_lead_and_call_dials_them(env, p
     expect(pg.locator(NEXT_CALL)).to_have_attribute("href", NORA_TEL)
     expect(pstar(pg, "#wk-next .wk-next-namerow", NORA_C)).to_have_attribute("aria-pressed", "true")
     expect(pstar(pg, "#wk-next .wk-next-also", HAL_C)).to_have_attribute("aria-pressed", "true")
+    hal_also = pg.locator('#wk-next .wk-next-also .wk-person[data-person="%d"]' % HAL_C)
+    expect(hal_also).to_have_class(re.compile(r"\bis-primary\b"))
+    assert hal_also.evaluate("e => getComputedStyle(e).backgroundColor") == GOLD, "Hal stays gold under Also at"
     expect(toasts(pg)).to_contain_text("Nora Lindqvist is now a primary contact at Kaw Valley Cold Storage.")
     assert primaries_of(env[1], KAW) == [HAL_C, NORA_C]
     wait_week(pg)

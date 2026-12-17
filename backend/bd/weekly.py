@@ -22,7 +22,7 @@ PURE RULES (no database)
                                                               best first, excluded ones left out
     rank_companies(contacts, facts_by_id, companies, today, busy=(), week_start=None, owner=None,
                    leads=())                                  -> [Pick]   one per company (#828)
-    lead_first(people, key="id") -> [person]                  a row's people in order: who it leads with (#1015)
+    lead_first(people, key="id", due=False) -> [person]       a row's people in order: who it leads with (#1015)
     members(company picks) -> [Pick]                          the people who get the tasks
     pick_weekly(ranked, n_new=5, n_follow=5) -> [Pick]        the week: at most 10 rows (#859)
     bd_split(room, want_new, want_follow) -> (new, follow)    how the BD room is shared
@@ -365,16 +365,19 @@ def _score_of(p: Any) -> float:
     return float(v) if isinstance(v, (int, float)) and v == v else 0.0
 
 
-def lead_first(people: Any, key: str = "id") -> list:
-    """BDCore.leadFirst (#1015): a This Week row's `people` in the order the row leads with them, the
-    order the Friday build gives a company's people: Primary contacts (`primary`) first, best `score`
-    first, then everyone else by `score`; anyone marked not the right person on the row
-    (`not_right_person`) last, primary or not, so the row's Call never dials someone this week found is
-    not the one. Equal scores go by `key` (the lower id first), as the build's tie key does inside one
-    company. A new list; the input is untouched."""
+def lead_first(people: Any, key: str = "id", *, due: bool = False) -> list:
+    """BDCore.leadFirst (#1015): a This Week row's `people` in the order the row leads with them:
+    Primary contacts (`primary`) first, best `score` first, then everyone else by `score`; anyone marked
+    not the right person on the row (`not_right_person`) last, primary or not, so the row's Call never
+    dials someone this week found is not the one. On a "Due now" maintenance row (`due`), after the
+    primaries come the people the row is for (holding its task, `task_id`, or due now,
+    `maintenance_due`), then the owner's other maintenance people there: a coworker who is not due never
+    leads a due row on score alone. Equal scores go by `key` (the lower id first), as the build's tie
+    key does inside one company. A new list; the input is untouched."""
     def order(p: Any) -> tuple:
         k = p.get(key)
-        return (bool(p.get("not_right_person")), not p.get("primary"), -_score_of(p),
+        theirs = p.get("task_id") is not None or bool(p.get("maintenance_due"))
+        return (bool(p.get("not_right_person")), not p.get("primary"), bool(due) and not theirs, -_score_of(p),
                 (0, k) if isinstance(k, (int, float)) else (1, str(k)))
     return sorted(people or [], key=order)
 

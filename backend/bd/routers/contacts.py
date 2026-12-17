@@ -432,10 +432,14 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
             if co["id"] != row["company_id"]:
                 check_company = co["name"]
                 # A Primary contact leads the company they are at (#1015): moving company clears it, in
-                # the same statement, and says so on their history.
+                # the same statement, and says so on their history. Whether they are primary is read with
+                # their row locked, not from the first read above: a mark or unmark that committed since
+                # then must neither go unlogged nor be logged twice.
                 sets += ["company_id = %s", "primary_at = null", "primary_by = null"]
                 params.append(co["id"])
-                if row["is_primary"]:
+                was = conn.execute("select primary_at is not null as primary from contacts where id = %s for update",
+                                   (cid,)).fetchone()
+                if was is not None and was["primary"]:
                     log_event(conn, PRIMARY_REMOVED, actor=user, contact_id=cid,
                               data={"company_id": row["company_id"], "moved_to": co["id"]})
 

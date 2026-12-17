@@ -1304,7 +1304,7 @@
         rowsOf(w).forEach(function (x) {
           if (!x.company || x.company.id !== co.id) return;
           (x.people || []).forEach(function (y) { if (y.id === pid) y.primary = !!res.primary; });
-          if (window.BDCore) x.people = window.BDCore.leadFirst(x.people);
+          if (window.BDCore) x.people = window.BDCore.leadFirst(x.people, x.category === "maintenance");
         });
       });
       renderMain();
