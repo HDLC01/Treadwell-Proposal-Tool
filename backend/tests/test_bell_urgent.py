@@ -8,8 +8,9 @@ cards, one pop-up at a time, the shared check between tabs) is test_e2e_bell_urg
   * An unread Urgent card is pinned: it sits above every other card, however old it is.
   * The feed names the pop-up candidates: Mine's cards holding an Urgent row the person has neither
     read nor seen, newest first.
-  * Closing a pop-up marks that one card seen (POST /api/bell/seen {"card": ...}); it stays unread
-    and pinned. The next check, in this tab or any other, no longer offers it.
+  * Closing a pop-up marks that one card seen (POST /api/bell/seen {"card": ..., "up_to": row}), no
+    further than the Urgent row it showed (the feed's `popup_rows`); it stays unread and pinned. The
+    next check, in this tab or any other, no longer offers it, but a newer Urgent row still does.
   * Opening it marks it read: no longer pinned, no longer a candidate.
   * A later Normal line on a card whose Urgent row was already closed does not pop it up again; a new
     Urgent row does.
@@ -22,16 +23,21 @@ from datetime import timedelta
 
 import basisboard_client
 import main
+import notification_store
 from bell_world import KYLE, WILL, client, launch, world  # noqa: F401
+from conftest import FakeTable
 
 
 def feed(w, who="kyle", **params):
     return w.bell(who, **params)
 
 
-def close(w, who, card_id):
-    """What the pop-up's Close sends: seen, for that one card."""
-    return w.post(who, "seen", {"card": card_id})
+def close(w, who, card_id, up_to=None):
+    """What the pop-up's Close sends: seen, for that one card, up to the Urgent row it showed."""
+    body = {"card": card_id}
+    if up_to is not None:
+        body["up_to"] = up_to
+    return w.post(who, "seen", body)
 
 
 # ── the demo ─────────────────────────────────────────────────────────────────
@@ -254,6 +260,90 @@ def test_a_new_urgent_line_on_a_closed_card_pops_it_up_again(world):
     world.customer_message("p1", "Jayhawk", body="Hello again")
 
     assert feed(world)["popups"] == [card["id"]]
+
+
+def test_the_feed_names_the_urgent_row_each_pop_up_shows(world):
+    """The page keys a Close on the card AND this row, so a newer Urgent row on the same card is a
+    new pop-up, and Close sends it back as the row it showed."""
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.customer_message("p1", "Jayhawk", body="First")
+    first = feed(world)
+    card = world.card("kyle", "Jayhawk")
+    assert first["popup_rows"] == {card["id"]: card["row_id"]}
+
+    world.now += timedelta(minutes=1)
+    world.customer_message("p1", "Jayhawk", body="Second")
+
+    second = feed(world)
+    assert second["popup_rows"][card["id"]] > first["popup_rows"][card["id"]]
+
+
+def test_closing_marks_seen_only_up_to_the_row_the_pop_up_showed(world):
+    """The mark-seen race (spec #967): the pop-up shows the first message; the Customer writes again
+    and somebody else's check records it; Kyle presses Close on the pop-up still showing the first.
+    The second message has not been seen by anyone here, so it still pops up."""
+    world.recipients.append({"id": 1, "email": WILL, "kind": "question", "enabled": True})
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.customer_message("p1", "Jayhawk", body="First")
+    card = world.card("kyle", "Jayhawk")
+    shown = feed(world)["popup_rows"][card["id"]]
+    world.now += timedelta(minutes=1)
+    world.customer_message("p1", "Jayhawk", body="Second")
+    feed(world, "will")                                     # Will's check records it for both
+
+    assert close(world, "kyle", card["id"], up_to=shown)["found"] is True
+
+    f = feed(world)
+    assert f["popups"] == [card["id"]], "the second message was swallowed by a Close on the first"
+    assert f["popup_rows"][card["id"]] > shown
+
+    close(world, "kyle", card["id"], up_to=f["popup_rows"][card["id"]])
+    assert feed(world)["popups"] == []
+
+
+def test_an_up_to_beyond_the_card_never_marks_more_than_it_holds(world):
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.customer_message("p1", "Jayhawk")
+    card = world.card("kyle", "Jayhawk")
+
+    close(world, "kyle", card["id"], up_to=10 ** 9)
+
+    assert feed(world)["popups"] == []
+    world.now += timedelta(minutes=1)
+    world.customer_message("p1", "Jayhawk", body="Hello again")
+    assert feed(world)["popups"] == [card["id"]], "seen stopped at the card's own newest row"
+
+
+def test_the_pop_up_check_reads_only_the_rows_it_could_offer(world, monkeypatch):
+    """It runs on every check of every tab. Urgent rows already seen (the launch baseline, closed
+    pop-ups) build up for 90 days and are never read again by it: an unbounded read would be cut
+    at PostgREST's row cap, unordered, and could drop the newest row."""
+    for i in range(30):
+        world.project("p%d" % i, "Job %d" % i)
+        world.customer_message("p%d" % i, "Job %d" % i)
+    launch(world)                              # all 30 recorded as seen, unread and pinned
+    world.now += timedelta(minutes=1)
+    world.customer_message("p7", "Job 7", body="Are you coming?")
+    read = []
+    real = FakeTable.execute
+
+    def spy(self):
+        res = real(self)
+        if (self.name == notification_store.ROWS and self._op == "select"
+                and ("level", notification_store.URGENT) in self._filters):
+            read.append(len(res.data or []))
+        return res
+
+    monkeypatch.setattr(FakeTable, "execute", spy)
+
+    f = feed(world)
+
+    assert f["urgent"] == 30
+    assert f["popups"] == [world.card("kyle", "Job 7")["id"]]
+    assert read and max(read) <= 2, "the pop-up check read %r Urgent rows" % read
 
 
 def test_a_dismissed_card_never_pops_up(world):

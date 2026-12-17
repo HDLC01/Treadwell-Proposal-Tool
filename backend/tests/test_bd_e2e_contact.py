@@ -1016,6 +1016,22 @@ def test_phone_call_bar_and_folded_details(page_as, expect):
     assert menu_acts(pg)[0] == "log-call"
 
 
+def test_phone_the_bells_urgent_pop_up_sits_above_the_call_bar(page_as, expect):
+    """The bell's Urgent pop-up (#971) stays until clicked, so on the phone it must not cover Call
+    and Log: it sits above the call bar."""
+    _, pg = page_as(contact_path(DANA, "&from=week"), AVERY, PHONE)
+    callbar = pg.locator(".cd-callbar")
+    expect(callbar).to_be_visible()
+    pg.locator("#tw-urgent").wait_for(state="attached", timeout=15000)
+    pg.evaluate("() => { const p = document.getElementById('tw-urgent'); p.classList.add('is-on');"
+                " document.getElementById('tw-urgent-title').textContent = 'Lee \u00b7 Sysco';"
+                " document.getElementById('tw-urgent-acts').hidden = false; }")
+    pop = pg.locator("#tw-urgent").bounding_box()
+    bar = callbar.bounding_box()
+    assert pop["height"] > 0
+    assert pop["y"] + pop["height"] <= bar["y"] + 1, (pop, bar)
+
+
 def test_desktop_keeps_details_open_and_has_no_call_bar(page_as, expect):
     _, pg = page_as(contact_path(DANA), AVERY)
     assert pg.locator("#cd-details-fold").evaluate("d => d.open") is True

@@ -1027,19 +1027,22 @@
   //
   // Urgent (#971): an unread Urgent card is PINNED, in its own "Urgent" group above Today, and red.
   // It also pops up: ONE pop-up at a time, saying "N more urgent items" when there are others, and
-  // it stays until clicked. Open marks it read and goes to it; Close marks that one card seen (it
-  // stays unread and pinned), so the next check, in this tab or any other, no longer offers it. The
+  // it stays until clicked. Open marks it read and goes to it; Close marks that one card seen up to
+  // the Urgent row it showed (it stays unread and pinned), so the next check, in this tab or any
+  // other, no longer offers it, while a newer Urgent row on the same card is a new pop-up. The
   // pop-up's words sit in ONE assertive alert live region, written as plain text (textContent, never
   // markup). Both actions are also in the panel: a card's link marks it read, and opening the panel
-  // marks seen.
+  // marks seen (only while the tab is in view: a hidden tab's open panel is not being looked at).
   //
   // ONE CHECK FOR EVERY OPEN TAB (#971). Staff keep several tabs open all day. The tabs share their
   // check through a BroadcastChannel: whichever tab is due takes a Web Lock, asks the server and
   // posts the answer to the others; the time of the last check sits in localStorage, so a tab
   // finding it fresh waits for the answer instead of asking again. A visible tab is due every
   // minute; when every tab is hidden one of them checks at most every 5 minutes, and says so
-  // (`?hidden=1`), so the server reads no Basisboard for it. A tab that opens asks the others for
-  // their last answer, and checks on its own if none comes.
+  // (`?hidden=1`), so the server reads no Basisboard for it. A check that gets no answer is given up
+  // after 20 seconds, so one stuck request never holds the lock from every tab. A tab that opens
+  // asks the others for their last answer (less what they have closed since), and checks on its
+  // own if none comes.
   //
   // The old routes (/api/notifications, /seen) still answer for one release, for tabs that were
   // open before the deploy and still run the old script. All wiring is here (CSP: no inline
@@ -1078,15 +1081,18 @@
       '<span class="tw-urgent-time" id="tw-urgent-time"></span>' +
       '<span class="tw-urgent-more" id="tw-urgent-more"></span></div>' +
       '<div class="tw-urgent-acts" id="tw-urgent-acts" hidden>' +
-      '<button type="button" class="tw-urgent-open" id="tw-urgent-open">Open</button>' +
-      '<button type="button" class="tw-urgent-close" id="tw-urgent-close">Close</button></div>';
+      '<button type="button" class="tw-urgent-open" id="tw-urgent-open" aria-describedby="tw-urgent-title">Open</button>' +
+      '<button type="button" class="tw-urgent-close" id="tw-urgent-close" aria-describedby="tw-urgent-title">Close</button></div>';
     document.body.appendChild(pop);
     const popPart = (id) => pop.querySelector("#tw-urgent-" + id);
 
     let cards = [], open = false, setUp = true, note = "", view = "mine";
     let mine = [];                 // the person's own cards, from the last check
     let popIds = [];               // the pop-up candidates the last check named, newest first
-    let closedHere = new Set();    // closed or opened in this tab, until a check stops naming them
+    let popRows = {};              // card id -> the newest unseen Urgent row the last check named
+    // Closed or opened in this tab: card id -> the Urgent row it was showing. A check naming the
+    // card with a NEWER row (the Customer wrote again) pops it up again.
+    let closedAt = new Map();
     let showing = "";              // what the pop-up says now, so a check saying the same is silent
     let latest = null;             // the last answer this tab holds, for a tab that asks for it
 
@@ -1096,7 +1102,13 @@
     // The level's colour rides the classes the old bell already styled.
     const SEV = { urgent: "high", normal: "medium", info: "low" };
     const VISIBLE_MS = 60000, HIDDEN_MS = 300000, SLACK_MS = 2000, ASK_MS = 1500;
+    const GIVE_UP_MS = 20000;      // a check with no answer by then is abandoned, freeing the lock
     const CHECKED_KEY = "tw_bell_checked_at";
+    try { localStorage.removeItem("tw_toasted"); } catch { /* the old toast's key, no longer used */ }
+
+    const rowOf = (id) => Number(popRows[id]) || 0;
+    const isClosed = (id) => closedAt.has(id) && closedAt.get(id) >= rowOf(id);
+    function closeHere(id) { closedAt.set(id, rowOf(id)); }
 
     function headers(json) {
       const h = { Authorization: "Bearer " + (window.__TW_TOKEN || "") };
@@ -1178,23 +1190,25 @@
       const c = cards.find((x) => x.id === id);
       if (c && c.mine === false) return;      // not theirs: nothing of theirs to mark read
       if (c) { c.unread = false; c.unseen = false; c.more = 0; c.pinned = false; }
-      closedHere.add(id);
+      closeHere(id);
       post("/api/bell/read", { card: id }, leaving);
       if (!leaving) renderList();
     }
     function dismissCard(id) {
       cards = cards.filter((x) => x.id !== id);
       mine = mine.filter((x) => x.id !== id);
-      closedHere.add(id);
+      closeHere(id);
       post("/api/bell/dismiss", { card: id });
       renderList();
     }
     /** Seen, up to the newest row this panel showed: a row the panel never drew stays new. Every
-     *  pop-up candidate is a card the panel showed, so none is left to pop up. */
+     *  pop-up candidate is a card the panel showed, so none is left to pop up. Only while the tab
+     *  is in view: a hidden tab's open panel, refreshed by another tab's check, is not being read. */
     function markSeen() {
       if (view !== "mine") return;           // All team is for looking; it never clears a badge
+      if (document.hidden) return;
       const upTo = cards.reduce((m, c) => Math.max(m, Number(c.row_id) || 0), 0);
-      popIds.forEach((id) => closedHere.add(id));
+      popIds.forEach(closeHere);
       if (!upTo || !cards.some((c) => c.unseen)) return;
       cards.forEach((c) => { c.unseen = false; });
       post("/api/bell/seen", { up_to: upTo });
@@ -1203,7 +1217,7 @@
     // ── the Urgent pop-up ──
     /** The candidate it shows now: the newest the last check named that this tab has not closed. */
     function waiting() {
-      return popIds.filter((id) => !closedHere.has(id) && mine.some((c) => c.id === id));
+      return popIds.filter((id) => !isClosed(id) && mine.some((c) => c.id === id));
     }
     function renderPop() {
       const left = open ? [] : waiting();
@@ -1220,7 +1234,7 @@
         return;
       }
       const n = left.length - 1;
-      const words = [c.id, c.title || "", c.body || "", c.time_label || "", n].join("\u0000");
+      const words = [c.id, rowOf(c.id), c.title || "", c.body || "", c.time_label || "", n].join("\u0000");
       if (words === showing) return;       // the same words again: not announced twice
       showing = words;
       pop.dataset.card = c.id;
@@ -1241,20 +1255,22 @@
       const c = popCard();
       if (!c) return;
       const to = safeNotifLink(c.link);
-      closedHere.add(c.id);
+      closeHere(c.id);
       c.unread = false; c.unseen = false; c.pinned = false;
       post("/api/bell/read", { card: c.id }, !!to);
       if (to) { location.href = to; return; }
       renderPop();
       openP();
     }
-    /** Close: that one card seen. It stays unread and pinned in the panel. */
+    /** Close: that one card seen, up to the Urgent row it showed (a newer one, recorded while it
+     *  was up, still pops up). It stays unread and pinned in the panel. */
     function closePop() {
       const c = popCard();
       if (!c) return;
-      closedHere.add(c.id);
+      const row = rowOf(c.id);
+      closeHere(c.id);
       c.unseen = false;
-      post("/api/bell/seen", { card: c.id });
+      post("/api/bell/seen", row ? { card: c.id, up_to: row } : { card: c.id });
       renderPop();
     }
     popPart("open").addEventListener("click", (e) => { e.stopPropagation(); openPop(); });
@@ -1286,14 +1302,16 @@
       setUp = j.set_up !== false; note = j.note || "";
       mine = Array.isArray(j.cards) ? j.cards : [];
       popIds = Array.isArray(j.popups) ? j.popups.map(String) : [];
-      // A card closed here stays closed until a check no longer names it (the server has the close).
-      closedHere = new Set(Array.from(closedHere).filter((id) => popIds.indexOf(id) >= 0));
+      popRows = j.popup_rows && typeof j.popup_rows === "object" ? j.popup_rows : {};
+      // A card closed here stays closed while a check still names it at the row it was showing (the
+      // server has the close); a check naming it with a newer row, or not at all, forgets it.
+      closedAt = new Map(Array.from(closedAt).filter(([id]) => popIds.indexOf(id) >= 0 && isClosed(id)));
       setBadge(j.badge || 0);
       const u = Number(j.urgent) || 0;
       bell.setAttribute("aria-label", u > 0 ? "Notifications, " + u + " urgent" : "Notifications");
       if (view === "mine") {
         cards = mine;
-        if (open) { renderList(); markSeen(); }
+        if (open) { renderList(); markSeen(); }   // markSeen does nothing while the tab is hidden
       }
       renderPop();
     }
@@ -1303,15 +1321,18 @@
         if (!force && !due()) return;
         try { localStorage.setItem(CHECKED_KEY, String(Date.now())); } catch { /* private mode */ }
         const hidden = !!document.hidden;
+        const ctl = typeof window.AbortController === "function" ? new window.AbortController() : null;
+        const timer = ctl ? setTimeout(() => ctl.abort(), GIVE_UP_MS) : 0;
         try {
           const r = await fetch(apiBase() + "/api/bell" + (hidden ? "?hidden=1" : ""),
-                                { headers: headers(false) });
+                                { headers: headers(false), signal: ctl ? ctl.signal : undefined });
           const j = await r.json();
           if (j && j.ok) {
             takeMine(j);
             if (channel) channel.postMessage({ type: "feed", who: me, feed: j });
           }
-        } catch { /* offline — keep the last view */ }
+        } catch { /* offline, or given up: keep the last view */ }
+        finally { clearTimeout(timer); }
       });
     }
     /** All team, asked by this tab alone while its panel shows it. */
@@ -1327,13 +1348,20 @@
         }
       } catch { /* offline — keep the last view */ }
     }
+    /** The last answer, for a tab that has just opened, less what was closed or opened here since:
+     *  the server already has those, but this answer is from before. */
+    function sharable() {
+      const popups = (Array.isArray(latest.popups) ? latest.popups.map(String) : [])
+        .filter((id) => !isClosed(id));
+      return Object.assign({}, latest, { popups: popups });
+    }
     let heard = false;
     if (channel) {
       channel.addEventListener("message", (e) => {
         const m = (e && e.data) || {};
         if (m.who !== me) return;             // another sign-in on this browser: not ours
         if (m.type === "feed" && m.feed) { heard = true; takeMine(m.feed); }
-        else if (m.type === "hello" && latest) channel.postMessage({ type: "feed", who: me, feed: latest });
+        else if (m.type === "hello" && latest) channel.postMessage({ type: "feed", who: me, feed: sharable() });
       });
     }
 
@@ -1386,8 +1414,13 @@
       check();
       if (open && view === "team") loadTeam();
     }, VISIBLE_MS);
-    // Coming back to a tab shows current state at once when the last check is a minute old.
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+    // Coming back to a tab shows current state at once when the last check is a minute old; a
+    // panel left open there is now being looked at, so what it shows is seen.
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      if (open) markSeen();
+      check();
+    });
   }
 
   function injectSidebarStyles() {

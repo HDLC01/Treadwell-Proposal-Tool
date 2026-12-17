@@ -10748,9 +10748,9 @@ def api_bell_role_set(body: BellRoleIn, request: Request) -> Dict[str, Any]:
 def api_bell_seen(body: BellSeenIn, request: Request) -> Dict[str, Any]:
     """Seen, up to the newest row the panel showed; or, with `card`, that one card (closing its
     Urgent pop-up, #971: it stays unread and pinned). Clears only the caller's own badge."""
-    if body.card is not None:
+    if body.card is not None:                 # `up_to` here is the Urgent row the pop-up showed
         return _bell_action(request, lambda person: notification_store.mark_card_seen(
-            person, body.card))
+            person, body.card, body.up_to))
     person = _bell_person(request)
     try:
         return {"ok": True, "set_up": True,

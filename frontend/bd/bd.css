@@ -1699,6 +1699,8 @@
   .bd-app .cd-callbar.is-log-only .cd-callbar-log { flex: 1 1 auto; }
   .bd-app.cd-has-callbar .cd-page { padding-bottom: calc(var(--bd-hit) + 48px); }
   .bd-app.cd-has-callbar #bd-toasts { bottom: calc(var(--bd-hit) + 32px); }
+  /* The bell's Urgent pop-up (auth.js, #971) stays until clicked: it sits above the bar, not on Call. */
+  .bd-app.cd-has-callbar #tw-urgent { bottom: calc(var(--bd-hit) + 32px); }
 }
 /* Record a Call (#884): the header's button, its microphone in the one red; Play under a recorded call
    and its player. */

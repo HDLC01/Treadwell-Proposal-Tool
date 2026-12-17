@@ -1175,7 +1175,7 @@
   }
 
   // ── toasts (#807: moved in from BD's own shell, which the tool's shell replaced) ─────────────
-  // The tool's toasts (#tw-toasts, auth.js) are its customer-message previews; BD's are the answers
+  // The tool's Urgent pop-up (#tw-urgent, auth.js, #971) is the bell's; BD's toasts are the answers
   // to what the person just did ("Done. Nothing logged.", with Undo), so they keep their own stack,
   // #bd-toasts, styled by bd.css and above an open sheet.
 

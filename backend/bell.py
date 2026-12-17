@@ -728,7 +728,7 @@ def _record_todays_items(basisboard: bool = True) -> None:
 
 def not_set_up() -> Dict[str, Any]:
     return {"ok": True, "set_up": False, "note": NOT_SET_UP, "cards": [], "badge": 0,
-            "urgent": 0, "popups": []}
+            "urgent": 0, "popups": [], "popup_rows": {}}
 
 
 def has_bd_role(email: str) -> bool:

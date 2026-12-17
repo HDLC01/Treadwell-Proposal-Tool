@@ -17,7 +17,12 @@ What it proves:
     text; it stays until clicked (ten minutes of checks later it is still there);
   * Open sends read for that card and goes to it; Close sends seen for that card and shows the next;
   * a Close in one tab clears the pop-up in another tab on that tab's next check;
-  * two open tabs make one check, not two, and the second tab shows the first tab's answer;
+  * Close sends the Urgent row it showed, and a newer Urgent row on a closed card pops up again;
+  * a tab opened just after a Close does not get the closed pop-up back from the older answer;
+  * a hidden tab with its panel open marks nothing seen until the person comes back to it;
+  * two open tabs make one check, not two, and the second tab shows the first tab's answer; a tab
+    finding another holding the check does not check too; a check with no answer is given up, so
+    the next one still goes out;
   * a hidden tab checks at most every 5 minutes, and says it is hidden;
   * the pop-up's buttons are reached with the keyboard, and Enter works them;
   * every pop-up action is also in the panel (the card's link reads it; opening the panel is seen);
@@ -82,7 +87,8 @@ SYSCO = card("project|proposal:p2", "Lee · Sysco", "Is Monday still on?", 15)
 OPENED = card("project|proposal:p3", "Nearman Creek", "Opened the proposal", 9, kind="crm_step",
               level="normal", pinned=False, icon="eye")
 FEED = {"ok": True, "set_up": True, "view": "mine", "badge": 3, "urgent": 2,
-        "popups": [SYSCO["id"], JAYHAWK["id"]], "cards": [SYSCO, JAYHAWK, OPENED]}
+        "popups": [SYSCO["id"], JAYHAWK["id"]], "popup_rows": {SYSCO["id"]: 15, JAYHAWK["id"]: 14},
+        "cards": [SYSCO, JAYHAWK, OPENED]}
 
 
 ERRORS = {}                 # what each tab logged, by id(page), for a failure's message
@@ -96,12 +102,16 @@ class FakeBell:
         self.feed = copy.deepcopy(feed or FEED)
         self.gets = []              # the query of every GET /api/bell ("" for Mine)
         self.posts = []             # (path, body) of every action
+        self.hang = 0               # the next N GET /api/bell never get an answer
 
     def handle(self, route):
         req = route.request
         url = urllib.parse.urlsplit(req.url)
         if req.method == "GET" and url.path == "/api/bell":
             self.gets.append(url.query)
+            if self.hang > 0:
+                self.hang -= 1
+                return lambda route: None          # left pending: the network went quiet
             return self._json(self.feed)
         body = json.loads(req.post_data or "{}")
         self.posts.append((url.path, body))
@@ -288,11 +298,11 @@ def test_close_marks_that_card_seen_and_shows_the_next_then_nothing(tabs):
     pg = loaded(t)
     pg.click("#tw-urgent-close")
     wait_pop(pg, "Dana · Jayhawk")
-    assert t.fake.posts[-1] == ("/api/bell/seen", {"card": SYSCO["id"]})
+    assert t.fake.posts[-1] == ("/api/bell/seen", {"card": SYSCO["id"], "up_to": 15})
     assert pg.inner_text("#tw-urgent-more") == ""
     pg.click("#tw-urgent-close")
     wait_no_pop(pg)
-    assert t.fake.posts[-1] == ("/api/bell/seen", {"card": JAYHAWK["id"]})
+    assert t.fake.posts[-1] == ("/api/bell/seen", {"card": JAYHAWK["id"], "up_to": 14})
     assert not pg.is_visible("#tw-urgent-open")
     assert urllib.parse.urlsplit(pg.url).path == PAGE, "Close goes nowhere"
     assert not [p for p, _ in t.fake.posts if p == "/api/bell/read"], "Close is not read"
@@ -337,6 +347,79 @@ def test_a_close_in_one_tab_clears_it_in_another_on_its_next_check(tabs):
     wait_pop(b, "Dana · Jayhawk")
 
 
+def test_a_new_urgent_message_on_a_closed_card_pops_up_again(tabs):
+    """Lee's message pops up and Pat presses Close. Within the minute Lee writes again: the next
+    check names the same card with a newer Urgent row, and that is a new pop-up, not the one closed."""
+    t = tabs()
+    pg = loaded(t)
+    t.stop_clock(pg)
+    pg.click("#tw-urgent-close")
+    wait_pop(pg, "Dana · Jayhawk")
+    pg.click("#tw-urgent-close")
+    wait_no_pop(pg)
+    sysco = next(c for c in t.fake.feed["cards"] if c["id"] == SYSCO["id"])
+    sysco.update(body="Never mind, Tuesday works", row_id=21, event_id=21, unseen=True)
+    t.fake.feed["popups"] = [SYSCO["id"]]
+    t.fake.feed["popup_rows"] = {SYSCO["id"]: 21}
+
+    t.minutes(1)
+
+    wait_pop(pg, "Lee · Sysco")
+    assert pg.inner_text("#tw-urgent-body") == "Never mind, Tuesday works"
+    pg.click("#tw-urgent-close")
+    wait_no_pop(pg)
+    assert t.fake.posts[-1] == ("/api/bell/seen", {"card": SYSCO["id"], "up_to": 21})
+
+
+def test_a_tab_opened_just_after_a_close_does_not_show_the_closed_pop_up(tabs):
+    """The new tab takes the first tab's last answer instead of asking; that answer still named the
+    card Pat had just closed, which must not come back in the new tab."""
+    t = tabs()
+    a = loaded(t)
+    t.stop_clock(a)
+    a.click("#tw-urgent-close")
+    wait_pop(a, "Dana · Jayhawk")
+    t.seconds(30)
+    checks = len(t.fake.mine_checks())
+
+    b = t.new_tab()
+    t.open(b)
+
+    wait_pop(b, "Dana · Jayhawk")
+    assert len(t.fake.mine_checks()) == checks, "the new tab took the answer, it did not ask"
+
+
+def test_a_hidden_tab_with_its_panel_open_marks_nothing_seen(tabs):
+    """Pat opens the panel in tab A, then goes to tab B. A new question reaches tab B's check, which
+    hands the answer to tab A. Tab A is hidden: nobody is looking at its panel, so it must not mark
+    the new question seen (which would take the pop-up away from tab B unread). It marks it seen
+    when Pat comes back to tab A."""
+    t = tabs()
+    a = loaded(t)
+    b = t.new_tab()
+    loaded(t, b)
+    t.stop_clock(a)
+    a.click("#tw-bell")
+    a.wait_for_selector("#tw-notif-panel:not([hidden]) .tw-notif-card")
+    a.evaluate("() => { window.__twHidden = true; document.dispatchEvent(new Event('visibilitychange')); }")
+    marked = len(t.fake.posts)
+    new = card("project|proposal:p4", "Kim · Nearman", "Can we meet Friday?", 40)
+    t.fake.feed["cards"].insert(0, new)
+    t.fake.feed["popups"] = [new["id"]]
+    t.fake.feed["popup_rows"] = {new["id"]: 40}
+
+    t.minutes(1)
+
+    wait_pop(b, "Kim · Nearman")
+    a.wait_for_function("() => document.querySelector('#tw-notif-list .tw-notif-title').textContent"
+                        " === 'Kim · Nearman'", polling=100, timeout=10000)
+    assert t.fake.posts[marked:] == [], "a hidden panel marked the new question seen"
+
+    a.evaluate("() => { window.__twHidden = false; document.dispatchEvent(new Event('visibilitychange')); }")
+    a.wait_for_timeout(250)
+    assert ("/api/bell/seen", {"up_to": 40}) in t.fake.posts[marked:], "back on the tab, it is seen"
+
+
 # ── one check for every tab ──────────────────────────────────────────────────
 def test_two_open_tabs_make_one_check_not_two(tabs):
     """The second tab opens half a minute after the first, so their minute timers never fire
@@ -359,6 +442,42 @@ def test_two_open_tabs_make_one_check_not_two(tabs):
 
     t.seconds(120, step=10)
     assert len(t.fake.mine_checks()) == 4, "one check a minute for both tabs: %r" % t.fake.gets
+
+
+def test_a_tab_finding_another_checking_does_not_check_too(tabs):
+    """Two tabs whose minutes fall together (after the computer wakes from sleep) take turns through
+    one Web Lock: while another tab holds it, this one does not ask."""
+    t = tabs()
+    pg = loaded(t)
+    t.stop_clock(pg)
+    pg.evaluate("() => { navigator.locks.request('tw-bell-check',"
+                " () => new Promise(r => { window.__release = r; })); }")
+    n = len(t.fake.mine_checks())
+
+    t.minutes(3)
+
+    assert len(t.fake.mine_checks()) == n, "it checked while another tab held the check"
+    pg.evaluate("() => window.__release()")
+    t.minutes(1)
+    assert len(t.fake.mine_checks()) == n + 1
+
+
+def test_a_check_that_never_answers_does_not_stop_the_next(tabs):
+    """The check holds the lock every tab shares. A request the network never answers is given up
+    after 20 seconds, so the next minute's check still goes out, in this tab and every other."""
+    t = tabs()
+    pg = loaded(t)
+    t.stop_clock(pg)
+    t.fake.hang = 1
+    n = len(t.fake.mine_checks())
+
+    t.minutes(1)                                     # this check never answers
+    assert len(t.fake.mine_checks()) == n + 1
+    t.fake.feed["badge"] = 4
+    t.minutes(1)
+
+    assert len(t.fake.mine_checks()) == n + 2, "the stuck check held every later one back"
+    pg.wait_for_function("() => document.title.startsWith('(4) ')", polling=100, timeout=10000)
 
 
 def test_a_hidden_tab_checks_at_most_every_five_minutes_and_says_so(tabs):
@@ -397,7 +516,7 @@ def test_the_pop_ups_buttons_are_reached_with_the_keyboard(tabs):
     assert "tw-urgent-open" in reached and "tw-urgent-close" in reached
     pg.keyboard.press("Enter")
     wait_pop(pg, "Dana · Jayhawk")
-    assert t.fake.posts[-1] == ("/api/bell/seen", {"card": SYSCO["id"]})
+    assert t.fake.posts[-1] == ("/api/bell/seen", {"card": SYSCO["id"], "up_to": 15})
     assert pg.evaluate("() => document.activeElement.id") == "tw-urgent-close", (
         "focus stays on Close for the next one")
     pg.keyboard.press("Enter")
