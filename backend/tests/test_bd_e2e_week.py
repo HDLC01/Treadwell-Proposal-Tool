@@ -2688,7 +2688,7 @@ def test_marking_a_primary_on_next_up_makes_them_lead_and_call_dials_them(env, p
     expect(pstar(pg, "#wk-next .wk-next-also", HAL_C)).to_have_attribute("aria-pressed", "true")
     hal_also = pg.locator('#wk-next .wk-next-also .wk-person[data-person="%d"]' % HAL_C)
     expect(hal_also).to_have_class(re.compile(r"\bis-primary\b"))
-    assert hal_also.evaluate("e => getComputedStyle(e).backgroundColor") == GOLD, "Hal stays gold under Also at"
+    expect(hal_also).to_have_css("background-color", GOLD)  # Hal stays gold under Also at; retries past a redraw
     expect(toasts(pg)).to_contain_text("Nora Lindqvist is now a primary contact at Kaw Valley Cold Storage.")
     assert primaries_of(env[1], KAW) == [HAL_C, NORA_C]
     wait_week(pg)
