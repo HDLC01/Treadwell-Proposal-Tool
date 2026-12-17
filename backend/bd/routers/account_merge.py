@@ -25,10 +25,10 @@ search and the type-ahead never show it, nor does Add contact or the import ever
 (bd/contacts_service.live_company). Accounts have no star since #1010: a merge leaves the old
 companies.starred_by / starred_at columns as they are (nothing reads them). One event,
 `company_merged`, no contact, ids and account names only: {company_id, into, name_from, name_before,
-name_after, contacts: [ids], people}. THE STARRED CONTACT (#861): when the merged-away account's Starred
-contact is one of the people moved and the survivor has none, they are the survivor's Starred contact
-("lead": their id in the event); when the survivor has one, it keeps it, and the other stays on the
-merged-away account, where nothing reads it. One transaction.
+name_after, contacts: [ids], people}. PRIMARY CONTACTS (#1015) are a flag on the person
+(contacts.primary_at, migration 026), so the people moved keep theirs, and the survivor's keep theirs:
+it may then have several. The merge writes no companies.starred_contact_id (inert since 026). One
+transaction.
 The answer and each row of Recently merged are one shape, serialize.account_merge. Recently merged
 leaves out a merge already undone and one whose survivor was merged on since (Undo would refuse it).
 
@@ -38,11 +38,10 @@ clears the mark; people added to the survivor since stay where they are. It is r
 nothing, when it can no longer put back exactly what was there: the merge was undone already (which
 is also the case when the account was merged again since), a moved person is no longer at the
 survivor (they moved company, or the survivor was merged on with them), the survivor was renamed after
-the merge renamed it, or the account's mark is no longer this merge's. A Starred contact the merge
-carried ("lead") goes back to the account when the survivor still has them starred; when the star was
-taken off since, the account comes back without it. A survivor's star on anyone Undo moves back comes
-off (a star never follows a person to another company). The "star" key an older merge event holds
-(the company's own star it moved, before #1010) is ignored. One event, `company_merge_undone`.
+the merge renamed it, or the account's mark is no longer this merge's. The people it moves back keep
+their Primary contact flag as it is now (#1015). The "lead" key (the Starred contact an older merge
+carried, before #1015) and the "star" key (the company's own star, before #1010) an older merge event
+holds are ignored: Undo changes nothing about primaries. One event, `company_merge_undone`.
 
 The words differ on purpose, as in #810: the page and GLOSSARY.md say "BD account"; the table, the
 event kinds and the can key say "company", the name the table keeps.
@@ -156,11 +155,6 @@ def merge_account(company_id: str = Path(alias="id"), body: Any = Body(None),
         people = sum(1 for r in moved if r["archived_at"] is None)
         data = {"company_id": loser_id, "into": into_id, "name_from": name_from, "name_before": into["name"],
                 "name_after": name_after, "contacts": sorted(r["id"] for r in moved), "people": people}
-        lead = loser["starred_contact_id"]
-        if lead is not None and lead in {r["id"] for r in moved} and into["starred_contact_id"] is None:
-            conn.execute("update companies set starred_contact_id = %s where id = %s", (lead, into_id))
-            conn.execute("update companies set starred_contact_id = null where id = %s", (loser_id,))
-            data["lead"] = lead
         event_id = log_event(conn, MERGED, actor=me, data=data)
         at = conn.execute("select at from events where id = %s", (event_id,)).fetchone()["at"]
         people_count = _people(conn, into_id)
@@ -207,13 +201,6 @@ def undo_merge(merge_id: str = Path(alias="id"), body: Any = Body(None),
                          (name, normalize.normalize_company(name), into_id))
         conn.execute("update companies set merged_into = null, merged_at = null, merged_by = null where id = %s",
                      (loser_id,))
-        lead = _body_id(data.get("lead"))
-        if lead is not None and conn.execute(
-                "update companies set starred_contact_id = null where id = %s and starred_contact_id = %s returning id",
-                (into_id, lead)).fetchone():
-            conn.execute("update companies set starred_contact_id = %s where id = %s", (lead, loser_id))
-        conn.execute("update companies set starred_contact_id = null where id = %s and starred_contact_id = any(%s)",
-                     (into_id, ids))
         log_event(conn, UNDONE, actor=me, data={"merge_id": mid, "company_id": loser_id, "into": into_id,
                                                 "people": data.get("people")})
     return {"ok": True, "undone": serialize.merge_undone(mid, serialize.company_ref(loser_id, loser["name"]),

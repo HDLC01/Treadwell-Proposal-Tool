@@ -683,13 +683,32 @@
 .bd-app .bd-co-chev { display: inline-flex; flex: none; color: var(--bd-ink-2); transition: transform .15s var(--bd-ease); }
 .bd-app [aria-expanded="true"] > .bd-co-chev { color: var(--bd-link); transform: rotate(90deg); }
 
-/* A person's star (#861, bd-shared.js BD.personStarHTML): an outline star, filled and bronze when on;
-   the same control on This Week, Contacts and the contact page. Accounts have none (#1010). */
+/* A person's primary star (#1015, bd-shared.js BD.primaryHTML): an outline star, filled and bronze when
+   they are a Primary contact; the same control on This Week, Contacts and the contact page. Accounts have
+   none (#1010). */
 .bd-app .bd-star { flex: none; color: var(--bd-ink-2); }
 .bd-app .bd-star .tw-ico { fill: none; }
 .bd-app .bd-star.is-on { color: var(--bd-warn); }
 .bd-app .bd-star.is-on .tw-ico { fill: currentColor; }
 .bd-app .bd-star.is-static { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; }
+
+/* A Primary contact's person line is gold (#1015, BD.primaryClass): the filled star's bronze on its cream
+   ground, with a bronze edge, wherever people are listed (This Week's opened row, Next up and its "Also
+   at", the Contacts page, Others at the company). Inside a green maintenance row only the person line is
+   gold; the row stays green (decided 10). The line reaches 10px past its column, as a search match does,
+   so its avatar and name stay where every other line's are. */
+.bd-app .wk-person.is-primary, .bd-app .ct-person.is-primary, .bd-app .cd-other.is-primary,
+.bd-app .wk-next-who.is-primary {
+  margin-left: -10px; margin-right: -10px; padding-left: 10px; padding-right: 10px; border-radius: var(--bd-r);
+  background: var(--bd-warn-bg); box-shadow: inset 3px 0 0 var(--bd-warn); }
+.bd-app .wk-person.is-primary + .wk-person, .bd-app .ct-person.is-primary + .ct-person,
+.bd-app .cd-other.is-primary + .cd-other { border-top-color: transparent; }
+.bd-app .wk-next-who.is-primary { padding-top: 8px; padding-bottom: 8px; }
+/* "Primary contact at <Company>" under the contact page's name (#1015). */
+.bd-app .cd-primary { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin: 2px 0;
+  padding: 2px 10px; border-radius: var(--bd-r-pill); background: var(--bd-warn-bg); color: var(--bd-warn);
+  font-size: 13px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.bd-app .cd-primary .tw-ico { flex: none; fill: currentColor; }
 
 /* Record a Call's bar (#884, bd-record.js) while a call is recorded ("Recording Dana Whitlow · 03:12 ·
    Stop Recording"), while it is saved, after a failed upload ("... Upload failed · Try again ·
@@ -923,7 +942,7 @@
 .bd-app .wk-co-body { padding: 4px 16px 12px 60px; background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
 .bd-app .wk-co-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
 .bd-app .wk-co-note { padding-top: 10px; font-size: 13px; color: var(--bd-ink-2); }
-/* a person on a row (opened, or under Next up). Their star (#861) heads the line, left of the avatar and
+/* a person on a row (opened, or under Next up). Their primary star (#1015) heads the line, left of the avatar and
    name; a same-width gap where there is none, so the names line up.
    The opened row's left padding leaves room for it, so the names stay where they were. */
 .bd-app .wk-person { display: grid; grid-template-columns: 32px 32px minmax(0, 1fr) minmax(0, 1.2fr) auto;
@@ -1348,7 +1367,7 @@
 .bd-app .ct-person.is-match { margin: 0 -10px; padding: 9px 10px; border-radius: var(--bd-r); background: var(--bd-warn-bg); }
 .bd-app .ct-person.is-match + .ct-person { border-top-color: transparent; }
 .bd-app .ct-p-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
-/* a person's star (#861) heads their name cell, left of the avatar; a same-width gap where there is none */
+/* a person's primary star (#1015) heads their name cell, left of the avatar; a same-width gap where there is none */
 .bd-app .ct-p-who > .bd-pstar, .bd-app .ct-p-who > .ct-pstar-gap { flex: none; width: 32px; min-width: 32px; height: 32px;
   min-height: 32px; margin-right: -4px; }
 .bd-app .ct-p-who .who { min-width: 0; }
@@ -1493,7 +1512,7 @@
 .bd-app .cd-head .avatar-xl { width: 56px; height: 56px; font-size: 18px; }
 .bd-app .cd-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .bd-app .cd-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-/* the person's star (#861), left of their name */
+/* the person's primary star (#1015), left of their name */
 .bd-app .cd-name-row > .bd-pstar { margin-right: -4px; }
 .bd-app .cd-name { overflow-wrap: anywhere; }
 .bd-app .cd-name:focus-visible { outline-offset: 4px; }

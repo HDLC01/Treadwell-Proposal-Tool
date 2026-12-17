@@ -42,12 +42,13 @@
  *   - BD's phone name bar was its own top bar and is gone: the tool's top bar is the only one.
  *     Toasts are BD.toast's; every route is under /api/bd/.
  *
- * STARRED CONTACT (#861). The person's own star sits LEFT of their name (BD.personStarHTML, the
- * contact's `starred`, #cd-pstar): a button for whom BD.mayStarPerson allows (a BD admin, or the
- * contact's owner: not the account's owner), a plain star for anyone else when it is on. Pressing it
- * makes them their company's one to reach first (PUT /api/bd/contacts/{id}/star; one per company, so it
- * moves from whoever had it, and the toast says so) or takes it off (DELETE), re-reads the page and
- * keeps focus on the star. PUT | DELETE /api/bd/contacts/{id}/star.
+ * PRIMARY CONTACT (#1015). The person's own primary star sits LEFT of their name (BD.primaryHTML, the
+ * contact's `primary`, #cd-pstar): a button for whom BD.mayMarkPrimary allows (a BD admin, or the
+ * contact's owner: not the account's owner), a plain filled star for anyone else when it is on. While
+ * they are primary the header says "Primary contact at <Company>" (#cd-primary). Pressing it marks them
+ * (PUT /api/bd/contacts/{id}/primary; an account may have several, so nobody else changes) or unmarks
+ * them (DELETE), re-reads the page and keeps focus on the star. Others at the company shows its Primary
+ * contacts in gold (ContactCompact.primary).
  *
  * The company in the header line has no star (#1010, 2026-12-15): only the person's own star above.
  *
@@ -336,19 +337,19 @@
     return parts.join(" · ") || "No title or company yet";
   }
 
-  /** May the signed-in person star or unstar this contact (#861)? The route's own rule
-   *  (BD.mayStarPerson: a BD admin, or the contact's owner). */
-  function mayStarPerson() {
-    return !!S.c && BD.mayStarPerson(S.can, S.me && S.me.user, S.c.owner);
+  /** May the signed-in person mark or unmark this contact as a Primary contact (#1015)? The route's own
+   *  rule (BD.mayMarkPrimary: a BD admin, or the contact's owner). */
+  function mayMarkPrimary() {
+    return !!S.c && BD.mayMarkPrimary(S.can, S.me && S.me.user, S.c.owner);
   }
 
-  function starPerson(btn) {
+  function togglePrimary(btn) {
     var c = S.c;
     if (!c) return;
-    var on = !c.starred;
+    var on = !c.primary;
     setBusy(btn, true);
-    BD.setPersonStar(c.id, on).then(function (r) {
-      var words = BD.personStarWords(c.name, c.company && c.company.name, !!r.starred, r.moved_from);
+    BD.setPrimary(c.id, on).then(function (r) {
+      var words = BD.primaryWords(c.name, c.company && c.company.name, !!r.primary);
       var said = function () { focusOn("#cd-pstar", "#cd-title"); BD.toast(words, { kind: "ok" }); BD.announce(words); };
       return reload().then(said, said);
     }, function (e) {
@@ -413,9 +414,11 @@
     actions += findSayHtml();
     return '<header class="cd-head">' +
       '<div class="cd-who">' + BD.avatarHTML(c.name, "xl") +
-      '<div class="cd-id"><div class="cd-name-row">' + BD.personStarHTML(c, mayStarPerson(), c.company && c.company.name, "cd-pstar") +
+      '<div class="cd-id"><div class="cd-name-row">' + BD.primaryHTML(c, mayMarkPrimary(), c.company && c.company.name, "cd-pstar") +
       '<h1 class="page-title cd-name" id="cd-title" tabindex="-1">' + esc(c.name) + "</h1>" +
       pillsHtml(c) + "</div>" +
+      (c.primary ? '<p class="cd-primary" id="cd-primary">' + ico("star", 16) + "<span>" +
+        esc("Primary contact" + (c.company && c.company.name ? " at " + c.company.name : "")) + "</span></p>" : "") +
       '<p class="cd-sub">' + subHtml(c) + "</p>" +
       '<p class="cd-conn" id="cd-conn">' + esc(BD.connWords(c.last_connection_at)) + "</p>" + score + "</div></div>" +
       (actions ? '<div class="cd-head-actions">' + actions + "</div>" : "") +
@@ -883,6 +886,7 @@
     duplicate_cleared: ["Not a duplicate", "copy"], owner_changed: ["Owner changed", "user"],
     frequency_changed: ["Cadence changed", "clock"], merged: ["Merged", "layers"],
     archived: ["Archived", "archive"], restored: ["Restored", "undo"],
+    contact_made_primary: ["Made a primary contact", "star"], contact_primary_removed: ["No longer a primary contact", "star"],
     email_drafted: ["Email drafted", "mail"],
     // A found detail someone used (Find email, #999, decision 15).
     email_found: ["Email found on the web", "search"], phone_found: ["Phone found on the web", "search"],
@@ -1635,7 +1639,7 @@
         (S.canAdd && c.company ? '<a class="btn cd-add-someone" href="' + esc(BD.pageHref("/bd/add.html?company=", c.company.id)) + '">' + ico("plus", 18) + "Add someone</a>" : "");
     } else {
       body = '<ul class="cd-others">' + S.others.map(function (o) {
-        return '<li class="cd-other">' + BD.avatarHTML(o.name, "sm") + '<span class="who"><a class="who-name" href="' + esc(BD.pageHref("/bd/contact.html?id=", o.id)) + '">' +
+        return '<li class="cd-other' + BD.primaryClass(o) + '">' + BD.avatarHTML(o.name, "sm") + '<span class="who"><a class="who-name" href="' + esc(BD.pageHref("/bd/contact.html?id=", o.id)) + '">' +
           esc(o.name) + "</a>" + (o.title ? '<span class="who-sub">' + esc(o.title) + "</span>" : "") + "</span></li>";
       }).join("") + "</ul>";
     }
@@ -2601,7 +2605,7 @@
         openCall("call");
         break;
       case "log-menu": openLogMenu(btn); break;
-      case "star-person": starPerson(btn); break;
+      case "primary-person": togglePrimary(btn); break;
       // The envelope: a blank draft in the person's Gmail when it is connected, else the link's window;
       // "Did you send something?" either way.
       case "mail-out": BD.gmail.composeClick(e, btn, S.c && S.c.id); S.asking = "email"; redrawAsk(); break;

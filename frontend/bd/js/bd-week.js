@@ -69,17 +69,18 @@
  * an older build put first for a company's own star (its first reason the old star words) is drawn as
  * any row of its kind: light green only by WeekRow.category / a maintenance row, never by its reason.
  *
- * Starred contacts (#861, GLOSSARY.md): the one person at a company starred as the one to reach first.
- * Every person on a row (opened, or under Next up's "Also at") and Next up's own person carry a person
- * star (BD.personStarHTML, WeekRow.people[].starred) LEFT of their avatar and name: a button for whom
- * BD.mayStarPerson allows (a BD admin, or the person's owner, WeekRow.people[].owner: not the account's
- * owner), a plain star for anyone else
- * when it is on, else a same-width gap so the names line up. Pressing it stars them (PUT
- * /api/bd/contacts/{id}/star; one per company, so it moves) or takes it off (DELETE), and counts at once:
- * every row of that company leads with them (BDCore.leadFirst, the server's weekly.lead_first), so the
- * row's first line, its Call and Next up's Call dial them; then the week is read again (the server's
- * order is the truth, also after a star comes off) and focus stays on that person's star. It moves no
- * row and adds none.
+ * Primary contacts (#1015, GLOSSARY.md): people at a company marked as ones to reach first, several per
+ * company. Every person on a row (opened, or under Next up's "Also at") and Next up's own person carry a
+ * primary star (BD.primaryHTML, WeekRow.people[].primary) LEFT of their avatar and name: a button for
+ * whom BD.mayMarkPrimary allows (a BD admin, or the person's owner, WeekRow.people[].owner: not the
+ * account's owner), a plain filled star for anyone else when it is on, else a same-width gap so the names
+ * line up. A Primary contact's line is gold (bd.css .is-primary), also inside a green maintenance row,
+ * which stays green (decided 10). Pressing the star marks them (PUT /api/bd/contacts/{id}/primary) or
+ * unmarks them (DELETE); marking one never unmarks another. It counts at once: every row of that company
+ * orders its people again (BDCore.leadFirst, the server's weekly.lead_first: primaries by score, then the
+ * rest by score, anyone not the right person last), so the row's first line, its Call and Next up's Call
+ * dial the best-scoring primary; then the week is read again (the server's order is the truth) and focus
+ * stays on that person's star. It moves no row and adds none.
  *
  * Delete for good (#904, GLOSSARY.md), the Contacts page's rules on This Week:
  *   - A PERSON: the trash icon at the end of each person's line, after Call (and under Next up's "Also at"), for
@@ -263,11 +264,11 @@
   function isMaint(r) { return r.section === "due" || r.kind === "maintenance"; }
   /** Light green: a maintenance row, by its kind or section or WeekRow.category, never by its reason. */
   function isGreen(r) { return isMaint(r) || r.category === "maintenance"; }
-  /** May the person looking star or unstar person `p` on a row (#861)? The route's own rule
-   *  (BD.mayStarPerson): a BD admin, or the person's owner (WeekRow.people[].owner). */
-  function mayStarPerson(p) { return BD.mayStarPerson(S.can, S.me && S.me.user, p && p.owner); }
-  /** Person `p`'s star on row `r` (#861), with id `id`; "" when there is none to show. */
-  function pStarOf(r, p, id) { return BD.personStarHTML(p, mayStarPerson(p), companyName(r), id); }
+  /** May the person looking mark or unmark person `p` on a row as a Primary contact (#1015)? The route's
+   *  own rule (BD.mayMarkPrimary): a BD admin, or the person's owner (WeekRow.people[].owner). */
+  function mayMarkPrimary(p) { return BD.mayMarkPrimary(S.can, S.me && S.me.user, p && p.owner); }
+  /** Person `p`'s primary star on row `r` (#1015), with id `id`; "" when there is none to show. */
+  function pStarOf(r, p, id) { return BD.primaryHTML(p, mayMarkPrimary(p), companyName(r), id); }
   /** May the person looking delete person `p` for good (#853's rule: a BD admin, or p's owner)? */
   function mayDeletePerson(p) { return BD.mayDeleteContact(S.can, S.me && S.me.user, p); }
   /** May the person looking delete row `r`'s account and everyone at it (#904: a BD admin, or the
@@ -790,10 +791,11 @@
       esc("Delete " + c.name + " for good") + '" title="Delete for good">' + icon("trash", 16) + "</button>" :
       '<span class="wk-p-del-gap" aria-hidden="true"></span>';
     var acts = S.canAct ? '<div class="wk-p-acts">' + callBtnHTML(c) + moreBtnHTML("More for " + c.name, "wk-p-more") + "</div>" : "";
-    // The person's star (#861) left of their avatar and name: a button for who may star them, else a
-    // plain star, else a same-width gap so the names line up.
+    // The person's primary star (#1015) left of their avatar and name: a button for who may mark them,
+    // else a plain star when they are primary, else a same-width gap so the names line up. A Primary
+    // contact's whole line is gold.
     var star = pStarOf(r, p, "wk-ps-" + r.id + "-" + p.id) || '<span class="wk-pstar-gap" aria-hidden="true"></span>';
-    return '<div class="wk-person' + (del ? " has-del" : "") + (del && !mayDel ? " no-del" : "") + '" role="listitem" data-person="' + esc(p.id) + '">' + star + BD.avatarHTML(c.name || "", "sm") +
+    return '<div class="wk-person' + BD.primaryClass(p) + (del ? " has-del" : "") + (del && !mayDel ? " no-del" : "") + '" role="listitem" data-person="' + esc(p.id) + '">' + star + BD.avatarHTML(c.name || "", "sm") +
       '<div class="wk-p-who">' + (href ? '<a class="wk-p-name" href="' + esc(href) + '">' + esc(c.name) + "</a>" :
         '<span class="wk-p-name">' + esc(c.name) + "</span>") +
       (sub ? '<span class="wk-p-sub">' + esc(sub) + "</span>" : "") + "</div>" +
@@ -923,8 +925,8 @@
       '<article class="card wk-next' + (isGreen(r) ? " wk-maint" : "") + '" data-task="' + esc(r.id) + '" data-status="open" data-company="' + esc(r.company && r.company.id) + '">' +
       '<div class="wk-next-main">' +
       '<div class="wk-next-top"><p class="wk-next-label">Next up</p><span class="wk-next-kind-top">' + kind + "</span></div>" +
-      '<div class="wk-next-who">' + BD.avatarHTML(c.name || "", "lg") +
-      // Next up's person's own star (#861), left of their name.
+      '<div class="wk-next-who' + BD.primaryClass(first) + '">' + BD.avatarHTML(c.name || "", "lg") +
+      // Next up's person's own primary star (#1015), left of their name; gold when they are primary.
       '<div class="wk-next-id"><div class="wk-next-namerow">' + pStarOf(r, first, "wk-next-pstar") + '<h2 class="wk-next-name" id="wk-next-name">' +
       (contactHref(c) ? '<a href="' + esc(contactHref(c)) + '">' + esc(c.name) + "</a>" : esc(c.name)) + "</h2>" +
       '<span class="wk-next-kind">' + kind + "</span></div>" +
@@ -1139,10 +1141,10 @@
     var a = document.activeElement;
     if (!a || !main.contains(a) || a === main) return null;
     var host = a.closest("[data-task]"), act = a.getAttribute("data-act"), who = a.closest("[data-person]");
-    // A person's star (#861) goes by whose it is: a star moves its person to the row's front, and
-    // under Next up out of "Also at" into the name line (or back).
-    if (host && a.hasAttribute("data-contact-star")) {
-      return '[data-task="' + host.getAttribute("data-task") + '"] [data-contact-star="' + a.getAttribute("data-contact-star") + '"]';
+    // A person's primary star (#1015) goes by whose it is: marking can move its person to the row's
+    // front, and under Next up out of "Also at" into the name line (or back).
+    if (host && a.hasAttribute("data-contact-primary")) {
+      return '[data-task="' + host.getAttribute("data-task") + '"] [data-contact-primary="' + a.getAttribute("data-contact-primary") + '"]';
     }
     if (host && act) {
       return '[data-task="' + host.getAttribute("data-task") + '"] ' +
@@ -1279,36 +1281,36 @@
     }
   }
 
-  /** Star a person on a row, or take their star off (#861). One per company: every row of that company,
-   *  this week's and next week's, shows who has it now and leads with them at once (BDCore.leadFirst:
-   *  the row's first line, its Call and Next up's Call dial them); then the week is read again, as the
-   *  server's order is the truth (also when a star comes off). Focus stays on that person's star. */
-  function togglePersonStar(r, btn) {
+  /** Mark a person on a row as a Primary contact, or unmark them (#1015). Marking one never unmarks
+   *  another. Every row of that company, this week's and next week's, shows it and orders its people again
+   *  at once (BDCore.leadFirst: the row's first line, its Call and Next up's Call dial the best-scoring
+   *  primary); then the week is read again, as the server's order is the truth. Focus stays on that
+   *  person's star. */
+  function togglePrimary(r, btn) {
     var co = r.company || {};
-    var pid = Number(btn.getAttribute("data-contact-star"));
+    var pid = Number(btn.getAttribute("data-contact-primary"));
     var p = (r.people || []).filter(function (x) { return x.id === pid; })[0];
     if (!p) return;
-    var on = !p.starred;
-    var sel = '#main [data-task="' + r.id + '"] [data-contact-star="' + pid + '"]';
+    var on = !p.primary;
+    var sel = '#main [data-task="' + r.id + '"] [data-contact-primary="' + pid + '"]';
     var refocus = function () {
       var a = document.activeElement;
       if (a && a !== document.body && document.contains(a)) return;
       focusLater($(sel) ? sel : ($("#wk-t-" + r.id) ? "#wk-t-" + r.id : "#wk-next"));
     };
     BD.setBusy(btn, true);
-    BD.setPersonStar(pid, on).then(function (res) {
-      var lead = res.starred ? pid : null;
+    BD.setPrimary(pid, on).then(function (res) {
       [S.week, S.nextWeek].forEach(function (w) {
         rowsOf(w).forEach(function (x) {
           if (!x.company || x.company.id !== co.id) return;
-          (x.people || []).forEach(function (y) { if (lead != null || y.id === pid) y.starred = y.id === lead; });
-          if (lead != null && window.BDCore) x.people = window.BDCore.leadFirst(x.people, lead);
+          (x.people || []).forEach(function (y) { if (y.id === pid) y.primary = !!res.primary; });
+          if (window.BDCore) x.people = window.BDCore.leadFirst(x.people);
         });
       });
       renderMain();
       focusLater(sel);
       refocus();
-      var words = BD.personStarWords(p.name, companyName(r), !!res.starred, res.moved_from);
+      var words = BD.primaryWords(p.name, companyName(r), !!res.primary);
       toast(words, { kind: "ok" });
       BD.announce(words);
       return refreshAll().then(refocus, refocus);
@@ -1742,7 +1744,7 @@
     if (act === "tray-more") { S.trayAll = true; renderTray(); focusLater(".wk-tray-item:nth-child(4) .wk-tray-line"); return; }
     if (act === "tray-sheet") return openTraySheet();
     if (!r || !S.canAct) return;
-    if (act === "star-person") return togglePersonStar(r, btn);
+    if (act === "primary-person") return togglePrimary(r, btn);
     if (act === "delete-person") return deletePerson(r, btn);
     if (act === "delete-company") return deleteCompany(r, btn);
     if (act === "more") {
@@ -1945,7 +1947,7 @@
       }
       S.canRun = me.can.run_batch === true;
       S.canPick = me.can.pick_owner === true;
-      S.can = me.can;                                  // the person star (#861): mayStarPerson(p)
+      S.can = me.can;                                  // the primary star (#1015): mayMarkPrimary(p)
       // ai_enabled only shows or hides "Suggest from my note", and the run day and hour only word the
       // empty week: a failure is just "off" and the default. A week drawn before they answer is
       // drawn again.

@@ -149,7 +149,7 @@ server from interactions (the `contacts_summary` view) and are read-only.
   "maintenance_due_date": null,
   "maintenance_due": false,
   "start_week": null,
-  "starred": false,
+  "primary": false,
   "duplicate_of": null,
   "source": "workbook",
   "tags": ["food-safe"],
@@ -189,7 +189,7 @@ server from interactions (the `contacts_summary` view) and are read-only.
 | `maintenance_due_date` | date\|null | *derived* maintenance only: the day the follow-up is (or was) due, the **later** of the account's `start_week` and the Central date of `last_followup_at` + 120 days. `null` for BD and for a maintenance contact never followed up whose account has no start week. |
 | `maintenance_due` | bool | *derived* `true` for a maintenance contact whose account's `start_week` has come (none, or this week's Monday or earlier) and who was never followed up or whose `last_followup_at` + 120 days is today or earlier; always `false` for BD. So before its start week a contact is never due, whatever its history, and once a follow-up is logged the next is due 120 days after it. An email or text clears it as a call does. A Friday batch reads it for the week it builds: an account whose start week is that week is due on that list (scored as of Friday). |
 | `start_week` | date\|null | *derived* the **Start week** of the contact's account (#866, GLOSSARY.md), a Monday, or `null`. Stored on the company and read only for maintenance contacts; set with `PUT /api/bd/contacts/accounts/{id}/start-week`. |
-| `starred` | bool | *derived* the contact is their company's **Starred contact** (#861, GLOSSARY.md): the one to reach first there. Stored on the company (`companies.starred_contact_id`, migration 014) and read with the contact's company now, so a star never follows someone who moves company. Set with `PUT /api/bd/contacts/{id}/star`. |
+| `primary` | bool | *derived* the contact is a **Primary contact** at their company (#1015, GLOSSARY.md): one to reach first there; an account may have several. Stored on the person (`contacts.primary_at` / `primary_by`, migration 026; the view's `is_primary`). A company change clears it; a merge keeps it. Set with `PUT /api/bd/contacts/{id}/primary`. |
 | `duplicate_of` | object\|null | `{contact_id, name, company, reason}`. A flag, not a block. Set when a contact is added, or when an edit changes its company, email or phone to match another; cleared by the assistant or an admin (`PATCH {"duplicate_of": null}`) or by a merge. |
 | `source` | string | `workbook` \| `manual` \| `proposal_tool` \| `import`. |
 | `tags` | string[] | Free text chips. |
@@ -211,7 +211,8 @@ Used inside tasks and lists that need just enough to act (call button, chips):
   "confirmed": true,
   "lead_source": "DSBC Sales",
   "last_live_at": "2026-09-15T15:30:00-05:00",
-  "cadence_status": "on_track"
+  "cadence_status": "on_track",
+  "primary": false
 }
 ```
 
@@ -405,13 +406,13 @@ taking the odd slot (6 due: 3 maintenance + 4 new + 3 follow-ups; 2 due: 2 + 4 +
 first. So the batch is the maintenance tasks, then the BD picks (task ids ascend in that order), never more than 10 rows and never a company twice; with too few companies the week is
 simply shorter.
 
-A company's **Starred contact** (#861, GLOSSARY.md; `companies.starred_contact_id`) changes only WHO
-its row is: whether the company is picked, its `kind` and its place are its best person's exactly as
-without the star (so a star at a company nothing else would pick, a resting or busy one, adds nothing),
-and then, when the starred person is one of the people the company could be picked with, the task is
-theirs (with their own `score` and `reasons`); on a maintenance row, where every due person has a task,
-theirs comes first. A starred person the rules leave out (archived, not due, owned by someone else) leaves
-the best person in front. The rule is `weekly.lead_first` / `BDCore.leadFirst`.
+A company's **Primary contacts** (#1015, GLOSSARY.md; `contacts.primary_at`, several per company) change
+only WHO its row is: whether the company is picked, its `kind` and its place are its best person's
+exactly as without them (so a primary at a company nothing else would pick, a resting or busy one, adds
+nothing), and then, when primaries are among the people the company could be picked with, the task is
+the best-ranked primary's (with their own `score` and `reasons`); on a maintenance row, where every due
+person has a task, the primaries' come first. With no primary there, the best-scoring person leads. A
+primary the rules leave out (archived, not due, owned by someone else) leaves the best person in front.
 
 **Accounts have no star (#1010, 2026-12-15).** The account-star routes are gone, and the
 `companies.starred_by` / `starred_at` columns (migration 012) are read by nothing until a cleanup drops
@@ -580,7 +581,8 @@ week built before it can hold two people at one company, and they are one row al
       "next_step_date": null,
       "task_id": 401,
       "not_right_person": false,
-      "starred": false,
+      "primary": true,
+      "score": 48,
       "owner": { "id": 1, "name": "Avery Quill" }
     },
     {
@@ -599,7 +601,8 @@ week built before it can hold two people at one company, and they are one row al
       "next_step_date": "2027-01-20",
       "task_id": null,
       "not_right_person": false,
-      "starred": false,
+      "primary": false,
+      "score": 61,
       "owner": { "id": 1, "name": "Avery Quill" }
     }
   ]
@@ -641,17 +644,18 @@ week built before it can hold two people at one company, and they are one row al
   row's first person moved to the maintenance tab mid-week (a mid-week move changes nothing on the
   week), and for a row an older build made for a company's old star (#1010: the page draws a row light
   green by its category, never by its reason).
-- `people`: the people the row's tasks are for first, in task order (the first is the person to call
-  first), then the other people **the week's owner** owns at the company on the row's tab
-  (`category`) who are not archived, by name. The company's **Starred contact** (#861), when they are
-  on the row, is moved to the front, read live: a star pressed mid-week re-leads the row at once (its
-  `id`, `kind` and `reasons` stay the first task's), and the row's Call and Next up dial them. Anyone
-  marked not the right person on this row goes last, starred or not, so the first person (whom the
-  row's Call dials) can still be the right one (`weekly.lead_first`). Each person's
-  `last_live_at`, `attempts_since_live` and `last_connection_at` are their own; `task_id` is this row's task for them, or
-  null; `not_right_person` is true once they were marked not the right person on this row; `starred`
-  (#861) whether they are the company's Starred contact; `owner` (UserRef or null) who owns them, for
-  the person star (`BD.mayStarPerson`).
+- `people`: the people the row's tasks are for, and the other people **the week's owner** owns at the
+  company on the row's tab (`category`) who are not archived, in the order the Friday build gives a
+  company's people, read live (#1015, `weekly.lead_first` / `BDCore.leadFirst`): the **Primary
+  contacts** by `score`, then everyone else by `score` (equal scores: the lower id first); anyone marked
+  not the right person on this row goes last, primary or not. The first is the row's lead, whom its
+  Call and Next up's Call dial. Marking someone primary mid-week re-leads the row at once (its `id`,
+  `kind` and `reasons` stay the first task's). Each person's `last_live_at`, `attempts_since_live` and
+  `last_connection_at` are their own; `task_id` is this row's task for them, or null;
+  `not_right_person` is true once they were marked not the right person on this row; `primary`
+  (#1015) whether they are a Primary contact (the page draws their line gold); `score` their priority
+  score now, scored as the Friday build scores them (`priority.score` with the company's facts, as of
+  today); `owner` (UserRef or null) who owns them, for the primary star (`BD.mayMarkPrimary`).
 
 ### Recommendation
 
@@ -955,7 +959,7 @@ BD route serves that path with another method.
   "user": { "id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": true, "last_seen_at": "2026-11-04T08:12:00-06:00" },
   "can": { "send": true, "analytics": false, "admin": false, "admin_area": false, "import": true, "run_batch": false, "week": true, "pick_owner": false,
            "add_contact": true, "edit_contact": true, "clear_duplicate": false, "cadence": true, "manage_entries": false,
-           "manage_admins": false, "move_company": true, "merge_companies": false, "delete_contact": true, "star_account": true, "delete_company": true,
+           "manage_admins": false, "move_company": true, "merge_companies": false, "delete_contact": true, "set_primary": true, "delete_company": true,
            "review_potential": true },
   "today": "2026-11-04",
   "timezone": "America/Chicago"
@@ -964,7 +968,7 @@ BD route serves that path with another method.
 
 `can` per BD role:
 
-| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies | delete_contact | star_account | delete_company | review_potential |
+| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies | delete_contact | set_primary | delete_company | review_potential |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | | yes | yes | yes | yes |
 | assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes | | | | yes |
@@ -1024,12 +1028,12 @@ BD's chips and sorts for them, with no "Last connection" sort) and one more
 - `move_company`: `POST /api/bd/contacts/accounts/{id}/move` and undoing your own move (Q5: salesperson,
   manager, admins; never the assistant). A company row's "..." menu offers **Make maintenance account**
   or **Move back to BD** only to this person.
-- `star_account`: the **person** star (#861, `PUT` / `DELETE /api/bd/contacts/{id}/star`: salesperson
-  and admins). Accounts have no star since #1010; the key keeps its name until Primary contacts
-  (#1015). It opens the person star on This Week's person rows and Next up, Contacts' person rows and
-  the contact page, to a BD admin or the contact's `owner` (`BD.mayStarPerson`: owning the account is
-  not enough); anyone else sees a plain star on a starred person. The person star sits left of the
-  person's avatar and name.
+- `set_primary`: marking a **Primary contact** (#1015, `PUT` / `DELETE /api/bd/contacts/{id}/primary`:
+  salesperson and admins; it was `star_account` until #1015). It opens the primary star on This Week's
+  person rows and Next up, Contacts' person rows and the contact page, to a BD admin or the contact's
+  `owner` (`BD.mayMarkPrimary`: owning the account is not enough); anyone else sees a plain filled star
+  on a Primary contact. The star sits left of the person's avatar and name, and a Primary contact's line
+  is gold.
 
 This Week (#904) reads `delete_contact` and one more, with the same owner rules as the routes:
 
@@ -1146,7 +1150,9 @@ follow-up drafts", below): a quiet line, never a touch. An `email_found` or `pho
 a Find email found detail a person used ("Email found on the web" / "Phone found on the web"): its
 `detail` is the email or phone written onto the contact, `by` who pressed Use, and the event also carries
 `source_url` (the page it came from, or `null`) and `found` (`true` when it was written on that page,
-`false` for a guess).
+`false` for a guess). A `contact_made_primary` / `contact_primary_removed` event (#1015) is "Made a
+primary contact" / "No longer a primary contact", `by` who did it (a company change that cleared it
+included). The old person star's `contact_starred` / `contact_unstarred` rows are never on the timeline.
 
 #### `POST /api/bd/contacts/{id}/interactions` (salesperson; an assistant logs notes only)
 
@@ -1289,7 +1295,9 @@ flag). A manager may send only `cadence_override`, `cadence_override_until` and 
 contact's `frequency_per_year` (403 `"Managers can change only how often to follow up."`). Size
 limits: `notes` 20000 characters, `next_step` 500, `email` 254, the name and every other text field
 200, at most 50 tags of 60 characters, and a `company` `name` 200 (400 `"Keep this to N characters or
-fewer."`). Answers `{ "ok": true, "contact": Contact, "possible_duplicates": [...] }`.
+fewer."`). Answers `{ "ok": true, "contact": Contact, "possible_duplicates": [...] }`. A `company`
+that moves the person to another company clears their **Primary contact** flag (#1015) in the same
+statement and, when they were one, logs `contact_primary_removed` `{ "company_id", "moved_to" }`.
 
 #### `POST /api/bd/contacts/{id}/confirm` (salesperson, assistant)
 
@@ -1341,39 +1349,44 @@ unknown contact, or one already deleted, is 404 `"That contact does not exist."`
 { "ok": true, "deleted": 21 }
 ```
 
-#### `PUT /api/bd/contacts/{id}/star` (salesperson; only the contact's owner, or an admin)
+#### `PUT /api/bd/contacts/{id}/primary` (salesperson; only the contact's owner, or an admin)
 
-Stars the contact as their company's **Starred contact** (#861, GLOSSARY.md): the one to reach first
-there. Whenever the company is on This Week, its row and the Next up card lead with them and its Call
-dials them: at once on this week's rows (`WeekRow.people` is read live), and the Friday batch gives the
-company's task to them. It puts **no company on any list**. No body
-(one is ignored). Stored on the company (`companies.starred_contact_id`, migration 014): **one per
-company**, so starring someone else there moves the star in the same change (`moved_from` names who
-had it). It counts only while the person is still at that company.
+Marks the contact as a **Primary contact** at their company (#1015, GLOSSARY.md): one to reach first
+there. An account may have several, and marking one **never unmarks another**. Whenever the company is on
+This Week, its row and the Next up card lead with the best-scoring primary and its Call dials them: at
+once on this week's rows (`WeekRow.people` is read live), and the Friday batch gives the company's task
+to them. It puts **no company on any list**. No body (one is ignored). Stored on the person
+(`contacts.primary_at` and `primary_by`, migration 026). A company change (`PATCH` with another
+`company`) clears it in the same statement and logs `contact_primary_removed` with
+`{ "company_id", "moved_to" }`; a merge moves people with it.
 
 Who: the contact's owner or a BD admin (whoever owns the others there). Any other salesperson is 403
-`"Only the contact's owner or a BD admin can star them."`; the assistant and the manager are 403 at the
-door (`can.star_account`). An unknown contact
-is 404 `"That contact does not exist."`; one moved to another company while this ran 409 `"This person
-just moved to another company. Try again."`. The company's row is locked while the star moves.
+`"Only the contact's owner or a BD admin can mark a primary contact."`; the assistant and the manager are
+403 at the door (`can.set_primary`). An unknown contact is 404 `"That contact does not exist."`; one
+moved to another company while this ran 409 `"This person just moved to another company. Try again."`.
+The company's row, then the person's, is locked while it changes.
 
-The starred person again changes nothing and logs nothing. One event, `contact_starred`, by the
-caller, on the contact: `{ "company_id", "moved_from" }` (the contact id the star moved from, or null).
-
-```json
-{ "ok": true, "contact": { "id": 28, "name": "Sam Achebe" }, "company": { "id": 16, "name": "Bluestem Logistics" }, "starred": true, "moved_from": { "id": 27, "name": "Lena Ortiz" } }
-```
-
-#### `DELETE /api/bd/contacts/{id}/star` (salesperson; only the contact's owner, or an admin)
-
-Takes the contact's star off: the company has no Starred contact, and its row on This Week goes back
-to its task's person first. Who and the refusals as for `PUT`. Someone without the star (the company's
-is on someone else, or on nobody) changes nothing and logs nothing. One event, `contact_unstarred`, by
-the caller, on the contact: `{ "company_id" }`.
+Marking a Primary contact again changes nothing and logs nothing. One event, `contact_made_primary`, by
+the caller, on the contact: `{ "company_id" }` (the timeline's "Made a primary contact").
 
 ```json
-{ "ok": true, "contact": { "id": 28, "name": "Sam Achebe" }, "company": { "id": 16, "name": "Bluestem Logistics" }, "starred": false, "moved_from": null }
+{ "ok": true, "contact": { "id": 28, "name": "Sam Achebe" }, "company": { "id": 16, "name": "Bluestem Logistics" }, "primary": true }
 ```
+
+#### `DELETE /api/bd/contacts/{id}/primary` (salesperson; only the contact's owner, or an admin)
+
+Unmarks the contact: nobody else at the company changes. Who and the refusals as for `PUT`. Someone who
+is not a Primary contact changes nothing and logs nothing. One event, `contact_primary_removed`, by the
+caller, on the contact: `{ "company_id" }` (the timeline's "No longer a primary contact").
+
+```json
+{ "ok": true, "contact": { "id": 28, "name": "Sam Achebe" }, "company": { "id": 16, "name": "Bluestem Logistics" }, "primary": false }
+```
+
+The old person-star routes (`/api/bd/contacts/{id}/star`, #861) are gone, and so is
+`companies.starred_contact_id` as a rule: migration 026 copied each company's Starred contact who was
+still there to a Primary contact, and nothing reads or writes the column since. Old `contact_starred` /
+`contact_unstarred` events stay in the audit log and off the timeline.
 
 ### BD accounts (#810)
 
@@ -1404,8 +1417,8 @@ seed on its day, Wednesday 2026-11-04.
 `phone_e164`, `email`, `category`, `owner` (UserRef or null), `lead_source`, and what the status and
 cadence pills read: `confirmed`, `importance`, `duplicate_of` (as on a Contact), `cadence_status`,
 `cadence`, `cadence_source`, `cadence_override_until`, `maintenance_due`, `maintenance_due_date`,
-`last_live_at`, `last_followup_at`, `last_connection_at` (each as on a Contact), and `starred` (#861,
-as on a Contact: the account's Starred contact).
+`last_live_at`, `last_followup_at`, `last_connection_at` (each as on a Contact), and `primary` (#1015,
+as on a Contact: a Primary contact, drawn gold).
 
 #### `GET /api/bd/contacts/accounts` (any BD role)
 
@@ -1431,7 +1444,7 @@ it has read (it reads every page); this route's `last_live_at` sort still orders
           "owner": { "id": 4, "name": "Devon Hale" }, "duplicate_of": null, "lead_source": "Other/Misc",
           "last_live_at": null, "last_followup_at": null, "last_connection_at": null, "cadence_status": "never", "cadence": "quarterly",
           "cadence_source": "global", "cadence_override_until": null, "maintenance_due": false,
-          "maintenance_due_date": null, "starred": false }
+          "maintenance_due_date": null, "primary": false }
       ]
     }
   ]
@@ -1693,13 +1706,13 @@ import never put a person on it: its name or id leads to the account it was merg
 can edit it (`PATCH /api/bd/companies/{id}` is 409). When the survivor takes `{id}`'s name, its old
 name still leads to it (Add contact above). One event,
 `company_merged`, by the caller, with no contact: `{ "company_id", "into", "name_from", "name_before",
-"name_after", "contacts": [ids moved], "people" }`, plus `"lead"` (a contact id) when the merged-away
-account's Starred contact (#861) became the survivor's. Ids and account names only, never a person's
+"name_after", "contacts": [ids moved], "people" }`. Ids and account names only, never a person's
 name, phone or email.
 
-**No star moves with the merge (#1010).** Accounts have no star; the old `companies.starred_by` /
-`starred_at` columns are left as they are. Undo ignores the `"star"` key an older merge event holds,
-and still puts back a Starred contact the merge carried (`"lead"`).
+**No star moves with the merge (#1010, #1015).** Accounts have no star; the old `companies.starred_by` /
+`starred_at` / `starred_contact_id` columns are left as they are. **Primary contacts** are a flag on the
+person, so the people moved keep theirs and the survivor's keep theirs (it may then have several). Undo
+ignores the `"star"` and `"lead"` keys an older merge event holds.
 
 ```json
 { "into": 11, "name_from": 10 }
@@ -1724,10 +1737,9 @@ exist."`; 409 `"This merge is already undone."` (a second press, and so too once
 again after an undo); 409 `"Something changed since this merge, so it can't be undone."` (a person it
 moved is no longer at the survivor, because they moved company or the survivor was merged on with them;
 the survivor was renamed after the merge renamed it; or the account's mark is no longer this merge's).
-A Starred contact the merge carried (`"lead"`) goes back to `{id}` when the survivor still has them
-starred; when that star was taken off since, `{id}` comes back without it. A survivor's star on anyone
-Undo moves back comes off. The `"star"` key an older merge event holds (the account's own star, before
-#1010) is ignored: accounts have no star.
+The people it moves back keep their Primary contact flag as it is now (#1015). The `"star"` key (the
+account's own star, before #1010) and the `"lead"` key (a Starred contact an older merge carried, before
+#1015) an older merge event holds are ignored: Undo changes nothing about primaries.
 
 #### `POST /api/bd/contacts/accounts/duplicates/keep` (assistant)
 

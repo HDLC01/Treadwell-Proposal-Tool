@@ -202,11 +202,10 @@ def can(user) -> dict:
         # Makes a whole company a maintenance account, or moves it back to BD, and undoes that move
         # (#810, Q5): the Contacts page's "..." menu item. Never the assistant.
         "move_company": a or role in ("salesperson", "manager"),
-        # Stars and unstars a person, their company's Starred contact (#861): the contact's owner and the
-        # admins. Accounts have no star since #1010; the key keeps its name until Primary contacts
-        # (#1015) rename it. The pages show the person star by this key and then BD.mayStarPerson (the
-        # person's owner), so it is there exactly when the route would star or unstar.
-        "star_account": a or role == "salesperson",
+        # Marks and unmarks a Primary contact (#1015, PUT / DELETE /api/bd/contacts/{id}/primary): the
+        # contact's owner and the admins. The pages show the primary star by this key and then
+        # BD.mayMarkPrimary (the person's owner), so it is a button exactly when the route would act.
+        "set_primary": a or role == "salesperson",
         # Lists likely duplicate BD accounts, merges two into one, undoes a merge and keeps a pair
         # separate (#811, Q21, Q36): BD's Admin page's "Same account?" section (Contacts' until 2026-12-02).
         "merge_companies": a or role == "assistant",

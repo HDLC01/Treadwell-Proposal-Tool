@@ -1,6 +1,6 @@
 """Contacts: GET/POST /api/bd/contacts, GET /api/bd/contacts/duplicates, GET/PATCH/DELETE /api/bd/contacts/{id},
 POST /api/bd/contacts/{id}/confirm, POST /api/bd/contacts/{id}/archive and PUT/DELETE
-/api/bd/contacts/{id}/star (merge stays in pending.py).
+/api/bd/contacts/{id}/primary (merge stays in pending.py).
 
 BD's contacts routes, moved under /api/bd/ with the same checks, answers and words. #807 brought one
 contact (get, patch, confirm) for This Week; #808 brings the rest with the contact page and Add
@@ -22,19 +22,21 @@ Who:
     confirm  salesperson, assistant, admin
     DELETE   the salesperson who owns the contact, and the admins (#853, auth.may_delete_contact;
              the erase is contacts_service.erase_contact)
-    star     salesperson (only on a contact they own) and the admins (#861)
+    primary  salesperson (only on a contact they own) and the admins (#1015)
 
-THE STARRED CONTACT (#861, GLOSSARY.md "Starred contact"): the one person at a company to reach first.
-Whenever the company is on This Week its row leads with them, at once (GET /api/bd/week orders a row's
-people by weekly.lead_first), and the Friday build gives the company's task to them (bd/weekly.py). It
-puts no company on any list. Stored as companies.starred_contact_id (migration 014): one per company by
-the table's shape, so starring someone else there moves the star in the same update. The contact's
-owner or a BD admin stars and unstars; any other salesperson is 403 and the assistant and the manager
-403 at the door (can.star_account, now the person star's door alone). Starring the starred person
-again, or taking a star off someone without one, changes nothing and logs nothing. One event,
-"contact_starred" {"company_id", "moved_from": the contact id the star moved from, or null} /
-"contact_unstarred" {"company_id"}, by the caller, on the contact.
-The answer: {"ok", "contact": {id, name}, "company": CompanyRef, "starred", "moved_from": {id, name} or null}.
+PRIMARY CONTACTS (#1015, GLOSSARY.md "Primary contact"; spec #1009): a person at an account marked as one
+to reach first. An account may have several, and marking one never unmarks another. Whenever the
+account is on This Week its row leads with the best-scoring of them, at once (GET /api/bd/week orders a
+row's people by weekly.lead_first), and the Friday build gives the company's task to them
+(bd/weekly.py). It puts no company on any list. Stored on the person (contacts.primary_at and
+primary_by, migration 026); a company change (PATCH) clears it in the same statement, and a merge moves
+people with it. The contact's owner or a BD admin marks and unmarks; any other salesperson is 403 and
+the assistant and the manager 403 at the door (can.set_primary). Marking a primary contact again, or
+unmarking someone who is not one, changes nothing and logs nothing. One event on the contact, by the
+caller: "contact_made_primary" / "contact_primary_removed" {"company_id"} (timeline words "Made a
+primary contact" / "No longer a primary contact"). The older "contact_starred" / "contact_unstarred"
+rows stay in the audit log and off the timeline.
+The answer: {"ok", "contact": {id, name}, "company": CompanyRef, "primary"}.
 """
 from __future__ import annotations
 
@@ -251,69 +253,64 @@ def get_contact(id: str, user: dict = Depends(auth.current_user)):
                 "find_email": find_email.state(conn, cid) if find_email.enabled() else None}
 
 
-# ── the Starred contact (#861) ───────────────────────────────────────────────────────────────
-STAR_ROLES = ("salesperson",)          # and admins; a salesperson only on a contact they own
-NOT_YOUR_STAR = "Only the contact's owner or a BD admin can star them."
+# ── Primary contacts (#1015) ─────────────────────────────────────────────────────────────────
+PRIMARY_ROLES = ("salesperson",)       # and admins; a salesperson only on a contact they own
+NOT_YOURS_PRIMARY = "Only the contact's owner or a BD admin can mark a primary contact."
 MOVED_COMPANY = "This person just moved to another company. Try again."
-CONTACT_STARRED, CONTACT_UNSTARRED = "contact_starred", "contact_unstarred"
+MADE_PRIMARY, PRIMARY_REMOVED = "contact_made_primary", "contact_primary_removed"
 
 
-def _star_person(conn, cid) -> dict:
-    """The contact to star or unstar (every contact is at a company), its company locked
-    (lock_companies, the order a merge takes): 404 unknown, 409 when they moved company meanwhile.
-    {id, name, owner_id, company_id, company}: `company` the locked companies row."""
-    row = conn.execute("select id, name, owner_id, company_id from contacts where id = %s", (cid,)).fetchone()
+def _primary_person(conn, cid) -> dict:
+    """The contact to mark or unmark (every contact is at a company), its company locked
+    (lock_companies, the order a company move and a merge take) and then the person: 404 unknown, 409
+    when they moved company meanwhile. {id, name, owner_id, company_id, primary, company}: `company` the
+    locked companies row."""
+    row = conn.execute("select id, company_id from contacts where id = %s", (cid,)).fetchone()
     if row is None:
         raise errors.not_found(CONTACT_NOT_FOUND)
-    person = dict(row, company=lock_companies(conn, [row["company_id"]])[row["company_id"]])
-    now = conn.execute("select company_id from contacts where id = %s", (cid,)).fetchone()
+    company = lock_companies(conn, [row["company_id"]])[row["company_id"]]
+    now = conn.execute("select id, name, owner_id, company_id, primary_at is not null as primary"
+                       " from contacts where id = %s for update", (cid,)).fetchone()
     if now is None:
         raise errors.not_found(CONTACT_NOT_FOUND)
     if now["company_id"] != row["company_id"]:
         raise errors.conflict(MOVED_COMPANY)
-    return person
+    return dict(now, company=company)
 
 
-def _star_answer(person, starred: bool, moved_from=None) -> dict:
+def _primary_answer(person, primary: bool) -> dict:
     co = person["company"]
     return {"ok": True, "contact": {"id": person["id"], "name": person["name"]},
-            "company": serialize.company_ref(co["id"], co["name"]), "starred": starred,
-            "moved_from": {"id": moved_from["id"], "name": moved_from["name"]} if moved_from else None}
+            "company": serialize.company_ref(co["id"], co["name"]), "primary": primary}
 
 
-def _may_star(me, person) -> None:
+def _may_mark_primary(me, person) -> None:
     if not auth.is_admin(me) and person["owner_id"] != me["id"]:
-        raise errors.forbidden(NOT_YOUR_STAR)
+        raise errors.forbidden(NOT_YOURS_PRIMARY)
 
 
-@router.put("/api/bd/contacts/{id}/star")
-def star_contact(id: str, me: dict = Depends(auth.require_role(*STAR_ROLES))):
+@router.put("/api/bd/contacts/{id}/primary")
+def make_primary(id: str, me: dict = Depends(auth.require_role(*PRIMARY_ROLES))):
     cid = paging.path_id(id, CONTACT_NOT_FOUND)
     with db.connect() as conn:
-        person = _star_person(conn, cid)
-        co = person["company"]
-        _may_star(me, person)
-        if co["starred_contact_id"] == cid:
-            return _star_answer(person, True)
-        before = conn.execute("select id, name from contacts where id = %s and company_id = %s",
-                              (co["starred_contact_id"], co["id"])).fetchone() if co["starred_contact_id"] else None
-        conn.execute("update companies set starred_contact_id = %s where id = %s", (cid, co["id"]))
-        log_event(conn, CONTACT_STARRED, actor=me, contact_id=cid,
-                  data={"company_id": co["id"], "moved_from": before["id"] if before else None})
-        return _star_answer(person, True, before)
+        person = _primary_person(conn, cid)
+        _may_mark_primary(me, person)
+        if not person["primary"]:
+            conn.execute("update contacts set primary_at = bd_now(), primary_by = %s where id = %s", (me["id"], cid))
+            log_event(conn, MADE_PRIMARY, actor=me, contact_id=cid, data={"company_id": person["company_id"]})
+        return _primary_answer(person, True)
 
 
-@router.delete("/api/bd/contacts/{id}/star")
-def unstar_contact(id: str, me: dict = Depends(auth.require_role(*STAR_ROLES))):
+@router.delete("/api/bd/contacts/{id}/primary")
+def remove_primary(id: str, me: dict = Depends(auth.require_role(*PRIMARY_ROLES))):
     cid = paging.path_id(id, CONTACT_NOT_FOUND)
     with db.connect() as conn:
-        person = _star_person(conn, cid)
-        _may_star(me, person)
-        co = person["company"]
-        if co["starred_contact_id"] == cid:
-            conn.execute("update companies set starred_contact_id = null where id = %s", (co["id"],))
-            log_event(conn, CONTACT_UNSTARRED, actor=me, contact_id=cid, data={"company_id": co["id"]})
-        return _star_answer(person, False)
+        person = _primary_person(conn, cid)
+        _may_mark_primary(me, person)
+        if person["primary"]:
+            conn.execute("update contacts set primary_at = null, primary_by = null where id = %s", (cid,))
+            log_event(conn, PRIMARY_REMOVED, actor=me, contact_id=cid, data={"company_id": person["company_id"]})
+        return _primary_answer(person, False)
 
 
 EDITABLE = ("name", "title", "email", "phone", "city", "industry", "lead_source", "stage", "category",
@@ -434,8 +431,13 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
             co = resolve_company(conn, body["company"], body)
             if co["id"] != row["company_id"]:
                 check_company = co["name"]
-                sets.append("company_id = %s")
+                # A Primary contact leads the company they are at (#1015): moving company clears it, in
+                # the same statement, and says so on their history.
+                sets += ["company_id = %s", "primary_at = null", "primary_by = null"]
                 params.append(co["id"])
+                if row["is_primary"]:
+                    log_event(conn, PRIMARY_REMOVED, actor=user, contact_id=cid,
+                              data={"company_id": row["company_id"], "moved_to": co["id"]})
 
         new_freq = as_int(body["frequency_per_year"]) if "frequency_per_year" in body else None
         # The number a person typed is the stored column (a BD contact's shown number is derived).

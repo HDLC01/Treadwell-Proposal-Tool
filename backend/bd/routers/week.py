@@ -88,7 +88,7 @@ from typing import Any
 
 from fastapi import Body, Depends, Path, Query
 
-from .. import appsettings, bizdate, company_facts, db, errors, paging, serialize, web, weekly
+from .. import appsettings, bizdate, company_facts, db, errors, paging, priority, serialize, web, weekly
 from .. import pace as pacemod
 from ..auth import current_user, has_role, is_admin, require_role
 from ..contacts_service import account_owner_refs
@@ -186,6 +186,14 @@ def row_people(people, owner_id, company_id, tab, task_contact_ids) -> list:
                     and p["category"] == tab and p["archived_at"] is None and p["id"] not in seen]
 
 
+def person_score(person, company) -> Any:
+    """A row person's priority score now (#1015): priority.score on their contacts_summary row with the
+    company's facts laid over it (company_facts.score_facts, as the Friday build scores them; a due
+    maintenance person keeps their own), as of the row's own day (the view's as_of)."""
+    facts = company_facts.score_facts(company, weekly.task_kind(person))
+    return priority.score(person, facts, person["as_of"])["score"]
+
+
 def week_rows(conn, owner_id, tasks, batches) -> list:
     """The WeekRows of a week (`tasks`: its Task objects in list order, `batches`: its TaskBatches),
     in the order of each row's first task."""
@@ -208,12 +216,14 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
         for t in row:
             task_of.setdefault(t["contact"]["id"], t["id"])
         tab = row_tab(place == "due")
-        persons = [serialize.week_row_person(p, task_of.get(p["id"]), any((p["id"], t["id"]) in flagged for t in row))
+        persons = [serialize.week_row_person(p, task_of.get(p["id"]), any((p["id"], t["id"]) in flagged for t in row),
+                                             person_score(p, facts.get(company_id)))
                    for p in row_people(people, owner_id, company_id, tab, [t["contact"]["id"] for t in row])]
-        # The company's Starred contact leads the row (#861), now, whoever the task is for; anyone marked
-        # not the right person on this row goes last: the row's first person, whom its Call and Next up's
-        # Call dial, is someone who may still be the right one (weekly.lead_first, BDCore.leadFirst).
-        persons = weekly.lead_first(persons, next((x["id"] for x in persons if x["starred"]), None))
+        # The row's people in the order the Friday build gives them, now, whoever the task is for (#1015):
+        # the Primary contacts by score, then everyone else by score; anyone marked not the right person on
+        # this row last. The first is whom the row's Call and Next up's Call dial (weekly.lead_first,
+        # BDCore.leadFirst).
+        persons = weekly.lead_first(persons)
         out.append(serialize.week_row(_section(row, live, kinds), row,
                                       company_facts.row_status((t["status"] for t in row), due=place == "due"),
                                       row[0]["contact"]["company"], facts.get(company_id), persons,

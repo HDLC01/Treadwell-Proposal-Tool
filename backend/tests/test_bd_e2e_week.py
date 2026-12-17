@@ -7,6 +7,8 @@ are worked by hand from the seed, never read back from the page's own rules:
 
   Avery Quill (salesperson, id 1), the week of Mon, Nov 2 - Sun, Nov 8, Friday batch 201:
     301 Hal Brecken, Kaw Valley Cold Storage  maintenance, open   -> Next up, "Maintenance . due"
+                                                                     led by Nora Lindqvist, the
+                                                                     better score (#1015)
     302 Dana Whitlow, Prairie Ridge Builders  follow-up, open     -> "Rest of your 10"; Key account
                                                                      (importance 3); first other
                                                                      reason "Quote out 3 weeks"
@@ -255,7 +257,8 @@ def test_the_week_reads_like_the_fixture_seed(page_as, expect):
     # Next up: the maintenance follow-up, with Not this week and Done like any row (#1011).
     nxt = pg.locator("#wk-next")
     assert nxt.locator("[data-task]").get_attribute("data-task") == str(HAL)
-    assert pg.inner_text("#wk-next-name") == "Hal Brecken"
+    # Its people go by score (#1015): Nora (48) leads Hal (27), whose task it is.
+    assert pg.inner_text("#wk-next-name") == "Nora Lindqvist"
     expect(nxt).to_contain_text(MAINT_PILL)
     assert nxt.locator("p.wk-next-stays").count() == 0, "no stays line: only Done closes a row"
     expect(nxt.locator('.wk-next-acts [data-act="done"]')).to_be_visible()
@@ -303,7 +306,7 @@ def test_names_open_the_contact_page_and_so_does_the_menu(page_as, expect):
     links = pg.locator("#main a[href]").evaluate_all("els => els.map(e => e.getAttribute('href'))")
     pages = sorted({h for h in links if not h.startswith("tel:")})
     assert pages == ["/bd/contact.html?id=%d&from=week" % c for c in sorted((DANA_C, PRIYA_C, HAL_C, NORA_C))], pages
-    expect(pg.locator("#wk-next .wk-next-open")).to_have_text("Open Hal Brecken")
+    expect(pg.locator("#wk-next .wk-next-open")).to_have_text("Open Nora Lindqvist")   # she leads by score (#1015)
     pg.locator('#wk-rest [data-task="%d"] .wk-co-head [data-act="more"]' % DANA).click()
     acts = menu_acts(pg)
     # Avery owns the account, so the menu ends with its delete for good (#904).
@@ -1289,7 +1292,7 @@ def test_a_maintenance_task_whose_person_is_due_takes_done_not_this_week_and_und
     pin_on_its_own_list(env, NORA_C)
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
-    expect(pg.locator('#wk-next [data-person="%d"]' % NORA_C)).to_have_count(1)   # Hal's Kaw Valley row (#828)
+    expect(pg.locator('#wk-next [data-person="%d"]' % HAL_C)).to_have_count(1)    # Kaw Valley's row, led by her (#828, #1015)
     expect(pg.locator("#wk-due-line")).to_have_text(DUE_ONE)
     nora = [t["id"] for t in week_json(pg)["tasks"] if t["contact"]["id"] == NORA_C]
     assert len(nora) == 1
@@ -1302,7 +1305,7 @@ def test_a_maintenance_task_whose_person_is_due_takes_done_not_this_week_and_und
     assert [t["status"] for t in w["tasks"] if t["id"] == nora[0]] == ["open"]
     assert (w["due_count"], w["done_count"]) == (1, 1)        # one company: Kaw Valley (#828)
     reload_week(pg)
-    expect(pg.locator('#wk-next [data-task="%d"][data-status="open"] [data-person="%d"]' % (HAL, NORA_C))).to_have_count(1)
+    expect(pg.locator('#wk-next [data-task="%d"][data-status="open"] [data-person="%d"]' % (HAL, HAL_C))).to_have_count(1)
 
 
 def test_logging_a_note_or_an_email_on_a_maintenance_contact_leaves_the_row_open_until_done(page_as, expect):
@@ -1865,7 +1868,7 @@ def test_the_next_up_card_fits_a_phone_with_a_one_word_company_name(env, page_as
     wait_week(pg)
     pg.locator("#ten-more-btn").click()
     expect(toasts(pg)).to_contain_text("added below.")
-    expect(pg.locator('#wk-next [data-person="%d"]' % NORA_C)).to_have_count(1)
+    expect(pg.locator('#wk-next [data-person="%d"]' % HAL_C)).to_have_count(1)     # under "Also at"
     expect(pg.locator("#wk-next .wk-meta-narrow")).to_contain_text(ONE_WORD)
     expect(pg.locator("#wk-next .wk-next-also .wk-next-label2")).to_contain_text(ONE_WORD)
     settled(pg)
@@ -2398,16 +2401,16 @@ def test_next_up_and_every_row_show_the_companys_last_connection(page_as, expect
 
 
 def test_a_text_from_anyone_at_the_company_moves_its_last_connection_and_one_we_sent_does_not(page_as, expect):
-    """Nora (Kaw Valley, never talked live) texts us on Tue Nov 3: Next up reads Nov 3, though it leads
-    with Hal. A text we send Dana on Nov 3 leaves Prairie Ridge on her Oct 20 call; the score's Last
-    live talk beside Next up stays on Hal's call."""
+    """Nora (Kaw Valley, never talked live) texts us on Tue Nov 3: Next up, which she leads by score
+    (#1015), reads Nov 3. A text we send Dana on Nov 3 leaves Prairie Ridge on her Oct 20 call; the
+    score's Last live talk beside Next up is Nora's own, and a text is not one: none yet."""
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     log_at(pg, NORA_C, "sms", "in")
     log_at(pg, DANA_C, "sms", "out")
     reload_week(pg)
     expect(pg.locator("#wk-next .wk-next-conn")).to_have_text("Last connection Nov 3, 2026")
-    expect(pg.locator("#wk-next .wk-next-side")).to_contain_text("Thu, Aug 20")
+    expect(pg.locator("#wk-next .wk-next-side")).to_contain_text("No live talk yet.")
     expect(node(pg, DANA).locator(".wk-co-conn")).to_have_text("Last connection Oct 20, 2026")
 
 
@@ -2581,58 +2584,104 @@ def test_the_row_head_has_no_star_column(page_as, viewport):
     assert sideways(pg) <= 1
 
 
-# ── Starred contacts (#861) ───────────────────────────────────────────────────────────────────────
-# Next up is Kaw Valley Cold Storage's row (Hal's task 301): Hal leads it, Nora is under "Also at".
+# ── Primary contacts (#1015) ─────────────────────────────────────────────────────────────────────
+# Next up is Kaw Valley Cold Storage's row (Hal's task 301). Its people are ordered as the build orders
+# them: primaries first, best score first, then the rest by score. Unmarked, Nora (48) leads Hal (27).
 KAW = 17
 HAL_TEL, NORA_TEL = "tel:+17855550110", "tel:+17855550111"
 NEXT_NAME = "#wk-next-name"
+GOLD = "rgb(253, 246, 227)"          # --bd-warn-bg
+BRONZE = "rgb(122, 92, 0)"           # --bd-warn
+GREEN = "rgb(232, 244, 236)"         # --bd-ok-bg
 
 
 def pstar(pg, scope, cid):
-    """The person star of contact `cid` inside `scope` (a button, or a plain star)."""
-    return pg.locator('%s [data-contact-star="%d"]' % (scope, cid))
+    """The primary star of contact `cid` inside `scope` (a button, or a plain star)."""
+    return pg.locator('%s [data-contact-primary="%d"]' % (scope, cid))
 
 
-def star_person(url, company, cid):
-    run_sql(url, "update companies set starred_contact_id = %s where id = %s", (cid, company))
+def make_primary(url, *cids):
+    run_sql(url, "update contacts set primary_at = bd_now(), primary_by = 1 where id = any(%s)", (list(cids),))
 
 
-def test_a_person_starred_on_next_up_leads_the_row_at_once_and_call_dials_them(env, page_as, expect):
-    """Avery stars Nora under "Also at Kaw Valley Cold Storage": Next up leads with her at once, its Call
-    dials her, her star is pressed beside her name and keeps focus, and Hal moves under "Also at". The
-    row is the same row (task 301). The server keeps it; pressed again, Hal leads again."""
+def primaries_of(url, company):
+    return [r["id"] for r in run_sql(url, "select id from contacts where company_id = %s and primary_at is not null"
+                                          " order by id", (company,))]
+
+
+def test_marking_a_primary_on_next_up_makes_them_lead_and_call_dials_them(env, page_as, expect):
+    """Avery marks Hal under "Also at Kaw Valley Cold Storage": Next up leads with him at once, its Call
+    dials him, his line is gold and his star pressed and focused; Nora moves under "Also at". The row is
+    the same row (task 301). She then marks Nora too: Hal stays primary (an account may have several),
+    and Nora, the better score, leads. The server keeps both."""
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
-    expect(pg.locator(NEXT_NAME)).to_have_text("Hal Brecken")
-    expect(pg.locator(NEXT_CALL)).to_have_attribute("href", HAL_TEL)
-    btn = pstar(pg, "#wk-next .wk-next-also", NORA_C)
-    expect(btn).to_have_attribute("aria-pressed", "false")
-    expect(btn).to_have_accessible_name("Star Nora Lindqvist")
-    btn.click()
     expect(pg.locator(NEXT_NAME)).to_have_text("Nora Lindqvist")
     expect(pg.locator(NEXT_CALL)).to_have_attribute("href", NORA_TEL)
+    expect(pg.locator("#wk-next .wk-next-who")).not_to_have_class(re.compile(r"\bis-primary\b"))
+    btn = pstar(pg, "#wk-next .wk-next-also", HAL_C)
+    expect(btn).to_have_attribute("aria-pressed", "false")
+    expect(btn).to_have_accessible_name("Primary contact: Hal Brecken")
+    btn.click()
+    expect(pg.locator(NEXT_NAME)).to_have_text("Hal Brecken")
+    expect(pg.locator(NEXT_CALL)).to_have_attribute("href", HAL_TEL)
     expect(pg.locator("#wk-next .wk-next")).to_have_attribute("data-task", str(HAL))
-    lead = pstar(pg, "#wk-next .wk-next-namerow", NORA_C)
+    lead = pstar(pg, "#wk-next .wk-next-namerow", HAL_C)
     expect(lead).to_have_attribute("aria-pressed", "true")
     expect(lead).to_be_focused()
-    expect(pstar(pg, "#wk-next .wk-next-also", HAL_C)).to_have_attribute("aria-pressed", "false")
-    expect(toasts(pg)).to_contain_text("Nora Lindqvist is starred at Kaw Valley Cold Storage.")
-    assert run_sql(env[1], "select starred_contact_id from companies where id = 17") == [{"starred_contact_id": NORA_C}]
+    expect(pg.locator("#wk-next .wk-next-who")).to_have_class(re.compile(r"\bis-primary\b"))
+    expect(pstar(pg, "#wk-next .wk-next-also", NORA_C)).to_have_attribute("aria-pressed", "false")
+    expect(toasts(pg)).to_contain_text("Hal Brecken is now a primary contact at Kaw Valley Cold Storage.")
+    assert primaries_of(env[1], KAW) == [HAL_C]
+    wait_week(pg)
+    pstar(pg, "#wk-next .wk-next-also", NORA_C).click()
+    expect(pg.locator(NEXT_NAME)).to_have_text("Nora Lindqvist")
+    expect(pg.locator(NEXT_CALL)).to_have_attribute("href", NORA_TEL)
+    expect(pstar(pg, "#wk-next .wk-next-namerow", NORA_C)).to_have_attribute("aria-pressed", "true")
+    expect(pstar(pg, "#wk-next .wk-next-also", HAL_C)).to_have_attribute("aria-pressed", "true")
+    expect(toasts(pg)).to_contain_text("Nora Lindqvist is now a primary contact at Kaw Valley Cold Storage.")
+    assert primaries_of(env[1], KAW) == [HAL_C, NORA_C]
     wait_week(pg)
     reload_week(pg)
     expect(pg.locator(NEXT_NAME)).to_have_text("Nora Lindqvist")
+    expect(pstar(pg, "#wk-next .wk-next-also", HAL_C)).to_have_attribute("aria-pressed", "true")
     pstar(pg, "#wk-next .wk-next-namerow", NORA_C).click()
     expect(pg.locator(NEXT_NAME)).to_have_text("Hal Brecken")
-    expect(pg.locator(NEXT_CALL)).to_have_attribute("href", HAL_TEL)
-    expect(toasts(pg)).to_contain_text("Nora Lindqvist is no longer starred.")
+    expect(toasts(pg)).to_contain_text("Nora Lindqvist is no longer a primary contact.")
     expect(pstar(pg, "#wk-next .wk-next-also", NORA_C)).to_be_focused()
-    assert run_sql(env[1], "select starred_contact_id from companies where id = 17") == [{"starred_contact_id": None}]
+    assert primaries_of(env[1], KAW) == [HAL_C]
 
 
-def test_a_star_on_a_closed_rows_person_re_leads_the_row_and_its_call(env, page_as, expect):
+def test_a_primary_line_is_gold_inside_a_green_maintenance_row(env, page_as, expect):
+    """Hal is primary at Kaw Valley Cold Storage (maintenance): Next up stays light green and Hal's line
+    on it is gold with its bronze edge. Nora, moved to Osage and pinned on a list of her own, is primary
+    there: her opened Due now row stays green and her person line inside it is gold."""
+    make_primary(env[1], HAL_C)
+    nora_elsewhere(env)
+    pin_on_its_own_list(env, NORA_C)
+    make_primary(env[1], NORA_C)
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    look = """el => { const s = getComputedStyle(el); return {cls: el.className, bg: s.backgroundColor, edge: s.boxShadow}; }"""
+    card = pg.locator("#wk-next .wk-next")
+    expect(pg.locator(NEXT_NAME)).to_have_text("Hal Brecken")
+    assert card.evaluate("e => getComputedStyle(e).backgroundColor") == GREEN
+    who = pg.locator("#wk-next .wk-next-who").evaluate(look)
+    assert "is-primary" in who["cls"] and who["bg"] == GOLD and BRONZE in who["edge"], who
+    due = pg.locator("#wk-due [data-task]").first
+    expect(due).to_have_class(re.compile(r"\bwk-maint\b"))
+    due.locator('[data-act="toggle"]').first.click()
+    line = due.locator('.wk-person[data-person="%d"]' % NORA_C)
+    line.wait_for(timeout=10000)
+    assert due.evaluate("e => getComputedStyle(e).backgroundColor") == GREEN, "the row stays green"
+    got = line.evaluate(look)
+    assert "is-primary" in got["cls"] and got["bg"] == GOLD and BRONZE in got["edge"], got
+
+
+def test_marking_a_closed_rows_person_re_leads_the_row_and_its_call(env, page_as, expect):
     """Sue Marlow (made up) joins Prairie Ridge as Avery's; Dana's row (302) leads with Dana. Avery opens
-    the row and stars Sue: at once, before the week is read again (held here), the row's first line,
-    its first person and that person's Call are Sue's; and still once the read comes back."""
+    the row and marks Sue primary: at once, before the week is read again (held here), the row's first
+    line, its first person and that person's Call are Sue's; and still once the read comes back."""
     sue = run_sql(env[1], "insert into contacts (company_id, name, title, phone, category, owner_id, source)"
                   " values (10, 'Sue Marlow', 'Office Manager', '913-555-0141', 'bd', 1, 'manual') returning id")[0]["id"]
     _, pg = page_as("/bd/", AVERY)
@@ -2649,24 +2698,26 @@ def test_a_star_on_a_closed_rows_person_re_leads_the_row_and_its_call(env, page_
         expect(row.locator(".wk-co-first")).to_contain_text("Sue Marlow")
         expect(row.locator('.wk-person [data-act="call"]').first).to_have_attribute("href", "tel:+19135550141")
         expect(row.locator(".wk-person").first).to_have_attribute("data-person", str(sue))
+        expect(row.locator(".wk-person").first).to_have_class(re.compile(r"\bis-primary\b"))
         expect(pstar(pg, '#wk-rest [data-task="%d"]' % DANA, sue)).to_be_focused()
         if held:
             pg.evaluate("() => window.__open()")
-    expect(toasts(pg)).to_contain_text("Sue Marlow is starred at Prairie Ridge Builders LLC.")
+    expect(toasts(pg)).to_contain_text("Sue Marlow is now a primary contact at Prairie Ridge Builders LLC.")
 
 
-def test_a_manager_sees_the_person_star_but_cannot_press_it(env, page_as, expect):
-    star_person(env[1], KAW, NORA_C)
+def test_a_manager_sees_the_primary_star_but_cannot_press_it(env, page_as, expect):
+    make_primary(env[1], HAL_C)
     _, pg = page_as("/bd/?owner=1", DEVON)
     wait_week(pg)
-    expect(pg.locator(NEXT_NAME)).to_have_text("Nora Lindqvist")
-    expect(pstar(pg, "#wk-next .wk-next-namerow", NORA_C)).to_have_class(re.compile(r"\bis-static\b"))
-    expect(pg.locator('#main [data-act="star-person"]')).to_have_count(0)
+    expect(pg.locator(NEXT_NAME)).to_have_text("Hal Brecken")
+    expect(pstar(pg, "#wk-next .wk-next-namerow", HAL_C)).to_have_class(re.compile(r"\bis-static\b"))
+    expect(pg.locator("#wk-next .wk-next-who")).to_have_class(re.compile(r"\bis-primary\b"))
+    expect(pg.locator('#main [data-act="primary-person"]')).to_have_count(0)
 
 
-def test_the_person_star_follows_the_contacts_owner_not_the_accounts(env, page_as, expect):
+def test_the_primary_star_follows_the_contacts_owner_not_the_accounts(env, page_as, expect):
     """Sam (28) is Blair's, at Bluestem, Avery's account: on Blair's week Blair gets no company star on
-    Sam's row (305) but does get Sam's person star, and pressing it stars Sam."""
+    Sam's row (305) but does get Sam's primary star, and pressing it marks Sam."""
     reopen_sam(env[1])
     _, pg = page_as("/bd/", "blair.fenn@example.com")
     wait_week(pg)
@@ -2676,21 +2727,21 @@ def test_the_person_star_follows_the_contacts_owner_not_the_accounts(env, page_a
     expect(btn).to_have_attribute("aria-pressed", "false")
     btn.click()
     expect(pstar(pg, '#main [data-task="305"] .wk-person', 28)).to_have_attribute("aria-pressed", "true")
-    expect(toasts(pg)).to_contain_text("Sam Achebe is starred at Bluestem Logistics.")
-    assert run_sql(env[1], "select starred_contact_id from companies where id = 16") == [{"starred_contact_id": 28}]
+    expect(toasts(pg)).to_contain_text("Sam Achebe is now a primary contact at Bluestem Logistics.")
+    assert primaries_of(env[1], 16) == [28]
 
 
 @pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
 def test_a_persons_star_sits_left_of_their_avatar_and_name_full_size(page_as, viewport):
-    """On an opened row the person's star comes before their avatar and name, level with the avatar,
-    its icon drawn 18 x 18, as the company's star sits left of the company's icon and name (#900)."""
+    """On an opened row the person's primary star comes before their avatar and name, level with the
+    avatar, its icon drawn 18 x 18, as the company's star sits left of the company's icon and name (#900)."""
     _, pg = page_as("/bd/", AVERY, viewport)
     wait_week(pg)
     pg.locator("#wk-t-%d" % DANA).click()
     got = pg.evaluate("""id => {
       const p = document.querySelector('#wk-rest [data-task="' + id + '"] .wk-person');
       const b = el => { const r = el.getBoundingClientRect(); return {x: r.left, y: r.top, width: r.width, height: r.height}; };
-      const star = p.querySelector('[data-contact-star]');
+      const star = p.querySelector('[data-contact-primary]');
       return {star: b(star), av: b(p.querySelector('.avatar')), name: b(p.querySelector('.wk-p-name')),
               svg: b(star.querySelector('svg'))};
     }""", DANA)

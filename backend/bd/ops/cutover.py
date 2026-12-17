@@ -41,6 +41,8 @@ copy is refused by the old database once any row has carried over (docs/bd/cutov
 rollback open through day 7 only, which ended on 2026-12-01).
 And users.done_before_crm (025, #1014): a rollback loses each person's "Done before the CRM" number
 (0 on every person copied forward), which only means the pace counts their Done rows alone.
+And contacts.primary_at and primary_by (026, #1015): a rollback loses the Primary contacts, which only
+means those accounts' rows lead with their best person again.
 Generated columns (contacts.email_lower and phone_e164, interactions.counts_as_touch) are never
 written: the database fills them. The old migrations table (public.schema_migrations) is never copied,
 and bd.schema_migrations is never written.
@@ -221,6 +223,7 @@ MAP: tuple = (
         ("archived_at", TS), ("created_at", TS), ("import_values", JSONB), ("cadence_override", TEXT),
         ("cadence_override_until", DATE)),
         generated=(("email_lower", TEXT), ("phone_e164", TEXT)),
+        tool_only=(("primary_at", TS), ("primary_by", BIGINT)),
         deferred=("duplicate_of",)),
     Table("interactions", "interactions", (
         ("id", BIGINT), ("contact_id", BIGINT), ("kind", TEXT), ("direction", TEXT), ("outcome", TEXT),

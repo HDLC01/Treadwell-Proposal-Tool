@@ -112,12 +112,12 @@ CONTACT_SPEC = {
     "cadence": opt(is_str), "cadence_source": opt(is_str), "cadence_override": opt(is_str),
     "cadence_override_until": opt(is_date), "last_followup_at": opt(is_ts), "last_connection_at": opt(is_ts),
     "maintenance_due_date": opt(is_date), "maintenance_due": is_bool, "start_week": opt(is_date),
-    "starred": is_bool,
+    "primary": is_bool,
 }
 CONTACT_COMPACT_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "company": is_dict, "phone": opt(is_str),
     "phone_e164": opt(is_str), "email": opt(is_str), "category": is_str, "confirmed": is_bool,
-    "lead_source": opt(is_str), "last_live_at": opt(is_ts), "cadence_status": is_str,
+    "lead_source": opt(is_str), "last_live_at": opt(is_ts), "cadence_status": is_str, "primary": is_bool,
 }
 CONTACT_REF_SPEC = {"id": is_int, "name": is_str, "company": is_dict}
 DUPLICATE_MATCH_SPEC = {"contact_id": is_int, "name": is_str, "company": is_str, "city": opt(is_str),
@@ -136,7 +136,8 @@ WEEK_ROW_PERSON_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "phone": opt(is_str), "phone_e164": opt(is_str),
     "email": opt(is_str), "confirmed": is_bool, "last_live_at": opt(is_ts), "attempts_since_live": is_int,
     "last_connection_at": opt(is_ts), "promised_date": opt(is_date), "next_step": opt(is_str), "next_step_date": opt(is_date),
-    "task_id": opt(is_int), "not_right_person": is_bool, "starred": is_bool, "owner": opt(is_dict),
+    "task_id": opt(is_int), "not_right_person": is_bool, "primary": is_bool, "owner": opt(is_dict),
+    "score": is_int,
 }
 WEEK_ROW_SPEC = {
     "id": is_int, "section": is_str, "batch_id": is_int, "task_ids": lambda v: type(v) is list and all(map(is_int, v)),
@@ -538,7 +539,7 @@ FULL_CONTACT = {
     "cadence": "quarterly", "cadence_source": "global", "cadence_override": "monthly",
     "cadence_override_until": "2026-10-31", "last_followup_at": "2026-10-23T09:05:00-05:00",
     "last_connection_at": "2026-10-29T14:05:00-05:00", "maintenance_due_date": None, "maintenance_due": False,
-    "start_week": None, "starred": False,
+    "start_week": None, "primary": False,
 }
 
 
@@ -565,7 +566,7 @@ def test_contact_minimal_row_every_optional_column_absent():
         "last_attempt_at": None, "attempts_since_live": 0, "touches_this_year": 0, "next_due_date": None,
         "cadence_status": "complete", "cadence": None, "cadence_source": None, "cadence_override": None,
         "cadence_override_until": None, "last_followup_at": None, "last_connection_at": None,
-        "maintenance_due_date": None, "maintenance_due": False, "start_week": None, "starred": False,
+        "maintenance_due_date": None, "maintenance_due": False, "start_week": None, "primary": False,
     }
 
 
@@ -724,7 +725,7 @@ def test_contact_compact_exact_output():
         "company": {"id": 10, "name": "Prairiefold Foods"}, "phone": "816-555-0110",
         "phone_e164": "+18165550110", "email": "victor.almeida@prairiefoldfoo.example.com",
         "category": "bd", "confirmed": True, "lead_source": "Current Account",
-        "last_live_at": "2026-10-22T11:20:00-05:00", "cadence_status": "complete",
+        "last_live_at": "2026-10-22T11:20:00-05:00", "cadence_status": "complete", "primary": False,
     }
     for leak in ("notes", "tags", "owner", "stage", "city", "importance"):
         assert leak not in out
@@ -921,6 +922,20 @@ def test_week_row_person_exact_output():
     out = check_shape(serialize.week_row_person(contact_row(attempts_since_live=None), None, False),
                       WEEK_ROW_PERSON_SPEC)
     assert (out["task_id"], out["not_right_person"], out["attempts_since_live"]) == (None, False, 0)
+    assert (out["primary"], out["score"]) == (False, 0)
+
+
+def test_primary_rides_the_contact_the_compact_contact_and_the_week_person():
+    """#1015: contacts_summary.is_primary becomes `primary` on every person shape, and a WeekRow person
+    carries the score the week view ordered them by."""
+    row = contact_row(is_primary=True)
+    assert serialize.contact(row)["primary"] is True
+    assert serialize.contact_compact(row)["primary"] is True
+    out = check_shape(serialize.week_row_person(row, 401, False, score=48), WEEK_ROW_PERSON_SPEC)
+    assert (out["primary"], out["score"]) == (True, 48)
+    for shape in (serialize.contact, serialize.contact_compact):
+        assert shape(contact_row(is_primary=False))["primary"] is False
+        assert "is_primary" not in shape(row) and "starred" not in shape(row)
 
 
 def test_week_row_takes_the_first_task_and_the_companys_facts():

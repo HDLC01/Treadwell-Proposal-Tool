@@ -498,59 +498,75 @@ def test_may_delete_contact_is_the_flag_and_then_an_admin_on_anyone_else_the_own
     assert got == [want for *_, want in cases]
 
 
-def test_no_account_star_helper_is_left():
-    """Accounts have no star since #1010: BD.starHTML / setStar / mayStar / starWords are gone; only the
-    person star's helpers stay (until #1015)."""
+def test_no_star_helper_is_left():
+    """Accounts have no star since #1010, and the person star became the Primary contact (#1015): BD.starHTML
+    / setStar / mayStar / starWords and the person star's helpers are gone; the primary helpers stay."""
     src = pathlib.Path(SHARED_JS).read_text(encoding="utf-8")
-    for name in ("starHTML", "setStar", "mayStar", "starWords"):
+    for name in ("starHTML", "setStar", "mayStar", "starWords",
+                 "personStarHTML", "setPersonStar", "mayStarPerson", "personStarWords"):
         assert "function %s(" % name not in src and "    %s: %s," % (name, name) not in src, name
-    for name in ("personStarHTML", "setPersonStar", "mayStarPerson", "personStarWords"):
+    for name in ("primaryHTML", "primaryClass", "setPrimary", "mayMarkPrimary", "primaryWords"):
         assert "    %s: %s," % (name, name) in src, name
+    assert "star_account" not in src and "/star" not in src
 
 
-# ── the person star (#861, GLOSSARY.md "Starred contact") ────────────────────────────────────────
-def test_may_star_a_person_is_the_flag_then_an_admin_or_the_contacts_owner():
-    """BD.mayStarPerson, the person star on This Week, Contacts and the contact page: can.star_account
-    (the person star's door), then can.admin on anyone, else the contact's owner only, the
-    rule PUT / DELETE /api/bd/contacts/{id}/star apply. Owning the ACCOUNT is not enough."""
+# ── Primary contacts (#1015, GLOSSARY.md "Primary contact") ─────────────────────────────────────
+def test_may_mark_a_primary_contact_is_the_flag_then_an_admin_or_the_contacts_owner():
+    """BD.mayMarkPrimary, the primary star on This Week, Contacts and the contact page: can.set_primary
+    (the door), then can.admin on anyone, else the contact's owner only, the rule PUT / DELETE
+    /api/bd/contacts/{id}/primary apply. Owning the ACCOUNT is not enough."""
     me, avery, blair = {"id": 1}, {"id": 1}, {"id": 2}
-    seller, admin, other = {"star_account": True}, {"star_account": True, "admin": True}, {"star_account": False}
+    seller, admin, other = {"set_primary": True}, {"set_primary": True, "admin": True}, {"set_primary": False}
     cases = [
         (seller, me, avery, True), (seller, me, blair, False), (seller, me, None, False),
         (seller, None, avery, False), (seller, {"id": "1"}, avery, False), (seller, {}, avery, False),
         (admin, me, blair, True), (admin, me, None, True),
         (other, me, avery, False), ({"admin": True}, me, avery, False), (None, me, avery, False),
+        ({"star_account": True}, me, avery, False),
     ]
-    got = call(*[("mayStarPerson", [can, who, owner]) for can, who, owner, _ in cases])
+    got = call(*[("mayMarkPrimary", [can, who, owner]) for can, who, owner, _ in cases])
     assert got == [want for *_, want in cases]
 
 
-def test_the_person_star_is_a_toggle_for_who_may_press_it_else_a_plain_star_when_on_else_nothing():
-    nora = {"id": 31, "name": "Nora Lindqvist", "starred": False}
-    off, on, plain, none = call(("personStarHTML", [nora, True, "Kaw Valley Cold Storage", "wk-ps-1"]),
-                                ("personStarHTML", [dict(nora, starred=True), True, "Kaw Valley Cold Storage", ""]),
-                                ("personStarHTML", [dict(nora, starred=True), False, "Kaw Valley Cold Storage"]),
-                                ("personStarHTML", [nora, False, "Kaw Valley Cold Storage"]))
+def test_the_primary_star_is_a_toggle_for_who_may_press_it_else_a_plain_star_when_on_else_nothing():
+    nora = {"id": 31, "name": "Nora Lindqvist", "primary": False}
+    off, on, plain, none = call(("primaryHTML", [nora, True, "Kaw Valley Cold Storage", "wk-ps-1"]),
+                                ("primaryHTML", [dict(nora, primary=True), True, "Kaw Valley Cold Storage", ""]),
+                                ("primaryHTML", [dict(nora, primary=True), False, "Kaw Valley Cold Storage"]),
+                                ("primaryHTML", [nora, False, "Kaw Valley Cold Storage"]))
     assert off.startswith('<button type="button" class="btn btn-icon btn-sm bd-star bd-pstar" id="wk-ps-1"')
-    for want in ('data-act="star-person"', 'data-contact-star="31"', 'aria-pressed="false"',
-                 'aria-label="Star Nora Lindqvist"', 'title="Star: the one to reach first at Kaw Valley Cold Storage"'):
+    for want in ('data-act="primary-person"', 'data-contact-primary="31"', 'aria-pressed="false"',
+                 'aria-label="Primary contact: Nora Lindqvist"', 'title="Make a primary contact at Kaw Valley Cold Storage"'):
         assert want in off, want
     assert 'class="btn btn-icon btn-sm bd-star bd-pstar is-on"' in on and 'aria-pressed="true"' in on and " id=" not in on
-    assert 'title="Starred: the one to reach first at Kaw Valley Cold Storage. Click to take the star off."' in on
-    assert plain.startswith('<span class="bd-star bd-pstar is-on is-static" role="img" aria-label="Starred contact"')
+    assert 'title="Primary contact at Kaw Valley Cold Storage. Click to take it off."' in on
+    assert plain.startswith('<span class="bd-star bd-pstar is-on is-static" role="img" aria-label="Primary contact"')
     assert "<button" not in plain and none == ""
+    esc = call(("primaryHTML", [{"id": "<x>", "name": "<b>Al</b>", "primary": True}, True, "<i>Co</i>", "a\"b"]))[0]
+    assert "<b>" not in esc and "<i>" not in esc and "<x>" not in esc and 'id="a\"b"' not in esc
 
 
-def test_the_person_star_says_who_leads_the_row_and_whom_the_star_moved_from():
-    got = call(("personStarWords", ["Nora Lindqvist", "Kaw Valley Cold Storage", True, None]),
-               ("personStarWords", ["Hal Brecken", "Kaw Valley Cold Storage", True, {"id": 31, "name": "Nora Lindqvist"}]),
-               ("personStarWords", ["Nora Lindqvist", "Kaw Valley Cold Storage", False, None]))
+def test_a_primary_contacts_line_is_marked_gold():
+    assert call(("primaryClass", [{"primary": True}]), ("primaryClass", [{"primary": False}]),
+                ("primaryClass", [None]), ("primaryClass", [{}])) == [" is-primary", "", "", ""]
+
+
+def test_the_primary_words_say_what_changed():
+    got = call(("primaryWords", ["Nora Lindqvist", "Kaw Valley Cold Storage", True]),
+               ("primaryWords", ["Nora Lindqvist", "", True]),
+               ("primaryWords", ["Nora Lindqvist", "Kaw Valley Cold Storage", False]))
     assert got == [
-        "Nora Lindqvist is starred at Kaw Valley Cold Storage. When it is on This Week, its row leads with them.",
-        "Hal Brecken is starred at Kaw Valley Cold Storage. When it is on This Week, its row leads with them."
-        " The star moved from Nora Lindqvist.",
-        "Nora Lindqvist is no longer starred.",
+        "Nora Lindqvist is now a primary contact at Kaw Valley Cold Storage.",
+        "Nora Lindqvist is now a primary contact.",
+        "Nora Lindqvist is no longer a primary contact.",
     ]
+
+
+def test_the_history_has_words_for_a_primary_contact():
+    src = pathlib.Path(SHARED_JS).read_text(encoding="utf-8")
+    assert 'contact_made_primary: "made this a primary contact"' in src
+    assert 'contact_primary_removed: "took this off the primary contacts"' in src
+    assert "contact_starred" not in src
 
 
 @pytest.mark.parametrize("raw,want", [
