@@ -1358,7 +1358,7 @@ logged as a `confirmed` or `unconfirmed` event.
 
 The per-person archive route is gone (#1017): a person is never
 archived alone. Archive the company instead (`POST /api/bd/contacts/accounts/{id}/archive`, under BD
-accounts). Migration 027 moved each staging person's archive onto their company: a company whose every
+accounts). Migration 028 moved each staging person's archive onto their company: a company whose every
 person was archived became an Archived account; a person archived at a company that stays live was
 cleared.
 

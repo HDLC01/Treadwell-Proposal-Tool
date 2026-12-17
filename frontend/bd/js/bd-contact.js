@@ -34,7 +34,7 @@
  *     /api/bd/contacts/accounts/{id}/archive). While it is archived every person there reads "<Company> is
  *     archived", with who, when and why, and Restore for the same people; every gate that read the
  *     person's archive (Log only "Add a note", no Record a Call, no Draft email, no Done) reads the
- *     company's, through the contact's archived_at (the view's, the company's since migration 027).
+ *     company's, through the contact's archived_at (the view's, the company's since migration 028).
  *   - DELETE FOR GOOD (#853). Next to Archive company, for the person who owns the contact and for the admins
  *     (BD.mayDeleteContact, the route's own rule), archived or not. It asks first
  *     (BD.confirmDeleteContact, as the Contacts page's trash icon does); Cancel changes nothing.

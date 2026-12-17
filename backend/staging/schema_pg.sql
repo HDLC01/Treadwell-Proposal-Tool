@@ -5941,7 +5941,7 @@ begin
 -- object this file creates or changes in schema bd.
 set local search_path = bd, pg_catalog;
 
--- 027: Archived accounts (#1017, spec #1009; GLOSSARY.md "Archived account"). Archive puts a whole
+-- 028: Archived accounts (#1017, spec #1009; GLOSSARY.md "Archived account"). Archive puts a whole
 -- COMPANY to sleep, never one person: POST /api/bd/contacts/accounts/{id}/archive (bd/routers/
 -- account_archive.py) writes the company's row, and everyone there leaves every list until it is restored.
 --
@@ -5964,7 +5964,7 @@ set local search_path = bd, pg_catalog;
 -- per-person archives of companies that stay live, and `create or replace view`, which keeps the view and
 -- its grants. It applies to a database holding live rows and keeps every one. grants.sql walks the
 -- catalog, so bd_app's privileges need no change. A later migration that re-creates the view must keep
--- this archived_at and 026's is_primary. tests/test_bd_migrate_027_archived_accounts.py.
+-- this archived_at and 026's is_primary. tests/test_bd_migrate_028_archived_accounts.py.
 alter table companies add column if not exists archived_at timestamptz;
 alter table companies add column if not exists archived_by bigint references users (id) on delete set null;
 alter table companies add column if not exists archive_reason text;

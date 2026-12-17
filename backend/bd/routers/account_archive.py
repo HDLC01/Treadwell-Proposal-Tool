@@ -4,7 +4,7 @@
 
 Archive puts a whole COMPANY to sleep, never one person (the per-person archive route is gone): the
 company leaves every list until it is restored. It is stored on the company (companies.archived_at,
-archived_by, archive_reason, migration 027), and the contact summary view's archived_at reads it, so
+archived_by, archive_reason, migration 028), and the contact summary view's archived_at reads it, so
 every reader of the view sees everyone there as archived at once.
 
 WHO (decided 15): the account's owner (contacts_service.account_owner, worked out from everyone there even

@@ -1,6 +1,6 @@
 """No BD module reads a PERSON's archive any more (#1017, spec #1009; GLOSSARY.md "Archived account").
 
-Archive is the company's since migration 027 (companies.archived_at); contacts.archived_at is inert, and a
+Archive is the company's since migration 028 (companies.archived_at); contacts.archived_at is inert, and a
 reader of it on the table would treat everyone as live. The contact summary view's archived_at reads the
 company's, so `cs.archived_at` (the view) and `co.archived_at` (companies) are the only ways in.
 

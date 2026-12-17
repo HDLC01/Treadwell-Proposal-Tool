@@ -32,13 +32,13 @@ def _before_026(url, tmp_path):
     older = tmp_path / "older"
     older.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if path.name < "026_":                     # every migration before 026, none after it (#1017: 027)
+        if path.name < "026_":                     # every migration before 026, none after it (#1017: 028)
             shutil.copy(path, older / path.name)
     _bd_db.migrate(url, directory=older)
 
 
 def _through_026(url, tmp_path):
-    """Apply 026 and nothing after it (#1017: 027 changes the view again)."""
+    """Apply 026 and nothing after it (#1017: 028 changes the view again)."""
     through = tmp_path / "through"
     through.mkdir(exist_ok=True)
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):

@@ -107,7 +107,7 @@ def list_contacts(request: Request, user: dict = Depends(auth.current_user)):
     fields: dict = {}
     where, params = [], []
 
-    # The view's archived_at is the company's (#1017, migration 027): archived=true lists the people at an
+    # The view's archived_at is the company's (#1017, migration 028): archived=true lists the people at an
     # Archived account, and every other list leaves them out.
     archived = _flag(q, "archived", fields)
     where.append("cs.archived_at is not null" if archived == "true" else "cs.archived_at is null")
