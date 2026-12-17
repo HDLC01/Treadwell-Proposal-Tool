@@ -18,7 +18,7 @@
  * The principle (docs/product-brief.md): the system manages the backlog, the salesperson manages
  * only the next 10. So this page shows ONLY this week's list: a greeting, the year's pace and the
  * week's 10 as dots, ONE "Next up" card, the rest of the 10 as compact rows, what is done (and what
- * was taken off), the next steps waiting to be confirmed, and "Give me 10 more". It never shows an
+ * was taken off), the next steps waiting to be confirmed, and "Give me another". It never shows an
  * overdue count, never lists the backlog, and the list never refills itself.
  *
  * Calling: every Call is a real tel: link whose click also opens the after-a-call sheet
@@ -60,10 +60,14 @@
  * carried_from_week), on the list, on Next up and in next week's preview. On the old week the row's
  * status is "carried": it is listed under "Taken off this week" as "Carried to next week", with no
  * Undo (but Done until the week ends: it counts for this week and its copy leaves next week's list,
- * decided 9), its dot is drawn as taken off, and the end card counts it. A Give me 10 more list
- * pressed after the build goes whole to next week: the toast says so and no empty list is drawn. Undo on a row closed before the
- * build (and Give me 10 more) before Monday puts the row on next week's list at once (reopen answers
- * "carried").
+ * decided 9), its dot is drawn as taken off, and the end card counts it. A Give me another press
+ * after the build puts its company straight on next week's list: the toast says so. Undo on a row closed
+ * before the build before Monday puts the row on next week's list at once (reopen answers "carried").
+ *
+ * Give me another (#1016, GLOSSARY.md "Give me another"): each press adds ONE company, the next by
+ * score (POST /api/bd/week/ten-more, the path keeps its old name), to the week's one Give me another
+ * batch. Its rows (section "more") are drawn as ONE list, "Extra companies", whatever batch holds them,
+ * and never move "N of 10 done". When nobody is left the 409's sentence shows under the button.
  *
  * Accounts have no star (#1010, 2026-12-15): the 10 is up to 3 "Due now" rows, then BD by score. A row
  * an older build put first for a company's own star (its first reason the old star words) is drawn as
@@ -160,7 +164,7 @@
     doneOpen: null,    // null = the default for the width (open on desktop, closed on a phone)
     trayOpen: null,    // the contact id whose tray item is open (desktop)
     trayAll: false,    // "Show 2 more" pressed
-    moreMsg: "",       // the 409 sentence under Give me 10 more
+    moreMsg: "",       // the 409 sentence under Give me another
     offNow: {},        // row ids taken off in this page view (their Undo is shown)
     dueSaid: null,     // the "Due now" count the banner last drew for this list (null: not drawn yet)
     bannerLostFocus: false, // the banner went (or lost Show) while it held focus: renderAll re-homes it
@@ -242,17 +246,12 @@
     return rowsOf(S.week).filter(function (r) { return r.section === "ten"; });
   }
 
-  /** The "N more (to get ahead)" lists: Give Me 10 More's lists, each holding a BD row. A list the
-   *  server made only to pin a maintenance follow-up (a company made a maintenance account, #810,
-   *  until #859 stopped it on 2026-12-02; such lists already made stay) is not one: its pin is under
-   *  "Due now", and it would read "0 more". */
-  function extraBatches() {
-    var rows = rowsOf(S.week);
-    return batches().filter(function (b) {
-      var mine = rows.filter(function (r) { return r.batch_id === b.id && r.section === "more"; });
-      // A list pressed after the Friday batch went whole to next week (#1012): nothing of it is here.
-      return b.kind === "ten_more" && mine.length && !mine.every(isCarried);
-    });
+  /** The "Extra companies" list (#1016): every row Give me another added this week (section "more"), in
+   *  one list whatever batch holds it. A pin a company move once made on a list of its own (#810, until
+   *  #859) is under "Due now", never here, and a row a press after the Friday batch sent to next week
+   *  (#1012) is not here either: it is listed as carried. */
+  function extraRows() {
+    return rowsOf(S.week).filter(function (r) { return r.section === "more" && !isCarried(r); });
   }
 
   function isOpen(r) { return r.status === "open"; }
@@ -288,8 +287,8 @@
     var rows = rowsOf(S.week);
     var fri = fridayRows();
     var openFri = fri.filter(isOpen);
-    var extras = extraBatches();
-    var openExtra = rows.filter(function (r) { return r.section === "more" && isOpen(r); });
+    var extras = extraRows();
+    var openExtra = extras.filter(isOpen);
     // The open "Due now" rows (the server's order: they head every list) come first.
     var maint = rows.filter(function (r) { return isMaint(r) && isOpen(r); });
     var next = maint[0] || openFri[0] || openExtra[0] || null;
@@ -374,7 +373,7 @@
   /** The contacts whose details the page needs: Next up's first person (city, last live talk), and for
    *  the tray everyone on a closed row and on an open row of the 10 or Due now (a logged call leaves
    *  its row open since #1011, so its next step waits there too, after a reload as well). An open row
-   *  Give me 10 more added joins the tray once someone on it is called. */
+   *  Give me another added joins the tray once someone on it is called. */
   function wantedIds() {
     var p = parts();
     var ids = [];
@@ -946,7 +945,7 @@
 
   function tenMoreHTML(note) {
     if (!S.canAct) return "";
-    return '<div class="wk-ten"><button type="button" class="btn" id="ten-more-btn" data-act="ten-more">' + icon("plus", 18) + "Give me 10 more</button>" +
+    return '<div class="wk-ten"><button type="button" class="btn" id="ten-more-btn" data-act="ten-more">' + icon("plus", 18) + "Give me another</button>" +
       '<span class="wk-ten-note">' + esc(note) + "</span></div>" +
       (S.moreMsg ? '<p class="wk-ten-msg" role="status">' + esc(S.moreMsg) + "</p>" : "");
   }
@@ -989,19 +988,18 @@
       '<div class="card card-flush"><ul class="list wk-list">' + p.rest.map(function (r) { return rowHTML(r); }).join("") + "</ul></div></section>";
   }
 
+  /** "Extra companies" (#1016): the one list of what Give me another added, its open rows drawn (Next up
+   *  is drawn above), its done ones counted. */
   function extrasHTML(p) {
-    var list = p.extras;
-    return list.map(function (b, i) {
-      var mine = p.rows.filter(function (r) { return r.batch_id === b.id && r.section === "more"; });
-      var d = mine.filter(function (r) { return r.status === "done"; }).length;
-      var open = mine.filter(function (r) { return isOpen(r) && r !== p.next; });
-      var title = mine.length + " more (to get ahead)" + (list.length > 1 ? " (" + (i + 1) + ")" : "");
-      return '<section class="section wk-extra" data-batch="' + esc(b.id) + '" aria-labelledby="wk-g' + esc(b.id) + '">' +
-        '<div class="section-head"><h2 class="section-title" id="wk-g' + esc(b.id) + '" tabindex="-1">' + esc(title) + "</h2>" +
-        '<span class="section-meta">' + esc(d + " of " + mine.length + " extra done") + "</span></div>" +
-        (open.length ? '<div class="card card-flush"><ul class="list wk-list">' + open.map(function (r) { return rowHTML(r); }).join("") + "</ul></div>" : "") +
-        "</section>";
-    }).join("");
+    var mine = p.extras;
+    if (!mine.length) return "";
+    var d = mine.filter(function (r) { return r.status === "done"; }).length;
+    var open = mine.filter(function (r) { return isOpen(r) && r !== p.next; });
+    return '<section class="section wk-extra" id="wk-extra" aria-labelledby="wk-extra-h">' +
+      '<div class="section-head"><h2 class="section-title" id="wk-extra-h" tabindex="-1">Extra companies</h2>' +
+      '<span class="section-meta">' + esc(d + " of " + mine.length + " extra done") + "</span></div>" +
+      (open.length ? '<div class="card card-flush"><ul class="list wk-list">' + open.map(function (r) { return rowHTML(r); }).join("") + "</ul></div>" : "") +
+      "</section>";
   }
 
   function trayBannerHTML() {
@@ -1127,7 +1125,7 @@
 
   function emptyHTML() {
     var run = S.canRun ? '<button type="button" class="btn" data-act="run-weekly">' + icon("refresh", 18) + "Make this week's list now</button>" : "";
-    var more = S.canAct ? '<button type="button" class="btn" id="ten-more-btn" data-act="ten-more">' + icon("plus", 18) + "Give me 10 more</button>" : "";
+    var more = S.canAct ? '<button type="button" class="btn" id="ten-more-btn" data-act="ten-more">' + icon("plus", 18) + "Give me another</button>" : "";
     return '<div class="card empty wk-empty"><div class="empty-ico">' + icon("calendar", 22) + "</div>" +
       '<p class="empty-title">Nothing on the list this week.</p>' +
       '<p class="empty-text">' + esc(nextListWords()) + "</p>" +
@@ -1177,7 +1175,7 @@
       h += previewHTML();
     }
     listsEl.innerHTML = h;
-    finishEl.innerHTML = st === "normal" ? '<div class="section wk-finish">' + tenMoreHTML("Your 10 stay as they are.") + "</div>" : "";
+    finishEl.innerHTML = st === "normal" ? '<div class="section wk-finish">' + tenMoreHTML("Adds one company. Your 10 stay as they are.") + "</div>" : "";
   }
 
   function renderTray() {
@@ -1547,10 +1545,10 @@
     });
   }
 
+  /** Give me another (#1016): one company a press. The toast names it; the page moves to its row. */
   function tenMore(btn) {
     var w = S.week;
     var body = w.owner && w.owner.id != null ? { owner: w.owner.id } : {};
-    var before = rowsOf(w).length;
     var had = {};
     rowsOf(w).forEach(function (x) { had[x.id] = true; });
     if (btn.classList.contains("is-busy")) return;
@@ -1560,21 +1558,21 @@
       setWeek(r.week);
       S.nextWeek = undefined;
       renderAll();
-      var added = rowsOf(r.week).length - before;
-      // After the Friday batch the new rows go straight to next week's list, carried (#1012, decided 9).
-      var ahead = rowsOf(r.week).filter(function (x) { return !had[x.id] && isCarried(x); }).length;
-      if (added > 0 && ahead === added) {
-        toast(plural(added, "more company", "more companies") + " added to next week's list.", { kind: "ok" });
+      var added = rowsOf(r.week).filter(function (x) { return !had[x.id]; })[0];
+      if (!added) { toast("Nothing new to add.", { kind: "ok" }); return; }
+      // After the Friday batch the new row goes straight to next week's list, carried (#1012, decided 9).
+      if (isCarried(added)) {
+        toast(companyName(added) + " added to next week's list.", { kind: "ok" });
         return;
       }
-      toast(added > 0 ? plural(added, "more company", "more companies") + " added below." : "Nothing new to add.", { kind: "ok" });
-      var ex = extraBatches();
-      var last = ex[ex.length - 1];
-      var head = last ? document.getElementById("wk-g" + last.id) : null;
-      if (head) {
+      toast(companyName(added) + " added below.", { kind: "ok" });
+      // Its row in "Extra companies", or Next up when it is the one thing left to call.
+      var target = shownTarget(["#wk-t-" + added.id, '#wk-next [data-task="' + added.id + '"]', "#wk-extra-h"]);
+      if (target && target.matches('[data-task="' + added.id + '"]')) target = document.getElementById("wk-next");
+      if (target) {
         var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        head.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
-        head.focus({ preventScroll: true });
+        target.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+        try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); }
       }
     }, function (e) {
       btn.classList.remove("is-busy"); btn.removeAttribute("aria-busy");

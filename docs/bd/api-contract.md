@@ -304,7 +304,7 @@ suggested first there, the company comes from that person, and This Week shows t
   Done). Done logs nothing, so a contact still due stays due and comes up again in a later Weekly 10. When a
   contact changes hands (an edit with a new `owner_id`) the previous owner's open
   maintenance tasks for it are snoozed to the following Monday, so the pin sits on one list; the new
-  owner gets it at the next Friday build (Give Me 10 More never adds one). An open one left on last
+  owner gets it at the next Friday build (Give me another never adds one). An open one left on last
   week's list is carried to the next Friday batch (#1012) and keeps one of its 3 maintenance places,
   even when the contact is no longer due; a new one is made only for a due contact who is not carried. `not-right-person`, archiving and
   `reopen` work on it as on any task. Its `score` is the normal priority score; its `reasons` start
@@ -323,7 +323,7 @@ suggested first there, the company comes from that person, and This Week shows t
 - `status`: `open` | `done` | `snoozed` | `carried` (#1012, migration 024). **Only Done takes a row off
   for good: an open row carries over.** The carry-over (`backend/bd/weekly.py build_batch`): building
   the Friday batch for the week of Monday W turns every `open` task of that salesperson in any batch of
-  an earlier week (Friday or Give Me 10 More) into `carried`, and copies it into the new batch as an
+  an earlier week (Friday or Give me another) into `carried`, and copies it into the new batch as an
   `open` task whose `carried_from_task_id` is the old task. The copies are the first tasks of the new
   batch (one per company row), and the batch is filled with `max(0, 10 - carried rows)` picks: carried
   maintenance rows use up the 3 maintenance places first, and the business-development split uses the
@@ -342,7 +342,7 @@ suggested first there, the company comes from that person, and This Week shows t
   It is 409 `"This row moved to next week."` when the copy was already done or taken off, and from
   Monday it is 409 `"This row moved to this week."` and changes nothing. Undo on a carried row is 409
   with the same words, and so is "Not this week" (snooze) on it. Undo on a last-week row that was done
-  or snoozed before the build, and Give Me 10 More pressed before Monday, each carry the row to the top
+  or snoozed before the build, and Give me another pressed before Monday, each carry the row to the top
   of next week's batch at once: the reopen answers `"status": "carried"`. Undo there on a row with
   nobody who qualifies (see above) is 409 `"This row can't move to next week. Nobody there is on your
   list now."` and changes nothing: a row never opens on the old week once next week's batch is built.
@@ -354,17 +354,19 @@ suggested first there, the company comes from that person, and This Week shows t
   (`YYYY-MM-DD`), else `null`. The page shows a "From last week" chip on the row and on Next up.
 
 TaskBatch: `{ "id": 41, "kind": "friday", "owner": {"id": 1, "name": "Troy"}, "week_start": "2026-11-02", "generated_at": "2026-10-30T16:00:00-05:00" }`.
-`kind`: `friday` | `ten_more`. A `ten_more` batch is a "Give Me 10 More" list. From #810 until #859
-(2026-12-02) a company made a maintenance account also made one that holds **only pinned
-`maintenance` tasks**; a move no longer adds anything mid-week, but such lists already made stay: one
-is not a "Give Me 10 More" list, holds no BD call, and This Week shows its tasks under "Due now",
-outside the 10, never as "N more (to get ahead)".
+`kind`: `friday` | `ten_more`. A `ten_more` batch is the week's **Give me another** list (#1016: one
+per salesperson and week, made on the week's first press; the kind keeps the name of Give Me 10 More (its old name,
+when one press made a list of up to ten), and a week from before #1016 may hold several, the latest
+taking new presses). From #810 until #859 (2026-12-02) a company made a maintenance account also made
+one that holds **only pinned `maintenance` tasks**; a move no longer adds anything mid-week, but such
+lists already made stay: one is not a Give me another list, holds no BD call, and This Week shows its
+tasks under "Due now", outside the 10, never under "Extra companies".
 
 How a batch is filled (not AI; `BDCore.rankContacts` / `pickWeekly` / `pickNext`, ported to
 `backend/weekly.py`): every contact the salesperson owns and has not archived is scored; the ones
 the rules leave out (archived, already on this week's list, tried in the last 3 days, and a
 **maintenance contact that is not due yet**, reason "maintenance, not due yet", checked last) are
-dropped, in a Friday batch and in Give Me 10 More alike, so a maintenance contact is on a list only
+dropped, in a Friday batch and in Give me another alike, so a maintenance contact is on a list only
 when due. The rest are ranked in two tiers: first the **due maintenance** contacts, most overdue
 first (a contact never followed up before anyone followed up, whatever its account's `start_week`;
 then `maintenance_due_date` ascending, no date before any date; then contact id), then everyone else (business development) by score, highest first; **equal scores come in a
@@ -374,7 +376,7 @@ random order that is fixed for the week**, then by contact id. The tie key (`wee
 key), then murmur3's final mix, compared as an unsigned integer; the week must be exactly
 `YYYY-MM-DD`, never a timestamp. It is keyed on the week the
 list is for and its salesperson, so the Friday batch (built the Friday before), a forced re-run and
-Give Me 10 More agree all week, people tied at one company stay together (lower id first), and a new
+Give me another agree all week, people tied at one company stay together (lower id first), and a new
 week reshuffles. A higher score always comes first. (Hanz, 2026-12-02: ties used to go by contact id,
 which filled every week from the top of an A-Z import.)
 
@@ -389,8 +391,8 @@ per company) is left out whole. Each company then takes **one** pick: its best p
 order above. Its `kind` is the company's: `new` only while nobody there has had a live talk, else
 `followup`, whatever the person's own history. Its reason is worded for the company: at a `followup`
 company, a best person who never talked live reads "N tries since the last live talk" (as the row's
-misses line does), not "Never reached after N tries". The week's cap, its split and Give Me 10
-More's `n` count these company picks. A company with a due maintenance person is a maintenance row:
+misses line does), not "Never reached after N tries". The week's cap, its split and Give me
+another's one company count these company picks. A company with a due maintenance person is a maintenance row:
 every due person there gets their own `maintenance` task (the follow-up is still per person) and the
 company takes no BD slot.
 
@@ -418,8 +420,8 @@ primary the rules leave out (archived, not due, owned by someone else) leaves th
 `companies.starred_by` / `starred_at` columns (migration 012) are read by nothing until a cleanup drops
 them. A task an older build made for a company's old star (its `reasons` start with the old star words,
 its `kind` a BD kind) is shown as an ordinary BD row. The Friday worker and an admin's run
-(`POST /api/bd/admin/weekly/run`, forced or not) build the list by the rules above. "Give Me 10 More"
-takes the next `n` **BD** companies of the same ranking: it **never adds a `maintenance` task**, so a
+(`POST /api/bd/admin/weekly/run`, forced or not) build the list by the rules above. "Give me another"
+takes the next **BD** company of the same ranking, one a press: it **never adds a `maintenance` task**, so a
 follow-up the cap held back, or one that fell due mid-week, waits for the next week's build. A batch is made
 even when nobody is left
 (`tasks_created: 0`). There is one Friday batch per salesperson and week; a forced re-run keeps the
@@ -463,9 +465,10 @@ What the This Week page draws.
 ```
 
 - `batch` is the latest batch this week; `batches` is every batch this week (the Friday one, then each
-  `ten_more`: a "Give Me 10 More", or a list a company move made before #859 that holds only pinned
-  maintenance follow-ups). `batch` can therefore be such a pin-only list; a page that wants the Friday list or the
-  last "Give Me 10 More" looks in `batches` by `kind` and by whether a batch holds a BD task. `tasks`
+  `ten_more`: the week's Give me another list (a week from before #1016 may hold several), or a list a
+  company move made before #859 that holds only pinned maintenance follow-ups). `batch` can therefore be
+  such a pin-only list; a page that wants the Friday list looks in `batches` by `kind`, and This Week
+  draws every `more` row as one list ("Extra companies") whatever batch holds it. `tasks`
   holds the tasks of **all** of them in that order (the example leaves it empty to keep it short; it
   holds Task objects).
 - `rows` is the week as **company rows** (#828), the WeekRow objects below, in the order of each row's
@@ -474,8 +477,8 @@ What the This Week page draws.
   batch of the week, its maintenance rows included since #859; one a forced re-run replaced is still
   listed but not counted): the headline "did I do my 10?", counted in companies. Only Done and Undo
   move `done_count` (#1011): nothing logged, no "Not the right person" and no "Not this week" does.
-  Asking for more never makes the 10 look half done; each `ten_more` batch's count is worked out by the
-  page from its own rows. A snoozed row stays in `total` (a slot is never refilled). `task_done`/
+  Give me another never makes the 10 look half done; the page counts "Extra companies" from its own
+  rows. A snoozed row stays in `total` (a slot is never refilled). `task_done`/
   `task_snooze` answer with the same numbers. A follow-up pinned on a list of its own (a company move
   made before #859) is not one of the 10, so `tasks` can hold more than `total`.
 - `due_count` is the number of **open maintenance rows** (`kind` `maintenance`, in the 10 or not), one
@@ -615,7 +618,7 @@ week built before it can hold two people at one company, and they are one row al
   **whole row**. `task_ids` are all its tasks, in list order.
 - `section`: `ten` (the live Friday batch's 10, its maintenance rows included since #859) | `due` (a
   maintenance row whose tasks are on another list: a follow-up a company move made before #859 pinned
-  on a list of its own, outside the 10) | `more` (a Give Me 10 More list) | `replaced` (a Friday batch a forced re-run
+  on a list of its own, outside the 10) | `more` (added by Give me another) | `replaced` (a Friday batch a forced re-run
   replaced). The page draws every open maintenance row (`kind` `maintenance`) at the top, under "Due
   now", whichever its section.
 - `kind`, `reason`, `reasons`, `score`, `batch_id` are the first task's: the person suggested first.
@@ -846,7 +849,7 @@ Will's metric list, for a date range and optionally one owner.
 
 | Metric | Definition |
 |---|---|
-| `weekly_tasks` | The **live Friday batch's rows** (the latest of each salesperson and week, its maintenance rows included since #859; the same "did I do my 10?" as This Week's headline; Give Me 10 More work shows in the activity counts): `done`/`total` summed over every week that overlaps the range, plus one row per such week. A range with no weekly list gives `0`/`0` and `weeks: []`. |
+| `weekly_tasks` | The **live Friday batch's rows** (the latest of each salesperson and week, its maintenance rows included since #859; the same "did I do my 10?" as This Week's headline; Give me another work shows in the activity counts): `done`/`total` summed over every week that overlaps the range, plus one row per such week. A range with no weekly list gives `0`/`0` and `weeks: []`. |
 | `live_conversations` | Touches in the range (calls answered or meeting set + meetings + hosted). |
 | `call_attempts` | Calls and voicemails in the range, any outcome. |
 | `live_conversation_rate` | Calls answered or meeting set ÷ `call_attempts` (0–1, two decimals). |
@@ -1077,7 +1080,7 @@ paged by `limit` / `offset`.
 
 ### This Week (#807)
 
-The week, the task buttons and "Give Me 10 More". BD admins and super admins pass every role check
+The week, the task buttons and "Give me another". BD admins and super admins pass every role check
 below. Every date is Central.
 
 #### `GET /api/bd/week` (salesperson, manager)
@@ -1092,11 +1095,15 @@ salesperson 404 `"<name> has no weekly list. Only salespeople do."`; an assistan
 
 #### `POST /api/bd/week/ten-more` (salesperson)
 
-Body `{ "owner"? }`. A `ten_more` batch of this week with the next 10 **BD companies** by the ranking
-(by score; one task per BD company; never a `maintenance` task, #859), leaving out any company with someone
-on this week's lists in any state or still open on a later week's list, and any company where anyone
-was tried in the last 3 days. Once next week's Friday batch is built, any company on next week's list in
-any state is left out too, and the new rows go straight to the top of that batch as carried rows (#1012). It never changes `done_count`/`total`. Answers `{ "ok": true, "week": WeekView }` for the week it was built in. A
+**Give me another** (#1016; the path keeps the old button's name). Body `{ "owner"? }`. Each call adds
+**one** BD company, the next by the ranking (by score, ties in the week's random order; one task; never a
+`maintenance` task, #859), to the week's one `ten_more` batch, made on the first call of the week (a
+week from before #1016 that holds several uses the latest). Ten calls on one day add the ten companies,
+in the order, that one call added before #1016. It leaves out any company with someone on this week's
+lists in any state or still open on a later week's list, and any company where anyone was tried in the
+last 3 days. Once next week's Friday batch is built, any company on next week's list in any state is left
+out too, and the new row goes straight to the top of that batch as a carried row (#1012). It never
+changes `done_count`/`total`. Answers `{ "ok": true, "week": WeekView }` for the week it was built in. A
 salesperson asks on their own list only (403 `"You can ask for more only on your own list."`); nobody
 left is 409 `"Everyone on your list is already covered this week."`.
 
@@ -1503,7 +1510,7 @@ takes effect at once:
   [[id, frequency before, frequency after]], "tasks_off": [task ids] }`. Ids and counts only, never a name, phone, email or note. "Company" in the event kinds
   and in `can.move_company` is the table's word; the page says BD account (GLOSSARY.md).
 - A move takes the weekly builds' per-owner lock of every list the people may be on before it changes
-  anything, so it waits for a Friday run or a Give Me 10 More of those lists that is running.
+  anything, so it waits for a Friday run or a Give me another of those lists that is running.
 
 ```json
 { "to": "maintenance" }

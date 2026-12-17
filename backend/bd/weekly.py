@@ -1,18 +1,18 @@
-"""The weekly 10: who is suggested, the Friday batch, "Give Me 10 More", the carry-over and when the
+"""The weekly 10: who is suggested, the Friday batch, "Give me another", the carry-over and when the
 Friday run is due. Ported from BD's weekly.py (#807) with package-relative imports and psycopg
 imported where it is used (the app imports this module at start-up, and imports open nothing);
 the rules are unchanged. BD's Phase 1 mock was the reference:
 
     BDCore.taskKind / rankContacts / bdSplit / pickWeekly / pickNext / toTask / tieHash / tieKey
            / leadFirst                                                frontend/bd/js/bd-core.js
-    api.js runWeekly (the Friday batch; its rollover is now the carry-over, #1012), tenMore, addBatch
-    (BD's mock, retired in #806)
+    api.js runWeekly (the Friday batch; its rollover is now the carry-over, #1012), tenMore (now Give me
+    another, one company a press, #1016), addBatch (BD's mock, retired in #806)
 
 "api.js X" below names a function of BD's retired mock, frontend/js/api.js in the BD repository; it
 is kept only to trace a rule back. docs/bd/api-contract.md is the spec.
 
 The routes that build (POST /api/bd/week/ten-more, POST /api/bd/admin/weekly/run) call
-ten_more() and build_batch(); the Friday worker (bd/weekly_worker.py) calls run_due().
+another() and build_batch(); the Friday worker (bd/weekly_worker.py) calls run_due().
 
 NOT AI. Nothing here calls the model; the score is the rule table in priority.py.
 
@@ -26,7 +26,7 @@ PURE RULES (no database)
     members(company picks) -> [Pick]                          the people who get the tasks
     pick_weekly(ranked, n_new=5, n_follow=5) -> [Pick]        the week: at most 10 rows (#859)
     bd_split(room, want_new, want_follow) -> (new, follow)    how the BD room is shared
-    pick_next(ranked, n=10) -> [Pick]                         "Give Me 10 More" (never maintenance)
+    pick_next(ranked, n=10) -> [Pick]                         the next n BD picks; Give me another takes 1
     should_run(now, last_run_week, run_day="friday", run_hour=16, enabled=True) -> date | None
     facts_from_ids(ids) -> {id: {"has_open_task": True}}
     tie_hash(text) -> int, tie_key(week_start, owner, contact) -> int   the random tie-break (below)
@@ -55,7 +55,7 @@ the old companies.starred_by / starred_at columns of migration 012 are read by n
        then maintenance_due_date ascending (never followed up: no start week, so no date, before
        the earlier start week), then contact id ascending. A
        maintenance contact that is NOT due is excluded (priority.py exclusion 4): it is on a list
-       only when due, in the Friday build and in Give Me 10 More alike.
+       only when due, in the Friday build and in Give me another alike.
     2. EVERYONE ELSE (business development), score descending, then THE WEEK'S RANDOM TIE KEY
        ascending, then contact id ascending.
 That is a total order (ids are unique), so it is deterministic.
@@ -68,7 +68,7 @@ company 5000 and contact 5000 never share a key), then murmur3's final mix, as a
 The week must be a date or exactly "YYYY-MM-DD" (bizdate.parse_date), never a timestamp. A higher score
 still always comes first (promised calls, overdue follow-ups and the scores are unchanged). The key
 is fixed for one salesperson's week, so the Friday build (made the Friday before, for that week), a
-forced re-run, Give Me 10 More and a reload all agree, and the next week is a new shuffle. Keyed on
+forced re-run, Give me another and a reload all agree, and the next week is a new shuffle. Keyed on
 the company, people tied at one company stay together, the lower id first, and the company picks
 come in the week's company order. The builds pass the week they build for and the owner; a pure
 call without them uses `today`'s week and no owner. bd-core.js (tieHash / tieKey) computes the same
@@ -99,7 +99,7 @@ THE WEEK HOLDS AT MOST 10 ROWS (#859, Hanz 2026-12-02). pick_weekly makes, in or
 The BD picks keep the ranking's order (best first, equal scores by the tie key). That is the order a
 batch's rows are inserted (task ids ascend: maintenance first, then BD best first). The Friday worker
 (run_due) and an admin's run (build_batch, forced or not) build by these same rules. pick_next
-("Give Me 10 More") never adds a maintenance follow-up. A maintenance task's score is the normal
+("Give me another") never adds a maintenance follow-up. A maintenance task's score is the normal
 priority score and its reasons start with why it is due (priority.maintenance_due_reason).
 
 DATABASE (psycopg 3 connection with dict rows; every build runs in ONE transaction of its own, a
@@ -111,7 +111,7 @@ savepoint when the caller already has one; run_due builds each owner in its own,
     rank_owned(conn, owner, day, week_start, any_status) -> [company Pick]   what the builds rank
     rank(conn, owner, today, facts_by_id=None) -> [Pick]
     build_batch(conn, owner, today, kind="friday", week_start=None, force=False, settings=None)
-    ten_more(conn, owner, today, n=10)
+    another(conn, owner, today) -> dict                        one Give me another press (#1016)
     last_friday_week(conn, owner, up_to=None) -> date | None
     lock_lists(conn, contact_ids, today, task_ids=()) -> [owner id]   another writer of these lists
     run_due(conn, now=None, commit=False, failed=None) -> [result]   what the worker calls
@@ -130,11 +130,11 @@ week or earlier (contacts_summary.maintenance_due, migration 011), so the list o
 
 THE FACTS (priority.py's second argument), loaded by load_facts in one query:
     Friday batch      has_open_task = the contact has an OPEN task in the TARGET week (any batch:
-                      a "Give Me 10 More" batch of that week counts; the carry-over and a forced
+                      a Give me another batch of that week counts; the carry-over and a forced
                       replacement have already carried, moved or snoozed the older ones). api.js
                       runWeekly `skip`. A carried company is left out of the picks whole besides.
-    Give Me 10 More   has_open_task = the contact has a task in THIS week in ANY state (open, done
-                      snoozed or carried), so "the next 10" never repeats a name, or an OPEN task on a
+    Give me another   has_open_task = the contact has a task in THIS week in ANY state (open, done
+                      snoozed or carried), so a press never repeats a name, or an OPEN task on a
                       LATER week's list (next week's Friday batch, built on Friday at 16:00, so a
                       press on Friday evening or the weekend never doubles a name). api.js
                       tenMore `skip`.
@@ -145,7 +145,7 @@ THE FACTS (priority.py's second argument), loaded by load_facts in one query:
 
 THE CARRY-OVER (#1012, spec #1009; GLOSSARY.md "Carried-over row"), done by build_batch(kind="friday")
 BEFORE it picks. Only Done takes a row off for good, so every OPEN task of the owner in a batch of an
-EARLIER week than the target week (Friday or Give Me 10 More) becomes "carried" (migration 024) and is
+EARLIER week than the target week (Friday or Give me another) becomes "carried" (migration 024) and is
 copied into the new batch as an open task whose carried_from_task_id is the old one, keeping its kind,
 score and reasons (it is not scored again). The copies are the batch's first tasks, one row per company
 (carry_rows: a maintenance row is one per week and company, else one per batch and company); a company
@@ -162,7 +162,7 @@ It happens when the batch is built (Friday 16:00 for next week), not on Monday.
 
 Between the build and Monday (bd/routers/week.py): Done on an old carried row deletes its copy and marks
 it done, Undo (reopen) of a done or snoozed last-week row carries it at once (carry_forward), and
-Give Me 10 More pressed then carries its rows too. From Monday a carried row answers 409.
+Give me another pressed then carries its row too. From Monday a carried row answers 409.
 
 IDEMPOTENCY. One live Friday batch per owner and week: the unique index of
 migrations/003_one_friday_batch.sql, plus a per-owner advisory lock so two builders take turns.
@@ -188,7 +188,8 @@ DEFAULT_FOLLOW = 5
 MAX_MAINTENANCE = 3       # due maintenance rows a week holds at most (#859); BDCore.MAX_MAINTENANCE
 DEFAULT_RUN_DAY = "friday"
 DEFAULT_RUN_HOUR = 16
-TEN_MORE_COUNT = 10
+ANOTHER_COUNT = 1         # companies one Give me another press adds (#1016; it added 10 before)
+NEXT_DEFAULT = 10         # pick_next's n when none is given, as BDCore.pickNext's
 log = logging.getLogger("bd.weekly")
 _LOCK_KEY = 0x0BDC0003          # pg_advisory_xact_lock(_LOCK_KEY, hashtext(owner id))
 
@@ -348,10 +349,11 @@ def pick_weekly(ranked: list[dict], n_new: Any = None, n_follow: Any = None, car
 
 
 def pick_next(ranked: list[dict], n: Any = None) -> list:
-    """BDCore.pickNext: "Give Me 10 More", the next n BD picks of the same ranking. It never adds a
-    maintenance follow-up (#859): those come only through the week's own build, at most
-    MAX_MAINTENANCE a week, so one the cap held back waits for a later week."""
-    return [r for r in ranked if r["kind"] != "maintenance"][:TEN_MORE_COUNT if n is None else int(n)]
+    """BDCore.pickNext: the next n BD picks of the same ranking (default NEXT_DEFAULT); Give me another
+    takes ANOTHER_COUNT, one (#1016). It never adds a maintenance follow-up (#859): those come only
+    through the week's own build, at most MAX_MAINTENANCE a week, so one the cap held back waits for a
+    later week."""
+    return [r for r in ranked if r["kind"] != "maintenance"][:NEXT_DEFAULT if n is None else int(n)]
 
 
 def _company_key(c: Any) -> Any:
@@ -570,7 +572,7 @@ def load_facts(conn: Any, owner: Any, week_start: Any, any_status: bool) -> dict
     """The facts of every contact on the owner's lists for the week starting `week_start`, in one
     query: {contact_id: {"has_open_task": True}}. any_status=False counts OPEN tasks only (the
     Friday batch); True counts every task of that week, plus every OPEN task on a later week's
-    list (Give Me 10 More)."""
+    list (Give me another)."""
     return load_busy(conn, owner, week_start, any_status)[0]
 
 
@@ -740,8 +742,8 @@ def live_friday(conn: Any, owner: Any, week_start: Any) -> Any:
 
 def carry_forward(conn: Any, owner: Any, week_start: Any, task_ids: Any) -> list:
     """After the build (#1012, decided 9): a row of the week starting `week_start` that becomes open
-    once next week's live Friday batch exists (Undo on a row that was Done or "Not this week", a Give Me
-    10 More press on Friday evening or the weekend) goes straight to the top of that batch, carried.
+    once next week's live Friday batch exists (Undo on a row that was Done or "Not this week", a Give
+    me another press on Friday evening or the weekend) goes straight to the top of that batch, carried.
     `task_ids` are the row's tasks (open or about to be). Call inside a transaction, after locking the
     owner's lists (_lock_owner) and before anything else locks a task. Returns the ids of the tasks
     marked carried ([] when there is no such batch, or the row does not qualify: then it is left as it
@@ -778,7 +780,7 @@ def carry_reopened(conn: Any, task_ids: Any, today: Any) -> list:
 # ── the builds ───────────────────────────────────────────────────────────────────────────────
 def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_start: Any = None,
                 force: bool = False, settings: Any = None) -> dict:
-    """Build a batch (api.js runWeekly for "friday", tenMore for "ten_more").
+    """Build a batch (api.js runWeekly for "friday"; "ten_more" is one Give me another press, another).
 
     friday: for the week starting `week_start` (default: the Monday after `today`'s week), scored
     as of `today`. Raises BatchExists when that week already has a live Friday batch, unless
@@ -794,7 +796,7 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
     (every task of the batch, carried ones included), "carried": int (its carried tasks), "snoozed": int
     (tasks the build took off), "replaced": [batch ids]}."""
     if kind == "ten_more":
-        return ten_more(conn, owner, today)
+        return another(conn, owner, today)
     if kind != "friday":
         raise ValueError("kind must be friday or ten_more")
     owner_id = _owner_id(owner)
@@ -822,7 +824,7 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
                 batch_id = _new_batch(conn, owner_id, ws, "friday")
         except UniqueViolation as exc:
             raise BatchExists(owner_id, ws) from exc
-        # What carries: the owner's open rows on earlier weeks' lists (Friday and Give Me 10 More), and
+        # What carries: the owner's open rows on earlier weeks' lists (Friday and Give me another), and
         # with force the open carried rows of this week's Friday batches (the one being replaced, and
         # one replaced earlier), which move to the new batch as they are.
         cands = conn.execute(
@@ -856,30 +858,42 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
             "snoozed": snoozed, "replaced": old}
 
 
-def ten_more(conn: Any, owner: Any, today: Any, n: Any = TEN_MORE_COUNT) -> dict:
-    """"Give Me 10 More" (api.js tenMore): a ten_more batch for `today`'s week of the next `n` BD
-    COMPANIES of the ranking (by score, ties in this week's random order, the one the Friday build
-    used; rank_companies; never a due maintenance company, #859), leaving out any
-    company with someone on this week's lists in any state or still open on a later week's list (next
-    week's Friday batch exists from Friday 16:00), and any company where anyone was tried in the last
-    3 days. Raises NothingLeft when nobody is left. Once next week's Friday batch is built (Friday
-    evening, the weekend), the new rows go straight to its top, carried (#1012, decided 9:
-    carry_forward), and every company on next week's list in any state is left out. Returns the
+def another_batch(conn: Any, owner_id: Any, week_start: Any) -> int:
+    """The id of the owner's ONE Give me another batch of the week starting `week_start` (#1016), made
+    on the week's first press. A week that already holds several (the old ten-at-once button made one a
+    press, until #1016) uses the latest. Call under the owner's list lock (_lock_owner), so two
+    presses never make two."""
+    row = conn.execute("select max(id) as id from task_batches where owner_id = %s and week_start = %s"
+                       " and kind = 'ten_more'", (owner_id, bizdate.parse_date(week_start))).fetchone()
+    return row["id"] if row and row["id"] is not None else _new_batch(conn, owner_id, week_start, "ten_more")
+
+
+def another(conn: Any, owner: Any, today: Any) -> dict:
+    """Give me another (#1016, spec #1009 P4): ONE more company for `today`'s week, the next BD COMPANY of
+    the ranking (by score, ties in this week's random order, the one the Friday build used;
+    rank_companies; never a due maintenance company, #859), added to the week's one Give me another
+    batch (another_batch; task_batches.kind stays 'ten_more'). Ten presses on one day add the ten the old
+    ten-at-once button added, in its order. It leaves out any company with someone on this week's lists
+    in any state or still open on a later week's list (next week's Friday batch exists from Friday
+    16:00), and any company where anyone was tried in the last 3 days. Raises NothingLeft when nobody is
+    left. Once next week's Friday batch is built (Friday evening, the weekend), the new row goes straight
+    to its top, carried (#1012, decided 9: carry_forward), and every company on next week's list in any
+    state is left out. It never touches the Friday batch, so "N of 10 done" never moves. Returns the
     build_batch shape."""
     owner_id = _owner_id(owner)
     day = _day(today)
     ws = bizdate.week_start(day)
     with _transaction(conn, day):
         _lock_owner(conn, owner_id)
-        # After the build its rows go to next week's list, so a company on that list in any state (a row
+        # After the build its row goes to next week's list, so a company on that list in any state (a row
         # marked Done there too) is left out: it would be marked carried with no copy and vanish.
         built = live_friday(conn, owner_id, bizdate.add_days(ws, 7)) is not None
         taken = next_list_companies(conn, owner_id, ws) if built else set()
         picks = members(pick_next([p for p in rank_owned(conn, owner_id, day, ws, any_status=True)
-                                   if p["company_id"] not in taken], n))
+                                   if p["company_id"] not in taken], ANOTHER_COUNT))
         if not picks:
             raise NothingLeft(owner_id, ws)
-        batch_id = _new_batch(conn, owner_id, ws, "ten_more")
+        batch_id = another_batch(conn, owner_id, ws)
         carried = carry_forward(conn, owner_id, ws, _insert_tasks(conn, batch_id, picks))
         batch = conn.execute(serialize.BATCH_SELECT + " where b.id = %s", (batch_id,)).fetchone()
     return {"batch": batch, "picks": picks, "tasks_created": len(picks), "carried": len(carried), "snoozed": 0,

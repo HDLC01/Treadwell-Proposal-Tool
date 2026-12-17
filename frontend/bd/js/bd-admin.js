@@ -113,7 +113,8 @@
     "new-role": "What they can do. You can change it later in the table above.",
     "add-person": "Creates their BD login with the role you picked.",
     // Weekly call list
-    "friday": "Each salesperson gets a list of 10 companies to call every week. Set when it is made and how it is split.",
+    "friday": "Each salesperson gets a list of 10 companies to call every week. Set when it is made and how it is split. " +
+      "On This Week, Give me another adds one more company each time it is pressed, the next by score, and never changes the 10.",
     "weekly-on": "On: the list is made for every salesperson at the day and time below. Off: no list unless you make one below.",
     "run-day": "The day next week's list gets made. Friday, Saturday or Sunday.",
     "run-hour": "The hour the list gets made, in Central time.",

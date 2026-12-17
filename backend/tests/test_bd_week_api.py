@@ -1,6 +1,6 @@
 """This Week through the proposal tool's app (#807): GET /api/bd/week, the four task buttons
-(POST /api/bd/tasks/{id}/done | snooze | reopen | not-right-person), Give Me 10 More
-(POST /api/bd/week/ten-more) and the admin's Run Friday batch now (POST /api/bd/admin/weekly/run).
+(POST /api/bd/tasks/{id}/done | snooze | reopen | not-right-person), Give me another
+(POST /api/bd/week/ten-more, one company a press since #1016) and the admin's Run Friday batch now (POST /api/bd/admin/weekly/run).
 
 Moved from BD's tests/test_week_api.py. BD compared one script of calls with its in-browser mock;
 the mock is gone (#806), so the first block now checks the fixture seed's week (bd/ops/fixture_seed.py,
@@ -361,7 +361,7 @@ def test_counts_take_in_the_maintenance_rows_of_the_10(team, bd_as_user, bd_db):
     """done_count and total are every row of the live Friday batch, maintenance included (#859: the
     week is at most 10 rows, maintenance inside them); the buttons answer with the same numbers. A
     maintenance follow-up on a list of its own (built directly: a company move made one before
-    2026-12-02, #859) is under "Due now", outside the 10, and so is a Give Me 10 More row."""
+    2026-12-02, #859) is under "Due now", outside the 10, and so is a Give me another row."""
     from bd.routers.week import friday_counts
 
     ids = _maintenance_week(bd_db, team)
@@ -501,7 +501,7 @@ def test_the_stays_sentence_is_gone():
 
 def test_changing_the_owner_keeps_the_pin_on_one_list(team, bd_as_user, bd_db):
     """A contact with an open maintenance task changes hands. The old owner's task is snoozed; the
-    new owner's Give Me 10 More never adds it (#859), and her next week's build does, so one list
+    new owner's Give me another never adds it (#859), and her next week's build does, so one list
     shows it and one task is open."""
     db = bd_db
     ids = _maintenance_week(db, team)
@@ -1129,9 +1129,9 @@ def _ids_of(team, body):
     return {k: (team[v.lower()]["id"] if isinstance(v, str) and v.isupper() else v) for k, v in body.items()}
 
 
-def test_ten_more_builds_a_batch_of_the_next_ten_and_answers_the_week(team, bd_as_user, bd_db):
+def test_give_me_another_adds_one_company_a_press_and_answers_the_week(team, bd_as_user, bd_db):
     sam = team["sam"]["id"]
-    for _ in range(13):
+    for _ in range(3):
         mk_contact(bd_db, sam)
     mk_contact(bd_db, team["sue"]["id"])                    # Sue's: never on Sam's list
     r = as_(bd_as_user, team["sam"]).post("/api/bd/week/ten-more", json={})
@@ -1139,15 +1139,16 @@ def test_ten_more_builds_a_batch_of_the_next_ten_and_answers_the_week(team, bd_a
     w = r.json()["week"]
     assert [b["kind"] for b in w["batches"]] == ["ten_more"] and w["batch"]["kind"] == "ten_more"
     assert w["batch"]["week_start"] == "2026-11-02" and w["batch"]["owner"]["id"] == sam
-    assert len(w["tasks"]) == 10 and {t["batch_id"] for t in w["tasks"]} == {w["batch"]["id"]}
+    assert len(w["tasks"]) == 1 and {t["batch_id"] for t in w["tasks"]} == {w["batch"]["id"]}
     assert (w["done_count"], w["total"]) == (0, 0)       # never the Friday headline
-    w2 = as_(bd_as_user, team["sam"]).post("/api/bd/week/ten-more", json={"owner": sam}).json()["week"]
-    assert len(w2["batches"]) == 2 and len(w2["tasks"]) == 13
-    assert len({t["contact"]["id"] for t in w2["tasks"]}) == 13
+    for n in (2, 3):
+        w2 = as_(bd_as_user, team["sam"]).post("/api/bd/week/ten-more", json={"owner": sam}).json()["week"]
+        assert len(w2["batches"]) == 1 and len(w2["tasks"]) == n
+    assert len({t["contact"]["id"] for t in w2["tasks"]}) == 3
     r = as_(bd_as_user, team["sam"]).post("/api/bd/week/ten-more")
     assert r.status_code == 409 and r.json() == {
         "ok": False, "error": "conflict", "message": "Everyone on your list is already covered this week."}
-    assert len(_ids(bd_db, "select id from bd.task_batches where owner_id = %s", sam)) == 2
+    assert len(_ids(bd_db, "select id from bd.task_batches where owner_id = %s", sam)) == 1
 
 
 @pytest.mark.parametrize("who, body, status, message", [
@@ -1193,19 +1194,19 @@ def test_ten_more_reads_the_clock_once(team, bd_as_user, bd_db, bd_today, monkey
     for _ in range(3):
         mk_contact(bd_db, sam)
     bd_today("2026-11-08")                                  # Sunday
-    real = weeklymod.ten_more
+    real = weeklymod.another
 
     def across_midnight(conn, owner, day, *a, **kw):
         res = real(conn, owner, day, *a, **kw)
         monkeypatch.setenv("BD_TODAY", "2026-11-09")        # Monday begins while it builds
         return res
 
-    monkeypatch.setattr(weeklymod, "ten_more", across_midnight)
+    monkeypatch.setattr(weeklymod, "another", across_midnight)
     r = as_(bd_as_user, team["sam"]).post("/api/bd/week/ten-more", json={})
     assert r.status_code == 200, r.text
     w = r.json()["week"]
     assert w["week_start"] == "2026-11-02"
-    assert [b["kind"] for b in w["batches"]] == ["ten_more"] and len(w["tasks"]) == 3
+    assert [b["kind"] for b in w["batches"]] == ["ten_more"] and len(w["tasks"]) == 1
 
 
 # ── POST /api/bd/admin/weekly/run ────────────────────────────────────────────────────────────

@@ -22,7 +22,7 @@ THE FACTS. What is true about the contact that is not a column of it, laid OVER 
 exactly as scoreContact does (a fact with the same name as a field replaces it):
     has_open_task    bool   the contact is already on the list being built (see
                             weekly.load_facts: the target week's OPEN tasks for a Friday batch,
-                            this week's tasks in ANY state for "Give Me 10 More"). The mock
+                            this week's tasks in ANY state for Give me another). The mock
                             always sends it, true or false.
     last_quote_date  "YYYY-MM-DD" (optional)  the proposal tool's latest quote to this contact.
                             Today it is the contacts.last_quote_date column (the Phase 6 bridge
