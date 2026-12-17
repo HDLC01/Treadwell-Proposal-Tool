@@ -1830,6 +1830,11 @@
 .bd-app .ad-c-pace { font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .ad-pace { width: 160px; }
 .bd-app .ad-pace-label { display: none; }
+/* Done before the CRM (#1014): a short whole number beside the pace date */
+.bd-app .ad-c-before { font-size: 13px; color: var(--bd-ink-2); }
+.bd-app .ad-before { width: 80px; }
+.bd-app .ad-users thead .ad-th-before { width: 96px; white-space: normal; }   /* two short lines: the table is wide already */
+.bd-app .ad-before-label { display: none; }
 .bd-app .ad-c-seen { font-size: 13px; color: var(--bd-ink-2); white-space: nowrap; }
 .bd-app .ad-seen-label { display: none; }
 /* People: whose Gmail is connected for follow-up drafts (read only) */
@@ -1950,9 +1955,9 @@
   .bd-app .ad-users tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--bd-line); }
   .bd-app .ad-users tr:last-child { border-bottom: 0; }
   .bd-app .ad-users td { display: block; height: auto; padding: 0 !important; border: 0; }
-  .bd-app .ad-c-who, .bd-app .ad-c-role, .bd-app .ad-c-pace, .bd-app .ad-c-gmail { grid-column: 1 / -1; }
-  .bd-app .ad-pace-label { display: inline; }
-  .bd-app .ad-pace { width: 100%; margin-top: 4px; }
+  .bd-app .ad-c-who, .bd-app .ad-c-role, .bd-app .ad-c-pace, .bd-app .ad-c-before, .bd-app .ad-c-gmail { grid-column: 1 / -1; }
+  .bd-app .ad-pace-label, .bd-app .ad-before-label { display: inline; }
+  .bd-app .ad-pace, .bd-app .ad-before { width: 100%; margin-top: 4px; }
   .bd-app .ad-gmail-label { display: inline; color: var(--bd-ink-2); }
   .bd-app .ad-gmail-since { display: inline; margin: 0 0 0 6px; }
   .bd-app .ad-who { min-width: 0; }

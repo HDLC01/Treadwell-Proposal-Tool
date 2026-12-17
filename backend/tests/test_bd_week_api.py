@@ -45,7 +45,8 @@ def test_averys_week_on_the_fixture_seed(bd_seeded, bd_as_user):
     # never count. No date on Avery: from January 1 the goal is 520, and Nov 4 is day 308 of 365:
     # required = round(10 x 520 x 308 / 365) / 10 = 438.8; 1 / 520 = 0%; 1 - 438.8 -> -438; behind.
     assert w["pace"] == {"year": 2026, "as_of": "2026-11-04", "start": "2026-01-01", "annual_target": 520,
-                         "required_to_date": 438.8, "completed": 1, "target_total": 520, "pct": 0, "delta": -438,
+                         "required_to_date": 438.8, "completed": 1, "done_before_crm": 0, "target_total": 520,
+                         "pct": 0, "delta": -438,
                          "state": "behind", "label": "2026 BD Pace: 0% — 438 companies behind pace"}
     # This week (Nov 2-4) Avery's contacts had a voicemail (102) and a no-answer call (104): no
     # meeting and no touch.
@@ -637,7 +638,7 @@ def test_pace_counts_the_owners_done_rows_from_the_start_one_per_company_per_wee
     assert got["state"] == "behind" and got["annual_target"] == 520
     assert got == pace.pace_from_totals(5, "2026-12-15", "2026-12-07")
     assert set(got) == {"year", "as_of", "start", "annual_target", "required_to_date", "completed",
-                        "target_total", "pct", "delta", "state", "label"}
+                        "done_before_crm", "target_total", "pct", "delta", "state", "label"}
 
 
 def test_rows_closed_by_a_logged_call_before_this_shipped_count(team, bd_as_user, bd_db, bd_today):
@@ -799,6 +800,71 @@ def test_each_person_counts_from_their_own_date_and_a_manager_sees_the_owners(te
     assert seen == pace.pace_from_totals(1, "2026-12-10", "2026-12-07")
     seen = as_(bd_as_user, team["max"]).get("/api/bd/week?owner=%d" % team["sue"]["id"]).json()["week"]["pace"]
     assert seen["start"] == "2026-01-01" and seen["completed"] == 2
+
+
+# ── Done before the CRM (#1014, spec #1009 P7) ────────────────────────────────────────────────
+def set_before(db, who, n):
+    db.execute("update bd.users set done_before_crm = %s where id = %s", (n, who["id"]))
+
+
+def test_the_release_step_rj_from_nov_23_with_20_before_the_crm_shows_31_on_dec_15(team, bd_as_user, bd_db, bd_today):
+    """#1014's release step: no Done rows before Dec 7, Pace counts from Nov 23, Done before the CRM 20.
+    Read Dec 15: 10 rows the week of Dec 7 and 1 on Dec 14, plus 20, is 31 against 55."""
+    db = bd_db
+    bd_today("2026-12-15")
+    sam = team["sam"]["id"]
+    fri7, fri14 = mk_batch(db, sam, "2026-12-07"), mk_batch(db, sam, "2026-12-14")
+    for k in range(10):
+        done_task(db, fri7, mk_contact(db, sam), "2026-12-%02dT10:00:00-06:00" % (7 + k // 2))
+    done_task(db, fri14, mk_contact(db, sam), "2026-12-14T10:00:00-06:00")
+    set_start(db, team["sam"], "2026-11-23")
+    set_before(db, team["sam"], 20)
+    got = pace_week(db, bd_as_user, team["sam"])
+    assert (got["completed"], got["done_before_crm"], got["target_total"], got["start"]) == (31, 20, 55, "2026-11-23")
+    assert got == pace.pace_from_totals(11, "2026-12-15", "2026-11-23", 20)
+    # A manager reading Sam's week sees the same.
+    seen = as_(bd_as_user, team["max"]).get("/api/bd/week?owner=%d" % sam).json()["week"]["pace"]
+    assert seen == got
+
+
+def test_done_before_crm_0_adds_nothing(team, bd_as_user, bd_db, bd_today):
+    db = bd_db
+    bd_today("2026-12-15")
+    sam = team["sam"]["id"]
+    done_task(db, mk_batch(db, sam, "2026-12-07"), mk_contact(db, sam), "2026-12-08T10:00:00-06:00")
+    set_start(db, team["sam"], "2026-12-07")
+    got = pace_week(db, bd_as_user, team["sam"])
+    assert (got["completed"], got["done_before_crm"]) == (1, 0)
+
+
+def test_done_before_crm_stops_counting_when_the_year_moves_on(team, bd_as_user, bd_db, bd_today):
+    """RJ's 20 count for 2026 and stop on Jan 1, 2027, when his pace starts the full year again (goal 520)."""
+    db = bd_db
+    sam = team["sam"]["id"]
+    set_start(db, team["sam"], "2026-11-23")
+    set_before(db, team["sam"], 20)
+    bd_today("2026-12-31")
+    assert pace_week(db, bd_as_user, team["sam"])["completed"] == 20
+    bd_today("2027-01-01")
+    got = pace_week(db, bd_as_user, team["sam"])
+    assert (got["start"], got["target_total"], got["completed"], got["done_before_crm"]) == ("2027-01-01", 520, 0, 0)
+
+
+def test_done_before_crm_without_a_pace_date_adds_nothing(team, bd_as_user, bd_db):
+    db = bd_db
+    set_before(db, team["sam"], 20)
+    got = pace_week(db, bd_as_user, team["sam"])
+    assert (got["start"], got["completed"], got["done_before_crm"]) == ("2026-01-01", 0, 0)
+
+
+def test_each_persons_number_is_their_own(team, bd_as_user, bd_db, bd_today):
+    db = bd_db
+    bd_today("2026-12-10")
+    for who, n in (("sam", 20), ("sue", 3)):
+        set_start(db, team[who], "2026-12-07")
+        set_before(db, team[who], n)
+    assert pace_week(db, bd_as_user, team["sam"])["completed"] == 20
+    assert pace_week(db, bd_as_user, team["sue"])["completed"] == 3
 
 
 # ── the meeting box ───────────────────────────────────────────────────────────────────────

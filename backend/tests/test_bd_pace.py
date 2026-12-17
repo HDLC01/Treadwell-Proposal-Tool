@@ -20,7 +20,8 @@ import pytest
 
 from bd import company_facts, pace
 from _node import last_json_line, run_node
-from test_bd_core_js import (CORE, GOAL_CASES, HARNESS, PACE_CASES, PACE_KEYS, RJ_ROWS, ROW_STATUS_CASES,
+from test_bd_core_js import (CORE, GOAL_CASES, HARNESS, PACE_CASES, PACE_KEYS, RJ_CRM_ROWS, RJ_ROWS,
+                             ROW_STATUS_CASES,
                              STATE_CASES, ptask)
 
 DASH = "—"
@@ -59,6 +60,35 @@ def test_rj_on_prod_on_dec_15_shows_11_done_from_dec_7_against_35():
     assert (got["state"], got["pct"], got["delta"]) == ("behind", 31, -2)
     assert got["label"] == "2026 BD Pace: 31% " + DASH + " 2 companies behind pace"
     assert got == pace.pace_from_totals(11, "2026-12-15", "2026-12-07")
+
+
+def test_rj_after_the_release_step_shows_31_on_dec_15():
+    """#1014's release step: Pace counts from Nov 23 and 20 done before the CRM, no Done rows before Dec 7.
+    Read Dec 15 his pace is 20 + 11 = 31 against a 2026 goal of 55."""
+    got = pace.pace(RJ_CRM_ROWS, "2026-12-15", "2026-11-23", 20)
+    assert (got["completed"], got["done_before_crm"], got["target_total"]) == (31, 20, 55)
+    assert got == pace.pace_from_totals(11, "2026-12-15", "2026-11-23", 20)
+    # On Jan 1, 2027 his pace starts the full year again (goal 520) and the 20 stop counting.
+    new_year = pace.pace([], "2027-01-01", "2026-11-23", 20)
+    assert (new_year["completed"], new_year["done_before_crm"], new_year["target_total"]) == (0, 0, 520)
+
+
+@pytest.mark.parametrize("stored, today, n, want", [
+    ("2026-11-23", "2026-12-15", 20, 20),
+    (_dt.date(2026, 11, 23), _dt.date(2026, 12, 15), 20, 20),     # database values
+    ("2026-11-23", "2026-12-15", 0, 0),
+    ("2026-11-23", "2027-01-01", 20, 0),                          # the year moved on
+    (None, "2026-12-15", 20, 0),                                  # no date: nothing of their own year
+    ("2027-01-04", "2026-12-15", 20, 0),                          # a later year's date: not yet
+    ("2026-02-30", "2026-12-15", 20, 0),                          # not a real date
+    ("2026-11-23", "2026-12-15", None, 0),
+    ("2026-11-23", "2026-12-15", -1, 0),
+    ("2026-11-23", "2026-12-15", True, 0),
+    ("2026-11-23", "2026-12-15", 2.5, 0),
+    ("2026-11-23", "2026-12-15", 20.0, 20),
+])
+def test_done_before_crm_counts_only_in_the_year_of_the_stored_start(stored, today, n, want):
+    assert pace.done_before_crm(stored, today, n) == want
 
 
 @pytest.mark.parametrize("start, want", [("2026-11-23", 55), ("2026-12-07", 35), ("2027-01-01", 520)])
@@ -193,7 +223,8 @@ def _random_cases(n=300, seed=20261215):
                             "%d-%02d-%02d" % (year, rnd.randint(1, 12), rnd.randint(1, 28)),
                             "%d-12-07" % year, "%d-11-23" % year, "%d-01-01" % year, "%d-02-29" % year,
                             "%d-%02d-%02d" % (year + 1, rnd.randint(1, 12), rnd.randint(1, 28)), "soon", ""])
-        cases.append({"id": "rand:%d" % k, "fn": "pace", "args": [_random_tasks(rnd, year), today, start]})
+        before = rnd.choice([0, 0, 0, 20, 3, None])           # Done before the CRM (#1014)
+        cases.append({"id": "rand:%d" % k, "fn": "pace", "args": [_random_tasks(rnd, year), today, start, before]})
     return cases
 
 

@@ -2,8 +2,9 @@
 weeklyProgress (frontend/bd/js/bd-core.js). The two must give the same answers; tests/test_bd_pace.py runs
 the same case tables as tests/test_bd_core_js.py, plus random cases through node against bd-core.js itself.
 
-    pace(tasks, today, start)                 the full port (task dicts in, the Pace object out)
-    pace_from_totals(completed, today, start) the same object from a count already made
+    pace(tasks, today, start, before)         the full port (task dicts in, the Pace object out)
+    pace_from_totals(completed, today, start, before)  the same object from a count of Done rows already made
+    done_before_crm(start, today, before)     how many of a person's "Done before the CRM" count today
     pace_goal(start)                          the goal from an (effective) start to Dec 31
     pace_state(completed, required_tenths)    "ahead" | "close" | "behind"
     effective_start(stored, today)            the day a person's pace counts from
@@ -21,7 +22,12 @@ P3 and P8, Hanz 2026-12-15: "we are not ahead", so the pace counts companies mar
                       now" row, routers/week.py _row_key). A row is done by company_facts.row_status, and
                       its done date is the latest Central done_at of its done tasks. Undo (open again) and
                       "Not this week", an archive or a carry (snoozed, carried) never count. Touches,
-                      logged or imported, never count.
+                      logged or imported, never count. Plus done_before_crm.
+    done_before_crm   #1014 (spec #1009 P7): the person's "Done before the CRM" number (users.done_before_crm,
+                      set by a BD admin), added to the Done rows while the stored "pace counts from" date is
+                      a real date in today's Central year. No stored date, or one from another year, adds 0:
+                      RJ's 20 count for 2026 and stop on Jan 1, 2027. A value that is not a whole number of 0
+                      or more adds 0. The Pace object says how many it added, 0 when none.
     annual_target     520: ten companies a week for a whole year
     target_total      the goal from `start` to Dec 31: floor(520 x days(start..Dec 31) / days_in_year),
                       rounded DOWN (55 from Nov 23, 2026: 55.6; 35 from Dec 7; 520 from January 1)
@@ -116,13 +122,39 @@ def pace_label(year: int, pct: int, delta: int) -> str:
         " ahead of pace" if delta > 0 else " behind pace")
 
 
-def pace_from_totals(completed: Any, today: Any, start: Any = None) -> dict:
+def _whole_or_zero(n: Any) -> int:
+    """`n` when it is a whole number of 0 or more (20.0 is 20, as in JSON; true is not a number), else 0
+    (BDCore.paceBeforeCrm's own check)."""
+    if isinstance(n, bool):
+        return 0
+    if isinstance(n, float) and n.is_integer():
+        n = int(n)
+    return n if isinstance(n, int) and n >= 0 else 0
+
+
+def done_before_crm(start: Any, today: Any, before: Any) -> int:
+    """How many of the person's "Done before the CRM" (`before`) the pace adds as of Central `today`: all of
+    them while their stored "pace counts from" date (`start`) is a real date in today's year, else none
+    (BDCore.paceBeforeCrm)."""
+    day = _day(today)
+    if isinstance(start, _dt.datetime):
+        start = bizdate.biz_date(start)
+    if isinstance(start, str):
+        start = bizdate.exact_date(start)
+    if not isinstance(start, _dt.date) or start.year != day.year:
+        return 0
+    return _whole_or_zero(before)
+
+
+def pace_from_totals(completed: Any, today: Any, start: Any = None, before: Any = 0) -> dict:
     """The Pace object from the count of Done rows already made from the start to today. `start` is the
-    stored "pace counts from" date, or None (see effective_start)."""
+    stored "pace counts from" date, or None (see effective_start); `before` the person's "Done before the
+    CRM" number (see done_before_crm), added to the count."""
     day = _day(today)
     year = day.year
     begin = effective_start(start, day)
-    completed = int(completed or 0)
+    extra = done_before_crm(start, day, before)
+    completed = int(completed or 0) + extra
     goal = pace_goal(begin)
     days_so_far = (day - begin).days + 1 if begin <= day else 0  # start..today, both ends counted
     tenths = min(js_round(Fraction(10 * GOAL_PER_YEAR * days_so_far, bizdate.days_in_year(year))), 10 * goal)
@@ -136,6 +168,7 @@ def pace_from_totals(completed: Any, today: Any, start: Any = None) -> dict:
         "annual_target": GOAL_PER_YEAR,
         "required_to_date": float(required),
         "completed": completed,
+        "done_before_crm": extra,
         "target_total": goal,
         "pct": pct,
         "delta": delta,
@@ -165,12 +198,13 @@ def done_rows(tasks: Any, begin: _dt.date, day: _dt.date) -> int:
     return len(counted)
 
 
-def pace(tasks: Any, today: Any, start: Any = None) -> dict:
+def pace(tasks: Any, today: Any, start: Any = None, before: Any = 0) -> dict:
     """BDCore.pace: `tasks` are the tasks on the owner's lists (see done_rows); `start` is their stored
-    "pace counts from" date (effective_start: January 1 without one)."""
+    "pace counts from" date (effective_start: January 1 without one); `before` their "Done before the CRM"
+    number (done_before_crm)."""
     day = _day(today)
     begin = effective_start(start, day)
-    return pace_from_totals(done_rows(tasks, begin, day), day, begin)
+    return pace_from_totals(done_rows(tasks, begin, day), day, start, before)
 
 
 def weekly_progress(tasks: Any) -> dict:

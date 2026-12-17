@@ -228,9 +228,10 @@ def owner_pace(conn, owner_id) -> dict:
     is in today's year, else January 1) to today, one per company per week, against ten companies a week.
     Touches never count. The SQL finds the rows (week, company) with a task done in that range and hands
     pace.pace every task of them, which applies the row rule (company_facts.row_status) and takes each
-    row's done date as its latest done task's."""
-    row = conn.execute("select bd_today() as today, (select u.pace_start from users u where u.id = %s) as pace_start",
-                       (owner_id,)).fetchone()
+    row's done date as its latest done task's. Their "Done before the CRM" (users.done_before_crm, #1014)
+    is added while their stored pace_start is in today's year (pace.done_before_crm)."""
+    row = conn.execute("select bd_today() as today, u.pace_start, u.done_before_crm from (select 1) one"
+                       " left join users u on u.id = %s", (owner_id,)).fetchone()
     begin = pacemod.effective_start(row["pace_start"], row["today"])
     tasks: list = []
     if begin <= row["today"]:
@@ -244,7 +245,7 @@ def owner_pace(conn, owner_id) -> dict:
             " join hit h on h.week_start = b.week_start and h.company_id = c.company_id"
             " where b.owner_id = %(owner)s order by t.id",
             {"owner": owner_id, "first": first, "after": after}).fetchall()
-    return pacemod.pace(tasks, row["today"], begin)
+    return pacemod.pace(tasks, row["today"], row["pace_start"], row["done_before_crm"])
 
 
 def week_view(conn, owner: dict, week_start: _dt.date) -> dict:

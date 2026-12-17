@@ -1005,6 +1005,20 @@ def test_the_pace_bar_counts_companies_done_and_turns_red_amber_green(env, page_
     pace_is(pg, expect, "close", "4 of 85 companies done since Nov 2 · 8 weeks left")
 
 
+def test_the_caption_says_what_was_done_before_the_crm(env, page_as, expect):
+    """#1014 (P7): Avery counts from Nov 2 with 20 done before the CRM: 1 Done row plus 20 is 21 of 85, well
+    over Today's pace of 4.3 (green), and the caption says where the 20 come from. At 0 it says nothing of it."""
+    _base, url, _b = env
+    run_sql(url, "update users set pace_start = '2026-11-02', done_before_crm = 20 where id = 1")
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    pace_is(pg, expect, "ahead", "21 of 85 companies done since Nov 2 · includes 20 done before the CRM · 8 weeks left")
+    assert week_json(pg)["pace"]["done_before_crm"] == 20
+    run_sql(url, "update users set done_before_crm = 0 where id = 1")
+    reload_week(pg)
+    pace_is(pg, expect, "behind", "1 of 85 companies done since Nov 2 · 8 weeks left")
+
+
 def test_the_pace_word_shows_on_a_phone(env, page_as, expect):
     _, pg = page_as("/bd/", AVERY, viewport=PHONE)
     wait_week(pg)

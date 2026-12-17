@@ -240,6 +240,69 @@ def test_a_salespersons_pace_date_is_set_and_cleared_in_the_people_table(page_as
     assert user(pg, 2)["pace_start"] == "2025-12-07"
 
 
+BEFORE_400 = "Use a whole number from 0 to 10000, or leave it empty."
+
+
+def test_a_salespersons_done_before_the_crm_is_saved_beside_their_pace_date(page_as, expect):
+    """#1014 (spec #1009 P7): the People table's "Done before the CRM" saves as it is changed; empty is 0; a
+    number below 0 is refused in the server's words and the box goes back; only a salesperson has one."""
+    _, pg = admin(page_as, EMERY)
+    expect(pg.locator("#ad-users thead")).to_contain_text("Done before the CRM")
+    expect(pg.locator("#ad-before-2")).to_have_value("0")
+    expect(pg.locator("#ad-before-3")).to_have_count(0)                # Casey is an assistant
+    expect(pg.locator('tr.ad-user[data-id="3"] .ad-c-before')).to_contain_text("Not used")
+    pg.fill("#ad-before-2", "20")
+    pg.press("#ad-before-2", "Tab")
+    expect(toasts(pg)).to_contain_text("Blair Fenn: 20 done before the CRM. It counts once their Pace counts from "
+                                       "date is in this year.")
+    assert user(pg, 2)["done_before_crm"] == 20
+    expect(pg.locator("#ad-before-2")).to_have_value("20")
+    pg.fill("#ad-pace-2", "2026-11-02")
+    expect(toasts(pg)).to_contain_text("Blair Fenn's pace counts from Nov 2, 2026.")
+    pg.fill("#ad-before-2", "5")
+    pg.press("#ad-before-2", "Tab")
+    expect(toasts(pg)).to_contain_text("Blair Fenn's pace includes 5 done before the CRM.")
+    assert user(pg, 2)["done_before_crm"] == 5
+    pg.fill("#ad-before-2", "-3")
+    pg.press("#ad-before-2", "Tab")
+    expect(toasts(pg)).to_contain_text(BEFORE_400)
+    expect(pg.locator("#ad-before-2")).to_have_value("5")                # put back to what is saved
+    assert user(pg, 2)["done_before_crm"] == 5
+    pg.fill("#ad-before-2", "")
+    pg.press("#ad-before-2", "Tab")
+    expect(toasts(pg)).to_contain_text("Nothing done before the CRM is added to Blair Fenn's pace.")
+    assert user(pg, 2)["done_before_crm"] == 0
+    expect(pg.locator("#ad-before-2")).to_have_value("0")
+    pg.fill("#ad-before-2", "")                                          # already 0: nothing to save,
+    pg.press("#ad-before-2", "Tab")                                      # but the box shows 0 again
+    expect(pg.locator("#ad-before-2")).to_have_value("0")
+    pg.fill("#ad-before-2", "7")
+    pg.press("#ad-before-2", "Tab")
+    expect(toasts(pg)).to_contain_text("Blair Fenn's pace includes 7 done before the CRM.")
+    pg.fill("#ad-before-2", "")                                          # half typed: not a number,
+    pg.locator("#ad-before-2").press_sequentially("-")                   # so nothing is saved and the
+    pg.press("#ad-before-2", "Tab")                                      # box goes back to what is saved
+    expect(pg.locator("#ad-before-2")).to_have_value("7")
+    assert user(pg, 2)["done_before_crm"] == 7
+
+
+def test_done_before_the_crm_on_a_phone_is_labelled_and_big_enough(page_as, expect):
+    _, pg = admin(page_as, EMERY, PHONE)
+    box = pg.locator("#ad-before-2")
+    expect(box).to_be_visible()
+    expect(pg.locator('tr.ad-user[data-id="2"] .ad-before-label')).to_be_visible()
+    bb = box.bounding_box()
+    assert bb["height"] >= 44 and bb["x"] >= 0 and bb["x"] + bb["width"] <= PHONE["width"] + 0.5, bb
+
+
+def test_someone_who_is_not_a_bd_admin_has_no_done_before_the_crm_box(page_as, expect):
+    """The People table is the admin's alone: the assistant's BD Admin shows no box to change it."""
+    _, pg = admin(page_as, CASEY)
+    expect(pg.locator("#ad-s-phone")).to_be_visible()
+    expect(pg.locator("#ad-s-users")).to_be_hidden()
+    assert pg.locator("[data-before-crm]").count() == 0
+
+
 def test_adding_a_person(page_as, expect):
     _, pg = admin(page_as, EMERY)
     pg.fill("#ad-new-email", "nell.ash@other.example.org")

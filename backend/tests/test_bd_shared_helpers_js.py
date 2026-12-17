@@ -193,6 +193,31 @@ def test_pace_words_for_a_start_in_the_future_and_in_the_new_year():
     assert one_of["caption"] == "1 of 1 company done since Dec 31 · 1 week left"
 
 
+def test_the_caption_says_what_was_done_before_the_crm_when_it_counts():
+    """#1014 (P7): the pace already adds the number (`completed` holds it); the caption says so. At 0, or
+    once the year has moved on (the server sends 0), it says nothing about it."""
+    rj, zero, gone, bad = call(
+        ("paceWords", [{"completed": 31, "done_before_crm": 20, "required_to_date": 32.8, "target_total": 55,
+                        "start": "2026-11-23", "state": "close"}, "2026-12-15"]),
+        ("paceWords", [{"completed": 11, "done_before_crm": 0, "required_to_date": 32.8, "target_total": 55,
+                        "start": "2026-11-23", "state": "behind"}, "2026-12-15"]),
+        ("paceWords", [{"completed": 0, "done_before_crm": 0, "required_to_date": 1.4, "target_total": 520,
+                        "start": "2027-01-01", "state": "behind"}, "2027-01-01"]),
+        ("paceWords", [{"completed": 1, "done_before_crm": "<b>", "required_to_date": 1, "target_total": 35,
+                        "start": "2026-12-07"}, "2026-12-15"]))
+    assert rj["caption"] == "31 of 55 companies done since Nov 23 · includes 20 done before the CRM · 2 weeks left"
+    assert (rj["done"], rj["word"]) == (31, "Close")
+    assert zero["caption"] == "11 of 55 companies done since Nov 23 · 2 weeks left"
+    assert gone["caption"] == "0 of 520 companies done this year · 52 weeks left"
+    assert "before the CRM" not in bad["caption"]
+    one_co = one("paceWords", {"completed": 1, "done_before_crm": 1, "required_to_date": 0, "target_total": 17,
+                               "start": "2026-12-20"}, "2026-12-10")
+    assert one_co["caption"] == "1 of 17 companies done from Dec 20 · includes 1 done before the CRM · 3 weeks left"
+    half = one("paceWords", {"completed": 3, "done_before_crm": 2.5, "required_to_date": 1, "target_total": 35,
+                            "start": "2026-12-07"}, "2026-12-15")   # never a part company
+    assert "before the CRM" not in half["caption"]
+
+
 def test_a_pace_date_in_words():
     assert call(("fmtBizDate", ["2026-12-07", "monthday"]), ("fmtBizDate", ["2027-03-08", "monthday"]),
                 ("fmtBizDate", ["", "monthday"])) == ["Dec 7", "Mar 8", "—"]

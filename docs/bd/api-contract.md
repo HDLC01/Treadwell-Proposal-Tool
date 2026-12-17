@@ -449,6 +449,7 @@ What the This Week page draws.
     "annual_target": 520,
     "required_to_date": 12.8,
     "completed": 11,
+    "done_before_crm": 0,
     "target_total": 35,
     "pct": 31,
     "delta": -2,
@@ -497,6 +498,14 @@ What the This Week page draws.
     and its done date is its latest done task's `done_at`. Undo (open again) takes a row out; "Not this
     week", an archive and a carry (snoozed, carried) never put one in. Rows closed by a logged call before
     #1011 are stored as done and count (decided 11): on prod on Dec 15, 2026 RJ shows 11 from Dec 7, not 78.
+    `completed` also holds `done_before_crm`.
+  - `done_before_crm` (#1014, spec #1009 P7) is how many of the person's **Done before the CRM**
+    (`users.done_before_crm`, set on BD Admin) the pace added: all of it while their stored
+    `pace_start` is a real date in today's Central year, else 0 (no date, or one from an earlier or a later
+    year). So RJ's 20 count for 2026 and stop on Jan 1, 2027, when his pace starts the full year again. It
+    moves `pct`, `delta` and `state` like Done rows do. When it is above 0, This Week's caption adds
+    "includes <N> done before the CRM": "31 of 55 companies done since Nov 23 · includes 20 done before
+    the CRM · 2 weeks left" (RJ read Dec 15 from Nov 23: 20 + 11, `required_to_date` 32.8, `state` `close`).
   - `annual_target` is 520: ten companies a week for a whole year. (It was the sum of the owned contacts'
     frequencies, a touch goal; that goal is gone.)
   - `target_total` is the **goal from `start`**: `520 × days(start..Dec 31) ÷ days_in_year`, **rounded
@@ -1785,10 +1794,11 @@ Each item also says whether the person has connected Gmail for follow-up drafts 
 "Gmail" column): `gmail` is `{ "email", "connected_at" }` while the connection is live, else `null`.
 Never a token. Only this list carries `gmail`; the POST and PATCH answers below do not. Every item (and the
 POST and PATCH answers) carries `pace_start`: the day that person's pace counts from, `YYYY-MM-DD`, or `null`
-for January 1 (#941; only the Admin routes carry it, `/api/bd/me`'s user does not).
+for January 1 (#941), and `done_before_crm`: their Done before the CRM, a whole number, 0 when unset (#1014).
+Only the Admin routes carry them; `/api/bd/me`'s user does not.
 
 ```json
-{ "ok": true, "items": [{ "id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": true, "last_seen_at": "2026-11-04T08:12:00-06:00", "pace_start": "2026-12-07", "gmail": { "email": "avery.quill@example.com", "connected_at": "2026-11-04T09:30:00-06:00" } }, { "id": 3, "name": "Casey Moret", "email": "casey.moret@example.com", "role": "assistant", "active": true, "last_seen_at": "2026-11-02T08:30:00-06:00", "pace_start": null, "gmail": null }], "total": 2 }
+{ "ok": true, "items": [{ "id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": true, "last_seen_at": "2026-11-04T08:12:00-06:00", "pace_start": "2026-11-23", "done_before_crm": 20, "gmail": { "email": "avery.quill@example.com", "connected_at": "2026-11-04T09:30:00-06:00" } }, { "id": 3, "name": "Casey Moret", "email": "casey.moret@example.com", "role": "assistant", "active": true, "last_seen_at": "2026-11-02T08:30:00-06:00", "pace_start": null, "done_before_crm": 0, "gmail": null }], "total": 2 }
 ```
 
 #### `POST /api/bd/admin/users` (admin; a super admin to add an admin)
@@ -1807,7 +1817,7 @@ admin a plain admin made could never be changed again).
 ```
 
 ```json
-{ "ok": true, "user": { "id": 8, "name": "Nell Ash", "email": "nell.ash@example.com", "role": "salesperson", "active": true, "last_seen_at": null, "pace_start": null } }
+{ "ok": true, "user": { "id": 8, "name": "Nell Ash", "email": "nell.ash@example.com", "role": "salesperson", "active": true, "last_seen_at": null, "pace_start": null, "done_before_crm": 0 } }
 ```
 
 #### `PATCH /api/bd/admin/users/{id}` (admin; a super admin to change an admin)
@@ -1816,7 +1826,11 @@ Any of `role`, `active` (true or false; false turns the BD login off, and every 
 403 "Your BD login is turned off. ..."), `name` (1 to 120 characters), `pace_start` (#941: the day this
 person's pace counts from, a real `YYYY-MM-DD` of 1900 or later, nothing around it; `null` or `""` clears it, which
 means January 1; anything else is 400 `{"pace_start": "Use a real date like 2026-12-07, or leave it empty."}`
-and nothing is saved; BD Admin's "Pace counts from" control). **Nobody changes their own role
+and nothing is saved; BD Admin's "Pace counts from" control), `done_before_crm` (#1014: a whole number from 0
+to 10000; `5.0` is 5; `null` or `""` is 0; anything else, `true` and `"20"` included, is 400
+`{"done_before_crm": "Use a whole number from 0 to 10000, or leave it empty."}` and nothing is saved; BD
+Admin's "Done before the CRM" box). A change to `pace_start` or `done_before_crm` is logged on the person
+(`user_changed`, `{"user_id", "changes": {"done_before_crm": {"from": 0, "to": 20}}}`) like any other field. **Nobody changes their own role
 or sign-in** (403 `"You can't change your own role or sign-in."`; your own name is fine). Changing a
 login that is an admin's, or making someone an admin, needs a `super_admin` (403 `"Only a super admin
 can change an admin."`). An unknown id is 404 `"That user does not exist."`. A field that does not
@@ -1827,7 +1841,7 @@ change is not logged.
 ```
 
 ```json
-{ "ok": true, "user": { "id": 4, "name": "Devon Hale", "email": "devon.hale@example.com", "role": "manager", "active": true, "last_seen_at": "2026-10-30T16:15:00-05:00", "pace_start": null } }
+{ "ok": true, "user": { "id": 4, "name": "Devon Hale", "email": "devon.hale@example.com", "role": "manager", "active": true, "last_seen_at": "2026-10-30T16:15:00-05:00", "pace_start": null, "done_before_crm": 0 } }
 ```
 
 #### `PUT /api/bd/admin/settings` (admin)
