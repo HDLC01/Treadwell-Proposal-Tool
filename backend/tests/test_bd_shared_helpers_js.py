@@ -213,6 +213,9 @@ def test_the_caption_says_what_was_done_before_the_crm_when_it_counts():
     one_co = one("paceWords", {"completed": 1, "done_before_crm": 1, "required_to_date": 0, "target_total": 17,
                                "start": "2026-12-20"}, "2026-12-10")
     assert one_co["caption"] == "1 of 17 companies done from Dec 20 · includes 1 done before the CRM · 3 weeks left"
+    half = one("paceWords", {"completed": 3, "done_before_crm": 2.5, "required_to_date": 1, "target_total": 35,
+                            "start": "2026-12-07"}, "2026-12-15")   # never a part company
+    assert "before the CRM" not in half["caption"]
 
 
 def test_a_pace_date_in_words():

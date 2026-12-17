@@ -3,7 +3,7 @@ weeklyProgress (frontend/bd/js/bd-core.js). The two must give the same answers; 
 the same case tables as tests/test_bd_core_js.py, plus random cases through node against bd-core.js itself.
 
     pace(tasks, today, start, before)         the full port (task dicts in, the Pace object out)
-    pace_from_totals(rows, today, start, before)  the same object from a count of Done rows already made
+    pace_from_totals(completed, today, start, before)  the same object from a count of Done rows already made
     done_before_crm(start, today, before)     how many of a person's "Done before the CRM" count today
     pace_goal(start)                          the goal from an (effective) start to Dec 31
     pace_state(completed, required_tenths)    "ahead" | "close" | "behind"

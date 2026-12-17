@@ -438,9 +438,10 @@
     var id = Number(inp.closest(".ad-user").getAttribute("data-id"));
     var u = userById(id);
     if (!u) return;
-    if (inp.validity && inp.validity.badInput) return;           // half typed: leave the saved number alone
-    var to = inp.value === "" ? 0 : Number(inp.value), from = u.done_before_crm || 0, keep = inp.id;
-    if (to === from) return;
+    var from = u.done_before_crm || 0, keep = inp.id;
+    if (inp.validity && inp.validity.badInput) { inp.value = String(from); return; }   // half typed: show the saved number
+    var to = inp.value === "" ? 0 : Number(inp.value);
+    if (to === from) { inp.value = String(from); return; }      // emptied at 0: nothing to save, show 0
     var thisYear = String(S.today || BD.bizToday()).slice(0, 4);
     var words = function (nu) {
       var n = nu.done_before_crm || 0;

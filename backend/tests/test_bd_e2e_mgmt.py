@@ -273,6 +273,17 @@ def test_a_salespersons_done_before_the_crm_is_saved_beside_their_pace_date(page
     expect(toasts(pg)).to_contain_text("Nothing done before the CRM is added to Blair Fenn's pace.")
     assert user(pg, 2)["done_before_crm"] == 0
     expect(pg.locator("#ad-before-2")).to_have_value("0")
+    pg.fill("#ad-before-2", "")                                          # already 0: nothing to save,
+    pg.press("#ad-before-2", "Tab")                                      # but the box shows 0 again
+    expect(pg.locator("#ad-before-2")).to_have_value("0")
+    pg.fill("#ad-before-2", "7")
+    pg.press("#ad-before-2", "Tab")
+    expect(toasts(pg)).to_contain_text("Blair Fenn's pace includes 7 done before the CRM.")
+    pg.fill("#ad-before-2", "")                                          # half typed: not a number,
+    pg.locator("#ad-before-2").press_sequentially("-")                   # so nothing is saved and the
+    pg.press("#ad-before-2", "Tab")                                      # box goes back to what is saved
+    expect(pg.locator("#ad-before-2")).to_have_value("7")
+    assert user(pg, 2)["done_before_crm"] == 7
 
 
 def test_done_before_the_crm_on_a_phone_is_labelled_and_big_enough(page_as, expect):
