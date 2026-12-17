@@ -363,6 +363,41 @@ def test_people_has_a_pace_counts_from_date_for_each_salesperson_only(tmp_path):
     assert " disabled" not in cells[0] and " disabled" not in cells[1], "a salesperson is never an admin's login"
 
 
+def test_people_has_a_done_before_the_crm_number_for_each_salesperson_only(tmp_path):
+    """#1014 (spec #1009 P7): beside Pace counts from, a "Done before the CRM" column: a whole-number box with
+    the person's number (0 when they have none) for a salesperson, "Not used" for anyone else, hover words
+    on the header, values going in as text."""
+    users = [{"id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": True,
+              "last_seen_at": None, "pace_start": "2026-11-23", "done_before_crm": 20, "gmail": None},
+             {"id": 2, "name": "Blair <b>Fenn</b>", "email": "blair.fenn@example.com", "role": "salesperson",
+              "active": True, "last_seen_at": None, "pace_start": None, "done_before_crm": 0, "gmail": None},
+             {"id": 3, "name": "Casey Moret", "email": "casey.moret@example.com", "role": "assistant", "active": True,
+              "last_seen_at": None, "pace_start": None, "done_before_crm": 0, "gmail": None}]
+    out = run(tmp_path, "admin.html", ADMIN_IDS, me("admin"), name="before",
+              responses={"GET /api/bd/admin/users": ok({"items": users, "total": 3})})
+    html = out["els"]["ad-users"]["html"]
+    heads = re.findall(r'<th scope="col"[^>]*><[^>]*data-help="([^"]+)"', html)
+    assert heads.index("col-before") == heads.index("col-pace") + 1, heads            # beside Pace counts from
+    assert re.search(r'<th scope="col" class="ad-th-before"><[^>]*data-help="col-before"[^>]*>Done before the CRM<', html), html[:900]
+    cells = re.findall(r'<td class="ad-c-before">(.*?)</td>', html)
+    assert len(cells) == 3, cells
+    assert 'type="number"' in cells[0] and 'id="ad-before-1"' in cells[0] and 'value="20"' in cells[0]
+    assert 'min="0"' in cells[0] and 'step="1"' in cells[0] and "data-before-crm" in cells[0]
+    assert 'id="ad-before-2"' in cells[1] and 'value="0"' in cells[1]
+    assert "Done before the CRM, for Avery Quill" in cells[0]
+    assert "Blair &lt;b&gt;Fenn&lt;/b&gt;" in cells[1] and "<b>" not in html, "names go in as text"
+    assert "<input" not in cells[2] and "Not used" in cells[2]
+
+
+def test_an_assistant_never_sees_done_before_the_crm(tmp_path):
+    """Only a BD admin sees the People table, so an assistant on BD Admin has no box to change it and the
+    page never asks for the people list."""
+    out = run(tmp_path, "admin.html", ADMIN_IDS, me("assistant"), name="assistant-before")
+    assert "/api/bd/admin/users" not in [f["url"] for f in out["fetches"]]
+    every = " ".join(e.get("html") or "" for e in out["els"].values())
+    assert "data-before-crm" not in every and "ad-before-" not in every
+
+
 # ── Potential BD Contacts ───────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("role", list(PEOPLE))
 def test_review_asks_every_role_once_with_no_query_string_and_shows_the_cards(tmp_path, role):

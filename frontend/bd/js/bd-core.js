@@ -16,7 +16,9 @@
  *   touch      only a live call (answered / meeting_set), a meeting, or a hosted event
  *   pace       companies marked Done (#1013): the owner's done rows with a done date from the person's
  *              start (the stored date in today's year, else January 1, #941) to today, one per company
- *              per week; touches never count. goal = floor(520 x days(start..Dec 31) / days_in_year);
+ *              per week; touches never count. Plus the person's "Done before the CRM" number (#1014)
+ *              while their stored start is a real date in today's year (paceBeforeCrm), else nothing.
+ *              goal = floor(520 x days(start..Dec 31) / days_in_year);
  *              required = 520 x days(start..today) / days_in_year (tenths); state ahead / close / behind
  *   frequency  frequency_per_year, or 4 (bd) / 3 (maintenance) when it is missing, 0 or bad.
  *              A BD contact's frequency is DERIVED, never typed: its active cadence override (until
@@ -262,6 +264,17 @@
     return year + "-01-01";
   }
 
+  /** How many of a person's "Done before the CRM" (`n`, #1014, spec #1009 P7) the pace adds as of
+   *  `todayISO`: all of them while their stored "pace counts from" date is a real date in today's year,
+   *  else 0 (no date, or one from another year: RJ's 20 count for 2026 and stop on Jan 1, 2027). A value
+   *  that is not a whole number of 0 or more adds 0. backend/bd/pace.py done_before_crm agrees. */
+  function paceBeforeCrm(stored, todayISO, n) {
+    var year = +String(todayISO).slice(0, 4);
+    var s = stored == null ? "" : String(stored);
+    if (!(/^\d{4}-\d{2}-\d{2}$/.test(s) && +s.slice(0, 4) === year && isoOfDay(dayNum(s)) === s)) return 0;
+    return typeof n === "number" && isFinite(n) && Math.floor(n) === n && n >= 0 ? n : 0;
+  }
+
   /** The goal from `begin` (an effective start, "YYYY-MM-DD") to Dec 31 of its year: ten companies a
    *  week, 520 x days(start..Dec 31) / days_in_year, rounded DOWN (P8: 55 from Nov 23, 2026, which is
    *  55.6; 520 from January 1). backend/bd/pace.py pace_goal agrees. */
@@ -296,10 +309,12 @@
    *  company per week. A task's row is its company on its batch; a maintenance task's is its company in
    *  its week, on any batch. A row is done by rowStatus, and its done date is the latest Central done_at
    *  of its done tasks. Touches never count. The goal is paceGoal; required_to_date ("Today's pace") is
-   *  520 x days(start..today) / days_in_year in tenths, 0 before the start and never above the goal. */
-  function pace(tasks, todayISO, startISO) {
+   *  520 x days(start..today) / days_in_year in tenths, 0 before the start and never above the goal.
+   *  `beforeCrm` is the person's "Done before the CRM" number, added as paceBeforeCrm says (#1014). */
+  function pace(tasks, todayISO, startISO, beforeCrm) {
     var year = +String(todayISO).slice(0, 4);
     var begin = paceStart(startISO, todayISO);
+    var extra = paceBeforeCrm(startISO, todayISO, beforeCrm);
     var rows = {};
     var order = [];
     (tasks || []).forEach(function (t) {
@@ -323,6 +338,7 @@
       var one = String(row[0].week_start || "").slice(0, 10) + "|" + row[0].company_id;
       if (!counted[one]) { counted[one] = true; completed += 1; }
     });
+    completed += extra;
     var goal = paceGoal(begin);
     var daysSoFar = begin <= todayISO ? dayNum(todayISO) - dayNum(begin) + 1 : 0;     // start..today
     var tenths = Math.min(Math.round(10 * GOAL_PER_YEAR * daysSoFar / daysInYear(year)), 10 * goal);
@@ -338,6 +354,7 @@
       annual_target: GOAL_PER_YEAR,
       required_to_date: required,
       completed: completed,
+      done_before_crm: extra,
       target_total: goal,
       pct: pct,
       delta: delta,
@@ -788,6 +805,7 @@
     isAttempt: isAttempt,
     pace: pace,
     paceStart: paceStart,
+    paceBeforeCrm: paceBeforeCrm,
     paceGoal: paceGoal,
     paceState: paceState,
     paceLabel: paceLabel,

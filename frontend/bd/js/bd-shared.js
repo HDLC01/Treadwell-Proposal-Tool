@@ -608,7 +608,9 @@
    *  over it, rounded down. Returns {pct, target, done, dueToday, dueTodayText, delta, state, word ("Ahead" | "Close" |
    *  "Behind"), short (the word), pill (ok | warn | danger), lead ("2 companies short of Today's pace."),
    *  sentence (lead plus "About 1 extra company a week catches up." when behind, or "Nice work."),
-   *  caption ("11 of 35 companies done since Dec 7 · 2 weeks left")}. */
+   *  caption ("11 of 35 companies done since Dec 7 · 2 weeks left")}. When the answer's done_before_crm
+   *  (#1014) is above 0, `completed` already holds it and the caption says so: "31 of 55 companies done
+   *  since Nov 23 · includes 20 done before the CRM · 2 weeks left". */
   function paceWords(pace, today) {
     var p = pace || {};
     var done = Number(p.completed) || 0;
@@ -638,6 +640,8 @@
       }
     }
     var word = state === "ahead" ? "Ahead" : (state === "close" ? "Close" : "Behind");
+    var before = typeof p.done_before_crm === "number" && p.done_before_crm > 0 && Math.floor(p.done_before_crm) === p.done_before_crm
+      ? p.done_before_crm : 0;
     var start = /^\d{4}-\d{2}-\d{2}$/.test(String(p.start || "")) ? String(p.start) : "";
     var when = !start || start.slice(5) === "01-01" ? "this year"
       : (today && start > String(today).slice(0, 10) ? "from " : "since ") + fmtBizDate(start, "monthday");
@@ -648,7 +652,7 @@
       word: word, short: word, pill: state === "ahead" ? "ok" : (state === "close" ? "warn" : "danger"),
       lead: lead, sentence: more ? lead + " " + more : lead,
       caption: done + " of " + target + " " + (target === 1 ? "company" : "companies") + " done " + when +
-        " · " + plural(weeks, "week") + " left",
+        (before ? " · includes " + before + " done before the CRM" : "") + " · " + plural(weeks, "week") + " left",
     };
   }
 

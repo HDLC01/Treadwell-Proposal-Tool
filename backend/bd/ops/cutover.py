@@ -39,6 +39,8 @@ And tasks.carried_from_task_id (024, #1012): a rollback loses which copy a carri
 from. Its status `carried` has no place in the old app (its check is open, done, snoozed), so the reverse
 copy is refused by the old database once any row has carried over (docs/bd/cutover-runbook.md keeps the
 rollback open through day 7 only, which ended on 2026-12-01).
+And users.done_before_crm (025, #1014): a rollback loses each person's "Done before the CRM" number
+(0 on every person copied forward), which only means the pace counts their Done rows alone.
 Generated columns (contacts.email_lower and phone_e164, interactions.counts_as_touch) are never
 written: the database fills them. The old migrations table (public.schema_migrations) is never copied,
 and bd.schema_migrations is never written.
@@ -203,7 +205,7 @@ MAP: tuple = (
     Table("users", "users", (
         ("id", BIGINT), ("email", TEXT), ("name", TEXT), ("role", TEXT), ("active", BOOL), ("auth_sub", TEXT),
         ("last_seen_at", TS), ("created_at", TS)),
-        tool_only=(("pace_start", DATE),)),
+        tool_only=(("pace_start", DATE), ("done_before_crm", INT))),
     Table("companies", "companies", (
         ("id", BIGINT), ("name", TEXT), ("normalized_name", TEXT), ("city", TEXT), ("industry", TEXT),
         ("created_at", TS)),

@@ -79,6 +79,8 @@ RJ_ROWS = (done_rows(1, ["2026-12-%02d" % d for d in (1, 2, 3, 4, 4)], "2026-11-
            + [ptask(31, "2026-12-07", status="snoozed"), ptask(32, "2026-12-07", status="carried")]
            + [ptask(21, "2026-12-14", "2026-12-14")] + [ptask(c, "2026-12-14") for c in range(22, 31)])
 DEC7, DEC14 = "2026-12-07", "2026-12-14"
+# RJ's rows with nothing Done before Dec 7 (the release step's check on prod): 10 + 1.
+RJ_CRM_ROWS = [t for t in RJ_ROWS if t["week_start"] != "2026-11-30"]
 PACE_CASES = [
     ("rj_on_dec_15_counts_11_from_dec_7", [RJ_ROWS, "2026-12-15", DEC7],
      {"start": DEC7, "annual_target": 520, "target_total": 35, "required_to_date": 12.8, "completed": 11,
@@ -164,6 +166,30 @@ PACE_CASES = [
      {"completed": 13, "pct": 37, "delta": 0, "state": "ahead"}),
     ("bad_start_text_is_january_first", [[], "2026-07-02", "not a date"],
      {"start": "2026-01-01", "target_total": 520, "required_to_date": 260.7}),
+    # Done before the CRM (#1014, spec #1009 P7): a BD admin's per-person number, added to the Done rows
+    # while the start is the person's own stored date in today's year. 0 adds nothing.
+    ("done_before_crm_0_adds_nothing", [RJ_ROWS, "2026-12-15", DEC7, 0],
+     {"completed": 11, "done_before_crm": 0, "target_total": 35, "state": "behind"}),
+    # The release step, read Dec 15: RJ from Nov 23 with 20 done before the CRM and no Done rows before
+    # Dec 7 shows 20 + 11 = 31 against 55. 32.8 due: 31 is 5% under, Close, 2 behind.
+    ("rj_release_20_from_nov_23_read_dec_15", [RJ_CRM_ROWS, "2026-12-15", "2026-11-23", 20],
+     {"start": "2026-11-23", "completed": 31, "done_before_crm": 20, "target_total": 55, "required_to_date": 32.8,
+      "pct": 56, "delta": -2, "state": "close", "label": "2026 BD Pace: 56% " + DASH + " 2 companies behind pace"}),
+    # A start date from last year: the pace starts the full year again and the number stops counting.
+    ("done_before_crm_stops_when_the_year_moves_on", [[ptask(1, "2026-12-28", "2027-01-02")], "2027-01-04",
+                                                      "2026-11-23", 20],
+     {"start": "2027-01-01", "completed": 1, "done_before_crm": 0, "target_total": 520}),
+    ("done_before_crm_needs_a_start_date", [[], "2026-12-15", None, 20],
+     {"start": "2026-01-01", "completed": 0, "done_before_crm": 0}),
+    ("done_before_crm_waits_for_a_later_years_start", [[], "2026-12-15", "2027-01-04", 20],
+     {"start": "2026-01-01", "completed": 0, "done_before_crm": 0}),
+    # A start later than today in this year is that year's: the number counts from the day it is set.
+    ("done_before_crm_counts_for_a_start_later_this_year", [[], "2026-12-10", "2026-12-20", 20],
+     {"start": "2026-12-20", "completed": 20, "done_before_crm": 20, "required_to_date": 0.0, "state": "ahead"}),
+    ("done_before_crm_that_is_not_a_whole_number_adds_nothing", [[], "2026-12-15", DEC7, -5],
+     {"completed": 0, "done_before_crm": 0}),
+    ("done_before_crm_as_text_adds_nothing", [[], "2026-12-15", DEC7, "20"],
+     {"completed": 0, "done_before_crm": 0}),
 ]
 # company_facts.row_status (BDCore.rowStatus): a BD row is done once any task is done; a "Due now" row
 # is open while any task is open.
@@ -749,15 +775,15 @@ def test_file_creates_only_window_bdcore(harness):
 @pytest.mark.parametrize("name", ["pace", "weeklyProgress", "freqOf", "touchesNeeded", "cadenceStatus", "fallbackNextAction",
                                   "scoreContact", "pickWeekly", "pickNext", "deriveContact", "nextDueDate",
                                   "taskKind", "rankContacts", "maintenanceDueReason", "tieHash", "tieKey",
-                                  "bdSplit", "rowStatus", "paceGoal", "paceState"])
+                                  "bdSplit", "rowStatus", "paceGoal", "paceState", "paceBeforeCrm"])
 def test_public_rules_are_exported(harness, name):
     assert name in harness["exports"]
     assert name in harness["lifted"]
 
 
 # ── pace ────────────────────────────────────────────────────────────────────────────────────
-PACE_KEYS = {"year", "as_of", "start", "annual_target", "required_to_date", "completed", "target_total", "pct",
-             "delta", "state", "label"}
+PACE_KEYS = {"year", "as_of", "start", "annual_target", "required_to_date", "completed", "done_before_crm",
+             "target_total", "pct", "delta", "state", "label"}
 
 
 @pytest.mark.parametrize("cid, args, expected", PACE_CASES, ids=[c[0] for c in PACE_CASES])

@@ -120,9 +120,21 @@ def test_the_object_follows_the_date_and_the_start(completed, day, as_text, data
     assert got["year"] == day.year and got["as_of"] == day.isoformat()
     assert got["start"] == begin.isoformat() and got["completed"] == completed
     assert set(got) == {"year", "as_of", "start", "annual_target", "required_to_date", "completed",
-                        "target_total", "pct", "delta", "state", "label"}
-    assert got["annual_target"] == 520
+                        "done_before_crm", "target_total", "pct", "delta", "state", "label"}
+    assert got["annual_target"] == 520 and got["done_before_crm"] == 0
     assert got["target_total"] == pace.pace_goal(begin)
+
+
+@given(completed_counts, any_date, st.integers(0, 600), st.data())
+def test_done_before_crm_adds_its_number_only_in_the_year_of_the_stored_start(completed, day, before, data):
+    """#1014: the number joins the count, and so moves pct, delta and state like Done rows would, but only
+    while the stored start is a real date in today's year. Otherwise the object is the one without it."""
+    start = data.draw(start_texts(day))
+    got = pace.pace_from_totals(completed, day, start, before)
+    own_year = pace.effective_start(start, day).isoformat() == start
+    extra = before if own_year else 0
+    assert got["done_before_crm"] == extra == pace.done_before_crm(start, day, before)
+    assert got == dict(pace.pace_from_totals(completed + extra, day, start), done_before_crm=extra)
 
 
 @given(completed_counts, any_date, st.data())
