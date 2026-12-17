@@ -688,6 +688,13 @@
 /* At phone width an Unconfirmed phone is a line of its own under the name (#1067): its 44px sign and the
    whole number would not fit beside Call (This Week by the screen, Contacts by the list's width). */
 .bd-app .wk-p-uphone, .bd-app .ct-p-uphone { display: none; }
+.bd-app .wk-p-subphone { white-space: nowrap; }
+/* A row with no buttons (a manager's view, next week's preview) on a phone: an Unconfirmed phone in its
+   .wk-row-meta goes under the company, which keeps the row's width (#1067). */
+@container wk-main (max-width: 519.98px) {
+  .bd-app .wk-co.has-uphone > .wk-co-head { grid-template-columns: minmax(0, 1fr); grid-template-areas: "who" "acts" "pill" "reason"; }
+  .bd-app .wk-co.has-uphone .wk-row-meta { align-items: flex-start; }
+}
 .bd-app .unc-val[data-unc-field="phone"] .unc-text { white-space: nowrap; }
 @media (max-width: 767px) {
   .bd-app .wk-person.has-uphone { grid-template-areas: "star av who acts" "star av uph uph" "star av facts facts"; }

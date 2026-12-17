@@ -74,10 +74,11 @@ def page_as(env):
         p = Page(TouchBrowser(b) if touch else b, base, viewport, email=email)
         opened.append(p)
         return p.open_signed_in(path)
+    _open.expected = []       # (status, path) answers a test means to get
     yield _open, url
     for p in opened:
         assert p.errors == [], p.errors
-        assert p.bd_errors() == [], p.bd_errors()
+        assert [e for e in p.bd_errors() if e not in _open.expected] == [], p.bd_errors()
         p.close()
 
 
@@ -97,6 +98,21 @@ def mark(url, cid, *kinds, source=None, found=False):
 def intents(url):
     return [tuple(r.values()) if isinstance(r, dict) else tuple(r)
             for r in run_sql(url, "select user_id, contact_id, phone from bd.call_intents order by id")]
+
+
+def detail_id(url, cid):
+    [r] = run_sql(url, "select id from found_details where contact_id = %s", (cid,))
+    return r["id"] if isinstance(r, dict) else r[0]
+
+
+def focused_inside(pg, selector):
+    """The focus is on `selector` or inside it (never left on the page's body)."""
+    return pg.evaluate("s => { const a = document.activeElement; return !!(a && a.closest && a.closest(s)); }", selector)
+
+
+def lines_of(el):
+    """How many lines `el`'s text takes, about: its height over its font size (a line is 1.2 to 1.5 of it)."""
+    return el.evaluate("e => e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).fontSize)")
 
 
 def wait_for(fn, want, seconds=8.0):
@@ -204,6 +220,10 @@ def test_a_contacts_row_marks_an_unconfirmed_phone_and_email(page_as, expect, vi
         assert_marked(expect, email, DANA_EMAIL, "Dana Whitlow", "email")
         expect(row.locator("a.ct-p-mail")).to_have_count(0)                         # text, not a Gmail link
         expect(row.locator(".ct-p-sub-phone")).to_be_hidden()
+        # The phone-width line is not drawn as well: one phone and one email on show, one sign each.
+        expect(row.locator(".ct-p-uphone")).to_be_hidden()
+        expect(row.locator(".unc-val:visible")).to_have_count(2)
+        expect(row.locator("button.unc-sign:visible")).to_have_count(2)
     else:
         # The phone line under the name: its own line, the sign and the whole number on it.
         line = row.locator(".ct-p-uphone .unc-val")
@@ -418,6 +438,21 @@ def test_next_ups_call_carries_the_warning_icon_and_still_calls(page_as, expect,
     assert wait_for(lambda: intents(url), [(1, NORA, "+17855550111")]) == [(1, NORA, "+17855550111")]
 
 
+def test_the_dot_before_an_unconfirmed_phone_stays_with_it(page_as, expect):
+    """"Plant Manager · [sign 785-555-0111]": when the line wraps, the dot goes down with the phone, never
+    left alone at the end of the title's line."""
+    _open, url = page_as
+    for cid in AVERYS:
+        mark(url, cid, "phone")
+    pg = week(page_as, AVERY)
+    subs = pg.locator(".wk-p-subphone:visible")
+    expect(subs.first).to_be_visible()
+    for i in range(subs.count()):
+        s = subs.nth(i)
+        if s.locator(".unc-val").count():
+            assert s.evaluate("el => el.getClientRects().length") == 1, s.inner_text()
+
+
 def test_calling_an_unconfirmed_phone_from_a_persons_line_still_records_the_call(page_as, expect):
     _open, url = page_as
     mark(url, DANA, "phone")
@@ -446,6 +481,11 @@ def test_the_read_only_row_and_next_ups_phone_line_mark_an_unconfirmed_phone(pag
     sign = value.locator("button.unc-sign")
     expect(sign).to_have_accessible_name("Dana Whitlow's phone: found by search, not confirmed. Open to see where it came from.")
     big_enough(sign, viewport)
+    inside(row, value)
+    if viewport is PHONE_375:
+        # The phone and its 44px sign take a line of their own under the company, which keeps its width.
+        below(row.locator(".wk-who"), value)
+        assert lines_of(row.locator(".wk-co-name")) < 2.2, lines_of(row.locator(".wk-co-name"))
     expect(row.locator(".wk-co-toggle")).to_have_attribute("aria-expanded", "false")
     sign.click()
     expect(row.locator(".wk-co-toggle")).to_have_attribute("aria-expanded", "false")   # the sign, not the row
@@ -495,8 +535,60 @@ def test_next_weeks_preview_rows_mark_an_unconfirmed_phone(page_as, expect, view
         expect(value).to_be_visible()
         assert colours(value) == [CAUTION_TEXT, CAUTION_GROUND]
         big_enough(value.locator("button.unc-sign"), viewport)
+        inside(rows.nth(i), value)
+        if viewport is PHONE_375:
+            below(rows.nth(i).locator(".wk-who"), value)
+            name = rows.nth(i).locator(".wk-co-name")
+            assert lines_of(name) < 3.4, (name.inner_text(), lines_of(name))          # never 3 or 4 lines
     rows.first.locator("button.unc-sign").click()
     assert button_names(box(pg)) == ["Close", "Confirmed", "Wrong, remove"]
+
+
+@pytest.mark.parametrize("viewport", WIDTHS, ids=WIDTH_IDS)
+def test_confirmed_on_a_preview_row_turns_it_normal_in_place_and_keeps_the_focus_there(page_as, expect, viewport):
+    """Next week's 10 is a list of its own (no person line, no Next up while it shows): Confirmed turns the
+    row's phone normal where it is, and the focus stays on that row, not the top of the page."""
+    _open, url = page_as
+    for cid in AVERYS:
+        mark(url, cid, "phone")
+    pg = week(page_as, EMERY, viewport, "/bd/?owner=1")
+    assert post_status(pg, "/api/bd/admin/weekly/run", {"owner": 1}) == {"ok": True}
+    reload_week(pg)
+    pg.locator('[data-act="next-week"]').click()
+    first = pg.locator("#wk-preview [data-preview-task]").first
+    expect(first).to_be_visible()
+    tid = first.get_attribute("data-preview-task")
+    row = pg.locator('#wk-preview [data-preview-task="%s"]' % tid)
+    n = pg.locator("#wk-preview .unc-val").count()
+    mark_in_place(pg)
+    row.locator("button.unc-sign").click()
+    box(pg).get_by_role("button", name="Confirmed").click()
+    expect(box(pg)).to_have_count(0)
+    expect(row.locator(".unc-val")).to_have_count(0)
+    expect(row.locator(".wk-row-meta .wk-phone")).to_be_visible()
+    expect(pg.locator("#wk-preview .unc-val")).to_have_count(n - 1)
+    expect(pg.locator(".toast").last).to_contain_text("Phone confirmed.")
+    assert same_page(pg)
+    assert wait_for(lambda: focused_inside(pg, '#wk-preview [data-preview-task="%s"]' % tid), True), \
+        pg.evaluate("() => document.activeElement && document.activeElement.outerHTML.slice(0, 120)")
+
+
+def test_an_archived_task_contact_gets_no_confirm_buttons_after_the_refusal(page_as, expect):
+    """Archived mid-week, a task's person still shows on the row. Confirmed is refused (the contact is
+    archived), the page reads the person again, and the box then offers no Confirmed: no loop."""
+    open_, url = page_as
+    mark(url, DANA, "phone", source=DANA_PAGE, found=True)
+    pg = week(page_as, AVERY)
+    open_row(pg, DANA_TASK)
+    run_sql(url, "update contacts set archived_at = bd_now() where id = %s", (DANA,))
+    open_.expected.append((409, "/api/bd/contacts/%d/found-details/%d/confirm-value" % (DANA, detail_id(url, DANA))))
+    person_line(pg, DANA_TASK, DANA).locator("button.unc-sign:visible").click()
+    box(pg).get_by_role("button", name="Confirmed").click()
+    expect(pg.locator(".toast").last).to_contain_text("archived")
+    sign = person_line(pg, DANA_TASK, DANA).locator("button.unc-sign:visible")
+    expect(sign).to_have_accessible_name(re.compile("Open to see where it came from"))
+    sign.click()
+    assert button_names(box(pg)) == ["Close"]
 
 
 @pytest.mark.parametrize("viewport", WIDTHS, ids=WIDTH_IDS)
@@ -514,6 +606,7 @@ def test_confirmed_on_this_week_turns_the_line_normal_in_place(page_as, expect, 
     expect(line.locator(".wk-p-sub .wk-phone")).to_have_text(DANA_PHONE)
     expect(line.locator('[data-act="call"]')).to_have_accessible_name("Call Dana Whitlow, " + DANA_PHONE)
     expect(pg.locator("#wk-t-%d" % DANA_TASK)).to_have_attribute("aria-expanded", "true")    # still open
+    expect(line.locator(".wk-p-name")).to_be_focused()                                      # back on her line
     expect(pg.locator(".toast").last).to_contain_text("Phone confirmed.")
     assert same_page(pg)
 
