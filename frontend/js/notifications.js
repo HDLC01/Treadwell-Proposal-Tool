@@ -283,16 +283,15 @@
     if (!ROSTER_EDIT) return;
     wrap.querySelectorAll(".br-row").forEach((row) => {
       const role = row.dataset.role;
-      const cur = () => ((BELL_ROLES.find((r) => r.role === role) || {}).emails || []);
       row.querySelectorAll(".br-x").forEach((x) => x.addEventListener("click", () => {
         const gone = x.closest(".chip").dataset.email;
-        saveBellRole(role, cur().filter((e) => e !== gone));
+        saveBellRole(role, { remove: [gone] });
       }));
       const input = row.querySelector(".br-input");
       const add = () => {
         const e = (input.value || "").trim().toLowerCase();
         if (!e) return;
-        saveBellRole(role, cur().concat([e]));
+        saveBellRole(role, { add: [e] });
       };
       row.querySelector(".br-add").addEventListener("click", add);
       input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); add(); } });
@@ -312,11 +311,13 @@
     paintBellRoles();
   }
 
-  async function saveBellRole(role, emails) {
+  // `change` is { add: [email] } or { remove: [email] }: only this tab's change is sent, never its
+  // copy of the whole list, so two people saving at once keep both changes.
+  async function saveBellRole(role, change) {
     try {
       const r = await api("/api/bell/roles", { method: "PUT",
         headers: Object.assign({ "Content-Type": "application/json" }, TW.authHeaders()),
-        body: JSON.stringify({ role: role, emails: emails }) });
+        body: JSON.stringify(Object.assign({ role: role }, change)) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) { brAlert("err", (j && (j.error || j.detail)) || "Couldn't save the role list."); return; }
       BELL_ROLES = BELL_ROLES.map((x) => x.role === role ? Object.assign({}, x, { emails: j.emails || [] }) : x);

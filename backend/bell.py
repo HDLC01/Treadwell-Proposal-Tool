@@ -17,7 +17,7 @@ WHAT THIS MODULE DOES:
     with nobody on it: an item is recorded once, so a miss would be for good. A Project the drafts
     list leaves out (past its 300, or in the Trash) is read on its own.
   * What staff do in this tool is recorded THE MOMENT IT HAPPENS, with the real time and who did it:
-    drafts.log_event calls on_tool_event. That replaces reading the last 100 audit events back
+    every drafts event reaches on_tool_event (drafts.add_event_listener). That replaces reading the last 100 audit events back
     on every poll. Nobody gets a row for their own action.
   * Mine is the person's own cards. All team is the newest news on every page the person may open
     (the tool's page-access list, the BD role, the system-alerts list), and it never changes the
@@ -56,20 +56,25 @@ TOOL_SOURCE = "tool"            # what staff do in this tool, recorded as it hap
 NOT_SET_UP = "The bell isn't set up on this server yet. Nothing is lost: it starts once it is."
 MINE, TEAM = "mine", "team"
 
-# What the main app lends this module (set_hooks): the portal call, and the board's cached copy of
-# the portal's rows (None until someone has opened the board). Both optional: without them routing
-# reads the Project's own data and the roster is empty. `portal_ready` (tests) says whether there
-# is a portal to ask; by default, whether its address and token are set.
+# What the main app lends this module (set_hooks): the portal call; the board's cached copy of the
+# portal's rows (None until someone has opened the board, never [] for "not known"); and the app's
+# one pipeline read (`pipeline`: the sent Proposals' rows, raising when the portal did not answer),
+# which the bell's minute read goes through instead of a second fetch of its own. All optional:
+# without them routing reads the Project's own data and the roster is empty. `portal_ready`
+# (tests) says whether there is a portal to ask; by default, whether its address and token are set.
 _HOOKS: Dict[str, Optional[Callable[..., Any]]] = {"portal": None, "portal_rows": None,
-                                                   "portal_ready": None}
+                                                   "pipeline": None, "portal_ready": None}
 
 
 def set_hooks(portal: Optional[Callable[..., Any]] = None,
-              portal_rows: Optional[Callable[[], Optional[List[Dict[str, Any]]]]] = None) -> None:
+              portal_rows: Optional[Callable[[], Optional[List[Dict[str, Any]]]]] = None,
+              pipeline: Optional[Callable[[], List[Dict[str, Any]]]] = None) -> None:
     if portal is not None:
         _HOOKS["portal"] = portal
     if portal_rows is not None:
         _HOOKS["portal_rows"] = portal_rows
+    if pipeline is not None:
+        _HOOKS["pipeline"] = pipeline
 
 
 # ── which rule an item of today's builder is ───────────────────────────────
@@ -248,10 +253,15 @@ def _read_roster() -> Dict[str, Any]:
 def _read_sent_rows() -> Dict[str, Mapping[str, Any]]:
     """The portal's row of every sent Proposal, by Proposal id: where a sent Project's estimator is
     read (an assignment made from the board lands on the row only)."""
-    portal = _HOOKS.get("portal")
-    if portal is None or not _portal_configured():
+    if not _portal_configured():
         return {}
-    rows = (portal("/api/admin/pipeline", "GET") or {}).get("proposals")
+    pipeline, portal = _HOOKS.get("pipeline"), _HOOKS.get("portal")
+    if pipeline is not None:
+        rows = pipeline()
+    elif portal is not None:
+        rows = (portal("/api/admin/pipeline", "GET") or {}).get("proposals")
+    else:
+        return {}
     if not isinstance(rows, list):
         raise ValueError("the pipeline came back without its proposals")
     return {str(r.get("proposal_id")): r for r in rows
@@ -471,7 +481,9 @@ def person_name(email: Any) -> str:
     """"will.smith@wetreadwell.com" -> "Will Smith": the name a card gives a teammate."""
     local = str(email or "").split("@")[0]
     words = [w for w in re.split(r"[._-]+", local) if w]
-    return " ".join(w[:1].upper() + w[1:] for w in words) or "A teammate"
+    # Two letters are initials ("rj@" is RJ, not "Rj").
+    return " ".join(w.upper() if len(w) <= 2 else w[:1].upper() + w[1:]
+                    for w in words) or "A teammate"
 
 
 def _one_summary(pid: str) -> Optional[Dict[str, Any]]:
@@ -551,15 +563,19 @@ def on_tool_event(project_id: Optional[str], actor_email: Optional[str], action:
 
 def _tool_event(pid: str, rule: str, summary: Optional[Mapping[str, Any]],
                 groups: Mapping[str, List[Mapping[str, Any]]], *, actor: str, at: str,
-                source_key: str, body: str, link: str, new_estimator: str = "") -> Dict[str, Any]:
+                source_key: str, body: str, link: str, new_estimator: str = "",
+                team_body: str = "") -> Dict[str, Any]:
     """One staff action as a routed event. Recorded once, the moment it happens, with what the bell
     knows then: the portal is never asked from here (the action's own request must not wait on
     it)."""
     rost = (roster(refresh=False) or _EMPTY_ROSTER) if routing.RULES[rule].step else _EMPTY_ROSTER
-    return _project_event(pid, rule, summary, _key_of(pid, summary, groups), roles=_roles(),
-                          rost=rost, rows=_portal_rows(refresh=False) or _NO_ROWS,
-                          staff=_staff_or_none(), actor=actor, at=at, source_key=source_key,
-                          body=body, link=link, new_estimator=new_estimator)
+    ev = _project_event(pid, rule, summary, _key_of(pid, summary, groups), roles=_roles(),
+                        rost=rost, rows=_portal_rows(refresh=False) or _NO_ROWS,
+                        staff=_staff_or_none(), actor=actor, at=at, source_key=source_key,
+                        body=body, link=link, new_estimator=new_estimator)
+    if team_body:
+        ev["data"]["team_body"] = team_body
+    return ev
 
 
 def _project_event(pid: str, rule: str, summary: Optional[Mapping[str, Any]], key: str, *,
@@ -599,8 +615,12 @@ def _record_action(pid: str, rule: str, actor: str, detail: Mapping[str, Any], a
     words = routing.RULES[rule].words
     who = person_name(actor) if actor else ""
     new_estimator = str(detail.get("to") or "") if rule == "assigned" else ""
+    team_body = ""
     if rule == "assigned":
         body = words + (" by " + who if who else "")
+        # "Assigned to you" is the new estimator's line; anyone else's All team says who.
+        if new_estimator:
+            team_body = "Assigned to " + person_name(new_estimator) + (" by " + who if who else "")
     else:
         extra = ""
         if rule == "to_dropbox" and detail.get("label"):
@@ -617,7 +637,7 @@ def _record_action(pid: str, rule: str, actor: str, detail: Mapping[str, Any], a
         link = _board_link(pid, summary)
     ev = _tool_event(pid, rule, summary, groups, actor=actor, at=at,
                      source_key="tool:%s:%s:%s" % (rule, pid, at), body=body, link=link,
-                     new_estimator=new_estimator)
+                     new_estimator=new_estimator, team_body=team_body)
     store.record([ev])
 
 
@@ -736,7 +756,9 @@ def team_filter(person: str, denied_pages: Iterable[str], *, bd_role: bool,
             return bd_role
         if kind == "system":
             return person in alerts
-        page = str((ev.get("data") or {}).get("page") or "/portal.html").lower()
+        data = ev.get("data") or {}
+        # Events recorded before #970 carry no page: judged by what they are about.
+        page = str(data.get("page") or _page(kind, str(data.get("rule") or ""), None)).lower()
         return page not in denied
     return may_see
 
@@ -773,7 +795,23 @@ def role_lists() -> Dict[str, Any]:
                       for r in routing.ROLES]}
 
 
+class RoleListFull(ValueError):
+    """A change would put more than ROLE_LIST_MAX people on one role list."""
+
+
+ROLE_LIST_MAX = 50
+
+
 def set_role_list(role: str, emails: Iterable[str]) -> List[str]:
     if role not in routing.ROLES:
         raise ValueError("unknown role")
     return store.set_role(role, emails)
+
+
+def change_role_list(role: str, *, add: Iterable[str] = (),
+                     remove: Iterable[str] = ()) -> List[str]:
+    """One tab's change to a role list (people put on, people taken off), applied to the list as
+    stored, so two people saving at once keep both changes. Answers the list as saved."""
+    if role not in routing.ROLES:
+        raise ValueError("unknown role")
+    return store.change_role(role, add=add, remove=remove, most=ROLE_LIST_MAX, full=RoleListFull)

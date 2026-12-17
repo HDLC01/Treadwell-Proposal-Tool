@@ -45,6 +45,15 @@ def test_somebody_who_may_only_look_gets_no_controls(ran):
         assert (row["inputs"], row["adds"], row["removes"]) == (0, 0, 0), row["role"]
 
 
+def test_a_save_sends_only_its_own_change(ran):
+    """Two admins in two tabs: a tab that sent its whole copy of the list dropped the other tab's
+    new person. Each save is one person added or taken off."""
+    assert [(s["method"], s["url"], s["body"]) for s in ran["sent"]] == [
+        ("PUT", "/api/bell/roles", {"role": "billing", "add": ["rj@example.test"]}),
+        ("PUT", "/api/bell/roles", {"role": "billing", "remove": ["kylene@example.test"]}),
+    ]
+
+
 def test_an_address_holding_markup_is_shown_as_text(ran):
     head = next(r for r in ran["editor"] if r["role"] == "estimating_head")
     assert head["rawImg"] is False

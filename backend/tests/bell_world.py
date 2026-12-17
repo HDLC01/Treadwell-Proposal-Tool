@@ -201,6 +201,7 @@ def world(monkeypatch):
     monkeypatch.setattr(nav_access, "get", lambda: {"version": 1, "deny": {}})
     monkeypatch.setitem(bell._HOOKS, "portal", _fake_portal(w))
     monkeypatch.setitem(bell._HOOKS, "portal_rows", lambda: list(w.portal_rows))
+    monkeypatch.setitem(bell._HOOKS, "pipeline", None)     # read through the fake portal above
     monkeypatch.setitem(bell._HOOKS, "portal_ready", lambda: True)
     monkeypatch.setattr(bell, "_spawn", lambda read: read())
     monkeypatch.setattr(bell, "_TTL_S", 0)

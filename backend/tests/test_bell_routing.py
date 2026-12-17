@@ -155,6 +155,40 @@ def test_a_member_given_notification_sending_may_change_a_role_list(world, monke
 
 
 
+def test_two_people_changing_one_role_list_at_once_keep_both_changes(world):
+    """Two admins in two tabs: each tab sends its own change, never its copy of the whole list,
+    so the second save does not drop the first one's person."""
+    world.act("admin", "PUT", "/api/bell/roles", {"role": "billing", "add": [KYLENE]})
+    world.act("will", "PUT", "/api/bell/roles", {"role": "billing", "add": [RJ, KYLENE]})
+    assert world.act("admin", "GET", "/api/bell/roles")["roles"][0]["emails"] == [KYLENE, RJ]
+
+    out = world.act("will", "PUT", "/api/bell/roles", {"role": "billing", "remove": [RJ]})
+    assert out["emails"] == [KYLENE]
+
+
+def test_a_role_list_change_takes_only_email_addresses_too(world):
+    r = client.put("/api/bell/roles", json={"role": "billing", "add": ["not an email"]},
+                   headers={"Authorization": "Bearer admin"})
+    assert r.status_code == 400
+
+
+def test_a_role_list_save_that_fails_halfway_never_empties_the_list(world, monkeypatch):
+    """Delete-then-insert left Billing empty when the insert failed, and approvals reached no
+    Billing person. Now the new people go in first and only the ones taken off come out."""
+    import notification_store
+    world.roles(billing=[KYLENE, RJ])
+
+    def broken(*a, **k):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(notification_store, "_insert", broken)
+    r = client.put("/api/bell/roles", json={"role": "billing", "emails": [KYLENE, WILL]},
+                   headers={"Authorization": "Bearer admin"})
+
+    assert r.json()["ok"] is False
+    assert notification_store.roles()["billing"] == [KYLENE, RJ]
+
+
 def test_a_role_list_takes_only_email_addresses(world):
     r = client.put("/api/bell/roles", json={"role": "billing", "emails": ["not an address"]},
                    headers={"Authorization": "Bearer admin"})
@@ -338,6 +372,7 @@ def test_bringing_back_and_the_test_flag_are_info_for_the_estimator(world):
                       "Sysco": "Filed as a Test Project · by Will"}
     assert world.badge("kyle") == 0
 
+
 def test_taking_the_test_flag_off_is_info_for_the_estimator_too(world):
     world.project("p1", "Jayhawk", is_test=True)
     launch(world)
@@ -351,7 +386,6 @@ def test_taking_the_test_flag_off_is_info_for_the_estimator_too(world):
     assert world.badge("kyle") == 0 and mine(world, "will") == []
 
 
-
 def test_filing_to_dropbox_is_recorded_once_with_who_did_it(world):
     world.project("p1", "Jayhawk")
     launch(world)
@@ -361,7 +395,7 @@ def test_filing_to_dropbox_is_recorded_once_with_who_did_it(world):
         world.bell("kyle")
 
     card = world.card("kyle", "Jayhawk")
-    assert card["body"] == "Filed to Dropbox · Commercial · by Rj" and card["more"] == 0
+    assert card["body"] == "Filed to Dropbox · Commercial · by RJ" and card["more"] == 0
 
 
 def test_the_events_log_is_no_longer_read_back_into_the_bell(world):
@@ -379,6 +413,38 @@ def test_the_events_log_is_no_longer_read_back_into_the_bell(world):
     assert mine(world, "kyle") == [] and team(world, "kyle") == []
 
 
+def test_a_poll_never_reads_the_events_log(world, monkeypatch):
+    """The old feed read the last 100 events-log rows twice a poll; the bell takes staff actions
+    as they happen, so it never asks for them."""
+    import drafts
+    world.project("p1", "Jayhawk")
+    launch(world)
+    asked = []
+    monkeypatch.setattr(drafts, "list_events", lambda *a, **k: asked.append(1) or [])
+
+    world.bell("kyle")
+    world.team("kyle")
+
+    assert asked == []
+
+
+def test_all_team_tells_an_assignment_as_it_happened(world):
+    """"Assigned to you" is RJ's line. On anybody else's All team it says who it went to, even
+    on a card that is also Kyle's own."""
+    world.project("p1", "Jayhawk")
+    launch(world)
+    world.customer_message("p1", "Jayhawk")               # Kyle's own card on Jayhawk
+    world.bell("kyle")
+    world.now += timedelta(minutes=1)
+
+    world.act("will", "POST", "/api/draft/p1/assign", {"estimator_email": RJ})
+
+    assert world.card("rj", "Jayhawk")["body"] == "Assigned to you by Will"
+    assert world.card("rj", "Jayhawk", view="team")["body"] == "Assigned to you by Will"
+    assert world.card("kyle", "Jayhawk", view="team")["body"] == "Assigned to RJ by Will"
+    assert world.card("will", "Jayhawk", view="team")["body"] == "Assigned to RJ by Will"
+
+
 def _new_project(world, pid="new1", **data):
     """Kyle starts a Project on the intake: its first autosave makes the row."""
     world.act("kyle", "PUT", "/api/draft/" + pid,
@@ -386,7 +452,7 @@ def _new_project(world, pid="new1", **data):
 
 
 def _no_bid_date_lines(world):
-    return [e for e in world.store["notification_events"] if e["type"] == "no_bid_date"]
+    return [e for e in world.store.get("notification_events", []) if e["type"] == "no_bid_date"]
 
 
 def test_no_bid_date_set_waits_while_the_intake_is_still_being_filled_in(world):
@@ -453,6 +519,19 @@ def test_a_new_scope_does_not_raise_no_bid_date_set_a_second_time(world):
     world.bell("kyle")
 
     assert len(_no_bid_date_lines(world)) == 1
+
+
+def test_a_sent_project_with_no_bid_date_raises_no_such_line(world):
+    """The bid date rules leave sent Projects out: the bid is in, the date has done its job."""
+    launch(world)
+    world.now += timedelta(minutes=1)
+    world.project("p1", "Jayhawk", deadline=None)
+    world.sent("p1", "Jayhawk", estimator_email=KYLE)
+    world.now += timedelta(hours=1)
+
+    world.bell("kyle")
+
+    assert _no_bid_date_lines(world) == []
 
 
 def test_a_project_created_with_a_bid_date_raises_no_such_line(world):
@@ -543,9 +622,8 @@ def test_a_question_on_an_old_sent_proposal_reaches_its_estimator_before_anyone_
         world, monkeypatch):
     """After a deploy nobody has opened Direct Projects, so the board's copy of the portal rows is
     empty, and the Proposal is older than the drafts list's 300. Kyle created it; the board has
-    since given it to RJ."""
-    import bell
-    monkeypatch.setitem(bell._HOOKS, "portal_rows", lambda: None)
+    since given it to RJ. Production's wiring: the board's copy is not known yet."""
+    _production_hooks(world, monkeypatch)
     world.project("p1", "Jayhawk")
     world.sent("p1", "Jayhawk", assigned_estimator=RJ, estimator_email=RJ)
     _outside_the_list(world, monkeypatch, "p1")
@@ -555,6 +633,127 @@ def test_a_question_on_an_old_sent_proposal_reaches_its_estimator_before_anyone_
 
     assert mine(world, "rj") == ["Dana · Jayhawk"]
     assert mine(world, "kyle") == []
+
+
+def _production_hooks(world, monkeypatch):
+    """The bell wired the way main wires it: the board's own copy of the portal rows (None until
+    the board has read them) and main's pipeline read, here answered by the fake portal."""
+    import bell
+    import main
+    from bell_world import _fake_portal
+    monkeypatch.setattr(main, "_portal", _fake_portal(world))
+    monkeypatch.setitem(main._PIPELINE_CACHE, "rows", None)
+    monkeypatch.setitem(main._PIPELINE_CACHE, "fetched_at", None)
+    monkeypatch.setitem(bell._HOOKS, "portal_rows", main._bell_board_rows)
+    monkeypatch.setitem(bell._HOOKS, "pipeline", main._bell_sent_rows)
+
+
+def _restart(monkeypatch):
+    """A deploy: the bell's reads and the board's copy are gone, and the portal reads the next
+    poll starts have not answered yet (they wait in the list this returns)."""
+    import bell
+    import main
+    bell.reset_for_tests()
+    main._PIPELINE_CACHE.update(rows=None, fetched_at=None)
+    pending = []
+    monkeypatch.setattr(bell, "_spawn", pending.append)
+    return pending
+
+
+def _answer(pending, roster):
+    """Let the portal answer the roster reads (roster=True) or every other read."""
+    import bell
+    for read in [r for r in pending if (getattr(r, "__self__", None) is bell._ROSTER) == roster]:
+        pending.remove(read)
+        read()
+
+
+def test_main_lends_the_bell_its_own_board_copy_and_pipeline_read():
+    import bell
+    import main
+    assert bell._HOOKS["portal_rows"] is main._bell_board_rows
+    assert bell._HOOKS["pipeline"] is main._bell_sent_rows
+
+
+def test_after_a_restart_the_roster_alone_never_routes_a_sent_projects_news(world, monkeypatch):
+    """Production's wiring. Just after a deploy nobody has opened the board, so its copy of the
+    portal rows is NOT KNOWN, never "nothing is sent". The roster's two small calls answer first;
+    until the sent Proposals are read too, a question on a sent Project the board gave to RJ
+    waits. Recorded then, it would go to Kyle, who created it, for good."""
+    _production_hooks(world, monkeypatch)
+    world.project("p1", "Jayhawk")
+    world.sent("p1", "Jayhawk", assigned_estimator=RJ, estimator_email=RJ)
+    launch(world)
+    pending = _restart(monkeypatch)
+    world.customer_message("p1", "Jayhawk")
+    world.bell("kyle")
+
+    _answer(pending, roster=True)
+    assert world.badge("kyle") == 0 and world.badge("rj") == 0
+
+    _answer(pending, roster=False)
+    assert mine(world, "rj") == ["Dana · Jayhawk"]
+    assert mine(world, "kyle") == []
+    import main
+    assert main._PIPELINE_CACHE["rows"], "the bell's read went through the board's, refreshing it"
+
+
+def test_after_a_restart_a_sent_project_with_no_bid_date_gets_no_false_line(world, monkeypatch):
+    _production_hooks(world, monkeypatch)
+    launch(world)
+    world.now += timedelta(minutes=1)
+    world.project("p1", "Jayhawk", deadline=None)
+    world.sent("p1", "Jayhawk", estimator_email=KYLE)
+    world.now += timedelta(hours=1)
+    pending = _restart(monkeypatch)
+    world.bell("kyle")
+
+    _answer(pending, roster=True)
+    world.bell("kyle")
+    assert _no_bid_date_lines(world) == []
+
+    _answer(pending, roster=False)
+    world.bell("kyle")
+    assert _no_bid_date_lines(world) == []
+
+
+def test_the_bells_minute_read_of_the_pipeline_shares_the_boards(monkeypatch):
+    """One pipeline read path: the bell takes the board's copy while it is under a minute old,
+    and otherwise reads through the board's own read, which refreshes the board's copy too. A
+    portal that does not answer raises, so the bell keeps its last good answer."""
+    import time
+
+    import bell
+    import main
+    calls = []
+
+    def portal(path, method="GET", body=None):
+        calls.append(path)
+        return {"ok": True, "proposals": [{"proposal_id": "p1"}]}
+
+    monkeypatch.setattr(main, "_portal", portal)
+    monkeypatch.setattr(bell, "_TTL_S", 60)
+    monkeypatch.setitem(main._PIPELINE_CACHE, "rows", [{"proposal_id": "p0"}])
+    monkeypatch.setitem(main._PIPELINE_CACHE, "fetched_at", time.time() - 10)
+
+    assert main._bell_sent_rows() == [{"proposal_id": "p0"}] and calls == []
+
+    main._PIPELINE_CACHE["fetched_at"] = time.time() - 90
+    assert main._bell_sent_rows() == [{"proposal_id": "p1"}]
+    assert calls == ["/api/admin/pipeline"]
+    assert main._PIPELINE_CACHE["rows"] == [{"proposal_id": "p1"}]
+
+    def down(path, method="GET", body=None):
+        raise RuntimeError("the portal is down")
+
+    monkeypatch.setattr(main, "_portal", down)
+    main._PIPELINE_CACHE["fetched_at"] = time.time() - 90
+    with pytest.raises(Exception):
+        main._bell_sent_rows()
+    assert main._PIPELINE_CACHE["rows"] == [{"proposal_id": "p1"}]
+
+    main._PIPELINE_CACHE.update(rows=None, fetched_at=None)
+    assert main._bell_board_rows() is None
 
 
 def test_a_question_waits_for_the_portal_instead_of_being_recorded_with_nobody_to_tell(
@@ -640,6 +839,18 @@ def test_system_alerts_show_on_all_team_only_to_the_system_alerts_list(world):
 
     assert team(world, "admin") == ["Backup did not run"]
     assert team(world, "will") == [] and team(world, "kyle") == []
+
+
+def test_older_news_without_a_page_is_judged_by_what_it_is_about(world, monkeypatch):
+    """Events recorded before #970 carry no page. A Basisboard move is still the Basisboard
+    page's, and a new Lead the Leads page's."""
+    launch(world)
+    _news(world, "basisboard", "bb1", "Riverside Clinic")
+    _news(world, "lead", "l1", "Acme Lead")
+    _deny(monkeypatch, "user", "/crm.html", "/leads.html")
+
+    assert team(world, "rj") == []
+    assert sorted(team(world, "will")) == ["Acme Lead", "Riverside Clinic"]
 
 
 @pytest.mark.parametrize("role", ["billing", "company_owner", "estimating_head", "bd",

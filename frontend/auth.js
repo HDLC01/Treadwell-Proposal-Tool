@@ -1487,6 +1487,11 @@ font:600 11px/1.2 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;pad
 .tw-notif-read:hover,.tw-notif-dismiss:hover{background:var(--tw-surf-low);color:var(--tw-red-dark);}
 .tw-notif-read:focus-visible,.tw-notif-dismiss:focus-visible,.tw-notif-item:focus-visible{
 outline:2px solid var(--tw-red);outline-offset:1px;}
+/* the panel's buttons sit a few pixels apart: 44px on a phone, after the rules above so it wins */
+@media (max-width:767px){
+.tw-notif-view,.tw-notif-read,.tw-notif-dismiss,.tw-notif-close{min-height:44px;}
+.tw-notif-close{min-width:44px;}
+}
 /* bottom-right toast previews for new customer messages */
 #tw-toasts{position:fixed;right:16px;bottom:16px;z-index:9990;display:flex;flex-direction:column;gap:10px;
 width:min(360px,calc(100vw - 28px));pointer-events:none;}

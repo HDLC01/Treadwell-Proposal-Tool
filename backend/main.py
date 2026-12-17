@@ -10620,9 +10620,30 @@ def _bell_action(request: Request, act) -> Dict[str, Any]:
         return {"ok": False, "error": "Couldn't update your notifications. Try again."}
 
 
-# Routing (#970) reads a sent Project's estimator off the board's cached portal rows (never a fresh
-# portal call from the feed), and the Notification Sending roster through the portal.
-bell.set_hooks(portal=_portal, portal_rows=lambda: _PIPELINE_CACHE.get("rows") or [])
+def _bell_board_rows() -> Optional[List[Dict[str, Any]]]:
+    """The board's copy of the portal rows for the bell: None until the board has read them once.
+    NOT KNOWN YET IS NOT NOBODY: `[]` here would tell the bell that nothing is sent, and it would
+    route a sent Project's news to the wrong estimator, once, for good."""
+    return _PIPELINE_CACHE.get("rows")
+
+
+def _bell_sent_rows() -> List[Dict[str, Any]]:
+    """The bell's background read of the sent Proposals (bell._SENT_ROWS, once a minute at most).
+    One pipeline read path for the whole app: the board's copy while it is under a minute old,
+    otherwise _pipeline_read, which refreshes that copy for the board too. Raises when the portal
+    did not answer, so the bell keeps its last good answer rather than taking a stale one as new."""
+    rows, at = _PIPELINE_CACHE.get("rows"), _PIPELINE_CACHE.get("fetched_at")
+    if rows is not None and at is not None and time.time() - at < bell._TTL_S:
+        return rows
+    rows, status, error_type = _pipeline_read(quiet=True)
+    if status != "live":
+        raise RuntimeError("the portal pipeline did not answer (%s)" % error_type)
+    return rows
+
+
+# Routing (#970): the Notification Sending roster through the portal, and a sent Project's
+# estimator off the portal's rows, both read away from the feed request (bell._PortalRead).
+bell.set_hooks(portal=_portal, portal_rows=_bell_board_rows, pipeline=_bell_sent_rows)
 
 
 def _bell_denied_pages(request: Request, person: str) -> List[str]:
@@ -10658,7 +10679,9 @@ def api_bell(request: Request, view: str = "mine") -> Dict[str, Any]:
 
 class BellRoleIn(BaseModel):
     role: str = ""
-    emails: List[str] = []
+    emails: Optional[List[str]] = None     # the whole list (replaces it)
+    add: List[str] = []                    # or one tab's change: people put on ...
+    remove: List[str] = []                 # ... and people taken off, applied to the list as stored
 
 
 @app.get("/api/bell/roles")
@@ -10677,16 +10700,29 @@ def api_bell_roles(request: Request) -> Dict[str, Any]:
 
 @app.put("/api/bell/roles")
 def api_bell_role_set(body: BellRoleIn, request: Request) -> Dict[str, Any]:
-    """Replace one role list. Admin, or a member given Notification Sending on Special permissions."""
+    """Change one role list: `add` / `remove` (what the page sends, so two tabs never drop each
+    other's change), or `emails` to replace it. Admin, or a member given Notification Sending on
+    Special permissions."""
     _require_grant(request, special_permissions.NOTIFICATIONS)
-    emails = [str(e or "").strip().lower() for e in (body.emails or [])]
-    if len(emails) > 50:
-        raise HTTPException(400, "A role list holds at most 50 people.")
-    for e in emails:
-        if len(e) > 254 or not _PORTAL_EMAIL_RE.match(e):
-            raise HTTPException(400, "Enter a valid email address.")
+
+    def clean(values: Optional[List[str]]) -> List[str]:
+        out = [str(e or "").strip().lower() for e in (values or [])]
+        if len(out) > 50:
+            raise HTTPException(400, "A role list holds at most 50 people.")
+        for e in out:
+            if len(e) > 254 or not _PORTAL_EMAIL_RE.match(e):
+                raise HTTPException(400, "Enter a valid email address.")
+        return out
+
+    emails, add, remove = clean(body.emails), clean(body.add), clean(body.remove)
+    role = (body.role or "").strip().lower()
     try:
-        saved = bell.set_role_list((body.role or "").strip().lower(), emails)
+        if body.emails is not None:
+            saved = bell.set_role_list(role, emails)
+        else:
+            saved = bell.change_role_list(role, add=add, remove=remove)
+    except bell.RoleListFull as exc:
+        raise HTTPException(400, "A role list holds at most 50 people.") from exc
     except ValueError as exc:
         raise HTTPException(400, "Unknown role list.") from exc
     except notification_store.NotSetUp:

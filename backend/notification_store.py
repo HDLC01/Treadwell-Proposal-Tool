@@ -353,10 +353,13 @@ def feed(person: str, now: Optional[datetime] = None) -> Dict[str, Any]:
 
 
 def _card_out(c: Mapping[str, Any], ev: Mapping[str, Any], today, *, more: Optional[int] = None,
-              mine: bool = True) -> Dict[str, Any]:
+              mine: bool = True, team_line: bool = False) -> Dict[str, Any]:
     """One card as the panel draws it. `c` is the person's own stored card, or {} for a card on
-    All team that is not theirs (never unread, never counted: it is not their news)."""
+    All team that is not theirs (never unread, never counted: it is not their news). `team_line`:
+    the event is not one this person was given, so it is told the way the team sees it ("Assigned
+    to RJ", not "Assigned to you") when the event has such a line."""
     data = ev.get("data") or {}
+    body = (team_line and data.get("team_body")) or data.get("body") or ""
     occurred = _when(ev.get("occurred_at"))
     group = _group(occurred, today)
     unread = int(c.get("unread_count") or 0)
@@ -373,7 +376,7 @@ def _card_out(c: Mapping[str, Any], ev: Mapping[str, Any], today, *, more: Optio
         "more": max(unread - 1, 0) if more is None else more,
         "row_id": int(c.get("newest_row_id") or 0),
         "title": str(data.get("title") or ""),
-        "body": str(data.get("body") or ""),
+        "body": str(body),
         "icon": str(data.get("icon") or "info"),
         "link": str(data.get("link") or ""),
         "is_test": bool(ev.get("is_test")),
@@ -417,7 +420,8 @@ def team_feed(person: str, may_see: Callable[[Mapping[str, Any]], bool],
         else:
             # Not theirs, or theirs with newer team news on it than they were given: the team's
             # newest line, with their own card's read state when they have one.
-            out.append(_card_out(card or {}, ev, today, more=count[k] - 1, mine=card is not None))
+            out.append(_card_out(card or {}, ev, today, more=count[k] - 1, mine=card is not None,
+                                 team_line=True))
         if len(out) >= _FEED_LIMIT:
             break
     return {"cards": out, "badge": sum(1 for c in own_all if _counts(c))}
@@ -566,12 +570,44 @@ def roles() -> Dict[str, List[str]]:
     return {k: sorted(set(v)) for k, v in out.items()}
 
 
+def _role_people(sb, role: str) -> List[str]:
+    res = _run(sb.table(ROLES).select("email").eq("role", role))
+    return sorted({e for e in (_email(r.get("email")) for r in res.data or []) if e})
+
+
+def _apply_role(sb, role: str, have: Iterable[str], want: Iterable[str]) -> List[str]:
+    """Move one role list from `have` to `want`: the new people go in FIRST, then only the ones
+    taken off come out, so a write that fails halfway leaves the list as it was or longer, never
+    empty (an empty Billing list means approvals reach no Billing person)."""
+    have, want = set(have), sorted(set(want))
+    new = [e for e in want if e not in have]
+    if new:
+        _insert(sb, ROLES, [{"role": role, "email": e} for e in new])
+    gone = sorted(have - set(want))
+    if gone:
+        _run(sb.table(ROLES).delete().eq("role", role).in_("email", gone))
+    return want
+
+
 def set_role(role: str, emails: Iterable[str]) -> List[str]:
     """Replace one role list with `emails`. Answers the list as saved. Raises NotSetUp."""
-    people = sorted({e for e in (_email(x) for x in emails) if e})
+    people = {e for e in (_email(x) for x in emails) if e}
     sb = get_client()
     with _LOCK:
-        _run(sb.table(ROLES).delete().eq("role", role))
-        if people:
-            _insert(sb, ROLES, [{"role": role, "email": e} for e in people])
-    return people
+        return _apply_role(sb, role, _role_people(sb, role), people)
+
+
+def change_role(role: str, *, add: Iterable[str] = (), remove: Iterable[str] = (),
+                most: Optional[int] = None, full: type = ValueError) -> List[str]:
+    """Put `add` on one role list and take `remove` off it, against the list as stored (two tabs
+    saving at once keep both changes). Raises `full` when the list would hold more than `most`.
+    Answers the list as saved. Raises NotSetUp."""
+    plus = {e for e in (_email(x) for x in add) if e}
+    minus = {e for e in (_email(x) for x in remove) if e}
+    sb = get_client()
+    with _LOCK:
+        have = _role_people(sb, role)
+        want = (set(have) | plus) - minus
+        if most is not None and len(want) > most:
+            raise full("a role list holds at most %d people" % most)
+        return _apply_role(sb, role, have, want)

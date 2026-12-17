@@ -36,8 +36,29 @@ function rows(markup) {
   }));
 }
 
-process.stdout.write(JSON.stringify({
+// Saving: the real saveBellRole, with the request it sends caught. Each tab sends only its own
+// change (one person added or taken off), never its copy of the whole list (#970 review).
+async function saves() {
+  const sent = [];
+  const deps = {
+    api: async (url, opts) => {
+      sent.push({ url, method: opts.method, body: JSON.parse(opts.body) });
+      return { ok: true, json: async () => ({ ok: true, emails: ["kylene@example.test"] }) };
+    },
+    TW: { authHeaders: () => ({}) },
+    brAlert: () => {},
+    paintBellRoles: () => {},
+    BELL_ROLES: LISTS.slice(),
+  };
+  const save = L.lift(SRC, "saveBellRole", deps);
+  await save("billing", { add: ["rj@example.test"] });
+  await save("billing", { remove: ["kylene@example.test"] });
+  return sent;
+}
+
+saves().then((sent) => process.stdout.write(JSON.stringify({
   editor: rows(html(LISTS, true)),
   viewer: rows(html(LISTS, false)),
   PAY,
-}) + "\n");
+  sent,
+}) + "\n"));
