@@ -82,6 +82,7 @@ import invoice_writer
 import leads
 import leads_worker
 import bell
+import notification_worker
 import library
 import item_categories
 import markup
@@ -8535,6 +8536,16 @@ def _start_digest() -> None:
 
 
 @app.on_event("startup")
+def _start_bell_worker() -> None:
+    """The bell's notification worker (#972, backend/notification_worker.py) runs from a startup
+    hook for the digest's reason: a Customer's 10 PM question must reach the bell whether or not
+    anybody has a tab open. It reads the portal every minute, Basisboard only for a tab in view,
+    and the Projects every few minutes; the feed reads only the store. BELL_WORKER_ENABLED=off
+    holds it back. Never raises."""
+    notification_worker.ensure_started()
+
+
+@app.on_event("startup")
 def _start_pva_refresh() -> None:
     """Plan vs Actual's 7:30 AM Central refresh (#784, backend/pva_refresh_worker.py) runs from a
     startup hook for the digest's reason: nobody may open the page by 7:30 AM. It runs the "Refresh now"
@@ -10663,24 +10674,28 @@ def _bell_denied_pages(request: Request, person: str) -> List[str]:
 def api_bell(request: Request, view: str = "mine", hidden: int = 0) -> Dict[str, Any]:
     """The signed-in person's cards and badge: Mine (their own, the default) or All team (`view=team`:
     the newest news on every page they may open, which never changes their badge). Mine also names
-    the unread Urgent count and the pop-up candidates (#971). Every visible page checks it, so,
-    like the old route, it is where the lead autopilot wakes up after a deploy.
+    the unread Urgent count and the pop-up candidates (#971), and `sources`, the plain lines that
+    say a source is down (#972). Every visible page checks it, so, like the old route, it is where
+    the lead autopilot wakes up after a deploy.
 
-    `hidden=1` is a hidden tab's check (#971: at most every 5 minutes, where a hidden tab used to
-    check never). It reads the portal but never Basisboard or the Lead inbox, and never wakes the
-    autopilot, so a tab left open overnight adds no Basisboard calls (basisboard-429-outage)."""
+    It reads the notification store and nothing else (#972): the notification worker reads the
+    sources on its own clock. A visible check is noted for the worker, which reads Basisboard and the
+    Lead inbox only for one (as often as this route used to, never more). `hidden=1` is a hidden
+    tab's check (#971: at most every 5 minutes): it is not noted and never wakes the autopilot, so a
+    tab left open overnight adds no Basisboard calls (basisboard-429-outage)."""
     quiet = bool(hidden)
     if not quiet:
         leads_worker.ensure_started(create_estimate=_create_estimate_from_lead,
                                     prequalify=_prequalify_lead)
     person = _bell_person(request)
+    if not quiet:
+        notification_worker.note_visible_check()
     team = (view or "").strip().lower() == bell.TEAM
     try:
         if team:
             return bell.feed(person, view=bell.TEAM,
-                             denied_pages=_bell_denied_pages(request, person),
-                             basisboard=not quiet)
-        return bell.feed(person, basisboard=not quiet)
+                             denied_pages=_bell_denied_pages(request, person))
+        return bell.feed(person)
     except Exception as exc:  # noqa: BLE001
         log.warning("bell feed failed: %s", type(exc).__name__)
         return {"ok": False, "error": "Couldn't load your notifications.", "cards": [], "badge": 0}

@@ -648,24 +648,35 @@ def _production_hooks(world, monkeypatch):
     monkeypatch.setitem(bell._HOOKS, "pipeline", main._bell_sent_rows)
 
 
+_ROSTER_PATHS = ("/api/admin/notify-recipients", "/api/admin/notify-overrides")
+
+
 def _restart(monkeypatch):
-    """A deploy: the bell's reads and the board's copy are gone, and the portal reads the next
-    poll starts have not answered yet (they wait in the list this returns)."""
+    """A deploy: the bell's reads and the board's copy are gone, and the portal does not answer the
+    worker yet (#972: the worker reads it on its own thread, each tick). Answers the gate _answer
+    opens: the paths the portal answers so far."""
     import bell
     import main
+    import notification_worker
     bell.reset_for_tests()
+    notification_worker.reset_for_tests()
     main._PIPELINE_CACHE.update(rows=None, fetched_at=None)
-    pending = []
-    monkeypatch.setattr(bell, "_spawn", pending.append)
-    return pending
+    gate = {"open": set()}
+    answers = main._portal
+
+    def portal(path, method="GET", body=None):
+        if path not in gate["open"]:
+            raise RuntimeError("the portal has not answered yet")
+        return answers(path, method, body)
+    monkeypatch.setattr(main, "_portal", portal)
+    return gate
 
 
-def _answer(pending, roster):
-    """Let the portal answer the roster reads (roster=True) or every other read."""
-    import bell
-    for read in [r for r in pending if (getattr(r, "__self__", None) is bell._ROSTER) == roster]:
-        pending.remove(read)
-        read()
+def _answer(gate, roster):
+    """From now on the portal answers the roster reads (roster=True), or every read too."""
+    gate["open"].update(_ROSTER_PATHS)
+    if not roster:
+        gate["open"].add("/api/admin/pipeline")
 
 
 def test_main_lends_the_bell_its_own_board_copy_and_pipeline_read():
@@ -767,14 +778,13 @@ def test_a_question_waits_for_the_portal_instead_of_being_recorded_with_nobody_t
     world.sent("p1", "Jayhawk", assigned_estimator=RJ, estimator_email=RJ)
     launch(world)
     bell.reset_for_tests()                                  # the restart
-    pending = []
-    monkeypatch.setattr(bell, "_spawn", pending.append)     # the portal has not answered yet
+    monkeypatch.setitem(bell._HOOKS, "portal_rows", lambda: None)   # nobody has opened the board
+    world.portal_down = True                                # the portal has not answered yet
     world.customer_message("p1", "Jayhawk")
 
     assert world.badge("rj") == 0 and world.badge("kyle") == 0
 
-    for read in pending:
-        read()
+    world.portal_down = False
     assert mine(world, "rj") == ["Dana · Jayhawk"]
     assert mine(world, "will") == ["Dana · Jayhawk"]
 

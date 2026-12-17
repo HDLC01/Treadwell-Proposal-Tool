@@ -10,6 +10,12 @@ data-store fake with identity ids, and the clock is set in Central.
 
 Staff act through the real routes (assign, status, trash, test flag), so what they do reaches the
 bell the way it does in the app: drafts.log_event, the moment it happens.
+
+Since #972 the feed reads only the store: the notification worker reads the sources on its own
+clock. `world.bell()` therefore runs one worker tick at the world's time first (the Project scan
+included), the way the spec's seam drives it; `tick=False` reads the feed alone. The board's list
+(drafts.list_drafts) keeps its 300 most recently updated, the Project scan reads every Project
+(drafts.list_all_drafts), and `world.list_reads` counts both.
 """
 from datetime import datetime, timezone
 
@@ -22,6 +28,7 @@ import drafts
 import main
 import nav_access
 import notification_store
+import notification_worker
 import notifications
 import profiles
 import project_facts
@@ -84,6 +91,11 @@ class World:
                 "scope_group_id": d.get("scope_group_id")
                 or (d.get("scope_group") or {}).get("id"),
                 "proposal_of": d.get("proposal_of"),
+                "closed_lost_reason": (d.get("closed_lost") or {}).get("reason"),
+                "won_at": (d.get("won") or {}).get("at"),
+                "handed_off_at": (d.get("handed_off") or {}).get("at"),
+                "on_hold_reason": (d.get("on_hold") or {}).get("reason"),
+                "on_hold_until": (d.get("on_hold") or {}).get("until"),
                 "updated_at": r.get("updated_at"), "created_at": r.get("created_at")})
         return out
 
@@ -133,8 +145,18 @@ class World:
         for role, emails in lists.items():
             self.act("admin", "PUT", "/api/bell/roles", {"role": role, "emails": emails})
 
+    # ── the server's own clock ──
+    def tick(self, scan=True):
+        """One notification worker tick (#972) at the world's time. `scan` runs the Project scan
+        (bid dates, holds ending) now, whatever its own few-minute clock says."""
+        return notification_worker.tick(now=self.now, scan=scan)
+
     # ── a signed-in person ──
-    def bell(self, who, **params):
+    def bell(self, who, tick=True, **params):
+        """What the bell on a page sees. The feed reads only the store (#972), so by default the
+        worker ticks first, at the world's time, and the person then sees what it recorded."""
+        if tick:
+            self.tick()
         r = client.get("/api/bell", params=params, headers={"Authorization": "Bearer " + who})
         assert r.status_code == 200, r.text
         return r.json()
@@ -191,10 +213,23 @@ def world(monkeypatch):
     monkeypatch.setattr(drafts, "_now_iso", lambda: w.now.isoformat())
     monkeypatch.setattr(notifications, "_load_state", lambda: w.state)
     monkeypatch.setattr(notifications, "_save_state", lambda st: None)
-    monkeypatch.setattr(drafts, "list_drafts", lambda *a, **k: w.summaries())
+    # The board's list keeps its 300 most recently updated; the Project scan reads every Project.
+    w.list_reads = {"board": 0, "all": 0}
+
+    def board_list(limit=300, *a, **k):
+        w.list_reads["board"] += 1
+        return w.summaries()[:limit]
+
+    def all_projects(*a, **k):
+        w.list_reads["all"] += 1
+        return w.summaries()
+    monkeypatch.setattr(drafts, "list_drafts", board_list)
+    monkeypatch.setattr(drafts, "list_all_drafts", all_projects)
     monkeypatch.setattr(basisboard_client, "is_configured", lambda: False)
     monkeypatch.delenv("PORTAL_ADMIN_URL", raising=False)
     monkeypatch.delenv("SERVICE_TOKEN", raising=False)
+    monkeypatch.delenv("BELL_WORKER_ENABLED", raising=False)
+    monkeypatch.delenv("BELL_WORKER_ONLY", raising=False)
     monkeypatch.setattr(main.leads_worker, "ensure_started", lambda **k: None)
     monkeypatch.setattr(supabase_client, "verify_token",
                         lambda authorization: TOKENS[(authorization or "").split()[-1]])
@@ -207,8 +242,10 @@ def world(monkeypatch):
     monkeypatch.setattr(bell, "_TTL_S", 0)
     main._PROFILE_CACHE.clear()
     bell.reset_for_tests()
+    notification_worker.reset_for_tests()
     yield w
     bell.reset_for_tests()
+    notification_worker.reset_for_tests()
     main._PROFILE_CACHE.clear()
 
 
