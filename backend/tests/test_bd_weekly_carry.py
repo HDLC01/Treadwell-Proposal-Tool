@@ -203,6 +203,30 @@ def test_a_row_whose_person_changed_owner_does_not_carry_even_with_someone_else_
     assert _task(bd_db, 302)["status"] == "snoozed"
 
 
+
+def test_a_row_whose_person_was_archived_does_not_carry(bd_seeded, bd_db, bd_today):
+    """Dana is archived (her task left open, as an old archive could leave it): her row does not qualify
+    and is snoozed, not carried."""
+    bd_db.execute("update bd.contacts set archived_at = bd_now() where id = 21")
+    res = weekly.build_batch(bd_db, AVERY, bd_today("2026-11-06"))
+    assert 302 not in {r["carried_from_task_id"] for r in _tasks(bd_db, res["batch"]["id"])}
+    assert _task(bd_db, 302)["status"] == "snoozed"
+
+
+def test_a_companys_maintenance_tasks_of_one_week_carry_as_one_row(bd_seeded, bd_db, bd_today):
+    """Two maintenance tasks for Kaw Valley (17) on two of last week's lists are one "Due now" row: both
+    are carried and both copied, side by side on top of the batch."""
+    sol = bd_db.execute("insert into bd.contacts (company_id, name, phone, category, owner_id, confirmed)"
+                        " values (17, 'Sol Test', '913-555-0198', 'maintenance', 1, true) returning id").fetchone()["id"]
+    extra = bd_db.execute("insert into bd.task_batches (owner_id, week_start, kind) values (1, '2026-11-02', 'ten_more')"
+                          " returning id").fetchone()["id"]
+    second = bd_db.execute("insert into bd.tasks (batch_id, contact_id, kind, reason, reasons, score)"
+                           " values (%s, %s, 'maintenance', 'Due', '{}', 10) returning id", (extra, sol)).fetchone()["id"]
+    res = weekly.build_batch(bd_db, AVERY, bd_today("2026-11-06"))
+    rows = _tasks(bd_db, res["batch"]["id"])
+    assert [(r["contact_id"], r["carried_from_task_id"]) for r in rows[:3]] == [(30, 301), (sol, second), (21, 302)]
+    assert _task(bd_db, second)["status"] == "carried" and res["carried"] == 3
+
 def test_not_the_right_person_marks_come_with_the_copy(bd_seeded, bd_db, bd_today):
     """A mark on last week's task is read on its copy (and on the copy's copy) through
     carried_from_task_id; the build copies no event."""

@@ -340,9 +340,15 @@ suggested first there, the company comes from that person, and This Week shows t
   removes its copy from next week's batch and leaves the other rows alone; Undo (reopen) restores both.
   It is 409 `"This row moved to next week."` when the copy was already done or taken off, and from
   Monday it is 409 `"This row moved to this week."` and changes nothing. Undo on a carried row is 409
-  with the same words. Undo on a last-week row that was done or snoozed before the build, and Give Me
-  10 More pressed before Monday, each carry the row to the top of next week's batch at once: the reopen
-  answers `"status": "carried"`.
+  with the same words, and so is "Not this week" (snooze) on it. Undo on a last-week row that was done
+  or snoozed before the build, and Give Me 10 More pressed before Monday, each carry the row to the top
+  of next week's batch at once: the reopen answers `"status": "carried"`. Undo there on a row with
+  nobody who qualifies (see above) is 409 `"This row can't move to next week. Nobody there is on your
+  list now."` and changes nothing: a row never opens on the old week once next week's batch is built.
+  The tasks a carried row leaves behind are snoozed with no `snooze_reason` and `closed_by_archive`
+  false. Only a copy on a live batch counts: one a forced re-run left in the batch it replaced does not
+  make weekend Done 409. Done, Undo and snooze take the owner's list lock first and then read the task
+  again, so a forced re-run that moved a copy meanwhile is seen.
 - `carried_from_week` (#1012): for a carried copy, the Monday of the week it was carried from
   (`YYYY-MM-DD`), else `null`. The page shows a "From last week" chip on the row and on Next up.
 
@@ -588,7 +594,8 @@ week built before it can hold two people at one company, and they are one row al
   `carried` while any is carried, else `snoozed` (taken off); a maintenance row is `open` while any
   task is open, else `done` when any is done, else `carried` when any is carried, else `snoozed`. A
   `carried` row (#1012) was carried to next week: the page lists it under "Taken off this week" as
-  "Carried to next week", with no Undo. `carried_from_week` is the first of its tasks that has one. Only Done makes a row `done` (#1011), on every task of the row at once.
+  "Carried to next week", with no Undo, and with Done until the week ends (Friday evening and the
+  weekend, decided 9). `carried_from_week` is the first of its tasks that has one. Only Done makes a row `done` (#1011), on every task of the row at once.
   A row of several tasks comes from a week built before #828, a #810 move or a #811 merge.
   `done_at` / `snoozed_until` are the first of its tasks that has one; `done_by_name` (#1011) is who
   pressed Done on that done task, `null` when nobody is recorded (a row a logged call closed before
@@ -1052,7 +1059,8 @@ salesperson 404 `"<name> has no weekly list. Only salespeople do."`; an assistan
 Body `{ "owner"? }`. A `ten_more` batch of this week with the next 10 **BD companies** by the ranking
 (by score; one task per BD company; never a `maintenance` task, #859), leaving out any company with someone
 on this week's lists in any state or still open on a later week's list, and any company where anyone
-was tried in the last 3 days. It never changes `done_count`/`total`. Answers `{ "ok": true, "week": WeekView }` for the week it was built in. A
+was tried in the last 3 days. Once next week's Friday batch is built, any company on next week's list in
+any state is left out too, and the new rows go straight to the top of that batch as carried rows (#1012). It never changes `done_count`/`total`. Answers `{ "ok": true, "week": WeekView }` for the week it was built in. A
 salesperson asks on their own list only (403 `"You can ask for more only on your own list."`); nobody
 left is 409 `"Everyone on your list is already covered this week."`.
 
@@ -1267,7 +1275,8 @@ logged as a `confirmed` or `unconfirmed` event.
 Takes the contact off every list and batch; the history is kept. An open task on any weekly list
 closes as `snoozed`. `{ "archived": false }` restores, and undoes that: a task the archive closed on
 **this** week's list, or on a later one, opens again; an earlier week's stays closed, and a task that
-was already done or skipped is left as it was. An `archived` (with the `reason`, at most 200
+was already done or skipped is left as it was. Once next week's Friday batch is built, a task reopened
+on this week goes to the top of that batch as a carried row instead (#1012, decided 9). An `archived` (with the `reason`, at most 200
 characters: 400 `"Keep this to 200 characters or fewer."`) or `restored` event is logged.
 
 ```json

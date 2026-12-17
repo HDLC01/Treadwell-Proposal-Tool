@@ -59,7 +59,9 @@
  * Done, not taken off) to the top of next week's 10. Such a row wears a "From last week" chip (WeekRow
  * carried_from_week), on the list, on Next up and in next week's preview. On the old week the row's
  * status is "carried": it is listed under "Taken off this week" as "Carried to next week", with no
- * Undo, its dot is drawn as taken off, and the end card counts it. Undo on a row closed before the
+ * Undo (but Done until the week ends: it counts for this week and its copy leaves next week's list,
+ * decided 9), its dot is drawn as taken off, and the end card counts it. A Give me 10 more list
+ * pressed after the build goes whole to next week: the toast says so and no empty list is drawn. Undo on a row closed before the
  * build (and Give me 10 more) before Monday puts the row on next week's list at once (reopen answers
  * "carried").
  *
@@ -246,7 +248,9 @@
   function extraBatches() {
     var rows = rowsOf(S.week);
     return batches().filter(function (b) {
-      return b.kind === "ten_more" && rows.some(function (r) { return r.batch_id === b.id && r.section === "more"; });
+      var mine = rows.filter(function (r) { return r.batch_id === b.id && r.section === "more"; });
+      // A list pressed after the Friday batch went whole to next week (#1012): nothing of it is here.
+      return b.kind === "ten_more" && mine.length && !mine.every(isCarried);
     });
   }
 
@@ -1046,12 +1050,18 @@
   }
 
   /** A row the Friday batch carried to next week (#1012): in the taken-off part, no Undo (the row is on
-   *  next week's list now). */
+   *  next week's list now). Until the week ends (Friday evening and the weekend) it has Done: it counts
+   *  for this week and its copy comes off next week's list (decided 9; Undo through the toast). */
   function carriedRowHTML(r) {
+    var w = S.week || {};
+    var done = S.canAct && w.week_end && S.today && S.today <= w.week_end
+      ? '<button type="button" class="btn btn-ok wk-row-btn wk-carried-done" data-act="done" aria-label="' +
+        esc("Done for " + companyName(r)) + '" title="Mark this row done for this week. It comes off next week\'s list.">' +
+        icon("check", 18) + '<span class="wk-row-word">Done</span></button>' : "";
     return '<li class="list-row wk-row wk-done-row is-off" data-task="' + esc(r.id) + '" data-status="carried">' +
       BD.avatarHTML(companyName(r), "", "off") +
       coWhoHTML(r) +
-      '<span class="wk-outcome">Carried to next week</span></li>';
+      '<span class="wk-outcome">Carried to next week</span>' + done + "</li>";
   }
 
   function doneHTML(p, st) {
@@ -1542,6 +1552,8 @@
     var w = S.week;
     var body = w.owner && w.owner.id != null ? { owner: w.owner.id } : {};
     var before = rowsOf(w).length;
+    var had = {};
+    rowsOf(w).forEach(function (x) { had[x.id] = true; });
     if (btn.classList.contains("is-busy")) return;
     btn.classList.add("is-busy"); btn.setAttribute("aria-busy", "true");
     BDApi.post("/api/bd/week/ten-more", body).then(function (r) {
@@ -1550,6 +1562,12 @@
       S.nextWeek = undefined;
       renderAll();
       var added = rowsOf(r.week).length - before;
+      // After the Friday batch the new rows go straight to next week's list, carried (#1012, decided 9).
+      var ahead = rowsOf(r.week).filter(function (x) { return !had[x.id] && isCarried(x); }).length;
+      if (added > 0 && ahead === added) {
+        toast(plural(added, "more company", "more companies") + " added to next week's list.", { kind: "ok" });
+        return;
+      }
       toast(added > 0 ? plural(added, "more company", "more companies") + " added below." : "Nothing new to add.", { kind: "ok" });
       var ex = extraBatches();
       var last = ex[ex.length - 1];

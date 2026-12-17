@@ -26,6 +26,7 @@ from bd import weekly
 AVERY, BLAIR, EMERY = 1, 2, 5
 MOVED_THIS = "This row moved to this week."
 MOVED_NEXT = "This row moved to next week."
+NOT_YOURS = "This row can't move to next week. Nobody there is on your list now."
 
 
 @pytest.fixture
@@ -105,7 +106,7 @@ def test_before_monday_undo_on_a_carried_row_says_it_moved(built, bd_as_user, bd
     r = bd_as_user(AVERY).post("/api/bd/tasks/302/reopen", json={})
     assert (r.status_code, r.json()["message"]) == (409, MOVED_NEXT)
     r = bd_as_user(AVERY).post("/api/bd/tasks/302/snooze", json={})
-    assert r.status_code == 409
+    assert (r.status_code, r.json()["message"]) == (409, MOVED_NEXT)
     assert _status(bd_db, 302) == "carried"
 
 
@@ -186,3 +187,122 @@ def test_give_me_10_more_on_the_weekend_goes_to_the_top_of_next_week(built, bd_a
     assert len(copy) == 1 and copy[0][2] == "open" and copy[0][3] == extra[0]["id"]
     new = _week(bd_as_user(AVERY), "2026-11-09")
     assert co in [x["company"]["id"] for x in new["rows"] if x["carried_from_week"] == "2026-11-02"]
+
+
+def _rest(db, *contacts):
+    """A no-answer call on Thursday Nov 5: the 3-day rest keeps these people off a fresh pick on Friday."""
+    for cid in contacts:
+        db.execute("insert into bd.interactions (contact_id, kind, direction, outcome, occurred_at, user_id)"
+                   " values (%s, 'call', 'out', 'no_answer', '2026-11-05T10:00:00-06:00', 1)", (cid,))
+
+
+def test_undo_after_the_build_on_a_row_nobody_there_is_yours_changes_nothing(bd_seeded, bd_as_user, bd_db,
+                                                                             bd_today):
+    """Dana's row was taken off on Thursday and she went to Blair on Saturday, after the build. Undo cannot
+    put the row on next week's list (it does not qualify), and nothing stays open on last week: 409, and
+    the row stays taken off."""
+    bd_today("2026-11-05")
+    _rest(bd_db, 21)
+    assert bd_as_user(AVERY).post("/api/bd/tasks/302/snooze", json={}).status_code == 200
+    bd_today("2026-11-06")
+    batch = weekly.build_batch(bd_db, AVERY, "2026-11-06")["batch"]["id"]
+    before = _next(bd_db, batch)
+    bd_today("2026-11-07")
+    bd_db.execute("update bd.contacts set owner_id = 2 where id = 21")
+    r = bd_as_user(AVERY).post("/api/bd/tasks/302/reopen", json={})
+    assert (r.status_code, r.json()["message"]) == (409, NOT_YOURS)
+    assert _status(bd_db, 302) == "snoozed" and _next(bd_db, batch) == before
+
+
+def test_undo_after_the_build_clears_what_closed_the_tasks_a_row_leaves_behind(bd_seeded, bd_as_user, bd_db,
+                                                                              bd_today):
+    """Dana and Sol are on Prairie Ridge LLC's row, taken off on Thursday with a reason. Sol goes to Blair
+    after the build; Undo on Saturday carries Dana's task, and Sol's stays off with no old reason left."""
+    sol = bd_db.execute("insert into bd.contacts (company_id, name, phone, category, owner_id, confirmed)"
+                        " values (10, 'Sol Test', '913-555-0197', 'bd', 1, true) returning id").fetchone()["id"]
+    sols = bd_db.execute("insert into bd.tasks (batch_id, contact_id, kind, reason, reasons, score)"
+                         " values (201, %s, 'followup', 'Follow up', '{}', 20) returning id", (sol,)).fetchone()["id"]
+    bd_today("2026-11-05")
+    _rest(bd_db, 21, sol)
+    assert bd_as_user(AVERY).post("/api/bd/tasks/302/snooze", json={"reason": "Busy week"}).status_code == 200
+    bd_db.execute("update bd.tasks set closed_by_archive = true where id = %s", (sols,))
+    bd_today("2026-11-06")
+    weekly.build_batch(bd_db, AVERY, "2026-11-06")
+    bd_db.execute("update bd.contacts set owner_id = 2 where id = %s", (sol,))
+    bd_today("2026-11-07")
+    r = bd_as_user(AVERY).post("/api/bd/tasks/302/reopen", json={})
+    assert r.status_code == 200 and r.json()["task"]["status"] == "carried"
+    left = bd_db.execute("select status, snooze_reason, closed_by_archive from bd.tasks where id = %s",
+                         (sols,)).fetchone()
+    assert left == {"status": "snoozed", "snooze_reason": None, "closed_by_archive": False}
+
+
+def test_weekend_done_ignores_a_copy_a_forced_re_run_left_behind(built, bd_as_user, bd_db, bd_today):
+    """Dana went to Blair, and the admin re-ran next week's list on Saturday: her copy did not qualify and
+    was taken off in the replaced batch. Done on last week's row is not refused for it: the row is not on
+    next week's list."""
+    bd_today("2026-11-07")
+    bd_db.execute("update bd.contacts set owner_id = 2 where id = 21")
+    weekly.build_batch(bd_db, AVERY, "2026-11-07", force=True)
+    r = bd_as_user(AVERY).post("/api/bd/tasks/302/done", json={})
+    assert r.status_code == 200, r.text
+    assert _status(bd_db, 302) == "done"
+
+
+def test_done_reads_the_task_again_after_waiting_for_a_build(built, bd_as_user, bd_db, bd_today, monkeypatch):
+    """Done on next week's copy while an admin's forced re-run moves it to another batch: the route waits
+    on the builds' lock, then reads where the task is now, instead of finding no row (a 500)."""
+    from bd.routers import week as week_router
+
+    copy = next(t for t in _next(bd_db, built) if t[3] == 302)[0]
+    real = week_router.weekly.lock_lists
+
+    def lock_then_moved(conn, *a, **kw):
+        out = real(conn, *a, **kw)
+        moved = conn.execute("insert into bd.task_batches (owner_id, week_start, kind) values (1, '2026-11-09',"
+                             " 'ten_more') returning id").fetchone()["id"]
+        conn.execute("update bd.tasks set batch_id = %s where id = %s", (moved, copy))
+        return out
+
+    monkeypatch.setattr(week_router.weekly, "lock_lists", lock_then_moved)
+    bd_today("2026-11-07")
+    r = bd_as_user(AVERY).post("/api/bd/tasks/%d/done" % copy, json={})
+    assert r.status_code == 200, r.text
+    assert r.json()["task"]["status"] == "done"
+
+
+def test_give_me_10_more_on_the_weekend_leaves_out_companies_on_next_weeks_list(built, bd_as_user, bd_db,
+                                                                               bd_today):
+    """Next week's fresh rows were marked Done over the weekend. Give Me 10 More on Saturday never picks
+    their companies (they would be marked carried with no copy and vanish from both weeks): only Kit's new
+    company is left."""
+    co = bd_db.execute("insert into bd.companies (name, normalized_name) values ('Test Mill', 'test mill')"
+                       " returning id").fetchone()["id"]
+    bd_db.execute("insert into bd.contacts (company_id, name, phone, category, owner_id)"
+                  " values (%s, 'Kit Test', '913-555-0150', 'bd', 1)", (co,))
+    bd_today("2026-11-07")
+    avery = bd_as_user(AVERY)
+    for t in _next(bd_db, built):
+        if t[3] is None:
+            assert avery.post("/api/bd/tasks/%d/done" % t[0], json={}).status_code == 200
+    r = avery.post("/api/bd/week/ten-more", json={})
+    assert r.status_code == 200, r.text
+    extra = [x for x in r.json()["week"]["rows"] if x["section"] == "more"]
+    assert [x["company"]["id"] for x in extra] == [co]
+
+
+def test_restoring_a_person_after_the_build_puts_their_row_on_next_weeks_list(bd_seeded, bd_as_user, bd_db,
+                                                                             bd_today):
+    """Dana is archived on Thursday (her row closes) and restored on Saturday, after the build. Her row
+    does not open on last week, which nobody looks at: it goes to the top of next week's list, carried."""
+    bd_today("2026-11-05")
+    assert bd_as_user(AVERY).post("/api/bd/contacts/21/archive", json={"archived": True}).status_code == 200
+    assert _status(bd_db, 302) == "snoozed"
+    bd_today("2026-11-06")
+    batch = weekly.build_batch(bd_db, AVERY, "2026-11-06")["batch"]["id"]
+    assert 302 not in {t[3] for t in _next(bd_db, batch)}
+    bd_today("2026-11-07")
+    assert bd_as_user(AVERY).post("/api/bd/contacts/21/archive", json={"archived": False}).status_code == 200
+    assert _status(bd_db, 302) == "carried"
+    copy = [t for t in _next(bd_db, batch) if t[3] == 302]
+    assert [(t[1], t[2]) for t in copy] == [(21, "open")]

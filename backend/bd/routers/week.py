@@ -47,8 +47,14 @@ and next week holds copies (tasks.carried_from_task_id, migration 024; Task and 
     reopen    409, "This row moved to next week." before Monday, "This row moved to this week." after.
               Undo on a done or snoozed row of a week whose next Friday batch is built, before that
               Monday, carries the row at once (weekly.carry_forward: a copy at the top of next week's
-              batch, unless its company is already on that list) and answers status "carried".
-    ten-more  pressed between the build and Monday, its rows carry to next week's batch at once.
+              batch, unless its company is already on that list) and answers status "carried". A
+              row with nobody who qualifies cannot carry and may not open on the old week: 409
+              CANNOT_CARRY, nothing changes.
+    snooze    409 with the same words as reopen.
+    ten-more  pressed between the build and Monday, its rows carry to next week's batch at once, and
+              it leaves out every company on next week's list in any state.
+Each of done, reopen and snooze reads the task again once the lock is held (_lock_list): a forced
+re-run may have moved a copy to its new batch meanwhile.
 
 THE 10 HOLDS MAINTENANCE (#859). The week's build puts up to 3 due maintenance rows inside the 10
 (bd/weekly.py pick_weekly), so a maintenance row on the live Friday batch is section "ten" like any
@@ -96,6 +102,9 @@ MAX_NOTE = 2000
 # Monday (after the Friday batch) it is next week's.
 MOVED_THIS_WEEK = "This row moved to this week."
 MOVED_NEXT_WEEK = "This row moved to next week."
+# Undo after the Friday batch on a row that cannot carry (#1012, decided 5 and 9): it may not open on the
+# old week, and it does not qualify for next week's list.
+CANNOT_CARRY = "This row can't move to next week. Nobody there is on your list now."
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────────────────────
@@ -339,10 +348,13 @@ def _ids(row) -> list:
     return [t["id"] for t in row]
 
 
-def _lock_list(conn, task) -> None:
+def _lock_list(conn, task):
     """The builds' lock of the task's list (weekly.lock_lists), taken before any task is locked: Done
-    and Undo on a carried row change next week's batch too, and a build must not be making it."""
+    and Undo on a carried row change next week's batch too, and a build must not be making it. Returns
+    the task read again once the lock is held: a forced re-run that committed meanwhile may have moved
+    it to its new batch (_row_tasks reads the row by batch)."""
     weekly.lock_lists(conn, [], bizdate.today_central(), task_ids=[task["id"]])
+    return _load_task(conn, task["id"])
 
 
 def _moved_words(task) -> str:
@@ -359,8 +371,12 @@ def _done_carried(conn, task, tasks) -> None:
     words = _moved_words(task)
     if words == MOVED_THIS_WEEK:
         raise errors.conflict(words)
-    copies = conn.execute("select id, status from tasks where carried_from_task_id = any(%s) order by id for update",
-                          (_ids(tasks),)).fetchall()
+    # Only a copy on a live list: one a forced re-run left behind in the batch it replaced is not on
+    # next week's list.
+    copies = conn.execute(
+        "select t.id, t.status from tasks t join task_batches b on b.id = t.batch_id"
+        " where t.carried_from_task_id = any(%s) and b.replaced_at is null order by t.id for update of t",
+        (_ids(tasks),)).fetchall()
     if any(c["status"] != "open" for c in copies):
         raise errors.conflict(words)
     conn.execute("delete from tasks where id = any(%s)", ([c["id"] for c in copies],))
@@ -421,7 +437,7 @@ def task_done(task_id: str = Path(alias="id"), body: Any = Body(None), me: dict 
     with db.connect() as conn:
         task = _salesperson_task(conn, me, task_id)
         paging.json_object(body)
-        _lock_list(conn, task)
+        task = _lock_list(conn, task)
         tasks = _row_tasks(conn, task)
         status = _row_status(tasks)
         if status == "done":
@@ -448,8 +464,12 @@ def task_snooze(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
     with db.connect() as conn:
         task = _salesperson_task(conn, me, task_id)
         reason = _body_text(body, "reason", MAX_REASON, "reason")
+        task = _lock_list(conn, task)
         tasks = _row_tasks(conn, task)
-        if _row_status(tasks) != "open":
+        status = _row_status(tasks)
+        if status == "carried":
+            raise errors.conflict(_moved_words(task))
+        if status != "open":
             raise errors.conflict("Only an open task can be skipped.")
         # Back on the next week's Monday: the company is simply scored again on Friday.
         until = bizdate.add_days(task["week_start"], 7)
@@ -469,7 +489,7 @@ def task_reopen(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
     with db.connect() as conn:
         task = _salesperson_task(conn, me, task_id)
         paging.json_object(body)
-        _lock_list(conn, task)
+        task = _lock_list(conn, task)
         tasks = _row_tasks(conn, task)
         status = _row_status(tasks)
         if status == "open":
@@ -478,15 +498,19 @@ def task_reopen(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
             raise errors.conflict(_moved_words(task))
         # Once next week's Friday batch is built (and before Monday) the row does not open on this week:
         # it goes straight to the top of next week's list, carried (#1012, decided 9). A task of the row
-        # whose person no longer qualifies stays off.
-        carried = []
-        if bizdate.today_central() < bizdate.add_days(task["week_start"], 7):
-            carried = weekly.carry_forward(conn, task["owner_id"], task["week_start"], _ids(tasks))
+        # whose person no longer qualifies stays off, with nothing left of what closed it. A row with
+        # nobody who qualifies cannot carry and may not open on the old week: 409, nothing changes.
+        monday = bizdate.add_days(task["week_start"], 7)
+        built = (bizdate.today_central() < monday
+                 and weekly.live_friday(conn, task["owner_id"], monday) is not None)
+        carried = weekly.carry_forward(conn, task["owner_id"], task["week_start"], _ids(tasks)) if built else []
+        if built and not carried:
+            raise errors.conflict(CANNOT_CARRY)
         if carried:
             conn.execute(
-                "update tasks set status = 'snoozed', snoozed_until = %s, done_at = null, done_by = null"
-                " where id = any(%s) and not (id = any(%s))",
-                (bizdate.add_days(task["week_start"], 7), _ids(tasks), carried))
+                "update tasks set status = 'snoozed', snoozed_until = %s, done_at = null, done_by = null,"
+                " snooze_reason = null, closed_by_archive = false where id = any(%s) and not (id = any(%s))",
+                (monday, _ids(tasks), carried))
         else:
             conn.execute(
                 "update tasks set status = 'open', done_at = null, done_by = null, snoozed_until = null,"

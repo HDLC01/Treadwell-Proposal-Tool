@@ -2704,3 +2704,48 @@ def test_the_friday_run_carries_the_open_rows_and_the_old_week_says_so(page_as, 
         assert FROM_LAST_WEEK in visible_pills(rows.nth(i))
     assert FROM_LAST_WEEK not in visible_pills(rows.nth(2))
     assert not sideways(pg)
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_done_on_a_carried_row_before_the_week_ends_counts_for_this_week(page_as, expect, viewport):
+    """Decided 9: after the Friday run, and until the week ends, a row carried to next week has Done.
+    Pressing it counts the row for this week (it moves to the done part) and takes its copy off next
+    week's list."""
+    _, pg = page_as("/bd/?owner=1", EMERY, viewport)
+    wait_week(pg)
+    assert post_status(pg, "/api/bd/admin/weekly/run", {"owner": 1}) == {"ok": True}
+    reload_week(pg)
+    if pg.locator('[data-act="toggle-done"][aria-expanded="false"]').count():
+        pg.locator('[data-act="toggle-done"]:visible').first.click()
+    row = pg.locator('#wk-done [data-task="%d"][data-status="carried"]' % DANA)
+    done = row.locator('[data-act="done"]')
+    expect(done).to_be_visible()
+    box = done.bounding_box()
+    assert box["width"] >= 44 and box["height"] >= 44
+    assert not sideways(pg)
+    done.click()
+    expect(pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)).to_be_visible()
+    expect(pg.locator(".wk-end-title")).to_have_text("This week is finished: 2 of 3 done, 1 carried to next week.")
+    nxt = week_json(pg, owner=1, week_start="2026-11-09")
+    assert 10 not in {r["company"]["id"] for r in nxt["rows"]}, "its copy is off next week's list"
+    assert [r["carried_from_week"] for r in nxt["rows"]][:1] == ["2026-11-02"]
+
+
+def test_give_me_10_more_after_the_friday_run_says_the_rows_went_to_next_week(env, page_as, expect):
+    """Decided 9: every row of the week is done and next week's list is built; Give me 10 more puts the
+    new company straight on next week's list, and the page says so instead of "added below" (no empty
+    "more" list is drawn on this week)."""
+    _, pg = page_as("/bd/?owner=1", EMERY)
+    wait_week(pg)
+    mark_done(pg, HAL)
+    mark_done(pg, DANA)
+    assert post_status(pg, "/api/bd/admin/weekly/run", {"owner": 1}) == {"ok": True}
+    co = run_sql(env[1], "insert into companies (name, normalized_name) values ('Test Mill', 'test mill') returning id")
+    run_sql(env[1], "insert into contacts (company_id, name, phone, category, owner_id)"
+            " values (%s, 'Kit Test', '913-555-0150', 'bd', 1)", (co[0]["id"],))
+    reload_week(pg)
+    pg.locator("#ten-more-btn").click()
+    expect(toasts(pg)).to_contain_text("1 more company added to next week's list.")
+    assert pg.locator(".wk-extra").count() == 0
+    nxt = week_json(pg, owner=1, week_start="2026-11-09")
+    assert "Test Mill" in [r["company"]["name"] for r in nxt["rows"] if r["carried_from_week"] == "2026-11-02"]

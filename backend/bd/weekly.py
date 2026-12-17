@@ -646,20 +646,20 @@ MERGED_AWAY_SQL = (
     " where e.kind = 'company_merged' and m.merged_into is not null and e.at >= t.created_at"
     " and e.data->'contacts' @> to_jsonb(t.contact_id))")
 
-# Every task that may carry, with what decides whether it does: its week, its person's company now, and
-# whether the row's owner still owns that person (not archived, not merged away, at a live account).
+# Every task that may carry, with what decides whether it does: its week, its person's company now (every
+# person has one: contacts.company_id is not null), and whether the row's owner still owns that person
+# (not archived, not merged away, at a live account).
 _CARRY_SELECT = (
     "select t.*, b.week_start, c.company_id,"
-    " (c.owner_id = b.owner_id and c.archived_at is null and coalesce(co.merged_into is null, true)"
+    " (c.owner_id = b.owner_id and c.archived_at is null and co.merged_into is null"
     "  and not " + MERGED_AWAY_SQL + ") as qualifies"
     " from tasks t join task_batches b on b.id = t.batch_id join contacts c on c.id = t.contact_id"
-    " left join companies co on co.id = c.company_id")
+    " join companies co on co.id = c.company_id")
 
 
 def _carry_key(t: Any) -> Any:
-    """The company a task's row is for (its person's company now; a person with none is a company of
-    their own), as rank_companies keys a company pick."""
-    return t["company_id"] if t["company_id"] is not None else ("contact", t["contact_id"])
+    """The company a task's row is for: its person's company now, as rank_companies keys a company pick."""
+    return t["company_id"]
 
 
 def carry_rows(tasks: Any) -> list:
@@ -708,6 +708,15 @@ def _carry(conn: Any, rows: list, batch_id: Any, taken: set) -> dict:
     return out
 
 
+def next_list_companies(conn: Any, owner: Any, week_start: Any) -> set:
+    """The companies with anyone, in any state, on the owner's lists of the week after the one starting
+    `week_start` (next week's Friday batch exists from Friday 16:00)."""
+    return {r["company_id"] for r in conn.execute(
+        "select distinct c.company_id from tasks t join task_batches b on b.id = t.batch_id"
+        " join contacts c on c.id = t.contact_id where b.owner_id = %s and b.week_start = %s",
+        (_owner_id(owner), bizdate.add_days(bizdate.parse_date(week_start), 7))).fetchall()}
+
+
 def live_friday(conn: Any, owner: Any, week_start: Any) -> Any:
     """The id of the owner's live Friday batch of the week starting `week_start`, or None."""
     row = conn.execute("select id from task_batches where owner_id = %s and week_start = %s and kind = 'friday'"
@@ -730,11 +739,26 @@ def carry_forward(conn: Any, owner: Any, week_start: Any, task_ids: Any) -> list
         return []
     tasks = conn.execute(_CARRY_SELECT + " where t.id = any(%s) order by t.id for update of t",
                          (list(task_ids),)).fetchall()
-    on_list = {_carry_key(r) for r in conn.execute(
-        "select t.contact_id, c.company_id from tasks t join task_batches b on b.id = t.batch_id"
-        " join contacts c on c.id = t.contact_id where b.owner_id = %s and b.week_start = %s",
-        (_owner_id(owner), nxt)).fetchall()}
-    return _carry(conn, carry_rows(tasks), batch, on_list)["marked"]
+    return _carry(conn, carry_rows(tasks), batch, next_list_companies(conn, owner, week_start))["marked"]
+
+
+def carry_reopened(conn: Any, task_ids: Any, today: Any) -> list:
+    """Tasks a writer outside This Week's buttons has just reopened (a person restored,
+    bd/routers/contacts.py): those on `today`'s week go to next week's list as carry_forward puts them,
+    once its Friday batch is built, so none stays open on a week nobody looks at (#1012, decided 9).
+    Call after taking the owners' list locks (lock_lists). Returns the ids marked carried. (A company
+    move's Undo does not use it: its two minutes leave next week's list as built.)"""
+    ws = bizdate.week_start(_day(today))
+    rows = conn.execute("select t.id, b.owner_id from tasks t join task_batches b on b.id = t.batch_id"
+                        " where t.id = any(%s) and t.status = 'open' and b.week_start = %s order by t.id",
+                        (list(task_ids or []), ws)).fetchall()
+    by_owner: dict = {}
+    for r in rows:
+        by_owner.setdefault(r["owner_id"], []).append(r["id"])
+    out: list = []
+    for owner_id in sorted(by_owner):
+        out += carry_forward(conn, owner_id, ws, by_owner[owner_id])
+    return out
 
 
 # ── the builds ───────────────────────────────────────────────────────────────────────────────
@@ -826,13 +850,19 @@ def ten_more(conn: Any, owner: Any, today: Any, n: Any = TEN_MORE_COUNT) -> dict
     week's Friday batch exists from Friday 16:00), and any company where anyone was tried in the last
     3 days. Raises NothingLeft when nobody is left. Once next week's Friday batch is built (Friday
     evening, the weekend), the new rows go straight to its top, carried (#1012, decided 9:
-    carry_forward). Returns the build_batch shape."""
+    carry_forward), and every company on next week's list in any state is left out. Returns the
+    build_batch shape."""
     owner_id = _owner_id(owner)
     day = _day(today)
     ws = bizdate.week_start(day)
     with _transaction(conn, day):
         _lock_owner(conn, owner_id)
-        picks = members(pick_next(rank_owned(conn, owner_id, day, ws, any_status=True), n))
+        # After the build its rows go to next week's list, so a company on that list in any state (a row
+        # marked Done there too) is left out: it would be marked carried with no copy and vanish.
+        built = live_friday(conn, owner_id, bizdate.add_days(ws, 7)) is not None
+        taken = next_list_companies(conn, owner_id, ws) if built else set()
+        picks = members(pick_next([p for p in rank_owned(conn, owner_id, day, ws, any_status=True)
+                                   if p["company_id"] not in taken], n))
         if not picks:
             raise NothingLeft(owner_id, ws)
         batch_id = _new_batch(conn, owner_id, ws, "ten_more")

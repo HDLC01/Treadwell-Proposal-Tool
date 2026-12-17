@@ -1052,6 +1052,8 @@
 .bd-app .wk-who .who-sub a:hover { color: var(--bd-ink); text-decoration: underline; text-underline-offset: 3px; }
 .bd-app .wk-outcome { grid-area: outcome; font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-undo { grid-area: undo; }
+/* Done on a row carried to next week, until the week ends (#1012) */
+.bd-app .wk-carried-done { grid-area: undo; }
 @container wk-main (min-width: 520px) {
   .bd-app .wk-list .wk-row.wk-done-row { grid-template-columns: 40px minmax(0, 1fr) auto auto; grid-template-areas: "av who outcome undo";
     gap: 0 16px; padding: 8px 16px; }
