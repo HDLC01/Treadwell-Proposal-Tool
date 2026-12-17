@@ -128,6 +128,8 @@ def test_a_calls_draft_follow_up_email_reads_confirm_the_email_first_and_opens_t
     expect(btn).to_be_enabled()
     expect(btn).to_have_accessible_name(re.compile("^" + CONFIRM_FIRST))
     expect(pg.locator("#cd-gd-why-%d" % CALL)).to_have_count(0)
+    btn.scroll_into_view_if_needed()
+    shot(pg, "contact-desktop-call-button")
     btn.click()
     expect(box(pg)).to_be_visible()
     no_draft_opened(pg, g, expect)
