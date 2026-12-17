@@ -1545,12 +1545,19 @@
     });
   }
 
-  /** Give me another (#1016): one company a press. The toast names it; the page moves to its row. */
+  /** Give me another (#1016): one company a press. The toast names it (the answer's task_id, so a row
+   *  another press added meanwhile is never named instead) and focus stays on the button, so pressing
+   *  again needs no Tab or scroll back to it. Each press closes the last press's toast, so a phone's
+   *  stack of two never covers the button (nor, on the 409, the sentence under it). */
+  var anotherToast = null;
+  function anotherSays(msg) {
+    if (anotherToast) anotherToast();
+    anotherToast = toast(msg, { kind: "ok" });
+  }
+
   function tenMore(btn) {
     var w = S.week;
     var body = w.owner && w.owner.id != null ? { owner: w.owner.id } : {};
-    var had = {};
-    rowsOf(w).forEach(function (x) { had[x.id] = true; });
     if (btn.classList.contains("is-busy")) return;
     btn.classList.add("is-busy"); btn.setAttribute("aria-busy", "true");
     BDApi.post("/api/bd/week/ten-more", body).then(function (r) {
@@ -1558,25 +1565,15 @@
       setWeek(r.week);
       S.nextWeek = undefined;
       renderAll();
-      var added = rowsOf(r.week).filter(function (x) { return !had[x.id]; })[0];
-      if (!added) { toast("Nothing new to add.", { kind: "ok" }); return; }
+      focusLater("#ten-more-btn");
+      var added = rowsOf(r.week).filter(function (x) { return (x.task_ids || [x.id]).indexOf(r.task_id) >= 0; })[0];
+      if (!added) { anotherSays("Nothing new to add."); return; }
       // After the Friday batch the new row goes straight to next week's list, carried (#1012, decided 9).
-      if (isCarried(added)) {
-        toast(companyName(added) + " added to next week's list.", { kind: "ok" });
-        return;
-      }
-      toast(companyName(added) + " added below.", { kind: "ok" });
-      // Its row in "Extra companies", or Next up when it is the one thing left to call.
-      var target = shownTarget(["#wk-t-" + added.id, '#wk-next [data-task="' + added.id + '"]', "#wk-extra-h"]);
-      if (target && target.matches('[data-task="' + added.id + '"]')) target = document.getElementById("wk-next");
-      if (target) {
-        var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        target.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
-        try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); }
-      }
+      anotherSays(companyName(added) + (isCarried(added) ? " added to next week's list." : " added below."));
     }, function (e) {
       btn.classList.remove("is-busy"); btn.removeAttribute("aria-busy");
       if (e && e.status === 409) {
+        if (anotherToast) anotherToast();   // so it never sits over the sentence under the button
         S.moreMsg = e.message || "Everyone on your list is already covered this week.";
         renderMain();
         focusLater("#ten-more-btn");

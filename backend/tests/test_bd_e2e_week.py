@@ -946,6 +946,20 @@ def press_another(pg, expect, company):
     btn.click()
     expect(toasts(pg)).to_contain_text(company + " added below.")
     expect(btn).not_to_have_attribute("aria-busy", "true")
+    # Focus stays on the button, so pressing again needs no Tab or scroll back to it.
+    expect(btn).to_be_focused()
+
+
+def test_give_me_another_names_the_company_this_press_added(page_as, expect):
+    """#1016: the toast names the company the press added, read off the answer's task_id, not the first
+    row the page had not drawn. Another press (Avery on her phone) adds Bluestem Logistics behind this
+    page's back; pressing here adds Cottonwood & Sons Paving, and the toast says so."""
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    assert post_status(pg, "/api/bd/week/ten-more") == {"ok": True}
+    press_another(pg, expect, "Cottonwood & Sons Paving")
+    expect(toasts(pg)).not_to_contain_text("Bluestem Logistics added below.")
+    expect(pg.locator(".wk-extra .wk-co-name")).to_have_text(["Bluestem Logistics", "Cottonwood & Sons Paving"])
 
 
 def test_give_me_another_adds_one_company_a_press_and_never_moves_the_10(page_as, expect):
@@ -964,6 +978,9 @@ def test_give_me_another_adds_one_company_a_press_and_never_moves_the_10(page_as
     expect(extra.locator(".section-meta")).to_have_text("0 of 1 extra done")
     assert "1 of 3 done" in summary(pg)
     press_another(pg, expect, "Cottonwood & Sons Paving")
+    # Each press closes the last press's toast, so a phone's stack never covers the button.
+    # (counted now: an expect would wait out the first toast's own 4 seconds)
+    assert pg.locator("#bd-toasts .toast:not(.toast-out)", has_text="added below").count() == 1
     expect(extra).to_have_count(1)
     expect(extra.locator(".wk-co-name")).to_have_text(["Bluestem Logistics", "Cottonwood & Sons Paving"])
     firsts = [t.strip() for t in extra.locator(".wk-co-first").all_inner_texts()]
@@ -979,6 +996,9 @@ def test_give_me_another_adds_one_company_a_press_and_never_moves_the_10(page_as
     assert "1 of 3 done" in s and DUE_ONE in s, s
     pg.locator("#ten-more-btn").click()
     expect(pg.locator(".wk-ten-msg")).to_have_text("Everyone on your list is already covered this week.")
+    # The last press's toast is closed, so on a phone it never sits over the sentence under the button.
+    assert pg.locator("#bd-toasts .toast:not(.toast-out)", has_text="added below").count() == 0
+    expect(pg.locator("#ten-more-btn")).to_be_focused()
     expect(extra.locator(".wk-co-name")).to_have_count(2)
     assert "1 of 3 done" in summary(pg)
 

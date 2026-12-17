@@ -1103,7 +1103,9 @@ in the order, that one call added before #1016. It leaves out any company with s
 lists in any state or still open on a later week's list, and any company where anyone was tried in the
 last 3 days. Once next week's Friday batch is built, any company on next week's list in any state is left
 out too, and the new row goes straight to the top of that batch as a carried row (#1012). It never
-changes `done_count`/`total`. Answers `{ "ok": true, "week": WeekView }` for the week it was built in. A
+changes `done_count`/`total`. Answers `{ "ok": true, "week": WeekView, "task_id": int }`: the week it was
+built in, and the id of the task this call added (the page names that company, even when another call,
+say from the same person's phone, added a row it has not drawn yet). A
 salesperson asks on their own list only (403 `"You can ask for more only on your own list."`); nobody
 left is 409 `"Everyone on your list is already covered this week."`.
 

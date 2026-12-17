@@ -879,7 +879,7 @@ def another(conn: Any, owner: Any, today: Any) -> dict:
     left. Once next week's Friday batch is built (Friday evening, the weekend), the new row goes straight
     to its top, carried (#1012, decided 9: carry_forward), and every company on next week's list in any
     state is left out. It never touches the Friday batch, so "N of 10 done" never moves. Returns the
-    build_batch shape."""
+    build_batch shape plus `task_ids`, the ids of the tasks it added (one), in pick order."""
     owner_id = _owner_id(owner)
     day = _day(today)
     ws = bizdate.week_start(day)
@@ -894,10 +894,11 @@ def another(conn: Any, owner: Any, today: Any) -> dict:
         if not picks:
             raise NothingLeft(owner_id, ws)
         batch_id = another_batch(conn, owner_id, ws)
-        carried = carry_forward(conn, owner_id, ws, _insert_tasks(conn, batch_id, picks))
+        task_ids = _insert_tasks(conn, batch_id, picks)
+        carried = carry_forward(conn, owner_id, ws, task_ids)
         batch = conn.execute(serialize.BATCH_SELECT + " where b.id = %s", (batch_id,)).fetchone()
     return {"batch": batch, "picks": picks, "tasks_created": len(picks), "carried": len(carried), "snoozed": 0,
-            "replaced": []}
+            "replaced": [], "task_ids": task_ids}
 
 
 def run_due(conn: Any, now: Any = None, commit: bool = False, failed: list | None = None) -> list:

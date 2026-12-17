@@ -431,7 +431,9 @@ def get_week(owner: str | None = Query(None), week_start: str | None = Query(Non
 @router.post("/api/bd/week/ten-more")
 def give_another(body: Any = Body(None), me: dict = Depends(require_role("salesperson"))):
     """Give me another (#1016): ONE more company on this week's one Give me another batch (weekly.another),
-    the next by score, leaving out anyone on this week's lists in any state; answers with the whole week.
+    the next by score, leaving out anyone on this week's lists in any state; answers with the whole week
+    and the id of the task it added (`task_id`), so the page names that company even when another press
+    added a row it has not drawn yet.
     The path keeps the old button's name (Give Me 10 More), as task_batches.kind keeps 'ten_more'."""
     # api.js reads body.owner, and a body that is not an object has none.
     asked = body.get("owner") if isinstance(body, dict) else None
@@ -443,10 +445,10 @@ def give_another(body: Any = Body(None), me: dict = Depends(require_role("salesp
             raise errors.forbidden("You can ask for more only on your own list.")
         today = bizdate.today_central()          # read once: the build and the answer share a week
         try:
-            weekly.another(conn, who, today)
+            added = weekly.another(conn, who, today)
         except weekly.NothingLeft:
             raise errors.conflict("Everyone on your list is already covered this week.") from None
-        return {"ok": True, "week": week_view(conn, who, bizdate.week_start(today))}
+        return {"ok": True, "week": week_view(conn, who, bizdate.week_start(today)), "task_id": added["task_ids"][0]}
 
 
 # ── the task buttons ─────────────────────────────────────────────────────────────────────────

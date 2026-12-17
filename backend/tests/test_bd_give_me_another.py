@@ -61,8 +61,8 @@ def bizdate_week(day):
 
 
 def _vary_scores(db, owner):
-    """Key accounts (+20) and importance 2 (+10) on some of the owner's people, so the order is by score
-    first and only ties fall to the week's random order."""
+    """Importance 3, 2 or 1 across the owner's people, so the order is by score first and only ties fall
+    to the week's random order."""
     ids = [r["id"] for r in db.execute("select id from bd.contacts where owner_id = %s order by id",
                                        (owner,)).fetchall()]
     for i, cid in enumerate(ids):
@@ -196,6 +196,9 @@ def test_the_route_adds_one_and_the_week_shows_one_list(team, bd_as_user, bd_db)
         assert (w["done_count"], w["total"]) == (1, 2), "N of 10 done never moves"
         new = {t["contact"]["id"] for t in more} - seen
         assert len(new) == 1 and on_list not in new
+        # The answer names the task it added, so the page's toast names that company even when another
+        # press (the same person on another device) added a row the page has not drawn yet.
+        assert [t["id"] for t in more if t["contact"]["id"] in new] == [r.json()["task_id"]]
         seen |= new
     r = as_(bd_as_user, team["sam"]).post("/api/bd/week/ten-more", json={})
     assert r.status_code == 409 and r.json() == {"ok": False, "error": "conflict", "message": COVERED}
@@ -213,7 +216,7 @@ def _section(text, head):
 def test_the_contract_and_the_admin_help_say_one_company():
     contract = (ROOT / "docs" / "bd" / "api-contract.md").read_text(encoding="utf-8")
     route = _section(contract, "#### `POST /api/bd/week/ten-more`")
-    assert "Give me another" in route and "one" in route.lower()
+    assert "Give me another" in route and "**one** BD company" in route and '"task_id"' in route
     assert "next 10" not in route and COVERED in route
     assert "Give Me 10 More" not in contract.replace("Give Me 10 More (its old name", "")
     admin = (ROOT / "frontend" / "bd" / "js" / "bd-admin.js").read_text(encoding="utf-8")
