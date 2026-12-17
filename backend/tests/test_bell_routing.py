@@ -138,6 +138,22 @@ def test_only_an_admin_changes_a_role_list(world):
     assert lists["billing"]["emails"] == [KYLENE] and lists["billing"]["label"] == "Billing"
     assert set(lists) == {"billing", "company_owner", "estimating_head", "bd", "system_alerts"}
 
+def test_a_member_given_notification_sending_may_change_a_role_list(world, monkeypatch):
+    """The role lists live on the Notification Sending page, so the Special permission that opens
+    that page to a member lets them edit the lists too."""
+    import special_permissions
+    monkeypatch.setattr(special_permissions, "has",
+                        lambda email, key: email == RJ and key == special_permissions.NOTIFICATIONS)
+
+    world.act("rj", "PUT", "/api/bell/roles", {"role": "billing", "emails": [KYLENE]})
+
+    lists = {x["role"]: x for x in world.act("kyle", "GET", "/api/bell/roles")["roles"]}
+    assert lists["billing"]["emails"] == [KYLENE]
+    r = client.put("/api/bell/roles", json={"role": "billing", "emails": [RJ]},
+                   headers={"Authorization": "Bearer kylene"})
+    assert r.status_code == 403
+
+
 
 def test_a_role_list_takes_only_email_addresses(world):
     r = client.put("/api/bell/roles", json={"role": "billing", "emails": ["not an address"]},
@@ -321,6 +337,19 @@ def test_bringing_back_and_the_test_flag_are_info_for_the_estimator(world):
     assert bodies == {"Jayhawk": "Brought back by staff · by Will",
                       "Sysco": "Filed as a Test Project · by Will"}
     assert world.badge("kyle") == 0
+
+def test_taking_the_test_flag_off_is_info_for_the_estimator_too(world):
+    world.project("p1", "Jayhawk", is_test=True)
+    launch(world)
+    world.now += timedelta(minutes=5)
+
+    world.act("will", "POST", "/api/draft/p1/test", {"is_test": False})
+
+    card = world.card("kyle", "Jayhawk")
+    assert card["body"] == "Filed back with the real bids · by Will"
+    assert card["level"] == "info" and card["unread"] is True
+    assert world.badge("kyle") == 0 and mine(world, "will") == []
+
 
 
 def test_filing_to_dropbox_is_recorded_once_with_who_did_it(world):
@@ -575,3 +604,97 @@ def test_a_gc_project_outside_the_drafts_list_is_still_judged_by_the_gc_board(wo
     assert team(world, "rj") == []
     assert team(world, "will") == ["Dana · Loading Dock"]
     assert mine(world, "kyle") == ["Dana · Loading Dock"]
+
+
+# ── All team: BD news and system alerts (#970 criteria) ──────────────────────
+def _news(world, kind, key, title, page=None):
+    """News the bell holds that belongs to no Project: what BD and the system-alert sources will
+    record (#974 on). Nobody is given a row, so it shows only on All team."""
+    import notification_store
+    data = {"title": title, "body": "Something happened"}
+    if page:
+        data["page"] = page
+    notification_store.record([{
+        "type": kind, "level": "normal", "subject_kind": kind, "subject_key": key,
+        "source": "test", "source_key": "%s:%s" % (kind, key), "data": data, "to": []}],
+        now=world.now)
+
+
+def test_bd_news_shows_on_all_team_only_to_people_with_a_bd_role(world, monkeypatch):
+    """Page access is not enough for BD: Will may open every page, but only RJ sells."""
+    import bell
+    monkeypatch.setattr(bell, "has_bd_role", lambda email: email == RJ)
+    launch(world)
+    _news(world, "bd_contact", "c1", "Acme Builders")
+
+    assert team(world, "rj") == ["Acme Builders"]
+    assert team(world, "will") == []
+    assert world.badge("rj") == 0
+
+
+def test_system_alerts_show_on_all_team_only_to_the_system_alerts_list(world):
+    """Will is an admin and may open every page; system alerts are still the list's alone."""
+    world.roles(system_alerts=["admin@example.test"])
+    launch(world)
+    _news(world, "system", "backup", "Backup did not run")
+
+    assert team(world, "admin") == ["Backup did not run"]
+    assert team(world, "will") == [] and team(world, "kyle") == []
+
+
+@pytest.mark.parametrize("role", ["billing", "company_owner", "estimating_head", "bd",
+                                  "system_alerts"])
+def test_each_role_list_names_its_people_for_an_event_routed_to_it(role, monkeypatch):
+    """Routing reads every role list the same way: the people on the list get the event, at its
+    level, and an empty list reaches nobody (never everyone)."""
+    import notification_routing as routing
+    monkeypatch.setitem(routing.RULES, "made_up", routing.Rule(routing.URGENT, (role,)))
+    other = "bd" if role == "billing" else "billing"           # a list the rule does not name
+    facts = routing.Facts(roles={role: ["Kylene@Example.test ", "will@example.test"],
+                                 other: ["nobody@example.test"]})
+
+    assert routing.route("made_up", facts) == [("kylene@example.test", "urgent"),
+                                               ("will@example.test", "urgent")]
+    assert routing.route("made_up", routing.Facts()) == []
+
+
+# ── Basisboard is read no more often than before (basisboard-429-outage) ─────
+def test_the_bell_adds_no_basisboard_calls_however_many_tabs_and_views_poll(world, monkeypatch):
+    """Basisboard caps us at 10,000 calls a day, and our own polling once burned it and took prod
+    down. Every view of the new bell, the old feed a stale tab still polls, and the tool actions
+    recorded on the spot all share the old feed's once-a-minute read of the pipeline and the lead
+    inbox: an hour of five people polling every 20 seconds, both views, reads each at most once a
+    minute, the same as one tab on the old feed alone."""
+    import basisboard_client
+    import notifications
+    calls = {"pipeline": 0, "inbox": 0}
+
+    def pipeline():
+        calls["pipeline"] += 1
+        return {"ok": True, "projects": []}
+
+    def inbox(status="unlinked"):
+        calls["inbox"] += 1
+        return {"ok": True, "messages": []}
+
+    monkeypatch.setattr(basisboard_client, "is_configured", lambda: True)
+    monkeypatch.setattr(basisboard_client, "get_pipeline", pipeline)
+    monkeypatch.setattr(basisboard_client, "get_inbox", inbox)
+    world.project("p1", "Jayhawk")
+    launch(world)
+
+    start = world.now
+    for tick in range(180):                                     # one hour, every 20 seconds
+        world.now = start + timedelta(seconds=20 * tick)
+        for who in ("kyle", "will", "rj", "kylene", "admin"):
+            world.bell(who)
+            world.team(who)
+        r = client.get("/api/notifications", headers={"Authorization": "Bearer kyle"})
+        assert r.status_code == 200
+        if tick % 30 == 0:
+            world.act("will", "POST", "/api/draft/p1/assign",
+                      {"estimator_email": RJ if tick % 60 else KYLE})
+
+    windows = -(-3600 // notifications._PIPELINE_TTL_S)         # one read per 55-second window
+    assert 0 < calls["pipeline"] <= windows + 1, calls
+    assert 0 < calls["inbox"] <= -(-3600 // notifications._LEADS_TTL_S) + 1, calls
