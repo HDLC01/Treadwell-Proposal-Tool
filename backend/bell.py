@@ -1117,6 +1117,25 @@ def record_lead_pursue(msg: Mapping[str, Any], ai: Mapping[str, Any],
         log.warning("bell: a Lead score was not recorded (%s)", type(exc).__name__)
 
 
+# ── for other recorders (bell_bd.py) ─────────────────────────────────────
+# Public names for the helpers another module's items lean on. Each calls the private one at call
+# time, so a test that replaces the private helper still reaches it, and renaming the private one
+# breaks here, at import, rather than silently inside bd/notify.py's best-effort catch.
+def only_staff(pairs: List[Tuple[str, str]], staff: Iterable[str]) -> List[Tuple[str, str]]:
+    """Leave out paused and removed accounts, and anyone BELL_WORKER_ONLY leaves out."""
+    return _only_staff(pairs, staff)
+
+
+def staff_or_none() -> List[str]:
+    """The active staff list, or [] (nobody left out) when it can't be read."""
+    return _staff_or_none()
+
+
+def plural(n: int, word: str) -> str:
+    """"1 call", "5 calls"."""
+    return _plural(n, word)
+
+
 # ── the feed ──────────────────────────────────────────────────────────────
 def not_set_up() -> Dict[str, Any]:
     return {"ok": True, "set_up": False, "note": NOT_SET_UP, "cards": [], "badge": 0,

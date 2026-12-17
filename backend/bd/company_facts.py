@@ -193,6 +193,14 @@ def company_kind(company: Any) -> str:
     return "followup" if company and company.get("last_live_at") is not None else "new"
 
 
+def row_key(kind: Any, batch_id: Any, company_id: Any) -> tuple:
+    """THE ROW: which This Week row a task is on. The maintenance group for a maintenance task (its
+    company's "Due now" row, across every list of the week), else its batch; then its company (its
+    person's company now). routers/week.py (the page, as its _row_key) and calls_due.py (the bell's
+    morning list) both group by this one rule, so the two never count a week differently."""
+    return ("due", company_id) if kind == "maintenance" else (batch_id, company_id)
+
+
 def row_status(statuses: Any, due: bool = False) -> str:
     """The status of a row of tasks. A BD row (due False): done once any task is done, else open while
     any is open, else carried (#1012: moved to a later week's list) while any is carried, else snoozed.

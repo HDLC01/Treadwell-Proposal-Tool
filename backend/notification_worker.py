@@ -20,7 +20,8 @@ EVERY MINUTE, one tick:
     raise "Overdue" on sent jobs).
   * once a Central office day, from 7 AM, the BD morning list (#979, bell_bd.calls_due): one Normal
     item for each salesperson listing their This Week calls due, read from BD's own database (never
-    BasisBoard) on a connection closed before anything is recorded.
+    BasisBoard) on a connection closed before anything is recorded. A read that fails waits
+    BD_RETRY (15 minutes) before the next try.
 
 THE FEED NEVER CALLS A SOURCE. It reads the store, plus the plain lines this module gives it
 (source_lines): "Can't reach the portal since 2:14 PM; items may be missing" once the portal has
@@ -95,6 +96,7 @@ BOOT_DELAY_S = 25                             # let startup finish before the fi
 SCAN_EVERY = timedelta(minutes=5)             # the Project scan, and at each Central day boundary
 DOWN_LINE_AFTER = timedelta(minutes=15)       # decision 10: the source-down line after 15 minutes
 STALLED_AFTER = timedelta(minutes=15)         # no tick for this long: the bell says it stopped
+BD_RETRY = timedelta(minutes=15)              # a BD morning list that could not be read waits this long
 PORTAL = "portal"                             # the portal, as a source in notification_sources
 BASISBOARD = bell.BASISBOARD_SOURCE           # Basisboard: the first read's baseline, today's spend
 FIRST_READS = ("pipeline", "inbox")           # each takes its own baseline (_first_reads)
@@ -116,8 +118,10 @@ def reset_for_tests() -> None:
     with _LOCK:
         _CLOCK.clear()
         # bb: Basisboard's read clock, loaded from the store once (_bb_state).
-        # bd_day: the Central day the BD morning list was read (bd_morning_due).
-        _CLOCK.update(bb=None, scan_at=None, scan_day=None, tick_at=None, bd_day=None)
+        # bd_day: the Central day the BD morning list was read (bd_morning_due); bd_retry_at: not
+        # before this moment, after a read that failed or found BD's database behind its code.
+        _CLOCK.update(bb=None, scan_at=None, scan_day=None, tick_at=None, bd_day=None,
+                      bd_retry_at=None)
         _HEALTH.clear()
 
 
@@ -269,12 +273,37 @@ def bd_morning_enabled() -> bool:
 def bd_morning_due(now: datetime) -> bool:
     """Is the BD morning list due this tick? Switched on, inside Central office hours (a weekday,
     from 7 AM: before then the day's list is not "this morning", and the weekend has no calls), and
-    not yet read today. Read once a day by this process; a restart reads it again and tells nothing
-    twice (each item's source key is its person and its day)."""
+    not yet read today, and not waiting out BD_RETRY after a read that failed. Read once a day by
+    this process; a restart reads it again and tells nothing twice (each item's source key is its
+    person and its day)."""
     if not (bd_morning_enabled() and project_facts.in_office_hours(now)):
         return False
     with _LOCK:
-        return _CLOCK["bd_day"] != project_facts.biz_today(now)
+        retry_at = _CLOCK.get("bd_retry_at")
+        return _CLOCK["bd_day"] != project_facts.biz_today(now) and (retry_at is None or now >= retry_at)
+
+
+def _bd_morning(now: datetime) -> int:
+    """Read the BD morning list (bell_bd.calls_due). A failed read, or a BD database behind its code,
+    waits BD_RETRY before the next try: a BD outage from 7 AM is a try and a warning every quarter
+    hour, never one a minute. Behind its code is a deploy half done, so it waits without a warning."""
+    try:
+        new = bell_bd.calls_due(now)
+    except store.NotSetUp:
+        raise
+    except bell_bd.NotReady:
+        with _LOCK:
+            _CLOCK["bd_retry_at"] = now + BD_RETRY
+        return 0
+    except Exception as exc:  # noqa: BLE001 - tried again after BD_RETRY
+        with _LOCK:
+            _CLOCK["bd_retry_at"] = now + BD_RETRY
+        log.warning("bell: the BD morning list was not read (%s)", type(exc).__name__)
+        return 0
+    with _LOCK:
+        _CLOCK["bd_day"] = project_facts.biz_today(now)
+        _CLOCK["bd_retry_at"] = None
+    return new
 
 
 # ── the Project scan's own clock ─────────────────────────────────────────────
@@ -423,14 +452,7 @@ def _tick(now: datetime, scan: Optional[bool]) -> Dict[str, Any]:
         except Exception as exc:  # noqa: BLE001 - tried again on the next tick
             log.warning("bell: the Project scan failed (%s)", type(exc).__name__)
     if bd_morning_due(now):
-        try:
-            new += bell_bd.calls_due(now)
-            with _LOCK:
-                _CLOCK["bd_day"] = project_facts.biz_today(now)
-        except store.NotSetUp:
-            raise
-        except Exception as exc:  # noqa: BLE001 - tried again on the next tick
-            log.warning("bell: the BD morning list was not read (%s)", type(exc).__name__)
+        new += _bd_morning(now)
     return {"ran": True, "set_up": True, "new": new, "scanned": scanned,
             "basisboard": wants_basisboard}
 

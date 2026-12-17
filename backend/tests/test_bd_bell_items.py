@@ -23,6 +23,8 @@ Moret (assistant), 5 Emery Stoll (admin); 21 Dana Whitlow is Avery's. Everything
 from __future__ import annotations
 
 import contextlib
+import threading
+import time
 import types
 from datetime import datetime, timezone
 
@@ -32,6 +34,7 @@ import bell
 import bell_bd
 import notification_store
 from bd import calls_due as bd_calls_due
+from bd import company_facts
 from bd import config as bd_config
 from bd import db as bd_dbmod
 from bd import gmail_drafts as gd
@@ -133,6 +136,24 @@ def test_taking_a_contact_for_yourself_tells_nobody(bd_seeded, bd_as_user, bell_
     assert bell_store.rows() == []
 
 
+def test_a_hand_over_racing_another_reads_the_owner_the_other_left(bd_seeded, bd_as_user, bell_store):
+    """Two people give Dana to Blair at the same moment. The second save waits for the first and
+    then sees Blair already owns her, so Blair hears "Given to you" once, not twice. (The first is
+    held open here on its own connection, mid-transaction, while the second save runs.)"""
+    out = []
+    with bd_dbmod.connect() as first:
+        first.execute("update contacts set owner_id = %s where id = %s", (BLAIR, DANA))
+        second = threading.Thread(target=lambda: out.append(
+            bd_as_user(CASEY).patch("/api/bd/contacts/%d" % DANA, json={"owner_id": BLAIR})))
+        second.start()
+        time.sleep(1.0)
+        assert second.is_alive(), "the second save waits on Dana's row"
+    second.join(20)
+
+    assert not second.is_alive() and out and out[0].status_code == 200, out
+    assert bell_store.rows() == []
+
+
 def test_a_store_that_fails_never_fails_or_undoes_the_hand_over(bd_seeded, bd_as_user, bd_db,
                                                                  bell_store, monkeypatch):
     store_down(monkeypatch)
@@ -184,7 +205,18 @@ def test_an_admin_running_averys_batch_tells_avery_not_the_admin(bd_seeded, bd_a
     [row] = bell_store.rows()
     assert (row["person_email"], row["level"]) == (AVERY_EMAIL, "info")
     assert row["event"]["actor_email"] == EMERY_EMAIL
+    assert row["event"]["data"]["body"].startswith("Next week's list, the week of Nov 9, is ready")
     outside_any_bd_transaction(bell_store)
+
+
+def test_an_admin_building_this_weeks_list_on_a_wednesday_says_this_week(bd_seeded, bd_as_user,
+                                                                         bell_store):
+    """BD's today is Wednesday 4 Nov 2026 (its own clock, not the tool's): this week is Nov 2."""
+    ok(bd_as_user(EMERY).post("/api/bd/admin/weekly/run",
+                              json={"owner": AVERY, "week_start": "2026-11-02", "force": True}))
+
+    [row] = bell_store.rows()
+    assert row["event"]["data"]["body"].startswith("This week's list, the week of Nov 2, is ready")
 
 
 # ── a call summary that left a suggested next step pending ───────────────────
@@ -207,6 +239,43 @@ def test_a_pending_suggestion_is_an_info_item_for_the_salesperson(calls, bd_db, 
     assert (row["event"]["subject_kind"], row["event"]["subject_key"]) == ("bd_contact", str(DANA))
     outside_any_bd_transaction(bell_store)
     assert bell_store.calls[0]["probe"] == 1, "the suggestion was committed before the bell heard"
+
+
+PENDING_REPLY = {"summary": "Dana wants the sample board.", "outcome": "answered",
+                 "next_step": {"action": "Call Dana about the sample board", "date": "2026-11-12"}}
+
+
+def test_a_pending_suggestion_goes_to_the_contacts_salesperson_not_whoever_logged_the_call(  # noqa: F811
+        calls, bd_db, bell_store):
+    """Casey (an assistant) logs a recorded call on Avery's Dana: the suggestion sits under Avery's
+    contact, so it is Avery's to confirm, not Casey's (spec #967: "That salesperson")."""
+    iid = calls(DANA, "913-555-0101", them="Sure. Send the sample board and call me next Thursday.")
+    bd_db.execute("update bd.interactions set user_id = %s where id = %s", (CASEY, iid))
+
+    assert tick(FakeClaude(PENDING_REPLY))[0]["step"] == "pending"
+
+    assert [r["person_email"] for r in bell_store.rows()] == [AVERY_EMAIL]
+
+
+def test_a_pending_suggestion_on_a_contact_with_no_salesperson_goes_to_the_salesperson_who_called(  # noqa: F811
+        calls, bd_db, bell_store):
+    iid = calls(DANA, "913-555-0101", them="Sure. Send the sample board and call me next Thursday.")
+    bd_db.execute("update bd.contacts set owner_id = null where id = %s", (DANA,))
+
+    assert tick(FakeClaude(PENDING_REPLY))[0]["step"] == "pending"
+
+    assert [r["person_email"] for r in bell_store.rows()] == [AVERY_EMAIL]
+    assert iid
+
+
+def test_a_pending_suggestion_with_no_salesperson_at_all_tells_nobody(calls, bd_db, bell_store):  # noqa: F811
+    iid = calls(DANA, "913-555-0101", them="Sure. Send the sample board and call me next Thursday.")
+    bd_db.execute("update bd.contacts set owner_id = null where id = %s", (DANA,))
+    bd_db.execute("update bd.interactions set user_id = %s where id = %s", (CASEY, iid))
+
+    assert tick(FakeClaude(PENDING_REPLY))[0]["step"] == "pending"
+
+    assert bell_store.rows() == []
 
 
 def test_a_next_step_the_ai_set_itself_is_not_an_item(calls, bell_store):  # noqa: F811
@@ -279,6 +348,24 @@ def test_an_estimators_ended_grant_goes_to_the_estimator(on, bd_client, as_perso
     assert row["event"]["data"]["link"] == "/portal.html"
 
 
+def test_an_ended_grant_on_a_turned_off_bd_login_sends_them_to_the_board(on, bd_client, bd_db,  # noqa: F811
+                                                                         as_person, bell_store):
+    """An estimator who once had a BD login, now turned off, cannot open the BD CRM: their ended
+    Gmail sends them to the board's Follow-up tab, where they can connect again."""
+    login = bd_db.execute("insert into bd.users (email, name, role, active) values (%s, 'Riley Park',"
+                          " 'salesperson', false) returning id", (RILEY,)).fetchone()["id"]
+    on["google"].email = RILEY
+    board_connect(as_person(RILEY), bd_client)
+    on["google"].revoked.add(REFRESH)
+
+    with pytest.raises(Exception):
+        gd.make_draft({"id": login, "email": RILEY, "name": "Riley Park"},
+                      {"contact_name": "Dana", "contact_email": "dana@example.com"}, "Hello", "Body")
+
+    [row] = bell_store.rows()
+    assert row["event"]["data"]["link"] == "/portal.html"
+
+
 # ── the calls due behind the morning list ────────────────────────────────────
 def _open_rows_on_this_week(bd_as_user, who):
     week = ok(bd_as_user(who).get("/api/bd/week"))["week"]
@@ -301,6 +388,51 @@ def test_the_calls_due_are_this_weeks_open_rows_for_every_active_salesperson(bd_
         else:
             assert who not in got or got[who]["companies"] == []
     assert any(r["companies"] for r in got.values()), "the seed has calls due, so this proves something"
+
+
+def test_a_turned_off_salesperson_gets_no_list(bd_seeded, bd_db):
+    """Gale Ward (7) is a salesperson whose login is turned off. Given Avery's open week, Gale gets no
+    list; turned back on, the same week is Gale's list (so the first check can fail)."""
+    day = bd_seeded["today"]
+    bd_db.execute("update bd.task_batches set owner_id = 7 where owner_id = %s", (AVERY,))
+
+    assert 7 not in {r["owner_id"] for r in bd_calls_due.calls_due(bd_db, day)}
+    bd_db.execute("update bd.users set active = true where id = 7")
+    assert 7 in {r["owner_id"] for r in bd_calls_due.calls_due(bd_db, day)}
+
+
+class _Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def execute(self, sql, params):
+        return self
+
+    def fetchall(self):
+        return self.rows
+
+
+def _task(batch_id, company_id, name, kind="maintenance", status="open"):
+    return {"owner_id": AVERY, "email": AVERY_EMAIL, "name": "Avery Quill", "kind": kind,
+            "batch_id": batch_id, "status": status, "company_id": company_id, "company_name": name}
+
+
+def test_a_maintenance_company_on_two_lists_of_the_week_is_one_call():
+    """This Week groups a company's maintenance tasks of every list of the week into one "Due now"
+    row, so the morning list counts it once (the page and the list share one rule)."""
+    conn = _Rows([_task(1, 9, "Prairie Ridge LLC"), _task(2, 9, "Prairie Ridge LLC"),
+                  _task(1, 10, "Cottonwood Paving", kind="followup"),
+                  _task(2, 10, "Cottonwood Paving", kind="followup")])
+
+    [got] = bd_calls_due.calls_due(conn, "2026-11-04")
+
+    assert got["companies"] == ["Prairie Ridge LLC", "Cottonwood Paving", "Cottonwood Paving"]
+
+
+def test_the_morning_list_and_this_week_group_rows_by_the_same_rule():
+    from bd.routers import week
+    assert week._row_key is company_facts.row_key
+    assert bd_calls_due.row_key is company_facts.row_key
 
 
 def test_a_row_marked_done_is_not_due(bd_seeded, bd_db, bd_as_user):

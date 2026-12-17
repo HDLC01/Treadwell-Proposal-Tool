@@ -289,14 +289,17 @@ def _who(user_id) -> str:
 
 def _ended(email: str, user_id, token_enc: str | None) -> errors.ApiError:
     """Mark the connection expired and answer the plain "connect again". The first time it ends, its
-    owner's bell hears of it, after the commit."""
+    owner's bell hears of it, after the commit: sent to the BD CRM to connect again only with an
+    ACTIVE BD login (one turned off cannot open it), else to the board's Follow-up tab."""
+    login = None
     with db.connect() as conn:
         ended = _end(conn, email, "expired", token_enc)
         if ended:
             log_event(conn, "gmail_connection_ended", actor=None, contact_id=None,
                       data={"user_id": user_id, "email": email})
+            login = _bd_login(conn, person_email(email))
     if ended:
-        notify.send("gmail_ended", email=email, bd_login=user_id is not None)
+        notify.send("gmail_ended", email=email, bd_login=bool(login and login["active"]))
     log.info("gmail: %s's connection ended; they must connect again", _who(user_id))
     return errors.ApiError(409, ENDED, fields={"gmail": ENDED})
 

@@ -19,8 +19,10 @@ with "bd"); a Gmail item only to its owner.
 
 ONE CARD EACH: a salesperson's This Week (subject bd_week, their BD login's id) holds the morning
 list and the Friday batch; a BD contact (subject bd_contact, its id) holds what happened to it; a
-person's Gmail (subject gmail, their sign-in email). Today's morning list reads yesterday's as done
-(by the system), so the card says today's calls, not "and 1 more".
+person's Gmail (subject gmail, their sign-in email). Today's morning list reads yesterday's morning
+list as done (by the system), so an old list never piles up under today's as "and 1 more". The
+Friday batch's Info item is left as it is: on Monday morning the card leads with the calls due and
+counts that item in its "and N more" until it is read.
 
 HOW BD WRITES HERE (spec #967: "BD writes into this bell, but not in the same transaction"). The BD
 CRM keeps its data in its own schema under its own login, which has no rights on the tool's tables.
@@ -28,19 +30,21 @@ BD code calls this module only through bd/notify.py, AFTER its own transaction h
 connection is closed, and this module writes through the notification store (the tool's service-role
 connection). A crash between the two can lose a notification, never the BD change. The morning list
 is the same the other way round: read_calls_due reads BD's database and closes the connection, then
-the items are recorded.
+the items are recorded. A BD database behind its code (bd/ledger.py, a deploy half done) is not read
+at all: read_calls_due raises NotReady, and the worker waits quietly and tries again later.
 
 THE MORNING LIST is built by the notification worker once a Central office day, from 7 AM
 (notification_worker.bd_morning_due), behind its own switch BELL_BD_MORNING_ENABLED (default on;
 staging's compose turns it off, because staging's BD data holds RJ's real contacts). It reads BD's
-own database and nothing else: no BasisBoard request, ever.
+own database and nothing else: no BasisBoard request, ever. A read that fails is tried again a
+quarter of an hour later, not every minute (notification_worker.BD_RETRY).
 
 Logs carry fixed text and exception types, never an email, a name or a card's words.
 """
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional
 
 import bell
@@ -60,6 +64,10 @@ _ICON = {CALLS_DUE: "phone", CONTACT_GIVEN: "user", GMAIL_ENDED: "mail", FRIDAY_
          NEXT_STEP_PENDING: "star"}
 
 
+class NotReady(Exception):
+    """BD's database is behind its code (its migrations ledger): the morning list waits."""
+
+
 def _email(value: Any) -> str:
     return value.strip().lower() if isinstance(value, str) else ""
 
@@ -68,13 +76,38 @@ def _at(at: Optional[str]) -> str:
     return at or project_facts.now_utc().isoformat()
 
 
+def _day(value: Any) -> Optional[date]:
+    try:
+        return value if isinstance(value, date) else date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
 def _day_words(value: Any) -> str:
     """"2026-12-21" -> "Dec 21"."""
-    try:
-        day = value if isinstance(value, date) else date.fromisoformat(str(value)[:10])
-    except ValueError:
+    day = _day(value)
+    if day is None:
         return str(value or "")
     return "%s %d" % (day.strftime("%b"), day.day)
+
+
+def _monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def _week_words(week_start: Any, this_week: Any, at: str) -> str:
+    """Which list the Friday batch built, against the Monday of the week it was built in (Central):
+    "Next week's list, the week of Dec 21, is ready", "This week's list, ..." (an admin's run on a
+    Wednesday), or "The list for the week of Dec 7 is ready" for any other week."""
+    week = _day_words(week_start)
+    start, monday = _day(week_start), _day(this_week)
+    if monday is None:
+        monday = _monday(project_facts.biz_today(datetime.fromisoformat(at)))
+    if start == monday + timedelta(days=7):
+        return "Next week's list, the week of %s, is ready" % week
+    if start == monday:
+        return "This week's list, the week of %s, is ready" % week
+    return "The list for the week of %s is ready" % week
 
 
 def _contact_link(contact_id: Any) -> str:
@@ -97,7 +130,7 @@ def _event(rule: str, *, subject_kind: str, subject_key: Any, source_key: str, p
         "subject_kind": subject_kind, "subject_key": str(subject_key),
         "actor_kind": "staff" if actor else "system", "actor_email": actor or None,
         "occurred_at": at, "source": SOURCE, "source_key": source_key, "data": payload,
-        "to": bell._only_staff(to, bell._staff_or_none()),
+        "to": bell.only_staff(to, bell.staff_or_none()),
     }
 
 
@@ -124,17 +157,20 @@ def contact_given(*, contact_id: Any, contact_name: Any, company_name: Any, to_e
 
 
 def friday_built(*, owner_id: Any, owner_email: Any, owner_name: Any = "", week_start: Any,
-                 batch_id: Any, tasks_created: Any, actor_email: Any = "",
+                 batch_id: Any, tasks_created: Any, actor_email: Any = "", this_week: Any = None,
                  at: Optional[str] = None) -> int:
-    """The Friday batch built a salesperson's next Weekly 10 (the Friday worker, or an admin's "Run
-    Friday batch now"): an Info item for them, on their This Week card. Raises NotSetUp."""
+    """The Friday batch built a salesperson's Weekly 10 (the Friday worker, or an admin's "Run
+    Friday batch now", which can build this week's): an Info item for them, on their This Week card.
+    `this_week` is the Monday of BD's own today (its clock); without it, the Monday of `at` in
+    Central. Raises NotSetUp."""
     n = int(tasks_created or 0)
+    at = _at(at)
     week = _day_words(week_start)
     return _record([_event(
         FRIDAY_BUILT, subject_kind="bd_week", subject_key=int(owner_id),
         source_key="bd:friday:%d:%s:%s" % (int(owner_id), str(week_start)[:10], batch_id),
-        person=owner_email, actor=actor_email, at=_at(at), title="Your Weekly 10",
-        body="Next week's list, the week of %s, is ready: %s" % (week, bell._plural(n, "row")),
+        person=owner_email, actor=actor_email, at=at, title="Your Weekly 10",
+        body="%s: %s" % (_week_words(week_start, this_week, at), bell.plural(n, "row")),
         link=BD_HOME,
         team_body="%s's list for the week of %s is ready" % (owner_name or "A salesperson", week))])
 
@@ -171,13 +207,17 @@ def gmail_ended(*, email: Any, bd_login: bool, at: Optional[str] = None) -> int:
 # ── the morning list ─────────────────────────────────────────────────────────
 def read_calls_due(day: date) -> Optional[List[Dict[str, Any]]]:
     """Every salesperson's calls due on `day`'s This Week (bd/calls_due.py), read on BD's own
-    connection, which is closed before this returns. None when BD is off or has no database."""
+    connection, which is closed before this returns. None when BD is off or has no database. Raises
+    NotReady when BD's database is behind its code (bd/ledger.py), without reading it."""
     from bd import calls_due as bd_calls_due
     from bd import db as bd_db
+    from bd import ledger as bd_ledger
     from bd import web as bd_web
     if not (bd_web.is_enabled() and bd_db.is_configured()):
         return None
     with bd_db.connect() as conn:
+        if bd_ledger.ledger_behind(conn):
+            raise NotReady()
         found = bd_calls_due.calls_due(conn, day)
     return found
 
@@ -189,15 +229,15 @@ def _calls_words(companies: Iterable[Any]) -> str:
     names = [str(c) for c in companies]
     head = ", ".join(names[:CALLS_SHOWN])
     if len(names) > CALLS_SHOWN:
-        head += ", plus %s" % bell._plural(len(names) - CALLS_SHOWN, "other")
-    return "%s due: %s" % (bell._plural(len(names), "call"), head)
+        head += ", plus %s" % bell.plural(len(names) - CALLS_SHOWN, "other")
+    return "%s due: %s" % (bell.plural(len(names), "call"), head)
 
 
 def calls_due(now: datetime) -> int:
     """The morning list: one Normal item for each salesperson with calls due on This Week today
     (Central), once a day (its source key is the person and the day), and yesterday's list read by
-    the system. Answers how many items were new. Raises NotSetUp, and whatever reading BD raises
-    (then nothing is recorded and the worker tries again on its next tick)."""
+    the system. Answers how many items were new. Raises NotSetUp, NotReady, and whatever reading BD
+    raises (then nothing is recorded and the worker tries again later)."""
     day = project_facts.biz_today(now)
     lists = _read_calls_due(day)
     if lists is None:
@@ -209,7 +249,7 @@ def calls_due(now: datetime) -> int:
         person=x.get("email"), at=at, title="This Week", body=_calls_words(x["companies"]),
         link=BD_HOME,
         team_body="%s has %s" % (x.get("name") or "A salesperson",
-                                 bell._plural(len(x["companies"]), "call") + " due today"),
+                                 bell.plural(len(x["companies"]), "call") + " due today"),
         day=day.isoformat())
         for x in lists if x.get("companies") and x.get("owner_id") is not None]
     new = _record(events, now=now)

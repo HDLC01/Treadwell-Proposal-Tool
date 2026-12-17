@@ -399,6 +399,10 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
     body = paging.json_object(body)
     given = None                          # a hand-over, told to the bell after the commit (#979)
     with db.connect() as conn:
+        if "owner_id" in body:
+            # Two people giving the same contact away at once: the second waits for the first and
+            # then reads its owner, so only a real change of owner tells anyone "Given to you".
+            conn.execute("select 1 from contacts where id = %s for update", (cid,))
         row = _summary_row(conn, cid)
         if row is None:
             raise errors.not_found(CONTACT_NOT_FOUND)

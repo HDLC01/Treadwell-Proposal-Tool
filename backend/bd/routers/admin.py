@@ -407,7 +407,8 @@ def weekly_run(body: Any = Body(None), me: dict = Depends(ADMIN_ONLY)):
     # who ran their own list does not (nobody is told what they did themselves).
     notify.send("friday_built", owner_id=who["id"], owner_email=owner["email"] if owner else "",
                 owner_name=who.get("name"), week_start=ws.isoformat(), batch_id=res["batch"]["id"],
-                tasks_created=res["tasks_created"], actor_email=me.get("email"))
+                tasks_created=res["tasks_created"], actor_email=me.get("email"),
+                this_week=this_monday.isoformat())
     return {"ok": True, "batches": [serialize.task_batch(res["batch"])],
             "tasks_created": res["tasks_created"]}
 

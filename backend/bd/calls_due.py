@@ -9,7 +9,8 @@ their calls due (decision 17 on #967: every salesperson, each for their own).
 
 A CALL DUE IS AN OPEN ROW OF THIS WEEK, exactly as the This Week page shows it (bd/routers/week.py):
 the owner's tasks on every list of `day`'s week (the Friday batch, Give Me 10 More, the maintenance
-rows), grouped into company rows by the page's own rule (week._row_key), each row's status by
+rows), grouped into company rows by the page's own rule (company_facts.row_key, which the page uses
+as week._row_key), each row's status by
 company_facts.row_status, in the page's order (each row's first task, the lists in the order they
 were made). A row marked Done, taken off with "Not this week", or carried is not due.
 
@@ -31,10 +32,7 @@ _TASKS = (
 )
 
 
-def _row_key(kind: Any, batch_id: Any, company_id: Any) -> tuple:
-    """routers/week.py's _row_key: a maintenance task's row is its company's "Due now" row, any other
-    task's is its batch's row at its company."""
-    return ("due", company_id) if kind == "maintenance" else (batch_id, company_id)
+row_key = company_facts.row_key      # This Week's own rule, never a copy of it
 
 
 def calls_due(conn: Any, day: Any) -> list:
@@ -46,7 +44,7 @@ def calls_due(conn: Any, day: Any) -> list:
     for t in conn.execute(_TASKS, (week,)).fetchall():
         people.setdefault(t["owner_id"], t)
         rows.setdefault(t["owner_id"], {}).setdefault(
-            _row_key(t["kind"], t["batch_id"], t["company_id"]), []).append(t)
+            row_key(t["kind"], t["batch_id"], t["company_id"]), []).append(t)
     out = []
     for owner_id, groups in rows.items():
         names = [g[0]["company_name"] or "A company" for key, g in groups.items()

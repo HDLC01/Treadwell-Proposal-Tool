@@ -122,6 +122,8 @@ class Worker:
                     return []
                 built = weekly.run_due(conn, now, commit=True, failed=failed)
             self.failures += len(failed)
+            moment = bizdate.now_central() if now is None else bizdate.parse_ts(now).astimezone(bizdate.BIZ_TZ)
+            this_week = bizdate.week_start(moment.date()).isoformat()   # BD's own clock, as run_due's
             for b in built:
                 log.info("weekly batch built: owner %s, week of %s, batch %s, %s tasks",
                          b["owner_id"], b["week_start"], b["batch_id"], b["tasks_created"])
@@ -129,7 +131,7 @@ class Worker:
                 notify.send("friday_built", owner_id=b["owner_id"], owner_email=b.get("owner_email"),
                             owner_name=b.get("owner_name"), week_start=b["week_start"].isoformat()
                             if hasattr(b["week_start"], "isoformat") else str(b["week_start"]),
-                            batch_id=b["batch_id"], tasks_created=b["tasks_created"])
+                            batch_id=b["batch_id"], tasks_created=b["tasks_created"], this_week=this_week)
             self.built.extend(built)
             return built
         except Exception:  # the worker must never take the app down

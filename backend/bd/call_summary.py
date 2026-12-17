@@ -39,7 +39,9 @@ WHAT IS WRITTEN (in one transaction, after the reply, never while Claude runs):
     the outcome (a person changes that).
 
 THE BELL (#979, spec #967). A suggestion left PENDING (a person's own step is still ahead) is an Info
-item for the salesperson: the one who made the call, else the contact's owner. It is told through
+item for that salesperson (spec #967): the contact's salesperson, whose contact the suggestion sits
+under, whoever logged the call (an assistant's call on Avery's contact is Avery's to confirm); for a
+contact with no salesperson, the salesperson who made the call; else nobody. It is told through
 bd/notify.py once the write has committed and its connection is closed, never inside it; a bell that
 cannot record never undoes the summary.
 
@@ -189,7 +191,8 @@ def backoff_minutes(attempts: int) -> int:
 # ── the database ─────────────────────────────────────────────────────────────────────────────────
 _DUE_SQL = (
     "select i.id, i.contact_id, i.kind, i.outcome, i.occurred_at, i.transcript, i.provider, c.name as contact_name,"
-    " co.name as company_name, u.name as user_name, coalesce(u.email, o.email) as salesperson_email,"
+    " co.name as company_name, u.name as user_name,"
+    " coalesce(o.email, case when u.role = 'salesperson' then u.email end) as salesperson_email,"
     " coalesce(r.attempts, 0) as attempts"
     " from interactions i join contacts c on c.id = i.contact_id"
     " left join companies co on co.id = c.company_id"

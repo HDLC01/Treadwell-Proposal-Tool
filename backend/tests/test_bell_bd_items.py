@@ -145,6 +145,31 @@ def test_the_friday_batch_built_is_an_info_item_that_never_counts(world):
     assert world.bell("kyle")["cards"] == []
 
 
+@pytest.mark.parametrize("week_start, words", [
+    ("2026-12-21", "Next week's list, the week of Dec 21, is ready: 4 rows"),
+    ("2026-12-14", "This week's list, the week of Dec 14, is ready: 4 rows"),
+    ("2026-12-07", "The list for the week of Dec 7 is ready: 4 rows"),
+    ("2026-12-28", "The list for the week of Dec 28 is ready: 4 rows")])
+def test_the_friday_batch_says_which_week_it_built(world, week_start, words):
+    """An admin's "Run Friday batch now" can build this week's list on a Wednesday: the words say
+    this week's, not next week's."""
+    launch(world)
+    bell_bd.friday_built(owner_id=AVERY_ID, owner_email=RJ, owner_name="RJ Example",
+                         week_start=week_start, batch_id=7, tasks_created=4,
+                         this_week="2026-12-14")
+
+    assert world.card("rj", "Weekly 10")["body"] == words
+
+
+def test_the_friday_batch_reads_this_week_off_its_own_moment_when_not_told(world):
+    launch(world)
+    bell_bd.friday_built(owner_id=AVERY_ID, owner_email=RJ, owner_name="RJ Example",
+                         week_start="2026-12-14", batch_id=7, tasks_created=4,
+                         at=central(10, day=16).isoformat())
+
+    assert world.card("rj", "Weekly 10")["body"].startswith("This week's list")
+
+
 def test_an_admin_building_rjs_batch_tells_rj_but_building_your_own_tells_nobody(world):
     launch(world)
     bell_bd.friday_built(owner_id=AVERY_ID, owner_email=RJ, owner_name="RJ Example",
@@ -255,6 +280,27 @@ def test_the_door_takes_only_the_bd_items():
         notify.send("record", events=[])
 
 
+def test_a_call_site_that_passes_the_wrong_words_is_logged_as_an_error(world, caplog):
+    """A misspelt keyword is a programming error, not a bell that is down: it still never fails the
+    BD change, but it is logged at error level, so it is not lost among the warnings."""
+    launch(world)
+
+    notify.send("gmail_ended", emial=RJ, bd_login=True)
+
+    [rec] = [r for r in caplog.records if r.name == "bd.notify"]
+    assert rec.levelname == "ERROR" and "TypeError" in rec.getMessage()
+    assert RJ not in caplog.text
+
+
+def test_bell_bd_uses_only_the_bells_public_helpers():
+    """bell_bd.py leans on bell.py through public names, so renaming a private helper there cannot
+    silently stop every BD item (notify.send would swallow the AttributeError)."""
+    src = (Path(__file__).resolve().parents[1] / "bell_bd.py").read_text()
+    assert not re.search(r"\bbell\._", src), re.findall(r"\bbell\._\w+", src)
+    for name in ("only_staff", "staff_or_none", "plural"):
+        assert callable(getattr(bell, name)), name
+
+
 # ── the morning list ─────────────────────────────────────────────────────────
 def test_at_seven_on_a_weekday_rj_gets_one_item_listing_his_calls_due(world, morning):
     early(world)
@@ -341,22 +387,70 @@ def test_todays_list_replaces_yesterdays_on_the_one_this_week_card(world, mornin
     assert len(old) == 1 and old[0]["read_by"] == "system"
 
 
-def test_a_bd_database_that_does_not_answer_is_tried_again_next_tick(world, morning, monkeypatch,
-                                                                      caplog):
+def test_a_bd_database_that_does_not_answer_is_tried_again_fifteen_minutes_later(world, morning,
+                                                                                  monkeypatch, caplog):
+    """A BD database that is down (mid-deploy, say) is not knocked on every minute: one warning, then
+    the next try a quarter of an hour later."""
     early(world)
     real = bell_bd._read_calls_due
+    tries = {"n": 0}
 
     def down(day):
+        tries["n"] += 1
         raise OSError("connection refused for rj@example.test")
     monkeypatch.setattr(bell_bd, "_read_calls_due", down)
-    world.now = central(7, 5, day=16)
-    assert world.tick(scan=False)["ran"] is True
+    for minute in range(5, 20):                            # 7:05 to 7:19
+        world.now = central(7, minute, day=16)
+        assert world.tick(scan=False)["ran"] is True
+    assert tries["n"] == 1, "one try, not one a minute"
+    assert caplog.text.count("the BD morning list was not read") == 1
     monkeypatch.setattr(bell_bd, "_read_calls_due", real)
-    world.now = central(7, 6, day=16)
+    world.now = central(7, 20, day=16)
     world.tick(scan=False)
 
     assert len(bd_events(world, "bd_calls_due")) == 1
     assert "OSError" in caplog.text and RJ not in caplog.text
+
+
+def test_a_bd_database_behind_its_migrations_waits_quietly(world, morning, monkeypatch, caplog):
+    """BD's database behind the code (a deploy half done) is not an error: nothing is read, nothing
+    is logged as a warning, and the list comes once the migrations have run."""
+    early(world)
+    real = bell_bd._read_calls_due
+
+    def behind(day):
+        raise bell_bd.NotReady()
+    monkeypatch.setattr(bell_bd, "_read_calls_due", behind)
+    world.now = central(7, 5, day=16)
+    world.tick(scan=False)
+    assert bd_events(world, "bd_calls_due") == []
+    assert "morning list" not in caplog.text
+    monkeypatch.setattr(bell_bd, "_read_calls_due", real)
+    world.now = central(7, 21, day=16)
+    world.tick(scan=False)
+
+    assert len(bd_events(world, "bd_calls_due")) == 1
+
+
+def test_the_morning_list_is_not_read_from_a_bd_database_behind_its_migrations(monkeypatch):
+    from bd import config as bd_config
+    from bd import db as bd_db
+    from bd import ledger
+
+    @contextmanager
+    def connect(*a, **k):
+        yield object()
+    monkeypatch.setattr(bd_config, "BD_ENABLED", True)
+    monkeypatch.setattr(bd_db, "is_configured", lambda: True)
+    monkeypatch.setattr(bd_db, "connect", connect)
+    monkeypatch.setattr(ledger, "ledger_behind", lambda conn: True)
+
+    def never(conn, day):
+        raise AssertionError("a database behind the code is not read")
+    monkeypatch.setattr("bd.calls_due.calls_due", never)
+
+    with pytest.raises(bell_bd.NotReady):
+        bell_bd.read_calls_due(central(8, day=16).date())
 
 
 def test_with_bd_off_the_morning_list_reads_nothing(world, monkeypatch):
@@ -419,6 +513,7 @@ def test_the_morning_list_is_read_outside_any_bd_transaction(world, morning, mon
     monkeypatch.setattr(bd_config, "BD_ENABLED", True)
     monkeypatch.setattr(bd_db, "is_configured", lambda: True)
     monkeypatch.setattr(bd_db, "connect", connect)
+    monkeypatch.setattr("bd.ledger.ledger_behind", lambda conn: False)
     monkeypatch.setattr("bd.calls_due.calls_due", lambda conn, day: [dict(morning.lists[0])])
     monkeypatch.setattr(notification_store, "record", record)
     monkeypatch.setattr(bell_bd, "_read_calls_due", bell_bd.read_calls_due)
