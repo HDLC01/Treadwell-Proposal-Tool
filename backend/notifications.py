@@ -361,23 +361,26 @@ def add_lead_estimate(draft_id: str, title: str, body: str = "") -> None:
 
 
 # ── customer portal messages ───────────────────────────────────────────
-def _refresh_portal_messages(state: Dict[str, Any]) -> None:
+def _refresh_portal_messages(state: Dict[str, Any]) -> Optional[bool]:
     """Poll the portal's admin API for the newest customer messages (chat +
     inbound-email replies) and cache them in `state`. Throttled + best-effort:
     an unconfigured portal or any HTTP/parse error keeps the previous cache and
     never raises (the bell just shows no new messages). Mutates `state` in place.
 
     The staff tool never touches the portal_* tables directly — it calls the
-    SERVICE_TOKEN-gated admin endpoint, same as main.py's _portal() proxy."""
+    SERVICE_TOKEN-gated admin endpoint, same as main.py's _portal() proxy.
+
+    Answers whether the portal answered: True, False, or None when it was not asked (no portal,
+    or asked under a minute ago)."""
     base = (os.environ.get("PORTAL_ADMIN_URL") or "").rstrip("/")
     token = (os.environ.get("SERVICE_TOKEN") or "").strip()
     if not base or not token:
-        return
+        return None
     synced_at = state.get("portal_msgs_synced_at")
     if synced_at:
         try:
             if (_now() - datetime.fromisoformat(synced_at)).total_seconds() < _PORTAL_MSG_TTL_S:
-                return
+                return None
         except Exception:              # noqa: BLE001 - bad stored value → refresh anyway
             pass
     import httpx
@@ -387,12 +390,13 @@ def _refresh_portal_messages(state: Dict[str, Any]) -> None:
         resp.raise_for_status()
         data = resp.json()
     except Exception as exc:           # noqa: BLE001 - never let the portal break the bell
-        log.warning("portal messages fetch failed: %s", exc)
-        return
+        log.warning("portal messages fetch failed: %s", type(exc).__name__)
+        return False
     if not data.get("ok"):
-        return
+        return False
     state["portal_messages"] = data.get("messages") or []
     state["portal_msgs_synced_at"] = _now_iso()
+    return True
 
 
 # ── follow-up tasks waiting on a human ─────────────────────────────────
@@ -409,18 +413,19 @@ def _refresh_portal_messages(state: Dict[str, Any]) -> None:
 _FOLLOWUP_TASKS_TTL_S = 55
 
 
-def _refresh_followup_tasks(state: Dict[str, Any]) -> None:
+def _refresh_followup_tasks(state: Dict[str, Any]) -> Optional[bool]:
     """Poll the portal for pending follow-up tasks and cache them in `state`. Throttled and
-    best-effort like _refresh_portal_messages: unconfigured or failing keeps the previous cache."""
+    best-effort like _refresh_portal_messages: unconfigured or failing keeps the previous cache.
+    Answers whether the portal answered, as _refresh_portal_messages does."""
     base = (os.environ.get("PORTAL_ADMIN_URL") or "").rstrip("/")
     token = (os.environ.get("SERVICE_TOKEN") or "").strip()
     if not base or not token:
-        return
+        return None
     synced_at = state.get("followup_tasks_synced_at")
     if synced_at:
         try:
             if (_now() - datetime.fromisoformat(synced_at)).total_seconds() < _FOLLOWUP_TASKS_TTL_S:
-                return
+                return None
         except Exception:              # noqa: BLE001 - bad stored value → refresh anyway
             pass
     import httpx
@@ -430,12 +435,13 @@ def _refresh_followup_tasks(state: Dict[str, Any]) -> None:
         resp.raise_for_status()
         data = resp.json()
     except Exception as exc:           # noqa: BLE001 - never let the portal break the bell
-        log.warning("portal follow-up tasks fetch failed: %s", exc)
-        return
+        log.warning("portal follow-up tasks fetch failed: %s", type(exc).__name__)
+        return False
     if not data.get("ok"):
-        return
+        return False
     state["followup_tasks"] = data.get("tasks") or []
     state["followup_tasks_synced_at"] = _now_iso()
+    return True
 
 
 def _is_future(stamp: str) -> bool:
@@ -638,23 +644,25 @@ def _diff_crm(prev: Dict[str, Any], rows: List[Dict[str, Any]],
     return out
 
 
-def _refresh_crm(state: Dict[str, Any]) -> None:
+def _refresh_crm(state: Dict[str, Any]) -> Optional[bool]:
     """Poll the portal's pipeline, diff the statuses, append the changes. Best-effort and throttled,
     exactly like the other three refreshers: an unconfigured portal or any error keeps the previous
     snapshot and never raises.
 
     FIRST RUN RECORDS A BASELINE AND EMITS NOTHING. Otherwise every proposal in the database would
     arrive as a fresh 'Proposal sent' the moment this deploys — sixty notifications about things
-    that happened weeks ago, which is worse than the silence it replaces."""
+    that happened weeks ago, which is worse than the silence it replaces.
+
+    Answers whether the portal answered, as _refresh_portal_messages does."""
     base = (os.environ.get("PORTAL_ADMIN_URL") or "").rstrip("/")
     token = (os.environ.get("SERVICE_TOKEN") or "").strip()
     if not base or not token:
-        return
+        return None
     synced_at = state.get("crm_synced_at")
     if synced_at:
         try:
             if (_now() - datetime.fromisoformat(synced_at)).total_seconds() < _CRM_TTL_S:
-                return
+                return None
         except Exception:              # noqa: BLE001 - bad stored value → refresh anyway
             pass
     import httpx
@@ -664,14 +672,14 @@ def _refresh_crm(state: Dict[str, Any]) -> None:
         resp.raise_for_status()
         data = resp.json()
     except Exception as exc:           # noqa: BLE001 - never let the portal break the bell
-        log.warning("crm pipeline fetch failed: %s", exc)
-        return
+        log.warning("crm pipeline fetch failed: %s", type(exc).__name__)
+        return False
     rows = data.get("proposals") or []
     if not rows:
         # An empty list is far more likely to be a portal that answered oddly than every proposal
         # having been deleted. Replacing the snapshot with {} would make the NEXT poll announce the
-        # whole database as newly sent.
-        return
+        # whole database as newly sent. It did answer, though.
+        return True
     now_iso = _now_iso()
     prev = state.get("crm_snapshot")
     if prev:
@@ -682,6 +690,7 @@ def _refresh_crm(state: Dict[str, Any]) -> None:
             state["crm_events"] = _prune_events(events)
     state["crm_snapshot"] = _crm_snapshot(rows)
     state["crm_synced_at"] = now_iso
+    return True
 
 
 def _draft_event_notifications() -> List[Dict[str, Any]]:
@@ -862,7 +871,8 @@ def _cap_by_group(items: List[Dict[str, Any]], total: int = _MAX_ITEMS) -> List[
 
 def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
                   from_audit_log: bool = True,
-                  basisboard: bool = True) -> Tuple[List[Dict[str, Any]], str]:
+                  basisboard: bool = True,
+                  health: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], str]:
     """Today's item builder: refresh every source (throttled, best-effort) and assemble every item,
     unordered and uncapped, with the global last-seen marker the old feed counts against. The old
     feed orders and caps these; the bell (#969) records each one in the notification store.
@@ -874,7 +884,11 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
 
     `basisboard` False refreshes neither Basisboard nor the Lead inbox (a hidden tab's check, #971:
     a tab left open overnight must not spend the 10,000-a-day quota); what they already found is
-    still listed."""
+    still listed.
+
+    `health`, when given, is told whether the portal answered this run (#972: the bell's "Can't
+    reach the portal since ..." line): health["portal"] is False when any portal read failed, True
+    when one answered and none failed, and left unset when the portal was not asked."""
     with _LOCK:
         state = _load_state()
         if basisboard:
@@ -886,18 +900,19 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
                 _refresh_leads(state)
             except Exception as exc:   # noqa: BLE001 - never let the lead inbox break the bell
                 log.warning("lead refresh failed: %s", exc)
-        try:
-            _refresh_portal_messages(state)
-        except Exception as exc:       # noqa: BLE001 - never let the portal break the bell
-            log.warning("portal messages refresh failed: %s", exc)
-        try:
-            _refresh_crm(state)
-        except Exception as exc:       # noqa: BLE001 - never let the CRM diff break the bell
-            log.warning("crm refresh failed: %s", exc)
-        try:
-            _refresh_followup_tasks(state)
-        except Exception as exc:       # noqa: BLE001 - never let the follow-up tasks break the bell
-            log.warning("follow-up tasks refresh failed: %s", exc)
+        answers = []
+        for refresh, what in ((_refresh_portal_messages, "portal messages"),
+                              (_refresh_crm, "crm"), (_refresh_followup_tasks, "follow-up tasks")):
+            try:
+                answers.append(refresh(state))
+            except Exception as exc:   # noqa: BLE001 - never let the portal break the bell
+                log.warning("%s refresh failed: %s", what, type(exc).__name__)
+                answers.append(False)
+        if health is not None:
+            if False in answers:
+                health["portal"] = False
+            elif True in answers:
+                health["portal"] = True
         _save_state(state)
         last_seen = state.get("last_seen_at") or _EPOCH
 

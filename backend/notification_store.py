@@ -596,6 +596,75 @@ def save_source(name: str, now: Optional[datetime] = None, **fields: Any) -> Non
     _run(get_client().table(SOURCES).upsert([row], on_conflict="source"))
 
 
+# ── events whose fact has cleared ─────────────────────────────────────────
+_PAGE = 1000          # rows per request: PostgREST (Supabase) answers at most 1,000 at a time
+
+
+def _paged(build: Callable[[], Any]) -> List[Dict[str, Any]]:
+    """Every row a query matches, a page at a time: `build` makes the query afresh (ordered, so
+    the pages do not overlap), and the database's cap on one answer is no cap here."""
+    out: List[Dict[str, Any]] = []
+    start = 0
+    while True:
+        rows = _run(build().range(start, start + _PAGE - 1)).data or []
+        out.extend(dict(r) for r in rows)
+        if len(rows) < _PAGE:
+            return out
+        start += _PAGE
+
+
+def open_events(source: str, types: Iterable[str] = ()) -> List[Dict[str, Any]]:
+    """The events of one source (of these types, when given) that somebody has still not read
+    (#972: a bid date alert whose Proposal has since been sent, Lost, archived or marked Test is
+    closed by the system). Reads the source's events first, a page at a time, then which of them
+    still have an unread row: never the unread rows of every source, which only grow (seen is not
+    read) and would pass the database's cap on one answer. Raises NotSetUp."""
+    sb = get_client()
+    types = sorted({str(t) for t in types if t})
+
+    def events():
+        q = (sb.table(EVENTS).select("id,type,source,source_key,project_key,proposal_id,data")
+             .eq("source", source))
+        if types:
+            q = q.in_("type", types)
+        return q.order("id")
+    found = [e for e in _paged(events) if e.get("source") == source
+             and (not types or str(e.get("type")) in types)]
+    unread = set()
+    for part in _chunks(sorted({int(e["id"]) for e in found})):
+        rows = _paged(lambda part=part: sb.table(ROWS).select("id,event_id")
+                      .in_("event_id", part).is_("read_at", "null").order("id"))
+        unread.update(int(r["event_id"]) for r in rows if r.get("event_id") is not None)
+    return [e for e in found if int(e["id"]) in unread]
+
+
+def close_events(event_ids: Iterable[Any], now: Optional[datetime] = None) -> int:
+    """Read, by the system, every unread row of these events: what the bell does when the fact
+    behind them clears. Each card touched is put back in step (unread count, level, pin); a card
+    left with nothing unread is read, not dismissed. Answers how many rows it closed. Raises
+    NotSetUp."""
+    ids = sorted({int(i) for i in event_ids if i is not None})
+    if not ids:
+        return 0
+    now_iso = _iso(now or project_facts.now_utc())
+    sb = get_client()
+    closed = 0
+    with _LOCK:
+        touched = set()
+        for part in _chunks(ids):
+            rows = _run(sb.table(ROWS).select("id,person_email,subject_kind,subject_key")
+                        .in_("event_id", part).is_("read_at", "null")).data or []
+            for r in rows:
+                touched.add((r["person_email"], r["subject_kind"], r["subject_key"]))
+            closed += len(rows)
+            if rows:
+                _run(sb.table(ROWS).update({"read_at": now_iso, "read_by": "system"})
+                     .in_("event_id", part).is_("read_at", "null"))
+        for person, kind, key in sorted(touched):
+            _recount(sb, person, kind, key, now_iso)
+    return closed
+
+
 # ── closing a Project's cards ─────────────────────────────────────────────
 def close_proposal(proposal_id: str, now: Optional[datetime] = None) -> int:
     """A Proposal purged from the Trash: everybody's rows about it are read (by the system), and a

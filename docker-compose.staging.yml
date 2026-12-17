@@ -71,6 +71,14 @@ services:
       # contacts. Staging's BD data holds RJ's real contacts: try it on fixture or Test contacts only.
       # Prod's compose file leaves it unset (off).
       - BD_FIND_EMAIL_ENABLED=on
+      # The bell's notification worker (#972), OFF on staging unless switched on by hand. Staging
+      # shares prod's Basisboard key and Resend account, and later bell tickets send alert emails.
+      # To check the bell on staging, put BELL_WORKER_ENABLED=on and BELL_WORKER_ONLY=<the fixture
+      # users' emails, comma-separated> in /opt/treadwell-staging/.env (the file Compose reads for
+      # these ${...} values) and run up -d again: only those people then get bell rows. Prod's
+      # compose file leaves both unset (worker on, everybody).
+      - BELL_WORKER_ENABLED=${BELL_WORKER_ENABLED:-off}
+      - BELL_WORKER_ONLY=${BELL_WORKER_ONLY:-}
     env_file:
       - .env.staging                    # cloud auth keys + Dropbox + Anthropic + SUPER_ADMIN_EMAIL
     volumes:

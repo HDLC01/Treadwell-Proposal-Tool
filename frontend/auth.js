@@ -1044,6 +1044,11 @@
   // asks the others for their last answer (less what they have closed since), and checks on its
   // own if none comes.
   //
+  // A SOURCE THAT IS DOWN SAYS SO (#972). The server reads the sources on its own clock; when the
+  // portal has not answered for 15 minutes, or the server's notification worker has stopped, the
+  // answer carries a plain line ("Can't reach the portal since 2:14 PM; items may be missing.")
+  // and the panel shows it above the cards, so a quiet bell is never mistaken for a quiet day.
+  //
   // The old routes (/api/notifications, /seen) still answer for one release, for tabs that were
   // open before the deploy and still run the old script. All wiring is here (CSP: no inline
   // handlers, no inline styles); every value goes in through esc() or textContent.
@@ -1087,6 +1092,7 @@
     const popPart = (id) => pop.querySelector("#tw-urgent-" + id);
 
     let cards = [], open = false, setUp = true, note = "", view = "mine";
+    let sources = [];              // the plain "can't reach ..." lines from the last answer
     let mine = [];                 // the person's own cards, from the last check
     let popIds = [];               // the pop-up candidates the last check named, newest first
     let popRows = {};              // card id -> the newest unseen Urgent row the last check named
@@ -1157,6 +1163,18 @@
           '<button type="button" class="tw-notif-dismiss" data-card="' + id + '">Dismiss</button>' +
           '</div>' : "") + '</div>';
     }
+    /** The answer's source lines, kept as plain strings. Not a live region: the list is redrawn
+     *  on every check while the panel is open, and a screen reader would read the line again each
+     *  time. It is read where it sits, first in the panel. */
+    function takeSources(j) {
+      sources = (Array.isArray(j.sources) ? j.sources : [])
+        .map((s) => String((s && s.line) || "")).filter(Boolean);
+    }
+    function sourcesHtml() {
+      return sources.map((line) => '<div class="tw-notif-source">' +
+        '<span class="tw-notif-source-ico">' + icon("warning", 14) + '</span>' +
+        '<span>' + esc(line) + '</span></div>').join("");
+    }
     function renderList() {
       const list = document.getElementById("tw-notif-list");
       if (!list) return;
@@ -1165,14 +1183,14 @@
         return;
       }
       if (!cards.length) {
-        list.innerHTML = '<div class="tw-notif-empty">' + icon("check-circle", 22) +
-          ' <span>You’re all caught up</span></div>';
+        list.innerHTML = sourcesHtml() + '<div class="tw-notif-empty">' + icon("check-circle", 22) +
+          ' <span>' + (sources.length ? "Nothing new here" : "You’re all caught up") + '</span></div>';
         return;
       }
       // Pinned first, in their own group, whenever they happened; then the rest by day.
       const pinned = cards.filter((c) => c.pinned);
       const rest = cards.filter((c) => !c.pinned);
-      list.innerHTML = (pinned.length
+      list.innerHTML = sourcesHtml() + (pinned.length
         ? '<div class="tw-notif-group tw-notif-group-urgent">Urgent</div>' + pinned.map(cardHtml).join("")
         : "") + GROUPS.map(([key, label]) => {
         const these = rest.filter((c) => (c.group || "earlier") === key);
@@ -1300,6 +1318,7 @@
     function takeMine(j) {
       latest = j;
       setUp = j.set_up !== false; note = j.note || "";
+      takeSources(j);
       mine = Array.isArray(j.cards) ? j.cards : [];
       popIds = Array.isArray(j.popups) ? j.popups.map(String) : [];
       popRows = j.popup_rows && typeof j.popup_rows === "object" ? j.popup_rows : {};
@@ -1343,6 +1362,7 @@
         if (view !== "team") return;          // switched while it was on its way
         if (j && j.ok) {
           setUp = j.set_up !== false; note = j.note || "";
+          takeSources(j);
           cards = Array.isArray(j.cards) ? j.cards : [];
           if (open) renderList();
         }
@@ -1622,6 +1642,10 @@ font:600 11px/1.2 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;pad
 .tw-notif-close:hover{background:var(--tw-surf-low);}
 .tw-notif-list{padding:6px;}
 .tw-notif-empty{padding:26px 14px;text-align:center;color:var(--tw-ink-v);}
+.tw-notif-source{display:flex;gap:8px;align-items:flex-start;margin:2px 2px 6px;padding:9px 10px;
+border-radius:9px;background:var(--tw-surf-low);border-left:3px solid var(--tw-warn);
+color:var(--tw-ink);font-size:12px;line-height:1.4;}
+.tw-notif-source-ico{flex:none;display:inline-flex;padding-top:1px;color:var(--tw-ink-v);}
 .tw-notif-item{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:9px;text-decoration:none;color:var(--tw-ink);}
 .tw-notif-item:hover{background:var(--tw-surf-low);}
 .tw-notif-ico{line-height:1;flex:none;width:18px;color:var(--tw-ink-v);display:inline-flex;align-items:center;justify-content:center;padding-top:2px;}

@@ -82,6 +82,7 @@ import invoice_writer
 import leads
 import leads_worker
 import bell
+import notification_worker
 import library
 import item_categories
 import markup
@@ -1870,7 +1871,8 @@ def _pipeline_snapshot() -> Tuple[List[Dict[str, Any]], str]:
     return rows, status
 
 
-def _pipeline_read(quiet: bool = False) -> Tuple[List[Dict[str, Any]], str, Optional[str]]:
+def _pipeline_read(quiet: bool = False,
+                   strict: bool = False) -> Tuple[List[Dict[str, Any]], str, Optional[str]]:
     """Fetch /api/admin/pipeline, falling back to the shared cache on failure.
 
     Shared by every reader of the pipeline — the Active Projects board, Follow-ups, and the
@@ -1891,9 +1893,16 @@ def _pipeline_read(quiet: bool = False) -> Tuple[List[Dict[str, Any]], str, Opti
     unconfigured, 502 unreachable), but a json decode on a half-written response or an httpx
     surprise must not blank a page either. The point is that NOTHING about the other
     service's health reaches the estimator as a broken page.
+
+    `strict` (the bell's read, #972): an answer without its `proposals` list is a failed read, not
+    "nothing is sent". The bell's Project scan reads every unsent Project with a past bid date as
+    overdue, so for it "no rows" read off a malformed answer would raise an Urgent alert on every
+    sent job. The board keeps its old reading (an empty board), unchanged.
     """
     try:
         data = _portal("/api/admin/pipeline", "GET") or {}
+        if strict and not isinstance(data.get("proposals"), list):
+            raise ValueError("the pipeline came back without its proposals")
         rows = data.get("proposals") or []
         _PIPELINE_CACHE["rows"] = rows
         _PIPELINE_CACHE["fetched_at"] = time.time()
@@ -8535,6 +8544,16 @@ def _start_digest() -> None:
 
 
 @app.on_event("startup")
+def _start_bell_worker() -> None:
+    """The bell's notification worker (#972, backend/notification_worker.py) runs from a startup
+    hook for the digest's reason: a Customer's 10 PM question must reach the bell whether or not
+    anybody has a tab open. It reads the portal every minute, Basisboard only for a tab in view,
+    and the Projects every few minutes; the feed reads only the store. BELL_WORKER_ENABLED=off
+    holds it back. Never raises."""
+    notification_worker.ensure_started()
+
+
+@app.on_event("startup")
 def _start_pva_refresh() -> None:
     """Plan vs Actual's 7:30 AM Central refresh (#784, backend/pva_refresh_worker.py) runs from a
     startup hook for the digest's reason: nobody may open the page by 7:30 AM. It runs the "Refresh now"
@@ -10632,11 +10651,13 @@ def _bell_sent_rows() -> List[Dict[str, Any]]:
     """The bell's background read of the sent Proposals (bell._SENT_ROWS, once a minute at most).
     One pipeline read path for the whole app: the board's copy while it is under a minute old,
     otherwise _pipeline_read, which refreshes that copy for the board too. Raises when the portal
-    did not answer, so the bell keeps its last good answer rather than taking a stale one as new."""
+    did not answer, so the bell keeps its last good answer rather than taking a stale one as new.
+    An EMPTY board copy is not taken: the board reads an answer without its rows as empty, and the
+    bell must tell that from "nothing is sent" (_pipeline_read's `strict`), so it asks itself."""
     rows, at = _PIPELINE_CACHE.get("rows"), _PIPELINE_CACHE.get("fetched_at")
-    if rows is not None and at is not None and time.time() - at < bell._TTL_S:
+    if rows and at is not None and time.time() - at < bell._TTL_S:
         return rows
-    rows, status, error_type = _pipeline_read(quiet=True)
+    rows, status, error_type = _pipeline_read(quiet=True, strict=True)
     if status != "live":
         raise RuntimeError("the portal pipeline did not answer (%s)" % error_type)
     return rows
@@ -10663,24 +10684,28 @@ def _bell_denied_pages(request: Request, person: str) -> List[str]:
 def api_bell(request: Request, view: str = "mine", hidden: int = 0) -> Dict[str, Any]:
     """The signed-in person's cards and badge: Mine (their own, the default) or All team (`view=team`:
     the newest news on every page they may open, which never changes their badge). Mine also names
-    the unread Urgent count and the pop-up candidates (#971). Every visible page checks it, so,
-    like the old route, it is where the lead autopilot wakes up after a deploy.
+    the unread Urgent count and the pop-up candidates (#971), and `sources`, the plain lines that
+    say a source is down (#972). Every visible page checks it, so, like the old route, it is where
+    the lead autopilot wakes up after a deploy.
 
-    `hidden=1` is a hidden tab's check (#971: at most every 5 minutes, where a hidden tab used to
-    check never). It reads the portal but never Basisboard or the Lead inbox, and never wakes the
-    autopilot, so a tab left open overnight adds no Basisboard calls (basisboard-429-outage)."""
+    It reads the notification store and nothing else (#972): the notification worker reads the
+    sources on its own clock. A visible check is noted for the worker, which reads Basisboard and the
+    Lead inbox only for one (as often as this route used to, never more). `hidden=1` is a hidden
+    tab's check (#971: at most every 5 minutes): it is not noted and never wakes the autopilot, so a
+    tab left open overnight adds no Basisboard calls (basisboard-429-outage)."""
     quiet = bool(hidden)
     if not quiet:
         leads_worker.ensure_started(create_estimate=_create_estimate_from_lead,
                                     prequalify=_prequalify_lead)
     person = _bell_person(request)
+    if not quiet:
+        notification_worker.note_visible_check()
     team = (view or "").strip().lower() == bell.TEAM
     try:
         if team:
             return bell.feed(person, view=bell.TEAM,
-                             denied_pages=_bell_denied_pages(request, person),
-                             basisboard=not quiet)
-        return bell.feed(person, basisboard=not quiet)
+                             denied_pages=_bell_denied_pages(request, person))
+        return bell.feed(person)
     except Exception as exc:  # noqa: BLE001
         log.warning("bell feed failed: %s", type(exc).__name__)
         return {"ok": False, "error": "Couldn't load your notifications.", "cards": [], "badge": 0}

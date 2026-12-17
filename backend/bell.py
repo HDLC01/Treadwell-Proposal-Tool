@@ -2,20 +2,25 @@
 
 WHAT THIS MODULE DOES:
 
-  * Today's item builder (notifications.collect_items) still runs on the feed request (#972 moves it
-    to a worker), and each item goes into the notification store under a unique source key (its
-    item id), so asking again never records it twice.
+  * Today's item builder (notifications.collect_items) runs on the notification worker's clock
+    (#972, backend/notification_worker.py, record_todays_items), never on a feed request, and each
+    item goes into the notification store under a unique source key (its item id), so running it
+    again never records it twice. THE FEED READS THE STORE AND NOTHING ELSE.
+  * The worker's Project scan (scan_projects), over every Project: bid dates (unsent only, one per
+    Project, within 7 days, today and overdue, each raised once, closed by the system when the fact
+    clears), "No bid date set", and holds ending.
   * Each event is ROUTED (#970): notification_routing turns it into the people it goes to and their
     level. A Customer's question goes to the Project's estimator, an approval to the estimator,
     Billing and the Company owner, a Basisboard move to the Estimating head, and so on. The facts
     routing needs are gathered here: the Project's estimator (project_facts: the Project's own data
     for an unsent Project, the portal's row for a sent one), the role lists, and the Notification
     Sending roster's step opt-ins and per-project adds and mutes.
-  * The portal is read AWAY from the feed request (_PortalRead): a poll takes the last answer and a
-    stale one starts one background read. Until the portal has answered once, an item that needs
-    it (a roster step, the Project's estimator) waits for a later poll instead of being recorded
-    with nobody on it: an item is recorded once, so a miss would be for good. A Project the drafts
-    list leaves out (past its 300, or in the Trash) is read on its own.
+  * The portal is read AWAY from every request (_PortalRead): the worker reads it on its own thread
+    (read_now), and the tool's own event sites route on the last answer. Until the portal has
+    answered once, an item that needs it (a roster step, the Project's estimator) waits for a later
+    tick instead of being recorded with nobody on it: an item is recorded once, so a miss would be
+    for good. A Project the drafts list leaves out (past its 300, or in the Trash) is read on its
+    own.
   * What staff do in this tool is recorded THE MOMENT IT HAPPENS, with the real time and who did it:
     every drafts event reaches on_tool_event (drafts.add_event_listener). That replaces reading the last 100 audit events back
     on every poll. Nobody gets a row for their own action.
@@ -25,9 +30,7 @@ WHAT THIS MODULE DOES:
   * "No bid date set" is raised once per Project, half an hour after it was made (no_bid_date_events),
     not on the intake's first autosave, which comes before the bid date is typed.
   * The first run records everything as already seen, so launch day is quiet.
-  * Mine names the unread Urgent count and the pop-up candidates (#971). A hidden tab's check
-    (`basisboard=False`) runs today's builder without Basisboard or the Lead inbox, so a tab left
-    open overnight adds no Basisboard calls.
+  * Mine names the unread Urgent count and the pop-up candidates (#971).
   * The old /api/notifications and /api/notifications/seen routes are untouched, for tabs opened
     before this shipped.
 
@@ -81,10 +84,9 @@ def set_hooks(portal: Optional[Callable[..., Any]] = None,
 
 
 # ── which rule an item of today's builder is ───────────────────────────────
+# The builder's own deadline items are not here: bid dates are the Project scan's (#972,
+# scan_projects), one per Project, unsent only, from every Project and not the board's 300.
 _KIND_RULE = {
-    "deadline_overdue": "bid_date_overdue",
-    "deadline_today": "bid_date_today",
-    "deadline_soon": "bid_date_soon",
     "followup_task": "decide_scopes",
     "pipeline_awarded": "basisboard_awarded",
     "pipeline_stage": "basisboard_moved",
@@ -109,7 +111,8 @@ _CUSTOMER_RULES = ("customer_question", "deposit_details", "proposal_viewed", "p
 def rule_of(item: Mapping[str, Any]) -> str:
     """The routing rule for one of today's items, "" for one the bell no longer takes from the
     builder: what staff did (closed Lost, reopened, filed to Dropbox) is recorded when it happens
-    (on_tool_event), and "No bid date set" once per Project (no_bid_date_events)."""
+    (on_tool_event), and bid dates and "No bid date set" come from the Project scan
+    (scan_projects)."""
     kind = str(item.get("kind") or "")
     if kind == "portal_message":
         return "deposit_details" if item.get("msg_type") == "deposit_submitted" \
@@ -127,21 +130,16 @@ def level_of(item: Mapping[str, Any]) -> str:
     return routing.level_of(rule_of(item))
 
 
-# A bid date item, recorded once: when it started (days from the bid date) and words that stay
-# true after that day. The builder's own words count days ("Overdue by 1 day"), which a line
-# recorded once would freeze.
-_DEADLINE_LINE = {
-    "deadline_soon": (-7, "Due soon ({day})"),
-    "deadline_today": (0, "Due today ({day})"),
-    "deadline_overdue": (1, "Overdue (bid date {day})"),
-}
-
-
-def _due(item: Mapping[str, Any]) -> Optional[date]:
+def _day(value: Any) -> Optional[date]:
+    """A stored calendar day ("2026-12-15", or a stamp whose first ten characters are one)."""
     try:
-        return date.fromisoformat(str(item.get("due") or "")[:10])
+        return date.fromisoformat(str(value or "")[:10])
     except ValueError:
         return None
+
+
+def _day_words(day: date) -> str:
+    return "%s %d" % (day.strftime("%b"), day.day)
 
 
 # ── the facts routing needs ───────────────────────────────────────────────
@@ -228,6 +226,24 @@ class _PortalRead:
                 self._value = value
             self._at = time.monotonic()
             self._busy = False
+
+    def read_now(self) -> Tuple[bool, Any]:
+        """Read it here and now: the notification worker's own read (#972), on its thread, away
+        from every request. Answers (answered, value): True and the fresh answer, or False and the
+        last good one (None when there never was one). The answer is kept for the tool's own event
+        sites, which route on what is held and never ask the portal themselves."""
+        try:
+            value = self._read()
+        except Exception as exc:  # noqa: BLE001 - keep the last good answer
+            log.warning("bell: the %s could not be read (%s)", self._name, type(exc).__name__)
+            with self._lock:
+                return False, self._value
+        with self._lock:
+            ok = value is not None
+            if ok:
+                self._value = value
+                self._at = time.monotonic()
+            return ok, self._value
 
 
 def _read_roster() -> Dict[str, Any]:
@@ -360,10 +376,21 @@ def _key_of(pid: str, summary: Optional[Mapping[str, Any]],
     return key or ("proposal:" + pid if pid else "")
 
 
+def only_people() -> Optional[set]:
+    """BELL_WORKER_ONLY: the people the bell may give rows to on this server (staging's fixture
+    users, #972), or None for everybody. Comma-separated emails, any case."""
+    raw = (os.environ.get("BELL_WORKER_ONLY") or "").strip()
+    if not raw:
+        return None
+    return {e.strip().lower() for e in raw.split(",") if e.strip()}
+
+
 def _only_staff(pairs: List[Tuple[str, str]], staff: Iterable[str]) -> List[Tuple[str, str]]:
-    """Leave out paused and removed accounts, when the staff list could be read at all."""
+    """Leave out paused and removed accounts, when the staff list could be read at all, and anyone
+    BELL_WORKER_ONLY leaves out."""
     staff = set(staff)
-    return [p for p in pairs if not staff or p[0] in staff]
+    only = only_people()
+    return [p for p in pairs if (not staff or p[0] in staff) and (only is None or p[0] in only)]
 
 
 def _page(subject_kind: str, rule: str, summary: Optional[Mapping[str, Any]]) -> str:
@@ -429,14 +456,6 @@ def to_events(items: Iterable[Mapping[str, Any]], summaries: Iterable[Mapping[st
             subject = ("item", key)
         occurred = project_facts.to_central(it.get("ts")) or now
         body = it.get("body") or ""
-        due = _due(it) if kind in _DEADLINE_LINE else None
-        if due is not None:
-            # A bid date is a calendar day in Central, never UTC midnight (the evening before).
-            # The date is in the key, so a moved bid date is new news on the same card.
-            offset, words = _DEADLINE_LINE[kind]
-            occurred = project_facts.to_central((due + timedelta(days=offset)).isoformat())
-            body = words.format(day="%s %d" % (due.strftime("%b"), due.day))
-            key = "%s:%s" % (key, due.isoformat())
         facts = _facts(pid, summary, rows or _NO_ROWS, roles, rost or _EMPTY_ROSTER)
         out.append({
             "type": kind or "item",
@@ -477,6 +496,8 @@ _ACTION_ICON = {
     "handed_off": "arrow-right", "on_hold": "pause", "brought_back": "undo",
     "closed_lost": "x", "reactivated": "undo", "to_dropbox": "folder",
     "marked_test": "flag", "marked_real": "flag", "no_bid_date": "clock",
+    "bid_date_soon": "clock", "bid_date_today": "clock", "bid_date_overdue": "clock",
+    "hold_ended": "play",
 }
 
 
@@ -651,6 +672,23 @@ def _record_action(pid: str, rule: str, actor: str, detail: Mapping[str, Any], a
 NO_BID_DATE_AFTER = timedelta(minutes=30)
 
 
+def _projects(summaries: Iterable[Mapping[str, Any]]) -> Dict[str, List[Mapping[str, Any]]]:
+    """{Project key: its Proposals' summaries}, as the board groups them, archived ones left out."""
+    summaries = list(summaries)
+    groups = project_facts.scope_groups(summaries)
+    projects: Dict[str, List[Mapping[str, Any]]] = {}
+    for s in summaries:
+        if s.get("id") and not s.get("archived"):
+            projects.setdefault(_key_of(str(s["id"]), s, groups), []).append(s)
+    return projects
+
+
+def _first(members: List[Mapping[str, Any]]) -> Mapping[str, Any]:
+    """A Project's FIRST Proposal: its oldest live scope, or the estimate the others were made from.
+    It stays the same when the Project later gains a scope, so a Project is told once."""
+    return sorted(members, key=lambda m: (str(m.get("created_at") or ""), str(m.get("id"))))[0]
+
+
 def no_bid_date_events(summaries: Iterable[Mapping[str, Any]], *,
                        rows: Mapping[str, Mapping[str, Any]], roles: Mapping[str, List[str]],
                        staff: Iterable[str], now: datetime,
@@ -658,26 +696,19 @@ def no_bid_date_events(summaries: Iterable[Mapping[str, Any]], *,
     """One "No bid date set" event for each Project that has had none for NO_BID_DATE_AFTER.
 
     One per Project: Scopes and the proposals made from one estimate share its bid date, so the
-    Project has one when any of them has. The event is keyed on the Project's FIRST Proposal (its
-    oldest live scope, or the estimate the other proposals were made from), which stays the same
-    when the Project later gains a scope, so a Project is told once. Left out, as the bid date
-    rules leave them (#967): archived, Test, closed Lost and sent Projects, and any made before
-    `since` (the bell's launch: what the old bell already showed is not news)."""
-    summaries = list(summaries)
-    groups = project_facts.scope_groups(summaries)
-    projects: Dict[str, List[Mapping[str, Any]]] = {}
-    for s in summaries:
-        if s.get("id") and not s.get("archived"):
-            projects.setdefault(_key_of(str(s["id"]), s, groups), []).append(s)
+    Project has one when any of them has. The event is keyed on the Project's first Proposal
+    (_first). Left out, as the bid date rules leave them (#967): archived, Test, closed Lost and
+    sent Projects, and any made before `since` (the bell's launch: what the old bell already showed
+    is not news)."""
     staff = list(staff)
     out: List[Dict[str, Any]] = []
-    for key, members in projects.items():
+    for key, members in _projects(summaries).items():
         if any(m.get("deadline") for m in members):
             continue
         if any(drafts_mod.draft_is_test(dict(m)) or m.get("closed_lost_reason")
                or str(m.get("id")) in rows for m in members):
             continue
-        first = sorted(members, key=lambda m: (str(m.get("created_at") or ""), str(m.get("id"))))[0]
+        first = _first(members)
         made = project_facts.to_central(first.get("created_at"))
         if made is None or now - made < NO_BID_DATE_AFTER or (since is not None and made < since):
             continue
@@ -690,45 +721,226 @@ def no_bid_date_events(summaries: Iterable[Mapping[str, Any]], *,
     return out
 
 
+# ── the Project scan (#972): bid dates and holds ending ────────────────────
+# Run by the notification worker (backend/notification_worker.py) every few minutes and at each
+# Central day boundary, over EVERY Project (drafts.list_all_drafts), never the board's 300, and only
+# with the portal's answer of what is sent from that same tick: only the portal knows what is sent,
+# so while it can't be reached the scan waits rather than take a sent job for an unsent one.
+SCAN_SOURCE = "project_scan"        # the scan, as one source in the store, with its own baseline
+SOON_DAYS = 7                       # a bid date this many days off, or fewer, is "soon"
+HOLD_NEWS_DAYS = 7                  # a hold that ended longer ago than this is not news
+BID_RULES = ("bid_date_soon", "bid_date_today", "bid_date_overdue")
+_BID_WORDS = {
+    "bid_date_soon": "Bid date soon: {day}",
+    "bid_date_today": "Bid date today: {day}",
+    "bid_date_overdue": "Bid date overdue: {day}",
+}
+
+
+def bid_step(due: date, today: date) -> Optional[Tuple[str, date]]:
+    """The bid date step a Project is on today (Central), and the day that step started: soon from
+    7 days before, today on the day, overdue from the day after. None further off than 7 days."""
+    days = (due - today).days
+    if days < 0:
+        return "bid_date_overdue", due + timedelta(days=1)
+    if days == 0:
+        return "bid_date_today", due
+    if days <= SOON_DAYS:
+        return "bid_date_soon", due - timedelta(days=SOON_DAYS)
+    return None
+
+
+def _start_of(day: date) -> str:
+    """The moment a Central calendar day starts, as a stamp: a bid date is a day, never UTC
+    midnight (6 PM the evening before in Central)."""
+    found = project_facts.to_central(day.isoformat())
+    return found.isoformat() if found else ""
+
+
+def bid_date_events(summaries: Iterable[Mapping[str, Any]], *,
+                    rows: Mapping[str, Mapping[str, Any]], roles: Mapping[str, List[str]],
+                    staff: Iterable[str], now: datetime,
+                    rost: Mapping[str, Any] = _EMPTY_ROSTER
+                    ) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+    """The bid date events for the step each Project is on now, and {first Proposal's id: its
+    Project's bid date} for every Project on a step.
+
+    Only an unsent Project (no portal row for any of its Proposals), never one Won, Handed off,
+    closed Lost, archived or Test (decision Q10 on #967). One per Project: its Scopes and the
+    proposals made from one estimate share the Project's card, and the Project's bid date is the
+    soonest one among them. Each step is keyed on the Project's FIRST Proposal (_first), the step
+    and the date, so it is raised once, dated from the Central moment it started, and a moved bid
+    date is new news. Never on the Project key: that changes when a scope is added or trashed
+    (proposal:A becomes group:G), and the same step would be raised a second time. The card is
+    still the Project's. `rost` carries the portal's per-project mutes (decision 7)."""
+    today = project_facts.biz_today(now)
+    staff = list(staff)
+    out: List[Dict[str, Any]] = []
+    on_step: Dict[str, str] = {}
+    for key, members in _projects(summaries).items():
+        if any(drafts_mod.draft_is_test(dict(m)) or m.get("closed_lost_reason") or m.get("won_at")
+               or m.get("handed_off_at") or str(m.get("id")) in rows for m in members):
+            continue
+        dues = sorted(d for d in (_day(m.get("deadline")) for m in members) if d is not None)
+        step = bid_step(dues[0], today) if dues else None
+        if step is None:
+            continue
+        rule, started = step
+        due = dues[0]
+        first = _first(members)
+        pid = str(first["id"])
+        on_step[pid] = due.isoformat()
+        ev = _project_event(
+            pid, rule, first, key, roles=roles, rost=rost, rows=rows, staff=staff,
+            actor="", at=_start_of(started), source_key="bid_date:%s:%s:%s" % (rule, pid, due),
+            body=_BID_WORDS[rule].format(day=_day_words(due)), link="/?d=%s&edit=1" % pid)
+        ev["source"] = SCAN_SOURCE
+        ev["data"]["due"] = due.isoformat()
+        out.append(ev)
+    return out, on_step
+
+
+def hold_end_events(summaries: Iterable[Mapping[str, Any]], *,
+                    rows: Mapping[str, Mapping[str, Any]], roles: Mapping[str, List[str]],
+                    staff: Iterable[str], now: datetime,
+                    rost: Mapping[str, Any] = _EMPTY_ROSTER) -> List[Dict[str, Any]]:
+    """A Normal event for the Project's estimator when an On hold until-date has ended: an unsent
+    Project's hold (its saved `on_hold.until`), or a sent Proposal's pause (the portal row's
+    `followup_state.paused_until`). The until-date is the last day of the hold, as the board's
+    "Paused to" chip reads it, so it has ended from the start of the next Central day. Once per
+    hold, and once per Project: Scopes paused to the same day are one item, keyed on the
+    Project's first Proposal like the bid dates. One that ended more than HOLD_NEWS_DAYS ago is not
+    news, and a Test or closed-Lost Project gets none, as the bid date rules leave them out."""
+    today = project_facts.biz_today(now)
+    summaries = list(summaries)
+    by_id = {str(s.get("id")): s for s in summaries if s.get("id")}
+    groups = project_facts.scope_groups(summaries)
+    first_of: Dict[str, str] = {}
+    for members in _projects(summaries).values():
+        head = str(_first(members)["id"])
+        for m in members:
+            first_of[str(m["id"])] = head
+    staff = list(staff)
+    out: List[Dict[str, Any]] = []
+
+    def add(pid: str, summary: Mapping[str, Any], until: Optional[date], words: str,
+            where: str) -> None:
+        if until is None:
+            return
+        ended = until + timedelta(days=1)
+        if ended > today or (today - ended).days > HOLD_NEWS_DAYS:
+            return
+        if drafts_mod.draft_is_test(dict(summary)) or summary.get("closed_lost_reason"):
+            return
+        key = _key_of(pid, summary, groups)
+        ev = _project_event(
+            pid, "hold_ended", summary, key, roles=roles, rost=rost, rows=rows,
+            staff=staff, actor="", at=_start_of(ended),
+            source_key="hold_ended:%s:%s:%s" % (where, first_of.get(pid, pid), until),
+            body=words.format(day=_day_words(until)), link=_board_link(pid, summary))
+        ev["source"] = SCAN_SOURCE
+        out.append(ev)
+
+    for s in summaries:
+        pid = str(s.get("id") or "")
+        if pid and not s.get("archived") and s.get("on_hold_reason") and pid not in rows:
+            add(pid, s, _day(s.get("on_hold_until")), "Hold ended (it was until {day})", "draft")
+    for pid, row in rows.items():
+        summary = by_id.get(str(pid))
+        if summary is None or summary.get("archived"):
+            continue
+        if str(row.get("proposal_status") or "") in ("closed_lost", "approved"):
+            continue
+        state = row.get("followup_state") if isinstance(row.get("followup_state"), Mapping) else {}
+        add(str(pid), summary, _day(state.get("paused_until")),
+            "Pause ended (it was until {day})", "portal")
+    return out
+
+
+DEADLINE_KINDS = ("deadline_none", "deadline_overdue", "deadline_today", "deadline_soon")
+
+
+def scan_projects(now: datetime, rows: Mapping[str, Mapping[str, Any]],
+                  rost: Optional[Mapping[str, Any]] = None) -> int:
+    """One Project scan: every Project's bid date step, "No bid date set", and holds ending, routed
+    and recorded. `rows` is the portal's rows of sent Proposals FROM THIS TICK (the caller does not
+    scan without them); `rost` the roster the worker holds, for the per-project mutes. The scan's
+    first run records what already exists as seen, with no badge, and its bid date alerts as read:
+    seen alone would still pin every long-forgotten unsent bid as an Urgent "overdue" card at
+    launch, which must be quiet (story 86).
+
+    It then closes, by the system, every bid date alert whose fact has cleared: the Project was
+    sent, Won, Lost, archived, marked Test, trashed, or its bid date moved. The builder's old
+    per-Proposal deadline items (#969) are closed too: the scan's one card per Project replaces
+    them. Raises NotSetUp, and whatever reading every Project raises (the next tick tries again:
+    a scan with no list must never read it as "no Projects" and close every alert)."""
+    summaries = drafts_mod.list_all_drafts()
+    first = store.source(SCAN_SOURCE) is None
+    roles, staff = _roles(), _staff_or_none()
+    rost = rost or _EMPTY_ROSTER
+    bids, on_step = bid_date_events(summaries, rows=rows, roles=roles, staff=staff, now=now,
+                                    rost=rost)
+    events = bids + hold_end_events(summaries, rows=rows, roles=roles, staff=staff, now=now,
+                                    rost=rost)
+    launched = project_facts.to_central((store.source(SOURCE) or {}).get("baseline_at"))
+    events += no_bid_date_events(summaries, rows=rows, roles=roles, staff=staff, now=now,
+                                 since=launched)
+    new = store.record(events, seen=first, now=now)
+    # Judged by the first Proposal the alert was raised on, never the Project key (see
+    # bid_date_events). At the first scan every bid date alert is closed: the launch baseline.
+    stale = [e["id"] for e in store.open_events(SCAN_SOURCE, BID_RULES)
+             if first or on_step.get(str(e.get("proposal_id") or ""))
+             != (e.get("data") or {}).get("due")]
+    stale += [e["id"] for e in store.open_events(SOURCE, DEADLINE_KINDS)]
+    if stale:
+        store.close_events(stale, now=now)
+    if first:
+        store.save_source(SCAN_SOURCE, now=now, baseline_at=now.isoformat(),
+                          last_good_at=now.isoformat())
+    return new
+
+
 drafts_mod.add_event_listener(on_tool_event)
 
 
-# ── the feed ──────────────────────────────────────────────────────────────
-def _record_todays_items(basisboard: bool = True) -> None:
-    """Run today's builder and record what is new, routed. The first run is the baseline:
-    everything that already exists is recorded as seen, so nobody's badge starts at sixty.
-    `basisboard` False (a hidden tab's check, #971) leaves Basisboard and the Lead inbox unread:
-    their items already recorded stay, and the next visible check reads them. Raises NotSetUp."""
+# ── today's items, recorded by the worker ──────────────────────────────────
+def record_todays_items(*, basisboard: bool, rost: Optional[Mapping[str, Any]],
+                        rows: Optional[Mapping[str, Mapping[str, Any]]],
+                        health: Optional[Dict[str, Any]] = None) -> int:
+    """Run today's builder and record what is new, routed: the notification worker's job on its own
+    clock (#972), never a feed request's. `rost` and `rows` are the roster and the sent Proposals'
+    rows as the worker holds them (None: not known yet, see to_events). `basisboard` says whether
+    this run may read Basisboard and the Lead inbox (the worker decides: only after a visible tab
+    has asked). `health` collects whether the portal answered (notifications.collect_items).
+
+    The first run is the baseline: everything that already exists is recorded as seen, so nobody's
+    badge starts at sixty; it waits for the portal's first answer, or it would miss items. Answers
+    how many events were new. Raises NotSetUp."""
     src = store.source(SOURCE)
     first = src is None
     try:
         summaries = drafts_mod.list_drafts()
-    except Exception as exc:  # noqa: BLE001 - the bell shows what it has
+    except Exception as exc:  # noqa: BLE001 - the builder still runs on the portal's news
         log.warning("bell: the drafts list could not be read (%s)", type(exc).__name__)
         summaries = []
     items, _ = notifications.collect_items(summaries, from_audit_log=False,
-                                           basisboard=basisboard)
-    rost, rows = roster(), _portal_rows()
+                                           basisboard=basisboard, health=health)
     if first and (rost is None or rows is None):
-        return            # the baseline waits for the portal's first answer, or it misses items
-    roles = _roles()
-    staff = _staff_or_none()
-    events = to_events(items, summaries, roles=roles, rost=rost, rows=rows, staff=staff,
-                       extra=_projects_outside_the_list(items, summaries))
-    if rows is not None:
-        events += no_bid_date_events(summaries, rows=rows, roles=roles, staff=staff,
-                                     now=project_facts.now_utc(),
-                                     since=project_facts.to_central((src or {}).get("baseline_at")))
-    store.record(events, seen=first)
+        return 0
+    events = to_events(items, summaries, roles=_roles(), rost=rost, rows=rows,
+                       staff=_staff_or_none(), extra=_projects_outside_the_list(items, summaries))
+    new = store.record(events, seen=first)
     if first:
         now = project_facts.now_utc()
         store.save_source(SOURCE, now=now, baseline_at=now.isoformat(),
                           last_good_at=now.isoformat())
+    return new
 
 
+# ── the feed ──────────────────────────────────────────────────────────────
 def not_set_up() -> Dict[str, Any]:
     return {"ok": True, "set_up": False, "note": NOT_SET_UP, "cards": [], "badge": 0,
-            "urgent": 0, "popups": [], "popup_rows": {}}
+            "urgent": 0, "popups": [], "popup_rows": {}, "sources": []}
 
 
 def has_bd_role(email: str) -> bool:
@@ -770,19 +982,17 @@ def team_filter(person: str, denied_pages: Iterable[str], *, bd_role: bool,
 
 
 def feed(person: str, now: Optional[datetime] = None, *, view: str = MINE,
-         denied_pages: Iterable[str] = (), bd_role: Optional[bool] = None,
-         basisboard: bool = True) -> Dict[str, Any]:
+         denied_pages: Iterable[str] = (), bd_role: Optional[bool] = None) -> Dict[str, Any]:
     """The bell for one signed-in person: Mine (their own cards, the unread Urgent count and the
-    pop-up candidates) or All team. `basisboard` False is a hidden tab's check, which never asks
-    Basisboard or the Lead inbox. Never raises for a missing table: that is "not set up"."""
+    pop-up candidates) or All team, with the plain lines that say a source is down (`sources`).
+
+    READS THE STORE AND NOTHING ELSE (#972). The notification worker reads the sources on its own
+    clock and records what is new; this never calls the portal, Basisboard, the Lead inbox or the
+    Projects list, so a slow source can never hold the bell. Never raises for a missing table: that
+    is "not set up"."""
+    import notification_worker      # here: the worker imports this module
     person = (person or "").strip().lower()
     try:
-        try:
-            _record_todays_items(basisboard=basisboard)
-        except store.NotSetUp:
-            raise
-        except Exception as exc:  # noqa: BLE001 - a builder failure still shows the stored cards
-            log.warning("bell: today's items were not recorded (%s)", type(exc).__name__)
         if view == TEAM:
             may_see = team_filter(person, denied_pages,
                                   bd_role=has_bd_role(person) if bd_role is None else bd_role,
@@ -790,9 +1000,11 @@ def feed(person: str, now: Optional[datetime] = None, *, view: str = MINE,
             out = store.team_feed(person, may_see, now=now)
         else:
             out = store.feed(person, now=now)
+        lines = notification_worker.source_lines(now)
     except store.NotSetUp:
         return not_set_up()
-    return {"ok": True, "set_up": True, "view": TEAM if view == TEAM else MINE, **out}
+    return {"ok": True, "set_up": True, "view": TEAM if view == TEAM else MINE, **out,
+            "sources": lines}
 
 
 # ── the role lists (the Notification Sending page) ─────────────────────────

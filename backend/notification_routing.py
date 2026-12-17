@@ -71,6 +71,8 @@ RULES: Dict[str, Rule] = {
     "bid_date_today": Rule(URGENT, (ESTIMATOR,)),
     "bid_date_overdue": Rule(URGENT, (ESTIMATOR,)),
     "no_bid_date": Rule(INFO, (ESTIMATOR,), words="No bid date set"),
+    # ── a pause or an On hold until-date has ended (#972) ──
+    "hold_ended": Rule(NORMAL, (ESTIMATOR,)),
     # ── Basisboard and Leads ──
     "basisboard_awarded": Rule(NORMAL, (ESTIMATING_HEAD,)),
     "basisboard_moved": Rule(INFO, (ESTIMATING_HEAD,)),
