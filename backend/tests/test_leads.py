@@ -6,11 +6,14 @@ below replaces basisboard's transport, both `get_client()`s, `subprocess.run` an
 `httpx.Client` with functions that raise, so a path this file forgot to stub fails
 in milliseconds instead of dialling out to api.basisboard.com (or blocking on a
 `claude -p` run) and hanging the suite. The autopilot's daemon thread is never
-started either — `_sweep()` is called directly.
+started either — `_sweep()` is called directly. Since #973 the sweep works from the
+inbox the bell's worker read (leads_worker.offer_inbox), in Central office hours:
+`_stub_inbox` hands it over, and the autopilot fixture sets the clock to a Tuesday
+morning.
 """
 import subprocess
 import time
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -21,6 +24,7 @@ import drafts
 import leads
 import leads_worker
 import main
+import project_facts
 import supabase_client
 
 client = TestClient(main.app)
@@ -155,6 +159,7 @@ def _clear_module_caches():
         leads_worker._ATTEMPTS.clear()
         leads_worker._FAILS = 0
         leads_worker._QUIET_UNTIL = 0.0
+        leads_worker.offer_inbox(None)
     _clear()
     yield
     _clear()
@@ -614,6 +619,7 @@ def _stub_inbox(monkeypatch, messages, **extra):
                "shown": len(messages), "total": len(messages)}
     payload.update(extra)
     monkeypatch.setattr(bb, "get_inbox", lambda status="unlinked": payload)
+    leads_worker.offer_inbox(payload)            # the bell's worker read it (#973)
     return payload
 
 
@@ -670,12 +676,14 @@ def test_api_leads_degrades_to_all_new_when_our_table_is_unreachable(inbox):
     assert all(r["has_ai"] is False for r in body["leads"])
 
 
-def test_api_leads_never_starts_the_worker_inline(monkeypatch, db, inbox):
+def test_api_leads_never_starts_the_autopilot(monkeypatch, db, inbox):
+    """The bell's worker starts it, on its office-hours clock (#973), never the Leads page."""
     started = []
     monkeypatch.setattr(leads_worker, "ensure_started",
                         lambda **k: started.append(sorted(k)) or True)
     client.get("/api/leads")
-    assert started == [["create_estimate", "prequalify"]]   # hooks handed over, no thread here
+    assert started == []
+    assert leads_worker._HOOKS["prequalify"] is main._prequalify_lead, "main lent its hooks"
 
 
 # ── 5b. status + body endpoints ───────────────────────────────────────
@@ -909,6 +917,9 @@ def autopilot(monkeypatch, _no_live_seams):
     monkeypatch.setattr(leads, "get_lead_states", lambda ids: {})
     monkeypatch.setenv("LEADS_AUTOPILOT", "create")
     monkeypatch.setenv("LEADS_AUTOCREATE_SCORE", "70")
+    # 10 AM Central on a Tuesday: office hours, when the autopilot works (#973).
+    monkeypatch.setattr(project_facts, "now_utc",
+                        lambda: datetime(2026, 12, 15, 16, 0, tzinfo=timezone.utc))
     return ap
 
 
@@ -1076,6 +1087,30 @@ def test_a_poison_lead_stops_being_a_candidate(monkeypatch, autopilot):
     _stub_inbox(monkeypatch, [_full_msg("m1")])
     leads_worker._ATTEMPTS["m1"] = leads_worker._MAX_ATTEMPTS
     leads_worker._sweep()
+    assert autopilot.scored == []
+
+
+def test_the_sweep_never_asks_basisboard_itself(monkeypatch, autopilot):
+    """It works from the bell worker's read (#973): the inbox is read every 15 minutes in office
+    hours, not every 90 seconds around the clock."""
+    leads_worker.offer_inbox({"ok": True, "messages": [_full_msg("m1")]})
+    monkeypatch.setattr(bb, "get_inbox", _boom("get_inbox from the sweep"))
+    leads_worker._sweep()
+    assert [mid for mid, _ in autopilot.scored] == ["m1"]
+
+
+def test_with_no_read_handed_over_the_sweep_does_nothing(monkeypatch, autopilot):
+    monkeypatch.setattr(bb, "get_inbox", _boom("get_inbox from the sweep"))
+    leads_worker._sweep()
+    assert autopilot.scored == []
+
+
+def test_the_sweep_scores_nothing_outside_office_hours(monkeypatch, autopilot):
+    _stub_inbox(monkeypatch, [_full_msg("m1")])
+    for when in (datetime(2026, 12, 15, 23, 30, tzinfo=timezone.utc),     # 5:30 PM Tuesday
+                 datetime(2026, 12, 19, 16, 0, tzinfo=timezone.utc)):     # 10 AM Saturday
+        monkeypatch.setattr(project_facts, "now_utc", lambda when=when: when)
+        leads_worker._sweep()
     assert autopilot.scored == []
 
 

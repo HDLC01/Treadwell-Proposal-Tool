@@ -217,7 +217,7 @@ def _diff_pipeline(prev: Dict[str, Any], projects: List[Dict[str, Any]],
             frm = old.get("stage_name")
             changes.append({
                 "id": f"pl:stage:{pid}:{now_iso}", "kind": "pipeline_stage", "icon": "arrow-right",
-                "ref": pid,
+                "ref": pid, "stage": p.get("stage_name") or "a new stage",
                 "severity": "info", "sort": _TIER_ACTIVITY, "ts": now_iso, "link": "/crm.html",
                 "title": name,
                 "body": (f"Moved to {p.get('stage_name') or 'a new stage'}"
@@ -232,12 +232,19 @@ def _prune_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return kept[-100:]                 # hard cap regardless
 
 
-def _refresh_pipeline(state: Dict[str, Any]) -> None:
+def _refresh_pipeline(state: Dict[str, Any], baseline: bool = False,
+                      found: Optional[Dict[str, Any]] = None) -> None:
     """Fetch Basisboard (cached 60 s in the client), diff vs the stored snapshot,
     append any changes, and update the snapshot. Throttled + best-effort; mutates
     `state` in place. On the FIRST run (no prior snapshot) it just records the
     baseline and emits nothing (so we don't flood the bell with 'new bid' for the
-    entire existing pipeline)."""
+    entire existing pipeline).
+
+    `baseline` (#973) makes this run a first run whatever the stored snapshot says: the bell's
+    worker's first Basisboard read, when that snapshot may be days old. A copy the client serves
+    because Basisboard would not answer (`stale`) is not a read: it is neither diffed nor kept, so
+    the next real read is diffed against the last real one. `found["pipeline"]` is given the
+    opportunities this run read."""
     if not basisboard_client.is_configured():
         return
     synced_at = state.get("pipeline_synced_at")
@@ -248,11 +255,13 @@ def _refresh_pipeline(state: Dict[str, Any]) -> None:
         except Exception:              # noqa: BLE001 - bad stored value → refresh anyway
             pass
     data = basisboard_client.get_pipeline()
-    if not data.get("ok"):
+    if not data.get("ok") or data.get("stale"):
         return
     projects = data.get("projects") or []
+    if found is not None:
+        found["pipeline"] = projects
     now_iso = _now_iso()
-    prev = state.get("pipeline_snapshot")
+    prev = None if baseline else state.get("pipeline_snapshot")
     if prev:                           # only diff when we already have a baseline
         new_changes = _diff_pipeline(prev, projects, now_iso)
         if new_changes:
@@ -287,19 +296,23 @@ def _lead_events(messages: List[Dict[str, Any]], now_iso: str) -> List[Dict[str,
         company = ((m.get("company") or {}).get("name") or "").strip()
         out.append({
             "id": f"lead:new:{m.get('id')}", "kind": "lead_new", "icon": "inbox", "ref": m.get("id"),
-            "severity": "info", "sort": _TIER_ACTIVITY, "ts": now_iso, "link": "/leads.html",
+            "severity": "info", "sort": _TIER_ACTIVITY, "ts": now_iso,
+            # The Lead itself (#973): the Leads page opens the one named in `open`.
+            "link": "/leads.html?open=" + quote(str(m.get("id") or ""), safe=""),
             "title": str(proj.get("name") or m.get("subject") or "New lead"),
             "body": "New lead" + (f" · {company}" if company else ""),
         })
     return out
 
 
-def _refresh_leads(state: Dict[str, Any]) -> None:
+def _refresh_leads(state: Dict[str, Any], baseline: bool = False,
+                   found: Optional[Dict[str, Any]] = None) -> None:
     """Diff the lead inbox against the stored snapshot and record what's new.
     Throttled + best-effort; mutates `state` in place.
 
     The FIRST run only records the baseline — the inbox holds a couple of weeks
-    of invites, and announcing all of them at once is a flood, not news."""
+    of invites, and announcing all of them at once is a flood, not news. `baseline` and `found`
+    (`found["inbox"]`, the inbox this run read) as in _refresh_pipeline."""
     if not basisboard_client.is_configured():
         return
     synced_at = state.get("leads_synced_at")
@@ -310,12 +323,14 @@ def _refresh_leads(state: Dict[str, Any]) -> None:
         except Exception:              # noqa: BLE001 - bad stored value → refresh anyway
             pass
     data = basisboard_client.get_inbox()
-    if not data.get("ok"):
+    if not data.get("ok") or data.get("stale"):
         return
     messages = data.get("messages") or []
+    if found is not None:
+        found["inbox"] = data
     ids = _lead_ids(messages)
     now_iso = _now_iso()
-    prev = state.get("leads_snapshot")
+    prev = None if baseline else state.get("leads_snapshot")
     # `is not None`, not truthiness: an empty inbox on the first run is still a
     # baseline, and treating it as "no baseline" would flood on the next sweep.
     if prev is not None:
@@ -872,7 +887,9 @@ def _cap_by_group(items: List[Dict[str, Any]], total: int = _MAX_ITEMS) -> List[
 def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
                   from_audit_log: bool = True,
                   basisboard: bool = True,
-                  health: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], str]:
+                  health: Optional[Dict[str, Any]] = None,
+                  baseline: bool = False,
+                  found: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], str]:
     """Today's item builder: refresh every source (throttled, best-effort) and assemble every item,
     unordered and uncapped, with the global last-seen marker the old feed counts against. The old
     feed orders and caps these; the bell (#969) records each one in the notification store.
@@ -882,9 +899,10 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
     Lost before sending, reopened, filed to Dropbox): the bell records those the moment they happen
     (#970, bell.on_tool_event), so only the old feed still reads them back.
 
-    `basisboard` False refreshes neither Basisboard nor the Lead inbox (a hidden tab's check, #971:
-    a tab left open overnight must not spend the 10,000-a-day quota); what they already found is
-    still listed.
+    `basisboard` False refreshes neither Basisboard nor the Lead inbox; what they already found is
+    still listed. Since #973 only the bell's worker passes True, on its office-hours clock; `baseline`
+    makes that read a first read (nothing announced), and `found` is given what it read
+    (`pipeline`: the opportunities, `inbox`: the inbox answer).
 
     `health`, when given, is told whether the portal answered this run (#972: the bell's "Can't
     reach the portal since ..." line): health["portal"] is False when any portal read failed, True
@@ -893,11 +911,11 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
         state = _load_state()
         if basisboard:
             try:
-                _refresh_pipeline(state)
+                _refresh_pipeline(state, baseline=baseline, found=found)
             except Exception as exc:   # noqa: BLE001 - never let the pipeline break the bell
                 log.warning("pipeline refresh failed: %s", exc)
             try:
-                _refresh_leads(state)
+                _refresh_leads(state, baseline=baseline, found=found)
             except Exception as exc:   # noqa: BLE001 - never let the lead inbox break the bell
                 log.warning("lead refresh failed: %s", exc)
         answers = []
@@ -947,8 +965,9 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
 def get_notifications() -> Dict[str, Any]:
     """The OLD feed (kept answering for tabs opened before #969 shipped): every item, sorted by
     section then newest-first and capped. `unread` counts items newer than the global last-seen
-    marker."""
-    items, last_seen = collect_items()
+    marker. It never reads Basisboard or the Lead inbox (#973): it lists what the bell's worker
+    found, so a tab left open from before the deploy spends none of the daily quota."""
+    items, last_seen = collect_items(basisboard=False)
 
     # ORDER: everything that HAPPENED, newest first, then the deadlines by urgency.
     #

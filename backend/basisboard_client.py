@@ -265,6 +265,26 @@ class _Breaker:
 _BREAKER = _Breaker()
 
 
+# ── how many requests this process has made ──────────────────────────
+# Every request that leaves for Basisboard, retries included, is counted here, at the one place
+# they all leave from (`_get`). The bell's worker reads it before and after its own read to keep
+# within its daily request budget (#973, notification_worker): 10,000 a day is the whole account's,
+# and our own polling once spent it by mid-afternoon (basisboard-quota-is-self-inflicted).
+_REQUESTS_LOCK = threading.Lock()
+_REQUESTS = {"n": 0}
+
+
+def _count_request() -> None:
+    with _REQUESTS_LOCK:
+        _REQUESTS["n"] += 1
+
+
+def requests_made() -> int:
+    """Basisboard requests this process has sent since it started (every attempt counted)."""
+    with _REQUESTS_LOCK:
+        return _REQUESTS["n"]
+
+
 class BasisboardUnavailable(RuntimeError):
     """The breaker is open. Raised instead of dialling out, so no thread sleeps."""
 
@@ -375,6 +395,7 @@ def _get(client, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str
     rate_limited = False
     for attempt in range(_RETRIES + 1):
         _PACER.wait()
+        _count_request()
         try:
             resp = client.get(_api_base() + path, params=params)
         except httpx.TransportError as exc:                 # network blip / timeout
@@ -544,8 +565,19 @@ def _dollars(cents: Any) -> Optional[float]:
         return None
 
 
+def _bid_date(p: Dict[str, Any], invites: Dict[str, Any]) -> Optional[str]:
+    """An opportunity's bid date: its latest invite's deadline (projects carry none of their own),
+    or None."""
+    due = []
+    for bid in (p.get("bidInviteIds") or []):
+        inv = invites.get(bid)
+        if isinstance(inv, dict) and (inv.get("bidDeadlineAt") or inv.get("scrapedBidDeadlineAt")):
+            due.append(inv.get("bidDeadlineAt") or inv.get("scrapedBidDeadlineAt"))
+    return max(due) if due else None
+
+
 def _shape_project(p: Dict[str, Any], stages: Dict[str, Dict[str, Any]],
-                   users: Dict[str, str]) -> Dict[str, Any]:
+                   users: Dict[str, str], invites: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     st = stages.get(p.get("stageId")) or {}
     return {
         "id": p.get("id"),
@@ -559,6 +591,11 @@ def _shape_project(p: Dict[str, Any], stages: Dict[str, Dict[str, Any]],
         "estimators": [users.get(uid) for uid in (p.get("estimatorIds") or []) if users.get(uid)],
         "awarded": bool(p.get("awardedAt")),
         "archived": bool(p.get("archivedAt")),
+        # What the bell needs to tell "on the Bid Calendar with no Project" (#973). They come in
+        # the same detail answer the board already reads: no extra request.
+        "bid_deadline_at": _bid_date(p, invites or {}),
+        "submitted": bool(p.get("submittedAt")),
+        "lost": bool(p.get("lostAt")),
     }
 
 
@@ -568,11 +605,11 @@ def _build_pipeline() -> Dict[str, Any]:
         f_stages = ex.submit(_fetch_stages, client)
         f_users = ex.submit(_fetch_users, client)
         pids, total = _fetch_project_ids(client, _max_projects(), ex)
-        raw = _fetch_projects(client, pids, ex)
+        raw, invites, _ = _fetch_projects_full(client, pids, ex)
         stages, users = f_stages.result(), f_users.result()
 
     # Pipeline view = active bids: drop deleted + archived.
-    shaped = [_shape_project(p, stages, users) for p in raw
+    shaped = [_shape_project(p, stages, users, invites) for p in raw
               if not p.get("deletedAt") and not p.get("archivedAt")]
     shaped.sort(key=lambda x: (x["stage_order"], x["name"].lower()))
     stage_cols = sorted(

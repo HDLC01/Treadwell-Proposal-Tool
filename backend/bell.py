@@ -46,6 +46,7 @@ import threading
 import time
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+from urllib.parse import quote
 
 import drafts as drafts_mod
 import notification_routing as routing
@@ -89,6 +90,7 @@ def set_hooks(portal: Optional[Callable[..., Any]] = None,
 _KIND_RULE = {
     "followup_task": "decide_scopes",
     "pipeline_awarded": "basisboard_awarded",
+    "pipeline_sweep": "basisboard_moved",          # one sweep's moves and new ones (#973)
     "pipeline_stage": "basisboard_moved",
     "pipeline_new": "basisboard_new",
     "lead_new": "lead_new",
@@ -906,12 +908,15 @@ drafts_mod.add_event_listener(on_tool_event)
 # ── today's items, recorded by the worker ──────────────────────────────────
 def record_todays_items(*, basisboard: bool, rost: Optional[Mapping[str, Any]],
                         rows: Optional[Mapping[str, Mapping[str, Any]]],
-                        health: Optional[Dict[str, Any]] = None) -> int:
+                        health: Optional[Dict[str, Any]] = None, baseline: bool = False,
+                        found: Optional[Dict[str, Any]] = None) -> int:
     """Run today's builder and record what is new, routed: the notification worker's job on its own
     clock (#972), never a feed request's. `rost` and `rows` are the roster and the sent Proposals'
     rows as the worker holds them (None: not known yet, see to_events). `basisboard` says whether
-    this run may read Basisboard and the Lead inbox (the worker decides: only after a visible tab
-    has asked). `health` collects whether the portal answered (notifications.collect_items).
+    this run reads Basisboard and the Lead inbox (the worker decides, on its office-hours clock,
+    #973); `baseline` makes that read a first read, which announces nothing, and `found` is given
+    what it read (notifications.collect_items). `health` collects whether the portal answered.
+    A sweep's Basisboard moves and new opportunities are one item (group_sweeps).
 
     The first run is the baseline: everything that already exists is recorded as seen, so nobody's
     badge starts at sixty; it waits for the portal's first answer, or it would miss items. Answers
@@ -924,9 +929,11 @@ def record_todays_items(*, basisboard: bool, rost: Optional[Mapping[str, Any]],
         log.warning("bell: the drafts list could not be read (%s)", type(exc).__name__)
         summaries = []
     items, _ = notifications.collect_items(summaries, from_audit_log=False,
-                                           basisboard=basisboard, health=health)
+                                           basisboard=basisboard, health=health,
+                                           baseline=baseline, found=found)
     if first and (rost is None or rows is None):
         return 0
+    items = group_sweeps(items)
     events = to_events(items, summaries, roles=_roles(), rost=rost, rows=rows,
                        staff=_staff_or_none(), extra=_projects_outside_the_list(items, summaries))
     new = store.record(events, seen=first)
@@ -935,6 +942,171 @@ def record_todays_items(*, basisboard: bool, rost: Optional[Mapping[str, Any]],
         store.save_source(SOURCE, now=now, baseline_at=now.isoformat(),
                           last_good_at=now.isoformat())
     return new
+
+
+# ── Basisboard and Leads (#973) ─────────────────────────────────────────────
+# Read by the notification worker every 15 minutes in office hours (notification_worker). A sweep's
+# stage moves and new opportunities are ONE Info item, so twenty moves take one line and never
+# count in the badge; Awarded stays its own Normal item. An opportunity on the Bid Calendar whose
+# bid date is NO_PROJECT_WITHIN days out or closer, with no Project in the tool, is a Normal item
+# (scan_basisboard). A Lead scored "pursue" is a Normal item (record_lead_pursue). All of it is the
+# Estimating head's.
+BASISBOARD_SOURCE = "basisboard"   # the events below, and the worker's read of Basisboard
+_SWEEP_KINDS = ("pipeline_stage", "pipeline_new")
+_SWEEP_SHOWN = 3                   # opportunities a sweep's line names before "plus N others"
+NO_PROJECT = "basisboard_no_project"
+NO_PROJECT_WITHIN = 7              # days: the same window as a Project's "Bid date soon"
+LEAD_PURSUE = "lead_pursue"
+
+
+def _plural(n: int, word: str) -> str:
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
+def _sweep_item(ts: str, members: List[Mapping[str, Any]]) -> Dict[str, Any]:
+    """One sweep's moves and new opportunities as one item, its own card. A sweep of one keeps that
+    opportunity's own line, on that opportunity's card (where its Awarded or no-Project item goes
+    too); more read "Basisboard: 20 moves, 2 new" and name the first few."""
+    ref = "sweep:" + ts
+    if len(members) == 1:
+        title, body = str(members[0].get("title") or ""), str(members[0].get("body") or "")
+        ref = str(members[0].get("ref") or "") or ref
+    else:
+        moves = [m for m in members if m.get("kind") == "pipeline_stage"]
+        new = [m for m in members if m.get("kind") == "pipeline_new"]
+        parts = ([_plural(len(moves), "move")] if moves else []) + (
+            ["%d new" % len(new)] if new else [])
+        title = "Basisboard: " + ", ".join(parts)
+        named = ["%s to %s" % (m.get("title") or "A bid", m.get("stage") or "a new stage")
+                 for m in moves] + ["%s new" % (m.get("title") or "A bid") for m in new]
+        body = ", ".join(named[:_SWEEP_SHOWN])
+        if len(named) > _SWEEP_SHOWN:
+            body += ", plus %s" % _plural(len(named) - _SWEEP_SHOWN, "other")
+    return {"id": "pl:sweep:" + ts, "kind": "pipeline_sweep", "icon": "arrow-right",
+            "ref": ref, "ts": ts, "link": "/crm.html", "title": title, "body": body}
+
+
+def group_sweeps(items: Iterable[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
+    """Today's items with each Basisboard sweep's moves and new opportunities folded into one item
+    (a sweep's changes share their detection time). A sweep whose changes the bell already recorded
+    one row per opportunity, before #973, is left out rather than announced again. Raises
+    NotSetUp."""
+    rest: List[Mapping[str, Any]] = []
+    sweeps: Dict[str, List[Mapping[str, Any]]] = {}
+    for it in items:
+        if str(it.get("kind") or "") in _SWEEP_KINDS and it.get("ts") and it.get("id"):
+            sweeps.setdefault(str(it["ts"]), []).append(it)
+        else:
+            rest.append(it)
+    if not sweeps:
+        return rest
+    known = store.known_keys(str(m["id"]) for ms in sweeps.values() for m in ms)
+    for ts, members in sweeps.items():
+        if not any(str(m["id"]) in known for m in members):
+            rest.append(_sweep_item(ts, members))
+    return rest
+
+
+def _name_key(name: Any) -> str:
+    """A name as compared for "is there a Project for it": lower case, letters and digits only."""
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", str(name or "").lower()).split())
+
+
+def _has_project(name: str, projects: Iterable[str]) -> bool:
+    """Is there a Project of this opportunity's name: the same words, or one name holding the other
+    as whole words ("Riverside Clinic" and "Riverside Clinic Phase 2"), when the shorter one is long
+    enough to mean something. An opportunity with no name is never raised."""
+    if not name:
+        return True
+    for other in projects:
+        short, long_ = sorted((name, other), key=len)
+        if short == long_ or (len(short) >= 6 and (" %s " % short) in (" %s " % long_)):
+            return True
+    return False
+
+
+def scan_basisboard(opportunities: Iterable[Mapping[str, Any]], now: datetime, *,
+                    first: bool = False) -> int:
+    """The Bid Calendar's opportunities with no Project: each one whose bid date is
+    NO_PROJECT_WITHIN days out or closer (Central), not Awarded, submitted, Lost or archived, and
+    with no Project in the tool of its name, is one Normal item for the Estimating head, raised
+    once. `opportunities` is what the worker's read found THIS TICK (never a copy kept from an
+    outage). `first`: the first read's baseline, recorded as seen. An item whose opportunity has
+    since got a Project, been decided, or passed its date is read by the system. Raises NotSetUp,
+    and whatever reading every Project raises (then nothing is raised and nothing closed)."""
+    projects = {_name_key(s.get("project_name")) for s in drafts_mod.list_all_drafts()} - {""}
+    today = project_facts.biz_today(now)
+    due: Dict[str, Tuple[Mapping[str, Any], date]] = {}
+    for o in opportunities:
+        oid = str(o.get("id") or "").strip()
+        when = project_facts.to_central(o.get("bid_deadline_at"))
+        if not oid or when is None or any(o.get(k) for k in ("awarded", "submitted", "lost",
+                                                             "archived")):
+            continue
+        if 0 <= (when.date() - today).days <= NO_PROJECT_WITHIN and \
+                not _has_project(_name_key(o.get("name")), projects):
+            due[oid] = (o, when.date())
+    roles, staff = _roles(), _staff_or_none()
+    to = _only_staff(routing.route(NO_PROJECT, routing.Facts(roles=roles)), staff)
+    events = [{
+        "type": NO_PROJECT, "level": routing.level_of(NO_PROJECT),
+        "subject_kind": "basisboard", "subject_key": oid, "actor_kind": "system",
+        "occurred_at": now.isoformat(), "source": BASISBOARD_SOURCE,
+        "source_key": "bb:no_project:" + oid,
+        "data": {"title": str(o.get("name") or "A bid"),
+                 "body": "Bid date %s on the Bid Calendar, no Project started" % _day_words(day),
+                 "icon": "calendar", "link": "/calendar.html", "rule": NO_PROJECT,
+                 "page": _page("basisboard", NO_PROJECT, None), "ref": oid},
+        "to": to,
+    } for oid, (o, day) in due.items()]
+    new = store.record(events, seen=first, now=now)
+    cleared = [e["id"] for e in store.open_events(BASISBOARD_SOURCE, [NO_PROJECT])
+               if str((e.get("data") or {}).get("ref") or "") not in due]
+    if cleared:
+        store.close_events(cleared, now=now)
+    return new
+
+
+def record_lead_pursue(msg: Mapping[str, Any], ai: Mapping[str, Any],
+                       actor_email: Optional[str] = "") -> None:
+    """A Lead scored "pursue" (main._prequalify_lead: the Score button and the Lead autopilot) is a
+    Normal item for the Estimating head, on the Lead's own card, once per Lead. Nobody gets it for a
+    score they asked for themselves; the autopilot is the system. Best-effort: a bell that can't
+    record never fails the score."""
+    if str((ai or {}).get("recommendation") or "").strip().lower() != "pursue":
+        return
+    mid = str((msg or {}).get("id") or "").strip()
+    if not mid:
+        return
+    try:
+        actor = str(actor_email or "").strip().lower()
+        person = actor if "@" in actor else ""
+        company = str(((msg.get("company") or {}).get("name") or "")).strip()
+        body = "Scored pursue"
+        try:
+            body += " · fit %d" % int(float(ai.get("fit_score")))
+        except (TypeError, ValueError):
+            pass
+        if company:
+            body += " · " + company
+        title = str((msg.get("project") or {}).get("name") or msg.get("subject") or "A lead")
+        store.record([{
+            "type": LEAD_PURSUE, "level": routing.level_of(LEAD_PURSUE),
+            "subject_kind": "lead", "subject_key": mid,
+            "actor_kind": "staff" if person else "system", "actor_email": person or None,
+            "occurred_at": project_facts.now_utc().isoformat(), "source": TOOL_SOURCE,
+            "source_key": "lead:pursue:" + mid,
+            "data": {"title": title, "body": body, "icon": "star",
+                     "link": "/leads.html?open=" + quote(mid, safe=""), "rule": LEAD_PURSUE,
+                     "page": _page("lead", LEAD_PURSUE, None)},
+            "to": _only_staff(routing.route(LEAD_PURSUE, routing.Facts(roles=_roles(),
+                                                                       actor=person)),
+                              _staff_or_none()),
+        }])
+    except store.NotSetUp:
+        return
+    except Exception as exc:  # noqa: BLE001 - see the docstring
+        log.warning("bell: a Lead score was not recorded (%s)", type(exc).__name__)
 
 
 # ── the feed ──────────────────────────────────────────────────────────────

@@ -15,8 +15,9 @@ cards, one pop-up at a time, the shared check between tabs) is test_e2e_bell_urg
   * A later Normal line on a card whose Urgent row was already closed does not pop it up again; a new
     Urgent row does.
   * A hidden tab's check (`?hidden=1`) never makes the worker read Basisboard or the Lead inbox
-    (#972: only a visible check does) and never wakes the Lead autopilot: a tab left open
-    overnight costs Basisboard nothing (basisboard-429-outage).
+    and never wakes the Lead autopilot: a tab left open overnight costs Basisboard nothing
+    (basisboard-429-outage). Since #973 no check does: the worker reads Basisboard on its own
+    office-hours clock, and starts the autopilot then.
 
 The demo: today's Customer message items pop up as Urgent.
 """
@@ -393,17 +394,15 @@ def _count_basisboard(monkeypatch):
 def test_a_hidden_tab_left_open_all_night_reads_basisboard_not_once(world, monkeypatch):
     """A tab left open overnight checks every 5 minutes (it used to check never). Those checks still
     bring in a Customer's 10 PM question, from the portal, but they never ask Basisboard or the Lead
-    inbox, and never start the Lead autopilot."""
+    inbox, and never start the Lead autopilot: at night the worker does not either (#973)."""
     world.project("p1", "Jayhawk")
-    launch(world)                                               # a visible check ...
-    world.now += timedelta(minutes=1)
-    world.tick()                                                # ... the worker has answered
+    launch(world)
     calls = _count_basisboard(monkeypatch)
 
-    start = world.now
-    for tick in range(24 * 12):                                 # a whole day, every 5 minutes
+    start = world.now.replace(hour=23, minute=0)                # 5 PM Central
+    for tick in range(14 * 12):                                 # until 7 AM, every 5 minutes
         world.now = start + timedelta(minutes=5 * tick)
-        if tick == 12 * 12:                                     # 10 PM Central
+        if tick == 5 * 12:                                      # 10 PM Central
             world.customer_message("p1", "Jayhawk", body="Are you open tomorrow?")
         f = feed(world, hidden=1)
         assert f["ok"] is True
@@ -442,9 +441,9 @@ def test_basisboard_calls_a_day_do_not_grow_with_a_hidden_tab(world, monkeypatch
     assert both["pipeline"] == alone["pipeline"] and both["inbox"] == alone["inbox"], (alone, both)
 
 
-def test_a_visible_check_has_the_worker_read_the_sources_once(world, monkeypatch):
-    """The visible check itself reads nothing (#972); it wakes the autopilot as before, and the
-    worker's next tick reads Basisboard and the Lead inbox for it, once."""
+def test_a_visible_check_reads_nothing_and_starts_nothing(world, monkeypatch):
+    """The visible check itself reads nothing (#972) and no longer wakes the autopilot (#973): the
+    worker's office-hours read does both, once per 15 minutes."""
     world.project("p1", "Jayhawk")
     launch(world)
     world.now += timedelta(minutes=1)
@@ -452,7 +451,7 @@ def test_a_visible_check_has_the_worker_read_the_sources_once(world, monkeypatch
     calls = _count_basisboard(monkeypatch)
 
     feed(world, tick=False)
-    assert calls == {"pipeline": 0, "inbox": 0, "autopilot": 1}
+    assert calls == {"pipeline": 0, "inbox": 0, "autopilot": 0}
     world.now += timedelta(minutes=1)
     world.tick()
     world.now += timedelta(minutes=1)

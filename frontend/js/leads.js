@@ -173,9 +173,27 @@
     el.hidden = !text;
   }
 
+  // A bell card for a Lead links here as /leads.html?open=<id> (#973): open that Lead's drawer once
+  // the list holds it, then drop the id from the address so a reload shows the list.
+  let OPEN_ID = "";
+  try { OPEN_ID = new URL(window.location.href).searchParams.get("open") || ""; } catch { OPEN_ID = ""; }
+
+  function openFromAddress() {
+    if (!OPEN_ID || !byId(OPEN_ID)) return;
+    const id = OPEN_ID;
+    OPEN_ID = "";
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("open");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    } catch { /* the drawer still opens */ }
+    openLead(id);
+  }
+
   function applyData(j) {
     ALL = Array.isArray(j.leads) ? j.leads : [];
     paint();
+    openFromAddress();
   }
 
   async function load() {

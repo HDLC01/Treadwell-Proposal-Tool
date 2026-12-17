@@ -10,8 +10,8 @@ which cards they get, at what level, once, and the plain line that says a source
     rows to a list of fixture users.
   * The feed never calls a source: no portal, no Basisboard, no Projects list. A Customer's message
     reaches the bell on the worker's next tick.
-  * Basisboard is read by the worker only after a visible tab has checked since its last read, so
-    a day of it never asks Basisboard more often than today's feed did (basisboard-429-outage).
+  * No tab, visible or hidden, adds a Basisboard call: the worker reads it on its own clock (#973:
+    every 15 minutes in office hours, within a daily budget, tests/test_bell_basisboard_leads.py).
   * Bid dates: unsent only (the portal's pipeline says what is sent), not Won, Lost, archived or
     Test; one per Project; within 7 days, today and overdue, each raised once; every Project, not
     the board's 300; paused while the portal can't be reached. A bid date alert that stops being
@@ -179,76 +179,7 @@ def test_a_slow_portal_never_holds_the_feed(world, monkeypatch):
     assert world.card("kyle", "Jayhawk", tick=False)["unread"] is True
 
 
-# ── Basisboard: never more calls a day than today ────────────────────────────
-def test_basisboard_is_read_only_after_a_visible_check(world, monkeypatch):
-    world.project("p1", "Jayhawk")
-    launch(world)                             # a visible check: the next tick answers it
-    world.now += timedelta(minutes=1)
-    world.tick()
-    calls = _count_sources(world, monkeypatch)
-
-    world.now += timedelta(minutes=2)
-    world.tick()
-    assert calls["pipeline"] == 0 and calls["inbox"] == 0, "nobody has looked: nothing to read for"
-
-    world.bell("kyle", tick=False, hidden=1)
-    world.now += timedelta(minutes=1)
-    world.tick()
-    assert calls["pipeline"] == 0, "a hidden tab is not somebody looking"
-
-    world.bell("kyle", tick=False)
-    world.now += timedelta(minutes=1)
-    world.tick()
-    assert calls["pipeline"] == 1 and calls["inbox"] == 1
-
-    world.now += timedelta(minutes=1)
-    world.tick()
-    assert calls["pipeline"] == 1, "one visible check is one read at most"
-
-
-def test_a_full_day_of_the_worker_asks_basisboard_no_more_than_todays_feed(world, monkeypatch):
-    """One visible tab checks every minute from 7 AM to 5 PM, and a hidden one every 5 minutes all
-    day and all night. Today the visible check itself read Basisboard (through today's builder);
-    now the worker, ticking every minute around the clock, reads it. Counted over a whole day each
-    way: the worker never asks more often, and never at night."""
-    world.project("p1", "Jayhawk")
-    launch(world)
-    calls = _count_sources(world, monkeypatch)
-    midnight = central(world, 0, days=1)
-
-    def reset():
-        out = dict(calls)
-        for k in calls:
-            calls[k] = 0
-        return out
-
-    # Today: the visible check runs today's builder, Basisboard included (bell before #972).
-    for minute in range(24 * 60):
-        world.now = midnight + timedelta(minutes=minute)
-        if 7 * 60 <= minute < 17 * 60:
-            notifications.collect_items([], from_audit_log=False, basisboard=True)
-    today = reset()
-
-    night = []
-    for minute in range(24 * 60):
-        world.now = midnight + timedelta(days=1, minutes=minute)
-        world.tick(scan=False)
-        if 7 * 60 <= minute < 17 * 60:
-            world.bell("kyle", tick=False)
-        if minute % 5 == 0:
-            world.bell("will", tick=False, hidden=1)
-        if minute == 23 * 60:
-            night.append(dict(calls))
-    worker = reset()
-
-    assert today["pipeline"] > 0 and today["inbox"] > 0
-    assert worker["pipeline"] <= today["pipeline"], (today, worker)
-    assert worker["inbox"] <= today["inbox"], (today, worker)
-    assert worker["pipeline"] >= today["pipeline"] - 2, "Basisboard news still comes in"
-    # Nothing after the office tab went quiet at 5 PM: the 11 PM count equals the day's.
-    assert night[0]["pipeline"] == worker["pipeline"]
-
-
+# ── Basisboard: a tab adds no calls (#973 puts the reads on the worker's own clock) ──
 def test_a_hidden_tab_adds_no_basisboard_calls_to_the_workers_day(world, monkeypatch):
     world.project("p1", "Jayhawk")
     launch(world)

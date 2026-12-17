@@ -54,6 +54,17 @@ def biz_today(now: Optional[datetime] = None) -> date:
     return biz_now(now).date()
 
 
+# Office hours (GLOSSARY, decision 1 on #967): Monday to Friday, 7 AM to 5 PM Central. Holidays
+# count, for now. Not "Workday", which is a weekday inside a job's Duration.
+OFFICE_OPENS, OFFICE_CLOSES = 7, 17
+
+
+def in_office_hours(now: Optional[datetime] = None) -> bool:
+    """Is `now` (default: the real clock) inside Central office hours?"""
+    local = biz_now(now)
+    return local.weekday() < 5 and OFFICE_OPENS <= local.hour < OFFICE_CLOSES
+
+
 def to_central(stamp: Any) -> Optional[datetime]:
     """An ISO stamp as the real moment in Central, or None when it cannot be read. Takes "Z" and
     any offset; a time with no offset is read as UTC. A plain date ("2026-12-15": a deadline, a
