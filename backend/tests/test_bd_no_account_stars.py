@@ -1,8 +1,8 @@
 """The account star is gone (#1010, spec #1009, GLOSSARY.md "BD account": accounts have no star since
 2026-12-15). The Weekly 10 is maintenance first, then BD by score; nothing reads the old account-star
 columns (companies.starred_by / starred_at, migration 012), which stay in the database, inert, until
-the cleanup ticket (#1021) drops them. The person star (companies.starred_contact_id, the `lead` key of a
-merge event) still works until Primary contacts (#1015) replace it.
+the cleanup ticket (#1021) drops them. The person star became the Primary contact (#1015,
+test_bd_contacts_primary.py): companies.starred_contact_id and a merge event's `lead` key are inert too.
 
 On the fixture seed (bd/ops/fixture_seed.py, today Wed 2026-11-04) Avery (1) owns Dana 21 (Prairie
 Ridge LLC, 10; tried Nov 2: resting), Marisa 23 (Cottonwood & Sons, 12), Priya 25 (Cedar Creek, 14;
@@ -220,8 +220,8 @@ def test_no_account_star_route_is_registered(bd_app):
 
     routes = _bd_routes.real_routes()
     assert {r for r in routes if r[1] == "/api/bd/contacts/accounts/{id}/star"} == set()
-    assert {("PUT", "/api/bd/contacts/{id}/star"), ("DELETE", "/api/bd/contacts/{id}/star")} <= routes, \
-        "the person star still works until #1015"
+    assert {r for r in routes if r[1] == "/api/bd/contacts/{id}/star"} == set(), "the person star is gone (#1015)"
+    assert {("PUT", "/api/bd/contacts/{id}/primary"), ("DELETE", "/api/bd/contacts/{id}/primary")} <= routes
 
 
 def _old_star_week(db):
@@ -302,18 +302,6 @@ def test_undo_of_an_old_merge_event_holding_star_ignores_it(bd_seeded, bd_as_use
     assert r.status_code == 200, r.text
     assert bd_db.execute("select company_id from bd.contacts where id = %s", (DANA,)).fetchone()["company_id"] == PRAIRIE
     assert _stars(bd_db, PRAIRIE, COTTONWOOD) == [(PRAIRIE, None), (COTTONWOOD, AVERY)]
-
-
-def test_a_merge_that_moves_the_person_star_still_undoes_it(bd_seeded, bd_as_user, bd_db):
-    """The `lead` key keeps working until Primary contacts (#1015)."""
-    avery, casey = bd_as_user(AVERY), bd_as_user(CASEY)
-    assert avery.put("/api/bd/contacts/%d/star" % DANA).status_code == 200
-    mid = _merge(casey, PRAIRIE, BLUESTEM)
-    lead = lambda co: bd_db.execute("select starred_contact_id from bd.companies where id = %s",   # noqa: E731
-                                    (co,)).fetchone()["starred_contact_id"]
-    assert lead(BLUESTEM) == DANA
-    assert casey.post(UNDO_URL % mid).status_code == 200
-    assert (lead(PRAIRIE), lead(BLUESTEM)) == (DANA, None)
 
 
 # ── the account's owner still serves account delete and Start week ───────────────────────────────

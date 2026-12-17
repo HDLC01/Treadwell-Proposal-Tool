@@ -1571,36 +1571,54 @@ def test_the_company_icon_heads_the_row_and_icon_buttons_draw_their_icons_full_s
     assert sideways(pg) <= 1
 
 
-# ── Starred contacts (#861) ───────────────────────────────────────────────────────────────────────
+# ── Primary contacts (#1015) ─────────────────────────────────────────────────────────────────────
+GOLD = "rgb(253, 246, 227)"          # --bd-warn-bg, the filled star's cream ground
+BRONZE = "rgb(122, 92, 0)"           # --bd-warn
+
+
 def pstar(pg, cid):
-    return pg.locator('#ct-list .ct-person[data-contact="%d"] [data-contact-star]' % cid)
+    return pg.locator('#ct-list .ct-person[data-contact="%d"] [data-contact-primary]' % cid)
 
 
-def lead_of(url, company):
-    return run_sql(url, "select starred_contact_id from companies where id = %s", (company,))[0]["starred_contact_id"]
+def primaries_of(url, company):
+    return [r["id"] for r in run_sql(url, "select id from contacts where company_id = %s and primary_at is not null"
+                                          " order by id", (company,))]
 
 
-def test_the_owner_stars_a_person_and_starring_another_moves_the_star(env, page_as, expect):
-    """Kaw Valley Cold Storage (17, Maintenance): Avery owns Hal (30) and Nora (31). She stars Nora, then
-    Hal: one star per company, so it moves, and the toast says from whom."""
+def line_look(pg, cid):
+    return pg.evaluate("""cid => {
+      const p = document.querySelector('#ct-list .ct-person[data-contact="' + cid + '"]');
+      const s = getComputedStyle(p);
+      return {gold: p.classList.contains('is-primary'), bg: s.backgroundColor, edge: s.boxShadow};
+    }""", cid)
+
+
+def test_the_owner_marks_two_primary_contacts_and_both_stay_gold(env, page_as, expect):
+    """Kaw Valley Cold Storage (17, Maintenance): Avery owns Hal (30) and Nora (31). She marks Nora, then
+    Hal: an account may have several, so Nora stays primary and gold. Then she unmarks Hal."""
     _, pg = page_as("/bd/contacts.html?company=17&tab=maintenance", AVERY)
     acct(pg, 17).locator(".ct-person").first.wait_for(timeout=15000)
     btn = pstar(pg, 31)
     expect(btn).to_have_attribute("aria-pressed", "false")
-    expect(btn).to_have_accessible_name("Star Nora Lindqvist")
+    expect(btn).to_have_accessible_name("Primary contact: Nora Lindqvist")
+    assert line_look(pg, 31)["gold"] is False
     btn.click()
     expect(pstar(pg, 31)).to_have_attribute("aria-pressed", "true")
     expect(pstar(pg, 31)).to_be_focused()
-    expect(toasts(pg)).to_contain_text("Nora Lindqvist is starred at Kaw Valley Cold Storage.")
-    assert lead_of(env[1], 17) == 31
+    expect(toasts(pg)).to_contain_text("Nora Lindqvist is now a primary contact at Kaw Valley Cold Storage.")
+    look = line_look(pg, 31)
+    assert look["gold"] is True and look["bg"] == GOLD and BRONZE in look["edge"], look
+    assert primaries_of(env[1], 17) == [31]
     pstar(pg, 30).click()
     expect(pstar(pg, 30)).to_have_attribute("aria-pressed", "true")
-    expect(pstar(pg, 31)).to_have_attribute("aria-pressed", "false")
-    expect(toasts(pg)).to_contain_text("The star moved from Nora Lindqvist.")
-    assert lead_of(env[1], 17) == 30
+    expect(pstar(pg, 31)).to_have_attribute("aria-pressed", "true")
+    assert line_look(pg, 31)["bg"] == GOLD and line_look(pg, 30)["bg"] == GOLD, "both gold"
+    assert primaries_of(env[1], 17) == [30, 31]
     pstar(pg, 30).click()
     expect(pstar(pg, 30)).to_have_attribute("aria-pressed", "false")
-    assert lead_of(env[1], 17) is None
+    expect(toasts(pg)).to_contain_text("Hal Brecken is no longer a primary contact.")
+    assert line_look(pg, 30)["gold"] is False and line_look(pg, 31)["gold"] is True
+    assert primaries_of(env[1], 17) == [31]
 
 
 @pytest.mark.parametrize("who,buttons", [
@@ -1609,20 +1627,23 @@ def test_the_owner_stars_a_person_and_starring_another_moves_the_star(env, page_
     (CASEY, []),                      # the assistant: nobody
     (DEVON, []),                      # the manager: nobody, not even Ines, whom he owns
 ], ids=["salesperson", "admin", "assistant", "manager"])
-def test_the_person_star_is_a_button_for_the_contacts_owner_and_the_admins_only(env, page_as, expect, who, buttons):
-    """Bluestem (16) with Sam (28, Blair's) starred: whoever may not press a star sees Sam's as a plain one."""
-    run_sql(env[1], "update companies set starred_contact_id = 28 where id = 16")
+def test_the_primary_star_is_a_button_for_the_contacts_owner_and_the_admins_only(env, page_as, expect, who, buttons):
+    """Bluestem (16) with Sam (28, Blair's) primary: whoever may not press the star sees Sam's as a plain
+    one, and his line is gold for everyone."""
+    run_sql(env[1], "update contacts set primary_at = bd_now(), primary_by = 2 where id = 28")
     _, pg = page_as("/bd/contacts.html", who)
     acct(pg, 16).locator(".ct-acct-toggle").click()
     expect(acct(pg, 16).locator(".ct-person")).to_have_count(3)
     for cid in (27, 28, 29):
         if cid in buttons:
-            expect(pstar(pg, cid)).to_have_attribute("data-act", "star-person")
+            expect(pstar(pg, cid)).to_have_attribute("data-act", "primary-person")
         elif cid == 28:
             expect(pstar(pg, cid)).to_have_class(re.compile(r"(^|\s)is-static(\s|$)"))
+            expect(pstar(pg, cid)).to_have_attribute("aria-label", "Primary contact")
         else:
             expect(pstar(pg, cid)).to_have_count(0)
-    expect(pg.locator('#ct-list [data-act="star-person"]')).to_have_count(len(buttons))
+    expect(pg.locator('#ct-list [data-act="primary-person"]')).to_have_count(len(buttons))
+    assert [line_look(pg, cid)["gold"] for cid in (27, 28, 29)] == [False, True, False]
 
 
 @pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
@@ -1633,7 +1654,7 @@ def test_a_persons_star_sits_left_of_their_avatar_and_name(page_as, viewport):
     got = pg.evaluate("""() => {
       const p = document.querySelector('#ct-list .ct-person[data-contact="27"]');
       const b = el => { const r = el.getBoundingClientRect(); return {x: r.left, y: r.top, width: r.width, height: r.height}; };
-      const star = p.querySelector('[data-contact-star]');
+      const star = p.querySelector('[data-contact-primary]');
       return {star: b(star), av: b(p.querySelector('.avatar')), name: b(p.querySelector('.ct-p-name')),
               svg: b(star.querySelector('svg'))};
     }""")

@@ -29,9 +29,13 @@ def _before_011(url, tmp_path):
     older = tmp_path / "older"
     older.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if not path.name.startswith("011_"):
+        if path.name < "011_":                  # only the older ones: later ones (026) build on 011
             shutil.copy(path, older / path.name)
     _bd_db.migrate(url, directory=older)
+    upto = tmp_path / "upto"                    # the older ones and 011, to apply 011 alone next
+    shutil.copytree(older, upto)
+    shutil.copy(_bd_db.BACKEND / "bd" / "migrations" / FILE, upto / FILE)
+    return upto
 
 
 def _accounts(conn):
@@ -59,7 +63,7 @@ def _columns(conn, table):
 
 
 def test_011_adds_the_start_week_and_keeps_every_row_and_answer(fresh_db, tmp_path):
-    _before_011(fresh_db, tmp_path)
+    upto = _before_011(fresh_db, tmp_path)
     with _bd_db.connect(fresh_db) as conn:
         conn.execute("set bd.today = '2026-11-04'")
         _accounts(conn)
@@ -69,7 +73,7 @@ def test_011_adds_the_start_week_and_keeps_every_row_and_answer(fresh_db, tmp_pa
         assert "start_week" not in _columns(conn, "companies")
         due = [(r[view_cols.index("maintenance_due")], r[view_cols.index("maintenance_due_date")]) for r in view]
 
-    assert _bd_db.migrate(fresh_db) == [FILE]
+    assert _bd_db.migrate(fresh_db, directory=upto) == [FILE]
 
     with _bd_db.connect(fresh_db) as conn:
         conn.execute("set bd.today = '2026-11-04'")
@@ -80,7 +84,7 @@ def test_011_adds_the_start_week_and_keeps_every_row_and_answer(fresh_db, tmp_pa
         assert _columns(conn, "contacts_summary") == view_cols + ["start_week"], "same columns, one more at the end"
         assert [tuple(r)[:-1] for r in _view(conn)] == [tuple(r) for r in view], "every answer reads as before"
         assert due == [(True, None), (False, view[1][view_cols.index("maintenance_due_date")]), (False, None)]
-    assert _bd_db.migrate(fresh_db) == []                  # applied once
+    assert _bd_db.migrate(fresh_db, directory=upto) == []  # applied once
 
 
 def test_the_start_week_must_be_a_monday(fresh_db):

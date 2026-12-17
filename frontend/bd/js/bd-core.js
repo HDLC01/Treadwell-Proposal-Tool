@@ -44,9 +44,11 @@
  *              tieKey(week_start, owner, contact), keyed on "co:<company id>", else
  *              "p:<contact id>", then the contact id. A new week reshuffles; a higher score always
  *              comes first.
- *   lead       a company's row leads with its Starred contact (#861, leadFirst), ahead of whoever scores
- *              best; anyone marked not the right person on the row goes last. It moves a person, never
- *              a company: the build picks and places the company by its best person as before.
+ *   lead       a company's row leads with its best-scoring Primary contact (#1015, leadFirst): its
+ *              people go primaries by score, then the rest by score (on a Due now row, the people it is
+ *              for before the owner's other maintenance people there), anyone marked not the right
+ *              person on the row last. It moves a person, never a company: the build picks and places the
+ *              company by its best person as before.
  *   maintenance  a maintenance contact is on the list ONLY when due, and then it is pinned at the top
  *              as a "maintenance" task (most overdue first, never followed up first), inside the 10:
  *              at most 3 a week, the rest wait for a later week in the same order. Give Me 10 More
@@ -764,20 +766,34 @@
       .slice(0, n == null ? 10 : n).map(toTask);
   }
 
-  /** Who a company's row leads with (#861): `people` (objects with an `id`) with the one whose id is
-   *  `leadId` (the company's Starred contact) first and everyone else after in their own order; then
-   *  anyone marked not the right person on the row (`not_right_person`) last, starred or not, so the
-   *  row's Call never dials someone this week found is not the one. No lead, or one not among them:
-   *  the order as it is (bar that rule). A new array; weekly.lead_first is the same. */
-  function leadFirst(people, leadId) {
-    var out = (people || []).slice();
-    var at = -1;
-    if (leadId != null) {
-      for (var i = 0; i < out.length; i++) { if (out[i].id === leadId) { at = i; break; } }
-    }
-    if (at > 0) out = [out[at]].concat(out.slice(0, at), out.slice(at + 1));
-    return out.filter(function (p) { return !p.not_right_person; })
-      .concat(out.filter(function (p) { return !!p.not_right_person; }));
+  /** A This Week row's `people` (WeekRow.people: `id`, `primary`, `score`, `not_right_person`,
+   *  `task_id`, `maintenance_due`) in the order the row leads with them (#1015): Primary contacts
+   *  first, best score first, then everyone else by score; anyone marked not the right person on the
+   *  row last, primary or not, so the row's Call never dials someone this week found is not the one.
+   *  On a "Due now" maintenance row (`due`), after the primaries come the people the row is for
+   *  (holding its task or due now), then the owner's other maintenance people there. Equal scores: the
+   *  lower id first. A new array; weekly.lead_first is the same. */
+  function leadFirst(people, due) {
+    var num = function (v) { var n = Number(v); return n === n ? n : 0; };
+    var idKey = function (p) { return typeof p.id === "number" ? [0, p.id] : [1, String(p.id)]; };
+    var theirs = function (p) { return (p.task_id !== null && p.task_id !== undefined) || !!p.maintenance_due; };
+    return (people || []).map(function (p, i) { return { p: p, i: i }; }).sort(function (a, b) {
+      var x = a.p, y = b.p;
+      var d = (!!x.not_right_person ? 1 : 0) - (!!y.not_right_person ? 1 : 0);
+      if (d) return d;
+      d = (x.primary ? 0 : 1) - (y.primary ? 0 : 1);
+      if (d) return d;
+      if (due) {
+        d = (theirs(x) ? 0 : 1) - (theirs(y) ? 0 : 1);
+        if (d) return d;
+      }
+      var sx = num(x.score), sy = num(y.score);
+      if (sx !== sy) return sy > sx ? 1 : -1;
+      var kx = idKey(x), ky = idKey(y);
+      if (kx[0] !== ky[0]) return kx[0] - ky[0];
+      if (kx[1] !== ky[1]) return kx[1] < ky[1] ? -1 : 1;
+      return a.i - b.i;
+    }).map(function (e) { return e.p; });
   }
 
   function toTask(r) {

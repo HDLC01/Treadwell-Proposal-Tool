@@ -10,9 +10,10 @@ the page's VERB map): created, confirmed, unconfirmed, duplicate_cleared, owner_
 frequency_changed, merged, archived, restored, added_from_quote, email_drafted (a follow-up email
 saved in the person's Gmail drafts: never an interaction, never a touch), email_found and phone_found
 (#999: a person pressed Use this email / Use this phone on a Find email found detail; "data" holds the
-value, its source_url and whether it was found on that page, and the timeline shows the page). Other kinds (settings_changed,
-user_added, interaction_deleted, ...) are fine for audit rows without a contact; the timeline shows
-only rows with a contact_id.
+value, its source_url and whether it was found on that page, and the timeline shows the page),
+contact_made_primary and contact_primary_removed (#1015: "Made a primary contact", "No longer a primary
+contact"). Other kinds (settings_changed, user_added, interaction_deleted, ...) are fine for audit rows
+without a contact; the timeline shows only rows with a contact_id, and never AUDIT_ONLY_KINDS.
 
 `actor` is a users row (dict with "id"), a user id, or None (the system). `data` is any
 JSON-serialisable dict. Runs inside the caller's transaction: nothing is logged if it rolls back.
@@ -25,7 +26,10 @@ from typing import Any
 
 TIMELINE_KINDS = ("created", "confirmed", "unconfirmed", "duplicate_cleared", "owner_changed",
                   "frequency_changed", "merged", "archived", "restored", "added_from_quote", "email_drafted",
-                  "email_found", "phone_found")
+                  "email_found", "phone_found", "contact_made_primary", "contact_primary_removed")
+# Rows with a contact_id that stay in the audit log and off the timeline: the old person star's (#861,
+# before Primary contacts replaced it, #1015).
+AUDIT_ONLY_KINDS = ("contact_starred", "contact_unstarred")
 # A found detail a person used (Find email, #999): the timeline's event carries its source_url and found.
 FOUND_ON_THE_WEB = ("email_found", "phone_found")
 

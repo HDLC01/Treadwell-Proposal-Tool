@@ -118,10 +118,9 @@ def company(row: Row) -> dict:
 
 
 # ── contacts ─────────────────────────────────────────────────────────────────────────────────
-# `starred` (#861): the person is their company's Starred contact (companies.starred_contact_id, migration
-# 014). Read with the person's company now, so a star never follows someone to another company.
-CONTACT_SELECT = ("select cs.*, exists (select 1 from companies sco where sco.id = cs.company_id"
-                  " and sco.starred_contact_id = cs.id) as starred from contacts_summary cs")
+# `primary` in the payloads (#1015, GLOSSARY.md "Primary contact") is the view's is_primary (migration 026,
+# contacts.primary_at): a flag on the person, several per company, cleared when they move company.
+CONTACT_SELECT = "select cs.* from contacts_summary cs"
 
 
 def _co_owner(row: Row) -> dict | None:
@@ -188,7 +187,7 @@ def contact(row: Row) -> dict:
         "maintenance_due_date": iso_date(row.get("maintenance_due_date")),
         "maintenance_due": bool(row.get("maintenance_due")),
         "start_week": iso_date(row.get("start_week")),
-        "starred": bool(row.get("starred")),
+        "primary": bool(row.get("is_primary")),
     }
     if row.get("archived_at") is not None:
         out["archived_at"] = ts(row["archived_at"])
@@ -210,6 +209,7 @@ def contact_compact(row: Row) -> dict:
         "lead_source": row.get("lead_source"),
         "last_live_at": ts(row.get("last_live_at")),
         "cadence_status": row["cadence_status"],
+        "primary": bool(row.get("is_primary")),
     }
 
 
@@ -251,7 +251,7 @@ def account_person(row: Row) -> dict:
         "cadence_override_until": iso_date(row.get("cadence_override_until")),
         "maintenance_due": bool(row.get("maintenance_due")),
         "maintenance_due_date": iso_date(row.get("maintenance_due_date")),
-        "starred": bool(row.get("starred")),
+        "primary": bool(row.get("is_primary")),
     }
 
 
@@ -418,11 +418,13 @@ def task(row: Row, contact: Any = None) -> dict:
     }
 
 
-def week_row_person(row: Row, task_id: Any, not_right_person: bool) -> dict:
+def week_row_person(row: Row, task_id: Any, not_right_person: bool, score: Any = 0) -> dict:
     """One person on a This Week company row (#828), from a contacts_summary row: how to reach them,
     their own last live talk, tries and Last connection, any promised call or next step, the task
-    this row holds for them (or None), whether they were marked not the right person on this row, and
-    whether they are the company's Starred contact and who owns them (#861: the page's person star)."""
+    this row holds for them (or None), whether they were marked not the right person on this row,
+    whether they are a Primary contact and who owns them (#1015: the page's primary star), whether they
+    are a maintenance contact due now, and their priority `score` now (scored as the Friday build scores
+    them): these order the row's people (weekly.lead_first, BDCore.leadFirst)."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -439,7 +441,9 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool) -> dict:
         "next_step_date": iso_date(row.get("next_step_date")),
         "task_id": task_id,
         "not_right_person": bool(not_right_person),
-        "starred": bool(row.get("starred")),
+        "primary": bool(row.get("is_primary")),
+        "maintenance_due": bool(row.get("maintenance_due")),
+        "score": score,
         "owner": user_ref(row.get("owner_id"), row.get("owner_name")) if row.get("owner_id") is not None else None,
     }
 

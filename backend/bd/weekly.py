@@ -22,7 +22,7 @@ PURE RULES (no database)
                                                               best first, excluded ones left out
     rank_companies(contacts, facts_by_id, companies, today, busy=(), week_start=None, owner=None,
                    leads=())                                  -> [Pick]   one per company (#828)
-    lead_first(people, lead_id, key="id") -> [person]         who a company's row leads with (#861)
+    lead_first(people, key="id", due=False) -> [person]       a row's people in order: who it leads with (#1015)
     members(company picks) -> [Pick]                          the people who get the tasks
     pick_weekly(ranked, n_new=5, n_follow=5) -> [Pick]        the week: at most 10 rows (#859)
     bd_split(room, want_new, want_follow) -> (new, follow)    how the BD room is shared
@@ -74,16 +74,17 @@ come in the week's company order. The builds pass the week they build for and th
 call without them uses `today`'s week and no owner. bd-core.js (tieHash / tieKey) computes the same
 numbers (the tests pin them). The due maintenance tier is untouched.
 
-STARRED CONTACTS (#861, GLOSSARY.md "Starred contact"): the one person at a company a salesperson starred
-as the one to reach first (companies.starred_contact_id, migration 014; `leads`, the ids of those
-people). It moves a PERSON, never a company: whether a company is picked, its kind and its place are
-decided by its best person exactly as before (so a star at a company nobody would pick, a resting or
-busy one, adds nothing), and then its row leads with the starred person when they are one of the
-people the company could be picked with (lead_first): the task of a BD row is
-theirs (with their own score and reasons), and on a maintenance row, where every due person has a
-task, theirs is the first. A starred person the rules leave out (archived, not due, someone else's)
-leaves the best person in front. bd-core.js leadFirst is the same rule, and GET /api/bd/week orders a
-row's people by it, so a star pressed mid-week re-leads the row at once.
+PRIMARY CONTACTS (#1015, GLOSSARY.md "Primary contact"): people at a company marked as ones to reach
+first, several per company (contacts.primary_at, migration 026; `leads`, the ids of those people). It
+moves a PERSON, never a company: whether a company is picked, its kind and its place are decided by its
+best person exactly as before (so a primary at a company nobody would pick, a resting or busy one, adds
+nothing), and then its row leads with the best-ranked primary among the people the company could be
+picked with: the company's people in ranking order, primaries first (each side keeping that order).
+The task of a BD row is theirs (with their own score and reasons), and on a maintenance row, where
+every due person has a task, the primaries' are first. A primary the rules leave out (archived, not
+due, someone else's) leaves the best person in front. GET /api/bd/week orders a row's people now by
+lead_first (primaries by score, then the rest by score, anyone marked not the right person last), and
+bd-core.js leadFirst is the same rule, so marking someone primary mid-week re-leads the row at once.
 
 THE WEEK HOLDS AT MOST 10 ROWS (#859, Hanz 2026-12-02). pick_weekly makes, in order:
     1. up to MAX_MAINTENANCE (3) due maintenance picks, the first of the ranking's maintenance tier
@@ -106,7 +107,7 @@ savepoint when the caller already has one; run_due builds each owner in its own,
     load_owned(conn, owner, today) -> [contacts_summary row]   the owner's contacts, not archived
     load_facts(conn, owner, week_start, any_status) -> facts_by_id   ONE query per batch
     load_busy(conn, owner, week_start, any_status) -> (facts_by_id, company ids)   the same, with companies
-    load_leads(conn, company_ids) -> {company id: contact id}  their Starred contacts (#861)
+    load_leads(conn, company_ids) -> {contact id}              their Primary contacts (#1015)
     rank_owned(conn, owner, day, week_start, any_status) -> [company Pick]   what the builds rank
     rank(conn, owner, today, facts_by_id=None) -> [Pick]
     build_batch(conn, owner, today, kind="friday", week_start=None, force=False, settings=None)
@@ -359,22 +360,37 @@ def _company_key(c: Any) -> Any:
     return co if co is not None else ("contact", c["id"])
 
 
-def lead_first(people: Any, lead_id: Any, key: str = "id") -> list:
-    """BDCore.leadFirst (#861): `people` in the order a company's row leads with them. The person whose
-    `key` is `lead_id` (the company's Starred contact) first, everyone else after in their own order;
-    then anyone marked not the right person on the row (`not_right_person`) last, starred or not, so the
-    row's Call never dials someone this week found is not the one. No lead, or one not among them:
-    the order as it is (bar the not-right-person rule). A new list; the input is untouched."""
-    out = list(people or [])
-    hit = [p for p in out if lead_id is not None and p.get(key) == lead_id][:1]
-    if hit:
-        out = hit + [p for p in out if p is not hit[0]]
-    return [p for p in out if not p.get("not_right_person")] + [p for p in out if p.get("not_right_person")]
+def _score_of(p: Any) -> float:
+    v = priority._js_number(p.get("score"))
+    return float(v) if isinstance(v, (int, float)) and v == v else 0.0
+
+
+def lead_first(people: Any, key: str = "id", *, due: bool = False) -> list:
+    """BDCore.leadFirst (#1015): a This Week row's `people` in the order the row leads with them:
+    Primary contacts (`primary`) first, best `score` first, then everyone else by `score`; anyone marked
+    not the right person on the row (`not_right_person`) last, primary or not, so the row's Call never
+    dials someone this week found is not the one. On a "Due now" maintenance row (`due`), after the
+    primaries come the people the row is for (holding its task, `task_id`, or due now,
+    `maintenance_due`), then the owner's other maintenance people there: a coworker who is not due never
+    leads a due row on score alone. Equal scores go by `key` (the lower id first), as the build's tie
+    key does inside one company. A new list; the input is untouched."""
+    def order(p: Any) -> tuple:
+        k = p.get(key)
+        theirs = p.get("task_id") is not None or bool(p.get("maintenance_due"))
+        return (bool(p.get("not_right_person")), not p.get("primary"), bool(due) and not theirs, -_score_of(p),
+                (0, k) if isinstance(k, (int, float)) else (1, str(k)))
+    return sorted(people or [], key=order)
+
+
+def _primaries_first(rs: list, lead_ids: set) -> list:
+    """A company's ranked people `rs` (Picks) with its Primary contacts (`lead_ids`) first, each side in
+    the ranking's order: the best-ranked primary leads (#1015)."""
+    return [r for r in rs if r["contact_id"] in lead_ids] + [r for r in rs if r["contact_id"] not in lead_ids]
 
 
 def _company_pick(rs: list, key: Any, companies: dict, best: dict) -> dict:
     """A BD company's pick from its people `rs` (lead first): one person, with the company's kind
-    (company_facts; a company missing from `companies` takes its `best` person's, so a Starred contact
+    (company_facts; a company missing from `companies` takes its `best` person's, so a Primary contact
     never changes a company's kind, nor so the Weekly 10's new / follow-up split) and the chip worded
     for the company."""
     r = rs[0]
@@ -389,9 +405,9 @@ def rank_companies(contacts: Any, facts_by_id: Any, companies: Any, today: Any, 
     """The company picks (#828), best first, as rank_contacts orders people: due maintenance companies
     first (in the order of their most overdue person), then the BD companies by their best person's
     score, then the tie key of (`week_start`, `owner`, the company), then that person's id. Each
-    company is placed by its best person and picked with them, unless one of the people it could be
-    picked with is in `leads` (#861, its Starred contact): then with that person (lead_first). A
-    maintenance company's members are every due person there, the starred one first. `companies` is
+    company is placed by its best person and picked with them, unless people it could be picked with
+    are in `leads` (#1015, its Primary contacts): then with the best-ranked of them. A maintenance
+    company's members are every due person there, the primaries first. `companies` is
     company_facts.load's {company_id: Facts} (a company missing from it is scored on its people's own
     facts and takes its best person's kind); `busy` the ids of companies already on the list being
     built (every BD person there is left out)."""
@@ -425,8 +441,7 @@ def rank_companies(contacts: Any, facts_by_id: Any, companies: Any, today: Any, 
     out: list = []
     for key in order:
         best = people_of[key][0]
-        rs = lead_first(people_of[key], next((r["contact_id"] for r in people_of[key] if r["contact_id"] in lead_ids),
-                                             None), "contact_id")
+        rs = _primaries_first(people_of[key], lead_ids)
         if tier_of[key] == 1:                # due maintenance: every due person a task, grouped
             out.append(dict(rs[0], company_id=key, members=rs))
         else:                                # a BD company: one person
@@ -571,27 +586,26 @@ def load_busy(conn: Any, owner: Any, week_start: Any, any_status: bool) -> tuple
     return facts_from_ids(r["contact_id"] for r in rows), {r["company_id"] for r in rows}
 
 
-def load_leads(conn: Any, company_ids: Any) -> dict:
-    """{company id: its Starred contact's id} (#861, companies.starred_contact_id, migration 014) for the
-    companies among `company_ids` that have one who is still at that company. A star on someone who
-    moved company since counts nowhere (it is read with the person's company, not on its own)."""
+def load_leads(conn: Any, company_ids: Any) -> set:
+    """The ids of every Primary contact (#1015, contacts.primary_at, migration 026) at the companies
+    among `company_ids`. A company change clears the flag, so a primary always belongs to the company
+    they are at."""
     ids = sorted({i for i in company_ids or () if i is not None})
-    rows = conn.execute(
-        "select co.id, co.starred_contact_id from companies co join contacts c on c.id = co.starred_contact_id"
-        " and c.company_id = co.id where co.id = any(%s)", (ids,)).fetchall()
-    return {r["id"]: r["starred_contact_id"] for r in rows}
+    rows = conn.execute("select id from contacts where company_id = any(%s) and primary_at is not null"
+                        " order by id", (ids,)).fetchall()
+    return {r["id"] for r in rows}
 
 
 def rank_owned(conn: Any, owner: Any, day: _dt.date, week_start: Any, any_status: bool) -> list:
     """rank_companies over the owner's people as of `day` (call inside _transaction), with the facts
     of the list for the week starting `week_start` (load_busy), their companies' facts and their
-    companies' Starred contacts (load_leads, #861: who each company's row leads with). Ties go
+    companies' Primary contacts (load_leads, #1015: who each company's row leads with). Ties go
     by that week's and owner's tie key, so every build of one week agrees."""
     people = load_owned(conn, owner, day)
     facts, busy = load_busy(conn, owner, week_start, any_status)
     company_ids = {p["company_id"] for p in people}
     companies = company_facts.load(conn, company_ids)
-    leads = load_leads(conn, company_ids).values()
+    leads = load_leads(conn, company_ids)
     return rank_companies(people, facts, companies, day, busy, week_start, owner, leads)
 
 

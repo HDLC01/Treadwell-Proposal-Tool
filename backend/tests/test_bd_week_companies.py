@@ -206,20 +206,21 @@ def test_the_week_shows_one_row_per_company(built, bd_as_user):
     assert (abc["score"], abc["reason"], abc["misses"]) == (60, "Never contacted. Key account.", 0)
     assert abc["last_live_at"] == "2026-06-01T10:00:00-05:00"
     assert abc["company"] == {"id": co["abc"], "name": "ABC Construction"}
-    # The person to call first, then the others the salesperson owns there.
+    # The person to call first, then the others the salesperson owns there, each with the score the
+    # Friday build gives them now (#1015: the row's people go by it).
     assert abc["people"] == [
         {"id": p["jim"], "name": "Jim Ash", "title": "Project Manager", "phone": "913-555-0141",
          "phone_e164": "+19135550141", "email": "jim.ash@example.com", "confirmed": True,
          "last_live_at": None, "attempts_since_live": 0, "last_connection_at": None, "promised_date": None,
          "next_step": None, "next_step_date": None, "task_id": t["jim"], "not_right_person": False,
-         "starred": False, "owner": {"id": built["rj"], "name": "Reed Jansen"}},
+         "primary": False, "maintenance_due": False, "score": 60, "owner": {"id": built["rj"], "name": "Reed Jansen"}},
         {"id": p["sue"], "name": "Sue Baird", "title": "Owner", "phone": "913-555-0142",
          "phone_e164": "+19135550142", "email": "sue.baird@example.com", "confirmed": True,
          "last_live_at": "2026-06-01T10:00:00-05:00", "attempts_since_live": 0,
          "last_connection_at": "2026-06-01T10:00:00-05:00",
          "promised_date": "2027-01-15", "next_step": "Send the floor samples",
          "next_step_date": "2027-01-20", "task_id": None, "not_right_person": False,
-         "starred": False, "owner": {"id": built["rj"], "name": "Reed Jansen"}}]
+         "primary": False, "maintenance_due": False, "score": 40, "owner": {"id": built["rj"], "name": "Reed Jansen"}}]
     d = row_of(w, co["def"])
     assert (d["misses"], d["last_live_at"]) == (2, None)
     assert [(x["name"], x["attempts_since_live"]) for x in d["people"]] == [("Ann Dorn", 1), ("Bob Eads", 1)]

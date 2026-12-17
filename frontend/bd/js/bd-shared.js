@@ -326,6 +326,8 @@
     email_drafted: "drafted a follow-up email in Gmail",
     // A Find email found detail someone used (#999).
     email_found: "used an email found on the web", phone_found: "used a phone found on the web",
+    // A Primary contact marked or unmarked (#1015).
+    contact_made_primary: "made this a primary contact", contact_primary_removed: "took this off the primary contacts",
   };
 
   // ── the redesign's helpers (docs: the apply plan, section 1.6) ───────────────────────────
@@ -357,51 +359,54 @@
   function coIconHTML() { return '<span class="bd-co-ico" aria-hidden="true">' + icon("building", 18) + "</span>"; }
   function coChevHTML() { return '<span class="bd-co-chev" aria-hidden="true">' + icon("chev-right", 18) + "</span>"; }
 
-  /** The star of a Starred contact (#861, GLOSSARY.md): the one person at a company to reach first. The
-   *  same on This Week (left of a person's avatar and name, and of Next up's name), on Contacts' person
-   *  rows and on the contact page, drawn full size (bd.css .bd-star .bd-pstar).
-   *  A toggle button (data-act="star-person", data-contact-star = the contact's id, aria-pressed) for
-   *  whom mayStarPerson allows; else, when `p` is starred, a plain filled star; else nothing. `p` is the
-   *  person ({id, name, starred}); `company` the company's name, for the words; `id` an optional id for
-   *  the button (a page puts focus back on it after a redraw). */
-  function personStarHTML(p, may, company, id) {
-    var on = !!(p && p.starred);
-    var cid = p && p.id != null ? ' data-contact-star="' + esc(p.id) + '"' : "";
+  /** The star of a Primary contact (#1015, GLOSSARY.md): a person at an account marked as one to reach
+   *  first; an account may have several. The same on This Week (left of a person's avatar and name, and
+   *  of Next up's name), on Contacts' person rows and on the contact page, drawn full size (bd.css
+   *  .bd-star .bd-pstar), filled bronze when on. A toggle button (data-act="primary-person",
+   *  data-contact-primary = the contact's id, aria-pressed) for whom mayMarkPrimary allows; else, when
+   *  `p` is primary, a plain filled star; else nothing. `p` is the person ({id, name, primary});
+   *  `company` the company's name, for the words; `id` an optional id for the button (a page puts focus
+   *  back on it after a redraw). */
+  function primaryHTML(p, may, company, id) {
+    var on = !!(p && p.primary);
+    var cid = p && p.id != null ? ' data-contact-primary="' + esc(p.id) + '"' : "";
     var where = company ? " at " + company : "";
     if (!may) {
-      return on ? '<span class="bd-star bd-pstar is-on is-static" role="img" aria-label="Starred contact"' + cid +
-        ' title="' + esc("Starred: the one to reach first" + where) + '">' + icon("star", 18) + "</span>" : "";
+      return on ? '<span class="bd-star bd-pstar is-on is-static" role="img" aria-label="Primary contact"' + cid +
+        ' title="' + esc("Primary contact" + where) + '">' + icon("star", 18) + "</span>" : "";
     }
     return '<button type="button" class="btn btn-icon btn-sm bd-star bd-pstar' + (on ? " is-on" : "") + '"' + (id ? ' id="' + esc(id) + '"' : "") +
-      ' data-act="star-person"' + cid + ' aria-pressed="' + (on ? "true" : "false") + '" aria-label="' + esc("Star " + ((p && p.name) || "this person")) +
-      '" title="' + esc(on ? "Starred: the one to reach first" + where + ". Click to take the star off." : "Star: the one to reach first" + where) + '">' +
+      ' data-act="primary-person"' + cid + ' aria-pressed="' + (on ? "true" : "false") + '" aria-label="' +
+      esc("Primary contact: " + ((p && p.name) || "this person")) + '" title="' +
+      esc(on ? "Primary contact" + where + ". Click to take it off." : "Make a primary contact" + where) + '">' +
       icon("star", 18) + "</button>";
   }
 
-  /** Star (on) or take the star off (off) contact `contactId` (#861): PUT or DELETE
-   *  /api/bd/contacts/{id}/star. Resolves the server's answer ({contact, company, starred, moved_from}). */
-  function setPersonStar(contactId, on) {
+  /** " is-primary" for a person line of a Primary contact (#1015: gold, bd.css), else "". */
+  function primaryClass(p) { return p && p.primary ? " is-primary" : ""; }
+
+  /** Mark (on) or unmark (off) contact `contactId` as a Primary contact (#1015): PUT or DELETE
+   *  /api/bd/contacts/{id}/primary. Resolves the server's answer ({contact, company, primary}). */
+  function setPrimary(contactId, on) {
     var Api = window.BDApi;
-    if (on) return Api.put(Api.path("contacts", contactId, "star"));
-    return Api.del(Api.path("contacts", contactId, "star"));
+    if (on) return Api.put(Api.path("contacts", contactId, "primary"));
+    return Api.del(Api.path("contacts", contactId, "primary"));
   }
 
-  /** May the signed-in person (`me`) star or unstar a contact (#861)? The rule PUT and DELETE
-   *  /api/bd/contacts/{id}/star apply: can.star_account (the person star's door), then a BD
-   *  admin on anyone, else the contact's owner (`owner`, a UserRef) only. Owning the account is not it. */
-  function mayStarPerson(can, me, owner) {
-    if (!can || can.star_account !== true) return false;
+  /** May the signed-in person (`me`) mark or unmark a Primary contact (#1015)? The rule PUT and DELETE
+   *  /api/bd/contacts/{id}/primary apply: can.set_primary, then a BD admin on anyone, else the
+   *  contact's owner (`owner`, a UserRef) only. Owning the account is not it. */
+  function mayMarkPrimary(can, me, owner) {
+    if (!can || can.set_primary !== true) return false;
     if (can.admin === true) return true;
     if (!me || me.id == null) return false;
     return !!(owner && owner.id === me.id);
   }
 
-  /** What the page says after a person's star (#861): it counts at once (this week's row leads with
-   *  them), and when the star moved, from whom (`movedFrom`, the answer's moved_from). */
-  function personStarWords(name, company, on, movedFrom) {
-    if (!on) return name + " is no longer starred.";
-    return name + " is starred" + (company ? " at " + company : "") + ". When it is on This Week, its row leads with them." +
-      (movedFrom && movedFrom.name ? " The star moved from " + movedFrom.name + "." : "");
+  /** What the page says after a person is marked or unmarked (#1015). Marking one never unmarks another. */
+  function primaryWords(name, company, on) {
+    if (!on) return name + " is no longer a primary contact.";
+    return name + " is now a primary contact" + (company ? " at " + company : "") + ".";
   }
 
   /** "Good morning" / "Good afternoon" / "Good evening" from the wall-clock hour of a Central ISO
@@ -2072,10 +2077,11 @@
     avatarHTML: avatarHTML,
     coIconHTML: coIconHTML,
     coChevHTML: coChevHTML,
-    personStarHTML: personStarHTML,
-    setPersonStar: setPersonStar,
-    mayStarPerson: mayStarPerson,
-    personStarWords: personStarWords,
+    primaryHTML: primaryHTML,
+    primaryClass: primaryClass,
+    setPrimary: setPrimary,
+    mayMarkPrimary: mayMarkPrimary,
+    primaryWords: primaryWords,
     greeting: greeting,
     plural: plural,
     fmtCount: fmtCount,
