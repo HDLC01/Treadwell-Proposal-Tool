@@ -41,7 +41,7 @@ import datetime as _dt
 import re
 
 from . import bizdate, company_facts, serialize
-from .events import AUDIT_ONLY_KINDS, FOUND_ON_THE_WEB, actor_id
+from .events import AUDIT_ONLY_KINDS, CARRIES_A_PAGE, actor_id
 
 KINDS = ("call", "voicemail", "meeting", "email", "sms", "note", "hosted")
 CALL_OUTCOMES = ("answered", "no_answer", "meeting_set")
@@ -345,8 +345,8 @@ def timeline(conn, contact_row) -> list:
         has_created = has_created or e["kind"] == "created"
         by = serialize.user_ref(e["actor_id"], e["actor_name"]) if e["actor_id"] is not None else None
         event = {"action": e["kind"], "by": by, "detail": e["detail"]}
-        if e["kind"] in FOUND_ON_THE_WEB:
-            # Where a used found detail came from (#999): the page, and whether it was written there.
+        if e["kind"] in CARRIES_A_PAGE:
+            # Where a found detail came from (#999, #1066): the page, and whether it was written there.
             data = e["data"] or {}
             event["source_url"] = data.get("source_url")
             event["found"] = data.get("found") is True

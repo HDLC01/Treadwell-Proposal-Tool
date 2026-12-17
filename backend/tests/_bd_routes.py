@@ -162,6 +162,9 @@ ROUTE_ROLES = {
     # Use this email / phone and Not them (#999): the edit-contact rule, as Find is.
     ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/use"): _open("salesperson", "assistant"),
     ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/not-them"): _open("salesperson", "assistant"),
+    # Confirmed and Wrong, remove on an Unconfirmed email or phone (#1066): the edit-contact rule, as Use is.
+    ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/confirm-value"): _open("salesperson", "assistant"),
+    ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/remove-value"): _open("salesperson", "assistant"),
     # A suggested next step, decided by a person: Use it and Dismiss (#848)
     ("POST", "/api/bd/recommendations/{id}/confirm"): _open("salesperson"),
     ("POST", "/api/bd/recommendations/{id}/dismiss"): _open("salesperson"),

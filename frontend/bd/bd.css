@@ -644,6 +644,45 @@
    stays in the tab order for its words, and its own handler ignores the press. */
 .bd-app .btn:disabled[data-help], .bd-app .btn[aria-disabled="true"][data-help] { pointer-events: auto; }
 
+/* ── Unconfirmed email and phone (#1066, spec #1064; BD.unconfirmed in bd-shared.js) ──
+   A value the Nightly search filled in that nobody confirmed: BD's caution style (bronze text on the
+   caution ground, never amber text) with the warning sign in front, a real button. The sign's spoken label
+   and its icon carry the state, so it is never told by colour alone. A thin bronze edge keeps it marked
+   on a row that is already pale yellow (a search match, settled question 22). */
+.bd-app .unc-val { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 0 8px 0 0; border-radius: var(--bd-r-sm);
+  background: var(--bd-warn-bg); color: var(--bd-warn); box-shadow: inset 0 0 0 1px rgba(122, 92, 0, .35); font-weight: 600; vertical-align: middle; }
+.bd-app .unc-text { min-width: 0; overflow-wrap: anywhere; }
+.bd-app .unc-val a, .bd-app .unc-val a:visited { color: var(--bd-warn); text-decoration: underline; text-underline-offset: 2px; }
+.bd-app .unc-val a:hover { color: var(--bd-ink); }
+.bd-app .unc-sign { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 0;
+  padding: 0; border: 0; border-radius: var(--bd-r-sm); background: transparent; color: var(--bd-warn); cursor: pointer; }
+.bd-app .unc-sign:hover, .bd-app .unc-sign[aria-expanded="true"] { background: rgba(122, 92, 0, .12); }
+.bd-app .unc-sign:focus-visible { outline: 2px solid var(--bd-red); outline-offset: 1px; }
+.bd-app .unc-sign .tw-ico { width: 16px; height: 16px; }
+/* The confirm box: a small pop-over by the sign (placed by bd-shared.js), a sheet at the bottom of a phone. */
+.bd-app .unc-pop { position: fixed; left: 0; top: 0; z-index: var(--bd-z-pop); box-sizing: border-box; width: min(340px, calc(100vw - 32px));
+  padding: 12px 14px 14px; background: var(--bd-card); color: var(--bd-ink); border: 1px solid var(--bd-line);
+  border-radius: var(--bd-r-card); box-shadow: var(--bd-shadow-menu); font-size: 14px; line-height: 1.45; }
+.bd-app .unc-pop-head { display: flex; align-items: center; gap: 8px; color: var(--bd-warn); }
+.bd-app .unc-pop-head > .tw-ico { flex: none; width: 18px; height: 18px; }
+.bd-app .unc-pop-h { flex: 1; margin: 0; font-size: 15px; font-weight: 600; line-height: 1.3; color: var(--bd-ink); }
+.bd-app .unc-pop-x { flex: none; margin: -8px -8px -8px 0; }
+.bd-app .unc-pop-val { margin: 6px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.bd-app .unc-pop-words { margin: 6px 0 0; padding: 6px 8px; border-radius: var(--bd-r-sm); background: var(--bd-warn-bg); color: var(--bd-warn);
+  font-size: 13px; font-weight: 600; }
+.bd-app .unc-pop-src { display: inline-block; margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; color: var(--bd-link); text-underline-offset: 3px; }
+.bd-app .unc-pop-src:hover { color: var(--bd-link-hover); }
+.bd-app .unc-pop-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.bd-app .unc-pop-err { margin: 10px 0 0; font-size: 13px; color: var(--bd-danger); }
+.bd-app .unc-pop.is-sheet { left: 0; right: 0; top: auto; bottom: 0; width: 100%; border-width: 1px 0 0; border-radius: var(--bd-r-card) var(--bd-r-card) 0 0;
+  padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); box-shadow: var(--bd-shadow-sheet); }
+@media (max-width: 767px) {
+  .bd-app .unc-sign { width: var(--bd-hit); height: var(--bd-hit); min-width: 44px; min-height: 44px; }
+  .bd-app .unc-val { padding-right: 10px; }
+  .bd-app .unc-pop-acts .btn { flex: 1 1 140px; }
+  .bd-app .unc-pop-src { display: inline-flex; align-items: center; min-height: 44px; margin-top: 2px; }
+}
+
 /* ── utilities ──────────────────────────────────────────────────────────────────────────── */
 .bd-app .muted { color: var(--bd-ink-2); }
 .bd-app .strong { font-weight: 600; }
@@ -1679,6 +1718,8 @@
 .bd-app .cd-find-when { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--bd-ink-2); }
 .bd-app .cd-find-old { height: 22px; font-size: 12px; }
 .bd-app .cd-find-used { height: 22px; font-size: 12px; }
+/* The Found detail the Nightly search put into Details (#1066, settled question 24). */
+.bd-app .cd-find-filled { height: auto; min-height: 22px; padding-top: 2px; padding-bottom: 2px; font-size: 12px; white-space: normal; line-height: 1.35; }
 .bd-app .cd-find-acts { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 8px; }
 .bd-app .cd-tl-found { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .bd-app .cd-tl-src { overflow-wrap: anywhere; }

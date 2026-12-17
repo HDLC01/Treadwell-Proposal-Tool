@@ -7,6 +7,8 @@ web for a BD contact's missing email or phone, and keep what it brings back as f
     find_email.run_one(runner, model)            # the worker's step: one queued run, or None
     find_email.use(conn, user, contact_id, detail_id, replace)   # Use this email / phone (#999)
     find_email.not_them(conn, user, contact_id, detail_id)       # Not them (#999)
+    find_email.confirm_value(conn, user, contact_id, detail_id)  # Confirmed, on an Unconfirmed value (#1066)
+    find_email.remove_value(conn, user, contact_id, detail_id)   # Wrong, remove, on one (#1066)
 
 THE PRESS records a find run (migration 018, find_runs) and answers at once: a search takes 30 to 60
 seconds, longer than a request should be held open at the proxy. At most one run per contact is open
@@ -63,6 +65,18 @@ on the contact starts nothing, so it is neither counted nor refused. A per-perso
 before the look for an open search, makes two presses at the same moment take turns, so the count never runs
 one over and a twin press on the same contact answers its twin's search.
 
+UNCONFIRMED VALUES (#1066, spec #1064; GLOSSARY.md "Unconfirmed email", "Unconfirmed phone"). The Nightly search
+(#1069) puts its best result into an empty field and marks that found detail 'filled' (migration 027). The
+field reads unconfirmed while it still holds that value (serialize.CONTACT_SELECT works it out; nothing is
+stored on the contact). confirm_value() (Confirmed) marks the detail used, as a person's Use leaves it;
+remove_value() (Wrong, remove) empties the field and marks the detail Not them in one step, so no later search
+offers it again, and queues nothing. Both refuse a value no longer in the field (typed over meanwhile), so
+Wrong, remove never empties a value a person typed. Neither touches the contact's "still the right person?"
+mark, and they log their own history lines (email_checked / phone_checked, email_wrong / phone_wrong), never
+"confirmed" or "unconfirmed", which are about the contact. A person's Use over an unconfirmed value replaces
+it without asking (settled question 12), and the old filled detail goes back to a shown one. Unlike Find and
+Use, both work with Find email's switch off: turning the search off must not strand a value nobody checked.
+
 LOGS name the run by id and an error by its class. Never Claude's reply, the contact's name or a value
 found: they are about a real person.
 """
@@ -105,6 +119,13 @@ TOO_MANY = "That's a lot of searches in a minute. Wait a minute and try again."
 USED_UP_TODAY = "You've used today's searches. Try again tomorrow."
 # The history line a Use writes (decision 15): "Email found on the web" / "Phone found on the web".
 USED_EVENT = {"email": "email_found", "phone": "phone_found"}
+# Unconfirmed values (#1066): Confirmed and Wrong, remove. Never "confirmed" / "unconfirmed" (the contact's).
+NOT_FILLED = "That value was not filled in by the nightly search."
+NOT_IN_FIELD = {"email": "Details no longer holds that email.", "phone": "Details no longer holds that phone."}
+CHECKED_EVENT = {"email": "email_checked", "phone": "phone_checked"}       # "<name> confirmed the email"
+WRONG_EVENT = {"email": "email_wrong", "phone": "phone_wrong"}             # "<name> removed the email: wrong"
+# The Nightly search's own line (#1069 logs it, with no person): "Email found by search, not confirmed".
+FILLED_EVENT = {"email": "email_search_filled", "phone": "phone_search_filled"}
 
 KINDS = ("email", "phone", "profile")
 OPEN_STATES = ("queued", "running")
@@ -404,10 +425,14 @@ def _run(row: Any) -> dict | None:
             "created_at": serialize.ts(row["created_at"]), "finished_at": serialize.ts(row["finished_at"])}
 
 
-def _detail(row: Any) -> dict:
+def _detail(row: Any, field: Any = None) -> dict:
+    """One found detail. `field` is the contact's own value of that kind, as stored ones compare (lower-case
+    email, E.164 phone): `unconfirmed` says the detail is the one the Nightly search filled in AND the field
+    still holds it (#1066), which is when the Find email box marks it and offers Confirmed and Wrong, remove."""
     return {"id": row["id"], "run_id": row["run_id"], "kind": row["kind"], "value": row["value"],
             "source_url": row["source_url"], "found": bool(row["found"]), "reason": row["reason"],
-            "status": row["status"], "created_at": serialize.ts(row["created_at"])}
+            "status": row["status"], "created_at": serialize.ts(row["created_at"]),
+            "unconfirmed": row["status"] == "filled" and field is not None and row["value"] == field}
 
 
 def state(conn, contact_id: int) -> dict:
@@ -420,12 +445,14 @@ def state(conn, contact_id: int) -> dict:
     day = bizdate.biz_date(done["finished_at"]) if done else None
     details = conn.execute("select * from found_details where contact_id = %s and status <> 'not_them'"
                            " order by id", (contact_id,)).fetchall()
+    own = conn.execute("select lower(btrim(email)) as email, phone_e164 as phone from contacts where id = %s",
+                       (contact_id,)).fetchone() or {}
     return {
         "run": _run(latest),
         "open": bool(latest) and latest["state"] in OPEN_STATES,
         "searched_on": bizdate.iso_date(day),
         "older_than_90_days": day is not None and bizdate.days_between(day, bizdate.today_central()) > STALE_DAYS,
-        "details": [_detail(r) for r in details],
+        "details": [_detail(r, own.get(r["kind"])) for r in details],
     }
 
 
@@ -613,7 +640,9 @@ def use(conn, user: dict, contact_id: int, detail_id: int, replace: bool = False
         new, same = detail["value"], current.lower() == detail["value"]
     else:
         new, same = display(detail["value"]), to_e164(current) == detail["value"]
-    if current and not same and replace is not True:
+    # An unconfirmed value is replaced without asking (#1066, settled question 12); its detail goes back to shown.
+    filled = None if same else _filled_in_field(conn, contact_id, kind, current)
+    if current and not same and replace is not True and filled is None:
         shown = current if kind == "email" else display(current)
         raise errors.ApiError(409, HAS_ONE[kind], fields={"replace": REPLACE % shown})
 
@@ -626,6 +655,9 @@ def use(conn, user: dict, contact_id: int, detail_id: int, replace: bool = False
         sets += ["duplicate_of = %s", "duplicate_reason = %s"]
         params += [dups[0]["contact_id"], dups[0]["reason"]]
     conn.execute("update contacts set " + ", ".join(sets) + " where id = %s", params + [contact_id])
+    if filled is not None:
+        conn.execute("update found_details set status = 'shown', status_by = null, status_at = null where id = %s",
+                     (filled["id"],))
     _mark(conn, user, detail_id, "used")
     log_event(conn, USED_EVENT[kind], actor=user, contact_id=contact_id, detail=new,
               data={"found_detail_id": detail_id, "value": detail["value"], "source_url": detail["source_url"],
@@ -641,3 +673,61 @@ def not_them(conn, user: dict, contact_id: int, detail_id: int) -> None:
         raise errors.conflict(ALREADY_USED)
     if detail["status"] != "not_them":
         _mark(conn, user, detail_id, "not_them")
+
+
+# ── Unconfirmed values: Confirmed and Wrong, remove (#1066) ──────────────────────────────────────
+def _field_key(kind: str, value: Any) -> str | None:
+    """A field's value as a found detail stores it: an email in lower case, a phone in E.164; None when empty."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    return text.lower() if kind == "email" else to_e164(text)
+
+
+def _filled_in_field(conn, contact_id: int, kind: str, current: Any) -> Any:
+    """The 'filled' found detail whose value the contact's field holds (the field is unconfirmed), or None."""
+    key = _field_key(kind, current)
+    if key is None:
+        return None
+    return conn.execute("select id from found_details where contact_id = %s and kind = %s and status = 'filled'"
+                        " and value = %s order by id desc limit 1", (contact_id, kind, key)).fetchone()
+
+
+def _unconfirmed_detail(conn, contact_id: int, detail_id: int) -> tuple:
+    """The contact and the filled detail its field still holds, both locked; 409 when it is not one."""
+    contact, detail = _takeable(conn, contact_id, detail_id)
+    kind = detail["kind"]
+    if detail["status"] != "filled" or kind not in CHECKED_EVENT:
+        raise errors.conflict(NOT_FILLED)
+    if _field_key(kind, contact[kind]) != detail["value"]:
+        raise errors.conflict(NOT_IN_FIELD[kind])
+    return contact, detail
+
+
+def _line_data(detail: Any) -> dict:
+    return {"found_detail_id": detail["id"], "value": detail["value"], "source_url": detail["source_url"],
+            "found": bool(detail["found"])}
+
+
+def _shown(detail: Any) -> str:
+    return display(detail["value"]) if detail["kind"] == "phone" else detail["value"]
+
+
+def confirm_value(conn, user: dict, contact_id: int, detail_id: int) -> None:
+    """Confirmed: the unconfirmed value is right. Marks its found detail used (the field reads normal) and logs
+    "<name> confirmed the email / phone". The contact's "still the right person?" mark is not touched."""
+    _contact, detail = _unconfirmed_detail(conn, contact_id, detail_id)
+    _mark(conn, user, detail_id, "used")
+    log_event(conn, CHECKED_EVENT[detail["kind"]], actor=user, contact_id=contact_id, detail=_shown(detail),
+              data=_line_data(detail))
+
+
+def remove_value(conn, user: dict, contact_id: int, detail_id: int) -> None:
+    """Wrong, remove: empties the field and marks its found detail Not them, in one step (never offered again;
+    no search is queued), and logs "<name> removed the email / phone: wrong"."""
+    _contact, detail = _unconfirmed_detail(conn, contact_id, detail_id)
+    kind = detail["kind"]
+    conn.execute("update contacts set " + kind + " = null where id = %s", (contact_id,))
+    _mark(conn, user, detail_id, "not_them")
+    log_event(conn, WRONG_EVENT[kind], actor=user, contact_id=contact_id, detail=_shown(detail),
+              data=_line_data(detail))
