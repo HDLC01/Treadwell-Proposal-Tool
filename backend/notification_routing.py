@@ -11,6 +11,8 @@ the spec's routing tables:
   estimator        the Project's estimator (assigned, else creator, else publisher: project_facts)
   creator          whoever created the Project
   new_estimator    the person a Project has just been assigned to
+  person           the one person a BD item is about (#979): the salesperson whose list, contact or
+                   suggestion it is, or whoever owns the Gmail connection that ended
   billing, company_owner, estimating_head, bd, system_alerts
                    the role lists, kept on the Notification Sending page
 
@@ -42,7 +44,7 @@ ROLE_LABELS: Dict[str, str] = {
     SYSTEM_ALERTS: "System alerts",
 }
 
-ESTIMATOR, CREATOR, NEW_ESTIMATOR = "estimator", "creator", "new_estimator"
+ESTIMATOR, CREATOR, NEW_ESTIMATOR, PERSON = "estimator", "creator", "new_estimator", "person"
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,12 @@ RULES: Dict[str, Rule] = {
     "to_dropbox": Rule(INFO, (ESTIMATOR,), words="Filed to Dropbox"),
     "marked_test": Rule(INFO, (ESTIMATOR,), words="Filed as a Test Project"),
     "marked_real": Rule(INFO, (ESTIMATOR,), words="Filed back with the real bids"),
+    # ── the BD CRM (#979): each to its one person, never anyone else (decisions 17 and 21) ──
+    "bd_calls_due": Rule(NORMAL, (PERSON,)),          # the morning list of This Week's calls due
+    "bd_contact_given": Rule(NORMAL, (PERSON,)),      # PERSON: the new salesperson
+    "gmail_ended": Rule(NORMAL, (PERSON,)),           # PERSON: whoever owns the connection
+    "bd_friday_built": Rule(INFO, (PERSON,)),
+    "bd_next_step_pending": Rule(INFO, (PERSON,)),    # a call summary's suggestion waits
 }
 
 
@@ -108,6 +116,7 @@ class Facts:
     estimator: str = ""
     creator: str = ""
     new_estimator: str = ""
+    person: str = ""                                  # a BD item's one person (#979)
     actor: str = ""                                   # the staff member who caused it, if any
     roles: Mapping[str, Sequence[str]] = field(default_factory=dict)
     step_opt_ins: Mapping[str, Sequence[str]] = field(default_factory=dict)  # step -> people
@@ -130,7 +139,7 @@ def route(rule: str, facts: Facts) -> List[Tuple[str, str]]:
     if found is None:
         return []
     named = {ESTIMATOR: [facts.estimator], CREATOR: [facts.creator],
-             NEW_ESTIMATOR: [facts.new_estimator]}
+             NEW_ESTIMATOR: [facts.new_estimator], PERSON: [facts.person]}
     who: List[str] = []
     for to in found.to:
         who.extend(_people(named.get(to, facts.roles.get(to, ()))))

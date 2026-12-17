@@ -44,7 +44,7 @@ from typing import Any
 
 from fastapi import Body, Depends, Request
 
-from .. import (appsettings, auth, bizdate, company_facts, db, errors, find_email, interactions_service, paging,
+from .. import (appsettings, auth, bizdate, company_facts, db, errors, find_email, interactions_service, notify, paging,
                recordings, serialize, web, weekly)
 from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_DELETED_KIND, CONTACT_NOT_FOUND,
                                 DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, as_int,
@@ -397,7 +397,12 @@ def _validate_patch(body: dict, user: dict, row=None) -> dict:
 def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.current_user)):
     cid = paging.path_id(id, CONTACT_NOT_FOUND)
     body = paging.json_object(body)
+    given = None                          # a hand-over, told to the bell after the commit (#979)
     with db.connect() as conn:
+        if "owner_id" in body:
+            # Two people giving the same contact away at once: the second waits for the first and
+            # then reads its owner, so only a real change of owner tells anyone "Given to you".
+            conn.execute("select 1 from contacts where id = %s for update", (cid,))
         row = _summary_row(conn, cid)
         if row is None:
             raise errors.not_found(CONTACT_NOT_FOUND)
@@ -499,6 +504,9 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
                           detail="Now " + (owner["name"] if owner else "nobody"),
                           data={"from": row["owner_id"], "to": new_owner})
                 _release_pinned_tasks(conn, cid, new_owner)
+                if owner:
+                    to = conn.execute("select email from users where id = %s", (new_owner,)).fetchone()
+                    given = {"to_email": to["email"] if to else "", "to_name": owner["name"]}
             sets.append("owner_id = %s")
             params.append(new_owner)
         if "co_owner_id" in body:
@@ -527,6 +535,11 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
         if sets:
             conn.execute("update contacts set " + ", ".join(sets) + " where id = %s", params + [cid])
         contact = serialize.fetch_contact(conn, cid)
+    if given and contact:
+        # Committed and the connection closed: only now the bell (bd/notify.py, spec #967).
+        notify.send("contact_given", contact_id=cid, contact_name=contact.get("name"),
+                    company_name=(contact.get("company") or {}).get("name"), actor_email=user.get("email"),
+                    actor_name=user.get("name"), **given)
     return {"ok": True, "contact": contact, "possible_duplicates": dups}
 
 

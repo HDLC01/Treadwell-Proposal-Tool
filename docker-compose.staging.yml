@@ -83,6 +83,10 @@ services:
       # the same key as prod, so every staging read spends prod's 10,000-a-day quota. Switch on by
       # hand (BELL_BASISBOARD_ENABLED=on in /opt/treadwell-staging/.env) only to check it, then off.
       - BELL_BASISBOARD_ENABLED=${BELL_BASISBOARD_ENABLED:-off}
+      # The bell's BD morning list (#979): each salesperson's This Week calls due, OFF on staging
+      # whatever .env says (not a ${...} value on purpose): staging's BD data holds RJ's real
+      # contacts. Prod's compose file leaves it unset (on).
+      - BELL_BD_MORNING_ENABLED=off
     env_file:
       - .env.staging                    # cloud auth keys + Dropbox + Anthropic + SUPER_ADMIN_EMAIL
     volumes:

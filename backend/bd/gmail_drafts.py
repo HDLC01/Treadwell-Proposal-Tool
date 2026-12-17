@@ -62,7 +62,10 @@ HISTORY. Saving writes one quiet event on the contact, "email_drafted" (who, whe
 or null): an event, never an interaction, so it never counts as a touch, toward pace, cadence or analytics.
 Connecting and disconnecting write "gmail_connected" / "gmail_disconnected" (and Google dropping it
 "gmail_connection_ended") with no contact: data.email is the person's sign-in email, and the actor is
-their BD login when they have one, else nobody.
+their BD login when they have one, else nobody. Google dropping it is also a Normal item on that
+person's own bell (#979, decision 21 on #967: whoever owns the connection, BD salesperson or
+estimator), told through bd/notify.py once the connection's end is committed. Disconnecting your own
+is not: nobody is told what they did themselves.
 
 THE ENVELOPE (Hanz, 2026-12-09: "Why is it not in my gmail its only the draft"). The envelope's link is
 Gmail's full-page new-email window, which is not the person's own Gmail. With Gmail connected, the page
@@ -94,7 +97,7 @@ from email.utils import formataddr
 from html.parser import HTMLParser
 from typing import Any
 
-from . import auth, bizdate, config, db, errors, gmail, ledger
+from . import auth, bizdate, config, db, errors, gmail, ledger, notify
 from .events import log_event
 from .paging import as_id
 
@@ -285,11 +288,18 @@ def _who(user_id) -> str:
 
 
 def _ended(email: str, user_id, token_enc: str | None) -> errors.ApiError:
-    """Mark the connection expired and answer the plain "connect again"."""
+    """Mark the connection expired and answer the plain "connect again". The first time it ends, its
+    owner's bell hears of it, after the commit: sent to the BD CRM to connect again only with an
+    ACTIVE BD login (one turned off cannot open it), else to the board's Follow-up tab."""
+    login = None
     with db.connect() as conn:
-        if _end(conn, email, "expired", token_enc):
+        ended = _end(conn, email, "expired", token_enc)
+        if ended:
             log_event(conn, "gmail_connection_ended", actor=None, contact_id=None,
                       data={"user_id": user_id, "email": email})
+            login = _bd_login(conn, person_email(email))
+    if ended:
+        notify.send("gmail_ended", email=email, bd_login=bool(login and login["active"]))
     log.info("gmail: %s's connection ended; they must connect again", _who(user_id))
     return errors.ApiError(409, ENDED, fields={"gmail": ENDED})
 

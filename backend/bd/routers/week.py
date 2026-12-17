@@ -138,11 +138,9 @@ def friday_counts(conn, owner_id, week_start) -> dict:
 
 
 # ── company rows (#828) ──────────────────────────────────────────────────────────────────────
-def _row_key(kind, batch_id, company_id) -> tuple:
-    """THE ROW: which row a task is on. The maintenance group for a maintenance task, else its batch;
-    then its company (its person's company now). week_rows and friday_counts group by it, _row_tasks
-    finds the same tasks in SQL."""
-    return ("due", company_id) if kind == "maintenance" else (batch_id, company_id)
+# THE ROW: which row a task is on (company_facts.row_key, shared with the bell's morning list,
+# bd/calls_due.py). week_rows and friday_counts group by it, _row_tasks finds the same tasks in SQL.
+_row_key = company_facts.row_key
 
 
 def _section(row, live, batch_kinds) -> str:

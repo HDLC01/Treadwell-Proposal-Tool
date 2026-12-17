@@ -911,7 +911,9 @@ def run_due(conn: Any, now: Any = None, commit: bool = False, failed: list | Non
     an owner whose build raises is rolled back alone, logged by id, appended to `failed` (a list,
     when given) and skipped; the others are still built, and the failed one is tried again on the
     next tick. With commit=True (the worker's pooled connection) each successful build is
-    committed at once, so a later failure, even of the connection itself, cannot undo it."""
+    committed at once, so a later failure, even of the connection itself, cannot undo it. Each row
+    also names the owner (`owner_email`, `owner_name`) for the bell, which the caller tells once the
+    connection is closed (bd/weekly_worker.py, #979), never from here."""
     moment = bizdate.now_central() if now is None else bizdate.parse_ts(now).astimezone(bizdate.BIZ_TZ)
     day = moment.date()
     settings = appsettings.load(conn)
@@ -920,7 +922,8 @@ def run_due(conn: Any, now: Any = None, commit: bool = False, failed: list | Non
         return []
     target = bizdate.add_days(bizdate.week_start(day), 7)
     built = []
-    owners = conn.execute("select id from users where role = 'salesperson' and active order by id").fetchall()
+    owners = conn.execute("select id, email, name from users where role = 'salesperson' and active"
+                          " order by id").fetchall()
     for o in owners:
         week = should_run(moment, last_friday_week(conn, o["id"], up_to=target), w["run_day"], w["run_hour"])
         if week is None:
@@ -938,7 +941,7 @@ def run_due(conn: Any, now: Any = None, commit: bool = False, failed: list | Non
         if commit:
             conn.commit()
         built.append({"owner_id": o["id"], "week_start": week, "batch_id": res["batch"]["id"],
-                      "tasks_created": res["tasks_created"]})
+                      "tasks_created": res["tasks_created"], "owner_email": o["email"], "owner_name": o["name"]})
     return built
 
 
