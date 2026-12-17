@@ -197,6 +197,8 @@ def test_the_next_friday_list_takes_the_moved_companys_due_follow_ups_within_the
     logged(bd_db, lark, "2026-03-01")
     logged(bd_db, bramble, "2026-06-30")
     move(bd_as_user(AVERY), t["company"], "maintenance")
+    # This week's open rows finished, so nothing carries (#1012) and the lists are picked whole.
+    bd_db.execute("update bd.tasks set status = 'done', done_at = bd_now() where status = 'open'")
     lists = {}
     for owner in (AVERY, BLAIR):
         r = bd_as_user(EMERY).post("/api/bd/admin/weekly/run", json={"owner": owner})

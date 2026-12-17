@@ -399,7 +399,9 @@ def task_batch(row: Row) -> dict:
 def task(row: Row, contact: Any = None) -> dict:
     """Task from a tasks row; `contact` is the ContactCompact (serialised) or None. `done_by_name` is
     who pressed Done (#1011: the row's done_by_name column, fetch_tasks joins it), null for an open or
-    snoozed task and for one a logged call closed before #1011."""
+    snoozed task and for one a logged call closed before #1011. `carried_from_week` (#1012) is the
+    Monday of the week a carried-over copy came from (the carried_from_week column fetch_tasks joins),
+    else null."""
     return {
         "id": row["id"],
         "batch_id": row["batch_id"],
@@ -412,6 +414,7 @@ def task(row: Row, contact: Any = None) -> dict:
         "done_at": ts(row.get("done_at")),
         "done_by_name": row.get("done_by_name") if row.get("done_by") is not None else None,
         "snoozed_until": iso_date(row.get("snoozed_until")),
+        "carried_from_week": iso_date(row.get("carried_from_week")) if row.get("carried_from_task_id") is not None else None,
     }
 
 
@@ -467,6 +470,8 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
         "done_by_name": pressed.get("done_by_name") if pressed else None,
         "snoozed_until": next((t["snoozed_until"] for t in tasks if t["status"] == "snoozed" and t["snoozed_until"]),
                               None),
+        # The week a carried-over row came from (#1012; the page's "From last week"), else null.
+        "carried_from_week": next((t.get("carried_from_week") for t in tasks if t.get("carried_from_week")), None),
         "reason": first["reason"],
         "reasons": list(first["reasons"]),
         "score": first["score"],
@@ -650,7 +655,9 @@ DEFAULT_LIMIT = 500
 MAX_LIMIT = 500
 CONTACT_ORDERS = {"id": "cs.id", "id_desc": "cs.id desc", "name": "cs.name, cs.id",
                   "name_desc": "cs.name desc, cs.id desc"}
-TASK_ORDERS = {"id": "t.id", "id_desc": "t.id desc", "batch": "b.id, t.id"}
+# "batch": a batch's carried-over copies first (#1012: a copy a weekend Undo puts back is on top too,
+# though its id is newer), then its tasks in id order.
+TASK_ORDERS = {"id": "t.id", "id_desc": "t.id desc", "batch": "b.id, t.carried_from_task_id is null, t.id"}
 
 
 def _list_sql(head: str, where: Any, order: str, orders: dict, limit: Any) -> Any:
@@ -703,8 +710,11 @@ def fetch_tasks(conn: Any, where: Any = None, params: Any = (), order: str = "id
     """Tasks with their ContactCompact. `where` is a psycopg sql.Composable on the tasks table as `t`
     and task_batches as `b` (None: every row), with its values in `params`; `order` is a
     TASK_ORDERS key."""
-    query = _list_sql("select t.*, du.name as done_by_name from tasks t join task_batches b on b.id = t.batch_id"
-                      " left join users du on du.id = t.done_by",
+    query = _list_sql("select t.*, du.name as done_by_name, fb.week_start as carried_from_week"
+                      " from tasks t join task_batches b on b.id = t.batch_id"
+                      " left join users du on du.id = t.done_by"
+                      " left join tasks ft on ft.id = t.carried_from_task_id"
+                      " left join task_batches fb on fb.id = ft.batch_id",
                       _true() if where is None else where, order, TASK_ORDERS, limit)
     rows = conn.execute(query, params).fetchall()
     if not rows:

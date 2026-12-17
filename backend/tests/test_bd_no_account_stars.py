@@ -172,6 +172,10 @@ def test_the_page_picks_the_same_week_and_ignores_old_star_ids(tmp_path):
 
 # ── the Friday build, the forced run and Give Me 10 More on the database ─────────────────────────
 def _build(db, force=False):
+    # The seed week's open rows marked Done first, so nothing carries over (#1012) and the batch is
+    # picked whole.
+    db.execute("update bd.tasks t set status = 'done', done_at = bd_now() from bd.task_batches b"
+               " where b.id = t.batch_id and b.owner_id = %s and t.status = 'open'", (AVERY,))
     res = weekly.build_batch(db, AVERY, "2026-11-04", week_start=WEEK, force=force)
     return [(p["contact_id"], p["kind"]) for p in res["picks"]]
 

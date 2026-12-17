@@ -134,23 +134,25 @@ def test_a_manual_run_builds_averys_next_week_from_the_fixture_seed(bd_seeded, b
         40; importance 2 +10; not confirmed +8 = 58 (follow-up).
       * Left out: Dana (21, voicemail Nov 2) and Priya (25, no answer Nov 3) were tried in the last 3
         days; Hal (30, maintenance) was followed up on Aug 20, so not due until Dec 18.
-    The rollover snoozes this week's open tasks (301, 302) to the new Monday; 303 stays done."""
+    But this week's open rows carry first (#1012): 301 (Hal) and 302 (Dana) go to the top as they are,
+    whatever the 3-day rest and the due check say, and hold their companies, so Nora (at Hal's Kaw
+    Valley) is not picked. 303 stays done. The list: Hal, Dana (carried), Lena, Marisa."""
     r = bd_as_user(EMERY).post("/api/bd/admin/weekly/run", json={"owner": AVERY})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["tasks_created"] == 3
+    assert body["tasks_created"] == 4
     batch = body["batches"][0]
     assert (batch["kind"], batch["week_start"], batch["owner"]) == ("friday", "2026-11-09",
                                                                     {"id": AVERY, "name": "Avery Quill"})
     w = bd_as_user(AVERY).get("/api/bd/week?week_start=2026-11-09").json()["week"]
     assert [(t["contact"]["id"], t["kind"], t["score"]) for t in w["tasks"]] == [
-        (31, "maintenance", 48), (27, "new", 68), (23, "followup", 58)]
-    assert w["tasks"][0]["reasons"] == ["No follow-up logged yet", "Never contacted",
-                                        "Needs confirming: still the right person?"]
-    assert (w["done_count"], w["total"], w["due_count"]) == (0, 3, 1)
+        (30, "maintenance", 0), (21, "followup", 82), (27, "new", 68), (23, "followup", 58)]
+    assert w["tasks"][0]["reasons"] == ["Maintenance follow-up is due"]       # kept, not re-scored
+    assert [r["carried_from_week"] for r in w["rows"]] == ["2026-11-02", "2026-11-02", None, None]
+    assert (w["done_count"], w["total"], w["due_count"]) == (0, 4, 1)
     rows = {t["id"]: (t["status"], str(t["snoozed_until"]))
             for t in bd_db.execute("select id, status, snoozed_until from bd.tasks where batch_id = 201")}
-    assert rows == {301: ("snoozed", "2026-11-09"), 302: ("snoozed", "2026-11-09"), 303: ("done", "None")}
+    assert rows == {301: ("carried", "None"), 302: ("carried", "None"), 303: ("done", "None")}
     # Once a week: a second run is refused.
     r = bd_as_user(EMERY).post("/api/bd/admin/weekly/run", json={"owner": AVERY})
     assert (r.status_code, r.json()["message"]) == (409, "A Friday batch already exists for Avery Quill that week.")
@@ -163,6 +165,8 @@ def test_a_forced_run_keeps_the_maintenance_row_inside_the_10(bd_seeded, bd_as_u
     tasks is on the live batch, so the headline, the buttons' answer and friday_counts all say 3."""
     from bd.routers.week import friday_counts
 
+    # This week finished, so nothing carries (#1012) and Nora is picked on both builds.
+    bd_db.execute("update bd.tasks set status = 'done', done_at = bd_now() where id in (301, 302)")
     first = bd_as_user(EMERY).post("/api/bd/admin/weekly/run", json={"owner": AVERY}).json()["batches"][0]
     r = bd_as_user(EMERY).post("/api/bd/admin/weekly/run", json={"owner": AVERY, "force": True})
     assert r.status_code == 200, r.text
@@ -310,7 +314,7 @@ def test_friday_counts_only_and_ten_more_batches_follow(team, bd_as_user, bd_db)
     assert (w["done_count"], w["total"]) == (1, 3)
     task = w["tasks"][0]
     assert set(task) == {"id", "batch_id", "contact", "kind", "reason", "reasons", "score", "status",
-                         "done_at", "done_by_name", "snoozed_until"}
+                         "done_at", "done_by_name", "snoozed_until", "carried_from_week"}
     assert task["reasons"] == ["Key account"] and task["score"] == 50 and task["kind"] == "followup"
     assert set(task["contact"]) == {"id", "name", "title", "company", "phone", "phone_e164", "email",
                                     "category", "confirmed", "lead_source", "last_live_at", "cadence_status"}
@@ -1091,8 +1095,12 @@ def test_weekly_run_builds_next_weeks_batch_once(team, bd_as_user, bd_db, bd_tod
     assert b["kind"] == "friday" and b["week_start"] == "2026-11-09" and b["owner"]["id"] == sam
     assert b["generated_at"].startswith("2026-11-06T")
     rows = {x["id"]: x for x in bd_db.execute("select * from bd.tasks where batch_id = %s", (old,)).fetchall()}
-    assert rows[t_open]["status"] == "snoozed" and str(rows[t_open]["snoozed_until"]) == "2026-11-09"
+    # The open one carried to the top of the new list (#1012); 9 more were picked to make 10.
+    assert rows[t_open]["status"] == "carried" and rows[t_open]["snoozed_until"] is None
     assert rows[t_done]["status"] == "done"
+    top = bd_db.execute("select carried_from_task_id from bd.tasks where batch_id = %s order by id limit 1",
+                        (b["id"],)).fetchone()
+    assert top["carried_from_task_id"] == t_open
     r = as_(bd_as_user, team["ada"]).post("/api/bd/admin/weekly/run", json={"owner": sam, "force": False})
     assert r.status_code == 409
     assert r.json()["message"] == "A Friday batch already exists for Sam Seller that week."

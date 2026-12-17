@@ -1,11 +1,12 @@
-"""The weekly 10: who is suggested, the Friday batch, "Give Me 10 More", the rollover and when the
+"""The weekly 10: who is suggested, the Friday batch, "Give Me 10 More", the carry-over and when the
 Friday run is due. Ported from BD's weekly.py (#807) with package-relative imports and psycopg
 imported where it is used (the app imports this module at start-up, and imports open nothing);
 the rules are unchanged. BD's Phase 1 mock was the reference:
 
     BDCore.taskKind / rankContacts / bdSplit / pickWeekly / pickNext / toTask / tieHash / tieKey
            / leadFirst                                                frontend/bd/js/bd-core.js
-    api.js runWeekly (the Friday batch + rollover), tenMore, addBatch (BD's mock, retired in #806)
+    api.js runWeekly (the Friday batch; its rollover is now the carry-over, #1012), tenMore, addBatch
+    (BD's mock, retired in #806)
 
 "api.js X" below names a function of BD's retired mock, frontend/js/api.js in the BD repository; it
 is kept only to trace a rule back. docs/bd/api-contract.md is the spec.
@@ -128,10 +129,11 @@ week or earlier (contacts_summary.maintenance_due, migration 011), so the list o
 
 THE FACTS (priority.py's second argument), loaded by load_facts in one query:
     Friday batch      has_open_task = the contact has an OPEN task in the TARGET week (any batch:
-                      a "Give Me 10 More" batch of that week counts; the rollover and a forced
-                      replacement have already snoozed the older ones). api.js runWeekly `skip`.
+                      a "Give Me 10 More" batch of that week counts; the carry-over and a forced
+                      replacement have already carried, moved or snoozed the older ones). api.js
+                      runWeekly `skip`. A carried company is left out of the picks whole besides.
     Give Me 10 More   has_open_task = the contact has a task in THIS week in ANY state (open, done
-                      or snoozed), so "the next 10" never repeats a name, or an OPEN task on a
+                      snoozed or carried), so "the next 10" never repeats a name, or an OPEN task on a
                       LATER week's list (next week's Friday batch, built on Friday at 16:00, so a
                       press on Friday evening or the weekend never doubles a name). api.js
                       tenMore `skip`.
@@ -140,13 +142,26 @@ THE FACTS (priority.py's second argument), loaded by load_facts in one query:
                       each due person there still gets their own pin.
     No quote fact: last_quote_date is the contact's own column (see priority.py).
 
-THE ROLLOVER (api.js runWeekly), done by build_batch(kind="friday") BEFORE it picks: every OPEN
-task of the owner in a batch of an EARLIER week than the target week (Friday or Give Me 10 More),
-and with force every open task of EVERY Friday batch of the target week (the live one being
-replaced and any replaced earlier, where a task may have been reopened since: the mock has no
-replaced flag and treats them all alike), becomes "snoozed" with snoozed_until = the target
-week's Monday. Nothing carries over as overdue; the contact is scored
-again. It happens when the batch is built (Friday 16:00 for next week), not on Monday.
+THE CARRY-OVER (#1012, spec #1009; GLOSSARY.md "Carried-over row"), done by build_batch(kind="friday")
+BEFORE it picks. Only Done takes a row off for good, so every OPEN task of the owner in a batch of an
+EARLIER week than the target week (Friday or Give Me 10 More) becomes "carried" (migration 024) and is
+copied into the new batch as an open task whose carried_from_task_id is the old one, keeping its kind,
+score and reasons (it is not scored again). The copies are the batch's first tasks, one row per company
+(carry_rows: a maintenance row is one per week and company, else one per batch and company); a company
+already holding a copy is only marked. pick_weekly then fills max(0, 10 - carried rows), carried
+maintenance rows using up the MAX_MAINTENANCE places first, and never picks a carried company again.
+A carried row comes back whatever the 3-day rest or the due date say. Done and snoozed tasks never carry.
+A task carries only while its person is the owner's, not archived and not moved away by a standing merge
+(MERGED_AWAY_SQL: a company_merged event that moved them at or after the task was made, its loser still
+marked merged_into); otherwise it is snoozed with snoozed_until = the target week's Monday, as before.
+With force, the open copies already in the target week's Friday batches move to the new batch (same
+ids, so their marks stay), and every other open task there is snoozed. Not-the-right-person marks
+follow a copy through carried_from_task_id (company_facts.TASK_LINE_SQL); the build writes no event.
+It happens when the batch is built (Friday 16:00 for next week), not on Monday.
+
+Between the build and Monday (bd/routers/week.py): Done on an old carried row deletes its copy and marks
+it done, Undo (reopen) of a done or snoozed last-week row carries it at once (carry_forward), and
+Give Me 10 More pressed then carries its rows too. From Monday a carried row answers 409.
 
 IDEMPOTENCY. One live Friday batch per owner and week: the unique index of
 migrations/003_one_friday_batch.sql, plus a per-owner advisory lock so two builders take turns.
@@ -163,9 +178,9 @@ from typing import Any
 from . import appsettings, bizdate, company_facts, errors, paging, priority, serialize
 
 RUN_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-# The run builds NEXT week's list and its rollover closes this week's open tasks, so it may only
-# run once this week's work is over: Friday, Saturday or Sunday (a Monday run would snooze the
-# list on the Monday it starts). the admin's settings accept only these.
+# The run builds NEXT week's list and its carry-over moves this week's open rows to it, so it may only
+# run once this week's work is over: Friday, Saturday or Sunday (a Monday run would take the list away
+# on the Monday it starts). the admin's settings accept only these.
 ALLOWED_RUN_DAYS = ("friday", "saturday", "sunday")
 DEFAULT_NEW = 5
 DEFAULT_FOLLOW = 5
@@ -294,19 +309,23 @@ def bd_split(room: int, want_new: int, want_follow: int) -> tuple:
     return new, room - new
 
 
-def pick_weekly(ranked: list[dict], n_new: Any = None, n_follow: Any = None) -> list:
+def pick_weekly(ranked: list[dict], n_new: Any = None, n_follow: Any = None, carried: Any = 0,
+                carried_maintenance: Any = 0) -> list:
     """BDCore.pickWeekly on an already ranked list: THE WEEK, at most n_new + n_follow rows (10).
-    First the first MAX_MAINTENANCE due maintenance picks as ranked (most overdue first; the rest wait
-    for a later week, still first in the same order), then BD for the room left, shared by bd_split
-    (5 : 5 by default, new taking the odd slot), the short side filled from the other (new first),
-    best first (equal scores in the ranking's order: the week's tie key). The ranking is already best
-    first, so the picks are taken from it in its own order: the first take_new "new" and the first
-    take_follow "followup"."""
+    `carried` rows (#1012: last week's open rows, already on top of the batch) take places in it, so
+    the picks fill only the room left, max(0, cap - carried): ten or more carried rows leave none.
+    First the first MAX_MAINTENANCE due maintenance picks as ranked, less the `carried_maintenance`
+    rows (most overdue first; the rest wait for a later week, still first in the same order), then BD
+    for the room left, shared by bd_split (5 : 5 by default, new taking the odd slot), the short side
+    filled from the other (new first), best first (equal scores in the ranking's order: the week's tie
+    key). The ranking is already best first, so the picks are taken from it in its own order: the
+    first take_new "new" and the first take_follow "followup"."""
     want_new = DEFAULT_NEW if n_new is None else int(n_new)
     want_follow = DEFAULT_FOLLOW if n_follow is None else int(n_follow)
-    cap = max(want_new + want_follow, 0)
-    pinned = [r for r in ranked if r["kind"] == "maintenance"][:min(MAX_MAINTENANCE, cap)]
-    want_new, want_follow = bd_split(cap - len(pinned), want_new, want_follow)
+    room = max(max(want_new + want_follow, 0) - int(carried or 0), 0)
+    m_room = max(min(MAX_MAINTENANCE - int(carried_maintenance or 0), room), 0)
+    pinned = [r for r in ranked if r["kind"] == "maintenance"][:m_room]
+    want_new, want_follow = bd_split(room - len(pinned), want_new, want_follow)
     news = [r for r in ranked if r["kind"] == "new"]
     follows = [r for r in ranked if r["kind"] == "followup"]
     take_new = min(want_new, len(news))
@@ -512,7 +531,7 @@ def lock_lists(conn: Any, contact_ids: Any, today: Any, task_ids: Any = ()) -> l
     be on, lowest owner id first, until the transaction ends. Those are the people's owners (a build
     picks only its owner's people), the owners of lists holding an open task of theirs this week or
     later, and the owners of lists holding `task_ids`. Take it before changing a person or a task: a
-    build takes it before its rollover changes tasks, and reads the people after it. Returns the ids."""
+    build takes it before its carry-over changes tasks, and reads the people after it. Returns the ids."""
     rows = conn.execute(
         "select owner_id from contacts where id = any(%(c)s) and owner_id is not null"
         " union select b.owner_id from tasks t join task_batches b on b.id = t.batch_id"
@@ -607,13 +626,6 @@ def _new_batch(conn: Any, owner_id: Any, week_start: Any, kind: str) -> int:
                         (owner_id, week_start, kind)).fetchone()["id"]
 
 
-def _insert_batch(conn: Any, owner_id: Any, week_start: Any, kind: str, picks: list[dict]) -> Any:
-    """api.js addBatch: the batch, then its tasks in pick order. Returns the BATCH_SELECT row."""
-    batch_id = _new_batch(conn, owner_id, week_start, kind)
-    _insert_tasks(conn, batch_id, picks)
-    return conn.execute(serialize.BATCH_SELECT + " where b.id = %s", (batch_id,)).fetchone()
-
-
 def last_friday_week(conn: Any, owner: Any, up_to: Any = None) -> Any:
     """The latest week_start of the owner's live (not replaced) Friday batches, on or before
     `up_to` when given; None when there is none."""
@@ -624,6 +636,107 @@ def last_friday_week(conn: Any, owner: Any, up_to: Any = None) -> Any:
     return row["w"]
 
 
+# ── carry-over (#1012) ────────────────────────────────────────────────────────────────────────
+# A task's person was moved to another account by a merge that still stands (its account is still marked
+# merged), made on or after the task was: its row is "merged away" and does not carry (spec #1009 decided
+# 5). The merge event lists the people it moved (data->'contacts'); its account id is compared as TEXT,
+# so no event's data is ever cast. Over tasks `t`.
+MERGED_AWAY_SQL = (
+    "exists (select 1 from events e join companies m on m.id::text = e.data->>'company_id'"
+    " where e.kind = 'company_merged' and m.merged_into is not null and e.at >= t.created_at"
+    " and e.data->'contacts' @> to_jsonb(t.contact_id))")
+
+# Every task that may carry, with what decides whether it does: its week, its person's company now, and
+# whether the row's owner still owns that person (not archived, not merged away, at a live account).
+_CARRY_SELECT = (
+    "select t.*, b.week_start, c.company_id,"
+    " (c.owner_id = b.owner_id and c.archived_at is null and coalesce(co.merged_into is null, true)"
+    "  and not " + MERGED_AWAY_SQL + ") as qualifies"
+    " from tasks t join task_batches b on b.id = t.batch_id join contacts c on c.id = t.contact_id"
+    " left join companies co on co.id = c.company_id")
+
+
+def _carry_key(t: Any) -> Any:
+    """The company a task's row is for (its person's company now; a person with none is a company of
+    their own), as rank_companies keys a company pick."""
+    return t["company_id"] if t["company_id"] is not None else ("contact", t["contact_id"])
+
+
+def carry_rows(tasks: Any) -> list:
+    """`tasks` (_CARRY_SELECT rows, in id order) as rows, in the order of each row's first task: a
+    maintenance task's row is its company's maintenance group of that week, any other task's its batch
+    and company (bd/routers/week.py _row_key, across weeks)."""
+    rows: dict = {}
+    for t in tasks:
+        place = ("due", t["week_start"]) if t["kind"] == "maintenance" else (t["batch_id"],)
+        rows.setdefault(place + (_carry_key(t),), []).append(t)
+    return list(rows.values())
+
+
+def _copy_tasks(conn: Any, batch_id: Any, tasks: list) -> list:
+    """Copies of `tasks` on batch `batch_id`, in their order: same person, kind, reason, reasons and
+    score, carried_from_task_id the old task. Returns the new ids."""
+    return [conn.execute(
+        "insert into tasks (batch_id, contact_id, kind, reason, reasons, score, carried_from_task_id)"
+        " values (%s, %s, %s, %s, %s, %s, %s) returning id",
+        (batch_id, t["contact_id"], t["kind"], t["reason"], list(t["reasons"] or []), t["score"], t["id"])
+    ).fetchone()["id"] for t in tasks]
+
+
+def _carry(conn: Any, rows: list, batch_id: Any, taken: set) -> dict:
+    """Carry `rows` (carry_rows) to batch `batch_id`, in order. A row carries the tasks whose person
+    still qualifies (_CARRY_SELECT); with none it does not carry. A carried row is marked `carried` and
+    copied on top of the batch, unless its company is in `taken` (already on that list: then it is only
+    marked, as it is there already). Returns {"rows": [carried rows' tasks], "marked": [task ids marked
+    carried], "snooze": [task ids of rows that do not carry, and of the tasks a row leaves behind],
+    "copies": [new task ids]}; `taken` gains the carried companies."""
+    out: dict = {"rows": [], "marked": [], "snooze": [], "copies": []}
+    for row in rows:
+        keep = [t for t in row if t["qualifies"]]
+        out["snooze"] += [t["id"] for t in row if not t["qualifies"]]
+        if not keep:
+            continue
+        out["marked"] += [t["id"] for t in keep]
+        conn.execute("update tasks set status = 'carried', done_at = null, done_by = null, snoozed_until = null,"
+                     " snooze_reason = null, closed_by_archive = false where id = any(%s)", ([t["id"] for t in keep],))
+        key = _carry_key(keep[0])
+        if key in taken:
+            continue
+        taken.add(key)
+        out["rows"].append(keep)
+        out["copies"] += _copy_tasks(conn, batch_id, keep)
+    return out
+
+
+def live_friday(conn: Any, owner: Any, week_start: Any) -> Any:
+    """The id of the owner's live Friday batch of the week starting `week_start`, or None."""
+    row = conn.execute("select id from task_batches where owner_id = %s and week_start = %s and kind = 'friday'"
+                       " and replaced_at is null", (_owner_id(owner), bizdate.parse_date(week_start))).fetchone()
+    return row["id"] if row else None
+
+
+def carry_forward(conn: Any, owner: Any, week_start: Any, task_ids: Any) -> list:
+    """After the build (#1012, decided 9): a row of the week starting `week_start` that becomes open
+    once next week's live Friday batch exists (Undo on a row that was Done or "Not this week", a Give Me
+    10 More press on Friday evening or the weekend) goes straight to the top of that batch, carried.
+    `task_ids` are the row's tasks (open or about to be). Call inside a transaction, after locking the
+    owner's lists (_lock_owner) and before anything else locks a task. Returns the ids of the tasks
+    marked carried ([] when there is no such batch, or the row does not qualify: then it is left as it
+    is, and the next build snoozes it). A row whose company is on that list already in any state is
+    marked carried and gets no copy."""
+    nxt = bizdate.add_days(bizdate.parse_date(week_start), 7)
+    batch = live_friday(conn, owner, nxt)
+    if batch is None or not task_ids:
+        return []
+    tasks = conn.execute(_CARRY_SELECT + " where t.id = any(%s) order by t.id for update of t",
+                         (list(task_ids),)).fetchall()
+    on_list = {_carry_key(r) for r in conn.execute(
+        "select t.contact_id, c.company_id from tasks t join task_batches b on b.id = t.batch_id"
+        " join contacts c on c.id = t.contact_id where b.owner_id = %s and b.week_start = %s",
+        (_owner_id(owner), nxt)).fetchall()}
+    return _carry(conn, carry_rows(tasks), batch, on_list)["marked"]
+
+
 # ── the builds ───────────────────────────────────────────────────────────────────────────────
 def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_start: Any = None,
                 force: bool = False, settings: Any = None) -> dict:
@@ -631,16 +744,17 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
 
     friday: for the week starting `week_start` (default: the Monday after `today`'s week), scored
     as of `today`. Raises BatchExists when that week already has a live Friday batch, unless
-    `force` (then that batch is marked replaced, and the open tasks of every Friday batch of
-    that week, replaced earlier or not, are snoozed). The rollover runs first, then the week is
-    picked by pick_weekly over the owner's company picks (rank_companies): at most 10 rows, up to 3
-    due maintenance companies first (a task for each due person there), then the BD companies, one
-    person each, shared by settings.weekly (new_count / followup_count). A batch with no tasks is
-    still created when nobody is left (tasks_created 0), as the mock does.
+    `force` (then that batch is marked replaced). The carry-over runs first (#1012, THE CARRY-OVER
+    above), then the room it leaves is picked by pick_weekly over the owner's company picks
+    (rank_companies), carried companies left out: at most 10 rows in all, up to 3 maintenance rows
+    (carried ones included) with a task for each due person there, then the BD companies, one person
+    each, shared by settings.weekly (new_count / followup_count). A batch with no tasks is still created
+    when nobody is left (tasks_created 0), as the mock does.
 
     Returns {"batch": BATCH_SELECT row (serialize.task_batch makes the TaskBatch), "picks": [Pick]
-    (one per task, in task order), "tasks_created": int, "snoozed": int (tasks the rollover closed),
-    "replaced": [batch ids]}."""
+    (the rows picked fresh, one per task, in task order, after the carried ones), "tasks_created": int
+    (every task of the batch, carried ones included), "carried": int (its carried tasks), "snoozed": int
+    (tasks the build took off), "replaced": [batch ids]}."""
     if kind == "ten_more":
         return ten_more(conn, owner, today)
     if kind != "friday":
@@ -661,26 +775,47 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
         old = [r["id"] for r in fridays if r["replaced_at"] is None]
         if old and not force:
             raise BatchExists(owner_id, ws, old[-1])
-        # The rollover: unfinished tasks of earlier weeks, and of every Friday batch of this week
-        # (the one being replaced, and one replaced before whose task was reopened), close.
-        snoozed = conn.execute(
-            "update tasks t set status = 'snoozed', snoozed_until = %(ws)s"
-            " from task_batches b where b.id = t.batch_id and b.owner_id = %(owner)s"
-            " and t.status = 'open' and (b.week_start < %(ws)s or b.id = any(%(all)s))",
-            {"ws": ws, "owner": owner_id, "all": [r["id"] for r in fridays]}).rowcount
         if old:
             conn.execute("update task_batches set replaced_at = bd_now() where id = any(%s)", (old,))
-        picks = members(pick_weekly(rank_owned(conn, owner_id, day, ws, any_status=False),
-                                    w["new_count"], w["followup_count"]))
         from psycopg.errors import UniqueViolation
 
         try:
             with conn.transaction():
-                batch = _insert_batch(conn, owner_id, ws, "friday", picks)
+                batch_id = _new_batch(conn, owner_id, ws, "friday")
         except UniqueViolation as exc:
             raise BatchExists(owner_id, ws) from exc
-    return {"batch": batch, "picks": picks, "tasks_created": len(picks), "snoozed": snoozed,
-            "replaced": old}
+        # What carries: the owner's open rows on earlier weeks' lists (Friday and Give Me 10 More), and
+        # with force the open carried rows of this week's Friday batches (the one being replaced, and
+        # one replaced earlier), which move to the new batch as they are.
+        cands = conn.execute(
+            _CARRY_SELECT + " where b.owner_id = %(owner)s and t.status = 'open' and (b.week_start < %(ws)s"
+            " or (b.id = any(%(all)s) and t.carried_from_task_id is not null)) order by t.id for update of t",
+            {"owner": owner_id, "ws": ws, "all": [r["id"] for r in fridays]}).fetchall()
+        taken: set = set()
+        moved_rows = [[t for t in row if t["qualifies"]] for row in carry_rows(
+            [t for t in cands if t["week_start"] == ws])]
+        moved_rows = [row for row in moved_rows if row]
+        moved = [t["id"] for row in moved_rows for t in row]
+        if moved:
+            conn.execute("update tasks set batch_id = %s where id = any(%s)", (batch_id, moved))
+        taken.update(_carry_key(row[0]) for row in moved_rows)
+        carried = _carry(conn, carry_rows([t for t in cands if t["week_start"] < ws]), batch_id, taken)
+        # What does not carry closes as before: the rows that do not qualify, and with force every other
+        # open task of this week's Friday batches (the fresh picks of the one being replaced).
+        snoozed = conn.execute(
+            "update tasks t set status = 'snoozed', snoozed_until = %(ws)s from task_batches b"
+            " where b.id = t.batch_id and t.status = 'open' and (t.id = any(%(off)s)"
+            " or (b.id = any(%(all)s) and b.id <> %(new)s))",
+            {"ws": ws, "off": carried["snooze"], "all": [r["id"] for r in fridays], "new": batch_id}).rowcount
+        rows = moved_rows + carried["rows"]
+        n_maint = sum(1 for row in rows if row[0]["kind"] == "maintenance")
+        ranked = [p for p in rank_owned(conn, owner_id, day, ws, any_status=False) if p["company_id"] not in taken]
+        picks = members(pick_weekly(ranked, w["new_count"], w["followup_count"], len(rows), n_maint))
+        _insert_tasks(conn, batch_id, picks)
+        batch = conn.execute(serialize.BATCH_SELECT + " where b.id = %s", (batch_id,)).fetchone()
+    n_carried = len(moved) + len(carried["copies"])
+    return {"batch": batch, "picks": picks, "tasks_created": n_carried + len(picks), "carried": n_carried,
+            "snoozed": snoozed, "replaced": old}
 
 
 def ten_more(conn: Any, owner: Any, today: Any, n: Any = TEN_MORE_COUNT) -> dict:
@@ -689,7 +824,9 @@ def ten_more(conn: Any, owner: Any, today: Any, n: Any = TEN_MORE_COUNT) -> dict
     used; rank_companies; never a due maintenance company, #859), leaving out any
     company with someone on this week's lists in any state or still open on a later week's list (next
     week's Friday batch exists from Friday 16:00), and any company where anyone was tried in the last
-    3 days. Raises NothingLeft when nobody is left. No rollover. Returns the build_batch shape."""
+    3 days. Raises NothingLeft when nobody is left. Once next week's Friday batch is built (Friday
+    evening, the weekend), the new rows go straight to its top, carried (#1012, decided 9:
+    carry_forward). Returns the build_batch shape."""
     owner_id = _owner_id(owner)
     day = _day(today)
     ws = bizdate.week_start(day)
@@ -698,8 +835,11 @@ def ten_more(conn: Any, owner: Any, today: Any, n: Any = TEN_MORE_COUNT) -> dict
         picks = members(pick_next(rank_owned(conn, owner_id, day, ws, any_status=True), n))
         if not picks:
             raise NothingLeft(owner_id, ws)
-        batch = _insert_batch(conn, owner_id, ws, "ten_more", picks)
-    return {"batch": batch, "picks": picks, "tasks_created": len(picks), "snoozed": 0, "replaced": []}
+        batch_id = _new_batch(conn, owner_id, ws, "ten_more")
+        carried = carry_forward(conn, owner_id, ws, _insert_tasks(conn, batch_id, picks))
+        batch = conn.execute(serialize.BATCH_SELECT + " where b.id = %s", (batch_id,)).fetchone()
+    return {"batch": batch, "picks": picks, "tasks_created": len(picks), "carried": len(carried), "snoozed": 0,
+            "replaced": []}
 
 
 def run_due(conn: Any, now: Any = None, commit: bool = False, failed: list | None = None) -> list:

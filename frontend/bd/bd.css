@@ -851,6 +851,9 @@
 .bd-app .wk-next-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .bd-app .wk-next-label { font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--bd-link); }
 .bd-app .wk-next-kind-top { display: none; }
+/* Next up's kind pill and its "From last week" chip (#1012) side by side, wrapping whole. */
+.bd-app .wk-next-kind, .bd-app .wk-next-kind-top { flex-wrap: wrap; gap: 4px; }
+.bd-app .wk-next-kind { display: inline-flex; }
 .bd-app .wk-next-who { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 .bd-app .wk-next-id { min-width: 0; flex: 1; }
 .bd-app .wk-next-namerow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }

@@ -77,7 +77,7 @@ one category throughout) and nothing else, and takes effect at once:
     needed to undo it: "contacts" [[id, the frequency before, the frequency it gave]], "tasks_off"}.
     Ids and counts only: no name, phone, email or note.
   * Before it changes a person or a task it takes the weekly builds' lock of every list those people
-    may be on (weekly.lock_lists), as a build does before its rollover, so a build and a move never
+    may be on (weekly.lock_lists), as a build does before its carry-over, so a build and a move never
     cross: a call a running build adds still comes off, and a build that starts later reads the
     people moved.
 

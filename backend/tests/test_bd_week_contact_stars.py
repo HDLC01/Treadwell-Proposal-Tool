@@ -235,6 +235,10 @@ def _star_person(db, company, contact_id):
 
 
 def _build(db):
+    # Every open row of the seed's week marked Done first, so nothing carries over (#1012) and the
+    # batch is picked whole.
+    db.execute("update bd.tasks t set status = 'done', done_at = bd_now() from bd.task_batches b"
+               " where b.id = t.batch_id and b.owner_id = %s and t.status = 'open'", (AVERY,))
     res = weekly.build_batch(db, AVERY, "2026-11-04", week_start="2026-11-09")
     return [(p["contact_id"], p["kind"]) for p in res["picks"]]
 

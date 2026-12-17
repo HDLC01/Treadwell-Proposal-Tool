@@ -2419,10 +2419,12 @@ def test_an_account_is_not_on_this_week_before_its_start_week(page_as, expect):
 
 def test_the_start_weeks_own_list_has_it(page_as, expect):
     """Start week Mon, Nov 9 (next week): this week's row comes off, and next week's list, built by the
-    admin's run on Wednesday, pins Nora's follow-up first, light green in the next week's preview."""
+    admin's run on Wednesday, pins Nora's follow-up first, light green in the next week's preview. Dana's
+    row is marked Done first: left open it would carry over to the top of next week (#1012)."""
     _, pg = page_as("/bd/?owner=1", EMERY)
     wait_week(pg)
     assert set_start_week(pg, "2026-11-09")["calls_off"] == 1
+    mark_done(pg, DANA)
     assert post_status(pg, "/api/bd/admin/weekly/run", {"owner": 1}) == {"ok": True}
     nxt = week_json(pg, owner=1, week_start="2026-11-09")["tasks"]
     assert [(t["contact"]["id"], t["kind"]) for t in nxt][:1] == [(NORA_C, "maintenance")]
@@ -2625,4 +2627,80 @@ def test_a_persons_star_sits_left_of_their_avatar_and_name_full_size(page_as, vi
     assert abs((star["y"] + star["height"] / 2) - (av["y"] + av["height"] / 2)) <= 2, "level with the avatar"
     assert (round(svg["width"]), round(svg["height"])) == (18, 18)
     assert star["width"] >= 24 and star["height"] >= 24
+    assert not sideways(pg)
+
+
+# ── Carry-over (#1012) ────────────────────────────────────────────────────────────────────────────
+# The Friday batch moves every row left open to the top of next week's 10 (GLOSSARY.md "Carried-over
+# row"). On the new week the copy wears "From last week" (WeekRow carried_from_week); on the old week
+# the row reads "Carried to next week" under "Taken off this week", with no Undo. The page only ever
+# shows the current week, so a copy on THIS week is arranged in SQL (a Friday list of Oct 26 whose rows
+# carried into batch 201), and the old row's line comes from the admin's run of next week (Nov 9).
+FROM_LAST_WEEK = "From last week"
+
+
+def carried_into_this_week(url, *task_ids):
+    """Each of `task_ids` (on this week's batch 201) made a copy of a row of last week's Friday list
+    (Mon, Oct 26), as the Friday batch of Oct 30 would have left them."""
+    batch = run_sql(url, "insert into task_batches (owner_id, week_start, kind, generated_at)"
+                         " values (1, '2026-10-26', 'friday', '2026-10-23T16:00:00-05:00') returning id")[0]["id"]
+    for t in task_ids:
+        old = run_sql(url, "insert into tasks (batch_id, contact_id, kind, score, reason, reasons, status)"
+                           " select %s, contact_id, kind, score, reason, reasons, 'carried' from tasks where id = %s"
+                           " returning id", (batch, t))[0]["id"]
+        run_sql(url, "update tasks set carried_from_task_id = %s where id = %s", (old, t))
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_a_carried_row_says_from_last_week_and_is_next_up_when_first(env, page_as, expect, viewport):
+    """Dana's row came from last week: its line wears "From last week" (Hal's, not carried, does not).
+    Once Hal's maintenance row is Done, Dana's is the first open row, so it is Next up, chip and all."""
+    carried_into_this_week(env[1], DANA)
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    w = week_json(pg)
+    assert {r["id"]: r["carried_from_week"] for r in w["rows"]} == {HAL: None, DANA: "2026-10-26", PRIYA: None}
+    dana = pg.locator('#wk-rest [data-task="%d"]' % DANA)
+    expect(dana).to_be_visible()
+    assert FROM_LAST_WEEK in visible_pills(dana)
+    assert FROM_LAST_WEEK not in visible_pills(pg.locator("#wk-next"))
+    expect(pg.locator('#wk-next [data-task="%d"]' % HAL)).to_be_visible()
+    mark_done(pg, HAL)
+    reload_week(pg)
+    expect(pg.locator('#wk-next [data-task="%d"]' % DANA)).to_be_visible()
+    assert FROM_LAST_WEEK in visible_pills(pg.locator("#wk-next"))
+    assert pg.locator('#wk-rest [data-task="%d"]' % DANA).count() == 0
+    assert not sideways(pg)
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_the_friday_run_carries_the_open_rows_and_the_old_week_says_so(page_as, expect, viewport):
+    """The admin builds Avery's next list on Wednesday: Hal's and Dana's open rows carry over. This
+    week then reads "Carried to next week" for both under "Taken off this week", with no Undo, their
+    dots taken off, and the end card counts them; next week's preview puts them first with "From last
+    week"."""
+    _, pg = page_as("/bd/?owner=1", EMERY, viewport)
+    wait_week(pg)
+    assert post_status(pg, "/api/bd/admin/weekly/run", {"owner": 1}) == {"ok": True}
+    reload_week(pg)
+    expect(pg.locator(".wk-end-title")).to_have_text("This week is finished: 1 of 3 done, 2 carried to next week.")
+    if pg.locator('[data-act="toggle-done"][aria-expanded="false"]').count():
+        pg.locator('[data-act="toggle-done"]:visible').first.click()
+    for t in (HAL, DANA):
+        row = pg.locator('#wk-done [data-task="%d"][data-status="carried"]' % t)
+        expect(row).to_be_visible()
+        expect(row.locator(".wk-outcome")).to_have_text("Carried to next week")
+        assert row.locator('[data-act="reopen"]').count() == 0, "no Undo on a carried row"
+        assert pg.locator('[data-dot-task="%d"].is-off' % t).count() == 1
+    expect(pg.locator("#wk-done .wk-sublabel")).to_have_text("Taken off this week")
+    assert "Not this week" not in pg.locator("#wk-done").inner_text()
+    nxt = week_json(pg, owner=1, week_start="2026-11-09")
+    assert [r["carried_from_week"] for r in nxt["rows"]][:2] == ["2026-11-02", "2026-11-02"]
+    assert {r["company"]["id"] for r in nxt["rows"][:2]} == {10, 17}
+    pg.locator('[data-act="next-week"]').click()
+    rows = pg.locator("#wk-preview [data-preview-task]")
+    expect(rows.first).to_be_visible()
+    for i in (0, 1):
+        assert FROM_LAST_WEEK in visible_pills(rows.nth(i))
+    assert FROM_LAST_WEEK not in visible_pills(rows.nth(2))
     assert not sideways(pg)

@@ -131,7 +131,7 @@ INTERACTION_SPEC = {
 BATCH_SPEC = {"id": is_int, "kind": is_str, "owner": is_dict, "week_start": is_date, "generated_at": is_ts}
 TASK_SPEC = {"id": is_int, "batch_id": is_int, "contact": opt(is_dict), "kind": is_str, "reason": is_str,
              "reasons": is_str_list, "score": is_int, "status": is_str, "done_at": opt(is_ts),
-             "done_by_name": opt(is_str), "snoozed_until": opt(is_date)}
+             "done_by_name": opt(is_str), "snoozed_until": opt(is_date), "carried_from_week": opt(is_date)}
 WEEK_ROW_PERSON_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "phone": opt(is_str), "phone_e164": opt(is_str),
     "email": opt(is_str), "confirmed": is_bool, "last_live_at": opt(is_ts), "attempts_since_live": is_int,
@@ -141,7 +141,7 @@ WEEK_ROW_PERSON_SPEC = {
 WEEK_ROW_SPEC = {
     "id": is_int, "section": is_str, "batch_id": is_int, "task_ids": lambda v: type(v) is list and all(map(is_int, v)),
     "kind": is_str, "status": is_str, "done_at": opt(is_ts), "done_by_name": opt(is_str),
-    "snoozed_until": opt(is_date), "reason": is_str,
+    "snoozed_until": opt(is_date), "carried_from_week": opt(is_date), "reason": is_str,
     "reasons": is_str_list, "score": is_int, "company": is_dict, "misses": is_int, "last_live_at": opt(is_ts),
     "last_connection_at": opt(is_ts), "account_owner": opt(is_dict),
     "category": is_str, "people": lambda v: type(v) is list,
@@ -860,7 +860,7 @@ def test_task_exact_output_passes_the_contact_through_untouched():
     assert without(out, "contact") == {
         "id": 401, "batch_id": 41, "kind": "followup", "reason": "Promised a call by Fri, Nov 6.",
         "reasons": ["Promised a call by Fri, Nov 6"], "score": 75, "status": "open", "done_at": None,
-        "done_by_name": None, "snoozed_until": None,
+        "done_by_name": None, "snoozed_until": None, "carried_from_week": None,
     }
 
 
