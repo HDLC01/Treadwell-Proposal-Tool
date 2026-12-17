@@ -298,12 +298,13 @@ def test_a_talk_is_saved_heard_and_counts_like_any_call(record, bd_as_user, bd_d
     assert i["recording"]["transcribed_at"] is not None
     row = recording_row(bd_db, call["id"])
     assert row["heard_outcome"] == "answered" and row["transcribed_at"] is not None and row["outcome_picked_at"] is None
-    # A live talk: Last connection moves to the call, and the week's count goes up by one.
+    # A live talk: Last connection moves to the call, and the week's touches go up by one. The pace counts
+    # companies marked Done (#1013), so a call never moves it.
     after = summary_row(bd_db, DANA)
     assert after["last_connection_at"] == bizdate.parse_ts(call["occurred_at"])
     assert after["touches_this_year"] == before["touches_this_year"] + 1
     week = ok(bd_as_user(AVERY).get("/api/bd/week"))["week"]
-    assert (week["pace"]["completed"], week["touches_this_week"]) == (week_before[0] + 1, week_before[1] + 1)
+    assert (week["pace"]["completed"], week["touches_this_week"]) == (week_before[0], week_before[1] + 1)
 
 
 def test_a_voicemail_is_filed_as_one_and_moves_nothing(record, bd_as_user, bd_db):

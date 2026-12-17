@@ -47,126 +47,158 @@ def act(cid, kind, at, outcome=None, **kw):
     return i
 
 
-def touches(cid, n, day="2026-03-02"):
-    return [act(cid, "call", day, "answered") for _ in range(n)]
+# ── pace (#1013: companies marked Done, from the person's Pace counts from date) ────────────────
+# A pace task is {kind, batch_id, status, done_at, week_start, company_id}: what GET /api/bd/week reads
+# off the owner's lists. Its row is its company on its batch (a maintenance task: its company in its
+# week, whichever batch); a row is done by company_facts.row_status (BDCore.rowStatus); its done date is
+# the latest Central done_at of its done tasks. The count is one per company per week, over the done
+# rows whose done date is from the start to today.
+# goal = floor(520 x days(start..Dec 31) / days_in_year); required = round(10 x 520 x days(start..today)
+# / days_in_year) / 10, never above the goal; pct = round(100 x completed / goal); delta = round(completed
+# - required); state: ahead (completed >= required), close (less than 10% under), behind.
+def ptask(company, week, done_at=None, status=None, kind="new", batch=None):
+    """One task on a list. `done_at` "YYYY-MM-DD" is 10 AM Central that day; status defaults to done
+    when there is a done_at, else open. `batch` defaults to one batch per week."""
+    if done_at and "T" not in done_at:
+        done_at += "T10:00:00-06:00"
+    return {"kind": kind, "batch_id": batch if batch is not None else int(week.replace("-", "")),
+            "status": status or ("done" if done_at else "open"), "done_at": done_at,
+            "week_start": week, "company_id": company}
 
 
-def many(n, freq=4):
-    return [contact(i, freq) for i in range(1, n + 1)]
+def done_rows(first_company, days, week):
+    """One done row per day in `days` ("YYYY-MM-DD"), companies numbered from `first_company`."""
+    return [ptask(first_company + k, week, day) for k, day in enumerate(days)]
 
 
-# ── pace ────────────────────────────────────────────────────────────────────────────────────
-# target = sum(frequency); required = target * day_of_year / days_in_year (1 decimal);
-# pct = round(100 * completed / target); delta = round(completed - required).
-NOV4_86 = [contact(i, 2) for i in range(1, 44)]          # 43 x 2 = 86
+# RJ on prod, read Tue Dec 15, 2026 (spec #1009): 10 rows done the week of Dec 7 and 1 so far the week of
+# Dec 14, after 5 done the week of Nov 30 (before his Dec 7 start). The rest of Dec 14's list is open, one
+# Dec 7 row was taken off (snoozed) and one carried. He shows 11 done, not 78.
+RJ_ROWS = (done_rows(1, ["2026-12-%02d" % d for d in (1, 2, 3, 4, 4)], "2026-11-30")
+           + done_rows(11, ["2026-12-%02d" % d for d in (7, 7, 8, 8, 9, 9, 10, 10, 11, 11)], "2026-12-07")
+           + [ptask(31, "2026-12-07", status="snoozed"), ptask(32, "2026-12-07", status="carried")]
+           + [ptask(21, "2026-12-14", "2026-12-14")] + [ptask(c, "2026-12-14") for c in range(22, 31)])
+DEC7, DEC14 = "2026-12-07", "2026-12-14"
 PACE_CASES = [
-    ("day_one", [many(2), [], "2026-01-01"],
-     {"required_to_date": 0.0, "completed": 0, "target_total": 8, "pct": 0, "delta": 0,
-      "label": "2026 BD Pace: 0% " + DASH + " right on pace"}),
-    ("mid_year_on_pace", [many(10), touches(1, 20), "2026-07-02"],
-     {"required_to_date": 20.1, "completed": 20, "target_total": 40, "pct": 50, "delta": 0,
-      "label": "2026 BD Pace: 50% " + DASH + " right on pace"}),
-    ("dec_31_full_year_required", [many(10), touches(2, 30), "2026-12-31"],
-     {"required_to_date": 40.0, "completed": 30, "target_total": 40, "pct": 75, "delta": -10,
-      "label": "2026 BD Pace: 75% " + DASH + " 10 interactions behind pace"}),
-    ("leap_year_dec_31", [many(10), touches(3, 40, "2028-02-29"), "2028-12-31"],
-     {"required_to_date": 40.0, "completed": 40, "target_total": 40, "pct": 100, "delta": 0,
-      "label": "2028 BD Pace: 100% " + DASH + " right on pace"}),
-    ("zero_contacts", [[], [], "2026-06-15"],
-     {"required_to_date": 0.0, "completed": 0, "target_total": 0, "pct": 0, "delta": 0,
-      "label": "2026 BD Pace: 0% " + DASH + " right on pace"}),
-    # Frequency 0 or missing counts as the default (4 bd, 3 maintenance), never as 0.
-    ("frequency_zero_is_the_default", [[contact(1, 0), contact(2, 0, category="maintenance"), contact(3, None)], [], "2026-01-01"],
-     {"target_total": 11}),
-    ("ahead", [NOV4_86, touches(5, 81), "2026-11-04"],
-     {"required_to_date": 72.6, "completed": 81, "target_total": 86, "pct": 94, "delta": 8,
-      "label": "2026 BD Pace: 94% " + DASH + " 8 interactions ahead of pace"}),
-    ("behind", [NOV4_86, touches(5, 62), "2026-11-04"],
-     {"required_to_date": 72.6, "completed": 62, "target_total": 86, "pct": 72, "delta": -11,
-      "label": "2026 BD Pace: 72% " + DASH + " 11 interactions behind pace"}),
-    ("one_ahead_is_singular", [NOV4_86, touches(5, 74), "2026-11-04"],
-     {"delta": 1, "label": "2026 BD Pace: 86% " + DASH + " 1 interaction ahead of pace"}),
-    ("fourteen_behind", [NOV4_86, touches(5, 59), "2026-11-04"],
-     {"required_to_date": 72.6, "completed": 59, "pct": 69, "delta": -14,
-      "label": "2026 BD Pace: 69% " + DASH + " 14 interactions behind pace"}),
-    # Only live calls, meetings and hosted events count; a `counts_as_touch: true` flag on an
-    # email is ignored. Last year, the future and other people's contacts don't count either.
-    ("only_touches_count", [many(1), [
-        act(1, "email", "2026-05-01", counts_as_touch=True),
-        act(1, "sms", "2026-05-01"),
-        act(1, "note", "2026-05-01"),
-        act(1, "voicemail", "2026-05-01", "voicemail"),
-        act(1, "call", "2026-05-01", "no_answer"),
-        act(1, "call", "2026-05-02", "answered"),
-        act(1, "call", "2026-05-03", "meeting_set"),
-        act(1, "meeting", "2026-05-04"),
-        act(1, "hosted", "2026-05-05"),
-        act(1, "meeting", "2025-12-31T23:30:00-06:00"),
-        act(1, "meeting", "2026-12-01"),
-        act(99, "meeting", "2026-05-06"),
-    ], "2026-11-04"], {"completed": 4}),
-    # A UTC timestamp is read in Central: 03:00Z on Jan 1 is still Dec 31 in Kansas.
-    ("utc_new_years_eve_is_last_year", [many(1), [act(1, "meeting", "2026-01-01T03:00:00Z")], "2026-06-01"],
+    ("rj_on_dec_15_counts_11_from_dec_7", [RJ_ROWS, "2026-12-15", DEC7],
+     {"start": DEC7, "annual_target": 520, "target_total": 35, "required_to_date": 12.8, "completed": 11,
+      "pct": 31, "delta": -2, "state": "behind", "label": "2026 BD Pace: 31% " + DASH + " 2 companies behind pace"}),
+    # The goal is rounded DOWN: Nov 23 to Dec 31 is 39 days, 520 x 39 / 365 = 55.6, so 55 (half up: 56).
+    ("goal_from_nov_23_is_55_not_56", [[], "2026-11-23", "2026-11-23"],
+     {"start": "2026-11-23", "target_total": 55, "required_to_date": 1.4, "completed": 0, "pct": 0, "delta": -2,
+      "state": "behind", "label": "2026 BD Pace: 0% " + DASH + " 2 companies behind pace"}),
+    # From Nov 23, read Dec 15: 23 days, 32.8 due; the 5 rows done Dec 1 to Dec 4 count too.
+    ("from_nov_23_read_dec_15", [RJ_ROWS, "2026-12-15", "2026-11-23"],
+     {"target_total": 55, "required_to_date": 32.8, "completed": 16, "pct": 29, "delta": -17, "state": "behind"}),
+    ("a_full_year_is_520", [[], "2027-01-01", None],
+     {"start": "2027-01-01", "annual_target": 520, "target_total": 520, "required_to_date": 1.4, "completed": 0}),
+    ("a_start_of_january_first_is_the_full_year", [[], "2027-01-01", "2027-01-01"],
+     {"start": "2027-01-01", "target_total": 520, "required_to_date": 1.4}),
+    # A leap year uses 366 days: Jul 1 to Dec 31 is 184 days, 520 x 184 / 366 = 261.4 (over 365: 262.1).
+    ("leap_year_uses_366_days", [[], "2028-07-01", "2028-07-01"],
+     {"target_total": 261, "required_to_date": 1.4}),
+    ("leap_year_dec_31_asks_for_520", [[], "2028-12-31", None],
+     {"target_total": 520, "required_to_date": 520.0, "delta": -520}),
+    # One per company per week: the same company on the Friday list and a Give me another list of the same
+    # week is one; the same company again the next week is another. A Give me another row counts.
+    ("one_per_company_per_week", [[ptask(1, DEC7, "2026-12-08", batch=1), ptask(1, DEC7, "2026-12-09", batch=2),
+                                   ptask(2, DEC7, "2026-12-09", batch=2), ptask(1, DEC14, "2026-12-14", batch=3)],
+                                  "2026-12-15", DEC7],
+     {"completed": 3}),
+    # Undo reopens a row (done_at cleared): it leaves. Not this week, an archive and a carry never enter.
+    ("undone_snoozed_and_carried_rows_never_count", [[ptask(1, DEC7), ptask(2, DEC7, status="snoozed"),
+                                                      ptask(3, DEC7, status="carried")], "2026-12-15", DEC7],
      {"completed": 0}),
-    # No stored date is January 1: the new fields say so, and the goal is the whole yearly target.
-    ("no_date_is_january_first", [many(10), touches(1, 3, "2026-03-02"), "2026-07-02", None],
-     {"start": "2026-01-01", "annual_target": 40, "target_total": 40, "required_to_date": 20.1, "completed": 3}),
+    # The Central day decides: 05:30Z on Dec 7 is 11:30 PM on Dec 6; 06:30Z on Dec 11 is tomorrow.
+    ("central_days_decide", [[ptask(1, DEC7, "2026-12-07T05:30:00Z"), ptask(2, DEC7, "2026-12-07T06:30:00Z"),
+                              ptask(3, DEC7, "2026-12-11T05:30:00Z"), ptask(4, DEC7, "2026-12-11T06:30:00Z")],
+                             "2026-12-10", DEC7],
+     {"completed": 2, "required_to_date": 5.7, "state": "behind"}),
+    # A "Due now" (maintenance) row is done only once none of its tasks is open; a BD row once any is done
+    # (company_facts.row_status). A maintenance company's tasks of the week are one row, on any batch.
+    ("a_row_is_done_by_the_row_rule", [[ptask(5, DEC7, "2026-12-08", kind="maintenance", batch=1),
+                                        ptask(5, DEC7, kind="maintenance", batch=1),
+                                        ptask(6, DEC7, "2026-12-08", batch=1), ptask(6, DEC7, batch=1),
+                                        ptask(7, DEC7, "2026-12-08", kind="maintenance", batch=1),
+                                        ptask(7, DEC7, "2026-12-09", kind="maintenance", batch=2)],
+                                       "2026-12-15", DEC7],
+     {"completed": 2}),
+    # A row's done date is its latest done task's: done Dec 5 and Dec 8 is a row done Dec 8.
+    ("a_rows_done_date_is_its_latest", [[ptask(8, "2026-11-30", "2026-12-05"), ptask(8, "2026-11-30", "2026-12-08"),
+                                         ptask(9, "2026-11-30", "2026-12-05")], "2026-12-15", DEC7],
+     {"completed": 1}),
+    # A start later than today owes nothing and counts nothing yet: Dec 20 to Dec 31 is 12 days, 17.1 -> 17.
+    ("start_after_today_owes_nothing", [[ptask(1, DEC7, "2026-12-09")], "2026-12-10", "2026-12-20"],
+     {"start": "2026-12-20", "target_total": 17, "required_to_date": 0.0, "completed": 0, "pct": 0, "delta": 0,
+      "state": "ahead", "label": "2026 BD Pace: 0% " + DASH + " right on pace"}),
+    # A date from an earlier year is January 1: last year's Done rows are not this year's.
+    ("start_last_year_is_january_first", [[ptask(1, "2025-12-08", "2025-12-08"), ptask(2, "2026-01-05", "2026-01-05")],
+                                          "2026-02-02", "2025-12-07"],
+     {"start": "2026-01-01", "target_total": 520, "required_to_date": 47.0, "completed": 1, "delta": -46}),
+    ("a_2026_date_on_jan_first_2027", [[ptask(1, "2026-12-28", "2026-12-30")], "2027-01-01", DEC7],
+     {"start": "2027-01-01", "target_total": 520, "completed": 0}),
+    # The last day asks for the whole goal, never a tenth more (35.6 exact, held at 35).
+    ("dec_31_asks_for_the_whole_goal", [[], "2026-12-31", DEC7],
+     {"target_total": 35, "required_to_date": 35.0, "delta": -35}),
+    # The state's edges. Dec 1 to Dec 7 is 7 days: 520 x 7 / 365 = 9.97, due 10.0.
+    ("exactly_at_todays_pace_is_ahead", [done_rows(1, ["2026-12-0%d" % (1 + k % 7) for k in range(10)], "2026-11-30"),
+                                         "2026-12-07", "2026-12-01"],
+     {"required_to_date": 10.0, "completed": 10, "target_total": 44, "pct": 23, "delta": 0, "state": "ahead",
+      "label": "2026 BD Pace: 23% " + DASH + " right on pace"}),
+    ("exactly_ten_percent_under_is_behind", [done_rows(1, ["2026-12-0%d" % (1 + k % 7) for k in range(9)], "2026-11-30"),
+                                             "2026-12-07", "2026-12-01"],
+     {"required_to_date": 10.0, "completed": 9, "delta": -1, "state": "behind"}),
+    # Dec 7 to Dec 15, 12.8 due: 12 is 6% under (close), 11 is 14% under (behind), 13 is over (ahead).
+    ("less_than_ten_percent_under_is_close", [done_rows(1, ["2026-12-%02d" % (7 + k % 9) for k in range(12)], DEC7),
+                                              "2026-12-15", DEC7],
+     {"required_to_date": 12.8, "completed": 12, "pct": 34, "delta": -1, "state": "close",
+      "label": "2026 BD Pace: 34% " + DASH + " 1 company behind pace"}),
+    # delta is whole companies over Today's pace, rounded DOWN, so it never contradicts the state: Dec 7 to
+    # Dec 9 is 4.3 due, and 4 done is close and 1 behind (rounding to the nearest would say "right on pace").
+    ("close_by_less_than_one_is_one_behind", [done_rows(1, ["2026-12-%02d" % (7 + k % 3) for k in range(4)], DEC7),
+                                              "2026-12-09", DEC7],
+     {"required_to_date": 4.3, "completed": 4, "target_total": 35, "pct": 11, "delta": -1, "state": "close",
+      "label": "2026 BD Pace: 11% " + DASH + " 1 company behind pace"}),
+    ("over_todays_pace_is_ahead", [done_rows(1, ["2026-12-%02d" % (7 + k % 9) for k in range(13)], DEC7),
+                                   "2026-12-15", DEC7],
+     {"completed": 13, "pct": 37, "delta": 0, "state": "ahead"}),
+    ("bad_start_text_is_january_first", [[], "2026-07-02", "not a date"],
+     {"start": "2026-01-01", "target_total": 520, "required_to_date": 260.7}),
 ]
-
-# #941: each person's pace counts from their own date. 373 people x 4 a year = 1,492 (RJ's yearly goal).
-RJ_1492 = many(373)
-RJ_TOUCHES = (touches(1, 2, "2026-12-06") + touches(2, 1, "2026-12-07") + touches(3, 2, "2026-12-10")
-              + touches(4, 1, "2026-12-11"))
-# Dec 7 to Dec 31 is 25 days: 1,492 x 25 / 365 = 102.19, shown as 102 (a prorated goal is a whole number
-# of touches, half up). Dec 7 to Dec 10 is 4 days: 1,492 x 4 / 365 = 16.35, shown as 16.4. The start
-# date moves only the goal and the due figure (Hanz, 2026-12-14): every touch this year counts, so the
-# two on Dec 6 count too. Touches after today (Dec 11) do not.
-# RJ on prod (read Mon Dec 14, 2026): 71 touches before Dec 7 and 7 from it. He shows 78, not 7.
-# Dec 7 to Dec 14 is 8 days: 1,492 x 8 / 365 = 32.70; 78 / 102 = 76%; 78 - 32.7 = 45.3 -> 45 ahead.
-RJ_YEAR = (touches(1, 30, "2026-03-02") + touches(2, 41, "2026-12-06") + touches(3, 4, "2026-12-07")
-           + touches(4, 3, "2026-12-14") + touches(5, 2, "2026-12-15") + touches(6, 9, "2025-11-02"))
-PACE_START_CASES = [
-    ("rj_keeps_the_years_touches", [RJ_1492, RJ_YEAR, "2026-12-14", "2026-12-07"],
-     {"start": "2026-12-07", "annual_target": 1492, "target_total": 102, "required_to_date": 32.7,
-      "completed": 78, "pct": 76, "delta": 45,
-      "label": "2026 BD Pace: 76% " + DASH + " 45 interactions ahead of pace"}),
-    ("start_dec7_worked_example", [RJ_1492, RJ_TOUCHES, "2026-12-10", "2026-12-07"],
-     {"start": "2026-12-07", "annual_target": 1492, "target_total": 102, "required_to_date": 16.4,
-      "completed": 5, "pct": 5, "delta": -11,
-      "label": "2026 BD Pace: 5% " + DASH + " 11 interactions behind pace"}),
-    ("start_day_is_counted", [RJ_1492, RJ_TOUCHES, "2026-12-07", "2026-12-07"],
-     {"start": "2026-12-07", "target_total": 102, "required_to_date": 4.1, "completed": 3, "pct": 3, "delta": -1}),
-    # A date in an earlier year means January 1 of today's year.
-    ("start_in_2025_is_january_first", [RJ_1492, touches(1, 5, "2026-02-02"), "2026-12-10", "2025-12-07"],
-     {"start": "2026-01-01", "annual_target": 1492, "target_total": 1492, "required_to_date": 1406.2,
-      "completed": 5}),
-    # A date later than today: nothing is due yet, so nobody is behind, but the year's touches still count.
-    # Dec 20 to Dec 31 is 12 days: 1,492 x 12 / 365 = 49.05 -> 49; 5 / 49 = 10%.
-    ("start_after_today_owes_nothing_but_counts", [RJ_1492, RJ_TOUCHES, "2026-12-10", "2026-12-20"],
-     {"start": "2026-12-20", "annual_target": 1492, "target_total": 49, "required_to_date": 0.0,
-      "completed": 5, "pct": 10, "delta": 5,
-      "label": "2026 BD Pace: 10% " + DASH + " 5 interactions ahead of pace"}),
-    # A 2026 date read on Jan 1, 2027 is last year's: the full 2027 year from January 1.
-    ("a_2026_date_on_jan_first_2027", [RJ_1492, touches(1, 1, "2026-12-30") + touches(2, 2, "2027-01-01"),
-                                       "2027-01-01", "2026-12-07"],
-     {"start": "2027-01-01", "target_total": 1492, "required_to_date": 4.1, "completed": 2}),
-    # A later 2027 date is kept in 2027: Mar 8 to Dec 31 is 299 days, 1,492 x 299 / 365 = 1222.2. The two
-    # touches on Mar 1, before the start, still count.
-    ("a_2027_date_in_2027", [RJ_1492, touches(1, 2, "2027-03-01") + touches(2, 4, "2027-03-09"),
-                             "2027-03-10", "2027-03-08"],
-     {"start": "2027-03-08", "target_total": 1222, "completed": 6}),
-    # A leap year: Dec 7 to Dec 31 is still 25 days, over 366: 1,492 x 25 / 366 = 101.91 -> 102; 4 days
-    # is 16.3.
-    ("leap_year_start_dec7", [RJ_1492, touches(1, 2, "2028-12-07"), "2028-12-10", "2028-12-07"],
-     {"start": "2028-12-07", "target_total": 102, "required_to_date": 16.3, "completed": 2}),
-    # The last day of the year asks for the whole goal, never a tenth more than it.
-    ("goal_met_on_dec_31", [RJ_1492, [], "2026-12-31", "2026-12-07"],
-     {"target_total": 102, "required_to_date": 102.0, "delta": -102}),
-    # Text that is not a date is no date.
-    ("bad_start_text_is_january_first", [many(10), [], "2026-07-02", "not a date"],
-     {"start": "2026-01-01", "target_total": 40}),
+# company_facts.row_status (BDCore.rowStatus): a BD row is done once any task is done; a "Due now" row
+# is open while any task is open.
+ROW_STATUS_CASES = [
+    ("bd_any_done", [["open", "done"], False], "done"),
+    ("bd_open", [["open", "snoozed"], False], "open"),
+    ("bd_carried", [["carried", "snoozed"], False], "carried"),
+    ("bd_snoozed", [["snoozed"], False], "snoozed"),
+    ("bd_nothing", [[], False], "snoozed"),
+    ("due_open_wins", [["done", "open"], True], "open"),
+    ("due_done", [["done", "snoozed"], True], "done"),
+    ("due_carried", [["carried", "snoozed"], True], "carried"),
 ]
-PACE_CASES = PACE_CASES + PACE_START_CASES
+# The goal (P8): floor(520 x days(start..Dec 31) / days_in_year), the start already effective.
+GOAL_CASES = [
+    ("nov_23_2026", ["2026-11-23"], 55),            # 55.6, rounded down (half up would say 56)
+    ("dec_7_2026", ["2026-12-07"], 35),             # 35.6
+    ("jan_1_2027", ["2027-01-01"], 520),
+    ("dec_31_2026", ["2026-12-31"], 1),             # 1.42
+    ("jul_1_2028_leap", ["2028-07-01"], 261),       # 520 x 184 / 366 = 261.4 (over 365: 262.1)
+    ("jan_1_2028_leap", ["2028-01-01"], 520),
+]
+# The bar's state from completed and Today's pace in tenths: ahead at or above it, close when less than
+# 10% under it, behind further under (exactly 10% under is behind).
+STATE_CASES = [
+    ("at_todays_pace", [10, 100], "ahead"),
+    ("over", [11, 100], "ahead"),
+    ("exactly_ten_percent_under", [9, 100], "behind"),
+    ("just_under", [12, 128], "close"),
+    ("further_under", [11, 128], "behind"),
+    ("nothing_due", [0, 0], "ahead"),
+    ("nothing_done_a_little_due", [0, 4], "behind"),
+    ("a_tenth_under_ten_percent", [9, 99], "close"),     # 9 of 9.9 is 9.1% under
+    ("a_tenth_over_ten_percent", [9, 101], "behind"),    # 9 of 10.1 is 10.9% under
+]
 
 
 # ── cadence ─────────────────────────────────────────────────────────────────────────────────
@@ -607,6 +639,12 @@ def build_cases():
     cases = []
     for cid, args, _ in PACE_CASES:
         cases.append({"id": "pace:" + cid, "fn": "pace", "args": args})
+    for cid, args, _ in ROW_STATUS_CASES:
+        cases.append({"id": "rowstatus:" + cid, "fn": "rowStatus", "args": args})
+    for cid, args, _ in GOAL_CASES:
+        cases.append({"id": "goal:" + cid, "fn": "paceGoal", "args": args})
+    for cid, args, _ in STATE_CASES:
+        cases.append({"id": "state:" + cid, "fn": "paceState", "args": args})
     cases.append({"id": "progress", "fn": "weeklyProgress", "args": [
         [{"status": "done"}] * 7 + [{"status": "open"}, {"status": "snoozed"}, {"status": "open"}]]})
     cases.append({"id": "progress:empty", "fn": "weeklyProgress", "args": [[]]})
@@ -711,19 +749,39 @@ def test_file_creates_only_window_bdcore(harness):
 @pytest.mark.parametrize("name", ["pace", "weeklyProgress", "freqOf", "touchesNeeded", "cadenceStatus", "fallbackNextAction",
                                   "scoreContact", "pickWeekly", "pickNext", "deriveContact", "nextDueDate",
                                   "taskKind", "rankContacts", "maintenanceDueReason", "tieHash", "tieKey",
-                                  "bdSplit"])
+                                  "bdSplit", "rowStatus", "paceGoal", "paceState"])
 def test_public_rules_are_exported(harness, name):
     assert name in harness["exports"]
     assert name in harness["lifted"]
 
 
 # ── pace ────────────────────────────────────────────────────────────────────────────────────
+PACE_KEYS = {"year", "as_of", "start", "annual_target", "required_to_date", "completed", "target_total", "pct",
+             "delta", "state", "label"}
+
+
 @pytest.mark.parametrize("cid, args, expected", PACE_CASES, ids=[c[0] for c in PACE_CASES])
 def test_pace(harness, cid, args, expected):
     got = result(harness, "pace:" + cid)
-    assert got["year"] == int(args[2][:4]) and got["as_of"] == args[2]
+    assert got["year"] == int(args[1][:4]) and got["as_of"] == args[1]
+    assert set(got) == PACE_KEYS
     for key, value in expected.items():
         assert got[key] == value, "%s: %s is %r, expected %r" % (cid, key, got[key], value)
+
+
+@pytest.mark.parametrize("cid, args, want", ROW_STATUS_CASES, ids=[c[0] for c in ROW_STATUS_CASES])
+def test_row_status(harness, cid, args, want):
+    assert result(harness, "rowstatus:" + cid) == want
+
+
+@pytest.mark.parametrize("cid, args, want", GOAL_CASES, ids=[c[0] for c in GOAL_CASES])
+def test_pace_goal(harness, cid, args, want):
+    assert result(harness, "goal:" + cid) == want
+
+
+@pytest.mark.parametrize("cid, args, want", STATE_CASES, ids=[c[0] for c in STATE_CASES])
+def test_pace_state(harness, cid, args, want):
+    assert result(harness, "state:" + cid) == want
 
 
 def test_weekly_progress(harness):

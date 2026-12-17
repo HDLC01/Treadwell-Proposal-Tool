@@ -605,24 +605,21 @@
     var total = fri.length;
     var done = fri.filter(function (r) { return r.status === "done"; }).length;
     var mark = pw.target > 0 ? clamp(100 * pw.dueToday / pw.target) : 0;
-    var pillKind = pw.state === "behind" ? "warn" : "ok";
 
-    var words;
-    if (pw.sentence.indexOf(pw.short + ".") === 0) {
-      words = '<span class="wk-delta is-' + pw.state + '">' + esc(pw.short + ".") + "</span>" + esc(pw.sentence.slice(pw.short.length + 1));
-    } else {
-      words = '<span class="wk-delta is-' + pw.state + '">' + esc(pw.sentence) + "</span>";
-    }
+    // #1013 (P3): the bar is green and says Ahead at or above Today's pace, amber and Close less than 10%
+    // under it, red and Behind further under. The word is a pill at every width; the bar wears the state.
+    var words = '<span class="wk-delta is-' + pw.state + '">' + esc(pw.lead) + "</span>" +
+      (pw.sentence.length > pw.lead.length ? esc(pw.sentence.slice(pw.lead.length)) : "");
     var pace = '<div class="wk-pace">' +
       '<p class="wk-zone-label hide-phone">' + esc(year + " pace") + "</p>" +
       '<div class="wk-pace-line"><p class="wk-pace-big"><span class="wk-pace-num">' + esc(pw.pct + "%") + "</span> " +
       '<span class="wk-pace-of">' + esc("of the way to " + BD.fmtCount(pw.target)) + "</span></p>" +
-      '<span class="show-phone"><span class="pill pill-' + pillKind + '">' + esc(pw.short) + "</span></span></div>" +
-      '<div class="progress wk-bar" role="img" aria-label="' + esc(pw.pct + "% of the way to " + pw.target + ": " + pw.done +
-        " done. Where you should be today: " + pw.dueToday + ".") + '">' +
+      '<span class="pill pill-' + pw.pill + '" id="pace-state">' + esc(pw.word) + "</span></div>" +
+      '<div class="progress wk-bar is-' + pw.state + '" role="img" aria-label="' + esc(pw.pct + "% of the way to " + pw.target + ": " + pw.done +
+        " done. Where you should be today: " + pw.dueTodayText + ". " + pw.word + ".") + '">' +
       '<div class="progress-fill" data-w="' + clamp(pw.pct) + '"></div>' +
       (pw.target > 0 ? '<div class="progress-mark" data-l="' + mark + '"></div>' +
-        '<span class="progress-mark-label' + (mark < 30 ? " is-start" : "") + '" data-l="' + mark + '">' + esc("Today's pace: " + pw.dueToday) + "</span>" : "") +
+        '<span class="progress-mark-label' + (mark < 30 ? " is-start" : "") + '" data-l="' + mark + '">' + esc("Today's pace: " + pw.dueTodayText) + "</span>" : "") +
       "</div>" +
       '<p class="wk-pace-words hide-phone" id="pace-words">' + words + "</p>" +
       '<p class="wk-pace-caption hide-phone" id="pace-caption">' + esc(pw.caption) + "</p></div>";

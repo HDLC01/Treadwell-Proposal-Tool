@@ -52,8 +52,8 @@ A **meaningful touch** (`counts_as_touch: true`) is only:
 - `kind: "hosted"` (a hosted event, e.g. sim suite golf).
 
 `email`, `sms`, `note`, `voicemail` and a call with `outcome: "no_answer"` **never** count. The server
-sets `counts_as_touch`; a client cannot override it. Pace, cadence, "last live" and analytics all
-read only touches.
+sets `counts_as_touch`; a client cannot override it. Cadence, "last live" and analytics all
+read only touches. The pace does not: it counts companies marked Done (#1013, WeekView `pace`).
 
 ### Roles
 
@@ -444,15 +444,16 @@ What the This Week page draws.
   "due_count": 0,
   "pace": {
     "year": 2026,
-    "as_of": "2026-11-04",
-    "start": "2026-01-01",
-    "annual_target": 151,
-    "required_to_date": 127.4,
-    "completed": 61,
-    "target_total": 151,
-    "pct": 40,
-    "delta": -66,
-    "label": "2026 BD Pace: 40% — 66 interactions behind pace"
+    "as_of": "2026-12-15",
+    "start": "2026-12-07",
+    "annual_target": 520,
+    "required_to_date": 12.8,
+    "completed": 11,
+    "target_total": 35,
+    "pct": 31,
+    "delta": -2,
+    "state": "behind",
+    "label": "2026 BD Pace: 31% — 2 companies behind pace"
   },
   "weekly_meetings": { "count": 1, "goal": 5 },
   "touches_this_week": 2
@@ -480,31 +481,47 @@ What the This Week page draws.
   taken off with "Not this week" (#1011: logging never closes it). It is `0` before the first batch.
 - Before the first Friday batch exists, `batch` is `null`, `batches`, `tasks` and `rows` are `[]`,
   `total` is 0.
-- `pace` covers every contact the owner owns (bd and maintenance), with **that person's own start
-  date** (#941, `users.pace_start`, "Pace counts from" on BD Admin), which moves only `target_total` and
-  `required_to_date`, never `completed` (Hanz, 2026-12-14). `start` is the effective start
+- `pace` (#1013, spec #1009 P1 to P3 and P8) counts the **companies the owner marked Done**, from **that
+  person's own start date** (#941, `users.pace_start`, "Pace counts from" on BD Admin) to today, against ten
+  companies a week. Touches no longer count, logged or imported (Hanz, 2026-12-15: "we are not ahead"); the
+  week's `touches_this_week` and `weekly_meetings` are unchanged. `start` is the effective start
   (`YYYY-MM-DD`): the stored date when it falls in today's Central year, else January 1 of today's year (no
   date, a date from an earlier or a later year, or a date that does not exist). A start later than today is
-  kept. `annual_target = Σ frequency_per_year` (the derived one: a BD contact counts its cadence's 52, 12 or
-  4), the whole year; `target_total` is the **goal from `start`**: `annual_target × days(start..Dec 31) ÷
-  days_in_year` as a whole number of touches (half up; 1,492 from Dec 7 is 102.2, so 102), and just
-  `annual_target` when `start` is January 1; `required_to_date = annual_target × days(start..today) ÷
-  days_in_year` (one decimal, Central day, both ends counted; 0 when `start` is after today; never above
-  `target_total`); `completed` = **every** touch dated January 1 of today's Central year through today,
-  whatever `start` is (touches before `start` still count, and so do this year's touches when `start` is
-  after today); `pct = round(100 × completed ÷ target_total)`; `delta = round(completed − required_to_date)`.
-  Worked example (RJ on prod): yearly 1,492, `start` 2026-12-07, today 2026-12-14, 71 touches before Dec 7
-  and 7 from it: `target_total` 102, `required_to_date` 32.7 (1,492 × 8 ÷ 365), `completed` 78, `pct` 76,
-  `delta` 45 ("45 ahead"; This Week's caption "78 of 102 this year · 2 weeks left", always "this year").
-  The browser (`BDCore.pace`, `BD.paceWords`) and
-  `backend/bd/pace.py` give the same answers from the same case table. On January 1 the stored date is of
-  an earlier year, so everyone's pace is the full year again unless an admin gives them a later date in the
-  new year. **Every `round` here rounds half up** (JavaScript
-  `Math.round`: a half goes towards +infinity, so −14.5 becomes −14). Python must use `floor(x + 1/2)`
-  on exact values (`backend/pace.py` `js_round`), never `round()` (half to even) or `ROUND_HALF_UP`
-  (which sends −14.5 to −15). A missing, 0 or bad frequency counts as the category default. `label` is built by the server:
-  `"<year> BD Pace: <pct>% — <|delta|> interaction(s) ahead of pace"`, `"… behind pace"`, or
-  `"<year> BD Pace: <pct>% — right on pace"` when delta is 0.
+  kept: nothing is due and nothing counts until it.
+  - `completed` = the owner's **rows** with status done (`task_batches.owner_id`: Friday and Give me another
+    lists, whoever owns the person now, the company archived or not) whose done date is from `start` to
+    today (Central), **one per company per week**: a company on the Friday list and a Give me another list of
+    the same week is one, and a company Done in two weeks is two. A task's row is its company on its batch;
+    a maintenance task's is its company in its week, on any batch (the "Due now" row). A row is done by the
+    row rule (`company_facts.row_status`: a BD row once any task is done, a "Due now" row once none is open),
+    and its done date is its latest done task's `done_at`. Undo (open again) takes a row out; "Not this
+    week", an archive and a carry (snoozed, carried) never put one in. Rows closed by a logged call before
+    #1011 are stored as done and count (decided 11): on prod on Dec 15, 2026 RJ shows 11 from Dec 7, not 78.
+  - `annual_target` is 520: ten companies a week for a whole year. (It was the sum of the owned contacts'
+    frequencies, a touch goal; that goal is gone.)
+  - `target_total` is the **goal from `start`**: `520 × days(start..Dec 31) ÷ days_in_year`, **rounded
+    down** (55 from Nov 23, 2026, which is 55.6; 35 from Dec 7; 520 from January 1; a leap year divides by 366).
+  - `required_to_date` ("Today's pace") is `520 × days(start..today) ÷ days_in_year` (one decimal, half up,
+    Central day, both ends counted; 0 when `start` is after today; never above `target_total`).
+  - `pct = round(100 × completed ÷ target_total)`; `delta = floor(completed − required_to_date)`: whole
+    companies over Today's pace, rounded **down**, so it is below 0 exactly when `state` is `close` or
+    `behind` (4 done of 4.3 due is −1, never 0) and `label` never says "right on pace" under Today's pace.
+    This Week shows Today's pace in tenths ("Today's pace: 12.8") for the same reason.
+  - `state` is `ahead` (`completed ≥ required_to_date`), `close` (less than 10% under it) or `behind` (10%
+    under or more: exactly 10% under is `behind`), compared in whole tenths. This Week draws the bar green,
+    amber or red with the word Ahead, Close or Behind.
+  - Worked example (RJ on prod, read Tue Dec 15, 2026, `start` 2026-12-07): 10 rows done the week of Dec 7
+    and 1 the week of Dec 14: `target_total` 35, `required_to_date` 12.8 (520 × 9 ÷ 365), `completed` 11,
+    `pct` 31, `delta` −2, `state` `behind` (11 is 14% under 12.8). This Week's caption reads "11 of 35
+    companies done since Dec 7 · 2 weeks left" ("this year" when `start` is January 1, "from <date>" when it
+    is later than today).
+  The browser (`BDCore.pace`, `BD.paceWords`) and `backend/bd/pace.py` give the same answers from the same
+  case table. On January 1 the stored date is of an earlier year, so everyone's pace is the full year again
+  unless an admin gives them a later date in the new year. **Every `round` here rounds half up** (JavaScript
+  `Math.round`: a half goes towards +infinity, so −14.5 becomes −14). Python must use `floor(x + 1/2)` on
+  exact values (`backend/bd/pace.py` `js_round`), never `round()` (half to even) or `ROUND_HALF_UP` (which
+  sends −14.5 to −15). `delta` is a floor, not a round. `label` is built by the server: `"<year> BD Pace: <pct>% — <|delta|> company/companies
+  ahead of pace"`, `"… behind pace"`, or `"<year> BD Pace: <pct>% — right on pace"` when delta is 0.
 - `weekly_meetings` is the workbook's top box: `count` = meetings, hosted events and calls that set a
   meeting this week, whatever the contact's lead source; `goal` = `settings.weekly_meeting_goal`. (The
   "not from DSBC or website" share and its minimum were removed on 2026-12-08; nothing sends them.)
@@ -814,7 +831,7 @@ Will's metric list, for a date range and optionally one owner.
 | `live_conversations` | Touches in the range (calls answered or meeting set + meetings + hosted). |
 | `call_attempts` | Calls and voicemails in the range, any outcome. |
 | `live_conversation_rate` | Calls answered or meeting set ÷ `call_attempts` (0–1, two decimals). |
-| `interactions_vs_target` | Same shape as `pace`'s `completed` / `required_to_date` / `target_total`, for the range's year. Analytics does not show the pace's `start` or `annual_target` (#941 checked: only `GET /api/bd/week` builds them, on `pace`). |
+| `interactions_vs_target` | Same shape as `pace`'s `completed` / `required_to_date` / `target_total`, for the range's year. Analytics does not show the pace's `start`, `annual_target` or `state` (#941 checked: only `GET /api/bd/week` builds them, on `pace`). Not built yet; when it is, it must follow #1013's count (companies marked Done), not touches. |
 | `contacts_meeting_cadence` | `cadence_status` `on_track` or `complete`, today. |
 | `contacts_behind_cadence` / `contacts_never_reached` | `behind` / `never`, today. |
 | `contacts_needing_confirmation` | `confirmed = false`, today. |

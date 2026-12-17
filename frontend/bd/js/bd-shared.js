@@ -598,38 +598,57 @@
     return Math.max(1, Math.floor(daysLeft / 7));
   }
 
-  /** The pace in words, one source for This Week (week.pace) and Analytics
-   *  (interactions_vs_target): {completed, required_to_date, target_total, start?} in, the contract's
-   *  half-up rounding (-14.5 -> -14). `target_total` is the goal from the person's start (#941);
-   *  `completed` is every touch this year whatever the start (Hanz, 2026-12-14), so the caption always
-   *  says "this year". Returns {pct, target, done, dueToday, delta, state ("behind" | "ahead" | "on"),
-   *  short ("15 behind"), sentence ("15 behind. About 2 extra calls a week catches up."), caption
-   *  ("61 of 90 this year · 8 weeks left", "78 of 102 this year · 2 weeks left")}. */
+  /** The pace in words, one source for This Week (week.pace) and Analytics (interactions_vs_target):
+   *  {completed, required_to_date, target_total, start?, state?} in. #1013: the pace counts companies
+   *  marked Done from the person's start (`start`, "YYYY-MM-DD"; none or January 1 is "this year") against
+   *  ten a week. `state` is the server's (ahead | close | behind); an answer without one (Analytics) gets
+   *  the same rule: ahead at or above Today's pace, close less than 10% under it, else behind, compared in
+   *  whole tenths. dueToday is Today's pace in tenths (12.8) and dueTodayText its words ("12.8", "13" for a
+   *  whole number), so the marker never reads as on pace when the words say short. delta is whole companies
+   *  over it, rounded down. Returns {pct, target, done, dueToday, dueTodayText, delta, state, word ("Ahead" | "Close" |
+   *  "Behind"), short (the word), pill (ok | warn | danger), lead ("2 companies short of Today's pace."),
+   *  sentence (lead plus "About 1 extra company a week catches up." when behind, or "Nice work."),
+   *  caption ("11 of 35 companies done since Dec 7 · 2 weeks left")}. */
   function paceWords(pace, today) {
     var p = pace || {};
     var done = Number(p.completed) || 0;
     var target = Number(p.target_total) || 0;
     var req = Number(p.required_to_date) || 0;
+    var reqTenths = Math.round(10 * req);
     var pct = target > 0 ? Math.round((100 * done) / target) : 0;
-    var delta = target > 0 ? Math.round(done - req) : 0;
-    var state = delta < 0 ? "behind" : (delta > 0 ? "ahead" : "on");
-    var weeks = weeksLeft(today);
-    var short, sentence;
-    if (state === "behind") {
-      var extra = Math.ceil(Math.abs(delta) / weeks);
-      short = Math.abs(delta) + " behind";
-      sentence = short + ". About " + plural(extra, "extra call") + " a week catches up.";
-    } else if (state === "ahead") {
-      short = delta + " ahead";
-      sentence = short + ". Nice work.";
-    } else {
-      short = "On pace";
-      sentence = "Right on pace.";
+    var delta = target > 0 ? Math.floor((10 * done - reqTenths) / 10) : 0;
+    if (delta === 0) delta = 0;
+    var state = p.state;
+    if (state !== "ahead" && state !== "close" && state !== "behind") {
+      state = 10 * done >= reqTenths ? "ahead" : (100 * done > 9 * reqTenths ? "close" : "behind");
     }
+    var weeks = weeksLeft(today);
+    var gap = reqTenths - 10 * done;                   // tenths short of Today's pace (negative: over it)
+    var co = function (n) { return plural(n, "company", "companies"); };
+    var lead, more = "";
+    if (state === "ahead") {
+      var over = Math.floor(-gap / 10);
+      if (over >= 1) { lead = co(over) + " more than Today's pace."; more = "Nice work."; }
+      else lead = "Right on Today's pace.";
+    } else {
+      var short = Math.max(1, Math.ceil(gap / 10));
+      lead = co(short) + " short of Today's pace.";
+      if (state === "behind") {
+        more = "About " + plural(Math.ceil(short / weeks), "extra company", "extra companies") + " a week catches up.";
+      }
+    }
+    var word = state === "ahead" ? "Ahead" : (state === "close" ? "Close" : "Behind");
+    var start = /^\d{4}-\d{2}-\d{2}$/.test(String(p.start || "")) ? String(p.start) : "";
+    var when = !start || start.slice(5) === "01-01" ? "this year"
+      : (today && start > String(today).slice(0, 10) ? "from " : "since ") + fmtBizDate(start, "monthday");
     return {
-      pct: pct, target: target, done: done, dueToday: Math.round(req), delta: delta, state: state,
-      short: short, sentence: sentence,
-      caption: done + " of " + target + " this year · " + plural(weeks, "week") + " left",
+      pct: pct, target: target, done: done, dueToday: reqTenths / 10,
+      dueTodayText: reqTenths % 10 === 0 ? String(reqTenths / 10) : (reqTenths / 10).toFixed(1),
+      delta: delta, state: state,
+      word: word, short: word, pill: state === "ahead" ? "ok" : (state === "close" ? "warn" : "danger"),
+      lead: lead, sentence: more ? lead + " " + more : lead,
+      caption: done + " of " + target + " " + (target === 1 ? "company" : "companies") + " done " + when +
+        " · " + plural(weeks, "week") + " left",
     };
   }
 

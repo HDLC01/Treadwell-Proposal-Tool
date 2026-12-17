@@ -14,10 +14,10 @@
  *
  * The rules (BD's build plan, docs/bd/api-contract.md):
  *   touch      only a live call (answered / meeting_set), a meeting, or a hosted event
- *   pace       annual = sum of frequencies; each person has their own start date (the stored date in
- *              today's year, else January 1, #941); goal = annual x days(start..Dec 31) / days_in_year;
- *              required = annual x days(start..today) / days_in_year; completed = every touch this
- *              year (January 1 through today), whatever the start (Hanz, 2026-12-14)
+ *   pace       companies marked Done (#1013): the owner's done rows with a done date from the person's
+ *              start (the stored date in today's year, else January 1, #941) to today, one per company
+ *              per week; touches never count. goal = floor(520 x days(start..Dec 31) / days_in_year);
+ *              required = 520 x days(start..today) / days_in_year (tenths); state ahead / close / behind
  *   frequency  frequency_per_year, or 4 (bd) / 3 (maintenance) when it is missing, 0 or bad.
  *              A BD contact's frequency is DERIVED, never typed: its active cadence override (until
  *              date on or after today) else the global bd_cadence setting, as weekly 52 / monthly 12 /
@@ -56,6 +56,7 @@
   var MS_DAY = 86400000;
   var MAINTENANCE_TOUCH_DAYS = 120;
   var MAINTENANCE_TOUCHES = 3;
+  var GOAL_PER_YEAR = 520;             // the pace's goal: ten companies a week (#1013, P8); pace.GOAL_PER_YEAR
   var MAX_MAINTENANCE = 3;           // due maintenance rows a week holds at most (#859); weekly.MAX_MAINTENANCE
   // Two of scoreContact's exclusion reasons (the 3-day rest and the due clock);
   // priority.TRIED_RECENTLY / NOT_DUE_YET.
@@ -164,7 +165,7 @@
   // ── frequency ───────────────────────────────────────────────────────────────────────────
 
   /** Live talks a year this contact needs. A missing, 0, negative or non-number frequency (a bad
-   *  import row) falls back to the category default, so pace, cadence and score agree. */
+   *  import row) falls back to the category default, so cadence and score agree. */
   function freqOf(c) {
     var f = Number(c && c.frequency_per_year);
     if (f > 0) return f;
@@ -261,44 +262,86 @@
     return year + "-01-01";
   }
 
-  /** The pace over `contacts` (every contact the owner owns, bd and maintenance), with the person's
-   *  start date (`startISO`, see paceStart; none is January 1). Every touch dated January 1 of today's
-   *  year up to and including today is counted, whatever the start: the start never drops a touch
-   *  (Hanz, 2026-12-14). The goal (target_total) is the whole yearly target (annual_target) from
-   *  January 1, else a whole number of touches: the share of the year from the start. required_to_date
-   *  is 0 before the start and never above the goal. */
-  function pace(contacts, interactions, todayISO, startISO) {
+  /** The goal from `begin` (an effective start, "YYYY-MM-DD") to Dec 31 of its year: ten companies a
+   *  week, 520 x days(start..Dec 31) / days_in_year, rounded DOWN (P8: 55 from Nov 23, 2026, which is
+   *  55.6; 520 from January 1). backend/bd/pace.py pace_goal agrees. */
+  function paceGoal(begin) {
+    var year = +String(begin).slice(0, 4);
+    var daysLeft = dayNum(year + "-12-31") - dayNum(begin) + 1;
+    return Math.floor(GOAL_PER_YEAR * daysLeft / daysInYear(year));
+  }
+
+  /** "ahead" at or above Today's pace, "close" when less than 10% under it, else "behind" (P3).
+   *  Today's pace comes in whole tenths (128 for 12.8), so the comparison is exact integers. */
+  function paceState(completed, requiredTenths) {
+    if (10 * completed >= requiredTenths) return "ahead";
+    if (100 * completed > 9 * requiredTenths) return "close";
+    return "behind";
+  }
+
+  /** The status of a row of tasks (backend/bd/company_facts.py row_status): a BD row is done once any
+   *  task is done, else open while any is open, else carried, else snoozed; a "Due now" row (`due`) is
+   *  open while any is open, else done, else carried, else snoozed. */
+  function rowStatus(statuses, due) {
+    var found = {};
+    (statuses || []).forEach(function (s) { found[s] = true; });
+    var order = due ? ["open", "done", "carried"] : ["done", "open", "carried"];
+    for (var k = 0; k < order.length; k++) if (found[order[k]]) return order[k];
+    return "snoozed";
+  }
+
+  /** The pace (#1013) over `tasks`: the tasks on the owner's lists, each {kind, batch_id, status,
+   *  done_at, week_start, company_id}, with the person's start date (`startISO`, see paceStart; none is
+   *  January 1). It counts the ROWS marked Done with a done date from the start to today, one per
+   *  company per week. A task's row is its company on its batch; a maintenance task's is its company in
+   *  its week, on any batch. A row is done by rowStatus, and its done date is the latest Central done_at
+   *  of its done tasks. Touches never count. The goal is paceGoal; required_to_date ("Today's pace") is
+   *  520 x days(start..today) / days_in_year in tenths, 0 before the start and never above the goal. */
+  function pace(tasks, todayISO, startISO) {
     var year = +String(todayISO).slice(0, 4);
     var begin = paceStart(startISO, todayISO);
-    var ids = {};
-    var target = 0;
-    (contacts || []).forEach(function (c) {
-      ids[c.id] = true;
-      target += freqOf(c);
+    var rows = {};
+    var order = [];
+    (tasks || []).forEach(function (t) {
+      var week = String(t.week_start || "").slice(0, 10);
+      var key = t.kind === "maintenance" ? "due|" + week + "|" + t.company_id : "batch|" + t.batch_id + "|" + t.company_id;
+      if (!rows[key]) { rows[key] = []; order.push(key); }
+      rows[key].push(t);
     });
+    var counted = {};
     var completed = 0;
-    (interactions || []).forEach(function (i) {
-      if (!isTouch(i) || !ids[i.contact_id]) return;
-      var d = bizDateOf(i.occurred_at);
-      if (d && d >= year + "-01-01" && d <= todayISO) completed += 1;    // the year's touches, any start
+    order.forEach(function (key) {
+      var row = rows[key];
+      var status = rowStatus(row.map(function (t) { return t.status; }), key.indexOf("due|") === 0);
+      if (status !== "done") return;
+      var last = "";
+      row.forEach(function (t) {
+        var d = t.status === "done" ? bizDateOf(t.done_at) : "";
+        if (d && d > last) last = d;
+      });
+      if (!last || last < begin || last > todayISO) return;
+      var one = String(row[0].week_start || "").slice(0, 10) + "|" + row[0].company_id;
+      if (!counted[one]) { counted[one] = true; completed += 1; }
     });
-    var daysLeft = dayNum(year + "-12-31") - dayNum(begin) + 1;                       // start..Dec 31
+    var goal = paceGoal(begin);
     var daysSoFar = begin <= todayISO ? dayNum(todayISO) - dayNum(begin) + 1 : 0;     // start..today
-    var goal = begin === year + "-01-01" ? target : Math.round(target * daysLeft / daysInYear(year));
-    var required = Math.min(Math.round(10 * target * daysSoFar / daysInYear(year)) / 10, goal);
+    var tenths = Math.min(Math.round(10 * GOAL_PER_YEAR * daysSoFar / daysInYear(year)), 10 * goal);
+    var required = tenths / 10;
     var pct = goal > 0 ? Math.round(100 * completed / goal) : 0;
-    var delta = Math.round(completed - required);
+    // Rounded DOWN, so it never contradicts the state: 4 done of 4.3 due is -1 ("1 behind"), not 0.
+    var delta = Math.floor((10 * completed - tenths) / 10);
     if (delta === 0) delta = 0;                      // no "-0"
     return {
       year: year,
       as_of: todayISO,
       start: begin,
-      annual_target: target,
+      annual_target: GOAL_PER_YEAR,
       required_to_date: required,
       completed: completed,
       target_total: goal,
       pct: pct,
       delta: delta,
+      state: paceState(completed, tenths),
       label: paceLabel(year, pct, delta),
     };
   }
@@ -306,7 +349,7 @@
   function paceLabel(year, pct, delta) {
     var head = year + " BD Pace: " + pct + "% — ";
     if (delta === 0) return head + "right on pace";
-    return head + plural(Math.abs(delta), "interaction") + (delta > 0 ? " ahead of pace" : " behind pace");
+    return head + plural(Math.abs(delta), "company", "companies") + (delta > 0 ? " ahead of pace" : " behind pace");
   }
 
   /** "Did I do my 10?" Snoozed tasks still count in the total: a slot is never refilled. */
@@ -745,7 +788,10 @@
     isAttempt: isAttempt,
     pace: pace,
     paceStart: paceStart,
+    paceGoal: paceGoal,
+    paceState: paceState,
     paceLabel: paceLabel,
+    rowStatus: rowStatus,
     weeklyProgress: weeklyProgress,
     freqOf: freqOf,
     cadenceOf: cadenceOf,
