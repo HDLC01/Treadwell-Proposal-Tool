@@ -131,7 +131,8 @@ def test_one_company_and_its_people(bd_seeded, bd_as_user):
         "id": 27, "name": "Lena Ortiz", "title": "Facilities Director",
         "company": {"id": 16, "name": "Bluestem Logistics"}, "phone": "913-555-0107", "phone_e164": "+19135550107",
         "email": "lena.ortiz@bluestem.example.com", "category": "bd", "confirmed": False,
-        "lead_source": "Other/Misc", "last_live_at": None, "cadence_status": "never", "primary": False}
+        "lead_source": "Other/Misc", "last_live_at": None, "cadence_status": "never", "primary": False,
+        "unconfirmed_email": None, "unconfirmed_phone": None}
 
 
 def test_a_company_page_shows_its_maintenance_people_too(bd_seeded, bd_as_user):

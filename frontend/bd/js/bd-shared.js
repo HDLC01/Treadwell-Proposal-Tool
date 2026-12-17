@@ -328,6 +328,11 @@
     email_found: "used an email found on the web", phone_found: "used a phone found on the web",
     // A Primary contact marked or unmarked (#1015).
     contact_made_primary: "made this a primary contact", contact_primary_removed: "took this off the primary contacts",
+    // Unconfirmed values (#1066): the Nightly search's fill, and a person's Confirmed / Wrong, remove.
+    email_search_filled: "found an email by search, not confirmed",
+    phone_search_filled: "found a phone by search, not confirmed",
+    email_checked: "confirmed the email", phone_checked: "confirmed the phone",
+    email_wrong: "removed the email: wrong", phone_wrong: "removed the phone: wrong",
   };
 
   // ── the redesign's helpers (docs: the apply plan, section 1.6) ───────────────────────────
@@ -1918,10 +1923,14 @@
   }
 
   /** Show the words of `t` (an element with data-help), tied to `focusEl` (the control that has the
-   *  focus, when it is inside `t`) or to `t` itself. */
+   *  focus, when it is inside `t`) or to `t` itself. Words of its own (data-tip, already plain text: an
+   *  Unconfirmed value's "Found on <page>", #1066) win over the page's table. A control whose box is open
+   *  (aria-expanded) shows none to a mouse or the keyboard: the box says them; a tap still shows them, as
+   *  the box is a sheet at the bottom of a phone. */
   function showTip(t, focusEl) {
-    var words = tipText(t.getAttribute("data-help"));
+    var words = t.hasAttribute("data-tip") ? String(t.getAttribute("data-tip") || "") : tipText(t.getAttribute("data-help"));
     if (!words) return;
+    if (t.getAttribute("aria-expanded") === "true" && !TIP.touch) return;
     // A control a dialog now covers (the page behind an open BD.sheet is inert) shows nothing: its
     // words would float over the dialog, pointing at a button nobody can see.
     if (t.closest("[inert]")) return;
@@ -2041,8 +2050,206 @@
   /** Give the page's words (one table: {key: sentence}) and start showing them. */
   function tipsUse(table) {
     TIP.words = table || {};
+    tipsWire();
+  }
+
+  /** Start showing words without a table of the page's own: controls carrying their own (data-tip). */
+  function tipsWire() {
     if (document.body) tipBox();       // in place before any control names it
     wireTips();
+  }
+
+  // ── links to web pages (#999, moved here for #1066) ──────────────────────────────────────────
+  /** An http or https link as it may be put in an href, or "" (then it is shown as text only): a host,
+   *  no space and no control character. Every page link a search brought back goes through it. */
+  function webHref(u) {
+    var h = String(u == null ? "" : u).trim();
+    if (!/^https?:\/\/[^\s\/?#]+/i.test(h) || /[\s\u0000-\u001f\u007f]/.test(h)) return "";
+    return h;
+  }
+  /** A link's host, for "From example.com" and "Found on example.com". */
+  function hostOf(u) { return String(u || "").replace(/^https?:\/\//i, "").split(/[\/?#]/)[0]; }
+
+  // ── Unconfirmed email and Unconfirmed phone (#1066, spec #1064; GLOSSARY.md) ─────────────────
+  // A value the Nightly search put into the contact's Email or Phone that nobody has confirmed. The
+  // contact's unconfirmed_email / unconfirmed_phone ({found_detail_id, source_url, found}, or null) says
+  // so. It is drawn in BD's caution style with a warning sign in front: a real button whose spoken label
+  // names the field, the person and the state, whose words (BD.tips, per value: data-tip) show on hover,
+  // keyboard focus and tap, and which opens the confirm box (BD.unconfirmed.open): the words again, the
+  // page link, and Confirmed / Wrong, remove for anyone who can edit the contact (never a BD manager). Not
+  // "Needs confirming" or "Not the right person", which are about the contact.
+  var UNC_FIELD = { email: "email", phone: "phone" };
+  var UNC_LEAD = "Found by search, not confirmed.";
+  var UNC = { box: null, sign: null, o: null, placing: false };
+
+  /** The hover words: "Found by search, not confirmed." and where it came from. */
+  function uncWords(mark, kind) {
+    if (!mark) return "";
+    var src = webHref(mark.source_url);
+    if (mark.found) return UNC_LEAD + " Found on " + (src ? hostOf(src) : "a page") + ".";
+    if (kind === "email") return UNC_LEAD + (src ? " A guess from the company website's email pattern." : " A guess from co-workers' emails.");
+    return UNC_LEAD + " A guess.";
+  }
+
+  /** The sign's spoken label: "Marisa Cole's email: found by search, not confirmed. Open to confirm." */
+  function uncLabel(name, kind, canAct) {
+    return (name ? name + "'s " : "The ") + UNC_FIELD[kind] + ": found by search, not confirmed. " +
+      (canAct ? "Open to confirm." : "Open to see where it came from.");
+  }
+
+  /** The warning sign. o: {kind, mark, name, canAct}. */
+  function uncSignHTML(o) {
+    return '<button type="button" class="unc-sign" data-unc="' + esc(o.kind) + '" data-help="unconfirmed" data-tip="' +
+      esc(uncWords(o.mark, o.kind)) + '" aria-haspopup="dialog" aria-expanded="false" aria-label="' +
+      esc(uncLabel(o.name, o.kind, o.canAct)) + '">' + icon("warning", 16) + "</button>";
+  }
+
+  /** An email escaped, with a line break allowed after its @ and before each dot, so a long one wraps there on a
+   *  phone and never mid-word ("example.co / m"). */
+  function uncEmailHTML(v) {
+    return esc(v == null ? "" : String(v)).replace(/@/g, "@<wbr>").replace(/\./g, "<wbr>.");
+  }
+
+  /** The value in the caution style, the sign in front. `inner` is markup already escaped (the value, or
+   *  a tel: link around it: an unconfirmed phone still calls). */
+  function uncValueHTML(o, inner) {
+    return '<span class="unc-val" data-unc-field="' + esc(o.kind) + '">' + uncSignHTML(o) + '<span class="unc-text">' + inner + "</span></span>";
+  }
+
+  /** Under the sign on a wide screen, above it when there is no room below, inside the screen; on a phone
+   *  bd.css makes it a sheet at the bottom and nothing is set here. A sign redrawn away closes it. */
+  function uncPlace() {
+    var box = UNC.box, s = UNC.sign;
+    if (!box) return;
+    if (!s || !s.isConnected || !s.getClientRects().length) { uncClose(false); return; }
+    var wideScreen = !window.matchMedia || window.matchMedia("(min-width: 768px)").matches;
+    box.classList.toggle("is-sheet", !wideScreen);
+    if (!wideScreen) { box.style.left = ""; box.style.top = ""; return; }
+    var r = s.getBoundingClientRect();
+    var vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    var w = box.offsetWidth, h = box.offsetHeight;
+    var top = r.bottom + TIP_GAP;
+    if (top + h > vh - TIP_GAP && r.top - TIP_GAP - h >= TIP_GAP) top = r.top - TIP_GAP - h;
+    box.style.left = Math.max(TIP_GAP, Math.min(r.left, vw - w - TIP_GAP)) + "px";
+    box.style.top = Math.max(TIP_GAP, Math.min(top, vh - h - TIP_GAP)) + "px";
+  }
+
+  /** Close the box; `back` puts the focus on its sign again (Escape, Close). */
+  function uncClose(back) {
+    var box = UNC.box, s = UNC.sign;
+    UNC.box = null;
+    UNC.sign = null;
+    UNC.o = null;
+    if (box && box.parentNode) box.parentNode.removeChild(box);
+    if (s) {
+      s.setAttribute("aria-expanded", "false");
+      if (back && s.isConnected) s.focus();
+    }
+  }
+
+  /** The box sits at the end of the page, so Tab past its last control (or Shift+Tab before its first)
+   *  closes it and puts the focus back on its sign, never in the browser bar or at the page's far end. */
+  function uncTab(e) {
+    var all = Array.prototype.filter.call(UNC.box.querySelectorAll("a[href], button:not([disabled])"),
+      function (el) { return el.getClientRects().length > 0; });
+    if (!all.length || document.activeElement !== (e.shiftKey ? all[0] : all[all.length - 1])) return;
+    e.preventDefault();
+    uncClose(true);
+  }
+
+  function uncKey(e) {
+    if (!UNC.box) return;
+    if (e.key === "Tab" && UNC.box.contains(document.activeElement)) { uncTab(e); return; }
+    if (e.key !== "Escape") return;
+    // The words over the page close first (BD.tips' own Escape runs before this, in the capture phase).
+    e.preventDefault();
+    uncClose(true);
+  }
+
+  /** Focus moved off the box some other way (a shortcut, a script): the box closes and leaves it there. */
+  function uncFocus(e) {
+    if (!UNC.box) return;
+    var t = e.target;
+    if (UNC.box.contains(t) || (UNC.sign && UNC.sign.contains(t))) return;
+    uncClose(false);
+  }
+
+  function uncOutside(e) {
+    if (!UNC.box) return;
+    var t = e.target;
+    if (UNC.box.contains(t) || (UNC.sign && UNC.sign.contains(t))) return;
+    uncClose(false);
+  }
+
+  /** Confirmed or Wrong, remove: the server's answer goes to o.done(answer, act); a refusal shows in the box. */
+  function uncAct(btn, act) {
+    var o = UNC.o;
+    if (!o) return;
+    var Api = window.BDApi;
+    var err = UNC.box.querySelector(".unc-pop-err");
+    Array.prototype.forEach.call(UNC.box.querySelectorAll("[data-unc-act]"), function (b) { setBusy(b, true); });
+    err.hidden = true;
+    var box = UNC.box;
+    var did = o.mark.found_detail_id;
+    Api.post(act === "confirm" ? Api.path("contacts", o.contactId, "found-details", did, "confirm-value")
+      : Api.path("contacts", o.contactId, "found-details", did, "remove-value"), {}).then(function (r) {
+      if (UNC.box === box) uncClose(false);
+      if (typeof o.done === "function") o.done(r, act);
+    }, function (e) {
+      if (UNC.box !== box) return;
+      Array.prototype.forEach.call(box.querySelectorAll("[data-unc-act]"), function (b) { setBusy(b, false); });
+      err.textContent = errText(e);
+      err.hidden = false;
+      // The value changed meanwhile (typed over, or settled in another tab): the page reads it again.
+      if (e && e.status === 409 && typeof o.stale === "function") o.stale(e);
+    });
+  }
+
+  /** Open the confirm box by `sign`. o: {kind, mark, name, value (as shown), canAct, contactId,
+   *  done(answer, act), stale(error)}. Pressing the same sign again closes it. */
+  function uncOpen(sign, o) {
+    if (UNC.box && UNC.sign === sign) { uncClose(true); return; }
+    uncClose(false);
+    hideTip();
+    var words = uncWords(o.mark, o.kind);
+    var src = webHref(o.mark && o.mark.source_url);
+    var box = document.createElement("div");
+    box.className = "unc-pop";
+    box.id = "unc-pop";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-labelledby", "unc-pop-h");
+    box.setAttribute("aria-describedby", "unc-pop-words");
+    var title = (o.kind === "email" ? "Email" : "Phone") + " not confirmed";
+    box.innerHTML = '<div class="unc-pop-head">' + icon("warning", 18) + '<h2 class="unc-pop-h" id="unc-pop-h">' + esc(title) + "</h2>" +
+      '<button type="button" class="btn btn-icon unc-pop-x" data-unc-close aria-label="Close">' + icon("x", 20) + "</button></div>" +
+      '<p class="unc-pop-val">' + (o.kind === "email" ? uncEmailHTML(o.value) : esc(o.value || "")) + "</p>" +
+      '<p class="unc-pop-words" id="unc-pop-words">' + esc(words) + "</p>" +
+      (src ? '<a class="unc-pop-src" href="' + esc(src) + '" target="_blank" rel="noopener noreferrer">Open the page: ' + esc(hostOf(src)) + "</a>" : "") +
+      (o.canAct ? '<div class="unc-pop-acts"><button type="button" class="btn btn-primary" data-unc-act="confirm">Confirmed</button>' +
+        '<button type="button" class="btn btn-tertiary" data-unc-act="remove">Wrong, remove</button></div>' : "") +
+      '<p class="unc-pop-err" role="alert" hidden></p>';
+    box.addEventListener("click", function (e) {
+      var t = e.target.closest ? e.target.closest("[data-unc-close], [data-unc-act]") : null;
+      if (!t) return;
+      if (t.hasAttribute("data-unc-close")) uncClose(true);
+      else uncAct(t, t.getAttribute("data-unc-act"));
+    });
+    document.body.appendChild(box);
+    UNC.box = box;
+    UNC.sign = sign;
+    UNC.o = o;
+    sign.setAttribute("aria-expanded", "true");
+    if (!UNC.placing) {
+      UNC.placing = true;
+      document.addEventListener("keydown", uncKey);
+      document.addEventListener("pointerdown", uncOutside, true);
+      document.addEventListener("focusin", uncFocus);
+      window.addEventListener("scroll", uncPlace, true);
+      window.addEventListener("resize", uncPlace);
+    }
+    uncPlace();
+    var first = box.querySelector("[data-unc-act]") || box.querySelector("[data-unc-close]");
+    if (first) first.focus();
   }
 
   window.BD = {
@@ -2109,7 +2316,7 @@
     telHref: telHref,
     store: store,
     sheet: { open: sheetOpen, close: sheetClose },
-    tips: { use: tipsUse, html: tipHTML, text: tipText, hide: hideTip },
+    tips: { use: tipsUse, wire: tipsWire, html: tipHTML, text: tipText, hide: hideTip },
     dialog: dialog,
     CONTACT_DELETED_KEY: CONTACT_DELETED_KEY,
     mayDeleteContact: mayDeleteContact,
@@ -2123,6 +2330,9 @@
     deleteCompany: deleteCompany,
     menu: menu,
     safeHref: safeHref, gmailComposeHref: gmailComposeHref,
+    webHref: webHref, hostOf: hostOf,
+    unconfirmed: { words: uncWords, label: uncLabel, signHTML: uncSignHTML, valueHTML: uncValueHTML, emailHTML: uncEmailHTML,
+                   open: uncOpen, close: uncClose },
     pageHref: pageHref,
     setting: setting,
     errText: errText,

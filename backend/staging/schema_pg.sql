@@ -5755,6 +5755,182 @@ $bd_sql$;
 end
 $bd_migration$;
 
+-- 027_search_suggestions.sql
+do $bd_migration$
+begin
+  if not exists (select 1 from bd.schema_migrations where name = '027_search_suggestions.sql') then
+    execute $bd_sql$
+-- Applied only by backend/bd/migrate.py or by the generated BD part of
+-- backend/staging/schema_pg.sql, each inside ONE transaction, so the SET LOCAL below puts every
+-- object this file touches in schema bd.
+set local search_path = bd, pg_catalog;
+
+-- 027: BD search suggestions (#1066, spec #1064; GLOSSARY.md "Nightly search", "Unconfirmed email",
+-- "Unconfirmed phone"). The Nightly search (a later ticket, #1069) runs Find email's own search for a
+-- contact missing an email or a phone, with nobody pressing it, and puts its best result into the empty
+-- field as an Unconfirmed email or phone. A person then presses Confirmed or Wrong, remove.
+--
+--   * find_runs.automatic: true for a run the Nightly search queued. An automatic run has no starter
+--     (started_by is null), so it never counts in anyone's 50 a day or 5 a minute (find_email
+--     _check_limits counts runs by started_by).
+--   * One automatic search per contact (settled question 2): at most ONE automatic run that finished
+--     (state done) per contact, the partial unique index below. A failed or stopped automatic run does
+--     not use up the contact's search, so failed ones are allowed beside it; the worker caps the tries.
+--     The worker (#1069) checks for a finished one before it queues another, and turns this index's
+--     violation into a failed run, so a run is never left stuck in 'running' (find_runs_one_open_idx).
+--   * found_details.status gains 'filled': the Found detail the Nightly search put into the contact's
+--     field. Whether the field is unconfirmed is worked out, never stored on the contact: a contact's
+--     Email (lower case) or Phone (E.164, contacts.phone_e164) equal to a 'filled' detail of that kind is
+--     unconfirmed (serialize.CONTACT_SELECT), so any writer of a different value ends it on its own.
+--     Confirmed sets the detail to 'used'; Wrong, remove sets it to 'not_them' and empties the field.
+--
+-- ADDITIVE ONLY: one new column with a constant default (every run already there reads false: a person
+-- pressed it), one new index, one more value allowed in an existing check (only an email or a phone may be
+-- 'filled', never a profile link), and an index for the lookup.
+-- It applies to a database holding live rows and keeps every one; no row is rewritten. grants.sql walks
+-- the catalog, so bd_app's privileges need no change. tests/test_bd_migrate_027_search_suggestions.py.
+alter table find_runs
+  add column automatic boolean not null default false,
+  add constraint find_runs_automatic_no_starter_check check (not automatic or started_by is null);
+create unique index find_runs_one_automatic_idx on find_runs (contact_id) where automatic and state = 'done';
+
+alter table found_details drop constraint found_details_status_check;
+alter table found_details
+  add constraint found_details_status_check check (status in ('shown', 'used', 'not_them', 'filled')),
+  add constraint found_details_filled_kind_check check (status <> 'filled' or kind in ('email', 'phone'));
+create index found_details_filled_idx on found_details (contact_id, kind) where status = 'filled';
+$bd_sql$;
+    insert into bd.schema_migrations (name) values ('027_search_suggestions.sql');
+    execute $bd_sql$
+-- THE PRIVILEGE MODEL OF SCHEMA bd (#802, #805). Not a numbered migration: it is re-applied in
+-- full after every run, by backend/bd/migrate.py (inside each migration's transaction and once
+-- more at the end) and by the generated BD part of backend/staging/schema_pg.sql. So it is safe to
+-- run any number of times, and it covers every object a LATER migration adds without being edited:
+-- each step below walks the catalog of schema bd instead of naming objects.
+--
+-- Every grant or revoke that names a role other than public sits in a block that first checks the
+-- role exists: staging has no anon or authenticated roles, and a plain revoke would fail every
+-- staging deploy. bd_app itself is made by hand on prod and by the staging schema file on staging;
+-- when it is missing, its part is skipped and the runner says so.
+--
+-- What this leaves:
+--   public                          nothing on schema bd or anything in it
+--   anon, authenticated, service_role   nothing on schema bd or anything in it (where they exist)
+--   bd_app                          USAGE on the schema; select/insert/update/delete on the tables;
+--                                   select only on the ledger and on the views; USAGE, SELECT and
+--                                   UPDATE on every sequence (UPDATE so the copy tool can set them
+--                                   past the highest id); execute on the functions. Nothing else,
+--                                   and its search_path is bd, pg_catalog on the login itself.
+--   every table                     row level security on, with one policy, bd_app_all, for bd_app
+--   every view                      security_invoker on
+--   every function                  search_path pinned to bd, pg_catalog
+
+-- ── 1. public: nothing ──────────────────────────────────────────────────────────────────────────
+revoke all on schema bd from public;
+revoke all on all tables in schema bd from public;
+revoke all on all sequences in schema bd from public;
+revoke all on all functions in schema bd from public;
+
+-- ── 2. Supabase's API roles: nothing, where they exist ──────────────────────────────────────────
+do $bd_grants$
+declare
+  r text;
+begin
+  foreach r in array array['anon', 'authenticated', 'service_role'] loop
+    if exists (select 1 from pg_catalog.pg_roles where rolname = r) then
+      execute pg_catalog.format('revoke all on schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all tables in schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all sequences in schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all functions in schema bd from %I', r);
+    end if;
+  end loop;
+end
+$bd_grants$;
+
+-- ── 3. functions: search_path pinned; views: security_invoker on ───────────────────────────────
+do $bd_grants$
+declare
+  f regprocedure;
+  v regclass;
+begin
+  for f in
+    select p.oid::regprocedure from pg_catalog.pg_proc p
+     where p.pronamespace = 'bd'::regnamespace
+       and not coalesce('search_path=bd, pg_catalog' = any (p.proconfig), false)
+  loop
+    execute pg_catalog.format('alter function %s set search_path = bd, pg_catalog', f);
+  end loop;
+  for v in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind = 'v'
+       and not coalesce('security_invoker=on' = any (c.reloptions), false)
+  loop
+    execute pg_catalog.format('alter view %s set (security_invoker = on)', v);
+  end loop;
+end
+$bd_grants$;
+
+-- ── 4. row level security on every table, one policy for bd_app ────────────────────────────────
+do $bd_grants$
+declare
+  t regclass;
+  has_app boolean := exists (select 1 from pg_catalog.pg_roles where rolname = 'bd_app');
+begin
+  for t in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind in ('r', 'p')
+  loop
+    if not (select c.relrowsecurity from pg_catalog.pg_class c where c.oid = t) then
+      execute pg_catalog.format('alter table %s enable row level security', t);
+    end if;
+    if has_app and not exists (select 1 from pg_catalog.pg_policy
+                                where polrelid = t and polname = 'bd_app_all') then
+      execute pg_catalog.format(
+        'create policy bd_app_all on %s as permissive for all to bd_app using (true) with check (true)', t);
+    end if;
+  end loop;
+end
+$bd_grants$;
+
+-- ── 5. bd_app: the BD CRM's own login ───────────────────────────────────────────────────────────
+do $bd_grants$
+declare
+  t regclass;
+begin
+  if not exists (select 1 from pg_catalog.pg_roles where rolname = 'bd_app') then
+    return;
+  end if;
+  grant usage on schema bd to bd_app;
+  for t in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind in ('r', 'p', 'v')
+  loop
+    if t = 'bd.schema_migrations'::regclass
+       or (select c.relkind from pg_catalog.pg_class c where c.oid = t) = 'v' then
+      -- The ledger is written only by the admin login, and a view is read-only.
+      execute pg_catalog.format('revoke all on %s from bd_app', t);
+      execute pg_catalog.format('grant select on %s to bd_app', t);
+    else
+      execute pg_catalog.format('revoke truncate, references, trigger on %s from bd_app', t);
+      execute pg_catalog.format('grant select, insert, update, delete on %s to bd_app', t);
+    end if;
+  end loop;
+  grant usage, select, update on all sequences in schema bd to bd_app;
+  grant execute on all functions in schema bd to bd_app;
+  -- Only when it is not already so: the setting is cluster-wide, and rewriting it on every run
+  -- would make runs against two databases of one server collide.
+  if not exists (select 1 from pg_catalog.pg_db_role_setting
+                  where setrole = 'bd_app'::regrole and setdatabase = 0
+                    and 'search_path=bd, pg_catalog' = any (setconfig)) then
+    alter role bd_app set search_path = bd, pg_catalog;
+  end if;
+end
+$bd_grants$;
+$bd_sql$;
+  end if;
+end
+$bd_migration$;
+
 -- grants.sql, re-applied on every deploy
 -- THE PRIVILEGE MODEL OF SCHEMA bd (#802, #805). Not a numbered migration: it is re-applied in
 -- full after every run, by backend/bd/migrate.py (inside each migration's transaction and once

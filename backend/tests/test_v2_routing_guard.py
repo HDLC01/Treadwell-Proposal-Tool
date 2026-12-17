@@ -401,7 +401,8 @@ DOORS = [
     # #808: the BD contact page's "Edit details" button: a data-act name and the Next step card's
     # state, under /bd/; it opens neither the spreadsheet nor the intake.
     # #846 adds one: the Call recorder's warning is drawn only when the card is not being edited.
-    ("bd/js/bd-contact.js", '"edit"', 8, NOT_A_DOOR,
+    # #1066 adds one: after Wrong, remove the focus goes back to the Edit details button.
+    ("bd/js/bd-contact.js", '"edit"', 9, NOT_A_DOOR,
      "the BD contact page's Edit details action and step-editor state, not the intake's ?edit"),
     # #1026: a Potential BD Contacts card's Edit button is a data-act name under /bd/; it corrects the
     # card's name, company and phone in place and opens neither the spreadsheet nor the intake.

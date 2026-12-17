@@ -120,7 +120,38 @@ def company(row: Row) -> dict:
 # ── contacts ─────────────────────────────────────────────────────────────────────────────────
 # `primary` in the payloads (#1015, GLOSSARY.md "Primary contact") is the view's is_primary (migration 026,
 # contacts.primary_at): a flag on the person, several per company, cleared when they move company.
-CONTACT_SELECT = "select cs.* from contacts_summary cs"
+#
+# Unconfirmed email / Unconfirmed phone (#1066, spec #1064; GLOSSARY.md): the field holds the value of a Found
+# detail the Nightly search filled in (found_details.status 'filled', migration 027). Worked out here, never
+# stored on the contact: the email compared in lower case, the phone in E.164 (contacts.phone_e164), so any
+# writer of a different value (Details, Use, the Workbook import, the Unmatched call attach) ends it on its
+# own, and an empty field is never unconfirmed. The lateral columns carry names of their own (ue_*, up_*),
+# so a WHERE or ORDER BY written against contacts_summary's columns never reads one of them by mistake.
+_FILLED = ("select fd.id as {p}_id, fd.source_url as {p}_source_url, fd.found as {p}_found from found_details fd"
+           " where fd.contact_id = cs.id and fd.kind = '{kind}' and fd.status = 'filled' and fd.value = {field}"
+           " order by fd.id desc limit 1")
+CONTACT_SELECT = ("select cs.*,"
+                  " ue.ue_id, ue.ue_source_url, ue.ue_found, up.up_id, up.up_source_url, up.up_found"
+                  " from contacts_summary cs"
+                  " left join lateral (" + _FILLED.format(p="ue", kind="email", field="lower(btrim(cs.email))")
+                  + ") ue on true"
+                  " left join lateral (" + _FILLED.format(p="up", kind="phone", field="cs.phone_e164")
+                  + ") up on true")
+
+
+def unconfirmed(row: Row, kind: str) -> dict | None:
+    """{"found_detail_id", "source_url", "found"} when the contact's email (kind "email") or phone ("phone") is
+    unconfirmed (CONTACT_SELECT's ue_* / up_* columns), else None. `found` true: "Found on <page>"; false
+    with a page: a guess from the company website's pattern; false with none: a guess from co-workers' emails."""
+    p = "ue" if kind == "email" else "up"
+    if row.get(p + "_id") is None:
+        return None
+    return {"found_detail_id": row[p + "_id"], "source_url": row.get(p + "_source_url"),
+            "found": bool(row.get(p + "_found"))}
+
+
+def _unconfirmed_pair(row: Row) -> dict:
+    return {"unconfirmed_email": unconfirmed(row, "email"), "unconfirmed_phone": unconfirmed(row, "phone")}
 
 
 def _co_owner(row: Row) -> dict | None:
@@ -188,6 +219,7 @@ def contact(row: Row) -> dict:
         "maintenance_due": bool(row.get("maintenance_due")),
         "start_week": iso_date(row.get("start_week")),
         "primary": bool(row.get("is_primary")),
+        **_unconfirmed_pair(row),
     }
     if row.get("archived_at") is not None:
         out["archived_at"] = ts(row["archived_at"])
@@ -210,6 +242,7 @@ def contact_compact(row: Row) -> dict:
         "last_live_at": ts(row.get("last_live_at")),
         "cadence_status": row["cadence_status"],
         "primary": bool(row.get("is_primary")),
+        **_unconfirmed_pair(row),
     }
 
 
@@ -252,6 +285,7 @@ def account_person(row: Row) -> dict:
         "maintenance_due": bool(row.get("maintenance_due")),
         "maintenance_due_date": iso_date(row.get("maintenance_due_date")),
         "primary": bool(row.get("is_primary")),
+        **_unconfirmed_pair(row),
     }
 
 
@@ -445,6 +479,7 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool, score: Any =
         "maintenance_due": bool(row.get("maintenance_due")),
         "score": score,
         "owner": user_ref(row.get("owner_id"), row.get("owner_name")) if row.get("owner_id") is not None else None,
+        **_unconfirmed_pair(row),
     }
 
 

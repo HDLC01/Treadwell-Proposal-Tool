@@ -890,6 +890,12 @@
     email_drafted: ["Email drafted", "mail"],
     // A found detail someone used (Find email, #999, decision 15).
     email_found: ["Email found on the web", "search"], phone_found: ["Phone found on the web", "search"],
+    // Unconfirmed values (#1066, spec #1064 settled question 18): the Nightly search's fill (no person),
+    // and a person's Confirmed and Wrong, remove. Never "Confirmed" / "Needs confirming" (the contact's).
+    email_search_filled: ["Email found by search, not confirmed", "search"],
+    phone_search_filled: ["Phone found by search, not confirmed", "search"],
+    email_checked: ["Email confirmed", "check-circle"], phone_checked: ["Phone confirmed", "check-circle"],
+    email_wrong: ["Email removed", "x"], phone_wrong: ["Phone removed", "x"],
   };
 
   function interactionItem(i, n) {
@@ -1045,16 +1051,32 @@
     var by = e.by && e.by.name;
     var text = e.detail ? e.detail + (by ? " by " + by : "") + "." : (by ? by + " " + (BD.VERB[e.action] || "changed this contact") + "." : "");
     if (FOUND_EVENT[e.action]) text = (e.detail || "") + (by ? ", used by " + by : "") + ".";
+    if (SETTLED_EVENT[e.action]) text = settledWords(e, by);
     return '<li class="tl-item cd-tl-item is-event" data-row="' + n + '">' +
       '<span class="cd-tl-ico" aria-hidden="true">' + ico(m[1], 20) + "</span>" +
       '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(m[0].charAt(0).toUpperCase() + m[0].slice(1)) + "</span></span>" +
       '<span class="cd-tl-when">' + esc(dayWord(it.at)) + "</span></div>" +
-      (text ? '<p class="cd-tl-note">' + esc(text) + "</p>" : "") + (FOUND_EVENT[e.action] ? foundSourceHtml(e) : "") + "</div></li>";
+      (text ? '<p class="cd-tl-note">' + esc(text) + "</p>" : "") + (PAGE_EVENT[e.action] ? foundSourceHtml(e) : "") + "</div></li>";
   }
 
   /** Where a used found detail came from (#999): a link to its page (new tab, http or https only), and
    *  "A guess" when it was not written there. */
   var FOUND_EVENT = { email_found: true, phone_found: true };
+  // The Unconfirmed value lines (#1066): each names the value and, but for the search's own, who.
+  var SETTLED_EVENT = { email_search_filled: "email", phone_search_filled: "phone", email_checked: "email",
+                        phone_checked: "phone", email_wrong: "email", phone_wrong: "phone" };
+  // Every line about a found detail shows its page (events.CARRIES_A_PAGE).
+  var PAGE_EVENT = { email_found: true, phone_found: true, email_search_filled: true, phone_search_filled: true,
+                     email_checked: true, phone_checked: true, email_wrong: true, phone_wrong: true };
+  /** "dana@x.example.com." / "Avery Quill confirmed the email dana@x.example.com." /
+   *  "Avery Quill removed the phone 913-555-0142: wrong." */
+  function settledWords(e, by) {
+    var field = SETTLED_EVENT[e.action], value = e.detail || "";
+    if (/_search_filled$/.test(e.action)) return value ? value + "." : "";
+    var who = by || "Somebody";
+    if (/_checked$/.test(e.action)) return who + " confirmed the " + field + (value ? " " + value : "") + ".";
+    return who + " removed the " + field + (value ? " " + value : "") + ": wrong.";
+  }
   function foundSourceHtml(e) {
     var src = webHref(e.source_url);
     var link = src ? '<a class="cd-tl-src" href="' + esc(src) + '"' + NEW_TAB + ">From " + esc(hostOf(src)) + "</a>" : "";
@@ -1600,6 +1622,11 @@
     var num = BD.fmtPhone(phone);
     var phoneVal = phone && href
       ? '<a class="cd-tel" href="' + esc(href) + '" aria-label="Call ' + esc(c.name) + ", " + esc(num) + '">' + esc(num) + "</a>" : plain(phone);
+    // An Unconfirmed phone (#1066) still calls: its link sits in the caution style, the warning sign in front.
+    if (phone && c.unconfirmed_phone) phoneVal = BD.unconfirmed.valueHTML(uncOpts("phone"), phone && href ? phoneVal : esc(num || phone));
+    // An Unconfirmed email is text, never a Gmail link, until somebody confirms it (#1064 settled question 8).
+    var emailVal = c.email && c.unconfirmed_email ? BD.unconfirmed.valueHTML(uncOpts("email"), BD.unconfirmed.emailHTML(c.email))
+      : c.email && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || "");
     var imp = IMPORTANCE.filter(function (x) { return x[0] === Number(c.importance); })[0];
     var sw = S.canEdit
       ? '<span class="cd-switch"><button type="button" class="switch" role="switch" id="cd-confirm" data-act="confirm-toggle" aria-checked="' + (c.confirmed ? "true" : "false") +
@@ -1607,7 +1634,7 @@
       : (c.confirmed ? "Yes" : "No");
     // Two lists, so the box of what Find email found sits right under Email, before the rest.
     var reach = pair("Phone", phoneVal) + pair("City", plain(c.city)) +
-      pair("Email", c.email && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || ""), "cd-kv-full");
+      pair("Email", emailVal, "cd-kv-full");
     var rows = '<div class="cd-kv-rule" aria-hidden="true"></div>' +
       pair("Industry", plain(c.industry)) + pair("Lead source", plain(c.lead_source)) +
       pair("Stage", plain(c.stage)) + pair("Importance", plain(imp ? imp[1] : "")) +
@@ -1751,23 +1778,26 @@
     return say ? '<p class="cd-head-why cd-find-say" id="cd-find-say" role="status" aria-live="polite">' + say + "</p>" : "";
   }
 
-  /** An http or https link as it may be put in an href, or "" (then it is shown as text only). */
-  function webHref(u) {
-    var h = String(u == null ? "" : u).trim();
-    if (!/^https?:\/\/[^\s\/?#]+/i.test(h) || /[\s\u0000-\u001f\u007f]/.test(h)) return "";
-    return h;
-  }
+  // An http or https link as it may be put in an href, or "" (then it is shown as text only): BD's shared
+  // check (BD.webHref, moved there for the Unconfirmed values' page link, #1066), and its host.
+  var webHref = BD.webHref, hostOf = BD.hostOf;
   /** A link's words: the address without its scheme, cut to a line. */
   function linkWords(u) {
     var t = String(u || "").replace(/^https?:\/\//i, "").replace(/\/$/, "");
     return t.length > 60 ? t.slice(0, 59) + "…" : t;
   }
-  function hostOf(u) { return String(u || "").replace(/^https?:\/\//i, "").split(/[\/?#]/)[0]; }
 
   function findMark(d) {
     if (d.found) return '<span class="pill pill-ok cd-find-mark">Found on a page</span>';
     return '<span class="pill pill-neutral cd-find-mark">' + (d.kind === "email" ? "A guess, not found" : "A guess") + "</span>";
   }
+  /** The Found detail the Nightly search put into Details, while it is still there (#1066, settled
+   *  question 24): a caution pill, and Confirmed / Wrong, remove instead of Use / Not them. One it filled
+   *  that somebody has since typed over is an ordinary shown one. */
+  function findFilledHtml(d) {
+    return d.unconfirmed ? '<span class="pill pill-warn cd-find-filled">Filled in by the nightly search, not confirmed</span>' : "";
+  }
+  function findShownStatus(d) { return d.status === "shown" || (d.status === "filled" && !d.unconfirmed); }
 
   function findValueHtml(d) {
     if (d.kind === "phone") return '<span class="cd-find-val">' + esc(BD.fmtPhone(d.value)) + "</span>";
@@ -1782,8 +1812,15 @@
   var USE_WORDS = { email: "Use this email", phone: "Use this phone" };
   /** Use this email / Use this phone on a shown email or phone, Not them on any shown one. */
   function findActsHtml(d) {
-    if (d.status !== "shown" || !mayTake()) return "";
     var shown = d.kind === "phone" ? BD.fmtPhone(d.value) : d.value;
+    if (d.unconfirmed) {
+      if (!mayConfirmValue()) return "";
+      return '<div class="cd-find-acts"><button type="button" class="btn btn-sm" data-act="find-confirm" data-detail="' + esc(d.id) +
+        '" aria-label="' + esc("Confirmed: " + shown) + '">Confirmed</button>' +
+        '<button type="button" class="btn btn-sm btn-tertiary" data-act="find-remove" data-detail="' + esc(d.id) +
+        '" aria-label="' + esc("Wrong, remove: " + shown) + '">Wrong, remove</button></div>';
+    }
+    if (!findShownStatus(d) || !mayTake()) return "";
     var use = USE_WORDS[d.kind]
       ? '<button type="button" class="btn btn-sm" data-act="find-use" data-detail="' + esc(d.id) + '" aria-label="' +
         esc(USE_WORDS[d.kind] + ": " + shown) + '">' + esc(USE_WORDS[d.kind]) + "</button>" : "";
@@ -1795,7 +1832,7 @@
   function findItemHtml(d) {
     var src = webHref(d.source_url);
     return '<li class="cd-find-item" data-detail="' + esc(d.id) + '">' +
-      '<div class="cd-find-top">' + findValueHtml(d) + findMark(d) +
+      '<div class="cd-find-top">' + findValueHtml(d) + findMark(d) + findFilledHtml(d) +
       (d.status === "used" ? '<span class="pill pill-ok cd-find-used">Used</span>' : "") + "</div>" +
       (src ? '<a class="cd-find-src" href="' + esc(src) + '"' + NEW_TAB + ">From " + esc(hostOf(src)) + "</a>" : "") +
       (d.reason ? '<p class="cd-find-why">' + esc(d.reason) + "</p>" : "") + findActsHtml(d) + "</li>";
@@ -2030,6 +2067,58 @@
       BD.toast("Hidden. It won't be suggested again.", { kind: "ok" });
       pollFind();         // a look this answer made stale was dropped; keep looking while the search is open
     }, function (e) { S.findPress++; setBusy(btn, false); fail(e); });
+  }
+
+  // ── Unconfirmed email and phone (#1066, spec #1064) ────────────────────────────────────────
+  /** Confirmed and Wrong, remove: anyone who can edit the contact (never a BD manager), not archived. */
+  function mayConfirmValue() { return !!S.canEdit && !archived(); }
+
+  /** BD.unconfirmed's options for the contact's email or phone. */
+  function uncOpts(kind) {
+    var c = S.c || {};
+    return { kind: kind, mark: c["unconfirmed_" + kind], name: c.name, canAct: mayConfirmValue(), contactId: c.id,
+             value: kind === "phone" ? BD.fmtPhone(c.phone || c.phone_e164) : c.email,
+             done: function (r, act) { settledValue(kind, act); },
+             stale: function (e) { BD.unconfirmed.close(false); fail(e); reload(); } };
+  }
+
+  /** The warning sign in Details: its confirm box. */
+  function openUnconfirmed(sign) {
+    var kind = sign.getAttribute("data-unc");
+    if (!S.c || !S.c["unconfirmed_" + kind]) return;
+    BD.unconfirmed.open(sign, uncOpts(kind));
+  }
+
+  /** After Confirmed or Wrong, remove: the contact, its Found details and History read again (the line
+   *  names who), Details kept open on a phone, the focus on the field. */
+  function settledValue(kind, act) {
+    var fold = $("cd-details-fold"), open = !!(fold && fold.open);
+    var word = kind === "email" ? "Email" : "Phone";
+    return reload().then(function () {
+      var again = $("cd-details-fold");
+      if (again && open) again.open = true;
+      if (act === "confirm") focusOn(kind === "email" ? '#cd-details [data-act="mail-detail"]' : "#cd-details .cd-tel", "#cd-det-h");
+      else focusOn('#cd-details [data-act="edit"]', "#cd-det-h");
+      BD.toast(act === "confirm" ? word + " confirmed." : word + " removed.", { kind: "ok" });
+    });
+  }
+
+  /** Confirmed / Wrong, remove on the Find email box's filled detail (settled question 24). */
+  function settleFound(btn, act) {
+    var d = foundDetail(btn.getAttribute("data-detail"));
+    if (!d) return;
+    setBusy(btn, true);
+    S.findPress++;
+    Api.post(act === "confirm" ? Api.path("contacts", S.id, "found-details", d.id, "confirm-value")
+      : Api.path("contacts", S.id, "found-details", d.id, "remove-value"), {}).then(function () {
+      S.findPress++;
+      return settledValue(d.kind, act);
+    }, function (e) {
+      S.findPress++;
+      setBusy(btn, false);
+      fail(e);
+      if (e && e.status === 409) reload();
+    });
   }
 
   // ── the whole page ─────────────────────────────────────────────────────────────────────────
@@ -2591,6 +2680,9 @@
     var t = e.target;
     if (!t.closest) return;
     if (t.closest(".menu")) return;
+    // An Unconfirmed value's warning sign (#1066): its confirm box.
+    var sign = t.closest("button.unc-sign");
+    if (sign && root.contains(sign)) { openUnconfirmed(sign); return; }
     var btn = t.closest("[data-act]");
     if (!btn || !root.contains(btn)) return;
     var act = btn.getAttribute("data-act");
@@ -2656,6 +2748,8 @@
       case "find-see": seeFound(); break;
       case "find-use": useFound(btn, false); break;
       case "find-not-them": notThem(btn); break;
+      case "find-confirm": settleFound(btn, "confirm"); break;
+      case "find-remove": settleFound(btn, "remove"); break;
       case "retry": location.reload(); break;
       default: break;
     }
@@ -2668,6 +2762,9 @@
 
   function wire() {
     root.addEventListener("click", onClick);
+    // Words that belong to one value (an Unconfirmed email's "Found on <page>", #1066) show on hover,
+    // keyboard focus and tap.
+    BD.tips.wire();
     document.addEventListener("bd:recording", syncRecordButton);
     // A transcript started, failed or found its audio gone (#885): the call's line in History follows.
     document.addEventListener("bd:transcript", onTranscriptState);
