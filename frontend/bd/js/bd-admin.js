@@ -89,9 +89,9 @@
     "col-role": "What this person can do in the BD CRM. Salespeople get a weekly list; an assistant handles " +
       "unknown calls, imports and duplicates; a manager can view any salesperson's week.",
     "role": "Changes save right away. Taking someone off Salesperson stops their weekly list.",
-    "col-pace": "The day this person's goal and Today's pace start from. Their goal for the year becomes their share of the " +
-      "year from that day; every touch this year still counts. Empty means January 1. A date from an earlier " +
-      "year counts as January 1 again, so every New Year starts the full year.",
+    "col-pace": "The day this person's pace starts from. It counts the companies they mark Done from that day, against " +
+      "ten a week to December 31. Empty means January 1. A date from an earlier year counts as January 1 again, so " +
+      "every New Year starts the full year.",
     "pace-start": "Changes save right away. Clear it to count from January 1.",
     "col-signin": "Turn off to block someone from the BD CRM without deleting anything they added.",
     "signin": "Off means they cannot open the BD CRM. Their contacts and notes stay.",
@@ -127,7 +127,7 @@
     "meet-goal": "Shown on This Week as 'Meetings this week: 2 of 5' when the goal is 5. Meetings, hosted events " +
       "and calls that set a meeting count. Set 0 to hide it.",
     "goals-save": "Saves the goals above. A new BD cadence applies to every BD contact without its own schedule right away.",
-    "live-talk": "Only live talks count toward follow-up goals and the yearly pace.",
+    "live-talk": "Only live talks count toward follow-up goals.",
     "fixed": "This rule is built in and is the same for everyone.",
     "counts": "A phone call where you talked or set a meeting, a meeting, or a hosted event.",
     "not-counts": "These are still logged on the contact, but they do not count toward goals.",

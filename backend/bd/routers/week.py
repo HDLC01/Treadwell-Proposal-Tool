@@ -222,25 +222,29 @@ def week_rows(conn, owner_id, tasks, batches) -> list:
 
 
 def owner_pace(conn, owner_id) -> dict:
-    """The Pace object over every contact the owner owns (bd and maintenance, not archived),
-    as of bd_today(), with the owner's own start date (users.pace_start, #941: the stored date when it
-    is in today's year, else January 1), which moves only the goal and the due figure.
-    contacts_summary's effective_frequency is BDCore.freqOf; the touches are every one this year,
-    January 1 through today (Hanz, 2026-12-14: the start never drops a touch), by the same rule as the
-    view's touches_this_year (counts_as_touch, a Central date)."""
-    row = conn.execute(
-        "select coalesce(sum(cs.effective_frequency), 0)::bigint as target, bd_today() as today,"
-        " (select u.pace_start from users u where u.id = %s) as pace_start"
-        " from contacts_summary cs where cs.owner_id = %s and cs.archived_at is null",
-        (owner_id, owner_id)).fetchone()
+    """The Pace object of `owner_id` as of bd_today() (#1013, spec #1009 P1 to P3, P8): the companies they
+    marked Done on their lists (task_batches.owner_id: Friday and Give me another rows, whoever owns the
+    person now, archived or not) from their own start date (users.pace_start, #941: the stored date when it
+    is in today's year, else January 1) to today, one per company per week, against ten companies a week.
+    Touches never count. The SQL finds the rows (week, company) with a task done in that range and hands
+    pace.pace every task of them, which applies the row rule (company_facts.row_status) and takes each
+    row's done date as its latest done task's."""
+    row = conn.execute("select bd_today() as today, (select u.pace_start from users u where u.id = %s) as pace_start",
+                       (owner_id,)).fetchone()
     begin = pacemod.effective_start(row["pace_start"], row["today"])
-    first, after = bizdate.range_utc(_dt.date(row["today"].year, 1, 1), row["today"])
-    completed = conn.execute(
-        "select count(*)::bigint as n from interactions i join contacts c on c.id = i.contact_id"
-        " where c.owner_id = %s and c.archived_at is null and i.counts_as_touch"
-        " and i.occurred_at >= %s and i.occurred_at < %s",
-        (owner_id, first, after)).fetchone()["n"]
-    return pacemod.pace_from_totals(row["target"], completed, row["today"], begin)
+    tasks: list = []
+    if begin <= row["today"]:
+        first, after = bizdate.range_utc(begin, row["today"])
+        tasks = conn.execute(
+            "with hit as (select distinct b.week_start, c.company_id from tasks t"
+            "   join task_batches b on b.id = t.batch_id join contacts c on c.id = t.contact_id"
+            "   where b.owner_id = %(owner)s and t.status = 'done' and t.done_at >= %(first)s and t.done_at < %(after)s)"
+            " select t.kind, t.batch_id, t.status, t.done_at, b.week_start, c.company_id from tasks t"
+            " join task_batches b on b.id = t.batch_id join contacts c on c.id = t.contact_id"
+            " join hit h on h.week_start = b.week_start and h.company_id = c.company_id"
+            " where b.owner_id = %(owner)s order by t.id",
+            {"owner": owner_id, "first": first, "after": after}).fetchall()
+    return pacemod.pace(tasks, row["today"], begin)
 
 
 def week_view(conn, owner: dict, week_start: _dt.date) -> dict:

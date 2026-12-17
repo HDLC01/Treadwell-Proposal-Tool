@@ -14,8 +14,9 @@ are worked by hand from the seed, never read back from the page's own rules:
                                                                      Monday is 104, no answer, Nov 3
   So: "1 of 3 done" (the maintenance row is one of the 10, #859), "Due now: 1 maintenance
   account" (one company, #828), "2 calls to go this week.", meetings "0 of 5" (settings' weekly goal).
-  Pace: 4 of 29 touches this year, 24.5 due by today -> 14%, 20 behind (half up), 8 weeks left ->
-  "About 3 extra calls a week" (20 / 8 rounded up).
+  Pace (#1013): the companies Avery marked Done this year, Priya's Cedar Creek (Nov 3) = 1 of 520 (no
+  start date: January 1); Today's pace is 438.8, so red and Behind: "438 companies short of Today's
+  pace. About 55 extra companies a week catches up." (438 / 8 rounded up). Touches never move it.
   Give Me 10 More adds Lena Ortiz and Marisa Cole (Avery's, not on the week) as "2 more (to get
   ahead)", never Nora Lindqvist, though she is due (it never adds a maintenance follow-up, #859);
   asked again: 409. A test that needs Nora pinned outside the 10 builds that state directly
@@ -71,6 +72,7 @@ MAINT_PILL = "Maintenance · due"
 DUE_ONE = "Due now: 1 maintenance account"           # "Due now: N" counts companies (#828)
 NEXT_CALL = '#wk-next .wk-next-acts [data-act="call"]'
 NEXT_MORE = '#wk-next .wk-next-acts [data-act="more"]'
+CAPTION_SEED = "1 of 520 companies done this year · 8 weeks left"   # #1013: the seed's pace caption
 
 
 @pytest.fixture(scope="module")
@@ -245,9 +247,9 @@ def test_the_week_reads_like_the_fixture_seed(page_as, expect):
     assert pg.locator("#wk-eyebrow .hide-phone").text_content() == "This Week · Mon, Nov 2 - Sun, Nov 8"
     assert pg.inner_text("#week-sub") == "2 calls to go this week."
     s = summary(pg)
-    for words in ("1 of 3 done", DUE_ONE, "Meetings this week: 0 of 5", "14%",
-                  "of the way to 29", "20 behind. About 3 extra calls a week catches up.",
-                  "4 of 29 this year · 8 weeks left"):
+    for words in ("1 of 3 done", DUE_ONE, "Meetings this week: 0 of 5", "0%", "Behind",
+                  "of the way to 520", "438 companies short of Today's pace. About 55 extra companies a week catches up.",
+                  CAPTION_SEED):
         assert words in s, (words, s)
     assert pg.locator("[data-dot-task]").count() == 3, "the maintenance row is one of the 10 (#859)"
     # Next up: the maintenance follow-up, with Not this week and Done like any row (#1011).
@@ -359,9 +361,9 @@ def test_a_call_logged_from_this_week_shows_in_the_contacts_history_and_leaves_t
     assert len(calls) == before + 1
     assert (calls[0]["kind"], calls[0]["outcome"]) == ("call", "answered")
     assert calls[0]["occurred_at"].startswith("2026-11-04")
-    # The week follows: the pace counts one more (a live talk), and Dana's row stays in the open part
-    # of the list with its Done (#1011: only Done closes a row): still 1 of the 3 done.
-    expect(pg.locator("#pace-caption")).to_have_text("5 of 29 this year · 8 weeks left")
+    # The pace counts companies marked Done (#1013), so a live talk leaves it where it was, and Dana's row
+    # stays in the open part of the list with its Done (#1011: only Done closes a row): still 1 of 3 done.
+    expect(pg.locator("#pace-caption")).to_have_text(CAPTION_SEED)
     expect(pg.locator('#wk-rest [data-task="%d"][data-status="open"]' % DANA)).to_have_count(1)
     expect(pg.locator('#wk-done [data-task="%d"]' % DANA)).to_have_count(0)
     expect(node(pg, DANA).locator('.wk-co-head [data-act="done"]')).to_be_visible()
@@ -384,7 +386,7 @@ def test_changing_a_calls_outcome_after_a_touch_saves(page_as, expect):
     call(node(pg, DANA))
     sheet(pg).locator('[data-outcome="answered"]').click()
     expect(sheet(pg).locator("[data-saved]")).to_contain_text("Talked")
-    expect(pg.locator("#pace-caption")).to_have_text("5 of 29 this year · 8 weeks left")
+    expect(pg.locator("#pace-caption")).to_have_text(CAPTION_SEED)        # a touch never moves the pace
     sheet(pg).locator('[data-act="change-outcome"]').click()
     sheet(pg).locator('[data-outcome="no_answer"]').click()
     expect(sheet(pg).locator("[data-saved]")).to_contain_text("Saved as No answer.")
@@ -394,7 +396,7 @@ def test_changing_a_calls_outcome_after_a_touch_saves(page_as, expect):
     back = api(pg, "/api/bd/contacts/%d" % DANA_C)["contact"]
     assert (back["next_step"], back["next_step_date"], back["promised_date"]) == \
         ("Send the epoxy sample board", "2026-11-06", "2026-11-05")
-    expect(pg.locator("#pace-caption")).to_have_text("4 of 29 this year · 8 weeks left")
+    expect(pg.locator("#pace-caption")).to_have_text(CAPTION_SEED)
     expect(pg.locator('#wk-rest [data-task="%d"][data-status="open"]' % DANA)).to_have_count(1)
     # Swapping the suggested step is the part not built yet: said, and the outcome stays saved.
     expect(sheet(pg).locator(".call-bar-err")).to_have_text(NOT_BUILT)
@@ -428,7 +430,7 @@ def test_a_voicemail_offers_a_follow_up_whose_draft_is_not_built_yet(page_as, ex
     expect(sms).to_be_visible()
     sms.click()
     expect(sheet(pg).locator("[data-fu] .field-error")).to_have_text(NOT_BUILT)
-    expect(pg.locator("#pace-caption")).to_have_text("4 of 29 this year · 8 weeks left")
+    expect(pg.locator("#pace-caption")).to_have_text(CAPTION_SEED)
     calls = history(pg, DANA_C)
     assert (calls[0]["kind"], calls[0]["outcome"]) == ("voicemail", "voicemail"), "a voicemail is its own kind"
 
@@ -954,6 +956,62 @@ def test_give_me_ten_more_adds_the_rest_and_never_moves_the_10(page_as, expect):
     assert "1 of 3 done" in s and DUE_ONE in s, s
     pg.locator("#ten-more-btn").click()
     expect(pg.locator(".wk-ten-msg")).to_have_text("Everyone on your list is already covered this week.")
+
+
+# ── the pace bar (#1013): companies marked Done, coloured and worded by its state ──────────────────
+PACE_FILL = {"ahead": "rgb(15, 123, 52)", "close": "rgb(245, 158, 11)", "behind": "rgb(186, 26, 26)"}
+PACE_WORD = {"ahead": "Ahead", "close": "Close", "behind": "Behind"}
+
+
+def pace_is(pg, expect, state, caption):
+    """The bar wears `state` (its class, its fill colour, its pill's word) and the caption reads `caption`."""
+    expect(pg.locator("#pace-caption")).to_have_text(caption)
+    expect(pg.locator("#pace-state")).to_have_text(PACE_WORD[state])
+    expect(pg.locator(".wk-bar")).to_have_class(re.compile(r"\bis-%s\b" % state))
+    fill = pg.locator(".wk-bar .progress-fill").evaluate("el => getComputedStyle(el).backgroundColor")
+    assert fill == PACE_FILL[state], (state, fill)
+
+
+def test_the_pace_bar_counts_companies_done_and_turns_red_amber_green(env, page_as, expect):
+    """Avery counts from Mon Nov 2 (read Wed Nov 4): the goal is 520 x 60 / 365 = 85.5, so 85, and Today's
+    pace is 4.3. Priya's row (Done Nov 3) is 1: red, Behind. Done on Hal and Dana is 3, still Behind (30%
+    under). Give me another adds Lena and Marisa: Done on one is 4, less than 10% under: amber, Close. The
+    other is 5: green, Ahead. Undo takes one back out: Close again. A call logged between never moves it."""
+    _base, url, _b = env
+    run_sql(url, "update users set pace_start = '2026-11-02' where id = 1")
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    pace_is(pg, expect, "behind", "1 of 85 companies done since Nov 2 · 8 weeks left")
+    expect(pg.locator(".progress-mark-label")).to_have_text("Today's pace: 4")
+    for t in (HAL, DANA):
+        mark_done(pg, t)
+    log_by_api(pg, DANA_C, "meeting")
+    reload_week(pg)
+    pace_is(pg, expect, "behind", "3 of 85 companies done since Nov 2 · 8 weeks left")
+    pg.locator("#ten-more-btn").click()
+    expect(toasts(pg)).to_contain_text("2 more companies added below.")
+    extra = [t["id"] for t in week_json(pg)["tasks"] if t["id"] not in (HAL, DANA, PRIYA)]
+    assert len(extra) == 2, extra
+    mark_done(pg, extra[0])
+    reload_week(pg)
+    pace_is(pg, expect, "close", "4 of 85 companies done since Nov 2 · 8 weeks left")
+    expect(pg.locator("#pace-words")).to_have_text("1 company short of Today's pace.")
+    mark_done(pg, extra[1])
+    reload_week(pg)
+    pace_is(pg, expect, "ahead", "5 of 85 companies done since Nov 2 · 8 weeks left")
+    expect(pg.locator("#week-count")).to_have_text("All 3 done")      # Give me another never moves N of 10
+    assert post_status(pg, "/api/bd/tasks/%d/reopen" % extra[1]) == {"ok": True}
+    reload_week(pg)
+    pace_is(pg, expect, "close", "4 of 85 companies done since Nov 2 · 8 weeks left")
+
+
+def test_the_pace_word_shows_on_a_phone(env, page_as, expect):
+    _, pg = page_as("/bd/", AVERY, viewport=PHONE)
+    wait_week(pg)
+    expect(pg.locator("#pace-state")).to_be_visible()
+    expect(pg.locator("#pace-state")).to_have_text("Behind")
+    box = pg.locator("#pace-state").bounding_box()
+    assert box and box["x"] + box["width"] <= PHONE["width"], box
 
 
 def test_the_tray_follow_up_meets_not_built_yet(page_as, expect):

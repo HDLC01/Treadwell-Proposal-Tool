@@ -456,28 +456,63 @@ def test_a_company_is_one_row_and_the_10_counts_companies(tmp_path):
     assert 'data-task="301"' not in rest and re.findall(r'data-task="(\d+)"', rest)[:2] == ["302", "304"]
 
 
-def test_the_pace_card_counts_from_the_persons_start_date(tmp_path):
-    """#941: 1,492 a year from Dec 7: the card says "3% of the way to 102", "Today's pace: 16" and
-    "3 of 102 this year . 3 weeks left": the count is every touch this year (Hanz, 2026-12-14), so the
-    caption says "this year" whatever the start, never "since Dec 7"."""
-    def card(pace, today="2026-12-10"):
-        week = empty_week()
-        week["body"]["week"]["pace"] = pace
-        bd_me = me("Avery Quill", "salesperson")
-        bd_me["body"]["today"] = today
-        out = run(tmp_path, bd_me, responses={"GET /api/bd/week": week, "GET /api/bd/settings": settings()}, name=today)
-        return html_unescape(words(out["els"]["summary"]["html"]))
-    base = {"year": 2026, "as_of": "2026-12-10", "annual_target": 1492, "required_to_date": 16.4, "completed": 3,
-            "target_total": 102, "pct": 3, "delta": -13, "label": "2026 BD Pace: 3%"}
-    text = card(dict(base, start="2026-12-07"))
-    assert "3% of the way to 102" in text, text
-    assert "Today's pace: 16" in text, text
-    assert "3 of 102 this year · 3 weeks left" in text, text
-    assert "since" not in text
-    whole = dict(base, start="2026-01-01", target_total=1492, required_to_date=1406.2, completed=5, pct=0, delta=-1401)
-    text = card(whole)
-    assert "of the way to 1,492" in text and "5 of 1492 this year · 3 weeks left" in text, text
-    assert "since" not in text
+def pace_card(tmp_path, pace, today="2026-12-15"):
+    """The summary card's HTML for a WeekView whose pace is `pace`, read on `today`."""
+    week = empty_week()
+    week["body"]["week"]["pace"] = pace
+    bd_me = me("Avery Quill", "salesperson")
+    bd_me["body"]["today"] = today
+    out = run(tmp_path, bd_me, responses={"GET /api/bd/week": week, "GET /api/bd/settings": settings()},
+              name="%s-%s" % (today, re.sub(r"\W", "", str(pace.get("state")))))
+    return out["els"]["summary"]["html"]
+
+
+RJ_PACE = {"year": 2026, "as_of": "2026-12-15", "start": "2026-12-07", "annual_target": 520, "required_to_date": 12.8,
+           "completed": 11, "target_total": 35, "pct": 31, "delta": -2, "state": "behind",
+           "label": "2026 BD Pace: 31% — 2 companies behind pace"}
+
+
+def test_the_pace_card_counts_companies_done_from_the_start_against_the_new_goal(tmp_path):
+    """#1013: RJ on Dec 15, counted from Dec 7: "31% of the way to 35", "Today's pace: 13", and the caption
+    "11 of 35 companies done since Dec 7 . 2 weeks left"."""
+    html = pace_card(tmp_path, RJ_PACE)
+    text = html_unescape(words(html))
+    assert "31% of the way to 35" in text, text
+    assert "Today's pace: 13" in text, text
+    assert "11 of 35 companies done since Dec 7 · 2 weeks left" in text, text
+    assert "this year" not in text and "interaction" not in text and "extra call" not in text
+    whole = dict(RJ_PACE, start="2026-01-01", target_total=520, required_to_date=438.8, completed=1, pct=0,
+                 as_of="2026-11-04")
+    text = html_unescape(words(pace_card(tmp_path, whole, today="2026-11-04")))
+    assert "of the way to 520" in text and "1 of 520 companies done this year · 8 weeks left" in text, text
+
+
+@pytest.mark.parametrize("done, state, word, pill", [
+    (13, "ahead", "Ahead", "pill-ok"),
+    (12, "close", "Close", "pill-warn"),
+    (11, "behind", "Behind", "pill-danger"),
+])
+def test_the_bar_is_coloured_and_worded_by_its_state(tmp_path, done, state, word, pill):
+    """P3: green and Ahead at or above Today's pace, amber and Close less than 10% under it, red and Behind
+    further under. The word shows at every width (a pill), the bar carries the state's class, and its
+    label says it too."""
+    html = pace_card(tmp_path, dict(RJ_PACE, completed=done, state=state))
+    bar = re.search(r'<div class="progress wk-bar ([^"]*)" role="img" aria-label="([^"]*)"', html)
+    assert bar, html
+    assert bar.group(1) == "is-" + state
+    assert html_unescape(bar.group(2)).endswith(word + "."), bar.group(2)
+    tag = re.search(r'<span class="pill ([^"]*)" id="pace-state">([^<]*)</span>', html)
+    assert tag and tag.group(2) == word and pill in tag.group(1).split(), html
+    assert 'class="wk-delta is-%s"' % state in html
+    assert "show-phone" not in html[html.index('id="pace-state"') - 200:html.index('id="pace-state"')], \
+        "the word is not a phone-only pill any more"
+    for other in {"ahead", "close", "behind"} - {state}:
+        assert "is-" + other not in html
+
+
+def test_the_pace_words_go_in_as_text(tmp_path):
+    html = pace_card(tmp_path, dict(RJ_PACE, state="<img src=x>", start="<b>"))
+    assert "<img" not in html and "<b>" not in html
 
 
 def test_two_maintenance_rows_of_the_10_are_drawn_once_each_under_due_now(tmp_path):
