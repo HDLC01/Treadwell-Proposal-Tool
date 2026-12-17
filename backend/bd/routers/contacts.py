@@ -526,7 +526,8 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
 
 def _release_pinned_tasks(conn, contact_id, new_owner_id) -> None:
     """A contact changed hands: the previous owner's open maintenance tasks for it (this week's list
-    and later ones) are snoozed to the following Monday, as the weekly rollover does, so the pin sits
+    and later ones) are snoozed to the following Monday, as the weekly build does for a row whose person
+    changed hands (#1012: it does not carry), so the pin sits
     on exactly one list. They are not the old owner's to do any more (decided 17 of #1009: a change of
     owner still takes the row off, though since #1011 the old owner could also press Done). The new owner gets the pin at the next Friday build, or from Give Me 10 More at once (their
     ranking sees a due maintenance contact that is on none of their lists)."""
@@ -583,16 +584,25 @@ def archive_contact(id: str, body: Any = Body(None),
             conn.execute("update tasks set status = 'snoozed', closed_by_archive = true"
                          " where contact_id = %s and status = 'open'", (cid,))
         else:
+            today = bizdate.today_central()
+            # The builds' lock of the lists this person's rows are on, before any task changes: a row
+            # reopened on this week after next week's Friday batch goes to that batch (#1012).
+            weekly.lock_lists(conn, [cid], today, task_ids=[r["id"] for r in conn.execute(
+                "select id from tasks where contact_id = %s and closed_by_archive and status = 'snoozed'",
+                (cid,)).fetchall()])
             row = conn.execute("update contacts set archived_at = null where id = %s returning archived_at",
                                (cid,)).fetchone()
             # Undo the archive's own closures on THIS week's lists and on later ones (next week's
-            # Friday batch exists from Friday 16:00); an earlier week stays closed.
-            conn.execute(
+            # Friday batch exists from Friday 16:00); an earlier week stays closed. Once next week's
+            # Friday batch is built, a row reopened on this week goes to its top, carried (decided 9).
+            reopened = conn.execute(
                 "update tasks t set status = 'open', snoozed_until = null from task_batches b"
                 " where b.id = t.batch_id and t.contact_id = %s and t.closed_by_archive"
-                " and t.status = 'snoozed' and b.week_start >= %s", (cid, bizdate.week_start()))
+                " and t.status = 'snoozed' and b.week_start >= %s returning t.id",
+                (cid, bizdate.week_start(today))).fetchall()
             conn.execute("update tasks set closed_by_archive = false where contact_id = %s and closed_by_archive",
                          (cid,))
+            weekly.carry_reopened(conn, [r["id"] for r in reopened], today)
         log_event(conn, "archived" if on else "restored", actor=user, contact_id=cid, detail=reason)
     return {"ok": True, "contact": {"id": cid, "archived_at": serialize.ts(row["archived_at"])}}
 

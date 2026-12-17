@@ -513,6 +513,31 @@ BD_SPLIT_CASES = [(10, 5, 5), (9, 5, 5), (8, 5, 5), (5, 5, 5), (1, 5, 5), (0, 5,
 BD_SPLIT_WANT = [[5, 5], [5, 4], [4, 4], [3, 2], [1, 0], [0, 0], [5, 2], [3, 4], [7, 0], [0, 7], [2, 1], [0, 0], [0, 0]]
 
 
+# Carry-over (#1012, spec #1009 decided 2 and 3): the Friday batch puts last week's open rows on top and
+# picks only the room left. pickWeekly's last two arguments are the carried rows and how many of them are
+# maintenance rows: the week picks max(0, 10 - carried), its maintenance at most 3 - carried maintenance,
+# and new : follow-up share what is left. (case id, (due maintenance, new, follow-ups to pick from),
+# carried, carried maintenance, (settings new, follow-ups) or None, (maintenance, new, follow-ups) picked)
+CARRY_CASES = [
+    ("none", (2, 8, 8), 0, 0, None, (2, 4, 4)),
+    ("two_bd", (2, 8, 8), 2, 0, None, (2, 3, 3)),
+    ("one_maintenance", (3, 8, 8), 1, 1, None, (2, 4, 3)),
+    ("three_maintenance", (5, 8, 8), 3, 3, None, (0, 4, 3)),
+    ("four_maintenance", (5, 8, 8), 4, 4, None, (0, 3, 3)),
+    ("nine", (3, 8, 8), 9, 0, None, (1, 0, 0)),
+    ("ten", (2, 8, 8), 10, 1, None, (0, 0, 0)),
+    ("twelve", (2, 8, 8), 12, 0, None, (0, 0, 0)),
+    ("custom_split", (2, 8, 8), 3, 1, (3, 2), (2, 0, 0)),
+    ("short_side", (0, 1, 10), 4, 0, None, (0, 1, 5)),
+]
+
+
+def carry_args(mix, carried, carried_m, split):
+    """pickWeekly's arguments for a CARRY_CASES row."""
+    n_new, n_follow = split or (None, None)
+    return [pick_mix(*mix), None, [], TODAY, n_new, n_follow, None, None, None, carried, carried_m]
+
+
 def pick_mix(n_maintenance, n_new, n_follow):
     """Due maintenance contacts 100.., BD 'new' 1.., BD follow-ups 300.. (ids ascending)."""
     return ([mdue(100 + i, "2026-10-%02d" % (1 + i % 20)) for i in range(n_maintenance)] +
@@ -632,6 +657,8 @@ def build_cases():
     for n in (0, 1, 2, 3, 5, 6, 12):
         cases.append({"id": "pickm:%d" % n, "fn": "pickWeekly", "args": [pick_mix(n, 8, 8), None, [], TODAY]})
     cases.append({"id": "pickm:too_few", "fn": "pickWeekly", "args": [pick_mix(1, 2, 3), None, [], TODAY]})
+    for cid, mix, carried, carried_m, split, _ in CARRY_CASES:
+        cases.append({"id": "carry:" + cid, "fn": "pickWeekly", "args": carry_args(mix, carried, carried_m, split)})
     for room, n_new, n_follow in BD_SPLIT_CASES:
         cases.append({"id": "split:%d:%d:%d" % (room, n_new, n_follow), "fn": "bdSplit", "args": [room, n_new, n_follow]})
     cases.append({"id": "pickm:short_bd_side", "fn": "pickWeekly", "args": [pick_mix(4, 2, 10), None, [], TODAY]})
@@ -902,6 +929,21 @@ def test_pick_weekly_is_at_most_ten_up_to_three_maintenance_then_bd(harness, n_m
     assert ids_of(tasks)[:m] == ids_of(result(harness, "pickm:12"))[:m]
     scores = [t["score"] for t in tasks[m:]]
     assert scores == sorted(scores, reverse=True), "the BD picks are best-first"
+
+
+@pytest.mark.parametrize("cid, mix, carried, carried_m, split, want", CARRY_CASES, ids=[c[0] for c in CARRY_CASES])
+def test_pick_weekly_fills_only_the_room_the_carried_rows_leave(harness, cid, mix, carried, carried_m, split, want):
+    """#1012: carried rows take places in the ten and are never dropped, so the week picks
+    max(0, 10 - carried); a carried maintenance row uses one of the three maintenance places, and the
+    new : follow-up split shares what is left."""
+    tasks = result(harness, "carry:" + cid)
+    kinds = [t["kind"] for t in tasks]
+    assert (kinds.count("maintenance"), kinds.count("new"), kinds.count("followup")) == want
+    cap = sum(split) if split else 10
+    assert len(tasks) <= max(0, cap - carried)
+    assert kinds.count("maintenance") <= max(0, 3 - carried_m)
+    m = want[0]
+    assert kinds[:m] == ["maintenance"] * m
 
 
 def test_pick_weekly_with_too_few_is_simply_shorter(harness):

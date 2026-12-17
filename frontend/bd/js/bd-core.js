@@ -35,7 +35,9 @@
  *              then BD for the room left, split
  *              between new (never had a live talk) and follow-ups as the settings' 5 : 5 says (bdSplit:
  *              new takes the odd slot), short side filled from the other. An unconfirmed contact
- *              keeps its kind; it only gets +8 and a "Not confirmed" chip.
+ *              keeps its kind; it only gets +8 and a "Not confirmed" chip. Rows carried over from last
+ *              week (#1012) come first and take their places: pickWeekly's `carried` and
+ *              `carriedMaintenance` leave max(0, 10 - carried) to pick, carried maintenance first.
  *   ties       equal scores go in a random order that is the same all week (Hanz, 2026-12-02):
  *              tieKey(week_start, owner, contact), keyed on "co:<company id>", else
  *              "p:<contact id>", then the contact id. A new week reshuffles; a higher score always
@@ -657,15 +659,24 @@
    *  week) and anyone tried in the last 3 days are left out. `interactions` may be null to trust
    *  the contacts' derived fields. The picks keep the ranking's order (rankContacts: best first,
    *  equal scores by the tie key of weekStart and ownerId): the first takeNew "new" and the first
-   *  takeFollow "followup" of it.
+   *  takeFollow "followup" of it. `carried` rows (#1012: last week's open rows, on top of the batch)
+   *  take places in the week, so it picks only max(0, cap - carried), and `carriedMaintenance` of them
+   *  use maintenance places (at most MAX_MAINTENANCE - carriedMaintenance more); both default to 0.
+   *  weekly.pick_weekly is the same.
    *  Returns [{contact_id, contact, kind, score, reason, reasons}]. */
-  function pickWeekly(contacts, interactions, openTaskContactIds, todayISO, nNew, nFollow, bdCadence, weekStart, ownerId) {
+  function pickWeekly(contacts, interactions, openTaskContactIds, todayISO, nNew, nFollow, bdCadence, weekStart, ownerId,
+                      carried, carriedMaintenance) {
     var wantNew = nNew == null ? 5 : nNew;
     var wantFollow = nFollow == null ? 5 : nFollow;
-    var cap = Math.max(wantNew + wantFollow, 0);
+    // Counts only: anything else (a caller from before #1012 passing an old trailing list of starred
+    // company ids, #1010) counts as 0.
+    var nCarried = typeof carried === "number" ? carried : 0;
+    var nCarriedM = typeof carriedMaintenance === "number" ? carriedMaintenance : 0;
+    var room = Math.max(Math.max(wantNew + wantFollow, 0) - nCarried, 0);
+    var mRoom = Math.max(Math.min(MAX_MAINTENANCE - nCarriedM, room), 0);
     var rest = rankContacts(contacts, interactions, openTaskContactIds, todayISO, bdCadence, weekStart, ownerId);
-    var pinned = rest.filter(function (r) { return r.kind === "maintenance"; }).slice(0, Math.min(MAX_MAINTENANCE, cap));
-    var split = bdSplit(cap - pinned.length, wantNew, wantFollow);
+    var pinned = rest.filter(function (r) { return r.kind === "maintenance"; }).slice(0, mRoom);
+    var split = bdSplit(room - pinned.length, wantNew, wantFollow);
     wantNew = split[0];
     wantFollow = split[1];
     var news = rest.filter(function (r) { return r.kind === "new"; });

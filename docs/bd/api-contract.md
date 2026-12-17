@@ -284,7 +284,8 @@ suggested first there, the company comes from that person, and This Week shows t
   "status": "open",
   "done_at": null,
   "done_by_name": null,
-  "snoozed_until": null
+  "snoozed_until": null,
+  "carried_from_week": null
 }
 ```
 
@@ -302,8 +303,9 @@ suggested first there, the company comes from that person, and This Week shows t
   Done). Done logs nothing, so a contact still due stays due and comes up again in a later Weekly 10. When a
   contact changes hands (an edit with a new `owner_id`) the previous owner's open
   maintenance tasks for it are snoozed to the following Monday, so the pin sits on one list; the new
-  owner gets it at the next Friday build (Give Me 10 More never adds one). The rollover still snoozes last
-  week's open one, and the next Friday's build makes a new one while the contact is still due. `not-right-person`, archiving and
+  owner gets it at the next Friday build (Give Me 10 More never adds one). An open one left on last
+  week's list is carried to the next Friday batch (#1012) and keeps one of its 3 maintenance places,
+  even when the contact is no longer due; a new one is made only for a due contact who is not carried. `not-right-person`, archiving and
   `reopen` work on it as on any task. Its `score` is the normal priority score; its `reasons` start
   with why it is due, then the scored reasons: `No follow-up logged yet` (never followed up) |
   `Follow-up due today` | `Follow-up was due Fri, Nov 6` (the `maintenance_due_date`); `reason` is
@@ -317,14 +319,38 @@ suggested first there, the company comes from that person, and This Week shows t
 - `done_at` / `done_by_name` (#1011): when the task was marked Done, and the name of who pressed Done
   (`tasks.done_by`, migration 022). `done_by_name` is `null` for an open or snoozed task, and for a task
   a logged call closed before #1011: nobody can say who finished it, so the CRM does not guess.
-- `status`: `open` | `done` | `snoozed`. Unfinished tasks are closed as `snoozed` when the next Friday
-  batch is built, and the contact is simply scored again. Nothing carries over as overdue.
-  Precisely (the rollover, `api.js runWeekly` and `backend/weekly.py`): building the Friday batch
-  for the week of Monday W turns every `open` task of that salesperson in any batch of an earlier
-  week (Friday or Give Me 10 More), and with `force` every open task of every Friday batch of week W
-  (the one being replaced, and one replaced earlier whose task was reopened since), into `snoozed`
-  with `snoozed_until` = W. It happens when the batch is built (Friday 16:00 for next
-  week), not on Monday. `done` tasks never change.
+- `status`: `open` | `done` | `snoozed` | `carried` (#1012, migration 024). **Only Done takes a row off
+  for good: an open row carries over.** The carry-over (`backend/bd/weekly.py build_batch`): building
+  the Friday batch for the week of Monday W turns every `open` task of that salesperson in any batch of
+  an earlier week (Friday or Give Me 10 More) into `carried`, and copies it into the new batch as an
+  `open` task whose `carried_from_task_id` is the old task. The copies are the first tasks of the new
+  batch (one per company row), and the batch is filled with `max(0, 10 - carried rows)` picks: carried
+  maintenance rows use up the 3 maintenance places first, and the business-development split uses the
+  rest (`pick_weekly(..., carried, carried_maintenance)`, `BDCore.pickWeekly`). A carried company is
+  not picked again, and a carried row comes back even when its person was tried in the last 3 days or
+  is no longer maintenance-due. `done` and `snoozed` tasks never carry.
+  A task does not carry, and is closed as `snoozed` with `snoozed_until` = W as before, when its
+  person was archived, moved to an account another salesperson owns, or was moved by a merge into
+  another company since the task was made (a standing `company_merged`; an undone merge carries). With
+  `force`, the open copies in the Friday batch of week W being replaced move into the new batch (same
+  task ids, same marks), and its other open tasks are snoozed. It happens when the batch is built
+  (Friday 16:00 for next week), not on Monday. A row's not-the-right-person marks follow it: they are
+  read on a copy through `carried_from_task_id`, and the build writes no `unconfirmed` event.
+  Between the build and Monday, Done on a `carried` row of last week marks it `done` (with `done_by`),
+  removes its copy from next week's batch and leaves the other rows alone; Undo (reopen) restores both.
+  It is 409 `"This row moved to next week."` when the copy was already done or taken off, and from
+  Monday it is 409 `"This row moved to this week."` and changes nothing. Undo on a carried row is 409
+  with the same words, and so is "Not this week" (snooze) on it. Undo on a last-week row that was done
+  or snoozed before the build, and Give Me 10 More pressed before Monday, each carry the row to the top
+  of next week's batch at once: the reopen answers `"status": "carried"`. Undo there on a row with
+  nobody who qualifies (see above) is 409 `"This row can't move to next week. Nobody there is on your
+  list now."` and changes nothing: a row never opens on the old week once next week's batch is built.
+  The tasks a carried row leaves behind are snoozed with no `snooze_reason` and `closed_by_archive`
+  false. Only a copy on a live batch counts: one a forced re-run left in the batch it replaced does not
+  make weekend Done 409. Done, Undo and snooze take the owner's list lock first and then read the task
+  again, so a forced re-run that moved a copy meanwhile is seen.
+- `carried_from_week` (#1012): for a carried copy, the Monday of the week it was carried from
+  (`YYYY-MM-DD`), else `null`. The page shows a "From last week" chip on the row and on Next up.
 
 TaskBatch: `{ "id": 41, "kind": "friday", "owner": {"id": 1, "name": "Troy"}, "week_start": "2026-11-02", "generated_at": "2026-10-30T16:00:00-05:00" }`.
 `kind`: `friday` | `ten_more`. A `ten_more` batch is a "Give Me 10 More" list. From #810 until #859
@@ -501,6 +527,7 @@ week built before it can hold two people at one company, and they are one row al
   "done_at": null,
   "done_by_name": null,
   "snoozed_until": null,
+  "carried_from_week": null,
   "reason": "Never contacted. Key account.",
   "reasons": ["Never contacted", "Key account"],
   "score": 60,
@@ -564,8 +591,11 @@ week built before it can hold two people at one company, and they are one row al
   `kind` is the company's (`new` only while nobody there has had a live talk). `score` is shown to
   managers only.
 - `status`: a BD row is `done` once any of its tasks is done, else `open` while any is open, else
-  `snoozed` (taken off); a maintenance row is `open` while any task is open, else `done` when any is
-  done, else `snoozed`. Only Done makes a row `done` (#1011), on every task of the row at once.
+  `carried` while any is carried, else `snoozed` (taken off); a maintenance row is `open` while any
+  task is open, else `done` when any is done, else `carried` when any is carried, else `snoozed`. A
+  `carried` row (#1012) was carried to next week: the page lists it under "Taken off this week" as
+  "Carried to next week", with no Undo, and with Done until the week ends (Friday evening and the
+  weekend, decided 9). `carried_from_week` is the first of its tasks that has one. Only Done makes a row `done` (#1011), on every task of the row at once.
   A row of several tasks comes from a week built before #828, a #810 move or a #811 merge.
   `done_at` / `snoozed_until` are the first of its tasks that has one; `done_by_name` (#1011) is who
   pressed Done on that done task, `null` when nobody is recorded (a row a logged call closed before
@@ -1029,7 +1059,8 @@ salesperson 404 `"<name> has no weekly list. Only salespeople do."`; an assistan
 Body `{ "owner"? }`. A `ten_more` batch of this week with the next 10 **BD companies** by the ranking
 (by score; one task per BD company; never a `maintenance` task, #859), leaving out any company with someone
 on this week's lists in any state or still open on a later week's list, and any company where anyone
-was tried in the last 3 days. It never changes `done_count`/`total`. Answers `{ "ok": true, "week": WeekView }` for the week it was built in. A
+was tried in the last 3 days. Once next week's Friday batch is built, any company on next week's list in
+any state is left out too, and the new rows go straight to the top of that batch as carried rows (#1012). It never changes `done_count`/`total`. Answers `{ "ok": true, "week": WeekView }` for the week it was built in. A
 salesperson asks on their own list only (403 `"You can ask for more only on your own list."`); nobody
 left is 409 `"Everyone on your list is already covered this week."`.
 
@@ -1049,11 +1080,14 @@ pressed it (`done_by`, the salesperson or the BD admin acting on the week) with 
 of the row; reopen (Undo) clears both. `snooze` takes `{ "reason"? }` (text, 500 characters at most) and
 runs to the Monday after the task's week. Done twice is 409 `"That task is already done."`; only an
 open row can be skipped; reopening an open row is 409 `"That task is already open."`. The list is never
-refilled. Each answers with the task named in the path:
+refilled. A `carried` row (#1012) is the exception: see Task `status` for Done and Undo on it
+between the Friday build and Monday, and the 409s `"This row moved to next week."` /
+`"This row moved to this week."`. Each answers with the task named in the path:
 
 - done: `{ "ok": true, "task": { "id", "batch_id", "status": "done", "done_at", "done_by_name" }, "done_count", "total" }`
 - snooze: `{ "ok": true, "task": { "id", "status": "snoozed", "snoozed_until" }, "done_count", "total" }`
-- reopen: `{ "ok": true, "task": { "id", "status": "open", "done_at": null, "snoozed_until": null, "done_by_name": null } }`
+- reopen: `{ "ok": true, "task": { "id", "status": "open", "done_at": null, "snoozed_until": null, "done_by_name": null } }`;
+  `status` is `"carried"` when the reopen carried the row to next week's batch (#1012).
 
 #### `POST /api/bd/tasks/{id}/not-right-person` (salesperson, assistant; any list)
 
@@ -1071,7 +1105,7 @@ done" does not move: `{ "ok": true, "task": { "id", "status", "done_at" }, "cont
 
 "Run Friday batch now". Body `{ "owner"?, "week_start"?, "force"? }`: one salesperson's Friday batch
 for next week, or for `week_start` when it is this Monday or next Monday (400 otherwise). The same
-build as the Friday worker (the rollover first). A week that already has a Friday batch is 409
+build as the Friday worker (the carry-over first, #1012). A week that already has a Friday batch is 409
 `"A Friday batch already exists for <name> that week."` unless `force`. Answers
 `{ "ok": true, "batches": [TaskBatch], "tasks_created": N }`.
 
@@ -1241,7 +1275,8 @@ logged as a `confirmed` or `unconfirmed` event.
 Takes the contact off every list and batch; the history is kept. An open task on any weekly list
 closes as `snoozed`. `{ "archived": false }` restores, and undoes that: a task the archive closed on
 **this** week's list, or on a later one, opens again; an earlier week's stays closed, and a task that
-was already done or skipped is left as it was. An `archived` (with the `reason`, at most 200
+was already done or skipped is left as it was. Once next week's Friday batch is built, a task reopened
+on this week goes to the top of that batch as a carried row instead (#1012, decided 9). An `archived` (with the `reason`, at most 200
 characters: 400 `"Keep this to 200 characters or fewer."`) or `restored` event is logged.
 
 ```json

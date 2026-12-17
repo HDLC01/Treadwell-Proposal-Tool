@@ -851,6 +851,9 @@
 .bd-app .wk-next-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .bd-app .wk-next-label { font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--bd-link); }
 .bd-app .wk-next-kind-top { display: none; }
+/* Next up's kind pill and its "From last week" chip (#1012) side by side, wrapping whole. */
+.bd-app .wk-next-kind, .bd-app .wk-next-kind-top { flex-wrap: wrap; gap: 4px; }
+.bd-app .wk-next-kind { display: inline-flex; }
 .bd-app .wk-next-who { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 .bd-app .wk-next-id { min-width: 0; flex: 1; }
 .bd-app .wk-next-namerow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
@@ -1049,6 +1052,8 @@
 .bd-app .wk-who .who-sub a:hover { color: var(--bd-ink); text-decoration: underline; text-underline-offset: 3px; }
 .bd-app .wk-outcome { grid-area: outcome; font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-undo { grid-area: undo; }
+/* Done on a row carried to next week, until the week ends (#1012) */
+.bd-app .wk-carried-done { grid-area: undo; }
 @container wk-main (min-width: 520px) {
   .bd-app .wk-list .wk-row.wk-done-row { grid-template-columns: 40px minmax(0, 1fr) auto auto; grid-template-areas: "av who outcome undo";
     gap: 0 16px; padding: 8px 16px; }

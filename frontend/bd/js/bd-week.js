@@ -55,6 +55,16 @@
  * Done or Not this week (#1011: the 409 is gone), and its Done has Undo; a logged call, meeting, email
  * or text clears the person's due state but leaves the row.
  *
+ * Carry-over (#1012, GLOSSARY.md "Carried-over row"): the Friday batch moves every row left open (not
+ * Done, not taken off) to the top of next week's 10. Such a row wears a "From last week" chip (WeekRow
+ * carried_from_week), on the list, on Next up and in next week's preview. On the old week the row's
+ * status is "carried": it is listed under "Taken off this week" as "Carried to next week", with no
+ * Undo (but Done until the week ends: it counts for this week and its copy leaves next week's list,
+ * decided 9), its dot is drawn as taken off, and the end card counts it. A Give me 10 more list
+ * pressed after the build goes whole to next week: the toast says so and no empty list is drawn. Undo on a row closed before the
+ * build (and Give me 10 more) before Monday puts the row on next week's list at once (reopen answers
+ * "carried").
+ *
  * Accounts have no star (#1010, 2026-12-15): the 10 is up to 3 "Due now" rows, then BD by score. A row
  * an older build put first for a company's own star (its first reason the old star words) is drawn as
  * any row of its kind: light green only by WeekRow.category / a maintenance row, never by its reason.
@@ -99,7 +109,8 @@
  * paint is said in #live; a redraw with the same count says nothing.
  *
  * Hooks the tests use (the plan's 1.4 hook rules): exactly one node per ROW carries data-task, the
- * row's id (its first task; the Next up card or a list row), with data-status open | done | snoozed;
+ * row's id (its first task; the Next up card or a list row), with data-status open | done | snoozed |
+ * carried;
  * a person inside a row carries data-person (their contact id); the tracker dots carry
  * data-dot-task; tray items carry data-contact / data-rec; the menu's choices come back as the
  * "bd-menu" event, never as a click on a .menu node (heard on the document: a refresh that redrew
@@ -237,11 +248,17 @@
   function extraBatches() {
     var rows = rowsOf(S.week);
     return batches().filter(function (b) {
-      return b.kind === "ten_more" && rows.some(function (r) { return r.batch_id === b.id && r.section === "more"; });
+      var mine = rows.filter(function (r) { return r.batch_id === b.id && r.section === "more"; });
+      // A list pressed after the Friday batch went whole to next week (#1012): nothing of it is here.
+      return b.kind === "ten_more" && mine.length && !mine.every(isCarried);
     });
   }
 
   function isOpen(r) { return r.status === "open"; }
+  /** Moved to next week's list by the Friday batch (#1012). */
+  function isCarried(r) { return r.status === "carried"; }
+  /** The "From last week" chip on a row the Friday batch carried over (#1012), else "". */
+  function fromLastWeekHTML(r) { return r && r.carried_from_week ? BD.pill("warn", "From last week") : ""; }
   /** A "Due now" row: maintenance follow-ups, pinned at the top (inside the 10 or on a pin's own list). */
   function isMaint(r) { return r.section === "due" || r.kind === "maintenance"; }
   /** Light green: a maintenance row, by its kind or section or WeekRow.category, never by its reason. */
@@ -282,20 +299,22 @@
       return x < y ? -1 : (x > y ? 1 : order[a.id] - order[b.id]);
     });
     var off = rows.filter(function (r) { return r.status === "snoozed"; });
+    var carried = rows.filter(isCarried);
     var friDone = fri.filter(function (r) { return r.status === "done"; }).length;
     var friOff = fri.filter(function (r) { return r.status === "snoozed"; }).length;
+    var friCarried = fri.filter(isCarried).length;
     return {
       rows: rows, fri: fri, openFri: openFri, openExtra: openExtra, extras: extras, next: next,
       maint: maint, due: maint.filter(function (r) { return r !== next; }),
       // The 10's own maintenance rows are drawn in their group, never again here.
       rest: openFri.filter(function (r) { return r !== next && !isMaint(r); }),
-      done: done, off: off, friDone: friDone, friOff: friOff,
+      done: done, off: off, carried: carried, friDone: friDone, friOff: friOff, friCarried: friCarried,
     };
   }
 
   /** normal (something to call) | alldone | nothingleft | finished | empty. "finished" comes from
    *  data, never the clock: nothing open, something not done, and next week's Friday list already
-   *  made (the Friday run closed what was left as snoozed). */
+   *  made (the Friday run carried what was left to it, #1012). */
   function weekState(p) {
     if (!p.rows.length) return "empty";
     if (p.next) return "normal";
@@ -360,7 +379,7 @@
     var ids = [];
     var add = function (id) { if (id != null && ids.indexOf(id) === -1) ids.push(id); };
     if (p.next && firstOf(p.next)) add(firstOf(p.next).id);
-    p.openFri.concat(p.maint, p.done, p.off).forEach(function (r) { (r.people || []).forEach(function (x) { add(x.id); }); });
+    p.openFri.concat(p.maint, p.done, p.off, p.carried).forEach(function (r) { (r.people || []).forEach(function (x) { add(x.id); }); });
     return ids;
   }
   /** GET /api/contacts/{id} and its timeline for each id (all in parallel). A failure leaves
@@ -625,13 +644,14 @@
         if (!list.length) return "";
         var d = list.filter(function (t) { return t.status === "done"; }).length;
         // Filled from the left: done, then to do, then taken off (the artboards' order).
-        var rank = function (t) { return t.status === "done" ? 0 : (t.status === "snoozed" ? 2 : 1); };
+        // A row carried to next week (#1012) is drawn as taken off.
+        var rank = function (t) { return t.status === "done" ? 0 : (t.status === "snoozed" || isCarried(t) ? 2 : 1); };
         var sorted = list.map(function (t, i) { return { t: t, i: i }; }).sort(function (a, b) {
           return rank(a.t) - rank(b.t) || a.i - b.i;
         }).map(function (x) { return x.t; });
         return '<div class="dots-group"><div class="dots-row">' + sorted.map(function (t) {
-          var cls = t.status === "done" ? " is-done" : (t.status === "snoozed" ? " is-off" : "");
-          var word = t.status === "done" ? "done" : (t.status === "snoozed" ? "taken off" : "to do");
+          var cls = t.status === "done" ? " is-done" : (t.status === "snoozed" || isCarried(t) ? " is-off" : "");
+          var word = t.status === "done" ? "done" : (t.status === "snoozed" ? "taken off" : (isCarried(t) ? "carried to next week" : "to do"));
           return '<span class="dot' + cls + '" data-dot-task="' + esc(t.id) + '" title="' + esc((t.company && t.company.name) + ", " + word) + '"></span>';
         }).join("") + '</div><span class="dots-legend hide-phone">' + esc(label + ": " + d + " of " + list.length) + "</span></div>";
       };
@@ -813,8 +833,10 @@
     // A pinned maintenance follow-up says "Maintenance · due" (the neutral "Maintenance" pill would repeat it,
     // but a Key account pill still shows beside it).
     var status = BD.statusPill(c, r.reasons, maint);
-    var pill = (maint ? BD.kindPill(r) : "") + status;
-    var two = maint && status !== "";   // two pills: the middle column gives the pill cell more room
+    var from = fromLastWeekHTML(r);
+    var pill = (maint ? BD.kindPill(r) : "") + status + from;
+    // Two pills or more: the middle column gives the pill cell more room.
+    var two = (maint ? 1 : 0) + (status ? 1 : 0) + (from ? 1 : 0) > 1;
     // Admin acts AND picks: the manager's "Priority N" caption goes under the pill.
     if (!o.preview && S.canAct && S.canPick && r.score != null && !maint) pill += '<span class="wk-score">' + esc("Priority " + r.score) + "</span>";
     var acts;
@@ -856,7 +878,7 @@
     var first = firstOf(r) || {};
     var d = S.details[c.id];
     var reason = reasonOf(r);
-    var kind = BD.kindPill(r);
+    var kind = BD.kindPill(r) + fromLastWeekHTML(r);
     var maint = isMaint(r);
     var metaWide = [c.title, companyName(r), c.city].filter(Boolean).join(" · ");
     var acts = "";
@@ -934,7 +956,8 @@
     var h;
     if (st === "finished") {
       var nw = S.nextWeek || {};
-      h = '<p class="wk-end-title">' + esc("This week is finished: " + p.friDone + " of " + p.fri.length + " done.") + "</p>" +
+      h = '<p class="wk-end-title">' + esc("This week is finished: " + p.friDone + " of " + p.fri.length + " done" +
+        (p.carried.length ? ", " + p.carried.length + " carried to next week." : ".")) + "</p>" +
         '<p class="wk-end-text">' + esc("Your next 10 are ready for " + BD.fmtDay(nw.week_start, S.today) + ".") + "</p>" +
         '<div class="wrap-row"><button type="button" class="btn" data-act="next-week" aria-expanded="' + S.preview + '" aria-controls="wk-preview">' +
         esc(S.preview ? "Hide next week's 10" : "See next week's 10") + "</button></div>";
@@ -943,7 +966,9 @@
     } else {
       // A week of only maintenance follow-ups has no 10: count everything closed.
       var nDone = p.fri.length ? p.friDone : p.done.length, nOff = p.fri.length ? p.friOff : p.off.length;
-      h = '<p class="wk-end-title">' + esc("Nothing left this week. " + nDone + " done, " + nOff + " taken off.") + "</p>" + tenMoreHTML("Optional.");
+      var nCarried = p.fri.length ? p.friCarried : p.carried.length;
+      h = '<p class="wk-end-title">' + esc("Nothing left this week. " + nDone + " done, " + nOff + " taken off" +
+        (nCarried ? ", " + nCarried + " carried to next week." : ".")) + "</p>" + tenMoreHTML("Optional.");
     }
     return '<section class="wk-next-sec" id="wk-next" aria-label="This week"><div class="card wk-end' + (st === "alldone" ? " is-all" : "") + '">' + h + "</div></section>";
   }
@@ -1024,9 +1049,25 @@
       '<span class="wk-outcome">Not this week</span>' + undo + "</li>";
   }
 
+  /** A row the Friday batch carried to next week (#1012): in the taken-off part, no Undo (the row is on
+   *  next week's list now). Until the week ends (Friday evening and the weekend) it has Done: it counts
+   *  for this week and its copy comes off next week's list (decided 9; Undo through the toast). */
+  function carriedRowHTML(r) {
+    var w = S.week || {};
+    var done = S.canAct && w.week_end && S.today && S.today <= w.week_end
+      ? '<button type="button" class="btn btn-ok wk-row-btn wk-carried-done" data-act="done" aria-label="' +
+        esc("Done for " + companyName(r)) + '" title="Mark this row done for this week. It comes off next week\'s list.">' +
+        icon("check", 18) + '<span class="wk-row-word">Done</span></button>' : "";
+    return '<li class="list-row wk-row wk-done-row is-off" data-task="' + esc(r.id) + '" data-status="carried">' +
+      BD.avatarHTML(companyName(r), "", "off") +
+      coWhoHTML(r) +
+      '<span class="wk-outcome">Carried to next week</span>' + done + "</li>";
+  }
+
   function doneHTML(p, st) {
     var finished = st === "finished";
-    var off = finished ? [] : p.off;
+    // Taken off: the rows carried to next week (#1012) first, then the ones taken off with Not this week.
+    var off = p.carried.concat(finished ? [] : p.off);
     var notReached = finished ? p.off : [];
     if (!p.done.length && !off.length && !notReached.length) return "";
     var openNow = S.doneOpen == null ? !isPhone() : S.doneOpen;
@@ -1035,7 +1076,8 @@
     if (p.done.length || off.length) {
       body = '<div class="card card-flush">' +
         (p.done.length ? '<ul class="list wk-list">' + p.done.map(doneRowHTML).join("") + "</ul>" : "") +
-        (off.length ? '<p class="wk-sublabel">Taken off this week</p><ul class="list wk-list">' + off.map(offRowHTML).join("") + "</ul>" : "") +
+        (off.length ? '<p class="wk-sublabel">Taken off this week</p><ul class="list wk-list">' +
+          off.map(function (r) { return isCarried(r) ? carriedRowHTML(r) : offRowHTML(r); }).join("") + "</ul>" : "") +
         "</div>";
     }
     var reached = "";
@@ -1500,7 +1542,8 @@
       delete S.offNow[r.id];
       renderAll();
       focusShown(['[data-task="' + r.id + '"] [data-act="call"]', '[data-task="' + r.id + '"] [data-act="toggle"]']);
-      BD.announce(companyName(r) + " is back on the list.");
+      // Undo between the Friday batch and Monday puts the row on next week's list (#1012).
+      BD.announce(companyName(r) + (isCarried(r) ? " is back on next week's list." : " is back on the list."));
       refreshAll([]);
     });
   }
@@ -1509,6 +1552,8 @@
     var w = S.week;
     var body = w.owner && w.owner.id != null ? { owner: w.owner.id } : {};
     var before = rowsOf(w).length;
+    var had = {};
+    rowsOf(w).forEach(function (x) { had[x.id] = true; });
     if (btn.classList.contains("is-busy")) return;
     btn.classList.add("is-busy"); btn.setAttribute("aria-busy", "true");
     BDApi.post("/api/bd/week/ten-more", body).then(function (r) {
@@ -1517,6 +1562,12 @@
       S.nextWeek = undefined;
       renderAll();
       var added = rowsOf(r.week).length - before;
+      // After the Friday batch the new rows go straight to next week's list, carried (#1012, decided 9).
+      var ahead = rowsOf(r.week).filter(function (x) { return !had[x.id] && isCarried(x); }).length;
+      if (added > 0 && ahead === added) {
+        toast(plural(added, "more company", "more companies") + " added to next week's list.", { kind: "ok" });
+        return;
+      }
       toast(added > 0 ? plural(added, "more company", "more companies") + " added below." : "Nothing new to add.", { kind: "ok" });
       var ex = extraBatches();
       var last = ex[ex.length - 1];

@@ -355,11 +355,11 @@ def _js_truthy(v) -> bool:
 def weekly_run(body: Any = Body(None), me: dict = Depends(ADMIN_ONLY)):
     """"Run Friday batch now": the Friday batch of ONE salesperson (`owner`; default as
     GET /api/bd/week: the first active salesperson) for next week, or the Monday given as
-    `week_start`, which must be this Monday or next Monday (a later one would roll this week's
-    open tasks over to it). The same build as the Friday worker (weekly.build_batch: the
-    rollover first, then the split from settings.weekly; never the model). 409 when that week
-    already has a Friday batch, unless `force` (then the old one is kept, marked replaced, and
-    every open task of the week's Friday batches snoozed). Checks in this order: admin (403) ->
+    `week_start`, which must be this Monday or next Monday (a later one would carry this week's
+    open rows over to it). The same build as the Friday worker (weekly.build_batch: the
+    carry-over first, #1012, then the room it leaves split by settings.weekly; never the model). 409
+    when that week already has a Friday batch, unless `force` (then the old one is kept, marked
+    replaced, its carried copies moved to the new batch and its other open tasks snoozed). Checks in this order: admin (403) ->
     owner (404, also when nobody active is a salesperson) -> week_start (400) -> 409."""
     b = body if isinstance(body, dict) else {}
     with db.connect() as conn:

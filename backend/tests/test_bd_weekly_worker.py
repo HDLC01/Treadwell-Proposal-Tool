@@ -13,8 +13,10 @@ against the fixture seed (bd/ops/fixture_seed.py) with the lists worked by hand 
   * A tick that fails is logged and counted, and the thread keeps going.
 
 THE FIXTURE SEED ON FRIDAY 6 NOV 2026, worked by hand (bd/priority.py's rules, scored on Nov 6):
-  Avery (1) owns 21, 23, 25, 27, 30, 31. The rollover snoozes 301 and 302 (batch 201, open).
-    31 Nora   maintenance, never followed up: due, pinned first.
+  Avery (1) owns 21, 23, 25, 27, 30, 31. Her open 301 (Hal 30, maintenance) and 302 (Dana 21) carry
+  to the top of the new list, as they were (#1012); they hold Kaw Valley and Prairie Ridge LLC.
+    31 Nora   maintenance, never followed up: due, but at Kaw Valley, which Hal's carried row holds:
+              a company is never picked twice.
     21 Dana   tried Nov 2 (4 days ago, so not in the 3-day cool-off): live call Oct 20, 17 days,
               on the team's quarterly BD cadence (her stored 12 a year is not used) 30 x 17 / 91.25
               = 5.6 -> 6; promised Thu Nov 5, past, +50; quote Oct 15 (22 days) +15; key account
@@ -24,14 +26,13 @@ THE FIXTURE SEED ON FRIDAY 6 NOV 2026, worked by hand (bd/priority.py's rules, s
               +10; not confirmed +8 = 58 (follow-up).
     25 Priya  tried Nov 3 (3 days ago: out of the cool-off): never reached after 1 try +40 +5;
               not confirmed +8 = 53 (new).
-    30 Hal    maintenance followed up Aug 20: not due until Dec 18, left out.
-    -> 31, 21, 27, 23, 25: five tasks.
+    30 Hal    maintenance followed up Aug 20: not due until Dec 18; on the list only as carried.
+    -> 30, 21 (carried), then 27, 23, 25: five tasks.
   Blair (2) owns 22, 24, 26, 28, 33: none ever reached (26's text and 28's email are not live
-    talks or tries), none confirmed: 40 + 8 = 48 each, new. The rollover snoozes 304.
-    22 (Rory) and 33 (D. Whitlow) are both at Prairie Ridge Builders, Inc., and a company takes one
-    slot (#828): 22, the lower id, takes it.
-    -> 22, 24, 26, 28: four tasks, in the week's random tie order of their companies (11, 13, 15,
-    16), no longer by id (Hanz, 2026-12-02: random among ties, the same all week).
+    talks or tries), none confirmed: 40 + 8 = 48 each, new. Her open 304 (Rory 22, Prairie Ridge
+    Builders, Inc.) carries to the top; 305 was taken off with "Not this week" and does not.
+    -> 22 (carried), then 24, 26, 28: four tasks, the three in the week's random tie order of their
+    companies (13, 15, 16), no longer by id (Hanz, 2026-12-02: random among ties, the same all week).
   Gale (7) is a turned-off salesperson: no batch. Nobody else is a salesperson.
 """
 from __future__ import annotations
@@ -44,9 +45,9 @@ from bd import appsettings, config, ledger, weekly
 from bd import weekly_worker
 
 AVERY, BLAIR, EMERY = 1, 2, 5
-AVERYS_LIST = [31, 21, 27, 23, 25]
-BLAIRS_LIST = [cid for cid, co in sorted([(22, 11), (24, 13), (26, 15), (28, 16)],
-                                         key=lambda p: (weekly.tie_key("2026-11-09", BLAIR, {"company_id": p[1]}), p[0]))]
+AVERYS_LIST = [30, 21, 27, 23, 25]
+BLAIRS_LIST = [22] + [cid for cid, co in sorted([(24, 13), (26, 15), (28, 16)],
+                                                key=lambda p: (weekly.tie_key("2026-11-09", BLAIR, {"company_id": p[1]}), p[0]))]
 FRIDAY_16 = "2026-11-06T16:00:00-06:00"
 
 
@@ -240,12 +241,15 @@ def test_at_friday_16_one_batch_per_salesperson_and_none_after_a_restart(friday,
     assert {b[2].isoformat() for b in _batches(bd_db, "2026-11-09")} == {"2026-11-06T22:00:00+00:00"}
     assert [(b["owner_id"], b["tasks_created"], str(b["week_start"])) for b in w.built] == [
         (AVERY, 5, "2026-11-09"), (BLAIR, 4, "2026-11-09")]
-    # The rollover closed last week's open tasks: 301, 302 (Avery) and 304 (Blair).
+    # The carry-over (#1012) marked last week's open tasks carried: 301, 302 (Avery) and 304 (Blair).
     rows = bd_db.execute("select id, status, snoozed_until from bd.tasks where id between 301 and 305"
                          " order by id").fetchall()
     assert [(r["id"], r["status"], str(r["snoozed_until"])) for r in rows] == [
-        (301, "snoozed", "2026-11-09"), (302, "snoozed", "2026-11-09"), (303, "done", "None"),
-        (304, "snoozed", "2026-11-09"), (305, "snoozed", "2026-11-10")]
+        (301, "carried", "None"), (302, "carried", "None"), (303, "done", "None"),
+        (304, "carried", "None"), (305, "snoozed", "2026-11-10")]
+    assert [r["carried_from_task_id"] for r in bd_db.execute(
+        "select t.carried_from_task_id from bd.tasks t join bd.task_batches b on b.id = t.batch_id"
+        " where b.week_start = '2026-11-09' and t.carried_from_task_id is not null order by t.id")] == [301, 302, 304]
 
     # The app restarts later the same evening (a new worker): nothing more is built.
     w2 = weekly_worker.start(interval=0.02)

@@ -144,6 +144,12 @@ def tasks_of(db, batch_id):
         "select contact_id, kind, score from bd.tasks where batch_id = %s order by id", (batch_id,)).fetchall()]
 
 
+def finish(db, owner):
+    """Every open row on the owner's lists marked Done: nothing carries over to the next build (#1012)."""
+    db.execute("update bd.tasks t set status = 'done', done_at = bd_now() from bd.task_batches b"
+               " where b.id = t.batch_id and b.owner_id = %s and t.status = 'open'", (owner,))
+
+
 def companies_of(db, batch_id):
     return [r["company_id"] for r in db.execute(
         "select c.company_id from bd.tasks t join bd.contacts c on c.id = t.contact_id"
@@ -520,12 +526,20 @@ def test_a_due_maintenance_person_keeps_their_own_3_day_rest(world, bd_db):
 
 
 def test_after_a_legacy_week_the_next_friday_batch_is_built_per_company(world, bd_db, bd_today):
-    batch, _t = legacy_week(bd_db, world)
+    """The legacy row (Jim AND Sue at ABC) was left open: it carries whole, its two people one row
+    (#1012, decided 4: a carried row keeps its people), and Pat's row with it. The rows picked fresh are
+    one per company, and neither ABC nor XYZ is picked again."""
+    batch, t = legacy_week(bd_db, world)
     bd_today("2026-12-04")
     done = weekly.run_due(bd_db, now="2026-12-04T16:00:00-06:00")
     rj_batch = next(b["batch_id"] for b in done if b["owner_id"] == world["rj"])
-    cos = companies_of(bd_db, rj_batch)
-    assert len(cos) == len(set(cos)) and world["co"]["abc"] in cos
+    rows = bd_db.execute("select t.carried_from_task_id as src, c.company_id from bd.tasks t join bd.contacts c"
+                         " on c.id = t.contact_id where t.batch_id = %s and t.kind <> 'maintenance' order by t.id",
+                         (rj_batch,)).fetchall()
+    assert [r["src"] for r in rows[:3]] == [t["jim"], t["sue"], t["pat"]]
+    fresh = [r["company_id"] for r in rows[3:]]
+    assert all(r["src"] is None for r in rows[3:]) and len(fresh) == len(set(fresh))
+    assert not {world["co"]["abc"], world["co"]["xyz"]} & set(fresh)
 
 
 def test_a_ten_more_row_and_a_friday_row_close_together(built, bd_db, bd_as_user, monkeypatch):
@@ -638,6 +652,7 @@ def test_a_hand_made_batch_follows_the_same_rule_and_the_rest_wait_in_order(worl
     # the three follow-ups are emailed during the week; the next build starts with the ones that waited
     for pid in maint[:3]:
         mk_talk(bd_db, pid, "email", "2026-12-01T16:00:00Z")
+    finish(bd_db, lee)                               # nothing carries (#1012): the week is picked whole
     bd_today("2026-12-04")
     nxt = weekly.build_batch(bd_db, lee, D("2026-12-04"))
     m = [c for c, k, _s in tasks_of(bd_db, nxt["batch"]["id"]) if k == "maintenance"]
@@ -688,6 +703,7 @@ def test_settings_split_is_in_companies(world, bd_db, bd_today):
         (p["quinn"], "maintenance", 40), (p["rae"], "maintenance", 40),
         (p["ann"], "new", 50), (p["pat"], "new", 40)]
     appsettings.store(bd_db, {"weekly": {"new_count": 1, "followup_count": 0}})
+    finish(bd_db, world["rj"])                       # nothing carries (#1012): the week is picked whole
     res = weekly.build_batch(bd_db, world["rj"], D("2026-11-27"), week_start="2026-12-07")
     assert [k for _c, k, _s in tasks_of(bd_db, res["batch"]["id"])] == ["maintenance", "maintenance"]
 
