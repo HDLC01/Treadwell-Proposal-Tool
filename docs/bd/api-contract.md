@@ -1006,7 +1006,11 @@ against its route, person by person):
   "Add someone".
 - `edit_contact`: `PATCH /api/bd/contacts/{id}` with any field, confirm, archive, a note, "Not the right
   person". The contact page's Edit details, the note box, the "Still the right person?" switch and
-  Archive.
+  Archive. It is also the key for an Unconfirmed email or phone's **Confirmed** and **Wrong, remove**
+  (`POST .../found-details/{detail_id}/confirm-value` and `/remove-value`: salesperson, assistant and
+  admins), in the confirm box on the contact page (#1066) and, since #1067, on the Contacts page's
+  person rows (its company view too) and This Week's 10. Without it (a BD manager) the box opens with
+  the words and the page link and no buttons.
 - `clear_duplicate`: `PATCH {"duplicate_of": null}`. Only "Not a duplicate" on the contact page; Add
   contact clears the flag it just made only for this person.
 - `cadence`: how often to follow up (a manager's only edit). A person with `cadence` and no

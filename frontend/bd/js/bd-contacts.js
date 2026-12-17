@@ -516,29 +516,89 @@
       '" title="Draft email">' + ico("sparkles", 16) + "</a>";
   }
 
+  // ── Unconfirmed email and phone (#1067, spec #1064; BD.unconfirmed in bd-shared.js) ───────────
+  /** Confirmed and Wrong, remove: anyone who can edit a contact (never a BD manager). */
+  function mayConfirmValue(p) { return S.can.edit_contact === true && !(p && p.archived_at); }
+
+  /** BD.unconfirmed's options for person `p`'s email or phone. */
+  function uncOpts(p, kind) {
+    return { kind: kind, mark: p["unconfirmed_" + kind], name: p.name, canAct: mayConfirmValue(p), contactId: p.id,
+             value: kind === "phone" ? BD.fmtPhone(p.phone || p.phone_e164) : p.email,
+             done: function (r, act) { settledValue(p.id, kind, act, r && r.contact); },
+             stale: function (e) { BD.unconfirmed.close(false); BD.toast(errText(e), { kind: "error" }); reload(); } };
+  }
+
+  /** The phone as a row shows it: the Call link (or the number), in the caution style with the warning sign
+   *  in front while it is an Unconfirmed phone; it still calls. */
+  function phoneHtml(p, tel, phone) {
+    var inner = tel ? '<a href="' + esc(tel) + '">' + esc(phone) + "</a>" : esc(phone);
+    return p.unconfirmed_phone ? BD.unconfirmed.valueHTML(uncOpts(p, "phone"), inner) : inner;
+  }
+
+  /** Every copy of the person on both tabs (one person shows once per tab), so the list drawn again agrees. */
+  function eachCopy(id, fn) {
+    TABS.forEach(function (t) {
+      S.lists[t].forEach(function (a) {
+        (a.people || []).forEach(function (x) { if (String(x.id) === String(id)) fn(x); });
+      });
+    });
+  }
+
+  /** After Confirmed or Wrong, remove: the row changes in place from the server's answer (the full Contact),
+   *  the focus goes back to that row (its value, or its name once the value is gone). */
+  function settledValue(id, kind, act, contact) {
+    if (contact) eachCopy(id, function (x) { BD.unconfirmed.patch(x, contact); });
+    renderList();
+    var row = document.querySelector('#ct-list .ct-person[data-contact="' + String(id).replace(/[^\d]/g, "") + '"]');
+    // Confirmed: the value, now a plain link, where it shows (wide); else, and after Wrong, remove, the name.
+    var value = row && act === "confirm" ? row.querySelector(kind === "email" ? ".ct-p-email a.ct-p-mail" : ".ct-p-phone a") : null;
+    var to = value && value.getClientRects().length ? value : row && row.querySelector(".ct-p-name");
+    if (to && to.focus) to.focus();
+    BD.toast((kind === "email" ? "Email" : "Phone") + (act === "confirm" ? " confirmed." : " removed."), { kind: "ok" });
+  }
+
+  /** A row's warning sign: its confirm box. */
+  function openUnconfirmed(sign) {
+    var row = sign.closest(".ct-person"), acct = sign.closest(".ct-acct");
+    var a = acct && account(acct.getAttribute("data-tab"), acct.getAttribute("data-acct"));
+    var p = a && row && (a.people || []).filter(function (x) { return String(x.id) === row.getAttribute("data-contact"); })[0];
+    var kind = sign.getAttribute("data-unc");
+    if (!p || !p["unconfirmed_" + kind]) return;
+    BD.unconfirmed.open(sign, uncOpts(p, kind));
+  }
+
   function personHtml(p, tab, hit, a) {
     var href = BD.pageHref("/bd/contact.html?id=", p.id);
     var tel = BD.telHref(p);
     var phone = BD.fmtPhone(p.phone);
     // A Gmail new-email window in a new tab (BD.gmailComposeHref), not the computer's own mail app.
     // With the person's Gmail connected, a click opens a blank draft in their own Gmail instead (the
-    // list's click handler, BD.gmail.composeClick; Hanz, 2026-12-09).
-    var mail = p.email ? BD.gmailComposeHref(p.email, S.me && S.me.email) : "";
+    // list's click handler, BD.gmail.composeClick; Hanz, 2026-12-09). An Unconfirmed email is text in the
+    // caution style, never a Gmail link, until somebody confirms it (#1064 settled question 8).
+    var unconfirmedEmail = !!(p.email && p.unconfirmed_email);
+    var mail = p.email && !unconfirmedEmail ? BD.gmailComposeHref(p.email, S.me && S.me.email) : "";
+    var emailHtml = unconfirmedEmail
+      ? BD.unconfirmed.valueHTML(uncOpts(p, "email"), '<span class="ct-p-unc-mail" title="' + esc(p.email) + '">' + esc(p.email) + "</span>") + draftLinkHtml(p)
+      : mail ? '<a class="ct-p-mail" href="' + esc(mail) + '" target="_blank" rel="noopener noreferrer" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" +
+        draftLinkHtml(p) : '<span class="ct-none">No email</span>';
     var match = !!(hit && hit.people.indexOf(p.id) !== -1);
-    return '<div class="ct-person' + BD.primaryClass(p) + (match ? " is-match" : "") + '" data-contact="' + esc(p.id) + '" role="listitem">' +
+    // At phone width an Unconfirmed phone, its sign and the whole number, is a line of its own under the
+    // name (#1067, settled question 21; bd.css .ct-person.has-uphone): beside Call it would not fit.
+    var uphone = !!(phone && p.unconfirmed_phone);
+    return '<div class="ct-person' + BD.primaryClass(p) + (match ? " is-match" : "") + (uphone ? " has-uphone" : "") + '" data-contact="' + esc(p.id) + '" role="listitem">' +
       '<div class="ct-p-who">' + (BD.primaryHTML(p, mayMarkPrimary(p), a && a.name, "ct-ps-" + tab + "-" + p.id) ||
         '<span class="ct-pstar-gap" aria-hidden="true"></span>') + BD.avatarHTML(p, "sm") +
       '<span class="who"><a class="who-name ct-p-name" href="' + esc(href) + '">' + esc(p.name) + "</a>" +
       (match ? '<span class="sr-only"> (matches your search)</span>' : "") +
       (p.title ? '<span class="who-sub">' + esc(p.title) + "</span>" : "") +
       '<span class="who-sub ct-p-sub-phone">' + (phone ? esc(phone) : "No phone") + "</span></span></div>" +
-      '<div class="ct-p-phone">' + (tel ? '<a href="' + esc(tel) + '">' + esc(phone) + "</a>" : '<span class="ct-none">No phone</span>') + "</div>" +
-      '<div class="ct-p-email">' + (mail ? '<a class="ct-p-mail" href="' + esc(mail) + '" target="_blank" rel="noopener noreferrer" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" +
-        draftLinkHtml(p) : '<span class="ct-none">No email</span>') + "</div>" +
+      (uphone ? '<div class="ct-p-uphone">' + phoneHtml(p, "", phone) + "</div>" : "") +
+      '<div class="ct-p-phone">' + (tel ? phoneHtml(p, tel, phone) : '<span class="ct-none">No phone</span>') + "</div>" +
+      '<div class="ct-p-email">' + emailHtml + "</div>" +
       '<div class="ct-p-status">' + BD.statusPill(p) + cadPill(p) + "</div>" +
       '<div class="ct-p-last">' + (p.last_connection_at ? esc(BD.fmtBizDate(p.last_connection_at)) : '<span class="ct-none">Never</span>') + "</div>" +
       '<div class="ct-p-call">' + (tel ? '<a class="btn-call" href="' + esc(tel) + '" aria-label="Call ' + esc(p.name) + ", " +
-        esc(phone) + '">' + ico("phone", 18) + "</a>" : "") + "</div>" +
+        esc(phone) + esc(BD.unconfirmed.callWords(!!p.unconfirmed_phone)) + '">' + ico("phone", 18) + "</a>" : "") + "</div>" +
       // The trash (#853) in the row's last column, after Call, so it lines up down the list (Hanz,
       // 2026-12-04: "far right, by the Call button"); an empty cell of the same width where the viewer
       // may not delete this person.
@@ -1045,6 +1105,9 @@
         if (!t.closest) return;
         var more = t.closest("[data-more]");
         if (more) { openMore(more); return; }
+        // An Unconfirmed value's warning sign (#1067): its confirm box.
+        var sign = t.closest("button.unc-sign");
+        if (sign) { openUnconfirmed(sign); return; }
         var mail = t.closest("a.ct-p-mail");
         if (mail) {
           var who = mail.closest(".ct-person");
@@ -1104,6 +1167,9 @@
     }
     var add = $("ct-add");
     if (add) add.innerHTML = ico("plus", 18) + "<span>Add contact</span>";
+    // Words that belong to one value (an Unconfirmed phone's "Found on <page>", #1067) show on hover,
+    // keyboard focus and tap.
+    BD.tips.wire();
   }
 
   // ── start ──────────────────────────────────────────────────────────────────────────────────

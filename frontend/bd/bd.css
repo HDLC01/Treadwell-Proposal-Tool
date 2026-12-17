@@ -676,6 +676,42 @@
 .bd-app .unc-pop-err { margin: 10px 0 0; font-size: 13px; color: var(--bd-danger); }
 .bd-app .unc-pop.is-sheet { left: 0; right: 0; top: auto; bottom: 0; width: 100%; border-width: 1px 0 0; border-radius: var(--bd-r-card) var(--bd-r-card) 0 0;
   padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); box-shadow: var(--bd-shadow-sheet); }
+/* On a search-matched row (#1067), already the caution ground, the value's edge is solid bronze: the
+   warning sign and that line still mark it (settled question 22). */
+.bd-app .ct-person.is-match .unc-val { box-shadow: inset 0 0 0 1px var(--bd-warn); }
+/* The Contacts page's cells: the email cut short with "..." (its whole address in the box), the sign
+   smaller on a wide row so a phone fits its column. */
+.bd-app .ct-p-email .unc-val { min-width: 0; }
+.bd-app .ct-p-email .unc-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-app .ct-p-phone .unc-sign, .bd-app .ct-p-email .unc-sign { width: 26px; height: 26px; }
+.bd-app .ct-p-phone .unc-val, .bd-app .ct-p-email .unc-val { padding-right: 6px; }
+/* At phone width an Unconfirmed phone is a line of its own under the name (#1067): its 44px sign and the
+   whole number would not fit beside Call (This Week by the screen, Contacts by the list's width). */
+.bd-app .wk-p-uphone, .bd-app .ct-p-uphone { display: none; }
+.bd-app .wk-p-subphone { white-space: nowrap; }
+/* A row with no buttons (a manager's view, next week's preview) on a phone: an Unconfirmed phone in its
+   .wk-row-meta goes under the company, which keeps the row's width (#1067). */
+@container wk-main (max-width: 519.98px) {
+  .bd-app .wk-co.has-uphone > .wk-co-head { grid-template-columns: minmax(0, 1fr); grid-template-areas: "who" "acts" "pill" "reason"; }
+  .bd-app .wk-co.has-uphone .wk-row-meta { align-items: flex-start; }
+}
+.bd-app .unc-val[data-unc-field="phone"] .unc-text { white-space: nowrap; }
+@media (max-width: 767px) {
+  .bd-app .wk-person.has-uphone { grid-template-areas: "star av who acts" "star av uph uph" "star av facts facts"; }
+  .bd-app .wk-person.has-uphone.has-del { grid-template-areas: "star av who acts" "star av uph uph" "star av facts del"; }
+  .bd-app .wk-person.has-uphone.has-del.no-del { grid-template-areas: "star av who acts" "star av uph uph" "star av facts facts"; }
+  .bd-app .wk-person.has-uphone .wk-p-subphone { display: none; }
+  .bd-app .wk-person.has-uphone .wk-p-uphone { display: block; grid-area: uph; min-width: 0; }
+}
+@container ct-list (max-width: 759.98px) {
+  .bd-app .ct-person.has-uphone .ct-p-sub-phone { display: none; }
+  .bd-app .ct-person.has-uphone .ct-p-uphone { display: block; grid-column: 1; grid-row: 2; min-width: 0; }
+  .bd-app .ct-person.has-uphone .ct-p-status { grid-row: 3; }
+  .bd-app .ct-person.has-uphone .ct-p-call, .bd-app .ct-person.has-uphone .ct-p-trash { grid-row: 1 / span 3; }
+}
+/* A "Call <number>" button on an Unconfirmed phone (settled question 20): the warning icon after the words. */
+.bd-app .unc-call { display: inline-flex; align-items: center; margin-left: 2px; }
+.bd-app .unc-call .tw-ico { width: 16px; height: 16px; }
 @media (max-width: 767px) {
   .bd-app .unc-sign { width: var(--bd-hit); height: var(--bd-hit); min-width: 44px; min-height: 44px; }
   .bd-app .unc-val { padding-right: 10px; }

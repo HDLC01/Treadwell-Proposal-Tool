@@ -448,6 +448,98 @@
 
   function phoneOf(c) { return c && c.phone ? BD.fmtPhone(c.phone) : ""; }
 
+  // ── Unconfirmed phone (#1067, spec #1064; BD.unconfirmed in bd-shared.js) ──────────────────────
+  // This Week shows no email, so only the phone: on each person's line, in the preview and read-only rows
+  // and on Next up's read-only phone line, each its own piece of markup.
+  /** Confirmed and Wrong, remove: anyone who can edit a contact (never a BD manager), on a contact that is
+   *  not archived, as on the Contacts and contact pages. A row's person does not say archived; the contact's
+   *  details do, and a refusal ("This contact is archived") reads them again, so the buttons do not come back. */
+  function mayConfirmValue(c) {
+    var d = c && S.details[c.id];
+    var archived = !!((c && c.archived_at) || (d && d.contact && d.contact.archived_at));
+    return !!(S.can && S.can.edit_contact === true) && !archived;
+  }
+
+  function uncOpts(c) {
+    return { kind: "phone", mark: c.unconfirmed_phone, name: c.name, canAct: mayConfirmValue(c), contactId: c.id,
+             value: BD.fmtPhone(c.phone || c.phone_e164),
+             done: function (r, act) { settledPhone(c.id, act, r && r.contact); },
+             stale: function (e) { BD.unconfirmed.close(false); fail(e); refreshAll([c.id]); } };
+  }
+
+  /** The phone of `c` as its own piece of markup: in the caution style with the warning sign while it is
+   *  an Unconfirmed phone. "" when there is none. */
+  function phoneHTML(c) {
+    var num = phoneOf(c);
+    if (!num) return "";
+    return c.unconfirmed_phone ? BD.unconfirmed.valueHTML(uncOpts(c), esc(num)) : '<span class="wk-phone">' + esc(num) + "</span>";
+  }
+
+  /** The person a warning sign belongs to, as a contact: the person line's, else the row's first (a preview
+   *  or read-only row, Next up). */
+  function signContact(sign) {
+    var host = sign.closest("[data-task], [data-preview-task]");
+    if (!host) return null;
+    if (host.hasAttribute("data-preview-task")) {
+      var nw = S.nextWeek, id = host.getAttribute("data-preview-task"), tasks = {};
+      ((nw && nw.tasks) || []).forEach(function (t) { tasks[t.id] = t; });
+      var pr = rowsOf(nw).filter(function (x) { return String(x.id) === id; })[0];
+      return pr ? asContact(pr, firstOf(pr) || {}, tasks) : null;
+    }
+    var r = rowOf(sign);
+    if (!r) return null;
+    var who = sign.closest("[data-person]");
+    if (who) return asContact(r, personOf(sign, r));
+    return sign.closest("#wk-next") ? contactFor(r) : asContact(r, firstOf(r) || {});
+  }
+
+  /** Where the focus goes once the week is drawn again after Confirmed or Wrong, remove on `sign`, in turn:
+   *  the same person's line, else the place the sign was in (Next up, the row's toggle, or a preview row,
+   *  which has no line or toggle), else Next up. Never the page's body. */
+  function backOf(sign) {
+    var num = function (el, attr) { return String(el.getAttribute(attr)).replace(/[^\d]/g, ""); };
+    var who = sign.closest("[data-person]");
+    var pre = sign.closest("[data-preview-task]"), task = sign.closest("[data-task]");
+    var place = sign.closest("#wk-next") ? "#wk-next"
+      : pre ? '#wk-preview [data-preview-task="' + num(pre, "data-preview-task") + '"]'
+      : task ? '[data-task="' + num(task, "data-task") + '"]' : null;
+    var out = [];
+    if (place && who) out.push(place + ' [data-person="' + num(who, "data-person") + '"] .wk-p-name');
+    if (place) out.push(task && !pre && place !== "#wk-next" ? "#wk-t-" + num(task, "data-task") : place);
+    out.push("#wk-next");
+    return out;
+  }
+
+  function openUnconfirmed(sign) {
+    var c = signContact(sign);
+    if (!c || !c.unconfirmed_phone) return;
+    var o = uncOpts(c), back = backOf(sign);
+    o.done = function (r, act) { settledPhone(c.id, act, r && r.contact, back); };
+    BD.unconfirmed.open(sign, o);
+  }
+
+  /** After Confirmed or Wrong, remove: every copy of the person the page holds (this week's and next
+   *  week's rows and tasks, the contact details it loaded) takes the server's answer, and the week is drawn
+   *  again in place, the focus going to the first of `back` on show (backOf). */
+  function settledPhone(id, act, contact, back) {
+    if (contact) {
+      [S.week, S.nextWeek].forEach(function (w) {
+        rowsOf(w).forEach(function (x) { (x.people || []).forEach(function (p) { BD.unconfirmed.patch(p, contact); }); });
+        ((w && w.tasks) || []).forEach(function (t) { BD.unconfirmed.patch(t.contact, contact); });
+      });
+      var d = S.details[id];
+      if (d) BD.unconfirmed.patch(d.contact, contact);
+    }
+    renderAll();
+    var to = shownTarget(back || ["#wk-next"]);
+    if (to) {
+      // A preview row (or the page's heading) is not a control: it takes the focus by script only.
+      if (to.tabIndex < 0 && !to.hasAttribute("tabindex")) to.setAttribute("tabindex", "-1");
+      to.focus();
+    }
+    toast(act === "confirm" ? "Phone confirmed." : "Phone removed.", { kind: "ok" });
+  }
+
   /** The reason to show on a row: the first one the status pill does not already say, up to its
    *  first ";" ("Last live talk 7 months ago; needs 3 a year" -> "Last live talk 7 months ago"). */
   function reasonOf(t) {
@@ -746,8 +838,8 @@
   function callBtnHTML(c) {
     var href = BD.telHref(c);
     if (!href) return '<span class="wk-nophone">No phone</span>';
-    return '<a class="btn-call" href="' + esc(href) + '" data-act="call" aria-label="' + esc("Call " + c.name + ", " + phoneOf(c)) + '">' +
-      icon("phone", 20) + "</a>";
+    return '<a class="btn-call" href="' + esc(href) + '" data-act="call" aria-label="' +
+      esc("Call " + c.name + ", " + phoneOf(c) + BD.unconfirmed.callWords(!!c.unconfirmed_phone)) + '">' + icon("phone", 20) + "</a>";
   }
 
   function companyName(r) { return (r && r.company && r.company.name) || ""; }
@@ -777,7 +869,13 @@
   function personHTML(r, p, tasks) {
     var c = asContact(r, p, tasks);
     var href = contactHref(c);
-    var sub = [c.title, phoneOf(c)].filter(Boolean).join(" · ");
+    // The title, then the phone as its own piece of markup (#1067): an Unconfirmed one carries its sign. On
+    // a phone, where the sign and the whole number do not fit beside Call, an Unconfirmed phone moves to a
+    // line of its own under the name (bd.css .wk-person.has-uphone).
+    var phone = phoneHTML(c);
+    var uphone = !!(phone && c.unconfirmed_phone);
+    // The dot rides with the phone (bd.css: .wk-p-subphone keeps one line), never left at the title's end.
+    var sub = (c.title ? esc(c.title) : "") + (phone ? (c.title ? " " : "") + '<span class="wk-p-subphone">' + (c.title ? "· " : "") + phone + "</span>" : "");
     // No "Needs confirming" flag (Hanz, 2026-12-02): only "Not the right person", what this week found.
     var flag = p.not_right_person ? BD.pill("warn", "Not the right person") : "";
     // The trash icon (#904), as on the Contacts page: the person's owner and the BD admins. The line's last
@@ -794,10 +892,12 @@
     // else a plain star when they are primary, else a same-width gap so the names line up. A Primary
     // contact's whole line is gold.
     var star = pStarOf(r, p, "wk-ps-" + r.id + "-" + p.id) || '<span class="wk-pstar-gap" aria-hidden="true"></span>';
-    return '<div class="wk-person' + BD.primaryClass(p) + (del ? " has-del" : "") + (del && !mayDel ? " no-del" : "") + '" role="listitem" data-person="' + esc(p.id) + '">' + star + BD.avatarHTML(c.name || "", "sm") +
+    return '<div class="wk-person' + BD.primaryClass(p) + (del ? " has-del" : "") + (del && !mayDel ? " no-del" : "") + (uphone ? " has-uphone" : "") +
+      '" role="listitem" data-person="' + esc(p.id) + '">' + star + BD.avatarHTML(c.name || "", "sm") +
       '<div class="wk-p-who">' + (href ? '<a class="wk-p-name" href="' + esc(href) + '">' + esc(c.name) + "</a>" :
         '<span class="wk-p-name">' + esc(c.name) + "</span>") +
-      (sub ? '<span class="wk-p-sub">' + esc(sub) + "</span>" : "") + "</div>" +
+      (sub ? '<span class="wk-p-sub">' + sub + "</span>" : "") + "</div>" +
+      (uphone ? '<div class="wk-p-uphone">' + phone + "</div>" : "") +
       '<div class="wk-p-facts">' + personFacts(p).map(function (l) { return "<span>" + esc(l) + "</span>"; }).join("") +
       (flag ? '<span class="wk-p-flag">' + flag + "</span>" : "") + "</div>" + acts + del + "</div>";
   }
@@ -828,6 +928,9 @@
     var hook = o.preview ? ' data-preview-task="' + esc(r.id) + '"'
       : ' data-task="' + esc(r.id) + '" data-status="' + esc(r.status) + '" data-company="' + esc(r.company && r.company.id) + '"';
     var reason = reasonOf(r);
+    // A row with no buttons shows its first person's phone (.wk-row-meta): an Unconfirmed one, with its 44px
+    // sign, takes a line of its own under the company on a phone (bd.css .wk-co.has-uphone).
+    var uphone = (o.preview || !S.canAct) && !!(c.unconfirmed_phone && phoneOf(c));
     // A pinned maintenance follow-up says "Maintenance · due" (the neutral "Maintenance" pill would repeat it,
     // but a Key account pill still shows beside it).
     var status = BD.statusPill(c, r.reasons, maint);
@@ -843,12 +946,12 @@
     // a person's own choices are in their More inside the opened row, the account's delete under them).
     var quick = !o.preview && S.canAct && isOpen(r);
     if (o.preview) {
-      acts = '<span class="wk-row-meta">' + esc(phoneOf(c)) + "</span>";
+      acts = '<span class="wk-row-meta">' + phoneHTML(c) + "</span>";
     } else if (S.canAct) {
       acts = '<span class="wk-row-acts">' + (quick ? offBtnHTML(r) + doneBtnHTML(r, true) : "") +
         moreBtnHTML("More for " + companyName(r), "hide-phone") + "</span>";
     } else {
-      acts = '<span class="wk-row-meta"><span>' + esc(phoneOf(c)) + "</span>" +
+      acts = '<span class="wk-row-meta">' + phoneHTML(c) +
         (S.canPick && r.score != null && !maint ? '<span class="wk-score">' + esc("Priority " + r.score) + "</span>" : "") + "</span>";
     }
     var n = (r.people || []).length;
@@ -864,7 +967,7 @@
       : '<button type="button" class="wk-co-toggle" data-act="toggle" id="wk-t-' + esc(r.id) + '" aria-expanded="' + opened +
         '" aria-controls="wk-p-' + esc(r.id) + '">' + main + BD.coChevHTML() + "</button>";
     return '<li class="list-row wk-row wk-co' + (isGreen(r) ? " wk-maint" : "") + (opened ? " is-open" : "") + (two ? " wk-row-two" : "") +
-      (S.canAct && !o.preview ? "" : " is-readonly") + '"' + hook + ">" +
+      (S.canAct && !o.preview ? "" : " is-readonly") + (uphone ? " has-uphone" : "") + '"' + hook + ">" +
       '<div class="wk-co-head"><span class="wk-who">' + toggle + "</span>" +
       '<span class="wk-reason">' + reasonHTML(reason) + "</span>" +
       '<span class="wk-pill">' + pill + "</span>" + acts + "</div>" +
@@ -884,7 +987,8 @@
       var href = BD.telHref(c);
       acts = '<div class="wk-next-acts">' +
         (href
-          ? '<a class="btn btn-primary wk-call" href="' + esc(href) + '" data-act="call">' + icon("phone", 18) + esc("Call " + phoneOf(c)) + "</a>"
+          ? '<a class="btn btn-primary wk-call" href="' + esc(href) + '" data-act="call"' + BD.unconfirmed.callAttr("Call " + phoneOf(c), !!c.unconfirmed_phone) + ">" +
+            icon("phone", 18) + esc("Call " + phoneOf(c)) + BD.unconfirmed.callHTML(!!c.unconfirmed_phone) + "</a>"
           : '<button type="button" class="btn" disabled>No phone number</button>') +
         // Not this week and Done, maintenance included (#1011). The buttons after Call are one group
         // (bd.css .wk-next-acts-end): on a phone where Call's whole number and they do not fit one line,
@@ -895,7 +999,9 @@
         moreBtnHTML("More for " + c.name, "wk-next-more") + "</span></div>" +
         (S.canPick && r.score != null && !maint ? '<p class="wk-score wk-next-score">' + esc("Priority " + r.score) + "</p>" : "");
     } else {
-      acts = '<p class="wk-next-phone">' + esc([phoneOf(c), S.canPick && r.score != null && !maint ? "Priority " + r.score : ""].filter(Boolean).join(" · ")) + "</p>";
+      var score = S.canPick && r.score != null && !maint ? "Priority " + r.score : "";
+      var ph = phoneHTML(c);
+      acts = '<p class="wk-next-phone">' + ph + (ph && score ? " · " : "") + esc(score) + "</p>";
     }
     var live = d ? lastLive(d) : null;
     var side, line;
@@ -1687,6 +1793,9 @@
     var target = e.target;
     if (!target.closest) return;
     if (target.closest("[data-call-root]") || target.closest(".menu")) return;   // BDCall's own, and the menu's
+    // An Unconfirmed phone's warning sign (#1067): its confirm box, never the row's toggle.
+    var sign = target.closest("button.unc-sign");
+    if (sign && main.contains(sign)) { openUnconfirmed(sign); return; }
     var btn = target.closest("[data-act]");
     if (!btn || !main.contains(btn)) {
       // A click anywhere else on a row's head (its reason, its pills) opens or closes it too.
@@ -1943,6 +2052,9 @@
       S.canRun = me.can.run_batch === true;
       S.canPick = me.can.pick_owner === true;
       S.can = me.can;                                  // the primary star (#1015): mayMarkPrimary(p)
+      // Words that belong to one value (an Unconfirmed phone's "Found on <page>", #1067) show on hover,
+      // keyboard focus and tap.
+      BD.tips.wire();
       // ai_enabled only shows or hides "Suggest from my note", and the run day and hour only word the
       // empty week: a failure is just "off" and the default. A week drawn before they answer is
       // drawn again.
