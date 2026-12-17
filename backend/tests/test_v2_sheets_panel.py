@@ -743,7 +743,7 @@ def _decls(rules, selector, media=None):
 
 
 # the overlays the shell draws, where they say their z-index: the sticky head must sit under every one of them
-OVERLAYS = {"#tw-toasts": "auth.js", "#tw-sidebar": "auth.js", "#tw-notif-panel": "auth.js", ".tw-ov": "shared.js"}
+OVERLAYS = {"#tw-urgent": "auth.js", "#tw-sidebar": "auth.js", "#tw-notif-panel": "auth.js", ".tw-ov": "shared.js"}
 
 
 def _overlay_floor():

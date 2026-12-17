@@ -955,7 +955,7 @@
       }
     }
 
-    mountNotifications();
+    mountNotifications(currentUser && currentUser.email || "");
   }
 
   // ── A page this account may not open ──
@@ -1012,7 +1012,7 @@
   }
 
   // ── Notification bell (#969) ──
-  // Each person's own bell. Polls /api/bell, which answers the SIGNED-IN person's cards and badge
+  // Each person's own bell. Checks /api/bell, which answers the SIGNED-IN person's cards and badge
   // (the server never reads an email from the browser). One card per Project (or per Basisboard
   // opportunity, Lead, ...): its newest line, "and N more", and when it really happened, in Central,
   // grouped Today / Yesterday / Earlier (the server works both out). Opening the panel marks seen
@@ -1025,12 +1025,32 @@
   // never marks anything seen and its cards that are not theirs carry no Mark read or Dismiss.
   // Closing the panel goes back to Mine.
   //
+  // Urgent (#971): an unread Urgent card is PINNED, in its own "Urgent" group above Today, and red.
+  // It also pops up: ONE pop-up at a time, saying "N more urgent items" when there are others, and
+  // it stays until clicked. Open marks it read and goes to it; Close marks that one card seen up to
+  // the Urgent row it showed (it stays unread and pinned), so the next check, in this tab or any
+  // other, no longer offers it, while a newer Urgent row on the same card is a new pop-up. The
+  // pop-up's words sit in ONE assertive alert live region, written as plain text (textContent, never
+  // markup). Both actions are also in the panel: a card's link marks it read, and opening the panel
+  // marks seen (only while the tab is in view: a hidden tab's open panel is not being looked at).
+  //
+  // ONE CHECK FOR EVERY OPEN TAB (#971). Staff keep several tabs open all day. The tabs share their
+  // check through a BroadcastChannel: whichever tab is due takes a Web Lock, asks the server and
+  // posts the answer to the others; the time of the last check sits in localStorage, so a tab
+  // finding it fresh waits for the answer instead of asking again. A visible tab is due every
+  // minute; when every tab is hidden one of them checks at most every 5 minutes, and says so
+  // (`?hidden=1`), so the server reads no Basisboard for it. A check that gets no answer is given up
+  // after 20 seconds, so one stuck request never holds the lock from every tab. A tab that opens
+  // asks the others for their last answer (less what they have closed since), and checks on its
+  // own if none comes.
+  //
   // The old routes (/api/notifications, /seen) still answer for one release, for tabs that were
   // open before the deploy and still run the old script. All wiring is here (CSP: no inline
-  // handlers, no inline styles); every value goes in through esc().
-  function mountNotifications() {
+  // handlers, no inline styles); every value goes in through esc() or textContent.
+  function mountNotifications(me) {
     const bell = document.getElementById("tw-bell");
     if (!bell || document.getElementById("tw-notif-panel")) return;
+    me = String(me || "").toLowerCase();
 
     const panel = document.createElement("div");
     panel.id = "tw-notif-panel"; panel.hidden = true;
@@ -1048,19 +1068,47 @@
     back.id = "tw-notif-backdrop"; back.hidden = true;
     document.body.appendChild(back);
 
-    // Bottom-right toast stack for brand-new customer messages (slides in on poll).
-    const toasts = document.createElement("div");
-    toasts.id = "tw-toasts";
-    document.body.appendChild(toasts);
+    // The Urgent pop-up, bottom right. Its live region is in the page from the start and is never
+    // hidden (a region that appears with its words already in it is not reliably announced); the
+    // card around it only shows while there is something in it.
+    const pop = document.createElement("div");
+    pop.id = "tw-urgent";
+    pop.innerHTML =
+      '<div class="tw-urgent-live" id="tw-urgent-live" role="alert" aria-live="assertive" aria-atomic="true">' +
+      '<span class="tw-urgent-kicker" id="tw-urgent-kicker"></span>' +
+      '<span class="tw-urgent-title" id="tw-urgent-title"></span>' +
+      '<span class="tw-urgent-body" id="tw-urgent-body"></span>' +
+      '<span class="tw-urgent-time" id="tw-urgent-time"></span>' +
+      '<span class="tw-urgent-more" id="tw-urgent-more"></span></div>' +
+      '<div class="tw-urgent-acts" id="tw-urgent-acts" hidden>' +
+      '<button type="button" class="tw-urgent-open" id="tw-urgent-open" aria-describedby="tw-urgent-title">Open</button>' +
+      '<button type="button" class="tw-urgent-close" id="tw-urgent-close" aria-describedby="tw-urgent-title">Close</button></div>';
+    document.body.appendChild(pop);
+    const popPart = (id) => pop.querySelector("#tw-urgent-" + id);
 
     let cards = [], open = false, setUp = true, note = "", view = "mine";
-    let toasted = loadToasted();   // event ids already previewed (per browser) so we never repeat
+    let mine = [];                 // the person's own cards, from the last check
+    let popIds = [];               // the pop-up candidates the last check named, newest first
+    let popRows = {};              // card id -> the newest unseen Urgent row the last check named
+    // Closed or opened in this tab: card id -> the Urgent row it was showing. A check naming the
+    // card with a NEWER row (the Customer wrote again) pops it up again.
+    let closedAt = new Map();
+    let showing = "";              // what the pop-up says now, so a check saying the same is silent
+    let latest = null;             // the last answer this tab holds, for a tab that asks for it
 
     // `c.icon` is a js/icons.js glyph NAME the server sends with each card, read directly at each
     // call site (icon(c.icon || "info", size)), so a new kind of item needs no frontend change.
     const GROUPS = [["today", "Today"], ["yesterday", "Yesterday"], ["earlier", "Earlier"]];
     // The level's colour rides the classes the old bell already styled.
     const SEV = { urgent: "high", normal: "medium", info: "low" };
+    const VISIBLE_MS = 60000, HIDDEN_MS = 300000, SLACK_MS = 2000, ASK_MS = 1500;
+    const GIVE_UP_MS = 20000;      // a check with no answer by then is abandoned, freeing the lock
+    const CHECKED_KEY = "tw_bell_checked_at";
+    try { localStorage.removeItem("tw_toasted"); } catch { /* the old toast's key, no longer used */ }
+
+    const rowOf = (id) => Number(popRows[id]) || 0;
+    const isClosed = (id) => closedAt.has(id) && closedAt.get(id) >= rowOf(id);
+    function closeHere(id) { closedAt.set(id, rowOf(id)); }
 
     function headers(json) {
       const h = { Authorization: "Bearer " + (window.__TW_TOKEN || "") };
@@ -1075,44 +1123,6 @@
         .then((r) => r.json())
         .then((j) => { if (j && j.ok && typeof j.badge === "number") setBadge(j.badge); return j; })
         .catch(() => null);
-    }
-
-    // Which message ids we've already shown a toast for — survives navigation via
-    // localStorage, capped so it can't grow without bound.
-    function loadToasted() {
-      try { return new Set(JSON.parse(localStorage.getItem("tw_toasted") || "[]")); }
-      catch { return new Set(); }
-    }
-    function saveToasted(set) {
-      try { localStorage.setItem("tw_toasted", JSON.stringify(Array.from(set).slice(-100))); }
-      catch { /* quota / private mode — best-effort */ }
-    }
-    function showToast(c) {
-      const el = document.createElement("div");
-      el.className = "tw-toast";
-      el.innerHTML =
-        '<span class="tw-toast-ico">' + icon(c.icon || "info", 17) + '</span>' +
-        '<span class="tw-toast-main">' +
-        '<span class="tw-toast-title">' + esc(c.title || "") + '</span>' +
-        '<span class="tw-toast-body">' + esc(c.body || "") + '</span>' +
-        '<span class="tw-toast-time">' + esc(c.time_label || "") + '</span></span>' +
-        '<button class="tw-toast-x" title="Dismiss" aria-label="Dismiss">×</button>';
-      toasts.appendChild(el);
-      requestAnimationFrame(() => el.classList.add("tw-toast-in"));   // trigger slide-in
-      let gone = false;
-      const dismiss = () => {
-        if (gone) return; gone = true;
-        el.classList.remove("tw-toast-in");
-        setTimeout(() => el.remove(), 400);   // after the slide-out transition
-      };
-      el.querySelector(".tw-toast-x").addEventListener("click", (e) => { e.stopPropagation(); dismiss(); });
-      el.addEventListener("click", () => {
-        const to = safeNotifLink(c.link);
-        if (!to) return;
-        post("/api/bell/read", { card: c.id }, true);
-        location.href = to;
-      });
-      setTimeout(dismiss, 10000);   // auto-dismiss
     }
 
     /** The badge, and the same count at the front of the tab title ("(3) Direct Projects"). */
@@ -1133,7 +1143,8 @@
       const more = Number(c.more) > 0
         ? '<span class="tw-notif-more">and ' + esc(c.more) + ' more</span>' : "";
       const test = c.is_test ? ' <span class="tw-notif-test">Test</span>' : "";
-      return '<div class="tw-notif-card' + (c.unread ? " is-unread" : "") + '">' +
+      return '<div class="tw-notif-card' + (c.unread ? " is-unread" : "") +
+        (c.pinned ? " is-pinned" : "") + '">' +
         '<a class="tw-notif-item sev-' + esc(SEV[c.level] || "low") + '" href="' +
         esc(safeNotifLink(c.link) || "#") + '" data-card="' + id + '">' +
         '<span class="tw-notif-ico">' + icon(c.icon || "info", 16) + '</span>' +
@@ -1158,10 +1169,15 @@
           ' <span>You’re all caught up</span></div>';
         return;
       }
-      list.innerHTML = GROUPS.map(([key, label]) => {
-        const mine = cards.filter((c) => (c.group || "earlier") === key);
-        return mine.length
-          ? '<div class="tw-notif-group">' + label + '</div>' + mine.map(cardHtml).join("") : "";
+      // Pinned first, in their own group, whenever they happened; then the rest by day.
+      const pinned = cards.filter((c) => c.pinned);
+      const rest = cards.filter((c) => !c.pinned);
+      list.innerHTML = (pinned.length
+        ? '<div class="tw-notif-group tw-notif-group-urgent">Urgent</div>' + pinned.map(cardHtml).join("")
+        : "") + GROUPS.map(([key, label]) => {
+        const these = rest.filter((c) => (c.group || "earlier") === key);
+        return these.length
+          ? '<div class="tw-notif-group">' + label + '</div>' + these.map(cardHtml).join("") : "";
       }).join("");
       list.querySelectorAll("a.tw-notif-item").forEach((a) =>
         a.addEventListener("click", () => readCard(a.dataset.card, true)));
@@ -1173,61 +1189,193 @@
     function readCard(id, leaving) {
       const c = cards.find((x) => x.id === id);
       if (c && c.mine === false) return;      // not theirs: nothing of theirs to mark read
-      if (c) { c.unread = false; c.unseen = false; c.more = 0; }
+      if (c) { c.unread = false; c.unseen = false; c.more = 0; c.pinned = false; }
+      closeHere(id);
       post("/api/bell/read", { card: id }, leaving);
       if (!leaving) renderList();
     }
     function dismissCard(id) {
       cards = cards.filter((x) => x.id !== id);
+      mine = mine.filter((x) => x.id !== id);
+      closeHere(id);
       post("/api/bell/dismiss", { card: id });
       renderList();
     }
-    /** Seen, up to the newest row this panel showed: a row the panel never drew stays new. */
+    /** Seen, up to the newest row this panel showed: a row the panel never drew stays new. Every
+     *  pop-up candidate is a card the panel showed, so none is left to pop up. Only while the tab
+     *  is in view: a hidden tab's open panel, refreshed by another tab's check, is not being read. */
     function markSeen() {
       if (view !== "mine") return;           // All team is for looking; it never clears a badge
+      if (document.hidden) return;
       const upTo = cards.reduce((m, c) => Math.max(m, Number(c.row_id) || 0), 0);
+      popIds.forEach(closeHere);
       if (!upTo || !cards.some((c) => c.unseen)) return;
       cards.forEach((c) => { c.unseen = false; });
       post("/api/bell/seen", { up_to: upTo });
     }
-    async function poll() {
-      // A background tab has nothing to show, and staff keep several tabs open all day.
-      if (document.hidden) return;
+
+    // ── the Urgent pop-up ──
+    /** The candidate it shows now: the newest the last check named that this tab has not closed. */
+    function waiting() {
+      return popIds.filter((id) => !isClosed(id) && mine.some((c) => c.id === id));
+    }
+    function renderPop() {
+      const left = open ? [] : waiting();
+      const c = left.length ? mine.find((x) => x.id === left[0]) : null;
+      const acts = popPart("acts");
+      if (!c) {
+        if (!showing) return;
+        showing = "";
+        ["kicker", "title", "body", "time", "more"].forEach((k) => { popPart(k).textContent = ""; });
+        pop.classList.remove("is-on");
+        acts.hidden = true;
+        const focused = document.activeElement;
+        if (focused && pop.contains && pop.contains(focused)) bell.focus();
+        return;
+      }
+      const n = left.length - 1;
+      const words = [c.id, rowOf(c.id), c.title || "", c.body || "", c.time_label || "", n].join("\u0000");
+      if (words === showing) return;       // the same words again: not announced twice
+      showing = words;
+      pop.dataset.card = c.id;
+      popPart("kicker").textContent = "Urgent";
+      popPart("title").textContent = c.title || "";
+      popPart("body").textContent = c.body || "";
+      popPart("time").textContent = c.time_label || "";
+      popPart("more").textContent = n > 0 ? n + (n === 1 ? " more urgent item" : " more urgent items") : "";
+      pop.classList.add("is-on");
+      acts.hidden = false;
+    }
+    function popCard() {
+      const id = pop.dataset.card || "";
+      return showing && id ? mine.find((x) => x.id === id) || null : null;
+    }
+    /** Open: read, and go to it. A card with no link of ours opens the panel instead. */
+    function openPop() {
+      const c = popCard();
+      if (!c) return;
+      const to = safeNotifLink(c.link);
+      closeHere(c.id);
+      c.unread = false; c.unseen = false; c.pinned = false;
+      post("/api/bell/read", { card: c.id }, !!to);
+      if (to) { location.href = to; return; }
+      renderPop();
+      openP();
+    }
+    /** Close: that one card seen, up to the Urgent row it showed (a newer one, recorded while it
+     *  was up, still pops up). It stays unread and pinned in the panel. */
+    function closePop() {
+      const c = popCard();
+      if (!c) return;
+      const row = rowOf(c.id);
+      closeHere(c.id);
+      c.unseen = false;
+      post("/api/bell/seen", row ? { card: c.id, up_to: row } : { card: c.id });
+      renderPop();
+    }
+    popPart("open").addEventListener("click", (e) => { e.stopPropagation(); openPop(); });
+    popPart("close").addEventListener("click", (e) => { e.stopPropagation(); closePop(); });
+
+    // ── one check for every open tab ──
+    let channel = null;
+    try {
+      if (typeof window.BroadcastChannel === "function") channel = new window.BroadcastChannel("tw-bell");
+    } catch { channel = null; }
+    function lastChecked() {
+      try { return Number(localStorage.getItem(CHECKED_KEY)) || 0; } catch { return 0; }
+    }
+    function due() {
+      return Date.now() - lastChecked() >= (document.hidden ? HIDDEN_MS : VISIBLE_MS) - SLACK_MS;
+    }
+    /** Run `job` in ONE tab at a time; a tab finding another already checking does nothing. */
+    function alone(job) {
+      const locks = window.navigator && window.navigator.locks;
+      if (locks && typeof locks.request === "function") {
+        return locks.request("tw-bell-check", { ifAvailable: true }, (lock) => (lock ? job() : null))
+          .catch(() => null);
+      }
+      return job();
+    }
+    /** The person's own answer, from this tab's check or another tab's. */
+    function takeMine(j) {
+      latest = j;
+      setUp = j.set_up !== false; note = j.note || "";
+      mine = Array.isArray(j.cards) ? j.cards : [];
+      popIds = Array.isArray(j.popups) ? j.popups.map(String) : [];
+      popRows = j.popup_rows && typeof j.popup_rows === "object" ? j.popup_rows : {};
+      // A card closed here stays closed while a check still names it at the row it was showing (the
+      // server has the close); a check naming it with a newer row, or not at all, forgets it.
+      closedAt = new Map(Array.from(closedAt).filter(([id]) => popIds.indexOf(id) >= 0 && isClosed(id)));
+      setBadge(j.badge || 0);
+      const u = Number(j.urgent) || 0;
+      bell.setAttribute("aria-label", u > 0 ? "Notifications, " + u + " urgent" : "Notifications");
+      if (view === "mine") {
+        cards = mine;
+        if (open) { renderList(); markSeen(); }   // markSeen does nothing while the tab is hidden
+      }
+      renderPop();
+    }
+    function check(force) {
+      if (!force && !due()) return Promise.resolve();
+      return alone(async () => {
+        if (!force && !due()) return;
+        try { localStorage.setItem(CHECKED_KEY, String(Date.now())); } catch { /* private mode */ }
+        const hidden = !!document.hidden;
+        const ctl = typeof window.AbortController === "function" ? new window.AbortController() : null;
+        const timer = ctl ? setTimeout(() => ctl.abort(), GIVE_UP_MS) : 0;
+        try {
+          const r = await fetch(apiBase() + "/api/bell" + (hidden ? "?hidden=1" : ""),
+                                { headers: headers(false), signal: ctl ? ctl.signal : undefined });
+          const j = await r.json();
+          if (j && j.ok) {
+            takeMine(j);
+            if (channel) channel.postMessage({ type: "feed", who: me, feed: j });
+          }
+        } catch { /* offline, or given up: keep the last view */ }
+        finally { clearTimeout(timer); }
+      });
+    }
+    /** All team, asked by this tab alone while its panel shows it. */
+    async function loadTeam() {
       try {
-        const asked = view;
-        const r = await fetch(apiBase() + "/api/bell" + (asked === "team" ? "?view=team" : ""),
-                              { headers: headers(false) });
+        const r = await fetch(apiBase() + "/api/bell?view=team", { headers: headers(false) });
         const j = await r.json();
-        if (asked !== view) return;           // switched while it was on its way
+        if (view !== "team") return;          // switched while it was on its way
         if (j && j.ok) {
           setUp = j.set_up !== false; note = j.note || "";
           cards = Array.isArray(j.cards) ? j.cards : [];
-          setBadge(j.badge || 0);
-          if (open) { renderList(); markSeen(); }
-          else maybeToast();
+          if (open) renderList();
         }
       } catch { /* offline — keep the last view */ }
     }
-    // Preview brand-new customer messages: not yet seen by this person AND not shown in this
-    // browser before. Toast the 3 newest and mark the rest previewed so a backlog lands in the bell
-    // without a toast storm. Never toasts while the bell panel is open.
-    function maybeToast() {
-      if (open || view !== "mine") return;
-      const fresh = cards.filter((x) =>
-        x.kind === "portal_message" && x.unseen && !toasted.has(String(x.event_id)));
-      if (!fresh.length) return;
-      fresh.slice(0, 3).forEach(showToast);
-      fresh.forEach((x) => toasted.add(String(x.event_id)));
-      saveToasted(toasted);
+    /** The last answer, for a tab that has just opened, less what was closed or opened here since:
+     *  the server already has those, but this answer is from before. */
+    function sharable() {
+      const popups = (Array.isArray(latest.popups) ? latest.popups.map(String) : [])
+        .filter((id) => !isClosed(id));
+      return Object.assign({}, latest, { popups: popups });
     }
+    let heard = false;
+    if (channel) {
+      channel.addEventListener("message", (e) => {
+        const m = (e && e.data) || {};
+        if (m.who !== me) return;             // another sign-in on this browser: not ours
+        if (m.type === "feed" && m.feed) { heard = true; takeMine(m.feed); }
+        else if (m.type === "hello" && latest) channel.postMessage({ type: "feed", who: me, feed: sharable() });
+      });
+    }
+
     function openP() {
       open = true; panel.hidden = false; back.hidden = false;
+      cards = view === "mine" ? mine : cards;
       renderList();
       markSeen();
+      renderPop();
     }
     function closeP() {
       open = false; panel.hidden = true; back.hidden = true;
       if (view !== "mine") showView("mine");          // the bell opens on Mine
+      renderPop();
     }
     /** Mine or All team: mark the pressed button, and load that view. */
     function showView(which) {
@@ -1237,10 +1385,15 @@
         if (on) b.classList.add("is-on"); else b.classList.remove("is-on");
         b.setAttribute("aria-pressed", on ? "true" : "false");
       });
+      if (view === "mine") {
+        cards = mine;
+        if (open) { renderList(); markSeen(); }
+        return;
+      }
       cards = [];
       const list = document.getElementById("tw-notif-list");
       if (list) list.innerHTML = '<div class="tw-notif-empty">Loading…</div>';
-      poll();
+      loadTeam();
     }
     panel.querySelectorAll(".tw-notif-view").forEach((b) =>
       b.addEventListener("click", (e) => { e.stopPropagation(); showView(b.dataset.view); }));
@@ -1250,11 +1403,24 @@
     back.addEventListener("click", closeP);
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && open) closeP(); });
 
-    poll();
-    setInterval(poll, 60000);   // refresh the badge every minute
-    // Coming back to the tab should show current state immediately rather than up
-    // to a minute later — and it catches up whatever was skipped while hidden.
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+    // A tab that opens just after another checked asks for that answer, and checks on its own if
+    // nobody has one.
+    if (due() || !channel) check(true);
+    else {
+      channel.postMessage({ type: "hello", who: me });
+      setTimeout(() => { if (!heard) check(true); }, ASK_MS);
+    }
+    setInterval(() => {
+      check();
+      if (open && view === "team") loadTeam();
+    }, VISIBLE_MS);
+    // Coming back to a tab shows current state at once when the last check is a minute old; a
+    // panel left open there is now being looked at, so what it shows is seen.
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      if (open) markSeen();
+      check();
+    });
   }
 
   function injectSidebarStyles() {
@@ -1492,25 +1658,34 @@ outline:2px solid var(--tw-red);outline-offset:1px;}
 .tw-notif-view,.tw-notif-read,.tw-notif-dismiss,.tw-notif-close{min-height:44px;}
 .tw-notif-close{min-width:44px;}
 }
-/* bottom-right toast previews for new customer messages */
-#tw-toasts{position:fixed;right:16px;bottom:16px;z-index:9990;display:flex;flex-direction:column;gap:10px;
-width:min(360px,calc(100vw - 28px));pointer-events:none;}
-.tw-toast{pointer-events:auto;display:flex;gap:10px;align-items:flex-start;background:#fff;
-border:1px solid rgba(27,28,28,.12);border-left:3px solid var(--tw-red);border-radius:11px;
-padding:12px 12px 12px 13px;box-shadow:0 12px 34px rgba(0,0,0,.20);cursor:pointer;
-transform:translateX(120%);opacity:0;transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .32s ease;
-font:400 13px/1.4 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--tw-ink);}
-.tw-toast.tw-toast-in{transform:translateX(0);opacity:1;}
-.tw-toast-ico{line-height:1;flex:none;color:var(--tw-ink-v);display:inline-flex;align-items:center;padding-top:2px;}
-.tw-toast-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;}
-.tw-toast-title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.tw-toast-body{color:var(--tw-ink-v);font-size:12px;display:-webkit-box;-webkit-line-clamp:3;
--webkit-box-orient:vertical;overflow:hidden;}
-.tw-toast-time{color:var(--tw-ink-v);font-size:11px;margin-top:2px;}
-.tw-toast-x{border:none;background:none;color:var(--tw-ink-v);font-size:17px;line-height:1;cursor:pointer;
-padding:0 3px;border-radius:6px;flex:none;}
-.tw-toast-x:hover{background:var(--tw-surf-low);color:var(--tw-red-dark);}
-@media (max-width:767px){#tw-toasts{left:12px;right:12px;bottom:12px;width:auto;}}`;
+/* Urgent (#971): an unread Urgent card is pinned in its own group above Today, and red */
+.tw-notif-group-urgent{color:var(--tw-red-dark);}
+.tw-notif-card.is-pinned{border-left:3px solid var(--tw-red);border-radius:0 9px 9px 0;}
+.tw-notif-card.is-pinned .tw-notif-item{background:rgba(200,16,46,.07);}
+.tw-notif-card.is-pinned .tw-notif-title,.tw-notif-card.is-pinned .tw-notif-ico{color:var(--tw-red-dark);}
+/* the Urgent pop-up, bottom right: one at a time, it stays until Open or Close is pressed. The live
+   region inside is always laid out (never display:none), so a screen reader hears each new item. */
+#tw-urgent{position:fixed;right:16px;bottom:16px;z-index:9990;width:min(360px,calc(100vw - 28px));
+pointer-events:none;font:400 13px/1.4 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--tw-ink);}
+#tw-urgent.is-on{pointer-events:auto;background:#fff;border:1px solid rgba(27,28,28,.12);
+border-left:4px solid var(--tw-red);border-radius:11px;padding:12px 12px 10px 13px;
+box-shadow:0 12px 34px rgba(0,0,0,.20);}
+.tw-urgent-live{display:flex;flex-direction:column;gap:2px;min-width:0;}
+.tw-urgent-kicker{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--tw-red-dark);}
+.tw-urgent-title{font-weight:600;color:var(--tw-red-dark);overflow-wrap:anywhere;}
+.tw-urgent-body{color:var(--tw-ink-v);font-size:12px;overflow-wrap:anywhere;}
+.tw-urgent-time,.tw-urgent-more{color:var(--tw-ink-v);font-size:11px;}
+.tw-urgent-more{font-weight:600;}
+/* display only while a pop-up shows: a class display rule on its own would beat the hidden attribute */
+#tw-urgent.is-on .tw-urgent-acts{display:flex;gap:8px;justify-content:flex-end;margin-top:8px;}
+.tw-urgent-open,.tw-urgent-close{border:1px solid rgba(27,28,28,.16);background:#fff;color:var(--tw-ink);
+cursor:pointer;border-radius:8px;padding:6px 14px;font-family:inherit;font-size:13px;font-weight:600;line-height:1.2;min-height:32px;}
+.tw-urgent-open{background:var(--tw-red);border-color:var(--tw-red);color:#fff;}
+.tw-urgent-open:hover{background:var(--tw-red-dark);border-color:var(--tw-red-dark);}
+.tw-urgent-close:hover{background:var(--tw-surf-low);}
+.tw-urgent-open:focus-visible,.tw-urgent-close:focus-visible{outline:2px solid var(--tw-red-dark);outline-offset:2px;}
+@media (max-width:767px){#tw-urgent{left:12px;right:12px;bottom:12px;width:auto;}
+.tw-urgent-open,.tw-urgent-close{min-height:44px;min-width:44px;}}`;
     const style = document.createElement("style");
     style.id = "tw-sidebar-css"; style.textContent = css;
     document.head.appendChild(style);

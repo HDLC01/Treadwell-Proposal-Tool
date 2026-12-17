@@ -25,6 +25,9 @@ WHAT THIS MODULE DOES:
   * "No bid date set" is raised once per Project, half an hour after it was made (no_bid_date_events),
     not on the intake's first autosave, which comes before the bid date is typed.
   * The first run records everything as already seen, so launch day is quiet.
+  * Mine names the unread Urgent count and the pop-up candidates (#971). A hidden tab's check
+    (`basisboard=False`) runs today's builder without Basisboard or the Lead inbox, so a tab left
+    open overnight adds no Basisboard calls.
   * The old /api/notifications and /api/notifications/seen routes are untouched, for tabs opened
     before this shipped.
 
@@ -691,10 +694,11 @@ drafts_mod.add_event_listener(on_tool_event)
 
 
 # ── the feed ──────────────────────────────────────────────────────────────
-def _record_todays_items() -> None:
+def _record_todays_items(basisboard: bool = True) -> None:
     """Run today's builder and record what is new, routed. The first run is the baseline:
-    everything that already exists is recorded as seen, so nobody's badge starts at sixty. Raises
-    NotSetUp."""
+    everything that already exists is recorded as seen, so nobody's badge starts at sixty.
+    `basisboard` False (a hidden tab's check, #971) leaves Basisboard and the Lead inbox unread:
+    their items already recorded stay, and the next visible check reads them. Raises NotSetUp."""
     src = store.source(SOURCE)
     first = src is None
     try:
@@ -702,7 +706,8 @@ def _record_todays_items() -> None:
     except Exception as exc:  # noqa: BLE001 - the bell shows what it has
         log.warning("bell: the drafts list could not be read (%s)", type(exc).__name__)
         summaries = []
-    items, _ = notifications.collect_items(summaries, from_audit_log=False)
+    items, _ = notifications.collect_items(summaries, from_audit_log=False,
+                                           basisboard=basisboard)
     rost, rows = roster(), _portal_rows()
     if first and (rost is None or rows is None):
         return            # the baseline waits for the portal's first answer, or it misses items
@@ -722,7 +727,8 @@ def _record_todays_items() -> None:
 
 
 def not_set_up() -> Dict[str, Any]:
-    return {"ok": True, "set_up": False, "note": NOT_SET_UP, "cards": [], "badge": 0}
+    return {"ok": True, "set_up": False, "note": NOT_SET_UP, "cards": [], "badge": 0,
+            "urgent": 0, "popups": [], "popup_rows": {}}
 
 
 def has_bd_role(email: str) -> bool:
@@ -764,13 +770,15 @@ def team_filter(person: str, denied_pages: Iterable[str], *, bd_role: bool,
 
 
 def feed(person: str, now: Optional[datetime] = None, *, view: str = MINE,
-         denied_pages: Iterable[str] = (), bd_role: Optional[bool] = None) -> Dict[str, Any]:
-    """The bell for one signed-in person: Mine (their own cards) or All team. Never raises for a
-    missing table: that is "not set up"."""
+         denied_pages: Iterable[str] = (), bd_role: Optional[bool] = None,
+         basisboard: bool = True) -> Dict[str, Any]:
+    """The bell for one signed-in person: Mine (their own cards, the unread Urgent count and the
+    pop-up candidates) or All team. `basisboard` False is a hidden tab's check, which never asks
+    Basisboard or the Lead inbox. Never raises for a missing table: that is "not set up"."""
     person = (person or "").strip().lower()
     try:
         try:
-            _record_todays_items()
+            _record_todays_items(basisboard=basisboard)
         except store.NotSetUp:
             raise
         except Exception as exc:  # noqa: BLE001 - a builder failure still shows the stored cards

@@ -10593,6 +10593,7 @@ def api_notifications_seen(request: Request) -> Dict[str, Any]:
 # "set_up": false, never a 500.
 class BellSeenIn(BaseModel):
     up_to: int = 0                    # the newest row id the panel actually showed
+    card: Optional[str] = None        # or ONE card: what closing its Urgent pop-up sends (#971)
 
 
 class BellCardIn(BaseModel):
@@ -10659,19 +10660,27 @@ def _bell_denied_pages(request: Request, person: str) -> List[str]:
 
 
 @app.get("/api/bell")
-def api_bell(request: Request, view: str = "mine") -> Dict[str, Any]:
+def api_bell(request: Request, view: str = "mine", hidden: int = 0) -> Dict[str, Any]:
     """The signed-in person's cards and badge: Mine (their own, the default) or All team (`view=team`:
-    the newest news on every page they may open, which never changes their badge). Every page polls
-    it, so, like the old route, it is where the lead autopilot wakes up after a deploy."""
-    leads_worker.ensure_started(create_estimate=_create_estimate_from_lead,
-                                prequalify=_prequalify_lead)
+    the newest news on every page they may open, which never changes their badge). Mine also names
+    the unread Urgent count and the pop-up candidates (#971). Every visible page checks it, so,
+    like the old route, it is where the lead autopilot wakes up after a deploy.
+
+    `hidden=1` is a hidden tab's check (#971: at most every 5 minutes, where a hidden tab used to
+    check never). It reads the portal but never Basisboard or the Lead inbox, and never wakes the
+    autopilot, so a tab left open overnight adds no Basisboard calls (basisboard-429-outage)."""
+    quiet = bool(hidden)
+    if not quiet:
+        leads_worker.ensure_started(create_estimate=_create_estimate_from_lead,
+                                    prequalify=_prequalify_lead)
     person = _bell_person(request)
     team = (view or "").strip().lower() == bell.TEAM
     try:
         if team:
             return bell.feed(person, view=bell.TEAM,
-                             denied_pages=_bell_denied_pages(request, person))
-        return bell.feed(person)
+                             denied_pages=_bell_denied_pages(request, person),
+                             basisboard=not quiet)
+        return bell.feed(person, basisboard=not quiet)
     except Exception as exc:  # noqa: BLE001
         log.warning("bell feed failed: %s", type(exc).__name__)
         return {"ok": False, "error": "Couldn't load your notifications.", "cards": [], "badge": 0}
@@ -10737,7 +10746,11 @@ def api_bell_role_set(body: BellRoleIn, request: Request) -> Dict[str, Any]:
 
 @app.post("/api/bell/seen")
 def api_bell_seen(body: BellSeenIn, request: Request) -> Dict[str, Any]:
-    """Seen, up to the newest row the panel showed. Clears only the caller's own badge."""
+    """Seen, up to the newest row the panel showed; or, with `card`, that one card (closing its
+    Urgent pop-up, #971: it stays unread and pinned). Clears only the caller's own badge."""
+    if body.card is not None:                 # `up_to` here is the Urgent row the pop-up showed
+        return _bell_action(request, lambda person: notification_store.mark_card_seen(
+            person, body.card, body.up_to))
     person = _bell_person(request)
     try:
         return {"ok": True, "set_up": True,
