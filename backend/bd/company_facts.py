@@ -33,7 +33,7 @@ HANZ'S ANSWERS TO #828'S OPEN POINTS (2026-11-23), one name each:
                             person's own: their last_live_at is never laid over.
   3. score_facts()          the 3-day rest is the company's: last_attempt_at = the latest try (TRY_SQL)
                             with anyone there, so a company where anyone was tried in the last 3 days
-                            is left out of a new list and out of Give Me 10 More.
+                            is left out of a new list and out of Give me another.
      (2 and 3 are for the BD picks only: a due maintenance person keeps their own facts, as before
      #828, until the maintenance ticket makes that cycle the company's.)
   4. (gone, #1011)          nothing logged closes a company's row: only Done (or "Not this week")

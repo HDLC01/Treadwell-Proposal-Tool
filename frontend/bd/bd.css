@@ -1101,7 +1101,7 @@
 .bd-app .wk-notreached { margin-top: 12px; font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-names { margin: 4px 0 0; padding-left: 20px; font-size: 13px; color: var(--bd-ink); }
 
-/* Give me 10 more */
+/* Give me another (#1016) */
 .bd-app .wk-ten { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .bd-app .wk-ten-note { font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-ten-msg { margin-top: 8px; font-size: 13px; color: var(--bd-ink-2); }

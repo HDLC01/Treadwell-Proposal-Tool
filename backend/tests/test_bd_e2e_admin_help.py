@@ -33,7 +33,8 @@ NEW_NAME = "How their name shows across the BD CRM."
 NEW_COUNT = ("How the list is split between new companies (no live talk yet) and follow-ups. Up to 3 due "
              "maintenance follow-ups go on first; the rest is split this way.")
 FRIDAY_HEAD = ("Each salesperson gets a list of 10 companies to call every week. Set when it is made "
-               "and how it is split.")
+               "and how it is split. On This Week, Give me another adds one more company each time it is "
+               "pressed, the next by score, and never changes the 10.")
 LIST_SAVE = "Saves your changes to this list for everyone."
 WEEKLY_ON = ("On: the list is made for every salesperson at the day and time below. Off: no list unless "
              "you make one below.")

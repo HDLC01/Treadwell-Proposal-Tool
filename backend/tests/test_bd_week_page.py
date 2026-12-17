@@ -226,7 +226,7 @@ def test_without_the_settings_the_empty_week_says_friday_at_4_pm(tmp_path):
 def test_what_the_page_offers_follows_can_and_not_the_role_name(tmp_path):
     """The page reads /api/bd/me's can (bd/auth.py can()), never a role name: a login whose can grants
     only "week" gets no picker and no buttons, whatever its role says, and one whose can grants
-    "send" and "run_batch" gets Give me 10 more and the manual run."""
+    "send" and "run_batch" gets Give me another and the manual run."""
     bare = me("Emery Stoll", "admin", uid=5)
     bare["body"]["can"] = {"week": True, "send": False, "run_batch": False, "pick_owner": False}
     out = run(tmp_path, bare, responses={"GET /api/bd/week": empty_week(), "GET /api/bd/settings": settings()},
@@ -242,6 +242,7 @@ def test_what_the_page_offers_follows_can_and_not_the_role_name(tmp_path):
               name="full")
     html = out["els"]["lists"]["html"]
     assert 'data-act="ten-more"' in html and 'data-act="run-weekly"' in html
+    assert "Give me another" in out["els"]["lists"]["text"] and "10 more" not in out["els"]["lists"]["text"]
 
     picker = me("Avery Quill", "salesperson")
     picker["body"]["can"] = {"week": True, "send": False, "run_batch": False, "pick_owner": True}
@@ -307,7 +308,8 @@ def week_with_a_pin_only_list(bd_call=False):
     """Dana's week, plus a list of its own (batch 210, ten_more) the server made when a company became a
     maintenance account and Hal's follow-up had to be pinned (#810; a move adds nothing mid-week since
     #859, 2026-12-02, but such lists already made stay and are still drawn): it holds that pin alone.
-    With `bd_call`, Give Me 10 More's list (211) holds one BD call too."""
+    With `bd_call`, a Give me another list (211) holds one BD call too, and an older one of the same week
+    (212, a week from before #1016 may hold several) one more."""
     out = week_with_dana()
     w = out["body"]["week"]
     pin_list = {"id": 210, "kind": "ten_more", "owner": {"id": 1, "name": "Avery Quill"}, "week_start": "2026-11-02",
@@ -328,30 +330,43 @@ def week_with_a_pin_only_list(bd_call=False):
                            "contact": {"id": 32, "name": "Wes Calder", "title": "", "phone": "913-555-0112",
                                        "phone_e164": "+19135550112", "company": {"id": 18, "name": "Osage Plains Brewing"},
                                        "category": "bd", "importance": 1, "confirmed": False}})
+        w["batches"].append({"id": 212, "kind": "ten_more", "owner": {"id": 1, "name": "Avery Quill"},
+                             "week_start": "2026-11-02", "generated_at": "2026-11-04T11:00:00-06:00"})
+        w["tasks"].append({"id": 322, "batch_id": 212, "kind": "new", "status": "done", "score": 40,
+                           "reason": "Never reached.", "reasons": ["Never reached"],
+                           "done_at": "2026-11-04T11:30:00-06:00", "snoozed_until": None,
+                           "contact": {"id": 33, "name": "Ada Reyes", "title": "", "phone": "913-555-0113",
+                                       "phone_e164": "+19135550113", "company": {"id": 20, "name": "Flint Hills Millwork"},
+                                       "category": "bd", "importance": 1, "confirmed": False}})
     by_id = {t["id"]: t for t in w["tasks"]}
     w["rows"] = [row_of(by_id[320], "due"), row_of(by_id[302], "ten")] + (
-        [row_of(by_id[321], "more")] if bd_call else [])
+        [row_of(by_id[321], "more"), row_of(by_id[322], "more")] if bd_call else [])
     return out
 
 
 def test_a_list_holding_only_a_pinned_follow_up_is_not_an_extra_list(tmp_path):
     """Stage 1's open item (a): the pin shows under Due now (here as Next up), and there is no
-    "0 more (to get ahead)" list for the list the server made to hold it."""
+    "Extra companies" list for the list the server made to hold it."""
     out = run(tmp_path, me("Avery Quill", "salesperson"),
               responses={"GET /api/bd/week": week_with_a_pin_only_list(), "GET /api/bd/settings": settings()}, name="pin")
     text = out["els"]["lists"]["text"]
     assert "Hal Brecken" in text
-    assert "more (to get ahead)" not in text, text[:600]
+    assert "Extra companies" not in text and 'id="wk-extra"' not in out["els"]["lists"]["html"], text[:600]
 
 
-def test_an_extra_list_with_a_bd_call_is_still_numbered_from_one(tmp_path):
-    """Give Me 10 More's list after a pin-only one: "1 more (to get ahead)", not "(2)" of two."""
+def test_give_me_another_rows_are_one_list_whatever_batch_holds_them(tmp_path):
+    """#1016: the rows Give me another added (section "more") are ONE "Extra companies" list, even across
+    two ten_more batches of one week, after a pin-only list that is not one of them: Wes (open) listed,
+    Ada (done) counted, "1 of 2 extra done"; the old "N more (to get ahead)" lists are gone."""
     out = run(tmp_path, me("Avery Quill", "salesperson"),
               responses={"GET /api/bd/week": week_with_a_pin_only_list(bd_call=True), "GET /api/bd/settings": settings()},
               name="pin-and-extra")
-    text = out["els"]["lists"]["text"]
-    assert "1 more (to get ahead)" in text and "(to get ahead) (" not in text, text[:800]
-    assert 'data-batch="211"' in out["els"]["lists"]["html"] and 'data-batch="210"' not in out["els"]["lists"]["html"]
+    text, html = out["els"]["lists"]["text"], out["els"]["lists"]["html"]
+    assert "to get ahead" not in text and "data-batch=" not in html, text[:800]
+    assert html.count('class="section wk-extra"') == 1 and html.count("Extra companies") == 1
+    assert "1 of 2 extra done" in text
+    extra = html[html.index('id="wk-extra"'):]
+    assert "Osage Plains Brewing" in extra and 'data-task="321"' in extra and 'data-task="320"' not in extra
 
 
 # ── one row per company (#828) ────────────────────────────────────────────────────────────────────

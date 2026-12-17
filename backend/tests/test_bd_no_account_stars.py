@@ -11,7 +11,7 @@ Valley (17): Nora was never followed up (due), Hal is not due until Dec 18. Buil
 the week of Nov 9 the list is Nora (maintenance), then Lena, then Marisa, starred columns or not.
 
 Seams: the pure rules (weekly.py), the page's core script against them (bd-core.js through node), the
-Friday build and Give Me 10 More on the test database, and the BD HTTP API. Everything here is made up.
+Friday build and Give me another on the test database, and the BD HTTP API. Everything here is made up.
 """
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def _ranked(n_due, n_new, n_follow):
 @given(st.integers(0, 8), st.integers(0, 12), st.integers(0, 12), st.integers(0, 10), st.data())
 def test_a_stray_starred_flag_changes_no_pick(n_due, n_new, n_follow, new_count, data):
     """A pick still carrying an old `starred` key is picked as if it had none: up to 3 due maintenance
-    first, then the BD split, and Give Me 10 More takes it like any BD pick."""
+    first, then the BD split, and Give me another takes it like any BD pick."""
     plain = _ranked(n_due, n_new, n_follow)
     flags = data.draw(st.lists(st.booleans(), min_size=len(plain), max_size=len(plain)))
     flagged = [dict(p, starred=f) for p, f in zip(plain, flags)]
@@ -170,7 +170,7 @@ def test_the_page_picks_the_same_week_and_ignores_old_star_ids(tmp_path):
     assert [p["kind"] for p in six[:3]] == ["maintenance"] * 3 and len(six) == 10
 
 
-# ── the Friday build, the forced run and Give Me 10 More on the database ─────────────────────────
+# ── the Friday build, the forced run and Give me another on the database ─────────────────────────
 def _build(db, force=False):
     # The seed week's open rows marked Done first, so nothing carries over (#1012) and the batch is
     # picked whole.
@@ -196,12 +196,12 @@ def test_the_forced_run_reads_no_star(bd_seeded, bd_db):
     assert _build(bd_db, force=True) == BASELINE
 
 
-def test_give_me_10_more_reads_no_star(bd_seeded, bd_db):
+def test_give_me_another_reads_no_star(bd_seeded, bd_db):
     """Bluestem starred in the old columns: Lena is still the first of the next ones (she was dropped
-    as a starred pick before #1010)."""
+    as a starred pick before #1010), then Marisa (23)."""
     _star(bd_db, [BLUESTEM])
-    res = weekly.ten_more(bd_db, AVERY, "2026-11-04")
-    assert [p["contact_id"] for p in res["picks"]] == [LENA, 23]
+    picks = [weekly.another(bd_db, AVERY, "2026-11-04")["picks"] for _ in range(2)]
+    assert [p["contact_id"] for got in picks for p in got] == [LENA, 23]
 
 
 # ── the routes ───────────────────────────────────────────────────────────────────────────────────
@@ -341,7 +341,7 @@ def test_no_page_doc_or_docstring_describes_account_stars(rel):
 
 def test_the_weekly_docstrings_say_maintenance_then_bd():
     for doc in (weekly.__doc__, week_router.__doc__, weekly.build_batch.__doc__, weekly.pick_weekly.__doc__,
-                weekly.rank_contacts.__doc__, weekly.ten_more.__doc__):
+                weekly.rank_contacts.__doc__, weekly.another.__doc__):
         assert "STARRED ACCOUNT" not in doc and "Starred account" not in doc and "starred pick" not in doc
     assert "1. DUE MAINTENANCE" in weekly.__doc__ and "0. STARRED" not in weekly.__doc__
     assert "THE STAR (" not in account_merge.__doc__

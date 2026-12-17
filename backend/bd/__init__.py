@@ -52,7 +52,7 @@ THE API (#806), on the proposal tool's app, every route under /api/bd/:
              making a company, a contact's field checks and size limits, making a contact
   interactions_service  logging an interaction and what follows (tasks closed, the touch
              clearing a promise, the fallback next step), shared by the routers
-  weekly     the weekly 10: the ranking, the Friday batch with its carry-over, Give Me 10 More
+  weekly     the weekly 10: the ranking, the Friday batch with its carry-over, Give me another
   weekly_worker  the Friday batch's thread, started from main.py's startup hooks only with
              BD_WEEKLY_ENABLED and BD_ENABLED on, never under pytest
   recorder   the Call recorder (#846): recorder keys (kept as a hash), call intents, the heartbeat,

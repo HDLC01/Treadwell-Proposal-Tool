@@ -19,9 +19,10 @@ are worked by hand from the seed, never read back from the page's own rules:
   Pace (#1013): the companies Avery marked Done this year, Priya's Cedar Creek (Nov 3) = 1 of 520 (no
   start date: January 1); Today's pace is 438.8, so red and Behind: "438 companies short of Today's
   pace. About 55 extra companies a week catches up." (438 / 8 rounded up). Touches never move it.
-  Give Me 10 More adds Lena Ortiz and Marisa Cole (Avery's, not on the week) as "2 more (to get
-  ahead)", never Nora Lindqvist, though she is due (it never adds a maintenance follow-up, #859);
-  asked again: 409. A test that needs Nora pinned outside the 10 builds that state directly
+  Give me another (#1016, one company a press) adds Lena Ortiz's Bluestem Logistics, then Marisa Cole's
+  Cottonwood & Sons Paving (Avery's, not on the week), one row each under "Extra companies", never Nora
+  Lindqvist, though she is due (it never adds a maintenance follow-up, #859); pressed a third time:
+  409, "Everyone on your list is already covered this week." A test that needs Nora pinned outside the 10 builds that state directly
   (pin_on_its_own_list): a list of her own, as a company move made one before 2026-12-02.
   Blair Fenn (salesperson, id 2): Rory Sandell open, Sam Achebe taken off.
 
@@ -39,7 +40,7 @@ number keeps its More menu.
 One row per company (#828): the Friday batch gives a company with two people one slot and one row;
 a row opens by click, Enter or Space; a voicemail on one person leaves the row open and "N of 10
 done" where it was (#1011: only Done closes a row); Not this week, Done and Undo act on the whole row;
-"Due now" is one row per maintenance company; Give Me 10 More never adds a company already on the
+"Due now" is one row per maintenance company; Give me another never adds a company already on the
 list in any state; a manager opens a row but cannot act on it; a long company name fits at 390 and
 320. The second person at a company (Sue Marlow, Tess Rowan) is added inside each test, so the
 fixture seed's own numbers stay as they are.
@@ -222,7 +223,8 @@ def pin_on_its_own_list(env, *cids, reasons=("No follow-up logged yet", "Never c
     batch holding only pins): outside the 10, under "Due now". Built here directly in SQL, because
     nothing in the app makes this state any more: a company made a maintenance account mid-week used
     to pin its follow-ups this way until 2026-12-02 (#859: now they wait for the next Friday batch),
-    and Give Me 10 More used to pin Nora (it never adds a maintenance follow-up since #859). Such
+    and Give Me 10 More (Give me another's old name) used to pin Nora (it never adds a maintenance
+    follow-up since #859). Such
     lists already made stay, and This Week still draws them, which is what these tests check. The
     reasons are the server's words, worked by hand. Returns the batch id."""
     url = env[1]
@@ -937,21 +939,56 @@ def test_the_wrong_person_fallback_with_no_task_confirms_the_contact(page_as, ex
     assert [t["status"] for t in w["tasks"] if t["id"] == DANA] == ["open"], "no task, so no task closed"
 
 
-def test_give_me_ten_more_adds_the_rest_and_never_moves_the_10(page_as, expect):
+def press_another(pg, expect, company):
+    """Press Give me another and wait for its toast naming `company` (#1016: one company a press)."""
+    btn = pg.locator("#ten-more-btn")
+    expect(btn).to_have_text("Give me another")
+    btn.click()
+    expect(toasts(pg)).to_contain_text(company + " added below.")
+    expect(btn).not_to_have_attribute("aria-busy", "true")
+    # Focus stays on the button, so pressing again needs no Tab or scroll back to it.
+    expect(btn).to_be_focused()
+
+
+def test_give_me_another_names_the_company_this_press_added(page_as, expect):
+    """#1016: the toast names the company the press added, read off the answer's task_id, not the first
+    row the page had not drawn. Another press (Avery on her phone) adds Bluestem Logistics behind this
+    page's back; pressing here adds Cottonwood & Sons Paving, and the toast says so."""
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
-    pg.locator("#ten-more-btn").click()
-    # Two companies (Lena's Bluestem Logistics, Marisa's Cottonwood & Sons Paving). Nora is due, but
-    # Give Me 10 More never adds a maintenance follow-up (#859).
-    expect(toasts(pg)).to_contain_text("2 more companies added below.")
+    assert post_status(pg, "/api/bd/week/ten-more") == {"ok": True}
+    press_another(pg, expect, "Cottonwood & Sons Paving")
+    expect(toasts(pg)).not_to_contain_text("Bluestem Logistics added below.")
+    expect(pg.locator(".wk-extra .wk-co-name")).to_have_text(["Bluestem Logistics", "Cottonwood & Sons Paving"])
+
+
+def test_give_me_another_adds_one_company_a_press_and_never_moves_the_10(page_as, expect):
+    """#1016: the button reads "Give me another"; each press adds ONE row, the next by score (Lena's
+    Bluestem Logistics, 68, then Marisa's Cottonwood & Sons Paving, 58), to one "Extra companies" list;
+    "1 of 3 done" never moves; a third press says everyone is covered. Nora is due, but Give me another
+    never adds a maintenance follow-up (#859)."""
+    _, pg = page_as("/bd/", AVERY)
+    wait_week(pg)
+    expect(pg.locator(".wk-extra")).to_have_count(0)
+    press_another(pg, expect, "Bluestem Logistics")
     extra = pg.locator(".wk-extra")
     expect(extra).to_have_count(1)
-    expect(extra.locator(".section-title")).to_have_text("2 more (to get ahead)")
-    names = sorted(t.strip() for t in extra.locator(".wk-co-name").all_inner_texts())
-    assert names == ["Bluestem Logistics", "Cottonwood & Sons Paving"], names
-    firsts = sorted(t.strip() for t in extra.locator(".wk-co-first").all_inner_texts())
+    expect(extra.locator(".section-title")).to_have_text("Extra companies")
+    expect(extra.locator(".wk-co-name")).to_have_text(["Bluestem Logistics"])
+    expect(extra.locator(".section-meta")).to_have_text("0 of 1 extra done")
+    assert "1 of 3 done" in summary(pg)
+    press_another(pg, expect, "Cottonwood & Sons Paving")
+    # Each press closes the last press's toast, so a phone's stack never covers the button.
+    # (counted now: an expect would wait out the first toast's own 4 seconds)
+    assert pg.locator("#bd-toasts .toast:not(.toast-out)", has_text="added below").count() == 1
+    expect(extra).to_have_count(1)
+    expect(extra.locator(".wk-co-name")).to_have_text(["Bluestem Logistics", "Cottonwood & Sons Paving"])
+    firsts = [t.strip() for t in extra.locator(".wk-co-first").all_inner_texts()]
     assert firsts == ["Lena Ortiz · Facilities Director", "Marisa Cole · Owner"], firsts
+    expect(extra.locator(".section-meta")).to_have_text("0 of 2 extra done")
+    assert "to get ahead" not in pg.inner_text("#main")
     w = week_json(pg)
+    assert len([b for b in w["batches"] if b["kind"] == "ten_more"]) == 1, "every press joins one list"
     assert [t for t in w["tasks"] if t["kind"] == "maintenance"] == [t for t in w["tasks"] if t["id"] == HAL]
     assert NORA_C not in [t["contact"]["id"] for t in w["tasks"]]
     assert pg.locator("#wk-due").count() == 0 and pg.locator(".wk-extra .wk-maint").count() == 0
@@ -959,6 +996,11 @@ def test_give_me_ten_more_adds_the_rest_and_never_moves_the_10(page_as, expect):
     assert "1 of 3 done" in s and DUE_ONE in s, s
     pg.locator("#ten-more-btn").click()
     expect(pg.locator(".wk-ten-msg")).to_have_text("Everyone on your list is already covered this week.")
+    # The last press's toast is closed, so on a phone it never sits over the sentence under the button.
+    assert pg.locator("#bd-toasts .toast:not(.toast-out)", has_text="added below").count() == 0
+    expect(pg.locator("#ten-more-btn")).to_be_focused()
+    expect(extra.locator(".wk-co-name")).to_have_count(2)
+    assert "1 of 3 done" in summary(pg)
 
 
 # ── the pace bar (#1013): companies marked Done, coloured and worded by its state ──────────────────
@@ -991,8 +1033,8 @@ def test_the_pace_bar_counts_companies_done_and_turns_red_amber_green(env, page_
     log_by_api(pg, DANA_C, "meeting")
     reload_week(pg)
     pace_is(pg, expect, "behind", "3 of 85 companies done since Nov 2 · 8 weeks left")
-    pg.locator("#ten-more-btn").click()
-    expect(toasts(pg)).to_contain_text("2 more companies added below.")
+    press_another(pg, expect, "Bluestem Logistics")
+    press_another(pg, expect, "Cottonwood & Sons Paving")
     extra = [t["id"] for t in week_json(pg)["tasks"] if t["id"] not in (HAL, DANA, PRIYA)]
     assert len(extra) == 2, extra
     mark_done(pg, extra[0])
@@ -1148,7 +1190,7 @@ def test_nothing_scrolls_sideways(page_as, viewport):
 
 # ── carried over from BD's test_e2e_week, on the fixture seed ───────────────────────────────────
 # BD's fictional week pinned two maintenance contacts and held ten BD tasks; the seed's week pins one
-# (Hal) and holds two (Dana open, Priya done), and Give Me 10 More pins a second (Nora). The rules are
+# (Hal) and holds two (Dana open, Priya done), and a second (Nora) is pinned on a list of her own. The rules are
 # BD's; the numbers are the seed's, worked by hand.
 
 def _add_tasks(url, *rows):
@@ -1432,9 +1474,9 @@ def test_due_now_group_sits_above_the_rest_of_the_10(env, page_as, expect):
     assert pg.locator("#wk-due").count() == 0 and pg.locator("#wk-due-h").count() == 0
 
 
-def test_give_me_10_more_never_adds_a_maintenance_follow_up(env, page_as, expect):
-    """Nora (at Osage Plains, a company of her own) is due, but Give Me 10 More adds only BD
-    companies (#859): no maintenance task in the extra ten, nothing under "Due now", and "Due now"
+def test_give_me_another_never_adds_a_maintenance_follow_up(env, page_as, expect):
+    """Nora (at Osage Plains, a company of her own) is due, but Give me another adds only BD
+    companies (#859): no maintenance task on its list, nothing under "Due now", and "Due now"
     still counts Kaw Valley alone. Her follow-up waits for the next week's build."""
     nora_elsewhere(env)
     _, pg = page_as("/bd/", AVERY)
@@ -1952,7 +1994,7 @@ def test_a_week_with_seven_maintenance_accounts_due_holds_ten_rows_three_of_them
     accounts are due. The admin's run makes a week of 10 rows: the 3 most overdue maintenance
     accounts (never followed up: the lower contact id first), light green, at the top, then 7 BD
     (Dana and Priya rest, tried in the last 3 days). "0 of 10 done" counts them all, the dots show
-    all 10 (Maintenance first), and Give Me 10 More adds BD companies only."""
+    all 10 (Maintenance first), and Give me another adds BD companies only."""
     url = env[1]
     run_sql(url, "delete from tasks where batch_id = 201")
     run_sql(url, "delete from task_batches where id = 201")
@@ -1987,7 +2029,7 @@ def test_a_week_with_seven_maintenance_accounts_due_holds_ten_rows_three_of_them
     expect(pg.locator("[data-dot-task]")).to_have_count(10)
     expect(pg.locator(".dots-legend").first).to_have_text("Maintenance: 0 of 3")
     expect(pg.locator("#wk-due-line")).to_have_text("Due now: 3 maintenance accounts")
-    # Give Me 10 More: BD companies only, never the four maintenance accounts that wait.
+    # Give me another: BD companies only, never the four maintenance accounts that wait.
     pg.locator("#ten-more-btn").click()
     expect(pg.locator(".wk-extra")).to_have_count(1)
     assert pg.locator(".wk-extra .wk-maint").count() == 0
@@ -2085,10 +2127,10 @@ def test_due_now_is_one_row_per_maintenance_company(env, page_as, expect):
 
 
 @pytest.mark.parametrize("state", ["open", "snoozed"])
-def test_give_me_10_more_never_adds_a_company_already_on_the_list(env, page_as, expect, state):
+def test_give_me_another_never_adds_a_company_already_on_the_list(env, page_as, expect, state):
     """Sue is at Prairie Ridge, on the 10 through Dana's row (open, or taken off: "in any state"), and
-    the rest is moved off Prairie Ridge so only the list keeps her out. Give Me 10 More adds Bluestem
-    and Cottonwood, never Sue, and "1 of 3 done" does not move."""
+    the rest is moved off Prairie Ridge so only the list keeps her out. Two Give me another presses add
+    Bluestem and Cottonwood, never Sue, and "1 of 3 done" does not move."""
     sue = add_sue(env)
     rest_over(env)
     _, pg = page_as("/bd/", AVERY)
@@ -2096,9 +2138,10 @@ def test_give_me_10_more_never_adds_a_company_already_on_the_list(env, page_as, 
     if state == "snoozed":
         assert post_status(pg, "/api/bd/tasks/%d/snooze" % DANA) == {"ok": True}
         reload_week(pg)
-    pg.locator("#ten-more-btn").click()
+    press_another(pg, expect, "Bluestem Logistics")
+    press_another(pg, expect, "Cottonwood & Sons Paving")
     extra = pg.locator(".wk-extra")
-    expect(extra.locator(".section-title")).to_have_text("2 more (to get ahead)")
+    expect(extra.locator(".section-title")).to_have_text("Extra companies")
     names = sorted(t.strip() for t in extra.locator(".wk-co-name").all_inner_texts())
     assert names == ["Bluestem Logistics", "Cottonwood & Sons Paving"], names
     w = week_json(pg)
@@ -2283,7 +2326,7 @@ def test_the_banner_goes_at_once_when_the_last_due_row_is_done(page_as, expect):
 
 def test_the_banner_counts_a_second_pin_and_says_so(env, page_as, expect):
     """Nora is pinned on a list of her own after the page has drawn (as a company move elsewhere
-    would); the next refresh of the week (the one Give Me 10 More's answer brings) shows 2 and says so."""
+    would); the next refresh of the week (the one Give me another's answer brings) shows 2 and says so."""
     nora_elsewhere(env)
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
@@ -2371,7 +2414,7 @@ def test_the_banner_is_absent_while_the_next_list_loads_and_on_its_load_error(pa
 # ── Last connection (#858) ───────────────────────────────────────────────────────────────────────
 # The company's latest live talk, meeting or hosted event, or email or text someone there sent us, as
 # an exact date. On the seed: Kaw Valley (Next up) Hal's answered call Thu Aug 20; Prairie Ridge LLC
-# Dana's answered call Tue Oct 20; Give Me 10 More's Bluestem Logistics only an email WE sent (Lena),
+# Dana's answered call Tue Oct 20; Give me another's Bluestem Logistics only an email WE sent (Lena),
 # so nothing; Cottonwood & Sons Paving Marisa's meeting Mon Jun 15.
 def log_at(pg, cid, kind, direction, at="2026-11-03T09:15:00-06:00"):
     """Log a made-up entry with a direction and a time, through the page's own BDApi."""
@@ -2394,7 +2437,8 @@ def test_next_up_and_every_row_show_the_companys_last_connection(page_as, expect
     b = dana.bounding_box()
     assert b["x"] + b["width"] <= card["x"] + card["width"] + 0.5, b
     if viewport is DESKTOP:
-        pg.locator("#ten-more-btn").click()
+        press_another(pg, expect, "Bluestem Logistics")
+        press_another(pg, expect, "Cottonwood & Sons Paving")
         extra = pg.locator(".wk-extra")
         expect(extra.locator('[data-company="16"] .wk-co-conn')).to_have_text("No connection yet")
         expect(extra.locator('[data-company="12"] .wk-co-conn')).to_have_text("Last connection Jun 15, 2026")
@@ -2644,7 +2688,7 @@ def test_marking_a_primary_on_next_up_makes_them_lead_and_call_dials_them(env, p
     expect(pstar(pg, "#wk-next .wk-next-also", HAL_C)).to_have_attribute("aria-pressed", "true")
     hal_also = pg.locator('#wk-next .wk-next-also .wk-person[data-person="%d"]' % HAL_C)
     expect(hal_also).to_have_class(re.compile(r"\bis-primary\b"))
-    assert hal_also.evaluate("e => getComputedStyle(e).backgroundColor") == GOLD, "Hal stays gold under Also at"
+    expect(hal_also).to_have_css("background-color", GOLD)  # Hal stays gold under Also at; retries past a redraw
     expect(toasts(pg)).to_contain_text("Nora Lindqvist is now a primary contact at Kaw Valley Cold Storage.")
     assert primaries_of(env[1], KAW) == [HAL_C, NORA_C]
     wait_week(pg)
@@ -2860,10 +2904,10 @@ def test_done_on_a_carried_row_before_the_week_ends_counts_for_this_week(page_as
     assert [r["carried_from_week"] for r in nxt["rows"]][:1] == ["2026-11-02"]
 
 
-def test_give_me_10_more_after_the_friday_run_says_the_rows_went_to_next_week(env, page_as, expect):
-    """Decided 9: every row of the week is done and next week's list is built; Give me 10 more puts the
+def test_give_me_another_after_the_friday_run_says_the_row_went_to_next_week(env, page_as, expect):
+    """Decided 9: every row of the week is done and next week's list is built; Give me another puts the
     new company straight on next week's list, and the page says so instead of "added below" (no empty
-    "more" list is drawn on this week)."""
+    "Extra companies" list is drawn on this week)."""
     _, pg = page_as("/bd/?owner=1", EMERY)
     wait_week(pg)
     mark_done(pg, HAL)
@@ -2874,7 +2918,7 @@ def test_give_me_10_more_after_the_friday_run_says_the_rows_went_to_next_week(en
             " values (%s, 'Kit Test', '913-555-0150', 'bd', 1)", (co[0]["id"],))
     reload_week(pg)
     pg.locator("#ten-more-btn").click()
-    expect(toasts(pg)).to_contain_text("1 more company added to next week's list.")
+    expect(toasts(pg)).to_contain_text("Test Mill added to next week's list.")
     assert pg.locator(".wk-extra").count() == 0
     nxt = week_json(pg, owner=1, week_start="2026-11-09")
     assert "Test Mill" in [r["company"]["name"] for r in nxt["rows"] if r["carried_from_week"] == "2026-11-02"]

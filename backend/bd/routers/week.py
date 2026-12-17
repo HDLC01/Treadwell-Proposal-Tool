@@ -51,8 +51,9 @@ and next week holds copies (tasks.carried_from_task_id, migration 024; Task and 
               row with nobody who qualifies cannot carry and may not open on the old week: 409
               CANNOT_CARRY, nothing changes.
     snooze    409 with the same words as reopen.
-    ten-more  pressed between the build and Monday, its rows carry to next week's batch at once, and
-              it leaves out every company on next week's list in any state.
+    ten-more  Give me another (#1016): one company a press, into the week's one Give me another
+              batch. Pressed between the build and Monday, its row carries to next week's batch at
+              once, and it leaves out every company on next week's list in any state.
 Each of done, reopen and snooze reads the task again once the lock is held (_lock_list): a forced
 re-run may have moved a copy to its new batch meanwhile.
 
@@ -71,7 +72,7 @@ at a maintenance account) is an ordinary BD row, and the page draws it by its ca
 
 `done_count` / `total` are EVERY ROW of the LIVE Friday batch, maintenance included (the "did I do
 my 10?" headline: the latest Friday batch of the week; one a forced re-run replaced is still listed
-but no longer counted); a "Give Me 10 More" batch never moves them, and only Done and Undo move
+but no longer counted); a Give me another batch never moves them, and only Done and Undo move
 `done_count`. `due_count` is the number of OPEN maintenance rows, in the 10 or not, one per company
 ("Due now: N"). Done on a maintenance row logs nothing, so a person still due stays due (the view's
 maintenance_due) and comes up again in a later Weekly 10. Every date is Central (bd_today(), bd_now()).
@@ -146,7 +147,7 @@ def _row_key(kind, batch_id, company_id) -> tuple:
 
 def _section(row, live, batch_kinds) -> str:
     """ten (the live Friday 10, its maintenance rows included, #859) | due (a maintenance row on any
-    other list: "Due now", outside the 10) | more (Give Me 10 More) | replaced (an old Friday).
+    other list: "Due now", outside the 10) | more (Give me another) | replaced (an old Friday).
     A maintenance row groups its company's tasks of every batch of the week, so it is in the 10 when
     ANY of them is on the live batch: after a forced re-run its first task is on the replaced batch
     (#859 review), and friday_counts still counts the row."""
@@ -428,9 +429,12 @@ def get_week(owner: str | None = Query(None), week_start: str | None = Query(Non
 
 # ── POST /api/bd/week/ten-more ───────────────────────────────────────────────────────────────
 @router.post("/api/bd/week/ten-more")
-def ten_more(body: Any = Body(None), me: dict = Depends(require_role("salesperson"))):
-    """"Give Me 10 More" (api.js tenMore): a ten_more batch of this week with the next 10 by score,
-    leaving out anyone on this week's lists in any state; answers with the whole week."""
+def give_another(body: Any = Body(None), me: dict = Depends(require_role("salesperson"))):
+    """Give me another (#1016): ONE more company on this week's one Give me another batch (weekly.another),
+    the next by score, leaving out anyone on this week's lists in any state; answers with the whole week
+    and the id of the task it added (`task_id`), so the page names that company even when another press
+    added a row it has not drawn yet.
+    The path keeps the old button's name (Give Me 10 More), as task_batches.kind keeps 'ten_more'."""
     # api.js reads body.owner, and a body that is not an object has none.
     asked = body.get("owner") if isinstance(body, dict) else None
     if asked is None and me.get("role") == "salesperson":
@@ -441,10 +445,10 @@ def ten_more(body: Any = Body(None), me: dict = Depends(require_role("salesperso
             raise errors.forbidden("You can ask for more only on your own list.")
         today = bizdate.today_central()          # read once: the build and the answer share a week
         try:
-            weekly.ten_more(conn, who, today)
+            added = weekly.another(conn, who, today)
         except weekly.NothingLeft:
             raise errors.conflict("Everyone on your list is already covered this week.") from None
-        return {"ok": True, "week": week_view(conn, who, bizdate.week_start(today))}
+        return {"ok": True, "week": week_view(conn, who, bizdate.week_start(today)), "task_id": added["task_ids"][0]}
 
 
 # ── the task buttons ─────────────────────────────────────────────────────────────────────────

@@ -51,7 +51,7 @@
  *              company by its best person as before.
  *   maintenance  a maintenance contact is on the list ONLY when due, and then it is pinned at the top
  *              as a "maintenance" task (most overdue first, never followed up first), inside the 10:
- *              at most 3 a week, the rest wait for a later week in the same order. Give Me 10 More
+ *              at most 3 a week, the rest wait for a later week in the same order. Give me another
  *              never adds one. A not-due one is excluded.
  */
 (function () {
@@ -757,7 +757,8 @@
     return pinned.concat(picked).map(toTask);
   }
 
-  /** "Give Me 10 More": the next n BD picks of the same ranking (the same week's tie order). It never
+  /** The next n BD picks of the same ranking (the same week's tie order; n defaults to 10). Give me
+   *  another (#1016) takes one, the next company, each press (weekly.another on the server). It never
    *  adds a maintenance follow-up (#859): those come only through the week's build, at most
    *  MAX_MAINTENANCE a week. */
   function pickNext(contacts, interactions, excludeIds, todayISO, n, bdCadence, weekStart, ownerId) {

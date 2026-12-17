@@ -1,13 +1,13 @@
 """The Weekly 10 is ten companies (#828): one slot per company a week, misses counted for the company,
 the 3-day rest kept by the company, one row per company on This Week, and the row buttons acting on the
 whole row. Through the public seams: the Friday batch (weekly.run_due, the worker's one call, and the
-admin's run), Give Me 10 More, GET /api/bd/week, the task buttons and logging a call.
+admin's run), Give me another, GET /api/bd/week, the task buttons and logging a call.
 
 Hanz's answers to #828's open points (2026-11-23), each pinned by a test below:
   * a call nobody answered is a miss, the same as a voicemail;
   * the cadence part of the score stays per person (only misses and the new/follow-up split move);
   * the 3-day rest is the company's (anyone there tried in the last 3 days keeps it off a new list
-    and off Give Me 10 More);
+    and off Give me another);
   * a company is "new" only when nobody there has had a live talk; its score is its best person's,
     with the tries counted for the company.
   (#828's "a row closes when a call, voicemail, meeting or hosted event is logged with anyone there" was
@@ -544,7 +544,7 @@ def test_after_a_legacy_week_the_next_friday_batch_is_built_per_company(world, b
 
 
 def test_a_ten_more_row_and_a_friday_row_close_together(built, bd_db, bd_as_user, monkeypatch):
-    """Give Me 10 More adds companies; done on one never moves the 10's count."""
+    """Give me another adds a company (GHI, the best left); done on it never moves the 10's count."""
     monkeypatch.setenv("BD_NOW", "2026-11-30T10:00:00-06:00")
     rj = as_(bd_as_user, built, "rj")
     r = rj.post("/api/bd/week/ten-more", json={})
@@ -556,8 +556,8 @@ def test_a_ten_more_row_and_a_friday_row_close_together(built, bd_db, bd_as_user
     assert (r.json()["done_count"], r.json()["total"]) == (0, 4)
 
 
-# ── Give Me 10 More ──────────────────────────────────────────────────────────────────────────
-def test_give_me_10_more_adds_companies_not_on_the_lists_and_keeps_the_rest_per_company(
+# ── Give me another (#1016: one company a press) ─────────────────────────────────────────────
+def test_give_me_another_adds_companies_not_on_the_lists_and_keeps_the_rest_per_company(
         built, bd_db, bd_as_user, monkeypatch):
     """On Mon Nov 30: GHI is out of its rest (Dee, 5 days ago) and comes on with Cal (65). STU Tile
     (Uma, Vic) and WXY Glass (Wyn) were added on Saturday; Vic got a voicemail on Sat Nov 28, so STU
@@ -574,6 +574,9 @@ def test_give_me_10_more_adds_companies_not_on_the_lists_and_keeps_the_rest_per_
     r = rj.post("/api/bd/week/ten-more", json={})
     assert r.status_code == 200, r.text
     more = bd_db.execute("select id from bd.task_batches where kind = 'ten_more'").fetchone()["id"]
+    assert tasks_of(bd_db, more) == [(built["p"]["cal"], "new", 65)]
+    r = rj.post("/api/bd/week/ten-more", json={})
+    assert r.status_code == 200, r.text
     assert tasks_of(bd_db, more) == [(built["p"]["cal"], "new", 65), (wyn, "new", 40)]
     assert uma not in [c for c, _k, _s in tasks_of(bd_db, more)]
     assert headline(r.json()["week"]) == (1, 4, 1)
@@ -582,17 +585,19 @@ def test_give_me_10_more_adds_companies_not_on_the_lists_and_keeps_the_rest_per_
     assert (r.status_code, r.json()["message"]) == (409, "Everyone on your list is already covered this week.")
 
 
-def test_give_me_10_more_counts_ten_companies(world, bd_db, bd_today, bd_as_user):
-    """Twelve companies with two never-reached people each and no list yet: ten companies, ten tasks."""
+def test_ten_give_me_another_presses_count_ten_companies(world, bd_db, bd_today, bd_as_user):
+    """Twelve companies with two never-reached people each and no list yet: ten presses, ten companies,
+    ten tasks, on one list."""
     bd_today(WEEK)
     for k in range(12):
         c = mk_company(bd_db, "Test Company %02d" % k)
         mk_person(bd_db, c, world["rj"], "Person %02dA" % k)
         mk_person(bd_db, c, world["rj"], "Person %02dB" % k)
-    weekly.ten_more(bd_db, world["rj"], D(WEEK))
+    for _ in range(10):
+        weekly.another(bd_db, world["rj"], D(WEEK))
     more = bd_db.execute("select id from bd.task_batches where kind = 'ten_more'").fetchone()["id"]
     cos = companies_of(bd_db, more)
-    # QRS's two people are due, but Give Me 10 More never adds a maintenance follow-up (#859): ten
+    # QRS's two people are due, but Give me another never adds a maintenance follow-up (#859): ten
     # BD companies.
     kinds = [k for _c, k, _s in tasks_of(bd_db, more)]
     assert "maintenance" not in kinds and len(cos) == 10 and len(set(cos)) == 10
@@ -712,7 +717,7 @@ def test_settings_split_is_in_companies(world, bd_db, bd_today):
 @pytest.mark.parametrize("seed", [828, 829, 830, 831])
 def test_no_weeks_ten_ever_holds_two_rows_for_one_company(bd_db, bd_today, seed):
     """Random worlds: companies of one to four people, random live talks, misses and tries, some
-    maintenance. Every BD pick of the Friday batch and of Give Me 10 More is a different company."""
+    maintenance. Every BD pick of the Friday batch and of Give me another is a different company."""
     rnd = random.Random(seed)
     bd_today("2026-11-27")
     rj = mk_user(bd_db, "Rand Seller", "salesperson")["id"]
@@ -730,9 +735,13 @@ def test_no_weeks_ten_ever_holds_two_rows_for_one_company(bd_db, bd_today, seed)
     cos = companies_of(bd_db, res["batch"]["id"])
     assert len(cos) == len(set(cos)) and len(cos) <= 10
     bd_today(WEEK)
-    try:
-        more = weekly.ten_more(bd_db, rj, D(WEEK))
-    except weekly.NothingLeft:
+    more = None
+    for _ in range(10):
+        try:
+            more = weekly.another(bd_db, rj, D(WEEK))
+        except weekly.NothingLeft:
+            break
+    if more is None:
         return
     extra = companies_of(bd_db, more["batch"]["id"])
     assert len(extra) == len(set(extra)) and not set(extra) & set(cos)

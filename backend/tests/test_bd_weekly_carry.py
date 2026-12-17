@@ -2,7 +2,7 @@
 Postgres: the builder (bd/weekly.py build_batch) the way the Friday worker and the admin's run call it.
 
 THE RULE. When the Friday batch is built for week W, every row its salesperson left open on an earlier
-week's lists (Friday and Give Me 10 More batches alike) is marked `carried`, and a copy of it goes on top
+week's lists (Friday and Give me another batches alike) is marked `carried`, and a copy of it goes on top
 of W's batch, before any picked row: same people, kind, reasons and score, `carried_from_task_id`
 pointing at the old task. The batch then picks only max(0, 10 - carried) rows, its maintenance at most
 3 - carried maintenance rows, and a carried company is never picked again. Carried rows skip the 3-day
@@ -120,10 +120,11 @@ def test_done_and_not_this_week_rows_do_not_carry(bd_seeded, bd_db, bd_today):
     assert res["carried"] == 1
 
 
-def test_give_me_10_more_rows_carry_too(bd_seeded, bd_db, bd_today):
-    """Wed Nov 4: Give Me 10 More adds Lena (27) and Marisa (23). On Friday the four open rows carry, in
-    task order (the Friday batch, then the extra list); room 6 leaves Priya."""
-    more = weekly.ten_more(bd_db, AVERY, bd_today("2026-11-04"))
+def test_give_me_another_rows_carry_too(bd_seeded, bd_db, bd_today):
+    """Wed Nov 4: two Give me another presses add Lena (27), then Marisa (23). On Friday the four open
+    rows carry, in task order (the Friday batch, then the Give me another list); room 6 leaves Priya."""
+    more = weekly.another(bd_db, AVERY, bd_today("2026-11-04"))
+    assert weekly.another(bd_db, AVERY, bd_today("2026-11-04"))["batch"]["id"] == more["batch"]["id"]
     extra = [r["id"] for r in _tasks(bd_db, more["batch"]["id"])]
     res = weekly.build_batch(bd_db, AVERY, bd_today("2026-11-06"))
     rows = _tasks(bd_db, res["batch"]["id"])
@@ -133,10 +134,12 @@ def test_give_me_10_more_rows_carry_too(bd_seeded, bd_db, bd_today):
 
 
 def test_ten_or_more_carried_rows_are_all_kept_and_nothing_is_picked(bd_db, bd_today):
-    """20 open rows (a Friday 10 and an extra 10): all 20 carry, in order, and the new list adds nothing."""
+    """20 open rows (a Friday 10 and ten Give me another presses): all 20 carry, in order, and the new
+    list adds nothing."""
     pat, people = _salesperson(bd_db, "pat.test@example.com", [("Supply", "bd")] * 30)
     fri = weekly.build_batch(bd_db, pat, bd_today("2026-11-06"))
-    more = weekly.ten_more(bd_db, pat, bd_today("2026-11-10"))
+    for _ in range(10):
+        more = weekly.another(bd_db, pat, bd_today("2026-11-10"))
     old = [r["id"] for r in _tasks(bd_db, fri["batch"]["id"])] + [r["id"] for r in _tasks(bd_db, more["batch"]["id"])]
     assert len(old) == 20
     res = weekly.build_batch(bd_db, pat, bd_today("2026-11-13"))
