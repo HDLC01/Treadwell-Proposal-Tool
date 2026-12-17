@@ -699,7 +699,7 @@ def _the_contact(conn, cid: int) -> dict:
     """The contact the header's Draft email is for: there, not archived, with one plain address."""
     row = conn.execute(
         "select c.id as contact_id, c.name as contact_name, c.email as contact_email,"
-        " c.notes as contact_notes, c.archived_at, co.name as company_name"
+        " c.notes as contact_notes, co.archived_at, co.name as company_name"
         " from contacts c left join companies co on co.id = c.company_id where c.id = %s", (cid,)).fetchone()
     if row is None:
         raise errors.not_found(NO_CONTACT)

@@ -1143,13 +1143,16 @@
       '<span class="wk-outcome">' + esc(line) + "</span>" + undo + "</li>";
   }
 
+  /** A row taken off with Not this week, or taken off because its company was archived (#1017,
+   *  WeekRow.taken_off "archived"): that one reads "Archived" and has no Undo (Restore the company). */
   function offRowHTML(r) {
-    var undo = S.canAct && S.offNow[r.id]
+    var arch = r.taken_off === "archived";
+    var undo = S.canAct && S.offNow[r.id] && !arch
       ? '<button type="button" class="btn-link wk-undo" data-act="reopen" aria-label="' + esc("Undo for " + companyName(r)) + '">Undo</button>' : "";
     return '<li class="list-row wk-row wk-done-row is-off" data-task="' + esc(r.id) + '" data-status="snoozed">' +
       BD.avatarHTML(companyName(r), "", "off") +
       coWhoHTML(r) +
-      '<span class="wk-outcome">Not this week</span>' + undo + "</li>";
+      '<span class="wk-outcome">' + (arch ? "Archived" : "Not this week") + "</span>" + undo + "</li>";
   }
 
   /** A row the Friday batch carried to next week (#1012): in the taken-off part, no Undo (the row is on
@@ -1169,9 +1172,11 @@
 
   function doneHTML(p, st) {
     var finished = st === "finished";
-    // Taken off: the rows carried to next week (#1012) first, then the ones taken off with Not this week.
-    var off = p.carried.concat(finished ? [] : p.off);
-    var notReached = finished ? p.off : [];
+    // Taken off: the rows carried to next week (#1012) first, then the ones taken off with Not this week
+    // or because their company was archived (#1017; those stay "Archived", never "not reached").
+    var isArch = function (r) { return r.taken_off === "archived"; };
+    var off = p.carried.concat(finished ? p.off.filter(isArch) : p.off);
+    var notReached = finished ? p.off.filter(function (r) { return !isArch(r); }) : [];
     if (!p.done.length && !off.length && !notReached.length) return "";
     var openNow = S.doneOpen == null ? !isPhone() : S.doneOpen;
     var cheer = p.done.length ? "Nice. " + p.done.length + " done." : "";

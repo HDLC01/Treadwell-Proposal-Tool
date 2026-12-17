@@ -30,7 +30,7 @@ def _before_028(url, tmp_path):
     older = tmp_path / "older"
     older.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if path.name < "028_":                     # every migration before 028
+        if path.name < "028_":                     # every migration before 028, none after it
             shutil.copy(path, older / path.name)
     _bd_db.migrate(url, directory=older)
 

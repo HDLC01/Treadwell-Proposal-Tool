@@ -106,7 +106,6 @@ ROUTE_ROLES = {
     ("GET", "/api/bd/contacts/{id}"): ANY,
     ("PATCH", "/api/bd/contacts/{id}"): _open("salesperson", "assistant", "manager"),    # manager: cadence only
     ("POST", "/api/bd/contacts/{id}/confirm"): _open("salesperson", "assistant"),
-    ("POST", "/api/bd/contacts/{id}/archive"): _open("salesperson", "assistant"),
     ("DELETE", "/api/bd/contacts/{id}"): _open("salesperson"),                           # the owner only (#853)
     ("POST", "/api/bd/contacts/{id}/merge"): _open("assistant"),                         # not built yet
     # BD accounts: the Contacts page's tabs, search and company moves (#810)
@@ -117,6 +116,7 @@ ROUTE_ROLES = {
     ("PUT", "/api/bd/contacts/accounts/{id}/start-week"): _open("salesperson"),      # the account's owner only (#866)
     ("GET", "/api/bd/contacts/accounts/{id}/people"): _open("salesperson"),         # whom its delete takes (#904)
     ("DELETE", "/api/bd/contacts/accounts/{id}"): _open("salesperson"),              # the account's owner only (#904)
+    ("POST", "/api/bd/contacts/accounts/{id}/archive"): _open("salesperson"),        # the account's owner only (#1017)
     ("PUT", "/api/bd/contacts/{id}/primary"): _open("salesperson"),                  # the contact's owner only (#1015)
     ("DELETE", "/api/bd/contacts/{id}/primary"): _open("salesperson"),               # the contact's owner only (#1015)
     # Likely duplicate BD accounts: the list, Merge, Undo, Keep separate (#811)

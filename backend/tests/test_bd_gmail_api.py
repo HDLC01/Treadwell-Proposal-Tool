@@ -640,7 +640,8 @@ def test_the_header_draft_refuses_plainly(on, bd_as_user, bd_db):
     assert refused(avery.post(contact_preview_url(DANA)), 409, gd.NO_EMAIL)["fields"] == {"to": gd.NO_EMAIL}
     bd_db.execute("update bd.contacts set email = 'a@example.com, b@example.com' where id = %s", (DANA,))
     refused(avery.post(contact_preview_url(DANA)), 409, gd.BAD_EMAIL)
-    bd_db.execute("update bd.contacts set email = %s, archived_at = now() where id = %s", (DANA_EMAIL, DANA))
+    bd_db.execute("update bd.contacts set email = %s where id = %s", (DANA_EMAIL, DANA))
+    bd_db.execute("update bd.companies set archived_at = now() where id = 10")        # Dana's (#1017)
     refused(avery.post(contact_preview_url(DANA)), 409, gd.ARCHIVED)
     refused(avery.post(contact_save_url(DANA), json=REPLY), 409, gd.ARCHIVED)
     assert on["claude"].calls == [] and on["google"].seen == []
@@ -818,7 +819,7 @@ def test_the_envelope_works_on_an_archived_contact_as_the_link_did(on, bd_as_use
     restore them first."""
     avery = bd_as_user(AVERY)
     connect(bd_client, avery)
-    bd_db.execute("update bd.contacts set archived_at = now() where id = %s", (DANA,))
+    bd_db.execute("update bd.companies set archived_at = now() where id = 10")        # Dana's (#1017)
     assert ok(avery.post(compose_url(DANA)))["draft"]["to"] == DANA_EMAIL
 
 

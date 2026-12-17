@@ -132,7 +132,8 @@ INTERACTION_SPEC = {
 BATCH_SPEC = {"id": is_int, "kind": is_str, "owner": is_dict, "week_start": is_date, "generated_at": is_ts}
 TASK_SPEC = {"id": is_int, "batch_id": is_int, "contact": opt(is_dict), "kind": is_str, "reason": is_str,
              "reasons": is_str_list, "score": is_int, "status": is_str, "done_at": opt(is_ts),
-             "done_by_name": opt(is_str), "snoozed_until": opt(is_date), "carried_from_week": opt(is_date)}
+             "done_by_name": opt(is_str), "snoozed_until": opt(is_date), "carried_from_week": opt(is_date),
+             "closed_by_archive": is_bool}
 WEEK_ROW_PERSON_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "phone": opt(is_str), "phone_e164": opt(is_str),
     "email": opt(is_str), "confirmed": is_bool, "last_live_at": opt(is_ts), "attempts_since_live": is_int,
@@ -144,7 +145,7 @@ WEEK_ROW_PERSON_SPEC = {
 WEEK_ROW_SPEC = {
     "id": is_int, "section": is_str, "batch_id": is_int, "task_ids": lambda v: type(v) is list and all(map(is_int, v)),
     "kind": is_str, "status": is_str, "done_at": opt(is_ts), "done_by_name": opt(is_str),
-    "snoozed_until": opt(is_date), "carried_from_week": opt(is_date), "reason": is_str,
+    "snoozed_until": opt(is_date), "carried_from_week": opt(is_date), "taken_off": opt(is_str), "reason": is_str,
     "reasons": is_str_list, "score": is_int, "company": is_dict, "misses": is_int, "last_live_at": opt(is_ts),
     "last_connection_at": opt(is_ts), "account_owner": opt(is_dict),
     "category": is_str, "people": lambda v: type(v) is list,
@@ -865,7 +866,7 @@ def test_task_exact_output_passes_the_contact_through_untouched():
     assert without(out, "contact") == {
         "id": 401, "batch_id": 41, "kind": "followup", "reason": "Promised a call by Fri, Nov 6.",
         "reasons": ["Promised a call by Fri, Nov 6"], "score": 75, "status": "open", "done_at": None,
-        "done_by_name": None, "snoozed_until": None, "carried_from_week": None,
+        "done_by_name": None, "snoozed_until": None, "carried_from_week": None, "closed_by_archive": False,
     }
 
 
@@ -912,7 +913,10 @@ def test_task_done_and_snoozed_use_timestamp_and_date_formats():
     assert out["done_at"] == "2026-11-04T10:00:00-06:00"
     out = check_shape(serialize.task(task_row(status="snoozed", snoozed_until=dt.date(2026, 11, 9))), TASK_SPEC)
     assert out["snoozed_until"] == "2026-11-09"
-    assert "snooze_reason" not in out and "closed_by_archive" not in out and "contact_id" not in out
+    assert "snooze_reason" not in out and "contact_id" not in out
+    assert out["closed_by_archive"] is False                  # taken off with Not this week, not an archive
+    out = serialize.task(task_row(status="snoozed", snoozed_until=dt.date(2026, 11, 9), closed_by_archive=True))
+    assert out["closed_by_archive"] is True                   # #1017: its company's archive took it off
 
 
 # ── WeekRow (#828) ────────────────────────────────────────────────────────────────────────────
@@ -971,6 +975,19 @@ def test_week_row_takes_the_first_task_and_the_companys_facts():
     out = serialize.week_row("ten", [first], "open", serialize.company_ref(10, "X"), None, [],
                              account_owner=avery, category="maintenance")
     assert (out["account_owner"], out["category"]) == (avery, "maintenance")
+    assert out["taken_off"] is None
+
+
+def test_week_row_says_archived_only_for_a_snoozed_row_an_archive_took_off():
+    """#1017: a snoozed row reads "Archived" when any of its tasks has closed_by_archive; a row taken off
+    with Not this week, and an open or done row, say nothing."""
+    company = serialize.company_ref(10, "X")
+    arch = serialize.task(task_row(status="snoozed", closed_by_archive=True))
+    skip = serialize.task(task_row(id=402, status="snoozed"))
+    assert serialize.week_row("ten", [skip, arch], "snoozed", company, None, [])["taken_off"] == "archived"
+    assert serialize.week_row("ten", [skip], "snoozed", company, None, [])["taken_off"] is None
+    assert serialize.week_row("ten", [arch], "open", company, None, [])["taken_off"] is None
+    assert serialize.week_row("ten", [arch], "done", company, None, [])["taken_off"] is None
 
 
 def test_week_row_reads_the_done_task_that_has_a_name_over_an_older_nameless_one():
@@ -1279,7 +1296,8 @@ def test_fetch_contacts_where_params_and_order(bd_seeded, bd_db):
     assert [c["id"] for c in some] == [29, 25, 23]
     for c in everyone:
         assert "archived_at" not in c                                         # nobody is archived yet
-    bd_db.execute("update contacts set archived_at = %s where id = 23", (utc(2026, 11, 3, 18, 0),))
+    # #1017: an archive is the company's (Marisa 23 is at Cottonwood & Sons Paving, 12; Priya 25 is not).
+    bd_db.execute("update companies set archived_at = %s where id = 12", (utc(2026, 11, 3, 18, 0),))
     archived = serialize.fetch_contact(bd_db, 23)
     assert archived["archived_at"] == "2026-11-03T12:00:00-06:00"
     assert "archived_at" not in serialize.fetch_contact(bd_db, 25)

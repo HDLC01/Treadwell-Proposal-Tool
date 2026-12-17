@@ -32,9 +32,19 @@ def _before_026(url, tmp_path):
     older = tmp_path / "older"
     older.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if not path.name.startswith("026_"):
+        if path.name < "026_":                     # every migration before 026, none after it (#1017: 027)
             shutil.copy(path, older / path.name)
     _bd_db.migrate(url, directory=older)
+
+
+def _through_026(url, tmp_path):
+    """Apply 026 and nothing after it (#1017: 027 changes the view again)."""
+    through = tmp_path / "through"
+    through.mkdir(exist_ok=True)
+    for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
+        if path.name < "027_":
+            shutil.copy(path, through / path.name)
+    return _bd_db.migrate(url, directory=through)
 
 
 def _columns(conn, table):
@@ -82,7 +92,7 @@ def test_026_adds_primary_columns_and_the_views_is_primary_at_the_end(fresh_db, 
         view = conn.execute("select * from bd.contacts_summary order by id").fetchall()
         assert "primary_at" not in contact_cols and "is_primary" not in [c for c, _ in view_types]
 
-    assert _bd_db.migrate(fresh_db) == [FILE]
+    assert _through_026(fresh_db, tmp_path) == [FILE]
 
     with _bd_db.connect(fresh_db) as conn:
         conn.execute("set bd.today = '2026-12-15'")
@@ -95,14 +105,14 @@ def test_026_adds_primary_columns_and_the_views_is_primary_at_the_end(fresh_db, 
             "every column keeps its name, place and type; is_primary at the end"
         assert [tuple(r)[:-1] for r in conn.execute("select * from bd.contacts_summary order by id").fetchall()] == \
             [tuple(r) for r in view], "every view row reads as before"
-    assert _bd_db.migrate(fresh_db) == []                  # applied once
+    assert _through_026(fresh_db, tmp_path) == []                  # applied once
 
 
 def test_the_starred_person_still_there_is_copied_and_one_who_moved_is_not(fresh_db, tmp_path):
     _before_026(fresh_db, tmp_path)
     with _bd_db.connect(fresh_db) as conn:
         avery, _cos, p = _seed(conn)
-    _bd_db.migrate(fresh_db)
+    _through_026(fresh_db, tmp_path)
     with _bd_db.connect(fresh_db) as conn:
         got = {r[0]: (r[1], r[2], r[3]) for r in conn.execute(
             "select c.id, c.primary_at is not null, c.primary_by, cs.is_primary from bd.contacts c"

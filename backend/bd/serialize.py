@@ -97,7 +97,8 @@ def user_compact(row: Row) -> dict:
 # ── companies ────────────────────────────────────────────────────────────────────────────────
 COMPANY_SELECT = (
     "select co.id, co.name, co.city, co.industry, co.created_at,"
-    " (select count(*) from contacts c where c.company_id = co.id and c.archived_at is null)::integer"
+    # Nobody counts at an Archived account (#1017): its people are archived with it.
+    " (select count(*) from contacts c where c.company_id = co.id and co.archived_at is null)::integer"
     " as contact_count from companies co"
 )
 
@@ -312,6 +313,22 @@ def account(row: Row, category: str, owner: dict | None, other_owners: int, peop
     }
 
 
+def archived_account(row: Row, owner: dict | None, other_owners: int, people: list) -> dict:
+    """An Archived tab row (#1017): an account (the Archived tab's `category`, "archived"), with everyone
+    there as `people`, its owner (the account's owner, worked out from everyone there), and its archive:
+    when, by whom (UserRef or null), why (the confirm's "Why?", or null) and the tabs it came from
+    (`tabs`, from its people's categories, BD first), where Restore puts it back."""
+    out = account(row, "archived", owner, other_owners, people, owner)
+    out.update({
+        "archived_at": ts(row["archived_at"]),
+        "archived_by": user_ref(row["archived_by"], row.get("archived_by_name")) if row.get("archived_by") is not None
+        else None,
+        "archive_reason": row.get("archive_reason"),
+        "tabs": [t for t in ("bd", "maintenance") if t in (row.get("tabs") or [])],
+    })
+    return out
+
+
 def account_move(move_id: Any, company_row: Row, to: str, people: int, calls_off: int, due: int,
                  at: Any, undo_seconds: int) -> dict:
     """What a company move answers: its id (for Undo), the company, where it went, how many people,
@@ -435,7 +452,7 @@ def task(row: Row, contact: Any = None) -> dict:
     who pressed Done (#1011: the row's done_by_name column, fetch_tasks joins it), null for an open or
     snoozed task and for one a logged call closed before #1011. `carried_from_week` (#1012) is the
     Monday of the week a carried-over copy came from (the carried_from_week column fetch_tasks joins),
-    else null."""
+    else null. `closed_by_archive` (#1017): a snoozed task its company's archive took off."""
     return {
         "id": row["id"],
         "batch_id": row["batch_id"],
@@ -449,6 +466,8 @@ def task(row: Row, contact: Any = None) -> dict:
         "done_by_name": row.get("done_by_name") if row.get("done_by") is not None else None,
         "snoozed_until": iso_date(row.get("snoozed_until")),
         "carried_from_week": iso_date(row.get("carried_from_week")) if row.get("carried_from_task_id") is not None else None,
+        # Taken off by its company's archive (#1017): the week reads its row "Archived".
+        "closed_by_archive": bool(row.get("closed_by_archive")),
     }
 
 
@@ -511,6 +530,9 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
                               None),
         # The week a carried-over row came from (#1012; the page's "From last week"), else null.
         "carried_from_week": next((t.get("carried_from_week") for t in tasks if t.get("carried_from_week")), None),
+        # Why a snoozed row is off (#1017): "archived" when its company's archive took it off (the page reads
+        # "Archived", not "Not this week"), else null.
+        "taken_off": "archived" if status == "snoozed" and any(t.get("closed_by_archive") for t in tasks) else None,
         "reason": first["reason"],
         "reasons": list(first["reasons"]),
         "score": first["score"],

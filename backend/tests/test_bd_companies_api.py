@@ -94,10 +94,14 @@ def test_the_type_ahead_pages(bd_seeded, bd_as_user, query, want):
     assert (body["total"], ids(body)) == (9, want)
 
 
-def test_the_count_leaves_archived_people_out(bd_seeded, bd_as_user, bd_db):
+def test_an_archived_account_counts_nobody(bd_seeded, bd_as_user, bd_db):
+    """#1017: an archive is the company's; a person's own archived_at counts for nothing."""
     bd_db.execute("update bd.contacts set archived_at = bd_now() where id = 28")
     item = bd_as_user(CASEY).get("/api/bd/companies?q=bluestem").json()["items"][0]
-    assert item["contact_count"] == 2
+    assert item["contact_count"] == 3
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id = 16")
+    item = bd_as_user(CASEY).get("/api/bd/companies?q=bluestem").json()["items"][0]
+    assert item["contact_count"] == 0
 
 
 @pytest.mark.parametrize("query,fields", [("limit=x", {"limit": "Use a whole number."}),
@@ -141,10 +145,14 @@ def test_a_company_page_shows_its_maintenance_people_too(bd_seeded, bd_as_user):
     assert body["contacts"][0]["last_live_at"] == "2026-08-20T10:00:00-05:00"
 
 
-def test_a_company_page_leaves_archived_people_out(bd_seeded, bd_as_user, bd_db):
+def test_a_company_page_of_an_archived_account_lists_nobody(bd_seeded, bd_as_user, bd_db):
+    """#1017: an archive is the company's (a person's own archived_at counts for nothing)."""
     bd_db.execute("update bd.contacts set archived_at = bd_now() where id = 22")
     body = bd_as_user(BLAIR).get("/api/bd/companies/11").json()
-    assert [c["id"] for c in body["contacts"]] == [33] and body["company"]["contact_count"] == 1
+    assert [c["id"] for c in body["contacts"]] == [22, 33] and body["company"]["contact_count"] == 2
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id = 11")
+    body = bd_as_user(BLAIR).get("/api/bd/companies/11").json()
+    assert body["contacts"] == [] and body["company"]["contact_count"] == 0
 
 
 @pytest.mark.parametrize("path", ["/api/bd/companies/999", "/api/bd/companies/0",

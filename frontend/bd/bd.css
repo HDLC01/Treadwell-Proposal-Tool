@@ -1460,6 +1460,23 @@
 .bd-app .ct-p-status { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .bd-app .ct-people-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
   padding: 8px 14px 10px calc(var(--ct-lead) + 51px); font-size: 13px; color: var(--bd-ink-2); background: var(--bd-paper); }
+/* An opened Archived account (#1017): who archived it, when and why, the tab Restore puts it back on,
+   and Restore (a full-height button, 44px on a phone too). */
+.bd-app .ct-archived { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding: 10px 14px 10px calc(var(--ct-lead) + 51px); background: var(--bd-info-bg); color: var(--bd-info);
+  border-top: 1px solid var(--bd-line); }
+.bd-app .ct-archived-text { display: flex; gap: 8px; align-items: flex-start; flex: 1 1 260px; margin: 0; font-size: 14px; }
+.bd-app .ct-archived-text .tw-ico { flex: none; margin-top: 2px; }
+.bd-app .ct-restore { min-height: var(--bd-hit); color: var(--bd-ink); }
+.bd-app .ct-archived-pill .tw-ico { margin-right: 4px; vertical-align: -2px; }
+/* Three tabs on a phone (#1017): they share the row, none scrolled out of sight, each as wide as its
+   words ("Maintenance" needs more room than "BD"). "BD accounts" reads "BD" there; the rest of its name
+   stays for a screen reader. */
+@media (max-width: 767px) {
+  .bd-app .ct-tabs.tabs { display: flex; width: 100%; overflow: visible; }
+  .bd-app .ct-tabs.tabs > button { flex: 1 1 auto; min-width: 0; gap: 6px; padding: 0 8px; font-size: 14px; }
+  .bd-app .ct-tab-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
 
 /* The pager under the list (25 account rows a page; Plan vs Actual's, #819): "1–25 of 256", Previous, the
    page numbers, Next. The page shown reads like a selected tab there: oxblood text on raised paper, no
@@ -1485,7 +1502,7 @@
   .bd-app .ct-c-people, .bd-app .ct-c-owner, .bd-app .ct-c-last { display: none; }
   .bd-app .ct-phone-only { display: inline; }
   .bd-app .ct-more, .bd-app .ct-more-gap { width: var(--bd-hit); }
-  .bd-app .ct-people, .bd-app .ct-people-foot { padding-left: 12px; padding-right: 12px; }
+  .bd-app .ct-people, .bd-app .ct-people-foot, .bd-app .ct-archived { padding-left: 12px; padding-right: 12px; }
   .bd-app .ct-person { grid-template-columns: minmax(0, 1fr) var(--bd-hit) var(--ct-w-del); row-gap: 4px; }
   .bd-app .ct-p-phone, .bd-app .ct-p-email, .bd-app .ct-p-last { display: none; }
   /* and the email cell stays hidden with Draft email in it (its flex rule above is more specific) */

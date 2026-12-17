@@ -291,10 +291,14 @@ suggested first there, the company comes from that person, and This Week shows t
   "done_at": null,
   "done_by_name": null,
   "snoozed_until": null,
+  "closed_by_archive": false,
   "carried_from_week": null
 }
 ```
 
+- `closed_by_archive` (#1017): true on a task an Archive company took off (it is `snoozed`); a Restore
+  the same week opens it again and sets it back to false. A task an archive closed on an earlier week
+  keeps it.
 - `kind`: `maintenance` (a **due** maintenance contact: `category` is `maintenance` and
   `maintenance_due` is true) | `new` (never had a live talk: `last_live_at` is null) | `followup`
   (everyone else). Whether the contact is confirmed does **not** change the kind: an unconfirmed
@@ -336,7 +340,7 @@ suggested first there, the company comes from that person, and This Week shows t
   not picked again, and a carried row comes back even when its person was tried in the last 3 days or
   is no longer maintenance-due. `done` and `snoozed` tasks never carry.
   A task does not carry, and is closed as `snoozed` with `snoozed_until` = W as before, when its
-  person was archived, moved to an account another salesperson owns, or was moved by a merge into
+  company was archived (#1017: an Archived account), moved to an account another salesperson owns, or was moved by a merge into
   another company since the task was made (a standing `company_merged`; an undone merge carries). With
   `force`, the open copies in the Friday batch of week W being replaced move into the new batch (same
   task ids, same marks), and its other open tasks are snoozed. It happens when the batch is built
@@ -563,6 +567,7 @@ week built before it can hold two people at one company, and they are one row al
   "done_by_name": null,
   "snoozed_until": null,
   "carried_from_week": null,
+  "taken_off": null,
   "reason": "Never contacted. Key account.",
   "reasons": ["Never contacted", "Key account"],
   "score": 60,
@@ -643,12 +648,16 @@ week built before it can hold two people at one company, and they are one row al
   `done_at` / `snoozed_until` are the first of its tasks that has one; `done_by_name` (#1011) is who
   pressed Done on that done task, `null` when nobody is recorded (a row a logged call closed before
   #1011). The page reads "Done by <name>", or "Done" with the date alone.
-- `misses` and `last_live_at` are the **company's**, over everyone there who is not archived, whoever
+- `taken_off` (#1017): `"archived"` on a `snoozed` row an Archive company took off (any of its tasks has
+  `closed_by_archive`), else `null`. The page lists it under "Taken off this week" as "Archived", with no
+  Undo (Restore the company instead). The row stays in `total` and is never done, so "N of 10 done" does
+  not move when a company is archived.
+- `misses` and `last_live_at` are the **company's**, over everyone there, whoever
   owns them, as of today (Central): the misses since the last live talk with anyone there. The page
   words it "Never reached after N tries" when `last_live_at` is null, else "N tries since the last
   live talk".
 - `last_connection_at` is the **company's** Last connection (#858): the latest of the
-  `last_connection_at` of everyone there who is not archived, whoever owns them. The row and the Next
+  `last_connection_at` of everyone there, whoever owns them. The row and the Next
   up card show it as "Last connection Mar 11, 2026", or "No connection yet" when it is null.
 - `account_owner`: the account's owner (UserRef or `null`, `contacts_service.account_owner_refs`): the
   page offers "Delete <account>..." by it (`BD.mayDeleteCompany`). It is not always the week's owner: a
@@ -978,7 +987,7 @@ BD route serves that path with another method.
   "can": { "send": true, "analytics": false, "admin": false, "admin_area": false, "import": true, "run_batch": false, "week": true, "pick_owner": false,
            "add_contact": true, "edit_contact": true, "clear_duplicate": false, "cadence": true, "manage_entries": false,
            "manage_admins": false, "move_company": true, "merge_companies": false, "delete_contact": true, "set_primary": true, "delete_company": true,
-           "review_potential": true },
+           "review_potential": true, "archive_company": true },
   "today": "2026-11-04",
   "timezone": "America/Chicago"
 }
@@ -986,13 +995,13 @@ BD route serves that path with another method.
 
 `can` per BD role:
 
-| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies | delete_contact | set_primary | delete_company | review_potential |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | | yes | yes | yes | yes |
-| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes | | | | yes |
-| manager | | yes | | | | | yes | yes | | | | yes | | | yes | | | | | |
-| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes | yes | yes | yes | yes |
-| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Role | send | analytics | admin | admin_area | import | run_batch | week | pick_owner | add_contact | edit_contact | clear_duplicate | cadence | manage_entries | manage_admins | move_company | merge_companies | delete_contact | set_primary | delete_company | review_potential | archive_company |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| salesperson | yes | | | | yes | | yes | | yes | yes | | yes | | | yes | | yes | yes | yes | yes | yes |
+| assistant | | | | yes | yes | | | | yes | yes | yes | yes | | | | yes | | | | yes | |
+| manager | | yes | | | | | yes | yes | | | | yes | | | yes | | | | | | |
+| admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | | yes | yes | yes | yes | yes | yes | yes |
+| super_admin | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 
 `pick_owner`: may look at any salesperson's week (`GET /api/bd/week?owner=`); This Week shows the
 "Whose week?" picker. A salesperson sees only their own week. This Week and the contact page show
@@ -1004,13 +1013,16 @@ against its route, person by person):
 
 - `add_contact`: `POST /api/bd/contacts`. The sidebar's Add contact section and the contact page's
   "Add someone".
-- `edit_contact`: `PATCH /api/bd/contacts/{id}` with any field, confirm, archive, a note, "Not the right
-  person". The contact page's Edit details, the note box, the "Still the right person?" switch and
-  Archive. It is also the key for an Unconfirmed email or phone's **Confirmed** and **Wrong, remove**
+- `edit_contact`: `PATCH /api/bd/contacts/{id}` with any field, confirm, a note, "Not the right
+  person". The contact page's Edit details, the note box and the "Still the right person?" switch. It is also the key for an Unconfirmed email or phone's **Confirmed** and **Wrong, remove**
   (`POST .../found-details/{detail_id}/confirm-value` and `/remove-value`: salesperson, assistant and
   admins), in the confirm box on the contact page (#1066) and, since #1067, on the Contacts page's
   person rows (its company view too) and This Week's 10. Without it (a BD manager) the box opens with
-  the words and the page link and no buttons.
+  the words and the page link and no buttons, and so does everyone on the Archived tab (#1017).
+- `archive_company` (#1017): `POST /api/bd/contacts/accounts/{id}/archive`, with the owner rule: an
+  admin (`admin`) archives or restores any account, a salesperson only an account they own (the
+  account's owner, `contacts_service.account_owners`). The contact page's **Archive company** and the
+  notice's **Restore**, and the Archived tab's **Restore**, exactly when both hold.
 - `clear_duplicate`: `PATCH {"duplicate_of": null}`. Only "Not a duplicate" on the contact page; Add
   contact clears the flag it just made only for this person.
 - `cadence`: how often to follow up (a manager's only edit). A person with `cadence` and no
@@ -1140,7 +1152,8 @@ runs to the Monday after the task's week. Done twice is 409 `"That task is alrea
 open row can be skipped; reopening an open row is 409 `"That task is already open."`. The list is never
 refilled. A `carried` row (#1012) is the exception: see Task `status` for Done and Undo on it
 between the Friday build and Monday, and the 409s `"This row moved to next week."` /
-`"This row moved to this week."`. Each answers with the task named in the path:
+`"This row moved to this week."`. On a row whose company is an Archived account (#1017) all three are
+409 `"Restore <Company> first."` and change nothing. Each answers with the task named in the path:
 
 - done: `{ "ok": true, "task": { "id", "batch_id", "status": "done", "done_at", "done_by_name" }, "done_count", "total" }`
 - snooze: `{ "ok": true, "task": { "id", "status": "snoozed", "snoozed_until" }, "done_count", "total" }`
@@ -1229,15 +1242,16 @@ company also by its cleaned name; 3 or more digits also match the phone's digits
 (`bd`|`maintenance`), `owner` (user id), `industry`, `lead_source`, `stage`, `confirmed`
 (`true`|`false`), `cadence` (`never`|`behind`|`on_track`|`complete`), `company` (company id),
 `duplicates` (`true` = only flagged), `sort` (`name`|`company`|`last_live_at`|`next_due_date`, default
-`company`; an unknown one is 400 `"Unknown sort."`), `limit`, `offset`. Archived contacts are left
-out unless `archived=true`. `q` is text, never a pattern. Answers `{ "ok": true, "total": N,
+`company`; an unknown one is 400 `"Unknown sort."`), `limit`, `offset`. People at an Archived account
+(#1017: the company's `archived_at`) are left out unless `archived=true`; a Contact's `archived_at` is its
+company's. `q` is text, never a pattern. Answers `{ "ok": true, "total": N,
 "items": [Contact] }`; a bad value is 400 with `fields` naming it.
 
 #### `GET /api/bd/contacts/duplicates` (any BD role)
 
 Add contact's "this person may already exist" check. Query: `company` and/or `email` and/or `phone`,
-and `except` (a contact id to leave out, for the contact being edited). Every contact that is not
-archived at a company with the same cleaned name, else with the same email (any case), else the same
+and `except` (a contact id to leave out, for the contact being edited). Every contact not at an
+Archived account, at a company with the same cleaned name, else with the same email (any case), else the same
 phone (any format), in id order, each once with the first reason that matches. "The same cleaned name"
 follows merges (#811): it covers the account a merged-away account with that name went into, and the
 survivor a merge renamed away from that name, so the people at the account Add contact would join are
@@ -1313,10 +1327,15 @@ says `"confirmed": true`. The size limits are PATCH's.
 
 `{ "ok": true, "contact": Contact, "open_task": Task | null, "pending_recommendation":
 Recommendation | null, "missed_call": { "interaction_id", "occurred_at", "followup_sent": false } |
-null, "find_email": FindEmail | null }`. `find_email`
+null, "find_email": FindEmail | null, "account": AccountBlock }`. `account` (#1017) is the person's
+company as the contact page's Archive company and its notice read it: `{ "id", "name", "owner"
+(UserRef or null: the account's owner, who may archive or restore it besides a BD admin), "people" (how
+many people are there: the confirm's "3 people."), "archived_at" (or null), "archived_by" (UserRef or
+null), "archive_reason" (or null) }`. The Contact's own `archived_at` is the company's. `find_email`
 is Find email's state and what it found (see `GET /api/bd/contacts/{id}/find-email`), or `null` while its
 switch (`BD_FIND_EMAIL_ENABLED`) is off, when the contact page shows no Find button. The `account` key
-(the company's id and owner, added in #873 to draw the company's star) went in #1010, as nothing reads it. `open_task` is this week's latest task for the contact, in any state, from anyone's list, with one more key, `owner_id`: the salesperson whose list it is on. The task routes (`/done`, `/snooze`, `/reopen`) let only that salesperson or a BD admin act on it, so the page shows its Done and "Not this week" to them only, maintenance included (#1011). When it is `done`, its `done_by_name` is the page's done line ("Done by <name>"; "Done" with its date when `null`), with Undo for any done row of this week, wherever it was marked Done. `missed_call` is the
+(the company's id and owner, added in #873 to draw the company's star) went in #1010, as nothing read it;
+#1017 brought the key back, as the AccountBlock above. `open_task` is this week's latest task for the contact, in any state, from anyone's list, with one more key, `owner_id`: the salesperson whose list it is on. The task routes (`/done`, `/snooze`, `/reopen`) let only that salesperson or a BD admin act on it, so the page shows its Done and "Not this week" to them only, maintenance included (#1011). When it is `done`, its `done_by_name` is the page's done line ("Done by <name>"; "Done" with its date when `null`), with Undo for any done row of this week, wherever it was marked Done. `missed_call` is the
 latest voicemail or no-answer call when nobody has talked live since, it is at most 14 Central days
 old and nobody has sent a follow-up for it.
 
@@ -1337,22 +1356,11 @@ statement and, when they were one, logs `contact_primary_removed` `{ "company_id
 Body `{ "confirmed"? }` (default true). `{ "ok": true, "contact": { "id", "confirmed" } }`; a change is
 logged as a `confirmed` or `unconfirmed` event.
 
-#### `POST /api/bd/contacts/{id}/archive` (salesperson, assistant)
-
-Takes the contact off every list and batch; the history is kept. An open task on any weekly list
-closes as `snoozed`. `{ "archived": false }` restores, and undoes that: a task the archive closed on
-**this** week's list, or on a later one, opens again; an earlier week's stays closed, and a task that
-was already done or skipped is left as it was. Once next week's Friday batch is built, a task reopened
-on this week goes to the top of that batch as a carried row instead (#1012, decided 9). An `archived` (with the `reason`, at most 200
-characters: 400 `"Keep this to 200 characters or fewer."`) or `restored` event is logged.
-
-```json
-{ "archived": true, "reason": "Moved firms" }
-```
-
-```json
-{ "ok": true, "contact": { "id": 21, "archived_at": "2026-11-04T10:30:00-06:00" } }
-```
+The per-person archive route is gone (#1017): a person is never
+archived alone. Archive the company instead (`POST /api/bd/contacts/accounts/{id}/archive`, under BD
+accounts). Migration 027 moved each staging person's archive onto their company: a company whose every
+person was archived became an Archived account; a person archived at a company that stays live was
+cleared.
 
 #### `DELETE /api/bd/contacts/{id}` (salesperson; only the contact's owner, or an admin)
 
@@ -1372,7 +1380,7 @@ any event with no contact whose `data.contact_id` is theirs) go too, and a `dupl
 someone else's timeline that named them keeps its event with the detail `"Was flagged with a contact
 who was later deleted"` and no `data.duplicate_of`. A recording uploaded later for one of those unused
 Call clicks is dropped (`POST /api/bd/recorder/calls` answers `result` `ignored`). A company merge that
-moved them can still be undone. Archive stays the reversible choice.
+moved them can still be undone. Archive company stays the reversible choice.
 
 A salesperson who does not own the contact (or a contact with no owner) is 403
 `"You can delete only your own contacts."`; the assistant and the manager are 403 at the door. An
@@ -1426,7 +1434,8 @@ still there to a Primary contact, and nothing reads or writes the column since. 
 The Contacts page lists **BD accounts**: the `companies` rows, under the page's name for them (the table
 keeps its name; nothing is reshaped, and every contact still has exactly one company). A person is on the
 **BD** tab or the **Maintenance** tab by their own `category`, so an account is on a tab when at least one
-of its people who is not archived is (an account holding only maintenance people is not on the BD tab).
+of its people is (an account holding only maintenance people is not on the BD tab). An **Archived
+account** (#1017, GLOSSARY.md) is on neither: it is on the third tab, **Archived**, until it is restored.
 The paths sit under `/api/bd/contacts/`, so the proposal tool's audit log records each read as a read of
 people (by its path alone: a search term is `?q=` and never reaches it). The examples use the fixture
 seed on its day, Wednesday 2026-11-04.
@@ -1436,15 +1445,26 @@ seed on its day, Wednesday 2026-11-04.
 | Field | Type | Notes |
 |---|---|---|
 | `id`, `name`, `city`, `industry` | | the company |
-| `category` | string | the tab: `bd` or `maintenance` |
-| `people_count` | int | that tab's people at the account, archived people left out |
+| `category` | string | the tab: `bd`, `maintenance` or `archived` |
+| `people_count` | int | that tab's people at the account (on the Archived tab: everyone there) |
 | `owner` | UserRef or null | the **salesperson** who owns the most of those people (Q33; people owned by a manager, an admin or nobody count in `people_count` only). **A tie** goes to the tied owner who logged the most recent live talk at the account (Q41), else to the tied owner first by name. `null` when no salesperson owns any of them |
 | `other_owners` | int | the "+N": how many other salespeople own someone there |
-| `last_live_at` | timestamp or null | the latest live touch (the one counting rule: a call where someone talked, a meeting, a hosted event) with **anyone** at the account who is not archived, BD or maintenance (Q34), dated on or before today |
-| `last_connection_at` | timestamp or null | the Last connection (#858) with **anyone** at the account who is not archived, BD or maintenance: the latest of their own `last_connection_at`. The page's LAST CONNECTION column |
+| `last_live_at` | timestamp or null | the latest live touch (the one counting rule: a call where someone talked, a meeting, a hosted event) with **anyone** at the account, BD or maintenance (Q34), dated on or before today |
+| `last_connection_at` | timestamp or null | the Last connection (#858) with **anyone** at the account, BD or maintenance: the latest of their own `last_connection_at`. The page's LAST CONNECTION column |
 | `start_week` | date or null | the account's **Start week** (#866): the Monday of the week its first maintenance follow-up comes up, or `null`. The Maintenance tab shows "First follow-up: week of Dec 14" while it is later than this week |
 | `account_owner` | UserRef or null | the account's owner (`contacts_service.account_owner`): on the BD tab the same as `owner`; on the Maintenance tab the BD tab's owner when the account has BD people too. Account delete goes by it |
 | `people` | [AccountPerson] | that tab's people, by name (any case), then id |
+
+An **Archived tab** row (`category` `archived`, #1017) is an Account with everyone there as `people`
+(`owner` and `account_owner` are both the account's owner, worked out from everyone there, as on the BD
+tab), and four more fields:
+
+| Field | Type | Notes |
+|---|---|---|
+| `archived_at` | timestamp | when it was archived |
+| `archived_by` | UserRef or null | who archived it (`null` once that login is gone) |
+| `archive_reason` | string or null | the confirm's optional "Why?" |
+| `tabs` | [string] | the tabs it came from and goes back to on Restore, from its people's categories: `["bd"]`, `["maintenance"]` or `["bd", "maintenance"]` |
 
 **AccountPerson**: `id` (the contact page is `/bd/contact.html?id=`), `name`, `title`, `phone`,
 `phone_e164`, `email`, `category`, `owner` (UserRef or null), `lead_source`, and what the status and
@@ -1456,9 +1476,13 @@ on a Contact).
 
 #### `GET /api/bd/contacts/accounts` (any BD role)
 
-Query: `category` (`bd`, the default, or `maintenance`), `sort` (`name`, the default; `people`, most
-first; `last_live_at`, latest first and never-talked last; ties by name, then id; an unknown one is 400
-`"Unknown sort."`), `limit`, `offset`. `{ "ok": true, "category", "total": N, "items": [Account] }`.
+Query: `category` (`bd`, the default, `maintenance` or `archived`; else 400 `fields.category` `"Use bd,
+maintenance or archived."`), `sort` (`name`, the default on the BD and Maintenance tabs; `people`, most
+first; `last_live_at`, latest first and never-talked last; on the Archived tab also `archived_at`,
+latest first, its default; ties by name, then id; an unknown one is 400 `"Unknown sort."`), `limit`,
+`offset`. `{ "ok": true, "category", "total": N, "items": [Account] }`. The BD and Maintenance tabs leave
+out every Archived account; the Archived tab lists the Archived accounts that were not merged away (the
+page asks it `sort=name`).
 The page's "Last connection" sort (#858) is drawn in the browser by `last_connection_at` over the rows
 it has read (it reads every page); this route's `last_live_at` sort still orders by the Last live talk.
 
@@ -1491,7 +1515,7 @@ nobody there has had a live talk, so the tie goes to the first by name.
 #### `GET /api/bd/contacts/search` (any BD role)
 
 `q` (required, at most 200 characters; blank is 400 `fields.q` `"Type something to search for."`)
-matches, among people who are not archived: an **account name** (any case; also by its cleaned name,
+matches, among everyone (an Archived account's people too, #1017): an **account name** (any case; also by its cleaned name,
 unless the term cleans to nothing), a **person's name** (any case), a **phone in any format** (a term
 with 10 or more digits, on the last 10: `(913) 555-0108`, `+1 913 555 0108` and `9135550108` are one
 number; fewer digits never match a phone) and an **email** (any case, any part). `q` is text, never a
@@ -1504,7 +1528,53 @@ event, and the audit log keeps the path only.
 { "ok": true, "total": 1, "items": [{ "tab": "bd", "account": { "id": 16, "name": "Bluestem Logistics" }, "account_match": false, "people": [{ "id": 28, "name": "Sam Achebe" }] }] }
 ```
 
-That is `?q=(913) 555-0108`. A maintenance person's hit has `"tab": "maintenance"`.
+That is `?q=(913) 555-0108`. A maintenance person's hit has `"tab": "maintenance"`; a person at an
+Archived account has `"tab": "archived"` (one item for the account, whatever their category), and the page
+opens the Archived tab.
+
+#### `POST /api/bd/contacts/accounts/{id}/archive` (salesperson; only the account's owner, or an admin)
+
+**Archive company** (#1017, GLOSSARY.md "Archived account"): the company and everyone there go to
+sleep. Body `{ "archived"?: true | false, "reason"? }`: `archived` (default true) must be true or false (else 400
+`fields.archived` `"Use true or false."`); `reason` is the confirm's optional "Why?", text (else 400
+`fields.reason` `"Use text."`), at most 200 characters (400 `"Keep this to 200 characters or fewer."`).
+Who: the account's owner (`contacts_service.account_owners`, the same owner as the Account's
+`account_owner`) or a BD admin; any other salesperson is 403 `"Only the account's owner or a BD admin can
+archive or restore it."`, an account nobody owns is a BD admin's only, and the assistant and the manager
+are 403 at the door (`can.archive_company`). An unknown company is 404 `"That company does not exist."`;
+an account merged away is 409 `"That account was merged into another one."`. The route takes the
+company's lock first, then the lists' lock (`weekly.lock_lists`), so a Friday build or a task button
+never sees half an archive.
+
+- **Archive** (`true`): sets the company's `archived_at` (now), `archived_by` and `archive_reason`.
+  Every open task of every person there, on this week's lists and later ones (a Friday batch already
+  built for next week too), becomes `snoozed` with `closed_by_archive` true; done and earlier weeks'
+  tasks stay as they were. "N of 10 done" and the total do not move: the row reads "Archived" under
+  "Taken off this week" (WeekRow `taken_off`). From then on the Friday batch never picks or carries
+  anyone there, Give me another never adds them, the BD and Maintenance tabs leave the account out, and
+  the task buttons on its rows are 409 `"Restore <Company> first."`.
+- **Restore** (`false`): clears the archive, sets the company's `cadence_from` to the Central day of
+  the restore, and reopens the tasks the archive closed on this week's lists and later ones (an
+  earlier week's stay closed). Once next week's Friday batch is built, a row reopened on this week
+  goes to the top of that batch as a carried row instead (#1012, as Undo does).
+
+Each logs one audit event (`company_archived` or `company_restored`, no contact; data `{ "company_id",
+"people", "tasks", "reason"? }`) and, per person there, `archived` or `restored` with the detail
+`"Archived <Company>"` / `"Restored <Company>"` (their timeline). Archiving an Archived account, or
+restoring a live one, changes nothing and logs nothing.
+
+```json
+{ "archived": true, "reason": "Closed for the winter" }
+```
+
+```json
+{ "ok": true, "account": { "id": 10, "name": "Prairie Ridge Builders LLC", "archived_at": "2026-11-04T10:30:00-06:00",
+  "archived_by": { "id": 1, "name": "Avery Quill" }, "archive_reason": "Closed for the winter", "cadence_from": null },
+  "people": 1, "taken_off": 1, "reopened": 0 }
+```
+
+`people` is how many people are there, `taken_off` how many tasks the archive took off, `reopened` how
+many the restore opened again (`cadence_from` is set and `archived_*` are null after a restore).
 
 #### `POST /api/bd/contacts/accounts/{id}/move` (salesperson, manager)
 

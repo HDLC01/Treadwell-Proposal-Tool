@@ -317,7 +317,7 @@ def test_a_bd_manager_is_refused_a_find_and_reads_the_results(on, bd_as_user, bd
 
 def test_an_archived_contact_and_one_with_both_details_are_not_searched(on, bd_as_user, bd_db):
     refused(bd_as_user(AVERY).post(url(DANA)), 409, find_email.NOTHING_MISSING)
-    bd_db.execute("update bd.contacts set archived_at = bd_now() where id = %s", (MARISA,))
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id = 12")     # Marisa's (#1017)
     refused(bd_as_user(AVERY).post(url(MARISA)), 409, find_email.ARCHIVED)
     assert runs(bd_db, DANA) == [] and runs(bd_db, MARISA) == []
 

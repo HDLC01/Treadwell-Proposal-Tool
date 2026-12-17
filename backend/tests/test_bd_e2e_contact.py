@@ -910,11 +910,12 @@ def test_delete_for_good_goes_back_to_the_company_when_people_are_left(page_as, 
 
 
 def test_archive_asks_first_then_restore_brings_them_back(page_as, expect):
+    """#1017: Archive company. Marisa is at Cottonwood & Sons Paving (12), Avery's, one person."""
     _, pg = page_as(contact_path(MARISA), AVERY)
     pg.locator('[data-act="archive"]').click()
     dlg = pg.locator(".dialog")
-    expect(dlg).to_contain_text("Archive Marisa Cole?")
-    expect(dlg).to_contain_text("Their history is kept.")
+    expect(dlg).to_contain_text("Archive Cottonwood & Sons Paving?")
+    expect(dlg).to_contain_text("1 person. They leave every list until you restore the company.")
     dlg.locator('[data-act="no"]').click()
     expect(pg.locator(".dialog")).to_have_count(0)
     assert contact(pg, MARISA)["contact"].get("archived_at") in (None, "")
@@ -923,9 +924,9 @@ def test_archive_asks_first_then_restore_brings_them_back(page_as, expect):
     pg.locator(".dialog input").fill("Company closed")
     pg.locator('.dialog [data-act="yes"]').click()
     notice = pg.locator(".panel-info.cd-notice")
-    expect(notice).to_contain_text("Archived on Nov 4, 2026.")
+    expect(notice).to_contain_text("Cottonwood & Sons Paving is archived, by Avery Quill on Nov 4, 2026. Why: Company closed.")
     assert contact(pg, MARISA)["contact"].get("archived_at")
-    expect(pg.locator("#cd-history")).to_contain_text("Company closed")
+    expect(pg.locator("#cd-history")).to_contain_text("Archived Cottonwood & Sons Paving")
     assert pg.locator('#cd-next [data-act="call"]').count() == 0, "an archived contact is off every list"
     notice.locator('[data-act="restore"]').click()
     expect(pg.locator(".panel-info.cd-notice")).to_have_count(0)
@@ -1809,7 +1810,8 @@ def test_the_contact_page_has_no_account_star(env, page_as, expect, who):
     expect(pg.locator(".cd-sub .bd-star")).to_have_count(0)
     expect(pg.locator('[data-act="star"]')).to_have_count(0)
     expect(pg.locator("#cd-pstar")).to_have_count(0 if who == CASEY else 1)
-    assert "account" not in contact(pg, 27)       # the key only ever carried the account star (#1010)
+    # #1017 brought the account key back for Archive company; it carries no star.
+    assert not ({"starred", "starred_by"} & set(contact(pg, 27)["account"]))
 
 
 # ── Primary contacts (#1015) ─────────────────────────────────────────────────────────────────────

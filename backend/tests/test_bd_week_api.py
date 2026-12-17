@@ -201,14 +201,16 @@ def mk_contact(db, owner_id, name=None, category="bd", frequency=None, lead_sour
                notes=None, archived=False, confirmed=True):
     _n[0] += 1
     k = _n[0]
-    co = db.execute("insert into bd.companies (name, normalized_name) values (%s, %s) returning id",
-                    ("Test Company %d" % k, "test company %d" % k)).fetchone()
+    # Each person has a company of their own; `archived` archives it (#1017: an archive is the company's).
+    co = db.execute("insert into bd.companies (name, normalized_name, archived_at)"
+                    " values (%s, %s, case when %s then bd.bd_now() end) returning id",
+                    ("Test Company %d" % k, "test company %d" % k, archived)).fetchone()
     return db.execute(
         "insert into bd.contacts (company_id, name, phone, email, category, frequency_per_year, owner_id,"
-        " lead_source, notes, confirmed, archived_at)"
-        " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, case when %s then bd.bd_now() end) returning id",
+        " lead_source, notes, confirmed)"
+        " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
         (co["id"], name or "Person %d" % k, "816-555-01%02d" % (k % 100), "person%d@example.com" % k,
-         category, frequency, owner_id, lead_source, notes or "", confirmed, archived)).fetchone()["id"]
+         category, frequency, owner_id, lead_source, notes or "", confirmed)).fetchone()["id"]
 
 
 def mk_batch(db, owner_id, week_start="2026-11-02", kind="friday"):
@@ -312,7 +314,7 @@ def test_friday_counts_only_and_ten_more_batches_follow(team, bd_as_user, bd_db)
     assert (w["done_count"], w["total"]) == (1, 3)
     task = w["tasks"][0]
     assert set(task) == {"id", "batch_id", "contact", "kind", "reason", "reasons", "score", "status",
-                         "done_at", "done_by_name", "snoozed_until", "carried_from_week"}
+                         "done_at", "done_by_name", "snoozed_until", "carried_from_week", "closed_by_archive"}
     assert task["reasons"] == ["Key account"] and task["score"] == 50 and task["kind"] == "followup"
     assert set(task["contact"]) == {"id", "name", "title", "company", "phone", "phone_e164", "email",
                                     "category", "confirmed", "lead_source", "last_live_at", "cadence_status",
@@ -690,8 +692,9 @@ def test_a_row_an_archive_closed_never_counts_and_a_done_one_keeps_counting(team
     mk_task(db, fri, closed)
     set_start(db, team["sam"], "2026-11-02")
     me = as_(bd_as_user, team["sam"])
-    for cid in (kept, closed):
-        assert me.post("/api/bd/contacts/%d/archive" % cid, json={}).status_code == 200
+    for cid in (kept, closed):                       # #1017: each person's company is archived
+        co = db.execute("select company_id from bd.contacts where id = %s", (cid,)).fetchone()["company_id"]
+        assert me.post("/api/bd/contacts/accounts/%d/archive" % co, json={"archived": True}).status_code == 200
     assert db.execute("select status from bd.tasks where contact_id = %s", (closed,)).fetchone()["status"] == "snoozed"
     assert pace_week(db, bd_as_user, team["sam"])["completed"] == 1
 

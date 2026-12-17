@@ -207,10 +207,10 @@ def test_a_row_whose_person_changed_owner_does_not_carry_even_with_someone_else_
 
 
 
-def test_a_row_whose_person_was_archived_does_not_carry(bd_seeded, bd_db, bd_today):
-    """Dana is archived (her task left open, as an old archive could leave it): her row does not qualify
-    and is snoozed, not carried."""
-    bd_db.execute("update bd.contacts set archived_at = bd_now() where id = 21")
+def test_a_row_whose_company_was_archived_does_not_carry(bd_seeded, bd_db, bd_today):
+    """Dana's company is archived (#1017; her task left open, as an old archive could leave it): her row
+    does not qualify and is snoozed, not carried. A person's own archived_at no longer counts."""
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id = 10")
     res = weekly.build_batch(bd_db, AVERY, bd_today("2026-11-06"))
     assert 302 not in {r["carried_from_task_id"] for r in _tasks(bd_db, res["batch"]["id"])}
     assert _task(bd_db, 302)["status"] == "snoozed"
