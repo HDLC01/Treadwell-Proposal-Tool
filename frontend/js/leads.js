@@ -73,7 +73,7 @@
   let QUERY = ss(QUERY_KEY, "");
   let CUR = null;          // id of the lead the drawer is showing
   let GEN = 0;             // bumped per open; async writes check it before touching the DOM
-  const BODY = {};         // id → {state,text,error} — survives a drawer re-render
+  const BODY = new Map();  // id → {state,text,error} — survives a drawer re-render
   const AI_FULL = {};      // id → the full prequal result (reasoning map included)
   const REASON_OPEN = {};  // id → is the reasoning disclosure expanded
 
@@ -328,7 +328,7 @@
 
   function bodySec(r) {
     return '<div class="sec"><div class="lbl">Email</div>' +
-      '<div id="email-slot">' + bodyHTML(BODY[r.id]) + '</div></div>';
+      '<div id="email-slot">' + bodyHTML(BODY.get(r.id)) + '</div></div>';
   }
 
   function groupedSec(r) {
@@ -377,27 +377,27 @@
     renderDrawer(r);
     // Cached text re-renders instantly; only a lead we haven't opened this
     // session costs a round-trip (and the signed .eml URL it hides behind).
-    if (!BODY[id] || BODY[id].state !== "ok") loadBody(id, gen);
+    if (!BODY.has(id) || BODY.get(id).state !== "ok") loadBody(id, gen);
   }
 
   async function loadBody(id, gen) {
-    BODY[id] = { state: "loading" };
+    BODY.set(id, { state: "loading" });
     paintBody(id, gen);
     try {
       const r = await api("/api/leads/" + encodeURIComponent(id) + "/body");
       const j = await readJSON(r);
       if (!r.ok || j.ok === false) throw new Error(errText(r, j));
-      BODY[id] = { state: "ok", text: String(j.text || "") };
+      BODY.set(id, { state: "ok", text: String(j.text || "") });
     } catch (err) {
       // Non-fatal: everything else in the drawer still works without the body.
-      BODY[id] = { state: "error", error: err.message || "" };
+      BODY.set(id, { state: "error", error: err.message || "" });
     }
     paintBody(id, gen);
   }
   function paintBody(id, gen) {
     if (CUR !== id || gen !== GEN) return;   // drawer moved on — don't write into it
     const slot = $("email-slot");
-    if (slot) slot.innerHTML = bodyHTML(BODY[id]);
+    if (slot) slot.innerHTML = bodyHTML(BODY.get(id));
   }
 
   // A button that owns a slow call: disabled, with the seconds ticking up so a

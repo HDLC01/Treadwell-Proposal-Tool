@@ -580,7 +580,11 @@ def test_every_link_the_backend_builds_still_says_portal_html():
     to change. If one of them starts naming a board itself, it needs the rule, not a guess."""
     src = (ROOT / "backend" / "notifications.py").read_text(encoding="utf-8")
     links = re.findall(r'"link":\s*f?"([^"]+)"|link = f"([^"]+)"', src)
-    boards = [a or b for a, b in links if "portal.html" in (a or b) or "open=" in (a or b)]
+    # A Lead card opens the Leads page (/leads.html?open=<id>, #973): a Lead is not a project, so
+    # it has no board to pick and is not part of this inventory.
+    boards = [a or b for a, b in links
+              if ("portal.html" in (a or b) or "open=" in (a or b))
+              and not (a or b).startswith("/leads.html")]
     assert len(boards) >= 3, "the bell's project links moved; re-read this inventory: %s" % boards
     assert all(l.startswith("/portal.html") for l in boards), boards
     assert "gc-projects" not in src
