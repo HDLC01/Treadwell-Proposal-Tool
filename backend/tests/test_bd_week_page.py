@@ -473,12 +473,13 @@ RJ_PACE = {"year": 2026, "as_of": "2026-12-15", "start": "2026-12-07", "annual_t
 
 
 def test_the_pace_card_counts_companies_done_from_the_start_against_the_new_goal(tmp_path):
-    """#1013: RJ on Dec 15, counted from Dec 7: "31% of the way to 35", "Today's pace: 13", and the caption
+    """#1013: RJ on Dec 15, counted from Dec 7: "31% of the way to 35", "Today's pace: 12.8", and the caption
     "11 of 35 companies done since Dec 7 . 2 weeks left"."""
     html = pace_card(tmp_path, RJ_PACE)
     text = html_unescape(words(html))
     assert "31% of the way to 35" in text, text
-    assert "Today's pace: 13" in text, text
+    assert "Today's pace: 12.8" in text, text
+    assert "Where you should be today: 12.8." in html, html
     assert "11 of 35 companies done since Dec 7 · 2 weeks left" in text, text
     assert "this year" not in text and "interaction" not in text and "extra call" not in text
     whole = dict(RJ_PACE, start="2026-01-01", target_total=520, required_to_date=438.8, completed=1, pct=0,

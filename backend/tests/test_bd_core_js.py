@@ -85,8 +85,8 @@ PACE_CASES = [
       "pct": 31, "delta": -2, "state": "behind", "label": "2026 BD Pace: 31% " + DASH + " 2 companies behind pace"}),
     # The goal is rounded DOWN: Nov 23 to Dec 31 is 39 days, 520 x 39 / 365 = 55.6, so 55 (half up: 56).
     ("goal_from_nov_23_is_55_not_56", [[], "2026-11-23", "2026-11-23"],
-     {"start": "2026-11-23", "target_total": 55, "required_to_date": 1.4, "completed": 0, "pct": 0, "delta": -1,
-      "state": "behind", "label": "2026 BD Pace: 0% " + DASH + " 1 company behind pace"}),
+     {"start": "2026-11-23", "target_total": 55, "required_to_date": 1.4, "completed": 0, "pct": 0, "delta": -2,
+      "state": "behind", "label": "2026 BD Pace: 0% " + DASH + " 2 companies behind pace"}),
     # From Nov 23, read Dec 15: 23 days, 32.8 due; the 5 rows done Dec 1 to Dec 4 count too.
     ("from_nov_23_read_dec_15", [RJ_ROWS, "2026-12-15", "2026-11-23"],
      {"target_total": 55, "required_to_date": 32.8, "completed": 16, "pct": 29, "delta": -17, "state": "behind"}),
@@ -153,6 +153,12 @@ PACE_CASES = [
                                               "2026-12-15", DEC7],
      {"required_to_date": 12.8, "completed": 12, "pct": 34, "delta": -1, "state": "close",
       "label": "2026 BD Pace: 34% " + DASH + " 1 company behind pace"}),
+    # delta is whole companies over Today's pace, rounded DOWN, so it never contradicts the state: Dec 7 to
+    # Dec 9 is 4.3 due, and 4 done is close and 1 behind (rounding to the nearest would say "right on pace").
+    ("close_by_less_than_one_is_one_behind", [done_rows(1, ["2026-12-%02d" % (7 + k % 3) for k in range(4)], DEC7),
+                                              "2026-12-09", DEC7],
+     {"required_to_date": 4.3, "completed": 4, "target_total": 35, "pct": 11, "delta": -1, "state": "close",
+      "label": "2026 BD Pace: 11% " + DASH + " 1 company behind pace"}),
     ("over_todays_pace_is_ahead", [done_rows(1, ["2026-12-%02d" % (7 + k % 9) for k in range(13)], DEC7),
                                    "2026-12-15", DEC7],
      {"completed": 13, "pct": 37, "delta": 0, "state": "ahead"}),

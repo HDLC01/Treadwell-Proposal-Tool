@@ -28,7 +28,9 @@ P3 and P8, Hanz 2026-12-15: "we are not ahead", so the pace counts companies mar
     required_to_date  "Today's pace": 520 x days(start..today) / days_in_year, one decimal (half up), 0
                       before `start`, and never above target_total
     pct               round(100 x completed / target_total)
-    delta             round(completed - required_to_date)
+    delta             floor(completed - required_to_date): whole companies over Today's pace, rounded DOWN, so
+                      it is negative exactly when the state is close or behind and the label never says
+                      "right on pace" under it (4 done of 4.3 due is -1, not 0)
     state             ahead (completed >= required_to_date), close (less than 10% under it), behind
                       (10% under or more), compared in whole tenths so float noise never moves it
 
@@ -126,7 +128,7 @@ def pace_from_totals(completed: Any, today: Any, start: Any = None) -> dict:
     tenths = min(js_round(Fraction(10 * GOAL_PER_YEAR * days_so_far, bizdate.days_in_year(year))), 10 * goal)
     required = Fraction(tenths, 10)
     pct = js_round(Fraction(100 * completed, goal)) if goal > 0 else 0
-    delta = js_round(completed - required)
+    delta = (10 * completed - tenths) // 10   # floor, in whole tenths: exact
     return {
         "year": year,
         "as_of": day.isoformat(),

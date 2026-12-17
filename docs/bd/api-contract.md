@@ -503,7 +503,10 @@ What the This Week page draws.
     down** (55 from Nov 23, 2026, which is 55.6; 35 from Dec 7; 520 from January 1; a leap year divides by 366).
   - `required_to_date` ("Today's pace") is `520 × days(start..today) ÷ days_in_year` (one decimal, half up,
     Central day, both ends counted; 0 when `start` is after today; never above `target_total`).
-  - `pct = round(100 × completed ÷ target_total)`; `delta = round(completed − required_to_date)`.
+  - `pct = round(100 × completed ÷ target_total)`; `delta = floor(completed − required_to_date)`: whole
+    companies over Today's pace, rounded **down**, so it is below 0 exactly when `state` is `close` or
+    `behind` (4 done of 4.3 due is −1, never 0) and `label` never says "right on pace" under Today's pace.
+    This Week shows Today's pace in tenths ("Today's pace: 12.8") for the same reason.
   - `state` is `ahead` (`completed ≥ required_to_date`), `close` (less than 10% under it) or `behind` (10%
     under or more: exactly 10% under is `behind`), compared in whole tenths. This Week draws the bar green,
     amber or red with the word Ahead, Close or Behind.
@@ -517,7 +520,7 @@ What the This Week page draws.
   unless an admin gives them a later date in the new year. **Every `round` here rounds half up** (JavaScript
   `Math.round`: a half goes towards +infinity, so −14.5 becomes −14). Python must use `floor(x + 1/2)` on
   exact values (`backend/bd/pace.py` `js_round`), never `round()` (half to even) or `ROUND_HALF_UP` (which
-  sends −14.5 to −15). `label` is built by the server: `"<year> BD Pace: <pct>% — <|delta|> company/companies
+  sends −14.5 to −15). `delta` is a floor, not a round. `label` is built by the server: `"<year> BD Pace: <pct>% — <|delta|> company/companies
   ahead of pace"`, `"… behind pace"`, or `"<year> BD Pace: <pct>% — right on pace"` when delta is 0.
 - `weekly_meetings` is the workbook's top box: `count` = meetings, hosted events and calls that set a
   meeting this week, whatever the contact's lead source; `goal` = `settings.weekly_meeting_goal`. (The

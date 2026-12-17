@@ -603,7 +603,9 @@
    *  marked Done from the person's start (`start`, "YYYY-MM-DD"; none or January 1 is "this year") against
    *  ten a week. `state` is the server's (ahead | close | behind); an answer without one (Analytics) gets
    *  the same rule: ahead at or above Today's pace, close less than 10% under it, else behind, compared in
-   *  whole tenths. Returns {pct, target, done, dueToday, delta, state, word ("Ahead" | "Close" |
+   *  whole tenths. dueToday is Today's pace in tenths (12.8) and dueTodayText its words ("12.8", "13" for a
+   *  whole number), so the marker never reads as on pace when the words say short. delta is whole companies
+   *  over it, rounded down. Returns {pct, target, done, dueToday, dueTodayText, delta, state, word ("Ahead" | "Close" |
    *  "Behind"), short (the word), pill (ok | warn | danger), lead ("2 companies short of Today's pace."),
    *  sentence (lead plus "About 1 extra company a week catches up." when behind, or "Nice work."),
    *  caption ("11 of 35 companies done since Dec 7 · 2 weeks left")}. */
@@ -614,7 +616,7 @@
     var req = Number(p.required_to_date) || 0;
     var reqTenths = Math.round(10 * req);
     var pct = target > 0 ? Math.round((100 * done) / target) : 0;
-    var delta = target > 0 ? Math.round(done - req) : 0;
+    var delta = target > 0 ? Math.floor((10 * done - reqTenths) / 10) : 0;
     if (delta === 0) delta = 0;
     var state = p.state;
     if (state !== "ahead" && state !== "close" && state !== "behind") {
@@ -640,7 +642,9 @@
     var when = !start || start.slice(5) === "01-01" ? "this year"
       : (today && start > String(today).slice(0, 10) ? "from " : "since ") + fmtBizDate(start, "monthday");
     return {
-      pct: pct, target: target, done: done, dueToday: Math.round(req), delta: delta, state: state,
+      pct: pct, target: target, done: done, dueToday: reqTenths / 10,
+      dueTodayText: reqTenths % 10 === 0 ? String(reqTenths / 10) : (reqTenths / 10).toFixed(1),
+      delta: delta, state: state,
       word: word, short: word, pill: state === "ahead" ? "ok" : (state === "close" ? "warn" : "danger"),
       lead: lead, sentence: more ? lead + " " + more : lead,
       caption: done + " of " + target + " " + (target === 1 ? "company" : "companies") + " done " + when +

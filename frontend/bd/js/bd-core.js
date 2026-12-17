@@ -165,7 +165,7 @@
   // ── frequency ───────────────────────────────────────────────────────────────────────────
 
   /** Live talks a year this contact needs. A missing, 0, negative or non-number frequency (a bad
-   *  import row) falls back to the category default, so pace, cadence and score agree. */
+   *  import row) falls back to the category default, so cadence and score agree. */
   function freqOf(c) {
     var f = Number(c && c.frequency_per_year);
     if (f > 0) return f;
@@ -328,7 +328,8 @@
     var tenths = Math.min(Math.round(10 * GOAL_PER_YEAR * daysSoFar / daysInYear(year)), 10 * goal);
     var required = tenths / 10;
     var pct = goal > 0 ? Math.round(100 * completed / goal) : 0;
-    var delta = Math.round(completed - required);
+    // Rounded DOWN, so it never contradicts the state: 4 done of 4.3 due is -1 ("1 behind"), not 0.
+    var delta = Math.floor((10 * completed - tenths) / 10);
     if (delta === 0) delta = 0;                      // no "-0"
     return {
       year: year,

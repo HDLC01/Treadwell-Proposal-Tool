@@ -982,7 +982,7 @@ def test_the_pace_bar_counts_companies_done_and_turns_red_amber_green(env, page_
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     pace_is(pg, expect, "behind", "1 of 85 companies done since Nov 2 · 8 weeks left")
-    expect(pg.locator(".progress-mark-label")).to_have_text("Today's pace: 4")
+    expect(pg.locator(".progress-mark-label")).to_have_text("Today's pace: 4.3")
     for t in (HAL, DANA):
         mark_done(pg, t)
     log_by_api(pg, DANA_C, "meeting")

@@ -155,13 +155,17 @@ def test_on_the_last_day_of_the_year_the_whole_goal_is_due(completed, year, data
     day = dt.date(year, 12, 31)
     got = pace.pace_from_totals(completed, day, data.draw(start_texts(day)))
     assert exact(got["required_to_date"]) == got["target_total"]
-    assert got["delta"] == pace.js_round(completed - Fraction(got["target_total"]))
+    assert got["delta"] == math.floor(completed - Fraction(got["target_total"]))
 
 
 @given(completed_counts, any_date, st.data())
-def test_delta_and_pct_are_the_javascript_roundings(completed, day, data):
+def test_delta_rounds_down_and_pct_is_the_javascript_rounding(completed, day, data):
     got = pace.pace_from_totals(completed, day, data.draw(start_texts(day)))
-    assert got["delta"] == pace.js_round(completed - exact(got["required_to_date"]))
+    assert got["delta"] == math.floor(completed - exact(got["required_to_date"]))
+    # delta and its label never contradict the state: under Today's pace (close or behind) is at least 1
+    # behind; ahead is 0 ("right on pace") or more.
+    assert (got["delta"] < 0) == (got["state"] != "ahead")
+    assert ("behind pace" in got["label"]) == (got["state"] != "ahead")
     assert got["pct"] == pace.js_round(Fraction(100 * completed, got["target_total"]))
     assert isinstance(got["delta"], int) and isinstance(got["pct"], int) and got["pct"] >= 0
 

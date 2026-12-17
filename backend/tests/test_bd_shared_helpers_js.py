@@ -125,7 +125,8 @@ def test_pace_words_for_rj_on_dec_15():
     under Today's pace: red, Behind."""
     p = one("paceWords", {"completed": 11, "required_to_date": 12.8, "target_total": 35, "start": "2026-12-07",
                           "state": "behind"}, "2026-12-15")
-    assert (p["pct"], p["target"], p["done"], p["dueToday"], p["delta"]) == (31, 35, 11, 13, -2)
+    assert (p["pct"], p["target"], p["done"], p["dueToday"], p["delta"]) == (31, 35, 11, 12.8, -2)
+    assert p["dueTodayText"] == "12.8"
     assert (p["state"], p["word"], p["short"], p["pill"]) == ("behind", "Behind", "Behind", "danger")
     assert p["lead"] == "2 companies short of Today's pace."
     assert p["sentence"] == "2 companies short of Today's pace. About 1 extra company a week catches up."
@@ -144,6 +145,19 @@ def test_pace_words_for_each_state(done, state, word, pill, sentence):
     p = one("paceWords", {"completed": done, "required_to_date": 12.8, "target_total": 35, "start": "2026-12-07",
                           "state": state}, "2026-12-15")
     assert (p["state"], p["word"], p["pill"], p["sentence"]) == (state, word, pill, sentence)
+
+
+def test_todays_pace_shows_in_tenths_so_the_marker_and_the_words_agree():
+    """Review of #1013: 4.3 due and 4 done is Close and "1 company short". A marker rounded to "4" would
+    read as on pace; it says 4.3. A whole number has no ".0"."""
+    close, whole, none = call(
+        ("paceWords", [{"completed": 4, "required_to_date": 4.3, "target_total": 85, "state": "close"}, "2026-11-04"]),
+        ("paceWords", [{"completed": 10, "required_to_date": 10, "target_total": 44, "state": "ahead"}, "2026-12-07"]),
+        ("paceWords", [{"completed": 0, "required_to_date": 0, "target_total": 17, "state": "ahead"}, "2026-12-10"]))
+    assert (close["dueToday"], close["dueTodayText"], close["delta"]) == (4.3, "4.3", -1)
+    assert close["lead"] == "1 company short of Today's pace."
+    assert (whole["dueTodayText"], whole["delta"], whole["lead"]) == ("10", 0, "Right on Today's pace.")
+    assert none["dueTodayText"] == "0"
 
 
 def test_pace_words_work_the_state_out_when_the_answer_has_none():

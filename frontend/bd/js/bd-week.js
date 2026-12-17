@@ -616,10 +616,10 @@
       '<span class="wk-pace-of">' + esc("of the way to " + BD.fmtCount(pw.target)) + "</span></p>" +
       '<span class="pill pill-' + pw.pill + '" id="pace-state">' + esc(pw.word) + "</span></div>" +
       '<div class="progress wk-bar is-' + pw.state + '" role="img" aria-label="' + esc(pw.pct + "% of the way to " + pw.target + ": " + pw.done +
-        " done. Where you should be today: " + pw.dueToday + ". " + pw.word + ".") + '">' +
+        " done. Where you should be today: " + pw.dueTodayText + ". " + pw.word + ".") + '">' +
       '<div class="progress-fill" data-w="' + clamp(pw.pct) + '"></div>' +
       (pw.target > 0 ? '<div class="progress-mark" data-l="' + mark + '"></div>' +
-        '<span class="progress-mark-label' + (mark < 30 ? " is-start" : "") + '" data-l="' + mark + '">' + esc("Today's pace: " + pw.dueToday) + "</span>" : "") +
+        '<span class="progress-mark-label' + (mark < 30 ? " is-start" : "") + '" data-l="' + mark + '">' + esc("Today's pace: " + pw.dueTodayText) + "</span>" : "") +
       "</div>" +
       '<p class="wk-pace-words hide-phone" id="pace-words">' + words + "</p>" +
       '<p class="wk-pace-caption hide-phone" id="pace-caption">' + esc(pw.caption) + "</p></div>";
