@@ -23,6 +23,10 @@ and Gitea's stored card per subject that comes back to the top.
 THE BADGE is the number of cards with something Urgent or Normal unread that the person has not
 yet seen. Info is listed and never counted.
 
+URGENT (#971): a card holding an unread Urgent row is pinned above every other card. Its POP-UP
+CANDIDATES are the person's cards with an Urgent row they have neither read nor seen, newest first.
+Closing a pop-up marks that ONE card seen (mark_card_seen); opening it marks it read.
+
 A MISSING TABLE IS "BELL NOT SET UP" (NotSetUp), never a crash: the DDL is applied by hand to two
 databases (backend/ops/notifications.sql), so for a while one of them may not have it.
 
@@ -349,7 +353,37 @@ def feed(person: str, now: Optional[datetime] = None) -> Dict[str, Any]:
     shown = cards[:_FEED_LIMIT] + [c for c in cards[_FEED_LIMIT:] if _counts(c)]
     out = [_card_out(c, events.get(int(c.get("newest_event_id") or 0)) or {}, today)
            for c in shown]
-    return {"cards": out, "badge": sum(1 for c in cards if _counts(c))}
+    return {"cards": out, "badge": sum(1 for c in cards if _counts(c)),
+            "urgent": sum(1 for c in cards if _is_pinned(c)),
+            "popups": _popups(sb, person, cards)}
+
+
+def _is_pinned(card: Mapping[str, Any]) -> bool:
+    """An unread Urgent card: pinned above everything else, and red (#971)."""
+    return (not card.get("dismissed_at") and bool(card.get("pinned"))
+            and int(card.get("unread_count") or 0) > 0)
+
+
+def _popups(sb, person: str, cards: List[Dict[str, Any]]) -> List[str]:
+    """The pop-up candidates (#971): the ids of this person's cards holding an Urgent row they have
+    neither read nor seen, the newest Urgent row first. "Seen" is the card's own watermark, which
+    Close moves for that one card (mark_card_seen) and opening the panel moves for every card it
+    showed. Judged on the Urgent ROWS, not the card's newest line: a Normal line arriving on a card
+    whose Urgent item was already closed is news for the badge, not a second pop-up."""
+    live = {(c.get("subject_kind"), c.get("subject_key")): c for c in cards if _is_pinned(c)}
+    if not live:
+        return []
+    res = _run(sb.table(ROWS).select("id,subject_kind,subject_key").eq("person_email", person)
+               .eq("level", URGENT).is_("read_at", "null"))
+    newest: Dict[Tuple[Any, Any], int] = {}
+    for r in res.data or []:
+        k = (r.get("subject_kind"), r.get("subject_key"))
+        card = live.get(k)
+        rid = int(r.get("id") or 0)
+        if card is not None and rid > int(card.get("seen_up_to") or 0):
+            newest[k] = max(newest.get(k, 0), rid)
+    order = sorted(newest.items(), key=lambda kv: -kv[1])
+    return [card_id(str(k[0]), str(k[1])) for k, _ in order]
 
 
 def _card_out(c: Mapping[str, Any], ev: Mapping[str, Any], today, *, more: Optional[int] = None,
@@ -438,6 +472,30 @@ def mark_seen(person: str, up_to: int) -> int:
             _run(sb.table(CARDS).update({"seen_up_to": int(up_to)})
                  .eq("person_email", person).lt("seen_up_to", int(up_to)))
     return badge(person)
+
+
+def mark_card_seen(person: str, card: Optional[str]) -> bool:
+    """Seen, for ONE card: what closing its pop-up does (#971). The card stays unread and pinned; it
+    is no longer a pop-up candidate, in this tab or any other, and no longer counts in the badge
+    until something new happens on it. A card id and never a row watermark: seen up to this card's
+    row would also mark every older card seen. Answers whether the person has such a card. Raises
+    NotSetUp."""
+    person = _email(person)
+    subject = split_card_id(card)
+    if not person or not subject:
+        return False
+    kind, key = subject
+    sb = get_client()
+    with _LOCK:
+        found = _run(sb.table(CARDS).select("newest_row_id,seen_up_to").eq("person_email", person)
+                     .eq("subject_kind", kind).eq("subject_key", key)).data
+        if not found:
+            return False
+        newest = int(found[0].get("newest_row_id") or 0)
+        if newest > int(found[0].get("seen_up_to") or 0):
+            _run(sb.table(CARDS).update({"seen_up_to": newest}).eq("person_email", person)
+                 .eq("subject_kind", kind).eq("subject_key", key))
+    return True
 
 
 def _recount(sb, person: str, kind: str, key: str, now_iso: str) -> None:

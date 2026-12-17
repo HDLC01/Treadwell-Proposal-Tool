@@ -861,7 +861,8 @@ def _cap_by_group(items: List[Dict[str, Any]], total: int = _MAX_ITEMS) -> List[
 
 
 def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
-                  from_audit_log: bool = True) -> Tuple[List[Dict[str, Any]], str]:
+                  from_audit_log: bool = True,
+                  basisboard: bool = True) -> Tuple[List[Dict[str, Any]], str]:
     """Today's item builder: refresh every source (throttled, best-effort) and assemble every item,
     unordered and uncapped, with the global last-seen marker the old feed counts against. The old
     feed orders and caps these; the bell (#969) records each one in the notification store.
@@ -869,17 +870,22 @@ def collect_items(projects: Optional[List[Dict[str, Any]]] = None,
 
     `from_audit_log` False leaves out the items read back from the last 100 audit events (closed
     Lost before sending, reopened, filed to Dropbox): the bell records those the moment they happen
-    (#970, bell.on_tool_event), so only the old feed still reads them back."""
+    (#970, bell.on_tool_event), so only the old feed still reads them back.
+
+    `basisboard` False refreshes neither Basisboard nor the Lead inbox (a hidden tab's check, #971:
+    a tab left open overnight must not spend the 10,000-a-day quota); what they already found is
+    still listed."""
     with _LOCK:
         state = _load_state()
-        try:
-            _refresh_pipeline(state)
-        except Exception as exc:       # noqa: BLE001 - never let the pipeline break the bell
-            log.warning("pipeline refresh failed: %s", exc)
-        try:
-            _refresh_leads(state)
-        except Exception as exc:       # noqa: BLE001 - never let the lead inbox break the bell
-            log.warning("lead refresh failed: %s", exc)
+        if basisboard:
+            try:
+                _refresh_pipeline(state)
+            except Exception as exc:   # noqa: BLE001 - never let the pipeline break the bell
+                log.warning("pipeline refresh failed: %s", exc)
+            try:
+                _refresh_leads(state)
+            except Exception as exc:   # noqa: BLE001 - never let the lead inbox break the bell
+                log.warning("lead refresh failed: %s", exc)
         try:
             _refresh_portal_messages(state)
         except Exception as exc:       # noqa: BLE001 - never let the portal break the bell

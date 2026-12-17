@@ -202,8 +202,23 @@ async function page(feed, opts) {
     views: body.querySelectorAll(".tw-notif-view").map((b) => ({
       label: b.textContent, pressed: b.getAttribute("aria-pressed"),
       on: b.classList.contains("is-on") })),
-    toasts: body.querySelectorAll(".tw-toast").map((t) => t.querySelector(".tw-toast-title").textContent),
+    pop: popView(),
+    pinned: list().querySelectorAll(".tw-notif-card").map((c) => c.classList.contains("is-pinned")),
+    bellLabel: bellBtn.getAttribute("aria-label"),
   });
+  // The Urgent pop-up (#971): shown or not, its words, and the live region they sit in.
+  const popView = () => {
+    const pop = body.querySelector("#tw-urgent");
+    const live = pop.querySelector("#tw-urgent-live");
+    const part = (id) => pop.querySelector("#tw-urgent-" + id).textContent;
+    return { on: pop.classList.contains("is-on"), kicker: part("kicker"), title: part("title"),
+             body: part("body"), more: part("more"),
+             actsHidden: pop.querySelector("#tw-urgent-acts").hidden,
+             role: live.getAttribute("role"), live: live.getAttribute("aria-live"),
+             regions: body.querySelectorAll("#tw-urgent-live").length,
+             tags: live.descendants().map((e) => e.tagName),
+             styled: pop.descendants().filter((e) => "style" in e.attrs).length };
+  };
   const card = (title) => list().querySelectorAll(".tw-notif-card")
     .find((c) => c.querySelector(".tw-notif-title").textContent.indexOf(title) >= 0);
   return {
@@ -215,6 +230,9 @@ async function page(feed, opts) {
       await settle();
     },
     close: async () => { body.querySelector("#tw-notif-close").fire("click"); await settle(); },
+    popPress: async (which) => {
+      body.querySelector("#tw-urgent-" + which).fire("click"); await settle();
+    },
   };
 }
 
@@ -224,7 +242,7 @@ const C = (over) => Object.assign({ id: "project|proposal:p", event_id: 1, kind:
   icon: "message", link: "/portal.html?open=p", is_test: false, group: "today",
   time_label: "9:40 AM" }, over);
 
-const FEED = { ok: true, set_up: true, badge: 2, cards: [
+const FEED = { ok: true, set_up: true, badge: 2, urgent: 1, popups: ["project|proposal:p1"], cards: [
   C({ id: "project|proposal:p1", event_id: 11, row_id: 14, title: "Dana · Jayhawk",
       body: "When can you start?", more: 2, link: "/portal.html?open=p1", time_label: "9:40 AM" }),
   C({ id: "project|proposal:p2", event_id: 7, row_id: 9, kind: "crm_step", level: "normal",
@@ -286,9 +304,43 @@ const FEED = { ok: true, set_up: true, badge: 2, cards: [
   await p.openBell();
   out.notSetUp = p.view();
 
-  // 9. The toast is for a Customer's new message only.
+  // 9. The pop-up (#971) is for an Urgent card the feed names, not for a Normal one.
   p = await page(FEED);
-  out.toasts = p.view().toasts;
+  out.popup = p.view();
+
+  // 12. Two Urgent cards: one pop-up, "1 more urgent item"; Close sends seen for that card and the
+  //     next one shows; Close again and it is gone. Open sends read and goes to the card.
+  const TWO = { ok: true, set_up: true, badge: 2, urgent: 2,
+    popups: ["project|proposal:p2", "project|proposal:p1"], cards: [
+      C({ id: "project|proposal:p2", event_id: 12, row_id: 15, title: "Dana · Sysco",
+          body: "Is Monday still on?", link: "/portal.html?open=p2" }),
+      C({ id: "project|proposal:p1", event_id: 11, row_id: 14, title: "Dana · Jayhawk",
+          body: "When can you start?", link: "/portal.html?open=p1", time_label: "9:12 AM" }),
+    ] };
+  p = await page(TWO);
+  out.two = { first: p.view().pop };
+  await p.popPress("close");
+  out.two.closeSent = p.sent.slice(-1)[0];
+  out.two.second = p.view().pop;
+  await p.popPress("close");
+  out.two.third = p.view().pop;
+  out.two.navigated = p.navigated;
+  p = await page(TWO);
+  await p.popPress("open");
+  out.two.openSent = p.sent.slice(-1)[0];
+  out.two.openNavigated = p.navigated;
+
+  // 13. A pop-up's words are plain text, never markup.
+  p = await page({ ok: true, set_up: true, badge: 1, urgent: 1, popups: ["project|proposal:p"],
+                   cards: [C({ title: PAY, body: PAY })] });
+  out.popMarkup = { PAY, pop: p.view().pop };
+
+  // 14. Opening the panel marks seen, which is the pop-up's Close for every card it showed.
+  p = await page(TWO);
+  await p.openBell();
+  out.panelHidesPop = { open: p.view().pop };
+  await p.close();
+  out.panelHidesPop.afterClose = p.view().pop;
 
   // 10. All team (#970): its own request, nothing marked seen, and a card that is not this
   //     person's has nothing to act on. Closing the panel goes back to Mine.

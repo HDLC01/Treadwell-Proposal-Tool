@@ -102,7 +102,8 @@ BD_PAGES: Tuple[str, ...] = (
 #   * /api/portal/pipeline      — portal.js AND notifications.js. Three tabs, one route: portal.js
 #                                 draws BOTH project boards (Direct and General Contractor).
 #   * /api/notifications,
-#     /api/bell (#969)          — auth.js, on EVERY page, and it is what boots the lead autopilot.
+#     /api/bell (#969)          — auth.js, on EVERY page, and it is what boots the lead autopilot
+#                                 (a visible tab's check; a hidden tab's `?hidden=1` never, #971).
 #   * /api/draft/*, /api/drafts,
 #     /api/estimators,
 #     /api/generate, /api/file/* — the wizard, which has no sidebar row of its own. Gating any of
