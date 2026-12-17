@@ -574,13 +574,15 @@ def test_confirmed_on_a_preview_row_turns_it_normal_in_place_and_keeps_the_focus
 
 
 def test_an_archived_task_contact_gets_no_confirm_buttons_after_the_refusal(page_as, expect):
-    """Archived mid-week, a task's person still shows on the row. Confirmed is refused (the contact is
+    """Their company archived mid-week, a task's person still shows on the row. Confirmed is refused (the contact is
     archived), the page reads the person again, and the box then offers no Confirmed: no loop."""
     open_, url = page_as
     mark(url, DANA, "phone", source=DANA_PAGE, found=True)
     pg = week(page_as, AVERY)
     open_row(pg, DANA_TASK)
-    run_sql(url, "update contacts set archived_at = bd_now() where id = %s", (DANA,))
+    # An archive is the company's (#1017): Dana's, behind the page's back.
+    run_sql(url, "update companies set archived_at = bd_now() where id = (select company_id from contacts where id = %s)",
+            (DANA,))
     open_.expected.append((409, "/api/bd/contacts/%d/found-details/%d/confirm-value" % (DANA, detail_id(url, DANA))))
     person_line(pg, DANA_TASK, DANA).locator("button.unc-sign:visible").click()
     box(pg).get_by_role("button", name="Confirmed").click()
