@@ -1348,7 +1348,7 @@ def test_fetch_tasks_joins_the_batch_and_survives_an_archived_contact(bd_seeded,
     assert len(serialize.fetch_tasks(bd_db, SQL("b.owner_id = %s"), (2,))) == 2
     assert serialize.fetch_tasks(bd_db, SQL("b.kind = %s"), ("ten_more",)) == []
     assert serialize.fetch_tasks(bd_db, SQL("t.id = %s"), (999999,)) == []
-    bd_db.execute("update contacts set archived_at = %s where id = 21", (utc(2026, 11, 3, 18, 0),))
+    bd_db.execute("update companies set archived_at = %s where id = 10", (utc(2026, 11, 3, 18, 0),))   # #1017
     task = serialize.fetch_tasks(bd_db, SQL("t.id = %s"), (302,))[0]
     assert task["contact"] is not None and task["contact"]["id"] == 21      # still shown, never a null card
     bd_db.execute("update tasks set status = 'done', done_at = %s where id = 304", (utc(2026, 11, 4, 16, 0),))

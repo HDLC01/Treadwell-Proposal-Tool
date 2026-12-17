@@ -210,7 +210,7 @@ def test_a_phone_on_an_older_line_still_matches(bd_seeded, bd_as_user, provide):
 
 
 def test_a_maintenance_contact_and_an_archived_contact_still_count_as_in_bd(bd_seeded, bd_db, bd_as_user, provide):
-    bd_db.execute("update contacts set archived_at = bd_now() where id = 32")                      # Wes Calder
+    bd_db.execute("update companies set archived_at = bd_now() where id = 18")    # Osage Plains, Wes Calder's (#1017)
     provide([row("hal@kawvalley.example.com"),                      # Hal Brecken, a Maintenance contact
              row("wes@osageplains.example.com"),                    # archived
              row("someone@a.example.com", phone="785-555-0111"),    # Nora's phone (Maintenance)
@@ -279,12 +279,12 @@ def merge(bd_as_user, loser, into, name_from):
     ("jo.park@bluestem.example.com", "Bluestem Logistics"),          # three people there: the domain's account
     ("Kit.Ross@BlueStem.example.com", "Bluestem Logistics"),         # case ignored
     ("rae@kawvalley.example.com", "Kaw Valley Cold Storage"),       # a Maintenance account is a BD account too
-    ("tom@osageplains.example.com", "Osage Plains Brewing"),        # its one person is archived: still its people
+    ("tom@osageplains.example.com", "Osage Plains Brewing"),        # an Archived account: still its people
     ("bea@cedarcreek.example.com", "Cedar Creek Concrete"),         # two accounts, one person each: the older
 ])
 def test_a_bd_account_whose_people_share_the_email_domain_is_the_company(bd_seeded, bd_db, bd_as_user, provide,
                                                                           email, company):
-    bd_db.execute("update contacts set archived_at = bd_now() where id = 32")
+    bd_db.execute("update companies set archived_at = bd_now() where id = 18")     # Osage Plains (#1017)
     provide([row(email)])
     assert card(listed(bd_as_user), email.lower()) == (company, "bd", company + " is already in BD")
 

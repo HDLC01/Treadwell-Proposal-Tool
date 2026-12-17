@@ -1864,7 +1864,7 @@ Add contact's company type-ahead. Query: `q`, `limit`, `offset`. A company match
 name starts with the cleaned `q`, or one of its later words does (`ridge` finds Prairie Ridge, `idge`
 finds nothing; a `q` that cleans to nothing lists every company). Ordered by name, any case. An account
 merged away (#811) is never listed; every other company answers as it did.
-`contact_count` counts the people who are not archived.
+`contact_count` counts the company's people; an Archived account (#1017) counts 0.
 
 ```json
 { "ok": true, "total": 1, "items": [{ "id": 16, "name": "Bluestem Logistics", "city": "Lenexa", "industry": "Warehousing", "contact_count": 3, "created_at": "2026-11-04T09:00:00-06:00" }] }
@@ -1872,9 +1872,10 @@ merged away (#811) is never listed; every other company answers as it did.
 
 #### `GET /api/bd/companies/{id}` (any BD role)
 
-The company and its people who are not archived, in id order, as ContactCompact:
-`{ "ok": true, "company": Company, "contacts": [ContactCompact] }`. An unknown id is 404
-`"That company does not exist."`.
+The company and everyone there, in id order, as ContactCompact:
+`{ "ok": true, "company": Company, "contacts": [ContactCompact] }`. An Archived account (#1017) lists its
+people too: the archive is the whole company's, so they sleep together (its `contact_count` is 0, as in
+the type-ahead). An unknown id is 404 `"That company does not exist."`.
 
 #### `POST /api/bd/companies` (salesperson, assistant)
 

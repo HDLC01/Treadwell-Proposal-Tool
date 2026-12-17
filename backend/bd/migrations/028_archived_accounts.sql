@@ -22,8 +22,8 @@ set local search_path = bd, pg_catalog;
 --   * contacts.archived_at goes inert: nothing reads or writes it after this file except the cut-over
 --     copy (bd/ops/cutover.py). Dropping it is a separate cleanup that needs Hanz's OK (#1021).
 --
--- ADDITIVE ONLY: four nullable columns, a foreign key, updates that only fill the new columns and clear
--- per-person archives of companies that stay live, and `create or replace view`, which keeps the view and
+-- ADDITIVE ONLY: four nullable columns, a foreign key, updates that only fill the new columns, clear
+-- per-person archives of companies that stay live and reopen those people's archive-closed rows, and `create or replace view`, which keeps the view and
 -- its grants. It applies to a database holding live rows and keeps every one. grants.sql walks the
 -- catalog, so bd_app's privileges need no change. A later migration that re-creates the view must keep
 -- this archived_at and 026's is_primary. tests/test_bd_migrate_028_archived_accounts.py.
@@ -39,13 +39,33 @@ update companies co
   from (select c.company_id, max(c.archived_at) as latest
           from contacts c
          group by c.company_id
-        having count(*) > 0 and count(*) = count(c.archived_at)) p
+        having count(*) = count(c.archived_at)) p
   left join lateral (
     select ev.actor_id, ev.detail from events ev join contacts c2 on c2.id = ev.contact_id
      where ev.kind = 'archived' and c2.company_id = p.company_id
      order by ev.at desc, ev.id desc limit 1
   ) e on true
  where co.id = p.company_id and co.archived_at is null;
+
+-- The old per-person archive snoozed the person's open tasks on EVERY week, with closed_by_archive. For
+-- the people cleared below, do what the old Restore did: their rows on this week (Monday of the Central
+-- today) and later weeks reopen, an earlier week's stay closed, and the mark comes off all of them, so
+-- This Week never reads "Archived" for a company that is not archived. (The old Restore also moved a
+-- reopened row onto next week's list when its Friday batch was already built; a migration has no carry,
+-- so applied Friday 16:00 to Sunday such a row stays on this week's list, reopened.)
+update tasks t
+   set status = 'open', snoozed_until = null
+  from task_batches b, contacts c, companies co
+ where b.id = t.batch_id and c.id = t.contact_id and co.id = c.company_id
+   and co.archived_at is null and c.archived_at is not null
+   and t.closed_by_archive and t.status = 'snoozed'
+   and b.week_start >= bd_today() - (extract(isodow from bd_today())::int - 1);
+
+update tasks t
+   set closed_by_archive = false
+  from contacts c, companies co
+ where c.id = t.contact_id and co.id = c.company_id
+   and co.archived_at is null and c.archived_at is not null and t.closed_by_archive;
 
 update contacts c
    set archived_at = null

@@ -350,7 +350,9 @@ def test_another_contacts_detail_or_a_missing_one_is_404(seeded, bd_as_user, bd_
 
 def test_an_archived_contact_is_refused(seeded, bd_as_user, bd_db):
     did = filled(bd_db, DANA, "email", GUESS_EMAIL)
-    bd_db.execute("update bd.contacts set archived_at = bd_now() where id = %s", (DANA,))
+    # An archive is the company's (#1017): Dana's Prairie Ridge.
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id ="
+                  " (select company_id from bd.contacts where id = %s)", (DANA,))
     refused(bd_as_user(AVERY).post(confirm_url(DANA, did)), 409, "This contact is archived. Restore them first.")
 
 

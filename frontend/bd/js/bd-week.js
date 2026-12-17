@@ -619,12 +619,14 @@
 
   /** Every decision left from this week's calls: a pending suggestion made this week and/or a
    *  missed call this week with no follow-up yet, one item per person whose details are in hand (see
-   *  wantedIds: open rows too, since a logged call leaves its row open, #1011), soonest step first. */
+   *  wantedIds: open rows too, since a logged call leaves its row open, #1011), soonest step first.
+   *  A row taken off by its company's archive is left out (#1017): an Archived account leaves every list. */
   function trayItems() {
     if (!S.canSend || !S.week) return [];
     var ws = S.week.week_start;
     var seen = {}, items = [];
     rowsOf(S.week).forEach(function (r) {
+      if (r.taken_off === "archived") return;
       (r.people || []).forEach(function (p) {
         var cid = p.id;
         if (seen[cid]) return;

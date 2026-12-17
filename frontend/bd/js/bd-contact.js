@@ -429,7 +429,7 @@
     actions += findSayHtml();
     return '<header class="cd-head">' +
       '<div class="cd-who">' + BD.avatarHTML(c.name, "xl") +
-      '<div class="cd-id"><div class="cd-name-row">' + BD.primaryHTML(c, mayMarkPrimary(), c.company && c.company.name, "cd-pstar") +
+      '<div class="cd-id"><div class="cd-name-row">' + BD.primaryHTML(c, mayMarkPrimary() && !archived(), c.company && c.company.name, "cd-pstar") +
       '<h1 class="page-title cd-name" id="cd-title" tabindex="-1">' + esc(c.name) + "</h1>" +
       pillsHtml(c) + "</div>" +
       (c.primary ? '<p class="cd-primary" id="cd-primary">' + ico("star", 16) + "<span>" +
@@ -1684,7 +1684,8 @@
     else if (S.others === "failed") body = '<p class="cd-empty-line">Could not load them.</p>';
     else if (!S.others.length) {
       body = '<p class="cd-empty-line">No one else here yet.</p>' +
-        (S.canAdd && c.company ? '<a class="btn cd-add-someone" href="' + esc(BD.pageHref("/bd/add.html?company=", c.company.id)) + '">' + ico("plus", 18) + "Add someone</a>" : "");
+        // Never into an Archived account (#1017): its people stay off every list until it is restored.
+        (S.canAdd && c.company && !archived() ? '<a class="btn cd-add-someone" href="' + esc(BD.pageHref("/bd/add.html?company=", c.company.id)) + '">' + ico("plus", 18) + "Add someone</a>" : "");
     } else {
       body = '<ul class="cd-others">' + S.others.map(function (o) {
         return '<li class="cd-other' + BD.primaryClass(o) + '">' + BD.avatarHTML(o.name, "sm") + '<span class="who"><a class="who-name" href="' + esc(BD.pageHref("/bd/contact.html?id=", o.id)) + '">' +

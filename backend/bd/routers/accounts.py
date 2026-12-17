@@ -247,7 +247,8 @@ def list_accounts(request: Request, user: dict = Depends(auth.current_user)):
         fields["category"] = "Use bd, maintenance or archived."
     sort = q.get("sort") or ("archived_at" if category == "archived" else "name")
     if sort not in (ARCHIVED_SORTS if category == "archived" else SORTS):
-        fields["sort"] = "Use name, people or last_live_at."
+        fields["sort"] = ("Use archived_at, name, people or last_live_at." if category == "archived"
+                          else "Use name, people or last_live_at.")
     limit, offset = paging.page_params(q, fields)
     if fields:
         if list(fields) == ["sort"]:

@@ -119,6 +119,9 @@ def test_archive_from_the_contact_page_shows_the_notice_and_its_gates_then_resto
     expect(pg.locator('[data-act="done"]')).to_have_count(1)        # her row is open on Avery's list
     had_draft = pg.locator('[data-act="gmail-draft"]').count()
     assert had_draft, "Draft email is there before the archive"
+    # Before: Avery may mark Dana primary, and the Others card (she is alone there) offers Add someone.
+    expect(pg.locator('.cd-head [data-act="primary-person"]')).to_have_count(1)
+    expect(pg.locator("#cd-others .cd-add-someone")).to_have_count(1)
     pg.locator('[data-act="archive"]').click()
     dlg = pg.locator(".dialog")
     expect(dlg).to_contain_text("Archive " + PRAIRIE_NAME + "?")
@@ -131,8 +134,10 @@ def test_archive_from_the_contact_page_shows_the_notice_and_its_gates_then_resto
     expect(toasts(pg)).to_contain_text("Archived. " + PRAIRIE_NAME + " is off every list.")
     acc = api(pg, "/api/bd/contacts/%d" % DANA)["account"]
     assert acc["archived_at"] and acc["archive_reason"] == "Closed for winter"
-    # The gates: no Done, no Draft email, no Record a Call; the Log menu holds only "Add a note".
-    for hook in ('[data-act="done"]', '[data-act="gmail-draft"]', '[data-act="record"]', '[data-act="archive"]'):
+    # The gates: no Done, no Draft email, no Record a Call, no primary star button (the Archived tab has
+    # none either), no Add someone into the sleeping company; the Log menu holds only "Add a note".
+    for hook in ('[data-act="done"]', '[data-act="gmail-draft"]', '[data-act="record"]', '[data-act="archive"]',
+                 '[data-act="primary-person"]', ".cd-add-someone"):
         expect(pg.locator(hook)).to_have_count(0)
     pg.locator('.cd-head [data-act="log-menu"]').click()
     expect(pg.locator(".menu .menu-item")).to_have_count(1)
@@ -142,7 +147,20 @@ def test_archive_from_the_contact_page_shows_the_notice_and_its_gates_then_resto
     notice.locator('[data-act="restore"]').click()
     expect(pg.locator("#cd-archived")).to_have_count(0)
     expect(pg.locator('[data-act="done"]')).to_have_count(1)
+    expect(pg.locator('.cd-head [data-act="primary-person"]')).to_have_count(1)
+    expect(pg.locator("#cd-others .cd-add-someone")).to_have_count(1)
     assert not api(pg, "/api/bd/contacts/%d" % DANA)["account"]["archived_at"]
+
+
+def test_others_at_an_archived_account_still_names_everyone_there(page_as, expect):
+    """The archive is the whole company's, so Lena's colleagues sleep with her: the card names them."""
+    _, pg = page_as("/bd/contact.html?id=27", AVERY, wait="#cd-title")       # Lena, at Bluestem (3 people)
+    assert archive_by_api(pg, BLUESTEM)["ok"] is True
+    _, pg = page_as("/bd/contact.html?id=27", AVERY, wait="#cd-archived")
+    others = pg.locator("#cd-others")
+    expect(others.locator(".cd-other")).to_have_count(2)
+    expect(others).to_contain_text("Sam")
+    expect(others).not_to_contain_text("No one else here yet.")
 
 
 def test_the_contact_page_has_no_restore_for_someone_who_does_not_own_the_account(page_as, expect):
@@ -156,9 +174,18 @@ def test_the_contact_page_has_no_restore_for_someone_who_does_not_own_the_accoun
 
 
 # ── the Archived tab ─────────────────────────────────────────────────────────────────────────────
+# The controls an Archived account's row must not have. Each one is on the same row on the BD tab first,
+# so a hook that matches nothing fails there instead of passing below.
+ASLEEP = ('.ct-p-phone a', '.ct-p-draft', '[data-act="primary-person"]', '.ct-people-foot a[href*="add.html"]',
+          "[data-more]")
+
+
 def test_the_archived_tab_lists_the_account_and_restore_puts_it_back(page_as, expect):
     _, pg = contacts_page(page_as, AVERY)
     expect(pg.locator("#ct-tab-archived")).to_have_text(re.compile(r"^Archived\s*0$"))
+    awake = open_row(pg, BLUESTEM)
+    for hook in ASLEEP:
+        assert awake.locator(hook).count() >= 1, hook + " is on the row before the archive"
     assert archive_by_api(pg, BLUESTEM, reason="Moved out of state")["ok"] is True
     _, pg = contacts_page(page_as, AVERY, "?tab=archived")
     assert selected_tab(pg) == "archived"
@@ -172,9 +199,8 @@ def test_the_archived_tab_lists_the_account_and_restore_puts_it_back(page_as, ex
     expect(panel).to_contain_text(BLUESTEM_NAME + " is archived, by Avery Quill on Nov 4, 2026. Why: Moved out of state.")
     expect(panel).to_contain_text("It goes back to the BD tab when restored.")
     expect(row.locator(".ct-person")).to_have_count(3)
-    # Asleep: no Call, no Draft email, no primary star button, no Add someone, no "..." menu.
-    for hook in ('.ct-p-phone a', '[data-act="draft"]', '.ct-p-draft', '[data-act="primary-person"]',
-                 '[data-act="add-person"]', '[data-act="more"]'):
+    # Asleep: no Call, no Draft email, no primary star button, no Add someone here, no "..." menu.
+    for hook in ASLEEP:
         expect(row.locator(hook)).to_have_count(0)
     panel.get_by_role("button", name="Restore " + BLUESTEM_NAME).click()
     expect(toasts(pg)).to_contain_text("Restored. " + BLUESTEM_NAME + " is back on the BD tab.")
@@ -231,19 +257,38 @@ def test_a_search_finds_a_person_at_an_archived_company_on_the_archived_tab(page
 
 
 # ── This Week ────────────────────────────────────────────────────────────────────────────────────
+HAL_TASK = 301                             # Hal Brecken's maintenance row, open on Avery's list
+
+
+def wait_week(pg):
+    pg.wait_for_selector("#summary .wk-progress-in", timeout=15000)
+    pg.wait_for_function("() => !document.querySelector('#main .skeleton, #wk-tray .skeleton')", timeout=15000)
+
+
 def test_this_week_marks_the_row_archived_with_no_undo_and_the_count_stays(page_as, expect):
     _, pg = page_as("/bd/", AVERY, wait="#summary .wk-progress-in")
+    wait_week(pg)
     before = api(pg, "/api/bd/week")["week"]
+    tray_dana = pg.locator('#wk-tray .wk-tray-item[data-contact="%d"]' % DANA)
+    expect(tray_dana).to_have_count(1)                             # her next step waits to be confirmed
+    # Not this week on Dana's line: in this page view her row gets its Undo...
+    pg.locator('[data-task="%d"] .wk-co-head [data-act="snooze"]' % DANA_TASK).click()
+    row = pg.locator('#wk-done [data-task="%d"]' % DANA_TASK)
+    expect(row.locator('[data-act="reopen"]')).to_have_count(1)
+    # ...then, behind the page's back, the row is put back and her company archived, which takes it off
+    # again, this time by the archive. Not this week on Hal's line makes the page fetch the week again.
+    assert pg.evaluate("async (id) => (await BDApi.post(BDApi.path('tasks', id, 'reopen'))).ok", DANA_TASK) is True
     assert archive_by_api(pg, PRAIRIE)["ok"] is True
-    pg.reload()
-    pg.wait_for_selector("#summary .wk-progress-in", timeout=15000)
+    pg.locator('[data-task="%d"] [data-act="snooze"]' % HAL_TASK).first.click()     # Hal is Next up now
+    expect(pg.locator('#wk-done [data-task="%d"]' % HAL_TASK)).to_contain_text("Not this week")
+    wait_week(pg)
+    expect(row).to_have_attribute("data-status", "snoozed")
+    expect(row.locator(".wk-outcome")).to_have_text("Archived")
+    expect(row.locator('[data-act="reopen"]')).to_have_count(0)    # even in the view that had its Undo
+    expect(tray_dana).to_have_count(0)                             # her next step leaves the tray too
     after = api(pg, "/api/bd/week")["week"]
     assert (after["done_count"], after["total"]) == (before["done_count"], before["total"])
     expect(pg.locator("#summary")).to_contain_text("1 of 3 done")
-    row = pg.locator('#wk-done [data-task="%d"]' % DANA_TASK)
-    expect(row).to_have_attribute("data-status", "snoozed")
-    expect(row.locator(".wk-outcome")).to_have_text("Archived")
-    expect(row.locator('[data-act="reopen"]')).to_have_count(0)
 
 
 # ── phone width ──────────────────────────────────────────────────────────────────────────────────

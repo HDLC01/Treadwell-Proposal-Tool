@@ -145,14 +145,16 @@ def test_a_company_page_shows_its_maintenance_people_too(bd_seeded, bd_as_user):
     assert body["contacts"][0]["last_live_at"] == "2026-08-20T10:00:00-05:00"
 
 
-def test_a_company_page_of_an_archived_account_lists_nobody(bd_seeded, bd_as_user, bd_db):
-    """#1017: an archive is the company's (a person's own archived_at counts for nothing)."""
+def test_a_company_page_of_an_archived_account_still_lists_its_people(bd_seeded, bd_as_user, bd_db):
+    """#1017: an archive is the company's, so everyone there sleeps together: the contact page's "Others at"
+    card still names them (never "No one else here yet"). A person's own archived_at counts for nothing.
+    contact_count, Add contact's type-ahead hint, stays 0 for an Archived account."""
     bd_db.execute("update bd.contacts set archived_at = bd_now() where id = 22")
     body = bd_as_user(BLAIR).get("/api/bd/companies/11").json()
     assert [c["id"] for c in body["contacts"]] == [22, 33] and body["company"]["contact_count"] == 2
     bd_db.execute("update bd.companies set archived_at = bd_now() where id = 11")
     body = bd_as_user(BLAIR).get("/api/bd/companies/11").json()
-    assert body["contacts"] == [] and body["company"]["contact_count"] == 0
+    assert [c["id"] for c in body["contacts"]] == [22, 33] and body["company"]["contact_count"] == 0
 
 
 @pytest.mark.parametrize("path", ["/api/bd/companies/999", "/api/bd/companies/0",

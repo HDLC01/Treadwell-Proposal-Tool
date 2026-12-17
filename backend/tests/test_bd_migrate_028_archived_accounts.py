@@ -167,3 +167,37 @@ def test_the_cutover_map_knows_the_four_tool_only_columns():
     for col in (("archived_at", cutover.TS), ("archived_by", cutover.BIGINT), ("archive_reason", cutover.TEXT),
                 ("cadence_from", cutover.DATE)):
         assert col in companies.tool_only
+
+
+def test_a_cleared_person_archive_reopens_their_rows_this_week_and_later(fresh_db, tmp_path):
+    """The old per-person archive snoozed the person's open tasks on EVERY week with closed_by_archive.
+    028 clears the archive of a person whose company stays live, so their rows must not keep reading
+    "Archived" (This Week then says to restore a company that is not archived, with no Undo): this week's
+    and later weeks' rows reopen, an earlier week's stay closed, and the flag goes on all of them, as the
+    old Restore did. People at a company that becomes an Archived account keep theirs, for its Restore."""
+    _before_028(fresh_db, tmp_path)
+    with _bd_db.connect(fresh_db) as conn:
+        users, _cos, p = _seed(conn)
+        this_week = conn.execute("select bd.bd_today() - (extract(isodow from bd.bd_today())::int - 1)").fetchone()[0]
+
+        def batch(week):
+            return conn.execute("insert into bd.task_batches (owner_id, week_start, kind) values (%s, %s, 'friday')"
+                                " returning id", (users["avery"], week)).fetchone()[0]
+        weeks = {"before": batch(this_week.fromordinal(this_week.toordinal() - 7)), "this": batch(this_week),
+                 "after": batch(this_week.fromordinal(this_week.toordinal() + 7))}
+
+        def task(week, who, status="snoozed", by_archive=True):
+            return conn.execute("insert into bd.tasks (batch_id, contact_id, kind, status, closed_by_archive)"
+                                " values (%s, %s, 'followup', %s, %s) returning id",
+                                (weeks[week], p[who], status, by_archive)).fetchone()[0]
+        t = {"lee_before": task("before", "lee"), "lee_this": task("this", "lee"), "lee_after": task("after", "lee"),
+             "dana_this": task("this", "dana"), "kim_this": task("this", "kim", by_archive=False)}
+    _bd_db.migrate(fresh_db)
+    with _bd_db.connect(fresh_db) as conn:
+        got = {r[0]: (r[1], r[2]) for r in conn.execute(
+            "select id, status, closed_by_archive from bd.tasks").fetchall()}
+    assert got[t["lee_this"]] == ("open", False), "this week's row reopens"
+    assert got[t["lee_after"]] == ("open", False), "a later week's row reopens"
+    assert got[t["lee_before"]] == ("snoozed", False), "an earlier week stays closed, without the archive mark"
+    assert got[t["dana_this"]] == ("snoozed", True), "an Archived account's rows wait for its Restore"
+    assert got[t["kim_this"]] == ("snoozed", False), "a row snoozed some other way is left alone"
