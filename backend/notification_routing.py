@@ -73,11 +73,13 @@ RULES: Dict[str, Rule] = {
     "no_bid_date": Rule(INFO, (ESTIMATOR,), words="No bid date set"),
     # ── a pause or an On hold until-date has ended (#972) ──
     "hold_ended": Rule(NORMAL, (ESTIMATOR,)),
-    # ── Basisboard and Leads ──
+    # ── Basisboard and Leads (#973: read on the worker's office-hours clock) ──
     "basisboard_awarded": Rule(NORMAL, (ESTIMATING_HEAD,)),
-    "basisboard_moved": Rule(INFO, (ESTIMATING_HEAD,)),
+    "basisboard_moved": Rule(INFO, (ESTIMATING_HEAD,)),         # one item per sweep, new ones too
     "basisboard_new": Rule(INFO, (ESTIMATING_HEAD,)),
+    "basisboard_no_project": Rule(NORMAL, (ESTIMATING_HEAD,)),  # on the Bid Calendar, no Project
     "lead_new": Rule(INFO, (ESTIMATING_HEAD,)),
+    "lead_pursue": Rule(NORMAL, (ESTIMATING_HEAD,)),            # a Lead scored "pursue"
     "lead_estimate": Rule(NORMAL, (ESTIMATING_HEAD,)),
     # ── what staff do in this tool, recorded the moment it happens ──
     "assigned": Rule(NORMAL, (NEW_ESTIMATOR,), words="Assigned to you"),

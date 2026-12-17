@@ -8547,9 +8547,10 @@ def _start_digest() -> None:
 def _start_bell_worker() -> None:
     """The bell's notification worker (#972, backend/notification_worker.py) runs from a startup
     hook for the digest's reason: a Customer's 10 PM question must reach the bell whether or not
-    anybody has a tab open. It reads the portal every minute, Basisboard only for a tab in view,
-    and the Projects every few minutes; the feed reads only the store. BELL_WORKER_ENABLED=off
-    holds it back. Never raises."""
+    anybody has a tab open. It reads the portal every minute, Basisboard and the Lead inbox every
+    15 minutes in Central office hours within a daily budget (#973, and starts the Lead autopilot
+    then), and the Projects every few minutes; the feed reads only the store.
+    BELL_WORKER_ENABLED=off holds it back. Never raises."""
     notification_worker.ensure_started()
 
 
@@ -10580,13 +10581,9 @@ def api_history() -> Dict[str, Any]:
 
 @app.get("/api/notifications")
 def api_notifications() -> Dict[str, Any]:
-    """Notification-bell feed: proposal deadlines (overdue / due today / due soon /
-    no deadline) + Basisboard pipeline changes, with a global unread count."""
-    # Every page polls the bell, so this is where the lead autopilot wakes up
-    # after a deploy — no cron, and nothing running while the office is empty
-    # and nobody has opened the app. Starts once; a no-op on every later poll.
-    leads_worker.ensure_started(create_estimate=_create_estimate_from_lead,
-                                prequalify=_prequalify_lead)
+    """The OLD notification-bell feed, kept for tabs opened before #969: proposal deadlines and
+    what the bell's worker found on Basisboard, with a global unread count. It reads no Basisboard
+    and no longer starts the Lead autopilot: the worker does both, on its own clock (#973)."""
     try:
         return {"ok": True, **notifications.get_notifications()}
     except Exception as exc:  # noqa: BLE001
@@ -10685,21 +10682,13 @@ def api_bell(request: Request, view: str = "mine", hidden: int = 0) -> Dict[str,
     """The signed-in person's cards and badge: Mine (their own, the default) or All team (`view=team`:
     the newest news on every page they may open, which never changes their badge). Mine also names
     the unread Urgent count and the pop-up candidates (#971), and `sources`, the plain lines that
-    say a source is down (#972). Every visible page checks it, so, like the old route, it is where
-    the lead autopilot wakes up after a deploy.
+    say a source is down (#972).
 
     It reads the notification store and nothing else (#972): the notification worker reads the
-    sources on its own clock. A visible check is noted for the worker, which reads Basisboard and the
-    Lead inbox only for one (as often as this route used to, never more). `hidden=1` is a hidden
-    tab's check (#971: at most every 5 minutes): it is not noted and never wakes the autopilot, so a
-    tab left open overnight adds no Basisboard calls (basisboard-429-outage)."""
-    quiet = bool(hidden)
-    if not quiet:
-        leads_worker.ensure_started(create_estimate=_create_estimate_from_lead,
-                                    prequalify=_prequalify_lead)
+    sources on its own clock, Basisboard and the Lead inbox included (every 15 minutes in office
+    hours, #973), and it starts the Lead autopilot. So no check, in view or hidden (`hidden=1`, #971:
+    at most every 5 minutes), costs a Basisboard request (basisboard-429-outage)."""
     person = _bell_person(request)
-    if not quiet:
-        notification_worker.note_visible_check()
     team = (view or "").strip().lower() == bell.TEAM
     try:
         if team:
@@ -11573,6 +11562,9 @@ def _prequalify_lead(msg: Dict[str, Any],
     if guess and guess != "none" and not (row.get("category") or ""):
         patch["category"] = guess
     leads.upsert_lead(mid, patch, actor_email=actor_email)
+    # A "pursue" score is a Normal bell item for the Estimating head (#973), the button's and the
+    # autopilot's alike. Best-effort: it never fails the score.
+    bell.record_lead_pursue(msg, ai, actor_email)
     return ai
 
 
@@ -11629,6 +11621,11 @@ def _create_estimate_from_lead(msg: Dict[str, Any], actor_email: Optional[str] =
             "ai_used": bool(ai), "ai_ran": ai_ran, "warning": warning or None}
 
 
+# The Lead autopilot runs these two, the drawer buttons' own code. The bell's notification worker
+# starts it after its office-hours Basisboard read (#973), never a request.
+leads_worker.set_hooks(create_estimate=_create_estimate_from_lead, prequalify=_prequalify_lead)
+
+
 @app.get("/api/leads")
 def api_leads() -> Dict[str, Any]:
     """The lead inbox: live Basisboard messages LEFT-merged with our lead rows.
@@ -11636,9 +11633,8 @@ def api_leads() -> Dict[str, Any]:
     Always HTTP 200. An unset key or an unreachable Basisboard comes back as
     {ok: false} with the reason, because the page renders its own empty state
     (and keeps its stale-while-revalidate list) — a 500 would blank a work queue
-    over someone else's outage."""
-    leads_worker.ensure_started(create_estimate=_create_estimate_from_lead,
-                                prequalify=_prequalify_lead)
+    over someone else's outage. It does not start the Lead autopilot: the bell's worker does,
+    on its office-hours clock (#973)."""
     data = basisboard_client.get_inbox()
     if not data.get("ok"):
         return {"ok": False, "configured": bool(data.get("configured")),

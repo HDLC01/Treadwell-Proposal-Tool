@@ -109,6 +109,10 @@ _Avoid_: Accounting, finance
 The person on the Company owner role list (Will): approvals, deposits, and a job Won by hand, Handed off or put On hold.
 _Avoid_: Owner (on a Direct job the Customer is the owner), boss
 
+**Office hours**:
+Monday to Friday, 7 AM to 5 PM Central; holidays count, for now. The Bell reads Basisboard and the Lead inbox, and the Lead autopilot scores Leads, only in office hours (#973).
+_Avoid_: Workday (a weekday inside a job's Duration), business hours
+
 ### Access and privacy
 
 **Special permission**:

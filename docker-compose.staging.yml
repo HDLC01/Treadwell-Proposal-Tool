@@ -79,6 +79,10 @@ services:
       # compose file leaves both unset (worker on, everybody).
       - BELL_WORKER_ENABLED=${BELL_WORKER_ENABLED:-off}
       - BELL_WORKER_ONLY=${BELL_WORKER_ONLY:-}
+      # The worker's Basisboard and Lead inbox reads (#973), OFF on staging even with the worker on:
+      # the same key as prod, so every staging read spends prod's 10,000-a-day quota. Switch on by
+      # hand (BELL_BASISBOARD_ENABLED=on in /opt/treadwell-staging/.env) only to check it, then off.
+      - BELL_BASISBOARD_ENABLED=${BELL_BASISBOARD_ENABLED:-off}
     env_file:
       - .env.staging                    # cloud auth keys + Dropbox + Anthropic + SUPER_ADMIN_EMAIL
     volumes:
