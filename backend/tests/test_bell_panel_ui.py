@@ -119,3 +119,32 @@ def test_a_database_without_the_tables_says_the_bell_is_not_set_up(ran):
 def test_only_a_customers_new_message_pops_up(ran):
     """The Proposal-opened card is unseen too, but a CRM step is not a toast (as before #969)."""
     assert ran["toasts"] == ["Dana · Jayhawk"]
+
+
+# ── Mine / All team (#970) ───────────────────────────────────────────────────
+def test_the_panel_opens_on_mine(ran):
+    assert [(v["label"], v["pressed"]) for v in ran["mineFirst"]] == [
+        ("Mine", "true"), ("All team", "false")]
+
+
+def test_all_team_asks_for_the_team_view_and_marks_nothing_seen(ran):
+    team = ran["team"]
+    assert team["sent"] == ["GET /api/bell?view=team"], "no seen: All team is for looking"
+    assert [(v["label"], v["pressed"]) for v in team["views"]] == [
+        ("Mine", "false"), ("All team", "true")]
+    assert [c["title"] for c in team["cards"]] == ["Dana · Jayhawk", "Riverside Clinic"]
+
+
+def test_a_card_on_all_team_that_is_not_yours_has_nothing_to_act_on(ran):
+    cards = {c["title"]: c for c in ran["team"]["cards"]}
+    assert cards["Riverside Clinic"]["buttons"] == []
+    assert cards["Dana · Jayhawk"]["buttons"] == ["Mark read", "Dismiss"], "your own card keeps them"
+    assert ran["team"]["afterFollow"] == ["GET /api/bell?view=team"], (
+        "following somebody else's card marked something read")
+
+
+def test_closing_the_panel_goes_back_to_mine(ran):
+    closed = ran["team"]["closed"]
+    assert [(v["label"], v["pressed"]) for v in closed["views"]] == [
+        ("Mine", "true"), ("All team", "false")]
+    assert closed["last"] == "GET /api/bell"

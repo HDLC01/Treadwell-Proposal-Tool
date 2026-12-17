@@ -89,6 +89,26 @@ _Avoid_: Viewed (that is a Customer opening a Proposal)
 Taking one Notification card off your own Bell (it counts as read) until something new happens on it.
 _Avoid_: Delete, archive (that is a Project)
 
+**Mine**, **All team**:
+The Bell's two views. Mine, where it opens, is your own Notification cards: the news routed to you. All team is the newest news on every page you may open (your role's page access and Special permissions, a BD role for BD items, the System alerts list for system alerts), for looking: it never changes your badge, and a card that is not yours has nothing to mark read or dismiss (#970).
+_Avoid_: Everyone, all (on its own), team feed
+
+**Role list**:
+One of the people lists the Bell routes by, kept on the Notification Sending page by an admin: Billing, Company owner, Estimating head, BD and System alerts. An approval goes to the Project's estimator, Billing and the Company owner; a Basisboard move to the Estimating head. A role list never sends an email (#970).
+_Avoid_: Group, team, roster (the roster is who the portal emails)
+
+**Estimating head**:
+The person on the Estimating head role list (Kyle): Basisboard and Lead news, and later the unanswered-question escalation, go to them.
+_Avoid_: Estimating lead (a Lead is an inbound opportunity), lead estimator
+
+**Billing**:
+The people on the Billing role list (Kylene): approvals, deposit details and the money steps.
+_Avoid_: Accounting, finance
+
+**Company owner**:
+The person on the Company owner role list (Will): approvals, deposits, and a job Won by hand, Handed off or put On hold.
+_Avoid_: Owner (on a Direct job the Customer is the owner), boss
+
 ### Access and privacy
 
 **Special permission**:

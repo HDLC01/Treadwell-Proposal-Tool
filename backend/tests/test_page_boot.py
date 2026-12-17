@@ -123,7 +123,8 @@ def test_the_per_project_notify_chips_carry_no_identity_colour():
     # The colourless avatar is used by BOTH toggles: the per-project chip and the matrix row.
     assert js.count("plainAvatar(person.email)") == 2, (
         "a toggle stopped using plainAvatar, or a third one appeared without it")
-    # And the coloured one is used ONLY by the roster chips, which are a list and not a toggle.
+    # And the coloured one is used ONLY by lists of people, not toggles: the roster chips and,
+    # since #970, the bell's role lists, which name `x.email` the same way.
     coloured = [ln.strip() for ln in js.splitlines()
                 if "avatar(" in ln and "plainAvatar" not in ln and "const plainAvatar" not in ln
                 and not ln.strip().startswith("*") and not ln.strip().startswith("//")]

@@ -1020,6 +1020,11 @@
   // card has Mark read and Dismiss. The badge also goes in the tab title. A database without the
   // bell's tables answers "not set up", and the panel says so.
   //
+  // Mine / All team (#970): the panel opens on Mine, the person's own cards. All team is the
+  // newest news on every page they may open (the server decides which); it is for looking, so it
+  // never marks anything seen and its cards that are not theirs carry no Mark read or Dismiss.
+  // Closing the panel goes back to Mine.
+  //
   // The old routes (/api/notifications, /seen) still answer for one release, for tabs that were
   // open before the deploy and still run the old script. All wiring is here (CSP: no inline
   // handlers, no inline styles); every value goes in through esc().
@@ -1031,6 +1036,10 @@
     panel.id = "tw-notif-panel"; panel.hidden = true;
     panel.innerHTML =
       '<div class="tw-notif-head"><span>Notifications</span>' +
+      '<span class="tw-notif-views" role="group" aria-label="Whose notifications">' +
+      '<button type="button" class="tw-notif-view is-on" data-view="mine" aria-pressed="true">Mine</button>' +
+      '<button type="button" class="tw-notif-view" data-view="team" aria-pressed="false">All team</button>' +
+      '</span>' +
       '<button class="tw-notif-close" id="tw-notif-close" title="Close" aria-label="Close">×</button></div>' +
       '<div class="tw-notif-list" id="tw-notif-list">' +
       '<div class="tw-notif-empty">Loading…</div></div>';
@@ -1044,7 +1053,7 @@
     toasts.id = "tw-toasts";
     document.body.appendChild(toasts);
 
-    let cards = [], open = false, setUp = true, note = "";
+    let cards = [], open = false, setUp = true, note = "", view = "mine";
     let toasted = loadToasted();   // event ids already previewed (per browser) so we never repeat
 
     // `c.icon` is a js/icons.js glyph NAME the server sends with each card, read directly at each
@@ -1119,6 +1128,8 @@
     }
     function cardHtml(c) {
       const id = esc(c.id);
+      // A card on All team that is not this person's: listed for looking, nothing to act on.
+      const theirs = c.mine !== false;
       const more = Number(c.more) > 0
         ? '<span class="tw-notif-more">and ' + esc(c.more) + ' more</span>' : "";
       const test = c.is_test ? ' <span class="tw-notif-test">Test</span>' : "";
@@ -1129,11 +1140,11 @@
         '<span class="tw-notif-main"><span class="tw-notif-title">' + esc(c.title || "") + test +
         '</span><span class="tw-notif-body">' + esc(c.body || "") + '</span>' + more + '</span>' +
         '<span class="tw-notif-time">' + esc(c.time_label || "") + '</span></a>' +
-        '<div class="tw-notif-acts">' +
-        (c.unread ? '<button type="button" class="tw-notif-read" data-card="' + id +
-                    '">Mark read</button>' : "") +
-        '<button type="button" class="tw-notif-dismiss" data-card="' + id + '">Dismiss</button>' +
-        '</div></div>';
+        (theirs ? '<div class="tw-notif-acts">' +
+          (c.unread ? '<button type="button" class="tw-notif-read" data-card="' + id +
+                      '">Mark read</button>' : "") +
+          '<button type="button" class="tw-notif-dismiss" data-card="' + id + '">Dismiss</button>' +
+          '</div>' : "") + '</div>';
     }
     function renderList() {
       const list = document.getElementById("tw-notif-list");
@@ -1161,6 +1172,7 @@
     }
     function readCard(id, leaving) {
       const c = cards.find((x) => x.id === id);
+      if (c && c.mine === false) return;      // not theirs: nothing of theirs to mark read
       if (c) { c.unread = false; c.unseen = false; c.more = 0; }
       post("/api/bell/read", { card: id }, leaving);
       if (!leaving) renderList();
@@ -1172,6 +1184,7 @@
     }
     /** Seen, up to the newest row this panel showed: a row the panel never drew stays new. */
     function markSeen() {
+      if (view !== "mine") return;           // All team is for looking; it never clears a badge
       const upTo = cards.reduce((m, c) => Math.max(m, Number(c.row_id) || 0), 0);
       if (!upTo || !cards.some((c) => c.unseen)) return;
       cards.forEach((c) => { c.unseen = false; });
@@ -1181,8 +1194,11 @@
       // A background tab has nothing to show, and staff keep several tabs open all day.
       if (document.hidden) return;
       try {
-        const r = await fetch(apiBase() + "/api/bell", { headers: headers(false) });
+        const asked = view;
+        const r = await fetch(apiBase() + "/api/bell" + (asked === "team" ? "?view=team" : ""),
+                              { headers: headers(false) });
         const j = await r.json();
+        if (asked !== view) return;           // switched while it was on its way
         if (j && j.ok) {
           setUp = j.set_up !== false; note = j.note || "";
           cards = Array.isArray(j.cards) ? j.cards : [];
@@ -1196,7 +1212,7 @@
     // browser before. Toast the 3 newest and mark the rest previewed so a backlog lands in the bell
     // without a toast storm. Never toasts while the bell panel is open.
     function maybeToast() {
-      if (open) return;
+      if (open || view !== "mine") return;
       const fresh = cards.filter((x) =>
         x.kind === "portal_message" && x.unseen && !toasted.has(String(x.event_id)));
       if (!fresh.length) return;
@@ -1209,7 +1225,25 @@
       renderList();
       markSeen();
     }
-    function closeP() { open = false; panel.hidden = true; back.hidden = true; }
+    function closeP() {
+      open = false; panel.hidden = true; back.hidden = true;
+      if (view !== "mine") showView("mine");          // the bell opens on Mine
+    }
+    /** Mine or All team: mark the pressed button, and load that view. */
+    function showView(which) {
+      view = which === "team" ? "team" : "mine";
+      panel.querySelectorAll(".tw-notif-view").forEach((b) => {
+        const on = b.dataset.view === view;
+        if (on) b.classList.add("is-on"); else b.classList.remove("is-on");
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      cards = [];
+      const list = document.getElementById("tw-notif-list");
+      if (list) list.innerHTML = '<div class="tw-notif-empty">Loading…</div>';
+      poll();
+    }
+    panel.querySelectorAll(".tw-notif-view").forEach((b) =>
+      b.addEventListener("click", (e) => { e.stopPropagation(); showView(b.dataset.view); }));
 
     bell.addEventListener("click", (e) => { e.stopPropagation(); open ? closeP() : openP(); });
     document.getElementById("tw-notif-close").addEventListener("click", closeP);
@@ -1412,6 +1446,12 @@ box-shadow:0 16px 44px rgba(0,0,0,.22);z-index:10001;color:var(--tw-ink);
 font:400 13px/1.45 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;}
 .tw-notif-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;
 font-weight:700;font-size:14px;border-bottom:1px solid rgba(27,28,28,.08);position:sticky;top:0;background:#fff;}
+.tw-notif-views{display:inline-flex;gap:2px;margin-left:auto;margin-right:8px;padding:2px;
+border-radius:8px;background:var(--tw-surf-low);}
+.tw-notif-view{border:none;background:none;cursor:pointer;color:var(--tw-ink-v);border-radius:6px;
+font:600 11px/1.2 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:6px 9px;min-height:28px;}
+.tw-notif-view.is-on{background:#fff;color:var(--tw-ink);box-shadow:0 1px 2px rgba(27,28,28,.12);}
+.tw-notif-view:focus-visible{outline:2px solid var(--tw-red);outline-offset:1px;}
 .tw-notif-close{border:none;background:none;font-size:18px;line-height:1;cursor:pointer;color:var(--tw-ink-v);padding:0 4px;border-radius:6px;}
 .tw-notif-close:hover{background:var(--tw-surf-low);}
 .tw-notif-list{padding:6px;}
@@ -1447,6 +1487,11 @@ font:600 11px/1.2 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;pad
 .tw-notif-read:hover,.tw-notif-dismiss:hover{background:var(--tw-surf-low);color:var(--tw-red-dark);}
 .tw-notif-read:focus-visible,.tw-notif-dismiss:focus-visible,.tw-notif-item:focus-visible{
 outline:2px solid var(--tw-red);outline-offset:1px;}
+/* the panel's buttons sit a few pixels apart: 44px on a phone, after the rules above so it wins */
+@media (max-width:767px){
+.tw-notif-view,.tw-notif-read,.tw-notif-dismiss,.tw-notif-close{min-height:44px;}
+.tw-notif-close{min-width:44px;}
+}
 /* bottom-right toast previews for new customer messages */
 #tw-toasts{position:fixed;right:16px;bottom:16px;z-index:9990;display:flex;flex-direction:column;gap:10px;
 width:min(360px,calc(100vw - 28px));pointer-events:none;}

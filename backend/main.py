@@ -3578,8 +3578,15 @@ def api_portal_assign(proposal_id: str, request: Request,
     """Hand a proposal to a different estimator. They inherit the follow-up notes and
     the morning digest entry, which is the point of reassigning."""
     email = _clean_estimator(payload.estimator_email if payload else "")
-    return _portal(f"/api/admin/proposal/{_safe_id(proposal_id)}/assign", "POST",
-                   {"estimator_email": email, "by": _user_email(request)})
+    out = _portal(f"/api/admin/proposal/{_safe_id(proposal_id)}/assign", "POST",
+                  {"estimator_email": email, "by": _user_email(request)})
+    # A sent Project's assignment lands on the portal's row only, so nothing is written to our
+    # events log: tell the bell here, the moment it happened (#970). Best-effort, like every
+    # tool event: the bell never fails the assignment.
+    if email:
+        bell.on_tool_event(proposal_id, _user_email(request), "assigned", {"to": email},
+                           project_facts.now_utc().isoformat())
+    return out
 
 
 @app.post("/api/portal/proposal/{proposal_id}/followup-automation")
@@ -10613,18 +10620,119 @@ def _bell_action(request: Request, act) -> Dict[str, Any]:
         return {"ok": False, "error": "Couldn't update your notifications. Try again."}
 
 
+def _bell_board_rows() -> Optional[List[Dict[str, Any]]]:
+    """The board's copy of the portal rows for the bell: None until the board has read them once.
+    NOT KNOWN YET IS NOT NOBODY: `[]` here would tell the bell that nothing is sent, and it would
+    route a sent Project's news to the wrong estimator, once, for good."""
+    return _PIPELINE_CACHE.get("rows")
+
+
+def _bell_sent_rows() -> List[Dict[str, Any]]:
+    """The bell's background read of the sent Proposals (bell._SENT_ROWS, once a minute at most).
+    One pipeline read path for the whole app: the board's copy while it is under a minute old,
+    otherwise _pipeline_read, which refreshes that copy for the board too. Raises when the portal
+    did not answer, so the bell keeps its last good answer rather than taking a stale one as new."""
+    rows, at = _PIPELINE_CACHE.get("rows"), _PIPELINE_CACHE.get("fetched_at")
+    if rows is not None and at is not None and time.time() - at < bell._TTL_S:
+        return rows
+    rows, status, error_type = _pipeline_read(quiet=True)
+    if status != "live":
+        raise RuntimeError("the portal pipeline did not answer (%s)" % error_type)
+    return rows
+
+
+# Routing (#970): the Notification Sending roster through the portal, and a sent Project's
+# estimator off the portal's rows, both read away from the feed request (bell._PortalRead).
+bell.set_hooks(portal=_portal, portal_rows=_bell_board_rows, pipeline=_bell_sent_rows)
+
+
+def _bell_denied_pages(request: Request, person: str) -> List[str]:
+    """The pages this person's role may not open (after their Special permissions), which All team
+    leaves out. Fails open, like the menu: a policy blip costs a filter, never the bell."""
+    try:
+        prof = _caller_profile(request) or {}
+        role = str(prof.get("role") or "user")
+        return list(nav_access.denied_page_map(role, _nav_policy_for(role, person)))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell: the page access could not be read (%s)", type(exc).__name__)
+        return []
+
+
 @app.get("/api/bell")
-def api_bell(request: Request) -> Dict[str, Any]:
-    """The signed-in person's cards and badge. Every page polls it, so, like the old route, it is
-    where the lead autopilot wakes up after a deploy."""
+def api_bell(request: Request, view: str = "mine") -> Dict[str, Any]:
+    """The signed-in person's cards and badge: Mine (their own, the default) or All team (`view=team`:
+    the newest news on every page they may open, which never changes their badge). Every page polls
+    it, so, like the old route, it is where the lead autopilot wakes up after a deploy."""
     leads_worker.ensure_started(create_estimate=_create_estimate_from_lead,
                                 prequalify=_prequalify_lead)
     person = _bell_person(request)
+    team = (view or "").strip().lower() == bell.TEAM
     try:
+        if team:
+            return bell.feed(person, view=bell.TEAM,
+                             denied_pages=_bell_denied_pages(request, person))
         return bell.feed(person)
     except Exception as exc:  # noqa: BLE001
         log.warning("bell feed failed: %s", type(exc).__name__)
         return {"ok": False, "error": "Couldn't load your notifications.", "cards": [], "badge": 0}
+
+
+class BellRoleIn(BaseModel):
+    role: str = ""
+    emails: Optional[List[str]] = None     # the whole list (replaces it)
+    add: List[str] = []                    # or one tab's change: people put on ...
+    remove: List[str] = []                 # ... and people taken off, applied to the list as stored
+
+
+@app.get("/api/bell/roles")
+def api_bell_roles(request: Request) -> Dict[str, Any]:
+    """The role lists (Billing, Company owner, Estimating head, BD, system alerts) for the
+    Notification Sending page. Anyone signed in may read them; changing one is admin-only."""
+    _bell_person(request)
+    try:
+        return {"ok": True, "set_up": True, **bell.role_lists()}
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell roles read failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't load the role lists."}
+
+
+@app.put("/api/bell/roles")
+def api_bell_role_set(body: BellRoleIn, request: Request) -> Dict[str, Any]:
+    """Change one role list: `add` / `remove` (what the page sends, so two tabs never drop each
+    other's change), or `emails` to replace it. Admin, or a member given Notification Sending on
+    Special permissions."""
+    _require_grant(request, special_permissions.NOTIFICATIONS)
+
+    def clean(values: Optional[List[str]]) -> List[str]:
+        out = [str(e or "").strip().lower() for e in (values or [])]
+        if len(out) > 50:
+            raise HTTPException(400, "A role list holds at most 50 people.")
+        for e in out:
+            if len(e) > 254 or not _PORTAL_EMAIL_RE.match(e):
+                raise HTTPException(400, "Enter a valid email address.")
+        return out
+
+    emails, add, remove = clean(body.emails), clean(body.add), clean(body.remove)
+    role = (body.role or "").strip().lower()
+    try:
+        if body.emails is not None:
+            saved = bell.set_role_list(role, emails)
+        else:
+            saved = bell.change_role_list(role, add=add, remove=remove)
+    except bell.RoleListFull as exc:
+        raise HTTPException(400, "A role list holds at most 50 people.") from exc
+    except ValueError as exc:
+        raise HTTPException(400, "Unknown role list.") from exc
+    except notification_store.NotSetUp:
+        return bell.not_set_up()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("bell role save failed: %s", type(exc).__name__)
+        return {"ok": False, "error": "Couldn't save the role list. Try again."}
+    drafts.log_event(None, _user_email(request), "bell_role_changed",
+                     {"role": body.role, "count": len(saved)})
+    return {"ok": True, "role": body.role, "emails": saved}
 
 
 @app.post("/api/bell/seen")

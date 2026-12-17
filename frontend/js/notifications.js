@@ -239,7 +239,105 @@
     MY_EMAIL = (me.email || "").toLowerCase();
     render();
     await load();          // global roster (also fills ROSTER)
+    await loadBellRoles(); // the bell's role lists (#970)
     await loadProjects();  // per-project card
+  }
+
+  // ── The bell's role lists (#970) ──────────────────────────────────────────────
+  // Who each role is, for the BELL: Billing, Company owner, Estimating head, BD and system alerts.
+  // An approval goes to the Project's estimator, Billing and the Company owner; a Basisboard move
+  // to the Estimating head; and so on (the routing tables of #967). The lists come from the server
+  // with their labels, so this page keeps no copy of them. Admins (or a member given this tab)
+  // change them; everybody else sees who is on each.
+  let BELL_ROLES = [];              // [{role, label, emails}]
+
+  /** The card's rows: each role's label, its people, and (for an editor) an Add field. Every
+   *  value goes in through esc(). */
+  function bellRolesHtml(list, canEdit) {
+    return (list || []).map((r) => {
+      const label = esc(r.label || r.role);
+      // A LIST of people, like the roster chips, so it keeps the shared coloured avatar.
+      const people = (r.emails || []).map((email) => ({ email: email })).map((x) =>
+        '<span class="chip on" data-email="' + esc(x.email) + '">' + avatar(x.email) +
+        esc(nameOf(x.email)) + ' <span class="em">' + esc(x.email) + '</span>' +
+        (canEdit ? ' <button class="x br-x" type="button" title="Remove" aria-label="Remove ' +
+                   esc(x.email) + ' from ' + label + '">&times;</button>' : "") +
+        '</span>').join("") || '<span class="note">Nobody yet.</span>';
+      return '<div class="br-row" data-role="' + esc(r.role) + '">' +
+        '<div class="br-name">' + label + '</div>' +
+        '<div class="chips">' + people + '</div>' +
+        (canEdit ? '<div class="addrow br-addrow"><input type="email" class="br-input"' +
+                   ' placeholder="name@wetreadwell.com" autocomplete="off" aria-label="Add to ' +
+                   label + '" /><button class="btn btn-p br-add" type="button" aria-label="Add to ' +
+                   label + '">Add</button></div>' : "") +
+        '</div>';
+    }).join("");
+  }
+
+  function brAlert(kind, msg) { const a = $("br-alert"); if (a) { a.className = "alert " + kind; a.textContent = msg || ""; } }
+
+  function paintBellRoles() {
+    const wrap = $("br-list");
+    if (!wrap) return;
+    wrap.innerHTML = bellRolesHtml(BELL_ROLES, ROSTER_EDIT);
+    if (!ROSTER_EDIT) return;
+    wrap.querySelectorAll(".br-row").forEach((row) => {
+      const role = row.dataset.role;
+      row.querySelectorAll(".br-x").forEach((x) => x.addEventListener("click", () => {
+        const gone = x.closest(".chip").dataset.email;
+        saveBellRole(role, { remove: [gone] });
+      }));
+      const input = row.querySelector(".br-input");
+      const add = () => {
+        const e = (input.value || "").trim().toLowerCase();
+        if (!e) return;
+        saveBellRole(role, { add: [e] });
+      };
+      row.querySelector(".br-add").addEventListener("click", add);
+      input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); add(); } });
+    });
+  }
+
+  async function loadBellRoles() {
+    try {
+      const r = await api("/api/bell/roles");
+      const j = await r.json();
+      if (j && j.ok && j.set_up === false) { BELL_ROLES = []; brAlert("", j.note || ""); }
+      else if (j && j.ok) { BELL_ROLES = j.roles || []; brAlert("", ""); }
+      else brAlert("err", (j && j.error) || "Couldn't load the role lists.");
+    } catch (e) {
+      brAlert("err", "Couldn't load the role lists.");
+    }
+    paintBellRoles();
+  }
+
+  // `change` is { add: [email] } or { remove: [email] }: only this tab's change is sent, never its
+  // copy of the whole list, so two people saving at once keep both changes.
+  async function saveBellRole(role, change) {
+    try {
+      const r = await api("/api/bell/roles", { method: "PUT",
+        headers: Object.assign({ "Content-Type": "application/json" }, TW.authHeaders()),
+        body: JSON.stringify(Object.assign({ role: role }, change)) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) { brAlert("err", (j && (j.error || j.detail)) || "Couldn't save the role list."); return; }
+      BELL_ROLES = BELL_ROLES.map((x) => x.role === role ? Object.assign({}, x, { emails: j.emails || [] }) : x);
+      brAlert("ok", "Saved.");
+      paintBellRoles();
+    } catch (e) {
+      brAlert("err", "Couldn't save the role list.");
+    }
+  }
+
+  function bellRolesCardHtml() {
+    return '<div class="card">' +
+      '<div class="lbl">The bell: who each role is</div>' +
+      '<p class="note br-intro">These lists decide who gets the bell\u2019s notifications for a role. ' +
+      'An approval goes to the Project\u2019s estimator, Billing and the Company owner; a Basisboard ' +
+      'move goes to the Estimating head; system alerts go to the system alerts list. They never ' +
+      'send an email. ' + (ROSTER_EDIT ? "" : "Only admins can change them.") + '</p>' +
+      '<div id="br-alert" class="alert"></div>' +
+      '<div id="br-list"><span class="note">Loading…</span></div>' +
+    '</div>';
   }
 
   /** One roster card. Both groups render through here rather than through two blocks of
@@ -297,7 +395,10 @@
           '<span class="pp-pgn" id="pp-pgn" aria-live="polite"></span>' +
           '<button type="button" class="pp-pg" id="pp-next">Next ' + icon("chev-right", 13) + '</button>' +
         '</nav>' +
-      '</div>';
+      '</div>' +
+      // The bell's role lists come last: everything above is who the portal EMAILS, and these
+      // lists never send an email.
+      bellRolesCardHtml();
     if (ROSTER_EDIT) {
       GROUPS.forEach((g) => {
         $(g.btn).addEventListener("click", () => addEmail(g));
