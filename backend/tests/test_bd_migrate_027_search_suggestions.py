@@ -91,6 +91,19 @@ def test_a_found_detail_may_be_filled_by_search_and_nothing_else_new(fresh_db):
             conn.execute("update bd.found_details set status = 'confirmed'")
 
 
+def test_only_an_email_or_a_phone_may_be_filled_never_a_profile_link(fresh_db):
+    """The Nightly search fills a field; a profile page is never put into one."""
+    _bd_db.migrate(fresh_db)
+    with _bd_db.connect(fresh_db) as conn:
+        _uid, cid = _contact(conn)
+        rid = _run(conn, cid)
+        conn.execute("insert into bd.found_details (contact_id, run_id, kind, value, found, status)"
+                     " values (%s, %s, 'profile', 'https://example.com/in/rory', false, 'shown')", (cid, rid))
+    with _bd_db.connect(fresh_db) as conn:
+        with pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("update bd.found_details set status = 'filled'")
+
+
 def test_an_automatic_run_has_no_starter(fresh_db):
     _bd_db.migrate(fresh_db)
     with _bd_db.connect(fresh_db) as conn:

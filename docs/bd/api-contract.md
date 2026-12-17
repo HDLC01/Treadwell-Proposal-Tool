@@ -2637,8 +2637,10 @@ holds another value (someone typed one into Details meanwhile), it is 409 `"This
 contact already has an email."` / `"This contact already has a phone."` with `{"replace": "Details already
 has marisa@typed.example.com."}` in `fields`, and nothing changes; the page asks, and sends `"replace":
 true` on yes. 409 `"Only a found email or phone can be used."` (a profile link); 409 `"That found detail was
-already used."`; 409 `"That found detail was marked Not them."`; 409 `"This contact is archived. Restore
-them first."`; 400 `{"replace": "Use true or false."}`; 404 `"That found detail does not exist."` (also one
+already used."`; 409 `"That found detail was marked Not them."`; 409 `"That email is in Details and not
+confirmed yet. Press Confirmed or Wrong, remove."` / `"That phone is ..."` (the `filled` detail an Unconfirmed
+email or phone still holds, #1066: Confirmed settles it, so the history reads right); 409 `"This contact is
+archived. Restore them first."`; 400 `{"replace": "Use true or false."}`; 404 `"That found detail does not exist."` (also one
 of another contact's); 404 `"That contact does not exist."`.
 
 ```json
@@ -2651,8 +2653,10 @@ of another contact's); 404 `"That contact does not exist."`.
 
 Not them: marks that one found detail `not_them`, so it is no longer listed and never offered again on this
 contact. It never marks the contact "Not the right person" and changes nothing on the contact. No body is
-read. Twice changes nothing. 409 `"That found detail was already used."`; 409 `"This contact is archived.
-Restore them first."`; 404 `"That found detail does not exist."`; 404 `"That contact does not exist."`.
+read. Twice changes nothing. 409 `"That found detail was already used."`; 409 `"That email is in Details and
+not confirmed yet. Press Confirmed or Wrong, remove."` / `"That phone is ..."` (the `filled` detail an
+Unconfirmed email or phone still holds, #1066: hiding it would leave the wrong value reading normal; Wrong,
+remove empties the field); 409 `"This contact is archived. Restore them first."`; 404 `"That found detail does not exist."`; 404 `"That contact does not exist."`.
 Answers `{ "ok": true, "find_email": FindEmail }`.
 
 #### `POST /api/bd/contacts/{id}/found-details/{detail_id}/confirm-value` (salesperson, assistant)
@@ -2665,7 +2669,8 @@ never sets or clears the contact's `confirmed` ("still the right person?") and l
 Works with Find email's switch off too. No body is read. Answers `{ "ok": true, "contact": Contact,
 "find_email": FindEmail | null }` (`null` with the switch off).
 
-409 `"That value was not filled in by the nightly search."` (a found detail not `filled`); 409 `"Details no
+409 `"Somebody already settled that value."` (pressed Confirmed or Wrong, remove meanwhile, another tab
+included); 409 `"That value was not filled in by the nightly search."` (a found detail still `shown`); 409 `"Details no
 longer holds that email."` / `"Details no longer holds that phone."` (someone wrote another value meanwhile:
 the field is normal already); 409 `"This contact is archived. Restore them first."`; 404 `"That found detail
 does not exist."` (also one of another contact's); 404 `"That contact does not exist."`.

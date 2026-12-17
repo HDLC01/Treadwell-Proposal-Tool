@@ -171,6 +171,49 @@ def test_the_box_repeats_the_words_links_the_page_in_a_new_tab_and_escape_return
     expect(s).to_have_attribute("aria-expanded", "false")
 
 
+def test_the_words_stay_hidden_while_the_box_is_open(page_as, expect):
+    """The box already says them: pointing at the sign again, or focusing it by keyboard, adds no words over it."""
+    open_, _url = page_as
+    pg = open_(LENA, AVERY)
+    s = sign(pg, "Phone")
+    s.click()
+    expect(box(pg)).to_be_visible()
+    pg.mouse.move(0, 0)
+    s.hover()
+    pg.wait_for_timeout(600)
+    expect(tip(pg)).to_be_hidden()
+    pg.keyboard.press("Shift")
+    s.focus()
+    pg.wait_for_timeout(600)
+    expect(tip(pg)).to_be_hidden()
+    expect(box(pg)).to_be_visible()
+
+
+def test_tabbing_out_of_the_box_closes_it_and_returns_to_the_sign(page_as, expect):
+    """The box sits at the end of the page: Tab past its last control, or Shift+Tab before its first, closes it
+    and puts the focus back on the sign, never in the browser bar or at the far end of the page."""
+    open_, _url = page_as
+    pg = open_(MARISA, AVERY)
+    s = sign(pg, "Email")
+    s.click()
+    dlg = box(pg)
+    expect(dlg.get_by_role("button", name="Confirmed")).to_be_focused()
+    pg.keyboard.press("Tab")
+    expect(dlg.get_by_role("button", name="Wrong, remove")).to_be_focused()
+    pg.keyboard.press("Tab")
+    expect(dlg).to_have_count(0)
+    expect(s).to_be_focused()
+    expect(s).to_have_attribute("aria-expanded", "false")
+
+    s.press("Enter")
+    expect(dlg.get_by_role("button", name="Confirmed")).to_be_focused()
+    pg.keyboard.press("Shift+Tab")
+    expect(dlg.get_by_role("button", name="Close")).to_be_focused()
+    pg.keyboard.press("Shift+Tab")
+    expect(dlg).to_have_count(0)
+    expect(s).to_be_focused()
+
+
 def test_the_box_on_a_phone_is_a_sheet_at_the_bottom(page_as, expect):
     open_, _url = page_as
     pg = open_(MARISA, AVERY, PHONE_375)

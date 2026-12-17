@@ -294,8 +294,50 @@ def test_a_value_no_longer_in_details_is_refused(seeded, bd_as_user, bd_db, act)
 @pytest.mark.parametrize("act", [confirm_url, remove_url], ids=["confirm", "remove"])
 def test_a_detail_the_nightly_search_did_not_fill_is_refused(seeded, bd_as_user, bd_db, act):
     did = filled(bd_db, DANA, "email", GUESS_EMAIL)
-    bd_db.execute("update bd.found_details set status = 'used' where id = %s", (did,))
+    bd_db.execute("update bd.found_details set status = 'shown' where id = %s", (did,))
     refused(bd_as_user(AVERY).post(act(DANA, did)), 409, "That value was not filled in by the nightly search.")
+
+
+@pytest.mark.parametrize("first,second", [(confirm_url, remove_url), (remove_url, confirm_url),
+                                          (confirm_url, confirm_url)], ids=["confirm-then-remove",
+                                                                            "remove-then-confirm", "twice"])
+def test_a_value_somebody_already_settled_says_so(seeded, bd_as_user, bd_db, first, second):
+    """Two tabs: one presses Confirmed, the other Wrong, remove. The second hears it was settled, not that the
+    search never filled it."""
+    did = filled(bd_db, DANA, "email", GUESS_EMAIL)
+    ok(bd_as_user(AVERY).post(first(DANA, did)))
+    refused(bd_as_user(BLAIR).post(second(DANA, did)), 409, "Somebody already settled that value.")
+
+
+@pytest.mark.parametrize("kind,value", [("email", GUESS_EMAIL), ("phone", FOUND_PHONE)])
+def test_not_them_on_a_value_still_unconfirmed_is_refused_and_nothing_changes(seeded, find_on, bd_as_user, bd_db,
+                                                                              kind, value):
+    """A stale page or a direct call: Not them would hide the detail and leave the wrong value in the field,
+    reading normal. Only Wrong, remove may settle it."""
+    did = filled(bd_db, DANA, kind, value)
+    r = bd_as_user(AVERY).post("/api/bd/contacts/%d/found-details/%d/not-them" % (DANA, did))
+    refused(r, 409, find_email.STILL_UNCONFIRMED[kind])
+    assert tuple(detail_row(bd_db, did).values()) == ("filled", None)
+    assert marks(contact(bd_as_user(AVERY), DANA))[0 if kind == "email" else 1]["found_detail_id"] == did
+
+
+@pytest.mark.parametrize("kind,value", [("email", GUESS_EMAIL), ("phone", FOUND_PHONE)])
+def test_use_on_a_value_still_unconfirmed_is_refused_and_nothing_changes(seeded, find_on, bd_as_user, bd_db,
+                                                                         kind, value):
+    """Use on the very detail in the field would read as "used by" with no Confirmed line: Confirmed does that."""
+    did = filled(bd_db, DANA, kind, value)
+    r = bd_as_user(AVERY).post("/api/bd/contacts/%d/found-details/%d/use" % (DANA, did), json={})
+    refused(r, 409, find_email.STILL_UNCONFIRMED[kind])
+    assert tuple(detail_row(bd_db, did).values()) == ("filled", None)
+    assert events(bd_as_user(AVERY), DANA, kind + "_found") == []
+
+
+def test_not_them_on_a_filled_detail_no_longer_in_the_field_still_works(seeded, find_on, bd_as_user, bd_db):
+    """Typed over: the detail is just an old suggestion now, and Not them hides it as before."""
+    did = filled(bd_db, DANA, "email", GUESS_EMAIL)
+    bd_db.execute("update bd.contacts set email = 'dana@typed.example.com' where id = %s", (DANA,))
+    ok(bd_as_user(AVERY).post("/api/bd/contacts/%d/found-details/%d/not-them" % (DANA, did)))
+    assert detail_row(bd_db, did)["status"] == "not_them"
 
 
 @pytest.mark.parametrize("act", [confirm_url, remove_url], ids=["confirm", "remove"])

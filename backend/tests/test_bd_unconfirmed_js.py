@@ -63,3 +63,31 @@ def test_the_sign_is_a_button_carrying_its_words_escaped_and_no_inline_style_or_
                                              "canAct": False}, "913-555-0142"]))
     assert val.startswith('<span class="unc-val" data-unc-field="phone"><button') and val.endswith(
         '<span class="unc-text">913-555-0142</span></span>')
+
+
+@pytest.mark.parametrize("email,want", [
+    ("mcole@cottonwoodpaving.example.com", "mcole@<wbr>cottonwoodpaving<wbr>.example<wbr>.com"),
+    ('a"<b>@x.example', "a&quot;&lt;b&gt;@<wbr>x<wbr>.example"),
+    ("", ""), (None, ""),
+], ids=["email", "escaped", "empty", "none"])
+def test_a_long_email_breaks_after_the_at_sign_and_before_a_dot_never_mid_word(email, want):
+    """On a phone a long email wraps at its @ and dots, never "example.co / m" (screenshot 7, #1066 review)."""
+    assert one("unconfirmed.emailHTML", email) == want
+
+
+def _js_keys(src, name):
+    m = re.search(r"var " + name + r" = \{(.*?)\};", src, re.S)
+    assert m, name
+    return set(re.findall(r"(\w+):", m.group(1)))
+
+
+def test_the_contact_pages_event_lists_match_the_servers():
+    """bd-contact.js copies events.CARRIES_A_PAGE by hand: a kind added on the server alone would lose its page."""
+    from pathlib import Path
+
+    from bd import events
+    src = (Path(__file__).resolve().parents[2] / "frontend" / "bd" / "js" / "bd-contact.js").read_text(encoding="utf-8")
+    assert _js_keys(src, "PAGE_EVENT") == set(events.CARRIES_A_PAGE)
+    assert _js_keys(src, "FOUND_EVENT") == set(events.FOUND_ON_THE_WEB)
+    assert _js_keys(src, "SETTLED_EVENT") == set(events.CARRIES_A_PAGE) - set(events.FOUND_ON_THE_WEB)
+    assert set(events.CARRIES_A_PAGE) <= set(events.TIMELINE_KINDS)

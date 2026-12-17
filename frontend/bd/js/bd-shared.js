@@ -2104,6 +2104,12 @@
       esc(uncLabel(o.name, o.kind, o.canAct)) + '">' + icon("warning", 16) + "</button>";
   }
 
+  /** An email escaped, with a line break allowed after its @ and before each dot, so a long one wraps there on a
+   *  phone and never mid-word ("example.co / m"). */
+  function uncEmailHTML(v) {
+    return esc(v == null ? "" : String(v)).replace(/@/g, "@<wbr>").replace(/\./g, "<wbr>.");
+  }
+
   /** The value in the caution style, the sign in front. `inner` is markup already escaped (the value, or
    *  a tel: link around it: an unconfirmed phone still calls). */
   function uncValueHTML(o, inner) {
@@ -2141,11 +2147,31 @@
     }
   }
 
+  /** The box sits at the end of the page, so Tab past its last control (or Shift+Tab before its first)
+   *  closes it and puts the focus back on its sign, never in the browser bar or at the page's far end. */
+  function uncTab(e) {
+    var all = Array.prototype.filter.call(UNC.box.querySelectorAll("a[href], button:not([disabled])"),
+      function (el) { return el.getClientRects().length > 0; });
+    if (!all.length || document.activeElement !== (e.shiftKey ? all[0] : all[all.length - 1])) return;
+    e.preventDefault();
+    uncClose(true);
+  }
+
   function uncKey(e) {
-    if (e.key !== "Escape" || !UNC.box) return;
+    if (!UNC.box) return;
+    if (e.key === "Tab" && UNC.box.contains(document.activeElement)) { uncTab(e); return; }
+    if (e.key !== "Escape") return;
     // The words over the page close first (BD.tips' own Escape runs before this, in the capture phase).
     e.preventDefault();
     uncClose(true);
+  }
+
+  /** Focus moved off the box some other way (a shortcut, a script): the box closes and leaves it there. */
+  function uncFocus(e) {
+    if (!UNC.box) return;
+    var t = e.target;
+    if (UNC.box.contains(t) || (UNC.sign && UNC.sign.contains(t))) return;
+    uncClose(false);
   }
 
   function uncOutside(e) {
@@ -2163,9 +2189,10 @@
     var err = UNC.box.querySelector(".unc-pop-err");
     Array.prototype.forEach.call(UNC.box.querySelectorAll("[data-unc-act]"), function (b) { setBusy(b, true); });
     err.hidden = true;
-    var route = act === "confirm" ? "confirm-value" : "remove-value";
     var box = UNC.box;
-    Api.post(Api.path("contacts", o.contactId, "found-details", o.mark.found_detail_id, route), {}).then(function (r) {
+    var did = o.mark.found_detail_id;
+    Api.post(act === "confirm" ? Api.path("contacts", o.contactId, "found-details", did, "confirm-value")
+      : Api.path("contacts", o.contactId, "found-details", did, "remove-value"), {}).then(function (r) {
       if (UNC.box === box) uncClose(false);
       if (typeof o.done === "function") o.done(r, act);
     }, function (e) {
@@ -2195,7 +2222,7 @@
     var title = (o.kind === "email" ? "Email" : "Phone") + " not confirmed";
     box.innerHTML = '<div class="unc-pop-head">' + icon("warning", 18) + '<h2 class="unc-pop-h" id="unc-pop-h">' + esc(title) + "</h2>" +
       '<button type="button" class="btn btn-icon unc-pop-x" data-unc-close aria-label="Close">' + icon("x", 20) + "</button></div>" +
-      '<p class="unc-pop-val">' + esc(o.value || "") + "</p>" +
+      '<p class="unc-pop-val">' + (o.kind === "email" ? uncEmailHTML(o.value) : esc(o.value || "")) + "</p>" +
       '<p class="unc-pop-words" id="unc-pop-words">' + esc(words) + "</p>" +
       (src ? '<a class="unc-pop-src" href="' + esc(src) + '" target="_blank" rel="noopener noreferrer">Open the page: ' + esc(hostOf(src)) + "</a>" : "") +
       (o.canAct ? '<div class="unc-pop-acts"><button type="button" class="btn btn-primary" data-unc-act="confirm">Confirmed</button>' +
@@ -2216,6 +2243,7 @@
       UNC.placing = true;
       document.addEventListener("keydown", uncKey);
       document.addEventListener("pointerdown", uncOutside, true);
+      document.addEventListener("focusin", uncFocus);
       window.addEventListener("scroll", uncPlace, true);
       window.addEventListener("resize", uncPlace);
     }
@@ -2303,7 +2331,7 @@
     menu: menu,
     safeHref: safeHref, gmailComposeHref: gmailComposeHref,
     webHref: webHref, hostOf: hostOf,
-    unconfirmed: { words: uncWords, label: uncLabel, signHTML: uncSignHTML, valueHTML: uncValueHTML,
+    unconfirmed: { words: uncWords, label: uncLabel, signHTML: uncSignHTML, valueHTML: uncValueHTML, emailHTML: uncEmailHTML,
                    open: uncOpen, close: uncClose },
     pageHref: pageHref,
     setting: setting,

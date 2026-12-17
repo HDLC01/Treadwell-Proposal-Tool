@@ -121,6 +121,12 @@ USED_UP_TODAY = "You've used today's searches. Try again tomorrow."
 USED_EVENT = {"email": "email_found", "phone": "phone_found"}
 # Unconfirmed values (#1066): Confirmed and Wrong, remove. Never "confirmed" / "unconfirmed" (the contact's).
 NOT_FILLED = "That value was not filled in by the nightly search."
+SETTLED_ALREADY = "Somebody already settled that value."
+# Use / Not them on the very Found detail an unconfirmed field holds: only Confirmed or Wrong, remove settle it.
+STILL_UNCONFIRMED = {
+    "email": "That email is in Details and not confirmed yet. Press Confirmed or Wrong, remove.",
+    "phone": "That phone is in Details and not confirmed yet. Press Confirmed or Wrong, remove.",
+}
 NOT_IN_FIELD = {"email": "Details no longer holds that email.", "phone": "Details no longer holds that phone."}
 CHECKED_EVENT = {"email": "email_checked", "phone": "phone_checked"}       # "<name> confirmed the email"
 WRONG_EVENT = {"email": "email_wrong", "phone": "phone_wrong"}             # "<name> removed the email: wrong"
@@ -635,6 +641,7 @@ def use(conn, user: dict, contact_id: int, detail_id: int, replace: bool = False
         raise errors.conflict(ALREADY_USED)
     if detail["status"] == "not_them":
         raise errors.conflict(MARKED_NOT_THEM)
+    _refuse_if_unconfirmed(contact, detail)
     current = str(contact[kind] or "").strip()
     if kind == "email":
         new, same = detail["value"], current.lower() == detail["value"]
@@ -668,9 +675,10 @@ def use(conn, user: dict, contact_id: int, detail_id: int, replace: bool = False
 def not_them(conn, user: dict, contact_id: int, detail_id: int) -> None:
     """Mark one found detail Not them: hidden, and never offered again on this contact. The contact
     itself is not touched (never "Not the right person"). Twice changes nothing; a used one is 409."""
-    _contact, detail = _takeable(conn, contact_id, detail_id)
+    contact, detail = _takeable(conn, contact_id, detail_id)
     if detail["status"] == "used":
         raise errors.conflict(ALREADY_USED)
+    _refuse_if_unconfirmed(contact, detail)
     if detail["status"] != "not_them":
         _mark(conn, user, detail_id, "not_them")
 
@@ -682,6 +690,15 @@ def _field_key(kind: str, value: Any) -> str | None:
     if not text:
         return None
     return text.lower() if kind == "email" else to_e164(text)
+
+
+def _refuse_if_unconfirmed(contact: Any, detail: Any) -> None:
+    """409 when `detail` is the 'filled' one the contact's field still holds. Not them there would hide it and
+    leave the wrong value reading normal; Use would log "used by" with no Confirmed line (#1066)."""
+    kind = detail["kind"]
+    if detail["status"] == "filled" and kind in STILL_UNCONFIRMED \
+            and _field_key(kind, contact[kind]) == detail["value"]:
+        raise errors.conflict(STILL_UNCONFIRMED[kind])
 
 
 def _filled_in_field(conn, contact_id: int, kind: str, current: Any) -> Any:
@@ -697,6 +714,8 @@ def _unconfirmed_detail(conn, contact_id: int, detail_id: int) -> tuple:
     """The contact and the filled detail its field still holds, both locked; 409 when it is not one."""
     contact, detail = _takeable(conn, contact_id, detail_id)
     kind = detail["kind"]
+    if kind in CHECKED_EVENT and detail["status"] in ("used", "not_them"):
+        raise errors.conflict(SETTLED_ALREADY)      # pressed in another tab meanwhile
     if detail["status"] != "filled" or kind not in CHECKED_EVENT:
         raise errors.conflict(NOT_FILLED)
     if _field_key(kind, contact[kind]) != detail["value"]:

@@ -1625,7 +1625,7 @@
     // An Unconfirmed phone (#1066) still calls: its link sits in the caution style, the warning sign in front.
     if (phone && c.unconfirmed_phone) phoneVal = BD.unconfirmed.valueHTML(uncOpts("phone"), phone && href ? phoneVal : esc(num || phone));
     // An Unconfirmed email is text, never a Gmail link, until somebody confirms it (#1064 settled question 8).
-    var emailVal = c.email && c.unconfirmed_email ? BD.unconfirmed.valueHTML(uncOpts("email"), esc(c.email))
+    var emailVal = c.email && c.unconfirmed_email ? BD.unconfirmed.valueHTML(uncOpts("email"), BD.unconfirmed.emailHTML(c.email))
       : c.email && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || "");
     var imp = IMPORTANCE.filter(function (x) { return x[0] === Number(c.importance); })[0];
     var sw = S.canEdit
@@ -2109,7 +2109,8 @@
     if (!d) return;
     setBusy(btn, true);
     S.findPress++;
-    Api.post(Api.path("contacts", S.id, "found-details", d.id, act === "confirm" ? "confirm-value" : "remove-value"), {}).then(function () {
+    Api.post(act === "confirm" ? Api.path("contacts", S.id, "found-details", d.id, "confirm-value")
+      : Api.path("contacts", S.id, "found-details", d.id, "remove-value"), {}).then(function () {
       S.findPress++;
       return settledValue(d.kind, act);
     }, function (e) {
