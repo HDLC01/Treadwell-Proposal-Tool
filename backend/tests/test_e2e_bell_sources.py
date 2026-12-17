@@ -29,7 +29,8 @@ def test_the_down_line_shows_above_the_cards(tabs):
     first = pg.locator("#tw-notif-list > *").first
     assert "tw-notif-source" in (first.get_attribute("class") or "")
     assert pg.locator(".tw-notif-source").inner_text().strip() == DOWN
-    assert pg.locator(".tw-notif-source").get_attribute("role") == "status"
+    # Not a live region: the list is redrawn on every check, and the line would be read again.
+    assert pg.locator(".tw-notif-source").get_attribute("role") is None
     assert pg.locator(".tw-notif-card").count() == 3, "the cards are still there"
 
 

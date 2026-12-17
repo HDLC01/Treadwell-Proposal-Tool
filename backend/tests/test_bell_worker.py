@@ -95,7 +95,8 @@ def test_with_the_switch_off_the_bell_says_so(world, monkeypatch):
 
     lines = [s["line"] for s in world.bell("kyle")["sources"]]
 
-    assert lines == ["The bell is switched off on this server, so nothing new comes in."]
+    assert lines == ["News from the portal and BasisBoard is switched off on this server; "
+                     "items may be missing."]
 
 
 def test_limited_to_fixture_users_only_they_get_rows(world, monkeypatch):
@@ -294,6 +295,7 @@ def test_a_sent_proposal_gets_no_bid_date_card(world):
     {"closed_lost": {"reason": "price", "note": "We were high"}},
     {"archived": True},
     {"is_test": True},
+    {"handed_off": {"at": "2026-12-10T15:00:00+00:00"}},
 ])
 def test_won_lost_archived_and_test_projects_get_no_bid_date_card(world, mark):
     world.project("p0", "Control", deadline="2026-12-15")
@@ -394,6 +396,8 @@ def test_every_project_is_read_a_page_at_a_time_past_the_databases_cap(monkeypat
             return t
     rows = [{"id": "d%04d" % i, "owner_email": KYLE, "created_at": "2026-01-01",
              "updated_at": "2026-01-01", "deleted_at": None} for i in range(2345)]
+    # As PostgREST answers the select's `notify_picks:data->notify_picks` (a Project's own mutes).
+    rows[7]["notify_picks"] = {"add": [], "mute": [KYLE]}
     rows += [{"id": "gone", "owner_email": KYLE, "created_at": "2026-01-01",
               "updated_at": "2026-01-01", "deleted_at": "2026-02-01"}]
     monkeypatch.setattr(drafts, "get_client", lambda: Capped({"drafts": rows}))
@@ -402,6 +406,8 @@ def test_every_project_is_read_a_page_at_a_time_past_the_databases_cap(monkeypat
 
     assert len(found) == 2345 and "gone" not in {d["id"] for d in found}
     assert Capped.pages == 3
+    assert found[7]["notify_picks"] == {"add": [], "mute": [KYLE]}
+    assert found[8]["notify_picks"] is None
 
 
 def test_a_project_list_that_cannot_be_read_raises_rather_than_reads_as_none(monkeypatch):
@@ -485,6 +491,21 @@ def test_the_first_scan_records_existing_bid_dates_as_seen(world):
 
     assert {c["title"] for c in feed["cards"]} == {"Jayhawk", "Sysco"}
     assert feed["badge"] == 0 and feed["popups"] == []
+    # Seen is not enough: an Urgent row left unread pins its card. A bid forgotten months ago must
+    # not sit at the top of the bell, red, from the first minute after the deploy (story 86).
+    assert feed["urgent"] == 0
+    assert [c["title"] for c in feed["cards"] if c["pinned"]] == []
+
+
+def test_after_the_launch_a_later_step_still_comes_in(world):
+    world.project("p2", "Sysco", deadline="2026-12-18")
+    launch(world)                                          # "soon", recorded as already read
+
+    world.now = central(world, 7, days=3)                  # Dec 18: the bid day
+    card = world.card("kyle", "Sysco")
+
+    assert card["body"] == "Bid date today: Dec 18"
+    assert card["pinned"] is True and card["unread"] is True
 
 
 def test_the_project_scan_runs_every_few_minutes_not_every_tick(world):
@@ -628,3 +649,284 @@ def test_a_missing_table_leaves_the_worker_idle_not_crashed(world, monkeypatch):
     out = world.tick()
 
     assert out["set_up"] is False
+
+
+# ── review fixes (#972) ──────────────────────────────────────────────────────
+def _cap_every_answer_at_1000(monkeypatch):
+    """The database answers at most 1,000 rows to one request, whatever limit was asked for."""
+    from conftest import FakeTable
+    real = FakeTable.execute
+
+    def capped(self):
+        res = real(self)
+        if self._op == "select" and isinstance(res.data, list):
+            res.data = res.data[:1000]
+        return res
+    monkeypatch.setattr(FakeTable, "execute", capped)
+
+
+def _filler(world, n, source, *, read, kind="portal_message"):
+    """`n` events of one source, each with one row for Will: the bell's history piling up."""
+    evs = world.store.setdefault("notification_events", [])
+    rows = world.store.setdefault("notifications", [])
+    eid = max([e["id"] for e in evs] + [0])
+    rid = max([r["id"] for r in rows] + [0])
+    for i in range(n):
+        eid, rid = eid + 1, rid + 1
+        key = "proposal:old%s%04d" % (source, i)
+        evs.append({"id": eid, "type": kind, "level": "normal", "subject_kind": "project",
+                    "subject_key": key, "project_key": key, "proposal_id": key[9:],
+                    "actor_kind": "system", "occurred_at": "2026-11-01T15:00:00+00:00",
+                    "detected_at": "2026-11-01T15:00:00+00:00", "source": source,
+                    "source_key": "old:%s:%d" % (source, i), "data": {"due": "2026-11-01"},
+                    "is_test": False})
+        rows.append({"id": rid, "event_id": eid, "person_email": WILL, "level": "normal",
+                     "subject_kind": "project", "subject_key": key,
+                     "read_at": "2026-11-02T15:00:00+00:00" if read else None,
+                     "read_by": "person" if read else None})
+
+
+def test_a_sent_bid_is_closed_however_many_unread_rows_the_bell_holds(world, monkeypatch):
+    """Seen is not read: Info items and the launch baseline stay unread for good, so unread rows
+    pass the database's 1,000 a request within days. The alert must still be found and closed."""
+    _cap_every_answer_at_1000(monkeypatch)
+    launch(world)
+    _filler(world, 1100, main.bell.SOURCE, read=False)                 # other sources, unread
+    _filler(world, 1100, main.bell.SCAN_SOURCE, read=True,             # the scan's own history
+            kind="bid_date_soon")
+    world.project("p1", "Jayhawk", deadline="2026-12-14")
+    world.now += timedelta(minutes=1)
+    assert world.card("kyle", "Jayhawk")["pinned"] is True
+
+    world.sent("p1", "Jayhawk")
+    world.now += timedelta(minutes=5)
+    card = world.card("kyle", "Jayhawk")
+
+    assert card["pinned"] is False and card["unread"] is False
+
+
+def test_open_events_answers_only_that_sources_unread_events_of_those_types(world):
+    launch(world)
+    _filler(world, 3, main.bell.SCAN_SOURCE, read=False, kind="bid_date_today")
+    _filler(world, 2, main.bell.SCAN_SOURCE, read=True, kind="bid_date_today")
+    _filler(world, 2, main.bell.SCAN_SOURCE, read=False, kind="hold_ended")
+    _filler(world, 4, main.bell.SOURCE, read=False, kind="bid_date_today")
+
+    found = notification_store.open_events(main.bell.SCAN_SOURCE, ["bid_date_today"])
+
+    assert len(found) == 3
+    assert {e["type"] for e in found} == {"bid_date_today"}
+    assert {e["source"] for e in found} == {main.bell.SCAN_SOURCE}
+    assert len(notification_store.open_events(main.bell.SCAN_SOURCE)) == 5
+
+
+@pytest.mark.parametrize("board_copy", [None, []])
+def test_a_pipeline_answer_without_its_rows_never_makes_sent_jobs_overdue(world, monkeypatch,
+                                                                          board_copy):
+    """The portal answers 200 but without its `proposals` list. The board reads that as an empty
+    board; the bell must not read it as "nothing is sent" and raise "Bid date overdue" on every
+    sent job, whether it asks itself or the board has just cached that empty answer."""
+    world.project("p1", "Jayhawk", deadline="2026-12-01")
+    world.sent("p1", "Jayhawk")
+    launch(world)
+    # Prod's read path: the app's own pipeline reader (main._bell_sent_rows), on a broken answer.
+    monkeypatch.setitem(main.bell._HOOKS, "pipeline", main._bell_sent_rows)
+    monkeypatch.setattr(main, "_portal", lambda path, method="GET", body=None: {"ok": False})
+    monkeypatch.setitem(main._PIPELINE_CACHE, "rows", board_copy)
+    monkeypatch.setitem(main._PIPELINE_CACHE, "fetched_at",
+                        None if board_copy is None else main.time.time())
+    monkeypatch.setattr(main.bell, "_TTL_S", 60)       # the board's copy is fresh enough to take
+    world.now += timedelta(minutes=5)
+
+    world.tick(scan=True)
+
+    assert bid_events(world, "p1") == []
+    assert world.bell("kyle", tick=False)["urgent"] == 0
+
+
+def test_a_portal_with_nothing_sent_is_believed(world, monkeypatch):
+    """A real answer with an empty list is a company with nothing sent: the scan runs on it."""
+    monkeypatch.setitem(main.bell._HOOKS, "pipeline", main._bell_sent_rows)
+    monkeypatch.setattr(main, "_portal",
+                        lambda path, method="GET", body=None: {"ok": True, "proposals": []})
+    monkeypatch.setitem(main._PIPELINE_CACHE, "rows", None)
+    monkeypatch.setitem(main._PIPELINE_CACHE, "fetched_at", None)
+    launch(world)
+    world.project("p1", "Jayhawk", deadline="2026-12-15")
+    world.now += timedelta(minutes=5)
+
+    world.tick(scan=True)
+
+    assert [e["type"] for e in bid_events(world, "p1")] == ["bid_date_today"]
+
+
+def test_the_boards_pipeline_read_still_shows_an_empty_board_for_a_rowless_answer(monkeypatch):
+    """`strict` is the bell's alone: the board's reading of the same answer is unchanged."""
+    monkeypatch.setattr(main, "_portal", lambda path, method="GET", body=None: {"ok": False})
+    monkeypatch.setitem(main._PIPELINE_CACHE, "rows", None)
+    monkeypatch.setitem(main._PIPELINE_CACHE, "fetched_at", None)
+
+    assert main._pipeline_read(quiet=True)[:2] == ([], "live")
+    assert main._pipeline_read(quiet=True, strict=True)[1] != "live"
+
+
+def test_a_server_with_no_portal_still_scans(world, monkeypatch):
+    """Local work: no portal at all is known to have nothing sent, not an odd answer."""
+    monkeypatch.setitem(main.bell._HOOKS, "portal_ready", lambda: False)
+    launch(world)
+    world.project("p1", "Jayhawk", deadline="2026-12-15")
+    world.now += timedelta(minutes=5)
+
+    world.tick(scan=True)
+
+    assert [e["type"] for e in bid_events(world, "p1")] == ["bid_date_today"]
+
+
+def test_a_project_that_gains_a_scope_is_not_told_its_bid_date_again(world):
+    """On the bid day Kyle splits Jayhawk into a second Scope. Its Project key changes
+    (proposal:p1 becomes group:g1): the alert he has is still the alert, and no second
+    "Bid date today" pops up."""
+    launch(world)
+    world.project("p1", "Jayhawk", deadline="2026-12-15")
+    world.now += timedelta(minutes=1)
+    world.tick(scan=True)
+    assert [e["type"] for e in bid_events(world)] == ["bid_date_today"]
+
+    world.set("p1", scope_group={"id": "g1", "label": "Floor A"})
+    world.now += timedelta(seconds=1)
+    world.project("p2", "Jayhawk", deadline="2026-12-15",
+                  scope_group={"id": "g1", "label": "Floor B"})
+    world.now += timedelta(minutes=5)
+    world.tick(scan=True)
+
+    assert [e["type"] for e in bid_events(world)] == ["bid_date_today"]
+    rows = [r for r in world.store["notifications"]
+            if r["event_id"] == bid_events(world)[0]["id"]]
+    assert rows and all(r.get("read_at") is None for r in rows), "the alert was closed as stale"
+
+
+def test_a_projects_bid_date_is_its_soonest_scopes(world):
+    launch(world)
+    world.project("s0", "Bluestem", deadline="2026-12-20",
+                  scope_group={"id": "g1", "label": "Floor A"})
+    world.now += timedelta(seconds=1)
+    world.project("s1", "Bluestem", deadline="2026-12-16",
+                  scope_group={"id": "g1", "label": "Floor B"})
+    world.now += timedelta(minutes=1)
+
+    assert world.card("kyle", "Bluestem")["body"] == "Bid date soon: Dec 16"
+
+
+def test_the_old_bells_deadline_items_are_closed_by_the_scan(world):
+    """#969 recorded the old builder's per-Proposal deadline items; they are open on staging and
+    prod. The scan's one card per Project replaces them, so the scan reads them by the system."""
+    launch(world)
+    world.project("p1", "Jayhawk", deadline="2027-03-01")
+    notification_store.record([{
+        "type": "deadline_overdue", "level": "urgent", "subject_kind": "project",
+        "subject_key": "proposal:p1", "project_key": "proposal:p1", "proposal_id": "p1",
+        "occurred_at": world.now.isoformat(), "source": main.bell.SOURCE,
+        "source_key": "dl:overdue:p1", "data": {"title": "Jayhawk", "body": "Overdue"},
+        "to": [(KYLE, "urgent")]}])
+    assert world.card("kyle", "Jayhawk", tick=False)["pinned"] is True
+
+    world.now += timedelta(minutes=5)
+    world.tick(scan=True)
+
+    row = next(r for r in world.store["notifications"] if r["person_email"] == KYLE)
+    assert row["read_by"] == "system"
+    assert world.card("kyle", "Jayhawk", tick=False)["pinned"] is False
+
+
+@pytest.mark.parametrize("status", ["closed_lost", "approved"])
+def test_a_closed_or_approved_proposals_pause_ending_is_not_news(world, status):
+    launch(world)
+    world.project("p1", "Jayhawk")
+    world.sent("p1", "Jayhawk", estimator_email=KYLE, proposal_status=status,
+               followup_state={"paused_until": "2026-12-15"})
+    world.now = central(world, 7, days=1)
+
+    world.tick(scan=True)
+
+    assert [e for e in world.store["notification_events"] if e["type"] == "hold_ended"] == []
+
+
+@pytest.mark.parametrize("mark", [{"is_test": True},
+                                  {"closed_lost": {"reason": "price", "note": "We were high"}}])
+def test_a_test_or_lost_projects_hold_ending_is_not_news(world, mark):
+    launch(world)
+    world.project("p1", "Jayhawk", **dict(_held("2026-12-15"), **mark))
+    world.now = central(world, 7, days=1)
+
+    world.tick(scan=True)
+
+    assert [e for e in world.store["notification_events"] if e["type"] == "hold_ended"] == []
+
+
+def test_three_scopes_paused_to_one_day_are_one_hold_ended_item(world):
+    launch(world)
+    for i, label in enumerate(("Floor A", "Floor B", "Floor C")):
+        world.project("s%d" % i, "Bluestem", scope_group={"id": "g1", "label": label},
+                      **_held("2026-12-15"))
+        world.now += timedelta(seconds=1)
+    world.now = central(world, 7, days=1)
+
+    world.tick(scan=True)
+
+    assert len([e for e in world.store["notification_events"] if e["type"] == "hold_ended"]) == 1
+
+
+@pytest.mark.parametrize("where", ["draft", "portal"])
+def test_a_per_project_mute_removes_the_scans_normal_items(world, where):
+    """Decision 7: a per-project mute removes that person's Normal and Info cards, never an Urgent
+    one. Kyle muted himself on Jayhawk: no "Bid date soon", but "Bid date today" still comes."""
+    launch(world)
+    if where == "draft":
+        world.project("p1", "Jayhawk", deadline="2026-12-18",
+                      notify_picks={"add": [], "mute": [KYLE]})
+    else:
+        world.project("p1", "Jayhawk", deadline="2026-12-18")
+        world.overrides.append({"proposal_id": "p1", "email": KYLE, "mode": "mute"})
+    world.now += timedelta(minutes=5)
+    world.tick(scan=True)
+
+    assert [e["type"] for e in bid_events(world)] == ["bid_date_soon"]
+    assert world.bell("kyle", tick=False)["cards"] == []
+
+    world.now = central(world, 7, days=3)
+    assert world.card("kyle", "Jayhawk")["body"] == "Bid date today: Dec 18"
+
+
+def test_a_roster_the_portal_will_not_give_counts_as_the_portal_down(world, monkeypatch):
+    world.project("p1", "Jayhawk")
+    launch(world)
+    real = main.bell._HOOKS["portal"]
+
+    def portal(path, method="GET", body=None):
+        if path == "/api/admin/notify-recipients":
+            raise RuntimeError("the portal is down")
+        return real(path, method, body)
+    monkeypatch.setitem(main.bell._HOOKS, "portal", portal)
+    world.now = central(world, 10)
+    world.tick()
+    world.now += timedelta(minutes=15)
+
+    assert [s["source"] for s in world.bell("kyle")["sources"]] == ["portal"]
+
+
+def test_a_portal_failure_inside_todays_builder_counts_as_the_portal_down(world, monkeypatch):
+    world.project("p1", "Jayhawk")
+    launch(world)
+    real = notifications.collect_items
+
+    def collect(*a, **k):
+        out = real(*a, **k)
+        if k.get("health") is not None:
+            k["health"]["portal"] = False         # its messages read failed
+        return out
+    monkeypatch.setattr(notifications, "collect_items", collect)
+    world.now = central(world, 10)
+    world.tick()
+    world.now += timedelta(minutes=15)
+
+    assert [s["source"] for s in world.bell("kyle")["sources"]] == ["portal"]

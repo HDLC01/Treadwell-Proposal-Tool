@@ -3290,16 +3290,21 @@ def list_all_drafts() -> List[Dict[str, Any]]:
     not only the board's 300 most recently updated: a bid nobody has touched for weeks is exactly
     the one going overdue. Read a page at a time, so the database's own cap on one answer is no cap
     here either. Not cached (the scan runs every few minutes) and without `sent_revision` (what is
-    sent comes from the portal). RAISES when the store cannot be read: a scan that got no list must
-    not read it as "no Projects" and close every bid date alert."""
+    sent comes from the portal). With each Project's own adds and mutes (`notify_picks`,
+    set_notify_picks), so the scan's items honour a mute (decision 7 on #967). RAISES when the
+    store cannot be read: a scan that got no list must not read it as "no Projects" and close every
+    bid date alert."""
     sb = get_client()
     out: List[Dict[str, Any]] = []
     start = 0
     while True:
-        res = (sb.table("drafts").select(_SUMMARY_COLS).is_("deleted_at", "null")
+        res = (sb.table("drafts").select(_SUMMARY_COLS + ",notify_picks:data->notify_picks")
+               .is_("deleted_at", "null")
                .order("created_at").order("id").range(start, start + _ALL_PAGE - 1).execute())
         rows = res.data or []
-        out.extend(dict(_projected_summary(r), project_name=r.get("project_name") or "(untitled)")
+        out.extend(dict(_projected_summary(r), project_name=r.get("project_name") or "(untitled)",
+                        notify_picks=r.get("notify_picks")
+                        if isinstance(r.get("notify_picks"), dict) else None)
                    for r in rows)
         if len(rows) < _ALL_PAGE:
             return out

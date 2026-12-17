@@ -96,6 +96,7 @@ class World:
                 "handed_off_at": (d.get("handed_off") or {}).get("at"),
                 "on_hold_reason": (d.get("on_hold") or {}).get("reason"),
                 "on_hold_until": (d.get("on_hold") or {}).get("until"),
+                "notify_picks": d.get("notify_picks"),
                 "updated_at": r.get("updated_at"), "created_at": r.get("created_at")})
         return out
 

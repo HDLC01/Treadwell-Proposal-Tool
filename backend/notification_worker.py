@@ -13,13 +13,16 @@ EVERY MINUTE, one tick:
   * keeps the portal's health: when it last answered, and since when it has not;
   * every 5 minutes, and at each Central day boundary, runs the Project scan (bell.scan_projects):
     bid dates, "No bid date set" and holds ending, over every Project. Only with the portal's
-    answer from that same tick: only the portal knows what is sent, so while it can't be reached
-    the scan waits (it never treats everything as unsent, which would raise "Overdue" on sent jobs).
+    answer from that same tick: only the portal knows what is sent, so while it can't be reached,
+    or answers without its rows, the scan waits (it never treats everything as unsent, which would
+    raise "Overdue" on sent jobs).
 
 THE FEED NEVER CALLS A SOURCE. It reads the store, plus the plain lines this module gives it
 (source_lines): "Can't reach the portal since 2:14 PM; items may be missing" once the portal has
 failed for 15 minutes (decision 10 on #967), "The bell stopped updating at 9:05 AM" when this thread
-has not ticked for 15 minutes, and "switched off" when the switch is off.
+has not ticked for 15 minutes, and "News from the portal and Basisboard is switched off" when the
+switch is off (the tool's own events, assign, trash, On hold, still record: those are not this
+thread's).
 
 BASISBOARD IS NEVER ASKED MORE OFTEN THAN BEFORE (basisboard-429-outage, basisboard-quota-is-self-
 inflicted). Before this, Basisboard and the Lead inbox were read by the bell's visible check itself,
@@ -71,7 +74,8 @@ DOWN_LINE_AFTER = timedelta(minutes=15)       # decision 10: the source-down lin
 STALLED_AFTER = timedelta(minutes=15)         # no tick for this long: the bell says it stopped
 PORTAL = "portal"                             # the portal, as a source in notification_sources
 
-OFF_LINE = "The bell is switched off on this server, so nothing new comes in."
+OFF_LINE = ("News from the portal and BasisBoard is switched off on this server; "
+            "items may be missing.")
 
 _LOCK = threading.Lock()
 _TICK_LOCK = threading.Lock()
@@ -234,9 +238,11 @@ def _tick(now: datetime, scan: Optional[bool]) -> Dict[str, Any]:
     if configured:
         note_health(PORTAL, rost_ok and rows_ok and health.get("portal") is not False, now)
     scanned = False
+    # rows_ok is a real answer with its rows in it: an answer without them is a failed read
+    # (bell._read_sent_rows, main._pipeline_read's `strict`), never "nothing is sent".
     if rows_ok and (scan is True or (scan is None and scan_due(now))):
         try:
-            new += bell.scan_projects(now, rows or {})
+            new += bell.scan_projects(now, rows or {}, rost)
             scanned = True
             with _LOCK:
                 _CLOCK.update(scan_at=now, scan_day=project_facts.biz_today(now))

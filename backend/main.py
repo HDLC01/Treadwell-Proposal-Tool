@@ -1871,7 +1871,8 @@ def _pipeline_snapshot() -> Tuple[List[Dict[str, Any]], str]:
     return rows, status
 
 
-def _pipeline_read(quiet: bool = False) -> Tuple[List[Dict[str, Any]], str, Optional[str]]:
+def _pipeline_read(quiet: bool = False,
+                   strict: bool = False) -> Tuple[List[Dict[str, Any]], str, Optional[str]]:
     """Fetch /api/admin/pipeline, falling back to the shared cache on failure.
 
     Shared by every reader of the pipeline — the Active Projects board, Follow-ups, and the
@@ -1892,9 +1893,16 @@ def _pipeline_read(quiet: bool = False) -> Tuple[List[Dict[str, Any]], str, Opti
     unconfigured, 502 unreachable), but a json decode on a half-written response or an httpx
     surprise must not blank a page either. The point is that NOTHING about the other
     service's health reaches the estimator as a broken page.
+
+    `strict` (the bell's read, #972): an answer without its `proposals` list is a failed read, not
+    "nothing is sent". The bell's Project scan reads every unsent Project with a past bid date as
+    overdue, so for it "no rows" read off a malformed answer would raise an Urgent alert on every
+    sent job. The board keeps its old reading (an empty board), unchanged.
     """
     try:
         data = _portal("/api/admin/pipeline", "GET") or {}
+        if strict and not isinstance(data.get("proposals"), list):
+            raise ValueError("the pipeline came back without its proposals")
         rows = data.get("proposals") or []
         _PIPELINE_CACHE["rows"] = rows
         _PIPELINE_CACHE["fetched_at"] = time.time()
@@ -10643,11 +10651,13 @@ def _bell_sent_rows() -> List[Dict[str, Any]]:
     """The bell's background read of the sent Proposals (bell._SENT_ROWS, once a minute at most).
     One pipeline read path for the whole app: the board's copy while it is under a minute old,
     otherwise _pipeline_read, which refreshes that copy for the board too. Raises when the portal
-    did not answer, so the bell keeps its last good answer rather than taking a stale one as new."""
+    did not answer, so the bell keeps its last good answer rather than taking a stale one as new.
+    An EMPTY board copy is not taken: the board reads an answer without its rows as empty, and the
+    bell must tell that from "nothing is sent" (_pipeline_read's `strict`), so it asks itself."""
     rows, at = _PIPELINE_CACHE.get("rows"), _PIPELINE_CACHE.get("fetched_at")
-    if rows is not None and at is not None and time.time() - at < bell._TTL_S:
+    if rows and at is not None and time.time() - at < bell._TTL_S:
         return rows
-    rows, status, error_type = _pipeline_read(quiet=True)
+    rows, status, error_type = _pipeline_read(quiet=True, strict=True)
     if status != "live":
         raise RuntimeError("the portal pipeline did not answer (%s)" % error_type)
     return rows

@@ -759,16 +759,20 @@ def _start_of(day: date) -> str:
 
 def bid_date_events(summaries: Iterable[Mapping[str, Any]], *,
                     rows: Mapping[str, Mapping[str, Any]], roles: Mapping[str, List[str]],
-                    staff: Iterable[str], now: datetime
+                    staff: Iterable[str], now: datetime,
+                    rost: Mapping[str, Any] = _EMPTY_ROSTER
                     ) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
-    """The bid date events for the step each Project is on now, and {Project key: its bid date}
-    for every Project on a step.
+    """The bid date events for the step each Project is on now, and {first Proposal's id: its
+    Project's bid date} for every Project on a step.
 
     Only an unsent Project (no portal row for any of its Proposals), never one Won, Handed off,
     closed Lost, archived or Test (decision Q10 on #967). One per Project: its Scopes and the
     proposals made from one estimate share the Project's card, and the Project's bid date is the
-    soonest one among them. Each step is keyed on the Project, the step and the date, so it is
-    raised once, dated from the Central moment it started, and a moved bid date is new news."""
+    soonest one among them. Each step is keyed on the Project's FIRST Proposal (_first), the step
+    and the date, so it is raised once, dated from the Central moment it started, and a moved bid
+    date is new news. Never on the Project key: that changes when a scope is added or trashed
+    (proposal:A becomes group:G), and the same step would be raised a second time. The card is
+    still the Project's. `rost` carries the portal's per-project mutes (decision 7)."""
     today = project_facts.biz_today(now)
     staff = list(staff)
     out: List[Dict[str, Any]] = []
@@ -785,10 +789,10 @@ def bid_date_events(summaries: Iterable[Mapping[str, Any]], *,
         due = dues[0]
         first = _first(members)
         pid = str(first["id"])
-        on_step[key] = due.isoformat()
+        on_step[pid] = due.isoformat()
         ev = _project_event(
-            pid, rule, first, key, roles=roles, rost=_EMPTY_ROSTER, rows=rows, staff=staff,
-            actor="", at=_start_of(started), source_key="bid_date:%s:%s:%s" % (rule, key, due),
+            pid, rule, first, key, roles=roles, rost=rost, rows=rows, staff=staff,
+            actor="", at=_start_of(started), source_key="bid_date:%s:%s:%s" % (rule, pid, due),
             body=_BID_WORDS[rule].format(day=_day_words(due)), link="/?d=%s&edit=1" % pid)
         ev["source"] = SCAN_SOURCE
         ev["data"]["due"] = due.isoformat()
@@ -798,16 +802,24 @@ def bid_date_events(summaries: Iterable[Mapping[str, Any]], *,
 
 def hold_end_events(summaries: Iterable[Mapping[str, Any]], *,
                     rows: Mapping[str, Mapping[str, Any]], roles: Mapping[str, List[str]],
-                    staff: Iterable[str], now: datetime) -> List[Dict[str, Any]]:
+                    staff: Iterable[str], now: datetime,
+                    rost: Mapping[str, Any] = _EMPTY_ROSTER) -> List[Dict[str, Any]]:
     """A Normal event for the Project's estimator when an On hold until-date has ended: an unsent
     Project's hold (its saved `on_hold.until`), or a sent Proposal's pause (the portal row's
     `followup_state.paused_until`). The until-date is the last day of the hold, as the board's
     "Paused to" chip reads it, so it has ended from the start of the next Central day. Once per
-    hold; one that ended more than HOLD_NEWS_DAYS ago is not news."""
+    hold, and once per Project: Scopes paused to the same day are one item, keyed on the
+    Project's first Proposal like the bid dates. One that ended more than HOLD_NEWS_DAYS ago is not
+    news, and a Test or closed-Lost Project gets none, as the bid date rules leave them out."""
     today = project_facts.biz_today(now)
     summaries = list(summaries)
     by_id = {str(s.get("id")): s for s in summaries if s.get("id")}
     groups = project_facts.scope_groups(summaries)
+    first_of: Dict[str, str] = {}
+    for members in _projects(summaries).values():
+        head = str(_first(members)["id"])
+        for m in members:
+            first_of[str(m["id"])] = head
     staff = list(staff)
     out: List[Dict[str, Any]] = []
 
@@ -818,11 +830,13 @@ def hold_end_events(summaries: Iterable[Mapping[str, Any]], *,
         ended = until + timedelta(days=1)
         if ended > today or (today - ended).days > HOLD_NEWS_DAYS:
             return
+        if drafts_mod.draft_is_test(dict(summary)) or summary.get("closed_lost_reason"):
+            return
         key = _key_of(pid, summary, groups)
         ev = _project_event(
-            pid, "hold_ended", summary, key, roles=roles, rost=_EMPTY_ROSTER, rows=rows,
+            pid, "hold_ended", summary, key, roles=roles, rost=rost, rows=rows,
             staff=staff, actor="", at=_start_of(ended),
-            source_key="hold_ended:%s:%s:%s" % (where, pid, until),
+            source_key="hold_ended:%s:%s:%s" % (where, first_of.get(pid, pid), until),
             body=words.format(day=_day_words(until)), link=_board_link(pid, summary))
         ev["source"] = SCAN_SOURCE
         out.append(ev)
@@ -843,10 +857,17 @@ def hold_end_events(summaries: Iterable[Mapping[str, Any]], *,
     return out
 
 
-def scan_projects(now: datetime, rows: Mapping[str, Mapping[str, Any]]) -> int:
+DEADLINE_KINDS = ("deadline_none", "deadline_overdue", "deadline_today", "deadline_soon")
+
+
+def scan_projects(now: datetime, rows: Mapping[str, Mapping[str, Any]],
+                  rost: Optional[Mapping[str, Any]] = None) -> int:
     """One Project scan: every Project's bid date step, "No bid date set", and holds ending, routed
     and recorded. `rows` is the portal's rows of sent Proposals FROM THIS TICK (the caller does not
-    scan without them). The scan's first run records what already exists as seen, with no badge.
+    scan without them); `rost` the roster the worker holds, for the per-project mutes. The scan's
+    first run records what already exists as seen, with no badge, and its bid date alerts as read:
+    seen alone would still pin every long-forgotten unsent bid as an Urgent "overdue" card at
+    launch, which must be quiet (story 86).
 
     It then closes, by the system, every bid date alert whose fact has cleared: the Project was
     sent, Won, Lost, archived, marked Test, trashed, or its bid date moved. The builder's old
@@ -856,17 +877,21 @@ def scan_projects(now: datetime, rows: Mapping[str, Mapping[str, Any]]) -> int:
     summaries = drafts_mod.list_all_drafts()
     first = store.source(SCAN_SOURCE) is None
     roles, staff = _roles(), _staff_or_none()
-    bids, on_step = bid_date_events(summaries, rows=rows, roles=roles, staff=staff, now=now)
-    events = bids + hold_end_events(summaries, rows=rows, roles=roles, staff=staff, now=now)
+    rost = rost or _EMPTY_ROSTER
+    bids, on_step = bid_date_events(summaries, rows=rows, roles=roles, staff=staff, now=now,
+                                    rost=rost)
+    events = bids + hold_end_events(summaries, rows=rows, roles=roles, staff=staff, now=now,
+                                    rost=rost)
     launched = project_facts.to_central((store.source(SOURCE) or {}).get("baseline_at"))
     events += no_bid_date_events(summaries, rows=rows, roles=roles, staff=staff, now=now,
                                  since=launched)
     new = store.record(events, seen=first, now=now)
-    stale = [e["id"] for e in store.open_events(SCAN_SOURCE)
-             if str(e.get("type")) in BID_RULES
-             and on_step.get(str(e.get("project_key") or "")) != (e.get("data") or {}).get("due")]
-    stale += [e["id"] for e in store.open_events(SOURCE)
-              if str(e.get("type") or "").startswith("deadline_")]
+    # Judged by the first Proposal the alert was raised on, never the Project key (see
+    # bid_date_events). At the first scan every bid date alert is closed: the launch baseline.
+    stale = [e["id"] for e in store.open_events(SCAN_SOURCE, BID_RULES)
+             if first or on_step.get(str(e.get("proposal_id") or ""))
+             != (e.get("data") or {}).get("due")]
+    stale += [e["id"] for e in store.open_events(SOURCE, DEADLINE_KINDS)]
     if stale:
         store.close_events(stale, now=now)
     if first:

@@ -1163,13 +1163,15 @@
           '<button type="button" class="tw-notif-dismiss" data-card="' + id + '">Dismiss</button>' +
           '</div>' : "") + '</div>';
     }
-    /** The answer's source lines, kept as plain strings. */
+    /** The answer's source lines, kept as plain strings. Not a live region: the list is redrawn
+     *  on every check while the panel is open, and a screen reader would read the line again each
+     *  time. It is read where it sits, first in the panel. */
     function takeSources(j) {
       sources = (Array.isArray(j.sources) ? j.sources : [])
         .map((s) => String((s && s.line) || "")).filter(Boolean);
     }
     function sourcesHtml() {
-      return sources.map((line) => '<div class="tw-notif-source" role="status">' +
+      return sources.map((line) => '<div class="tw-notif-source">' +
         '<span class="tw-notif-source-ico">' + icon("warning", 14) + '</span>' +
         '<span>' + esc(line) + '</span></div>').join("");
     }
