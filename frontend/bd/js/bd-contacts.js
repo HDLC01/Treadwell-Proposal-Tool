@@ -527,12 +527,16 @@
   /** Draft email beside a person's email (Hanz, 2026-12-08: "there should be an option to just draft an
    *  email here"). It opens the person's page with the header's Draft email sheet already open (the
    *  page's ?draft=contact), so the list and the page share one sheet, one Connect Gmail and one set of
-   *  reasons it may be off. Sparkles, not the envelope: the email address itself opens the mail app. */
+   *  reasons it may be off. Sparkles, not the envelope: the email address itself opens the mail app.
+   *  An Unconfirmed email (#1068): the same link, which opens the page's confirm box instead of the sheet,
+   *  and says so. */
   function draftLinkHtml(p, tab) {
     if (S.can.send !== true || !p.email || p.archived_at || tab === "archived") return "";
     var href = BD.pageHref("/bd/contact.html?id=", p.id) + "&draft=contact";
-    return '<a class="btn btn-icon btn-sm ct-p-draft" href="' + esc(href) + '" aria-label="Draft email to ' + esc(p.name) +
-      '" title="Draft email">' + ico("sparkles", 16) + "</a>";
+    var first = p.unconfirmed_email ? "Confirm the email first" : "";
+    return '<a class="btn btn-icon btn-sm ct-p-draft" href="' + esc(href) + '" aria-label="' +
+      esc((first ? first + ": " : "") + "Draft email to " + p.name) + '" title="' + esc(first || "Draft email") + '">' +
+      ico("sparkles", 16) + "</a>";
   }
 
   // ── Unconfirmed email and phone (#1067, spec #1064; BD.unconfirmed in bd-shared.js) ───────────

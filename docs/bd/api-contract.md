@@ -2539,7 +2539,9 @@ what was agreed, the next step), with no sign-off or signature (Gmail's is added
 `"That call does not exist."`; a logged entry that is not a call is 409 `"Only a logged call can have a
 follow-up email."`; a contact with no email is 409 `"This contact has no email address. Add one on the
 contact first."` (one that is not a single plain address: `"This contact's email address doesn't look
-right. Fix it on the contact first."`), both with `fields.to`; a call with no summary is 409 `"This call
+right. Fix it on the contact first."`), both with `fields.to`; an **Unconfirmed email** (`unconfirmed_email`
+on the Contact: the Nightly search put it in and nobody confirmed it, #1068) is 409 `"Confirm the email
+first."` with `fields.to`, checked on the contact as it is at this request, before Claude is asked; a call with no summary is 409 `"This call
 has no summary yet, so there is nothing to write the email from. Add what was said to the call, then
 try again."`; more than 10 in a minute is 429; Claude failing is 503 `"Claude couldn't write the email
 just now. Try again in a minute, or write it yourself."`.
@@ -2558,7 +2560,8 @@ Saves the (possibly edited) email in the person's Gmail drafts: a **new** email 
 thread) To the contact's email, From the connected address, plain text and HTML, with the sender's Gmail
 signature (their default send-as address's) appended. `subject` (1 to 200 characters, one line) and
 `body` (1 to 10000) are required (400 with `fields`). The call and contact checks are the preview's
-(no summary needed). Not connected is 409 `"Connect your Gmail first, so the CRM can save drafts
+(no summary needed), so an Unconfirmed email is refused here too, judged at the save: one confirmed after
+the preview is allowed. Not connected is 409 `"Connect your Gmail first, so the CRM can save drafts
 there."`; a connection Google refuses (`invalid_grant`, a Gmail API 401, or a 403 for a missing
 scope) is 409 `"Your Gmail connection ended. Connect Gmail again."` (the connection is ended); Gmail not
 answering (a network error, a 5xx, a 429, or any other 403 such as a rate limit or the Gmail API not
@@ -2617,6 +2620,15 @@ checks are the preview's above. The history's `email_drafted` event carries the 
 { "ok": true, "draft": { "id": "r-5571290431958061543", "interaction_id": null, "contact_id": 25, "from": "avery.quill@example.com", "to": "priya@cedarcreek.example.com", "subject": "Checking in on the shop floor", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f1" }, "event": { "action": "email_drafted", "at": "2026-11-04T10:45:00-06:00", "by": { "id": 1, "name": "Avery Quill" } } }
 ```
 
+**Confirm the email first (#1068, spec #1064 decision 7).** Every route above that drafts To the contact
+(both previews, both saves and `gmail-compose` below) refuses an Unconfirmed email with `"Confirm the email
+first."`. The pages never ask while `unconfirmed_email` is set: the header's Draft email and each call's
+Draft follow-up email read "Confirm the email first" and open the confirm box, and so does arriving with
+`&draft=` (the Contacts list's link, the way back from Connect Gmail). A refused preview or save means the
+page was out of date, and it reads the contact again. The No-answer email (#988) must use the same refusal
+(`gmail_drafts.require_confirmed_email`) and not offer itself for such a contact. A Project's Write email
+(`POST /api/gmail/draft`) is not affected: its addresses are the portal's contacts.
+
 #### `POST /api/bd/contacts/{id}/gmail-compose` (salesperson)
 
 The envelope (the contact page's header and Details email, the Contacts list's email) for a person whose
@@ -2629,7 +2641,9 @@ An archived contact is allowed (the envelope shows there too). No body is read.
 
 409 `{"gmail": ...}` when Gmail is not set up, not connected or the connection ended (the save's words);
 503 when Gmail isn't answering; 404 `"That contact does not exist."`; 400 `{"to": ...}` when the contact
-has no email or one that doesn't look right. The page opens the full-page Gmail window
+has no email, one that doesn't look right, or an Unconfirmed email (`"Confirm the email first."`, #1068,
+settled question 8 on #1064: the pages hide the envelope and show that email as text until it is
+confirmed). The page opens the full-page Gmail window
 (`https://mail.google.com/mail/?view=cm&fs=1&to=...`) on any failure, so the person always gets one.
 
 ```json

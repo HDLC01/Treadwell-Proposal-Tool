@@ -88,6 +88,13 @@
  * the save sends that call's id back (or null), and the way back from Google is &draft=contact.
  * When the save is refused because the connection ended, the words typed are kept for this tab
  * (sessionStorage) while the person connects again, and come back in the sheet.
+ * CONFIRM THE EMAIL FIRST (#1068, spec #1064 decision 7). While the email is an Unconfirmed email, both
+ * buttons stay on but read "Confirm the email first" and open the email's confirm box (BD.unconfirmed)
+ * by the button, never the sheet and never Connect Gmail; so does arriving with &draft= (the Contacts
+ * page's link, the way back from Google). After Confirmed the page reads the contact again and Draft
+ * email works as before. The envelope is hidden and Details' email is text until then (settled question
+ * 8); the server refuses a stale page's preview or save the same way, and the page then reads the
+ * contact again.
  *
  * FIND EMAIL (#998, spec #947). In the header's action row, straight after Draft email (Hanz,
  * 2026-12-15), for a person with can.edit_contact on a contact that is not archived and is missing an
@@ -418,7 +425,8 @@
     if (mayRecord()) actions += recordButton();
     if (headDraftShown()) actions += headDraftHtml();
     actions += findButtonHtml();
-    if (c.email && mailHref(c.email)) {
+    // An Unconfirmed email has no envelope until somebody confirms it (#1064 settled question 8).
+    if (c.email && !c.unconfirmed_email && mailHref(c.email)) {
       actions += '<a class="btn btn-icon cd-iconbtn" data-act="mail-out" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + ' aria-label="Email ' + esc(c.name) + ' in Gmail">' + ico("mail", 20) + "</a>";
     }
     var sms = BD.telHref(c).replace(/^tel:/, "");
@@ -988,8 +996,24 @@
     return "";
   }
 
+  /** An Unconfirmed email (#1068, spec #1064 decision 7): Draft email and Draft follow-up email stay on,
+   *  read this and open the email's confirm box instead of the sheet. Gmail not set up, no email or no
+   *  summary on the call still turn them off first (confirming would not make a draft possible). */
+  var CONFIRM_FIRST = "Confirm the email first";
+  function confirmFirst() { return !!(S.c && S.c.email && S.c.unconfirmed_email); }
+
+  /** The button's words, icon and spoken label while the email waits to be confirmed. */
+  function confirmFirstInner(size) { return ico("warning", size) + "<span>" + esc(CONFIRM_FIRST) + "</span>"; }
+  function confirmFirstAttrs(words) {
+    return ' aria-haspopup="dialog" aria-expanded="false" aria-label="' + esc(CONFIRM_FIRST + ": " + words) + '"';
+  }
+
   function draftButtonHtml(i, words) {
     var why = callHasWords(i) ? draftBlock() : NO_SUMMARY_WHY, wid = "cd-gd-why-" + esc(i.id);
+    if (!why && confirmFirst()) {
+      return '<button type="button" class="btn-link cd-tl-act cd-tl-draft is-confirm-first" data-act="gmail-draft" data-entry="' +
+        esc(i.id) + '"' + confirmFirstAttrs("Draft follow-up email: " + words) + ">" + confirmFirstInner(16) + "</button>";
+    }
     return '<button type="button" class="btn-link cd-tl-act cd-tl-draft" data-act="gmail-draft" data-entry="' + esc(i.id) +
       '" aria-label="' + esc("Draft follow-up email: " + words) + '"' + (why ? ' disabled aria-describedby="' + wid + '"' : "") + ">" +
       ico("mail", 16) + "Draft follow-up email</button>" +
@@ -1007,6 +1031,10 @@
    *  opens the person's own mail app, and the two must not be mistaken for each other. */
   function headDraftHtml() {
     var why = draftBlock(), wid = "cd-gd-why-" + HEAD;
+    if (!why && confirmFirst()) {
+      return '<button type="button" class="btn btn-warn cd-draft is-confirm-first" data-act="gmail-draft" data-entry="' + HEAD + '"' +
+        confirmFirstAttrs("Draft email to " + S.c.name) + ">" + confirmFirstInner(18) + "</button>";
+    }
     return '<button type="button" class="btn cd-draft" data-act="gmail-draft" data-entry="' + HEAD + '" aria-label="' +
       esc("Draft email to " + S.c.name) + '"' + (why ? ' disabled aria-describedby="' + wid + '"' : "") + ">" +
       ico("sparkles", 18) + "<span>Draft email</span></button>";
@@ -1033,9 +1061,11 @@
 
   /** The header again when the Gmail status changes what its Draft email says (on, or off and why). */
   function syncHeadDraft() {
-    if (!S.c || !draftButton(HEAD)) return;
+    var btn = draftButton(HEAD);
+    if (!S.c || !btn) return;
     var cur = $("cd-gd-why-" + HEAD);
-    if ((cur ? cur.textContent : "") === headDraftWhy()) return;
+    var waiting = btn.classList.contains("is-confirm-first") === (!draftBlock() && confirmFirst());
+    if ((cur ? cur.textContent : "") === headDraftWhy() && waiting) return;
     var head = root.querySelector(".cd-head");
     if (head) head.outerHTML = headHtml(S.c);
   }
@@ -1215,8 +1245,22 @@
   /** The button: connect first when Gmail is known not to be connected, else the email sheet. */
   function startDraft(id) {
     var g = S.gmail;
+    if (confirmFirst()) { openConfirmFirst(id); return; }
     if (g && g.available && !g.connected) { askConnect(id, g.message); return; }
     openDraft(id);
+  }
+
+  /** "Confirm the email first": the email's confirm box (BD.unconfirmed), by the button that asked for the
+   *  draft `id` (else the header's). Confirmed puts the focus back on that button, which then reads Draft
+   *  email; after Wrong, remove it is off, so the focus goes to the name or History. Never the sheet. */
+  function openConfirmFirst(id) {
+    var btn = draftButton(id) || draftButton(HEAD);
+    if (!btn || !confirmFirst() || draftBlock()) return;
+    var at = btn.getAttribute("data-entry");
+    var back = function () { focusOn(draftButton(at), draftHome(at)); };
+    var o = uncOpts("email");
+    o.done = function (r, act) { settledValue("email", act, back); };
+    BD.unconfirmed.open(btn, o);
   }
 
   /** "Connect your Gmail once": Google asks the person, then sends them back to this call's email. */
@@ -1292,7 +1336,7 @@
     if ($("cd-gd-sheet")) return;
     var head = isHead(id);
     var it = head ? null : interactionOf(id);
-    if ((head ? !headDraftShown() : (!it || !mayDraft(it))) || draftBlock()) return;
+    if ((head ? !headDraftShown() : (!it || !mayDraft(it))) || draftBlock() || confirmFirst()) return;
     var c = S.c, g = S.gmail;
     var src = head ? '<p class="cd-gd-line" id="cd-gd-src" hidden></p>'
       : '<p class="cd-gd-line" id="cd-gd-src"><span class="cd-gd-k">From the call</span> ' + esc(kindWord(it) + ", " + dayWord(it.occurred_at)) + "</p>";
@@ -1378,7 +1422,11 @@
     }, function (e) {
       if (!st.open) return;
       var subj = sheet.querySelector("#cd-gd-subject"), text = sheet.querySelector("#cd-gd-text");
-      showWords(sheet, { subject: subj.value, body: text.value }, errText(e), true);
+      // The address is the problem (none, wrong, or "Confirm the email first", #1068): the page was out of
+      // date, so it reads the contact again, and asking Claude again would not help.
+      var stale = !!(e && e.fields && e.fields.to);
+      showWords(sheet, { subject: subj.value, body: text.value }, errText(e), !stale);
+      if (stale) reload();
     });
   }
 
@@ -1479,6 +1527,7 @@
         focusOn(sheet.querySelector('[data-act="gd-connect"]'));
         return;
       }
+      if (f.to) reload();             // the address changed under the page (#1068): read the contact again
       if (f.subject || f.body) {
         fieldProblem(sheet, "subject", f.subject);
         fieldProblem(sheet, "body", f.body);
@@ -1535,10 +1584,12 @@
       return;
     }
     if (code !== "connected") return;
-    if (isHead(id)) { if (headDraftShown() && !draftBlock()) openDraft(HEAD, true); return; }
+    // An Unconfirmed email (#1068): the confirm box, by the button the draft would have come from.
+    var next = function (key) { if (confirmFirst()) openConfirmFirst(key); else openDraft(key, true); };
+    if (isHead(id)) { if (headDraftShown() && !draftBlock()) next(HEAD); return; }
     if (!/^\d+$/.test(id)) return;
     var it = interactionOf(Number(id));
-    if (it && mayDraft(it) && !draftBlock()) openDraft(Number(id), true);
+    if (it && mayDraft(it) && !draftBlock()) next(Number(id));
   }
 
   function redrawComposer(focusSel) {
@@ -2114,13 +2165,14 @@
 
   /** After Confirmed or Wrong, remove: the contact, its Found details and History read again (the line
    *  names who), Details kept open on a phone, the focus on the field. */
-  function settledValue(kind, act) {
+  function settledValue(kind, act, back) {
     var fold = $("cd-details-fold"), open = !!(fold && fold.open);
     var word = kind === "email" ? "Email" : "Phone";
     return reload().then(function () {
       var again = $("cd-details-fold");
       if (again && open) again.open = true;
-      if (act === "confirm") focusOn(kind === "email" ? '#cd-details [data-act="mail-detail"]' : "#cd-details .cd-tel", "#cd-det-h");
+      if (back) back();
+      else if (act === "confirm") focusOn(kind === "email" ? '#cd-details [data-act="mail-detail"]' : "#cd-details .cd-tel", "#cd-det-h");
       else focusOn('#cd-details [data-act="edit"]', "#cd-det-h");
       BD.toast(act === "confirm" ? word + " confirmed." : word + " removed.", { kind: "ok" });
     });
