@@ -25,7 +25,7 @@ at the same moment still make one run.
 
 WHO (decision 1, settled questions 2, 3 and 15; _PICK below). A contact is picked when its email or its phone is
 blank (empty or only spaces, Find email's own test), its BD account is not archived (companies.archived_at,
-Archived account, #1017; contacts.archived_at is inert since migration 028), it is not a Possible duplicate, it
+Archived account, #1017; the person's own archive column is inert since 028), it is not a Possible duplicate, it
 has no finished automatic search (migration 027's index holds at most one), it has fewer than FAILED_TRIES
 failed automatic tries (a failed or stopped one does not use up its search; after 3 it is left for a person),
 it had no automatic run this night (a failed one waits for a later night), no search is open on it, and its
