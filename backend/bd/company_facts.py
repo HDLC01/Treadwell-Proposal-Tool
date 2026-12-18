@@ -20,7 +20,9 @@ HANZ'S ANSWERS TO #828'S OPEN POINTS (2026-11-23), one name each:
   1. MISS_OUTCOMES          a miss is a call that reached nobody: a voicemail, or a call nobody
      (MISS_SQL, is_miss())  answered (outcome no_answer). It counts for the company, whoever was
                             called, by its Central date, since the last live talk with anyone there
-                            (a live talk with anyone there sets it back to 0). MISS_SQL and is_miss()
+                            (a live talk with anyone there sets it back to 0), and only from the
+                            company's restore day on (companies.cadence_from, #1018: a restored company
+                            starts fresh; the view's attempts_since_live does the same). MISS_SQL and is_miss()
                             are built from MISS_OUTCOMES; voicemails only would be
                             {"voicemail": ("voicemail",)}. The contact page's "Send follow-up" card
                             (routers/contacts.py _missed_call) reads MISS_SQL too. One separate
@@ -99,8 +101,8 @@ _FACTS_LIVE = " from companies co left join lateral (" + LIVE_AT_COMPANY + ") li
 _FACTS_TRIES = (
     " left join lateral ("
     "   select max(i.occurred_at) filter (where " + TRY_SQL + ") as last_attempt_at,"
-    "   count(*) filter (where " + MISS_SQL + " and (live.last_live_at is null or i.occurred_at > live.last_live_at))"
-    "     as misses"
+    "   count(*) filter (where " + MISS_SQL + " and (live.last_live_at is null or i.occurred_at > live.last_live_at)"
+    "     and (co.cadence_from is null or bd_date(i.occurred_at) >= co.cadence_from)) as misses"
     "   from contacts c2 join interactions i on i.contact_id = c2.id"
     "   where c2.company_id = co.id and bd_date(i.occurred_at) <= bd_today()"
     " ) tries on true"

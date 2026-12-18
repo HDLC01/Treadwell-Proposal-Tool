@@ -280,6 +280,7 @@ def _date(rnd, today, lo, hi):
 
 def _random_cases(n=300, seed=20261106):
     rnd = random.Random(seed)
+    fresh = random.Random(seed + 1018)        # the restore days (#1018) draw apart, so the rest stays as it was
     cases = []
     for k in range(n):
         today = rnd.choice(RANDOM_DAYS)
@@ -297,6 +298,8 @@ def _random_cases(n=300, seed=20261106):
              "touches_this_year": rnd.randint(0, 5)}
         if rnd.random() < 0.05:
             c["archived_at"] = _moment(rnd, today, 30)
+        if fresh.random() < 0.35:
+            c["cadence_from"] = _date(fresh, today, -400, 3)
         # The follow-up clock a maintenance contact brings (field absent, null, true or false, as
         # a stored row, a stale object and a hand-built dict give it), so exclusion 4 is reached.
         due_flag = rnd.choice([True, True, False, None, "absent"])
@@ -327,7 +330,7 @@ def test_random_contacts_score_exactly_as_bd_core_js(tmp_path):
     joined = " | ".join(r for c in cases for r in results[c["id"]]["reasons"])
     for words in ("Never contacted", "Never reached after", "Last live talk", "Promised a call by",
                   "Next step due", "Recent quote activity", "Key account", "since the last live talk", CONFIRM,
-                  "months ago", "weeks ago", "days ago"):
+                  "months ago", "weeks ago", "days ago", "Restored"):
         assert words in joined, words
     whys = {results[c["id"]]["exclude_reason"] for c in cases}
     assert whys == {None, "archived", "already in this week's list", "tried in the last 3 days",

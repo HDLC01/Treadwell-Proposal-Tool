@@ -52,8 +52,9 @@ the old companies.starred_by / starred_at columns of migration 012 are read by n
     1. DUE MAINTENANCE (kind "maintenance": a maintenance contact whose follow-up is due, the
        contacts_summary maintenance_due), most overdue first: a contact never followed up
        (last_followup_at null) before anyone followed up, as before the Start week (#857, #866);
-       then maintenance_due_date ascending (never followed up: no start week, so no date, before
-       the earlier start week), then contact id ascending. A
+       then maintenance_due_date ascending (no date, for a contact never followed up whose account has
+       no start week and was never restored, before any date; a restored account's date is at least
+       its restore day + 120 days, #1018), then contact id ascending. A
        maintenance contact that is NOT due is excluded (priority.py exclusion 4): it is on a list
        only when due, in the Friday build and in Give me another alike.
     2. EVERYONE ELSE (business development), score descending, then THE WEEK'S RANDOM TIE KEY

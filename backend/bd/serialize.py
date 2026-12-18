@@ -219,6 +219,7 @@ def contact(row: Row) -> dict:
         "maintenance_due_date": iso_date(row.get("maintenance_due_date")),
         "maintenance_due": bool(row.get("maintenance_due")),
         "start_week": iso_date(row.get("start_week")),
+        "cadence_from": iso_date(row.get("cadence_from")),
         "primary": bool(row.get("is_primary")),
         **_unconfirmed_pair(row),
     }
