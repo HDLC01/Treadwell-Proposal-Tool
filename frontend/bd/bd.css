@@ -1479,10 +1479,11 @@
 .bd-app .ct-done-undo, .bd-app .ct-done-gap { flex: none; width: 64px; }
 .bd-app .ct-done-undo { padding: 0 8px; }
 .bd-app .ct-colhead.is-done { padding-right: 77px; }
-/* Three tabs on a phone (#1017): they share the row, none scrolled out of sight, each as wide as its
-   words ("Maintenance" needs more room than "BD"). "BD accounts" reads "BD" there; the rest of its name
-   stays for a screen reader. */
-@media (max-width: 767px) {
+/* The tabs on a phone or a tablet (#1017, #1020): they share the row, none scrolled out of sight, each as wide
+   as its words ("Maintenance" needs more room than "BD"). "BD accounts" reads "BD" there; the rest of its
+   name stays for a screen reader. Up to 1023px, because beside the side nav an 820 screen leaves the list
+   about 514px, less than four tabs with their counts need at full size. */
+@media (max-width: 1023px) {
   .bd-app .ct-tabs.tabs { display: flex; width: 100%; overflow: visible; }
   .bd-app .ct-tabs.tabs > button { flex: 1 1 auto; min-width: 0; gap: 6px; padding: 0 8px; font-size: 14px; }
   .bd-app .ct-tab-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

@@ -21,7 +21,7 @@ import re
 
 import pytest
 
-from _bd_browser import DESKTOP, Page, api, browser, live_app_db, require_playwright, reseed, run_sql, sideways, toasts
+from _bd_browser import DESKTOP, TABLET, Page, api, browser, live_app_db, require_playwright, reseed, run_sql, sideways, toasts
 
 AVERY = "avery.quill@example.com"         # salesperson: Kaw Valley and Cedar Creek are on her list
 BLAIR = "blair.fenn@example.com"          # salesperson: neither is on her list
@@ -229,3 +229,21 @@ def test_on_a_phone_the_four_tabs_fit_and_undo_is_full_size(page_as, expect):
     expect(line(pg, KAW).locator(".ct-back")).to_be_visible()
     assert sideways(pg) <= 1
     shot(pg, "done-tab-phone-375.png")
+
+
+# -- tablet width -----------------------------------------------------------------------------------
+@pytest.mark.parametrize("width", [768, TABLET["width"], 1023])
+def test_on_a_tablet_the_four_tabs_fit_in_their_bar_with_room_to_spare(page_as, width):
+    """Beside the side nav, an 820 screen leaves the list about 514px. Four tabs with their counts at full size
+    need more than that, and a wider font (Linux CI's) pushed the page sideways (#1020). The bar keeps a tenth of
+    its width spare, so a wider font still fits, and nothing scrolls sideways."""
+    _, pg = contacts_page(page_as, EMERY, "", {"width": width, "height": 1180})
+    got = pg.evaluate("""() => { const t = document.getElementById('ct-tabs');
+      const sw = t.scrollWidth, room = t.clientWidth;
+      t.style.width = 'max-content'; const need = t.clientWidth; t.style.width = '';
+      return {sw: sw, room: room, need: need}; }""")
+    assert got["sw"] <= got["room"], got
+    assert got["need"] <= got["room"] * 0.9, got
+    assert sideways(pg) <= 1
+    if width == TABLET["width"]:
+        shot(pg, "done-tab-tablet-820.png")
