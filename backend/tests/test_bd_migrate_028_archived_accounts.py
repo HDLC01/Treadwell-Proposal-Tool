@@ -35,6 +35,16 @@ def _before_028(url, tmp_path):
     _bd_db.migrate(url, directory=older)
 
 
+def _through_028(url, tmp_path):
+    """Apply 028 and nothing after it (#1018: 029 re-creates the view with one column more)."""
+    through = tmp_path / "through"
+    through.mkdir(exist_ok=True)
+    for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
+        if path.name < "029_":
+            shutil.copy(path, through / path.name)
+    return _bd_db.migrate(url, directory=through)
+
+
 def _columns(conn, table):
     return [r[0] for r in conn.execute(
         "select column_name from information_schema.columns where table_schema = 'bd' and table_name = %s"
@@ -87,7 +97,7 @@ def test_028_adds_the_company_columns_and_keeps_the_views_columns(fresh_db, tmp_
         view_types = _types(conn, "contacts_summary")
         assert "archived_at" not in company_cols
 
-    assert _bd_db.migrate(fresh_db) == [FILE]
+    assert _through_028(fresh_db, tmp_path) == [FILE]
 
     with _bd_db.connect(fresh_db) as conn:
         conn.execute("set bd.today = '2026-12-15'")
@@ -98,7 +108,7 @@ def test_028_adds_the_company_columns_and_keeps_the_views_columns(fresh_db, tmp_
         types = dict(_types(conn, "companies"))
         assert (types["archived_at"], types["archived_by"], types["archive_reason"], types["cadence_from"]) == \
             ("timestamp with time zone", "bigint", "text", "date")
-    assert _bd_db.migrate(fresh_db) == []                  # applied once
+    assert _through_028(fresh_db, tmp_path) == []          # applied once
 
 
 def test_a_fully_archived_company_becomes_an_archived_account_and_a_partly_archived_one_is_cleared(fresh_db, tmp_path):

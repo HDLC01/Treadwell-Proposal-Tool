@@ -27,10 +27,12 @@
  *   follow-up  last_followup_at = the latest call, voicemail, meeting, hosted event, email or text
  *              (any outcome, never a note) dated on or before today. A maintenance contact is
  *              due once that + 120 days has come, or when it was never followed up; never before
- *              its account's Start week (start_week, #866), from which week the same rule holds.
+ *              its account's Start week (start_week, #866), from which week the same rule holds; and
+ *              for a restored account (cadence_from, #1018) never before the restore day + 120 days.
  *   cadence    never -> complete (touches this year >= frequency; maintenance: >= 3) -> behind
- *              (due before today) -> on_track; due = last live + 365/frequency days
- *              (maintenance: + 120 days)
+ *              (due before today) -> on_track; due = cadenceStart + 365/frequency days
+ *              (maintenance: + 120 days). cadenceStart is the last live talk's day, or the account's
+ *              restore day (cadence_from, #1018) when that is later; tries count only from it on.
  *   score      the priority table; attempted in the last 3 days or already in a batch = skipped.
  *              A promised or next-step date on or before the last live talk is already met.
  *   weekly     at most 10 rows (#859): up to MAX_MAINTENANCE (3) due maintenance contacts first,
@@ -229,16 +231,17 @@
     return best;
   }
 
-  /** A maintenance contact's follow-up date, the day it is (or was) due: the later of its account's
-   *  Start week (c.start_week, a Monday, #866) and the day of the last follow-up + 120 days. Null for
-   *  BD, and for a maintenance contact never followed up whose account has no start week. The
-   *  server's copy is contacts_summary.maintenance_due_date (migration 011). */
+  /** A maintenance contact's follow-up date, the day it is (or was) due: the latest of its account's
+   *  Start week (c.start_week, a Monday, #866), the day of the last follow-up + 120 days and its
+   *  account's restore day (c.cadence_from, #1018) + 120 days. Null for BD, and for a maintenance
+   *  contact never followed up whose account has no start week and was never restored. The server's
+   *  copy is contacts_summary.maintenance_due_date (migrations 011, 029). */
   function maintenanceDueDate(c, lastFollowup) {
     if (!c || c.category !== "maintenance") return null;
     var start = c.start_week ? bizDateOf(c.start_week) : null;
     var after = lastFollowup ? addDays(bizDateOf(lastFollowup), MAINTENANCE_TOUCH_DAYS) : null;
-    if (!after) return start;
-    return start && start > after ? start : after;
+    var fresh = c.cadence_from ? addDays(bizDateOf(c.cadence_from), MAINTENANCE_TOUCH_DAYS) : null;
+    return [start, after, fresh].reduce(function (best, d) { return d && (!best || d > best) ? d : best; }, null);
   }
 
   /** Maintenance, its account's start week has come, and never followed up or the last follow-up
@@ -250,6 +253,8 @@
     if (!c || c.category !== "maintenance") return false;
     var start = c.start_week ? bizDateOf(c.start_week) : null;
     if (start && start > (listWeek || mondayOf(todayISO))) return false;
+    // A restored account (#1018) is due 120 days after the restore day at the earliest.
+    if (c.cadence_from && addDays(bizDateOf(c.cadence_from), MAINTENANCE_TOUCH_DAYS) > todayISO) return false;
     return !lastFollowup || addDays(bizDateOf(lastFollowup), MAINTENANCE_TOUCH_DAYS) <= todayISO;
   }
 
@@ -386,10 +391,20 @@
     return Math.floor(365 / freqOf(contact));
   }
 
-  /** last live + the interval, or null when never reached. */
+  /** The Central day the cadence clock runs from (#1018): the day of the last live talk, or the
+   *  account's restore day (cadence_from) when that is later; "" when never reached ("Never
+   *  contacted" still applies). The server's copy is contacts_summary's clock_start (migration 029). */
+  function cadenceStart(contact) {
+    var live = bizDateOf(contact && contact.last_live_at);
+    if (!live) return "";
+    var fresh = bizDateOf(contact.cadence_from);
+    return fresh && fresh > live ? fresh : live;
+  }
+
+  /** cadenceStart + the interval, or null when never reached. */
   function nextDueDate(contact) {
-    var last = bizDateOf(contact.last_live_at);
-    return last ? addDays(last, cadenceIntervalDays(contact)) : null;
+    var start = cadenceStart(contact);
+    return start ? addDays(start, cadenceIntervalDays(contact)) : null;
   }
 
   /** "never" | "complete" | "behind" | "on_track", checked in that order (api-contract.md).
@@ -407,9 +422,11 @@
    *  (cadence, cadence_source), the DERIVED frequency_per_year of a BD contact, and the follow-up
    *  clock (start_week, last_followup_at, maintenance_due_date, maintenance_due). `listWeek` is the
    *  Monday of the week whose list is being built (default todayISO's; see isMaintenanceDue).
-   *  Returns a NEW object; the input is not touched. */
+   *  A restored account's restore day (contact.cadence_from, #1018) is passed through; tries count
+   *  only from it on. Returns a NEW object; the input is not touched. */
   function deriveContact(contact, interactions, todayISO, bdCadence, listWeek) {
     var year = String(todayISO).slice(0, 4);
+    var fresh = bizDateOf(contact.cadence_from);
     var mine = (interactions || []).filter(function (i) {
       return i.contact_id === contact.id && bizDateOf(i.occurred_at) <= todayISO;
     }).sort(function (a, b) { return a.occurred_at < b.occurred_at ? -1 : (a.occurred_at > b.occurred_at ? 1 : 0); });
@@ -419,7 +436,7 @@
       if (isTouch(i)) {
         lastLive = i.occurred_at; since = 0;
         if (bizDateOf(i.occurred_at).slice(0, 4) === year) touches += 1;
-      } else if (isAttempt(i)) {
+      } else if (isAttempt(i) && !(fresh && bizDateOf(i.occurred_at) < fresh)) {
         since += 1;
       }
     });
@@ -433,6 +450,7 @@
     out.cadence_source = cad.source;
     out.frequency_per_year = effectiveFrequency(contact, bdCadence, todayISO);
     out.start_week = contact.start_week || null;
+    out.cadence_from = contact.cadence_from || null;
     out.last_followup_at = followup;
     out.maintenance_due_date = maintenanceDueDate(contact, followup);
     out.maintenance_due = isMaintenanceDue(contact, followup, todayISO, listWeek);
@@ -543,11 +561,14 @@
       // a live talk that never happened.
       add(40, triesAll > 0 ? "Never reached after " + plural(triesAll, "try", "tries") : "Never contacted");
     } else {
-      var since = daysBetween(c.last_live_at, todayISO);
+      // From the restore day when that is later (#1018): a restored company is not overdue at once.
+      var start = cadenceStart(c);
+      var restored = !!start && start !== bizDateOf(c.last_live_at);
+      var since = daysBetween(restored ? start : c.last_live_at, todayISO);
       var interval = c.category === "maintenance" ? MAINTENANCE_TOUCH_DAYS : 365 / freqOf(c);
       var cadence = Math.min(40, Math.round(30 * since / interval));
       var need = "needs " + touchesNeeded(c) + " a year";
-      if (cadence > 0) add(cadence, "Last live talk " + agoText(since) + "; " + need);
+      if (cadence > 0) add(cadence, (restored ? "Restored " : "Last live talk ") + agoText(since) + "; " + need);
     }
 
     // A date on or before the last live talk was met by that talk: it never adds points again.
@@ -836,6 +857,7 @@
     isMaintenanceDue: isMaintenanceDue,
     touchesNeeded: touchesNeeded,
     cadenceIntervalDays: cadenceIntervalDays,
+    cadenceStart: cadenceStart,
     nextDueDate: nextDueDate,
     cadenceStatus: cadenceStatus,
     deriveContact: deriveContact,

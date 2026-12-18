@@ -112,7 +112,7 @@ CONTACT_SPEC = {
     "cadence": opt(is_str), "cadence_source": opt(is_str), "cadence_override": opt(is_str),
     "cadence_override_until": opt(is_date), "last_followup_at": opt(is_ts), "last_connection_at": opt(is_ts),
     "maintenance_due_date": opt(is_date), "maintenance_due": is_bool, "start_week": opt(is_date),
-    "primary": is_bool, "unconfirmed_email": opt(is_dict), "unconfirmed_phone": opt(is_dict),
+    "cadence_from": opt(is_date), "primary": is_bool, "unconfirmed_email": opt(is_dict), "unconfirmed_phone": opt(is_dict),
 }
 CONTACT_COMPACT_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "company": is_dict, "phone": opt(is_str),
@@ -266,7 +266,7 @@ def contact_row(**kw):
         "created_at": utc(2026, 1, 12, 15, 0), "last_live_at": utc(2026, 10, 22, 16, 20),
         "last_attempt_at": utc(2026, 10, 22, 16, 20), "attempts_since_live": 0, "touches_this_year": 4,
         "last_followup_at": utc(2026, 10, 23, 14, 5), "maintenance_due_date": None, "maintenance_due": False,
-        "last_connection_at": utc(2026, 10, 29, 19, 5), "start_week": None,
+        "last_connection_at": utc(2026, 10, 29, 19, 5), "start_week": None, "cadence_from": None,
         "effective_frequency": 4, "touches_needed": 4, "cadence_interval_days": 91,
         "next_due_date": dt.date(2027, 1, 21), "cadence_status": "complete", "as_of": dt.date(2026, 11, 4),
     }
@@ -542,7 +542,8 @@ FULL_CONTACT = {
     "cadence": "quarterly", "cadence_source": "global", "cadence_override": "monthly",
     "cadence_override_until": "2026-10-31", "last_followup_at": "2026-10-23T09:05:00-05:00",
     "last_connection_at": "2026-10-29T14:05:00-05:00", "maintenance_due_date": None, "maintenance_due": False,
-    "start_week": None, "primary": False, "unconfirmed_email": None, "unconfirmed_phone": None,
+    "start_week": None, "cadence_from": None, "primary": False, "unconfirmed_email": None,
+    "unconfirmed_phone": None,
 }
 
 
@@ -569,8 +570,8 @@ def test_contact_minimal_row_every_optional_column_absent():
         "last_attempt_at": None, "attempts_since_live": 0, "touches_this_year": 0, "next_due_date": None,
         "cadence_status": "complete", "cadence": None, "cadence_source": None, "cadence_override": None,
         "cadence_override_until": None, "last_followup_at": None, "last_connection_at": None,
-        "maintenance_due_date": None, "maintenance_due": False, "start_week": None, "primary": False,
-        "unconfirmed_email": None, "unconfirmed_phone": None,
+        "maintenance_due_date": None, "maintenance_due": False, "start_week": None, "cadence_from": None,
+        "primary": False, "unconfirmed_email": None, "unconfirmed_phone": None,
     }
 
 
@@ -578,12 +579,14 @@ def test_a_maintenance_contact_carries_its_follow_up_clock_and_no_cadence():
     out = check_shape(serialize.contact(contact_row(
         category="maintenance", frequency_per_year=3, cadence=None, cadence_source=None,
         cadence_override=None, cadence_override_until=None, last_followup_at=utc(2026, 7, 3, 15, 0),
-        maintenance_due_date=dt.date(2026, 10, 31), maintenance_due=True, start_week=dt.date(2026, 10, 26))),
+        maintenance_due_date=dt.date(2026, 10, 31), maintenance_due=True, start_week=dt.date(2026, 10, 26),
+        cadence_from=dt.date(2026, 7, 3))),
         CONTACT_SPEC)
     assert (out["cadence"], out["cadence_source"], out["cadence_override"], out["cadence_override_until"]) == (
         None, None, None, None)
     assert (out["last_followup_at"], out["maintenance_due_date"], out["maintenance_due"], out["start_week"]) == (
         "2026-07-03T10:00:00-05:00", "2026-10-31", True, "2026-10-26")
+    assert out["cadence_from"] == "2026-07-03", "the account's restore day (#1018), as a date"
 
 
 def test_contact_all_nulls_row_matches_the_minimal_one():
