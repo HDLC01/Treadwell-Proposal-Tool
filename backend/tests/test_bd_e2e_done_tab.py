@@ -116,6 +116,9 @@ def test_the_done_tab_lists_each_company_with_its_words_newest_first(page_as, ex
     kaw.locator(".ct-acct-toggle").click()
     expect(kaw.locator(".ct-person")).to_have_count(2)
     expect(pg.locator('#ct-list input[type="date"]')).to_have_count(0)
+    # A Done line is read, not worked: no "Add someone here" under its people (Avery may add contacts).
+    expect(kaw.locator(".ct-people-foot")).to_have_count(1)
+    expect(kaw.get_by_role("link", name="Add someone here")).to_have_count(0)
     shot(pg, "done-tab-desktop-1280.png")
 
 
@@ -132,6 +135,39 @@ def test_undo_on_this_weeks_line_puts_the_row_back_on_this_week(page_as, expect)
     expect(pg.locator("#ct-tab-done")).to_be_focused()
     week = api(pg, "/api/bd/week")["week"]
     assert next(r for r in week["rows"] if r["company"]["id"] == KAW)["status"] == "open"
+
+
+@pytest.mark.parametrize("status", ["carried", "snoozed"])
+def test_undo_says_next_weeks_list_when_reopen_did_not_open_the_line_here(page_as, expect, status):
+    """On the weekend after the Friday batch, reopen carries the row to next week's list (#1012, decided 9). The
+    line's own task answers "carried", or "snoozed" when its person no longer qualifies while the rest of the row
+    carries. Either way the row is not back on This Week, and the toast says where it went. (The answer is stood
+    in for here; test_bd_done_tab.py walks the real weekend through the API.)"""
+    _, pg = contacts_page(page_as, AVERY)
+    assert done_by_api(pg, HAL_TASK) is True
+    _, pg = contacts_page(page_as, AVERY, "?tab=done")
+    body = ('{"ok": true, "task": {"id": %d, "status": "%s", "done_at": null, "snoozed_until": null,'
+            ' "done_by_name": null}}' % (HAL_TASK, status))
+    pg.route("**/api/bd/tasks/%d/reopen" % HAL_TASK,
+             lambda r: r.fulfill(status=200, content_type="application/json", body=body))
+    line(pg, KAW).get_by_role("button", name="Undo Done for Kaw Valley Cold Storage").click()
+    expect(toasts(pg)).to_contain_text("Undone. Kaw Valley Cold Storage is on next week's list.")
+    expect(toasts(pg)).not_to_contain_text("back on This Week")
+
+
+def test_undo_on_a_line_already_undone_elsewhere_says_why_and_the_line_goes(page_as, expect):
+    """RJ undoes Kaw in another tab; this tab still lists it. Its Undo is refused (409, "That task is already
+    open."), and the tab catches up: the stale line goes instead of staying with a working Undo."""
+    p, pg = contacts_page(page_as, AVERY)
+    assert done_by_api(pg, HAL_TASK) is True
+    p, pg = contacts_page(page_as, AVERY, "?tab=done")
+    expect(line(pg, KAW)).to_have_count(1)
+    assert pg.evaluate("async (id) => (await BDApi.post(BDApi.path('tasks', id, 'reopen'))).ok", HAL_TASK) is True
+    line(pg, KAW).get_by_role("button", name="Undo Done for Kaw Valley Cold Storage").click()
+    expect(toasts(pg)).to_contain_text("That task is already open.")
+    expect(line(pg, KAW)).to_have_count(0)
+    expect(pg.locator("#ct-tab-done")).to_have_text(re.compile(r"^Done\s*1$"))
+    assert p.bd_errors() == [(409, "/api/bd/tasks/%d/reopen" % HAL_TASK)]
 
 
 def test_undo_is_only_on_this_weeks_line_on_your_own_list(page_as, env, expect):

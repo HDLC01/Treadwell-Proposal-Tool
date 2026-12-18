@@ -336,7 +336,8 @@ def archived_account(row: Row, owner: dict | None, other_owners: int, people: li
 def done_account(row: Row, tab: str, owner: dict | None, other_owners: int, people: list,
                  account_owner: dict | None, back: dict, undo: bool) -> dict:
     """A Done tab line (#1020, bd/done_tab.py): an account (the Done tab's `category`, "done") with its people on
-    `tab` (the done row's tab: "bd" or "maintenance"), the row Undo reopens (`task_id`, `week_start`, whose list:
+    `tab` (the done row's tab, "bd" or "maintenance", or the other one when the company was moved after its Done
+    and nobody is left on the row's tab), the row Undo reopens (`task_id`, `week_start`, whose list:
     `week_owner`), who pressed Done and when, when it comes back (`back_week` for maintenance, `due_again_from`
     for BD, `waiting` once that week has come or that date has passed) and whether the asker gets Undo."""
     out = account(row, "done", owner, other_owners, people, account_owner)

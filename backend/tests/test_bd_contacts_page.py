@@ -454,6 +454,14 @@ def test_a_search_never_opens_the_done_tab(tmp_path):
     assert out["els"]["ct-tab-maintenance"]["attrs"].get("aria-selected") == "true"
 
 
+def test_a_done_line_without_a_date_reads_done_alone(tmp_path):
+    """The server sorts a line with no done_at last; its words are "Done", not "Done " with nothing after it."""
+    undated = dict(DONE_PRAIRIE, done_at=None)
+    out = run(tmp_path, me("salesperson"), search="?tab=done", done=[undated])
+    pill = re.search(r'ct-done-pill">(.*?)</span>', markup(out, "ct-list")).group(1)
+    assert re.sub(r"<svg.*?</svg>", "", pill) == "Done"
+
+
 def test_an_empty_done_tab_says_so(tmp_path):
     out = run(tmp_path, me("salesperson"), search="?tab=done")
     assert out["els"]["ct-tab-done"]["attrs"].get("aria-selected") == "true"

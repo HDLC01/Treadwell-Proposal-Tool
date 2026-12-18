@@ -1075,7 +1075,7 @@
   // ── the Done tab (#1020) ───────────────────────────────────────────────────────────────────
   /** "Done Nov 4, 2026 by Avery Quill", or "Done Nov 4, 2026" when nobody was recorded. */
   function doneWords(a) {
-    return "Done " + (a.done_at ? BD.fmtBizDate(a.done_at) : "") + (a.done_by_name ? " by " + a.done_by_name : "");
+    return "Done" + (a.done_at ? " " + BD.fmtBizDate(a.done_at) : "") + (a.done_by_name ? " by " + a.done_by_name : "");
   }
 
   /** When it comes back: "Back the week of Nov 9" (maintenance), "Due again from Jan 19, 2027" (BD), or
@@ -1110,8 +1110,10 @@
     if (!a || btn.disabled) return;
     BD.setBusy(btn, true);
     Api.post(Api.path("tasks", a.task_id, "reopen"), {}).then(function (r) {
-      var carried = r && r.task && r.task.status === "carried";
-      var words = "Undone. " + a.name + (carried ? " is on next week's list." : " is back on This Week.");
+      // Only "open" puts it back on This Week. On the weekend after the Friday batch the row goes to next week's
+      // list: the line's task answers "carried", or "snoozed" when its person no longer qualifies.
+      var here = r && r.task && r.task.status === "open";
+      var words = "Undone. " + a.name + (here ? " is back on This Week." : " is on next week's list.");
       var said = function () {
         focusId("ct-tab-" + S.tab);
         BD.toast(words, { kind: "ok" });
@@ -1119,8 +1121,11 @@
       };
       return reload().then(said, said);
     }, function (e) {
+      // Refused (already undone in another tab, or the row can no longer carry): say why, then catch up, so a
+      // stale line does not stay with a working Undo.
       BD.setBusy(btn, false);
       BD.toast(errText(e), { kind: "error" });
+      reload().then(null, function () {});      // the toast has said why; a failed load keeps the page as it is
     });
   }
 

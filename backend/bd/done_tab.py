@@ -11,6 +11,8 @@ Newest `done_at` first (sort=name: by name), ties by company id.
 
   * owner / account_owner / people: as the company's BD or Maintenance tab row (contacts_service.account_owners,
     account_owner_refs), from the row's tab: `tab` is "maintenance" for a "Due now" row, else "bd" (row_tab).
+    A company moved after its Done (nobody left on the row's tab, people on the other) reads from the other tab,
+    so the line shows its people, its owner and when it comes back as the tab it sits on now.
   * done_at / done_by / done_by_name: the latest Done on the row; done_by null when nobody was recorded (a row a
     logged call closed before #1011).
   * task_id, week_start, week_owner: the row Undo reopens (POST /api/bd/tasks/{id}/reopen, unchanged), its week,
@@ -26,8 +28,9 @@ Newest `done_at` first (sort=name: by name), ties by company id.
                    the due date has passed (before today), or nobody there has a due date.
     Nothing here can be edited (D4).
 
-Not listed: a company archived (read through contacts_summary.archived_at, so the company's archive covers it),
-merged into another (companies.merged_into) or deleted (its tasks go with its people). No migration.
+Not listed: a company archived (companies.archived_at, #1017), merged into another (companies.merged_into, kept as
+a guard although a merge moves the people and so their tasks) or deleted (its tasks go with its people). No
+migration.
 """
 from __future__ import annotations
 
@@ -64,8 +67,7 @@ _LINES = (
     " db.name as done_by_name"
     " from line join companies co on co.id = line.company_id"
     " left join users wo on wo.id = line.owner_id left join users db on db.id = line.done_by"
-    " where line.any_done and not (line.due and line.any_open) and co.merged_into is null"
-    " and not exists (select 1 from contacts_summary s where s.company_id = co.id and s.archived_at is not null)")
+    " where line.any_done and not (line.due and line.any_open) and co.merged_into is null and co.archived_at is null")
 
 
 def comes_back(tab: str, due_dates: list, row_week: Any, start_week: Any, today: Any) -> dict:
@@ -95,24 +97,31 @@ def may_undo(me: dict, row: Any, today: _dt.date) -> bool:
 
 def accounts(conn, me: dict, sort: str, limit: int, offset: int) -> tuple:
     """(total, [Done tab line]) for the asker `me`."""
-    total = conn.execute("select count(*) as n from (" + _LINES + ") d").fetchone()["n"]
+    # One pass: the page and, on each of its lines, how many lines there are in all. A page past the end has no
+    # line to carry it, so only then is it counted on its own.
     rows = conn.execute(
-        "with d as (" + _LINES + ")"
-        " select line.*, live.last_live_at, conn.last_connection_at from d line join companies co on co.id = line.id"
+        "with d as (" + _LINES + "), counted as (select d.*, count(*) over () as total from d)"
+        " select line.*, live.last_live_at, conn.last_connection_at from counted line"
+        " join companies co on co.id = line.id"
         " left join lateral (" + company_facts.LIVE_AT_COMPANY + ") live on true"
         " left join lateral (" + company_facts.CONNECTION_AT_COMPANY + ") conn on true"
         " order by " + SORTS[sort] + " limit %(limit)s offset %(offset)s",
         {"limit": limit, "offset": offset}).fetchall()
-    tab_of = {r["id"]: ("maintenance" if r["due"] else "bd") for r in rows}
-    people = {}
-    for tab in ("bd", "maintenance"):
-        people.update(account_owners(conn, [i for i, t in tab_of.items() if t == tab], tab))
-    owner_of = account_owner_refs(conn, list(tab_of))
+    if rows:
+        total = rows[0]["total"]
+    else:
+        total = conn.execute("select count(*) as n from (" + _LINES + ") d").fetchone()["n"] if offset else 0
+    ids = [r["id"] for r in rows]
+    people = {tab: account_owners(conn, ids, tab) for tab in ("bd", "maintenance")}
+    owner_of = account_owner_refs(conn, ids)
     today = bizdate.today_central()
     items = []
     for r in rows:
-        tab = tab_of[r["id"]]
-        owner, others, ps = people[r["id"]]
+        tab = "maintenance" if r["due"] else "bd"
+        other = "bd" if tab == "maintenance" else "maintenance"
+        if not people[tab][r["id"]][2] and people[other][r["id"]][2]:
+            tab = other                    # moved after its Done: its people are on the other tab now
+        owner, others, ps = people[tab][r["id"]]
         field = "maintenance_due_date" if tab == "maintenance" else "next_due_date"
         back = comes_back(tab, [p[field] for p in ps], r["week_start"], r["start_week"], today)
         items.append(serialize.done_account(r, tab, owner, others, ps, owner_of[r["id"]], back,

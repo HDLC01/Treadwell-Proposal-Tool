@@ -1482,17 +1482,17 @@ tab), and four more fields:
 | `archive_reason` | string or null | the confirm's optional "Why?" |
 | `tabs` | [string] | the tabs it came from and goes back to on Restore, from its people's categories: `["bd"]`, `["maintenance"]` or `["bd", "maintenance"]` |
 
-A **Done tab** line (`category` `done`, #1020, `bd/done_tab.py`) is an Account with the people of its row's tab
+A **Done tab** line (`category` `done`, #1020, `bd/done_tab.py`) is an Account with the people of its `tab`
 (`owner`, `account_owner`, `people` as on that tab), for every company whose **latest row** on any This Week list
 is done. The latest row is the row (WeekRow, #828) of the company's latest task: the latest week, then the task
 made last. So a later row in any state (open, done, "Not this week", carried; a Friday batch, a carried copy or
 Give me another) takes the company off, and a company Done in two weeks is listed once, from the later week. An
-archived company (read through `contacts_summary.archived_at`), a merged-away one and a deleted one are not
+archived company (`companies.archived_at`, #1017), a merged-away one and a deleted one are not
 listed. Nothing on it can be edited (D4). Eleven more fields:
 
 | Field | Type | Notes |
 |---|---|---|
-| `tab` | string | the row's tab: `maintenance` for a "Due now" row, else `bd` (WeekRow `category`) |
+| `tab` | string | the row's tab: `maintenance` for a "Due now" row, else `bd` (WeekRow `category`). A company moved after its Done, with nobody left on the row's tab and people on the other, reads from the other tab: its people, its owner and when it comes back as that tab |
 | `task_id` | int | a task of the row: Undo reopens it (`POST /api/bd/tasks/{id}/reopen` with this id), with its answers unchanged |
 | `week_start` | date | the row's week (a Monday) |
 | `week_owner` | UserRef | whose list the row is on |

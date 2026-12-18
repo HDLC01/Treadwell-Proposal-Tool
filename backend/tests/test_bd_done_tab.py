@@ -9,8 +9,10 @@ THE RULES (bd/done_tab.py, GET /api/bd/contacts/accounts?category=done in bd/rou
     takes the company off; a later Done puts it back once, from the later week.
   * Maintenance (the row is the "Due now" group): "Back the week of" is the Monday of its people's earliest
     maintenance_due_date (a person with none is due now), never before the week after the row's week, never
-    before the Start week. BD: "Due again from" is the earliest next_due_date of its people (one nobody there
-    has: due now). Once the week has come, or the date has passed: waiting for a spot on the 10.
+    before the Start week. BD: "Due again from" is the earliest next_due_date of its people (a person never
+    reached has none and is skipped; when nobody there has one, it is waiting). Once the week has come, or the
+    date has passed: waiting for a spot on the 10. The line reads from the row's tab, or from the other tab when
+    the company was moved after its Done and nobody is left on the row's tab.
   * `undo` only while the row's week is this week, for the list's owner or a BD admin; it goes through
     POST /api/bd/tasks/{id}/reopen, which answers as it does for any row.
   * Archived (read through contacts_summary), merged-away and deleted companies are not listed.
@@ -166,12 +168,12 @@ def test_give_me_another_picking_it_takes_it_off(bd_seeded, bd_as_user, bd_db):
 
 
 # ── when it comes back: maintenance ─────────────────────────────────────────────────────────────
-def maintenance_expected(db, row_week, today):
+def maintenance_expected(db, row_week, today, company=KAW):
     """The rule, read from the cadence view: the Monday of the earliest maintenance_due_date (none: due now),
     not before the week after the row's week, not before the Start week."""
     floor = D(row_week) + dt.timedelta(days=7)
-    dates = [d or floor for d in view(db, KAW, "maintenance_due_date", "maintenance")]
-    start = db.execute("select start_week from bd.companies where id = %s", (KAW,)).fetchone()["start_week"]
+    dates = [d or floor for d in view(db, company, "maintenance_due_date", "maintenance")]
+    start = db.execute("select start_week from bd.companies where id = %s", (company,)).fetchone()["start_week"]
     first = min(dates)
     week = max([first - dt.timedelta(days=first.weekday()), floor] + ([start] if start else []))
     return week.isoformat(), week <= today - dt.timedelta(days=today.weekday())
@@ -241,6 +243,54 @@ def test_bd_waits_for_a_spot_once_the_date_has_passed(bd_seeded, bd_as_user, bd_
     x = line(bd_as_user(AVERY), BLUESTEM)
     assert view(bd_db, BLUESTEM, "cadence_status", "bd")[0] == "behind"
     assert (x["due_again_from"], x["waiting"]) == (due.isoformat(), True)
+
+
+# ── a company moved after its Done: the line follows where its people are now ───────────────────
+def test_a_bd_company_moved_to_maintenance_after_done_reads_as_maintenance(bd_seeded, bd_as_user, bd_db):
+    """Avery marks Prairie's BD row 302 Done, then Prairie is moved to Maintenance. Its people are on the
+    Maintenance tab now: the line shows them and their owner, and when they come back as maintenance does."""
+    avery = bd_as_user(AVERY)
+    assert avery.post("/api/bd/tasks/302/done", json={}).status_code == 200
+    assert avery.post("/api/bd/contacts/accounts/%d/move" % PRAIRIE, json={"to": "maintenance"}).status_code == 200
+    people = view(bd_db, PRAIRIE, "id", "maintenance")
+    assert people and view(bd_db, PRAIRIE, "id", "bd") == []
+    x = line(avery, PRAIRIE)
+    assert (x["tab"], x["task_id"], x["people_count"]) == ("maintenance", 302, len(people))
+    assert [p["id"] for p in x["people"]] == people and x["owner"] is not None
+    assert (x["back_week"], x["waiting"]) == maintenance_expected(bd_db, "2026-11-02", D("2026-11-04"), PRAIRIE)
+    assert x["due_again_from"] is None
+
+
+def test_a_maintenance_company_moved_to_bd_after_done_reads_as_bd(bd_seeded, bd_as_user, bd_db):
+    avery = bd_as_user(AVERY)
+    assert avery.post("/api/bd/tasks/301/done", json={}).status_code == 200
+    assert avery.post("/api/bd/contacts/accounts/%d/move" % KAW, json={"to": "bd"}).status_code == 200
+    people = view(bd_db, KAW, "id", "bd")
+    assert people and view(bd_db, KAW, "id", "maintenance") == []
+    x = line(avery, KAW)
+    assert (x["tab"], x["task_id"], x["people_count"], x["back_week"]) == ("bd", 301, len(people), None)
+    assert [p["id"] for p in x["people"]] == people and x["owner"] is not None
+    dates = [d for d in view(bd_db, KAW, "next_due_date", "bd") if d]
+    assert x["due_again_from"] == (min(dates).isoformat() if dates else None)
+
+
+# ── the row's status and who pressed Done ───────────────────────────────────────────────────────
+def test_a_due_now_row_part_done_and_part_open_is_not_listed(bd_seeded, bd_as_user, bd_db):
+    """Kaw's "Due now" group is Hal's 301 (open) and, here, Nora's task (done): some of it is still open."""
+    nora = add_task(bd_db, 201, 31, "done", kind="maintenance", done_by=AVERY)
+    assert KAW not in ids(bd_as_user(AVERY))
+    bd_db.execute("update bd.tasks set status = 'done', done_at = now() where id = 301")
+    assert KAW in ids(bd_as_user(AVERY)) and nora
+
+
+def test_the_latest_done_on_the_row_names_who_pressed_it(bd_seeded, bd_as_user, bd_db):
+    """Two tasks on Kaw's "Due now" row, done by different people: the later Done is the one named."""
+    nora = add_task(bd_db, 201, 31, "done", kind="maintenance", done_by=BLAIR)
+    bd_db.execute("update bd.tasks set done_at = now() - interval '1 hour' where id = %s", (nora,))
+    bd_db.execute("update bd.tasks set status = 'done', done_at = now(), done_by = %s where id = 301", (AVERY,))
+    assert line(bd_as_user(AVERY), KAW)["done_by_name"] == "Avery Quill"
+    bd_db.execute("update bd.tasks set done_at = now() + interval '1 hour' where id = %s", (nora,))
+    assert line(bd_as_user(AVERY), KAW)["done_by_name"] == "Blair Fenn"
 
 
 # ── Undo ────────────────────────────────────────────────────────────────────────────────────────
