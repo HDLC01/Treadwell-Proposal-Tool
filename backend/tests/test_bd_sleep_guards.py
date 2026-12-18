@@ -139,6 +139,35 @@ def test_undo_of_a_merge_into_a_company_archived_since_is_refused(bd_seeded, bd_
     assert company_of(bd_db, 22) == PRAIRIE_INC
 
 
+def test_recently_merged_leaves_out_a_merge_whose_survivor_is_archived(bd_seeded, bd_as_user, bd_db):
+    """BD Admin's "Recently merged" lists the merges Undo may still take, so not one into a sleeping company."""
+    casey = bd_as_user(CASEY)
+    mid = casey.post("/api/bd/contacts/accounts/%d/merge" % PRAIRIE_INC,
+                     json={"into": PRAIRIE, "name_from": PRAIRIE}).json()["merge"]["id"]
+
+    def merges():
+        r = casey.get("/api/bd/contacts/accounts/duplicates")
+        assert r.status_code == 200, r.text
+        return [m["id"] for m in r.json()["merges"]]
+    assert merges() == [mid]
+    archive(bd_as_user(EMERY), PRAIRIE)
+    assert merges() == []
+    archive(bd_as_user(EMERY), PRAIRIE, archived=False)
+    assert merges() == [mid]
+
+
+def test_undo_says_changed_since_before_restore_first(bd_seeded, bd_as_user, bd_db):
+    """A merge Undo can never take says so first: a restore would gain the person nothing."""
+    casey = bd_as_user(CASEY)
+    mid = casey.post("/api/bd/contacts/accounts/%d/merge" % PRAIRIE_INC,
+                     json={"into": PRAIRIE, "name_from": PRAIRIE}).json()["merge"]["id"]
+    r = bd_as_user(EMERY).patch("/api/bd/contacts/22", json={"company": {"id": 14}})         # Rory leaves
+    assert r.status_code == 200, r.text
+    archive(bd_as_user(EMERY), PRAIRIE)
+    refused(casey.post("/api/bd/contacts/accounts/merges/%d/undo" % mid),
+            "Something changed since this merge, so it can't be undone.")
+
+
 def test_same_company_leaves_archived_accounts_out(bd_seeded, bd_as_user, bd_db):
     casey = bd_as_user(CASEY)
 

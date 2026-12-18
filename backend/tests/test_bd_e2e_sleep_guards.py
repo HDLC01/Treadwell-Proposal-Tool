@@ -7,10 +7,12 @@ page drawn before the archive shows the server's "Restore <Company> first." wher
 
   * Add contact opened with the company preset (?company=, the old Add someone link): the save is refused
     under the Company field and nobody is added. The real server answers.
-  * Draft email on a contact page drawn before the archive: the sheet says it, with no Ask Claude again,
-    and the page reads the contact again, so the archived notice shows. The envelope: no Gmail window, the
-    words in a toast, the page catches up. The Gmail routes are answered in the browser (this live app has
-    no Gmail set up), with the refusal the real server gives (tests/test_bd_gmail_api.py proves it).
+  * Draft email on a contact page drawn before the archive: the sheet closes (keeping any typed words),
+    the refusal is a toast, and the page reads the contact again, with focus on the archived notice. The
+    envelope: no Gmail window, the words in a toast, the page catches up. The Gmail routes are answered in
+    the browser (this live app has no Gmail set up), with the refusal the real server gives
+    (tests/test_bd_gmail_api.py proves it).
+  * The Contacts list's Archived tab: a person's email is text, never a Gmail link.
 
   10 Prairie Ridge Builders LLC   Dana Whitlow 21 (Avery's, alone there), dana.whitlow@prairieridge.example.com.
 Everything is made up.
@@ -93,6 +95,9 @@ def test_add_someone_is_gone_and_the_preset_add_page_is_refused_under_company(op
     err = add.locator("#add-company-err")
     expect(err).to_have_text(RESTORE)
     expect(add.locator("#add-company")).to_have_attribute("aria-invalid", "true")
+    # Only the refusal: no green check on the company, no "Dana already works at..." question to answer.
+    expect(add.locator("#add-company-check")).to_be_hidden()
+    expect(add.locator("#add-dupe")).to_be_hidden()
     expect(toasts(add)).to_have_count(0)                                    # never "Morgan Example added."
     assert run_sql(url, "select count(*) as n from contacts")[0]["n"] == before, "nobody is added"
     assert sideways(add) <= 1
@@ -181,3 +186,29 @@ def test_a_stale_pages_envelope_opens_no_gmail_window_and_says_restore_first(ope
     assert api(pg, "/api/bd/contacts/%d" % DANA)["account"]["archived_at"]
     assert p.http == [(409, "/api/bd/contacts/%d/gmail-compose" % DANA)], p.http
     p.http.clear()
+
+
+# ── The Contacts list's Archived tab ─────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("gmail", [None, CONNECTED], ids=["no-gmail", "gmail-connected"])
+def test_the_archived_tabs_email_is_text_and_opens_no_gmail_window(open_as, expect, gmail):
+    """On the Archived tab a person's email is words, as on their page: without Gmail connected the link
+    would open Gmail's compose window To them with no server check, and with it the click is only refused."""
+    open_, url = open_as
+    g = Gmail(url, gmail) if gmail else None
+    p, pg = open_("/bd/contacts.html?tab=archived", g, wait="#ct-list .ct-acct, #ct-list .empty")
+    archive(pg)
+    pg.reload()
+    row = pg.locator('#ct-list .ct-acct[data-acct="%d"]' % PRAIRIE)
+    row.locator(".ct-acct-toggle").click()
+    dana = row.locator('.ct-person[data-contact="%d"]' % DANA)
+    expect(dana.locator(".ct-p-email")).to_contain_text("dana.whitlow@prairieridge.example.com")
+    expect(dana.locator(".ct-p-email a")).to_have_count(0)
+    expect(pg.locator("#ct-list a.ct-p-mail")).to_have_count(0)
+    if g:
+        assert g.posts("/gmail-compose") == []
+    else:
+        shot(pg, "archived-tab-email-text-desktop")
+        pg.set_viewport_size(PHONE_375)
+        expect(dana.locator(".ct-p-name")).to_be_visible()
+        assert sideways(pg) <= 1
+        shot(pg, "archived-tab-email-text-phone")

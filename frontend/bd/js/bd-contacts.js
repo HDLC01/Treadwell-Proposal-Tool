@@ -598,18 +598,20 @@
     // A Gmail new-email window in a new tab (BD.gmailComposeHref), not the computer's own mail app.
     // With the person's Gmail connected, a click opens a blank draft in their own Gmail instead (the
     // list's click handler, BD.gmail.composeClick; Hanz, 2026-12-09). An Unconfirmed email is text in the
-    // caution style, never a Gmail link, until somebody confirms it (#1064 settled question 8).
+    // caution style, never a Gmail link, until somebody confirms it (#1064 settled question 8). So is anyone's
+    // on the Archived tab, until the company is restored (#1019): the link opened Gmail with no server check.
+    var asleep = tab === "archived";        // an Archived account's people: nobody to call, write or star (#1017)
     var unconfirmedEmail = !!(p.email && p.unconfirmed_email);
-    var mail = p.email && !unconfirmedEmail ? BD.gmailComposeHref(p.email, S.me && S.me.email) : "";
+    var mail = p.email && !unconfirmedEmail && !asleep ? BD.gmailComposeHref(p.email, S.me && S.me.email) : "";
     var emailHtml = unconfirmedEmail
       ? BD.unconfirmed.valueHTML(uncOpts(p, "email", tab), '<span class="ct-p-unc-mail" title="' + esc(p.email) + '">' + esc(p.email) + "</span>") + draftLinkHtml(p, tab)
       : mail ? '<a class="ct-p-mail" href="' + esc(mail) + '" target="_blank" rel="noopener noreferrer" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" +
-        draftLinkHtml(p, tab) : '<span class="ct-none">No email</span>';
+        draftLinkHtml(p, tab)
+      : p.email ? '<span class="ct-p-text-mail" title="' + esc(p.email) + '">' + esc(p.email) + "</span>" : '<span class="ct-none">No email</span>';
     var match = !!(hit && hit.people.indexOf(p.id) !== -1);
     // At phone width an Unconfirmed phone, its sign and the whole number, is a line of its own under the
     // name (#1067, settled question 21; bd.css .ct-person.has-uphone): beside Call it would not fit.
     var uphone = !!(phone && p.unconfirmed_phone);
-    var asleep = tab === "archived";        // an Archived account's people: nobody to call, write or star (#1017)
     if (asleep) tel = "";
     return '<div class="ct-person' + BD.primaryClass(p) + (match ? " is-match" : "") + (uphone ? " has-uphone" : "") + '" data-contact="' + esc(p.id) + '" role="listitem">' +
       '<div class="ct-p-who">' + (BD.primaryHTML(p, !asleep && mayMarkPrimary(p), a && a.name, "ct-ps-" + tab + "-" + p.id) ||

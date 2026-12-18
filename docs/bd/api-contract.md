@@ -1769,7 +1769,8 @@ outlook.com, comcast.net and the others the code lists), among the people at the
 not archived, is a **hint** shown with the pair; a hint alone never makes a pair. A pair is listed only
 when at least one of the two has a BD person who is not archived (they are likely duplicate BD
 accounts, and the BD tab shows that one): two maintenance-only accounts, or two with nobody, are never
-listed. An account merged away, and a pair kept separate, is never listed.
+listed. An account merged away, an Archived account (on either side, #1019), and a pair kept separate,
+is never listed.
 
 #### `GET /api/bd/contacts/accounts/duplicates` (assistant)
 
@@ -1778,7 +1779,8 @@ the account with the lower id; pairs come in cleaned-name order, then by id. An 
 pair, on either side (#1019, spec #1009 decided 16: it cannot be merged until it is restored). `people_count` counts the
 people who are not archived, BD and maintenance alike (all of them move in a merge). `merges` is the
 "Recently merged" list: the latest 10 merges Undo may still take, newest first: not undone, and the
-survivor not merged on since (Undo would refuse that one). A Merge here has the same shape as the
+survivor neither merged on nor archived since (Undo would refuse either; a merge into an account
+archived since is listed again once it is restored). A Merge here has the same shape as the
 merge route's answer; `people_count` is the survivor's people now.
 
 ```json
@@ -1860,7 +1862,8 @@ again after an undo); 409 `"Something changed since this merge, so it can't be u
 moved is no longer at the survivor, because they moved company or the survivor was merged on with them;
 the survivor was renamed after the merge renamed it; or the account's mark is no longer this merge's);
 409 `"Restore <Company> first."`, naming the survivor, when the survivor was archived since (#1019: Undo would put
-people back on a live account straight out of a sleeping one; restore it first).
+people back on a live account straight out of a sleeping one; restore it first). The changed-since check
+comes first, so a merge Undo can never take says that, not "Restore first".
 The people it moves back keep their Primary contact flag as it is now (#1015). The `"star"` key (the
 account's own star, before #1010) and the `"lead"` key (a Starred contact an older merge carried, before
 #1015) an older merge event holds are ignored: Undo changes nothing about primaries.

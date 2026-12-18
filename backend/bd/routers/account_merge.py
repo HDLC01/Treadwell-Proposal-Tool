@@ -98,15 +98,15 @@ def _people(conn, company_id) -> int:
 def _recent_merges(conn) -> list:
     """The latest merges Undo may still take: not undone, the account still marked merged into the
     survivor (a cut-over copy puts no mark back on an account that gained people in the old app,
-    #812), and the survivor not merged on since."""
+    #812), the survivor not merged on since, and not archived since (#1019: Undo would split people out
+    of a sleeping company; restored, the merge is listed again)."""
     rows = conn.execute(
         "select e.id, e.at, e.data, u.id as by_id, u.name as by_name, lo.name as account_name, su.name as into_name,"
-        " (select count(*) from contacts c where c.company_id = su.id and su.archived_at is null)::integer"
-        "   as people_count"
+        " (select count(*) from contacts c where c.company_id = su.id)::integer as people_count"
         " from events e left join users u on u.id = e.actor_id"
         " join companies lo on lo.id = (e.data->>'company_id')::bigint"
         " join companies su on su.id = (e.data->>'into')::bigint"
-        " where e.kind = %s and lo.merged_into = su.id and su.merged_into is null"
+        " where e.kind = %s and lo.merged_into = su.id and su.merged_into is null and su.archived_at is null"
         " and not exists (select 1 from events x where x.kind = %s and (x.data->>'merge_id')::bigint = e.id)"
         " order by e.id desc limit %s", (MERGED, UNDONE, MERGES_SHOWN)).fetchall()
     return [serialize.account_merge(
@@ -191,8 +191,6 @@ def undo_merge(merge_id: str = Path(alias="id"), body: Any = Body(None),
         if conn.execute("select 1 from events where kind = %s and (data->>'merge_id')::bigint = %s",
                         (UNDONE, mid)).fetchone():
             raise errors.conflict(ALREADY_UNDONE)
-        if into["archived_at"] is not None:
-            raise cs.restore_first(into["name"])
         ids = [int(i) for i in data.get("contacts") or [] if _body_id(i) is not None]
         # Lock the people it moved before looking at them, so a company change at the same moment is
         # either seen here or waits until Undo is done. Someone deleted for good since (#853) is not
@@ -205,6 +203,10 @@ def undo_merge(merge_id: str = Path(alias="id"), body: Any = Body(None),
         if (loser["merged_into"] != into_id or loser["merged_at"] != ev["at"] or at_survivor != len(ids)
                 or (renamed and into["name"] != data.get("name_after"))):
             raise errors.conflict(CHANGED_SINCE)
+        # A survivor archived since (#1019): Undo would split people out of a sleeping company. After the
+        # changed-since check, so a merge Undo can never take says so, not "Restore first" for nothing.
+        if into["archived_at"] is not None:
+            raise cs.restore_first(into["name"])
         conn.execute("update contacts set company_id = %s where id = any(%s) and company_id = %s",
                      (loser_id, ids, into_id))
         name = into["name"]
