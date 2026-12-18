@@ -44,11 +44,11 @@
  * person is at an Archived account (`archived_account`) says "<Company> is archived in BD" and has no Add to
  * BD. In its place, "Restore <Company> first": a link to the Contacts page's Archived tab, opened on that
  * account, for the account's owner and BD admins (BD.mayArchiveCompany, the rule Restore itself checks),
- * and nothing for everyone else, who read the note alone. A person who is a BD contact there
- * (`archived_contact`) has no Edit and no Not a BD contact either: they are a BD contact already. A new
- * person there keeps both, and a company typed that is not archived brings Add back. The card follows the
- * account on every load: once restored, the BD contact is in BD (off the page) and the new person's Add
- * works.
+ * and nothing for everyone else, who read the note alone. Edit and Not a BD contact stay (the decision
+ * replaces Add only), so anyone with review_potential can still clear the card or fix a typo. A person who
+ * is a BD contact there (`archived_contact`) never gets Add; for a new person there, a company typed that is
+ * not archived brings Add back. The card follows the account on every load: once restored, the BD contact
+ * is in BD (off the page) and the new person's Add works.
  *
  * One Add, set-aside, Move back or Save at a time. Routes are under /api/bd/ (docs/bd/api-contract.md).
  */
@@ -123,9 +123,7 @@
     var a = p && p.state === "to_review" ? p.archived_account : null;
     return a && a.id != null ? a : null;
   }
-  /** A BD contact at an Archived account: their card offers only "Restore <Company> first". */
-  function isAsleepContact(p) { return !!asleepOf(p) && !!p.archived_contact; }
-  function mayEdit(p) { return can.review_potential === true && p.state === "to_review" && !isAsleepContact(p); }
+  function mayEdit(p) { return can.review_potential === true && p.state === "to_review"; }
   /** Add to BD: never for a person at an Archived account (#1029). */
   function mayAdd(p) { return mayEdit(p) && !asleepOf(p); }
   function busy() { return !!(saving || adding || deciding); }
@@ -226,7 +224,8 @@
       "<span>" + esc("Restore " + (trim(a.name) || "the company") + " first") + "</span></a>";
   }
 
-  /** A BD contact at an Archived account's foot (#1029): the Restore link, or nothing at all. */
+  /** The foot of a card at an Archived account for someone who cannot edit it (#1029): the Restore link, or
+   *  nothing at all. */
   function asleepFootHtml(p) {
     var link = restoreHtml(p);
     return link ? '<div class="rv-card-foot rv-asleep-foot"><div class="rv-actions">' + link + "</div></div>" : "";
@@ -302,7 +301,7 @@
     var props = p.proposals || [];
     var open = editing === p.email && mayEdit(p);
     var phone = trim(p.phone) ? '<span class="rv-phone"><span class="rv-sep" aria-hidden="true"> · </span>' + esc(BD.fmtPhone(p.phone)) + "</span>" : "";
-    var foot = isAsleepContact(p) ? asleepFootHtml(p) : mayEdit(p) && !open ? reviewFootHtml(p, i, name)
+    var foot = mayEdit(p) && !open ? reviewFootHtml(p, i, name)
       : p.state === "added" ? addedFootHtml(p) : p.state === "not_a_bd_contact" ? asideFootHtml(p)
       : asleepOf(p) ? asleepFootHtml(p) : "";
     return '<article class="card rv-card' + (open ? " is-editing" : "") + '" data-email="' + esc(p.email) + '" aria-labelledby="rv-n-' + i + '">' +

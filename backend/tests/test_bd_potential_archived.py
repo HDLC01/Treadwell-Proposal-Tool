@@ -6,6 +6,7 @@ restore go through the real route (POST /api/bd/contacts/accounts/{id}/archive, 
     A BD contact at an Archived account, and a new person whose company (by name or email domain) is an
     Archived account, both show on To review marked "<Company> is archived in BD". Neither can be added:
     Add is refused with "Restore <Company> first." and writes nothing, and Add never restores the company.
+    Only Add is refused (spec decision 1): both can still be corrected, set aside and moved back.
     The card names the account (`archived_account`: id, name, and its owner, so the page links to the
     Archived tab for the owner and BD admins only) and, for a person already in BD, their BD contact
     (`archived_contact`). After a restore the person already in BD drops off as In BD and a new person's
@@ -206,6 +207,15 @@ def test_a_person_who_also_matches_a_contact_at_a_live_account_stays_in_bd(bd_se
     assert card(bd_as_user, DANA) is None
 
 
+def test_the_drawer_sends_no_archived_account_on_an_in_bd_row(bd_seeded, bd_as_user, provide):
+    # Dana's email domain is account 10's, archived; her BD match 33 is at live 11: In BD, nothing archived
+    provide()
+    archive(bd_as_user, 10)
+    dana = [p for p in ok(bd_as_user("salesperson").get(LIST + "?project_id=p-5"))["items"] if p["email"] == DANA][0]
+    assert dana["state"] == "in_bd"
+    assert (dana["archived_account"], dana["archived_contact"]) == (None, None)
+
+
 def test_a_live_card_carries_no_archived_account(bd_seeded, bd_as_user, provide):
     provide()
     kit = card(bd_as_user, KIT)
@@ -240,12 +250,32 @@ def test_a_bd_contact_at_an_archived_account_is_never_re_created_whatever_compan
     assert bd_db.execute("select count(*) as n from bd.companies where name = 'Fresh Start Paving'").fetchone()["n"] == 0
 
 
-def test_a_bd_contact_at_an_archived_account_cannot_be_set_aside_or_corrected(bd_seeded, bd_db, bd_as_user, provide):
+def test_a_bd_contact_at_an_archived_account_can_be_set_aside_moved_back_and_corrected_but_never_added(
+        bd_seeded, bd_db, bd_as_user, provide):
+    # spec decision 1 replaces Add to BD only: anyone with review_potential can still clear the card
     provide()
     archive(bd_as_user)
-    refused(bd_as_user("salesperson").post(SET_ASIDE, json={"email": MARISA}), 409, RESTORE)
-    refused(bd_as_user("salesperson").post(EDIT, json={"email": MARISA, "name": "M Cole"}), 409, RESTORE)
-    assert stored(bd_db, MARISA) is None
+    blair = bd_as_user("salesperson")
+    fixed = ok(blair.post(EDIT, json={"email": MARISA, "name": "M Cole"}))["item"]
+    assert (fixed["name"], fixed["archived_contact"]["id"], fixed["company_note"]) == ("M Cole", 23, ARCHIVED_NOTE)
+    aside = ok(blair.post(SET_ASIDE, json={"email": MARISA}))["item"]
+    assert (aside["state"], aside["company"]) == ("not_a_bd_contact", COTTON_NAME), "the account she is at"
+    assert stored(bd_db, MARISA)["snapshot"]["company"] == COTTON_NAME
+    back = ok(blair.post(MOVE_BACK, json={"email": MARISA}))
+    assert (back["listed"], back["item"]["archived_contact"]["id"]) == (True, 23)
+    refused(blair.post(ADD, json={"email": MARISA}), 409, RESTORE)
+    assert [c["id"] for c in contacts_of(bd_db, MARISA)] == [23]
+
+
+def test_a_typo_that_matches_a_bd_contact_at_an_archived_account_can_be_corrected_back(bd_seeded, bd_db, bd_as_user,
+                                                                                      provide):
+    provide()
+    archive(bd_as_user)
+    blair = bd_as_user("salesperson")
+    typo = ok(blair.post(EDIT, json={"email": IVY, "phone": "816-555-0103"}))["item"]       # Marisa's phone
+    assert typo["archived_contact"] == {"id": 23, "name": "Marisa Cole"}
+    back = ok(blair.post(EDIT, json={"email": IVY, "phone": "816-555-0190"}))["item"]
+    assert (back["archived_contact"], back["archived_account"]["id"]) == (None, COTTON), "a new person again"
 
 
 def test_a_new_person_at_an_archived_account_can_still_be_set_aside_moved_back_and_corrected(bd_seeded, bd_db,

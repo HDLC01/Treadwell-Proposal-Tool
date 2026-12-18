@@ -845,7 +845,8 @@ string.
   BD again (off the list) and the new person can be added.
 - `archived_contact` (#1029): with `archived_account`, the BD contact the person is at that account
   (`{ "id", "name" }`), by the same rule as in BD (email, then a phone; the lowest id); `null` for a new
-  person. Such a card has no Edit, Add to BD or Not a BD contact: they are a BD contact already.
+  person. Such a card never gets Add to BD, whatever company is typed; it keeps Edit and Not a BD contact
+  (spec decision 1 replaces Add only), so anyone with review_potential can still clear it.
 
 ### Analytics
 
@@ -3083,9 +3084,9 @@ phone counts, as on the list): they leave the list on the next load, and the pag
 - 409 `"Already added to BD."` or `"Already marked as not a BD contact."` for a decided person. An
   `added` person whose BD contact is gone reads as never decided and is corrected (their row goes back to
   `to_review`).
-- 409 `"Restore <Company> first."` with `fields.company` for a BD contact at an Archived account (a card
-  with `archived_contact`, #1029): nothing is written. A new person at one can be corrected, and a typed
-  company that is not archived takes the mark off their card.
+- A person at an Archived account (#1029) can be corrected like anyone on To review. For a new person a
+  typed company that is not archived takes the mark off their card. A BD contact there keeps the account
+  on their card, and a typed phone that stops matching them makes them a new person again.
 - 400 with `fields`: `email` `"Use one email address."` (missing, not text, a display string, a list,
   or longer than 254 characters); `name`, `company`, `phone` `"Use text."` or `"Keep this to N characters
   or fewer."` (200 for a name or a company, as Add contact takes; 40 for a phone), or `"This came from the
@@ -3178,8 +3179,8 @@ Response: the card, now `not_a_bd_contact`, with who set them aside and when:
   silently: the second is told what the first decided.
 - 404 `"That person is not on the review list."`: no proposal in the 90 days, already in BD, a skipped
   address, or the proposal list `offline`. Nothing is written.
-- 409 `"Restore <Company> first."` with `fields.company` for a BD contact at an Archived account (#1029):
-  they are a BD contact already. A new person at one can be set aside.
+- A person at an Archived account can be set aside (#1029: only Add is refused). A BD contact there keeps
+  the account's name on the card the decision saves.
 - 400 `email` `"Use one email address."`. A manager is 403.
 - The log line says a person was set aside and how many proposals their card had: never an email, a
   phone, a name, a company or a project.

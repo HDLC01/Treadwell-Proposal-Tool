@@ -72,6 +72,7 @@ function world(opts) {
   const body = { kids: [], appendChild(n) { this.kids.push(n); n.parentNode = this; return n; },
                  removeChild(n) { this.kids = this.kids.filter((k) => k !== n); n.parentNode = null; return n; } };
   const focused = [];
+  const nodes = {};                // an element asked for by id: the same one each time, so a repaint shows
   const opener = { focus() { focused.push("opener"); } };
   const head = { innerHTML: "",
                  querySelector: (sel) => (sel === ".bda-open" && /bda-open/.test(head.innerHTML) ? opener : null) };
@@ -82,7 +83,7 @@ function world(opts) {
       body,
       createElement: (tag) => ({ tag, innerHTML: "", className: "", id: "" }),
       getElementById: (id) => (id === "bda-head" ? (opts.head !== false ? head : null)
-        : { id, focus() { focused.push(id); } }),
+        : (nodes[id] = nodes[id] || { id, innerHTML: "", focus() { focused.push(id); } })),
       addEventListener: (n, f) => { listeners[n] = f; },
     },
     fetch: async (url, o) => {
@@ -99,7 +100,7 @@ function world(opts) {
     authHeaders: () => ({ Authorization: "Bearer made-up" }),
     bdMe: async () => opts.me,
   };
-  return { env, body, head, calls, listeners, focused };
+  return { env, body, head, calls, listeners, focused, nodes };
 }
 const tick = () => new Promise((r) => setImmediate(r));
 async function settle() { for (let i = 0; i < 12; i++) await tick(); }
@@ -216,8 +217,79 @@ def test_the_accounts_owner_sees_the_note_and_restore_first_in_place_of_add():
         assert "Cottonwood &amp; Sons Paving is archived in BD" in r
         assert RESTORE_LINK in r and "Restore Cottonwood &amp; Sons Paving first" in r
         assert 'data-bda-act="add"' not in r
-    assert "<input" not in contact and "<button" not in contact, "a BD contact there: nothing but the link"
-    assert 'data-bda-act="set-aside"' in new and 'data-bda-field="company"' in new, "a new person keeps the rest"
+        # spec decision 1 replaces Add to BD only: the boxes and Not a BD contact stay
+        assert 'data-bda-act="set-aside"' in r and 'data-bda-field="company"' in r
+
+
+def test_a_bd_contact_at_an_archived_account_reads_archived_in_bd_not_not_in_bd_yet():
+    got = rows(opened_as("salesperson", {"archive_company": True, "admin": False})["html"])
+    assert "Archived in BD" in got[0] and "Not in BD yet" not in got[0]
+    assert "Not in BD yet" in got[1], "a new person there is not in BD"
+
+
+ARCHIVED_PRESS = """
+(async () => {
+  const w = world(%s);
+  const g = M.create(w.env);
+  g.headHtml(%s, "Yard Resurface");
+  await settle();
+  await g.open(%s, "Yard Resurface");
+  await settle();
+  %s
+  await settle();
+  out({ html: pop(w), calls: w.calls, nodes: w.nodes });
+})();
+"""
+
+
+def archived_press(then, responses=None):
+    r = {GET_LIST: listed(ASLEEP), GET_USERS: {"status": 200, "body": {"ok": True, "items": USERS}}}
+    r.update(responses or {})
+    who = me("salesperson")
+    who["body"]["can"] = dict(who["body"]["can"], archive_company=True, admin=False)
+    return run(ARCHIVED_PRESS % (json.dumps({"me": who, "responses": r}), json.dumps(PID), json.dumps(PID), then))
+
+
+def test_add_on_a_person_at_an_archived_account_posts_nothing():
+    got = archived_press("""
+await g.onClick({ target: el({ bdaAct: "add", bdaI: "0" }) });
+await settle();
+await g.onClick({ target: el({ bdaAct: "add", bdaI: "1" }) });""")
+    assert posts(got) == []
+
+
+def test_a_new_person_given_a_company_that_is_not_archived_gets_add_back_in_place():
+    # the drawer has no Save: typing another company redraws the row's buttons, the boxes untouched
+    got = archived_press("""
+g.onInput({ target: el({ bdaI: "1", bdaField: "company", value: "Ruiz Coatings" }) });
+await g.onClick({ target: el({ bdaAct: "add", bdaI: "1" }) });""",
+                         responses={EDIT: {"status": 200, "body": {"ok": True, "item": ASLEEP[1], "in_bd": False}},
+                                    ADD: {"status": 201, "body": {"ok": True, "item": ASLEEP[1]}}})
+    acts = got["nodes"]["bda-acts-1"]["innerHTML"]
+    assert 'data-bda-act="add"' in acts and "bda-restore" not in acts
+    assert 'data-bda-act="set-aside"' in acts
+    assert posts(got) == [
+        (EDIT, {"email": "ivy.ruiz@cottonwoodpaving.example.com", "project_id": PID, "company": "Ruiz Coatings"}),
+        (ADD, {"email": "ivy.ruiz@cottonwoodpaving.example.com", "project_id": PID}),
+    ], "the typed company is saved first; the server still refuses one that is archived"
+
+
+def test_typing_the_archived_company_back_takes_add_away_again():
+    got = archived_press("""
+g.onInput({ target: el({ bdaI: "1", bdaField: "company", value: "Ruiz Coatings" }) });
+g.onInput({ target: el({ bdaI: "1", bdaField: "company", value: " cottonwood & sons paving " }) });
+await g.onClick({ target: el({ bdaAct: "add", bdaI: "1" }) });""")
+    acts = got["nodes"]["bda-acts-1"]["innerHTML"]
+    assert 'data-bda-act="add"' not in acts and RESTORE_LINK in acts
+    assert posts(got) == []
+
+
+def test_a_bd_contact_at_an_archived_account_never_gets_add_whatever_company_is_typed():
+    got = archived_press("""
+g.onInput({ target: el({ bdaI: "0", bdaField: "company", value: "Fresh Start Paving" }) });
+await g.onClick({ target: el({ bdaAct: "add", bdaI: "0" }) });""")
+    assert 'data-bda-act="add"' not in got["nodes"].get("bda-acts-0", {}).get("innerHTML", "")
+    assert posts(got) == [], "they are a BD contact already: never made a second one"
 
 
 def test_an_admin_sees_the_link_and_anyone_else_the_note_alone():

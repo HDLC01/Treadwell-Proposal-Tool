@@ -40,10 +40,10 @@ startup): one row per (proposal, person). This module turns them into ONE CARD P
     "Restore <Company> first" to the Contacts page's Archived tab for the owner and BD admins only. Add to
     BD is refused for both with 409 "Restore <Company> first.", writing nothing (a BD contact's own check
     here, so a typed company never makes them a second contact; a new person's from create_contact, #1019),
-    and Add never restores the company. A BD contact at an Archived account cannot be set aside or
-    corrected either (the same 409): they are a BD contact already. A new person there can, and a company
-    typed that is not archived brings Add back. After a restore the next load lists the BD contact as In
-    BD again (off the page), and a new person's Add works.
+    and Add never restores the company. Only Add is refused (spec decision 1 replaces Add to BD and nothing
+    else): both may be set aside, moved back and corrected, so anyone with review_potential can clear the
+    card or fix a typo. For a new person a company typed that is not archived brings Add back. After a
+    restore the next load lists the BD contact as In BD again (off the page), and a new person's Add works.
   * THE CARD: name and phone as typed on the card, else from the newest line that has one; the
     proposals newest first; people newest proposal first. The company, its source ("typed" first) and
     the "<Company> is already in BD" note are bd/potential_company.py's (#1025, #1026).
@@ -259,16 +259,6 @@ def _in_bd_contacts(conn, people: dict) -> dict:
 def _in_bd_keys(conn, people: dict) -> set:
     """The keys of `people` already in BD (_matches, the one rule)."""
     return set(_in_bd_contacts(conn, people))
-
-
-def _refuse_asleep(conn, key: str, lines: list, decision: Optional[dict]) -> None:
-    """A BD contact at an Archived account (_matches' asleep) is 409 "Restore <Company> first." (#1029):
-    they are a BD contact already, so nothing on their card is added, set aside or corrected."""
-    from . import contacts_service
-
-    asleep = _matches(conn, {key: _phones(lines, decision)})[1].get(key)
-    if asleep is not None:
-        raise contacts_service.restore_first(asleep["company"]["name"], "company")
 
 
 def _with_owners(conn, cards: list) -> list:
@@ -706,9 +696,12 @@ def add(key: str, actor: dict, owner_id: Any = None, project_id: Optional[str] =
     rows, since, _freshness = _read(project_id)
     with db.connect() as conn:
         lines, decision = _hold(conn, key, rows, since, _own_domains())
-        if not lines or key in _in_bd_keys(conn, {key: _phones(lines, decision)}):
+        live, asleep = _matches(conn, {key: _phones(lines, decision)}) if lines else ({}, {})
+        if not lines or key in live:
             raise errors.not_found(NOT_ON_LIST)
-        _refuse_asleep(conn, key, lines, decision)
+        if key in asleep:
+            # a BD contact at an Archived account (#1029): never a second contact, the company stays archived
+            raise contacts_service.restore_first(asleep[key]["company"]["name"], "company")
         owner = owner_for(conn, actor, owner_id)
         accounts = potential_company.Accounts.load(conn, {normalize.email_domain(key)})
         card = _card(key, lines, decision, accounts)
@@ -762,7 +755,6 @@ def correct(key: str, changes: dict, project_id: Optional[str] = None) -> tuple[
         if decision is None or freshness != sent_proposals.OFFLINE:
             if not lines or key in _in_bd_keys(conn, {key: _phones(lines, decision)}):
                 raise errors.not_found(NOT_ON_LIST)
-        _refuse_asleep(conn, key, lines, decision)
         blanked = {k: CANT_BLANK for k, v in changes.items() if v is None and _typed(decision, k) is None}
         if blanked:
             raise errors.bad_request("Some fields need fixing.", blanked)
@@ -813,8 +805,8 @@ def set_aside(key: str, actor: dict, project_id: Optional[str] = None) -> dict:
 
     Refused, writing nothing, as Add is (_hold, then the list): a skipped address or a person not on the
     list now 404 NOT_ON_LIST (no proposal in the window, already in BD, or the proposal list offline); a
-    decided person 409 with the page's words; a BD contact at an Archived account 409 "Restore <Company>
-    first." (#1029: they are a BD contact already). A new person at one may be set aside. The provider
+    decided person 409 with the page's words. A person at an Archived account may be set aside (#1029: only
+    Add is refused); a BD contact there keeps the account's name on the card it saves. The provider
     is asked first, with no BD connection held; the person's lock makes it wait for an Add or a correction
     of the same person. A drawer's `project_id` (#1031) widens the window to that proposal (_read)."""
     from . import errors
@@ -822,11 +814,11 @@ def set_aside(key: str, actor: dict, project_id: Optional[str] = None) -> dict:
     rows, since, _freshness = _read(project_id)
     with db.connect() as conn:
         lines, decision = _hold(conn, key, rows, since, _own_domains())
-        if not lines or key in _in_bd_keys(conn, {key: _phones(lines, decision)}):
+        live, asleep = _matches(conn, {key: _phones(lines, decision)}) if lines else ({}, {})
+        if not lines or key in live:
             raise errors.not_found(NOT_ON_LIST)
-        _refuse_asleep(conn, key, lines, decision)
         accounts = potential_company.Accounts.load(conn, {normalize.email_domain(key)})
-        card = _card(key, lines, decision, accounts)
+        card = _card(key, lines, decision, accounts, asleep.get(key))
         conn.execute(
             "insert into potential_contacts (email, state, decided_by, decided_at, snapshot)"
             " values (%s, 'not_a_bd_contact', %s, bd_now(), %s::jsonb)"
@@ -835,7 +827,7 @@ def set_aside(key: str, actor: dict, project_id: Optional[str] = None) -> dict:
             " updated_at = bd_now()",
             (key, actor["id"], json.dumps(snapshot(card))))
         decision = _decisions(conn, [key])[key]
-        card = _with_owners(conn, [_card(key, lines, decision, accounts)])[0]
+        card = _with_owners(conn, [_card(key, lines, decision, accounts, asleep.get(key))])[0]
     log.info("potential BD contact set aside: %d proposal(s) on the card", len(lines))
     return card
 

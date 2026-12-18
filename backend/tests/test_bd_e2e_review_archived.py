@@ -5,8 +5,8 @@ reads (tests/_bd_e2e_server.py), as tests/test_bd_e2e_review_add.py does.
 A person who is a BD contact at an Archived account, and a new person whose company is one, show on To review
 marked "<Company> is archived in BD", with no Add to BD. In its place "Restore <Company> first", a link to the
 Contacts page's Archived tab opened on that account, for the account's owner and BD admins; the note alone for
-everyone else. The BD contact's card has no Edit or Not a BD contact either; the new person's keeps both. The
-card follows the account on every load.
+everyone else. Both keep Edit and Not a BD contact (spec decision 1 replaces Add to BD only). The card follows
+the account on every load.
 
     12 Cottonwood & Sons Paving   Avery's: Marisa Cole (23), marisa@cottonwoodpaving.example.com, alone there.
                                   Archived here by SQL (the archive's own route is tests/test_bd_account_archive.py's).
@@ -118,8 +118,8 @@ def test_the_owner_sees_the_note_and_restore_first_in_place_of_add(page_as, expe
     marisa, ivy = card_of(pg, MARISA), card_of(pg, IVY)
     expect(marisa.locator(".rv-company-note")).to_have_text(NOTE)
     expect(ivy.locator(".rv-company-note")).to_have_text(NOTE)
-    # a BD contact there: nothing to do but restore the company
-    assert buttons(marisa) == []
+    # a BD contact there: Edit and Not a BD contact stay, Add is the link
+    assert buttons(marisa) == ["Edit", "Not a BD contact"]
     link = marisa.get_by_role("link", name=RESTORE)
     assert link.get_attribute("href") == "/bd/contacts.html?tab=archived&company=%d" % COTTON
     # a new person there: Edit and Not a BD contact stay, Add is the link
@@ -146,7 +146,7 @@ def test_another_salesperson_reads_the_note_alone(page_as, expect):
     marisa, ivy = card_of(pg, MARISA), card_of(pg, IVY)
     expect(marisa.locator(".rv-company-note")).to_have_text(NOTE)
     expect(pg.locator("#rv-body a.rv-restore")).to_have_count(0)
-    assert buttons(marisa) == []
+    assert buttons(marisa) == ["Edit", "Not a BD contact"], "no Add, and no link: not the owner"
     assert buttons(ivy) == ["Edit", "Not a BD contact"], "no Add, and no link: not the owner"
     shot(pg, "review-archived-other-salesperson-desktop.png")
 

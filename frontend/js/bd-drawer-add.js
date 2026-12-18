@@ -21,8 +21,12 @@
  *   at an Archived account (#1029, `archived_account`): the note "<Company> is archived in BD" and, in
  *                         place of Add to BD, "Restore <Company> first", a link to BD's Archived tab opened
  *                         on the account, for its owner and BD admins only (BD's own rule, bd-shared.js
- *                         mayArchiveCompany); a person who is a BD contact there (`archived_contact`) has
- *                         nothing else, a new person there keeps the boxes and Not a BD contact
+ *                         mayArchiveCompany); the boxes and Not a BD contact stay (spec decision 1 replaces
+ *                         Add only). A person who is a BD contact there (`archived_contact`) reads "Archived
+ *                         in BD" and never gets Add. For a new person there, typing a company that is not
+ *                         the archived one redraws the row's buttons in place with Add (the drawer has no
+ *                         Save; Add saves the typed company first, and the server still refuses an
+ *                         archived one)
  * It works on a sent project of any age (decided 8). Every press calls the Potential BD Contacts page's
  * own routes (docs/bd/api-contract.md) with the email in the BODY and the drawer's project id beside it,
  * so a decision here is the page's: an add shows there as Added by the person who pressed it. Add saves a
@@ -132,7 +136,9 @@
                           not_a_person: "Not a person", to_review: "Not in BD yet" };
 
     function stateChip(p) {
-      return '<span class="bda-chip bda-s-' + esc(p.state) + '">' + esc(STATE_WORDS[p.state] || "") + "</span>";
+      // a BD contact at an Archived account is in BD, asleep: not "Not in BD yet" (#1029)
+      const words = asleepOf(p) && p.archived_contact ? "Archived in BD" : STATE_WORDS[p.state] || "";
+      return '<span class="bda-chip bda-s-' + esc(p.state) + '">' + esc(words) + "</span>";
     }
 
     function contactLink(p, words) {
@@ -149,8 +155,9 @@
     }
 
     /** "Restore <Company> first" (#1029): a link to BD's Archived tab, opened on the account, for its owner
-     *  and BD admins (can.archive_company, then an admin or the owner: bd-shared.js mayArchiveCompany); ""
-     *  for everyone else, who read the note alone. */
+     *  and BD admins (can.archive_company, then an admin or the owner); "" for everyone else, who read the
+     *  note alone. A copy of bd-shared.js mayArchiveCompany, which this page does not load: keep the two
+     *  alike (tests/test_bd_drawer_add_js.py's archived tests guard this one). */
     function restoreHtml(a) {
       const can = (me && me.can) || {};
       const mine = !!(a.owner && a.owner.id != null && me && me.user && a.owner.id === me.user.id);
@@ -163,6 +170,31 @@
     function typedOf(p, field) {
       const t = pop.typed[p.email];
       return t && Object.prototype.hasOwnProperty.call(t, field) ? t[field] : (p[field] == null ? "" : p[field]);
+    }
+
+    /** No Add to BD on this row (#1029): a BD contact at an Archived account, whatever is typed, or a new
+     *  person there while the Company box still names the archived account. */
+    function addBlocked(p) {
+      const a = asleepOf(p);
+      if (!a) return false;
+      if (p.archived_contact) return true;
+      const typed = trim(typedOf(p, "company")).toLowerCase();
+      return !typed || typed === trim(p.company).toLowerCase() || typed === trim(a.name).toLowerCase();
+    }
+
+    /** A ready-to-add row's buttons: Add to BD (or "Restore <Company> first" in its place) and Not a BD
+     *  contact. Redrawn in place (#bda-acts-<i>) when the typed company changes whether Add is there. */
+    function actsInner(p, i) {
+      const busy = pop.busy ? " disabled" : "";
+      const who = p.name || p.email;
+      const noAdd = picksOwner() && owner == null;
+      return (addBlocked(p) ? restoreHtml(asleepOf(p))
+        : '<button type="button" class="btn btn-p" data-bda-act="add" data-bda-i="' + i +
+          '" aria-label="' + esc("Add " + who + " to BD") + '"' + (busy || (noAdd ? " disabled" : "")) +
+          ">Add to BD</button>") +
+        '<button type="button" class="btn btn-s btn-o" data-bda-act="set-aside" data-bda-i="' + i +
+        '" aria-label="' + esc("Mark " + who + " as not a BD contact") + '"' + busy +
+        ">Not a BD contact</button>";
     }
 
     function rowHtml(p, i) {
@@ -189,14 +221,7 @@
           ">Move back</button></div>";
       } else if (p.state === "not_a_person") {
         html += '<p class="note bda-line">A relay, no-reply or Treadwell address, so it is never a BD contact.</p>';
-      } else if (asleepOf(p) && p.archived_contact) {
-        // a BD contact at an Archived account: nothing to add, set aside or correct (#1029)
-        const link = restoreHtml(asleepOf(p));
-        html += (p.company_note ? '<p class="note bda-line">' + esc(p.company_note) + "</p>" : "") +
-          (link ? '<div class="bda-acts">' + link + "</div>" : "");
       } else if (p.state === "to_review") {
-        const noAdd = picksOwner() && owner == null;
-        const asleep = asleepOf(p);
         html += '<div class="bda-fields">' +
           '<label class="inv-f co-f"><span>Name</span><input type="text" data-bda-i="' + i +
           '" data-bda-field="name" maxlength="' + LIMIT + '" autocomplete="off" value="' + esc(typedOf(p, "name")) +
@@ -205,13 +230,7 @@
           '" data-bda-field="company" maxlength="' + LIMIT + '" autocomplete="off" value="' +
           esc(typedOf(p, "company")) + '"' + busy + "></label></div>" +
           (p.company_note ? '<p class="note bda-line">' + esc(p.company_note) + "</p>" : "") +
-          '<div class="bda-acts">' + (asleep ? restoreHtml(asleep)
-            : '<button type="button" class="btn btn-p" data-bda-act="add" data-bda-i="' + i +
-          '" aria-label="' + esc("Add " + who + " to BD") + '"' + (busy || (noAdd ? " disabled" : "")) +
-          ">Add to BD</button>") +
-          '<button type="button" class="btn btn-s btn-o" data-bda-act="set-aside" data-bda-i="' + i +
-          '" aria-label="' + esc("Mark " + who + " as not a BD contact") + '"' + busy +
-          ">Not a BD contact</button></div>";
+          '<div class="bda-acts" id="bda-acts-' + i + '">' + actsInner(p, i) + "</div>";
       }
       if (says) {
         html += '<p class="note gm-warn bda-row-msg" id="' + ROW_MSG_ID + '" role="alert" tabindex="-1">' +
@@ -369,7 +388,7 @@
       if (!mine || mine.busy || !ROUTE[kind]) return;
       const p = mine.items[i];
       if (!p) return;
-      if (kind === "add" && (asleepOf(p) || (picksOwner() && owner == null))) return;
+      if (kind === "add" && (addBlocked(p) || (picksOwner() && owner == null))) return;
       mine.busy = true;
       mine.says = { text: "Saving…", tone: "busy" };
       delete mine.rows[p.email];
@@ -427,7 +446,14 @@
       const p = pop.items[Number(t.dataset.bdaI)];
       const field = t.dataset.bdaField;
       if (!p || (field !== "name" && field !== "company")) return;
+      const before = addBlocked(p);
       (pop.typed[p.email] = pop.typed[p.email] || {})[field] = String(t.value == null ? "" : t.value);
+      if (asleepOf(p) && addBlocked(p) !== before) {
+        // a new person at an Archived account given another company, or the archived one back (#1029): only
+        // the buttons are redrawn, so the box being typed in keeps its focus
+        const acts = byId("bda-acts-" + t.dataset.bdaI);
+        if (acts) acts.innerHTML = actsInner(p, Number(t.dataset.bdaI));
+      }
     }
 
     /** The one listener: a press on the head's button or on anything the pop-up drew. */
