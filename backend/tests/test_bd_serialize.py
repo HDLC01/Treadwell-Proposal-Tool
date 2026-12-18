@@ -160,7 +160,8 @@ FOLLOWUP_SPEC = {"id": is_int, "contact_id": is_int, "interaction_id": opt(is_in
 POTENTIAL_SPEC = {
     "email": is_str, "name": opt(is_str), "company": opt(is_str), "company_source": is_str,
     "company_note": opt(is_str), "phone": opt(is_str), "state": is_str, "added_by": opt(is_dict),
-    "set_aside_by": opt(is_dict), "decided_at": opt(is_ts), "contact": opt(is_dict), "proposals": lambda v: type(v) is list,
+    "set_aside_by": opt(is_dict), "decided_at": opt(is_ts), "contact": opt(is_dict),
+    "archived_account": opt(is_dict), "archived_contact": opt(is_dict), "proposals": lambda v: type(v) is list,
 }
 POTENTIAL_PROPOSAL_SPEC = {
     "project_id": is_str, "project_name": opt(is_str), "scope_name": opt(is_str), "pipeline": is_str,
@@ -1087,13 +1088,28 @@ def test_potential_contact_exact_output_money_is_a_float_and_the_send_is_central
     assert {k: v for k, v in out.items() if k != "proposals"} == {
         "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": None,
         "company_source": "none", "company_note": None, "phone": "816-555-0182", "state": "to_review",
-        "added_by": None, "set_aside_by": None, "decided_at": None, "contact": None}
+        "added_by": None, "set_aside_by": None, "decided_at": None, "contact": None,
+        "archived_account": None, "archived_contact": None}
+
+
+def test_potential_contact_at_an_archived_account_names_it_and_its_owner():
+    """#1029: the Archived account a person is at, with its owner (the page's Restore link), and the BD
+    contact they are there."""
+    person = potential_person(company="Cottonwood & Sons Paving", company_source="bd",
+                              company_note="Cottonwood & Sons Paving is archived in BD",
+                              archived_account={"id": 12, "name": "Cottonwood & Sons Paving",
+                                                "owner": {"id": 1, "name": "Avery Quill"}},
+                              archived_contact={"id": 23, "name": "Marisa Cole"})
+    out = check_shape(serialize.potential_contact(person), POTENTIAL_SPEC)
+    assert out["archived_account"] == {"id": 12, "name": "Cottonwood & Sons Paving", "owner": {"id": 1, "name": "Avery Quill"}}
+    assert out["archived_contact"] == {"id": 23, "name": "Marisa Cole"}
 
 
 def test_potential_contact_minimal_person():
     out = check_shape(serialize.potential_contact({"email": "ann@a.example.com", "state": "to_review"}), POTENTIAL_SPEC)
     assert out["proposals"] == [] and out["company_source"] == "none"
-    for key in ("name", "company", "company_note", "phone", "added_by", "set_aside_by", "decided_at", "contact"):
+    for key in ("name", "company", "company_note", "phone", "added_by", "set_aside_by", "decided_at", "contact",
+                "archived_account", "archived_contact"):
         assert out[key] is None
 
 

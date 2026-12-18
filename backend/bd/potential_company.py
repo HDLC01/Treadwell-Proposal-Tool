@@ -3,7 +3,7 @@
     from bd import potential_company
     accounts = potential_company.Accounts.load(conn, domains)    # once per list, inside the BD connection
     company, source, account = potential_company.card_company(email, accounts)
-    potential_company.note(account)                              # "<Account> is already in BD", or None
+    potential_company.note(account)            # "<Account> is already in BD" / "... is archived in BD", or None
 
 THE COMPANY, the first that applies (the spec's "Company on the card"):
   * "typed": the company a person typed on the card (#1026, bd.potential_contacts), whatever the
@@ -33,10 +33,13 @@ the name of
   2. a merged-away account, which leads to the account it was merged into, however many merges on, else
   3. a name a merge that still stands renamed its survivor away from (the merge's event, as Add contact
      follows it in contacts_service).
-`account` is that BD account, {"id", "name"}; the note names it as BD has it now, so whoever adds the
-person sees the account they will join. A typed company (#1026) and the Company box (#1030) are looked up
-the same way (`Accounts.named`). (An Archived account's "is archived in BD" is #1029's: `note` is where it
-goes.)
+`account` is that BD account, {"id", "name", "archived"}; the note names it as BD has it now, so whoever
+adds the person sees the account they will join. A typed company (#1026) and the Company box (#1030) are
+looked up the same way (`Accounts.named`).
+
+AN ARCHIVED ACCOUNT (#1017) is found like any other (its people still name it by their email domain), and
+`archived` is true: the note says "<Account> is archived in BD" instead (#1029, spec decision 1), and
+bd.potential_contacts offers "Restore <Account> first" in place of Add to BD.
 
 Reads only. Nothing here logs: a company name can name a person.
 """
@@ -150,7 +153,7 @@ class Accounts:
     of their people. Load once per list, with the BD connection the list holds."""
 
     def __init__(self, companies: Iterable, renamed: Iterable, on_domains: Iterable):
-        """companies: rows {id, name, normalized_name, merged_into}; renamed: contacts_service.merge_renames;
+        """companies: rows {id, name, normalized_name, merged_into, archived_at?}; renamed: contacts_service.merge_renames;
         on_domains: rows {domain, company_id, n}, how many people of each account use each domain."""
         self._by_id = {r["id"]: r for r in companies}
         self._live: dict = {}
@@ -172,7 +175,7 @@ class Accounts:
     def load(cls, conn, domains: Iterable[str]) -> "Accounts":
         """`domains`: the email domains the list's people use (a free mail one is never looked up)."""
         wanted = sorted({d for d in domains if d and not free_mail(d)})
-        companies = conn.execute("select id, name, normalized_name, merged_into from companies").fetchall()
+        companies = conn.execute("select id, name, normalized_name, merged_into, archived_at from companies").fetchall()
         # the domain as normalize.email_domain reads it: email_lower trims spaces only, so a stored tab or
         # line break after the address is left out here too. An Unconfirmed email names no account
         # (bd/matching.py, #1070).
@@ -191,7 +194,8 @@ class Accounts:
 
     @staticmethod
     def _ref(row: Optional[dict]) -> Optional[dict]:
-        return None if row is None else {"id": row["id"], "name": row["name"]}
+        return None if row is None else {"id": row["id"], "name": row["name"],
+                                         "archived": row.get("archived_at") is not None}
 
     def on_domain(self, domain: Optional[str]) -> Optional[dict]:
         """The account whose people use this email domain most (then the oldest), or None."""
@@ -248,6 +252,8 @@ def card_company(email: str, accounts: Accounts, typed: Optional[str] = None,
 
 
 def note(account: Optional[dict]) -> Optional[str]:
-    """The card's line about the company: "<Account> is already in BD", or None when BD has no such
-    account."""
-    return None if account is None else account["name"] + " is already in BD"
+    """The card's line about the company: "<Account> is already in BD", "<Account> is archived in BD" when
+    it is an Archived account (#1029), or None when BD has no such account."""
+    if account is None:
+        return None
+    return account["name"] + (" is archived in BD" if account.get("archived") else " is already in BD")
