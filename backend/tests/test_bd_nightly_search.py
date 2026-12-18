@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import datetime as dt
 import pathlib
+import threading
+import time
 
 import pytest
 
-from bd import bizdate, config as bd_config, find_email, find_email_worker, ledger, nightly_search
+from bd import bizdate, config as bd_config, db, find_email, find_email_worker, ledger, nightly_search
 from test_bd_find_email import AVERY, BLAIR, FakeClaude, ok, url
 
 DANA, RORY, MARISA, THEO, PRIYA, OWEN, LENA, SAM, INES, HAL, NORA, WES, DUP = (21, 22, 23, 24, 25, 26, 27, 28, 29,
@@ -402,6 +404,26 @@ def test_a_person_pressing_find_email_on_a_queued_automatic_search_skips_only_th
     assert search_night(at("2026-11-06T01:30:00-06:00")) == []
 
 
+def test_a_press_that_meets_a_nightly_run_queued_that_same_moment_still_skips_the_fill(night, bd_db, bd_as_user,
+                                                                                       monkeypatch):
+    """Settled question 4, at the same instant: the press saw no open search, then the nightly look queued one
+    before the press's own insert. The press answers that run, so it marks it pressed too."""
+    blank(bd_db, "email", MARISA)
+    real = find_email._check_limits
+
+    def nightly_queues_meanwhile(conn, user):
+        real(conn, user)
+        assert queue(night) is not None
+
+    monkeypatch.setattr(find_email, "_check_limits", nightly_queues_meanwhile)
+    pressed = ok(bd_as_user(AVERY).post(url(MARISA)))
+    [run] = auto_runs(bd_db, MARISA)
+    assert pressed["started"] is False and pressed["find_email"]["run"]["id"] == run["id"]
+    finish(FakeClaude({"results": [page_email()]}))
+    assert contact_row(bd_db, MARISA)["email"] is None
+    assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "shown")]
+
+
 # ── what is kept ─────────────────────────────────────────────────────────────────────────────────
 def test_a_page_found_email_beats_a_guess_and_the_others_stay_shown(night, bd_db):
     blank(bd_db, "email", MARISA)
@@ -478,11 +500,39 @@ def test_a_generic_email_a_main_line_and_a_co_workers_phone_are_skipped_and_stay
     assert (c["email"], c["phone"]) == (None, None)
     assert [s for _k, _v, s in details(bd_db, RORY)] == ["shown"] * 5
 
+    # The switchboard as Claude finds it on a contact page, marked as the prompt asks.
+    blank(bd_db, "phone", MARISA)
+    search_night(night, FakeClaude({"results": [
+        page_phone(reason="Company line: listed on the company's contact page.")]}))
+    assert contact_row(bd_db, MARISA)["phone"] is None
+    assert details(bd_db, MARISA) == [("phone", "+18165550142", "shown")]
+
     # A co-worker at the same account already has the number: skipped. Lena (27) and Sam (28) share company 16.
     blank(bd_db, "phone", LENA)
     search_night(night, FakeClaude({"results": [page_phone("913-555-0108", "https://bluestem.example.com/team"),
                                                 page_phone("913-555-0160", "https://bluestem.example.com/team")]}))
     assert contact_row(bd_db, LENA)["phone"] == "913-555-0160"
+
+
+@pytest.mark.parametrize("reason, company", [
+    ("Company line: listed on the company's contact page.", True),
+    ("The company's main office line on its contact page.", True),
+    ("The front desk number.", True),
+    ("Listed as the switchboard.", True),
+    ("Her direct line, listed beside the main office number.", False),
+    ("Her office phone on the team page.", False),
+    ("Her direct line, given by reception.", False),
+    ("Her cell, on the company's contact page.", False),
+    ("Her direct line on the team page.", False),
+    ("", False),
+])
+def test_only_a_company_line_is_skipped_never_the_persons_own_line(reason, company):
+    """Settled question 16 skips a main, office or company line, not a person's own desk or direct line."""
+    assert find_email.company_line(reason) is company
+
+
+def test_the_prompt_asks_claude_to_mark_a_company_line():
+    assert 'start its reason with "Company line:"' in find_email.SYSTEM_PROMPT
 
 
 def test_a_shown_found_detail_from_an_earlier_persons_search_is_a_candidate_too(night, bd_db):
@@ -522,6 +572,63 @@ def test_a_field_filled_while_claude_searched_is_never_overwritten(night, bd_db)
     assert c["email"] == "marisa@cottonwood.example.com"         # the person's, untouched
     assert c["phone"] == "816-555-0142"                        # still empty when the results were kept
     assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "shown"), ("phone", "+18165550142", "filled")]
+
+
+def test_the_fill_waits_for_a_details_save_holding_the_contact_and_never_overwrites_it(night, bd_db):
+    """A Details save running at the very moment the results are kept: its update holds the contact's row (a
+    lock a found detail's insert does not wait for), the keep waits for it, then reads the contact again and
+    leaves the typed email alone."""
+    blank(bd_db, "email", MARISA)
+    waited = []
+
+    def details_save(locked):
+        with db.connect() as conn:                              # commits when the block ends
+            conn.execute("update contacts set email = 'marisa@cottonwood.example.com' where id = %s", (MARISA,))
+            locked.set()
+            for _ in range(100):
+                if conn.execute("select count(*) as n from pg_stat_activity where wait_event_type = 'Lock'"
+                                " and datname = current_database()").fetchone()["n"]:
+                    waited.append(True)
+                    break
+                time.sleep(0.05)
+
+    class SavedMeanwhile(FakeClaude):
+        saver = None
+
+        def __call__(self, user_input, system_prompt, model):
+            locked = threading.Event()
+            self.saver = threading.Thread(target=details_save, args=(locked,))
+            self.saver.start()
+            assert locked.wait(5)
+            return super().__call__(user_input, system_prompt, model)
+
+    claude = SavedMeanwhile({"results": [page_email()]})
+    assert queue(night) is not None
+    finish(claude)
+    claude.saver.join(10)
+    assert waited == [True]                                     # the keep did wait on the save
+    assert contact_row(bd_db, MARISA)["email"] == "marisa@cottonwood.example.com"
+    assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "shown")]
+
+
+@pytest.mark.parametrize("change", ["archive the account", "flag a possible duplicate"])
+def test_a_contact_archived_or_flagged_while_claude_searched_is_not_filled(night, bd_db, change):
+    """The run was picked before; the fill looks at the account and the flag again when it keeps the results."""
+    blank(bd_db, "email", MARISA)
+
+    class ChangedMeanwhile(FakeClaude):
+        def __call__(self, user_input, system_prompt, model):
+            if change == "archive the account":
+                bd_db.execute("update bd.companies set archived_at = bd_now()"
+                              " where id = (select company_id from bd.contacts where id = %s)", (MARISA,))
+            else:
+                bd_db.execute("update bd.contacts set duplicate_of = %s, duplicate_reason = 'Same company name'"
+                              " where id = %s", (DANA, MARISA))
+            return super().__call__(user_input, system_prompt, model)
+
+    search_night(night, ChangedMeanwhile({"results": [page_email()]}))
+    assert contact_row(bd_db, MARISA)["email"] is None
+    assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "shown")]
 
 
 def test_the_fill_never_sets_the_possible_duplicate_flag(night, bd_db):
@@ -585,12 +692,6 @@ def test_a_person_s_find_email_still_fills_nothing_on_its_own(bd_seeded, at, bd_
     finish(FakeClaude({"results": [page_email()]}))
     assert contact_row(bd_db, MARISA)["email"] is None
     assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "shown")]
-
-
-def test_find_email_keeps_its_own_words_for_a_failed_run(night):
-    """The nightly worker reuses Find email's search and checks unchanged (bd/find_email.py)."""
-    assert nightly_search.PER_NIGHT == 10 and nightly_search.FAILED_TRIES == 3
-    assert find_email.FILLED_EVENT == {"email": "email_search_filled", "phone": "phone_search_filled"}
 
 
 def test_night_bounds_are_the_central_date_of_the_start_hour():

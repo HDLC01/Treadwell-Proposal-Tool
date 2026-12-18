@@ -2720,8 +2720,10 @@ is `null`) and Find email's worker runs them like any other. Its rules:
 - The fill: in the transaction that keeps the results, each field that is still empty gets the first result
   found on a page, else (emails only) the first guess, from this run's results in Claude's order and then the
   contact's other `shown` found details. A generic email (info@, office@, ...), a phone a co-worker at the same
-  account holds and a phone Claude calls a main, office or company line are passed over. The email is written
-  in lower case and the phone as Use writes it; the chosen found detail becomes `filled` (the contact's
+  account holds and a phone Claude calls a company line (the prompt asks it to start that reason with "Company
+  line:"; a line it calls the person's own direct or cell line never is one) are passed over. Nothing is filled
+  when the account was archived or the contact flagged a Possible duplicate while Claude searched. The email is
+  written in lower case and the phone as Use writes it; the chosen found detail becomes `filled` (the contact's
   `unconfirmed_email` / `unconfirmed_phone`), the rest stay `shown`; the Possible duplicate flag is never set;
   the history gets `email_search_filled` / `phone_search_filled` with no person (`by: null`), the page and
   `found`.
@@ -2733,7 +2735,8 @@ is `null`) and Find email's worker runs them like any other. Its rules:
 
 Starts a search, the edit-contact rule (no owner check: any contact the person can edit). No body is
 read. `started` is `false` when a search was already open: the answer is that search, and no second
-one starts. When the open search is the Nightly search's, it then fills nothing (see THE NIGHTLY SEARCH). 409 `"This contact is archived. Restore them before you search for them."`; 409 `"This
+one starts. When the open search is the Nightly search's, it then fills nothing (see THE NIGHTLY SEARCH).
+409 `"This contact is archived. Restore them before you search for them."`; 409 `"This
 contact already has an email and a phone."`; 404 `"That contact does not exist."`.
 
 Per-person limits (#1001), counted from the searches that person started: 429 `"You've used today's

@@ -88,7 +88,9 @@ the first guess, in Claude's order (settled question 5). The candidates are this
 order, then the contact's other shown found details oldest first (settled question 3 (b)); used and Not them
 ones never are. Skipped, and left as found details (settled question 16): a generic email (info@, office@, ...,
 GENERIC_LOCAL_PARTS), a phone a co-worker at the same BD account already holds, and a phone Claude's reason
-calls a main, office or company line (MAIN_LINE). The filled detail's status becomes 'filled' (the field now
+calls a company line (company_line(): the "Company line:" mark the prompt asks for, or a main, company or
+front-desk line, never one it calls the person's own direct or cell line). Nothing is filled when the
+account was archived or the contact flagged a Possible duplicate while Claude searched. The filled detail's status becomes 'filled' (the field now
 reads unconfirmed), every other one stays shown, the email is written in lower case and the phone in its
 display form (as Use writes them), the Possible duplicate flag is never set (settled question 1), and a history
 line with no person records it ("email_search_filled" / "phone_search_filled", with the page and found or
@@ -160,10 +162,13 @@ GENERIC_LOCAL_PARTS = frozenset({
     "inquiry", "enquiries", "general", "reception", "frontdesk", "main", "projects", "operations", "ops",
     "webmaster", "noreply", "no-reply", "donotreply", "orders", "dispatch", "safety",
 })
-# ... and a phone Claude's reason calls a main, office or company line.
+# ... and a phone Claude's reason calls a company line (company_line()): the mark SYSTEM_PROMPT asks for, else
+# the company's own words for one, unless the reason says the number is the person's own line.
+COMPANY_LINE_MARK = re.compile(r"^\W*company line\b", re.I)
+OWN_LINE = re.compile(r"\b(?:direct|cell|cellphone|mobile|personal|extension|ext)\b|\b(?:her|his|their) own\b", re.I)
 MAIN_LINE = re.compile(
-    r"\b(?:main|office|company|general|corporate|headquarters|hq|toll[- ]free)\b(?:\W+\w+){0,2}?\W+"
-    r"(?:line|number|phone|switchboard)\b|\bswitchboard\b|\bfront[- ]desk\b|\breception(?:ist)?\b", re.I)
+    r"\b(?:main|company|general|corporate|headquarters|hq|toll[- ]free)\b(?:\W+\w+){0,2}?\W+"
+    r"(?:line|number|phone)\b|\bswitchboard\b|\bfront[- ]desk\b|\breception(?:ist)?\b", re.I)
 OPEN_STATES = ("queued", "running")
 MAX_RESULTS = 10            # kept from one run, at most
 REASON_MAX = 300
@@ -209,7 +214,8 @@ SYSTEM_PROMPT = (
     "the link. source: the address of the page the email or phone was found on, or null. found: true only "
     "when the value is written on the source page; false when you worked it out (a likely email built "
     "from an address pattern). reason: one short sentence on where it comes from and why it is this "
-    'person. At most 10 results. When nothing is found, reply {"results": []}. Never make up a phone '
+    "person. For a phone that is the company's main, office or front-desk number rather than the person's "
+    'own line, start its reason with "Company line:". At most 10 results. When nothing is found, reply {"results": []}. Never make up a phone '
     "number, and never mark an email found unless it is written on the source page."
 )
 
@@ -525,6 +531,10 @@ def start(conn, user: dict, contact_id: int) -> tuple:
         "insert into find_runs (contact_id, started_by) values (%s, %s)"
         " on conflict (contact_id) where state in ('queued', 'running') do nothing returning id",
         (contact_id, user.get("id"))).fetchone()
+    if made is None:
+        # The Nightly search queued its run between the look above and this insert: the press answers it.
+        conn.execute("update find_runs set pressed_at = coalesce(pressed_at, bd_now()) where contact_id = %s"
+                     " and automatic and state in ('queued', 'running')", (contact_id,))
     return state(conn, contact_id), made is not None
 
 
@@ -619,18 +629,28 @@ def _skipped(conn, contact: Any, row: Any) -> bool:
     """A candidate the fill passes over and leaves as a found detail (settled question 16)."""
     if row["kind"] == "email":
         return row["value"].rsplit("@", 1)[0].split("+", 1)[0] in GENERIC_LOCAL_PARTS
-    if MAIN_LINE.search(row["reason"] or ""):
+    if company_line(row["reason"]):
         return True
     return conn.execute("select 1 from contacts where company_id = %s and id <> %s and phone_e164 = %s limit 1",
                         (contact["company_id"], contact["id"], row["value"])).fetchone() is not None
 
 
+def company_line(reason: str | None) -> bool:
+    """Claude's reason calls the phone a company line, not the person's own (settled question 16)."""
+    text = reason or ""
+    if COMPANY_LINE_MARK.search(text):
+        return True
+    return not OWN_LINE.search(text) and MAIN_LINE.search(text) is not None
+
+
 def _fill(conn, run_id: int, contact_id: int, order: list) -> None:
     """The Nightly search's fill (see THE NIGHTLY SEARCH'S FILL above), inside _keep's transaction, the contact
     already locked. `order` is this run's results' found detail ids, in Claude's order."""
-    contact = conn.execute("select id, company_id, email, phone from contacts where id = %s", (contact_id,)).fetchone()
-    if contact is None:
-        return
+    contact = conn.execute(
+        "select c.id, c.company_id, c.email, c.phone, c.duplicate_of, co.archived_at from contacts c"
+        " left join companies co on co.id = c.company_id where c.id = %s", (contact_id,)).fetchone()
+    if contact is None or contact["archived_at"] is not None or contact["duplicate_of"] is not None:
+        return                                          # archived or flagged while Claude searched: never filled
     shown = conn.execute("select * from found_details where contact_id = %s and status = 'shown'"
                          " and kind in ('email', 'phone') order by id", (contact_id,)).fetchall()
     rank = {did: i for i, did in enumerate(order)}
