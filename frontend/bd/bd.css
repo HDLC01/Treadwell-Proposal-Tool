@@ -2172,7 +2172,10 @@
    <Company> first" in place of Add to BD (bd-review.js restoreHtml) */
 .bd-app .rv-company-note.is-archived { display: flex; align-items: flex-start; gap: 6px; font-weight: 600; color: var(--bd-warn); }
 .bd-app .rv-company-note.is-archived .tw-ico { flex: none; margin-top: 3px; }
-.bd-app .rv-restore { gap: 6px; }
+/* a long company name wraps inside the card instead of spilling past it (.btn is nowrap) */
+.bd-app .rv-restore { gap: 6px; min-width: 0; max-width: 100%; white-space: normal; text-align: center;
+  padding-top: 6px; padding-bottom: 6px; }
+.bd-app .rv-restore > span { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 767px) {
   /* the three tabs share the row, none scrolled out of sight */
   .bd-app .rv-views.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }

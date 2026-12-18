@@ -192,3 +192,18 @@ def test_on_a_phone_the_archived_cards_fit_and_the_link_is_big_enough(page_as, e
         assert bb["height"] >= 44, (i, bb)
         assert bb["x"] >= 0 and bb["x"] + bb["width"] <= PHONE["width"] + 0.5, (i, bb)
     shot(pg, "review-archived-owner-phone.png")
+
+
+def test_on_a_narrow_phone_a_long_company_name_wraps_inside_the_card(page_as, expect):
+    """"Restore Cottonwood & Sons Paving first" is wider than a 320px phone on one line (and on CI's
+    fonts, wider than 375px): the link wraps its text instead of spilling past the card."""
+    _, pg = page_as(AVERY, viewport={"width": 320, "height": 700})
+    pg.evaluate("() => document.fonts.ready.then(() => true)")
+    assert sideways(pg) <= 1
+    links = pg.locator("#rv-body a.rv-restore")
+    expect(links).to_have_count(2)
+    for i in range(links.count()):
+        bb = links.nth(i).bounding_box()
+        assert bb["height"] >= 44, (i, bb)
+        assert bb["x"] >= 0 and bb["x"] + bb["width"] <= 320.5, (i, bb)
+    shot(pg, "review-archived-owner-phone-320.png")
