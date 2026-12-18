@@ -315,7 +315,8 @@ TOOL_ONLY_TABLES: tuple = (
         ("created_at", TS), ("email", TEXT)), key=("nonce",), identity=False),
     Table("", "find_runs", (
         ("id", BIGINT), ("contact_id", BIGINT), ("started_by", BIGINT), ("created_at", TS), ("state", TEXT),
-        ("started_at", TS), ("finished_at", TS), ("failure", TEXT), ("automatic", BOOL)), identity=False),
+        ("started_at", TS), ("finished_at", TS), ("failure", TEXT), ("automatic", BOOL), ("pressed_at", TS)),
+        identity=False),
     Table("", "found_details", (
         ("id", BIGINT), ("contact_id", BIGINT), ("run_id", BIGINT), ("kind", TEXT), ("value", TEXT),
         ("source_url", TEXT), ("found", BOOL), ("reason", TEXT), ("status", TEXT), ("status_by", BIGINT),

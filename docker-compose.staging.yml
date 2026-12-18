@@ -71,6 +71,13 @@ services:
       # contacts. Staging's BD data holds RJ's real contacts: try it on fixture or Test contacts only.
       # Prod's compose file leaves it unset (off).
       - BD_FIND_EMAIL_ENABLED=on
+      # The Nightly search (#1069, spec #1064), OFF unless switched on by hand. Staging's BD data holds RJ's
+      # real contacts, so it may only ever touch the fixture users' contacts: put
+      # BD_NIGHTLY_SEARCH_OWNERS=<the fixture users' sign-in emails, comma-separated> in
+      # /opt/treadwell-staging/.env BEFORE BD_NIGHTLY_SEARCH_ENABLED=on (#1071), then run up -d again. With
+      # the owner list empty nothing runs, switch or not. Never "everyone" here.
+      - BD_NIGHTLY_SEARCH_ENABLED=${BD_NIGHTLY_SEARCH_ENABLED:-off}
+      - BD_NIGHTLY_SEARCH_OWNERS=${BD_NIGHTLY_SEARCH_OWNERS:-}
       # The bell's notification worker (#972), OFF on staging unless switched on by hand. Staging
       # shares prod's Basisboard key and Resend account, and later bell tickets send alert emails.
       # To check the bell on staging, put BELL_WORKER_ENABLED=on and BELL_WORKER_ONLY=<the fixture

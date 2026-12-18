@@ -2664,9 +2664,11 @@ Find email asks Claude to look on the public web for a contact's missing email o
 (`backend/bd/find_email_worker.py`, started from `main.py`'s startup hooks, the rules in
 `backend/bd/find_email.py`) runs the search through the web-only Claude call (web search and web page
 reading only; social sites are never read), which takes 30 to 60 seconds. The page checks
-`GET .../find-email` every few seconds while `open` is true. Nothing a search brings back is written onto
-the contact until a person presses Use this email / Use this phone (`.../use` below); Not them hides one
-found detail for good. `BD_FIND_EMAIL_ENABLED` (default off, and only with `BD_ENABLED`) is the switch;
+`GET .../find-email` every few seconds while `open` is true. A search a person starts never writes onto the
+contact by itself: the person presses Use this email / Use this phone (`.../use` below), which writes a
+normal, confirmed value; Not them hides one found detail for good. The one exception is the Nightly search
+(below), which may write one Unconfirmed email or phone per empty field; Draft email stays refused until that
+email is confirmed (#1068). `BD_FIND_EMAIL_ENABLED` (default off, and only with `BD_ENABLED`) is the switch;
 with it off all four routes answer 409 `"Find email is not turned on."` (`{"find_email": ...}` in
 `fields`) after the role check, and `GET /api/bd/contacts/{id}` carries `"find_email": null`.
 
@@ -2699,13 +2701,42 @@ shape, a phone must parse as the CRM parses phones, every link must be http or h
 source page is not is dropped whole), a "found" result with no page is kept as a guess, and only what
 the contact is missing is kept (an email when it has none, a phone when it has none; profile links
 always). A failed search changes nothing on the contact and is never tried again on its own: the person
-presses Search again. The logs name a run by id and a failure by its kind, never the reply.
+presses Search again (a Nightly search's failed run is the exception, below). The logs name a run by id and a
+failure by its kind, never the reply.
+
+THE NIGHTLY SEARCH (#1069, spec #1064; GLOSSARY.md "Nightly search"; `backend/bd/nightly_search.py`, started from
+`main.py`'s startup hooks) has no route. Overnight it records automatic find runs (no starter: `run.started_by`
+is `null`) and Find email's worker runs them like any other. Its rules:
+
+- Switches: `BD_NIGHTLY_SEARCH_ENABLED` (default off) with `BD_FIND_EMAIL_ENABLED` and `BD_ENABLED`; and
+  `BD_NIGHTLY_SEARCH_OWNERS`, `everyone` or comma-separated contact-owner sign-in emails. Empty: nothing runs.
+- When: from `BD_NIGHTLY_SEARCH_START_HOUR` (1) until `BD_NIGHTLY_SEARCH_END_HOUR` (5), Central time. A missed
+  night is not made up in the day. One automatic run open at a time; at most 10 created in a night, counted in
+  the database.
+- Who: a contact whose email or phone is blank, whose BD account is not archived, that is not a Possible
+  duplicate, has no finished automatic run (one per contact, ever), fewer than 3 failed ones and none tonight
+  (a failed run waits for a later night), no search open, and an allowed owner. People on this week's list
+  first, then BD before Maintenance, then the oldest contact first.
+- The fill: in the transaction that keeps the results, each field that is still empty gets the first result
+  found on a page, else (emails only) the first guess, from this run's results in Claude's order and then the
+  contact's other `shown` found details. A generic email (info@, office@, ...), a phone a co-worker at the same
+  account holds and a phone Claude calls a company line (the prompt asks it to start that reason with "Company
+  line:"; a line it calls the person's own direct or cell line never is one) are passed over. Nothing is filled
+  when the account was archived or the contact flagged a Possible duplicate while Claude searched. The email is
+  written in lower case and the phone as Use writes it; the chosen found detail becomes `filled` (the contact's
+  `unconfirmed_email` / `unconfirmed_phone`), the rest stay `shown`; the Possible duplicate flag is never set;
+  the history gets `email_search_filled` / `phone_search_filled` with no person (`by: null`), the page and
+  `found`.
+- A person's own searches and limits: a person's 50 a day and 5 a minute never count automatic runs. A press
+  of Find email on a contact whose automatic run is open answers that run (`started: false`) and nothing is
+  filled: its results stay `shown` for the person to Use, and the contact's automatic search is used up.
 
 #### `POST /api/bd/contacts/{id}/find-email` (salesperson, assistant)
 
 Starts a search, the edit-contact rule (no owner check: any contact the person can edit). No body is
 read. `started` is `false` when a search was already open: the answer is that search, and no second
-one starts. 409 `"This contact is archived. Restore them before you search for them."`; 409 `"This
+one starts. When the open search is the Nightly search's, it then fills nothing (see THE NIGHTLY SEARCH).
+409 `"This contact is archived. Restore them before you search for them."`; 409 `"This
 contact already has an email and a phone."`; 404 `"That contact does not exist."`.
 
 Per-person limits (#1001), counted from the searches that person started: 429 `"You've used today's
