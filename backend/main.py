@@ -118,6 +118,7 @@ import template_versions
 from bd import api as bd_api
 from bd import call_summary_worker as bd_call_summary_worker
 from bd import find_email_worker as bd_find_email_worker
+from bd import nightly_search as bd_nightly_search
 from bd import sent_proposals as bd_sent_proposals
 import claude_web_runner
 from bd import web as bd_web
@@ -8638,6 +8639,17 @@ def _start_bd_find_email() -> None:
     imports main.py. Runs with BD_ENABLED and BD_FIND_EMAIL_ENABLED (default off). Never raises."""
     bd_find_email_worker.set_runner(_bd_find_email_via_cli)
     bd_find_email_worker.ensure_started()
+
+
+@app.on_event("startup")
+def _start_bd_nightly_search() -> None:
+    """The BD Nightly search (#1069, backend/bd/nightly_search.py): a thread that, inside the night's window
+    (1 to 5 AM Central), queues one automatic Find email run at a time, at most 10 a night, for contacts missing
+    an email or a phone; Find email's worker runs each and fills the field as an Unconfirmed value. Registered
+    after _start_bd_find_email, because it starts only once that worker has its web-only runner. Runs with
+    BD_ENABLED, BD_FIND_EMAIL_ENABLED and BD_NIGHTLY_SEARCH_ENABLED (default off), and touches only the owners
+    BD_NIGHTLY_SEARCH_OWNERS allows. Never raises."""
+    bd_nightly_search.ensure_started()
 
 
 def _sent_proposal_people(since: Any = None, project_id: Optional[str] = None) -> Dict[str, Any]:

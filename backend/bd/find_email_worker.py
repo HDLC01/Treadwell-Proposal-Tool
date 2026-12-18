@@ -13,7 +13,9 @@ Built like the call summary's worker (bd/call_summary_worker.py), for the same r
   * Claude runs with no database connection held (find_email.run_one).
 
 One deliberate difference: NOTHING IS RETRIED ON ITS OWN. A person pressed Find email, so a failed run
-is marked failed with a plain reason and waits for them to press Search again.
+is marked failed with a plain reason and waits for them to press Search again. The Nightly search's
+automatic runs (bd/nightly_search.py, #1069) are run here too, the same way, oldest first beside people's;
+it is the nightly worker, not this one, that may queue a failed contact again on a later night.
 
 THE RUNNER is handed in by main.py at startup (set_runner(main._bd_find_email_via_cli)): BD never
 imports main.py. It is the web-only runner (backend/claude_web_runner.py): web search and web page

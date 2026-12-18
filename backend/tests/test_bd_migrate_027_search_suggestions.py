@@ -30,9 +30,19 @@ def _before_027(url, tmp_path):
     older = tmp_path / "older"
     older.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if not path.name.startswith("027_"):
+        if path.name < "027_":                     # every migration before 027, none after it (#1069: 030)
             shutil.copy(path, older / path.name)
     _bd_db.migrate(url, directory=older)
+
+
+def _through_027(url, tmp_path):
+    """Apply 027 and nothing after it (#1069: 030 adds a find_runs column of its own)."""
+    through = tmp_path / "through"
+    through.mkdir(exist_ok=True)
+    for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
+        if path.name < "028_":
+            shutil.copy(path, through / path.name)
+    return _bd_db.migrate(url, directory=through)
 
 
 def _contact(conn, name="Dana Whitlow"):
@@ -65,7 +75,7 @@ def test_027_adds_the_automatic_mark_false_on_every_run_and_keeps_every_row(fres
                      " values (%s, %s, 'phone', '+19135550142', false, 'used', %s)", (cid, rid, uid))
         runs = conn.execute("select * from bd.find_runs order by id").fetchall()
         details = conn.execute("select * from bd.found_details order by id").fetchall()
-    assert _bd_db.migrate(fresh_db) == [FILE]
+    assert _through_027(fresh_db, tmp_path) == [FILE]
     with _bd_db.connect(fresh_db) as conn:
         after = conn.execute("select * from bd.find_runs order by id").fetchall()
         assert [tuple(r)[:-1] for r in after] == [tuple(r) for r in runs]
@@ -74,7 +84,7 @@ def test_027_adds_the_automatic_mark_false_on_every_run_and_keeps_every_row(fres
         assert conn.execute("select data_type, is_nullable, column_default from information_schema.columns"
                             " where table_schema = 'bd' and table_name = 'find_runs'"
                             " and column_name = 'automatic'").fetchone() == ("boolean", "NO", "false")
-    assert _bd_db.migrate(fresh_db) == []                         # applied once
+    assert _through_027(fresh_db, tmp_path) == []                 # applied once
 
 
 def test_a_found_detail_may_be_filled_by_search_and_nothing_else_new(fresh_db):

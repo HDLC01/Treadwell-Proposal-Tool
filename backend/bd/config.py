@@ -51,6 +51,18 @@ The defaults (#805, #806):
   BD_FIND_EMAIL_MODEL         sonnet  the Claude CLI's --model for Find email (#997): the web-only
                                       Claude call that searches the web for a contact's missing
                                       email or phone
+  BD_NIGHTLY_SEARCH_ENABLED   off     the Nightly search (#1069, spec #1064): overnight, Find email's
+                                      search runs by itself for contacts missing an email or a phone
+                                      and puts its best result into the field as an Unconfirmed email
+                                      or phone. Runs only with BD_ENABLED and BD_FIND_EMAIL_ENABLED on
+                                      too. Both compose files leave it off
+  BD_NIGHTLY_SEARCH_OWNERS    empty   whose contacts it may touch: "everyone", or comma-separated
+                                      contact-owner sign-in emails (staging: the fixture users). Empty
+                                      (or nothing that reads as an email) = nothing runs, switch or not
+  BD_NIGHTLY_SEARCH_START_HOUR 1      the night's window, in Central hours: it queues searches from
+  BD_NIGHTLY_SEARCH_END_HOUR   5      the start hour (0-23) until the end hour (1-24); none after it,
+                                      and a missed night is not made up during the day. An end hour
+                                      not after the start hour leaves no window (nothing runs)
   BD_RECORDINGS_DIR           /app/data/bd_recordings
                                       where Record a Call's audio is kept (#884): a folder on the
                                       tool's data volume, outside the repo, one file per recorded
@@ -127,6 +139,11 @@ def reload() -> None:
     # ── Find email (#997, #998, spec #947) ──
     g["BD_FIND_EMAIL_ENABLED"] = _bool("BD_FIND_EMAIL_ENABLED", False)
     g["BD_FIND_EMAIL_MODEL"] = _str("BD_FIND_EMAIL_MODEL") or "sonnet"
+    # ── the Nightly search (#1069, spec #1064) ──
+    g["BD_NIGHTLY_SEARCH_ENABLED"] = _bool("BD_NIGHTLY_SEARCH_ENABLED", False)
+    g["BD_NIGHTLY_SEARCH_OWNERS"] = _str("BD_NIGHTLY_SEARCH_OWNERS")
+    g["BD_NIGHTLY_SEARCH_START_HOUR"] = _int("BD_NIGHTLY_SEARCH_START_HOUR", 1, lo=0, hi=23)
+    g["BD_NIGHTLY_SEARCH_END_HOUR"] = _int("BD_NIGHTLY_SEARCH_END_HOUR", 5, lo=1, hi=24)
     # ── Record a Call's audio (#884) ──
     g["BD_RECORDINGS_DIR"] = _str("BD_RECORDINGS_DIR") or "/app/data/bd_recordings"
     # ── Gmail follow-up drafts (bd/gmail.py, bd/gmail_drafts.py) ──
@@ -152,6 +169,10 @@ BD_CALL_SUMMARY_ENABLED: bool
 BD_CALL_SUMMARY_MODEL: str
 BD_FIND_EMAIL_ENABLED: bool
 BD_FIND_EMAIL_MODEL: str
+BD_NIGHTLY_SEARCH_ENABLED: bool
+BD_NIGHTLY_SEARCH_OWNERS: str
+BD_NIGHTLY_SEARCH_START_HOUR: int
+BD_NIGHTLY_SEARCH_END_HOUR: int
 BD_RECORDINGS_DIR: str
 BD_GMAIL_CLIENT_ID: str
 BD_GMAIL_CLIENT_SECRET: str
