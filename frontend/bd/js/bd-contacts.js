@@ -1,6 +1,6 @@
 /* Contacts, /bd/contacts.html (#810: BD's contacts page, rebuilt as the approved mock-up's list of BD
  * accounts, restyled like the tool). Optional ?company=<id> (open that account, on the page that holds
- * it), ?q= (a search), ?tab=maintenance or ?tab=archived and ?page=N.
+ * it), ?q= (a search), ?tab=maintenance, ?tab=archived or ?tab=done and ?page=N.
  *
  * 25 ACCOUNT ROWS A PAGE. A row is one company row; the people in an opened one do not count. The page
  * still reads every account and splits the list itself, as Plan vs Actual's pager does (#819): under
@@ -19,7 +19,19 @@
  * false}). Restore puts it back on the tab it came from: both tabs again, a toast, focus on the tab. A
  * search finds people at an archived company and opens the Archived tab. Its people carry no Call, no
  * Draft email and no primary star button; Delete for good stays. The tabs' keyboard arrows go round all
- * three (Home: BD accounts, End: Archived).
+ * four (Home: BD accounts, End: Done).
+ *
+ * THE DONE TAB (#1020, GLOSSARY.md "Done tab"). A fourth tab, Done: every company whose latest This Week row
+ * is Done (GET /api/bd/contacts/accounts?category=done), newest Done first (the server's order; no sort box
+ * there). Each line says "Done <date> by <name>" ("Done <date>" when nobody was recorded) and when it comes
+ * back: "Back the week of <Monday>" (a maintenance account), "Due again from <date>" (a BD account), or "Due,
+ * waiting for a spot on the 10" once that week has come or that date has passed (the line's back_week,
+ * due_again_from and waiting). The dates come from the cadence: there is nothing to edit (D4). Undo, at the
+ * line's end, only where the server says so (the line's `undo`: this week's row, for the list's owner or a BD
+ * admin): POST /api/bd/tasks/{task_id}/reopen, as This Week's Undo, then every tab again; the company leaves
+ * the tab (back on This Week, or on next week's list when the Friday batch is built). A search never opens
+ * the Done tab: the server's search has no Done hits, and a search typed on it goes to the tab of the first
+ * hit (BD accounts when there is none).
  *
  * Two tabs, BD and Maintenance, each a list of companies ("BD accounts", Q19; the Maintenance tab is
  * grouped by company too since 2026-11-20, Q6). A company row says how many of that tab's people work
@@ -84,7 +96,8 @@
  *   delete_contact  the trash icon at the end of a person's row: an admin's on everyone, anyone else's only on
  *                   the people they own (BD.mayDeleteContact, the route's own rule)
  *
- * Routes (docs/bd/api-contract.md): GET /api/bd/contacts/accounts (both tabs, paged at 500),
+ * Routes (docs/bd/api-contract.md): GET /api/bd/contacts/accounts (every tab, paged at 500),
+ * POST /api/bd/tasks/{id}/reopen (the Done tab's Undo),
  * GET /api/bd/contacts/search, POST /api/bd/contacts/accounts/{id}/move,
  * POST /api/bd/contacts/accounts/moves/{id}/undo, PUT /api/bd/contacts/accounts/{id}/start-week,
  * GET /api/bd/admin/unmatched-calls,
@@ -98,9 +111,9 @@
   var BD = window.BD, Api = window.BDApi;
   var esc = BD.esc, errText = BD.errText;
 
-  var TABS = ["bd", "maintenance", "archived"];
-  var TAB_NAME = { bd: "BD", maintenance: "Maintenance", archived: "Archived" };
-  var TAB_LABEL = { bd: "BD accounts", maintenance: "Maintenance", archived: "Archived" };
+  var TABS = ["bd", "maintenance", "archived", "done"];
+  var TAB_NAME = { bd: "BD", maintenance: "Maintenance", archived: "Archived", done: "Done" };
+  var TAB_LABEL = { bd: "BD accounts", maintenance: "Maintenance", archived: "Archived", done: "Done" };
   var SORTS = [["name", "Account A-Z"], ["people", "Most people"], ["last", "Last connection"]];
   var CALLS_SHOWN = 3;            // the unknown calls To tidy shows; the rest are on Admin
   var UNDO_MS = 10000;            // the toast's Undo; the server allows two minutes
@@ -111,7 +124,7 @@
 
   var S = {
     can: {}, me: null, today: "", ownList: false,
-    tab: "bd", lists: { bd: [], maintenance: [], archived: [] }, loaded: false, page: 1, pageFirst: null,
+    tab: "bd", lists: { bd: [], maintenance: [], archived: [], done: [] }, loaded: false, page: 1, pageFirst: null,
     open: {}, sort: "name", chip: "all",
     q: "", hits: null, seq: 0, undo: null,
     unknown: null, unknownOpen: false, lastImport: null,
@@ -141,8 +154,8 @@
   function fetchTab(tab) {
     var out = [];
     function next() {
-      // By name on every tab: the BD and Maintenance tabs' default; the Archived tab's own default is the
-      // latest archive first, so it asks for by name (#1017).
+      // By name on every tab but Done: the BD and Maintenance tabs' default; the Archived tab's own default is
+      // the latest archive first, so it asks for by name (#1017). The Done tab keeps its own: newest Done first.
       return Api.get("/api/bd/contacts/accounts?category=" + tab + (tab === "archived" ? "&sort=name" : "") +
         "&limit=" + PAGE + "&offset=" + out.length).then(function (r) {
         var items = r.items || [];
@@ -155,7 +168,7 @@
 
   function loadLists() {
     return Promise.all(TABS.map(fetchTab)).then(function (r) {
-      S.lists = { bd: r[0], maintenance: r[1], archived: r[2] };
+      S.lists = { bd: r[0], maintenance: r[1], archived: r[2], done: r[3] };
       S.loaded = true;
     });
   }
@@ -239,7 +252,8 @@
       var c = chipOf(S.chip);
       if (c) list = list.filter(function (a) { return (a.people || []).some(c.test); });
     }
-    var cmp = COMPARE[S.sort] || COMPARE.name;
+    // The Done tab keeps the server's order, newest Done first (#1020): it has no sort box.
+    var cmp = S.tab === "done" ? COMPARE.name : COMPARE[S.sort] || COMPARE.name;
     return list.map(function (a, i) { return { a: a, _i: i }; }).sort(cmp).map(function (x) { return x.a; });
   }
 
@@ -270,6 +284,8 @@
         return '<option value="' + esc(s[0]) + '"' + (s[0] === S.sort ? " selected" : "") + ">" + esc(s[1]) + "</option>";
       }).join("");
       sel.value = S.sort;
+      var box = sel.closest ? sel.closest(".ct-sort") : null;
+      if (box) box.hidden = S.tab === "done";
     }
     var chips = $("ct-chips");
     if (!chips) return;
@@ -655,12 +671,12 @@
       BD.coIconHTML() +
       '<span class="ct-acct-main"><span class="ct-acct-name bd-co-name">' + esc(a.name) + "</span>" +
       '<span class="ct-acct-meta">' + esc(meta) + '<span class="ct-phone-only">' + (meta ? " · " : "") + esc(peopleWord(n)) + "</span></span>" +
-      (tab === "archived" ? archivedFlag(a) : flags(a)) + "</span>" +
+      (tab === "archived" ? archivedFlag(a) : tab === "done" ? doneFlag(a) : flags(a)) + "</span>" +
       '<span class="ct-c-people">' + esc(peopleWord(n)) + "</span>" +
       '<span class="ct-c-owner">' + owner + "</span>" +
       '<span class="ct-c-last">' + esc(lastWords(a.last_connection_at)) + "</span>" +
       BD.coChevHTML() + "</button>" +
-      (tab !== "archived" && (S.can.move_company === true || mayStartWeek(a))
+      (tab === "done" ? doneUndoHtml(a) : tab !== "archived" && (S.can.move_company === true || mayStartWeek(a))
         ? '<button type="button" class="btn btn-icon btn-sm ct-more" id="ct-m-' + tab + "-" + esc(a.id) + '" data-more aria-label="More for ' +
           esc(a.name) + '" aria-haspopup="menu" aria-expanded="false">' + ico("more", 20) + "</button>"
         : '<span class="ct-more-gap" aria-hidden="true"></span>') +
@@ -670,7 +686,7 @@
       out += '<div class="ct-people" id="' + pid + '" role="list" aria-label="People at ' + esc(a.name) + '">' +
         (a.people || []).map(function (p) { return personHtml(p, tab, hit, a); }).join("") + "</div>" +
         '<div class="ct-people-foot"><span>' + esc(peopleWord(n)) + " at " + esc(a.name) + "</span>" +
-        (S.can.add_contact === true && tab !== "archived"
+        (S.can.add_contact === true && tab !== "archived" && tab !== "done"
           ? '<a class="btn-link" href="' + esc(BD.pageHref("/bd/add.html?company=", a.id)) + '">' + ico("plus", 16) + "Add someone here</a>"
           : "") + "</div>";
     }
@@ -719,14 +735,15 @@
     S.pageFirst = list[0] || null;
     var html;
     if (!S.lists[S.tab].length && !S.hits) {
-      html = emptyHtml(S.tab === "archived" ? "archive" : "users",
-        { bd: "No BD accounts yet.", maintenance: "No maintenance accounts yet.", archived: "No archived accounts." }[S.tab]);
+      html = emptyHtml(S.tab === "archived" ? "archive" : S.tab === "done" ? "check-circle" : "users",
+        { bd: "No BD accounts yet.", maintenance: "No maintenance accounts yet.", archived: "No archived accounts.",
+          done: "No companies are marked Done." }[S.tab]);
     } else if (!list.length) {
       html = S.hits
         ? emptyHtml("search", "No account or person matches “" + S.q + "”.", "clear-search", "Clear search")
         : emptyHtml("check-circle", "All tidy here. No account matches this filter.", "show-all", "Show every account");
     } else {
-      html = '<div class="ct-colhead" aria-hidden="true"><span></span><span>Account</span><span>People</span><span>Owner</span>' +
+      html = '<div class="ct-colhead' + (S.tab === "done" ? " is-done" : "") + '" aria-hidden="true"><span></span><span>Account</span><span>People</span><span>Owner</span>' +
         "<span>Last connection</span><span></span></div>" +
         '<div class="ct-accts">' + list.map(function (a) { return accountHtml(a, S.tab); }).join("") + "</div>";
     }
@@ -824,10 +841,12 @@
       });
       S.hits = hits;
       S.chip = "all";
-      // Stay on this tab when it has a hit; else go where the first one is.
+      // Stay on this tab when it has a hit; else go where the first one is. Never the Done tab (#1020): a
+      // search typed there goes to the first hit's tab, or BD accounts when there is none.
       if (!Object.keys(hits[S.tab]).length) {
         var found = TABS.filter(function (t) { return Object.keys(hits[t]).length; })[0];
         if (found) S.tab = found;
+        else if (S.tab === "done") S.tab = "bd";
       }
       TABS.forEach(function (t) { Object.keys(hits[t]).forEach(function (id) { S.open[key(t, id)] = true; }); });
       syncUrl();
@@ -1053,6 +1072,58 @@
     });
   }
 
+  // ── the Done tab (#1020) ───────────────────────────────────────────────────────────────────
+  /** "Done Nov 4, 2026 by Avery Quill", or "Done Nov 4, 2026" when nobody was recorded. */
+  function doneWords(a) {
+    return "Done " + (a.done_at ? BD.fmtBizDate(a.done_at) : "") + (a.done_by_name ? " by " + a.done_by_name : "");
+  }
+
+  /** When it comes back: "Back the week of Nov 9" (maintenance), "Due again from Jan 19, 2027" (BD), or
+   *  "Due, waiting for a spot on the 10" once that week has come or that date has passed. */
+  function backWords(a) {
+    if (a.waiting) return "Due, waiting for a spot on the 10";
+    if (a.tab === "maintenance" && a.back_week) return "Back the week of " + BD.fmtMonthDay(a.back_week, S.today);
+    if (a.due_again_from) return "Due again from " + BD.fmtMonthDay(a.due_again_from, S.today);
+    return "";
+  }
+
+  /** A Done line's words, under the company's name: who and when, then when it comes back. */
+  function doneFlag(a) {
+    var back = backWords(a);
+    return '<span class="ct-flags"><span class="pill pill-ok ct-done-pill">' + BD.icon("check", 14) + esc(doneWords(a)) + "</span>" +
+      (back ? '<span class="pill ' + (a.waiting ? "pill-warn" : "pill-neutral") + ' ct-back">' + esc(back) + "</span>" : "") +
+      "</span>";
+  }
+
+  /** The line's Undo (only where the server says `undo`), else a gap of the same width, so the columns line up. */
+  function doneUndoHtml(a) {
+    return a.undo
+      ? '<button type="button" class="btn btn-sm ct-done-undo" id="ct-undo-' + esc(a.id) + '" data-act="done-undo" aria-label="Undo Done for ' +
+        esc(a.name) + '">Undo</button>'
+      : '<span class="ct-done-gap" aria-hidden="true"></span>';
+  }
+
+  /** Undo on a Done line: This Week's reopen of its row, then every tab again; the company leaves the tab. */
+  function undoDone(btn) {
+    var row = btn.closest(".ct-acct");
+    var a = row && account("done", row.getAttribute("data-acct"));
+    if (!a || btn.disabled) return;
+    BD.setBusy(btn, true);
+    Api.post(Api.path("tasks", a.task_id, "reopen"), {}).then(function (r) {
+      var carried = r && r.task && r.task.status === "carried";
+      var words = "Undone. " + a.name + (carried ? " is on next week's list." : " is back on This Week.");
+      var said = function () {
+        focusId("ct-tab-" + S.tab);
+        BD.toast(words, { kind: "ok" });
+        BD.announce(words);
+      };
+      return reload().then(said, said);
+    }, function (e) {
+      BD.setBusy(btn, false);
+      BD.toast(errText(e), { kind: "error" });
+    });
+  }
+
   // ── drawing it all ─────────────────────────────────────────────────────────────────────────
   function render() {
     renderHead();
@@ -1206,6 +1277,7 @@
         else if (act && act.getAttribute("data-act") === "delete-person") deletePerson(act);
         else if (act && act.getAttribute("data-act") === "primary-person") togglePrimary(act);
         else if (act && act.getAttribute("data-act") === "restore") restoreAccount(act);
+        else if (act && act.getAttribute("data-act") === "done-undo") undoDone(act);
       });
       // A right-click on a company row opens its "..." menu (for whoever has one; else the browser's).
       list.addEventListener("contextmenu", function (e) {

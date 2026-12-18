@@ -13,7 +13,7 @@
 </head>
 <body class="bd-app">
   <!-- Contacts (#810): BD's contacts page as the approved mock-up's list of BD accounts, restyled like
-       the tool. Two tabs (BD, Maintenance), each a list of companies that open to their people; a
+       the tool. Four tabs (BD, Maintenance, Archived #1017, Done #1020), each a list of companies that open to their people; a
        search; each company's "..." menu; and, as BD had them, the workbook import and To tidy's
        unknown calls. bd-contacts.js shows each control only to the people whose can allows it. -->
   <main class="page ct-page" id="main">
@@ -43,6 +43,7 @@
         <button type="button" role="tab" id="ct-tab-bd" data-tab="bd" aria-selected="true" aria-controls="ct-list">BD accounts</button>
         <button type="button" role="tab" id="ct-tab-maintenance" data-tab="maintenance" aria-selected="false" aria-controls="ct-list" tabindex="-1">Maintenance</button>
         <button type="button" role="tab" id="ct-tab-archived" data-tab="archived" aria-selected="false" aria-controls="ct-list" tabindex="-1">Archived</button>
+        <button type="button" role="tab" id="ct-tab-done" data-tab="done" aria-selected="false" aria-controls="ct-list" tabindex="-1">Done</button>
       </div>
       <p class="ct-moved" id="ct-moved" hidden></p>
       <div class="ct-searchrow" role="search">

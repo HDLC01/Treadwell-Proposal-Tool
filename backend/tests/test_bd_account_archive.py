@@ -279,7 +279,7 @@ def test_the_archived_tab_lists_who_when_why_people_owner_and_tabs(bd_seeded, bd
 
 def test_the_category_check_names_the_archived_tab(bd_seeded, bd_as_user):
     r = bd_as_user(AVERY).get("/api/bd/contacts/accounts?category=asleep")
-    assert r.status_code == 400 and r.json()["fields"] == {"category": "Use bd, maintenance or archived."}
+    assert r.status_code == 400 and r.json()["fields"] == {"category": "Use bd, maintenance, archived or done."}
 
 
 def test_the_owner_of_an_archived_account_can_restore_it(bd_seeded, bd_as_user, bd_db):

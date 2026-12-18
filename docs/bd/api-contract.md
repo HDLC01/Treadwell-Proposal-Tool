@@ -1450,6 +1450,8 @@ keeps its name; nothing is reshaped, and every contact still has exactly one com
 **BD** tab or the **Maintenance** tab by their own `category`, so an account is on a tab when at least one
 of its people is (an account holding only maintenance people is not on the BD tab). An **Archived
 account** (#1017, GLOSSARY.md) is on neither: it is on the third tab, **Archived**, until it is restored.
+The fourth tab, **Done** (#1020, GLOSSARY.md "Done tab"), lists the companies whose latest This Week row is
+Done, until they land on a list again.
 The paths sit under `/api/bd/contacts/`, so the proposal tool's audit log records each read as a read of
 people (by its path alone: a search term is `?q=` and never reaches it). The examples use the fixture
 seed on its day, Wednesday 2026-11-04.
@@ -1459,7 +1461,7 @@ seed on its day, Wednesday 2026-11-04.
 | Field | Type | Notes |
 |---|---|---|
 | `id`, `name`, `city`, `industry` | | the company |
-| `category` | string | the tab: `bd`, `maintenance` or `archived` |
+| `category` | string | the tab: `bd`, `maintenance`, `archived` or `done` |
 | `people_count` | int | that tab's people at the account (on the Archived tab: everyone there) |
 | `owner` | UserRef or null | the **salesperson** who owns the most of those people (Q33; people owned by a manager, an admin or nobody count in `people_count` only). **A tie** goes to the tied owner who logged the most recent live talk at the account (Q41), else to the tied owner first by name. `null` when no salesperson owns any of them |
 | `other_owners` | int | the "+N": how many other salespeople own someone there |
@@ -1480,6 +1482,27 @@ tab), and four more fields:
 | `archive_reason` | string or null | the confirm's optional "Why?" |
 | `tabs` | [string] | the tabs it came from and goes back to on Restore, from its people's categories: `["bd"]`, `["maintenance"]` or `["bd", "maintenance"]` |
 
+A **Done tab** line (`category` `done`, #1020, `bd/done_tab.py`) is an Account with the people of its row's tab
+(`owner`, `account_owner`, `people` as on that tab), for every company whose **latest row** on any This Week list
+is done. The latest row is the row (WeekRow, #828) of the company's latest task: the latest week, then the task
+made last. So a later row in any state (open, done, "Not this week", carried; a Friday batch, a carried copy or
+Give me another) takes the company off, and a company Done in two weeks is listed once, from the later week. An
+archived company (read through `contacts_summary.archived_at`), a merged-away one and a deleted one are not
+listed. Nothing on it can be edited (D4). Eleven more fields:
+
+| Field | Type | Notes |
+|---|---|---|
+| `tab` | string | the row's tab: `maintenance` for a "Due now" row, else `bd` (WeekRow `category`) |
+| `task_id` | int | a task of the row: Undo reopens it (`POST /api/bd/tasks/{id}/reopen` with this id), with its answers unchanged |
+| `week_start` | date | the row's week (a Monday) |
+| `week_owner` | UserRef | whose list the row is on |
+| `done_at` | timestamp | the latest Done on the row |
+| `done_by`, `done_by_name` | UserRef or null, string or null | who pressed Done; `null` when nobody was recorded (a row a logged call closed before #1011), and the page reads "Done <date>" |
+| `back_week` | date or null | maintenance: "Back the week of <Monday>", the Monday of its maintenance people's earliest `maintenance_due_date` (someone with none is due now), never before the week after `week_start`, never before its Start week. `null` on a BD line |
+| `due_again_from` | date or null | BD: "Due again from <date>", the earliest `next_due_date` of its BD people (someone never reached has none). `null` on a maintenance line, and when nobody there has one |
+| `waiting` | bool | "Due, waiting for a spot on the 10": `back_week` is this week or earlier, or `due_again_from` is before today, or a BD line has no date |
+| `undo` | bool | the asker gets Undo: the row's week is this week (Central), and the asker may reopen it (the list's owner, or a BD admin). An earlier week's line has none; reopen on it answers as This Week's reopen does for an old week's row |
+
 **AccountPerson**: `id` (the contact page is `/bd/contact.html?id=`), `name`, `title`, `phone`,
 `phone_e164`, `email`, `category`, `owner` (UserRef or null), `lead_source`, and what the status and
 cadence pills read: `confirmed`, `importance`, `duplicate_of` (as on a Contact), `cadence_status`,
@@ -1490,13 +1513,15 @@ on a Contact).
 
 #### `GET /api/bd/contacts/accounts` (any BD role)
 
-Query: `category` (`bd`, the default, `maintenance` or `archived`; else 400 `fields.category` `"Use bd,
-maintenance or archived."`), `sort` (`name`, the default on the BD and Maintenance tabs; `people`, most
+Query: `category` (`bd`, the default, `maintenance`, `archived` or `done`; else 400 `fields.category` `"Use bd,
+maintenance, archived or done."`), `sort` (`name`, the default on the BD and Maintenance tabs; `people`, most
 first; `last_live_at`, latest first and never-talked last; on the Archived tab also `archived_at`,
-latest first, its default; ties by name, then id; an unknown one is 400 `"Unknown sort."`), `limit`,
-`offset`. `{ "ok": true, "category", "total": N, "items": [Account] }`. The BD and Maintenance tabs leave
-out every Archived account; the Archived tab lists the Archived accounts that were not merged away (the
-page asks it `sort=name`).
+latest first, its default; ties by name, then id; an unknown one is 400 `"Unknown sort."`; on the Done tab
+only `done_at`, newest Done first, its default, ties by company id, and `name`, with `fields.sort` `"Use
+done_at or name."` for any other), `limit`, `offset`. `{ "ok": true, "category", "total": N, "items":
+[Account] }`. The BD and Maintenance tabs leave out every Archived account; the Archived tab lists the
+Archived accounts that were not merged away (the page asks it `sort=name`); the Done tab lists its lines
+(the page asks it in its own order, and shows no sort box there).
 The page's "Last connection" sort (#858) is drawn in the browser by `last_connection_at` over the rows
 it has read (it reads every page); this route's `last_live_at` sort still orders by the Last live talk.
 
@@ -1544,7 +1569,8 @@ event, and the audit log keeps the path only.
 
 That is `?q=(913) 555-0108`. A maintenance person's hit has `"tab": "maintenance"`; a person at an
 Archived account has `"tab": "archived"` (one item for the account, whatever their category), and the page
-opens the Archived tab.
+opens the Archived tab. Search never answers `"tab": "done"`, so a search never opens the Done tab (#1020): one
+typed there goes to the first hit's tab, or BD accounts.
 
 #### `POST /api/bd/contacts/accounts/{id}/archive` (salesperson; only the account's owner, or an admin)
 

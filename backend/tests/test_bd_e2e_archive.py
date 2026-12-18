@@ -231,15 +231,16 @@ def test_restore_on_the_tab_is_for_the_owner_and_a_bd_admin(page_as, expect, ema
     expect(row.locator('[data-act="restore"]')).to_have_count(1 if may else 0)
 
 
-def test_the_tab_arrows_go_round_all_three_tabs(page_as, expect):
+def test_the_tab_arrows_go_round_all_four_tabs(page_as, expect):
+    """Four tabs since the Done tab (#1020, tests/test_bd_e2e_done_tab.py): End is Done, Archived is left of it."""
     _, pg = contacts_page(page_as, AVERY)
     pg.locator("#ct-tab-bd").focus()
     walk = []
-    for key in ("ArrowRight", "ArrowRight", "ArrowRight", "ArrowLeft", "Home", "End"):
+    for key in ("ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "Home", "End", "ArrowLeft"):
         pg.keyboard.press(key)
         walk.append(selected_tab(pg))
         assert pg.evaluate("() => document.activeElement.getAttribute('data-tab')") == walk[-1]
-    assert walk == ["maintenance", "archived", "bd", "archived", "bd", "archived"]
+    assert walk == ["maintenance", "archived", "done", "bd", "bd", "done", "archived"]
     assert "tab=archived" in pg.url, "the address follows the tab"
     expect(pg.locator("#ct-list .empty")).to_contain_text("No archived accounts.")
     expect(pg.locator("#ct-tab-archived")).to_have_attribute("tabindex", "0")
