@@ -179,6 +179,59 @@ def row_html(html, i):
     return re.findall(r'<li class="bda-row[^"]*"[^>]*>[\s\S]*?</li>', html)[i]
 
 
+# ── people at an Archived account (#1029) ─────────────────────────────────────────────────────────
+COTTON = {"id": 12, "name": "Cottonwood & Sons Paving", "owner": {"id": 1, "name": "Avery Quill"}}
+ASLEEP = [
+    person("marisa@cottonwoodpaving.example.com", "to_review", name="Marisa Cole", company="Cottonwood & Sons Paving",
+           company_source="bd", company_note="Cottonwood & Sons Paving is archived in BD", archived_account=COTTON,
+           archived_contact={"id": 23, "name": "Marisa Cole"}),
+    person("ivy.ruiz@cottonwoodpaving.example.com", "to_review", name="Ivy Ruiz", company="Cottonwood & Sons Paving",
+           company_source="bd", company_note="Cottonwood & Sons Paving is archived in BD", archived_account=COTTON),
+]
+RESTORE_LINK = 'href="/bd/contacts.html?tab=archived&amp;company=12"'
+
+
+def opened_as(role, can, items=ASLEEP):
+    """opened(), with /api/bd/me's `can` as given (archive_company and admin decide the Restore link)."""
+    who = me(role)
+    who["body"]["can"] = dict(who["body"]["can"], **can)
+    r = {GET_LIST: listed(items), GET_USERS: {"status": 200, "body": {"ok": True, "items": USERS}}}
+    return run("""
+(async () => {
+  const w = world(%s);
+  const g = M.create(w.env);
+  g.headHtml(%s, "Yard Resurface");
+  await settle();
+  await g.open(%s, "Yard Resurface");
+  await settle();
+  out({ html: pop(w) });
+})();
+""" % (json.dumps({"me": who, "responses": r}), json.dumps(PID), json.dumps(PID)))
+
+
+def test_the_accounts_owner_sees_the_note_and_restore_first_in_place_of_add():
+    html = opened_as("salesperson", {"archive_company": True, "admin": False})["html"]
+    contact, new = row_html(html, 0), row_html(html, 1)
+    for r in (contact, new):
+        assert "Cottonwood &amp; Sons Paving is archived in BD" in r
+        assert RESTORE_LINK in r and "Restore Cottonwood &amp; Sons Paving first" in r
+        assert 'data-bda-act="add"' not in r
+    assert "<input" not in contact and "<button" not in contact, "a BD contact there: nothing but the link"
+    assert 'data-bda-act="set-aside"' in new and 'data-bda-field="company"' in new, "a new person keeps the rest"
+
+
+def test_an_admin_sees_the_link_and_anyone_else_the_note_alone():
+    admin = opened_as("admin", {"archive_company": True, "admin": True})["html"]
+    assert admin.count(RESTORE_LINK) == 2
+    for role, can in (("assistant", {"archive_company": False, "admin": False}),
+                      ("salesperson", {"archive_company": True, "admin": False})):
+        items = ASLEEP if role == "assistant" else [dict(p, archived_account=dict(COTTON, owner={"id": 2, "name": "Blair Fenn"}))
+                                                     for p in ASLEEP]
+        html = opened_as(role, can, items)["html"]
+        assert "bda-restore" not in html and 'data-bda-act="add"' not in html, role
+        assert html.count("is archived in BD") == 2, role
+
+
 # ── the head action ───────────────────────────────────────────────────────────────────────────────
 HEAD = """
 (async () => {

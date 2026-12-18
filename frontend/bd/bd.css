@@ -2168,6 +2168,11 @@
 .bd-app .rv-aside { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600;
   line-height: 1.45; color: var(--bd-ink-2); }
 .bd-app .rv-aside .tw-ico { flex: none; }
+/* #1029: a person at an Archived account: the note in caution-bronze with the archive mark, and "Restore
+   <Company> first" in place of Add to BD (bd-review.js restoreHtml) */
+.bd-app .rv-company-note.is-archived { display: flex; align-items: flex-start; gap: 6px; font-weight: 600; color: var(--bd-warn); }
+.bd-app .rv-company-note.is-archived .tw-ico { flex: none; margin-top: 3px; }
+.bd-app .rv-restore { gap: 6px; }
 @media (max-width: 767px) {
   /* the three tabs share the row, none scrolled out of sight */
   .bd-app .rv-views.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
@@ -2189,6 +2194,7 @@
   .bd-app .rv-actions { flex: 1 1 100%; margin-left: 0; }
   .bd-app .rv-actions > .btn { flex: 1 1 0; }
   .bd-app .rv-added-foot > .btn, .bd-app .rv-aside-foot > .btn { flex: 1 1 100%; }
+  .bd-app .rv-actions > .rv-restore { flex: 1 1 100%; }
 }
 
 /* ── Analytics ──────────────────────────────────────────────────────────────────────────── */

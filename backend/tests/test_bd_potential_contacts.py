@@ -104,6 +104,7 @@ def test_two_proposals_to_one_email_make_one_card_with_two_lines_newest_first(bd
         "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "phone": "816-555-0182",
         "company": "Switchgrass", "company_source": "email", "company_note": None,
         "state": "to_review", "added_by": None, "set_aside_by": None, "decided_at": None, "contact": None,
+        "archived_account": None, "archived_contact": None,
         "proposals": [
             {"project_id": "p-new", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct",
              "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won"},
@@ -209,13 +210,22 @@ def test_a_phone_on_an_older_line_still_matches(bd_seeded, bd_as_user, provide):
     assert people(listed(bd_as_user)) == []
 
 
-def test_a_maintenance_contact_and_an_archived_contact_still_count_as_in_bd(bd_seeded, bd_db, bd_as_user, provide):
-    bd_db.execute("update companies set archived_at = bd_now() where id = 18")    # Osage Plains, Wes Calder's (#1017)
+def test_a_maintenance_contact_still_counts_as_in_bd(bd_seeded, bd_as_user, provide):
     provide([row("hal@kawvalley.example.com"),                      # Hal Brecken, a Maintenance contact
-             row("wes@osageplains.example.com"),                    # archived
              row("someone@a.example.com", phone="785-555-0111"),    # Nora's phone (Maintenance)
              row("ann@a.example.com")])
     assert people(listed(bd_as_user)) == ["ann@a.example.com"]
+
+
+def test_a_contact_at_an_archived_account_is_listed_marked_not_in_bd(bd_seeded, bd_db, bd_as_user, provide):
+    """#1029 (spec decision 1): a BD contact at an Archived account still shows, marked; the rest of the
+    rule is tests/test_bd_potential_archived.py's."""
+    bd_db.execute("update companies set archived_at = bd_now() where id = 18")    # Osage Plains, Wes Calder's (#1017)
+    provide([row("wes@osageplains.example.com", "2026-10-21T15:00:00+00:00"), row("ann@a.example.com")])
+    body = listed(bd_as_user)
+    assert people(body) == ["wes@osageplains.example.com", "ann@a.example.com"]
+    assert card(body, "wes@osageplains.example.com") == (
+        "Osage Plains Brewing", "bd", "Osage Plains Brewing is archived in BD")
 
 
 def test_a_contact_at_a_merged_away_account_still_counts_as_in_bd(bd_seeded, bd_db, bd_as_user, provide):
@@ -286,7 +296,9 @@ def test_a_bd_account_whose_people_share_the_email_domain_is_the_company(bd_seed
                                                                           email, company):
     bd_db.execute("update companies set archived_at = bd_now() where id = 18")     # Osage Plains (#1017)
     provide([row(email)])
-    assert card(listed(bd_as_user), email.lower()) == (company, "bd", company + " is already in BD")
+    # an Archived account says so (#1029, spec decision 1)
+    words = " is archived in BD" if company == "Osage Plains Brewing" else " is already in BD"
+    assert card(listed(bd_as_user), email.lower()) == (company, "bd", company + words)
 
 
 def test_the_account_with_more_people_on_the_domain_wins(bd_seeded, bd_db, bd_as_user, provide):

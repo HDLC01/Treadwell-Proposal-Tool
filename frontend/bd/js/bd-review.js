@@ -40,6 +40,16 @@
  * when the answer's `listed` is false (no proposal in the window, or the proposal list is down), leaves the
  * page with a toast saying when it will show again. A 409 or 404 says why and reloads the list.
  *
+ * AN ARCHIVED ACCOUNT (#1029, spec decision 1; GLOSSARY.md "Archived account"): a To review card whose
+ * person is at an Archived account (`archived_account`) says "<Company> is archived in BD" and has no Add to
+ * BD. In its place, "Restore <Company> first": a link to the Contacts page's Archived tab, opened on that
+ * account, for the account's owner and BD admins (BD.mayArchiveCompany, the rule Restore itself checks),
+ * and nothing for everyone else, who read the note alone. A person who is a BD contact there
+ * (`archived_contact`) has no Edit and no Not a BD contact either: they are a BD contact already. A new
+ * person there keeps both, and a company typed that is not archived brings Add back. The card follows the
+ * account on every load: once restored, the BD contact is in BD (off the page) and the new person's Add
+ * works.
+ *
  * One Add, set-aside, Move back or Save at a time. Routes are under /api/bd/ (docs/bd/api-contract.md).
  */
 (function () {
@@ -108,7 +118,16 @@
   function $(id) { return document.getElementById(id); }
   function trim(s) { return String(s == null ? "" : s).replace(/\s+/g, " ").trim(); }
   function find(email) { return items.filter(function (p) { return p.email === email; })[0] || null; }
-  function mayEdit(p) { return can.review_potential === true && p.state === "to_review"; }
+  /** The Archived account a To review card's person is at (#1029), or null. */
+  function asleepOf(p) {
+    var a = p && p.state === "to_review" ? p.archived_account : null;
+    return a && a.id != null ? a : null;
+  }
+  /** A BD contact at an Archived account: their card offers only "Restore <Company> first". */
+  function isAsleepContact(p) { return !!asleepOf(p) && !!p.archived_contact; }
+  function mayEdit(p) { return can.review_potential === true && p.state === "to_review" && !isAsleepContact(p); }
+  /** Add to BD: never for a person at an Archived account (#1029). */
+  function mayAdd(p) { return mayEdit(p) && !asleepOf(p); }
   function busy() { return !!(saving || adding || deciding); }
   /** Move back is for a Not added card, for a person with review_potential. */
   function mayMoveBack(p) { return can.review_potential === true && p.state === "not_a_bd_contact"; }
@@ -197,8 +216,25 @@
       (busy ? ' aria-busy="true"' : "") + ">Save</button></div></form>";
   }
 
+  /** "Restore <Company> first" (#1029): a link to the Contacts page's Archived tab, opened on the account, for
+   *  its owner and BD admins; "" for everyone else, who read the card's note alone. */
+  function restoreHtml(p) {
+    var a = asleepOf(p);
+    if (!a || !BD.mayArchiveCompany(can, me, a.owner)) return "";
+    var href = BD.pageHref("/bd/contacts.html?tab=archived&company=", a.id);
+    return '<a class="btn btn-secondary btn-sm rv-restore" href="' + esc(href) + '">' + BD.icon("undo", 16) +
+      "<span>" + esc("Restore " + (trim(a.name) || "the company") + " first") + "</span></a>";
+  }
+
+  /** A BD contact at an Archived account's foot (#1029): the Restore link, or nothing at all. */
+  function asleepFootHtml(p) {
+    var link = restoreHtml(p);
+    return link ? '<div class="rv-card-foot rv-asleep-foot"><div class="rv-actions">' + link + "</div></div>" : "";
+  }
+
   /** A To review card's foot for a person with review_potential: the owner picker (admin, assistant), Edit,
-   *  Not a BD contact and Add to BD. While an Add, a set-aside or a Save is out every button is off and the
+   *  Not a BD contact and Add to BD (for a person at an Archived account, "Restore <Company> first" or nothing
+   *  in its place, and no picker). While an Add, a set-aside or a Save is out every button is off and the
    *  card being decided is busy. */
   function reviewFootHtml(p, i, name) {
     var who = esc(name || p.email);
@@ -207,7 +243,7 @@
     var aside = deciding === p.email;
     var addOff = off || (noOwner(p) ? " disabled" : "");
     var picker = "";
-    if (picksOwner()) {
+    if (picksOwner() && mayAdd(p)) {
       var id = "rv-o-" + i, pick = ownerOf(p);
       var opts = ownerChoices().map(function (u) {
         return '<option value="' + esc(u.id) + '"' + (u.id === pick ? " selected" : "") + ">" + esc(u.name) + "</option>";
@@ -223,9 +259,9 @@
       '<button type="button" class="btn btn-secondary btn-sm rv-aside-btn' + (aside ? " is-busy" : "") + '" data-act="set-aside"' + off +
       (aside ? ' aria-busy="true"' : "") + ' aria-label="Mark ' + who + ' as not a BD contact">' + BD.icon("user-x", 16) +
       "<span>Not a BD contact</span></button>" +
-      '<button type="button" class="btn btn-primary btn-sm rv-add-btn' + (mine ? " is-busy" : "") + '" data-act="add"' + addOff +
+      (mayAdd(p) ? '<button type="button" class="btn btn-primary btn-sm rv-add-btn' + (mine ? " is-busy" : "") + '" data-act="add"' + addOff +
       (mine ? ' aria-busy="true"' : "") + ' aria-label="Add ' + who + ' to BD">' + BD.icon("user-plus", 16) +
-      "<span>Add to BD</span></button></div></div>";
+      "<span>Add to BD</span></button>" : restoreHtml(p)) + "</div></div>";
   }
 
   /** An Added card's foot: who added them and when, and a link to the BD contact Add made. */
@@ -266,13 +302,16 @@
     var props = p.proposals || [];
     var open = editing === p.email && mayEdit(p);
     var phone = trim(p.phone) ? '<span class="rv-phone"><span class="rv-sep" aria-hidden="true"> · </span>' + esc(BD.fmtPhone(p.phone)) + "</span>" : "";
-    var foot = mayEdit(p) && !open ? reviewFootHtml(p, i, name)
-      : p.state === "added" ? addedFootHtml(p) : p.state === "not_a_bd_contact" ? asideFootHtml(p) : "";
+    var foot = isAsleepContact(p) ? asleepFootHtml(p) : mayEdit(p) && !open ? reviewFootHtml(p, i, name)
+      : p.state === "added" ? addedFootHtml(p) : p.state === "not_a_bd_contact" ? asideFootHtml(p)
+      : asleepOf(p) ? asleepFootHtml(p) : "";
     return '<article class="card rv-card' + (open ? " is-editing" : "") + '" data-email="' + esc(p.email) + '" aria-labelledby="rv-n-' + i + '">' +
       '<div class="rv-card-head">' + BD.avatarHTML({ name: name || p.email }) +
       '<div class="rv-who"><h2 class="rv-name" id="rv-n-' + i + '">' + esc(name || "No name yet") + "</h2>" +
       (company && !open ? '<div class="rv-company">' + esc(company) + "</div>" : "") +
-      (p.company_note && !open ? '<div class="rv-company-note">' + esc(p.company_note) + "</div>" : "") +
+      (p.company_note && !open ? (p.archived_account
+        ? '<div class="rv-company-note is-archived">' + BD.icon("archive", 14) + "<span>" + esc(p.company_note) + "</span></div>"
+        : '<div class="rv-company-note">' + esc(p.company_note) + "</div>") : "") +
       '<div class="rv-reach">' + esc(p.email) + (open ? "" : phone) + "</div></div>" +
       '<span class="rv-count">' + esc(BD.plural(props.length, "proposal")) + "</span></div>" +
       (open ? editHtml(p, i) : "") +
@@ -404,7 +443,7 @@
   // ── Add to BD (#1027) ────────────────────────────────────────────────────────────────────────
   function addToBd(email) {
     var p = find(email);
-    if (!p || !mayEdit(p) || busy() || noOwner(p)) return;
+    if (!p || !mayAdd(p) || busy() || noOwner(p)) return;
     var body = { email: email };
     if (picksOwner()) body.owner_id = Number(ownerOf(p));
     var shownAt = filtered().filter(function (x) { return x.state === view; }).indexOf(p);

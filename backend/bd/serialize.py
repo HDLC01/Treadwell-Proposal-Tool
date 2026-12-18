@@ -640,6 +640,10 @@ def potential_contact(person: Mapping[str, Any]) -> dict:
         "set_aside_by": person.get("set_aside_by"),
         "decided_at": ts(person.get("decided_at")),
         "contact": person.get("contact"),
+        # #1029: the Archived account the person is at ({id, name, owner}) and, when they are a BD contact
+        # there, that contact ({id, name}); else null. The page offers "Restore <Company> first" instead of Add.
+        "archived_account": person.get("archived_account"),
+        "archived_contact": person.get("archived_contact"),
         "proposals": [potential_proposal(p) for p in person.get("proposals") or ()],
     }
 
