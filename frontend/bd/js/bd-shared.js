@@ -1645,10 +1645,14 @@
    *  /api/bd/contacts/{id}/gmail-compose) and opens it in their normal Gmail, as the AI draft's Open in
    *  Gmail does. The new tab is opened HERE, in the click, so no pop-up blocker stops it, and is sent on
    *  once the server answers; on any failure it goes to the link's own window, so the person always gets
-   *  one, and a 409 (not connected, the connection ended) reads the status again for the page. Not
-   *  connected (or not known yet), a middle or modified click, or a blocked pop-up: false, and the link
-   *  opens as it always has. True when it took the click. */
-  function gmailComposeClick(e, link, contactId) {
+   *  one, and a 409 (not connected, the connection ended) reads the status again for the page. The one
+   *  exception is the server refusing the ADDRESS (fields.to: none, not a plain address, or "Confirm the
+   *  email first" for an Unconfirmed email, settled question 8 on #1064): the page was drawn before the
+   *  address changed, so going to the link's window would write To the very address the server refused.
+   *  Then the tab is closed, the refusal is a toast, and `onRefused` (the page's, optional) reads the
+   *  contact again. Not connected (or not known yet), a middle or modified click, or a blocked pop-up:
+   *  false, and the link opens as it always has. True when it took the click. */
+  function gmailComposeClick(e, link, contactId, onRefused) {
     if (!e || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
     if (!gmailNow || gmailNow.connected !== true || !link || !contactId) return false;
     var fallback = link.href;
@@ -1661,6 +1665,12 @@
     window.BDApi.post(window.BDApi.path("contacts", contactId, "gmail-compose"), {}).then(function (r) {
       w.location.replace(gmailDraftUrl(r && r.draft && r.draft.gmail_url) || fallback);
     }, function (err) {
+      if (err && err.fields && err.fields.to) {
+        try { w.close(); } catch (x) { /* a blank tab is left; it never goes To the address */ }
+        toast(errText(err), { kind: "error" });
+        if (typeof onRefused === "function") onRefused(err);
+        return;
+      }
       w.location.replace(fallback);
       if (err && err.status === 409) gmailStatus(true).then(function (gs) { if (gs) gmailSet(gs); });
     });

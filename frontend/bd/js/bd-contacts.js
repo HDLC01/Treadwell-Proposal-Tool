@@ -1189,7 +1189,9 @@
         var mail = t.closest("a.ct-p-mail");
         if (mail) {
           var who = mail.closest(".ct-person");
-          BD.gmail.composeClick(e, mail, who && who.getAttribute("data-contact"));
+          // Refused for the address (#1068: the email became an Unconfirmed email after the list was
+          // drawn): the tab is closed and the list is read again, so the email shows as text.
+          BD.gmail.composeClick(e, mail, who && who.getAttribute("data-contact"), function () { reload(); });
           return;
         }
         var tg = t.closest(".ct-acct-toggle");

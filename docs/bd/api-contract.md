@@ -2627,7 +2627,7 @@ Draft follow-up email read "Confirm the email first" and open the confirm box, a
 `&draft=` (the Contacts list's link, the way back from Connect Gmail). A refused preview or save means the
 page was out of date, and it reads the contact again. The No-answer email (#988) must use the same refusal
 (`gmail_drafts.require_confirmed_email`) and not offer itself for such a contact. A Project's Write email
-(`POST /api/gmail/draft`) is not affected: its addresses are the portal's contacts.
+(the proposal tool's own Gmail draft route, outside BD) is not affected: its addresses are the portal's contacts.
 
 #### `POST /api/bd/contacts/{id}/gmail-compose` (salesperson)
 
@@ -2644,7 +2644,10 @@ An archived contact is allowed (the envelope shows there too). No body is read.
 has no email, one that doesn't look right, or an Unconfirmed email (`"Confirm the email first."`, #1068,
 settled question 8 on #1064: the pages hide the envelope and show that email as text until it is
 confirmed). The page opens the full-page Gmail window
-(`https://mail.google.com/mail/?view=cm&fs=1&to=...`) on any failure, so the person always gets one.
+(`https://mail.google.com/mail/?view=cm&fs=1&to=...`) on any other failure, so the person always gets one.
+A refusal of the address itself (a 400 with `fields.to`) is the exception: the page was drawn before the
+address changed, so the new tab is closed instead, the refusal shows as a toast, and the page reads the
+contact (or the Contacts list) again. It never opens a window To the address the server refused.
 
 ```json
 { "ok": true, "draft": { "id": "r-5571290431958061544", "contact_id": 21, "from": "avery.quill@example.com", "to": "dana.whitlow@prairieridge.example.com", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f2" } }

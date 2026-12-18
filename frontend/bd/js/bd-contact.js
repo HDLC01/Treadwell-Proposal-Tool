@@ -294,6 +294,26 @@
     });
   }
 
+  /** The address changed under the page (#1068: a draft or the envelope was refused for it, e.g. the
+   *  Nightly search filled the email after the page was drawn): the contact is read again through
+   *  refresh(), so nothing being typed is thrown away, and the header (its Draft email and envelope) is
+   *  drawn again even when refresh() left the rest of the page waiting. The header has no text boxes. */
+  function addressChanged() {
+    return refresh().then(function () {
+      var head = root.querySelector(".cd-head");
+      if (S.stale && head) head.outerHTML = headHtml(S.c);
+    });
+  }
+
+  /** The envelope's (or the Details email's) blank draft was refused for the address
+   *  (BD.gmail.composeClick closed its tab and said why): nothing was sent, so no "Did you send
+   *  something?", and the page catches up, with focus on the header's Draft email (now "Confirm the
+   *  email first", or off with its reason). */
+  function envelopeRefused() {
+    if (S.asking === "email") { S.asking = null; redrawAsk(); }
+    addressChanged().then(function () { focusOn('.cd-head [data-act="gmail-draft"]', "#cd-title"); }, fail);
+  }
+
   /** After a cancel: when refresh() left the page waiting and nothing else is being typed, read the
    *  contact again (then `then`) and say so (true); else false, and the caller redraws as usual. */
   function settled(then) {
@@ -1061,11 +1081,12 @@
 
   /** The header again when the Gmail status changes what its Draft email says (on, or off and why). */
   function syncHeadDraft() {
-    var btn = draftButton(HEAD);
-    if (!S.c || !btn) return;
+    if (!S.c || !draftButton(HEAD)) return;
     var cur = $("cd-gd-why-" + HEAD);
-    var waiting = btn.classList.contains("is-confirm-first") === (!draftBlock() && confirmFirst());
-    if ((cur ? cur.textContent : "") === headDraftWhy() && waiting) return;
+    // The reason's words are enough: a Gmail status change never changes "Confirm the email first" alone
+    // (only a reason from draftBlock() can come or go), and a changed address redraws the header itself
+    // (addressChanged, settledValue).
+    if ((cur ? cur.textContent : "") === headDraftWhy()) return;
     var head = root.querySelector(".cd-head");
     if (head) head.outerHTML = headHtml(S.c);
   }
@@ -1336,6 +1357,8 @@
     if ($("cd-gd-sheet")) return;
     var head = isHead(id);
     var it = head ? null : interactionOf(id);
+    // confirmFirst(): a second guard; startDraft and resumeDraft already send an Unconfirmed email to the
+    // confirm box, so this only stops a future caller from opening the sheet To it.
     if ((head ? !headDraftShown() : (!it || !mayDraft(it))) || draftBlock() || confirmFirst()) return;
     var c = S.c, g = S.gmail;
     var src = head ? '<p class="cd-gd-line" id="cd-gd-src" hidden></p>'
@@ -1426,7 +1449,7 @@
       // date, so it reads the contact again, and asking Claude again would not help.
       var stale = !!(e && e.fields && e.fields.to);
       showWords(sheet, { subject: subj.value, body: text.value }, errText(e), !stale);
-      if (stale) reload();
+      if (stale) addressChanged().then(null, fail);
     });
   }
 
@@ -1527,7 +1550,7 @@
         focusOn(sheet.querySelector('[data-act="gd-connect"]'));
         return;
       }
-      if (f.to) reload();             // the address changed under the page (#1068): read the contact again
+      if (f.to) addressChanged().then(null, fail);   // the address changed under the page (#1068)
       if (f.subject || f.body) {
         fieldProblem(sheet, "subject", f.subject);
         fieldProblem(sheet, "body", f.body);
@@ -2779,8 +2802,8 @@
       case "primary-person": togglePrimary(btn); break;
       // The envelope: a blank draft in the person's Gmail when it is connected, else the link's window;
       // "Did you send something?" either way.
-      case "mail-out": BD.gmail.composeClick(e, btn, S.c && S.c.id); S.asking = "email"; redrawAsk(); break;
-      case "mail-detail": BD.gmail.composeClick(e, btn, S.c && S.c.id); break;
+      case "mail-out": BD.gmail.composeClick(e, btn, S.c && S.c.id, envelopeRefused); S.asking = "email"; redrawAsk(); break;
+      case "mail-detail": BD.gmail.composeClick(e, btn, S.c && S.c.id, envelopeRefused); break;
       case "sms-out": S.asking = "sms"; redrawAsk(); break;
       case "log-sent": logSent(btn); break;
       case "log-sent-no": S.asking = null; redrawAsk(); focusOn("#cd-title"); break;

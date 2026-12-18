@@ -264,3 +264,114 @@ def test_a_stale_page_shows_the_servers_refusal_and_reads_the_contact_again(open
     expect(header_draft(pg)).to_have_text(CONFIRM_FIRST)
     assert p.http == [(409, "/api/bd/contacts/%d/gmail-draft/preview" % DANA)], p.http
     p.http.clear()                                                     # the one refusal this test expects
+
+
+CONFIRM_REFUSAL = {"ok": False, "code": "conflict", "message": "Confirm the email first.",
+                   "fields": {"to": "Confirm the email first."}}
+
+
+def test_a_stale_pages_refused_save_keeps_the_words_and_reads_the_contact_again(open_as, expect):
+    """The preview was made while the email was shown; the Nightly search then filled it, so the save is
+    refused. The sheet says so, the header catches up, and after Confirmed the words typed come back without
+    asking Claude again."""
+    open_, url = open_as
+    run_sql(url, "update found_details set status = 'shown' where contact_id = %s", (DANA,))
+    g = Gmail(url, CONNECTED)
+    g.save = {"status": 409, "body": CONFIRM_REFUSAL}
+    p, pg = open_(contact_page(), g)
+    header_draft(pg).click()
+    s = sheet(pg)
+    expect(s.get_by_label("Subject")).to_have_value("Spring floor schedule")
+    run_sql(url, "update found_details set status = 'filled' where contact_id = %s", (DANA,))
+    s.get_by_label("Email").fill("My own words for Dana.")
+    s.get_by_role("button", name="Save to Gmail drafts").click()
+    expect(s.locator("#cd-gd-err")).to_contain_text("Confirm the email first.")
+    expect(header_draft(pg)).to_have_text(CONFIRM_FIRST)             # read again while the sheet is open
+    s.get_by_role("button", name="Close").first.click()
+    expect(s).to_have_count(0)
+    header_draft(pg).click()
+    box(pg).get_by_role("button", name="Confirmed").click()
+    expect(header_draft(pg)).to_have_text("Draft email")
+    header_draft(pg).click()
+    expect(sheet(pg).get_by_label("Email")).to_have_value("My own words for Dana.")
+    assert len(asked_claude(g)) == 1, "the kept words, not Claude again"
+    assert p.http == [(409, "/api/bd/contacts/%d/gmail-draft" % DANA)], p.http
+    p.http.clear()
+
+
+def _no_gmail_tab(p, click):
+    """Click; the new tab the click opened closes without ever reaching Gmail."""
+    reached = []
+    p.ctx.on("request", lambda r: reached.append(r.url) if r.url.startswith("https://mail.google.com/") else None)
+    with p.ctx.expect_page() as info:
+        click()
+    tab = info.value
+    for _ in range(150):
+        if tab.is_closed():
+            break
+        p.page.wait_for_timeout(100)
+    assert tab.is_closed(), "the blank tab is closed"
+    assert reached == [], "no Gmail window opens To the unconfirmed email"
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE_375], ids=["desktop", "phone"])
+def test_a_stale_pages_envelope_opens_no_gmail_window_and_reads_the_contact_again(open_as, expect, viewport):
+    """Settled question 8: the blank-draft route refuses an Unconfirmed email. A page drawn before the
+    Nightly search filled it still has the envelope; the click's tab closes (never Gmail's full-page window
+    To that address), the refusal shows, and the page reads the contact again."""
+    open_, url = open_as
+    run_sql(url, "update found_details set status = 'shown' where contact_id = %s", (DANA,))
+    g = Gmail(url, CONNECTED)
+    g.compose = {"status": 400, "body": dict(CONFIRM_REFUSAL, code="bad_request")}
+    p, pg = open_(contact_page(), g, viewport=viewport)
+    env_btn = pg.locator('.cd-head [data-act="mail-out"]')
+    expect(env_btn).to_have_count(1)
+    run_sql(url, "update found_details set status = 'filled' where contact_id = %s", (DANA,))
+    _no_gmail_tab(p, lambda: env_btn.click())
+    expect(toasts(pg)).to_contain_text("Confirm the email first.")
+    expect(env_btn).to_have_count(0)
+    expect(header_draft(pg)).to_have_text(CONFIRM_FIRST)
+    expect(header_draft(pg)).to_be_focused()
+    expect(pg.locator("#cd-ask-slot")).not_to_contain_text("Did you send something?")
+    shot(pg, "contact-%s-stale-envelope-refused" % ("phone" if viewport is PHONE_375 else "desktop"))
+    assert g.posts("/gmail-compose") == [{}]
+    assert p.http == [(400, "/api/bd/contacts/%d/gmail-compose" % DANA)], p.http
+    p.http.clear()
+
+
+def test_a_stale_contacts_lists_email_opens_no_gmail_window_and_reads_the_list_again(open_as, expect):
+    open_, url = open_as
+    run_sql(url, "update found_details set status = 'shown' where contact_id = %s", (DANA,))
+    g = Gmail(url, CONNECTED)
+    g.compose = {"status": 400, "body": dict(CONFIRM_REFUSAL, code="bad_request")}
+    p, pg = open_(LIST, g, wait=LIST_OPEN)
+    row = pg.locator('.ct-person[data-contact="%d"]' % DANA)
+    mail = row.locator("a.ct-p-mail")
+    expect(mail).to_have_count(1)
+    run_sql(url, "update found_details set status = 'filled' where contact_id = %s", (DANA,))
+    _no_gmail_tab(p, lambda: mail.click())
+    expect(toasts(pg)).to_contain_text("Confirm the email first.")
+    expect(mail).to_have_count(0)                                       # the email is text now
+    expect(row.locator(".ct-p-email .ct-p-draft")).to_have_attribute("title", CONFIRM_FIRST)
+    shot(pg, "contacts-desktop-stale-email-refused")
+    assert "/bd/contacts.html" in pg.url
+    assert p.http == [(400, "/api/bd/contacts/%d/gmail-compose" % DANA)], p.http
+    p.http.clear()
+
+
+def test_catching_up_keeps_a_half_written_note(open_as, expect):
+    """The page reads the contact again the way refresh() does: a note being written stays, and the header
+    still catches up (its Draft email reads Confirm the email first)."""
+    open_, url = open_as
+    run_sql(url, "update found_details set status = 'shown' where contact_id = %s", (DANA,))
+    g = Gmail(url, CONNECTED)
+    g.compose = {"status": 400, "body": dict(CONFIRM_REFUSAL, code="bad_request")}
+    p, pg = open_(contact_page(), g)
+    pg.locator("#cd-note").click()
+    pg.locator("#cd-note-text").fill("Half a note about the spring floor")
+    run_sql(url, "update found_details set status = 'filled' where contact_id = %s", (DANA,))
+    _no_gmail_tab(p, lambda: pg.locator('.cd-head [data-act="mail-out"]').click())
+    expect(header_draft(pg)).to_have_text(CONFIRM_FIRST)
+    expect(pg.locator('.cd-head [data-act="mail-out"]')).to_have_count(0)
+    expect(pg.locator("#cd-note-text")).to_have_value("Half a note about the spring floor")
+    p.http.clear()
