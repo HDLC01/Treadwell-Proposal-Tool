@@ -29,7 +29,7 @@ from __future__ import annotations
 import hashlib
 import math
 from decimal import ROUND_HALF_UP, Decimal
-from . import appsettings, bizdate, errors, paging, serialize
+from . import appsettings, bizdate, errors, matching, paging, serialize
 from .events import log_event
 from .normalize import clean_name, lock_company_name, normalize_company
 from .phone import to_e164
@@ -151,7 +151,8 @@ def user_exists(conn, user_id) -> dict | None:
 # ── duplicates and companies ──────────────────────────────────────────────────────────────────
 def find_duplicates(conn, company=None, email=None, phone=None, except_id=None) -> list:
     """api.js findDuplicates: every active contact at the same normalized company, else with the
-    same email, else the same phone, in id order. Each match carries its first reason.
+    same email, else the same phone, in id order. Each match carries its first reason. An Unconfirmed
+    email or phone is empty here (bd/matching.py, #1070): a guess nobody checked never names a duplicate.
 
     "The same company" is every account the name stands for: those with that normalized name, and
     the account each merged-away one was merged into, or, when no account has the name, the
@@ -164,9 +165,9 @@ def find_duplicates(conn, company=None, email=None, phone=None, except_id=None) 
     if key:
         tests.append(("co.id = any(%s)", _accounts_named(conn, key), "Same company name"))
     if mail:
-        tests.append(("c.email_lower = %s", mail, "Same email"))
+        tests.append(("(c.email_lower = %s and not " + matching.email_unconfirmed("c") + ")", mail, "Same email"))
     if tel:
-        tests.append(("c.phone_e164 = %s", tel, "Same phone"))
+        tests.append(("(c.phone_e164 = %s and not " + matching.phone_unconfirmed("c") + ")", tel, "Same phone"))
     if not tests:
         return []
     case_sql = "case " + " ".join("when " + cond + " then %s::text" for cond, _v, _r in tests) + " end"

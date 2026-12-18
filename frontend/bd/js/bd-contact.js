@@ -1280,7 +1280,7 @@
     var at = btn.getAttribute("data-entry");
     var back = function () { focusOn(draftButton(at), draftHome(at)); };
     var o = uncOpts("email");
-    o.done = function (r, act) { settledValue("email", act, back); };
+    o.done = function (r, act) { settledValue("email", act, back, r); };
     BD.unconfirmed.open(btn, o);
   }
 
@@ -2183,7 +2183,7 @@
     var c = S.c || {};
     return { kind: kind, mark: c["unconfirmed_" + kind], name: c.name, canAct: mayConfirmValue(), contactId: c.id,
              value: kind === "phone" ? BD.fmtPhone(c.phone || c.phone_e164) : c.email,
-             done: function (r, act) { settledValue(kind, act); },
+             done: function (r, act) { settledValue(kind, act, null, r); },
              stale: function (e) { BD.unconfirmed.close(false); fail(e); reload(); } };
   }
 
@@ -2195,17 +2195,17 @@
   }
 
   /** After Confirmed or Wrong, remove: the contact, its Found details and History read again (the line
-   *  names who), Details kept open on a phone, the focus on the field. */
-  function settledValue(kind, act, back) {
+   *  names who), Details kept open on a phone, the focus on the field. `r` is the server's answer: a
+   *  Possible duplicate Confirmed found is named in the toast, and the page shows its notice (#1070). */
+  function settledValue(kind, act, back, r) {
     var fold = $("cd-details-fold"), open = !!(fold && fold.open);
-    var word = kind === "email" ? "Email" : "Phone";
     return reload().then(function () {
       var again = $("cd-details-fold");
       if (again && open) again.open = true;
       if (back) back();
       else if (act === "confirm") focusOn(kind === "email" ? '#cd-details [data-act="mail-detail"]' : "#cd-details .cd-tel", "#cd-det-h");
       else focusOn('#cd-details [data-act="edit"]', "#cd-det-h");
-      BD.toast(act === "confirm" ? word + " confirmed." : word + " removed.", { kind: "ok" });
+      BD.unconfirmed.settled(kind, act, r);
     });
   }
 
@@ -2216,9 +2216,9 @@
     setBusy(btn, true);
     S.findPress++;
     Api.post(act === "confirm" ? Api.path("contacts", S.id, "found-details", d.id, "confirm-value")
-      : Api.path("contacts", S.id, "found-details", d.id, "remove-value"), {}).then(function () {
+      : Api.path("contacts", S.id, "found-details", d.id, "remove-value"), {}).then(function (r) {
       S.findPress++;
-      return settledValue(d.kind, act);
+      return settledValue(d.kind, act, null, r);
     }, function (e) {
       S.findPress++;
       setBusy(btn, false);

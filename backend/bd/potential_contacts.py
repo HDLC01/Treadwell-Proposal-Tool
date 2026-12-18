@@ -86,7 +86,7 @@ import logging
 import re
 from typing import Any, Iterable, Optional
 
-from . import auth, bizdate, db, normalize, potential_company, sent_proposals
+from . import auth, bizdate, db, matching, normalize, potential_company, sent_proposals
 from .phone import to_e164
 
 log = logging.getLogger("bd.potential_contacts")
@@ -199,13 +199,15 @@ def _on_page(lines: list, page_since: _dt.date) -> bool:
 def in_bd(conn, emails: Iterable[str], phones: Iterable[str]) -> list:
     """The BD contacts any of these emails (lower-cased) or E.164 phones belong to: every category,
     archived or not, at any account (a merged-away one too). [{"id", "name", "email_lower", "phone_e164",
-    "archived_at" (their company's, #1017), "company_id"}]."""
+    "archived_at" (their company's, #1017), "company_id"}]. An Unconfirmed email or phone is empty here
+    (bd/matching.py, #1070): it reads null, so a guess nobody checked never hides a person, even on a row
+    fetched for its other value (the caller matches each person against these columns)."""
     emails, phones = sorted(set(emails)), sorted(set(phones))
     if not emails and not phones:
         return []
     return conn.execute(
-        "select c.id, c.name, c.email_lower, c.phone_e164, co.archived_at, c.company_id from contacts c"
-        " join companies co on co.id = c.company_id"
+        "select c.id, c.name, " + matching.email("c") + " as email_lower, " + matching.phone("c") + " as phone_e164,"
+        " co.archived_at, c.company_id from contacts c join companies co on co.id = c.company_id"
         " where c.email_lower = any(%s) or c.phone_e164 = any(%s)", (emails, phones)).fetchall()
 
 
