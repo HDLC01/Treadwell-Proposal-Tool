@@ -2,7 +2,8 @@
 Maintenance tabs (#810).
 
     GET  /api/bd/contacts/accounts                       the BD tab (?category=maintenance: the Maintenance tab;
-                                                         ?category=archived: the Archived tab, #1017)
+                                                         ?category=archived: the Archived tab, #1017;
+                                                         ?category=done: the Done tab, #1020, bd/done_tab.py)
     GET  /api/bd/contacts/search?q=                      account names, people's names, phones, emails
     POST /api/bd/contacts/accounts/{id}/move             {"to": "maintenance" | "bd"}: every person at it
     POST /api/bd/contacts/accounts/moves/{id}/undo       puts back exactly what that one move changed
@@ -26,6 +27,10 @@ categories: ["bd"], ["maintenance"] or both; Restore puts it back there), and ev
 people with tab "archived" (one item per account). Nothing here changes the shape of the data. An account merged into another
 (#811, bd/routers/account_merge.py) drops off both tabs and search with no test of its own here: a
 merge moves every person off it, and an account with no people is on neither tab.
+
+THE DONE TAB (#1020, GLOSSARY.md "Done tab"). ?category=done lists, one line per company, the companies whose
+latest This Week row is Done, newest Done first, with who pressed Done, when they come back and whether the asker
+gets Undo; bd/done_tab.py holds the whole rule. Its sorts are done_at (the default) and name.
 
 The paths sit under /api/bd/contacts/ on purpose: the tool's audit log records every read of a path
 holding "/contacts" (main._AUDIT_SENSITIVE), and these answer people's phones and emails. They never
@@ -139,7 +144,7 @@ from typing import Any
 
 from fastapi import Body, Depends, Path, Request
 
-from .. import appsettings, auth, bizdate, company_facts, db, errors, paging, recordings, serialize, web, weekly
+from .. import appsettings, auth, bizdate, company_facts, db, done_tab, errors, paging, recordings, serialize, web, weekly
 from ..bizdate import iso_date
 from ..contacts_service import (ALREADY_MERGED, COMPANY_DELETED_KIND, COMPANY_NOT_FOUND, FIX, account_owner,
                                 account_owner_refs, account_owners, default_frequency, delete_check,
@@ -154,7 +159,7 @@ from ..phone import to_e164
 router = web.make_router()
 
 CATEGORIES = ("bd", "maintenance")
-TABS = CATEGORIES + ("archived",)             # GET .../accounts ?category= (#1017)
+TABS = CATEGORIES + ("archived", "done")     # GET .../accounts ?category= (#1017, #1020)
 MOVE_ROLES = ("salesperson", "manager")        # and admins (Q5); require_role adds them
 UNDO_SECONDS = 120
 SEARCH_MAX = 200
@@ -188,9 +193,11 @@ SORTS = {
 }
 
 # ── the account list ─────────────────────────────────────────────────────────────────────────
-def _accounts(conn, category: str, sort: str, limit: int, offset: int) -> tuple:
+def _accounts(conn, category: str, sort: str, limit: int, offset: int, me: dict | None = None) -> tuple:
     if category == "archived":
         return _archived_accounts(conn, sort, limit, offset)
+    if category == "done":
+        return done_tab.accounts(conn, me or {}, sort, limit, offset)
     params = {"cat": category, "limit": limit, "offset": offset}
     # An Archived account (#1017) is on the Archived tab only.
     acc = ("select c.company_id, count(*)::integer as people from contacts c join companies ca on ca.id = c.company_id"
@@ -245,24 +252,33 @@ def _archived_accounts(conn, sort: str, limit: int, offset: int) -> tuple:
     return int(total), items
 
 
+# Each tab's sorts, its default and the 400's words for an unknown one.
+TAB_SORTS = {
+    "bd": (SORTS, "name", "Use name, people or last_live_at."),
+    "maintenance": (SORTS, "name", "Use name, people or last_live_at."),
+    "archived": (ARCHIVED_SORTS, "archived_at", "Use archived_at, name, people or last_live_at."),
+    "done": (done_tab.SORTS, "done_at", "Use done_at or name."),       # the Done tab (#1020): newest Done first
+}
+
+
 @router.get("/api/bd/contacts/accounts")
 def list_accounts(request: Request, user: dict = Depends(auth.current_user)):
     q = request.query_params
     fields: dict = {}
     category = q.get("category") or "bd"
     if category not in TABS:
-        fields["category"] = "Use bd, maintenance or archived."
-    sort = q.get("sort") or ("archived_at" if category == "archived" else "name")
-    if sort not in (ARCHIVED_SORTS if category == "archived" else SORTS):
-        fields["sort"] = ("Use archived_at, name, people or last_live_at." if category == "archived"
-                          else "Use name, people or last_live_at.")
+        fields["category"] = "Use bd, maintenance, archived or done."
+    sorts, default_sort, sort_fix = TAB_SORTS.get(category, TAB_SORTS["bd"])
+    sort = q.get("sort") or default_sort
+    if sort not in sorts:
+        fields["sort"] = sort_fix
     limit, offset = paging.page_params(q, fields)
     if fields:
         if list(fields) == ["sort"]:
             raise errors.bad_request("Unknown sort.", fields)
         raise errors.bad_request(FIX, fields)
     with db.connect() as conn:
-        total, items = _accounts(conn, category, sort, limit, offset)
+        total, items = _accounts(conn, category, sort, limit, offset, user)
     return {"ok": True, "category": category, "total": total, "items": items}
 
 

@@ -21,6 +21,7 @@ Objects and the functions that make them:
     (dup match)        duplicate_match(row, reason)  {"contact_id","name","company","city","reason"}
     Account            account(row, category, ...)   one Contacts-page tab row (bd/routers/accounts.py)
     AccountPerson      account_person(row)           contacts_summary row
+    (Done tab line)    done_account(...)             a Done tab line (#1020, bd/done_tab.py)
     (company move)     account_move(...)             what POST /api/bd/contacts/accounts/{id}/move answers
     Interaction        interaction(row)              INTERACTION_SELECT row
     TaskBatch          task_batch(row)               BATCH_SELECT row
@@ -328,6 +329,30 @@ def archived_account(row: Row, owner: dict | None, other_owners: int, people: li
         else None,
         "archive_reason": row.get("archive_reason"),
         "tabs": [t for t in ("bd", "maintenance") if t in (row.get("tabs") or [])],
+    })
+    return out
+
+
+def done_account(row: Row, tab: str, owner: dict | None, other_owners: int, people: list,
+                 account_owner: dict | None, back: dict, undo: bool) -> dict:
+    """A Done tab line (#1020, bd/done_tab.py): an account (the Done tab's `category`, "done") with its people on
+    `tab` (the done row's tab, "bd" or "maintenance", or the other one when the company was moved after its Done
+    and nobody is left on the row's tab), the row Undo reopens (`task_id`, `week_start`, whose list:
+    `week_owner`), who pressed Done and when, when it comes back (`back_week` for maintenance, `due_again_from`
+    for BD, `waiting` once that week has come or that date has passed) and whether the asker gets Undo."""
+    out = account(row, "done", owner, other_owners, people, account_owner)
+    out.update({
+        "tab": tab,
+        "task_id": row["task_id"],
+        "week_start": iso_date(row["week_start"]),
+        "week_owner": user_ref(row["owner_id"], row.get("week_owner_name")),
+        "done_at": ts(row["done_at"]),
+        "done_by": user_ref(row["done_by"], row.get("done_by_name")) if row.get("done_by") is not None else None,
+        "done_by_name": row.get("done_by_name") if row.get("done_by") is not None else None,
+        "back_week": iso_date(back["back_week"]),
+        "due_again_from": iso_date(back["due_again_from"]),
+        "waiting": bool(back["waiting"]),
+        "undo": bool(undo),
     })
     return out
 

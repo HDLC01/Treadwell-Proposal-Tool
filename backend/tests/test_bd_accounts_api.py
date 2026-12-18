@@ -212,7 +212,7 @@ def test_paging_and_sorting(bd_seeded, bd_as_user, query, want):
 
 
 @pytest.mark.parametrize("query,message,fields", [
-    ("?category=vip", "Some fields need fixing.", {"category": "Use bd, maintenance or archived."}),
+    ("?category=vip", "Some fields need fixing.", {"category": "Use bd, maintenance, archived or done."}),
     ("?sort=owner", "Unknown sort.", {"sort": "Use name, people or last_live_at."}),
     ("?category=archived&sort=owner", "Unknown sort.",                     # the Archived tab's own sort too
      {"sort": "Use archived_at, name, people or last_live_at."}),
