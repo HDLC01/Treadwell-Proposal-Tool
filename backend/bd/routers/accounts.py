@@ -91,6 +91,12 @@ one category throughout) and nothing else, and takes effect at once:
     cross: a call a running build adds still comes off, and a build that starts later reads the
     people moved.
 
+ARCHIVED ACCOUNTS (#1019, spec #1009 decided 16). Moving an Archived account to Maintenance or to BD is 409
+"Restore <Company> first." (contacts_service.restore_first), checked with the company locked, before
+anything else about it: a sleeping company does not change tabs. Undo of a move made before the archive is
+409 the same way, because it would reopen rows at a sleeping company. The Start week and Delete for good
+stay allowed on an Archived account.
+
 The words differ on purpose: the page and GLOSSARY.md say "BD account" (Q19); the table, the stored
 event kinds (company_moved, company_move_undone) and the can key (move_company) say "company", the
 name the table keeps. A company move moves a BD account.
@@ -137,7 +143,8 @@ from .. import appsettings, auth, bizdate, company_facts, db, errors, paging, re
 from ..bizdate import iso_date
 from ..contacts_service import (ALREADY_MERGED, COMPANY_DELETED_KIND, COMPANY_NOT_FOUND, FIX, account_owner,
                                 account_owner_refs, account_owners, default_frequency, delete_check,
-                                erase_company, lock_companies, merged_family, people_at, too_long)
+                                erase_company, lock_companies, merged_family, people_at, restore_first,
+                                too_long)
 from ..priority import plural
 from ..events import log_event
 from ..normalize import normalize_company
@@ -356,6 +363,8 @@ def move_account(company_id: str = Path(alias="id"), body: Any = Body(None),
     today = bizdate.today_central()
     with db.connect() as conn:
         company = _lock_company(conn, cid)
+        if company["archived_at"] is not None:
+            raise restore_first(company["name"])
         rows = conn.execute("select id, frequency_per_year from contacts where company_id = %s"
                             " and category = %s order by id for update", (cid, other)).fetchall()
         people = len(rows)
@@ -454,6 +463,8 @@ def undo_move(move_id: str = Path(alias="id"), body: Any = Body(None),
                             (UNDO_SECONDS, mid)).fetchone()["late"]
         if late:
             raise errors.conflict(TOO_LATE)
+        if company["archived_at"] is not None:
+            raise restore_first(company["name"])
         to = data.get("to")
         # [id, the frequency before, the one the move gave]
         moved = [(int(p[0]), int(p[1]), int(p[2])) for p in data.get("contacts") or []

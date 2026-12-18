@@ -54,7 +54,8 @@ PER CONTACT. The contact page's header has "Draft email" too (Hanz, 2026-12-08).
 contact's NEWEST logged call that has a summary (kind call, latest occurred_at), exactly as from that
 call's own button; with no such call it writes a short check-in from the contact's name, company and
 notes and last few logged entries, under CHECKIN_PROMPT, which says there was no phone call (a logged
-meeting, email or text may be mentioned only as written). An archived contact is refused. The save is
+meeting, email or text may be mentioned only as written). Someone at an Archived account is refused (see
+AN ARCHIVED ACCOUNT below). The save is
 the same one function (_save_draft) as the per-call save; the event names the call used, or null (also
 when that call is gone by the time kept words are saved).
 
@@ -73,8 +74,14 @@ asks compose_for_contact instead: a BLANK draft (no subject, nothing written, th
 contact, saved the same way as Claude's (_make_draft), whose Open in Gmail link the page opens, so the
 person writes in their normal Gmail's compose box. It writes NO history line: the person writes this
 email themselves, and "email_drafted" means the CRM wrote one (the auto-draft feature leans on that).
-The page's own "Did you send something?" logs it, as before. An archived contact is allowed, as the
-envelope's link always was; only Claude's Draft email asks to restore them first.
+The page's own "Did you send something?" logs it, as before.
+
+AN ARCHIVED ACCOUNT (#1019, spec #1009; GLOSSARY.md "Archived account"). No email is written To anyone at a
+company put to sleep: the header's Draft email (preview and save), each call's Draft follow-up email
+(preview and save) and the envelope's blank draft all refuse 409 "Restore <Company> first." with
+fields.company (contacts_service.restore_first), checked before the address, before Claude is asked and
+before Google is reached, on the company as it is at that request. The envelope allowed an archived contact
+until #1019; it no longer does. A restored company drafts again at once.
 
 CONFIRM THE EMAIL FIRST (#1068, spec #1064 decision 7 and settled question 8). While the contact's email is an
 Unconfirmed email (GLOSSARY.md: the Nightly search put it in and nobody has confirmed it), no draft goes To
@@ -106,6 +113,7 @@ from html.parser import HTMLParser
 from typing import Any
 
 from . import auth, bizdate, config, db, errors, gmail, ledger, notify
+from .contacts_service import restore_first
 from .events import log_event
 from .paging import as_id
 
@@ -133,7 +141,6 @@ NO_SUMMARY = ("This call has no summary yet, so there is nothing to write the em
               "Add what was said to the call, then try again.")
 NO_CALL = "That call does not exist."
 NO_CONTACT = "That contact does not exist."
-ARCHIVED = "This contact is archived. Restore them first to email them."
 NOT_THEIR_CALL = "Use one of this contact's logged calls, or none."
 CLAUDE_MISSING = "Claude is not available on this server. Write the email yourself."
 CLAUDE_FAILED = "Claude couldn't write the email just now. Try again in a minute, or write it yourself."
@@ -712,31 +719,38 @@ def require_confirmed_email(conn, contact_id: int, email: Any) -> None:
         raise errors.ApiError(409, CONFIRM_FIRST, fields={"to": CONFIRM_FIRST})
 
 
+def _awake(row) -> None:
+    """409 "Restore <Company> first." when the row's company (company_name, archived_at) is an Archived
+    account (#1019): nothing is drafted To anyone at a sleeping company."""
+    if row["archived_at"] is not None:
+        raise restore_first(row["company_name"], "company")
+
+
 def _the_call(conn, iid: int) -> dict:
     row = conn.execute(
         "select i.id, i.contact_id, i.kind, i.occurred_at, i.summary, c.name as contact_name,"
-        " c.email as contact_email, c.notes as contact_notes, co.name as company_name"
+        " c.email as contact_email, c.notes as contact_notes, co.name as company_name, co.archived_at"
         " from interactions i join contacts c on c.id = i.contact_id"
         " left join companies co on co.id = c.company_id where i.id = %s", (iid,)).fetchone()
     if row is None:
         raise errors.not_found(NO_CALL)
     if row["kind"] != "call":
         raise errors.conflict(NOT_A_CALL)
+    _awake(row)
     email = _checked_email(row)
     require_confirmed_email(conn, row["contact_id"], email)
     return dict(row, contact_email=email)
 
 
 def _the_contact(conn, cid: int) -> dict:
-    """The contact the header's Draft email is for: there, not archived, with one plain address."""
+    """The contact the header's Draft email is for: there, not at an Archived account, with one plain address."""
     row = conn.execute(
         "select c.id as contact_id, c.name as contact_name, c.email as contact_email,"
         " c.notes as contact_notes, co.archived_at, co.name as company_name"
         " from contacts c left join companies co on co.id = c.company_id where c.id = %s", (cid,)).fetchone()
     if row is None:
         raise errors.not_found(NO_CONTACT)
-    if row["archived_at"] is not None:
-        raise errors.conflict(ARCHIVED)
+    _awake(row)
     email = _checked_email(row)
     require_confirmed_email(conn, cid, email)
     return dict(row, contact_email=email)
@@ -972,13 +986,17 @@ def save_for_contact(user: dict, cid: int, subject: Any, body: Any, interaction_
 
 
 def _the_envelope_contact(conn, cid: int) -> dict:
-    """The contact the envelope is for: there, with one plain address that is not an Unconfirmed email
-    (settled question 8 on #1064). An address that is missing, wrong or unconfirmed is a 400 here (not the
-    409 of _checked_email / require_confirmed_email), so a 409 from this route always means Gmail."""
-    row = conn.execute("select id as contact_id, name as contact_name, email as contact_email"
-                       " from contacts where id = %s", (cid,)).fetchone()
+    """The contact the envelope is for: there, not at an Archived account (409 "Restore <Company> first."
+    with fields.company, #1019), with one plain address that is not an Unconfirmed email (settled question 8
+    on #1064). An address that is missing, wrong or unconfirmed is a 400 here (not the 409 of _checked_email /
+    require_confirmed_email), so any other 409 from this route means Gmail."""
+    row = conn.execute("select c.id as contact_id, c.name as contact_name, c.email as contact_email,"
+                       " co.name as company_name, co.archived_at"
+                       " from contacts c left join companies co on co.id = c.company_id where c.id = %s",
+                       (cid,)).fetchone()
     if row is None:
         raise errors.not_found(NO_CONTACT)
+    _awake(row)
     try:
         email = _checked_email(row)
         require_confirmed_email(conn, cid, email)

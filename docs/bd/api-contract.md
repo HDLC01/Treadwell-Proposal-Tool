@@ -1286,6 +1286,12 @@ salesperson. Text is trimmed; a client never sets `source` (always `manual`) or 
 possible duplicate is saved anyway (**201**) with `duplicate_of` set to the first match, and the
 matches come back as `possible_duplicates`.
 
+**An Archived account takes nobody (#1019).** A `company` that is an Archived account (by `id` or by
+`name`, or a merged-away account whose survivor is archived: the merge is followed first, as above) is 409
+`"Restore <Company> first."`, naming the company, with `fields.company` (the same words, so Add contact shows it under the
+Company field). Nothing is written. Potential BD Contacts' Add to BD makes its contact through this same
+path, so it is refused the same way.
+
 A **BD** contact follows the BD cadence (`settings.bd_cadence`): its stored `frequency_per_year` is
 the cadence's number (52 / 12 / 4) and it **cannot be sent**, even as `null` (400 `fields.frequency_per_year`
 `"BD contacts follow the BD cadence. Set a follow-up override instead."`). A **maintenance** contact
@@ -1354,6 +1360,8 @@ limits: `notes` 20000 characters, `next_step` 500, `email` 254, the name and eve
 fewer."`). Answers `{ "ok": true, "contact": Contact, "possible_duplicates": [...] }`. A `company`
 that moves the person to another company clears their **Primary contact** flag (#1015) in the same
 statement and, when they were one, logs `contact_primary_removed` `{ "company_id", "moved_to" }`.
+A `company` that moves the person to an Archived account is 409 `"Restore <Company> first."` with `fields.company`
+(#1019), and nothing in the request is saved; the edit sheet shows it under Company.
 
 #### `POST /api/bd/contacts/{id}/confirm` (salesperson, assistant)
 
@@ -1585,7 +1593,9 @@ many the restore opened again (`cadence_from` is set and `archived_*` are null a
 Body `{ "to": "maintenance" | "bd" }` (else 400 `fields.to` `"Use maintenance or bd."`). Makes the whole
 company a maintenance account, or moves it back to BD (2026-11-20, Q1-Q11): every person at it in the
 other category, archived people too, changes; nothing else does. An unknown company is 404 `"That company
-does not exist."`; nobody to move (no person of the other category who is not archived) is 409
+does not exist."`; an Archived account is 409 `"Restore <Company> first."` (#1019, spec #1009 decided 16: a sleeping
+company does not change tabs until it is restored), before anything else about it; nobody to move (no
+person of the other category who is not archived) is 409
 `"Nobody at this company is a BD contact."` or `"Nobody at this company is a maintenance contact."`. It
 takes effect at once:
 
@@ -1631,7 +1641,8 @@ Friday batch built since the move keeps what it took. `{ "ok": true, "undone": {
 too); 409 `"This move is already undone."`; 409 `"It's too late to undo this move."` (more than two
 minutes after it); 409 `"Something changed since this move, so it can't be undone."` (a later move of
 the company, a person's category or follow-ups a year changed by hand, or a call it took off put back
-or marked done). A task marked Done or reopened at the same moment as the
+or marked done); 409 `"Restore <Company> first."` when the company was archived since the move (#1019: Undo would
+reopen rows at a sleeping company). A task marked Done or reopened at the same moment as the
 Undo is either seen (409) or waits until the Undo is done.
 
 #### `PUT /api/bd/contacts/accounts/{id}/start-week` (salesperson; only the account's owner, or an admin)
@@ -1758,15 +1769,18 @@ outlook.com, comcast.net and the others the code lists), among the people at the
 not archived, is a **hint** shown with the pair; a hint alone never makes a pair. A pair is listed only
 when at least one of the two has a BD person who is not archived (they are likely duplicate BD
 accounts, and the BD tab shows that one): two maintenance-only accounts, or two with nobody, are never
-listed. An account merged away, and a pair kept separate, is never listed.
+listed. An account merged away, an Archived account (on either side, #1019), and a pair kept separate,
+is never listed.
 
 #### `GET /api/bd/contacts/accounts/duplicates` (assistant)
 
 Query: `limit`, `offset`. `{ "ok": true, "total": N, "items": [Pair], "merges": [Merge] }`. A pair's `a` is
-the account with the lower id; pairs come in cleaned-name order, then by id. `people_count` counts the
+the account with the lower id; pairs come in cleaned-name order, then by id. An Archived account is in no
+pair, on either side (#1019, spec #1009 decided 16: it cannot be merged until it is restored). `people_count` counts the
 people who are not archived, BD and maintenance alike (all of them move in a merge). `merges` is the
 "Recently merged" list: the latest 10 merges Undo may still take, newest first: not undone, and the
-survivor not merged on since (Undo would refuse that one). A Merge here has the same shape as the
+survivor neither merged on nor archived since (Undo would refuse either; a merge into an account
+archived since is listed again once it is restored). A Merge here has the same shape as the
 merge route's answer; `people_count` is the survivor's people now.
 
 ```json
@@ -1801,7 +1815,9 @@ choices, both sent (`name_from` is `{id}` or `into`). Refused, changing nothing:
 contact reads a company id) or `"Pick another account."` (itself);
 400 `fields.name_from` `"Pick one of the two names."`; 404 `"That company does not exist."` (either
 account); 409 `"This account is already merged into another."`; 409 `"That account was merged into
-another, so nothing can merge into it."`. Any two accounts may be merged, listed as a pair or not.
+another, so nothing can merge into it."`; 409 `"Restore <Company> first."` when either account is an Archived account
+(#1019, spec #1009 decided 16; it names the archived one, `{id}` first when both are). Any two accounts
+that are not archived may be merged, listed as a pair or not.
 
 In one transaction, with both accounts locked first (Add contact, a contact's company change and the
 import read an account with a lock that waits for a merge in flight, then follow it, so a person added
@@ -1844,7 +1860,10 @@ deleted for good since (#853) is simply not there to move back. `{ "ok": true, "
 exist."`; 409 `"This merge is already undone."` (a second press, and so too once the account was merged
 again after an undo); 409 `"Something changed since this merge, so it can't be undone."` (a person it
 moved is no longer at the survivor, because they moved company or the survivor was merged on with them;
-the survivor was renamed after the merge renamed it; or the account's mark is no longer this merge's).
+the survivor was renamed after the merge renamed it; or the account's mark is no longer this merge's);
+409 `"Restore <Company> first."`, naming the survivor, when the survivor was archived since (#1019: Undo would put
+people back on a live account straight out of a sleeping one; restore it first). The changed-since check
+comes first, so a merge Undo can never take says that, not "Restore first".
 The people it moves back keep their Primary contact flag as it is now (#1015). The `"star"` key (the
 account's own star, before #1010) and the `"lead"` key (a Starred contact an older merge carried, before
 #1015) an older merge event holds are ignored: Undo changes nothing about primaries.
@@ -2067,7 +2086,10 @@ interactions. Idempotent on (normalized company, lower-case email). Re-importing
 the app: the server remembers what the import last wrote to each field, and a field changes only
 when the file differs from the contact and either the import never wrote that field or the sheet now
 holds a different value than last time. A next step that a touch on or after its date already met is
-never brought back.
+never brought back. Nobody at an **Archived account** is added or changed (#1017, #1019): a row matching a
+person there, and a new row whose company (by its cleaned name, as Add contact finds it) is one, are both
+counted in `skipped`, in the dry run and the real run alike, and nothing is written for them. The Admin
+page's Skipped tooltip says so.
 
 **Limits.** The file is at most **10 MB**: 413 `{"error": "bad_request", "message": "That file is too
 big. The limit is 10 MB.", "fields": {"file": "Pick a smaller file."}}`, refused while the upload
@@ -2541,7 +2563,8 @@ transcript**, and writes in the sender's voice: "Hi <first name>," and 3 to 6 pl
 what was agreed, the next step), with no sign-off or signature (Gmail's is added on save). The model is
 `BD_CALL_SUMMARY_MODEL`, run the way the call summary runs Claude. In this order: an unknown call is 404
 `"That call does not exist."`; a logged entry that is not a call is 409 `"Only a logged call can have a
-follow-up email."`; a contact with no email is 409 `"This contact has no email address. Add one on the
+follow-up email."`; a contact at an **Archived account** is 409 `"Restore <Company> first."` with `fields.company`
+(#1019: nothing is written To anyone at a sleeping company); a contact with no email is 409 `"This contact has no email address. Add one on the
 contact first."` (one that is not a single plain address: `"This contact's email address doesn't look
 right. Fix it on the contact first."`), both with `fields.to`; an **Unconfirmed email** (`unconfirmed_email`
 on the Contact: the Nightly search put it in and nobody confirmed it, #1068) is 409 `"Confirm the email
@@ -2594,8 +2617,8 @@ entries: 3 to 6 plain sentences in the sender's voice, told plainly that there w
 thanks them for one or invents a price, a date, a conversation or a promise. A logged meeting, email or
 text in those entries did happen and may be mentioned, but only as it is written. `interaction_id` in the
 answer is the call written from, or `null` for a check-in. Nothing is saved. In this order: an unknown
-contact is 404 `"That contact does not exist."`; an archived one is 409 `"This contact is archived.
-Restore them first to email them."`; the email checks, the 429 and the 503s are the per-call preview's.
+contact is 404 `"That contact does not exist."`; one at an Archived account is 409 `"Restore <Company> first."` with
+`fields.company` (#1019); the email checks, the 429 and the 503s are the per-call preview's.
 
 ```json
 {}
@@ -2641,7 +2664,9 @@ draft in their Gmail drafts: To the contact, From the connected address, no subj
 their Gmail signature. The answer's `gmail_url` opens it in their normal Gmail, the way the AI draft's Open
 in Gmail does. Never sent. The person writes this email themselves, so it writes NO history line (no
 `email_drafted` event, no interaction): the page's own "Did you send something?" is how it gets logged.
-An archived contact is allowed (the envelope shows there too). No body is read.
+No body is read. A contact at an **Archived account** is 409 `"Restore <Company> first."` with `fields.company`
+(#1019; it was allowed before), checked before the address; the contact page hides the envelope and shows
+the email as text while the company is archived.
 
 409 `{"gmail": ...}` when Gmail is not set up, not connected or the connection ended (the save's words);
 503 when Gmail isn't answering; 404 `"That contact does not exist."`; 400 `{"to": ...}` when the contact
@@ -2649,8 +2674,8 @@ has no email, one that doesn't look right, or an Unconfirmed email (`"Confirm th
 settled question 8 on #1064: the pages hide the envelope and show that email as text until it is
 confirmed). The page opens the full-page Gmail window
 (`https://mail.google.com/mail/?view=cm&fs=1&to=...`) on any other failure, so the person always gets one.
-A refusal of the address itself (a 400 with `fields.to`) is the exception: the page was drawn before the
-address changed, so the new tab is closed instead, the refusal shows as a toast, and the page reads the
+A refusal of the address itself (a 400 with `fields.to`), or of the company (the 409 with `fields.company`),
+is the exception: the page was drawn before that changed, so the new tab is closed instead, the refusal shows as a toast, and the page reads the
 contact (or the Contacts list) again. It never opens a window To the address the server refused.
 
 ```json
@@ -3054,8 +3079,9 @@ Response 201: the card, now `added`, the new Contact and Add contact's `possible
   contact with the same email, or the same phone), a skipped address, or the proposal list `offline`.
 - 400 with `fields` and Add contact's words: `name` `"Type the person's name."`, `company` `"Pick or
   type a company."` (Edit the card first); `email` `"Use one email address."`.
-- Existing BD contacts and accounts are never changed (spec decision 11). An Archived account's refusal
-  (`"Restore <Company> first."`) comes with #1029.
+- Existing BD contacts and accounts are never changed (spec decision 11). A new person whose company is
+  an Archived account is refused by Add contact's own path (#1019): 409 `"Restore <Company> first."` with
+  `fields.company`, writing nothing. The card's archived note and its control come with #1029.
 - A manager is 403. The log line carries the new contact's id, the owner's id and how many possible
   duplicates: never an email, a phone, a name, a company or a project.
 

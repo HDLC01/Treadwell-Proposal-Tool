@@ -38,6 +38,11 @@ caller: "contact_made_primary" / "contact_primary_removed" {"company_id"} (timel
 primary contact" / "No longer a primary contact"). The older "contact_starred" / "contact_unstarred"
 rows stay in the audit log and off the timeline.
 The answer: {"ok", "contact": {id, name}, "company": CompanyRef, "primary"}.
+
+SLEEP-MODE GUARDS (#1019, GLOSSARY.md "Archived account"): nobody joins an Archived account. POST at one (by
+id or by name, or a merged-away account whose survivor is archived), and a PATCH that moves a person's
+company to one, are 409 "Restore <Company> first." with fields.company, and nothing in the request is
+saved (contacts_service.create_contact, contacts_service.restore_first).
 """
 from __future__ import annotations
 
@@ -51,7 +56,7 @@ from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_DELET
                                 DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, as_int,
                                 check_date, check_tags, check_text, company_spec_ok, create_contact,
                                 account_block, default_frequency, erase_contact, find_duplicates, lock_companies,
-                                resolve_company, tags, too_long, user_exists)
+                                archived_name, resolve_company, restore_first, tags, too_long, user_exists)
 from ..events import log_event
 from ..normalize import normalize_company
 from ..phone import digits as phone_digits
@@ -441,6 +446,11 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
         if body.get("company"):
             co = resolve_company(conn, body["company"], body)
             if co["id"] != row["company_id"]:
+                # Never into an Archived account (#1019): it is read with the company held FOR SHARE
+                # (resolve_company), so an archive cannot commit between this look and the move.
+                asleep = archived_name(conn, co["id"])
+                if asleep is not None:
+                    raise restore_first(asleep, "company")
                 check_company = co["name"]
                 # A Primary contact leads the company they are at (#1015): moving company clears it, in
                 # the same statement, and says so on their history. Whether they are primary is read with

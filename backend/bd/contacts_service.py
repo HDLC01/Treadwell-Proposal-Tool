@@ -17,6 +17,8 @@ checks, and making a contact (#808).
     cs.erase_company(conn, family, people) -> their unused Call clicks (#904, an account deleted for good)
     cs.account_block(conn, company_id) -> the contact page's `account`: owner, people, its archive (#1017)
     cs.archived_company_of(conn, contact_id) -> (company id, name) when that person's company is archived
+    cs.archived_name(conn, company_id) -> the company's name when it is an Archived account, else None
+    cs.restore_first(name, field=None) -> the 409 "Restore <Company> first." (#1019's sleep-mode guards)
 
 Ported from BD's routers/contacts.py, where these lived; here because no BD router imports another
 (tests/test_bd_app_shell.py), so bd/routers/companies.py cannot take them from the contacts router.
@@ -257,11 +259,11 @@ def _accounts_named(conn, normalized_name: str) -> list:
 
 def lock_companies(conn, ids) -> dict:
     """Lock these companies FOR UPDATE, in id order (so two callers never wait on each other in a
-    ring), and return them by id: {id, name, normalized_name, merged_into, merged_at}. 404 when one does
-    not exist. A company move and a merge, Undo or Keep separate (#810, #811) take it first, and so does
+    ring), and return them by id: {id, name, normalized_name, merged_into, merged_at, archived_at}. 404 when
+    one does not exist. A company move and a merge, Undo or Keep separate (#810, #811) take it first, and so does
     marking a Primary contact (#1015)."""
     want = sorted(set(ids))
-    rows = conn.execute("select id, name, normalized_name, merged_into, merged_at"
+    rows = conn.execute("select id, name, normalized_name, merged_into, merged_at, archived_at"
                         " from companies where id = any(%s) order by id for update",
                         (want,)).fetchall()
     if len(rows) != len(want):
@@ -388,6 +390,10 @@ def create_contact(conn, actor, body: dict, source: str = "manual", detail: str 
     company found or created, settings defaults, the "created" event). Returns
     (Contact, possible_duplicates). `source` is set by the caller, never by the request.
 
+    A company that is an Archived account (found by id or by name, or the survivor a merged-away one leads
+    to) is 409 "Restore <Company> first." with fields.company, and nothing is written (#1019): nobody joins
+    a sleeping company. Every caller inherits it: Add contact, and Potential BD Contacts' Add to BD.
+
     `detail` replaces the history line's words for `source` (Add to BD, #1027: "Added from a
     proposal: <project>"). `account_industry=False` leaves the industry blank unless the body sends
     one, instead of copying the account's (Add to BD: spec #1022 decision 15)."""
@@ -402,6 +408,9 @@ def create_contact(conn, actor, body: dict, source: str = "manual", detail: str 
         dup_company = company_by_id(conn, spec.get("id"))["name"]
     dups = find_duplicates(conn, dup_company, body.get("email"), body.get("phone"), None)
     co = resolve_company(conn, spec, body)
+    asleep = archived_name(conn, co["id"])
+    if asleep is not None:
+        raise restore_first(asleep, "company")
 
     owner_id = as_int(body.get("owner_id")) if body.get("owner_id") is not None else _default_owner(conn, actor)
     if body.get("owner_id") is not None and not user_exists(conn, owner_id):
@@ -644,3 +653,19 @@ def archived_company_of(conn, contact_id):
     row = conn.execute("select co.id, co.name from contacts c join companies co on co.id = c.company_id"
                        " where c.id = %s and co.archived_at is not null", (contact_id,)).fetchone()
     return (row["id"], row["name"]) if row else None
+
+
+def archived_name(conn, company_id):
+    """The company's name when it is an Archived account, else None. The callers hold the company FOR SHARE
+    or FOR UPDATE already (resolve_company, lock_companies), so an archive cannot commit in between."""
+    row = conn.execute("select name from companies where id = %s and archived_at is not null",
+                       (company_id,)).fetchone()
+    return row["name"] if row else None
+
+
+def restore_first(name, field=None) -> errors.ApiError:
+    """The 409 of a sleep-mode guard (#1019): "Restore <Company> first.", with `field` (when given) naming
+    the control it belongs under, so a page shows it there and reads the contact again instead of
+    offering to try once more."""
+    message = RESTORE_FIRST % name
+    return errors.ApiError(409, message, fields={field: message} if field else None)

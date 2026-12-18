@@ -191,14 +191,18 @@ def test_the_free_mail_list_holds_the_common_ones(domain):
     assert domain in normalize.FREE_MAIL_DOMAINS
 
 
-def test_a_phone_or_email_at_an_archived_account_is_no_hint(bd_seeded, bd_db, bd_as_user):
+def test_an_archived_account_is_in_no_pair_and_its_people_give_no_hint(bd_seeded, bd_db, bd_as_user):
+    """#1019 (spec #1009 decided 16): "Same company?" leaves an Archived account out altogether, whichever
+    side it is on, since it cannot be merged until it is restored. Restored, the pair and its hints are back."""
     a, b = company(bd_db, "Bison Flooring"), company(bd_db, "Bison Flooring LLC")
     person(bd_db, a, "Rae Lindgren", phone="913-555-0135", email="rae@bisonflooring.example.com")
     person(bd_db, b, "Tom Ashby", phone="913-555-0135", email="tom@bisonflooring.example.com")
-    archive_company(bd_db, b)
+    for asleep in (b, a):
+        archive_company(bd_db, asleep)
+        assert (a, b) not in pairs(bd_as_user(CASEY)), asleep
+        bd_db.execute("update bd.companies set archived_at = null where id = %s", (asleep,))
     body = _pair(bd_as_user(CASEY), a, b)
-    assert body["hints"] == {"phones": [], "email_domains": []}
-    assert (body["a"]["people_count"], body["b"]["people_count"]) == (1, 0)
+    assert body["hints"] == {"phones": ["+19135550135"], "email_domains": ["bisonflooring.example.com"]}
 
 
 def test_a_hint_alone_never_makes_a_pair(bd_seeded, bd_db, bd_as_user):
@@ -209,15 +213,14 @@ def test_a_hint_alone_never_makes_a_pair(bd_seeded, bd_db, bd_as_user):
     assert (a, b) not in found and found == [(12, 13), (10, 11)]
 
 
-def test_people_count_counts_every_category_and_an_archived_account_counts_nobody(bd_seeded, bd_db, bd_as_user):
+def test_people_count_counts_every_category(bd_seeded, bd_db, bd_as_user):
     a, b = company(bd_db, "Bison Flooring"), company(bd_db, "Bison Flooring LLC")
     person(bd_db, a, "Rae Lindgren")
     person(bd_db, a, "Ida Moss", category="maintenance")
     person(bd_db, b, "Lou Kemp")
-    archive_company(bd_db, b)
     body = _pair(bd_as_user(CASEY), a, b)
     assert body["a"] == {"id": a, "name": "Bison Flooring", "city": "Lenexa", "people_count": 2}
-    assert body["b"] == {"id": b, "name": "Bison Flooring LLC", "city": "Lenexa", "people_count": 0}
+    assert body["b"] == {"id": b, "name": "Bison Flooring LLC", "city": "Lenexa", "people_count": 1}
 
 
 # ── paging and the query ────────────────────────────────────────────────────────────────────────
