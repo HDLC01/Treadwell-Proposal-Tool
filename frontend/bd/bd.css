@@ -1838,6 +1838,10 @@
 .bd-app .cd-tl-why { font-size: 12px; line-height: 1.4; color: var(--bd-ink-2); }
 /* The header's Draft email (the contact's newest call, or a check-in), and why it is off, under the buttons. */
 .bd-app .cd-draft { padding: 0 14px; }
+/* "Confirm the email first" (#1068): a call's Draft follow-up email in the caution style while the email is an
+   Unconfirmed email; the header's is .btn-warn. Words, a warning icon and colour, never colour alone. */
+.bd-app .cd-tl-act.is-confirm-first { padding: 0 8px; border-radius: var(--bd-r-sm); background: var(--bd-warn-bg); color: var(--bd-warn); }
+.bd-app .cd-tl-act.is-confirm-first:hover { color: var(--bd-warn); box-shadow: inset 0 0 0 1px var(--bd-warn); text-decoration: none; }
 .bd-app .cd-head-why { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.4; color: var(--bd-ink-2); }
 /* The hint slot's two lines (Draft email's reason, Find email's line) read as one block, a line each. */
 .bd-app .cd-head-why + .cd-head-why { margin-top: -6px; }

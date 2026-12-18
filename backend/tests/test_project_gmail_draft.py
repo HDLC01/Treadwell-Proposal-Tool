@@ -291,3 +291,14 @@ def test_a_proposal_whose_only_address_a_draft_cannot_carry_is_refused_in_plain_
     portal.read = (200, odd)
     refused(avery.post(DRAFT, json=WRITTEN), 409, "This Proposal has no contact with an email address.")
     assert not getattr(on["google"], "draft_body", None)
+
+
+def test_a_portal_contact_whose_address_is_an_unconfirmed_bd_email_still_gets_the_draft(avery, portal, on, bd_db):
+    """BD's "Confirm the email first" (#1068) is in BD's own Draft email checks, not in the draft maker this
+    route shares: a Proposal's contacts are the portal's, so the BD contact with the same address being an
+    Unconfirmed email changes nothing here (spec #1064 decision 7)."""
+    from test_bd_unconfirmed_values import filled
+
+    filled(bd_db, 21, "email", PRIMARY)              # Dana Whitlow's BD email, as the Nightly search left it
+    got = ok(avery.post(DRAFT, json=WRITTEN))
+    assert got["draft"]["to"] == [PRIMARY, SITE]

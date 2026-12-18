@@ -19,6 +19,9 @@ here, and Google has this address registered, so it keeps it (#956).
 
 The connection is the person's, found by their sign-in email (bd/gmail_drafts.py), so these routes pass
 the BD login's email; the role checks stay BD's (salesperson, admin).
+
+The four gmail-draft routes and gmail-compose refuse a contact whose email is an Unconfirmed email with
+"Confirm the email first." (#1068; gmail_drafts.require_confirmed_email), before Claude or Google.
 """
 from __future__ import annotations
 

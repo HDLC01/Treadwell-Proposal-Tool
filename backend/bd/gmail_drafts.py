@@ -75,6 +75,14 @@ person writes in their normal Gmail's compose box. It writes NO history line: th
 email themselves, and "email_drafted" means the CRM wrote one (the auto-draft feature leans on that).
 The page's own "Did you send something?" logs it, as before. An archived contact is allowed, as the
 envelope's link always was; only Claude's Draft email asks to restore them first.
+
+CONFIRM THE EMAIL FIRST (#1068, spec #1064 decision 7 and settled question 8). While the contact's email is an
+Unconfirmed email (GLOSSARY.md: the Nightly search put it in and nobody has confirmed it), no draft goes To
+it: the header's Draft email, each call's Draft follow-up email (preview and save) and the envelope's blank
+draft all refuse CONFIRM_FIRST (require_confirmed_email), checked before Claude is asked or Google reached,
+on the contact as it is at that request. The pages show the button as "Confirm the email first" and open the
+confirm box instead; this refusal is for a page that is out of date. A Project's Write email (make_draft) is
+not affected: its addresses are the portal's contacts.
 """
 from __future__ import annotations
 
@@ -118,6 +126,8 @@ CONNECT_FIRST = "Connect your Gmail first, so the CRM can save drafts there."
 ENDED = "Your Gmail connection ended. Connect Gmail again."
 NO_EMAIL = "This contact has no email address. Add one on the contact first."
 BAD_EMAIL = "This contact's email address doesn't look right. Fix it on the contact first."
+# An Unconfirmed email (#1068, spec #1064 decision 7): the Nightly search put it in and nobody checked it yet.
+CONFIRM_FIRST = "Confirm the email first."
 NOT_A_CALL = "Only a logged call can have a follow-up email."
 NO_SUMMARY = ("This call has no summary yet, so there is nothing to write the email from. "
               "Add what was said to the call, then try again.")
@@ -682,6 +692,26 @@ def _checked_email(row) -> str:
     return email
 
 
+def email_unconfirmed(conn, contact_id: int, email: Any) -> bool:
+    """True while the contact's email `email` is an Unconfirmed email (#1066; GLOSSARY.md): a 'filled' Found
+    detail holds it, compared trimmed and lower-cased as serialize.CONTACT_SELECT compares it."""
+    key = str(email or "").strip().lower()
+    return bool(key) and conn.execute(
+        "select 1 from found_details where contact_id = %s and kind = 'email' and status = 'filled' and value = %s"
+        " limit 1", (contact_id, key)).fetchone() is not None
+
+
+def require_confirmed_email(conn, contact_id: int, email: Any) -> None:
+    """409 CONFIRM_FIRST while the address is an Unconfirmed email: no draft goes To an address nobody checked
+    (#1068, spec #1064 decision 7). Every BD route that drafts To a contact calls it, at the preview AND at the
+    save (the contact is read again each time, so a value confirmed in between is allowed at the save), before
+    Claude is asked. The No-answer email (#988) must call it too and not offer itself for such a contact. It is
+    NOT in the shared draft maker (_make_draft / make_draft): a Project's Write email goes To the portal's
+    contacts, which have no Unconfirmed email."""
+    if email_unconfirmed(conn, contact_id, email):
+        raise errors.ApiError(409, CONFIRM_FIRST, fields={"to": CONFIRM_FIRST})
+
+
 def _the_call(conn, iid: int) -> dict:
     row = conn.execute(
         "select i.id, i.contact_id, i.kind, i.occurred_at, i.summary, c.name as contact_name,"
@@ -692,7 +722,9 @@ def _the_call(conn, iid: int) -> dict:
         raise errors.not_found(NO_CALL)
     if row["kind"] != "call":
         raise errors.conflict(NOT_A_CALL)
-    return dict(row, contact_email=_checked_email(row))
+    email = _checked_email(row)
+    require_confirmed_email(conn, row["contact_id"], email)
+    return dict(row, contact_email=email)
 
 
 def _the_contact(conn, cid: int) -> dict:
@@ -705,7 +737,9 @@ def _the_contact(conn, cid: int) -> dict:
         raise errors.not_found(NO_CONTACT)
     if row["archived_at"] is not None:
         raise errors.conflict(ARCHIVED)
-    return dict(row, contact_email=_checked_email(row))
+    email = _checked_email(row)
+    require_confirmed_email(conn, cid, email)
+    return dict(row, contact_email=email)
 
 
 def _newest_call(conn, cid: int) -> dict | None:
@@ -938,16 +972,19 @@ def save_for_contact(user: dict, cid: int, subject: Any, body: Any, interaction_
 
 
 def _the_envelope_contact(conn, cid: int) -> dict:
-    """The contact the envelope is for: there, with one plain address. An address that is missing or
-    wrong is a 400 here (not _checked_email's 409), so a 409 from this route always means Gmail."""
+    """The contact the envelope is for: there, with one plain address that is not an Unconfirmed email
+    (settled question 8 on #1064). An address that is missing, wrong or unconfirmed is a 400 here (not the
+    409 of _checked_email / require_confirmed_email), so a 409 from this route always means Gmail."""
     row = conn.execute("select id as contact_id, name as contact_name, email as contact_email"
                        " from contacts where id = %s", (cid,)).fetchone()
     if row is None:
         raise errors.not_found(NO_CONTACT)
     try:
-        return dict(row, contact_email=_checked_email(row))
+        email = _checked_email(row)
+        require_confirmed_email(conn, cid, email)
     except errors.ApiError as exc:
         raise errors.bad_request(exc.message, exc.fields) from None
+    return dict(row, contact_email=email)
 
 
 def compose_for_contact(user: dict, cid: int) -> dict:
