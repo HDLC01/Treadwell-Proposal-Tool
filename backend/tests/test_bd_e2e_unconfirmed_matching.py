@@ -105,17 +105,37 @@ def test_confirmed_on_a_contacts_row_names_the_possible_duplicate(page_as, expec
     assert (r["duplicate_of"] if isinstance(r, dict) else r[0]) == WES
 
 
-def test_confirmed_on_this_weeks_10_names_the_possible_duplicate(page_as, expect):
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE_375], ids=["1280", "375"])
+def test_confirmed_on_this_weeks_10_names_the_possible_duplicate(page_as, expect, viewport):
     _open, url = page_as
     give_wes(url, "phone")
     mark(url, DANA, "phone")
-    pg = week(page_as, AVERY, DESKTOP)
+    pg = week(page_as, AVERY, viewport)
     open_row(pg, DANA_TASK)
-    person_line(pg, DANA_TASK, DANA).locator(".wk-p-sub button.unc-sign").click()
+    line = person_line(pg, DANA_TASK, DANA)
+    # Wide: the phone after the title, on the name's line. A phone: a line of its own under the name.
+    line.locator((".wk-p-sub" if viewport is DESKTOP else ".wk-p-uphone") + " button.unc-sign").click()
     box(pg).get_by_role("button", name="Confirmed").click()
     expect(box(pg)).to_have_count(0)
     expect(pg.locator(".toast").last).to_contain_text("Phone confirmed. " + DUP_WORDS)
-    shot(pg, "week-confirmed-duplicate-1280")
+    # The focus goes back to Dana's line, never lost to the page under the toast.
+    assert pg.evaluate("() => !!document.activeElement.closest('[data-task=\"%d\"] [data-person=\"%d\"]')"
+                       % (DANA_TASK, DANA))
+    shot(pg, "week-confirmed-duplicate-%d" % viewport["width"])
+
+
+def test_details_and_confirmed_name_a_company_ending_in_a_full_stop_the_same_way(page_as, expect):
+    """Saved in Details, Use and Confirmed share one sentence: "Prairie Ridge Builders, Inc." ends it with its
+    own full stop, never two."""
+    _open, url = page_as
+    run_sql(url, "update contacts set phone = '913-555-0177' where id = 33")     # D. Whitlow, ..., Inc.
+    pg = contact_page(page_as, LENA, AVERY)
+    pg.locator('#cd-details [data-act="edit"]').click()
+    sheet = pg.locator("#cd-edit-sheet")
+    sheet.locator("#cd-f-phone").fill("913-555-0177")
+    sheet.locator('[data-act="edit-save"]').click()
+    expect(pg.locator(".toast").last).to_have_text(
+        "Saved. This may be the same person as D. Whitlow at Prairie Ridge Builders, Inc.")
 
 
 # ── the Add page's "This phone/email belongs to" ──────────────────────────────────────────────────

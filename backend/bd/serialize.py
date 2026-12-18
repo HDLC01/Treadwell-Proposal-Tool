@@ -56,6 +56,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .bizdate import iso_date, to_iso_central
+from .matching import filled_detail
 
 ts = to_iso_central
 
@@ -126,17 +127,18 @@ def company(row: Row) -> dict:
 # detail the Nightly search filled in (found_details.status 'filled', migration 027). Worked out here, never
 # stored on the contact: the email compared in lower case, the phone in E.164 (contacts.phone_e164), so any
 # writer of a different value (Details, Use, the Workbook import, the Unmatched call attach) ends it on its
-# own, and an empty field is never unconfirmed. The lateral columns carry names of their own (ue_*, up_*),
-# so a WHERE or ORDER BY written against contacts_summary's columns never reads one of them by mistake.
+# own, and an empty field is never unconfirmed. The test is matching.filled_detail, the one every match reads
+# (#1070), so the page never calls a value unconfirmed that a match treats as confirmed, or the other way.
+# The lateral columns carry names of their own (ue_*, up_*), so a WHERE or ORDER BY written against
+# contacts_summary's columns never reads one of them by mistake.
 _FILLED = ("select fd.id as {p}_id, fd.source_url as {p}_source_url, fd.found as {p}_found from found_details fd"
-           " where fd.contact_id = cs.id and fd.kind = '{kind}' and fd.status = 'filled' and fd.value = {field}"
-           " order by fd.id desc limit 1")
+           " where {where} order by fd.id desc limit 1")
 CONTACT_SELECT = ("select cs.*,"
                   " ue.ue_id, ue.ue_source_url, ue.ue_found, up.up_id, up.up_source_url, up.up_found"
                   " from contacts_summary cs"
-                  " left join lateral (" + _FILLED.format(p="ue", kind="email", field="lower(btrim(cs.email))")
+                  " left join lateral (" + _FILLED.format(p="ue", where=filled_detail("fd", "cs", "email"))
                   + ") ue on true"
-                  " left join lateral (" + _FILLED.format(p="up", kind="phone", field="cs.phone_e164")
+                  " left join lateral (" + _FILLED.format(p="up", where=filled_detail("fd", "cs", "phone"))
                   + ") up on true")
 
 

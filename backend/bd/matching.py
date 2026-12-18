@@ -17,28 +17,35 @@ Not a match, so not here: the Nightly search's own fill (find_email._skipped) pa
 the same account already holds, unconfirmed or not. Two people handed one number by the search is the mark of a
 company line, the very thing that guard keeps out of the field.
 
-The same test serialize.CONTACT_SELECT makes for the payload's unconfirmed_email / unconfirmed_phone: a
-'filled' detail of that kind whose value equals the field (the email in lower case, contacts.email_lower; the
-phone in E.164, contacts.phone_e164). Nothing is stored on the contact, so a writer of a different value ends
-the state on its own, and Confirmed (the detail becomes 'used') makes the value match again at once.
+ONE test, `filled_detail`, which serialize.CONTACT_SELECT also reads for the payload's unconfirmed_email /
+unconfirmed_phone, so the page and every match never disagree: a 'filled' detail of that kind whose value
+equals the field (the email in lower case, contacts.email_lower; the phone in E.164, contacts.phone_e164).
+Nothing is stored on the contact, so a writer of a different value ends the state on its own, and Confirmed
+(the detail becomes 'used') makes the value match again at once.
 
 Each function takes the alias of a `contacts` row in the caller's query and returns SQL text: no value is ever
 spliced in, so the caller's parameters stay parameters. The aliases are the callers' own constants.
 """
 from __future__ import annotations
 
-_FILLED = ("exists (select 1 from found_details fdm where fdm.contact_id = {c}.id and fdm.kind = '{kind}'"
-           " and fdm.status = 'filled' and fdm.value = {c}.{column})")
+_COLUMN = {"email": "email_lower", "phone": "phone_e164"}
+
+
+def filled_detail(fd: str, c: str, kind: str) -> str:
+    """SQL, true for a found_details row `fd` that makes contact `c`'s email (kind "email") or phone ("phone")
+    unconfirmed. `c` is a contacts or contacts_summary row: both carry email_lower and phone_e164."""
+    return (fd + ".contact_id = " + c + ".id and " + fd + ".kind = '" + kind + "' and " + fd + ".status = 'filled'"
+            " and " + fd + ".value = " + c + "." + _COLUMN[kind])
 
 
 def email_unconfirmed(c: str = "c") -> str:
     """SQL, true while the contact's email is an Unconfirmed email."""
-    return _FILLED.format(c=c, kind="email", column="email_lower")
+    return "exists (select 1 from found_details fdm where " + filled_detail("fdm", c, "email") + ")"
 
 
 def phone_unconfirmed(c: str = "c") -> str:
     """SQL, true while the contact's phone is an Unconfirmed phone."""
-    return _FILLED.format(c=c, kind="phone", column="phone_e164")
+    return "exists (select 1 from found_details fdm where " + filled_detail("fdm", c, "phone") + ")"
 
 
 def email(c: str = "c") -> str:

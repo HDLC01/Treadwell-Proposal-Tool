@@ -209,7 +209,9 @@ def test_potential_bds_company_by_email_domain_ignores_an_unconfirmed_email(seed
 
 
 def test_add_to_bd_does_not_flag_a_match_on_an_unconfirmed_phone(seeded, bd_as_user, bd_db, provide):
-    """Add to BD runs Add contact's check: the new person's phone is Dana's unconfirmed one."""
+    """Add to BD runs Add contact's check: the new person's phone is Dana's unconfirmed one. Only the unconfirmed
+    case can run here: with Dana's phone confirmed the card is "already in BD" and has no Add to BD. The confirmed
+    side of the same create_contact check is test_add_contact_does_not_flag_a_match_on_an_unconfirmed_value's."""
     dana_phone(bd_db, "unconfirmed")
     provide([_row("pat.doyle@juniperhollow.example.com", phone="913-555-0142")])
     r = bd_as_user(AVERY).post("/api/bd/review/candidates/add", json={"email": "pat.doyle@juniperhollow.example.com"})

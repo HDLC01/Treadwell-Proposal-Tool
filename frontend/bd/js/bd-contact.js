@@ -2140,7 +2140,7 @@
         var again = $("cd-details-fold");
         if (again && open) again.open = true;
         focusOn(d.kind === "email" ? '#cd-details [data-act="mail-detail"]' : "#cd-details .cd-tel", "#cd-find", "#cd-det-h");
-        if (dup) BD.toast("Saved. This may be the same person as " + dup.name + " at " + dup.company + ".", { kind: "info", ms: 8000 });
+        if (dup) BD.toast("Saved. " + BD.dupWords(dup), { kind: "info", ms: 8000 });
         else BD.toast(d.kind === "email" ? "Email saved to Details." : "Phone saved to Details.", { kind: "ok" });
       });
     }, function (e) {
@@ -2752,7 +2752,7 @@
       return reload().then(function () {
         focusOn('[data-act="' + (back || "edit") + '"]', '[data-act="edit"]', '[data-act="cadence"]');
         if (dup) {
-          BD.toast("Saved. This may be the same person as " + dup.name + " at " + dup.company + ".", { kind: "info", ms: 8000 });
+          BD.toast("Saved. " + BD.dupWords(dup), { kind: "info", ms: 8000 });
         } else BD.toast("Saved.", { kind: "ok" });
       });
     }, function (e) {

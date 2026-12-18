@@ -27,9 +27,11 @@ startup): one row per (proposal, person). This module turns them into ONE CARD P
   * ALREADY IN BD (`in_bd`): a BD contact with the same email (case ignored), or failing that the same
     `phone_e164` as any phone on the person's lines or the phone typed on their card. Any category, archived or not, at a merged-away
     account too. Those people are not listed. ONE rule, `_in_bd_keys`, that every tab and every button
-    reads. (Archived accounts get their own card in #1029: until then every match is a match, so nobody
-    is ever added twice; #1029 changes `_in_bd_keys` and nothing else, and `in_bd` hands back the
-    matching contacts for it.)
+    reads. (Archived accounts get their own card in #1029; #1029 changes `_in_bd_keys` and nothing else,
+    and `in_bd` hands back the matching contacts for it.) A contact's Unconfirmed email or phone (#1070,
+    bd/matching.py) is no match: a person whose only match is a Nightly search guess stays in To review,
+    and Add to BD makes a second contact with no flag. The flag comes when the guess is Confirmed, which
+    runs the Possible duplicate check.
   * THE CARD: name and phone as typed on the card, else from the newest line that has one; the
     proposals newest first; people newest proposal first. The company, its source ("typed" first) and
     the "<Company> is already in BD" note are bd/potential_company.py's (#1025, #1026).
