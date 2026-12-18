@@ -586,6 +586,7 @@ def test_the_fill_waits_for_a_details_save_holding_the_contact_and_never_overwri
             conn.execute("update contacts set email = 'marisa@cottonwood.example.com' where id = %s", (MARISA,))
             locked.set()
             for _ in range(100):
+                conn.execute("select pg_stat_clear_snapshot()")   # pg_stat_activity is read once a transaction
                 if conn.execute("select count(*) as n from pg_stat_activity where wait_event_type = 'Lock'"
                                 " and datname = current_database()").fetchone()["n"]:
                     waited.append(True)
