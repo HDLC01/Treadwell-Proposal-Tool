@@ -25,6 +25,11 @@ set local search_path = bd, pg_catalog;
 -- ADDITIVE ONLY: `create or replace view`, which keeps the view and its grants and touches no row. It
 -- applies to a database holding live rows. grants.sql walks the catalog, so bd_app's privileges need no
 -- change. A later migration that re-creates the view must keep this cadence_from column at its place.
+-- That includes #994's new maintenance clock: its view change must take a number above 029, not the
+-- reserved 020. The runner applies pending files in name order, so on a database that already has 029,
+-- a 020 that re-creates this view without cadence_from is refused ("cannot drop columns from view"),
+-- and on a fresh one 020 runs before 028 adds companies.cadence_from. Its maintenance rule must keep
+-- the restore day term (co.cadence_from + 120) in maintenance_due_date and maintenance_due.
 -- tests/test_bd_migrate_029_fresh_cadence.py.
 
 create or replace view contacts_summary with (security_invoker = on) as

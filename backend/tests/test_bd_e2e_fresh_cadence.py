@@ -14,6 +14,8 @@ from _bd_browser import DESKTOP, Page, api, browser, live_app_db, reseed, sidewa
 
 AVERY = "avery.quill@example.com"
 DANA, PRAIRIE = 21, 10
+HAL, KAW = 30, 17          # maintenance; Hal last followed up Aug 20, so next due Dec 18
+MAINT_RULE = "A follow-up comes due 120 days after the last call, meeting, email or text."
 PHONE_375 = {"width": 375, "height": 812}
 
 
@@ -23,10 +25,14 @@ def env():
         yield base, url, b
 
 
-def _archive(pg, archived):
+def _archive(pg, archived, company=PRAIRIE):
     return pg.evaluate("async ([id, b]) => { try { return await BDApi.post(BDApi.path('contacts', 'accounts', id,"
                        " 'archive'), b); } catch (e) { return {status: e.status, message: e.message}; } }",
-                       [PRAIRIE, {"archived": archived}])
+                       [company, {"archived": archived}])
+
+
+def _text(loc):
+    return re.sub(r"\s+", " ", loc.inner_text()).strip()
 
 
 @pytest.mark.parametrize("viewport", [DESKTOP, PHONE_375], ids=["desktop", "phone"])
@@ -47,6 +53,34 @@ def test_the_contact_page_reads_the_fresh_cadence_after_a_restore(env, viewport)
         due.wait_for(timeout=15000)
         assert re.sub(r"\s+", " ", due.inner_text()).strip() == "Next one due by Wed, Feb 3, 2027"
         assert pg.locator("#cd-year .pill").inner_text().strip() != "Behind"
+        assert sideways(pg) <= 1
+        assert p.errors == [], p.errors
+    finally:
+        p.close()
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE_375], ids=["desktop", "phone"])
+def test_a_restored_maintenance_card_says_the_date_counts_from_the_restore(env, viewport):
+    """Hal (Kaw Valley, maintenance) was last followed up Aug 20: next due Dec 18 under the 120-day rule.
+    Archived and restored on Nov 4, he is next due 120 days after the restore, Mar 4, 2027, and the line
+    under the date says so instead of the last-follow-up rule, which would not give that date."""
+    base, url, b = env
+    reseed(url)
+    p = Page(b, base, viewport, email=AVERY)
+    try:
+        pg = p.open_signed_in("/bd/contact.html?id=%d" % HAL)
+        card = pg.locator("#cd-cadence")
+        card.locator("p.cd-cad-line").wait_for(timeout=15000)
+        assert _text(card.locator("p.cd-cad-line")) == "Next follow-up due Dec 18."
+        assert _text(card.locator("p.cd-cad-sub")) == MAINT_RULE
+        _archive(pg, True, KAW)
+        _archive(pg, False, KAW)
+        pg.reload()
+        card = pg.locator("#cd-cadence")
+        card.locator("p.cd-cad-line").wait_for(timeout=15000)
+        assert _text(card.locator("p.cd-cad-line")) == "Next follow-up due Mar 4, 2027."
+        assert _text(card.locator("p.cd-cad-sub")) == \
+            "Restored Nov 4. The next follow-up comes due 120 days after the restore."
         assert sideways(pg) <= 1
         assert p.errors == [], p.errors
     finally:

@@ -1676,6 +1676,12 @@
   function cadenceWord(c) { return (overrideActive(c) ? c.cadence_override : c.cadence) || globalCadence(); }
   function capital(w) { return w ? w.charAt(0).toUpperCase() + w.slice(1) : ""; }
   var MAINT_RULE = "A follow-up comes due 120 days after the last call, meeting, email or text.";
+  /** True when the account's restore day (c.cadence_from, #1018) sets the next follow-up date: it is the
+   *  restore day + 120 days, so the last-follow-up rule above would not explain it. */
+  function restoreSetsDue(c) {
+    return !!(c.cadence_from && c.maintenance_due_date &&
+      BDCore.addDays(c.cadence_from, BDCore.MAINTENANCE_TOUCH_DAYS) === c.maintenance_due_date);
+  }
 
   function cadenceHtml(c) {
     var line, sub = "", pill = "";
@@ -1687,8 +1693,10 @@
         if (!c.last_followup_at) sub = "No follow-up logged yet. " + sub;
       } else if (c.start_week && c.maintenance_due_date === c.start_week && c.start_week > BD.bizWeekStart(S.today)) {
         line = "First follow-up: week of " + monDay(c.start_week) + ".";      // the account's Start week (#866)
-      } else if (c.maintenance_due_date) line = "Next follow-up due " + monDay(c.maintenance_due_date) + ".";
-      else line = "No follow-up logged yet.";
+      } else if (c.maintenance_due_date) {
+        line = "Next follow-up due " + monDay(c.maintenance_due_date) + ".";
+        if (restoreSetsDue(c)) sub = "Restored " + monDay(c.cadence_from) + ". The next follow-up comes due 120 days after the restore.";
+      } else line = "No follow-up logged yet.";
     } else if (overrideActive(c)) {
       var back = globalCadence();
       line = "Follow up " + cadenceWord(c) + " until " + monDay(c.cadence_override_until) + ", then back to " + (back || "the BD cadence") + ".";
