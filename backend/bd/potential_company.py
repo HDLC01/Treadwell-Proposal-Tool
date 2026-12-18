@@ -45,7 +45,7 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, Optional
 
-from . import contacts_service, normalize
+from . import contacts_service, matching, normalize
 
 TYPED, INTAKE, BD, EMAIL, NONE = "typed", "intake", "bd", "email", "none"
 SOURCES = (TYPED, INTAKE, BD, EMAIL, NONE)
@@ -174,11 +174,12 @@ class Accounts:
         wanted = sorted({d for d in domains if d and not free_mail(d)})
         companies = conn.execute("select id, name, normalized_name, merged_into from companies").fetchall()
         # the domain as normalize.email_domain reads it: email_lower trims spaces only, so a stored tab or
-        # line break after the address is left out here too
-        domain = "substring(email_lower from '@([^@[:space:]]+)[[:space:]]*$')"
+        # line break after the address is left out here too. An Unconfirmed email names no account
+        # (bd/matching.py, #1070).
+        domain = "substring(c.email_lower from '@([^@[:space:]]+)[[:space:]]*$')"
         on_domains = conn.execute(
-            "select " + domain + " as domain, company_id, count(*)::integer as n"
-            " from contacts where " + domain + " = any(%s) group by 1, 2",
+            "select " + domain + " as domain, c.company_id, count(*)::integer as n from contacts c"
+            " where " + domain + " = any(%s) and not " + matching.email_unconfirmed("c") + " group by 1, 2",
             (wanted,)).fetchall() if wanted else []
         return cls(companies, contacts_service.merge_renames(conn), on_domains)
 

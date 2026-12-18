@@ -548,7 +548,7 @@
   function uncOpts(p, kind, tab) {
     return { kind: kind, mark: p["unconfirmed_" + kind], name: p.name, canAct: tab !== "archived" && mayConfirmValue(p), contactId: p.id,
              value: kind === "phone" ? BD.fmtPhone(p.phone || p.phone_e164) : p.email,
-             done: function (r, act) { settledValue(p.id, kind, act, r && r.contact); },
+             done: function (r, act) { settledValue(p.id, kind, act, r); },
              stale: function (e) { BD.unconfirmed.close(false); BD.toast(errText(e), { kind: "error" }); reload(); } };
   }
 
@@ -568,9 +568,11 @@
     });
   }
 
-  /** After Confirmed or Wrong, remove: the row changes in place from the server's answer (the full Contact),
-   *  the focus goes back to that row (its value, or its name once the value is gone). */
-  function settledValue(id, kind, act, contact) {
+  /** After Confirmed or Wrong, remove: the row changes in place from the server's answer `r` (its full Contact),
+   *  the focus goes back to that row (its value, or its name once the value is gone). A Possible duplicate
+   *  Confirmed found is named in the toast (#1070). */
+  function settledValue(id, kind, act, r) {
+    var contact = r && r.contact;
     if (contact) eachCopy(id, function (x) { BD.unconfirmed.patch(x, contact); });
     renderList();
     var row = document.querySelector('#ct-list .ct-person[data-contact="' + String(id).replace(/[^\d]/g, "") + '"]');
@@ -578,7 +580,7 @@
     var value = row && act === "confirm" ? row.querySelector(kind === "email" ? ".ct-p-email a.ct-p-mail" : ".ct-p-phone a") : null;
     var to = value && value.getClientRects().length ? value : row && row.querySelector(".ct-p-name");
     if (to && to.focus) to.focus();
-    BD.toast((kind === "email" ? "Email" : "Phone") + (act === "confirm" ? " confirmed." : " removed."), { kind: "ok" });
+    BD.unconfirmed.settled(kind, act, r);
   }
 
   /** A row's warning sign: its confirm box. */

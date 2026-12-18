@@ -27,9 +27,11 @@ startup): one row per (proposal, person). This module turns them into ONE CARD P
   * ALREADY IN BD (`in_bd`): a BD contact with the same email (case ignored), or failing that the same
     `phone_e164` as any phone on the person's lines or the phone typed on their card. Any category, archived or not, at a merged-away
     account too. Those people are not listed. ONE rule, `_in_bd_keys`, that every tab and every button
-    reads. (Archived accounts get their own card in #1029: until then every match is a match, so nobody
-    is ever added twice; #1029 changes `_in_bd_keys` and nothing else, and `in_bd` hands back the
-    matching contacts for it.)
+    reads. (Archived accounts get their own card in #1029; #1029 changes `_in_bd_keys` and nothing else,
+    and `in_bd` hands back the matching contacts for it.) A contact's Unconfirmed email or phone (#1070,
+    bd/matching.py) is no match: a person whose only match is a Nightly search guess stays in To review,
+    and Add to BD makes a second contact with no flag. The flag comes when the guess is Confirmed, which
+    runs the Possible duplicate check.
   * THE CARD: name and phone as typed on the card, else from the newest line that has one; the
     proposals newest first; people newest proposal first. The company, its source ("typed" first) and
     the "<Company> is already in BD" note are bd/potential_company.py's (#1025, #1026).
@@ -86,7 +88,7 @@ import logging
 import re
 from typing import Any, Iterable, Optional
 
-from . import auth, bizdate, db, normalize, potential_company, sent_proposals
+from . import auth, bizdate, db, matching, normalize, potential_company, sent_proposals
 from .phone import to_e164
 
 log = logging.getLogger("bd.potential_contacts")
@@ -199,13 +201,15 @@ def _on_page(lines: list, page_since: _dt.date) -> bool:
 def in_bd(conn, emails: Iterable[str], phones: Iterable[str]) -> list:
     """The BD contacts any of these emails (lower-cased) or E.164 phones belong to: every category,
     archived or not, at any account (a merged-away one too). [{"id", "name", "email_lower", "phone_e164",
-    "archived_at" (their company's, #1017), "company_id"}]."""
+    "archived_at" (their company's, #1017), "company_id"}]. An Unconfirmed email or phone is empty here
+    (bd/matching.py, #1070): it reads null, so a guess nobody checked never hides a person, even on a row
+    fetched for its other value (the caller matches each person against these columns)."""
     emails, phones = sorted(set(emails)), sorted(set(phones))
     if not emails and not phones:
         return []
     return conn.execute(
-        "select c.id, c.name, c.email_lower, c.phone_e164, co.archived_at, c.company_id from contacts c"
-        " join companies co on co.id = c.company_id"
+        "select c.id, c.name, " + matching.email("c") + " as email_lower, " + matching.phone("c") + " as phone_e164,"
+        " co.archived_at, c.company_id from contacts c join companies co on co.id = c.company_id"
         " where c.email_lower = any(%s) or c.phone_e164 = any(%s)", (emails, phones)).fetchall()
 
 

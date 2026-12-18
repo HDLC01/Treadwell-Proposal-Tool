@@ -22,7 +22,7 @@ rows (the pool's, and the cut-over command's).
 """
 from __future__ import annotations
 
-from . import normalize
+from . import matching, normalize
 
 
 def likely_pairs(conn) -> list:
@@ -48,10 +48,12 @@ def likely_pairs(conn) -> list:
 
 
 def hints(conn, ids: list) -> dict:
-    """{company id: (phones, email domains)} of its people (none at an Archived account, #1017)."""
+    """{company id: (phones, email domains)} of its people (none at an Archived account, #1017). An Unconfirmed
+    email or phone is no hint (bd/matching.py, #1070)."""
     out: dict = {i: (set(), set()) for i in ids}
     if ids:
-        for r in conn.execute("select c.company_id, c.phone_e164, c.email_lower from contacts c"
+        for r in conn.execute("select c.company_id, " + matching.phone("c") + " as phone_e164, "
+                              + matching.email("c") + " as email_lower from contacts c"
                               " join companies co on co.id = c.company_id"
                               " where c.company_id = any(%s) and co.archived_at is null", (ids,)).fetchall():
             phones, domains = out[r["company_id"]]

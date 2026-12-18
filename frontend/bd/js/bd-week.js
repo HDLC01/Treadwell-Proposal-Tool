@@ -463,7 +463,7 @@
   function uncOpts(c) {
     return { kind: "phone", mark: c.unconfirmed_phone, name: c.name, canAct: mayConfirmValue(c), contactId: c.id,
              value: BD.fmtPhone(c.phone || c.phone_e164),
-             done: function (r, act) { settledPhone(c.id, act, r && r.contact); },
+             done: function (r, act) { settledPhone(c.id, act, r); },
              stale: function (e) { BD.unconfirmed.close(false); fail(e); refreshAll([c.id]); } };
   }
 
@@ -514,14 +514,15 @@
     var c = signContact(sign);
     if (!c || !c.unconfirmed_phone) return;
     var o = uncOpts(c), back = backOf(sign);
-    o.done = function (r, act) { settledPhone(c.id, act, r && r.contact, back); };
+    o.done = function (r, act) { settledPhone(c.id, act, r, back); };
     BD.unconfirmed.open(sign, o);
   }
 
   /** After Confirmed or Wrong, remove: every copy of the person the page holds (this week's and next
    *  week's rows and tasks, the contact details it loaded) takes the server's answer, and the week is drawn
    *  again in place, the focus going to the first of `back` on show (backOf). */
-  function settledPhone(id, act, contact, back) {
+  function settledPhone(id, act, r, back) {
+    var contact = r && r.contact;
     if (contact) {
       [S.week, S.nextWeek].forEach(function (w) {
         rowsOf(w).forEach(function (x) { (x.people || []).forEach(function (p) { BD.unconfirmed.patch(p, contact); }); });
@@ -537,7 +538,7 @@
       if (to.tabIndex < 0 && !to.hasAttribute("tabindex")) to.setAttribute("tabindex", "-1");
       to.focus();
     }
-    toast(act === "confirm" ? "Phone confirmed." : "Phone removed.", { kind: "ok" });
+    BD.unconfirmed.settled("phone", act, r);      // names a Possible duplicate Confirmed found (#1070)
   }
 
   /** The reason to show on a row: the first one the status pill does not already say, up to its

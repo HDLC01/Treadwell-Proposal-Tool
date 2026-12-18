@@ -88,8 +88,8 @@ def confirm_value(id: str, detail_id: str, user: dict = Depends(auth.require_rol
     cid = path_id(id, CONTACT_NOT_FOUND)
     did = path_id(detail_id, find_email.DETAIL_NOT_FOUND)
     with db.connect() as conn:
-        find_email.confirm_value(conn, user, cid, did)
-        return _settled(conn, cid)
+        dups = find_email.confirm_value(conn, user, cid, did)
+        return dict(_settled(conn, cid), possible_duplicates=dups)
 
 
 @router.post("/api/bd/contacts/{id}/found-details/{detail_id}/remove-value")

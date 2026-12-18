@@ -194,7 +194,7 @@ server from interactions (the `contacts_summary` view) and are read-only.
 | `start_week` | date\|null | *derived* the **Start week** of the contact's account (#866, GLOSSARY.md), a Monday, or `null`. Stored on the company and read only for maintenance contacts; set with `PUT /api/bd/contacts/accounts/{id}/start-week`. |
 | `cadence_from` | date\|null | *derived* the Central day the contact's account was last restored from archive (#1017, `companies.cadence_from`), or `null` when it never was. The cadence starts fresh from it (#1018): `next_due_date`, `cadence_status`, `attempts_since_live`, the maintenance due date and the score's cadence part ("Restored 3 weeks ago; needs 4 a year") count from it when it is later than the last live talk. "Never contacted" still applies to anyone never reached. Full Contact only. |
 | `primary` | bool | *derived* the contact is a **Primary contact** at their company (#1015, GLOSSARY.md): one to reach first there; an account may have several. Stored on the person (`contacts.primary_at` / `primary_by`, migration 026; the view's `is_primary`). A company change clears it; a merge keeps it. Set with `PUT /api/bd/contacts/{id}/primary`. |
-| `unconfirmed_email`, `unconfirmed_phone` | object\|null | *derived* the **Unconfirmed email** / **Unconfirmed phone** (#1066, spec #1064, GLOSSARY.md): the field holds the value the Nightly search filled in, and nobody has pressed Confirmed. `{found_detail_id, source_url, found}`: the Found detail it came from (see Find email), the page (http or https, or `null`) and `found` (`true` "Found on <page>"; `false` with a page: a guess from the company website's email pattern; `false` with none: a guess from co-workers' emails). `null` when the field is normal or empty. Worked out from the Found detail, never stored on the contact: the email compared in lower case, the phone in E.164, so writing a different value anywhere (Details, Use, the Workbook import's phone update, the Unmatched call attach with `save_number`) turns it normal, saving the same value keeps it, and clearing the field ends it. Settled with `POST .../found-details/{detail_id}/confirm-value` (Confirmed) or `.../remove-value` (Wrong, remove). Not `confirmed`, which is about the contact. Carried the same way by ContactCompact, the Account person and the WeekRow person. |
+| `unconfirmed_email`, `unconfirmed_phone` | object\|null | *derived* the **Unconfirmed email** / **Unconfirmed phone** (#1066, spec #1064, GLOSSARY.md): the field holds the value the Nightly search filled in, and nobody has pressed Confirmed. `{found_detail_id, source_url, found}`: the Found detail it came from (see Find email), the page (http or https, or `null`) and `found` (`true` "Found on <page>"; `false` with a page: a guess from the company website's email pattern; `false` with none: a guess from co-workers' emails). `null` when the field is normal or empty. Worked out from the Found detail, never stored on the contact: the email compared in lower case, the phone in E.164, so writing a different value anywhere (Details, Use, the Workbook import's phone update, the Unmatched call attach with `save_number`) turns it normal, saving the same value keeps it, and clearing the field ends it. While unconfirmed the value counts as empty for every match (#1070, `backend/bd/matching.py`): the possible-duplicate check (`GET /api/bd/contacts/duplicates`, Add contact, Details, Use, Add to BD), Potential BD Contacts' "already in BD" and company by email domain, the company email pattern Find email tells Claude, the hints on Likely duplicate accounts and the Workbook import's match. Free-text search (`?q=`, `/api/bd/contacts/search`) still finds it. Settled with `POST .../found-details/{detail_id}/confirm-value` (Confirmed, which then runs the possible-duplicate check) or `.../remove-value` (Wrong, remove). Not `confirmed`, which is about the contact. Carried the same way by ContactCompact, the Account person and the WeekRow person. |
 | `duplicate_of` | object\|null | `{contact_id, name, company, reason}`. A flag, not a block. Set when a contact is added, or when an edit changes its company, email or phone to match another; cleared by the assistant or an admin (`PATCH {"duplicate_of": null}`) or by a merge. |
 | `source` | string | `workbook` \| `manual` \| `proposal_tool` \| `import`. |
 | `tags` | string[] | Free text chips. |
@@ -815,7 +815,7 @@ string.
   recipient at another domain. Of a person's proposals, the newest whose box describes them. Shown as
   typed on the intake; `company_note` looks it up as it does a typed company. A blank box is no box.
   `bd`: the BD account
-  whose people use the person's email domain (any category, archived or not, a merged-away account
+  whose people use the person's email domain (an Unconfirmed email never counts, #1070; any category, archived or not, a merged-away account
   leading to the one it was merged into; two accounts on one domain, the one with more people there,
   then the older); also `bd` when the name made from the email domain is a BD account's name (as
   `company_note` reads it), and then `company` is that account's name as BD spells it ("Switch Grass
@@ -1259,7 +1259,9 @@ Archived account, at a company with the same cleaned name, else with the same em
 phone (any format), in id order, each once with the first reason that matches. "The same cleaned name"
 follows merges (#811): it covers the account a merged-away account with that name went into, and the
 survivor a merge renamed away from that name, so the people at the account Add contact would join are
-named.
+named. A contact's Unconfirmed email or phone (#1070) is empty here: it never matches, so a guess the
+Nightly search made never names a duplicate. The rest of that person still matches (their company, their
+other field). The same check runs inside Add contact, Details, Use, Add to BD and Confirmed.
 
 ```json
 {
@@ -1766,7 +1768,8 @@ endings at the end (LLC, Inc, Co, Corp, Ltd, Company, Corporation, LLP, PC and t
 word) and joins the words, so `Kaw-Point` and `Kaw Point` are one name. A name with nothing left never
 pairs. A shared phone, or a shared email domain that is not a free mail domain (gmail.com, yahoo.com,
 outlook.com, comcast.net and the others the code lists), among the people at the two accounts who are
-not archived, is a **hint** shown with the pair; a hint alone never makes a pair. A pair is listed only
+not archived, is a **hint** shown with the pair; a hint alone never makes a pair. An Unconfirmed email or
+phone (#1070) is no hint. A pair is listed only
 when at least one of the two has a BD person who is not archived (they are likely duplicate BD
 accounts, and the BD tab shows that one): two maintenance-only accounts, or two with nobody, are never
 listed. An account merged away, an Archived account (on either side, #1019), and a pair kept separate,
@@ -2082,7 +2085,10 @@ active salesperson). The history lists everyone's imports.
 Development Accounts" and "Maintenance Accounts" (header row 5, or the first of rows 1 to 15 that
 names the company and the contact), trims spaces and non-breaking spaces from company names, splits
 `Avery/Greg` into owner and co-owner, and turns meeting and Maintenance touch dates into `meeting`
-interactions. Idempotent on (normalized company, lower-case email). Re-importing keeps edits made in
+interactions. Idempotent on (normalized company, lower-case email), or (normalized company, name) for a
+row with no email. A contact's Unconfirmed email or phone (#1070) reads as blank here: a re-import of the
+row the person came from (no email) still finds them, the same row with that same address typed in finds
+them too, and neither value makes a new row a "Same email" or "Same phone" possible duplicate. Re-importing keeps edits made in
 the app: the server remembers what the import last wrote to each field, and a field changes only
 when the file differs from the contact and either the import never wrote that field or the sheet now
 holds a different value than last time. A next step that a touch on or after its date already met is
@@ -2827,8 +2833,13 @@ Marks the found detail the Nightly search filled in `used` (the state a person's
 reads normal, and logs `email_checked` / `phone_checked` ("<name> confirmed the email"). The edit-contact
 rule, no owner check: any salesperson, assistant or BD admin on anyone's contact; a BD manager is 403. It
 never sets or clears the contact's `confirmed` ("still the right person?") and logs no `confirmed` event.
-Works with Find email's switch off too. No body is read. Answers `{ "ok": true, "contact": Contact,
-"find_email": FindEmail | null }` (`null` with the switch off).
+Then it runs the possible-duplicate check Use runs (#1070): while unconfirmed the value was empty for every
+match, so nothing was checked when the Nightly search filled it. The first match becomes the contact's
+`duplicate_of` only when it has none (an existing flag is kept); another contact's Unconfirmed value never
+matches. Works with Find email's switch off too. No body is read. Answers `{ "ok": true, "contact": Contact,
+"possible_duplicates": [...], "find_email": FindEmail | null }` (`null` with the switch off;
+`possible_duplicates` as `GET /api/bd/contacts/duplicates` lists them, `[]` for none). The page's toast
+names the first: "Email confirmed. This may be the same person as <name> at <company>."
 
 409 `"Somebody already settled that value."` (pressed Confirmed or Wrong, remove meanwhile, another tab
 included); 409 `"That value was not filled in by the nightly search."` (a found detail still `shown`); 409 `"Details no
@@ -2842,8 +2853,8 @@ Wrong, remove, on an Unconfirmed email or phone (#1066): empties the field (`ema
 `null`) and marks the found detail `not_them`, in one step, so no later search offers that value again
 (Claude is told it, and the server drops it). No search is queued, and the contact's one automatic search
 stays used. Logs `email_wrong` / `phone_wrong` ("<name> removed the email: wrong"). Who may, the switch, the
-answer and the refusals are Confirmed's above: a value no longer in the field is refused, so a value a
-person typed is never emptied.
+answer and the refusals are Confirmed's above (with no `possible_duplicates`: an empty field matches
+nobody): a value no longer in the field is refused, so a value a person typed is never emptied.
 
 ```json
 { "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": null, "unconfirmed_email": null }, "find_email": { "run": { "id": 9, "state": "done", "failure": null, "started_by": null, "created_at": "2026-11-04T01:00:00-06:00", "finished_at": "2026-11-04T01:01:40-06:00" }, "open": false, "searched_on": "2026-11-04", "older_than_90_days": false, "details": [] } }
@@ -2927,7 +2938,8 @@ Who is listed (`backend/bd/potential_contacts.py`):
   scopes still waiting for their combined email never reach BD (the provider leaves them out);
 - **not** a person already in BD: a BD contact with the same email, or failing that the same
   `phone_e164` as any phone on their proposals or the phone typed on their card, in any category,
-  archived or not, at a merged-away account too;
+  archived or not, at a merged-away account too. A BD contact's Unconfirmed email or phone (#1070) never
+  counts, so a guess never hides a person: they stay in To review;
 - **not** a relay, no-reply or Treadwell address: the domains buildingconnected.com, isqft.com,
   constructconnect.com, planhub.com, smartbidnet.com, procore.com (and their subdomains), Treadwell's own
   (wetreadwell.com) and the tool's sign-in domain; the local parts noreply, no-reply, donotreply,

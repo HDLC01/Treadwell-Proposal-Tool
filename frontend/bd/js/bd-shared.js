@@ -2272,6 +2272,23 @@
     });
   }
 
+  /** The sentence naming a Possible duplicate `dup` ({name, company}) in a toast, the same after Details,
+   *  Use and Confirmed. "Prairie Ridge Builders, Inc." ends it with its own full stop, never two. */
+  function dupWords(dup) {
+    var at = String(dup && dup.company || "").replace(/\.+$/, "");
+    return "This may be the same person as " + dup.name + (at ? " at " + at : "") + ".";
+  }
+
+  /** The toast after Confirmed or Wrong, remove, from the server's answer `r`. Confirmed runs the Possible
+   *  duplicate check the way Use does (#1070): a match is named, as Use's toast names it. */
+  function uncSettled(kind, act, r) {
+    var word = kind === "email" ? "Email" : "Phone";
+    if (act !== "confirm") { toast(word + " removed.", { kind: "ok" }); return; }
+    var dup = ((r && r.possible_duplicates) || [])[0];
+    if (dup) toast(word + " confirmed. " + dupWords(dup), { kind: "info", ms: 8000 });
+    else toast(word + " confirmed.", { kind: "ok" });
+  }
+
   /** Open the confirm box by `sign`. o: {kind, mark, name, value (as shown), canAct, contactId,
    *  done(answer, act), stale(error)}. Pressing the same sign again closes it. */
   function uncOpen(sign, o) {
@@ -2404,7 +2421,7 @@
     webHref: webHref, hostOf: hostOf,
     unconfirmed: { words: uncWords, label: uncLabel, signHTML: uncSignHTML, valueHTML: uncValueHTML, emailHTML: uncEmailHTML,
                    callHTML: uncCallHTML, callAttr: uncCallAttr, callWords: uncCallWords, patch: uncPatch,
-                   open: uncOpen, close: uncClose },
+                   open: uncOpen, close: uncClose, settled: uncSettled },
     pageHref: pageHref,
     setting: setting,
     errText: errText,
@@ -2414,6 +2431,7 @@
     withRole: withRole,
     closeMenu: closeMenu,
     toast: toast,
+    dupWords: dupWords,
     announce: announce,
     callWords: callWords,
     dismissCall: dismissCall,

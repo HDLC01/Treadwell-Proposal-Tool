@@ -109,7 +109,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import bizdate, config, db, errors, normalize, serialize
+from . import bizdate, config, db, errors, matching, normalize, serialize
 from .contacts_service import CONTACT_NOT_FOUND, find_duplicates
 from .events import log_event
 from .phone import display, to_e164
@@ -395,10 +395,12 @@ def company_patterns(conn, contact_id: int) -> list:
     """How the contact's co-workers (the other contacts at the same BD account) write their company
     email addresses: [{"domain", "shape" (None when not known), "count"}], the most common first (then
     the one seen first). Free mail is left out; the same address twice counts once; a domain whose shape
-    is not known is listed only when no co-worker there has a known one."""
+    is not known is listed only when no co-worker there has a known one. A co-worker's Unconfirmed email is
+    left out (bd/matching.py, #1070): one wrong guess never becomes the shape of the next."""
     rows = conn.execute(
         "select c.name, c.email from contacts c join contacts me on me.company_id = c.company_id"
-        " where me.id = %s and c.id <> me.id and c.email is not null order by c.id", (contact_id,)).fetchall()
+        " where me.id = %s and c.id <> me.id and c.email is not null and not " + matching.email_unconfirmed("c")
+        + " order by c.id", (contact_id,)).fetchall()
     tally: dict = {}
     seen: set = set()
     for i, row in enumerate(rows):
@@ -757,15 +759,9 @@ def use(conn, user: dict, contact_id: int, detail_id: int, replace: bool = False
         shown = current if kind == "email" else display(current)
         raise errors.ApiError(409, HAS_ONE[kind], fields={"replace": REPLACE % shown})
 
-    # The duplicate hint Details gives (PATCH /api/bd/contacts/{id}): a new flag only when none is set.
-    dups = [] if same else find_duplicates(conn, None, new if kind == "email" else None,
-                                            new if kind == "phone" else None, contact_id)
-    sets, params = [kind + " = %s"], [new]
-    flagged = conn.execute("select duplicate_of from contacts where id = %s", (contact_id,)).fetchone()
-    if dups and flagged["duplicate_of"] is None:
-        sets += ["duplicate_of = %s", "duplicate_reason = %s"]
-        params += [dups[0]["contact_id"], dups[0]["reason"]]
-    conn.execute("update contacts set " + ", ".join(sets) + " where id = %s", params + [contact_id])
+    dups = [] if same else _duplicates(conn, contact_id, kind, new)
+    conn.execute("update contacts set " + kind + " = %s where id = %s", (new, contact_id))
+    _flag(conn, contact_id, dups)
     if filled is not None:
         conn.execute("update found_details set status = 'shown', status_by = null, status_at = null where id = %s",
                      (filled["id"],))
@@ -774,6 +770,19 @@ def use(conn, user: dict, contact_id: int, detail_id: int, replace: bool = False
               data={"found_detail_id": detail_id, "value": detail["value"], "source_url": detail["source_url"],
                     "found": bool(detail["found"]), "replaced": current or None})
     return dups
+
+
+def _duplicates(conn, contact_id: int, kind: str, value: str) -> list:
+    """The duplicate hint Details gives (PATCH /api/bd/contacts/{id}) for one email or phone."""
+    return find_duplicates(conn, None, value if kind == "email" else None, value if kind == "phone" else None,
+                           contact_id)
+
+
+def _flag(conn, contact_id: int, dups: list) -> None:
+    """The first match becomes the contact's Possible duplicate flag, only when none is set (as Details does)."""
+    if dups:
+        conn.execute("update contacts set duplicate_of = %s, duplicate_reason = %s"
+                     " where id = %s and duplicate_of is null", (dups[0]["contact_id"], dups[0]["reason"], contact_id))
 
 
 def not_them(conn, user: dict, contact_id: int, detail_id: int) -> None:
@@ -836,13 +845,21 @@ def _shown(detail: Any) -> str:
     return display(detail["value"]) if detail["kind"] == "phone" else detail["value"]
 
 
-def confirm_value(conn, user: dict, contact_id: int, detail_id: int) -> None:
+def confirm_value(conn, user: dict, contact_id: int, detail_id: int) -> list:
     """Confirmed: the unconfirmed value is right. Marks its found detail used (the field reads normal) and logs
-    "<name> confirmed the email / phone". The contact's "still the right person?" mark is not touched."""
+    "<name> confirmed the email / phone". The contact's "still the right person?" mark is not touched.
+
+    Then the Possible duplicate check Use runs (#1070, settled question 1): while unconfirmed the value was empty
+    for every match, so nothing was checked when the Nightly search filled it. A match sets the flag only when
+    the contact has none. Returns the matches, as Use does."""
     _contact, detail = _unconfirmed_detail(conn, contact_id, detail_id)
+    kind = detail["kind"]
     _mark(conn, user, detail_id, "used")
-    log_event(conn, CHECKED_EVENT[detail["kind"]], actor=user, contact_id=contact_id, detail=_shown(detail),
+    dups = _duplicates(conn, contact_id, kind, detail["value"])
+    _flag(conn, contact_id, dups)
+    log_event(conn, CHECKED_EVENT[kind], actor=user, contact_id=contact_id, detail=_shown(detail),
               data=_line_data(detail))
+    return dups
 
 
 def remove_value(conn, user: dict, contact_id: int, detail_id: int) -> None:
