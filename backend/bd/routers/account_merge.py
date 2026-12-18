@@ -82,8 +82,8 @@ def _body_id(value):
 
 
 def _people(conn, company_id) -> int:
-    return conn.execute("select count(*) as n from contacts where company_id = %s and archived_at is null",
-                        (company_id,)).fetchone()["n"]
+    return conn.execute("select count(*) as n from contacts c join companies co on co.id = c.company_id"
+                        " where c.company_id = %s and co.archived_at is null", (company_id,)).fetchone()["n"]
 
 
 # ── the list (the rule itself: bd/account_pairs_service.py) ─────────────────────────────────────
@@ -93,7 +93,7 @@ def _recent_merges(conn) -> list:
     #812), and the survivor not merged on since."""
     rows = conn.execute(
         "select e.id, e.at, e.data, u.id as by_id, u.name as by_name, lo.name as account_name, su.name as into_name,"
-        " (select count(*) from contacts c where c.company_id = su.id and c.archived_at is null)::integer"
+        " (select count(*) from contacts c where c.company_id = su.id and su.archived_at is null)::integer"
         "   as people_count"
         " from events e left join users u on u.id = e.actor_id"
         " join companies lo on lo.id = (e.data->>'company_id')::bigint"
@@ -144,7 +144,7 @@ def merge_account(company_id: str = Path(alias="id"), body: Any = Body(None),
             raise errors.conflict(ALREADY_MERGED)
         if into["merged_into"] is not None:
             raise errors.conflict(INTO_MERGED)
-        moved = conn.execute("update contacts set company_id = %s where company_id = %s returning id, archived_at",
+        moved = conn.execute("update contacts set company_id = %s where company_id = %s returning id",
                              (into_id, loser_id)).fetchall()
         name_after = rows[name_from]["name"]
         if name_after != into["name"]:
@@ -152,7 +152,7 @@ def merge_account(company_id: str = Path(alias="id"), body: Any = Body(None),
                          (name_after, normalize.normalize_company(name_after), into_id))
         conn.execute("update companies set merged_into = %s, merged_at = bd_now(), merged_by = %s where id = %s",
                      (into_id, me["id"], loser_id))
-        people = sum(1 for r in moved if r["archived_at"] is None)
+        people = len(moved)
         data = {"company_id": loser_id, "into": into_id, "name_from": name_from, "name_before": into["name"],
                 "name_after": name_after, "contacts": sorted(r["id"] for r in moved), "people": people}
         event_id = log_event(conn, MERGED, actor=me, data=data)

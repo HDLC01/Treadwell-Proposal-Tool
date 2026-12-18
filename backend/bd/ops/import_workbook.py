@@ -58,8 +58,8 @@ what the import last wrote (the file changed). So re-importing the same file cha
 and an edit made in the app wins until the file itself changes that field. A next step / next
 step date is never brought back when a touch on or after that date has met it (as logging the
 touch cleared it). App-side notes, owner and co-owner are filled only when empty. A row without an email matches a contact at the same
-company with no email and the same name. A match that is archived is skipped (re-importing must
-not bring back a contact someone archived). A NEW person at a company that already has someone
+company with no email and the same name. A match at an Archived account is skipped (#1017: re-importing
+must not wake a company someone archived; the archive is the company's, companies.archived_at). A NEW person at a company that already has someone
 is created with a duplicate FLAG (duplicate_of, "Same company name"), never blocked; the same
 email or phone elsewhere flags too, as POST /api/bd/contacts does.
 
@@ -621,12 +621,12 @@ class _Importer:
 
         # (company_norm, email) or (company_norm, None, name) -> contact
         self.by_key: dict[tuple, dict] = {}
-        # company_norm -> [contact id] (not archived), oldest first
+        # company_norm -> [contact id] (not at an Archived account), oldest first
         self.live_by_company: dict[str, list[int]] = {}
         self.live_by_email: dict[str, list[int]] = {}
         self.live_by_phone: dict[str, list[int]] = {}
         rows = conn.execute(
-            "select c.*, co.normalized_name as company_norm from contacts c"
+            "select c.*, co.normalized_name as company_norm, co.archived_at as company_archived_at from contacts c"
             " join companies co on co.id = c.company_id order by c.id").fetchall()
         for c in rows:
             self._index(dict(c))
@@ -638,7 +638,7 @@ class _Importer:
 
     def _index(self, c):
         self.by_key.setdefault(self._key(c["company_norm"], c["email_lower"], c["name"]), c)
-        if c.get("archived_at") is None:
+        if c.get("company_archived_at") is None:
             self.live_by_company.setdefault(c["company_norm"], []).append(c["id"])
             if c.get("email_lower"):
                 self.live_by_email.setdefault(c["email_lower"], []).append(c["id"])
@@ -722,7 +722,7 @@ class _Importer:
             hit = self.by_key.get(self._key(norm, email_key(r.email), r.name))
             if hit is None:
                 self.create(r, norm)
-            elif hit.get("archived_at") is not None:
+            elif hit.get("company_archived_at") is not None:
                 self.counts["skipped"] += 1
             elif self.update(r, hit):
                 self.counts["updated"] += 1

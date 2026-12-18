@@ -1,10 +1,11 @@
 """Contacts: GET/POST /api/bd/contacts, GET /api/bd/contacts/duplicates, GET/PATCH/DELETE /api/bd/contacts/{id},
-POST /api/bd/contacts/{id}/confirm, POST /api/bd/contacts/{id}/archive and PUT/DELETE
-/api/bd/contacts/{id}/primary (merge stays in pending.py).
+POST /api/bd/contacts/{id}/confirm and PUT/DELETE /api/bd/contacts/{id}/primary (merge stays in pending.py).
+There is no per-person archive since #1017: Archive puts a whole company to sleep
+(bd/routers/account_archive.py, POST /api/bd/contacts/accounts/{id}/archive).
 
 BD's contacts routes, moved under /api/bd/ with the same checks, answers and words. #807 brought one
 contact (get, patch, confirm) for This Week; #808 brings the rest with the contact page and Add
-contact: the list, the possible-duplicate person check, create and archive.
+contact: the list, the possible-duplicate person check and create.
 
 docs/bd/api-contract.md "Contacts" is the spec; where it is silent this follows BD's mock (api.js
 listContacts, findDuplicates, createContact, getContact, patchContact, confirmContact,
@@ -15,7 +16,7 @@ bd/contacts_service.py, because no BD router imports another.
 
 Who:
     list, duplicates, GET one   any BD role
-    POST (create), archive      salesperson, assistant, admin
+    POST (create)               salesperson, assistant, admin
     PATCH    salesperson, assistant, admin; a manager only the cadence override and a maintenance
              contact's frequency_per_year ("Managers can change only how often to follow up.");
              only the assistant (or an admin) clears a duplicate flag
@@ -49,8 +50,8 @@ from .. import (appsettings, auth, bizdate, company_facts, db, errors, find_emai
 from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_DELETED_KIND, CONTACT_NOT_FOUND,
                                 DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, as_int,
                                 check_date, check_tags, check_text, company_spec_ok, create_contact,
-                                default_frequency, erase_contact, find_duplicates, lock_companies, resolve_company,
-                                tags, too_long, user_exists)
+                                account_block, default_frequency, erase_contact, find_duplicates, lock_companies,
+                                resolve_company, tags, too_long, user_exists)
 from ..events import log_event
 from ..normalize import normalize_company
 from ..phone import digits as phone_digits
@@ -106,6 +107,8 @@ def list_contacts(request: Request, user: dict = Depends(auth.current_user)):
     fields: dict = {}
     where, params = [], []
 
+    # The view's archived_at is the company's (#1017, migration 028): archived=true lists the people at an
+    # Archived account, and every other list leaves them out.
     archived = _flag(q, "archived", fields)
     where.append("cs.archived_at is not null" if archived == "true" else "cs.archived_at is null")
     category = q.get("category") or None
@@ -247,7 +250,10 @@ def get_contact(id: str, user: dict = Depends(auth.current_user)):
         if row is None:
             raise errors.not_found(CONTACT_NOT_FOUND)
         # Find email (#998): its state and what it found, or null with its switch off (no button then).
-        return {"ok": True, "contact": serialize.contact(row), "open_task": _open_task(conn, cid),
+        # `account` (#1017): the person's account, its owner and people count (the page offers Archive company
+        # to the owner or a BD admin and names the people in its confirm) and its archive, when it has one.
+        return {"ok": True, "contact": serialize.contact(row), "account": account_block(conn, row["company_id"]),
+                "open_task": _open_task(conn, cid),
                 "pending_recommendation": _pending_recommendation(conn, cid),
                 "missed_call": _missed_call(conn, row),
                 "find_email": find_email.state(conn, cid) if find_email.enabled() else None}
@@ -573,57 +579,6 @@ def confirm_contact(id: str, body: Any = Body(None),
             conn.execute("update contacts set confirmed = %s where id = %s", (yes, cid))
             log_event(conn, "confirmed" if yes else "unconfirmed", actor=user, contact_id=cid)
     return {"ok": True, "contact": {"id": cid, "confirmed": yes}}
-
-
-@router.post("/api/bd/contacts/{id}/archive")
-def archive_contact(id: str, body: Any = Body(None),
-                    user: dict = Depends(auth.require_role("salesperson", "assistant"))):
-    """Off every list and batch (the history is kept); {"archived": false} restores it and reopens
-    what the archive closed on this week's list or a later one."""
-    body = paging.json_object(body)
-    fields = {}
-    if "archived" in body and body["archived"] is not None and not isinstance(body["archived"], bool):
-        fields["archived"] = "Use true or false."
-    if body.get("reason") is not None and not isinstance(body["reason"], str):
-        fields["reason"] = "Use text."
-    elif isinstance(body.get("reason"), str) and len(body["reason"].strip()) > TEXT_DEFAULT_MAX:
-        fields["reason"] = too_long(TEXT_DEFAULT_MAX)
-    if fields:
-        raise errors.bad_request(FIX, fields)
-    cid = paging.path_id(id, CONTACT_NOT_FOUND)
-    on = body.get("archived") is not False
-    reason = (body.get("reason") or "").strip() or None
-    with db.connect() as conn:
-        if conn.execute("select id from contacts where id = %s", (cid,)).fetchone() is None:
-            raise errors.not_found(CONTACT_NOT_FOUND)
-        if on:
-            row = conn.execute("update contacts set archived_at = bd_now() where id = %s returning archived_at",
-                               (cid,)).fetchone()
-            # An open task on any weekly list closes; the flag remembers the archive closed it.
-            conn.execute("update tasks set status = 'snoozed', closed_by_archive = true"
-                         " where contact_id = %s and status = 'open'", (cid,))
-        else:
-            today = bizdate.today_central()
-            # The builds' lock of the lists this person's rows are on, before any task changes: a row
-            # reopened on this week after next week's Friday batch goes to that batch (#1012).
-            weekly.lock_lists(conn, [cid], today, task_ids=[r["id"] for r in conn.execute(
-                "select id from tasks where contact_id = %s and closed_by_archive and status = 'snoozed'",
-                (cid,)).fetchall()])
-            row = conn.execute("update contacts set archived_at = null where id = %s returning archived_at",
-                               (cid,)).fetchone()
-            # Undo the archive's own closures on THIS week's lists and on later ones (next week's
-            # Friday batch exists from Friday 16:00); an earlier week stays closed. Once next week's
-            # Friday batch is built, a row reopened on this week goes to its top, carried (decided 9).
-            reopened = conn.execute(
-                "update tasks t set status = 'open', snoozed_until = null from task_batches b"
-                " where b.id = t.batch_id and t.contact_id = %s and t.closed_by_archive"
-                " and t.status = 'snoozed' and b.week_start >= %s returning t.id",
-                (cid, bizdate.week_start(today))).fetchall()
-            conn.execute("update tasks set closed_by_archive = false where contact_id = %s and closed_by_archive",
-                         (cid,))
-            weekly.carry_reopened(conn, [r["id"] for r in reopened], today)
-        log_event(conn, "archived" if on else "restored", actor=user, contact_id=cid, detail=reason)
-    return {"ok": True, "contact": {"id": cid, "archived_at": serialize.ts(row["archived_at"])}}
 
 
 # ── delete for good (#853) ────────────────────────────────────────────────────────────────────

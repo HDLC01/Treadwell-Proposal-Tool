@@ -15,6 +15,8 @@ checks, and making a contact (#808).
     cs.people_at(conn, ids, lock=False) -> [{id, name}] of everyone at those accounts (#904)
     cs.delete_check(family, people) -> the check an account's delete must carry: who the dialog named (#904)
     cs.erase_company(conn, family, people) -> their unused Call clicks (#904, an account deleted for good)
+    cs.account_block(conn, company_id) -> the contact page's `account`: owner, people, its archive (#1017)
+    cs.archived_company_of(conn, contact_id) -> (company id, name) when that person's company is archived
 
 Ported from BD's routers/contacts.py, where these lived; here because no BD router imports another
 (tests/test_bd_app_shell.py), so bd/routers/companies.py cannot take them from the contacts router.
@@ -35,6 +37,9 @@ from .phone import to_e164
 CONTACT_NOT_FOUND = "That contact does not exist."
 COMPANY_NOT_FOUND = "That company does not exist."
 ALREADY_MERGED = "This account is already merged into another."
+# What anything that would wake or change an Archived account answers (#1017, GLOSSARY.md "Archived
+# account"): the task buttons on its rows now, and the sleep-mode guards (#1019).
+RESTORE_FIRST = "Restore %s first."
 FIX = "Some fields need fixing."
 
 CATEGORIES = ("bd", "maintenance")
@@ -168,7 +173,7 @@ def find_duplicates(conn, company=None, email=None, phone=None, except_id=None) 
     params = []
     for _cond, value, reason in tests:
         params += [value, reason]
-    where = ["c.archived_at is null"]
+    where = ["co.archived_at is null"]       # nobody at an Archived account (#1017) is a duplicate
     params_where = []
     if except_id is not None:
         where.append("c.id <> %s")
@@ -576,17 +581,19 @@ def pick_owner(people: list, talks: dict, sellers: set) -> tuple:
 
 def account_owners(conn, ids: list, category: str) -> dict:
     """{company id: (owner UserRef or None, other_owners, [contacts_summary row])}: each account's people
-    on the `category` tab (not archived, by name, then id) and who owns the account (pick_owner)."""
+    on the `category` tab (by name, then id) and who owns the account (pick_owner). An Archived account
+    (#1017) is worked out from everyone there all the same, so its owner can restore it: an archive is the
+    company's, never one person's, so nobody there is left out for it."""
     people: dict = {i: [] for i in ids}
     talks: dict = {i: {} for i in ids}
     if ids:
         for p in conn.execute(
-                serialize.CONTACT_SELECT + " where cs.company_id = any(%s) and cs.archived_at is null"
+                serialize.CONTACT_SELECT + " where cs.company_id = any(%s)"
                 " and cs.category = %s order by lower(cs.name) collate \"C\", cs.id", (ids, category)).fetchall():
             people[p["company_id"]].append(p)
         for t in conn.execute(
                 "select c.company_id, i.user_id, max(i.occurred_at) as at from interactions i"
-                " join contacts c on c.id = i.contact_id where c.company_id = any(%s) and c.archived_at is null"
+                " join contacts c on c.id = i.contact_id where c.company_id = any(%s)"
                 " and i.counts_as_touch and i.user_id is not null and bd_date(i.occurred_at) <= bd_today()"
                 " group by c.company_id, i.user_id", (ids,)).fetchall():
             talks[t["company_id"]][t["user_id"]] = t["at"]
@@ -602,7 +609,8 @@ def account_owners(conn, ids: list, category: str) -> dict:
 
 def account_owner_refs(conn, ids) -> dict:
     """{company id: the account's owner as a UserRef, or None}. The owner its BD tab row names, or its
-    Maintenance tab row's when nobody there (not archived) is on the BD tab (pick_owner). Account
+    Maintenance tab row's when nobody there is on the BD tab (pick_owner); an Archived account's the same
+    way, from everyone there (#1017). Account
     delete (#904), the Start week (#866), This Week's rows and the contact page all read it here, so the
     page offers an account's actions exactly to whom the routes let act."""
     ids = sorted(set(ids))
@@ -614,3 +622,25 @@ def account_owner_refs(conn, ids) -> dict:
 def account_owner(conn, company_id) -> dict | None:
     """The account's owner as a UserRef, or None (account_owner_refs)."""
     return account_owner_refs(conn, [company_id])[company_id]
+
+
+# ── an account's archive (#1017) ────────────────────────────────────────────────────────────────
+def account_block(conn, company_id) -> dict:
+    """The contact page's `account` (#1017): {"id", "name", "owner" (account_owner), "people" (everyone
+    at it: the confirm's "<N> people"), "archived_at", "archived_by" (UserRef or null), "archive_reason"}."""
+    row = conn.execute(
+        "select co.id, co.name, co.archived_at, co.archived_by, u.name as archived_by_name, co.archive_reason,"
+        " (select count(*) from contacts c where c.company_id = co.id)::integer as people"
+        " from companies co left join users u on u.id = co.archived_by where co.id = %s", (company_id,)).fetchone()
+    return {"id": row["id"], "name": row["name"], "owner": account_owner(conn, row["id"]), "people": row["people"],
+            "archived_at": serialize.ts(row["archived_at"]),
+            "archived_by": serialize.user_ref(row["archived_by"], row["archived_by_name"])
+            if row["archived_by"] is not None else None,
+            "archive_reason": row["archive_reason"]}
+
+
+def archived_company_of(conn, contact_id):
+    """(company id, name) when this person's company is an Archived account, else None."""
+    row = conn.execute("select co.id, co.name from contacts c join companies co on co.id = c.company_id"
+                       " where c.id = %s and co.archived_at is not null", (contact_id,)).fetchone()
+    return (row["id"], row["name"]) if row else None

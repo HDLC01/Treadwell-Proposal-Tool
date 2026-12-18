@@ -68,7 +68,9 @@ def test_danas_page(bd_seeded, bd_as_user):
     r = bd_as_user(DEVON).get("/api/bd/contacts/21")
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body) == {"ok", "contact", "open_task", "pending_recommendation", "missed_call", "find_email"}
+    assert set(body) == {"ok", "contact", "open_task", "pending_recommendation", "missed_call", "find_email", "account"}
+    assert body["account"] == {"id": 10, "name": "Prairie Ridge Builders LLC", "owner": {"id": AVERY, "name": "Avery Quill"},
+                               "people": 1, "archived_at": None, "archived_by": None, "archive_reason": None}   # #1017
     assert body["find_email"] is None            # Find email (#998) is off unless switched on
     c = body["contact"]
     assert (c["id"], c["name"], c["company"], c["owner"]) == (
@@ -653,11 +655,14 @@ def test_the_list_pages_and_the_total_counts_every_match(bd_seeded, bd_as_user):
 
 
 def test_an_archived_contact_is_left_out_unless_asked_for(bd_seeded, bd_as_user, bd_db):
-    bd_db.execute("update bd.contacts set archived_at = '2026-11-03T15:00:00Z' where id = 28")
+    """#1017: the archive is the company's. Cedar Crest Concrete (15) holds Owen (26) alone."""
+    bd_db.execute("update bd.companies set archived_at = '2026-11-03T15:00:00Z' where id = 15")
+    bd_db.execute("update bd.contacts set archived_at = '2026-11-03T15:00:00Z' where id = 28")   # read by nothing
     c = bd_as_user(DEVON)
-    assert 28 not in ids(c.get("/api/bd/contacts").json())
+    assert 26 not in ids(c.get("/api/bd/contacts").json())
+    assert 28 in ids(c.get("/api/bd/contacts").json()), "a person's own archived_at is no archive"
     body = c.get("/api/bd/contacts?archived=true").json()
-    assert (body["total"], ids(body)) == (1, [28])
+    assert (body["total"], ids(body)) == (1, [26])
     assert body["items"][0]["archived_at"] == "2026-11-03T09:00:00-06:00"
     assert "archived_at" not in c.get("/api/bd/contacts?limit=1").json()["items"][0]
 
@@ -732,7 +737,7 @@ def test_the_duplicate_check(bd_seeded, bd_as_user, query, want):
 
 
 def test_an_archived_person_is_no_duplicate(bd_seeded, bd_as_user, bd_db):
-    bd_db.execute("update bd.contacts set archived_at = bd_now() where id = 25")
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id = 14")      # Priya's (#1017)
     items = bd_as_user(AVERY).get("/api/bd/contacts/duplicates?phone=785-555-0105").json()["items"]
     assert [i["contact_id"] for i in items] == [26]
 
@@ -826,7 +831,7 @@ def test_a_same_email_elsewhere_is_flagged(bd_seeded, bd_as_user):
 
 
 def test_an_archived_contact_is_not_a_duplicate_of_a_new_one(bd_seeded, bd_as_user):
-    bd_as_user(AVERY).post("/api/bd/contacts/25/archive", json={})
+    assert bd_as_user(AVERY).post("/api/bd/contacts/accounts/14/archive", json={}).status_code == 200   # Priya's
     body = bd_as_user(AVERY).post("/api/bd/contacts", json={"company": {"name": "Other Co"}, "name": "N",
                                                             "email": "priya@cedarcreek.example.com"}).json()
     assert body["possible_duplicates"] == [] and body["contact"]["duplicate_of"] is None
@@ -953,78 +958,93 @@ def test_create_stamps_the_central_time(bd_seeded, bd_as_user, bd_today, monkeyp
     assert c["contact"]["created_at"] == "2026-11-04T23:30:00-06:00"
 
 
-# ── POST /api/bd/contacts/{id}/archive (#808) ─────────────────────────────────────────────────
+# ── archive is the company's (#1017; the per-person route of #808 is gone) ───────────────────────
+# The company route's own tests are tests/test_bd_account_archive.py; these are #808's archive tests,
+# rewritten for the company route on the contacts they were about.
 def task_status(bd_db, task_id):
     return bd_db.execute("select status, closed_by_archive, snoozed_until from bd.tasks where id = %s",
                          (task_id,)).fetchone()
 
 
+def archive(client, company_id, archived=True, **body):
+    return client.post("/api/bd/contacts/accounts/%d/archive" % company_id, json=dict(body, archived=archived))
+
+
+def test_the_per_person_archive_route_is_gone(bd_seeded, bd_as_user, bd_db):
+    assert bd_as_user(AVERY).post("/api/bd/contacts/21/archive", json={"archived": True}).status_code == 404
+    assert contact_row(bd_db, 21)["archived_at"] is None
+
+
 def test_archive_and_restore(bd_seeded, bd_as_user, bd_db):
-    """Dana's open task 302 (Avery's week of Nov 2) closes with the archive and opens with the
-    restore."""
-    r = bd_as_user(AVERY).post("/api/bd/contacts/21/archive", json={"archived": True, "reason": " Moved firms "})
+    """Dana's company (10): her open task 302 (Avery's week of Nov 2) closes with the archive and opens
+    with the restore; the history is kept; she reads archived on the contact page and the list."""
+    r = archive(bd_as_user(AVERY), 10, reason=" Moved firms ")
     assert r.status_code == 200, r.text
-    body = r.json()
-    assert set(body["contact"]) == {"id", "archived_at"} and body["contact"]["id"] == 21
-    assert body["contact"]["archived_at"].startswith("2026-11-04T") and body["contact"]["archived_at"].endswith("-06:00")
+    at = r.json()["account"]["archived_at"]
+    assert at.startswith("2026-11-04T") and at.endswith("-06:00")
     assert 21 not in ids(bd_as_user(AVERY).get("/api/bd/contacts").json())
     assert task_status(bd_db, 302) == {"status": "snoozed", "closed_by_archive": True, "snoozed_until": None}
-    assert bd_as_user(AVERY).get("/api/bd/contacts/21").json()["contact"]["archived_at"] == \
-        body["contact"]["archived_at"]
+    page = bd_as_user(AVERY).get("/api/bd/contacts/21").json()
+    assert page["contact"]["archived_at"] == at and page["account"]["archive_reason"] == "Moved firms"
     assert count(bd_db, "interactions") == 8                        # the history is kept
-    r = bd_as_user(CASEY).post("/api/bd/contacts/21/archive", json={"archived": False})
-    assert r.json() == {"ok": True, "contact": {"id": 21, "archived_at": None}}
+    r = archive(bd_as_user(EMERY), 10, archived=False)
+    assert r.status_code == 200 and r.json()["account"]["archived_at"] is None
     assert task_status(bd_db, 302) == {"status": "open", "closed_by_archive": False, "snoozed_until": None}
+    assert "archived_at" not in bd_as_user(AVERY).get("/api/bd/contacts/21").json()["contact"]
     assert [(e["kind"], e["actor_id"], e["detail"]) for e in events(bd_db, 21)] == \
-        [("archived", AVERY, "Moved firms"), ("restored", CASEY, None)]
+        [("archived", AVERY, "Archived Prairie Ridge Builders LLC"), ("restored", EMERY, "Restored Prairie Ridge Builders LLC")]
 
 
 def test_archive_leaves_done_and_skipped_tasks_alone(bd_seeded, bd_as_user, bd_db):
-    """Priya's task 303 is done; Sam's 305 was skipped to Nov 10."""
-    for cid in (25, 28):
-        bd_as_user(CASEY).post("/api/bd/contacts/%d/archive" % cid, json={})
+    """Priya's task 303 (Cedar Creek, 14) is done; Sam's 305 (Bluestem, 16) was skipped to Nov 10."""
+    for co in (14, 16):
+        assert archive(bd_as_user(AVERY), co).status_code == 200
     assert task_status(bd_db, 303) == {"status": "done", "closed_by_archive": False, "snoozed_until": None}
     assert str(task_status(bd_db, 305)["snoozed_until"]) == "2026-11-10"
     assert task_status(bd_db, 305)["closed_by_archive"] is False
-    for cid in (25, 28):
-        bd_as_user(CASEY).post("/api/bd/contacts/%d/archive" % cid, json={"archived": False})
+    for co in (14, 16):
+        assert archive(bd_as_user(AVERY), co, archived=False).status_code == 200
     assert task_status(bd_db, 303)["status"] == "done"
     assert (task_status(bd_db, 305)["status"], str(task_status(bd_db, 305)["snoozed_until"])) == ("snoozed", "2026-11-10")
 
 
 def test_a_restore_next_week_keeps_last_weeks_task_closed(bd_seeded, bd_as_user, bd_db, bd_today):
-    bd_as_user(AVERY).post("/api/bd/contacts/21/archive", json={})
+    archive(bd_as_user(AVERY), 10)
     bd_today("2026-11-09")
-    bd_as_user(AVERY).post("/api/bd/contacts/21/archive", json={"archived": False})
-    assert task_status(bd_db, 302) == {"status": "snoozed", "closed_by_archive": False, "snoozed_until": None}
+    assert archive(bd_as_user(AVERY), 10, archived=False).json()["reopened"] == 0
+    assert task_status(bd_db, 302)["status"] == "snoozed"
 
 
 def test_a_restore_late_sunday_central_is_still_this_week(bd_seeded, bd_as_user, bd_db, bd_today, monkeypatch):
     """23:30 Sunday Nov 8 in Central is already Monday in UTC: the week of Nov 2 still counts."""
-    bd_as_user(AVERY).post("/api/bd/contacts/21/archive", json={})
+    archive(bd_as_user(AVERY), 10)
     monkeypatch.setenv("BD_NOW", "2026-11-08T23:30:00-06:00")
     bd_today(None)
-    bd_as_user(AVERY).post("/api/bd/contacts/21/archive", json={"archived": False})
+    r = archive(bd_as_user(AVERY), 10, archived=False)
     assert task_status(bd_db, 302)["status"] == "open"
+    assert r.json()["account"]["cadence_from"] == "2026-11-08", "the Central day of the restore"
 
 
-@pytest.mark.parametrize("role,allowed", [("salesperson", True), ("assistant", True), ("manager", False),
+@pytest.mark.parametrize("role,allowed", [("salesperson", False), ("assistant", False), ("manager", False),
                                           ("admin", True), ("super_admin", True)])
-def test_archive_roles(bd_seeded, bd_as_user, bd_db, role, allowed):
-    r = bd_as_user(ROLE_IDS[role]).post("/api/bd/contacts/32/archive", json={"archived": True})
+def test_archive_roles_on_an_account_nobody_owns(bd_seeded, bd_as_user, bd_db, role, allowed):
+    """Osage Plains Brewing (18, Wes 32) has no owner: a BD admin's only (#1017)."""
+    r = archive(bd_as_user(ROLE_IDS[role]), 18)
     assert r.status_code == (200 if allowed else 403)
-    assert (contact_row(bd_db, 32)["archived_at"] is not None) == allowed
+    got = bd_db.execute("select archived_at from bd.companies where id = 18").fetchone()["archived_at"]
+    assert (got is not None) == allowed
 
 
 def test_archive_errors(bd_seeded, bd_as_user, bd_db):
-    r = bd_as_user(BLAIR).post("/api/bd/contacts/999/archive", json={"archived": True})
-    assert r.status_code == 404 and r.json()["message"] == "That contact does not exist."
-    assert bd_as_user(BLAIR).post("/api/bd/contacts/abc/archive", json={}).status_code == 404
-    r = bd_as_user(BLAIR).post("/api/bd/contacts/32/archive", json={"archived": "yes", "reason": 3})
+    r = archive(bd_as_user(EMERY), 999)
+    assert r.status_code == 404 and r.json()["message"] == "That company does not exist."
+    assert bd_as_user(EMERY).post("/api/bd/contacts/accounts/abc/archive", json={}).status_code == 404
+    r = bd_as_user(EMERY).post("/api/bd/contacts/accounts/18/archive", json={"archived": "yes", "reason": 3})
     assert r.status_code == 400 and r.json()["fields"] == {"archived": "Use true or false.", "reason": "Use text."}
-    r = bd_as_user(BLAIR).post("/api/bd/contacts/32/archive", json=[True])
+    r = bd_as_user(EMERY).post("/api/bd/contacts/accounts/18/archive", json=[True])
     assert r.status_code == 400 and r.json()["fields"] == {"body": "Send a JSON object."}
-    assert contact_row(bd_db, 32)["archived_at"] is None and events(bd_db, 32) == []
+    assert bd_db.execute("select archived_at from bd.companies where id = 18").fetchone()["archived_at"] is None
+    assert events(bd_db, 32) == []
 
 
 # ── merge is still a later phase ──────────────────────────────────────────────────────────────

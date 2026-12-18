@@ -22,11 +22,20 @@
  *     is said in TWAuth.bdFailure's words, and the page shows no data.
  *   - WHAT A PERSON MAY DO COMES FROM can (bd/auth.py can()), never from a role name: send (log a
  *     call, meeting or email; Change and Clear the step), edit_contact (Edit details, a note, confirm,
- *     archive, "Not the right person"), clear_duplicate, add_contact ("Add someone"), cadence (how
+ *     "Not the right person"), archive_company (Archive company and Restore, with the owner rule above), clear_duplicate, add_contact ("Add someone"), cadence (how
  *     often to follow up; a person with cadence and no edit_contact, the manager, gets only that
  *     sheet), manage_entries (delete any logged entry, or fix one somebody else logged) and
  *     delete_contact (Delete for good, with the owner rule below).
- *   - DELETE FOR GOOD (#853). Next to Archive, for the person who owns the contact and for the admins
+ *   - ARCHIVE COMPANY (#1017, GLOSSARY.md "Archived account"). There is no per-person archive: "Archive
+ *     company" at the foot of the side column puts the whole company to sleep, for the account's owner or a
+ *     BD admin (BD.mayArchiveCompany on can.archive_company and the contact's `account.owner`). It asks
+ *     first, naming the company and how many people are there ("Archive <Company>? <N> people. They leave
+ *     every list until you restore the company."), with an optional "Why?" (POST
+ *     /api/bd/contacts/accounts/{id}/archive). While it is archived every person there reads "<Company> is
+ *     archived", with who, when and why, and Restore for the same people; every gate that read the
+ *     person's archive (Log only "Add a note", no Record a Call, no Draft email, no Done) reads the
+ *     company's, through the contact's archived_at (the view's, the company's since migration 028).
+ *   - DELETE FOR GOOD (#853). Next to Archive company, for the person who owns the contact and for the admins
  *     (BD.mayDeleteContact, the route's own rule), archived or not. It asks first
  *     (BD.confirmDeleteContact, as the Contacts page's trash icon does); Cancel changes nothing.
  *     Once deleted the page goes back to Contacts (the company's account opened, when anyone is left
@@ -151,7 +160,8 @@
     shown: TIMELINE_STEP, stepEdit: false, suggest: false, composing: false, asking: null,
     // From /api/bd/me's can (bd/auth.py can()), never worked out from a role name.
     canSend: false,
-    canEdit: false,       // edit_contact: Edit details, a note, confirm, archive, "Not the right person"
+    canEdit: false,       // edit_contact: Edit details, a note, confirm, "Not the right person"
+    account: null,        // GET's `account` (#1017): its id, name, owner, people count and archive
     canClearDup: false, canAdd: false, canFreq: false,
     cadenceOnly: false,   // cadence and not edit_contact (the manager): only the cadence sheet
     seeScore: false,      // pick_owner, as on This Week: the week's priority score
@@ -179,6 +189,10 @@
   function first() { return BD.firstName(S.c && S.c.name) || "them"; }
   function setting(key) { return BD.setting(S.settings, key); }
   function archived() { return !!(S.c && S.c.archived_at); }
+  /** The person's company, from GET's `account` (falls back to the contact's company ref). */
+  function companyName() { return (S.account && S.account.name) || (S.c && S.c.company && S.c.company.name) || "this company"; }
+  /** May the signed-in person archive or restore this company? The route's own rule (#1017). */
+  function mayArchive() { return !!S.account && BD.mayArchiveCompany(S.can, S.me && S.me.user, S.account.owner); }
   /** The Email links: a Gmail new-email window to the address alone, in a new tab, signed in as the
    *  person using the CRM (BD.gmailComposeHref). A stored "?bcc=" or "&body=" never reaches it. With
    *  the person's Gmail connected, a plain click opens a blank draft in their own Gmail instead
@@ -225,6 +239,7 @@
     ]).then(function (r) {
       var d = r[0];
       S.c = d.contact;
+      S.account = d.account || null;
       S.task = d.open_task || null;
       S.rec = d.pending_recommendation || null;
       S.missed = d.missed_call || null;
@@ -414,7 +429,7 @@
     actions += findSayHtml();
     return '<header class="cd-head">' +
       '<div class="cd-who">' + BD.avatarHTML(c.name, "xl") +
-      '<div class="cd-id"><div class="cd-name-row">' + BD.primaryHTML(c, mayMarkPrimary(), c.company && c.company.name, "cd-pstar") +
+      '<div class="cd-id"><div class="cd-name-row">' + BD.primaryHTML(c, mayMarkPrimary() && !archived(), c.company && c.company.name, "cd-pstar") +
       '<h1 class="page-title cd-name" id="cd-title" tabindex="-1">' + esc(c.name) + "</h1>" +
       pillsHtml(c) + "</div>" +
       (c.primary ? '<p class="cd-primary" id="cd-primary">' + ico("star", 16) + "<span>" +
@@ -602,8 +617,10 @@
   function noticesHtml(c) {
     var out = "";
     if (c.archived_at) {
-      out += '<div class="panel-info cd-notice">' + ico("archive", 18) + '<span class="cd-notice-text">Archived on ' + esc(BD.fmtBizDate(c.archived_at)) + ".</span>" +
-        (S.canEdit ? '<button type="button" class="btn" data-act="restore">' + ico("undo", 18) + "Restore</button>" : "") + "</div>";
+      out += '<div class="panel-info cd-notice cd-archived" id="cd-archived">' + ico("archive", 18) +
+        '<span class="cd-notice-text">' + esc(BD.archivedWords(companyName(), S.account || c)) + "</span>" +
+        (mayArchive() ? '<button type="button" class="btn" data-act="restore">' + ico("undo", 18) + "Restore " +
+          '<span class="sr-only">' + esc(companyName()) + "</span></button>" : "") + "</div>";
     }
     if (c.duplicate_of) {
       var d = c.duplicate_of;
@@ -1667,7 +1684,8 @@
     else if (S.others === "failed") body = '<p class="cd-empty-line">Could not load them.</p>';
     else if (!S.others.length) {
       body = '<p class="cd-empty-line">No one else here yet.</p>' +
-        (S.canAdd && c.company ? '<a class="btn cd-add-someone" href="' + esc(BD.pageHref("/bd/add.html?company=", c.company.id)) + '">' + ico("plus", 18) + "Add someone</a>" : "");
+        // Never into an Archived account (#1017): its people stay off every list until it is restored.
+        (S.canAdd && c.company && !archived() ? '<a class="btn cd-add-someone" href="' + esc(BD.pageHref("/bd/add.html?company=", c.company.id)) + '">' + ico("plus", 18) + "Add someone</a>" : "");
     } else {
       body = '<ul class="cd-others">' + S.others.map(function (o) {
         return '<li class="cd-other' + BD.primaryClass(o) + '">' + BD.avatarHTML(o.name, "sm") + '<span class="who"><a class="who-name" href="' + esc(BD.pageHref("/bd/contact.html?id=", o.id)) + '">' +
@@ -1679,11 +1697,12 @@
   }
 
   function archiveHtml() {
-    if (!S.canEdit || archived()) return "";
-    return '<button type="button" class="btn btn-tertiary cd-archive" data-act="archive">' + ico("archive", 18) + "Archive " + esc(first()) + "</button>";
+    if (!mayArchive() || archived()) return "";
+    return '<button type="button" class="btn btn-tertiary cd-archive" data-act="archive">' + ico("archive", 18) + "Archive company" +
+      '<span class="sr-only"> ' + esc(companyName()) + "</span></button>";
   }
 
-  /** Archive and Delete for good (#853, BD.mayDeleteContact), side by side at the foot of the side
+  /** Archive company (#1017) and Delete for good (#853, BD.mayDeleteContact), side by side at the foot of the side
    *  column. */
   function leaveHtml() {
     var del = BD.mayDeleteContact(S.can, S.me && S.me.user, S.c)
@@ -2272,18 +2291,20 @@
   }
 
   function archive() {
-    var c = S.c;
-    BD.dialog({ title: "Archive " + c.name + "?", text: "They leave every list. Their history is kept.", yes: "Archive", no: "Cancel", danger: true,
-      field: { label: "Why? (optional)", placeholder: "For example: left the company", maxlength: 200 } })
+    var a = S.account;
+    if (!a) return;
+    var w = BD.archiveConfirm(a.name, a.people);
+    BD.dialog({ title: w.title, text: w.text, yes: "Archive company", no: "Cancel", danger: true,
+      field: { label: "Why? (optional)", placeholder: "For example: call us next year", maxlength: 200 } })
       .then(function (yes) {
         if (!yes) return null;
         var body = { archived: true };
         var reason = typeof yes === "string" ? yes.trim() : "";
         if (reason) body.reason = reason;
-        return Api.post(Api.path("contacts", S.id, "archive"), body).then(function () {
+        return BD.archiveCompany(a.id, body).then(function () {
           return reload().then(function () {
             focusOn('[data-act="restore"]', "#cd-title");
-            BD.toast("Archived. " + first() + " is off every list.", {
+            BD.toast("Archived. " + a.name + " is off every list.", {
               kind: "ok", ms: 8000, action: { label: "Undo", onClick: function () { restore(null); } },
             });
           });
@@ -2309,11 +2330,13 @@
   }
 
   function restore(btn) {
+    var a = S.account;
+    if (!a) return;
     setBusy(btn, true);
-    Api.post(Api.path("contacts", S.id, "archive"), { archived: false }).then(function () {
+    BD.archiveCompany(a.id, { archived: false }).then(function () {
       return reload().then(function () {
         focusOn('[data-act="archive"]', "#cd-title");
-        BD.toast("Restored. " + first() + " can come back on a weekly list.", { kind: "ok" });
+        BD.toast("Restored. " + a.name + " can come back on a weekly list.", { kind: "ok" });
       });
     }, function (e) { setBusy(btn, false); fail(e); });
   }

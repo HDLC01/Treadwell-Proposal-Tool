@@ -1,7 +1,8 @@
-"""BD accounts: the Contacts page's two tabs, its search, and moving a whole company between the BD and
+"""BD accounts: the Contacts page's tabs, its search, and moving a whole company between the BD and
 Maintenance tabs (#810).
 
-    GET  /api/bd/contacts/accounts                       the BD tab (?category=maintenance: the Maintenance tab)
+    GET  /api/bd/contacts/accounts                       the BD tab (?category=maintenance: the Maintenance tab;
+                                                         ?category=archived: the Archived tab, #1017)
     GET  /api/bd/contacts/search?q=                      account names, people's names, phones, emails
     POST /api/bd/contacts/accounts/{id}/move             {"to": "maintenance" | "bd"}: every person at it
     POST /api/bd/contacts/accounts/moves/{id}/undo       puts back exactly what that one move changed
@@ -10,10 +11,19 @@ Maintenance tabs (#810).
     GET  /api/bd/contacts/accounts/{id}/people           everyone at the account: whom its delete takes (#904)
     DELETE /api/bd/contacts/accounts/{id}?people=N&check=C   delete the account and everyone at it for good (#904)
 
-A "BD account" is a companies row (the table keeps its name, Q19). Its people are its contacts that are
-not archived; a person is on the BD tab or the Maintenance tab by their own `category` column, so an
-account is on a tab when at least one of its people is (an account holding only maintenance people is
-not on the BD tab, Q35). Nothing here changes the shape of the data. An account merged into another
+A "BD account" is a companies row (the table keeps its name, Q19). Its people are its contacts; a person
+is on the BD tab or the Maintenance tab by their own `category` column, so an account is on a tab when at
+least one of its people is (an account holding only maintenance people is not on the BD tab, Q35).
+
+ARCHIVED ACCOUNTS (#1017, GLOSSARY.md "Archived account"). Archive is the company's (companies.archived_at,
+bd/routers/account_archive.py), never one person's. An Archived account is on neither the BD tab nor the
+Maintenance tab, nor in their counts: it is on the Archived tab (?category=archived), which lists every
+archived account not merged away, newest archive first, with `archived_at`, `archived_by` (UserRef or
+null), `archive_reason` (the confirm's "Why?", or null), `tabs` (the tabs it came from, from its people's
+categories: ["bd"], ["maintenance"] or both; Restore puts it back there), and everyone there as `people`
+(`people_count`); its `owner` and `account_owner` are the account's owner, worked out from everyone there
+(contacts_service.account_owner_refs), so the owner can restore it. Search finds an archived account and its
+people with tab "archived" (one item per account). Nothing here changes the shape of the data. An account merged into another
 (#811, bd/routers/account_merge.py) drops off both tabs and search with no test of its own here: a
 merge moves every person off it, and an account with no people is on neither tab.
 
@@ -137,6 +147,7 @@ from ..phone import to_e164
 router = web.make_router()
 
 CATEGORIES = ("bd", "maintenance")
+TABS = CATEGORIES + ("archived",)             # GET .../accounts ?category= (#1017)
 MOVE_ROLES = ("salesperson", "manager")        # and admins (Q5); require_role adds them
 UNDO_SECONDS = 120
 SEARCH_MAX = 200
@@ -171,9 +182,12 @@ SORTS = {
 
 # ── the account list ─────────────────────────────────────────────────────────────────────────
 def _accounts(conn, category: str, sort: str, limit: int, offset: int) -> tuple:
+    if category == "archived":
+        return _archived_accounts(conn, sort, limit, offset)
     params = {"cat": category, "limit": limit, "offset": offset}
-    acc = ("select c.company_id, count(*)::integer as people from contacts c"
-           " where c.archived_at is null and c.category = %(cat)s group by c.company_id")
+    # An Archived account (#1017) is on the Archived tab only.
+    acc = ("select c.company_id, count(*)::integer as people from contacts c join companies ca on ca.id = c.company_id"
+           " where ca.archived_at is null and c.category = %(cat)s group by c.company_id")
     total = conn.execute("select count(*) as n from (" + acc + ") a", params).fetchone()["n"]
     rows = conn.execute(
         "with acc as (" + acc + ")"
@@ -193,16 +207,48 @@ def _accounts(conn, category: str, sort: str, limit: int, offset: int) -> tuple:
     return int(total), items
 
 
+# The Archived tab's order: the latest archive first, unless a sort is asked for (ties by id).
+ARCHIVED_SORTS = dict(SORTS, archived_at="co.archived_at desc, co.id")
+
+
+def _archived_accounts(conn, sort: str, limit: int, offset: int) -> tuple:
+    """The Archived tab (#1017): every archived account not merged away, with everyone there."""
+    params = {"limit": limit, "offset": offset}
+    acc = ("select co.id as company_id, (select count(*) from contacts c where c.company_id = co.id)::integer as people,"
+           " array(select distinct c.category from contacts c where c.company_id = co.id order by 1) as tabs"
+           " from companies co where co.archived_at is not null and co.merged_into is null")
+    total = conn.execute("select count(*) as n from (" + acc + ") a", params).fetchone()["n"]
+    rows = conn.execute(
+        "with acc as (" + acc + ")"
+        " select co.id, co.name, co.city, co.industry, co.start_week, co.archived_at, co.archived_by,"
+        " u.name as archived_by_name, co.archive_reason, acc.people, acc.tabs, live.last_live_at,"
+        " conn.last_connection_at"
+        " from acc join companies co on co.id = acc.company_id left join users u on u.id = co.archived_by"
+        " left join lateral (" + company_facts.LIVE_AT_COMPANY + ") live on true"
+        " left join lateral (" + company_facts.CONNECTION_AT_COMPANY + ") conn on true"
+        " order by " + ARCHIVED_SORTS[sort] + " limit %(limit)s offset %(offset)s", params).fetchall()
+    ids = [r["id"] for r in rows]
+    owner_of = account_owner_refs(conn, ids)
+    bd, mt = account_owners(conn, ids, "bd"), account_owners(conn, ids, "maintenance")
+    items = []
+    for r in rows:
+        people = sorted(bd[r["id"]][2] + mt[r["id"]][2], key=lambda p: (str(p["name"] or "").lower(), p["id"]))
+        others = (bd if bd[r["id"]][2] else mt)[r["id"]][1]
+        items.append(serialize.archived_account(r, owner_of[r["id"]], others, people))
+    return int(total), items
+
+
 @router.get("/api/bd/contacts/accounts")
 def list_accounts(request: Request, user: dict = Depends(auth.current_user)):
     q = request.query_params
     fields: dict = {}
     category = q.get("category") or "bd"
-    if category not in CATEGORIES:
-        fields["category"] = "Use bd or maintenance."
-    sort = q.get("sort") or "name"
-    if sort not in SORTS:
-        fields["sort"] = "Use name, people or last_live_at."
+    if category not in TABS:
+        fields["category"] = "Use bd, maintenance or archived."
+    sort = q.get("sort") or ("archived_at" if category == "archived" else "name")
+    if sort not in (ARCHIVED_SORTS if category == "archived" else SORTS):
+        fields["sort"] = ("Use archived_at, name, people or last_live_at." if category == "archived"
+                          else "Use name, people or last_live_at.")
     limit, offset = paging.page_params(q, fields)
     if fields:
         if list(fields) == ["sort"]:
@@ -217,7 +263,8 @@ def list_accounts(request: Request, user: dict = Depends(auth.current_user)):
 @router.get("/api/bd/contacts/search")
 def search(request: Request, user: dict = Depends(auth.current_user)):
     """Account names, people's names, phones (any format, on the last 10 digits) and emails (any
-    case). One item per account and tab it is found on, with the people who matched there."""
+    case). One item per account and tab it is found on, with the people who matched there; an Archived
+    account (#1017) is one item, on tab "archived"."""
     raw = request.query_params.get("q")
     needle = (raw or "").strip().lower()
     if not needle:
@@ -243,19 +290,20 @@ def search(request: Request, user: dict = Depends(auth.current_user)):
                   " or " + phone_hit + ")")
     with db.connect() as conn:
         rows = conn.execute(
-            "select co.id as company_id, co.name as company_name, c.category, c.id, c.name,"
+            "select co.id as company_id, co.name as company_name,"
+            " case when co.archived_at is null then c.category else 'archived' end as tab, c.id, c.name,"
             " " + account_hit + " as account_hit, " + person_hit + " as person_hit"
             " from contacts c join companies co on co.id = c.company_id"
-            " where c.archived_at is null and (" + account_hit + " or " + person_hit + ")"
-            " order by lower(btrim(co.name)) collate \"C\", co.id, c.category, lower(c.name) collate \"C\", c.id",
+            " where (" + account_hit + " or " + person_hit + ")"
+            " order by lower(btrim(co.name)) collate \"C\", co.id, 3, lower(c.name) collate \"C\", c.id",
             params).fetchall()
     items: list = []
     by_key: dict = {}
     for r in rows:
-        key = (r["company_id"], r["category"])
+        key = (r["company_id"], r["tab"])
         item = by_key.get(key)
         if item is None:
-            item = {"tab": r["category"], "account": serialize.company_ref(r["company_id"], r["company_name"]),
+            item = {"tab": r["tab"], "account": serialize.company_ref(r["company_id"], r["company_name"]),
                     "account_match": bool(r["account_hit"]), "people": []}
             by_key[key] = item
             items.append(item)
@@ -283,7 +331,7 @@ def _take_off(conn, contact_ids: list, kinds: tuple, today, before=None) -> list
 
 
 def _due_for_a_friday_list(conn, contact_ids: list) -> int:
-    """How many of these people, not archived, have a maintenance follow-up due now (BD's rule,
+    """How many of these people, at an account not archived, have a maintenance follow-up due now (BD's rule,
     contacts_summary.maintenance_due) and an active salesperson as owner, the only owner a Friday
     batch is built for: the follow-ups that will come up on a Friday list."""
     return conn.execute(
@@ -308,9 +356,9 @@ def move_account(company_id: str = Path(alias="id"), body: Any = Body(None),
     today = bizdate.today_central()
     with db.connect() as conn:
         company = _lock_company(conn, cid)
-        rows = conn.execute("select id, frequency_per_year, archived_at from contacts where company_id = %s"
+        rows = conn.execute("select id, frequency_per_year from contacts where company_id = %s"
                             " and category = %s order by id for update", (cid, other)).fetchall()
-        people = sum(1 for r in rows if r["archived_at"] is None)
+        people = len(rows)
         if not people:
             raise errors.conflict(NOBODY_TO_MOVE[to])
         ids = [r["id"] for r in rows]

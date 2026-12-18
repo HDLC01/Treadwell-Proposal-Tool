@@ -967,6 +967,41 @@
     return !!(owner && owner.id != null && me && owner.id === me.id);
   }
 
+  // ── archive a company (#1017, GLOSSARY.md "Archived account") ─────────────────────────────────────
+  /** May the signed-in person archive or restore an account? /api/bd/me's `can` and `user` (`me`), and the
+   *  account's owner (`owner`, a UserRef): can.archive_company, and then an admin on any account, anyone
+   *  else only on an account they own. The route's own rule (bd/auth.py may_archive_company). */
+  function mayArchiveCompany(can, me, owner) {
+    if (!can || can.archive_company !== true) return false;
+    if (can.admin === true) return true;
+    return !!(owner && owner.id != null && me && owner.id === me.id);
+  }
+
+  /** The confirm before an archive: "Archive Bluestem Logistics?" and "3 people. They leave every list
+   *  until you restore the company." */
+  function archiveConfirm(name, people) {
+    return { title: "Archive " + name + "?",
+      text: plural(Number(people) || 0, "person", "people") + ". They leave every list until you restore the company." };
+  }
+
+  /** "Bluestem Logistics is archived, by Avery Quill on Dec 15, 2026. Why: closed for winter." `a` carries
+   *  archived_at, archived_by (UserRef or null) and archive_reason (or null): who, when, why. */
+  function archivedWords(name, a) {
+    a = a || {};
+    var by = a.archived_by && a.archived_by.name;
+    var when = a.archived_at ? fmtBizDate(a.archived_at) : "";
+    var out = name + " is archived" + (by ? ", by " + by : "") + (when ? (by ? " on " : ", on ") + when : "") + ".";
+    var why = String(a.archive_reason || "").trim();
+    return out + (why ? " Why: " + why + (/[.!?]$/.test(why) ? "" : ".") : "");
+  }
+
+  /** Archive or restore account `id` (POST /api/bd/contacts/accounts/{id}/archive, body {archived, reason?}):
+   *  the one call the contact page and the Contacts page's Archived tab make. */
+  function archiveCompany(id, body) {
+    var Api = window.BDApi;
+    return Api.post(Api.path("contacts", "accounts", id, "archive"), body || {});
+  }
+
   /** "A", "A and B", "A, B and C"; blanks are left out. The one list-of-names helper (the recorder chip's
    *  computer names use it too). */
   function andList(names) {
@@ -2344,6 +2379,10 @@
     confirmDeleteContact: confirmDeleteContact,
     deleteContact: deleteContact,
     mayDeleteCompany: mayDeleteCompany,
+    mayArchiveCompany: mayArchiveCompany,
+    archiveConfirm: archiveConfirm,
+    archivedWords: archivedWords,
+    archiveCompany: archiveCompany,
     andList: andList,
     companyDeleteWords: companyDeleteWords,
     confirmDeleteCompany: confirmDeleteCompany,

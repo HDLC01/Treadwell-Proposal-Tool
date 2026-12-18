@@ -48,7 +48,7 @@ PEOPLE = {"salesperson": (1, "Avery Quill"), "assistant": (3, "Casey Moret"), "m
           "admin": (5, "Emery Stoll"), "super_admin": (6, "Frankie Oduya")}
 
 IDS = ["ct-note", "ct-sub", "ct-import", "ct-import-file", "ct-add", "ct-tidy", "ct-tidy-cards", "ct-unknown",
-       "ct-tab-bd", "ct-tab-maintenance", "ct-tools", "ct-tabs", "ct-q", "ct-sort", "ct-chips", "ct-count",
+       "ct-tab-bd", "ct-tab-maintenance", "ct-tab-archived", "ct-tools", "ct-tabs", "ct-q", "ct-sort", "ct-chips", "ct-count",
        "ct-list", "ct-pager", "bd-live"]
 
 AVERY = {"id": 1, "name": "Avery Quill"}
@@ -123,7 +123,7 @@ def page_scripts():
 
 
 def run(tmp_path, bd_me, search="", search_answer=None, bd=None, maint=None, name="s", dupes=None, events=(),
-        ids=(), extra=None):
+        ids=(), extra=None, archived=None):
     """The page, started as `bd_me`, at contacts.html`search`. The harness answers a route by its path,
     so the two tabs' answers are told apart by a stand-in that the page's own category picks. `dupes`
     is the duplicates route's whole answer ({status, body}), there only to prove the page never asks it.
@@ -136,13 +136,15 @@ def run(tmp_path, bd_me, search="", search_answer=None, bd=None, maint=None, nam
     res.update(extra or {})
     bd_items = [PRAIRIE, BLUESTEM] if bd is None else bd
     m_items = [KAW] if maint is None else maint
+    a_items = [] if archived is None else archived
     res.pop("GET /api/bd/contacts/accounts")
     sc = {"scripts": ["js/crm-core.js"] + page_scripts(), "token": "tok", "ready": True, "bdMe": bd_me,
           "now": MORNING, "ids": IDS + list(ids), "responses": res, "search": search, "pathname": "/bd/contacts.html",
           "events": list(events),
           "byQuery": {"GET /api/bd/contacts/accounts": {
               "category=bd": ok({"category": "bd", "total": len(bd_items), "items": bd_items}),
-              "category=maintenance": ok({"category": "maintenance", "total": len(m_items), "items": m_items})}}}
+              "category=maintenance": ok({"category": "maintenance", "total": len(m_items), "items": m_items}),
+              "category=archived": ok({"category": "archived", "total": len(a_items), "items": a_items})}}}
     f = tmp_path / ("%s.json" % name)
     f.write_text(json.dumps(sc), encoding="utf-8")
     proc = run_node(HARNESS, FRONTEND, f)
@@ -168,7 +170,8 @@ def shown(out, el):
     return not out["els"][el]["hidden"]
 
 
-ACCOUNTS = ["GET /api/bd/contacts/accounts?category=bd&limit=500&offset=0",
+ACCOUNTS = ["GET /api/bd/contacts/accounts?category=archived&sort=name&limit=500&offset=0",   # #1017
+            "GET /api/bd/contacts/accounts?category=bd&limit=500&offset=0",
             "GET /api/bd/contacts/accounts?category=maintenance&limit=500&offset=0"]
 TIDY = ["GET /api/bd/admin/imports?limit=1", "GET /api/bd/admin/unmatched-calls"]
 # No role asks GET /api/bd/contacts/accounts/duplicates: nothing on the page shows the pairs (2026-12-02).
@@ -321,6 +324,50 @@ def test_a_company_on_both_tabs_opens_on_the_tab_the_link_names(tmp_path):
     out = run(tmp_path, me("salesperson"), search="?company=16", maint=[KAW, bluestem_m], name="no-tab")
     assert out["els"]["ct-tab-bd"]["attrs"].get("aria-selected") == "true"
     assert '<div class="ct-acct is-open" data-acct="16" data-tab="bd">' in markup(out, "ct-list")
+
+
+# ── the Archived tab (#1017) ─────────────────────────────────────────────────────────────────────
+ARCHIVED_BLUESTEM = dict(BLUESTEM, category="archived", archived_at="2026-11-04T09:00:00-06:00", archived_by=AVERY,
+                         archive_reason="Moved <b>out</b> of state", tabs=["bd"], account_owner=AVERY)
+
+
+def test_the_archived_tab_draws_who_archived_it_when_why_and_where_restore_puts_it(tmp_path):
+    out = run(tmp_path, me("salesperson"), search="?company=16&tab=archived", bd=[PRAIRIE],
+              archived=[ARCHIVED_BLUESTEM])
+    assert out["els"]["ct-tab-archived"]["attrs"].get("aria-selected") == "true"
+    assert text(out, "ct-tab-archived") == "Archived 1" and text(out, "ct-tab-bd") == "BD accounts 1"
+    html = markup(out, "ct-list")
+    assert '<div class="ct-acct is-open" data-acct="16" data-tab="archived">' in html
+    assert "Archived Nov 4, 2026 by Avery Quill" in html
+    assert ("Bluestem Logistics is archived, by Avery Quill on Nov 4, 2026. Why: Moved &lt;b&gt;out&lt;/b&gt; of "
+            "state. It goes back to the BD tab when restored.") in html, "every value escaped"
+    assert 'data-act="restore"' in html, "the account's owner restores it"
+    # Asleep: nobody to call, write or star, nobody to add, no move menu.
+    for gone in ('href="tel:', "ct-p-draft", 'data-act="primary-person"', 'href="/bd/add.html?company=16"',
+                 "data-more"):
+        assert gone not in html, gone
+    assert re.findall(r'href="(/bd/contact\.html\?id=\d+)"', html) == [
+        "/bd/contact.html?id=29", "/bd/contact.html?id=27", "/bd/contact.html?id=28"], "each person still opens"
+
+
+@pytest.mark.parametrize("role, may", [("salesperson", True), ("admin", True), ("manager", False),
+                                        ("assistant", False)])
+def test_restore_on_the_archived_tab_is_for_the_owner_and_a_bd_admin(tmp_path, role, may):
+    out = run(tmp_path, me(role), search="?company=16&tab=archived", archived=[ARCHIVED_BLUESTEM], name=role)
+    assert ('data-act="restore"' in markup(out, "ct-list")) is may
+
+
+def test_another_salesperson_gets_no_restore(tmp_path):
+    blair = me("salesperson")
+    blair["body"]["user"] = dict(blair["body"]["user"], id=2, name="Blair Fenn")
+    out = run(tmp_path, blair, search="?company=16&tab=archived", archived=[ARCHIVED_BLUESTEM])
+    assert 'data-act="restore"' not in markup(out, "ct-list")
+
+
+def test_an_empty_archived_tab_says_so(tmp_path):
+    out = run(tmp_path, me("salesperson"), search="?tab=archived")
+    assert out["els"]["ct-tab-archived"]["attrs"].get("aria-selected") == "true"
+    assert "No archived accounts." in text(out, "ct-list")
 
 
 def test_a_company_link_naming_the_wrong_tab_opens_the_tab_that_holds_it(tmp_path):
@@ -512,13 +559,15 @@ def test_a_tab_is_read_page_by_page_until_the_total(tmp_path):
           "byQuery": {"GET /api/bd/contacts/accounts": {
               "offset=1": page2,
               "category=bd": page1,
-              "category=maintenance": ok({"category": "maintenance", "total": 0, "items": []})}}}
+              "category=maintenance": ok({"category": "maintenance", "total": 0, "items": []}),
+              "category=archived": ok({"category": "archived", "total": 0, "items": []})}}}
     f = tmp_path / "paging.json"
     f.write_text(json.dumps(sc), encoding="utf-8")
     proc = run_node(HARNESS, FRONTEND, f)
     out = last_json_line(proc.stdout)
     assert out["threw"] is None, out["threw"]
-    assert asked(out) == ["GET /api/bd/contacts/accounts?category=bd&limit=500&offset=0",
+    assert asked(out) == ["GET /api/bd/contacts/accounts?category=archived&sort=name&limit=500&offset=0",
+                          "GET /api/bd/contacts/accounts?category=bd&limit=500&offset=0",
                           "GET /api/bd/contacts/accounts?category=bd&limit=500&offset=1",
                           "GET /api/bd/contacts/accounts?category=maintenance&limit=500&offset=0"]
     assert rows(out)[0] == [(10, "bd"), (16, "bd")]

@@ -464,7 +464,7 @@ def state(conn, contact_id: int) -> dict:
 
 def contact_or_404(conn, contact_id: int, lock: bool = False) -> dict:
     row = conn.execute(
-        "select c.id, c.name, c.title, c.city, c.email, c.phone, c.archived_at, co.name as company_name"
+        "select c.id, c.name, c.title, c.city, c.email, c.phone, co.archived_at, co.name as company_name"
         " from contacts c left join companies co on co.id = c.company_id where c.id = %s"
         + (" for update of c" if lock else ""), (contact_id,)).fetchone()
     if row is None:

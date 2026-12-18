@@ -291,18 +291,19 @@ def test_give_me_10_more_on_the_weekend_leaves_out_companies_on_next_weeks_list(
     assert [x["company"]["id"] for x in extra] == [co]
 
 
-def test_restoring_a_person_after_the_build_puts_their_row_on_next_weeks_list(bd_seeded, bd_as_user, bd_db,
-                                                                             bd_today):
-    """Dana is archived on Thursday (her row closes) and restored on Saturday, after the build. Her row
-    does not open on last week, which nobody looks at: it goes to the top of next week's list, carried."""
+def test_restoring_a_company_after_the_build_puts_its_row_on_next_weeks_list(bd_seeded, bd_as_user, bd_db,
+                                                                            bd_today):
+    """Dana's company (Prairie Ridge Builders LLC, 10) is archived on Thursday (her row closes) and restored
+    on Saturday, after the build (#1017: the archive is the company's). Her row does not open on last week,
+    which nobody looks at: it goes to the top of next week's list, carried."""
     bd_today("2026-11-05")
-    assert bd_as_user(AVERY).post("/api/bd/contacts/21/archive", json={"archived": True}).status_code == 200
+    assert bd_as_user(AVERY).post("/api/bd/contacts/accounts/10/archive", json={"archived": True}).status_code == 200
     assert _status(bd_db, 302) == "snoozed"
     bd_today("2026-11-06")
     batch = weekly.build_batch(bd_db, AVERY, "2026-11-06")["batch"]["id"]
     assert 302 not in {t[3] for t in _next(bd_db, batch)}
     bd_today("2026-11-07")
-    assert bd_as_user(AVERY).post("/api/bd/contacts/21/archive", json={"archived": False}).status_code == 200
+    assert bd_as_user(AVERY).post("/api/bd/contacts/accounts/10/archive", json={"archived": False}).status_code == 200
     assert _status(bd_db, 302) == "carried"
     copy = [t for t in _next(bd_db, batch) if t[3] == 302]
     assert [(t[1], t[2]) for t in copy] == [(21, "open")]

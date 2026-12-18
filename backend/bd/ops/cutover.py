@@ -43,6 +43,9 @@ And users.done_before_crm (025, #1014): a rollback loses each person's "Done bef
 (0 on every person copied forward), which only means the pace counts their Done rows alone.
 And contacts.primary_at and primary_by (026, #1015): a rollback loses the Primary contacts, which only
 means those accounts' rows lead with their best person again.
+And companies.archived_at, archived_by, archive_reason and cadence_from (028, #1017): a rollback loses
+the Archived accounts (the old app archives a person, contacts.archived_at, which the copy still carries
+both ways), which only means those companies are live again.
 Generated columns (contacts.email_lower and phone_e164, interactions.counts_as_touch) are never
 written: the database fills them. The old migrations table (public.schema_migrations) is never copied,
 and bd.schema_migrations is never written.
@@ -212,7 +215,8 @@ MAP: tuple = (
         ("id", BIGINT), ("name", TEXT), ("normalized_name", TEXT), ("city", TEXT), ("industry", TEXT),
         ("created_at", TS)),
         tool_only=(("merged_into", BIGINT), ("merged_at", TS), ("merged_by", BIGINT), ("start_week", DATE),
-                   ("starred_by", BIGINT), ("starred_at", TS), ("starred_contact_id", BIGINT))),
+                   ("starred_by", BIGINT), ("starred_at", TS), ("starred_contact_id", BIGINT),
+                   ("archived_at", TS), ("archived_by", BIGINT), ("archive_reason", TEXT), ("cadence_from", DATE))),
     Table("contacts", "contacts", (
         ("id", BIGINT), ("company_id", BIGINT), ("name", TEXT), ("title", TEXT), ("email", TEXT),
         ("phone", TEXT), ("city", TEXT), ("industry", TEXT), ("lead_source", TEXT), ("stage", TEXT),

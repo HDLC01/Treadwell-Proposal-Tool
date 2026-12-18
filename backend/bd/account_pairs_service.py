@@ -26,13 +26,14 @@ from . import normalize
 
 def likely_pairs(conn) -> list:
     """Every likely pair, ordered by cleaned name, then the ids: [(key, a, b)], a["id"] < b["id"].
-    a and b carry id, name, city, people_count (not archived) and on_bd."""
+    a and b carry id, name, city, people_count and on_bd (nobody counts at an Archived account, #1017: the
+    archive is the company's)."""
     rows = conn.execute(
         "select co.id, co.name, co.city,"
-        " (select count(*) from contacts c where c.company_id = co.id and c.archived_at is null)::integer"
+        " (select count(*) from contacts c where c.company_id = co.id and co.archived_at is null)::integer"
         " as people_count,"
         " exists (select 1 from contacts c where c.company_id = co.id and c.category = 'bd'"
-        "   and c.archived_at is null) as on_bd"
+        "   and co.archived_at is null) as on_bd"
         " from companies co where co.merged_into is null order by co.id").fetchall()
     groups: dict = {}
     for r in rows:
@@ -49,11 +50,12 @@ def likely_pairs(conn) -> list:
 
 
 def hints(conn, ids: list) -> dict:
-    """{company id: (phones, email domains)} of the people who are not archived."""
+    """{company id: (phones, email domains)} of its people (none at an Archived account, #1017)."""
     out: dict = {i: (set(), set()) for i in ids}
     if ids:
-        for r in conn.execute("select company_id, phone_e164, email_lower from contacts"
-                              " where company_id = any(%s) and archived_at is null", (ids,)).fetchall():
+        for r in conn.execute("select c.company_id, c.phone_e164, c.email_lower from contacts c"
+                              " join companies co on co.id = c.company_id"
+                              " where c.company_id = any(%s) and co.archived_at is null", (ids,)).fetchall():
             phones, domains = out[r["company_id"]]
             if r["phone_e164"]:
                 phones.add(r["phone_e164"])

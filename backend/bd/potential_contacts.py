@@ -199,13 +199,14 @@ def _on_page(lines: list, page_since: _dt.date) -> bool:
 def in_bd(conn, emails: Iterable[str], phones: Iterable[str]) -> list:
     """The BD contacts any of these emails (lower-cased) or E.164 phones belong to: every category,
     archived or not, at any account (a merged-away one too). [{"id", "name", "email_lower", "phone_e164",
-    "archived_at", "company_id"}]."""
+    "archived_at" (their company's, #1017), "company_id"}]."""
     emails, phones = sorted(set(emails)), sorted(set(phones))
     if not emails and not phones:
         return []
     return conn.execute(
-        "select id, name, email_lower, phone_e164, archived_at, company_id from contacts"
-        " where email_lower = any(%s) or phone_e164 = any(%s)", (emails, phones)).fetchall()
+        "select c.id, c.name, c.email_lower, c.phone_e164, co.archived_at, c.company_id from contacts c"
+        " join companies co on co.id = c.company_id"
+        " where c.email_lower = any(%s) or c.phone_e164 = any(%s)", (emails, phones)).fetchall()
 
 
 def _in_bd_contacts(conn, people: dict) -> dict:

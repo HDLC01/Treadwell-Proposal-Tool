@@ -619,12 +619,14 @@
 
   /** Every decision left from this week's calls: a pending suggestion made this week and/or a
    *  missed call this week with no follow-up yet, one item per person whose details are in hand (see
-   *  wantedIds: open rows too, since a logged call leaves its row open, #1011), soonest step first. */
+   *  wantedIds: open rows too, since a logged call leaves its row open, #1011), soonest step first.
+   *  A row taken off by its company's archive is left out (#1017): an Archived account leaves every list. */
   function trayItems() {
     if (!S.canSend || !S.week) return [];
     var ws = S.week.week_start;
     var seen = {}, items = [];
     rowsOf(S.week).forEach(function (r) {
+      if (r.taken_off === "archived") return;
       (r.people || []).forEach(function (p) {
         var cid = p.id;
         if (seen[cid]) return;
@@ -1143,13 +1145,16 @@
       '<span class="wk-outcome">' + esc(line) + "</span>" + undo + "</li>";
   }
 
+  /** A row taken off with Not this week, or taken off because its company was archived (#1017,
+   *  WeekRow.taken_off "archived"): that one reads "Archived" and has no Undo (Restore the company). */
   function offRowHTML(r) {
-    var undo = S.canAct && S.offNow[r.id]
+    var arch = r.taken_off === "archived";
+    var undo = S.canAct && S.offNow[r.id] && !arch
       ? '<button type="button" class="btn-link wk-undo" data-act="reopen" aria-label="' + esc("Undo for " + companyName(r)) + '">Undo</button>' : "";
     return '<li class="list-row wk-row wk-done-row is-off" data-task="' + esc(r.id) + '" data-status="snoozed">' +
       BD.avatarHTML(companyName(r), "", "off") +
       coWhoHTML(r) +
-      '<span class="wk-outcome">Not this week</span>' + undo + "</li>";
+      '<span class="wk-outcome">' + (arch ? "Archived" : "Not this week") + "</span>" + undo + "</li>";
   }
 
   /** A row the Friday batch carried to next week (#1012): in the taken-off part, no Undo (the row is on
@@ -1169,9 +1174,11 @@
 
   function doneHTML(p, st) {
     var finished = st === "finished";
-    // Taken off: the rows carried to next week (#1012) first, then the ones taken off with Not this week.
-    var off = p.carried.concat(finished ? [] : p.off);
-    var notReached = finished ? p.off : [];
+    // Taken off: the rows carried to next week (#1012) first, then the ones taken off with Not this week
+    // or because their company was archived (#1017; those stay "Archived", never "not reached").
+    var isArch = function (r) { return r.taken_off === "archived"; };
+    var off = p.carried.concat(finished ? p.off.filter(isArch) : p.off);
+    var notReached = finished ? p.off.filter(function (r) { return !isArch(r); }) : [];
     if (!p.done.length && !off.length && !notReached.length) return "";
     var openNow = S.doneOpen == null ? !isPhone() : S.doneOpen;
     var cheer = p.done.length ? "Nice. " + p.done.length + " done." : "";

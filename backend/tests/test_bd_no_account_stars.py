@@ -259,7 +259,8 @@ def test_the_contacts_rows_and_the_contact_answer_carry_no_account_star(bd_seede
         assert items and all(not ({"starred", "starred_by"} & set(a)) for a in items), category
         assert all("account_owner" in a for a in items), "account delete still names the account's owner"
     body = avery.get("/api/bd/contacts/%d" % DANA).json()
-    assert "account" not in body, "the contact answer's account key only carried the star"
+    # #1017 brought the account key back for Archive company; it carries no star.
+    assert not ({"starred", "starred_by"} & set(body["account"])), body["account"]
 
 
 # ── merge and Undo ───────────────────────────────────────────────────────────────────────────────

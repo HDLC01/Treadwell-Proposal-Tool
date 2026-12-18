@@ -113,19 +113,20 @@ def test_the_survivors_own_name_is_kept_when_it_is_picked(bd_seeded, bd_as_user,
     assert company_row(bd_db, 11)["name"] == "Prairie Ridge Builders, Inc."
 
 
-def test_every_person_moves_bd_maintenance_and_archived_each_with_their_owner(bd_seeded, bd_as_user, bd_db):
+def test_every_person_moves_bd_and_maintenance_each_with_their_owner(bd_seeded, bd_as_user, bd_db):
+    """Everyone moves and counts (#1017: there is no archived person; an archive is the company's)."""
     a, b = company(bd_db, "Tallgrass Millwork"), company(bd_db, "Tallgrass Millwork LLC")
     p1 = person(bd_db, a, "Arlo Penn", AVERY)
     p2 = person(bd_db, a, "Bea Strand", BLAIR, category="maintenance")
-    p3 = person(bd_db, a, "Cole Imrie", DEVON, archived=True)
+    p3 = person(bd_db, a, "Cole Imrie", DEVON)
     q1 = person(bd_db, b, "Dell Okafor", BLAIR)
     m = merged(bd_as_user(EMERY), a, b, name_from=b)
-    assert (m["people"], m["people_count"]) == (2, 3)            # p3 moved, but is archived
+    assert (m["people"], m["people_count"]) == (3, 4)
     rows = {r["id"]: r for r in bd_db.execute(
         "select id, company_id, owner_id, category, archived_at is not null as archived from bd.contacts"
         " where id = any(%s)", ([p1, p2, p3, q1],))}
     assert {i: (r["company_id"], r["owner_id"], r["category"], r["archived"]) for i, r in rows.items()} == {
-        p1: (b, AVERY, "bd", False), p2: (b, BLAIR, "maintenance", False), p3: (b, DEVON, "bd", True),
+        p1: (b, AVERY, "bd", False), p2: (b, BLAIR, "maintenance", False), p3: (b, DEVON, "bd", False),
         q1: (b, BLAIR, "bd", False)}
 
 

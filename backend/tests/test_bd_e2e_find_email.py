@@ -116,7 +116,7 @@ def test_no_button_when_both_are_there_on_an_archived_contact_or_for_a_bd_manage
     pg = open_(MARISA, DEVON)
     expect(pg.locator("#cd-details")).to_be_visible()
     expect(pg.locator(".cd-find-btn")).to_have_count(0)
-    run_sql(url, "update contacts set archived_at = bd_now() where id = %s", (MARISA,))
+    run_sql(url, "update companies set archived_at = bd_now() where id = 12")     # Marisa's (#1017)
     pg = open_(MARISA, AVERY)
     expect(pg.locator("#cd-details")).to_be_visible()
     expect(pg.locator(".cd-find-btn")).to_have_count(0)
@@ -412,7 +412,7 @@ def test_a_failed_search_offers_search_again_only_to_whoever_has_the_button(page
     expect(pg.locator("#cd-find .cd-find-failed")).to_have_text(
         "The search didn't work. The search took too long.")
     expect(pg.locator("#cd-find button")).to_have_count(0)
-    run_sql(url, "update contacts set archived_at = bd_now() where id = %s", (WES,))
+    run_sql(url, "update companies set archived_at = bd_now() where id = 18")     # Wes's (#1017)
     pg = open_(WES, AVERY)                                  # archived: no button for anyone
     expect(pg.locator("#cd-find .cd-find-failed")).to_have_text(
         "The search didn't work. The search took too long.")

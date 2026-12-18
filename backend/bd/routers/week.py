@@ -57,6 +57,13 @@ and next week holds copies (tasks.carried_from_task_id, migration 024; Task and 
 Each of done, reopen and snooze reads the task again once the lock is held (_lock_list): a forced
 re-run may have moved a copy to its new batch meanwhile.
 
+ARCHIVED ACCOUNTS (#1017, GLOSSARY.md "Archived account"). Archiving a company takes off every open row of
+its people on this week's list and later ones (snoozed, closed_by_archive: bd/routers/account_archive.py);
+the WeekRow says `taken_off: "archived"` so the page reads "Archived", not "Not this week", and the row
+stays in the total, not done. Done, "Not this week" and Undo on a row whose company is archived answer 409
+"Restore <Company> first." and change nothing (checked once the row is locked, before its state): without
+it an archived company's row could be marked Done and counted. Restore reopens what the archive took off.
+
 THE 10 HOLDS MAINTENANCE (#859). The week's build puts up to 3 due maintenance rows inside the 10
 (bd/weekly.py pick_weekly), so a maintenance row on the live Friday batch is section "ten" like any
 row of the 10; a maintenance row on any other list is section "due", outside the 10. Since
@@ -92,7 +99,7 @@ from fastapi import Body, Depends, Path, Query
 from .. import appsettings, bizdate, company_facts, db, errors, paging, priority, serialize, web, weekly
 from .. import pace as pacemod
 from ..auth import current_user, has_role, is_admin, require_role
-from ..contacts_service import account_owner_refs
+from ..contacts_service import RESTORE_FIRST, account_owner_refs, archived_company_of
 from ..events import log_event
 
 router = web.make_router()
@@ -158,8 +165,9 @@ def _section(row, live, batch_kinds) -> str:
 
 
 def load_row_people(conn, owner_id, company_ids, contact_ids) -> list:
-    """contacts_summary rows of everyone a row may show: the owner's people at these companies who
-    are not archived, and the people the rows' tasks are for (whoever owns them now), by name."""
+    """contacts_summary rows of everyone a row may show: the owner's people at these companies (not at an
+    Archived account: the view's archived_at is the company's, #1017), and the people the rows' tasks are
+    for (whoever owns them now), by name."""
     return conn.execute(
         serialize.CONTACT_SELECT + " where (cs.company_id = any(%s) and cs.owner_id = %s and cs.archived_at is null)"
         " or cs.id = any(%s) order by lower(cs.name) collate \"C\", cs.id",
@@ -288,8 +296,8 @@ def week_view(conn, owner: dict, week_start: _dt.date) -> dict:
             "select count(*) filter (where i.counts_as_touch) as touches,"
             " count(*) filter (where i.kind in ('meeting', 'hosted')"
             "   or (i.kind = 'call' and i.outcome = 'meeting_set')) as meetings"
-            " from interactions i join contacts c on c.id = i.contact_id"
-            " where c.owner_id = %s and c.archived_at is null"
+            " from interactions i join contacts c on c.id = i.contact_id join companies co on co.id = c.company_id"
+            " where c.owner_id = %s and co.archived_at is null"
             " and i.occurred_at >= %s and i.occurred_at < %s",
             (owner["id"], start, end)).fetchone()
 
@@ -361,6 +369,13 @@ def _row_status(row) -> str:
 
 def _ids(row) -> list:
     return [t["id"] for t in row]
+
+
+def _not_archived(conn, task) -> None:
+    """409 "Restore <Company> first." when the task's company is an Archived account (#1017)."""
+    asleep = archived_company_of(conn, task["contact_id"])
+    if asleep is not None:
+        raise errors.conflict(RESTORE_FIRST % asleep[1])
 
 
 def _lock_list(conn, task):
@@ -457,6 +472,7 @@ def task_done(task_id: str = Path(alias="id"), body: Any = Body(None), me: dict 
         paging.json_object(body)
         task = _lock_list(conn, task)
         tasks = _row_tasks(conn, task)
+        _not_archived(conn, task)
         status = _row_status(tasks)
         if status == "done":
             raise errors.conflict("That task is already done.")
@@ -484,6 +500,7 @@ def task_snooze(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
         reason = _body_text(body, "reason", MAX_REASON, "reason")
         task = _lock_list(conn, task)
         tasks = _row_tasks(conn, task)
+        _not_archived(conn, task)
         status = _row_status(tasks)
         if status == "carried":
             raise errors.conflict(_moved_words(task))
@@ -509,6 +526,7 @@ def task_reopen(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
         paging.json_object(body)
         task = _lock_list(conn, task)
         tasks = _row_tasks(conn, task)
+        _not_archived(conn, task)
         status = _row_status(tasks)
         if status == "open":
             raise errors.conflict("That task is already open.")

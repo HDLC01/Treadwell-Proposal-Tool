@@ -152,7 +152,8 @@ score and reasons (it is not scored again). The copies are the batch's first tas
 already holding a copy is only marked. pick_weekly then fills max(0, 10 - carried rows), carried
 maintenance rows using up the MAX_MAINTENANCE places first, and never picks a carried company again.
 A carried row comes back whatever the 3-day rest or the due date say. Done and snoozed tasks never carry.
-A task carries only while its person is the owner's, not archived and not moved away by a standing merge
+A task carries only while its person is the owner's, their company is not archived (#1017: the company's
+archive, companies.archived_at) and they were not moved away by a standing merge
 (MERGED_AWAY_SQL: a company_merged event that moved them at or after the task was made, its loser still
 marked merged_into); otherwise it is snoozed with snoozed_until = the target week's Monday, as before.
 With force, the open copies already in the target week's Friday batches move to the new batch (same
@@ -561,7 +562,8 @@ def lock_lists(conn: Any, contact_ids: Any, today: Any, task_ids: Any = ()) -> l
 
 
 def load_owned(conn: Any, owner: Any, today: Any) -> list:
-    """Every contact the owner owns and has not archived, as contacts_summary rows as of `today`
+    """Every contact the owner owns, at an account not archived (the view's archived_at is the company's,
+    #1017), as contacts_summary rows as of `today`
     (api.js ownedBy). Call inside _transaction, or through rank()."""
     return conn.execute(
         "select * from contacts_summary where owner_id = %s and archived_at is null order by id",
@@ -664,10 +666,10 @@ MERGED_AWAY_SQL = (
 
 # Every task that may carry, with what decides whether it does: its week, its person's company now (every
 # person has one: contacts.company_id is not null), and whether the row's owner still owns that person
-# (not archived, not merged away, at a live account).
+# (not merged away, at a live account that is not archived: an archive is the company's, #1017).
 _CARRY_SELECT = (
     "select t.*, b.week_start, c.company_id,"
-    " (c.owner_id = b.owner_id and c.archived_at is null and co.merged_into is null"
+    " (c.owner_id = b.owner_id and co.archived_at is null and co.merged_into is null"
     "  and not " + MERGED_AWAY_SQL + ") as qualifies"
     " from tasks t join task_batches b on b.id = t.batch_id join contacts c on c.id = t.contact_id"
     " join companies co on co.id = c.company_id")
@@ -759,8 +761,8 @@ def carry_forward(conn: Any, owner: Any, week_start: Any, task_ids: Any) -> list
 
 
 def carry_reopened(conn: Any, task_ids: Any, today: Any) -> list:
-    """Tasks a writer outside This Week's buttons has just reopened (a person restored,
-    bd/routers/contacts.py): those on `today`'s week go to next week's list as carry_forward puts them,
+    """Tasks a writer outside This Week's buttons has just reopened (a company restored,
+    bd/routers/account_archive.py): those on `today`'s week go to next week's list as carry_forward puts them,
     once its Friday batch is built, so none stays open on a week nobody looks at (#1012, decided 9).
     Call after taking the owners' list locks (lock_lists). Returns the ids marked carried. (A company
     move's Undo does not use it: its two minutes leave next week's list as built.)"""

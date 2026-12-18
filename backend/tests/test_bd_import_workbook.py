@@ -598,12 +598,24 @@ def test_people_without_email_match_on_name_within_the_company(casey, bd_db):
     assert (again["created"], again["skipped"]) == (0, 2)
 
 
-def test_an_archived_contact_is_not_brought_back(casey, bd_db):
-    ok_import(upload(casey, workbook_bytes(maint=None), dry_run="false"))
-    bd_db.execute("update bd.contacts set archived_at = bd_now() where name = 'Rita Okafor'")
-    rec = ok_import(upload(casey, workbook_bytes(maint=None), dry_run="false"))
-    assert rec["created"] == 0
+def test_a_person_at_an_archived_company_is_neither_brought_back_nor_changed(casey, bd_db):
+    """#1017: an archive is the company's. A row for someone at an Archived account is skipped: no second
+    copy, and the file's newer Title is not written onto the sleeping person. Restored, the same row
+    updates them, so the skip is the archive's doing."""
+    rita = BD_ROWS[2]
+    ok_import(upload(casey, workbook_bytes(bd=[rita], maint=None), dry_run="false"))
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id ="
+                  " (select company_id from bd.contacts where name = 'Rita Okafor')")
+    newer = workbook_bytes(bd=[dict(rita, Title="Plant Director")], maint=None)
+    rec = ok_import(upload(casey, newer, dry_run="false"))
+    assert (rec["created"], rec["updated"], rec["skipped"]) == (0, 0, 1)
     assert bd_db.execute("select count(*) as n from bd.contacts where name = 'Rita Okafor'").fetchone()["n"] == 1
+    assert contact_by_name(bd_db, "Rita Okafor")["title"] != "Plant Director"
+    bd_db.execute("update bd.companies set archived_at = null where id ="
+                  " (select company_id from bd.contacts where name = 'Rita Okafor')")
+    rec = ok_import(upload(casey, newer, dry_run="false"))
+    assert (rec["created"], rec["updated"]) == (0, 1)
+    assert contact_by_name(bd_db, "Rita Okafor")["title"] == "Plant Director"
 
 
 def test_the_same_email_or_phone_elsewhere_is_flagged(casey, bd_db):

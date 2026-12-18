@@ -79,18 +79,20 @@ MISS_SQL = "(" + " or ".join(
 # A try, for the 3-day rest: a call (any outcome) or a voicemail (contacts_summary.last_attempt_at's rule).
 TRY_SQL = "i.kind in ('call', 'voicemail')"
 
-# A live talk BD counts (interactions.counts_as_touch), dated on or before today, with someone at
-# company `co` who is not archived (#810's account last_live_at).
+# A live talk BD counts (interactions.counts_as_touch), dated on or before today, with anyone at company
+# `co` (#810's account last_live_at). An archive is the company's since #1017, never one person's, so nobody
+# at a company is left out of its own facts: an Archived account keeps them (its Archived tab row shows
+# them), and it is on no list to be scored.
 LIVE_AT_COMPANY = (
     "select max(i.occurred_at) as last_live_at from contacts c2 join interactions i on i.contact_id = c2.id"
-    " where c2.company_id = co.id and c2.archived_at is null and i.counts_as_touch"
+    " where c2.company_id = co.id and i.counts_as_touch"
     " and bd_date(i.occurred_at) <= bd_today()")
 
-# The Last connection (#858, GLOSSARY.md) with someone at company `co` who is not archived: the latest
-# of their own contacts_summary.last_connection_at (migration 010 holds the one counting rule).
+# The Last connection (#858, GLOSSARY.md) with anyone at company `co`: the latest of their own
+# contacts_summary.last_connection_at (migration 010 holds the one counting rule).
 CONNECTION_AT_COMPANY = (
     "select max(cs.last_connection_at) as last_connection_at from contacts_summary cs"
-    " where cs.company_id = co.id and cs.archived_at is null")
+    " where cs.company_id = co.id")
 
 _FACTS_SELECT = "select co.id as company_id, live.last_live_at, tries.last_attempt_at, coalesce(tries.misses, 0)::integer as misses"
 _FACTS_LIVE = " from companies co left join lateral (" + LIVE_AT_COMPANY + ") live on true"
@@ -100,7 +102,7 @@ _FACTS_TRIES = (
     "   count(*) filter (where " + MISS_SQL + " and (live.last_live_at is null or i.occurred_at > live.last_live_at))"
     "     as misses"
     "   from contacts c2 join interactions i on i.contact_id = c2.id"
-    "   where c2.company_id = co.id and c2.archived_at is null and bd_date(i.occurred_at) <= bd_today()"
+    "   where c2.company_id = co.id and bd_date(i.occurred_at) <= bd_today()"
     " ) tries on true"
     " where co.id = any(%s)")
 _FACTS_SQL = _FACTS_SELECT + _FACTS_LIVE + _FACTS_TRIES
