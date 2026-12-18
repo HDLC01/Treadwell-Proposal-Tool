@@ -43,6 +43,14 @@ their Primary contact flag as it is now (#1015). The "lead" key (the Starred con
 carried, before #1015) and the "star" key (the company's own star, before #1010) an older merge event
 holds are ignored: Undo changes nothing about primaries. One event, `company_merge_undone`.
 
+ARCHIVED ACCOUNTS (#1019, spec #1009 decided 16; GLOSSARY.md "Archived account"). A merge with an Archived
+account on either side is 409 "Restore <Company> first." (the archived side's name; the merged-away one's
+when both are), checked with both companies locked, after the merged-away checks: a merge would wake the
+sleeping company's people or hide a live one inside it. Undo of a merge whose survivor was archived since is
+409 the same way: it would put people back on a live account straight out of a sleeping one. "Same
+company?" leaves Archived accounts out (bd/account_pairs_service.py). Keep separate changes no account and
+stays allowed.
+
 The words differ on purpose, as in #810: the page and GLOSSARY.md say "BD account"; the table, the
 event kinds and the can key say "company", the name the table keeps.
 """
@@ -144,6 +152,9 @@ def merge_account(company_id: str = Path(alias="id"), body: Any = Body(None),
             raise errors.conflict(ALREADY_MERGED)
         if into["merged_into"] is not None:
             raise errors.conflict(INTO_MERGED)
+        for side in (loser, into):
+            if side["archived_at"] is not None:
+                raise cs.restore_first(side["name"])
         moved = conn.execute("update contacts set company_id = %s where company_id = %s returning id",
                              (into_id, loser_id)).fetchall()
         name_after = rows[name_from]["name"]
@@ -180,6 +191,8 @@ def undo_merge(merge_id: str = Path(alias="id"), body: Any = Body(None),
         if conn.execute("select 1 from events where kind = %s and (data->>'merge_id')::bigint = %s",
                         (UNDONE, mid)).fetchone():
             raise errors.conflict(ALREADY_UNDONE)
+        if into["archived_at"] is not None:
+            raise cs.restore_first(into["name"])
         ids = [int(i) for i in data.get("contacts") or [] if _body_id(i) is not None]
         # Lock the people it moved before looking at them, so a company change at the same moment is
         # either seen here or waits until Undo is done. Someone deleted for good since (#853) is not

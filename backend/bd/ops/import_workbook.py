@@ -59,7 +59,10 @@ and an edit made in the app wins until the file itself changes that field. A nex
 step date is never brought back when a touch on or after that date has met it (as logging the
 touch cleared it). App-side notes, owner and co-owner are filled only when empty. A row without an email matches a contact at the same
 company with no email and the same name. A match at an Archived account is skipped (#1017: re-importing
-must not wake a company someone archived; the archive is the company's, companies.archived_at). A NEW person at a company that already has someone
+must not wake a company someone archived; the archive is the company's, companies.archived_at), and so is a
+NEW person whose company (found by its name, as Add contact finds it) is an Archived account (#1019: an
+import never grows a sleeping company). Both count as skipped, in the test run and Import now alike, and
+nothing is written for them. A NEW person at a company that already has someone
 is created with a duplicate FLAG (duplicate_of, "Same company name"), never blocked; the same
 email or phone elsewhere flags too, as POST /api/bd/contacts does.
 
@@ -733,6 +736,11 @@ class _Importer:
     def create(self, r: Row, norm: str):
         s = self.settings
         co = self.company_for(r, norm)
+        if cs.archived_name(self.conn, co["id"]) is not None:
+            # An Archived account (#1019): skipped and counted, nothing written. company_for holds it FOR
+            # SHARE, so an archive or a restore cannot commit until this run does.
+            self.counts["skipped"] += 1
+            return
         owner_id, co_id, co_name = self.owner_of(r.owner)
         lead_source, _ = self.lead_source_of(r)
         if r.category == "maintenance":

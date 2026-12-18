@@ -10,11 +10,12 @@ Its readers: GET /api/bd/contacts/accounts/duplicates (bd/routers/account_merge.
 copy's one-time list for Hanz (bd/ops/cutover.py). It lives here, not in the router, so the command
 uses the very same rule without importing a router (an ops module never does).
 
-THE RULE (bd/normalize.py account_key). Two accounts that are not merged away are a likely pair when
-their cleaned names are equal, at least one of them has a BD person who is not archived (they are
-likely duplicate BD accounts: the BD tab shows that one), and the pair was not kept separate. A shared
-phone, or a shared email domain that is not a free mail one, among their people who are not archived
-is a HINT; a hint alone never makes a pair.
+THE RULE (bd/normalize.py account_key). Two accounts that are neither merged away nor Archived accounts
+(#1019, spec #1009 decided 16: a sleeping company is in no pair, and cannot be merged until it is restored)
+are a likely pair when their cleaned names are equal, at least one of them has a BD person (they are likely
+duplicate BD accounts: the BD tab shows that one), and the pair was not kept separate. A shared phone, or a
+shared email domain that is not a free mail one, among their people is a HINT; a hint alone never makes a
+pair.
 
 Reads only, with the connection's search_path (bd, pg_catalog), so it runs as bd_app. Rows are dict
 rows (the pool's, and the cut-over command's).
@@ -26,15 +27,12 @@ from . import normalize
 
 def likely_pairs(conn) -> list:
     """Every likely pair, ordered by cleaned name, then the ids: [(key, a, b)], a["id"] < b["id"].
-    a and b carry id, name, city, people_count and on_bd (nobody counts at an Archived account, #1017: the
-    archive is the company's)."""
+    a and b carry id, name, city, people_count and on_bd. An Archived account is in no pair (#1019)."""
     rows = conn.execute(
         "select co.id, co.name, co.city,"
-        " (select count(*) from contacts c where c.company_id = co.id and co.archived_at is null)::integer"
-        " as people_count,"
-        " exists (select 1 from contacts c where c.company_id = co.id and c.category = 'bd'"
-        "   and co.archived_at is null) as on_bd"
-        " from companies co where co.merged_into is null order by co.id").fetchall()
+        " (select count(*) from contacts c where c.company_id = co.id)::integer as people_count,"
+        " exists (select 1 from contacts c where c.company_id = co.id and c.category = 'bd') as on_bd"
+        " from companies co where co.merged_into is null and co.archived_at is null order by co.id").fetchall()
     groups: dict = {}
     for r in rows:
         key = normalize.account_key(r["name"])

@@ -1647,8 +1647,9 @@
    *  once the server answers; on any failure it goes to the link's own window, so the person always gets
    *  one, and a 409 (not connected, the connection ended) reads the status again for the page. The one
    *  exception is the server refusing the ADDRESS (fields.to: none, not a plain address, or "Confirm the
-   *  email first" for an Unconfirmed email, settled question 8 on #1064): the page was drawn before the
-   *  address changed, so going to the link's window would write To the very address the server refused.
+   *  email first" for an Unconfirmed email, settled question 8 on #1064), or the COMPANY (fields.company,
+   *  "Restore <Company> first.", #1019: it was archived since): the page was drawn before that changed, so
+   *  going to the link's window would write To the very person the server refused.
    *  Then the tab is closed, the refusal is a toast, and `onRefused` (the page's, optional) reads the
    *  contact again. Not connected (or not known yet), a middle or modified click, or a blocked pop-up:
    *  false, and the link opens as it always has. True when it took the click. */
@@ -1665,7 +1666,7 @@
     window.BDApi.post(window.BDApi.path("contacts", contactId, "gmail-compose"), {}).then(function (r) {
       w.location.replace(gmailDraftUrl(r && r.draft && r.draft.gmail_url) || fallback);
     }, function (err) {
-      if (err && err.fields && err.fields.to) {
+      if (err && err.fields && (err.fields.to || err.fields.company)) {
         try { w.close(); } catch (x) { /* a blank tab is left; it never goes To the address */ }
         toast(errText(err), { kind: "error" });
         if (typeof onRefused === "function") onRefused(err);

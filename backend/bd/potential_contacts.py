@@ -624,8 +624,9 @@ def add(key: str, actor: dict, owner_id: Any = None, project_id: Optional[str] =
         the provider down nobody is on it); a decided person 409 with the page's words (an added person
         whose BD contact is gone reads as never decided, and may be added again); a blank name or company
         400 with Add contact's field words; an owner owner_for refuses 400.
-      * (#1029: an Archived account refuses here with "Restore <Company> first."; until then every
-        BD match counts as In BD, spec decision 2.)
+      * a person whose company is an Archived account is refused by create_contact itself (#1019): 409
+        "Restore <Company> first." with fields.company, writing nothing. (#1029 brings the card's note;
+        until then every BD match counts as In BD, spec decision 2.)
 
     Existing BD contacts are never changed (decided 11). The provider is asked first, with no BD
     connection held; one advisory lock per person makes a double press one contact and one 409. A

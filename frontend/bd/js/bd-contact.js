@@ -95,6 +95,11 @@
  * email works as before. The envelope is hidden and Details' email is text until then (settled question
  * 8); the server refuses a stale page's preview or save the same way, and the page then reads the
  * contact again.
+ * AN ARCHIVED ACCOUNT (#1019). No email is written To anyone at a sleeping company: Draft email and Draft
+ * follow-up email are gone, and so is the envelope, and Details' email is text. A page drawn before the
+ * archive meets the server's 409 "Restore <Company> first." (fields.company): the sheet closes (any words
+ * typed are kept for after the restore) and the envelope opens no Gmail window; either way the refusal is a
+ * toast and the page reads the contact again, so the archived notice shows with focus on it.
  *
  * FIND EMAIL (#998, spec #947). In the header's action row, straight after Draft email (Hanz,
  * 2026-12-15), for a person with can.edit_contact on a contact that is not archived and is missing an
@@ -445,8 +450,9 @@
     if (mayRecord()) actions += recordButton();
     if (headDraftShown()) actions += headDraftHtml();
     actions += findButtonHtml();
-    // An Unconfirmed email has no envelope until somebody confirms it (#1064 settled question 8).
-    if (c.email && !c.unconfirmed_email && mailHref(c.email)) {
+    // An Unconfirmed email has no envelope until somebody confirms it (#1064 settled question 8), and an
+    // Archived account none until it is restored (#1019).
+    if (c.email && !c.unconfirmed_email && !c.archived_at && mailHref(c.email)) {
       actions += '<a class="btn btn-icon cd-iconbtn" data-act="mail-out" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + ' aria-label="Email ' + esc(c.name) + ' in Gmail">' + ico("mail", 20) + "</a>";
     }
     var sms = BD.telHref(c).replace(/^tel:/, "");
@@ -1444,6 +1450,7 @@
       showWords(sheet, { subject: e.subject || "", body: e.body || "" }, "");
     }, function (e) {
       if (!st.open) return;
+      if (e && e.fields && e.fields.company) { companyRefused(sheet, e); return; }
       var subj = sheet.querySelector("#cd-gd-subject"), text = sheet.querySelector("#cd-gd-text");
       // The address is the problem (none, wrong, or "Confirm the email first", #1068): the page was out of
       // date, so it reads the contact again, and asking Claude again would not help.
@@ -1481,6 +1488,16 @@
       if (tries++ < 30) requestAnimationFrame(go);
     };
     go();
+  }
+
+  /** The company was archived since the page was drawn (#1019: the server's 409 "Restore <Company> first.",
+   *  fields.company). Nothing can be written To anyone there, so the sheet closes (onClose keeps any words
+   *  typed for after a restore), the refusal is a toast, and the page reads the contact again: the archived
+   *  notice shows, with focus on it. */
+  function companyRefused(sheet, e) {
+    BD.sheet.close(sheet, "close");
+    BD.toast(errText(e), { kind: "error" });
+    addressChanged().then(function () { focusOn("#cd-archived", "#cd-title"); }, fail);
   }
 
   /** The sheet's one problem line (with an optional button after it), or none. */
@@ -1540,6 +1557,7 @@
         // Closed while saving: the save failed with nobody watching, so say so and keep the words.
         stash(st, subject, body);
         if (f.gmail) recheck();
+        if (f.company) addressChanged().then(null, fail);    // archived since (#1019)
         BD.toast(errText(e) + " Your email is kept: press " + (isHead(st.id) ? "Draft email" : "Draft follow-up email") + " again.", { kind: "error" });
         return;
       }
@@ -1550,6 +1568,7 @@
         focusOn(sheet.querySelector('[data-act="gd-connect"]'));
         return;
       }
+      if (f.company) { companyRefused(sheet, e); return; }   // archived since (#1019); onClose keeps the words
       if (f.to) addressChanged().then(null, fail);   // the address changed under the page (#1068)
       if (f.subject || f.body) {
         fieldProblem(sheet, "subject", f.subject);
@@ -1727,9 +1746,10 @@
       ? '<a class="cd-tel" href="' + esc(href) + '" aria-label="Call ' + esc(c.name) + ", " + esc(num) + '">' + esc(num) + "</a>" : plain(phone);
     // An Unconfirmed phone (#1066) still calls: its link sits in the caution style, the warning sign in front.
     if (phone && c.unconfirmed_phone) phoneVal = BD.unconfirmed.valueHTML(uncOpts("phone"), phone && href ? phoneVal : esc(num || phone));
-    // An Unconfirmed email is text, never a Gmail link, until somebody confirms it (#1064 settled question 8).
+    // An Unconfirmed email is text, never a Gmail link, until somebody confirms it (#1064 settled question 8);
+    // so is anyone's at an Archived account, until it is restored (#1019).
     var emailVal = c.email && c.unconfirmed_email ? BD.unconfirmed.valueHTML(uncOpts("email"), BD.unconfirmed.emailHTML(c.email))
-      : c.email && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || "");
+      : c.email && !c.archived_at && mailHref(c.email) ? '<a data-act="mail-detail" href="' + esc(mailHref(c.email)) + '"' + NEW_TAB + '>' + esc(c.email) + "</a>" : plain(c.email || "");
     var imp = IMPORTANCE.filter(function (x) { return x[0] === Number(c.importance); })[0];
     var sw = S.canEdit
       ? '<span class="cd-switch"><button type="button" class="switch" role="switch" id="cd-confirm" data-act="confirm-toggle" aria-checked="' + (c.confirmed ? "true" : "false") +

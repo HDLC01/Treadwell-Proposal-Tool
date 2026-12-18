@@ -383,6 +383,16 @@ def test_an_archived_account_shows_its_notice_with_restore_for_the_owner_and_an_
         assert gone not in html, gone
 
 
+def test_an_archived_account_offers_no_way_to_email_its_people(tmp_path):
+    """#1019: no email is written To anyone at a sleeping company, so the page offers none. The header's
+    envelope is gone and Details' email is text, as for an Unconfirmed email; with Gmail connected both
+    would only meet "Restore <Company> first." (the server refuses the blank draft)."""
+    out, html = contact_page(tmp_path, "salesperson", responses=archived_responses(), name="arch-mail")
+    assert "mail.google.com" not in html
+    assert 'data-act="mail-out"' not in html and 'data-act="mail-detail"' not in html
+    assert "dana.whitlow@prairieridge.example.com" in html, "the address is still shown, as text"
+
+
 def test_a_voicemail_has_no_draft_follow_up_email_and_a_recorded_call_waiting_on_its_summary_says_why(tmp_path):
     """A recorded call whose call summary (#848) has not come yet shows the button off, with the reason,
     so nobody hunts for it; a voicemail and a plain call with no words show nothing."""

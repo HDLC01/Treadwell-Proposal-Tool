@@ -179,7 +179,8 @@
     "col-rows": "How many rows were in the file.",
     "col-created": "New contacts added.",
     "col-updated": "Contacts already here that got new details.",
-    "col-skipped": "Rows that match a contact already here and had nothing new to add. Nothing changed for them.",
+    "col-skipped": "Rows that match a contact already here and had nothing new to add, and rows for people at an " +
+      "archived company. Nothing changed for them.",
     "col-dupes": "Rows that may be the same person as a contact already here. They were added anyway, and a note " +
       "on the new contact's page names the match.",
     "col-problems": "Click to see which rows had a problem and why.",
