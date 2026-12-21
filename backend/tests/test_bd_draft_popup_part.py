@@ -9,7 +9,7 @@
     as before is the BD browser Gmail tests (test_bd_e2e_gmail.py, unchanged); that This Week loads it
     with no console errors, and that it opens there on its own, is test_bd_e2e_draft_popup.py.
   * THE REST QUERY. In the company facts the "try" query for the 3-day rest is now the rest query
-    (REST_SQL), so "try" is never mixed up with an Unanswered try (#990). The view column that records
+    (REST_SQL), so "try" is never mixed up with an Unanswered try (spec #988). The view column that records
     the last attempt, last_attempt_at, keeps its name. That the 3-day rest, Misses, the score and the
     Miss chips read as before is the week, priority and BD core rules tests, unchanged.
 """

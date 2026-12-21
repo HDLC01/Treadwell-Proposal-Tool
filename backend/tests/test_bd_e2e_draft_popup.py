@@ -18,7 +18,7 @@ test_bd_e2e_gmail.py, unchanged.
 """
 import pytest
 
-from _bd_browser import DESKTOP, PHONE, Page, browser, live_app_db, reseed
+from _bd_browser import DESKTOP, PHONE, Page, browser, live_app_db, reseed, toasts
 
 AVERY = "avery.quill@example.com"
 GMAIL_URL = "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=made-up"
@@ -168,3 +168,33 @@ def test_on_a_phone_the_shared_pop_up_is_a_bottom_sheet_on_this_week(week_as, ex
     for name in ("Cancel", "Save to Gmail drafts"):
         h = s.get_by_role("button", name=name).bounding_box()["height"]
         assert h >= 44, "%s is %spx tall on a phone" % (name, h)
+
+
+# A caller that leaves out `again`: the save is held, the pop-up closed, then the save is refused.
+OPEN_NO_AGAIN = """() => {
+  const back = document.querySelector('#wk-greeting');
+  back.setAttribute('tabindex', '-1');
+  back.focus();
+  window.BDDraft.open({
+    key: 'week-no-again', contact: 21, title: 'Email to Dana', from: 'avery.quill@example.com',
+    to: {name: 'Dana Whitlow', email: 'dana.whitlow@prairieridge.example.com'}, source: null,
+    waitText: 'Claude is writing the email...',
+    preview: () => Promise.resolve({ok: true, email: {subject: 'Spring floor schedule', body: 'Hi Dana,'}}),
+    save: () => new Promise((res, rej) => { window.__refuse = rej; }),
+    connectTo: '/bd/', returnFocus: () => back, refocus: () => back.focus(),
+  });
+}"""
+
+
+def test_a_caller_that_names_no_button_still_gets_a_plain_kept_words_toast(week_as, expect):
+    p, pg = week_as(AVERY)
+    pg.evaluate(OPEN_NO_AGAIN)
+    s = sheet(pg)
+    expect(s.get_by_label("Email", exact=True)).to_have_value("Hi Dana,")
+    s.get_by_role("button", name="Save to Gmail drafts").click()
+    pg.wait_for_function("() => typeof window.__refuse === 'function'", timeout=5000)
+    pg.keyboard.press("Escape")
+    expect(s).to_have_count(0)
+    pg.evaluate("() => window.__refuse({message: \"Gmail isn't answering.\"})")
+    expect(toasts(pg)).to_contain_text("Gmail isn't answering. Your email is kept: press Save to Gmail drafts again.")
+    expect(toasts(pg)).not_to_contain_text("undefined")

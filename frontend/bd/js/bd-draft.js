@@ -1,9 +1,9 @@
 /* The BD CRM's draft pop-up, as window.BDDraft (#989, spec #988: BD auto email 1/7). The pop-up the
  * contact header's Draft email and a call's Draft follow-up email open (Gmail follow-up drafts,
  * api-contract.md) moved here out of the contact page's own code, so This Week can open the same one
- * for the No-answer email (#991). /bd/ and the contact page load it after the BD shell (bd-api.js,
- * bd-shared.js, bd-core.js) and bd-call.js, before their own page script. Nothing changed for the
- * person using it: the same look, words, focus and kept words as before the move.
+ * for the No-answer email (#991). It needs only the BD shell (BD.* from bd-shared.js); /bd/ and the
+ * contact page load it after the shell and bd-call.js, before their own page script. Nothing changed for
+ * the person using it: the same look, words, focus and kept words as before the move.
  *
  * ONE pop-up (div.sheet.sheet-pop#cd-gd-sheet on <body>, opened with BD.sheet): a centred pop-up on a
  * computer or tablet, a bottom sheet on a phone (Hanz, 2026-12-09). From and To, the line it was written
@@ -19,7 +19,10 @@
  *   BDDraft.open({key, contact, fromCall, title, from, to, source, sourceFor, waitText, again, preview,
  *                 save, connectTo, auto, returnFocus, refocus, saved, gmailRefused, addressChanged,
  *                 companyRefused})
- *       key           what the kept words belong to: a call's id, or "contact" for the header's.
+ *       key           what the kept words belong to: a call's id, or "contact" for the header's. Every
+ *                     caller shares ONE kept-words slot, matched on key alone (with `contact`, also on
+ *                     the contact), so a new caller's keys must never equal another's: a plain number is
+ *                     a call's id, so This Week's No-answer email uses a prefixed key ("noanswer:" + id).
  *       contact       set when `key` is the same on every contact (the header's): the contact's id, so
  *                     words kept on one contact are never opened on another's.
  *       fromCall      Claude picks the call it writes from (the header's): the preview's
@@ -28,7 +31,8 @@
  *       title         "Follow-up email to Dana"; from: the connected Gmail address, or "";
  *       to            {name, email}; source: {k, text}, the fixed "written from" line, or null;
  *       sourceFor     (call) -> {k, text} or null, with fromCall; waitText: the words while Claude writes;
- *       again         the button's name, for "Your email is kept: press <again> again.";
+ *       again         the button's name, for "Your email is kept: press <again> again." (left out: "Save
+ *                     to Gmail drafts");
  *       preview()     -> a promise of {email: {subject, body, interaction_id}}; nothing is saved.
  *       save(words)   words {subject, body} (and call, with fromCall) -> a promise of {draft: {from, gmail_url}}.
  *       connectTo     the page Google sends the person back to, for Connect Gmail after a refused save.
@@ -300,7 +304,7 @@
         stash(o, st, subject, body);
         if (f.gmail) recheck();
         if (f.company && o.addressChanged) o.addressChanged();    // archived since (#1019)
-        BD.toast(errText(e) + " Your email is kept: press " + o.again + " again.", { kind: "error" });
+        BD.toast(errText(e) + " Your email is kept: press " + (o.again || "Save to Gmail drafts") + " again.", { kind: "error" });
         return;
       }
       if (f.gmail) {
