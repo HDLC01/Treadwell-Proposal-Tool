@@ -213,7 +213,8 @@
           contactLink(p, "Open in BD") + "</p>";
       } else if (p.state === "added") {
         const by = p.added_by && p.added_by.name;
-        html += '<p class="note bda-line">Added by ' + esc(by || "someone") + (day(p.decided_at) ? " · " +
+        html += '<p class="note bda-line">' + (p.added_as === "maintenance" ? "Added as maintenance by " : "Added by ") +
+          esc(by || "someone") + (day(p.decided_at) ? " · " +
           esc(day(p.decided_at)) : "") + ". " + contactLink(p, "Open in BD") + "</p>";
       } else if (p.state === "not_a_bd_contact") {
         const by = p.set_aside_by && p.set_aside_by.name;
@@ -376,7 +377,9 @@
     /** What a press came to, in the page's words (frontend/bd/js/bd-review.js): a possible duplicate, and
      *  where Move back took the person (the page's To review, BD, or nowhere until a new proposal). */
     const DONE = {
-      add: (who, res) => "Added " + who + " to BD." + ((res && res.possible_duplicates || []).length
+      // The route follows the account's kind (#1091): at a Maintenance account the person is added as one.
+      add: (who, res) => "Added " + who + (res && res.item && res.item.added_as === "maintenance"
+        ? " as maintenance." : " to BD.") + ((res && res.possible_duplicates || []).length
         ? " They may be a duplicate: check their contact page." : ""),
       "set-aside": (who) => who + " is set aside: not a BD contact.",
       "move-back": (who, res) => {

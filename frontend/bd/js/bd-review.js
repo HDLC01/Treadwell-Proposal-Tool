@@ -35,6 +35,17 @@
  * fill; "Already added to BD." and "not on the review list" reload the list, so the page shows what is
  * true now.
  *
+ * ADD AS MAINTENANCE (#1091, spec #1089): beside Add to BD, a To review card whose company is not in BD yet
+ * has Add as maintenance: the same POST with `as_maintenance: true`, which makes the new company a
+ * Maintenance account with the person under it. A card whose company is already in BD (`account_kind`, the
+ * kind of the account its "<Company> is already in BD" note names) has ONE button instead, "Add to
+ * <Account>" (`account_name`, the account the person joins, however the card's company is spelled), with a
+ * note naming the kind ("BD account" or "Maintenance account"): the person joins the
+ * account as it is, so the page never offers a choice that changes nothing. The owner picker, the refusals
+ * and the move to Added are Add to BD's. The Added card says which kind they were added as ("Added to BD
+ * by <name>" or "Added as maintenance by <name>", from the answer's `added_as`, which the server keeps in
+ * the decision's snapshot, so it reads the same with the proposal list down).
+ *
  * NOT A BD CONTACT and MOVE BACK (#1028): a To review card's Not a BD contact sends
  * POST /api/bd/review/candidates/set-aside, the email in the body; the card moves to Not added at once
  * and says who set them aside and when ("Set aside by <name> · <date>"). A Not added card's Move back sends
@@ -82,6 +93,8 @@
     { key: "company", label: "Company", max: 200, type: "text", auto: "off" },
     { key: "phone", label: "Phone", max: 40, type: "tel", auto: "off" },
   ];
+  // An account's kind (#1091, the answer's `account_kind` and `added_as`), in the page's words.
+  var KIND_WORDS = { bd: "BD account", maintenance: "Maintenance account" };
   var COMPANY_HINTS = {
     email: "A guess from the email address.",
     bd: "Their email matches this BD account.",
@@ -103,7 +116,9 @@
   // The card whose Save is out (its email), or null: one save at a time.
   var saving = null;
   // The card whose Add to BD is out (its email), or null: one add at a time, and none while a save is out.
+  // `addingAs` is the button pressed ("add" or "add-maintenance"), which a redraw keeps busy.
   var adding = null;
+  var addingAs = null;
   // The card whose Not a BD contact or Move back is out (its email), or null: one decision at a time.
   var deciding = null;
   // Who is signed in (/api/bd/me's user), the active BD logins (GET /api/bd/users, for the owner picker)
@@ -128,6 +143,8 @@
   function mayEdit(p) { return can.review_potential === true && p.state === "to_review"; }
   /** Add to BD: never for a person at an Archived account (#1029). */
   function mayAdd(p) { return mayEdit(p) && !asleepOf(p); }
+  /** The kind of the account a card's company already is in BD (#1091), or null for a company not in BD. */
+  function kindOf(p) { return p && KIND_WORDS[p.account_kind] ? p.account_kind : null; }
   function busy() { return !!(saving || adding || deciding); }
   /** Move back is for a Not added card, for a person with review_potential. */
   function mayMoveBack(p) { return can.review_potential === true && p.state === "not_a_bd_contact"; }
@@ -233,14 +250,37 @@
     return link ? '<div class="rv-card-foot rv-asleep-foot"><div class="rv-actions">' + link + "</div></div>" : "";
   }
 
+  /** One Add button (#1027, #1091): `act` is "add" or "add-maintenance"; busy while its own answer is out. */
+  function addBtnHtml(p, act, cls, icon, words, label, off, describedBy) {
+    var mine = adding === p.email && addingAs === act;
+    return '<button type="button" class="btn ' + cls + ' btn-sm rv-add-btn' + (mine ? " is-busy" : "") + '" data-act="' + act + '"' +
+      off + (mine ? ' aria-busy="true"' : "") + ' aria-label="' + esc(label) + '"' +
+      (describedBy ? ' aria-describedby="' + describedBy + '"' : "") + ">" + BD.icon(icon, 16) +
+      "<span>" + esc(words) + "</span></button>";
+  }
+
+  /** The Add buttons of a To review card that may be added (#1091): Add as maintenance and Add to BD for a
+   *  company not in BD; one "Add to <Company>" with its kind's note for a company already in BD. */
+  function addBtnsHtml(p, i, who, off) {
+    var kind = kindOf(p);
+    if (kind) {
+      var co = trim(p.account_name) || trim(p.company) || "their company";
+      var note = "rv-k-" + i;
+      return '<span class="rv-kind" id="' + note + '">' + esc(KIND_WORDS[kind]) + "</span>" +
+        addBtnHtml(p, "add", "btn-primary", "building", "Add to " + co, "Add " + who + " to " + co, off, note);
+    }
+    return addBtnHtml(p, "add-maintenance", "btn-secondary", "calendar-check", "Add as maintenance",
+      "Add " + who + " as maintenance", off, "") +
+      addBtnHtml(p, "add", "btn-primary", "user-plus", "Add to BD", "Add " + who + " to BD", off, "");
+  }
+
   /** A To review card's foot for a person with review_potential: the owner picker (admin, assistant), Edit,
-   *  Not a BD contact and Add to BD (for a person at an Archived account, "Restore <Company> first" or nothing
-   *  in its place, and no picker). While an Add, a set-aside or a Save is out every button is off and the
-   *  card being decided is busy. */
+   *  Not a BD contact and the Add buttons (addBtnsHtml; for a person at an Archived account, "Restore
+   *  <Company> first" or nothing in their place, and no picker). While an Add, a set-aside or a Save is out
+   *  every button is off and the card being decided is busy. */
   function reviewFootHtml(p, i, name) {
     var who = esc(name || p.email);
     var off = busy() ? " disabled" : "";
-    var mine = adding === p.email;
     var aside = deciding === p.email;
     var addOff = off || (noOwner(p) ? " disabled" : "");
     var picker = "";
@@ -262,16 +302,16 @@
       '<button type="button" class="btn btn-secondary btn-sm rv-aside-btn' + (aside ? " is-busy" : "") + '" data-act="set-aside"' + off +
       (aside ? ' aria-busy="true"' : "") + ' aria-label="Mark ' + who + ' as not a BD contact">' + BD.icon("user-x", 16) +
       "<span>Not a BD contact</span></button>" +
-      (mayAdd(p) ? '<button type="button" class="btn btn-primary btn-sm rv-add-btn' + (mine ? " is-busy" : "") + '" data-act="add"' + addOff +
-      (mine ? ' aria-busy="true"' : "") + ' aria-label="Add ' + who + ' to BD">' + BD.icon("user-plus", 16) +
-      "<span>Add to BD</span></button>" : restoreHtml(p)) + "</div></div>";
+      (mayAdd(p) ? addBtnsHtml(p, i, name || p.email, addOff) : restoreHtml(p)) + "</div></div>";
   }
 
-  /** An Added card's foot: who added them and when, and a link to the BD contact Add made. */
+  /** An Added card's foot: what they were added as (#1091), who added them and when, and a link to the BD
+   *  contact Add made. */
   function addedFootHtml(p) {
     var by = p.added_by && trim(p.added_by.name);
     var when = p.decided_at ? BD.fmtBizDate(p.decided_at) : "";
-    var words = (by ? "Added by " + by : "Added to BD") + (when ? " · " + when : "");
+    var words = (p.added_as === "maintenance" ? "Added as maintenance" : "Added to BD") + (by ? " by " + by : "") +
+      (when ? " · " + when : "");
     var href = p.contact && p.contact.id != null ? BD.pageHref("/bd/contact.html?id=", p.contact.id) : "";
     return '<div class="rv-card-foot rv-added-foot"><p class="rv-added">' + BD.icon("check-circle", 16) +
       "<span>" + esc(words) + "</span></p>" +
@@ -415,7 +455,7 @@
     saving = email;                           // a redraw keeps this form busy and every Edit off
     var off = function (b) { b.disabled = true; };
     Array.prototype.forEach.call(document.querySelectorAll("#rv-body [data-act=edit], #rv-body [data-act=add], #rv-body [data-act=owner]," +
-      " #rv-body [data-act=set-aside], #rv-body [data-act=move-back]"), off);
+      " #rv-body [data-act=add-maintenance], #rv-body [data-act=set-aside], #rv-body [data-act=move-back]"), off);
     Array.prototype.forEach.call(form.querySelectorAll("button"), off);
     BD.setBusy(form.querySelector("button[data-act=save]"), true);
     Api.post(EDIT_ROUTE, body).then(function (res) {
@@ -436,35 +476,49 @@
     });
   }
 
-  /** After a card leaves its tab, focus goes to the same button on the next card (or the heading). */
-  function focusAfter(selector, at) {
+  /** After a card leaves its tab, focus goes to the same button on the next card (or the heading): the
+   *  `at`th button matching `selector` (the last when fewer are left). With `prefer` (a data-act), that
+   *  button of the same card instead when the card has one. */
+  function focusAfter(selector, at, prefer) {
     var btns = document.querySelectorAll("#rv-body " + selector);
     var next = btns[Math.min(at, btns.length - 1)];
+    var card = next && prefer ? next.closest(".rv-card") : null;
+    var same = card ? card.querySelector("button[data-act=" + prefer + "]") : null;
+    if (same) next = same;
     if (next) next.focus(); else $("rv-title").focus();
   }
 
-  // ── Add to BD (#1027) ────────────────────────────────────────────────────────────────────────
-  function addToBd(email) {
+  // ── Add to BD (#1027) and Add as maintenance (#1091) ────────────────────────────────────────
+  /** `act` is the button pressed: "add" (Add to BD, or "Add to <Company>") or "add-maintenance". */
+  function addToBd(email, act) {
     var p = find(email);
     if (!p || !mayAdd(p) || busy() || noOwner(p)) return;
+    var maintenance = act === "add-maintenance" && !kindOf(p);
     var body = { email: email };
     if (picksOwner()) body.owner_id = Number(ownerOf(p));
+    if (maintenance) body.as_maintenance = true;
     var shownAt = filtered().filter(function (x) { return x.state === view; }).indexOf(p);
     adding = email;
+    addingAs = maintenance ? "add-maintenance" : "add";
     render();                                 // this card busy, every other button off
+    var pressed = addingAs;
     Api.post(ADD_ROUTE, body).then(function (res) {
       adding = null;
+      addingAs = null;
       var at = items.indexOf(find(email));
       if (at !== -1 && res.item) items[at] = res.item;
       delete owners[email];
       render();
-      focusAfter("button[data-act=add]", Math.max(shownAt, 0));
+      // every card that may be added has exactly one data-act=add (Add to BD, or "Add to <Account>"); on it,
+      // the button pressed when the card has one, so a run of Add as maintenance needs no Shift+Tab
+      focusAfter("button[data-act=add]", Math.max(shownAt, 0), pressed);
       var name = trim(res.item && res.item.name) || email;
       var dups = (res.possible_duplicates || []).length;
-      BD.toast(dups ? "Added " + name + " to BD. They may be a duplicate: check their contact page."
-        : "Added " + name + " to BD.", { kind: "ok" });
+      var done = "Added " + name + (res.item && res.item.added_as === "maintenance" ? " as maintenance." : " to BD.");
+      BD.toast(dups ? done + " They may be a duplicate: check their contact page." : done, { kind: "ok" });
     }, function (e) {
       adding = null;
+      addingAs = null;
       var fields = (e && e.fields) || {};
       if (e && (e.status === 409 || e.status === 404)) {
         BD.toast(BD.errText(e), { kind: "error" });
@@ -613,7 +667,8 @@
       var email = card && card.getAttribute("data-email");
       if (e.target.closest("button[data-act=edit]")) openEdit(email);
       else if (e.target.closest("button[data-act=cancel]")) closeEdit(email);
-      else if (e.target.closest("button[data-act=add]")) addToBd(email);
+      else if (e.target.closest("button[data-act=add]")) addToBd(email, "add");
+      else if (e.target.closest("button[data-act=add-maintenance]")) addToBd(email, "add-maintenance");
       else if (e.target.closest("button[data-act=set-aside]")) setAside(email);
       else if (e.target.closest("button[data-act=move-back]")) moveBack(email);
     });
@@ -624,11 +679,12 @@
       var email = card.getAttribute("data-email");
       if (pick.value) owners[email] = Number(pick.value);
       else delete owners[email];
-      // Only this card's Add follows the pick (on when an admin with no salesperson picks "Me"); the picker
-      // keeps its focus, so nothing is redrawn.
-      var add = card.querySelector("button[data-act=add]");
+      // Only this card's Add buttons follow the pick (on when an admin with no salesperson picks "Me"); the
+      // picker keeps its focus, so nothing is redrawn.
       var p = find(email);
-      if (add && p) add.disabled = busy() || noOwner(p);
+      Array.prototype.forEach.call(card.querySelectorAll("button[data-act=add], button[data-act=add-maintenance]"), function (b) {
+        if (p) b.disabled = busy() || noOwner(p);
+      });
     });
     $("rv-body").addEventListener("submit", function (e) {
       var form = e.target.closest && e.target.closest("form.rv-edit");

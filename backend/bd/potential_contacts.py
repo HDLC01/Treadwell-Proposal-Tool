@@ -4,7 +4,8 @@
     potential_contacts.listing(since=None, state="all")
         -> {"items": [person, ...], "total": N, "freshness": word, "since": date}
     potential_contacts.correct(email_key, {"name"?, "company"?, "phone"?}) -> person     (#1026)
-    potential_contacts.add(email_key, actor, owner_id=None) -> (person, Contact, possible duplicates)  (#1027)
+    potential_contacts.add(email_key, actor, owner_id=None, as_maintenance=False)
+        -> (person, Contact, possible duplicates)                                           (#1027, #1091)
     potential_contacts.set_aside(email_key, actor) -> person                              (#1028)
     potential_contacts.move_back(email_key) -> (person, {"listed", "in_bd", "freshness"})  (#1028)
     potential_contacts.for_project(project_id) -> {"items", "total", "freshness"}           (#1031)
@@ -74,6 +75,13 @@ startup): one row per (proposal, person). This module turns them into ONE CARD P
   * ADD TO BD (`add`, #1027): BD's create-contact path makes the person a BD contact (owner `owner_for`:
     the first active salesperson by id unless the add names one, #1090,
     lead source "Proposal", the card's name, email, phone and company), and their row becomes added.
+  * ADD AS MAINTENANCE (#1091, spec #1089): the same add with `as_maintenance`. On a company not in BD the
+    person is made in the Maintenance category, which is what makes the new company a Maintenance account.
+    On a company already in BD (the account the card's note names) the choice is ignored: the person joins
+    the account as it is and takes its KIND (`account_kinds`: "bd" when anyone there is on the Contacts
+    page's BD tab, else "maintenance"), decided inside the add under the company's lock. The card carries
+    that kind (`account_kind`) so the page offers one "Add to <Company>" with a note naming it, and the
+    decision's snapshot keeps what the person was added as (`added_as`) for the Added card.
 
 THE PROJECT DRAWER (#1031, decided 8): a sent project's drawer on Direct Projects and GC Projects lists
 that ONE proposal's people (`for_project`), whatever its age: the provider is asked for the window and,
@@ -262,10 +270,12 @@ def _in_bd_keys(conn, people: dict) -> set:
     return set(_in_bd_contacts(conn, people))
 
 
-def _with_owners(conn, cards: list) -> list:
+def _with_account_details(conn, cards: list) -> list:
     """Fills each card's `archived_account` with the account's owner (contacts_service.account_owner_refs,
     worked out from everyone there even while it is archived, the rule Restore itself checks): the page
-    links "Restore <Company> first" to the Archived tab for the owner and BD admins only."""
+    links "Restore <Company> first" to the Archived tab for the owner and BD admins only. Then each card's
+    `account_kind` (#1091): the kind of the account its "<Company> is already in BD" note names
+    (account_kinds), or None when it names none (or the account has nobody at it)."""
     from . import contacts_service
 
     ids = sorted({c["archived_account"]["id"] for c in cards if c.get("archived_account")})
@@ -274,7 +284,33 @@ def _with_owners(conn, cards: list) -> list:
         for c in cards:
             if c.get("archived_account"):
                 c["archived_account"]["owner"] = owners.get(c["archived_account"]["id"])
+    live = sorted({c[_ACCOUNT_ID] for c in cards if c.get(_ACCOUNT_ID) is not None})
+    kinds = account_kinds(conn, live) if live else {}
+    for c in cards:
+        c["account_kind"] = kinds.get(c.get(_ACCOUNT_ID))
     return cards
+
+
+# ── an account's kind (#1091) ──────────────────────────────────────────────────────────────────────
+BD_KIND, MAINTENANCE_KIND = "bd", "maintenance"
+KINDS = (BD_KIND, MAINTENANCE_KIND)
+# The card's private note of the live BD account its company note names (never serialized): _with_account_details
+# reads it for `account_kind`.
+_ACCOUNT_ID = "_account_id"
+
+
+def account_kinds(conn, ids: Iterable[int]) -> dict:
+    """{company id: its kind} for these accounts: "bd" when anyone there is on the Contacts page's BD tab
+    (category bd), else "maintenance" (everyone there is on the Maintenance tab: that is what makes a
+    Maintenance account, as a company move does). An account with nobody at it is on no tab and has no
+    kind (None)."""
+    ids = sorted(set(ids))
+    if not ids:
+        return {}
+    rows = conn.execute("select company_id, bool_or(category = 'bd') as bd from contacts"
+                        " where company_id = any(%s) group by company_id", (ids,)).fetchall()
+    found = {r["company_id"]: (BD_KIND if r["bd"] else MAINTENANCE_KIND) for r in rows}
+    return {i: found.get(i) for i in ids}
 
 
 # ── the people in the window ───────────────────────────────────────────────────────────────────────
@@ -389,7 +425,7 @@ def _card(key: str, lines: list, decision: Optional[dict], accounts, asleep: Opt
     row in bd.potential_contacts (or None). What a person typed comes first. `accounts` None (a card read
     from its snapshot, _snapshot_card) leaves the company to the caller. `asleep` (_matches, #1029): the
     BD contact at an Archived account the person is; the card names that account, whatever was typed or
-    guessed. `archived_account` is filled with its owner by _with_owners."""
+    guessed. `archived_account` is filled with its owner by _with_account_details."""
     rows = [r for _s, r in lines]
     company, source, account = (_company_of(key, lines, decision, accounts)
                                 if accounts is not None else (None, potential_company.NONE, None))
@@ -414,6 +450,9 @@ def _card(key: str, lines: list, decision: Optional[dict], accounts, asleep: Opt
         card["archived_account"] = {"id": account["id"], "name": account["name"], "owner": None}
         if asleep is not None:
             card["archived_contact"] = {"id": asleep["id"], "name": asleep["name"]}
+    elif state != ADDED and account is not None:
+        card[_ACCOUNT_ID] = account["id"]          # its kind is filled in by _with_account_details (#1091)
+        card["account_name"] = account["name"]     # "Add to <Account>" names the account the person joins
     # added_by, set_aside_by, decided_at and contact unset are serialize.potential_contact's empty values
     # (one place)
     if state != TO_REVIEW:
@@ -423,6 +462,10 @@ def _card(key: str, lines: list, decision: Optional[dict], accounts, asleep: Opt
         card["added_by" if state == ADDED else "set_aside_by"] = by
     if state == ADDED:
         card["contact"] = {"id": decision["contact_id"], "name": decision["contact_name"]}
+        # What they were added as (#1091), from the snapshot the add saved; an add made before #1091 was
+        # always a BD add, and its snapshot (or 023's copy of the old review) has no kind.
+        snap = decision.get("snapshot") if isinstance(decision.get("snapshot"), dict) else {}
+        card["added_as"] = snap.get("added_as") if snap.get("added_as") in KINDS else BD_KIND
     return card
 
 
@@ -442,7 +485,7 @@ SNAPSHOT_STATES = (ADDED, NOT_A_BD_CONTACT)
 def snapshot(card: dict) -> dict:
     """What a decision keeps of the card, so its tab reads when the proposal side is down: the name, the
     company and its source, and the newest SNAPSHOT_PROPOSALS proposals (sent_at as ISO text). Never a
-    phone or an email (migration 023)."""
+    phone or an email (migration 023). An add also keeps `added_as` (#1091): "bd" or "maintenance"."""
     def money(v):
         try:
             return None if v is None or isinstance(v, bool) else float(v)
@@ -524,7 +567,7 @@ def listing(since: _dt.date | None = None, state: str = ALL) -> dict:
         accounts = (potential_company.Accounts.load(conn, {normalize.email_domain(k) for k in by_key})
                     if by_key else None)
         held = _held_elsewhere(conn, by_key, own, logins)
-        items = _with_owners(conn, [_card(key, lines, decisions.get(key), accounts, asleep.get(key))
+        items = _with_account_details(conn, [_card(key, lines, decisions.get(key), accounts, asleep.get(key))
                                     for key, lines in by_key.items()
                                     if state_of(decisions.get(key)) == ADDED or key not in known])
     from_snapshots = [_snapshot_card(d) for d in held]
@@ -568,7 +611,7 @@ def for_project(project_id: str) -> dict:
         matches, asleep = _matches(conn, {k: _phones(lines, decisions.get(k)) for k, lines in by_key.items()})
         accounts = (potential_company.Accounts.load(conn, {normalize.email_domain(k) for k in by_key})
                     if by_key else None)
-        cards = _with_owners(conn, [_card(key, lines, decisions.get(key), accounts, asleep.get(key))
+        cards = _with_account_details(conn, [_card(key, lines, decisions.get(key), accounts, asleep.get(key))
                                     for key, lines in by_key.items()])
     cards = {c["email"]: c for c in cards}
     items = []
@@ -586,7 +629,7 @@ def for_project(project_id: str) -> dict:
             # which any BD role (a manager too) reads here
             card.update(state=IN_BD, contact=matches[key], decided_at=None, added_by=None, set_aside_by=None,
                         phone=None, company=None, company_source=potential_company.NONE, company_note=None,
-                        proposals=[], archived_account=None, archived_contact=None)
+                        proposals=[], archived_account=None, archived_contact=None, account_kind=None)
         items.append(card)
     log.info("potential BD contacts on one project: %d people (%d in BD, %d not a person), provider %s",
              len(items), sum(1 for p in items if p["state"] == IN_BD),
@@ -668,13 +711,14 @@ def owner_for(conn, actor: dict, owner_id: Any = None) -> int:
     raise errors.bad_request(contacts_service.FIX, {"owner_id": PICK_SALESPERSON})
 
 
-def add(key: str, actor: dict, owner_id: Any = None, project_id: Optional[str] = None) -> tuple[dict, dict, list]:
+def add(key: str, actor: dict, owner_id: Any = None, project_id: Optional[str] = None,
+        as_maintenance: bool = False) -> tuple[dict, dict, list]:
     """Add to BD: makes the person on a To review card a BD contact through BD's create-contact path
     (contacts_service.create_contact, so the account's find-or-create under its lock, the
     possible-duplicate flag and the history line behave as Add contact does), and moves the card to
     Added. Answers (the card, the new Contact, the possible duplicates).
 
-      * owner: owner_for; category BD; source "proposal_tool"; lead source "Proposal"; the card's name,
+      * owner: owner_for; category: _join_target; source "proposal_tool"; lead source "Proposal"; the card's name,
         email (the key), phone and company. The company is the BD account the card named ("<Account> is
         already in BD", found by its cleaned name or the email domain) when there is one, so the person
         joins it; else the card's company by name, found or created. Industry and account type stay blank
@@ -688,6 +732,16 @@ def add(key: str, actor: dict, owner_id: Any = None, project_id: Optional[str] =
         writing nothing, and the company stays archived: a BD contact there (_matches' asleep) here, before
         anything else, so whatever company was typed on their card they are never made a second contact; a
         new person whose card's company is an Archived account by create_contact itself (#1019).
+
+    THE CATEGORY (#1091, `_join_target`): a company already in BD gives its kind, whatever `as_maintenance`
+    says: the person joins the account as it is. A company not in BD (or an account with nobody at it)
+    takes the choice: "maintenance" with `as_maintenance`, else "bd". For a company the card names but BD
+    does not have, the company's lock (the one create_contact's find-or-create takes) is held first and
+    BD's accounts read again under it, so a company someone made a moment earlier, or is making right
+    now, is joined with its kind, never made twice or split across the BD and Maintenance tabs. For an
+    account, its row is locked before its kind is read, so a second add or a company move waits. A
+    Maintenance person's follow-up is the per-category default (create_contact, 3 a year unless the admins
+    changed it).
 
     Existing BD contacts are never changed (decided 11). The provider is asked first, with no BD
     connection held; one advisory lock per person makes a double press one contact and one 409. A
@@ -705,13 +759,11 @@ def add(key: str, actor: dict, owner_id: Any = None, project_id: Optional[str] =
             # a BD contact at an Archived account (#1029): never a second contact, the company stays archived
             raise contacts_service.restore_first(asleep[key]["company"]["name"], "company")
         owner = owner_for(conn, actor, owner_id)
-        accounts = potential_company.Accounts.load(conn, {normalize.email_domain(key)})
-        card = _card(key, lines, decision, accounts)
-        _company, _source, account = _company_of(key, lines, decision, accounts)
+        card, account, category, accounts = _join_target(conn, key, lines, decision, as_maintenance)
         newest = lines[0][1]
         body = {"name": card["name"],
                 "company": {"id": account["id"]} if account else {"name": card["company"]},
-                "email": key, "phone": card["phone"], "category": "bd", "lead_source": LEAD_SOURCE,
+                "email": key, "phone": card["phone"], "category": category, "lead_source": LEAD_SOURCE,
                 "owner_id": owner, "last_quote_date": bizdate.iso_date(lines[0][0])}
         project = " ".join(str(newest.get("project_name") or "").split()) or "Untitled project"
         contact, dups = contacts_service.create_contact(conn, actor, body, source="proposal_tool",
@@ -722,12 +774,45 @@ def add(key: str, actor: dict, owner_id: Any = None, project_id: Optional[str] =
             " on conflict (email) do update set state = 'added', contact_id = excluded.contact_id,"
             " decided_by = excluded.decided_by, decided_at = excluded.decided_at, snapshot = excluded.snapshot,"
             " updated_at = bd_now()",
-            (key, contact["id"], actor["id"], json.dumps(snapshot(card))))
+            (key, contact["id"], actor["id"], json.dumps(dict(snapshot(card), added_as=category))))
         decision = _decisions(conn, [key])[key]
         card = _card(key, lines, decision, accounts)
-    # The owner is left out: it came in on the request (CodeQL py/log-injection), and the contact id leads to it.
-    log.info("potential BD contact added: contact %d, %d possible duplicate(s)", contact["id"], len(dups))
+    # The owner is left out: it came in on the request (CodeQL py/log-injection), and the contact id leads to
+    # it. The kind is one of two fixed words.
+    log.info("potential BD contact added as %s: contact %d, %d possible duplicate(s)",
+             MAINTENANCE_KIND if category == MAINTENANCE_KIND else BD_KIND, contact["id"], len(dups))
     return card, contact, dups
+
+
+def _join_target(conn, key: str, lines: list, decision: Optional[dict], as_maintenance: bool) -> tuple:
+    """(card, account or None, category, accounts) for an add (see add's THE CATEGORY). `account` is the BD
+    account the person joins, by id; None makes create_contact find or create the card's company by name.
+    `accounts` is BD's accounts as last read (potential_company.Accounts). Accounts.named reads every company
+    (archived and merged-away ones too) by a looser key than its normalized name, so a company the card names
+    that BD has is always found here.
+
+    A company BD does not have yet: its name's lock first (the one create_contact's find-or-create takes),
+    then BD's accounts read again under it. An account: its row locked FOR UPDATE (the lock a company move,
+    a merge and another add take, contacts_service.lock_companies) before its kind is read, so two adds at
+    an account with nobody at it, or an add during a company move, run one after the other and never split
+    it across the BD and Maintenance tabs. Lock order: the person's, the company name's, the company row."""
+    from . import contacts_service
+
+    domain = {normalize.email_domain(key)}
+    accounts = potential_company.Accounts.load(conn, domain)
+    card = _card(key, lines, decision, accounts)
+    _company, _source, account = _company_of(key, lines, decision, accounts)
+    name = contacts_service.clean_name(card["company"]) if isinstance(card["company"], str) else ""
+    if account is None and name:
+        normalize.lock_company_name(conn, normalize.normalize_company(name))   # create_contact takes it again
+        accounts = potential_company.Accounts.load(conn, domain)
+        card = _card(key, lines, decision, accounts)
+        _company, _source, account = _company_of(key, lines, decision, accounts)
+    kind = None
+    if account is not None:
+        contacts_service.lock_companies(conn, [account["id"]])
+        kind = account_kinds(conn, [account["id"]])[account["id"]]
+    return card, account, kind or (MAINTENANCE_KIND if as_maintenance else BD_KIND), accounts
 
 
 # ── a correction (#1026) ───────────────────────────────────────────────────────────────────────────
@@ -765,7 +850,7 @@ def correct(key: str, changes: dict, project_id: Optional[str] = None) -> tuple[
         live, asleep = _matches(conn, {key: _phones(lines, decision)})
         now_in_bd = key in live
         accounts = potential_company.Accounts.load(conn, {normalize.email_domain(key)})
-        card = _with_owners(conn, [_card(key, lines, decision, accounts, asleep.get(key))])[0]
+        card = _with_account_details(conn, [_card(key, lines, decision, accounts, asleep.get(key))])[0]
     log.info("potential BD contact corrected: %s%s", ", ".join(sorted(changes)), " (now in BD)" if now_in_bd else "")
     return card, now_in_bd
 
@@ -829,7 +914,7 @@ def set_aside(key: str, actor: dict, project_id: Optional[str] = None) -> dict:
             " updated_at = bd_now()",
             (key, actor["id"], json.dumps(snapshot(card))))
         decision = _decisions(conn, [key])[key]
-        card = _with_owners(conn, [_card(key, lines, decision, accounts, asleep.get(key))])[0]
+        card = _with_account_details(conn, [_card(key, lines, decision, accounts, asleep.get(key))])[0]
     log.info("potential BD contact set aside: %d proposal(s) on the card", len(lines))
     return card
 
@@ -871,7 +956,7 @@ def move_back(key: str, project_id: Optional[str] = None) -> tuple[dict, dict]:
         now_in_bd = key in live
         listed = _on_page(lines, page_since) and not now_in_bd
         accounts = potential_company.Accounts.load(conn, {normalize.email_domain(key)})
-        card = _with_owners(conn, [_card(key, lines, decision, accounts, asleep.get(key))])[0]
+        card = _with_account_details(conn, [_card(key, lines, decision, accounts, asleep.get(key))])[0]
     log.info("potential BD contact moved back: %s", "on To review" if listed
              else "in BD" if now_in_bd else "not listed until a new proposal")
     return card, {"listed": listed, "in_bd": now_in_bd, "freshness": freshness}
