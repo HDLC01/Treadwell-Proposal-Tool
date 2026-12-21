@@ -34,6 +34,8 @@ MIA = "mia.thornton@switchgrass.example.com"
 JO = "jo.park@bluestem.example.com"
 PAT = "pat.lund@kawvalley.example.com"
 IVY = "ivy.ruiz@cottonwoodpaving.example.com"
+NED = "ned.varga@prairiewind.example.com"     # a second new company, Prairiewind
+SAM = "sam.owner@gmail.com"                   # free mail: the company is what was typed
 COTTON = 12
 # Screenshots for the PR (desktop 1280 and phone 375): BD_SHOTS_DIR, when set.
 SHOTS = os.environ.get("BD_SHOTS_DIR")
@@ -258,25 +260,68 @@ def test_the_added_card_keeps_its_kind_with_the_proposal_list_down(env, page_as,
     expect(card_of(other, JO).locator(".rv-added")).to_contain_text("Added to BD by Avery Quill")
 
 
+def hold_adds(pg):
+    """Every add's POST waits in `held` until the test lets it go (route.continue_()), as
+    test_bd_e2e_review.py holds a save: the checks run while it is out, however slow the browser is."""
+    held = []
+    pg.route("**" + ADD, lambda route: held.append(route))
+    return held
+
+
+def wait_for(pg, held):
+    for _ in range(100):
+        if held:
+            return held[0]
+        pg.wait_for_timeout(50)
+    raise AssertionError("the page never sent the add")
+
+
 def test_while_an_add_is_out_both_buttons_of_every_card_are_off(page_as, expect):
     """The pressed button is busy; every other Add, Add as maintenance and picker waits for the answer."""
-    def slow_add(page):
-        page.add_init_script("""(() => {
-          const real = window.fetch;
-          window.fetch = function (u, o) {
-            const go = () => real.call(this, u, o);
-            if (!String((u && u.url) || u).includes("/api/bd/review/candidates/add")) return go();
-            return new Promise(r => setTimeout(r, 1500)).then(go);
-          };
-        })()""")
-    p, pg = page_as(EMERY, setup=slow_add)
+    p, pg = page_as(EMERY)
+    held = hold_adds(pg)
     card_of(pg, MIA).get_by_role("button", name="Add Mia Thornton as maintenance").click()
+    route = wait_for(pg, held)
     expect(card_of(pg, MIA).get_by_role("button", name="Add Mia Thornton as maintenance")).to_have_attribute(
         "aria-busy", "true")
     expect(card_of(pg, MIA).get_by_role("button", name="Add Mia Thornton to BD")).to_be_disabled()
     expect(card_of(pg, JO).get_by_role("button", name="Add Jo Park to Bluestem Logistics")).to_be_disabled()
+    expect(card_of(pg, JO).locator("select[data-act=owner]")).to_be_disabled()
+    route.continue_()
     expect(card_of(pg, MIA)).to_have_count(0)
     expect(card_of(pg, JO).get_by_role("button", name="Add Jo Park to Bluestem Logistics")).to_be_enabled()
+
+
+def test_after_add_as_maintenance_focus_goes_to_the_next_cards_add_as_maintenance(env, page_as, expect):
+    """A keyboard run of Add as maintenance needs no Shift+Tab: focus lands on the next card's Add as
+    maintenance, and on "Add to <Account>" when the next card is at an account (it has no other Add)."""
+    rows = [ROWS[0], line(NED, "2026-10-29T15:00:00+00:00", "p-5", "Barn Floor", name="Ned Varga"), ROWS[1]]
+    _, pg = page_as(AVERY, rows=rows)
+    card_of(pg, MIA).get_by_role("button", name="Add Mia Thornton as maintenance").click()
+    expect(card_of(pg, MIA)).to_have_count(0)
+    expect(card_of(pg, NED).get_by_role("button", name="Add Ned Varga as maintenance")).to_be_focused()
+    pg.keyboard.press("Enter")
+    expect(card_of(pg, NED)).to_have_count(0)
+    expect(card_of(pg, JO).get_by_role("button", name="Add Jo Park to Bluestem Logistics")).to_be_focused()
+    assert [contact_of(env, e)["category"] for e in (MIA, NED)] == ["maintenance", "maintenance"]
+
+
+def test_the_one_button_names_the_account_the_person_joins(env, page_as, expect):
+    """Sam's company was typed "Kaw Valley Cold Storage LLC", which is the account Kaw Valley Cold Storage:
+    the button and its name say the account's own name, the one the person joins."""
+    def typed(_page):
+        run_sql(env[1], "insert into bd.potential_contacts (email, company) values (%s, %s)",
+                (SAM, "Kaw Valley Cold Storage LLC"))
+    _, pg = page_as(AVERY, rows=[line(SAM, "2026-10-29T15:00:00+00:00", "p-6", "Owner Storage", name="Sam Owner")],
+                    setup=typed)
+    sam = card_of(pg, SAM)
+    expect(sam.locator(".rv-company")).to_have_text("Kaw Valley Cold Storage LLC")
+    btn = sam.get_by_role("button", name="Add Sam Owner to Kaw Valley Cold Storage", exact=True)
+    expect(btn).to_have_text("Add to Kaw Valley Cold Storage")
+    expect(btn).to_have_accessible_description("Maintenance account")
+    btn.click()
+    expect(sam).to_have_count(0)
+    assert (contact_of(env, SAM)["company_id"], contact_of(env, SAM)["category"]) == (17, "maintenance")
 
 
 # ── on a phone ───────────────────────────────────────────────────────────────────────────────────

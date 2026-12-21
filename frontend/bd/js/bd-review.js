@@ -39,7 +39,8 @@
  * has Add as maintenance: the same POST with `as_maintenance: true`, which makes the new company a
  * Maintenance account with the person under it. A card whose company is already in BD (`account_kind`, the
  * kind of the account its "<Company> is already in BD" note names) has ONE button instead, "Add to
- * <Company>", with a note naming the kind ("BD account" or "Maintenance account"): the person joins the
+ * <Account>" (`account_name`, the account the person joins, however the card's company is spelled), with a
+ * note naming the kind ("BD account" or "Maintenance account"): the person joins the
  * account as it is, so the page never offers a choice that changes nothing. The owner picker, the refusals
  * and the move to Added are Add to BD's. The Added card says which kind they were added as ("Added to BD
  * by <name>" or "Added as maintenance by <name>", from the answer's `added_as`, which the server keeps in
@@ -263,7 +264,7 @@
   function addBtnsHtml(p, i, who, off) {
     var kind = kindOf(p);
     if (kind) {
-      var co = trim(p.company) || "their company";
+      var co = trim(p.account_name) || trim(p.company) || "their company";
       var note = "rv-k-" + i;
       return '<span class="rv-kind" id="' + note + '">' + esc(KIND_WORDS[kind]) + "</span>" +
         addBtnHtml(p, "add", "btn-primary", "building", "Add to " + co, "Add " + who + " to " + co, off, note);
@@ -475,10 +476,15 @@
     });
   }
 
-  /** After a card leaves its tab, focus goes to the same button on the next card (or the heading). */
-  function focusAfter(selector, at) {
+  /** After a card leaves its tab, focus goes to the same button on the next card (or the heading): the
+   *  `at`th button matching `selector` (the last when fewer are left). With `prefer` (a data-act), that
+   *  button of the same card instead when the card has one. */
+  function focusAfter(selector, at, prefer) {
     var btns = document.querySelectorAll("#rv-body " + selector);
     var next = btns[Math.min(at, btns.length - 1)];
+    var card = next && prefer ? next.closest(".rv-card") : null;
+    var same = card ? card.querySelector("button[data-act=" + prefer + "]") : null;
+    if (same) next = same;
     if (next) next.focus(); else $("rv-title").focus();
   }
 
@@ -495,6 +501,7 @@
     adding = email;
     addingAs = maintenance ? "add-maintenance" : "add";
     render();                                 // this card busy, every other button off
+    var pressed = addingAs;
     Api.post(ADD_ROUTE, body).then(function (res) {
       adding = null;
       addingAs = null;
@@ -502,8 +509,9 @@
       if (at !== -1 && res.item) items[at] = res.item;
       delete owners[email];
       render();
-      // every card that may be added has exactly one data-act=add (Add to BD, or "Add to <Company>")
-      focusAfter("button[data-act=add]", Math.max(shownAt, 0));
+      // every card that may be added has exactly one data-act=add (Add to BD, or "Add to <Account>"); on it,
+      // the button pressed when the card has one, so a run of Add as maintenance needs no Shift+Tab
+      focusAfter("button[data-act=add]", Math.max(shownAt, 0), pressed);
       var name = trim(res.item && res.item.name) || email;
       var dups = (res.possible_duplicates || []).length;
       var done = "Added " + name + (res.item && res.item.added_as === "maintenance" ? " as maintenance." : " to BD.");

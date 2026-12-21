@@ -250,6 +250,8 @@ def test_the_list_names_the_kind_of_an_account_already_in_bd(bd_seeded, bd_as_us
         items = {i["email"]: i for i in ok(bd_as_user(who).get(LIST))["items"]}
         assert {k: items[k]["account_kind"] for k in (MIA, JO, PAT, SAM)} == {
             MIA: None, JO: "bd", PAT: "maintenance", SAM: None}, who
+        assert {k: items[k]["account_name"] for k in (MIA, JO, PAT, SAM)} == {
+            MIA: None, JO: "Bluestem Logistics", PAT: "Kaw Valley Cold Storage", SAM: None}, who
         assert items[JO]["company_note"] == "Bluestem Logistics is already in BD"
         assert items[PAT]["company_note"] == "Kaw Valley Cold Storage is already in BD"
         assert all(i["added_as"] is None for i in items.values()), "nobody added yet"
@@ -261,19 +263,30 @@ def test_a_typed_company_that_is_an_account_gives_its_kind(bd_seeded, bd_as_user
     assert item["account_kind"] == "maintenance"
 
 
+def test_a_company_spelled_another_way_gives_the_accounts_own_name(bd_seeded, bd_db, bd_as_user, provide):
+    """Sam's typed "Kaw Valley Cold Storage LLC" is the account Kaw Valley Cold Storage: the card names the
+    account the person will join, so the page's one button reads "Add to Kaw Valley Cold Storage"."""
+    provide()
+    item = ok(bd_as_user("salesperson").post(EDIT, json={"email": SAM, "company": "Kaw Valley Cold Storage LLC"}))["item"]
+    assert (item["company"], item["account_name"], item["account_kind"]) == (
+        "Kaw Valley Cold Storage LLC", "Kaw Valley Cold Storage", "maintenance")
+    ok(add(bd_as_user, SAM), 201)
+    assert (contact(bd_db, SAM)["company_id"], contact(bd_db, SAM)["category"]) == (KAW, "maintenance")
+
+
 def test_an_archived_account_gives_no_kind(bd_seeded, bd_as_user, provide):
     provide()
     ok(bd_as_user("admin").post("/api/bd/contacts/accounts/%d/archive" % KAW, json={"archived": True}))
     pat = card(bd_as_user, PAT)
-    assert (pat["archived_account"]["id"], pat["account_kind"]) == (KAW, None)
+    assert (pat["archived_account"]["id"], pat["account_kind"], pat["account_name"]) == (KAW, None, None)
 
 
 def test_an_added_card_has_no_kind_only_what_it_was_added_as(bd_seeded, bd_as_user, provide):
     provide()
     ok(add(bd_as_user, PAT), 201)
     pat = card(bd_as_user, PAT)
-    assert (pat["state"], pat["account_kind"], pat["added_as"], pat["company_note"]) == (
-        "added", None, "maintenance", None)
+    assert (pat["state"], pat["account_kind"], pat["account_name"], pat["added_as"], pat["company_note"]) == (
+        "added", None, None, "maintenance", None)
 
 
 def test_the_drawer_list_carries_the_kind_too(bd_seeded, bd_as_user, provide):
@@ -322,6 +335,63 @@ def test_a_company_being_made_while_the_add_runs_is_joined_as_it_is(bd_seeded, b
     assert answer["r"].status_code == 201, answer["r"].text
     c = contact(bd_db, MIA)
     assert (c["company_id"], c["category"], answer["r"].json()["item"]["added_as"]) == (co["id"], "bd", "bd")
+
+
+def _while_the_account_is_held(bd_db_url, bd_as_user, company_id, change, email, **body):
+    """Another transaction holds the account's row (as an add or a company move does: lock_companies) and
+    runs `change` on it; the add for `email` starts meanwhile, must wait for it, and runs after it commits.
+    Answers the add's response."""
+    import _bd_db
+    from bd import contacts_service
+
+    avery = bd_as_user("salesperson")
+    holder = db.direct(_bd_db.app_login_url(bd_db_url), autocommit=False)
+    answer = {}
+    try:
+        contacts_service.lock_companies(holder, [company_id])
+        change(holder)
+        t = threading.Thread(target=lambda: answer.setdefault("r", avery.post(ADD, json=dict({"email": email},
+                                                                                             **body))))
+        t.start()
+        t.join(1.5)
+        assert t.is_alive(), "the add waits on the account's row"
+        holder.commit()
+        t.join(20)
+    finally:
+        holder.close()
+    assert answer["r"].status_code == 201, answer["r"].text
+    return answer["r"]
+
+
+def test_two_adds_at_an_account_with_nobody_at_it_never_split_it(bd_seeded, bd_db, bd_db_url, bd_as_user,
+                                                                  provide):
+    """Switchgrass is an account with nobody at it. While Lee's Add as maintenance holds it, Mia's plain Add
+    waits, then joins it as the Maintenance account it now is: one account is never BD and Maintenance."""
+    provide()
+    sw = bd_db.execute("insert into bd.companies (name, normalized_name) values ('Switchgrass', 'switchgrass')"
+                       " returning id").fetchone()["id"]
+    assert card(bd_as_user, MIA)["account_kind"] is None
+    r = _while_the_account_is_held(
+        bd_db_url, bd_as_user, sw,
+        lambda h: h.execute("insert into contacts (company_id, name, email, category, owner_id, frequency_per_year,"
+                            " source) values (%s, 'Lee Tran', %s, 'maintenance', 1, 3, 'proposal_tool')", (sw, LEE)),
+        MIA)
+    c = contact(bd_db, MIA)
+    assert (c["company_id"], c["category"], r.json()["item"]["added_as"]) == (sw, "maintenance", "maintenance")
+
+
+def test_an_add_during_a_company_move_joins_the_account_as_it_was_moved(bd_seeded, bd_db, bd_db_url, bd_as_user,
+                                                                       provide):
+    """Bluestem is being moved to Maintenance (the move holds its row). Jo's plain Add waits, then joins it as
+    the Maintenance account it now is, so the move is never partly undone by a BD person landing after it."""
+    provide()
+    assert card(bd_as_user, JO)["account_kind"] == "bd"
+    r = _while_the_account_is_held(
+        bd_db_url, bd_as_user, BLUESTEM,
+        lambda h: h.execute("update contacts set category = 'maintenance' where company_id = %s", (BLUESTEM,)),
+        JO)
+    c = contact(bd_db, JO)
+    assert (c["company_id"], c["category"], r.json()["item"]["added_as"]) == (BLUESTEM, "maintenance", "maintenance")
 
 
 # ── Add to BD's rules ─────────────────────────────────────────────────────────────────────────────

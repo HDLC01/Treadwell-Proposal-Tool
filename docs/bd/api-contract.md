@@ -808,6 +808,7 @@ string.
   "archived_account": null,
   "archived_contact": null,
   "account_kind": null,
+  "account_name": null,
   "added_as": null,
   "proposals": [
     { "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" },
@@ -897,6 +898,10 @@ string.
   instead), for an account with nobody at it (it is on no tab), and on an `added` card. The page then
   offers one **Add to <Company>** with a note naming the kind ("BD account" or "Maintenance account")
   instead of Add to BD and Add as maintenance: the person joins the account as it is.
+- `account_name` (#1091): with `company_note`'s `"<Account> is already in BD"`, that live account's own
+  name (`null` otherwise, and on an `added` card), so the one button reads **Add to <Account>**, the
+  account the person joins, even when the typed or intake company is spelled another way ("Switch Grass
+  Co." joining "Switchgrass").
 - `added_as` (#1091): on an `added` card, what Add made the person: `"bd"` or `"maintenance"` (the
   Added card says "Added to BD by <name>" or "Added as maintenance by <name>"), from the snapshot the add
   saved, so it reads the same with the provider `offline`. An add made before #1091 (and 023's copies of
@@ -3082,7 +3087,7 @@ list (#1031, below).
 {
   "ok": true,
   "items": [
-    { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": "Brightwater", "company_source": "email", "company_note": null, "phone": "816-555-0181", "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "archived_account": null, "archived_contact": null, "account_kind": null, "added_as": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "direct", "bid": 18450.0, "sent_at": "2026-10-09T14:05:00-05:00", "outcome": "Waiting" }] }
+    { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": "Brightwater", "company_source": "email", "company_note": null, "phone": "816-555-0181", "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "archived_account": null, "archived_contact": null, "account_kind": null, "account_name": null, "added_as": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "direct", "bid": 18450.0, "sent_at": "2026-10-09T14:05:00-05:00", "outcome": "Waiting" }] }
   ],
   "total": 1,
   "freshness": "live",
@@ -3138,9 +3143,9 @@ string holds nothing about a person. `state` and `since` are ignored.
 {
   "ok": true,
   "items": [
-    { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass Holdings", "company_source": "intake", "company_note": null, "phone": "816-555-0182", "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "archived_account": null, "archived_contact": null, "account_kind": null, "added_as": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000910", "project_name": "Old Mill Retrofit", "scope_name": null, "pipeline": "gc", "bid": 61200.0, "sent_at": "2026-03-02T09:00:00-06:00", "outcome": "Lost" }] },
-    { "email": "dana.whitlow@prairieridge.example.com", "name": null, "company": null, "company_source": "none", "company_note": null, "phone": null, "state": "in_bd", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": { "id": 21, "name": "Dana Whitlow" }, "archived_account": null, "archived_contact": null, "account_kind": null, "added_as": null, "proposals": [] },
-    { "email": "bids@buildingconnected.com", "name": null, "company": null, "company_source": "none", "company_note": null, "phone": null, "state": "not_a_person", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "archived_account": null, "archived_contact": null, "account_kind": null, "added_as": null, "proposals": [] }
+    { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass Holdings", "company_source": "intake", "company_note": null, "phone": "816-555-0182", "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "archived_account": null, "archived_contact": null, "account_kind": null, "account_name": null, "added_as": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000910", "project_name": "Old Mill Retrofit", "scope_name": null, "pipeline": "gc", "bid": 61200.0, "sent_at": "2026-03-02T09:00:00-06:00", "outcome": "Lost" }] },
+    { "email": "dana.whitlow@prairieridge.example.com", "name": null, "company": null, "company_source": "none", "company_note": null, "phone": null, "state": "in_bd", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": { "id": 21, "name": "Dana Whitlow" }, "archived_account": null, "archived_contact": null, "account_kind": null, "account_name": null, "added_as": null, "proposals": [] },
+    { "email": "bids@buildingconnected.com", "name": null, "company": null, "company_source": "none", "company_note": null, "phone": null, "state": "not_a_person", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "archived_account": null, "archived_contact": null, "account_kind": null, "account_name": null, "added_as": null, "proposals": [] }
   ],
   "total": 3,
   "freshness": "live",
@@ -3187,7 +3192,7 @@ company as `company_source: "typed"`. `in_bd` is `true` when the person now matc
 phone counts, as on the list): they leave the list on the next load, and the page says why:
 
 ```json
-{ "ok": true, "item": { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass Holdings", "company_source": "typed", "company_note": null, "phone": "816-555-0182", "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "archived_account": null, "archived_contact": null, "account_kind": null, "added_as": null, "proposals": [{ "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" }] }, "in_bd": false }
+{ "ok": true, "item": { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass Holdings", "company_source": "typed", "company_note": null, "phone": "816-555-0182", "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "archived_account": null, "archived_contact": null, "account_kind": null, "account_name": null, "added_as": null, "proposals": [{ "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" }] }, "in_bd": false }
 ```
 
 - The first correction of a person makes their row in `bd.potential_contacts`, in state `to_review`; a
@@ -3238,15 +3243,21 @@ assistant's pick; `as_maintenance` (#1091, optional, `true` or `false`, `null` i
   Maintenance person. An account with nobody at it is on no tab, so it takes the choice. The kind is
   decided inside the add: for a company the card names that BD does not have, the add takes the company's
   per-name lock first and reads BD's accounts again under it, so a company someone made a moment earlier
-  (or is making right now) is joined with its kind, never made twice. The response's `item.added_as` and
-  `contact.category` say which kind it was.
+  (or is making right now) is joined with its kind, never made twice. For an account, the add locks its
+  row (the lock a company move and a merge take) before reading its kind, so two adds at an account with
+  nobody at it, or an add during a company move, run one after the other and never leave the account split
+  across the BD and Maintenance tabs. The response's `item.added_as` and `contact.category` say which kind
+  it was.
+- **The project drawer** (#1031) uses this route with no `as_maintenance`, so its Add to BD follows the
+  account's kind too: at a Maintenance account it makes a Maintenance person, and the drawer's toast and
+  Added line say "as maintenance" from `item.added_as`.
 - `as_maintenance` anything but `true`, `false` or `null` is 400 with `fields.as_maintenance` `"Use true or
   false."`, and nothing is written.
 
 Response 201: the card, now `added`, the new Contact and Add contact's `possible_duplicates`:
 
 ```json
-{ "ok": true, "item": { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass", "company_source": "email", "company_note": null, "phone": "816-555-0182", "state": "added", "added_by": { "id": 1, "name": "Avery Quill" }, "set_aside_by": null, "decided_at": "2026-11-04T10:12:00-06:00", "contact": { "id": 37, "name": "Mia Thornton" }, "archived_account": null, "archived_contact": null, "account_kind": null, "added_as": "bd", "proposals": [{ "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" }] }, "contact": { "id": 37, "name": "Mia Thornton", "company": { "id": 37, "name": "Switchgrass" }, "email": "mia.thornton@switchgrass.example.com", "phone": "816-555-0182", "lead_source": "Proposal", "category": "bd", "owner": { "id": 1, "name": "Avery Quill" }, "industry": null, "account_type": null, "source": "proposal_tool", "last_quote_date": "2026-10-16", "duplicate_of": null }, "possible_duplicates": [] }
+{ "ok": true, "item": { "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": "Switchgrass", "company_source": "email", "company_note": null, "phone": "816-555-0182", "state": "added", "added_by": { "id": 1, "name": "Avery Quill" }, "set_aside_by": null, "decided_at": "2026-11-04T10:12:00-06:00", "contact": { "id": 37, "name": "Mia Thornton" }, "archived_account": null, "archived_contact": null, "account_kind": null, "account_name": null, "added_as": "bd", "proposals": [{ "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won" }] }, "contact": { "id": 37, "name": "Mia Thornton", "company": { "id": 37, "name": "Switchgrass" }, "email": "mia.thornton@switchgrass.example.com", "phone": "816-555-0182", "lead_source": "Proposal", "category": "bd", "owner": { "id": 1, "name": "Avery Quill" }, "industry": null, "account_type": null, "source": "proposal_tool", "last_quote_date": "2026-10-16", "duplicate_of": null }, "possible_duplicates": [] }
 ```
 
 (`contact` is the full Contact, shortened here.)
@@ -3286,8 +3297,9 @@ Response 201: the card, now `added`, the new Contact and Add contact's `possible
   `archived_contact`) by this route itself, before anything else, so a company typed on their card never
   makes them a second contact; a new person whose company is an Archived account by Add contact's own
   path (#1019). After a Restore the BD contact is in BD (404 above) and the new person's Add works.
-- A manager is 403. The log line carries the new contact's id, the owner's id and how many possible
-  duplicates, and which kind (`bd` or `maintenance`): never an email, a phone, a name, a company or a project.
+- A manager is 403. The log line carries the new contact's id, how many possible duplicates and which
+  kind (`bd` or `maintenance`): never the owner (it came in on the request; the contact id leads to it), an
+  email, a phone, a name, a company or a project.
 
 #### `POST /api/bd/review/candidates/set-aside` (salesperson, assistant)
 
@@ -3301,7 +3313,7 @@ contact"). The person is their email, in the body:
 Response: the card, now `not_a_bd_contact`, with who set them aside and when:
 
 ```json
-{ "ok": true, "item": { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": "Brightwater", "company_source": "email", "company_note": null, "phone": null, "state": "not_a_bd_contact", "added_by": null, "set_aside_by": { "id": 1, "name": "Avery Quill" }, "decided_at": "2026-11-04T10:12:00-06:00", "contact": null, "archived_account": null, "archived_contact": null, "account_kind": null, "added_as": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "gc", "bid": 21300.0, "sent_at": "2026-10-30T10:00:00-05:00", "outcome": "Lost" }] } }
+{ "ok": true, "item": { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": "Brightwater", "company_source": "email", "company_note": null, "phone": null, "state": "not_a_bd_contact", "added_by": null, "set_aside_by": { "id": 1, "name": "Avery Quill" }, "decided_at": "2026-11-04T10:12:00-06:00", "contact": null, "archived_account": null, "archived_contact": null, "account_kind": null, "account_name": null, "added_as": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "gc", "bid": 21300.0, "sent_at": "2026-10-30T10:00:00-05:00", "outcome": "Lost" }] } }
 ```
 
 - Sticky: a later proposal to the same person (inside the 90 days or not) never puts them back on To
@@ -3340,7 +3352,7 @@ once a proposal in the window lists them. The page's toast says which of the thr
 fields, not from its last load.
 
 ```json
-{ "ok": true, "item": { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": "Brightwater", "company_source": "email", "company_note": null, "phone": null, "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "archived_account": null, "archived_contact": null, "account_kind": null, "added_as": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "gc", "bid": 21300.0, "sent_at": "2026-10-30T10:00:00-05:00", "outcome": "Lost" }] }, "listed": true, "in_bd": false, "freshness": "live" }
+{ "ok": true, "item": { "email": "eli.marchetti@brightwater.example.com", "name": "Eli Marchetti", "company": "Brightwater", "company_source": "email", "company_note": null, "phone": null, "state": "to_review", "added_by": null, "set_aside_by": null, "decided_at": null, "contact": null, "archived_account": null, "archived_contact": null, "account_kind": null, "account_name": null, "added_as": null, "proposals": [{ "project_id": "00000000-0000-4000-8000-000000000601", "project_name": "Tasting Room Floor", "scope_name": null, "pipeline": "gc", "bid": 21300.0, "sent_at": "2026-10-30T10:00:00-05:00", "outcome": "Lost" }] }, "listed": true, "in_bd": false, "freshness": "live" }
 ```
 
 - The row goes back to `to_review` with no decider, date or snapshot; with nothing typed on the card the

@@ -454,6 +454,19 @@ def test_add_sends_the_email_and_the_project_in_the_body_then_reloads():
     assert "Added by Avery Quill" in rows(got["html"])[0]
 
 
+def test_an_add_at_a_maintenance_account_says_it_was_added_as_maintenance():
+    """#1091: the route follows the account's kind, so Add to BD on a person at a Maintenance account makes a
+    Maintenance person; the drawer's toast and Added line say so, from the answer's `added_as`."""
+    after = [dict(ITEMS[0], state="added", added_by={"id": 1, "name": "Avery Quill"}, added_as="maintenance",
+                  contact={"id": 40, "name": "Mia Thornton"})] + ITEMS[1:]
+    got = opened(responses={ADD: {"status": 201, "body": {"ok": True, "item": after[0]}},
+                            GET_LIST: [listed(), listed(after)]},
+                 then='await g.onClick({ target: el({ bdaAct: "add", bdaI: "0" }) });')
+    assert "Added Mia Thornton as maintenance." in got["html"] and "Added Mia Thornton to BD." not in got["html"]
+    assert "Added as maintenance by Avery Quill" in rows(got["html"])[0]
+    assert "Added by Blair Fenn" in rows(got["html"])[3], "a BD add still reads as before"
+
+
 def test_a_changed_name_or_company_is_saved_first_then_added():
     got = opened(responses={EDIT: {"status": 200, "body": {"ok": True, "item": ITEMS[5], "in_bd": False}},
                             ADD: {"status": 201, "body": {"ok": True, "item": ITEMS[5]}}},
