@@ -1951,6 +1951,21 @@
 .bd-app .cd-check-step { margin-top: 2px; max-width: 64ch; font-size: 13px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .bd-app .cd-check-when { font-weight: 400; color: var(--bd-ink-2); }
 .bd-app .cd-check-acts { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+/* Edit on each part of the check box (#1097), the transcript under its toggle in the box, and the first transcript */
+.bd-app .cd-check-head { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0 12px; min-height: 32px; }
+.bd-app .cd-check-head .cd-check-label { margin-top: 0; }
+.bd-app .cd-check-edit { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; font-size: 12px; font-weight: 600; }
+.bd-app .cd-check-edit .tw-ico { width: 14px; height: 14px; }
+.bd-app .cd-check-txlink { margin-top: 0; }
+.bd-app .cd-check-stepedit { margin-top: 4px; }
+.bd-app .cd-tl-first-toggle { margin-top: 8px; white-space: normal; }
+.bd-app .cd-tl-first-toggle .btn-link { min-height: 32px; font-size: 13px; font-weight: 500; text-decoration: underline;
+  text-underline-offset: 3px; }
+.bd-app .cd-tl-first { margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--bd-line); }
+@media (max-width: 767px) {
+  .bd-app .cd-check-edit, .bd-app .cd-tl-first-toggle .btn-link { min-height: var(--bd-hit); }
+}
 /* == end: contact == */
 
 /* == page: mgmt == */

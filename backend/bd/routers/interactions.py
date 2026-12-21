@@ -18,6 +18,12 @@ Who:
            call's check (#1096). The body names the held step the page showed ({"held_step_id": id or null});
            409 STEP_CHANGED when the call now holds another, so a step nobody saw never lands
 
+PATCH on a Recorded call (#1097, GLOSSARY.md "Edited by"): a change to its `summary` or `transcript`, or to its held
+step (`held_step` {id, action, due_date, promised?}: before Accept only, 409 HELD_GONE after it and 409
+HELD_CHANGED when the call holds another), records the editor and the time on its check, and the first time the
+transcript changes the transcript as it was is kept (call_check.record_edit). Saving what is already there is not
+an edit. An edit never accepts the call, never runs the opening-words rule again and never changes the outcome.
+
 POST and PATCH answer `no_answer_email` (#990, spec #988): the No-answer email of the contact's company after
 the change (bd/no_answer.py), or null. The page opens the pop-up only when it is due, `for_me` and its `id` is
 the entry just logged (the Unanswered try that reached the count).
@@ -34,7 +40,7 @@ from fastapi import Body, Depends
 
 from .. import auth, bizdate, call_summary, db, errors, events, notify, paging, recordings, serialize, web
 from .. import interactions_service as svc
-from .. import no_answer, recorder
+from .. import call_check, no_answer, recorder
 
 router = web.make_router()
 
@@ -49,6 +55,11 @@ NO_INTERACTION = svc.NO_INTERACTION
 NOTHING_TO_CHECK = "That call has nothing to check."
 STEP_CHANGED = "Claude's suggested next step changed after you opened this call. Look at it again, then accept."
 SAY_THE_STEP = "Say which suggested next step you saw (null for none)."
+HELD_GONE = "This call is already checked. Change its next step on the contact."
+HELD_CHANGED = "Claude's suggested next step changed after you opened this call. Look at it again."
+TRANSCRIPT_EMPTY = "The transcript can't be empty."
+HELD_SHAPE = "Send the step as {id, action, due_date}."
+HELD_ACTION_MAX = 500      # the contact's next_step (contacts_service.TEXT_MAX), as the suggestion's Confirm
 
 
 # ── input helpers ────────────────────────────────────────────────────────────────────────────
@@ -106,6 +117,37 @@ def _direction(value):
     if value not in svc.DIRECTIONS:
         raise errors.bad_request("Some fields need fixing.", {"direction": "Use in or out."})
     return value
+
+
+def _held_step(value):
+    """PATCH's `held_step` (#1097), checked: (id, action, due_date, promised or None). 400 with the field to fix, in
+    the words of the suggestion's Confirm (bd/routers/recommendations.py). A date before today (Central) is refused
+    by call_summary.edit_held, unless it is the step's own day (the words of a step left waiting can be fixed)."""
+    sid = paging.as_id(value.get("id")) if isinstance(value, dict) else None
+    if sid is None:
+        raise errors.bad_request("Some fields need fixing.", {"held_step": HELD_SHAPE})
+    fields = {}
+    action = value.get("action")
+    if not isinstance(action, str) or not action.strip():
+        fields["action"] = "Say what's next."
+    elif len(action.strip()) > HELD_ACTION_MAX:
+        fields["action"] = "Use at most %d characters." % HELD_ACTION_MAX
+    day = value.get("due_date")
+    if day is not None and day != "":
+        try:
+            if not isinstance(day, str):
+                raise ValueError
+            day = bizdate.parse_date(day)
+        except ValueError:
+            fields["due_date"] = "Use a date (YYYY-MM-DD)."
+    else:
+        day = None
+    promised = value.get("promised")
+    if promised is not None and not isinstance(promised, bool):
+        fields["promised"] = "Use true or false."
+    if fields:
+        raise errors.bad_request("Some fields need fixing.", fields)
+    return sid, action.strip(), day, promised
 
 
 def _kind_outcome(kind, outcome):
@@ -200,6 +242,29 @@ def patch_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth
             changes["summary"] = _text(body["summary"], "summary", svc.SUMMARY_MAX, "")
         if "transcript" in body:
             changes["transcript"] = _text(body["transcript"], "transcript", svc.TRANSCRIPT_MAX, None)
+            # A Recorded call's transcript is fixed, never emptied (#1097): an empty one would hide it, and its
+            # first transcript, from every reader.
+            if changes["transcript"] is None and row["transcript"] and call_check.has_check(conn, iid):
+                raise errors.bad_request("Some fields need fixing.", {"transcript": TRANSCRIPT_EMPTY})
+        held = _held_step(body["held_step"]) if "held_step" in body else None
+        stepped = False
+        if held is not None:
+            # Claude's held step, changed before Accept (#1097): the person's step from now.
+            try:
+                stepped = call_summary.edit_held(conn, iid, user, *held, bizdate.today_central())
+            except call_summary.NothingToCheck:
+                raise errors.conflict(NOTHING_TO_CHECK) from None
+            except call_summary.AlreadyChecked:
+                raise errors.conflict(HELD_GONE) from None
+            except call_summary.StepChanged:
+                raise errors.conflict(HELD_CHANGED) from None
+            except call_summary.PastDay:
+                raise errors.bad_request("Some fields need fixing.", {"due_date": "Pick today or a later day."}) from None
+        # Edited by (#1097): what really changed on a Recorded call. A transcript edit keeps the first transcript.
+        said = "summary" in changes and (changes["summary"] or "") != (row["summary"] or "")
+        heard = "transcript" in changes and (changes["transcript"] or "") != (row["transcript"] or "")
+        if said or heard or stepped:
+            call_check.record_edit(conn, iid, user, first_transcript=(row["transcript"] or "") if heard else None)
         irow = svc.update_interaction(conn, row, changes)
         email = no_answer.for_contact(conn, row["contact_id"], user["id"])
     return {"ok": True, "interaction": serialize.interaction(irow, user), "no_answer_email": email}

@@ -440,8 +440,9 @@ INTERACTION_SELECT = (
     " cr.audio_deleted_at as recording_deleted_at, cr.transcribed_at as recording_transcribed_at,"
     " cc.interaction_id as check_id, cc.accepted_at as check_accepted_at, cc.accepted_by as check_accepted_by,"
     " ab.name as check_accepted_by_name, cc.edited_at as check_edited_at, cc.edited_by as check_edited_by,"
-    " eb.name as check_edited_by_name, hs.id as held_id, hs.action as held_action, hs.due_date as held_due_date,"
-    " hs.reason as held_reason, hs.promised as held_promised, sr.done_at as summary_done_at"
+    " eb.name as check_edited_by_name, cc.first_transcript as check_first_transcript,"
+    " hs.id as held_id, hs.action as held_action, hs.due_date as held_due_date, hs.reason as held_reason,"
+    " hs.promised as held_promised, sr.done_at as summary_done_at"
     " from interactions i"
     " join contacts c on c.id = i.contact_id"
     " join companies co on co.id = c.company_id"
@@ -479,7 +480,9 @@ def call_check(row: Row, viewer: Any = None) -> dict | None:
     entry with no check (anything that is not a Recorded call). `can_check`: may `viewer` (the signed-in BD
     user) Accept or edit it (the rule for editing a logged call). `held_step`: Claude's step held until
     Accept, else None. `summary_coming`: Claude's summary is still to be written (a transcript, no summary,
-    and the summary worker not done with the call)."""
+    and the summary worker not done with the call). `edited_by` / `edited_at`: the last person to edit its summary,
+    held step or transcript, and when (#1097, "Edited by"); `first_transcript`: the transcript as the machine made
+    it, kept the first time a person changed it, else None. Both are for everyone who can read the call."""
     if row.get("check_id") is None:
         return None
     held = None
@@ -494,6 +497,7 @@ def call_check(row: Row, viewer: Any = None) -> dict | None:
         "edited_at": ts(row.get("check_edited_at")),
         "edited_by": user_ref(row["check_edited_by"], row.get("check_edited_by_name"))
         if row.get("check_edited_by") is not None else None,
+        "first_transcript": row.get("check_first_transcript") or None,
         "can_check": may_change_entry(viewer, row.get("user_id")),
         "held_step": held,
         "summary_coming": bool((row.get("transcript") or "").strip()) and not (row.get("summary") or "").strip()

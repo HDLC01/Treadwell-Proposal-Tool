@@ -73,6 +73,14 @@
  * it goes nowhere until Accept) and Accept (one click, no confirm: POST /api/bd/interactions/{id}/accept).
  * Anyone else sees the call as before.
  *
+ * EDIT THE CALL (#1097, GLOSSARY.md "Edited by"). Each part of the check box has an Edit, one part at a time
+ * (S.editing = the call, S.editPart = summary | step | transcript): the Call summary and the transcript in a text
+ * box (PATCH /api/bd/interactions/{id}), the held step in BDCall's step editor (PATCH {"held_step"}). The
+ * transcript sits in the box, under its toggle. On a Recorded call the entry's own Edit (after Accept, or for
+ * anyone who may edit it) has the Call summary and the transcript. Saving an edit keeps the call waiting. Once
+ * anything was edited, everyone reading the call sees "Edited by <name>" and when, and the first transcript under
+ * a First transcript toggle in the transcript.
+ *
  * RECORD A CALL (#884). Beside Log, for a person with can.send on a contact that is not archived, when
  * the browser can record (window.BDRecord, bd-record.js: the red bar, the leave guard, the upload).
  * A call it filed shows in History as a "Recorded call" until its transcript says how it went (#885),
@@ -267,6 +275,7 @@
     S.stepEdit = false;
     S.suggest = false;
     S.editing = null;
+    S.editPart = null;
     S.stale = false;
     return fetchContact().then(render);
   }
@@ -1008,28 +1017,56 @@
         '" data-src="' + esc(i.recording.url) + '" aria-expanded="false" aria-controls="cd-audio-' + esc(i.id) + '">' +
         ico("play", 16) + "Play</button>";
     }
-    if (i.transcript) {
-      links += '<button type="button" class="btn-link cd-tl-tx" data-act="transcript" aria-expanded="false" aria-controls="cd-tx-' + i.id + '">Transcript</button>';
-    }
     var editing = S.editing != null && S.editing === i.id;
-    // A Recorded call that waits for this person's check (#1096): its words show in the check box.
+    // A Recorded call that waits for this person's check (#1096): its words, and its transcript (#1097), show in
+    // the check box.
     var checking = !!(i.check && i.check.state === "waiting" && i.check.can_check);
+    if (i.transcript && !checking) links += transcriptToggleHtml(i);
     var words = kindWord(i) + ", " + when.join(", ");
     return '<li class="tl-item cd-tl-item" data-row="' + n + '" data-interaction="' + esc(i.id) + '">' +
       '<span class="cd-tl-ico' + (i.counts_as_touch ? " is-touch" : "") + '" aria-hidden="true">' + ico(kindIcon(i), 20) + "</span>" +
       '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(kindWord(i)) + "</span>" + pill + "</span>" +
       '<span class="cd-tl-when">' + esc(when.join(" · ")) + "</span></div>" +
-      (editing ? entryEditorHtml(i) : (checking ? checkBoxHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>" : ""))) +
+      (editing && !S.editPart ? entryEditorHtml(i) : (checking ? checkBoxHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>" : ""))) +
+      editedHtml(i) +
       (sent && i.user && i.user.name ? '<p class="cd-tl-by">Logged by ' + esc(i.user.name) + ".</p>" : "") +
       (links ? '<p class="cd-tl-links">' + links + "</p>" : "") +
       (i.recording && i.kind !== "note" ? '<div class="cd-tl-txslot" data-tx-slot="' + esc(i.id) + '">' + transcriptStateHtml(i) + "</div>" : "") +
       (playable ? '<div class="cd-tl-audio" id="cd-audio-' + esc(i.id) + '" hidden></div>' : "") +
-      (i.transcript ? '<div class="cd-tl-transcript" id="cd-tx-' + i.id + '" hidden>' +
-        // Record a Call hears the phone on speaker: one voice track, nobody's name on a line (#885).
-        (i.recording ? '<p class="cd-tl-tx-mark">Recorded on speaker</p><div class="cd-tl-tx-text">' + esc(i.transcript) + "</div>"
-          : esc(i.transcript)) + "</div>" : "") +
-      (editing ? "" : entryActsHtml(i, words)) +
+      (checking ? "" : transcriptHtml(i)) +
+      (editing ? "" : entryActsHtml(i, words, checking)) +
       "</div></li>";
+  }
+
+  function transcriptToggleHtml(i) {
+    return '<button type="button" class="btn-link cd-tl-tx" data-act="transcript" aria-expanded="false" aria-controls="cd-tx-' +
+      esc(i.id) + '">Transcript</button>';
+  }
+
+  /** The call's transcript, hidden until its toggle opens it, and once a person changed it (#1097) the first
+   *  transcript, as the machine made it, under its own First transcript toggle. */
+  function transcriptHtml(i) {
+    if (!i.transcript) return "";
+    var first = i.check && i.check.first_transcript;
+    return '<div class="cd-tl-transcript" id="cd-tx-' + esc(i.id) + '" hidden>' +
+      // Record a Call hears the phone on speaker: one voice track, nobody's name on a line (#885).
+      (i.recording ? '<p class="cd-tl-tx-mark">Recorded on speaker</p><div class="cd-tl-tx-text">' + esc(i.transcript) + "</div>"
+        : esc(i.transcript)) +
+      (first ? '<p class="cd-tl-first-toggle"><button type="button" class="btn-link cd-tl-tx" data-act="transcript"' +
+        ' aria-expanded="false" aria-controls="cd-ftx-' + esc(i.id) + '">First transcript</button></p>' +
+        '<div class="cd-tl-first" id="cd-ftx-' + esc(i.id) + '" hidden><p class="cd-tl-tx-mark">What the machine first heard</p>' +
+        '<div class="cd-tl-tx-text">' + esc(first) + "</div></div>" : "") + "</div>";
+  }
+
+  /** "Edited by Avery Quill today at 3:04 PM." (#1097, GLOSSARY.md "Edited by"): the last person who changed the
+   *  call's summary, held step or transcript, and when (Central), for everyone who reads the call. */
+  function editedHtml(i) {
+    var c = i.check;
+    if (!c || !c.edited_by) return "";
+    var day = dayWord(c.edited_at), time = BD.fmtBizTime(c.edited_at);
+    var when = day === "Today" ? "today" : (day ? "on " + day : "");
+    return '<p class="cd-tl-by" data-edited>Edited by ' + esc(c.edited_by.name || "someone") +
+      (when ? " " + esc(when) + (time ? " at " + esc(time) : "") : "") + ".</p>";
   }
 
   /** The check box of a Recorded call that waits for this person's check (#1096, GLOSSARY.md "Waiting for you
@@ -1039,26 +1076,115 @@
    *  as before. */
   function checkBoxHtml(i) {
     var c = i.check, held = c.held_step;
+    // The part being edited (#1097): its editor stands in its place, and no other Edit or Accept shows meanwhile.
+    var part = S.editing === i.id ? S.editPart : null;
     // A Record a Call call whose transcript is still to be made: Claude writes the summary from it after.
     var noTranscriptYet = !i.transcript && !!(i.recording && !i.recording.transcribed_at);
     var coming = c.summary_coming || noTranscriptYet;
-    var summary = i.summary ? '<p class="cd-tl-text" data-check-summary>' + esc(i.summary) + "</p>"
-      : '<p class="cd-tl-note" data-check-summary>' + (noTranscriptYet ? "Claude writes the summary once the transcript is made."
-        : (c.summary_coming ? "Claude is writing the summary." : "No summary on this call.")) + "</p>";
-    var step = held ? '<p class="cd-check-step" data-check-step>' + esc(held.action) +
+    var summary = part === "summary" ? partEditorHtml(i, "summary")
+      : (i.summary ? '<p class="cd-tl-text" data-check-summary>' + esc(i.summary) + "</p>"
+        : '<p class="cd-tl-note" data-check-summary>' + (noTranscriptYet ? "Claude writes the summary once the transcript is made."
+          : (c.summary_coming ? "Claude is writing the summary." : "No summary on this call.")) + "</p>");
+    var step = part === "step" && held ? '<div class="cd-check-stepedit" data-check-step-editor></div>'
+      : (held ? '<p class="cd-check-step" data-check-step>' + esc(held.action) +
         (held.due_date ? '<span class="cd-check-when">, ' + esc(BD.fmtDay(held.due_date, S.today)) + "</span>" : "") + "</p>"
-      : '<p class="cd-tl-note" data-check-step>' + (coming ? "It comes with the summary." : "No next step suggested.") + "</p>";
+      : '<p class="cd-tl-note" data-check-step>' + (coming ? "It comes with the summary." : "No next step suggested.") + "</p>");
+    var tx = !i.transcript ? "" : partHeadHtml(i, "transcript", !part) +
+      (part === "transcript" ? partEditorHtml(i, "transcript")
+        : '<p class="cd-tl-links cd-check-txlink">' + transcriptToggleHtml(i) + "</p>" + transcriptHtml(i));
     // A BD admin checking someone else's call reads whose check it is.
     var me = S.me && S.me.user;
     var mine = !i.user || !!(me && i.user.id === me.id);
     var wait = mine ? "Waiting for you to check" : "Waiting for " + (i.user.name || "its salesperson") + " to check";
     return '<div class="cd-check" data-check="' + esc(i.id) + '">' +
       '<p class="cd-check-wait"><span class="pill pill-warn">' + esc(wait) + "</span></p>" +
-      '<p class="cd-check-label">Call summary</p>' + summary +
-      '<p class="cd-check-label">Suggested next step</p>' + step +
-      '<div class="cd-check-acts"><button type="button" class="btn" data-act="check-accept" data-entry="' + esc(i.id) +
-      '" data-held="' + esc(held ? held.id : "") + '" aria-label="' + esc(acceptLabel(i)) +
-      '">Accept</button></div></div>';
+      partHeadHtml(i, "summary", !part) + summary +
+      partHeadHtml(i, "step", !part && !!held) + step + tx +
+      (part ? "" : '<div class="cd-check-acts"><button type="button" class="btn" data-act="check-accept" data-entry="' + esc(i.id) +
+        '" data-held="' + esc(held ? held.id : "") + '" aria-label="' + esc(acceptLabel(i)) +
+        '">Accept</button></div>') + "</div>";
+  }
+
+  var EDIT_PART = { summary: "Edit the call summary", step: "Edit the suggested next step", transcript: "Edit the transcript" };
+  var PART_LABEL = { summary: "Call summary", step: "Suggested next step", transcript: "Transcript" };
+
+  /** Part `part`'s label in the check box (its id names the part's text box), with its Edit (#1097) when
+   *  `editable`. */
+  function partHeadHtml(i, part, editable) {
+    return '<div class="cd-check-head"><p class="cd-check-label" id="cd-chk-' + part + "-" + esc(i.id) + '">' + esc(PART_LABEL[part]) + "</p>" +
+      (editable ? '<button type="button" class="btn-link cd-check-edit" data-act="check-edit" data-part="' + part +
+        '" data-entry="' + esc(i.id) + '" aria-label="' + esc(EDIT_PART[part]) + '">' + ico("pencil", 16) + "Edit</button>" : "") +
+      "</div>";
+  }
+
+  /** The Call summary's or the transcript's words in a text box, in place, with Save and Cancel (Escape cancels). */
+  function partEditorHtml(i, part) {
+    var tx = part === "transcript";
+    return '<div class="field cd-tl-edit"><textarea class="textarea" id="' + (tx ? "cd-entry-tx" : "cd-entry-text") +
+      '" rows="' + (tx ? 8 : 3) + '" aria-labelledby="cd-chk-' + part + "-" + esc(i.id) + '">' +
+      esc((tx ? i.transcript : i.summary) || "") + "</textarea>" +
+      '<p class="field-error" id="cd-entry-err" role="alert" hidden></p>' +
+      '<div class="cd-actions"><button type="button" class="btn" data-act="entry-save" data-entry="' + esc(i.id) + '">Save</button>' +
+      '<button type="button" class="btn btn-tertiary" data-act="entry-cancel" data-entry="' + esc(i.id) + '">Cancel</button></div></div>';
+  }
+
+  /** Edit on one part of the check box (#1097): that part's editor in place. The held step uses BDCall's step
+   *  editor (its words, its day, and whether the contact asked for that day). */
+  function openCheckEdit(btn) {
+    var id = Number(btn.getAttribute("data-entry")), part = btn.getAttribute("data-part");
+    var it = interactionOf(id);
+    if (!it || !it.check || !EDIT_PART[part]) return;
+    S.editing = id;
+    S.editPart = part;
+    redrawHistory();
+    if (part === "step") return;   // redrawHistory mounted the step editor
+    var ta = $(part === "transcript" ? "cd-entry-tx" : "cd-entry-text");
+    if (ta) { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) { /* not a text box */ } }
+  }
+
+  function mountHeldStep(it) {
+    var held = it.check && it.check.held_step;
+    var host = root.querySelector('#cd-history li[data-interaction="' + it.id + '"] [data-check-step-editor]');
+    if (!host || !held) return;
+    drawEditor(host, {
+      action: held.action, date: held.due_date || "", promised: !!held.promised,
+      promisedLabel: first() + " asked for this date", today: S.today,
+      actionLabel: "What's next", dateLabel: "When",
+      // A call left waiting past its step's day, or a step with no day: its words can be fixed and the day kept.
+      keepDay: true,
+      onSave: function (v) { saveHeldStep(it.id, held, v, host); },
+      onCancel: function () { cancelEntry(it.id); },
+    });
+  }
+
+  /** The held step changed (PATCH {"held_step"}): it stays held, nothing reaches the contact until Accept. The
+   *  body names the step the box showed; when Claude's step changed since, the server takes nothing (409) and the
+   *  page is read again. */
+  function saveHeldStep(id, held, v, host) {
+    // Nothing changed saves nothing, as the entry's own Save.
+    if (v.action === held.action && (v.date || null) === (held.due_date || null) && !!v.promised === !!held.promised) {
+      cancelEntry(id);
+      return;
+    }
+    var btn = host.querySelector('[data-act="rec-save"]');
+    if (btn) setBusy(btn, true);
+    Api.patch(Api.path("interactions", id), { held_step: { id: held.id, action: v.action, due_date: v.date || null, promised: !!v.promised } })
+      .then(function () {
+        return reload().then(function () {
+          focusOn(editReturn(id, "step"), '#cd-history li[data-interaction="' + id + '"]', "#cd-hist-h");
+          BD.toast("Next step saved. Nothing changes on the contact until you accept the call.", { kind: "ok" });
+        });
+      }, function (e) {
+        if (btn) setBusy(btn, false);
+        fail(e);
+        if (e && e.status === 409) reload().then(null, function () {});
+      });
+  }
+
+  /** Where focus goes back to when an edit of call `id` ends: the Edit it was opened with. */
+  function editReturn(id, part) {
+    return part ? '[data-act="check-edit"][data-entry="' + id + '"][data-part="' + part + '"]'
+      : '[data-act="entry-edit"][data-entry="' + id + '"]';
   }
 
   /** Accept's name for a screen reader, which names the call (a contact can have several waiting). */
@@ -1195,9 +1321,10 @@
 
   /** Draft follow-up email (a call, can.send), Edit (the person who logged it, manage_entries) and Delete
    *  (manage_entries) under an entry. */
-  function entryActsHtml(i, words) {
+  function entryActsHtml(i, words, checking) {
     var acts = draftShown(i) ? draftButtonHtml(i, words) : "";
-    if (mayEditEntry(i)) {
+    // A call in its check box has an Edit on each part (#1097) instead.
+    if (mayEditEntry(i) && !checking) {
       acts += '<button type="button" class="btn-link cd-tl-act" data-act="entry-edit" data-entry="' + esc(i.id) +
         '" aria-label="' + esc("Edit: " + words) + '">' + ico("pencil", 16) + "Edit</button>";
     }
@@ -1212,8 +1339,12 @@
    *  has "Who sent it?" I sent it | They sent it (#867). */
   function entryEditorHtml(i) {
     var dir = BD.isMessageKind(i.kind) ? BD.whoSentHTML({ act: "entry-dir", dir: S.editDir, id: "cd-entry-dir", cls: "cd-tl-dir" }) : "";
-    return dir + '<div class="field cd-tl-edit"><label for="cd-entry-text">What happened</label>' +
+    // A Recorded call (#1097): its Call summary and its transcript, each saved as the person's (Edited by).
+    var recorded = !!i.check;
+    return dir + '<div class="field cd-tl-edit"><label for="cd-entry-text">' + (recorded ? "Call summary" : "What happened") + "</label>" +
       '<textarea class="textarea" id="cd-entry-text" rows="3">' + esc(i.summary || "") + "</textarea>" +
+      (recorded && i.transcript ? '</div><div class="field cd-tl-edit"><label for="cd-entry-tx">Transcript</label>' +
+        '<textarea class="textarea" id="cd-entry-tx" rows="6">' + esc(i.transcript) + "</textarea>" : "") +
       '<p class="field-error" id="cd-entry-err" role="alert" hidden></p>' +
       '<div class="cd-actions"><button type="button" class="btn" data-act="entry-save" data-entry="' + esc(i.id) + '">Save</button>' +
       '<button type="button" class="btn btn-tertiary" data-act="entry-cancel" data-entry="' + esc(i.id) + '">Cancel</button></div></div>';
@@ -1280,6 +1411,12 @@
   function redrawHistory() {
     var hist = $("cd-history");
     if (hist) hist.outerHTML = historyHtml();
+    // The held step's editor (#1097) lives in BDCall, outside the markup: mounted again after every redraw (Show
+    // more, a settled transcript), so an open edit never loses its Save and Cancel.
+    if (S.editing != null && S.editPart === "step") {
+      var it = interactionOf(S.editing);
+      if (it) mountHeldStep(it);
+    }
   }
 
   function editEntry(id) {
@@ -1292,8 +1429,10 @@
   }
 
   function cancelEntry(id) {
+    var part = S.editPart;
     S.editing = null;
-    var back = function () { focusOn('[data-act="entry-edit"][data-entry="' + id + '"]', "#cd-hist-h"); };
+    S.editPart = null;
+    var back = function () { focusOn(editReturn(id, part), editReturn(id, null), "#cd-hist-h"); };
     if (settled(back)) return;
     redrawHistory();
     back();
@@ -1314,22 +1453,36 @@
    *  some words. Nothing changed saves nothing. */
   function saveEntry(btn, id) {
     var it = interactionOf(id);
-    var ta = $("cd-entry-text"), err = $("cd-entry-err");
-    if (!it || !ta) return;
-    var text = ta.value.trim();
+    // The words box, and on a Recorded call the transcript box (#1097); a check box part has one of the two.
+    var ta = $("cd-entry-text"), tx = $("cd-entry-tx"), err = $("cd-entry-err");
+    if (!it || (!ta && !tx)) return;
+    var text = ta ? ta.value.trim() : "";
     err.hidden = true;
     var body = {};
-    if (text !== String(it.summary || "").trim()) body.summary = text;
+    if (ta && text !== String(it.summary || "").trim()) body.summary = text;
+    if (tx && tx.value.trim() !== String(it.transcript || "").trim()) body.transcript = tx.value.trim();
     if (BD.isMessageKind(it.kind) && S.editDir !== BD.normDir(it.direction)) body.direction = S.editDir;
     if (!Object.keys(body).length) { cancelEntry(id); return; }
-    if (!text && it.kind === "note") { err.textContent = "Type the note first."; err.hidden = false; ta.focus(); return; }
+    if (ta && !text && it.kind === "note") { err.textContent = "Type the note first."; err.hidden = false; ta.focus(); return; }
+    // A Recorded call's transcript is fixed, never emptied (#1097; the server refuses it too).
+    if ("transcript" in body && !body.transcript && it.check) {
+      err.textContent = "The transcript can't be empty. Press Cancel to keep it as it was."; err.hidden = false; tx.focus(); return;
+    }
+    var part = S.editPart;
     setBusy(btn, true);
     Api.patch(Api.path("interactions", id), body).then(function () {
       return reload().then(function () {
-        focusOn('[data-act="entry-edit"][data-entry="' + id + '"]', "#cd-hist-h");
-        BD.toast("Entry saved.", { kind: "ok" });
+        focusOn(editReturn(id, part), editReturn(id, null), '#cd-history li[data-interaction="' + id + '"]', "#cd-hist-h");
+        BD.toast(savedWords(it, body), { kind: "ok" });
       });
-    }, function (e) { setBusy(btn, false); err.textContent = errText(e); err.hidden = false; ta.focus(); });
+    }, function (e) { setBusy(btn, false); err.textContent = errText(e); err.hidden = false; (ta || tx).focus(); });
+  }
+
+  function savedWords(it, body) {
+    if (!it.check) return "Entry saved.";
+    if ("transcript" in body && "summary" in body) return "Call summary and transcript saved.";
+    if ("transcript" in body) return "Transcript saved.";
+    return "summary" in body ? "Call summary saved." : "Entry saved.";
   }
 
   /** A BD admin takes a wrong entry off the history, after asking. */
@@ -2548,6 +2701,7 @@
       case "play": togglePlay(btn); break;
       case "make-transcript": makeTranscript(btn); break;
       case "check-accept": acceptCall(btn); break;
+      case "check-edit": openCheckEdit(btn); break;
       case "confirm-toggle": toggleConfirm(btn); break;
       case "edit": openEdit(btn, "details"); break;
       case "cadence": openEdit(btn, "cadence"); break;
@@ -2602,7 +2756,7 @@
       }
     });
     root.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && e.target && e.target.id === "cd-entry-text" && S.editing != null) {
+      if (e.key === "Escape" && e.target && (e.target.id === "cd-entry-text" || e.target.id === "cd-entry-tx") && S.editing != null) {
         e.preventDefault();
         cancelEntry(S.editing);
         return;

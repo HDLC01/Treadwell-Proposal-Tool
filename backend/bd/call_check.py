@@ -5,6 +5,7 @@ call filed from now on waits for its salesperson's check, and Claude's next step
     call_check.start(conn, interaction_id, speech=True)   # filed: it waits (no speech: checked at once)
     call_check.mark_checked(conn, interaction_id)         # checked by nobody (no speech, a person's words)
     call_check.waiting(conn, interaction_id)              # does it wait? (locks its row)
+    call_check.record_edit(conn, interaction_id, person, first_transcript=old)   # Edited by (#1097)
 
 THE STATE lives in call_checks (migration 032), one row per Recorded call, deleted with it. A call WAITS while
 its accepted_at is null and is CHECKED once it is set; accepted_by is who pressed Accept, null when nobody did
@@ -24,6 +25,12 @@ its recommended answer).
 WHAT WAITING HOLDS BACK, and Accept, are call_summary.py's (its _write keeps Claude's step as a 'held'
 suggestion on a waiting call; call_summary.accept applies it by Option B). This module is a leaf: recorder.py,
 recordings.py and call_summary.py import it, never the other way round.
+
+EDITS (#1097): a change to the call's summary, its held step (before Accept) or its transcript records its last
+editor and when (edited_by, edited_at). The first time the transcript changes, the transcript as it was is kept in
+first_transcript, once. An edit never accepts the call and never runs the opening-words rule again, so the call's
+outcome and its Unanswered try stay as they are. An edited summary is a person's words: the summary worker writes
+only on a call with no summary.
 
 WHO MAY CHECK: auth.may_change_entry, the rule for editing a logged call (the person who logged it, or a BD
 admin). Nothing here logs a word of the call.
@@ -48,6 +55,26 @@ def mark_checked(conn, interaction_id) -> None:
                  (interaction_id,))
     conn.execute("update ai_recommendations set status = 'dismissed', decided_at = bd_now()"
                  " where interaction_id = %s and status = 'held'", (interaction_id,))
+
+
+def record_edit(conn, interaction_id, person: dict, *, first_transcript: str | None = None) -> bool:
+    """A person edited the call's summary, its held step or its transcript (#1097, PATCH /api/bd/interactions/{id}):
+    they are its last editor, now ("Edited by <name>"). `first_transcript` is the transcript as it was before a
+    transcript edit (None when the transcript did not change); it is kept the first time only and never
+    overwritten ('' when the call had none). Editing never accepts the call (spec #1095 open question 6) and never
+    touches its outcome. A call with no check (not a Recorded call) records nothing: returns False."""
+    row = conn.execute(
+        "update call_checks set edited_at = bd_now(), edited_by = %s,"
+        " first_transcript = case when %s then coalesce(first_transcript, %s) else first_transcript end"
+        " where interaction_id = %s returning interaction_id",
+        (person["id"], first_transcript is not None, first_transcript or "", interaction_id)).fetchone()
+    return row is not None
+
+
+def has_check(conn, interaction_id) -> bool:
+    """Is this a Recorded call (it has a check, waiting or accepted)?"""
+    return conn.execute("select 1 from call_checks where interaction_id = %s",
+                        (interaction_id,)).fetchone() is not None
 
 
 def waiting(conn, interaction_id) -> bool:
