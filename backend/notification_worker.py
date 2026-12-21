@@ -71,6 +71,9 @@ THE SWITCHES:
                                            alert endpoint (#976, bell_email). Staging's
                                            compose defaults it to OFF: it would email real
                                            people)
+  BELL_URGENT_EMAIL_NEEDS_ONLY  on | off  (default OFF. Staging's compose sets it ON: the Urgent
+                                           email sends nothing unless BELL_WORKER_ONLY names
+                                           the fixture users)
   BELL_BD_MORNING_ENABLED       on | off  (default ON: the BD morning list above. Staging's compose
                                            keeps it OFF, whatever its .env says: staging's BD data
                                            holds RJ's real contacts)

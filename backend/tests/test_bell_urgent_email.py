@@ -23,7 +23,7 @@ import pytest
 
 import notification_store
 import project_facts
-from bell_world import ADMIN, KYLE, KYLENE, WILL, launch  # noqa: F401
+from bell_world import ADMIN, GONE, KYLE, KYLENE, WILL, launch  # noqa: F401
 from bell_world import world as _world  # noqa: F401
 
 CT = project_facts.biz_tz()
@@ -229,6 +229,143 @@ def test_only_fixture_users_are_emailed_when_the_server_is_limited(world, monkey
     assert world.alerts == [], "an outside address is never a fixture user"
 
 
+def test_a_paused_account_on_a_role_list_is_never_emailed(world):
+    """A paused or removed account HAS a sign-in, just not an active one: it is left out, as the
+    bell leaves it out, never treated as a person with no sign-in."""
+    world.roles(company_owner=[WILL, GONE])
+    world.now = central(15, 10, 0)
+    sent_job(world)
+    launch(world)
+    world.approved("p1", "Jayhawk", emailed=[KYLE, KYLENE, WILL])
+    at(world, central(15, 10, 1))
+    at(world, central(15, 11, 0))
+    assert world.alerts == [] and rows(world, GONE) == []
+
+
+def test_an_urgent_item_only_for_people_with_no_sign_in_is_still_emailed(world):
+    world.roles(billing=[OUTSIDE], company_owner=[OUTSIDE], estimating_head=[])
+    world.now = central(15, 10, 0)
+    world.project("p1", "Jayhawk")
+    world.sent("p1", "Jayhawk", estimator_email=GONE)
+    launch(world)
+    world.approved("p1", "Jayhawk", emailed=[])
+    at(world, central(15, 10, 1))
+    assert asked(world) == [("approved", [OUTSIDE])]
+
+
+def test_the_portal_is_told_who_has_no_sign_in(world):
+    world.roles(company_owner=[WILL, OUTSIDE])
+    world.now = central(15, 10, 0)
+    sent_job(world)
+    launch(world)
+    world.approved("p1", "Jayhawk", emailed=[KYLE, KYLENE])
+    at(world, central(15, 10, 1))
+    at(world, central(15, 10, 20))
+    assert asked(world) == [("approved", [OUTSIDE]), ("approved", [WILL])]
+    assert world.alerts[0]["no_sign_in"] == [OUTSIDE]
+    assert world.alerts[1]["no_sign_in"] == [], "Will has a bell to open"
+
+
+def test_more_than_20_people_go_in_groups_of_20(world):
+    many = ["owner%02d@partner.example" % i for i in range(23)]
+    world.roles(company_owner=many)
+    world.now = central(15, 10, 0)
+    sent_job(world)
+    launch(world)
+    world.approved("p1", "Jayhawk", emailed=[KYLE, KYLENE])
+    at(world, central(15, 10, 1))
+    sizes = [len(a["to"]) for a in world.alerts]
+    assert sizes == [20, 3]
+    assert sorted(e for a in world.alerts for e in a["to"]) == many
+
+
+def test_an_address_the_portal_refuses_is_dropped_and_the_rest_still_go(world):
+    world.now = central(15, 10, 0)
+    sent_job(world)
+    launch(world)
+    world.approved("p1", "Jayhawk", emailed=[KYLE])
+    at(world, central(15, 10, 1))
+    world.alert_invalid.add(WILL)
+    at(world, central(15, 10, 20))
+    assert asked(world) == [("approved", sorted([KYLENE, WILL]))]
+    at(world, central(15, 10, 40))
+    at(world, central(15, 12, 0))
+    assert len(world.alerts) == 1, "a refused address is not asked about again"
+    [row] = [r for r in rows(world, WILL) if r["level"] == "urgent"]
+    assert row["email_due_at"] is None and row.get("emailed_at") is None
+
+
+def test_an_alert_the_portal_refuses_outright_is_not_retried_for_12_hours(world):
+    world.now = central(15, 10, 0)
+    sent_job(world)
+    launch(world)
+    world.approved("p1", "Jayhawk", emailed=[KYLE])
+    at(world, central(15, 10, 1))
+    world.alert_status = 400
+    at(world, central(15, 10, 20))
+    at(world, central(15, 10, 40))
+    at(world, central(15, 12, 0))
+    assert len(world.alerts) == 1, "a 400 is the request, not the weather"
+
+
+def test_an_old_moment_caught_up_late_is_not_emailed(world):
+    """The worker off for a day: the outbox catch-up records yesterday's question now. Its card
+    shows, but its email is too late to be any use and is dropped."""
+    world.now = central(15, 9, 0)
+    sent_job(world)
+    launch(world)
+    world.customer_message("p1", "Jayhawk", at=central(14, 10, 0))
+    at(world, central(15, 10, 0))
+    at(world, central(15, 10, 20))
+    assert world.alerts == []
+    assert world.card("kyle", "Jayhawk", tick=False), "the card still shows"
+
+
+def test_a_friday_night_question_is_not_too_old_on_monday_morning(world):
+    world.now = central(18, 15, 0)
+    sent_job(world)
+    launch(world)
+    world.customer_message("p1", "Jayhawk", at=central(18, 21, 0))
+    world.now = central(18, 21, 0)
+    at(world, central(18, 21, 1))
+    at(world, central(21, 7, 0))
+    assert asked(world) == [("question", [KYLE])]
+
+
+def test_a_server_that_needs_a_fixture_list_sends_nothing_without_one(world, monkeypatch):
+    monkeypatch.setenv("BELL_URGENT_EMAIL_NEEDS_ONLY", "on")
+    world.now = central(15, 10, 0)
+    sent_job(world)
+    launch(world)
+    world.customer_message("p1", "Jayhawk")
+    at(world, central(15, 10, 1))
+    at(world, central(15, 10, 20))
+    assert world.alerts == [], "switched on without BELL_WORKER_ONLY: nobody is emailed"
+    monkeypatch.setenv("BELL_WORKER_ONLY", KYLE)
+    at(world, central(15, 10, 40))
+    assert asked(world) == [("question", [KYLE])]
+
+
+def test_retention_closes_a_no_sign_in_ledger_row_that_was_never_sent(world, monkeypatch):
+    """With the email switched off, the ledger row of a person with no sign-in is never sent, and
+    no card of theirs leads retention to it. Once it is too late to send, retention closes it."""
+    monkeypatch.setenv("BELL_URGENT_EMAIL_ENABLED", "off")
+    world.roles(company_owner=[WILL, OUTSIDE])
+    world.now = central(15, 10, 0)
+    sent_job(world)
+    launch(world)
+    world.approved("p1", "Jayhawk", emailed=[KYLE, KYLENE, WILL])
+    at(world, central(15, 10, 1))
+    [row] = rows(world, OUTSIDE)
+    assert row.get("read_at") is None
+    active = [KYLE, WILL, KYLENE, ADMIN]
+    notification_store.retention(active, now=central(17, 9, 0))
+    assert rows(world, OUTSIDE)[0].get("read_at") is None, \
+        "not yet: a weekend of quiet hours could still be ahead of it"
+    notification_store.retention(active, now=central(18, 11, 0))
+    assert rows(world, OUTSIDE)[0]["read_by"] == "system"
+
+
 # ── launch, switches, failures ───────────────────────────────────────────────
 def test_what_exists_at_launch_is_never_emailed(world):
     world.now = central(15, 10, 0)
@@ -351,6 +488,8 @@ def test_staging_keeps_the_urgent_email_off_unless_switched_on():
     import pathlib
     compose = (pathlib.Path(__file__).resolve().parents[2] / "docker-compose.staging.yml").read_text()
     assert "BELL_URGENT_EMAIL_ENABLED=${BELL_URGENT_EMAIL_ENABLED:-off}" in compose
+    assert "- BELL_URGENT_EMAIL_NEEDS_ONLY=on\n" in compose.replace("\r\n", "\n"), \
+        "staging refuses to send unless BELL_WORKER_ONLY names the fixture users"
     import bell_email
     assert bell_email.ALERT_STEP == "bell_alert"
 

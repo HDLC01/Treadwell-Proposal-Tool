@@ -125,22 +125,35 @@ def _day_words(day: date) -> str:
 
 # ── the facts routing needs ───────────────────────────────────────────────
 _TTL_S = 60
-_CACHE: Dict[str, Any] = {"staff_at": 0.0, "staff": None}
+_CACHE: Dict[str, Any] = {"staff_at": 0.0, "staff": None, "accounts": None}
 _CACHE_LOCK = threading.Lock()
 
 
-def active_staff() -> List[str]:
-    """Every active staff account's email (not paused, not banned), read at most once a minute."""
+def _read_profiles() -> Tuple[List[str], List[str]]:
+    """(active staff, every account whatever its status), read at most once a minute."""
     with _CACHE_LOCK:
         if _CACHE["staff"] is not None and time.monotonic() - _CACHE["staff_at"] < _TTL_S:
-            return list(_CACHE["staff"])
+            return list(_CACHE["staff"]), list(_CACHE["accounts"] or [])
     rows = profiles.list_users()
     emails = sorted({(u.get("email") or "").strip().lower() for u in rows
                      if (u.get("status") or "active") == "active" and not u.get("banned_at")
                      and (u.get("email") or "").strip()})
+    accounts = sorted({(u.get("email") or "").strip().lower() for u in rows
+                       if (u.get("email") or "").strip()})
     with _CACHE_LOCK:
-        _CACHE.update(staff_at=time.monotonic(), staff=emails)
-    return list(emails)
+        _CACHE.update(staff_at=time.monotonic(), staff=emails, accounts=accounts)
+    return list(emails), list(accounts)
+
+
+def active_staff() -> List[str]:
+    """Every active staff account's email (not paused, not banned), read at most once a minute."""
+    return _read_profiles()[0]
+
+
+def all_accounts() -> List[str]:
+    """Every account's email, active, paused or banned: who HAS a sign-in (#976). A paused account
+    is somebody who has left, never a person with no sign-in."""
+    return _read_profiles()[1]
 
 
 _EMPTY_ROSTER: Dict[str, Any] = {"opt_ins": {}, "adds": {}, "mutes": {}}
@@ -283,7 +296,7 @@ def roster(refresh: bool = True) -> Optional[Dict[str, Any]]:
 
 def reset_for_tests() -> None:
     with _CACHE_LOCK:
-        _CACHE.update(staff_at=0.0, staff=None)
+        _CACHE.update(staff_at=0.0, staff=None, accounts=None)
     _ROSTER.reset()
     _SENT_ROWS.reset()
 
@@ -377,14 +390,22 @@ def _only_staff(pairs: List[Tuple[str, str]], staff: Iterable[str]) -> List[Tupl
 
 
 def _email_only(pairs: List[Tuple[str, str]], staff: Iterable[str]) -> List[str]:
-    """The Urgent recipients with no sign-in (#976): routed to, but not active staff, when the staff
-    list could be read at all, and allowed by BELL_WORKER_ONLY. They get the email at once and no
-    bell card (notification_store). A Normal or Info item for such a person is not sent anywhere."""
-    staff = set(staff)
-    if not staff:
+    """The Urgent recipients with no sign-in (#976): routed to, with no account at all, when the
+    staff list could be read, and allowed by BELL_WORKER_ONLY. They get the email at once and no
+    bell card (notification_store). A Normal or Info item for such a person is not sent anywhere.
+    A paused or banned account is NOT one of them: that person has left, and _only_staff leaves
+    them out of the bell, so they are left out of the email too."""
+    if not set(staff):
+        return []
+    try:
+        accounts = set(all_accounts())
+    except Exception as exc:  # noqa: BLE001 - nobody is emailed on a list that can't be read
+        log.warning("bell: the account list could not be read (%s)", type(exc).__name__)
+        return []
+    if not accounts:
         return []
     only = only_people()
-    return [p for p, lvl in pairs if lvl == store.URGENT and p not in staff
+    return [p for p, lvl in pairs if lvl == store.URGENT and p not in accounts
             and (only is None or p in only)]
 
 

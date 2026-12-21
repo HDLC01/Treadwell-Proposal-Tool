@@ -32,9 +32,10 @@ THE URGENT EMAIL (#976, decision 2 on #967): each Urgent row carries when it is 
 it, or at 7 AM Central when that falls in quiet hours (project_facts.after_quiet_hours); none at all
 for a person the portal already emailed about the same moment (the event's `emailed` list) and none
 for the first run's baseline. bell_email sends what is due while the row is still unread, once.
-A RECIPIENT WITH NO SIGN-IN (the event's `email_only` list: an Urgent recipient who is not active
-staff) gets a row due at once (quiet hours still hold it) and NO card, so nothing of theirs is ever
-on a bell; the row is closed once the email has gone.
+A RECIPIENT WITH NO SIGN-IN (the event's `email_only` list: an Urgent recipient with no account at
+all, bell._email_only) gets a row due at once (quiet hours still hold it) and NO card, so nothing of
+theirs is ever on a bell; the row is the email's ledger, closed once the email has gone or been
+dropped, and by retention when it never could go.
 
 A MISSING TABLE IS "BELL NOT SET UP" (NotSetUp), never a crash: the DDL is applied by hand to two
 databases (backend/ops/notifications.sql), so for a while one of them may not have it.
@@ -75,6 +76,9 @@ CARD_COLUMNS = ("person_email", "subject_kind", "subject_key", "newest_event_id"
                 "read_at", "dismissed_at", "pinned")
 _CHUNK = 100                                       # ids per `in` filter, to keep URLs short
 EMAIL_AFTER = timedelta(minutes=15)                # decision 2: unread this long, then an email
+# A no-sign-in ledger row still unsent this long after the bell got it can never be sent (a whole
+# weekend of quiet hours plus bell_email.STALE_AFTER is under 72 hours): retention closes it.
+EMAIL_LEDGER_AFTER = timedelta(days=3)
 _WRITE_CHUNK = 500                                 # rows per insert or upsert
 _FEED_LIMIT = 200                                  # cards one feed read returns
 
@@ -220,7 +224,10 @@ def record(events: Iterable[Mapping[str, Any]], people: Iterable[str] = (), *, s
         events_in_order = [by_key[str(ev["source_key"])] for ev in fresh
                            if str(ev["source_key"]) in by_key]
         to = {str(ev["source_key"]): _recipients(ev, who) for ev in fresh}
-        if events_in_order and any(to.values()):
+        # A person with no sign-in is given a row too (#976): an Urgent event only for them is
+        # still emailed, though nobody's bell shows it.
+        if events_in_order and (any(to.values()) or any(
+                _people_in(ev, "email_only") for ev in events_in_order)):
             _give(sb, events_in_order, to, seen=seen, now_iso=now_iso)
     log.info("notification store: %d new event(s)", len(events_in_order))
     return len(events_in_order)
@@ -854,6 +861,8 @@ def retention(active: Iterable[str], now: Optional[datetime] = None,
          (`active`: the active accounts' emails; an empty list closes nothing, because "nobody is
          active" is a failed read, never a fact). Unread Urgent rows are kept until read, but only
          for people who can read them: a departed estimator's rows would otherwise grow forever.
+         A no-sign-in ledger row (#976) has no card to find it by, so an Urgent row of someone
+         not active that is EMAIL_LEDGER_AFTER old is closed too.
       2. Delete every row read more than `days` ago.
       3. Delete every event detected more than `days` ago that has no unread row left (its read
          rows go with it). Not the events of `keep_sources`, nor those whose source key starts
@@ -883,6 +892,18 @@ def retention(active: Iterable[str], now: Optional[datetime] = None,
                 _run(sb.table(CARDS).update({"unread_count": 0, "level": None, "pinned": False,
                                              "read_at": now_iso})
                      .eq("person_email", person).gt("unread_count", 0))
+            # The ledger rows of people with no sign-in (#976) have no card to lead here. One
+            # the email never took (switched off, no portal) is closed once it is too late to
+            # send, or its event could never be deleted.
+            late = _iso(now - EMAIL_LEDGER_AFTER)
+            shut = [int(r["id"]) for r in _paged(
+                lambda: sb.table(ROWS).select("id,person_email").eq("level", URGENT)
+                .is_("read_at", "null").lt("created_at", late).order("id"))
+                if _email(r.get("person_email")) not in keep]
+            for part in _chunks(shut):
+                _run(sb.table(ROWS).update({"read_at": now_iso, "read_by": "system"})
+                     .in_("id", part).is_("read_at", "null"))
+            done["closed"] += len(shut)
         res = _run(sb.table(ROWS).delete().lt("read_at", cutoff))
         done["rows"] = len(res.data or [])
         kept = {str(s) for s in keep_sources}

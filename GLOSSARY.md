@@ -122,11 +122,11 @@ Monday to Friday, 7 AM to 5 PM Central; holidays count, for now. The Bell reads 
 _Avoid_: Workday (a weekday inside a job's Duration), business hours
 
 **Quiet hours**:
-Monday to Friday 8 PM to 7 AM Central, and all of Saturday and Sunday. No staff email goes out in them: the Urgent email and the portal's Customer-message emails to staff (a chat question, an email reply, a follow-up worker note) wait until the next weekday 7 AM. A Customer's own emails are never held, and the other portal step emails (sent, approved, deposits, contacts) go at once. The Bell card still shows the real time (#976).
+Monday to Friday 8 PM to 7 AM Central, and all of Saturday and Sunday. Some staff emails wait them out: the Urgent email and the portal's Customer-message emails to staff (a chat question, an email reply, a follow-up worker note) wait until the next weekday 7 AM. A Customer's own emails are never held, and the other portal step emails (sent, approved, deposits, contacts) go at once. The Bell card still shows the real time (#976).
 _Avoid_: Office hours (the opposite clock, used for counting), night mode, do not disturb
 
 **Urgent email**:
-The email sent for an Urgent notification still unread 15 minutes after the Bell got it, once per person, through the portal's staff alert endpoint and naming its notify step. Nobody the portal already emailed about the same moment gets it, and Quiet hours hold it until 7 AM, when it goes only if the card is still unread. A person on a role list with no sign-in gets it at once and has no card (#976).
+The email sent for an Urgent notification still unread 15 minutes after the Bell got it, once per person, through the portal's staff alert endpoint and naming its notify step. Nobody the portal already emailed about the same moment gets it, and Quiet hours hold it until 7 AM, when it goes only if the card is still unread. A person on a role list with no Treadwell account at all gets it at once and has no card; a paused or removed account gets nothing (#976).
 _Avoid_: Alert email, reminder (that is the Follow-up cadence)
 
 **Staff-event outbox**:
