@@ -1862,8 +1862,6 @@
 .bd-app .cd-tl-act.is-confirm-first { padding: 0 8px; border-radius: var(--bd-r-sm); background: var(--bd-warn-bg); color: var(--bd-warn); }
 .bd-app .cd-tl-act.is-confirm-first:hover { color: var(--bd-warn); box-shadow: inset 0 0 0 1px var(--bd-warn); text-decoration: none; }
 .bd-app .cd-head-why { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.4; color: var(--bd-ink-2); }
-/* Two lines in the hint slot under the header's buttons read as one block, a line each. */
-.bd-app .cd-head-why + .cd-head-why { margin-top: -6px; }
 .bd-app .cd-gd-head { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 14px; border-bottom: 1px solid var(--bd-line); }
 .bd-app .cd-gd-line { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .bd-app .cd-gd-k { display: inline-block; min-width: 96px; color: var(--bd-ink-2); }

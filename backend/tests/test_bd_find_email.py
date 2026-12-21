@@ -317,6 +317,12 @@ def test_a_manual_start_is_refused_for_every_role_and_records_no_run(on, bd_as_u
     assert bd_db.execute("select count(*) as n from bd.find_runs").fetchone()["n"] == 0
 
 
+def test_a_malformed_id_on_the_start_route_is_the_usual_404(on, bd_as_user, bd_db):
+    """The contract's promise: the same refusal for any NUMERIC id; a malformed one is 404 like every route."""
+    refused(bd_as_user(AVERY).post("/api/bd/contacts/abc/find-email"), 404, "That contact does not exist.")
+    assert bd_db.execute("select count(*) as n from bd.find_runs").fetchone()["n"] == 0
+
+
 def test_a_refused_start_leaves_an_open_search_as_it_was(on, bd_as_user, bd_db):
     """A page left open from before still sends the press: the search already waiting is not touched (its
     "pressed while it ran" mark stays empty, so the Nightly search still fills)."""

@@ -8636,9 +8636,10 @@ def _bd_find_email_via_cli(user_input: str, system_prompt: str, model: str) -> D
 
 @app.on_event("startup")
 def _start_bd_find_email() -> None:
-    """Find email (#998, backend/bd/find_email_worker.py): a thread that runs the web searches people
-    ask for on BD contacts, one at a time. Handed its web-only Claude runner here, because BD never
-    imports main.py. Runs with BD_ENABLED and BD_FIND_EMAIL_ENABLED (default off). Never raises."""
+    """Find email (#998, backend/bd/find_email_worker.py): a thread that runs the queued web searches
+    on BD contacts (the Nightly search queues them; nobody starts one by hand since #1103), one at a
+    time. Handed its web-only Claude runner here, because BD never imports main.py. Runs with BD_ENABLED
+    and BD_FIND_EMAIL_ENABLED (default off). Never raises."""
     bd_find_email_worker.set_runner(_bd_find_email_via_cli)
     bd_find_email_worker.ensure_started()
 

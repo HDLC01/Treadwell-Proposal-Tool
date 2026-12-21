@@ -1,5 +1,6 @@
 """Find email's worker (#998, spec #947): a background thread that runs the queued searches, one at a
-time. Since #1103 only the Nightly search queues them (bd/nightly_search.py); nobody starts one by hand. The search itself (the ask, the checks, what is kept) is bd/find_email.py.
+time. Since #1103 only the Nightly search queues them (bd/nightly_search.py); nobody starts one by hand. The
+search itself (the ask, the checks, what is kept) is bd/find_email.py.
 
 Built like the call summary's worker (bd/call_summary_worker.py), for the same reasons:
 

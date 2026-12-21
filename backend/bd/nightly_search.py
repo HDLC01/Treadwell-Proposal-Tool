@@ -8,8 +8,9 @@ email or a phone, and its best result goes into each still-empty field as an Unc
 
 THIS MODULE ONLY QUEUES. Each look records at most one automatic find run (find_runs.automatic, no starter,
 migration 027), and Find email's worker (bd/find_email_worker.py) runs it: the web-only Claude call, the
-checks, the found details. Since #1103 nobody searches by hand, so this is the only search. The choice and the fill happen in the
-transaction that keeps the results (find_email._keep and _fill), so they see the contact as it is then.
+checks, the found details. Since #1103 nobody searches by hand, so this is the only search. The choice and
+the fill happen in the transaction that keeps the results (find_email._keep and _fill), so they see the
+contact as it is then.
 
 WHEN. A look queues only inside the night's window, in Central time: from BD_NIGHTLY_SEARCH_START_HOUR (1 AM)
 until BD_NIGHTLY_SEARCH_END_HOUR (5 AM), judged against an injectable clock (bizdate.now_central by default,
@@ -19,14 +20,14 @@ and a missed night is not made up during the day. The night is the Central date 
 HOW MANY. At most PER_NIGHT (10) automatic runs are created in one night. The count lives in the database
 (automatic runs whose created_at falls in the night; created_at is the look's own moment), so a restart
 mid-night never doubles a night. One automatic run at a time: a look queues the next only after the last one
-ended, so no automatic run waits long enough to be failed as stale. A transaction advisory lock (LOCK) makes two processes take turns, so two looks
-at the same moment still make one run.
+ended, so no automatic run waits long enough to be failed as stale. A transaction advisory lock (LOCK) makes
+two processes take turns, so two looks at the same moment still make one run.
 
 WHO (decision 1, settled questions 2, 3 and 15; _PICK below). A contact is picked when its email or its phone is
 blank (empty or only spaces, Find email's own test), its BD account is not archived (companies.archived_at,
 Archived account, #1017; the person's own archive column is inert since 028), it is not a Possible duplicate, it
 has no finished automatic search (migration 027's index holds at most one), it has fewer than FAILED_TRIES
-failed automatic tries (a failed or stopped one does not use up its search; after 3 it is left for a person),
+failed automatic tries (a failed or stopped one does not use up its search; after 3 it is not tried again, #1105),
 it had no automatic run this night (a failed one waits for a later night), no search is open on it, and its
 owner is allowed. A person's own earlier searches do not take it out (settled question 3 (b)). Order: contacts
 on a row of this week's list first, then BD before Maintenance, then the oldest contact first, so a new contact
@@ -60,7 +61,7 @@ from . import bizdate, config, db, find_email, find_email_worker, ledger
 log = logging.getLogger("bd.nightly_search")
 
 PER_NIGHT = 10              # automatic runs created in one night, at most (decision 2)
-FAILED_TRIES = 3            # failed automatic tries before a contact is left for a person (settled question 2)
+FAILED_TRIES = 3            # failed automatic tries before a contact is not tried again (settled question 2; #1105)
 INTERVAL = 60.0             # seconds between looks
 BOOT_DELAY_S = 45.0         # ensure_started(): let start-up (and Find email's worker) settle first
 LOCK = 0x0BDC1069           # pg_try_advisory_xact_lock(LOCK): one look at a time, across processes

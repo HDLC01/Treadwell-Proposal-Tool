@@ -16,11 +16,11 @@
 
 The search's POST answers 409 find_email.NIGHTLY_ONLY ("Search runs by itself overnight now. What it finds
 shows in Details.") for every role and records no find run: an old open page or a script cannot start a
-search. It reads no contact, so it says the same for any id. The other routes answer {"ok": true,
-"find_email": FindEmail}; use adds "contact" (the full Contact) and "possible_duplicates". With the switch off
-(BD_FIND_EMAIL_ENABLED) the search's POST, its GET, use and not-them are 409 "Find email is not turned on."
-after the role check (the search's POST has none), and GET /api/bd/contacts/{id} carries "find_email": null,
-so the contact page shows no results box. Confirmed and Wrong, remove answer with the switch off too
+search. It reads no contact, so it says the same for any numeric id (a malformed id gets the usual 404).
+The other routes answer {"ok": true, "find_email": FindEmail}; use adds "contact" (the full Contact) and
+"possible_duplicates". With the switch off (BD_FIND_EMAIL_ENABLED) the search's POST, its GET, use and
+not-them are 409 "Find email is not turned on." after the role check (the search's POST has none), and
+GET /api/bd/contacts/{id} carries "find_email": null, so the contact page shows no results box. Confirmed and Wrong, remove answer with the switch off too
 ("find_email": null then), and add "contact" (the full Contact): an unconfirmed value must never be stranded
 by turning the search off.
 """

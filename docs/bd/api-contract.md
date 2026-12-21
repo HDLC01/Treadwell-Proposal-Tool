@@ -2891,7 +2891,8 @@ is `null`) and Find email's worker runs them like any other. Its rules:
   the database.
 - Who: a contact whose email or phone is blank, whose BD account is not archived, that is not a Possible
   duplicate, has no finished automatic run (one per contact, ever), fewer than 3 failed ones and none tonight
-  (a failed run waits for a later night), no search open, and an allowed owner. People on this week's list
+  (a failed run waits for a later night; after 3 it is not tried again, and nobody can search it by hand since
+  #1103: #1105 decides when it is tried again), no search open, and an allowed owner. People on this week's list
   first, then BD before Maintenance, then the oldest contact first.
 - The fill: in the transaction that keeps the results, each field that is still empty gets the first result
   found on a page, else (emails only) the first guess, from this run's results in Claude's order and then the
@@ -2910,7 +2911,8 @@ is `null`) and Find email's worker runs them like any other. Its rules:
 
 Nobody starts a search by hand (#1103, spec #1102): the Nightly search is the only search. Every request is
 refused, for every role, and no find run is recorded, so an old open page or a script cannot start one. No
-body is read and the contact is not looked up, so any id gets the same answer. With the switch off the
+body is read and the contact is not looked up, so any numeric id gets the same answer (a malformed id such
+as `abc` gets the usual 404 `"That contact does not exist."`). With the switch off the
 switch's own 409 `"Find email is not turned on."` comes first; otherwise 409 `"Search runs by itself
 overnight now. What it finds shows in Details."` (`{"find_email": ...}` in `fields`). The per-person limits
 (5 a minute, 50 a day, #1001) and their 429s are gone with the press.
