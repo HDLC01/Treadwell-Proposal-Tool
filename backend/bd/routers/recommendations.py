@@ -23,7 +23,7 @@ from typing import Any
 
 from fastapi import Body, Depends, Path
 
-from .. import bizdate, db, errors, serialize, web
+from .. import bizdate, db, errors, return_weeks, serialize, web
 from ..auth import require_role
 from ..paging import json_object, path_id
 
@@ -100,6 +100,9 @@ def confirm(rec_id: str = Path(alias="id"), body: Any = Body(None), me: dict = D
                      " where contact_id = %s and status = 'pending' and id <> %s", (contact["id"], rid))
         conn.execute("update contacts set next_step = %s, next_step_date = %s, promised_date = %s where id = %s",
                      (action, day, promised, contact["id"]))
+        # A person confirmed the step (#1107): a company held for its return week is scored again from the step's
+        # week (a promise this confirm sets is the step's day; one it only keeps is older than the date).
+        return_weeks.note_step(conn, contact["id"], day)
         out = _fetch(conn, rid)
     return {"ok": True, "recommendation": out,
             "contact": {"id": contact["id"], "next_step": action, "next_step_date": serialize.iso_date(day),

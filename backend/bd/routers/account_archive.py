@@ -22,8 +22,9 @@ a Friday build and an archive never cross.
 
 ARCHIVE: every OPEN task of every person there on this week's list or a later one (next week's, once the
 Friday run has made it) is snoozed with closed_by_archive, so This Week reads the row as taken off
-"Archived" (WeekRow.taken_off) and it stays in the week's total, not done. Done rows stay done. A company
-already archived changes nothing and logs nothing.
+"Archived" (WeekRow.taken_off) and it stays in the week's total, not done. Done rows stay done. Its Custom
+cadence return weeks are deleted (#1107), on every list. A company already archived changes nothing and logs
+nothing.
 RESTORE: clears the archive and stores the Central restore day in companies.cadence_from (#1018 starts the
 cadence from it). The tasks the archive took off on this week's list or a later one open again (an earlier
 week's stay off, still marked, so that week still reads "Archived"); once next week's Friday batch is built
@@ -121,6 +122,8 @@ def archive_account(company_id: str = Path(alias="id"), body: Any = Body(None),
                 "update tasks t set status = 'snoozed', closed_by_archive = true from task_batches b"
                 " where b.id = t.batch_id and t.contact_id = any(%s) and t.status = 'open' and b.week_start >= %s"
                 " returning t.id", (ids, this_week)).fetchall()]
+            # Its Custom cadence return weeks go with it (#1107): Restore starts fresh from the restore day.
+            conn.execute("delete from return_weeks where company_id = %s", (cid,))
             _log(conn, me, ARCHIVED, "archived", company, ids, sorted(taken_off), reason)
         elif not on and archived:
             back = [r["id"] for r in conn.execute(

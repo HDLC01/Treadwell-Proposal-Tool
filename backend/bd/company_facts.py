@@ -39,7 +39,7 @@ HANZ'S ANSWERS TO #828'S OPEN POINTS (2026-11-23), one name each:
                             Give me another.
      (2 and 3 are for the BD picks only: a due maintenance person keeps their own facts, as before
      #828, until the maintenance ticket makes that cycle the company's.)
-  4. (gone, #1011)          nothing logged closes a company's row: only Done (or "Not this week")
+  4. (gone, #1011)          nothing logged closes a company's row: only Done (or Custom cadence)
                             takes it off This Week (bd/routers/week.py).
      company_kind()         a company is "new" only when nobody there has had a live talk.
      (weekly.rank_companies) a company's place is its best person's score, with 2 and 3 applied;
@@ -212,7 +212,7 @@ def row_status(statuses: Any, due: bool = False) -> str:
     """The status of a row of tasks. A BD row (due False): done once any task is done, else open while
     any is open, else carried (#1012: moved to a later week's list) while any is carried, else snoozed.
     A "Due now" row (due True): open while any is open, else done when any is done, else carried, else
-    snoozed. Done, "Not this week" and Undo act on every task of a row at once, so a row's tasks share
+    snoozed. Done, Custom cadence and Undo act on every task of a row at once, so a row's tasks share
     one status since #1011 (only Done closes a row); the order matters only for a row that an account
     change took part of (a move, a merge or a Start week), or a carry that left a task behind."""
     found = set(statuses or ())

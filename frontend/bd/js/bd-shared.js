@@ -334,6 +334,11 @@
     phone_search_filled: "found a phone by search, not confirmed",
     email_checked: "confirmed the email", phone_checked: "confirmed the phone",
     email_wrong: "removed the email: wrong", phone_wrong: "removed the phone: wrong",
+    // Custom cadence (#1107): the return week (the events carry their own words in detail).
+    return_week_set: "chose when the company comes back on This Week",
+    return_week_changed: "changed when the company comes back on This Week",
+    return_week_cleared: "cleared when the company comes back on This Week",
+    return_week_dropped: "dropped the return week",
   };
 
   // ── the redesign's helpers (docs: the apply plan, section 1.6) ───────────────────────────
@@ -915,6 +920,114 @@
         onClose: function () {
           setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
           resolve(answer && input ? (input.value.trim() || true) : answer);
+        },
+      });
+    });
+  }
+
+  // ── Custom cadence (#1107, spec #1106): when a company comes back on This Week ─────────────────
+  /** The Custom cadence choices, in the order the picker shows them (bd/return_weeks.py CHOICES). */
+  var CADENCE_CHOICES = [
+    { key: "1_week", label: "1 week" }, { key: "2_weeks", label: "2 weeks" },
+    { key: "1_month", label: "1 month" }, { key: "3_months", label: "3 months" },
+  ];
+
+  /** The Monday a Custom cadence choice means: the server's own rule (bd/return_weeks.py parse), for the
+   *  picker's "Week of" words. Weeks count from the row's week (`rowWeek`, a Monday), months from
+   *  `today`, kept as that week's Monday; a picked day is kept as its week's Monday. "" when it cannot tell. */
+  function cadenceWeek(choice, rowWeek, today) {
+    if (choice === "1_week" || choice === "2_weeks") {
+      return bizDateOf(rowWeek) ? addDays(rowWeek, choice === "1_week" ? 7 : 14) : "";
+    }
+    if (choice === "1_month" || choice === "3_months") {
+      return bizDateOf(today) ? bizWeekStart(addMonths(today, choice === "1_month" ? 1 : 3)) : "";
+    }
+    return bizDateOf(choice) ? bizWeekStart(choice) : "";
+  }
+
+  /** "Back the week of Dec 28": the words a row taken off with Custom cadence reads, and the toast. */
+  function backWords(week, today) {
+    return "Back the week of " + fmtMonthDay(week, today);
+  }
+
+  /** The Custom cadence picker (#1107): 1 week, 2 weeks, 1 month, 3 months, or a picked date, named for the
+   *  company. A centred pop-up from 768px up, a bottom sheet on a phone (.sheet-pop's own rule, here on a
+   *  .dialog). Every choice is a button, so Tab and Enter work it; Escape or Cancel close it. opts:
+   *  {company (its name), rowWeek (the row's week, its Monday), today (Central)}. Resolves
+   *  {return_week: "1_week" | "2_weeks" | "1_month" | "3_months" | "YYYY-MM-DD", week: the Monday it means}
+   *  or null. A picked day in the row's week or earlier, or more than a year from today, is refused here
+   *  with the server's own words, before anything is sent. */
+  function customCadence(opts) {
+    var o = opts || {};
+    var co = o.company || "this company";
+    var today = o.today || bizToday();
+    var rowWeek = bizDateOf(o.rowWeek) ? o.rowWeek : bizWeekStart(today);
+    var first = addDays(rowWeek, 7);
+    var last = addMonths(today, 12);
+    return new Promise(function (resolve) {
+      var el = document.createElement("div");
+      el.className = "dialog cc-dialog";
+      var tid = "bd-cc-" + Date.now(), did = tid + "-d", fid = tid + "-f", hid = tid + "-h", eid = tid + "-e";
+      el.setAttribute("aria-labelledby", tid);
+      el.setAttribute("aria-describedby", did);
+      el.innerHTML = '<h2 class="dialog-title" id="' + tid + '">' + esc("Custom cadence for " + co) + "</h2>" +
+        '<p class="dialog-text" id="' + did + '">' + esc("When should " + co + " come back on This Week? It comes off this week's list now. It does not count as done.") + "</p>" +
+        '<div class="cc-choices" role="group" aria-labelledby="' + tid + '">' +
+        CADENCE_CHOICES.map(function (c) {
+          var wk = cadenceWeek(c.key, rowWeek, today);
+          var when = wk ? "Week of " + fmtMonthDay(wk, today) : "";
+          return '<button type="button" class="btn cc-choice" data-cc="' + esc(c.key) + '" aria-label="' +
+            esc(c.label + ": " + co + " back" + (wk ? " the week of " + fmtMonthDay(wk, today) : "")) + '">' +
+            '<span class="cc-word">' + esc(c.label) + "</span>" +
+            (when ? '<span class="cc-when">' + esc(when) + "</span>" : "") + "</button>";
+        }).join("") + "</div>" +
+        '<div class="field dialog-field"><label for="' + fid + '">Or pick a date</label>' +
+        '<div class="cc-date"><input class="input" type="date" id="' + fid + '" min="' + esc(first) + '" max="' + esc(last) +
+        '" aria-describedby="' + hid + " " + eid + '" />' +
+        '<button type="button" class="btn btn-primary" data-act="date" aria-label="' + esc("Use this date for " + co) + '">Use this date</button></div>' +
+        '<p class="cc-hint" id="' + hid + '">Any day works: it counts as that Monday-to-Sunday week.</p>' +
+        '<p class="cc-err" id="' + eid + '" role="alert" hidden></p></div>' +
+        '<div class="dialog-actions"><button type="button" class="btn" data-act="no">Cancel</button></div>';
+      var input = el.querySelector("#" + fid);
+      var err = el.querySelector("#" + eid);
+      var answer = null;
+      var refuse = function (words) {
+        err.textContent = words;
+        err.hidden = false;
+        input.setAttribute("aria-invalid", "true");
+        input.focus();
+      };
+      var useDate = function () {
+        var v = input.value;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return refuse("Pick a date first.");
+        if (bizWeekStart(v) <= rowWeek) return refuse("Pick a day after this row's week.");
+        if (v > last) return refuse("Pick a day within a year from today.");
+        answer = { return_week: v, week: bizWeekStart(v) };
+        sheetClose(el, "date");
+      };
+      input.addEventListener("input", function () { err.hidden = true; input.removeAttribute("aria-invalid"); });
+      input.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        useDate();
+      });
+      el.addEventListener("click", function (e) {
+        var b = e.target.closest && e.target.closest("button");
+        if (!b || !el.contains(b)) return;
+        var key = b.getAttribute("data-cc");
+        if (key) {
+          answer = { return_week: key, week: cadenceWeek(key, rowWeek, today) };
+          sheetClose(el, "choice");
+          return;
+        }
+        if (b.getAttribute("data-act") === "date") return useDate();
+        if (b.getAttribute("data-act") === "no") sheetClose(el, "no");
+      });
+      sheetOpen(el, {
+        initialFocus: ".cc-choice",
+        onClose: function () {
+          setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
+          resolve(answer);
         },
       });
     });
@@ -2443,6 +2556,9 @@
     sheet: { open: sheetOpen, close: sheetClose },
     tips: { use: tipsUse, wire: tipsWire, html: tipHTML, text: tipText, hide: hideTip },
     dialog: dialog,
+    customCadence: customCadence,
+    cadenceWeek: cadenceWeek,
+    backWords: backWords,
     CONTACT_DELETED_KEY: CONTACT_DELETED_KEY,
     mayDeleteContact: mayDeleteContact,
     confirmDeleteContact: confirmDeleteContact,

@@ -105,7 +105,7 @@ def test_before_monday_undo_on_a_carried_row_says_it_moved(built, bd_as_user, bd
     bd_today("2026-11-08")                                 # Sunday
     r = bd_as_user(AVERY).post("/api/bd/tasks/302/reopen", json={})
     assert (r.status_code, r.json()["message"]) == (409, MOVED_NEXT)
-    r = bd_as_user(AVERY).post("/api/bd/tasks/302/snooze", json={})
+    r = bd_as_user(AVERY).post("/api/bd/tasks/302/snooze", json={"return_week": "1_month"})
     assert (r.status_code, r.json()["message"]) == (409, MOVED_NEXT)
     assert _status(bd_db, 302) == "carried"
 
@@ -133,12 +133,12 @@ def test_an_admin_may_mark_the_old_row_done_on_the_weekend(built, bd_as_user, bd
 def test_undo_after_the_build_on_a_row_taken_off_before_it_goes_to_the_top_of_next_week(bd_seeded, bd_as_user,
                                                                                          bd_db, bd_today):
     """Dana was called Thursday (so the 3-day rest keeps her off a fresh pick) and her row taken off with
-    "Not this week". The build does not carry it. On Saturday Avery presses Undo: the row goes straight to
+    Custom cadence (1 month, so not back next week). The build does not carry it. On Saturday Avery presses Undo: the row goes straight to
     the top of next week's list, carried, and the week view shows it there."""
     bd_today("2026-11-05")
     bd_db.execute("insert into bd.interactions (contact_id, kind, direction, outcome, occurred_at, user_id)"
                   " values (21, 'call', 'out', 'no_answer', '2026-11-05T10:00:00-06:00', 1)")
-    assert bd_as_user(AVERY).post("/api/bd/tasks/302/snooze", json={}).status_code == 200
+    assert bd_as_user(AVERY).post("/api/bd/tasks/302/snooze", json={"return_week": "1_month"}).status_code == 200
     bd_today("2026-11-06")
     batch = weekly.build_batch(bd_db, AVERY, "2026-11-06")["batch"]["id"]
     assert 21 not in {t[1] for t in _next(bd_db, batch)}
@@ -203,7 +203,7 @@ def test_undo_after_the_build_on_a_row_nobody_there_is_yours_changes_nothing(bd_
     the row stays taken off."""
     bd_today("2026-11-05")
     _rest(bd_db, 21)
-    assert bd_as_user(AVERY).post("/api/bd/tasks/302/snooze", json={}).status_code == 200
+    assert bd_as_user(AVERY).post("/api/bd/tasks/302/snooze", json={"return_week": "1_month"}).status_code == 200
     bd_today("2026-11-06")
     batch = weekly.build_batch(bd_db, AVERY, "2026-11-06")["batch"]["id"]
     before = _next(bd_db, batch)
@@ -224,7 +224,7 @@ def test_undo_after_the_build_clears_what_closed_the_tasks_a_row_leaves_behind(b
                          " values (201, %s, 'followup', 'Follow up', '{}', 20) returning id", (sol,)).fetchone()["id"]
     bd_today("2026-11-05")
     _rest(bd_db, 21, sol)
-    assert bd_as_user(AVERY).post("/api/bd/tasks/302/snooze", json={"reason": "Busy week"}).status_code == 200
+    assert bd_as_user(AVERY).post("/api/bd/tasks/302/snooze", json={"return_week": "1_month"}).status_code == 200
     bd_db.execute("update bd.tasks set closed_by_archive = true where id = %s", (sols,))
     bd_today("2026-11-06")
     weekly.build_batch(bd_db, AVERY, "2026-11-06")

@@ -329,7 +329,7 @@ def test_n_of_10_done_moves_only_on_done_and_undo(built, bd_as_user, monkeypatch
     assert headline(get_week(rj)) == (0, 4, 1)
     r = rj.post("/api/bd/tasks/%d/not-right-person" % t["pat"], json={})
     assert r.json()["nobody_left"] is True and headline(get_week(rj)) == (0, 4, 1)
-    r = rj.post("/api/bd/tasks/%d/snooze" % t["ann"], json={})
+    r = rj.post("/api/bd/tasks/%d/snooze" % t["ann"], json={"return_week": "1_week"})
     assert (r.json()["done_count"], r.json()["total"]) == (0, 4)
     r = rj.post("/api/bd/tasks/%d/done" % t["jim"], json={})
     assert (r.json()["done_count"], r.json()["total"]) == (1, 4)
@@ -443,7 +443,7 @@ def test_a_legacy_week_with_two_people_at_abc_is_one_row(world, bd_db, bd_as_use
     assert rj.post("/api/bd/tasks/%d/reopen" % t["jim"], json={}).status_code == 200
     assert statuses(bd_db, [t["jim"], t["sue"]]) == ["open", "open"]
     # "Not this week" on Jim's takes the whole row off; the list is not refilled.
-    r = rj.post("/api/bd/tasks/%d/snooze" % t["jim"], json={"reason": "Closed for the holiday"})
+    r = rj.post("/api/bd/tasks/%d/snooze" % t["jim"], json={"return_week": "1_week"})
     assert r.status_code == 200 and (r.json()["done_count"], r.json()["total"]) == (0, 2)
     assert statuses(bd_db, [t["jim"], t["sue"], t["pat"]]) == ["snoozed", "snoozed", "open"]
     w = get_week(rj)
@@ -472,7 +472,7 @@ def test_a_legacy_week_half_done_before_the_deploy_stays_done(world, bd_db, bd_a
     assert row_of(w, world["co"]["abc"])["status"] == "done" and headline(w) == (1, 2, 0)
     r = rj.post("/api/bd/tasks/%d/done" % t["sue"], json={})
     assert (r.status_code, r.json()["message"]) == (409, "That task is already done.")
-    r = rj.post("/api/bd/tasks/%d/snooze" % t["sue"], json={})
+    r = rj.post("/api/bd/tasks/%d/snooze" % t["sue"], json={"return_week": "1_week"})
     assert (r.status_code, r.json()["message"]) == (409, "Only an open task can be skipped.")
     assert statuses(bd_db, [t["jim"], t["sue"]]) == ["done", "open"]
     assert rj.post("/api/bd/tasks/%d/reopen" % t["sue"], json={}).status_code == 200
@@ -778,7 +778,7 @@ def test_qrs_foods_is_one_row_under_due_now_until_it_is_marked_done(built, bd_db
     w = get_week(rj)
     assert row_of(w, co["qrs"])["status"] == "open" and headline(w) == (0, 4, 1)
     # "Not this week" takes it off too, and does not count as done.
-    r = rj.post("/api/bd/tasks/%d/snooze" % t["quinn"], json={})
+    r = rj.post("/api/bd/tasks/%d/snooze" % t["quinn"], json={"return_week": "1_week"})
     assert r.status_code == 200 and (r.json()["done_count"], r.json()["total"]) == (0, 4)
     assert row_of(get_week(rj), co["qrs"])["status"] == "snoozed"
 
@@ -863,7 +863,7 @@ ROLE_TABLE = [
      {"rj": OK, "toby": NO, "mona": NO, "ava": NO, "abe": OK, "sky": OK, "nobody": NO}),
     ("done", "POST", "/api/bd/tasks/{jim_t}/done", {},
      {"rj": OK, "toby": NO, "mona": NO, "ava": NO, "abe": OK, "sky": OK, "nobody": NO}),
-    ("snooze", "POST", "/api/bd/tasks/{jim_t}/snooze", {},
+    ("snooze", "POST", "/api/bd/tasks/{jim_t}/snooze", {"return_week": "1_week"},
      {"rj": OK, "toby": NO, "mona": NO, "ava": NO, "abe": OK, "sky": OK, "nobody": NO}),
     ("reopen", "POST", "/api/bd/tasks/{jim_t}/reopen", {},
      {"rj": OK, "toby": NO, "mona": NO, "ava": NO, "abe": OK, "sky": OK, "nobody": NO}),

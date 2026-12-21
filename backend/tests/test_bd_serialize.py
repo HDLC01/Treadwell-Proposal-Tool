@@ -137,7 +137,7 @@ BATCH_SPEC = {"id": is_int, "kind": is_str, "owner": is_dict, "week_start": is_d
 TASK_SPEC = {"id": is_int, "batch_id": is_int, "contact": opt(is_dict), "kind": is_str, "reason": is_str,
              "reasons": is_str_list, "score": is_int, "status": is_str, "done_at": opt(is_ts),
              "done_by_name": opt(is_str), "snoozed_until": opt(is_date), "carried_from_week": opt(is_date),
-             "closed_by_archive": is_bool}
+             "closed_by_archive": is_bool, "custom_cadence": is_bool}
 WEEK_ROW_PERSON_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "phone": opt(is_str), "phone_e164": opt(is_str),
     "email": opt(is_str), "confirmed": is_bool, "last_live_at": opt(is_ts), "attempts_since_live": is_int,
@@ -150,7 +150,8 @@ WEEK_ROW_PERSON_SPEC = {
 WEEK_ROW_SPEC = {
     "id": is_int, "section": is_str, "batch_id": is_int, "task_ids": lambda v: type(v) is list and all(map(is_int, v)),
     "kind": is_str, "status": is_str, "done_at": opt(is_ts), "done_by_name": opt(is_str),
-    "snoozed_until": opt(is_date), "carried_from_week": opt(is_date), "taken_off": opt(is_str), "reason": is_str,
+    "snoozed_until": opt(is_date), "carried_from_week": opt(is_date), "taken_off": opt(is_str),
+    "return_week": opt(is_date), "reason": is_str,
     "reasons": is_str_list, "score": is_int, "company": is_dict, "misses": is_int, "last_live_at": opt(is_ts),
     "last_connection_at": opt(is_ts), "account_owner": opt(is_dict),
     "category": is_str, "people": lambda v: type(v) is list,
@@ -918,6 +919,7 @@ def test_task_exact_output_passes_the_contact_through_untouched():
         "id": 401, "batch_id": 41, "kind": "followup", "reason": "Promised a call by Fri, Nov 6.",
         "reasons": ["Promised a call by Fri, Nov 6"], "score": 75, "status": "open", "done_at": None,
         "done_by_name": None, "snoozed_until": None, "carried_from_week": None, "closed_by_archive": False,
+        "custom_cadence": False,
     }
 
 
@@ -1039,6 +1041,24 @@ def test_week_row_says_archived_only_for_a_snoozed_row_an_archive_took_off():
     assert serialize.week_row("ten", [skip], "snoozed", company, None, [])["taken_off"] is None
     assert serialize.week_row("ten", [arch], "open", company, None, [])["taken_off"] is None
     assert serialize.week_row("ten", [arch], "done", company, None, [])["taken_off"] is None
+
+
+def test_week_row_says_custom_cadence_and_its_return_week():
+    """#1107: a snoozed row Custom cadence took off says so, with the Monday it comes back; an archive wins;
+    an old Not this week row says nothing, and an open or done row neither."""
+    company = serialize.company_ref(10, "X")
+    back = serialize.task(task_row(status="snoozed", snoozed_until=dt.date(2026, 11, 16), custom_cadence=True))
+    assert back["custom_cadence"] is True
+    skip = serialize.task(task_row(id=402, status="snoozed", snoozed_until=dt.date(2026, 11, 9)))
+    arch = serialize.task(task_row(id=403, status="snoozed", closed_by_archive=True))
+    out = check_shape(serialize.week_row("ten", [back], "snoozed", company, None, []), WEEK_ROW_SPEC)
+    assert (out["taken_off"], out["return_week"]) == ("custom_cadence", "2026-11-16")
+    assert serialize.week_row("ten", [back, arch], "snoozed", company, None, [])["taken_off"] == "archived"
+    out = serialize.week_row("ten", [skip], "snoozed", company, None, [])
+    assert (out["taken_off"], out["return_week"]) == (None, None)
+    for status in ("open", "done"):
+        out = serialize.week_row("ten", [back], status, company, None, [])
+        assert (out["taken_off"], out["return_week"]) == (None, None)
 
 
 def test_week_row_reads_the_done_task_that_has_a_name_over_an_older_nameless_one():

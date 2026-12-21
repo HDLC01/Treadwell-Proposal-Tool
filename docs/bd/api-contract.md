@@ -301,6 +301,7 @@ suggested first there, the company comes from that person, and This Week shows t
   "done_by_name": null,
   "snoozed_until": null,
   "closed_by_archive": false,
+  "custom_cadence": false,
   "carried_from_week": null
 }
 ```
@@ -308,6 +309,9 @@ suggested first there, the company comes from that person, and This Week shows t
 - `closed_by_archive` (#1017): true on a task an Archive company took off (it is `snoozed`); a Restore
   the same week opens it again and sets it back to false. A task an archive closed on an earlier week
   keeps it.
+- `custom_cadence` (#1107, migration 033): true on a task taken off with **Custom cadence** (it is
+  `snoozed`, and `snoozed_until` is the Monday of its company's return week). Undo and Done set it back
+  to false. A task taken off with the old "Not this week" (before #1107) is `snoozed` with it false.
 - `kind`: `maintenance` (a **due** maintenance contact: `category` is `maintenance` and
   `maintenance_due` is true) | `new` (never had a live talk: `last_live_at` is null) | `followup`
   (everyone else). Whether the contact is confirmed does **not** change the kind: an unconfirmed
@@ -317,7 +321,7 @@ suggested first there, the company comes from that person, and This Week shows t
   follow-up is due (`maintenance_due`); it is made first in a Friday batch, sits above the
   business-development picks and is **one of the 10** (#859: a week holds at most 10 rows, up to 3 of
   them maintenance; see WeekView `done_count`/`total`/`due_count`). **Only Done closes it** (#1011):
-  Done, "Not this week" and Undo work on it as on any task, also while the contact is still due, and
+  Done, Custom cadence and Undo work on it as on any task, also while the contact is still due, and
   nothing logged closes it (a follow-up clears the contact's `maintenance_due`, and the row stays for
   Done). Done logs nothing, so a contact still due stays due and comes up again in a later Weekly 10. When a
   contact changes hands (an edit with a new `owner_id`) the previous owner's open
@@ -361,7 +365,7 @@ suggested first there, the company comes from that person, and This Week shows t
   removes its copy from next week's batch and leaves the other rows alone; Undo (reopen) restores both.
   It is 409 `"This row moved to next week."` when the copy was already done or taken off, and from
   Monday it is 409 `"This row moved to this week."` and changes nothing. Undo on a carried row is 409
-  with the same words, and so is "Not this week" (snooze) on it. Undo on a last-week row that was done
+  with the same words, and so is Custom cadence (snooze) on it. Undo on a last-week row that was done
   or snoozed before the build, and Give me another pressed before Monday, each carry the row to the top
   of next week's batch at once: the reopen answers `"status": "carried"`. Undo there on a row with
   nobody who qualifies (see above) is 409 `"This row can't move to next week. Nobody there is on your
@@ -496,14 +500,14 @@ What the This Week page draws.
 - `done_count`/`total` are **every ROW of the live Friday batch** (`section` `ten`: the latest Friday
   batch of the week, its maintenance rows included since #859; one a forced re-run replaced is still
   listed but not counted): the headline "did I do my 10?", counted in companies. Only Done and Undo
-  move `done_count` (#1011): nothing logged, no "Not the right person" and no "Not this week" does.
+  move `done_count` (#1011): nothing logged, no "Not the right person" and no Custom cadence does.
   Give me another never makes the 10 look half done; the page counts "Extra companies" from its own
   rows. A snoozed row stays in `total` (a slot is never refilled). `task_done`/
   `task_snooze` answer with the same numbers. A follow-up pinned on a list of its own (a company move
   made before #859) is not one of the 10, so `tasks` can hold more than `total`.
 - `due_count` is the number of **open maintenance rows** (`kind` `maintenance`, in the 10 or not), one
   per company (the "Due now: N" line beside the headline). It drops when such a row is marked Done or
-  taken off with "Not this week" (#1011: logging never closes it). It is `0` before the first batch.
+  taken off with Custom cadence (#1011: logging never closes it). It is `0` before the first batch.
 - Before the first Friday batch exists, `batch` is `null`, `batches`, `tasks` and `rows` are `[]`,
   `total` is 0.
 - `pace` (#1013, spec #1009 P1 to P3 and P8) counts the **companies the owner marked Done**, from **that
@@ -579,6 +583,7 @@ week built before it can hold two people at one company, and they are one row al
   "snoozed_until": null,
   "carried_from_week": null,
   "taken_off": null,
+  "return_week": null,
   "reason": "Never contacted. Key account.",
   "reasons": ["Never contacted", "Key account"],
   "score": 60,
@@ -666,9 +671,13 @@ week built before it can hold two people at one company, and they are one row al
   pressed Done on that done task, `null` when nobody is recorded (a row a logged call closed before
   #1011). The page reads "Done by <name>", or "Done" with the date alone.
 - `taken_off` (#1017): `"archived"` on a `snoozed` row an Archive company took off (any of its tasks has
-  `closed_by_archive`), else `null`. The page lists it under "Taken off this week" as "Archived", with no
-  Undo (Restore the company instead). The row stays in `total` and is never done, so "N of 10 done" does
-  not move when a company is archived.
+  `closed_by_archive`), else `"custom_cadence"` on a `snoozed` row taken off with Custom cadence (#1107: a
+  snoozed task with `custom_cadence`), else `null` (an old "Not this week" row, which the page still reads
+  as "Not this week"). The page lists an archived row under "Taken off this week" as "Archived", with no
+  Undo (Restore the company instead), and a Custom cadence row as "Back the week of <date>" with Undo. The
+  row stays in `total` and is never done, so "N of 10 done" does not move.
+- `return_week` (#1107): on a row `taken_off` `"custom_cadence"`, the Monday of the week it comes back
+  (`YYYY-MM-DD`, its task's `snoozed_until`), else `null`.
 - `misses` and `last_live_at` are the **company's**, over everyone there, whoever
   owns them, as of today (Central): the misses since the last live talk with anyone there. The page
   words it "Never reached after N tries" when `last_live_at` is null, else "N tries since the last
@@ -1265,8 +1274,8 @@ opens them all, and the state checks read the row's `status`. **Only Done closes
 work on any row of the asker's week, a maintenance row included while its people are still due (the
 old 409 for a due maintenance row is gone; Done logs nothing, so they stay due). Done stores who
 pressed it (`done_by`, the salesperson or the BD admin acting on the week) with `done_at` on every task
-of the row; reopen (Undo) clears both. `snooze` takes `{ "reason"? }` (text, 500 characters at most) and
-runs to the Monday after the task's week. Done twice is 409 `"That task is already done."`; only an
+of the row; reopen (Undo) clears both. `snooze` is **Custom cadence** (#1107, spec #1106; it replaced
+"Not this week", see below). Done twice is 409 `"That task is already done."`; only an
 open row can be skipped; reopening an open row is 409 `"That task is already open."`. The list is never
 refilled. A `carried` row (#1012) is the exception: see Task `status` for Done and Undo on it
 between the Friday build and Monday, and the 409s `"This row moved to next week."` /
@@ -1274,9 +1283,49 @@ between the Friday build and Monday, and the 409s `"This row moved to next week.
 409 `"Restore <Company> first."` and change nothing. Each answers with the task named in the path:
 
 - done: `{ "ok": true, "task": { "id", "batch_id", "status": "done", "done_at", "done_by_name" }, "done_count", "total" }`
-- snooze: `{ "ok": true, "task": { "id", "status": "snoozed", "snoozed_until" }, "done_count", "total" }`
+- snooze: `{ "ok": true, "task": { "id", "status": "snoozed", "snoozed_until", "custom_cadence": true }, "return_week", "done_count", "total" }`
 - reopen: `{ "ok": true, "task": { "id", "status": "open", "done_at": null, "snoozed_until": null, "done_by_name": null } }`;
   `status` is `"carried"` when the reopen carried the row to next week's batch (#1012).
+
+**Custom cadence (`snooze`, #1107; GLOSSARY.md "Custom cadence", "Return week").** Body
+`{ "return_week": "1_week" | "2_weeks" | "1_month" | "3_months" | "YYYY-MM-DD" }`, worked out on the server
+in Central: `1_week` and `2_weeks` are the Mondays one and two weeks after the task's week; `1_month` and
+`3_months` are today plus that many months (the same day, or the month's last day), kept as its week's
+Monday; a picked day is kept as its week's Monday. Any other value, or none, is 400 with
+`fields.return_week` `"Pick when it comes back: 1 week, 2 weeks, 1 month, 3 months or a date."`; a picked
+day in the task's week or earlier is 400 `"Pick a day after this row's week."`; one more than a year after
+today is 400 `"Pick a day within a year from today."` (a guard against a typo). The old `reason` is
+ignored. The body is checked after the list and before the archive and the state, as before. It takes the
+whole row off: every open task becomes `snoozed` until the return week's Monday with `custom_cadence` true
+and no `snooze_reason`, and the company's **return week** on the row owner's list is set (one per company
+and list owner, `bd.return_weeks`; set again it changes, with no early week). It is not Done: `done_count`,
+`total` and the pace read as after any take-off. It logs a history line on the task's person
+(`return_week_set`, or `return_week_changed` when one was set; detail "Custom cadence: back on This Week the
+week of <day>"). When the return week's Friday batch is already built, the company's row goes on it at
+once (after what is there; a return row, below) unless the company is on that week's lists already in
+any state, and the return week is cleared. Undo (`reopen`) of a Custom cadence row clears the company's
+return week on that list (`return_week_cleared`) and otherwise works exactly as before, including the
+carry after the Friday batch and the `"This row can't move to next week..."` 409. Archiving the company
+clears its return weeks.
+
+**The return week's Friday batch** (`backend/bd/weekly.py` RETURN WEEKS): after the carry-over and before
+it picks, the build adds one row for each company on the owner's list whose return week is the week being
+built (or an earlier one a missed build left behind) and that is not on that week's live lists in any
+state, right after the carried rows. It comes whatever the score, the 3-day rest or a maintenance
+follow-up not being due say; it counts toward the ten like a carried row (the picks fill only what is
+left; a maintenance one uses one of the 3 maintenance places), and every one comes even past ten. It leads
+with the best-ranked Primary contact, else the best-ranked person; a company with due maintenance people
+is a maintenance row of all of them, one whose people are maintenance and none due leads with one of them.
+Its first reason is `You chose this week`. Its tasks are marked return rows (`tasks.return_row`), so a
+forced re-run moves an open one to the new batch as it moves carried copies. Every return week of that
+week is then deleted; a company archived or merged away, or with nobody left on the owner's list, gets no
+row and a history line (`return_week_dropped`, by nobody). **Until the return week** (the provisional
+default of spec #1106's open question) the Friday batch and Give me another leave the company out of that
+owner's picks, whatever its score or an older next step; a next step or promised call a person saves after
+the date (the contact edit `PATCH /api/bd/contacts/{id}`, or a confirmed suggestion, which the call sheet
+and the tray both send) dated in an earlier week lets the company be scored normally from that step's
+week, and the return week still holds. A suggestion still waiting does not. Another salesperson's list is
+never touched.
 
 #### `POST /api/bd/tasks/{id}/not-right-person` (salesperson, assistant; any list)
 
@@ -1311,7 +1360,10 @@ a Find email found detail a person used ("Email found on the web" / "Phone found
 `source_url` (the page it came from, or `null`) and `found` (`true` when it was written on that page,
 `false` for a guess). A `contact_made_primary` / `contact_primary_removed` event (#1015) is "Made a
 primary contact" / "No longer a primary contact", `by` who did it (a company change that cleared it
-included). The old person star's `contact_starred` / `contact_unstarred` rows are never on the timeline.
+included). The Custom cadence lines (#1107) are `return_week_set` / `return_week_changed` (`detail`
+"Custom cadence: back on This Week the week of <day>", `by` who chose it), `return_week_cleared` (Undo:
+"Return week of <day> cleared") and `return_week_dropped` (`by` null: the Friday batch could not give the
+company its row, "Return week of <day> dropped: <why>"), on the person it was chosen on. The old person star's `contact_starred` / `contact_unstarred` rows are never on the timeline.
 The Unconfirmed value lines (#1066) carry `source_url` and `found` the same way, and `detail` is the email
 or phone: `email_search_filled` / `phone_search_filled` ("Email found by search, not confirmed", `by` null:
 the Nightly search, #1069), `email_checked` / `phone_checked` ("<name> confirmed the email", a person
@@ -1494,7 +1546,7 @@ null), "archive_reason" (or null) }`. The Contact's own `archived_at` is the com
 is Find email's state and what it found (see `GET /api/bd/contacts/{id}/find-email`), or `null` while its
 switch (`BD_FIND_EMAIL_ENABLED`) is off, when the contact page shows no results box. The `account` key
 (the company's id and owner, added in #873 to draw the company's star) went in #1010, as nothing read it;
-#1017 brought the key back, as the AccountBlock above. `open_task` is this week's latest task for the contact, in any state, from anyone's list, with one more key, `owner_id`: the salesperson whose list it is on. The task routes (`/done`, `/snooze`, `/reopen`) let only that salesperson or a BD admin act on it, so the page shows its Done and "Not this week" to them only, maintenance included (#1011). When it is `done`, its `done_by_name` is the page's done line ("Done by <name>"; "Done" with its date when `null`), with Undo for any done row of this week, wherever it was marked Done. `missed_call` is the
+#1017 brought the key back, as the AccountBlock above. `open_task` is this week's latest task for the contact, in any state, from anyone's list, with one more key, `owner_id`: the salesperson whose list it is on. The task routes (`/done`, `/snooze`, `/reopen`) let only that salesperson or a BD admin act on it, so the page shows its Done and Custom cadence (the same picker as This Week, #1107) to them only, maintenance included (#1011). A `snoozed` one with `custom_cadence` reads "Taken off this week. Back the week of <its snoozed_until>." When it is `done`, its `done_by_name` is the page's done line ("Done by <name>"; "Done" with its date when `null`), with Undo for any done row of this week, wherever it was marked Done. `missed_call` is the
 latest voicemail or no-answer call when nobody has talked live since, it is at most 14 Central days
 old and nobody has sent a follow-up for it.
 
@@ -1632,7 +1684,7 @@ tab), and four more fields:
 A **Done tab** line (`category` `done`, #1020, `bd/done_tab.py`) is an Account with the people of its `tab`
 (`owner`, `account_owner`, `people` as on that tab), for every company whose **latest row** on any This Week list
 is done. The latest row is the row (WeekRow, #828) of the company's latest task: the latest week, then the task
-made last. So a later row in any state (open, done, "Not this week", carried; a Friday batch, a carried copy or
+made last. So a later row in any state (open, done, taken off with Custom cadence, carried; a Friday batch, a carried copy or
 Give me another) takes the company off, and a company Done in two weeks is listed once, from the later week. An
 archived company (`companies.archived_at`, #1017), a merged-away one and a deleted one are not
 listed. Nothing on it can be edited (D4). Twelve more fields:
@@ -1777,7 +1829,7 @@ person of the other category who is not archived) is 409
 takes effect at once:
 
 - **To maintenance.** Each person's open BD call (`new` or `followup`) on this week's list, or on next
-  week's once the Friday run has made it, comes off as "Not this week" does (`snoozed` until the Monday
+  week's once the Friday run has made it, comes off as a row taken off this week does (`snoozed` until the Monday
   after its week). Nothing is added to any list mid-week (Hanz, 2026-12-02, #859): calls already
   logged still count, the list is never refilled, and the week never goes past 10 rows. A person whose
   maintenance follow-up is due (120 days or more since their last follow-up, or never followed up:
@@ -1841,7 +1893,7 @@ already takes it. Cleared, the account behaves as one that never had one.
 
 Lists already made: the account is on none before its start week, so each open `maintenance` task of
 its people on this week's list, or on a later list of a week before the start week (next week's once
-the Friday run has made it), comes off as "Not this week" does (`snoozed` until the Monday after its
+the Friday run has made it), comes off as a row taken off this week does (`snoozed` until the Monday after its
 week); `calls_off` counts them. Nothing is ever added mid-week (#859): a start week cleared, or moved
 to this week or earlier, waits for a Friday list. It takes the weekly builds' lock of those lists first,
 as a company move does.

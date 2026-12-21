@@ -214,7 +214,7 @@
   function mailHref(email) { return BD.gmailComposeHref(email, S.me && S.me.user && S.me.user.email); }
   var NEW_TAB = ' target="_blank" rel="noopener noreferrer"';
   function taskOpen() { return !!(S.task && S.task.status === "open"); }
-  /** May the signed-in person act on this week's task (Done, "Not this week")? The task routes'
+  /** May the signed-in person act on this week's task (Done, Custom cadence)? The task routes'
    *  rule (_salesperson_task): can.send, then a BD admin on anyone's list, else only the salesperson
    *  whose list it is on (open_task.owner_id). The contact's task can be on someone else's list. */
   function mayActOnTask() {
@@ -420,7 +420,7 @@
     }
     if (S.canEdit) out.push({ act: "log-note", label: "Add a note", icon: "file" });
     // A maintenance row too (#1011: only Done closes a row, so nothing else would take it off).
-    if (mayActOnTask() && taskOpen()) out.push({ act: "snooze", label: "Not this week", icon: "clock" });
+    if (mayActOnTask() && taskOpen()) out.push({ act: "snooze", label: "Custom cadence", icon: "clock" });
     if (S.canEdit) out.push({ act: "nrp", label: "Not the right person", icon: "user-x" });
     return out;
   }
@@ -432,7 +432,7 @@
 
   /** The one-click Done (Hanz, 2026-12-14: "quick access ... on the individual contact"): while the
    *  company's row is open on this week's list, the same as This Week's Done (POST /tasks/{id}/done,
-   *  nothing logged). The same people and rows as "Not this week", a maintenance row included (#1011:
+   *  nothing logged). The same people and rows as Custom cadence, a maintenance row included (#1011:
    *  only Done closes a row; a logged call, meeting, email or text leaves it open). */
   function mayMarkDone() {
     return mayActOnTask() && !archived() && taskOpen();
@@ -659,11 +659,16 @@
       '<button type="button" class="btn btn-tertiary" data-act="log-sent-no">No</button></div>';
   }
 
-  /** Taken off this week ("Not this week"), with Undo while the week lasts. Undo only for who may put
-   *  the row back (mayActOnTask: the reopen route answers 403 to another salesperson). */
+  /** Taken off this week, with Undo while the week lasts: "Taken off this week. Back the week of Dec 28."
+   *  for a row Custom cadence took off (#1107, the task's custom_cadence and snoozed_until), "Taken off this
+   *  week." for one an old Not this week took off. Undo only for who may put the row back (mayActOnTask:
+   *  the reopen route answers 403 to another salesperson). The contact page's own return-week line and
+   *  its change and clear are #1108's. */
   function snoozedHtml() {
     if (!S.task || S.task.status !== "snoozed" || !S.canSend || archived()) return "";
-    return '<div class="cd-off" role="status"><span class="cd-off-text"><span class="cd-off-ring" aria-hidden="true"></span>Taken off this week.</span>' +
+    var words = "Taken off this week." +
+      (S.task.custom_cadence && S.task.snoozed_until ? " " + BD.backWords(S.task.snoozed_until, S.today) + "." : "");
+    return '<div class="cd-off" role="status"><span class="cd-off-text"><span class="cd-off-ring" aria-hidden="true"></span>' + esc(words) + "</span>" +
       (mayActOnTask() ? '<button type="button" class="btn btn-tertiary cd-undo" data-act="snooze-undo">Undo</button>' : "") + "</div>";
   }
 
@@ -981,6 +986,9 @@
     phone_search_filled: ["Phone found by search, not confirmed", "search"],
     email_checked: ["Email confirmed", "check-circle"], phone_checked: ["Phone confirmed", "check-circle"],
     email_wrong: ["Email removed", "x"], phone_wrong: ["Phone removed", "x"],
+    // Custom cadence (#1107): the return week chosen, chosen again, cleared by Undo, or dropped by the Friday batch.
+    return_week_set: ["Custom cadence", "clock"], return_week_changed: ["Custom cadence changed", "clock"],
+    return_week_cleared: ["Custom cadence cleared", "clock"], return_week_dropped: ["Return week dropped", "clock"],
   };
 
   function interactionItem(i, n) {
@@ -1995,12 +2003,22 @@
     if (ta && ta.scrollIntoView) ta.scrollIntoView({ block: "center" });
   }
 
+  /** Custom cadence (#1107): the same picker as This Week (BD.customCadence, named for the company), then
+   *  the company's row comes off this week with the return week it named. Cancel changes nothing. */
   function snooze() {
     var t = S.task;
     if (!t) return;
-    Api.post(Api.path("tasks", t.id, "snooze"), {}).then(function () {
-      return reload().then(function () { focusOn('[data-act="snooze-undo"]', "#cd-title"); });
-    }, fail);
+    var co = companyName();
+    BD.customCadence({ company: co, rowWeek: BD.bizWeekStart(S.today), today: S.today }).then(function (pick) {
+      if (!pick) return;
+      Api.post(Api.path("tasks", t.id, "snooze"), { return_week: pick.return_week }).then(function (res) {
+        return reload().then(function () {
+          focusOn('[data-act="snooze-undo"]', "#cd-title");
+          var week = (res && res.return_week) || pick.week;
+          BD.toast(co + " is off this week's list. " + BD.backWords(week, S.today) + ".", { kind: "ok" });
+        });
+      }, fail);
+    });
   }
 
   function unsnooze(btn) {

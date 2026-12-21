@@ -651,6 +651,7 @@ def na_state(client):
 def test_done_and_not_this_week_still_work_while_an_email_is_due(released, bd_as_user, button, status):
     avery = bd_as_user(AVERY)
     iid = log(avery)["interaction"]["id"]
-    assert ok(avery.post("/api/bd/tasks/%d/%s" % (PRAIRIE_ROW, button), json={}))["task"]["status"] == status
+    body = {"return_week": "1_week"} if button == "snooze" else {}
+    assert ok(avery.post("/api/bd/tasks/%d/%s" % (PRAIRIE_ROW, button), json=body))["task"]["status"] == status
     r = row(week(avery), PRAIRIE)
     assert r["status"] == status and r["no_answer_email"] == due_email(iid, blocked=OFF), "the email stays due"

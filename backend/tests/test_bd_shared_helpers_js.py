@@ -116,6 +116,27 @@ def test_chip_dates():
         ["2026-11-11", "2026-12-04", "2027-02-04", "2027-02-28", "2028-02-29", "2027-02-28"]
 
 
+@pytest.mark.parametrize("choice,row_week,today", [
+    ("1_week", "2026-11-02", "2026-11-04"), ("2_weeks", "2026-11-02", "2026-11-04"),
+    ("1_month", "2026-11-02", "2026-11-04"), ("3_months", "2026-11-02", "2026-11-04"),
+    ("1_month", "2027-01-25", "2027-01-31"),          # Feb 28 (clamped) is a Sunday: its Monday is Feb 22
+    ("3_months", "2026-11-30", "2026-11-30"),         # Feb 28, 2027: Monday Feb 22
+    ("1_week", "2026-12-28", "2026-12-31"),           # across the year: Jan 4, 2027
+    ("2026-11-12", "2026-11-02", "2026-11-04"),       # a Thursday: its Monday, Nov 9
+    ("2026-11-16", "2026-11-02", "2026-11-04"),       # a Monday stays
+])
+def test_the_custom_cadence_picker_names_the_week_the_server_will_keep(choice, row_week, today):
+    """#1107: the picker's "Week of" words are the server's own rule (bd/return_weeks.parse), so the week a
+    salesperson reads is the week that is saved."""
+    from bd import return_weeks
+    assert one("cadenceWeek", choice, row_week, today) == return_weeks.parse(choice, row_week, today).isoformat()
+
+
+def test_back_words_name_the_return_week_with_the_year_only_in_another_year():
+    assert call(("backWords", ["2026-11-16", TODAY]), ("backWords", ["2027-01-04", TODAY])) == \
+        ["Back the week of Nov 16", "Back the week of Jan 4, 2027"]
+
+
 def test_weeks_left():
     assert call(("weeksLeft", [TODAY]), ("weeksLeft", ["2026-12-31"]), ("weeksLeft", ["2027-01-01"])) == [8, 1, 52]
 

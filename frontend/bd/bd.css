@@ -547,6 +547,17 @@
   .bd-app .dialog.is-open { transform: none; }
   .bd-app .dialog-actions .btn { flex: 1 1 auto; }
 }
+/* The Custom cadence picker (#1107, BD.customCadence): four choices two by two, each with the week it
+   means, then a date. Every control keeps the 44px touch height. */
+.bd-app .cc-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.bd-app .cc-choice { flex-direction: column; align-items: flex-start; gap: 2px; min-height: 56px; padding: 8px 12px; white-space: normal; text-align: left; }
+.bd-app .cc-word { font-size: 15px; font-weight: 600; }
+.bd-app .cc-when { font-size: 13px; font-weight: 400; color: var(--bd-ink-2); }
+.bd-app .cc-date { display: flex; gap: 8px; }
+.bd-app .cc-date .input { flex: 1 1 auto; min-width: 0; }
+.bd-app .cc-date .btn { flex: none; }
+.bd-app .cc-hint { margin: 6px 0 0; font-size: 12px; color: var(--bd-ink-2); }
+.bd-app .cc-err { margin: 6px 0 0; font-size: 13px; color: var(--bd-danger); }
 .bd-app .menu {
   position: absolute; z-index: var(--bd-z-menu); min-width: 220px; padding: 6px; background: var(--bd-card);
   border: 1px solid var(--bd-line); border-radius: var(--bd-r-card); box-shadow: var(--bd-shadow-menu);
@@ -984,7 +995,9 @@
 .bd-app .wk-next-line { margin-top: 4px; font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-next-stays { margin-top: 10px; font-size: 13px; line-height: 1.45; color: var(--bd-ink-2); }
 .bd-app .wk-next-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
-.bd-app .wk-next-acts-end { display: contents; }
+/* Custom cadence, Done and More stay one group (#1107: "Custom cadence" is wider than the old "Not this
+   week"): beside Call while they fit, else together on the next line, never split over two. */
+.bd-app .wk-next-acts-end { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
 .bd-app .wk-call { white-space: nowrap; }
 .bd-app .wk-next-phone { margin-top: 12px; font-size: 15px; font-weight: 600; color: var(--bd-ink); }
 .bd-app .wk-next-side { display: none; flex-direction: column; gap: 4px; min-width: 0; padding-left: 16px; border-left: 1px solid var(--bd-line); font-size: 13px; }

@@ -272,16 +272,18 @@ def test_this_week_marks_the_row_archived_with_no_undo_and_the_count_stays(page_
     before = api(pg, "/api/bd/week")["week"]
     tray_dana = pg.locator('#wk-tray .wk-tray-item[data-contact="%d"]' % DANA)
     expect(tray_dana).to_have_count(1)                             # her next step waits to be confirmed
-    # Not this week on Dana's line: in this page view her row gets its Undo...
+    # Custom cadence on Dana's line (#1107): in this page view her row gets its Undo...
     pg.locator('[data-task="%d"] .wk-co-head [data-act="snooze"]' % DANA_TASK).click()
+    pg.locator('.cc-dialog [data-cc="1_week"]').click()
     row = pg.locator('#wk-done [data-task="%d"]' % DANA_TASK)
     expect(row.locator('[data-act="reopen"]')).to_have_count(1)
     # ...then, behind the page's back, the row is put back and her company archived, which takes it off
-    # again, this time by the archive. Not this week on Hal's line makes the page fetch the week again.
+    # again, this time by the archive. Custom cadence on Hal's line makes the page fetch the week again.
     assert pg.evaluate("async (id) => (await BDApi.post(BDApi.path('tasks', id, 'reopen'))).ok", DANA_TASK) is True
     assert archive_by_api(pg, PRAIRIE)["ok"] is True
     pg.locator('[data-task="%d"] [data-act="snooze"]' % HAL_TASK).first.click()     # Hal is Next up now
-    expect(pg.locator('#wk-done [data-task="%d"]' % HAL_TASK)).to_contain_text("Not this week")
+    pg.locator('.cc-dialog [data-cc="1_week"]').click()
+    expect(pg.locator('#wk-done [data-task="%d"]' % HAL_TASK)).to_contain_text("Back the week of Nov 9")
     wait_week(pg)
     expect(row).to_have_attribute("data-status", "snoozed")
     expect(row.locator(".wk-outcome")).to_have_text("Archived")

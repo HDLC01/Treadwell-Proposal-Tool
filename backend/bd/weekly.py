@@ -27,6 +27,8 @@ PURE RULES (no database)
     pick_weekly(ranked, n_new=5, n_follow=5) -> [Pick]        the week: at most 10 rows (#859)
     bd_split(room, want_new, want_follow) -> (new, follow)    how the BD room is shared
     pick_next(ranked, n=10) -> [Pick]                         the next n BD picks; Give me another takes 1
+    return_pick(people, company, today, week_start, owner, leads) -> company Pick | None
+                                                              a return week's guaranteed row (#1107)
     should_run(now, last_run_week, run_day="friday", run_hour=16, enabled=True) -> date | None
     facts_from_ids(ids) -> {id: {"has_open_task": True}}
     tie_hash(text) -> int, tie_key(week_start, owner, contact) -> int   the random tie-break (below)
@@ -165,6 +167,26 @@ It happens when the batch is built (Friday 16:00 for next week), not on Monday.
 Between the build and Monday (bd/routers/week.py): Done on an old carried row deletes its copy and marks
 it done, Undo (reopen) of a done or snoozed last-week row carries it at once (carry_forward), and
 Give me another pressed then carries its row too. From Monday a carried row answers 409.
+
+RETURN WEEKS (#1107, spec #1106; GLOSSARY.md "Custom cadence", "Return week"). Custom cadence on This Week
+takes a company's row off and names the week it comes back, one per company and list owner (bd.return_weeks,
+migration 033; bd/return_weeks.py sets and clears it). build_batch(kind="friday"), after the carry-over and
+before it picks, adds ONE row for every company on the owner's list whose return week is the week being
+built (or an earlier one a missed build left behind) and that is not on that week's list already in any
+state: right after the carried rows, counting toward the ten like them (the picks fill only what is left, and
+a maintenance one uses one of the MAX_MAINTENANCE places), whatever the score, the 3-day rest or a
+maintenance follow-up not being due say (return_pick ignores every exclusion but archived and not owned).
+More than ten guaranteed and carried rows all come. The row leads with the best-ranked Primary contact, else
+the best-ranked person; a company with due maintenance people is a maintenance row of them, one whose people
+are all maintenance and none due leads with one of them; its first reason is CHOSE_REASON. Its tasks are
+marked return_row, so a forced re-run moves an open one to the new batch as it moves carried copies. Every
+return week of that week is then deleted: a company archived or merged away, or with nobody left on the
+owner's list, gets no row and its return week is dropped with a history line (return_week_dropped).
+Until its return week, the company is HELD (provisional default of spec #1106's open question): the Friday
+batch and Give me another leave it out of the picks for that owner (rank_owned), unless a person saved a next
+step or promised call after the date, dated in an earlier week (return_weeks.early_from): from that week on
+it is scored normally again, and the return week still holds. Another owner's list is never touched.
+place_return puts the row on a return week whose Friday batch is already built, at once.
 
 IDEMPOTENCY. One live Friday batch per owner and week: the unique index of
 migrations/003_one_friday_batch.sql, plus a per-owner advisory lock so two builders take turns.
@@ -611,7 +633,67 @@ def rank_owned(conn: Any, owner: Any, day: _dt.date, week_start: Any, any_status
     company_ids = {p["company_id"] for p in people}
     companies = company_facts.load(conn, company_ids)
     leads = load_leads(conn, company_ids)
-    return rank_companies(people, facts, companies, day, busy, week_start, owner, leads)
+    held = load_held(conn, owner, week_start)
+    return [p for p in rank_companies(people, facts, companies, day, busy, week_start, owner, leads)
+            if p["company_id"] not in held]
+
+
+def load_held(conn: Any, owner: Any, week_start: Any) -> set:
+    """The companies the owner's list for the week starting `week_start` leaves out of its picks (#1107,
+    RETURN WEEKS above): a return week after that week, and no early_from on or before it."""
+    ws = bizdate.parse_date(week_start)
+    return {r["company_id"] for r in conn.execute(
+        "select company_id from return_weeks where owner_id = %s and week_start > %s"
+        " and (early_from is null or early_from > %s)", (_owner_id(owner), ws, ws)).fetchall()}
+
+
+CHOSE_REASON = "You chose this week"
+
+
+def return_pick(people: Any, company: Any, today: Any, week_start: Any = None, owner: Any = None,
+                leads: Any = ()) -> dict | None:
+    """A return week's guaranteed row (#1107) from the owner's `people` at one company (contacts_summary rows
+    as of `today`, archived ones already left out), as a company Pick; None when there is nobody. Every
+    exclusion is ignored (the 3-day rest, a maintenance follow-up not being due, already on a list): each
+    person is scored as the builds score them (`company` is the company's Facts) and ranked as rank_contacts
+    ranks. A company with due maintenance people is a maintenance row of every one of them, its Primary
+    contacts first; else its BD people give one person, the best-ranked Primary contact or the best-ranked
+    person, with the company's kind; else (maintenance people, none due) the best-ranked of them, as a
+    maintenance row. Each task's reasons start with CHOSE_REASON."""
+    people = list(people or [])
+    if not people:
+        return None
+    week = bizdate.week_start(_day(today)) if week_start is None else week_start
+    lead_ids = set(leads or ())
+    scored = []
+    for c in people:
+        kind = task_kind(c)
+        f = company_facts.score_facts(company, kind)
+        f["has_open_task"] = False
+        s = priority.score(c, f, today)
+        reasons = s["reasons"]
+        if kind == "maintenance":
+            reasons = [priority.maintenance_due_reason(c, today)] + reasons
+        scored.append({"contact_id": c["id"], "contact": c, "kind": kind, "score": s["score"],
+                       "reason": priority.reason_text(reasons), "reasons": reasons})
+    scored.sort(key=lambda r: _rank_key(r, week, owner))
+
+    def chose(r: dict, kind: str | None = None) -> dict:
+        reasons = [CHOSE_REASON] + [x for x in r["reasons"] if x != CHOSE_REASON]
+        return dict(r, kind=kind or r["kind"], reasons=reasons, reason=priority.reason_text(reasons))
+
+    key = _company_key(people[0])
+    due = [r for r in scored if r["kind"] == "maintenance"]
+    if due:
+        rs = [chose(r) for r in _primaries_first(due, lead_ids)]
+        return dict(rs[0], company_id=key, members=rs)
+    bd = [r for r in scored if r["contact"].get("category") != "maintenance"]
+    if bd:
+        pick = _company_pick(_primaries_first(bd, lead_ids), key, {key: company} if company else {}, bd[0])
+        first = chose(pick)
+        return dict(first, company_id=key, members=[first])
+    first = chose(_primaries_first(scored, lead_ids)[0], "maintenance")
+    return dict(first, company_id=key, members=[first])
 
 
 def rank(conn: Any, owner: Any, today: Any, facts_by_id: Any = None) -> list:
@@ -622,16 +704,18 @@ def rank(conn: Any, owner: Any, today: Any, facts_by_id: Any = None) -> list:
     return rank_contacts(rows, facts_by_id, day, bizdate.week_start(day), owner)
 
 
-def _insert_tasks(conn: Any, batch_id: Any, picks: list[dict]) -> list:
-    """The picks' tasks on batch `batch_id`, in pick order. Returns their ids, in that order."""
+def _insert_tasks(conn: Any, batch_id: Any, picks: list[dict], return_row: bool = False) -> list:
+    """The picks' tasks on batch `batch_id`, in pick order (`return_row`: a return week's guaranteed row,
+    #1107). Returns their ids, in that order."""
     if not picks:
         return []
     ids = []
     with conn.cursor() as cur:
         cur.executemany(
-            "insert into tasks (batch_id, contact_id, kind, reason, reasons, score)"
-            " values (%s, %s, %s, %s, %s, %s) returning id",
-            [(batch_id, p["contact_id"], p["kind"], p["reason"], list(p["reasons"]), p["score"]) for p in picks],
+            "insert into tasks (batch_id, contact_id, kind, reason, reasons, score, return_row)"
+            " values (%s, %s, %s, %s, %s, %s, %s) returning id",
+            [(batch_id, p["contact_id"], p["kind"], p["reason"], list(p["reasons"]), p["score"], bool(return_row))
+             for p in picks],
             returning=True)
         while True:
             ids.append(cur.fetchone()["id"])
@@ -745,7 +829,7 @@ def live_friday(conn: Any, owner: Any, week_start: Any) -> Any:
 
 def carry_forward(conn: Any, owner: Any, week_start: Any, task_ids: Any) -> list:
     """After the build (#1012, decided 9): a row of the week starting `week_start` that becomes open
-    once next week's live Friday batch exists (Undo on a row that was Done or "Not this week", a Give
+    once next week's live Friday batch exists (Undo on a row that was Done or taken off with Custom cadence, a Give
     me another press on Friday evening or the weekend) goes straight to the top of that batch, carried.
     `task_ids` are the row's tasks (open or about to be). Call inside a transaction, after locking the
     owner's lists (_lock_owner) and before anything else locks a task. Returns the ids of the tasks
@@ -830,9 +914,11 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
         # What carries: the owner's open rows on earlier weeks' lists (Friday and Give me another), and
         # with force the open carried rows of this week's Friday batches (the one being replaced, and
         # one replaced earlier), which move to the new batch as they are.
+        # A return week's guaranteed row (#1107) moves with them, so a forced re-run keeps it.
         cands = conn.execute(
             _CARRY_SELECT + " where b.owner_id = %(owner)s and t.status = 'open' and (b.week_start < %(ws)s"
-            " or (b.id = any(%(all)s) and t.carried_from_task_id is not null)) order by t.id for update of t",
+            " or (b.id = any(%(all)s) and (t.carried_from_task_id is not null or t.return_row)))"
+            " order by t.id for update of t",
             {"owner": owner_id, "ws": ws, "all": [r["id"] for r in fridays]}).fetchall()
         taken: set = set()
         moved_rows = [[t for t in row if t["qualifies"]] for row in carry_rows(
@@ -852,13 +938,103 @@ def build_batch(conn: Any, owner: Any, today: Any, kind: str = "friday", week_st
             {"ws": ws, "off": carried["snooze"], "all": [r["id"] for r in fridays], "new": batch_id}).rowcount
         rows = moved_rows + carried["rows"]
         n_maint = sum(1 for row in rows if row[0]["kind"] == "maintenance")
+        # The return weeks of this week (#1107): right after the carried rows, counting toward the ten.
+        back = _returns_due(conn, owner_id, day, ws, taken)
+        back_tasks = members(back)
+        _insert_tasks(conn, batch_id, back_tasks, return_row=True)
+        taken.update(p["company_id"] for p in back)
+        n_maint += sum(1 for p in back if p["kind"] == "maintenance")
         ranked = [p for p in rank_owned(conn, owner_id, day, ws, any_status=False) if p["company_id"] not in taken]
-        picks = members(pick_weekly(ranked, w["new_count"], w["followup_count"], len(rows), n_maint))
+        picks = members(pick_weekly(ranked, w["new_count"], w["followup_count"], len(rows) + len(back), n_maint))
         _insert_tasks(conn, batch_id, picks)
         batch = conn.execute(serialize.BATCH_SELECT + " where b.id = %s", (batch_id,)).fetchone()
     n_carried = len(moved) + len(carried["copies"])
-    return {"batch": batch, "picks": picks, "tasks_created": n_carried + len(picks), "carried": n_carried,
-            "snoozed": snoozed, "replaced": old}
+    return {"batch": batch, "picks": picks, "tasks_created": n_carried + len(back_tasks) + len(picks),
+            "carried": n_carried, "returned": len(back), "snoozed": snoozed, "replaced": old}
+
+
+def list_companies(conn: Any, owner: Any, week_start: Any) -> set:
+    """The companies with anyone, in any state, on the owner's live lists of the week starting `week_start`
+    (a Friday batch a forced re-run replaced is not one)."""
+    return {r["company_id"] for r in conn.execute(
+        "select distinct c.company_id from tasks t join task_batches b on b.id = t.batch_id"
+        " join contacts c on c.id = t.contact_id where b.owner_id = %s and b.week_start = %s"
+        " and b.replaced_at is null", (_owner_id(owner), bizdate.parse_date(week_start))).fetchall()}
+
+
+def _return_people(conn: Any, owner_id: Any, company_ids: Any) -> tuple:
+    """The owner's people at `company_ids` as of the transaction's bd_today() (load_owned: not archived), their
+    companies' Facts and Primary contacts: ({company_id: [row]}, {company_id: Facts}, {contact id})."""
+    ids = sorted(set(company_ids))
+    by_company: dict = {}
+    for p in conn.execute("select * from contacts_summary where owner_id = %s and archived_at is null"
+                          " and company_id = any(%s) order by id", (owner_id, ids)).fetchall():
+        by_company.setdefault(p["company_id"], []).append(p)
+    return by_company, company_facts.load(conn, ids), load_leads(conn, ids)
+
+
+def _drop_return(conn: Any, rw: dict, why: str) -> None:
+    """A return week that cannot have its row (#1107): deleted, with a history line on the person it was
+    chosen on (system: nobody pressed anything)."""
+    from .events import log_event
+
+    conn.execute("delete from return_weeks where company_id = %s and owner_id = %s", (rw["company_id"], rw["owner_id"]))
+    log_event(conn, "return_week_dropped", None, rw.get("contact_id"),
+              {"company_id": rw["company_id"], "owner_id": rw["owner_id"], "week_start": rw["week_start"],
+               "why": why},
+              detail="Return week of %s dropped: %s" % (bizdate.day_words(rw["week_start"]), why))
+
+
+def _returns_due(conn: Any, owner_id: Any, day: Any, ws: Any, taken: set) -> list:
+    """The guaranteed rows of the owner's return weeks on or before `ws` (RETURN WEEKS above), as company
+    Picks, in return week then company order; every one of those return weeks is deleted. A company in
+    `taken` or already on that week's live lists gets no second row. Call inside build_batch's transaction."""
+    due = conn.execute(
+        "select rw.*, co.archived_at, co.merged_into from return_weeks rw join companies co on co.id = rw.company_id"
+        " where rw.owner_id = %s and rw.week_start <= %s order by rw.week_start, rw.company_id for update of rw",
+        (owner_id, ws)).fetchall()
+    if not due:
+        return []
+    on_list = set(taken) | list_companies(conn, owner_id, ws)
+    people, facts, leads = _return_people(conn, owner_id, [r["company_id"] for r in due])
+    out: list = []
+    for rw in due:
+        co = rw["company_id"]
+        if rw["archived_at"] is not None or rw["merged_into"] is not None:
+            _drop_return(conn, rw, "the company is archived" if rw["archived_at"] is not None
+                         else "the company was merged into another")
+            continue
+        conn.execute("delete from return_weeks where company_id = %s and owner_id = %s", (co, owner_id))
+        if co in on_list:
+            continue
+        pick = return_pick(people.get(co), facts.get(co), day, ws, owner_id, leads)
+        if pick is None:
+            _drop_return(conn, rw, "nobody there is on the list now")
+            continue
+        on_list.add(co)
+        out.append(pick)
+    return out
+
+
+def place_return(conn: Any, owner: Any, company_id: Any, week_start: Any, today: Any) -> list | None:
+    """A return week whose Friday batch is already built (#1107, between the build and Monday): the company's
+    guaranteed row goes on that batch at once, after what is there. None when the week has no live Friday
+    batch (the build will place it); [] when the company is on that week's lists already in any state, or
+    nobody there is on the owner's list; else the new task ids. Call under the owner's list lock."""
+    owner_id = _owner_id(owner)
+    ws = bizdate.parse_date(week_start)
+    batch = live_friday(conn, owner_id, ws)
+    if batch is None:
+        return None
+    if company_id in list_companies(conn, owner_id, ws):
+        return []
+    day = _day(today)
+    with _transaction(conn, day, ws):
+        people, facts, leads = _return_people(conn, owner_id, [company_id])
+        pick = return_pick(people.get(company_id), facts.get(company_id), day, ws, owner_id, leads)
+        if pick is None:
+            return []
+        return _insert_tasks(conn, batch, members([pick]), return_row=True)
 
 
 def another_batch(conn: Any, owner_id: Any, week_start: Any) -> int:

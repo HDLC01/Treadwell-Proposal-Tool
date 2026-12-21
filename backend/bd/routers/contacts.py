@@ -51,7 +51,7 @@ from typing import Any
 from fastapi import Body, Depends, Request
 
 from .. import (appsettings, auth, bizdate, company_facts, db, errors, find_email, interactions_service, no_answer,
-               notify, paging, recordings, serialize, web, weekly)
+               notify, paging, recordings, return_weeks, serialize, web, weekly)
 from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_DELETED_KIND, CONTACT_NOT_FOUND,
                                 DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, as_int,
                                 check_date, check_tags, check_text, company_spec_ok, create_contact,
@@ -554,6 +554,11 @@ def patch_contact(id: str, body: Any = Body(None), user: dict = Depends(auth.cur
 
         if sets:
             conn.execute("update contacts set " + ", ".join(sets) + " where id = %s", params + [cid])
+        # A person saved a next step or promised call (#1107): a company held for its return week on this
+        # person's owner's list is scored again from that step's week (bd/return_weeks.py note_step).
+        steps = [bizdate.parse_date(body[k]) for k in DATE_FIELDS if body.get(k)]
+        if steps:
+            return_weeks.note_step(conn, cid, min(steps))
         contact = serialize.fetch_contact(conn, cid)
     if given and contact:
         # Committed and the connection closed: only now the bell (bd/notify.py, spec #967).

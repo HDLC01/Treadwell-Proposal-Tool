@@ -21,7 +21,7 @@ P3 and P8, Hanz 2026-12-15: "we are not ahead", so the pace counts companies mar
                       its batch; a maintenance task's is its company in its week, on any batch (the "Due
                       now" row, routers/week.py _row_key). A row is done by company_facts.row_status, and
                       its done date is the latest Central done_at of its done tasks. Undo (open again) and
-                      "Not this week", an archive or a carry (snoozed, carried) never count. Touches,
+                      Custom cadence, an archive or a carry (snoozed, carried) never count. Touches,
                       logged or imported, never count. Plus done_before_crm.
     done_before_crm   #1014 (spec #1009 P7): the person's "Done before the CRM" number (users.done_before_crm,
                       set by a BD admin), added to the Done rows while the stored "pace counts from" date is

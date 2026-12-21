@@ -23,8 +23,8 @@
  *
  * Calling: every Call is a real tel: link whose click also opens the after-a-call sheet
  * (js/call.js, window.BDCall). The sheet saves the outcome and confirms the next step; this page
- * refreshes the row when it hears back (onChange). The row stays open: only Done or Not this week take
- * a row off (#1011, GLOSSARY.md "Done"). The click also records
+ * refreshes the row when it hears back (onChange). The row stays open: only Done or Custom cadence take
+ * a row off (#1011, GLOSSARY.md "Done"; #1107, GLOSSARY.md "Custom cadence"). The click also records
  * a call intent for the Call recorder (#846, BD.recorder.called: POST /api/bd/contacts/{id}/call-intents),
  * and a line under the header warns "Recorder is off: this call won't be recorded" while the person's
  * recorder is off (GET /api/bd/me/recorder); neither ever stops the call.
@@ -36,10 +36,10 @@
  * aria-expanded) it shows every person on the row with their title, phone, Call, last live talk,
  * tries and any promised call or next step. Calling someone opens the call sheet on THAT person (it
  * logs on them; logging never closes the row, #1011). "Not the right person" is per person (its
- * contact_id goes to the row's task); Done, Not this week and Reopen act on the whole row (any task id
+ * contact_id goes to the row's task); Done, Custom cadence and Reopen act on the whole row (any task id
  * of a row does). The company line has no Call (Hanz, 2026-12-15: "the call icon would be for the
- * contacts only"): its right end holds Not this week, Done and More, one click each, on every open
- * row, maintenance included (#1011); Next up keeps its Call, beside its own Not this week and Done. Both stay in More too. Next up is
+ * contacts only"): its right end holds Custom cadence, Done and More, one click each, on every open
+ * row, maintenance included (#1011); Next up keeps its Call, beside its own Custom cadence and Done. Both stay in More too. Next up is
  * the first open row, drawn as a card, with the others there under it.
  * "N of 10 done", the dots and the bar count the live Friday batch's rows (section "ten"), every
  * one of them, maintenance rows included.
@@ -52,8 +52,16 @@
  * outside the 10 (section "due"). Either way the "Due now: N maintenance account(s)" line counts the open maintenance rows,
  * companies (WeekView due_count). The first one is Next up; the rest sit in a "Due now" group at the
  * top, above "Rest of your 10", which then holds the BD rows only. Like any row it comes off only with
- * Done or Not this week (#1011: the 409 is gone), and its Done has Undo; a logged call, meeting, email
+ * Done or Custom cadence (#1011: the 409 is gone), and its Done has Undo; a logged call, meeting, email
  * or text clears the person's due state but leaves the row.
+ *
+ * Custom cadence (#1107, GLOSSARY.md "Custom cadence", "Return week"; it replaced Not this week): the
+ * row's button opens BD.customCadence, a picker named for the company (1 week, 2 weeks, 1 month, 3 months
+ * or a date), and POST /api/bd/tasks/{id}/snooze {return_week} takes the whole row off this week and
+ * names the week the company comes back (the Friday batch gives it a row that week for sure). The row
+ * then reads "Back the week of <date>" under "Taken off this week" (WeekRow taken_off "custom_cadence",
+ * return_week), with Undo; a row an old Not this week took off still reads "Not this week". It is not
+ * Done and does not count toward pace. The result is in a toast, which the live region reads out.
  *
  * Carry-over (#1012, GLOSSARY.md "Carried-over row"): the Friday batch moves every row left open (not
  * Done, not taken off) to the top of next week's 10. Such a row wears a "From last week" chip (WeekRow
@@ -885,13 +893,15 @@
       icon("check", 18) + '<span class="' + (onRow ? "wk-row-word" : "hide-phone") + '">Done</span></button>';
   }
 
-  /** The company line's Not this week (Hanz, 2026-12-15: "quick access buttons for the weekly list"): the
-   *  row comes off this week, as More's does (doSnooze; Undo through reopen). Named for the company, its
-   *  word from a 720px list up, as Done's. On every open row, maintenance included (#1011). */
+  /** The company line's Custom cadence (#1107; it replaced Not this week, Hanz 2026-12-15's "quick access
+   *  buttons for the weekly list"): opens the picker, and the row comes off this week, as More's does
+   *  (doSnooze; Undo through reopen). Named for the company, its word from a 720px list up, as Done's. On
+   *  every open row, maintenance included (#1011). */
+  var OFF_TITLE = "Take this row off this week and pick when the company comes back. It does not count as done.";
   function offBtnHTML(r) {
-    return '<button type="button" class="btn btn-warn wk-row-btn" data-act="snooze" aria-label="' + esc("Not this week for " + companyName(r)) +
-      '" title="Take this row off this week\'s list. It does not count as done.">' + icon("clock", 18) +
-      '<span class="wk-row-word">Not this week</span></button>';
+    return '<button type="button" class="btn btn-warn wk-row-btn" data-act="snooze" aria-label="' + esc("Custom cadence for " + companyName(r)) +
+      '" title="' + esc(OFF_TITLE) + '">' + icon("clock", 18) +
+      '<span class="wk-row-word">Custom cadence</span></button>';
   }
 
   /** One person on a company row (opened, or under Next up): name (to their contact page), title
@@ -936,7 +946,7 @@
       (flag ? '<span class="wk-p-flag">' + flag + "</span>" : "") + "</div>" + acts + del + "</div>";
   }
 
-  /** An opened row: everyone on it. Not this week and Done are on the company line, so the opened row
+  /** An opened row: everyone on it. Custom cadence and Done are on the company line, so the opened row
    *  does not repeat them. */
   function bodyHTML(r) {
     var foot = "";
@@ -1009,7 +1019,7 @@
   }
 
   /** One company row (Due now, Rest of the 10, an extra 10, next week's preview). Closed: the
-   *  company, the person to call first, the reason chip and the company's misses, with Not this week,
+   *  company, the person to call first, the reason chip and the company's misses, with Custom cadence,
    *  Done and More for the whole row (no Call: each person inside has their own); its toggle opens
    *  everyone there. A preview row has no toggle and no buttons. */
   function rowHTML(r, opts) {
@@ -1034,8 +1044,8 @@
     // Admin acts AND picks: the manager's "Priority N" caption goes under the pill.
     if (!o.preview && S.canAct && S.canPick && r.score != null && !maint) pill += '<span class="wk-score">' + esc("Priority " + r.score) + "</span>";
     var acts;
-    // The line's buttons (bd.css .wk-row-acts): Not this week and Done on every open row, maintenance
-    // included (#1011), then More. A phone hides More (the row's Not this week and Done are on the line;
+    // The line's buttons (bd.css .wk-row-acts): Custom cadence and Done on every open row, maintenance
+    // included (#1011), then More. A phone hides More (the row's Custom cadence and Done are on the line;
     // a person's own choices are in their More inside the opened row, the account's delete under them).
     var quick = !o.preview && S.canAct && isOpen(r);
     if (o.preview) {
@@ -1084,11 +1094,12 @@
             icon("phone", 18) + esc("Call " + phoneOf(c)) + BD.unconfirmed.callHTML(!!c.unconfirmed_phone) + "</a>"
           // No number: "Found, pick one" in Call's place while a found phone waits (#1104), else Call off.
           : waitingHTML(c) || '<button type="button" class="btn" disabled>No phone number</button>') +
-        // Not this week and Done, maintenance included (#1011). The buttons after Call are one group
+        // Custom cadence and Done, maintenance included (#1011). The buttons after Call are one group
         // (bd.css .wk-next-acts-end): on a phone where Call's whole number and they do not fit one line,
         // they move together under Call instead of squeezing it.
         '<span class="wk-next-acts-end">' +
-        '<button type="button" class="btn btn-warn hide-phone" data-act="snooze">' + icon("clock", 18) + "Not this week</button>" +
+        '<button type="button" class="btn btn-warn hide-phone" data-act="snooze" aria-label="' + esc("Custom cadence for " + companyName(r)) +
+        '" title="' + esc(OFF_TITLE) + '">' + icon("clock", 18) + "Custom cadence</button>" +
         doneBtnHTML(r, false) +
         moreBtnHTML("More for " + c.name, "wk-next-more") + "</span></div>" +
         (S.canPick && r.score != null && !maint ? '<p class="wk-score wk-next-score">' + esc("Priority " + r.score) + "</p>" : "");
@@ -1238,8 +1249,15 @@
       '<span class="wk-outcome">' + esc(line) + "</span>" + undo + na + "</li>";
   }
 
-  /** A row taken off with Not this week, or taken off because its company was archived (#1017,
-   *  WeekRow.taken_off "archived"): that one reads "Archived" and has no Undo (Restore the company). */
+  /** A row taken off with Custom cadence (#1107, WeekRow.taken_off "custom_cadence"): "Back the week of
+   *  <date>" (its return_week), with Undo. One an old Not this week took off still reads "Not this week".
+   *  One taken off because its company was archived (#1017, taken_off "archived") reads "Archived" and has
+   *  no Undo (Restore the company). */
+  function offWords(r) {
+    if (r.taken_off === "archived") return "Archived";
+    if (r.taken_off === "custom_cadence" && r.return_week) return BD.backWords(r.return_week, S.today);
+    return "Not this week";
+  }
   function offRowHTML(r) {
     var arch = r.taken_off === "archived";
     var undo = S.canAct && S.offNow[r.id] && !arch
@@ -1248,7 +1266,7 @@
     return '<li class="list-row wk-row wk-done-row is-off' + (na ? " has-na" : "") + '" data-task="' + esc(r.id) + '" data-status="snoozed">' +
       BD.avatarHTML(companyName(r), "", "off") +
       coWhoHTML(r) +
-      '<span class="wk-outcome">' + (arch ? "Archived" : "Not this week") + "</span>" + undo + na + "</li>";
+      '<span class="wk-outcome">' + esc(offWords(r)) + "</span>" + undo + na + "</li>";
   }
 
   /** A row the Friday batch carried to next week (#1012): in the taken-off part, no Undo (the row is on
@@ -1269,7 +1287,7 @@
 
   function doneHTML(p, st) {
     var finished = st === "finished";
-    // Taken off: the rows carried to next week (#1012) first, then the ones taken off with Not this week
+    // Taken off: the rows carried to next week (#1012) first, then the ones taken off with Custom cadence
     // or because their company was archived (#1017; those stay "Archived", never "not reached").
     var isArch = function (r) { return r.taken_off === "archived"; };
     var off = p.carried.concat(finished ? p.off.filter(isArch) : p.off);
@@ -1481,6 +1499,11 @@
     if ("done_at" in x) r.done_at = x.done_at;
     if ("done_by_name" in x) r.done_by_name = x.done_by_name;
     if ("snoozed_until" in x) r.snoozed_until = x.snoozed_until;
+    // Custom cadence (#1107): the row reads "Back the week of <date>" at once; Undo (reopen) clears it.
+    if ("custom_cadence" in x) {
+      r.taken_off = x.status === "snoozed" && x.custom_cadence ? "custom_cadence" : (x.status === "snoozed" ? r.taken_off : null);
+      r.return_week = x.status === "snoozed" && x.custom_cadence ? x.snoozed_until : null;
+    }
     // "Due now" follows the change at once (the next refresh brings the server's own number).
     if (S.week && typeof S.week.due_count === "number" && isMaint(r)) {
       S.week.due_count = rowsOf(S.week).filter(function (y) { return isMaint(y) && isOpen(y); }).length;
@@ -1908,17 +1931,29 @@
     });
   }
 
+  /** Custom cadence (#1107): the picker first (BD.customCadence, named for the company), then the whole row
+   *  comes off this week with the return week it named. Cancel changes nothing. */
   function doSnooze(r, btn) {
-    run(btn, function () { return BDApi.post(BDApi.path("tasks", r.id, "snooze"), {}); }).then(function (res) {
-      if (!res) return;
-      applyRow(r, res.task);
-      S.offNow[r.id] = true;
-      renderAll();
-      // Next up's Call, else the row's own Undo under "Taken off this week" (the company line has no
-      // Call, so a closed list has none to fall back on), else the next thing on show.
-      focusShown(['#wk-next [data-act="call"]', '[data-task="' + r.id + '"] [data-act="reopen"]']);
-      toast("Taken off this week.", { action: { label: "Undo", onClick: function () { doReopen(r, null); } } });
-      refreshAll(idsOf(r));
+    var name = companyName(r);
+    BD.customCadence({ company: name, rowWeek: S.week && S.week.week_start, today: S.today }).then(function (pick) {
+      if (!pick) return;
+      run(btn, function () {
+        return BDApi.post(BDApi.path("tasks", r.id, "snooze"), { return_week: pick.return_week });
+      }).then(function (res) {
+        if (!res) return;
+        var task = res.task || {};
+        if (res.return_week && !task.snoozed_until) task.snoozed_until = res.return_week;
+        applyRow(r, task);
+        S.offNow[r.id] = true;
+        renderAll();
+        // Next up's Call, else the row's own Undo under "Taken off this week" (the company line has no
+        // Call, so a closed list has none to fall back on), else the next thing on show.
+        focusShown(['#wk-next [data-act="call"]', '[data-task="' + r.id + '"] [data-act="reopen"]']);
+        var week = r.return_week || res.return_week || pick.week;
+        var said = name + " is off this week's list. " + (week ? BD.backWords(week, S.today) + "." : "");
+        toast(said, { action: { label: "Undo", onClick: function () { doReopen(r, null); } } });
+        refreshAll(idsOf(r));
+      });
     });
   }
 
@@ -2046,14 +2081,14 @@
     });
   }
 
-  /** The More menu. A row's (or Next up's): Not this week and Done for the whole row, maintenance
+  /** The More menu. A row's (or Next up's): Custom cadence and Done for the whole row, maintenance
    *  included (#1011), and the person to call first's own choices (named when the row has more than one
    *  person). A person's, inside an opened row: their own choices only. */
   function menuItems(r, where, p) {
     var items = [];
     var who = where === "person" ? p : firstOf(r);
     var named = where !== "person" && (r.people || []).length > 1 ? BD.firstName(who) : "";
-    if (where !== "person" && (where === "row" || isPhone())) items.push({ act: "snooze", label: "Not this week", icon: "clock" });
+    if (where !== "person" && (where === "row" || isPhone())) items.push({ act: "snooze", label: "Custom cadence", icon: "clock" });
     if (who) {
       items.push({ act: "log-meeting", label: named ? "Log a meeting with " + named : "Log a meeting", icon: "users" });
       // An email or text, either way (#867): one the person sent us moves the row's Last connection.

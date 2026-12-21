@@ -5,7 +5,7 @@ ONE LINE PER COMPANY whose LATEST ROW on any This Week list is done. The latest 
 groups them, bd/routers/week.py _row_tasks: one owner's week at one company, the "Due now" group for maintenance
 tasks, else one batch) of the company's latest task: the latest week, then the task made last (a Give me another
 row after the Friday batch, a carried copy on the next week's list). Its status is company_facts.row_status of its
-tasks. So a later row in any state (open, done, "Not this week", carried; a Friday batch, a carried copy or Give
+tasks. So a later row in any state (open, done, taken off with Custom cadence, carried; a Friday batch, a carried copy or Give
 me another) takes the company off the tab, and a company Done in two weeks is listed once, from the later week.
 Newest `done_at` first (sort=name: by name), ties by company id.
 
