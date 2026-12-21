@@ -14,8 +14,8 @@ reads it again):
   * nobody but the owner gets a pop-up: an admin logging the same miss on Avery's week sees none;
   * the call box's "...waits in Next steps" toast is cleared when the pop-up opens (it covered Save);
   * Next steps never offers "Send a follow-up?" for the try whose email is due;
-  * Mark <Company> Done is offered only while the row is open;
-  * the contact page, which opens no pop-up yet, keeps the call box's own follow-up card.
+  * Mark <Company> Done is offered only while the row is open.
+The contact page opens the same pop-up since #992 (test_bd_e2e_no_answer_contact.py).
 
 The live app runs with Gmail drafts on (GMAIL_ON, a made-up client) and Avery connected by SQL, so the
 week's own `blocked` is null (#991). The two No-answer routes and GET /api/bd/gmail are still answered
@@ -285,21 +285,6 @@ def test_mark_done_is_offered_only_while_the_row_is_open(week_as, expect):
     s.get_by_role("button", name="Save to Gmail drafts").click()
     expect(s.get_by_role("heading", name="Saved to your Gmail drafts")).to_be_visible()
     expect(s.get_by_role("button", name=re.compile(r"^Mark .* Done$"))).to_have_count(0)
-
-
-def test_the_contact_page_keeps_the_call_box_follow_up_card(week_as, expect):
-    """It opens no No-answer pop-up yet, so the card is the only follow-up offered there."""
-    p, pg, na = week_as(AVERY, DESKTOP, "contact.html?id=%d" % DANA_C)
-    pg.locator('#cd-next [data-act="call"]').click()
-    sheet = call_sheet(pg)
-    sheet.locator('[data-outcome="no_answer"]').click()
-    expect(sheet.locator("[data-saved]")).to_contain_text("Saved as No answer.")
-    expect(sheet.locator('[data-act="fu-pick"]').first).to_be_visible()
-    sheet.locator('[data-act="close"]').click()
-    expect(sheet).to_be_hidden()
-    pg.wait_for_timeout(400)
-    expect(draft(pg)).to_have_count(0)
-    assert na.paths("/api/bd/no-answer-emails/preview") == []
 
 
 def test_nobody_but_the_owner_gets_a_pop_up(week_as, expect):

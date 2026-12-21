@@ -726,27 +726,35 @@ out on every read from the logged entries. Only the shown mark and the save are 
 { "id": 1077, "company_id": 2, "contact_id": 2, "to": { "name": "Marcus Ebner", "email": "marcus.ebner@kestrelwoodgea.example.com" }, "owner": { "id": 1, "name": "Avery Quill" }, "tries": 1, "needed": 1, "state": "due", "kind": null, "blocked": null, "shown": false, "for_me": true }
 ```
 
-- An **Unanswered try** is a call with outcome `no_answer`, or a voicemail, that we made (`direction` not
-  `in`; a call or voicemail they made to us is not a try). Emails and texts we send join in #992; notes
-  never count.
+- An **Unanswered try** is a call with outcome `no_answer`, a voicemail, or an email or text logged as "I sent
+  it" (#992), that we made (`direction` not `in`; a call or voicemail they made to us, or an email or text
+  they sent us, is not a try). Notes never count.
 - The count starts after the latest of: the company's last **Real conversation** (an entry with anyone
   there that counts as a touch, or an email or text they sent us, as the Last connection reads it), the
-  last saved No-answer email, the company's `cadence_from`, and **release day** (settings
+  last **round's email** (below), the company's `cadence_from`, and **release day** (settings
   `no_answer_tries_from`, set to the day migration 031 runs, so the entries before the feature never
   count; with no such row nothing counts). After a saved email, a try counts only when it was logged
   after the save and is dated from the save on: a try logged before it, whatever time it carries, was
   answered by it. A BD account needs 1 try (`needed`).
+- **The round's email** (#992) ends a round of tries, in three kinds (`kind`): a saved No-answer email
+  (`no_answer`); a header Draft email (`POST /api/bd/contacts/{id}/gmail-draft`) saved by the email's owner
+  while it is `due`, To anyone at the company (`header_draft`, kept in `no_answer_emails` like the save and
+  claiming the week the same way); and an email logged as "I sent it" that is itself the try that reaches
+  `needed` (`own_email`: no pop-up, nothing due; worked out from the entries, never stored, so changing or
+  deleting that entry makes the email due again). Each starts the count again, fills the company's week and
+  leaves the row open. After a saved `no_answer` or `header_draft`, the first email logged as "I sent it" To
+  the person it went To, before any other try, is that email being sent: not a try. A later one is.
 - `id` is the interaction id of the try that reached `needed`; more tries keep it. `to` (`{ "name",
   "email" }`) and `contact_id` are the person that try was to: the email goes To them.
 - `owner` (UserRef or `null`) is that person's owner, and `for_me` is true only for them: only the owner
   may preview or save it, from their own Gmail. Everyone else sees the email as the owner's.
 - `tries` is the count so far, `needed` the count it takes.
-- `state`: `due` | `next_week` (this week's email is already saved and a later try reached the count:
-  one No-answer email per company a week, so it is due on Monday) | `saved` (this week's email is in the
-  owner's Gmail drafts and nothing has been counted since). The row stays open in every state: only Done
+- `state`: `due` | `next_week` (the company already had its round's email this week and a later try
+  reached the count: one per company a week, so it is due on Monday) | `saved` (this week's round's email
+  is done and nothing has been counted since: in the owner's Gmail drafts, or, for `own_email`, sent by
+  them; then `id` is that "I sent it" entry and `to` its person). The row stays open in every state: only Done
   takes it off This Week.
-- `kind`: `null` until saved, then `no_answer` (#992 adds `header_draft`, a header Draft email that
-  counts as the round's email).
+- `kind`: `null` unless `saved`, then `no_answer`, `header_draft` or `own_email` (the round's email above).
 - `blocked` (#991): on a `due` email read by its **owner** (`for_me`), why it cannot be saved yet, or
   `null` when it can be. Everyone else reads `null`: it is about the owner's own Gmail connection, and
   nobody else gets a button for it. In the order a save meets them: `GMAIL_OFF` (Gmail drafts are not set up on this
@@ -2916,6 +2924,15 @@ kept) saves as `null`, so kept words can always be saved; only a value that is n
 a fraction) is 400 `{"interaction_id": "Use one of this contact's logged calls, or none."}`. The contact
 checks are the preview's above. The history's `email_drafted` event carries the `interaction_id` saved
 (or `null`), and so does the answer's `draft`.
+
+**The round's email (#992, spec #988).** When a No-answer email is `due` for the contact's company and the
+saver is its owner (`for_me`), the save is also that round's email: before Google is asked, it records a
+`header_draft` row in `no_answer_emails` (To this contact), claiming the company's week the same way the
+No-answer save does, and a Gmail failure or any refusal gives the claim back. The email then reads `saved`
+with `kind: "header_draft"`; the row stays open and "N of 10 done" does not move. Saved by anyone else, with
+nothing due, or when this week's email is already saved (another tab), it changes nothing, as before. The
+answer's shape does not change. A call's thank-you (`POST /api/bd/interactions/{id}/gmail-draft`) never
+touches the count.
 
 ```json
 { "subject": "Checking in on the shop floor", "body": "Hi Priya,\n\nI wanted to check in about sealing the shop floor at Cedar Creek.", "interaction_id": null }

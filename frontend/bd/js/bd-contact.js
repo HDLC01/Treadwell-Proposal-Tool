@@ -122,7 +122,19 @@
  * the header says "Email to write", "Email to write (Avery's)" for anyone but its owner, and "To <name>" when it
  * goes To someone else there. This Week's Add an email comes here with &add=email: Details opens and the focus
  * goes to Edit details, READY to press. Nobody searches by hand since #1103 (the Nightly search is the only
- * search), so arriving here never starts a search. The pop-up from this page is #992's.
+ * search), so arriving here never starts a search.
+ * THE NO-ANSWER EMAIL FROM THIS PAGE (#992). It works here as on This Week. Its owner (for_me) gets the button
+ * its `blocked` names beside "Email to write": Write the email (the pop-up, BDDraft, on the words kept in this
+ * tab under the same "noanswer:" key This Week uses), Add an email (Edit details here, or the person's own page
+ * with &add=email when the email is To someone else), Confirm the email first (the email's confirm box),
+ * Connect Gmail / Reconnect Gmail (Google, then back here with &noanswer=<id>, which opens the pop-up again),
+ * or the words "Gmail drafts are not set up on this server yet." Anyone else gets no button. The pop-up opens
+ * by itself once the after-a-call box closes when the entry just logged (the Log menu, the Call button, a
+ * suggestion, a recorded call) is the Unanswered try that made the email due for me, and on load when an
+ * email due for me was never shown (NoAnswer.shown), once. The after-a-call box is opened with noAnswerPopup,
+ * so its "Send a follow-up?" card hides while the email is due for that entry, for anyone logging; the page's
+ * own missed-call card hides while the company's email is due, for everyone. An "I sent it" email that
+ * reaches the count is the round's email (NoAnswer state "saved", kind own_email): nothing opens.
  *
  * FIND EMAIL (#998, spec #947; nightly only since #1103, spec #1102). Nobody searches by hand: the header has no
  * Find button, no "Searching..." state and no line about how a search ended, the box has no Search again,
@@ -488,11 +500,40 @@
   /** "Email to write" while the company's No-answer email is due: whose it is for anyone but its owner, and
    *  who it goes To when that is someone else at the company. "" otherwise. */
   function naHtml(c) {
-    var na = S.na;
-    if (!na || na.state !== "due") return "";
+    var na = naDue();
+    if (!na) return "";
     var who = na.for_me === true ? "" : " (" + (BD.firstName(na.owner) || "the owner") + "'s)";
     var to = na.contact_id !== c.id && na.to && na.to.name ? '<span class="cd-na-to">' + esc("To " + na.to.name) + "</span>" : "";
-    return '<p class="cd-na" id="cd-na">' + BD.pill("warn", "Email to write" + who, "mail") + to + "</p>";
+    return '<div class="cd-na" id="cd-na">' + BD.pill("warn", "Email to write" + who, "mail") + to + naActHtml(na, c) + "</div>";
+  }
+
+  /** The owner's button for the due email (#992, by its `blocked`), or the words when nothing can be pressed;
+   *  "" for anyone else, and at an archived account. */
+  function naActHtml(na, c) {
+    if (na.for_me !== true || !S.canSend || archived()) return "";
+    var to = (na.to && na.to.name) || "them", here = na.contact_id === c.id;
+    var b = function (act, cls, glyph, words, label) {
+      return '<button type="button" class="btn cd-na-btn' + cls + '" data-act="' + act + '" aria-label="' + esc(label) + '">' +
+        ico(glyph, 18) + "<span>" + esc(words) + "</span></button>";
+    };
+    var a = function (rest, cls, glyph, words, label) {
+      return '<a class="btn cd-na-btn' + cls + '" href="' + esc(BD.pageHref("/bd/contact.html?id=", na.contact_id, rest)) +
+        '" aria-label="' + esc(label) + '">' + ico(glyph, 18) + "<span>" + esc(words) + "</span></a>";
+    };
+    switch (na.blocked || null) {
+      case null: return b("na-write", " btn-accent", "mail", "Write the email", "Write the email to " + to);
+      case "NO_EMAIL": case "BAD_EMAIL":
+        return here ? b("na-add", "", "plus", "Add an email", "Add an email for " + to)
+          : a("&add=email", "", "plus", "Add an email", "Add an email for " + to);
+      case "UNCONFIRMED_EMAIL":
+        return here && confirmFirst()
+          ? b("na-confirm", " btn-warn", "warning", CONFIRM_FIRST, "Confirm " + to + "'s email first")
+          : a("", " btn-warn", "warning", CONFIRM_FIRST, "Confirm " + to + "'s email first");
+      case "GMAIL_NOT_CONNECTED": return b("na-connect", "", "mail", "Connect Gmail", "Connect Gmail to save the email to " + to);
+      case "GMAIL_ENDED": return b("na-connect", "", "mail", "Reconnect Gmail", "Reconnect Gmail to save the email to " + to);
+      case "GMAIL_OFF": return '<span class="cd-na-why">' + esc(NA_OFF) + "</span>";
+      default: return "";
+    }
   }
 
   /** Arrived from This Week's Add an email (&add=email): Details open and the focus on Edit details, ready to
@@ -504,6 +545,11 @@
       q.delete("add");
       history.replaceState(history.state, "", location.pathname + "?" + q.toString() + (location.hash || ""));
     } catch (e) { /* the address keeps it */ }
+    focusAddEmail();
+  }
+
+  /** Details open and the focus on Edit details (Add an email, here or from This Week): never a search. */
+  function focusAddEmail() {
     var fold = $("cd-details-fold");
     if (fold && !fold.open) fold.open = true;
     var target = '#cd-details [data-act="edit"]';
@@ -559,7 +605,7 @@
     var was = document.activeElement;
     window.BDCall.open({
       contact: S.c, task: null, recorded: { interaction: answer.interaction, kept: answer.step_before || null },
-      aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange,
+      aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange, noAnswerPopup: true, noAnswer: S.na,
       returnFocus: function () {
         return was && was !== document.body && document.contains(was) && root.contains(was) ? was : callFocusTarget();
       },
@@ -794,7 +840,7 @@
       // so decide gets no `missed`; the call itself still words "After a voicemail on Mon, Nov 2".
       drawDecide(callHost(host, "decide"), {
         contact: c, recommendation: S.rec, missed: null, interaction: interactionOf(S.missed ? S.missed.interaction_id : S.rec.interaction_id),
-        aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange, size: "lg",
+        aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange, size: "lg", noAnswerPopup: true,
       });
       // Call keeps the red, on its own row under BDCall's Confirm / Change / Dismiss (outside
       // BDCall's host, so a redraw of the suggestion never takes it away).
@@ -839,12 +885,13 @@
     return hit;
   }
 
-  /** The missed-call follow-up under the step (salesperson, admin; one per call). */
+  /** The missed-call follow-up under the step (salesperson, admin; one per call). Hidden while the company's
+   *  No-answer email is due (#992), whoever's it is: one question, not two. */
   function mountFollowup() {
     var slot = $("cd-fu-slot");
     if (!slot) return;
     var m = S.missed;
-    if (!m || m.followup_sent || !S.canSend || archived() || S.stepEdit) { slot.hidden = true; slot.innerHTML = ""; return; }
+    if (!m || m.followup_sent || !S.canSend || archived() || S.stepEdit || naDue()) { slot.hidden = true; slot.innerHTML = ""; return; }
     slot.hidden = false;
     drawFollowup(callHost(slot, "followup"), {
       interactionId: m.interaction_id, contact: S.c, canSend: S.canSend, onDone: onFollowupDone,
@@ -920,7 +967,12 @@
    *  it saved in its own toast; this page only moves the focus to what is there now. */
   function onCallChange(ev) {
     var type = ev && ev.type;
+    var na = noAnswerFor(ev), seq = ++naSeq;
     return refresh().then(function () {
+      // The No-answer email this entry made due opens once the after-a-call box has closed (#992), as the
+      // box's latest answer has it (changed to Answered meanwhile, there is none).
+      if (na && seq === naSeq && !(window.BDCall && window.BDCall.isOpen())) { naPending = null; openNoAnswer(na, false); return; }
+      if (type === "closed" && seq === naSeq && naTakePending()) return;
       if (type === "confirmed") focusOn(hasStep() ? '[data-act="step-change"]' : '[data-act="suggest"]', "#cd-next-h");
       // The redraw replaced the focused element (the Call button the sheet came from): put focus
       // back on the page, never on <body>.
@@ -936,6 +988,149 @@
       return Array.prototype.filter.call(document.querySelectorAll(sel), function (n) { return n.getClientRects().length > 0; })[0] || null;
     };
     return pick('[data-act="call"]') || pick('[data-act="log-menu"]') || $("cd-title");
+  }
+
+  // ── The No-answer email (#992, spec #988; NoAnswer in docs/bd/api-contract.md) ───────────────
+  var NA_OFF = "Gmail drafts are not set up on this server yet.";
+  /** What a due email's `blocked` lets the pop-up do: Claude can write it (the save then asks for Gmail). */
+  var NA_WRITABLE = { GMAIL_NOT_CONNECTED: true, GMAIL_ENDED: true };
+  var naOpened = {}, naAsking = {}, naSeq = 0;
+  /** An email that was to open by itself while a call box was open: it opens once that box closes. */
+  var naPending = null;
+
+  /** The company's No-answer email while it is due, else null. */
+  function naDue() { var na = S.na; return na && na.state === "due" ? na : null; }
+
+  /** May the pop-up open on this due email: mine, the account awake, and its words can be written now. */
+  function naWritable(na) {
+    return !!na && na.for_me === true && S.canSend && !archived() && (!na.blocked || NA_WRITABLE[na.blocked] === true);
+  }
+
+  /** The No-answer email an after-a-call event should open (due, mine, and made due by the entry just
+   *  saved), or null. */
+  function noAnswerFor(ev) {
+    var na = ev && ev.noAnswer;
+    if (!na || na.state !== "due" || !naWritable(na) || ev.iid == null || na.id !== ev.iid) return null;
+    return naOpened[na.id] ? null : na;
+  }
+
+  /** The way back from Google: this page, with the email that opens again (&noanswer=<id>). */
+  function naReturnTo(na) {
+    return "/bd/contact.html?id=" + encodeURIComponent(S.id) + (fromWeek() ? "&from=week" : "") + "&noanswer=" + encodeURIComponent(na.id);
+  }
+
+  function naButton() { return root.querySelector('[data-act="na-write"]'); }
+
+  /** The pop-up for `na`: opened by itself (`byButton` false: once per email on this page) or by Write the
+   *  email (any time, on the words kept in this tab). `keepToasts`: back from Google, where the Gmail result
+   *  must still be read. Saving leaves the row open; the Saved view offers "Mark <Company> Done". */
+  function openNoAnswer(na, byButton, keepToasts) {
+    if (!window.BDDraft || window.BDDraft.isOpen() || naAsking[na.id] || (!byButton && naOpened[na.id])) return;
+    naAsking[na.id] = true;
+    var to = na.to || {};
+    var home = function () { return naButton() || callFocusTarget(); };
+    BD.gmail.status().then(function (g) {
+      delete naAsking[na.id];
+      var callOpen = !!(window.BDCall && window.BDCall.isOpen());
+      if ((!byButton && naOpened[na.id]) || window.BDDraft.isOpen() || callOpen) {
+        if (!byButton && !naOpened[na.id] && callOpen) naPending = na.id;
+        return;
+      }
+      if (naPending === na.id) naPending = null;
+      naOpened[na.id] = true;
+      // The call box's toast would sit over the pop-up's buttons.
+      if (!keepToasts) BD.clearToasts();
+      window.BDDraft.open({
+        key: "noanswer:" + na.id,
+        title: "No-answer email to " + (BD.firstName(to) || "them"),
+        from: g && g.connected && g.email ? g.email : "",
+        to: { name: to.name, email: to.email },
+        source: null,
+        waitText: "Claude is writing the email...",
+        preview: function () { return Api.post("/api/bd/no-answer-emails/preview", { contact_id: na.contact_id }); },
+        save: function (w) {
+          return Api.post("/api/bd/no-answer-emails", { contact_id: na.contact_id, subject: w.subject, body: w.body });
+        },
+        connectTo: naReturnTo(na),
+        auto: !byButton,
+        returnFocus: home,
+        refocus: function () { focusOn(naButton(), callFocusTarget()); },
+        saved: function () { return reload(); },
+        savedAction: function (ans) {
+          var row = ans && ans.row;
+          if (!row || row.status !== "open" || row.task_id == null) return null;
+          var name = (row.company && row.company.name) || (S.c && S.c.company && S.c.company.name) || "the company";
+          return {
+            label: "Mark " + name + " Done",
+            run: function () {
+              return Api.post(Api.path("tasks", row.task_id, "done")).then(function () {
+                BD.toast(name + " is done.", { kind: "ok" });
+                reload();
+              });
+            },
+          };
+        },
+        gmailRefused: function () { BD.gmail.status(true).then(function (gs) { if (gs) { S.gmail = gs; BD.gmail.set(gs); } }); },
+        addressChanged: function () { addressChanged().then(null, fail); },
+        companyRefused: function (e) {
+          BD.toast(errText(e), { kind: "error" });
+          addressChanged().then(function () { focusOn("#cd-archived", "#cd-title"); }, fail);
+        },
+      });
+    });
+  }
+
+  /** Write the email (the header's button): the pop-up again, on the words typed in this tab. */
+  function writeNoAnswer() {
+    var na = naDue();
+    if (naWritable(na)) openNoAnswer(na, true);
+  }
+
+  /** Connect Gmail / Reconnect Gmail: Google, then back here with the pop-up open. */
+  function connectNoAnswer(btn) {
+    var na = naDue();
+    if (!na) return;
+    setBusy(btn, true);
+    BD.gmail.connect(naReturnTo(na)).then(null, function (e) { setBusy(btn, false); fail(e); });
+  }
+
+  /** Confirm the email first (#1068): the email's confirm box; Confirmed, the button reads Write the email. */
+  function confirmNoAnswer(btn) {
+    if (!confirmFirst()) return;
+    var o = uncOpts("email");
+    o.done = function (r, act) { settledValue("email", act, function () { focusOn(naButton(), "#cd-title"); }, r); };
+    BD.unconfirmed.open(btn, o);
+  }
+
+  /** Back from Google with &noanswer=<id>: once connected, that email's pop-up opens again. True when it was
+   *  there. The address forgets it either way. */
+  function naResume(code) {
+    var id = BD.qs("noanswer");
+    if (!id) return false;
+    try {
+      var q = new URLSearchParams(location.search);
+      q.delete("noanswer");
+      history.replaceState(history.state, "", location.pathname + "?" + q.toString() + (location.hash || ""));
+    } catch (e) { /* the address keeps it */ }
+    var na = naDue();
+    if (code === "connected" && na && String(na.id) === String(id) && naWritable(na)) openNoAnswer(na, false, true);
+    return true;
+  }
+
+  /** The email that waited for a call box to close: its pop-up now, when it is still mine. True when it opens. */
+  function naTakePending() {
+    var id = naPending, na = naDue();
+    naPending = null;
+    if (id == null || naOpened[id] || !na || String(na.id) !== String(id) || !naWritable(na)) return false;
+    if ((window.BDCall && window.BDCall.isOpen()) || window.BDDraft.isOpen()) return false;
+    openNoAnswer(na, false);
+    return true;
+  }
+
+  /** On load: an email due for me that was never shown opens its pop-up by itself, once. */
+  function naAutoOpen() {
+    var na = naDue();
+    if (na && na.shown !== true && !naOpened[na.id] && naWritable(na)) openNoAnswer(na, false);
   }
 
   /** The follow-up was sent (or "Nothing" picked): BDCall toasted it; read the contact again. */
@@ -2125,7 +2320,7 @@
     var o = {
       contact: S.c, task: taskOpen() ? S.task : null, mode: mode, startedAt: BD.bizNowISO(S.today),
       recommendation: S.rec, missed: S.missed, aiEnabled: aiEnabled(), canSend: S.canSend, onChange: onCallChange,
-      returnFocus: callFocusTarget,
+      returnFocus: callFocusTarget, noAnswerPopup: true,
     };
     if (extra) Object.keys(extra).forEach(function (k) { o[k] = extra[k]; });
     window.BDCall.open(o);
@@ -2666,6 +2861,10 @@
         openCall("call");
         break;
       case "log-menu": openLogMenu(btn); break;
+      case "na-write": writeNoAnswer(); break;
+      case "na-connect": connectNoAnswer(btn); break;
+      case "na-confirm": confirmNoAnswer(btn); break;
+      case "na-add": focusAddEmail(); break;
       case "primary-person": togglePrimary(btn); break;
       // The envelope: a blank draft in the person's Gmail when it is connected, else the link's window;
       // "Did you send something?" either way.
@@ -2823,8 +3022,11 @@
       S.gmail = r[2];
       render();
       landOnFind();
-      if (S.canSend) resumeDraft(BD.gmail.takeReturn());
+      var back = S.canSend ? BD.gmail.takeReturn() : null;
+      if (S.canSend) resumeDraft(back);
       takeAddEmail();
+      // The No-answer email (#992): back from Google with &noanswer=, else one never shown opens once.
+      if (S.canSend && !naResume(back)) naAutoOpen();
       return loadOthers().then(redrawOthers);
     }, function (e) {
       if (e && e.status === 404) renderNotFound(); else renderError(e);
