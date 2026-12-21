@@ -71,7 +71,8 @@ startup): one row per (proposal, person). This module turns them into ONE CARD P
   * A CORRECTION (`correct`, #1026): the name, company and phone typed on a To review card, saved for
     everyone. Only for a person on the list (or with a row, while the proposal list is offline); never a
     skipped address. A blank clears what was typed, so it needs something typed to clear.
-  * ADD TO BD (`add`, #1027): BD's create-contact path makes the person a BD contact (owner `owner_for`,
+  * ADD TO BD (`add`, #1027): BD's create-contact path makes the person a BD contact (owner `owner_for`:
+    the first active salesperson by id unless the add names one, #1090,
     lead source "Proposal", the card's name, email, phone and company), and their row becomes added.
 
 THE PROJECT DRAWER (#1031, decided 8): a sent project's drawer on Direct Projects and GC Projects lists
@@ -639,18 +640,19 @@ def _sellers(conn) -> list:
 
 
 def owner_for(conn, actor: dict, owner_id: Any = None) -> int:
-    """Who owns the contact Add makes (spec decision 5), always an explicit id for the create path, whose
-    own default would give anyone but a salesperson's add to the first salesperson silently:
+    """Who owns the contact Add makes, always an explicit id for the create path:
       * a salesperson: themselves (naming anyone else is 400);
-      * an admin (or the super admin): themselves unless they name an active salesperson;
-      * an assistant: the first active salesperson (by id, as Add contact starts) unless they name another.
+      * an admin (or the super admin) or an assistant naming no owner: the first active salesperson by
+        id (RJ today; the next one when his login is off), the one the page's Owner picker starts on
+        (#1090, spec #1089: an admin's used to be the admin themselves);
+      * an admin may name themselves or any active salesperson; an assistant any active salesperson.
     400 with `owner_id` for anyone else named, an id that is not one, or no active salesperson to pick."""
     from . import contacts_service, errors
 
     me = actor["id"]
     role = actor.get("role")
     if owner_id is None:
-        if role == "salesperson" or auth.is_admin(actor):
+        if role == "salesperson":
             return me
         sellers = _sellers(conn)
         if not sellers:

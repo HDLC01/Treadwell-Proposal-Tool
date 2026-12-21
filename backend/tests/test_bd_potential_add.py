@@ -8,8 +8,9 @@ Add goes through BD's own create-contact path (contacts_service.create_contact):
 "proposal_tool", lead source "Proposal", the card's company found or created (joining the account the card
 named when BD already has it), the card's email and phone, last quote date the person's latest send, a
 history line "Added from a proposal: <project>" and the usual possible-duplicate flag. The owner is always
-sent explicitly: a salesperson owns what they add; an admin's starts on the admin, an assistant's on the
-first salesperson, and either may name any active salesperson (spec decision 5).
+sent explicitly: a salesperson owns what they add; an admin's and an assistant's add naming no owner goes to
+the first active salesperson by id (#1090; an admin's was the admin until then), and either may name any
+active salesperson, an admin themselves too.
 
 The fixture seed (bd/ops/fixture_seed.py), Wed 2026-11-04, so the window opens on Thu 2026-08-06, Central.
     BD logins: 1 Avery Quill and 2 Blair Fenn (salespeople), 3 Casey Moret (assistant), 4 Devon Hale
@@ -170,12 +171,23 @@ def test_what_was_typed_on_the_card_is_what_bd_gets(bd_seeded, bd_db, bd_as_user
 
 
 # ── who owns it ───────────────────────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("who,owner", [("admin", EMERY), ("assistant", AVERY), ("super_admin", FRANKIE)])
-def test_an_admin_owns_by_default_and_an_assistant_gives_it_to_the_first_salesperson(bd_seeded, bd_db, bd_as_user,
+@pytest.mark.parametrize("who,owner", [("admin", AVERY), ("assistant", AVERY), ("super_admin", AVERY)])
+def test_an_admin_or_an_assistant_naming_no_owner_gives_it_to_the_first_salesperson(bd_seeded, bd_db, bd_as_user,
                                                                                     provide, who, owner):
+    """#1090: an admin's add with no owner named goes to the first active salesperson by id, as an
+    assistant's always has (it was the admin themselves)."""
     provide()
     ok(add(bd_as_user, MIA, who), 201)
     assert contacts_with(bd_db, MIA)[0]["owner_id"] == owner
+
+
+@pytest.mark.parametrize("who", ["admin", "assistant", "super_admin"])
+def test_with_the_first_salespersons_login_off_no_owner_named_goes_to_the_next_by_id(bd_seeded, bd_db, bd_as_user,
+                                                                                    provide, who):
+    provide()
+    bd_db.execute("update bd.users set active = false where id = %s", (AVERY,))
+    ok(add(bd_as_user, MIA, who), 201)
+    assert contacts_with(bd_db, MIA)[0]["owner_id"] == BLAIR
 
 
 @pytest.mark.parametrize("who", ["admin", "assistant", "super_admin"])
@@ -222,12 +234,21 @@ def test_an_owner_who_is_not_an_active_salesperson_is_400_and_nothing_is_written
     assert stored(bd_db, MIA) is None
 
 
-def test_an_assistant_with_no_active_salesperson_must_be_told(bd_seeded, bd_db, bd_as_user, provide):
+@pytest.mark.parametrize("who", ["assistant", "admin", "super_admin"])
+def test_an_admin_or_an_assistant_with_no_active_salesperson_must_be_told(bd_seeded, bd_db, bd_as_user, provide, who):
+    """#1090: an admin's add naming no owner is refused too now, with today's words, and nothing is written."""
     provide()
     bd_db.execute("update bd.users set active = false where role = 'salesperson'")
-    r = add(bd_as_user, MIA, "assistant")
-    assert r.status_code == 400 and set(r.json()["fields"]) == {"owner_id"}, r.text
-    assert contacts_with(bd_db, MIA) == []
+    r = add(bd_as_user, MIA, who)
+    assert r.status_code == 400 and r.json()["fields"] == {"owner_id": "There is no active salesperson to own them."}, r.text
+    assert contacts_with(bd_db, MIA) == [] and stored(bd_db, MIA) is None
+
+
+def test_with_no_active_salesperson_an_admin_may_still_name_themselves(bd_seeded, bd_db, bd_as_user, provide):
+    provide()
+    bd_db.execute("update bd.users set active = false where role = 'salesperson'")
+    ok(add(bd_as_user, {"email": MIA, "owner_id": EMERY}, "admin"), 201)
+    assert contacts_with(bd_db, MIA)[0]["owner_id"] == EMERY
 
 
 # ── refusals ──────────────────────────────────────────────────────────────────────────────────────
@@ -590,6 +611,7 @@ def test_an_add_logs_no_email_phone_name_company_or_project(bd_seeded, bd_as_use
     provide()
     ok(add(bd_as_user, MIA), 201)
     ok(add(bd_as_user, {"email": JO, "owner_id": BLAIR}, "admin"), 201)
+    ok(add(bd_as_user, ELI, "admin"), 201)  # no owner named: the first salesperson (#1090)
     add(bd_as_user, MIA)                    # 409
     add(bd_as_user, SAM)                    # 400
     add(bd_as_user, "nobody@else.example.com")
@@ -598,5 +620,6 @@ def test_an_add_logs_no_email_phone_name_company_or_project(bd_seeded, bd_as_use
     text = "\n".join(r.getMessage() for r in caplog.records).lower()
     assert "added" in text, "an add logs that it happened, by id"
     for secret in (MIA, JO, SAM, "nobody@else", "816-555-0182", "8165550182", "913-555-0150", "thornton",
-                   "jo park", "switchgrass", "bluestem", "warehouse 2 sealer", "dock floor", "sam owner"):
+                   "jo park", "switchgrass", "bluestem", "warehouse 2 sealer", "dock floor", "sam owner",
+                   ELI, "marchetti", "brightwater", "tasting room floor"):
         assert secret.lower() not in text, secret
