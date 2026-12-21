@@ -51,6 +51,9 @@ TABLE = [
     # built in #1027: past the role check, a body naming nobody is 400 (test_bd_potential_add.py adds people)
     ("add_candidate", "POST", "/api/bd/review/candidates/add", {},
      {"avery": BAD, "blair": BAD, "casey": BAD, "devon": NO, "emery": BAD, "frankie": BAD}),
+    # built in #1094: past the role check, a body naming no box is 400 (test_bd_potential_add_all.py adds people)
+    ("add_all_candidates", "POST", "/api/bd/review/candidates/add-all", {},
+     {"avery": BAD, "blair": BAD, "casey": BAD, "devon": NO, "emery": BAD, "frankie": BAD}),
     # built in #1028: past the role check, a body naming nobody is 400 (test_bd_potential_set_aside.py)
     ("set_aside_candidate", "POST", "/api/bd/review/candidates/set-aside", {},
      {"avery": BAD, "blair": BAD, "casey": BAD, "devon": NO, "emery": BAD, "frankie": BAD}),
@@ -121,6 +124,7 @@ def test_the_table_covers_every_route_this_ticket_moved():
              ("POST", "/api/bd/admin/unmatched-calls/{id}/dismiss"), ("POST", "/api/bd/admin/import"),
              ("GET", "/api/bd/admin/imports")}
     unbuilt = {("GET", "/api/bd/review/candidates"), ("POST", "/api/bd/review/candidates/add"),
+               ("POST", "/api/bd/review/candidates/add-all"),
                ("POST", "/api/bd/review/candidates/set-aside"), ("POST", "/api/bd/review/candidates/move-back"),
                ("GET", "/api/bd/analytics"),
                ("GET", "/api/bd/analytics/export.csv")}

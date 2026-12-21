@@ -60,6 +60,17 @@
  * by <name>" or "Added as maintenance by <name>", from the answer's `added_as`, which the server keeps in
  * the decision's snapshot, so it reads the same with the proposal list down).
  *
+ * ADD ALL (#1094, spec #1089): a To review box with someone the viewer may add (mayAdd) has Add all to BD and
+ * Add all as maintenance, and on an admin's and an assistant's page one Owner picker for the box, starting
+ * where a card's does (the first active salesperson) and kept per box across redraws. One press is ONE
+ * POST /api/bd/review/candidates/add-all for the box: its project id and the emails of the people the box
+ * shows (a search narrows it to the matching people; a box only ever shows To review people on To review).
+ * The server adds each one as a single Add would, with the box's owner, and skips whoever it cannot add
+ * with the reason. The answer's cards swap in at once (the added move to Added under every box they are
+ * under, the people decided meanwhile to their tab, a person in BD now leaves the list), the counts follow,
+ * the box says who was skipped and why (until the next load or the box's next Add all) and focus goes to
+ * that note, or, with the box gone, to the next box's same button. While it is out every button is off.
+ *
  * NOT A BD CONTACT and MOVE BACK (#1028): a To review card's Not a BD contact sends
  * POST /api/bd/review/candidates/set-aside, the email in the body; the card moves to Not added at once
  * and says who set them aside and when ("Set aside by <name> · <date>"). A Not added card's Move back sends
@@ -100,6 +111,7 @@
   var ADD_ROUTE = "/api/bd/review/candidates/add";
   var SET_ASIDE_ROUTE = "/api/bd/review/candidates/set-aside";
   var MOVE_BACK_ROUTE = "/api/bd/review/candidates/move-back";
+  var ADD_ALL_ROUTE = "/api/bd/review/candidates/add-all";
   var ADMIN_ROLES = ["admin", "super_admin"];
   // The form's boxes, in order, with the server's limits (bd/routers/potential_contacts.py LIMITS).
   var FIELDS = [
@@ -139,6 +151,13 @@
   var addingAs = null;
   // The card whose Not a BD contact or Move back is out (its email), or null: one decision at a time.
   var deciding = null;
+  // The project box whose Add all is out (#1094): its key and the button pressed ("add-all" or
+  // "add-all-maintenance"), or null. Each box's Owner pick by its key (a redraw keeps it), and what each
+  // box's last Add all skipped by its key ([{email, name, reason}]), until the next load or its next Add all.
+  var addingAll = null;
+  var addingAllAs = null;
+  var boxOwners = {};
+  var boxNotes = {};
   // Who is signed in (/api/bd/me's user), the active BD logins (GET /api/bd/users, for the owner picker)
   // and each card's picked owner by email (a redraw keeps the pick).
   var me = null;
@@ -163,7 +182,7 @@
   function mayAdd(p) { return mayEdit(p) && !asleepOf(p); }
   /** The kind of the account a card's company already is in BD (#1091), or null for a company not in BD. */
   function kindOf(p) { return p && KIND_WORDS[p.account_kind] ? p.account_kind : null; }
-  function busy() { return !!(saving || adding || deciding); }
+  function busy() { return !!(saving || adding || deciding || addingAll); }
   /** Move back is for a Not added card, for a person with review_potential. */
   function mayMoveBack(p) { return can.review_potential === true && p.state === "not_a_bd_contact"; }
   function isAdmin() { return !!me && ADMIN_ROLES.indexOf(me.role) !== -1; }
@@ -185,6 +204,16 @@
   function ownerOf(p) { return owners[p.email] != null ? owners[p.email] : defaultOwner(); }
   /** Add needs an owner the picker shows: none (no salesperson, or the list did not load) keeps it off. */
   function noOwner(p) { return picksOwner() && ownerOf(p) == null; }
+  /** The project id a box acts on (#1094): its key's, or null for a box with none (a line with no project
+   *  id, the No proposal on record box). */
+  function boxProject(b) { return b.key.indexOf("p:") === 0 ? b.key.slice(2) : null; }
+  /** Add all shows on a To review box with a project id when someone shown in it may be added. */
+  function mayAddAll(b) { return view === "to_review" && !!boxProject(b) && b.people.some(mayAdd); }
+  function boxOwnerOf(key) { return boxOwners[key] != null ? boxOwners[key] : defaultOwner(); }
+  /** Add all needs an owner the box's picker shows, as a card's Add does. */
+  function boxNoOwner(key) { return picksOwner() && boxOwnerOf(key) == null; }
+  /** A box waits while the form is open for someone in it: Add all would add them without what is typed. */
+  function boxHeld(b) { return b.people.some(function (p) { return editing === p.email; }); }
   /** What a box holds, as the server will keep it: a name or company's runs of spaces made one. */
   function clean(key, v) { return key === "phone" ? String(v == null ? "" : v).trim() : trim(v); }
 
@@ -360,6 +389,54 @@
     return b && b.head ? projectWords(b.head) : "another project";
   }
 
+  /** An Owner picker (a card's, data-act "owner", or a box's, "box-owner", #1094) with `pick` selected. */
+  function ownerPickerHtml(id, pick, act, off) {
+    var opts = ownerChoices().map(function (u) {
+      return '<option value="' + esc(u.id) + '"' + (u.id === pick ? " selected" : "") + ">" + esc(u.name) + "</option>";
+    }).join("");
+    // Nobody picked (no salesperson, or they did not load): the picker says so first rather than showing
+    // an admin's "Me" as if it were picked, and Add stays off (noOwner, boxNoOwner).
+    var none = pick == null ? '<option value="" selected>' + (usersFailed ? "Couldn't load salespeople" : "No salesperson") + "</option>" : "";
+    return '<div class="rv-owner"><label for="' + id + '">Owner</label>' +
+      '<select class="select rv-owner-select" id="' + id + '" data-act="' + act + '"' + off + ">" + none + opts +
+      "</select></div>";
+  }
+
+  /** One of a box's Add all buttons (#1094): busy while its own answer is out. */
+  function allBtnHtml(key, act, cls, icon, words, label, off) {
+    var mine = addingAll === key && addingAllAs === act;
+    return '<button type="button" class="btn ' + cls + ' btn-sm rv-add-btn' + (mine ? " is-busy" : "") + '" data-act="' + act + '"' +
+      off + (mine ? ' aria-busy="true"' : "") + ' aria-label="' + esc(label) + '">' + BD.icon(icon, 16) +
+      "<span>" + esc(words) + "</span></button>";
+  }
+
+  /** A To review box's bar (#1094): the box's Owner picker (admin, assistant) and Add all as maintenance and
+   *  Add all to BD, for everyone the box shows; "" when nobody in it may be added. `n` is the box's place. */
+  function boxBarHtml(b, n) {
+    if (!mayAddAll(b)) return "";
+    var where = projectWords(b.head);
+    var count = b.people.length;
+    var off = busy() || boxHeld(b) ? " disabled" : "";
+    var addOff = off || (boxNoOwner(b.key) ? " disabled" : "");
+    var picker = picksOwner() ? ownerPickerHtml("rv-bo-" + n, boxOwnerOf(b.key), "box-owner", busy() ? " disabled" : "") : "";
+    return '<div class="rv-proj-bar">' + picker + '<div class="rv-actions">' +
+      allBtnHtml(b.key, "add-all-maintenance", "btn-secondary", "calendar-check", "Add all as maintenance",
+        "Add all " + count + " on " + where + " as maintenance", addOff) +
+      allBtnHtml(b.key, "add-all", "btn-primary", "users", "Add all to BD", "Add all " + count + " on " + where + " to BD", addOff) +
+      "</div></div>";
+  }
+
+  /** Who a box's last Add all skipped, and why (#1094), on To review only. It takes focus after the press. */
+  function boxNoteHtml(b, n) {
+    var skipped = view === "to_review" ? boxNotes[b.key] : null;
+    if (!skipped || !skipped.length) return "";
+    var head = "Skipped " + skipped.length + (skipped.length === 1 ? " person:" : " people:");
+    return '<div class="panel-warn rv-proj-note" id="rv-bn-' + n + '" tabindex="-1">' + BD.icon("warning", 18) +
+      '<div class="rv-proj-note-body"><p>' + esc(head) + '</p><ul class="rv-skips">' + skipped.map(function (x) {
+        return "<li>" + esc((trim(x.name) || x.email) + ": " + x.reason) + "</li>";
+      }).join("") + "</ul></div></div>";
+  }
+
   /** A To review card's foot for a person with review_potential: the owner picker (admin, assistant), Edit,
    *  Not a BD contact and the Add buttons (addBtnsHtml; for a person at an Archived account, "Restore
    *  <Company> first" or nothing in their place, and no picker). While an Add, a set-aside or a Save is out
@@ -377,19 +454,7 @@
       ". Press Edit here to bring the form over.") + "</p>" : "";
     var held = off || (elsewhere ? " disabled" : "");
     var addOff = held || (noOwner(p) ? " disabled" : "");
-    var picker = "";
-    if (picksOwner() && mayAdd(p)) {
-      var id = "rv-o-" + i, pick = ownerOf(p);
-      var opts = ownerChoices().map(function (u) {
-        return '<option value="' + esc(u.id) + '"' + (u.id === pick ? " selected" : "") + ">" + esc(u.name) + "</option>";
-      }).join("");
-      // Nobody picked (no salesperson, or they did not load): the picker says so first rather than showing
-      // an admin's "Me" as if it were picked, and Add stays off (noOwner).
-      var none = pick == null ? '<option value="" selected>' + (usersFailed ? "Couldn't load salespeople" : "No salesperson") + "</option>" : "";
-      picker = '<div class="rv-owner"><label for="' + id + '">Owner</label>' +
-        '<select class="select rv-owner-select" id="' + id + '" data-act="owner"' + off + ">" + none + opts +
-        "</select></div>";
-    }
+    var picker = picksOwner() && mayAdd(p) ? ownerPickerHtml("rv-o-" + i, ownerOf(p), "owner", off) : "";
     return '<div class="rv-card-foot">' + heldNote + picker + '<div class="rv-actions">' +
       '<button type="button" class="btn btn-tertiary btn-sm rv-edit-btn" data-act="edit"' + off +
       ' aria-label="Edit ' + who + "'s name, company or phone\">" + BD.icon("pencil", 16) + "<span>Edit</span></button>" +
@@ -460,7 +525,7 @@
   function boxHtml(b, n) {
     var hid = "rv-h-" + n;
     return '<div class="card rv-proj" data-key="' + esc(b.key) + '">' +
-      boxHeadHtml(b.head, hid) +
+      boxHeadHtml(b.head, hid) + boxBarHtml(b, n) + boxNoteHtml(b, n) +
       '<div class="rv-people">' + b.people.map(function (p, k) { return cardHtml(p, n + "-" + k, b.key); }).join("") +
       "</div></div>";
   }
@@ -573,7 +638,8 @@
     saving = email;                           // a redraw keeps this form busy and every Edit off
     var off = function (b) { b.disabled = true; };
     Array.prototype.forEach.call(document.querySelectorAll("#rv-body [data-act=edit], #rv-body [data-act=add], #rv-body [data-act=owner]," +
-      " #rv-body [data-act=add-maintenance], #rv-body [data-act=set-aside], #rv-body [data-act=move-back]"), off);
+      " #rv-body [data-act=add-maintenance], #rv-body [data-act=set-aside], #rv-body [data-act=move-back]," +
+      " #rv-body [data-act=add-all], #rv-body [data-act=add-all-maintenance], #rv-body [data-act=box-owner]"), off);
     Array.prototype.forEach.call(form.querySelectorAll("button"), off);
     BD.setBusy(form.querySelector("button[data-act=save]"), true);
     Api.post(EDIT_ROUTE, body).then(function (res) {
@@ -682,6 +748,81 @@
     });
   }
 
+  // ── Add all to BD and Add all as maintenance on a project box (#1094) ────────────────────────
+  /** The toast after an Add all: who was added and as which kind, how many were skipped, and any possible
+   *  duplicates. `added` is the people added, their cards as the answer gave them. */
+  function addAllWords(added, res) {
+    var n = added.length;
+    var mt = added.filter(function (p) { return p.added_as === "maintenance"; }).length;
+    var words = n === 1 ? "Added " + (trim(added[0].name) || added[0].email) + (mt ? " as maintenance." : " to BD.")
+      : n ? "Added " + n + " people" + (mt && mt < n ? ": " + (n - mt) + " to BD, " + mt + " as maintenance." : mt ? " as maintenance." : " to BD.")
+      : "Nobody was added.";
+    var k = (res.skipped || []).length;
+    if (k) words += " Skipped " + k + ".";
+    var dups = Number(res.possible_duplicates) || 0;
+    if (dups) words += dups === 1 ? " One may be a duplicate: check their contact page." : " Some may be duplicates: check their contact pages.";
+    return words;
+  }
+
+  /** After an Add all, focus goes to the box's note of who was skipped; with the box gone, to the same button
+   *  in the first box after it still drawn (`after`, the keys drawn after it before the press); else the
+   *  page's heading. */
+  function focusBox(key, after, act) {
+    var box = boxEl(key);
+    var el = box ? (box.querySelector(".rv-proj-note") || box.querySelector("button[data-act=" + act + "]")) : null;
+    for (var a = 0; !el && a < after.length; a++) {
+      var later = boxEl(after[a]);
+      el = later && later.querySelector("button[data-act=" + act + "]");
+    }
+    if (el) el.focus(); else $("rv-title").focus();
+  }
+
+  /** `act` is the button pressed: "add-all" or "add-all-maintenance". One POST for the box: its project id
+   *  and everyone it shows, with the box's owner; the server checks each person again. */
+  function addAll(key, act) {
+    if (busy()) return;
+    var b = shownBoxes().filter(function (x) { return x.key === key; })[0];
+    if (!b || !mayAddAll(b) || boxNoOwner(key) || boxHeld(b)) return;
+    var body = { project_id: boxProject(b), emails: b.people.map(function (p) { return p.email; }) };
+    if (picksOwner()) body.owner_id = Number(boxOwnerOf(key));
+    if (act === "add-all-maintenance") body.as_maintenance = true;
+    var drawn = Array.prototype.map.call(document.querySelectorAll("#rv-body .rv-proj"), function (x) { return x.getAttribute("data-key"); });
+    var after = drawn.slice(drawn.indexOf(key) + 1);
+    addingAll = key;
+    addingAllAs = act;
+    delete boxNotes[key];
+    render();                                 // this box busy, every other button off
+    Api.post(ADD_ALL_ROUTE, body).then(function (res) {
+      addingAll = null;
+      addingAllAs = null;
+      var cards = {};
+      (res.items || []).forEach(function (c) { if (c && c.email) cards[c.email] = c; });
+      // each person named: their card as it is now; a skipped one with no card is off the list (in BD now)
+      body.emails.forEach(function (email) {
+        var at = items.indexOf(find(email));
+        if (at === -1) return;
+        if (cards[email]) items[at] = cards[email];
+        else if ((res.added || []).indexOf(email) === -1) items.splice(at, 1);
+      });
+      (res.added || []).forEach(function (email) { delete owners[email]; });
+      if ((res.skipped || []).length) boxNotes[key] = res.skipped;
+      render();
+      focusBox(key, after, act);
+      var added = (res.added || []).map(function (email) { return cards[email] || find(email); }).filter(Boolean);
+      BD.toast(addAllWords(added, res), { kind: added.length ? "ok" : "error" });
+    }, function (e) {
+      addingAll = null;
+      addingAllAs = null;
+      BD.toast(BD.errText(e), { kind: "error" });
+      if (e && (e.status === 409 || e.status === 404)) {
+        load().then(function () { $("rv-title").focus(); });
+        return;
+      }
+      render();
+      focusBox(key, after, act);
+    });
+  }
+
   // ── Not a BD contact and Move back (#1028) ─────────────────────────────────────────────────
   /** One decision about a person: the POST, the card swapped for the answer (or dropped when `drop` says
    *  so), the toast. A 409 or 404 says why and reloads the list, so the page shows what is true now. */
@@ -745,6 +886,7 @@
       var res = got[0];
       if (seq !== loadSeq) return;
       items = (res.items || []).filter(function (p) { return VIEWS[p.state]; });
+      boxNotes = {};                           // a fresh list: what the last Add all skipped may be fixed now
       freshness = res.freshness || "live";
       loaded = true;
       $("rv-tools").hidden = false;
@@ -814,10 +956,26 @@
       else if (e.target.closest("button[data-act=cancel]")) closeEdit(email);
       else if (e.target.closest("button[data-act=add]")) addToBd(email, "add", key);
       else if (e.target.closest("button[data-act=add-maintenance]")) addToBd(email, "add-maintenance", key);
+      else if (e.target.closest("button[data-act=add-all]")) addAll(key, "add-all");
+      else if (e.target.closest("button[data-act=add-all-maintenance]")) addAll(key, "add-all-maintenance");
       else if (e.target.closest("button[data-act=set-aside]")) setAside(email, key);
       else if (e.target.closest("button[data-act=move-back]")) moveBack(email, key);
     });
     $("rv-body").addEventListener("change", function (e) {
+      // A box's Owner pick (#1094): kept by the box's key; only its own Add all buttons follow (an admin with no
+      // salesperson picking "Me" turns them on), and the picker keeps its focus.
+      var boxPick = e.target.closest && e.target.closest("select[data-act=box-owner]");
+      var boxOf = boxPick && boxPick.closest(".rv-proj");
+      if (boxOf) {
+        var bkey = boxOf.getAttribute("data-key");
+        if (boxPick.value) boxOwners[bkey] = Number(boxPick.value);
+        else delete boxOwners[bkey];
+        var shown = shownBoxes().filter(function (x) { return x.key === bkey; })[0];
+        Array.prototype.forEach.call(boxOf.querySelectorAll("button[data-act=add-all], button[data-act=add-all-maintenance]"), function (btn) {
+          btn.disabled = busy() || boxNoOwner(bkey) || (!!shown && boxHeld(shown));
+        });
+        return;
+      }
       var pick = e.target.closest && e.target.closest("select[data-act=owner]");
       var card = pick && pick.closest(".rv-card");
       if (!card) return;

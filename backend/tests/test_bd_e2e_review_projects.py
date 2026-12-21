@@ -486,7 +486,8 @@ def test_on_a_phone_the_boxes_fit_and_every_control_is_big_enough(page_as, expec
         bb = b.bounding_box()
         assert bb["x"] >= 0 and bb["x"] + bb["width"] <= PHONE["width"] + 0.5, bb
     controls = pg.locator("#rv-body button, #rv-body select")
-    assert controls.count() == (7 * 5 if email == EMERY else 7 * 4)   # seven people's rows
+    # seven people's rows, and each of the five boxes' Add all bar (#1094: two buttons, and a picker for an admin)
+    assert controls.count() == (7 * 5 + 5 * 3 if email == EMERY else 7 * 4 + 5 * 2)
     for i in range(controls.count()):
         bb = controls.nth(i).bounding_box()
         assert bb["height"] >= 44, (i, bb)
