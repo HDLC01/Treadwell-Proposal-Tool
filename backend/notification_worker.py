@@ -10,8 +10,8 @@ EVERY MINUTE, one tick:
   * pulls the portal's staff-event outbox after its cursor (bell_outbox.pull, #974): every
     Customer step and every staff action in the portal, with its actor and its real time, routed
     and recorded;
-  * records today's items (bell.record_todays_items): the portal's follow-up decision tasks, and
-    Basisboard and the Lead inbox when they are due (below); after a Basisboard read, the Bid Calendar's
+  * records today's items (bell.record_todays_items): Basisboard and the Lead inbox when they are
+    due (below); after a Basisboard read, the Bid Calendar's
     opportunities with no Project (bell.scan_basisboard), and the Lead autopilot is handed the
     inbox it read, and started (leads_worker);
   * keeps the portal's health: when it last answered, and since when it has not;
@@ -19,7 +19,9 @@ EVERY MINUTE, one tick:
     bid dates, "No bid date set" and holds ending, over every Project. Only with the portal's
     answer from that same tick: only the portal knows what is sent, so while it can't be reached,
     or answers without its rows, the scan waits (it never treats everything as unsent, which would
-    raise "Overdue" on sent jobs).
+    raise "Overdue" on sent jobs). The timers run beside it, on the same answer (#975,
+    bell_timers.scan): a Customer question with no staff reply for 4 office hours, a deposit not in
+    7 days after approval, and the system marking read what has since been answered or paid;
   * once a Central day, the retention job (#974, decision 12 on #967): events and read rows older
     than 90 days are deleted, unread rows of people no longer active are closed
     (notification_store.retention), and the portal is asked to delete the outbox rows the cursor
@@ -92,6 +94,7 @@ import basisboard_client
 import bell
 import bell_bd
 import bell_outbox
+import bell_timers
 import leads_worker
 import notification_store as store
 import project_facts
@@ -122,6 +125,7 @@ _HEALTH: Dict[str, Dict[str, Any]] = {}       # source -> {"first_failure_at": d
 
 
 def reset_for_tests() -> None:
+    bell_timers.reset_for_tests()
     with _LOCK:
         _CLOCK.clear()
         # bb: Basisboard's read clock, loaded from the store once (_bb_state).
@@ -430,13 +434,12 @@ def _tick(now: datetime, scan: Optional[bool]) -> Dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - not read without knowing the day's spend
         log.warning("bell: Basisboard's read clock could not be read (%s)", type(exc).__name__)
         wants_basisboard, first = False, frozenset()
-    health: Dict[str, Any] = {}
     found: Dict[str, Any] = {}
     new = 0
     with basisboard_client.metered() as meter:
         try:
             new = bell.record_todays_items(basisboard=wants_basisboard, rost=rost, rows=rows,
-                                           health=health, baseline=first, found=found)
+                                           baseline=first, found=found)
         except store.NotSetUp:
             raise
         except Exception as exc:  # noqa: BLE001 - the scan and the health still run
@@ -453,8 +456,7 @@ def _tick(now: datetime, scan: Optional[bool]) -> Dict[str, Any]:
         log.warning("bell: the outbox was not recorded (%s)", type(exc).__name__)
         outbox_ok = False
     if configured:
-        note_health(PORTAL, rost_ok and rows_ok and health.get("portal") is not False
-                    and outbox_ok is not False, now)
+        note_health(PORTAL, rost_ok and rows_ok and outbox_ok is not False, now)
     scanned = False
     # rows_ok is a real answer with its rows in it: an answer without them is a failed read
     # (bell._read_sent_rows, main._pipeline_read's `strict`), never "nothing is sent".
@@ -468,6 +470,12 @@ def _tick(now: datetime, scan: Optional[bool]) -> Dict[str, Any]:
             raise
         except Exception as exc:  # noqa: BLE001 - tried again on the next tick
             log.warning("bell: the Project scan failed (%s)", type(exc).__name__)
+        try:
+            new += bell_timers.scan(now, rows or {}, rost)
+        except store.NotSetUp:
+            raise
+        except Exception as exc:  # noqa: BLE001 - tried again on the next scan
+            log.warning("bell: the timers failed (%s)", type(exc).__name__)
     if bd_morning_due(now):
         new += _bd_morning(now)
     tidied = retention_due(now) and _retention(now)
@@ -493,8 +501,16 @@ def _retention(now: datetime) -> bool:
                     type(exc).__name__)
         active = []
     try:
-        store.retention(active, now=now, keep_sources=(bell.SCAN_SOURCE,),
-                        keep_keys=(bell.FOLLOWUP_TASK_KEY,))
+        # The scan's events stay while their fact can still hold: deleting one would raise the
+        # same overdue bid date again as news. So do the timers' whose fact the last scan saw
+        # still holding (a question still late, a deposit still not in, the Handled line a
+        # waiting question rests on); before any scan in this process, all of the timers'.
+        live = bell_timers.live_keys()
+        if live is None:
+            store.retention(active, now=now, keep_sources=(bell.SCAN_SOURCE, bell_timers.SOURCE))
+        else:
+            store.retention(active, now=now, keep_sources=(bell.SCAN_SOURCE,),
+                            keep_keys=sorted(live))
     except store.NotSetUp:
         raise
     except Exception as exc:  # noqa: BLE001 - tried again on the next tick

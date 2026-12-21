@@ -2,8 +2,8 @@
 
 Since #974 this module reads only Basisboard's board and the Lead inbox. Its old JSON state file,
 the CRM diff, the portal messages, the follow-up tasks and the deadlines are gone: a Customer's
-steps come from the portal's outbox (bell_outbox), bid dates from the Project scan, and the
-follow-up decision from bell._followup_task_items. The two snapshots live in the bell's store
+steps come from the portal's outbox (bell_outbox), bid dates from the Project scan, and, since
+#975, "Decide the other scopes" from the outbox too (scope_decision rows). The two snapshots live in the bell's store
 (notification_sources), with no cap on their size, and are saved only after the items they found
 were recorded.
 """

@@ -82,6 +82,7 @@ import invoice_writer
 import leads
 import leads_worker
 import bell
+import bell_timers
 import notification_worker
 import library
 import item_categories
@@ -10790,6 +10791,16 @@ def api_bell_read(body: BellCardIn, request: Request) -> Dict[str, Any]:
 def api_bell_dismiss(body: BellCardIn, request: Request) -> Dict[str, Any]:
     """Take a card off the caller's list until something new happens on it."""
     return _bell_action(request, lambda person: notification_store.dismiss(person, body.card or ""))
+
+
+@app.post("/api/bell/handled")
+def api_bell_handled(body: BellCardIn, request: Request) -> Dict[str, Any]:
+    """The Handled button on a Project card holding a Customer question (#975, decision 20 on
+    #967): a call answered it, so the Project's questions and their 4-office-hour escalation are
+    read for everyone they went to, and no question asked before it is raised again. Only for a
+    person who was given a question or its escalation on that card (`found` False otherwise, and
+    nothing changes)."""
+    return _bell_action(request, lambda person: bell_timers.handle(person, body.card))
 
 
 class ToDropboxIn(BaseModel):

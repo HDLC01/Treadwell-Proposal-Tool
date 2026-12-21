@@ -22,7 +22,7 @@ No reads and no writes here: callers pass what they already hold.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 import drafts
@@ -63,6 +63,36 @@ def in_office_hours(now: Optional[datetime] = None) -> bool:
     """Is `now` (default: the real clock) inside Central office hours?"""
     local = biz_now(now)
     return local.weekday() < 5 and OFFICE_OPENS <= local.hour < OFFICE_CLOSES
+
+
+def _opening(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, OFFICE_OPENS, tzinfo=biz_tz())
+
+
+def add_office_hours(start: datetime, hours: float) -> datetime:
+    """The moment `hours` office hours after `start`, in Central (#975: a Customer question
+    unanswered for 4 office hours). Time outside office hours does not count: a question at
+    4:30 PM Friday has used half an hour by closing and reaches 4 hours at 10:30 AM Monday, and
+    one at 7 PM Friday starts counting at 7 AM Monday. Office hours are wall-clock hours in
+    Central, so a daylight-saving change (at 2 AM, outside them) moves nothing."""
+    at = biz_now(start)
+    left = timedelta(hours=hours)
+    while True:
+        day = at.date()
+        if at.weekday() >= 5 or at.hour >= OFFICE_CLOSES:
+            nxt = day + timedelta(days=1)
+            while nxt.weekday() >= 5:
+                nxt += timedelta(days=1)
+            at = _opening(nxt)
+            continue
+        if at.hour < OFFICE_OPENS:
+            at = _opening(day)
+        closing = datetime(day.year, day.month, day.day, OFFICE_CLOSES, tzinfo=biz_tz())
+        room = closing - at
+        if left <= room:
+            return at + left
+        left -= room
+        at = closing
 
 
 def to_central(stamp: Any) -> Optional[datetime]:

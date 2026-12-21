@@ -89,6 +89,14 @@ _Avoid_: Viewed (that is a Customer opening a Proposal)
 Taking one Notification card off your own Bell (it counts as read) until something new happens on it.
 _Avoid_: Delete, archive (that is a Project)
 
+**Unanswered question**:
+A Customer's question on a Proposal with no later staff text reply. An out-of-office reply is never a question, and the portal's own signed-contract message is never an answer. After 4 Office hours with no reply it is raised again as Urgent, for the Project's estimator and the Estimating head; a question at 4:30 PM Friday reaches that at 10:30 AM Monday. A typed staff reply, or Handled, clears it (#975).
+_Avoid_: Unread message (unread is the board's count of new Customer messages), overdue question
+
+**Handled**:
+The button on a Notification card holding an Unanswered question, for one answered another way, such as a phone call. It marks the Project's questions read for everyone they went to, and no question asked before it is raised again; a later question gets its own 4 Office hours. It stays on the card after you read it, while the question still waits. Different from Mark read, which is only your own (#975).
+_Avoid_: Resolved, done (Done is a BD salesperson's mark on This Week)
+
 **Mine**, **All team**:
 The Bell's two views. Mine, where it opens, is your own Notification cards: the news routed to you. All team is the newest news on every page you may open (your role's page access and Special permissions, a BD role for BD items, the System alerts list for system alerts), for looking: it never changes your badge, and a card that is not yours has nothing to mark read or dismiss (#970).
 _Avoid_: Everyone, all (on its own), team feed
@@ -98,11 +106,11 @@ One of the people lists the Bell routes by, kept on the Notification Sending pag
 _Avoid_: Group, team, roster (the roster is who the portal emails)
 
 **Estimating head**:
-The person on the Estimating head role list (Kyle): Basisboard and Lead news, and later the unanswered-question escalation, go to them.
+The person on the Estimating head role list (Kyle): Basisboard and Lead news, and every Unanswered question after 4 Office hours (#975), go to them.
 _Avoid_: Estimating lead (a Lead is an inbound opportunity), lead estimator
 
 **Billing**:
-The people on the Billing role list (Kylene): approvals, deposit details and the money steps.
+The people on the Billing role list (Kylene): approvals, deposit details and the money steps, a deposit still not in 7 days after approval, and a Revision that cleared an approval after the deposit details were sent or the deposit was received (#975).
 _Avoid_: Accounting, finance
 
 **Company owner**:
@@ -110,11 +118,11 @@ The person on the Company owner role list (Will): approvals, deposits, and a job
 _Avoid_: Owner (on a Direct job the Customer is the owner), boss
 
 **Office hours**:
-Monday to Friday, 7 AM to 5 PM Central; holidays count, for now. The Bell reads Basisboard and the Lead inbox, and the Lead autopilot scores Leads, only in office hours (#973).
+Monday to Friday, 7 AM to 5 PM Central; holidays count, for now. The Bell reads Basisboard and the Lead inbox, and the Lead autopilot scores Leads, only in office hours (#973). An Unanswered question is counted in office hours: one asked at 7 PM Friday starts counting at 7 AM Monday (#975).
 _Avoid_: Workday (a weekday inside a job's Duration), business hours
 
 **Staff-event outbox**:
-The portal's list of moments staff need to hear about, written where each one happens, with who did it (the Customer, staff or the system) and when: a Proposal sent, opened, Approved, reopened or closed Lost, a Customer's status answer, a deposit step, contacts, a Customer message, a Proposal deleted. The Bell reads it in order, so a Customer's steps are never guessed from a snapshot (#974). An out-of-office reply and a restore write nothing.
+The portal's list of moments staff need to hear about, written where each one happens, with who did it (the Customer, staff or the system) and when: a Proposal sent, opened, Approved, reopened or closed Lost, a Customer's status answer, a deposit step, contacts, a Customer message, a Proposal deleted, and the follow-up worker's "Follow-ups done" and each "Decide the other scopes" reminder, and a Revision that cleared an approval after the deposit details were sent or the deposit was received (#975). The Bell reads it in order, so a Customer's steps are never guessed from a snapshot (#974). An out-of-office reply and a restore write nothing.
 _Avoid_: Event log (the tool's own Projects history), feed
 
 ### Access and privacy

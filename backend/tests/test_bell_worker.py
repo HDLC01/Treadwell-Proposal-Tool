@@ -848,9 +848,9 @@ def test_a_roster_the_portal_will_not_give_counts_as_the_portal_down(world, monk
     assert [s["source"] for s in world.bell("kyle")["sources"]] == ["portal"]
 
 
-@pytest.mark.parametrize("path", ["/api/admin/followup-tasks", "/api/admin/staff-events"])
+@pytest.mark.parametrize("path", ["/api/admin/proposal-status", "/api/admin/staff-events"])
 def test_a_portal_read_that_fails_inside_the_tick_counts_as_the_portal_down(world, path):
-    """The follow-up tasks read, or the outbox read (#974), failing while the roster answers."""
+    """The status read, or the outbox read (#974), failing while the roster answers."""
     world.project("p1", "Jayhawk")
     launch(world)
     world.down_paths.add(path)

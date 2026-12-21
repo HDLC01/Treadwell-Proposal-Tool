@@ -74,7 +74,13 @@ RULES: Dict[str, Rule] = {
     "deposit_invoice": Rule(INFO, (BILLING,)),
     "deposit_received": Rule(NORMAL, (ESTIMATOR, BILLING, COMPANY_OWNER), "deposit_received"),
     "contacts_received": Rule(NORMAL, (ESTIMATOR, COMPANY_OWNER), "contacts"),
-    "decide_scopes": Rule(NORMAL, (ESTIMATOR,)),
+    # ── chasing (#975): the portal's follow-up worker, and a Revision over an approval ──
+    "decide_scopes": Rule(NORMAL, (ESTIMATOR,)),             # each "Decide the other scopes"
+    "followups_done": Rule(NORMAL, (ESTIMATOR,)),            # "Follow-ups done, call them now"
+    "approval_cleared": Rule(NORMAL, (ESTIMATOR, BILLING)),  # a deposit was already in
+    # ── the worker's timers (#975, bell_timers) ──
+    "question_unanswered": Rule(URGENT, (ESTIMATOR, ESTIMATING_HEAD)),  # 4 office hours
+    "deposit_unpaid": Rule(NORMAL, (BILLING,)),              # 7 days after approval
     # ── bid dates ──
     "bid_date_soon": Rule(NORMAL, (ESTIMATOR,)),
     "bid_date_today": Rule(URGENT, (ESTIMATOR,)),

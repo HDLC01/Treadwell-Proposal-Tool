@@ -115,6 +115,42 @@ def test_no_inline_style_is_written(ran):
         assert all(c["styled"] == 0 for c in ran[scenario]["cards"]), scenario
 
 
+def test_a_question_card_offers_handled_and_no_other_card_does(ran):
+    """#975, decision 20 on #967: a phone call leaves no reply row, so a Customer question's card
+    (or its 4-office-hour escalation) has Handled; the feed says which (`handle`)."""
+    before = {c["title"]: c["buttons"] for c in ran["handled"]["before"]}
+    assert before["Jayhawk"] == ["Handled", "Mark read", "Dismiss"]
+    assert before["Sysco"] == ["Mark read", "Dismiss"]
+
+
+def test_handled_sends_that_one_card_then_asks_how_the_card_stands(ran):
+    h = ran["handled"]
+    assert h["sent"][0] == {"method": "POST", "path": "/api/bell/handled",
+                            "body": {"card": "project|proposal:p1"}}
+    assert {"method": "GET", "path": "/api/bell", "body": None} in h["sent"][1:], \
+        "the bell did not ask the server again after Handled"
+    after = {c["title"]: c for c in h["after"]}
+    assert after["Jayhawk"]["unread"] is False
+    assert after["Jayhawk"]["buttons"] == ["Dismiss"], "Handled stays on a handled card"
+    assert after["Sysco"]["unread"] is True
+    assert h["pinned"] == [False, False] and h["navigated"] == []
+
+
+def test_handled_leaves_another_unread_line_on_the_card_unread(ran):
+    """The server reads only the question and its escalation: a newer line on the card (the
+    Customer opened it again) is still unread, so the card is not shown read."""
+    [card] = ran["handledOther"]
+    assert card["unread"] is True
+    assert card["buttons"] == ["Mark read", "Dismiss"]
+
+
+def test_handled_is_a_44px_target_on_a_phone():
+    css = (FRONTEND / "auth.js").read_text(encoding="utf-8")
+    phone = css[css.index("@media (max-width:767px){\n.tw-notif-view"):]
+    phone = phone[:phone.index("}")]
+    assert ".tw-notif-handled" in phone and "min-height:44px" in phone
+
+
 def test_a_database_without_the_tables_says_the_bell_is_not_set_up(ran):
     view = ran["notSetUp"]
     assert view["empty"] == "The bell isn't set up on this server yet."

@@ -580,11 +580,14 @@ def test_every_link_the_backend_builds_still_says_portal_html():
     to change. If one of them starts naming a board itself, it needs the rule, not a guess.
 
     Since #974 the bell builds its project links in bell.py and bell_outbox.py, and notifications.py
-    builds only the Lead card's. A link spelled out as text must still say portal.html; the one
-    that names a board, bell._board_link, takes it from pipelines' rule."""
+    builds only the Lead card's; since #975 bell_timers.py builds some too, and the follow-up
+    decision card comes from the outbox, so no project link is spelled out as text any more. A
+    link spelled out as text must still say portal.html; the ones that name a board,
+    bell._board_link and bell_outbox.tab_link, take it from pipelines' rule."""
     import bell
+    import bell_outbox
     srcs = {name: (ROOT / "backend" / name).read_text(encoding="utf-8")
-            for name in ("notifications.py", "bell.py", "bell_outbox.py")}
+            for name in ("notifications.py", "bell.py", "bell_outbox.py", "bell_timers.py")}
     links = [x for src in srcs.values() for x in re.findall(
         r'"link":\s*\(?f?"([^"]+)"|link = f"([^"]+)"|"(/[a-z-]+\.html\?open=[^"]*)"', src)]
     # A Lead card opens the Leads page (/leads.html?open=<id>, #973): a Lead is not a project, so
@@ -592,12 +595,16 @@ def test_every_link_the_backend_builds_still_says_portal_html():
     boards = [next(y for y in x if y) for x in links]
     boards = [l for l in boards if ("portal.html" in l or "open=" in l)
               and not l.startswith("/leads.html")]
-    assert boards, "the bell's project links moved; re-read this inventory"
     assert all(l.startswith("/portal.html") for l in boards), boards
     assert not any("gc-projects" in src for src in srcs.values()), \
         "a bell link names the GC board itself instead of asking pipelines"
+    for name in ("bell.py", "bell_outbox.py", "bell_timers.py"):
+        assert "_board_link(" in srcs[name], "the bell's project links moved; re-read this inventory"
     assert bell._board_link("p1", {"audience": "gc"}) == pipelines.BOARD_PAGE[pipelines.GC] + "?open=p1"
     assert bell._board_link("p1", {}) == "/portal.html?open=p1"
+    assert (bell_outbox.tab_link("p 1", {"audience": "gc"}, "chat")
+            == pipelines.BOARD_PAGE[pipelines.GC] + "?open=p%201&sec=chat")
+    assert bell_outbox.tab_link("p1", {}, "followup") == "/portal.html?open=p1&sec=followup"
 
 
 # ── G. permissions ───────────────────────────────────────────────────────────

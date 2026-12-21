@@ -15,6 +15,7 @@ import pytest
 
 import bell
 import bell_outbox
+import bell_timers
 import drafts
 import main
 import notification_routing as routing
@@ -334,9 +335,22 @@ def test_the_worker_keeps_the_scan_events_and_passes_the_active_staff(world, mon
                         lambda active, now=None, days=90, keep_sources=(), keep_keys=():
                         seen.append((sorted(active), tuple(keep_sources), tuple(keep_keys))) or {})
     launch(world)
+    # The timers' events are kept by key once a scan has said which facts still hold (#975):
+    # launch day's scan found none.
     assert seen and seen[0][1] == (bell.SCAN_SOURCE,)
-    assert seen[0][2] == (bell.FOLLOWUP_TASK_KEY,)
+    assert seen[0][2] == (), "the follow-up tasks are not read any more (#975)"
     assert KYLE in seen[0][0] and "paused@example.test" not in seen[0][0]
+
+
+def test_before_any_scan_the_worker_keeps_every_timer_event(world, monkeypatch):
+    """No scan in this process yet (the app just restarted): nothing says which of the timers'
+    facts still hold, so retention keeps them all rather than raise one again as news."""
+    seen = []
+    monkeypatch.setattr(notification_store, "retention",
+                        lambda active, now=None, days=90, keep_sources=(), keep_keys=():
+                        seen.append((tuple(keep_sources), tuple(keep_keys))) or {})
+    world.tick(scan=False)
+    assert seen == [((bell.SCAN_SOURCE, bell_timers.SOURCE), ())]
 
 
 def test_retention_with_no_staff_list_closes_nobody(world):
@@ -477,25 +491,6 @@ def test_retention_never_leaves_an_unread_card_blank(world):
     card = world.card("kyle", "Jayhawk", tick=False)
     assert card["unread"] and card["pinned"]
     assert card["body"] == "When can you start?"
-
-
-def test_a_scope_decision_still_waiting_after_90_days_does_not_ring_again(world):
-    world.project("p1", "Jayhawk")
-    world.sent("p1", "Jayhawk", estimator_email=KYLE)
-    launch(world)
-    world.followup_tasks.append({"id": 7, "stage": "decision", "proposal_id": "p1",
-                                 "project_name": "Jayhawk", "due_at": "2026-12-01"})
-    world.tick()
-    card = world.card("kyle", "Jayhawk", tick=False)
-    world.post("kyle", "read", {"card": card["id"]})
-    assert world.badge("kyle") == 0
-
-    world.now += timedelta(days=91)
-    world.tick()                                # the day's retention runs here
-    world.tick()
-
-    assert world.badge("kyle") == 0
-    assert len([e for e in events(world) if e["source_key"].startswith("fut:")]) == 1
 
 
 def test_the_first_run_waits_for_the_portal_without_spending_a_basisboard_read(
