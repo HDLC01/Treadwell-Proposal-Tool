@@ -190,7 +190,8 @@ def test_each_box_has_a_heading_that_names_it(page_as, expect):
         b = boxes.nth(i)
         h = b.locator("h2")
         expect(h).to_have_count(1)
-        assert b.get_attribute("aria-labelledby") == h.get_attribute("id")
+    # a heading per box, not a landmark per box: 90 days of proposals would be dozens of regions
+    expect(pg.locator("#rv-body").get_by_role("region")).to_have_count(0)
     expect(box(pg, WAREHOUSE_HEAD).locator("h2")).to_have_text("Warehouse 2 Sealer · Office")
     expect(box(pg, SHOP_HEAD).locator("h2")).to_have_text("Shop Floor")
 
@@ -294,6 +295,32 @@ def test_the_edit_form_moves_to_the_other_box_with_what_was_typed(page_as, expec
     assert words(pg.locator('#rv-body .rv-card[data-email="%s"] .rv-name' % MIA)) == ["Mia Thornton-Reyes"] * 2
 
 
+def test_an_open_form_says_on_the_other_card_where_it_is_even_when_its_box_is_filtered_out(page_as, expect):
+    """Ann's form is open under Clinic Annex (GC). Her card under Clinic Lobby says where, and its Add and
+    Not a BD contact, which wait for the form, point at that line. With the Direct filter the Annex box is
+    hidden, and the line is the one thing on screen that says why her buttons are off."""
+    held = "Being corrected under Clinic Annex. Press Edit here to bring the form over."
+    _, pg = page_as(AVERY)
+    person(box(pg, ANNEX_HEAD), ANN).get_by_role("button", name="Edit %s's name, company or phone" % ANN).click()
+    expect(person(box(pg, LOBBY_HEAD), ANN).locator(".rv-held")).to_have_text(held)
+    expect(person(box(pg, ANNEX_HEAD), ANN).locator(".rv-held")).to_have_count(0)
+    pg.click('#rv-pipes [data-pipe="direct"]')
+    expect(pg.locator("#rv-body form.rv-edit")).to_have_count(0)
+    other = person(box(pg, LOBBY_HEAD), ANN)
+    note = other.locator(".rv-held")
+    expect(note).to_have_text(held)
+    nid = note.get_attribute("id")
+    waiting = other.locator("button[data-act=add], button[data-act=add-maintenance], button[data-act=set-aside]")
+    assert waiting.count() >= 2
+    for b in waiting.all():
+        expect(b).to_be_disabled()
+        assert nid in (b.get_attribute("aria-describedby") or "").split()
+    expect(person(box(pg, WAREHOUSE_HEAD), MIA).locator(".rv-held")).to_have_count(0)
+    other.get_by_role("button", name="Edit %s's name, company or phone" % ANN).click()
+    expect(person(box(pg, LOBBY_HEAD), ANN).locator("form.rv-edit")).to_have_count(1)
+    expect(pg.locator("#rv-body .rv-held")).to_have_count(0)
+
+
 def test_an_owner_picked_under_one_box_is_the_pick_under_the_other(env, page_as, expect):
     p, pg = page_as(EMERY)
     person(box(pg, WAREHOUSE_HEAD), MIA).get_by_label("Owner").select_option(label="Blair Fenn")
@@ -320,6 +347,24 @@ def test_after_an_add_focus_goes_to_the_next_add_in_the_same_box(page_as, expect
     pg.keyboard.press("Enter")
     expect(pg.locator("#rv-body .rv-proj")).to_have_count(3)
     expect(person(box(pg, LOBBY_HEAD), ANN).locator("button[data-act=set-aside]")).to_be_focused()
+
+
+def test_after_an_add_that_empties_two_boxes_focus_goes_to_the_next_box_still_there(page_as, expect):
+    """Mia is the only person in X and in Y. Adding her under Y takes both boxes off To review: focus goes
+    to Z, the first box after Y still on the tab, not W, the box now at Y's old place."""
+    rows = [
+        line(MIA, "2026-10-20T15:00:00+00:00", "p-x", "Box X", name="Mia Thornton"),
+        line(MIA, "2026-10-10T15:00:00+00:00", "p-y", "Box Y", name="Mia Thornton"),
+        line(ELI, "2026-10-05T15:00:00+00:00", "p-z", "Box Z", name="Eli Marchetti"),
+        line(ZOE, "2026-10-01T15:00:00+00:00", "p-w", "Box W", name="Zoe Brook"),
+    ]
+    _, pg = page_as(AVERY, rows=rows)
+    boxes = pg.locator("#rv-body .rv-proj")
+    expect(boxes.nth(1).locator("h2")).to_have_text("Box Y")
+    boxes.nth(1).get_by_role("button", name="Add Mia Thornton to BD").click()
+    expect(boxes).to_have_count(2)
+    expect(boxes.nth(0).locator("h2")).to_have_text("Box Z")
+    expect(person(boxes.nth(0), ELI).locator("button[data-act=add]")).to_be_focused()
 
 
 def test_after_a_set_aside_focus_stays_in_the_box_it_was_taken_in(page_as, expect):
@@ -372,6 +417,42 @@ def test_with_the_proposal_list_down_added_is_grouped_by_the_snapshots_proposals
     show(down, expect, "added")
     assert box_names(down) == [(WAREHOUSE_HEAD, ["Mia Thornton"]), (SHOP_HEAD, ["Mia Thornton"])]
     assert tabs(down) == ["To review 0", "Added 1", "Not added 0"]
+
+
+def test_a_box_head_takes_the_newest_send_of_its_project(page_as, expect):
+    """p-1 went to Mia on Oct 2 and was resent (a revision) to Zoe on Oct 16. Mia's card is listed first
+    (her newest proposal is Oct 20), yet the head reads the Oct 16 send and the box sorts by it."""
+    rows = [
+        line(MIA, "2026-10-20T15:00:00+00:00", "p-7", "Dock Floor", bid=5000.0, name="Mia Thornton"),
+        line(MIA, "2026-10-02T15:00:00+00:00", "p-1", "Warehouse 2 Sealer", bid=40000.0, name="Mia Thornton"),
+        line(ZOE, "2026-10-16T14:30:00+00:00", "p-1", "Warehouse 2 Sealer", outcome="Won", name="Zoe Brook"),
+        line(ELI, "2026-10-10T15:00:00+00:00", "p-3", "Tasting Room Floor", pipeline="gc", bid=21300.0,
+             name="Eli Marchetti"),
+    ]
+    _, pg = page_as(AVERY, rows=rows)
+    assert heads(pg) == [
+        "Dock Floor Direct $5,000 Sent Oct 20, 2026 Waiting",
+        "Warehouse 2 Sealer Direct $42,800 Sent Oct 16, 2026 Won",
+        "Tasting Room Floor GC $21,300 Sent Oct 10, 2026 Waiting",
+    ]
+
+
+@pytest.mark.parametrize("first", [ZOE, MIA], ids=["zoe-first", "mia-first"])
+def test_offline_a_box_head_on_the_same_send_takes_the_settled_outcome(env, page_as, expect, first):
+    """With the list down every card is its decision's snapshot. One person was added while p-1 was
+    Waiting, the other after it was Won, on the same send: the head says Won whichever card comes first."""
+    later = MIA if first == ZOE else ZOE
+    waiting = [dict(r, outcome="Waiting") if r["project_id"] == "p-1" else r for r in ROWS]
+    _, pg = page_as(AVERY, rows=waiting)
+    person(box(pg, WAREHOUSE_HEAD.replace(" Won", " Waiting")), first).locator("button[data-act=add]").click()
+    expect(pg.locator("#rv-views")).to_contain_text("Added 1")
+    _, won = page_as(AVERY)
+    # the first add made Switchgrass a BD account, so this one is "Add to Switchgrass"
+    person(box(won, WAREHOUSE_HEAD), later).locator("button[data-act=add]").click()
+    expect(won.locator("#rv-views")).to_contain_text("Added 2")
+    _, down = page_as(DEVON, rows=[], freshness="offline")
+    show(down, expect, "added")
+    assert heads(down)[0] == WAREHOUSE_HEAD
 
 
 def test_a_decided_person_with_no_proposal_on_record_shows_in_a_last_box(env, page_as, expect):

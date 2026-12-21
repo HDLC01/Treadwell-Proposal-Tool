@@ -2176,6 +2176,9 @@
   padding-top: 6px; padding-bottom: 6px; }
 .bd-app .rv-add-btn > span { min-width: 0; overflow-wrap: anywhere; }
 .bd-app .rv-kind { align-self: center; font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--bd-ink-2); }
+/* #1092: the person's form is open under another project; this card's Add and Not a BD contact wait for it
+   (bd-review.js reviewFootHtml) */
+.bd-app .rv-held { flex: 1 1 100%; font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 @media (max-width: 767px) {
   /* the three tabs share the row, none scrolled out of sight */
   .bd-app .rv-views.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }

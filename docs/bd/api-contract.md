@@ -3172,7 +3172,9 @@ in the browser over this one answer: no email, name or company ever goes in a qu
 about a person is logged: a list logs its counts and the freshness word. The page groups this answer by
 proposal (#1092): a box per `project_id` in the items' `proposals`, newest `sent_at` first, with everyone
 whose card lists it under it (a decided card with no proposals goes in a last box, "No proposal on
-record"); the filter goes by the box's `pipeline`. The answer itself is one item per person, as above.
+record"); the filter goes by the box's `pipeline`. A box's head is the newest send of its proposal on any
+card; on the same `sent_at`, a Won or Lost line over a Waiting one (a decision's snapshot taken before the
+outcome came in still says Waiting). The answer itself is one item per person, as above.
 
 **The project drawer's list: `GET /api/bd/review/candidates` with `project_id` (any BD role).** The
 project drawer's **Add to BD** (#1031): everyone ONE sent proposal went to, for the pop-up on its

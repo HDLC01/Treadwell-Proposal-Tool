@@ -209,6 +209,18 @@
       : "n:" + trim(x.project_name) + "|" + String(x.sent_at || "");
   }
   function sentMs(x) { var t = x ? Date.parse(x.sent_at) : NaN; return isNaN(t) ? 0 : t; }
+  function waiting(x) { return !OUTCOME_PILL[x.outcome] || x.outcome === "Waiting"; }
+  /** Whether line `x` heads a box over its current head `h` (#1092): a newer send; on the same send, Won
+   *  or Lost over Waiting, since a decision's snapshot taken before the outcome came in still says Waiting. */
+  function outranks(x, h) {
+    var d = sentMs(x) - sentMs(h);
+    return d > 0 || (d === 0 && waiting(h) && !waiting(x));
+  }
+  /** A proposal's name as its box's heading reads: the project, then its scope. */
+  function projectWords(x) {
+    var scope = trim(x.scope_name);
+    return (trim(x.project_name) || "Untitled project") + (scope ? " · " + scope : "");
+  }
 
   /** People inside a box (spec open question 3): by name A to Z, then the nameless by email. */
   function byPerson(a, b) {
@@ -218,13 +230,13 @@
   }
 
   /** Every project box over the whole list, every tab: its key, its head (the newest send of it any card
-   *  carries) and everyone it went to; newest sent first, the No proposal on record box last. */
+   *  carries, see outranks) and everyone it went to; newest sent first, the No proposal on record box last. */
   function projects() {
     var byKey = {}, list = [];
     function put(key, x, p) {
       var b = byKey[key];
       if (!b) { b = byKey[key] = { key: key, head: x, people: [] }; list.push(b); }
-      else if (x && sentMs(x) > sentMs(b.head)) b.head = x;
+      else if (x && outranks(x, b.head)) b.head = x;
       if (b.people.indexOf(p) === -1) b.people.push(p);
     }
     items.forEach(function (p) {
@@ -328,17 +340,24 @@
 
   /** The Add buttons of a To review card that may be added (#1091): Add as maintenance and Add to BD for a
    *  company not in BD; one "Add to <Company>" with its kind's note for a company already in BD. */
-  function addBtnsHtml(p, i, who, off) {
+  function addBtnsHtml(p, i, who, off, heldId) {
     var kind = kindOf(p);
+    var also = heldId ? " " + heldId : "";
     if (kind) {
       var co = trim(p.account_name) || trim(p.company) || "their company";
       var note = "rv-k-" + i;
       return '<span class="rv-kind" id="' + note + '">' + esc(KIND_WORDS[kind]) + "</span>" +
-        addBtnHtml(p, "add", "btn-primary", "building", "Add to " + co, "Add " + who + " to " + co, off, note);
+        addBtnHtml(p, "add", "btn-primary", "building", "Add to " + co, "Add " + who + " to " + co, off, note + also);
     }
     return addBtnHtml(p, "add-maintenance", "btn-secondary", "calendar-check", "Add as maintenance",
-      "Add " + who + " as maintenance", off, "") +
-      addBtnHtml(p, "add", "btn-primary", "user-plus", "Add to BD", "Add " + who + " to BD", off, "");
+      "Add " + who + " as maintenance", off, heldId || "") +
+      addBtnHtml(p, "add", "btn-primary", "user-plus", "Add to BD", "Add " + who + " to BD", off, heldId || "");
+  }
+
+  /** The words for the box the form is open in (#1092), for the person's card in another box. */
+  function editingWhere() {
+    var b = projects().filter(function (x) { return x.key === editingIn; })[0];
+    return b && b.head ? projectWords(b.head) : "another project";
   }
 
   /** A To review card's foot for a person with review_potential: the owner picker (admin, assistant), Edit,
@@ -350,8 +369,13 @@
     var off = busy() ? " disabled" : "";
     var aside = deciding === p.email;
     // Their form is open in another box (#1092): Add and Not a BD contact wait for its Save or Cancel, and
-    // Edit here moves the form to this box with what was typed.
-    var held = off || (editing === p.email ? " disabled" : "");
+    // Edit here moves the form to this box with what was typed. A line says where, since that box may be
+    // far off or hidden by the filter; the waiting buttons point at it.
+    var elsewhere = editing === p.email;
+    var heldId = elsewhere ? "rv-held-" + i : "";
+    var heldNote = elsewhere ? '<p class="rv-held" id="' + heldId + '">' + esc("Being corrected under " + editingWhere() +
+      ". Press Edit here to bring the form over.") + "</p>" : "";
+    var held = off || (elsewhere ? " disabled" : "");
     var addOff = held || (noOwner(p) ? " disabled" : "");
     var picker = "";
     if (picksOwner() && mayAdd(p)) {
@@ -366,13 +390,14 @@
         '<select class="select rv-owner-select" id="' + id + '" data-act="owner"' + off + ">" + none + opts +
         "</select></div>";
     }
-    return '<div class="rv-card-foot">' + picker + '<div class="rv-actions">' +
+    return '<div class="rv-card-foot">' + heldNote + picker + '<div class="rv-actions">' +
       '<button type="button" class="btn btn-tertiary btn-sm rv-edit-btn" data-act="edit"' + off +
       ' aria-label="Edit ' + who + "'s name, company or phone\">" + BD.icon("pencil", 16) + "<span>Edit</span></button>" +
       '<button type="button" class="btn btn-secondary btn-sm rv-aside-btn' + (aside ? " is-busy" : "") + '" data-act="set-aside"' + held +
-      (aside ? ' aria-busy="true"' : "") + ' aria-label="Mark ' + who + ' as not a BD contact">' + BD.icon("user-x", 16) +
+      (aside ? ' aria-busy="true"' : "") + ' aria-label="Mark ' + who + ' as not a BD contact"' +
+      (heldId ? ' aria-describedby="' + heldId + '"' : "") + ">" + BD.icon("user-x", 16) +
       "<span>Not a BD contact</span></button>" +
-      (mayAdd(p) ? addBtnsHtml(p, i, name || p.email, addOff) : restoreHtml(p)) + "</div></div>";
+      (mayAdd(p) ? addBtnsHtml(p, i, name || p.email, addOff, heldId) : restoreHtml(p)) + "</div></div>";
   }
 
   /** An Added card's foot: what they were added as (#1091), who added them and when, and a link to the BD
@@ -430,13 +455,14 @@
       foot + "</article>";
   }
 
-  /** One project box (#1092): its head, then the cards of its people on the tab. `n` is its place. */
+  /** One project box (#1092): its head, then the cards of its people on the tab. `n` is its place. A plain
+   *  box under its h2, not a region: 90 days of proposals would be dozens of landmarks. */
   function boxHtml(b, n) {
     var hid = "rv-h-" + n;
-    return '<section class="card rv-proj" data-key="' + esc(b.key) + '" aria-labelledby="' + hid + '">' +
+    return '<div class="card rv-proj" data-key="' + esc(b.key) + '">' +
       boxHeadHtml(b.head, hid) +
       '<div class="rv-people">' + b.people.map(function (p, k) { return cardHtml(p, n + "-" + k, b.key); }).join("") +
-      "</div></section>";
+      "</div></div>";
   }
 
   /** The empty tab: a check when there is nothing left to do, a quiet "i" when nothing matches or the
@@ -568,25 +594,33 @@
     });
   }
 
-  /** Where an action on a card was taken (#1092), read before it redraws: the box, the box's place, and
-   *  the place of the card's `selector` button among the box's own. */
+  /** Where an action on a card was taken (#1092), read before it redraws: the box, the keys of the boxes
+   *  after it in order, and the place of the card's `selector` button among the box's own. */
   function spotOf(email, key, selector) {
     var boxes = Array.prototype.slice.call(document.querySelectorAll("#rv-body .rv-proj"));
     var box = boxEl(key), card = cardEl(email, key);
     var own = card && card.querySelector(selector);
     var btns = box ? Array.prototype.slice.call(box.querySelectorAll(selector)) : [];
-    return { key: key, boxAt: Math.max(boxes.indexOf(box), 0), at: Math.max(btns.indexOf(own), 0) };
+    var after = boxes.slice(boxes.indexOf(box) + 1).map(function (b) { return b.getAttribute("data-key"); });
+    return { key: key, after: after, at: Math.max(btns.indexOf(own), 0) };
   }
 
   /** After a card leaves its tab, focus goes to the same button on the next card in the box the action was
    *  taken in: the `at`th button matching `selector` there (the last when fewer are left). With the box gone
-   *  (nobody left in it on the tab), or none of the button left in it, the first one in the boxes after it;
-   *  else the page's heading. With `prefer` (a data-act), that button of the same card instead when the card
-   *  has one. */
+   *  (nobody left in it on the tab), or none of the button left in it, the first one in the boxes after it
+   *  that are still drawn (the person may have been the only one in an earlier box too, so the place alone
+   *  would skip one); else the page's heading. With `prefer` (a data-act), that button of the same card
+   *  instead when the card has one. */
   function focusAfter(selector, spot, prefer) {
     var boxes = Array.prototype.slice.call(document.querySelectorAll("#rv-body .rv-proj"));
     var box = boxEl(spot.key);
-    var start = box ? boxes.indexOf(box) : Math.min(spot.boxAt, boxes.length - 1);
+    var start = box ? boxes.indexOf(box) : boxes.length;
+    if (!box) {
+      for (var a = 0; a < spot.after.length && start === boxes.length; a++) {
+        var later = boxEl(spot.after[a]);
+        if (later) start = boxes.indexOf(later);
+      }
+    }
     var next = null;
     for (var k = Math.max(start, 0); k < boxes.length && !next; k++) {
       var btns = boxes[k].querySelectorAll(selector);
