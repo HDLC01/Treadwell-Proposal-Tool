@@ -274,7 +274,7 @@ def test_this_week_marks_the_row_archived_with_no_undo_and_the_count_stays(page_
     expect(tray_dana).to_have_count(1)                             # her next step waits to be confirmed
     # Custom cadence on Dana's line (#1107): in this page view her row gets its Undo...
     pg.locator('[data-task="%d"] .wk-co-head [data-act="snooze"]' % DANA_TASK).click()
-    pg.locator('.cc-dialog [data-cc="1_week"]').click()
+    pg.locator('.cc-dialog.is-open [data-cc="1_week"]').click()   # the closing picker stays in the page 220 ms
     row = pg.locator('#wk-done [data-task="%d"]' % DANA_TASK)
     expect(row.locator('[data-act="reopen"]')).to_have_count(1)
     # ...then, behind the page's back, the row is put back and her company archived, which takes it off
@@ -282,7 +282,7 @@ def test_this_week_marks_the_row_archived_with_no_undo_and_the_count_stays(page_
     assert pg.evaluate("async (id) => (await BDApi.post(BDApi.path('tasks', id, 'reopen'))).ok", DANA_TASK) is True
     assert archive_by_api(pg, PRAIRIE)["ok"] is True
     pg.locator('[data-task="%d"] [data-act="snooze"]' % HAL_TASK).first.click()     # Hal is Next up now
-    pg.locator('.cc-dialog [data-cc="1_week"]').click()
+    pg.locator('.cc-dialog.is-open [data-cc="1_week"]').click()   # the closing picker stays in the page 220 ms
     expect(pg.locator('#wk-done [data-task="%d"]' % HAL_TASK)).to_contain_text("Back the week of Nov 9")
     wait_week(pg)
     expect(row).to_have_attribute("data-status", "snoozed")
