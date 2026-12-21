@@ -113,6 +113,10 @@ _Avoid_: Owner (on a Direct job the Customer is the owner), boss
 Monday to Friday, 7 AM to 5 PM Central; holidays count, for now. The Bell reads Basisboard and the Lead inbox, and the Lead autopilot scores Leads, only in office hours (#973).
 _Avoid_: Workday (a weekday inside a job's Duration), business hours
 
+**Staff-event outbox**:
+The portal's list of moments staff need to hear about, written where each one happens, with who did it (the Customer, staff or the system) and when: a Proposal sent, opened, Approved, reopened or closed Lost, a Customer's status answer, a deposit step, contacts, a Customer message, a Proposal deleted. The Bell reads it in order, so a Customer's steps are never guessed from a snapshot (#974). An out-of-office reply and a restore write nothing.
+_Avoid_: Event log (the tool's own Projects history), feed
+
 ### Access and privacy
 
 **Special permission**:

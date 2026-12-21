@@ -25,7 +25,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
-import notifications as bell
 import project_facts as pf
 
 client = TestClient(main.app)
@@ -331,20 +330,3 @@ def test_now_is_in_central():
     assert pf.biz_now(fixed).hour == 22
 
 
-# ── the old bell keeps counting days in Central ─────────────────────────────
-def test_the_bell_says_due_today_at_9_pm_central_on_the_due_day(monkeypatch):
-    """At 9 PM Central on Dec 15 (3 AM Dec 16 in UTC) a Project due Dec 15 is due TODAY, and one due
-    Dec 14 is one day overdue, not two. Reads the real clock seam, not a patched "today"."""
-    monkeypatch.setattr(bell, "_now", lambda: datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc))
-    monkeypatch.setattr(bell, "_load_state", lambda: {})
-    monkeypatch.setattr(bell, "_save_state", lambda s: None)
-    monkeypatch.setattr(bell.basisboard_client, "is_configured", lambda: False)
-    monkeypatch.delenv("PORTAL_ADMIN_URL", raising=False)
-    monkeypatch.delenv("SERVICE_TOKEN", raising=False)
-    monkeypatch.setattr(bell.drafts_mod, "list_drafts", lambda *a, **k: [
-        {"id": "d1", "project_name": "Jayhawk", "deadline": "2026-12-15"},
-        {"id": "d2", "project_name": "Sysco", "deadline": "2026-12-14"}])
-    monkeypatch.setattr(bell.drafts_mod, "list_events", lambda limit=100: [])
-    items = {i["title"]: i["body"] for i in bell.get_notifications()["notifications"]}
-    assert items["Jayhawk"] == "Due today (Dec 15)"
-    assert items["Sysco"] == "Overdue by 1 day (Dec 14)"

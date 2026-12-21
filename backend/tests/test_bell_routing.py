@@ -102,7 +102,7 @@ def test_an_approval_reaches_the_estimator_billing_and_the_company_owner(world):
 
     for who in ("kyle", "kylene", "will"):
         card = world.card(who, "Jayhawk")
-        assert card["level"] == "urgent" and card["body"] == "Approved the proposal", who
+        assert card["level"] == "urgent" and card["body"] == "Approved the proposal · $12,000", who
     assert mine(world, "rj") == []
 
 
@@ -637,7 +637,8 @@ def test_a_question_on_an_old_sent_proposal_reaches_its_estimator_before_anyone_
 
 def _production_hooks(world, monkeypatch):
     """The bell wired the way main wires it: the board's own copy of the portal rows (None until
-    the board has read them) and main's pipeline read, here answered by the fake portal."""
+    the board has read them), and every portal read through main's portal call, here answered by
+    the fake portal."""
     import bell
     import main
     from bell_world import _fake_portal
@@ -645,7 +646,7 @@ def _production_hooks(world, monkeypatch):
     monkeypatch.setitem(main._PIPELINE_CACHE, "rows", None)
     monkeypatch.setitem(main._PIPELINE_CACHE, "fetched_at", None)
     monkeypatch.setitem(bell._HOOKS, "portal_rows", main._bell_board_rows)
-    monkeypatch.setitem(bell._HOOKS, "pipeline", main._bell_sent_rows)
+    monkeypatch.setitem(bell._HOOKS, "portal", lambda *a, **k: main._portal(*a, **k))
 
 
 _ROSTER_PATHS = ("/api/admin/notify-recipients", "/api/admin/notify-overrides")
@@ -665,7 +666,7 @@ def _restart(monkeypatch):
     answers = main._portal
 
     def portal(path, method="GET", body=None):
-        if path not in gate["open"]:
+        if path.partition("?")[0] not in gate["open"]:
             raise RuntimeError("the portal has not answered yet")
         return answers(path, method, body)
     monkeypatch.setattr(main, "_portal", portal)
@@ -676,14 +677,17 @@ def _answer(gate, roster):
     """From now on the portal answers the roster reads (roster=True), or every read too."""
     gate["open"].update(_ROSTER_PATHS)
     if not roster:
-        gate["open"].add("/api/admin/pipeline")
+        gate["open"].update(("/api/admin/proposal-status", "/api/admin/staff-events"))
 
 
-def test_main_lends_the_bell_its_own_board_copy_and_pipeline_read():
+def test_main_lends_the_bell_its_own_board_copy_and_portal_call():
+    """#974: the bell reads the slim status read and the outbox through main's portal call. The
+    board's pipeline read is no longer the bell's."""
     import bell
     import main
     assert bell._HOOKS["portal_rows"] is main._bell_board_rows
-    assert bell._HOOKS["pipeline"] is main._bell_sent_rows
+    assert bell._HOOKS["portal"] is main._portal
+    assert "pipeline" not in bell._HOOKS and not hasattr(main, "_bell_sent_rows")
 
 
 def test_after_a_restart_the_roster_alone_never_routes_a_sent_projects_news(world, monkeypatch):
@@ -705,8 +709,6 @@ def test_after_a_restart_the_roster_alone_never_routes_a_sent_projects_news(worl
     _answer(pending, roster=False)
     assert mine(world, "rj") == ["Dana · Jayhawk"]
     assert mine(world, "kyle") == []
-    import main
-    assert main._PIPELINE_CACHE["rows"], "the bell's read went through the board's, refreshing it"
 
 
 def test_after_a_restart_a_sent_project_with_no_bid_date_gets_no_false_line(world, monkeypatch):
@@ -728,43 +730,30 @@ def test_after_a_restart_a_sent_project_with_no_bid_date_gets_no_false_line(worl
     assert _no_bid_date_lines(world) == []
 
 
-def test_the_bells_minute_read_of_the_pipeline_shares_the_boards(monkeypatch):
-    """One pipeline read path: the bell takes the board's copy while it is under a minute old,
-    and otherwise reads through the board's own read, which refreshes the board's copy too. A
-    portal that does not answer raises, so the bell keeps its last good answer."""
-    import time
-
+def test_the_bells_read_of_sent_proposals_is_the_slim_status_read_not_the_board(monkeypatch):
+    """#974: the bell reads which Proposals are sent off the portal's slim status read, never the
+    whole board. A scope waiting for its group's combined email is not sent yet; a portal that
+    does not answer raises, so the bell keeps its last good answer."""
     import bell
-    import main
     calls = []
 
     def portal(path, method="GET", body=None):
         calls.append(path)
-        return {"ok": True, "proposals": [{"proposal_id": "p1"}]}
+        return {"ok": True, "proposals": [
+            {"proposal_id": "p1", "sent": True, "assigned_estimator": RJ},
+            {"proposal_id": "p2", "sent": False, "scope_group": "g1"}]}
 
-    monkeypatch.setattr(main, "_portal", portal)
-    monkeypatch.setattr(bell, "_TTL_S", 60)
-    monkeypatch.setitem(main._PIPELINE_CACHE, "rows", [{"proposal_id": "p0"}])
-    monkeypatch.setitem(main._PIPELINE_CACHE, "fetched_at", time.time() - 10)
-
-    assert main._bell_sent_rows() == [{"proposal_id": "p0"}] and calls == []
-
-    main._PIPELINE_CACHE["fetched_at"] = time.time() - 90
-    assert main._bell_sent_rows() == [{"proposal_id": "p1"}]
-    assert calls == ["/api/admin/pipeline"]
-    assert main._PIPELINE_CACHE["rows"] == [{"proposal_id": "p1"}]
+    monkeypatch.setitem(bell._HOOKS, "portal", portal)
+    monkeypatch.setattr(bell, "_portal_configured", lambda: True)
+    assert list(bell._read_sent_rows()) == ["p1"]
+    assert calls == ["/api/admin/proposal-status"]
 
     def down(path, method="GET", body=None):
         raise RuntimeError("the portal is down")
 
-    monkeypatch.setattr(main, "_portal", down)
-    main._PIPELINE_CACHE["fetched_at"] = time.time() - 90
+    monkeypatch.setitem(bell._HOOKS, "portal", down)
     with pytest.raises(Exception):
-        main._bell_sent_rows()
-    assert main._PIPELINE_CACHE["rows"] == [{"proposal_id": "p1"}]
-
-    main._PIPELINE_CACHE.update(rows=None, fetched_at=None)
-    assert main._bell_board_rows() is None
+        bell._read_sent_rows()
 
 
 def test_a_question_waits_for_the_portal_instead_of_being_recorded_with_nobody_to_tell(
@@ -793,7 +782,7 @@ def test_a_roster_the_portal_cannot_give_this_minute_is_the_last_one_it_gave(wor
     world.recipients.append({"id": 1, "email": RJ, "kind": "question", "enabled": True})
     world.project("p1", "Jayhawk")
     launch(world)
-    world.portal_down = True
+    world.down_paths.update(_ROSTER_PATHS)          # the roster's reads fail; the outbox answers
 
     world.customer_message("p1", "Jayhawk")
 
@@ -882,12 +871,11 @@ def test_each_role_list_names_its_people_for_an_event_routed_to_it(role, monkeyp
 # ── Basisboard is read no more often than before (basisboard-429-outage) ─────
 def test_the_bell_adds_no_basisboard_calls_however_many_tabs_and_views_poll(world, monkeypatch):
     """Basisboard caps us at 10,000 calls a day, and our own polling once burned it and took prod
-    down. Every view of the new bell, the old feed a stale tab still polls, and the tool actions
-    recorded on the spot all share the old feed's once-a-minute read of the pipeline and the lead
-    inbox: an hour of five people polling every 20 seconds, both views, reads each at most once a
-    minute, the same as one tab on the old feed alone."""
+    down. No view of the bell, the old feed a stale tab still polls, nor a tool action recorded on
+    the spot reads Basisboard: an hour of five people polling every 20 seconds, both views, reads
+    the pipeline and the lead inbox only on the worker's own clock."""
     import basisboard_client
-    import notifications
+    import notification_worker
     calls = {"pipeline": 0, "inbox": 0}
 
     def pipeline():
@@ -916,6 +904,7 @@ def test_the_bell_adds_no_basisboard_calls_however_many_tabs_and_views_poll(worl
             world.act("will", "POST", "/api/draft/p1/assign",
                       {"estimator_email": RJ if tick % 60 else KYLE})
 
-    windows = -(-3600 // notifications._PIPELINE_TTL_S)         # one read per 55-second window
+    # #973/#974: only the worker reads Basisboard, on its own 15-minute office-hours clock.
+    windows = -(-3600 // int(notification_worker.basisboard_every().total_seconds()))
     assert 0 < calls["pipeline"] <= windows + 1, calls
-    assert 0 < calls["inbox"] <= -(-3600 // notifications._LEADS_TTL_S) + 1, calls
+    assert 0 < calls["inbox"] <= windows + 1, calls

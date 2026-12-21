@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import project_facts
@@ -663,6 +663,69 @@ def close_events(event_ids: Iterable[Any], now: Optional[datetime] = None) -> in
         for person, kind, key in sorted(touched):
             _recount(sb, person, kind, key, now_iso)
     return closed
+
+
+# ── retention (#974, decision 12 on #967) ──────────────────────────────────
+KEEP_DAYS = 90
+
+
+def retention(active: Iterable[str], now: Optional[datetime] = None,
+              days: int = KEEP_DAYS, keep_sources: Iterable[str] = ()) -> Dict[str, int]:
+    """The daily tidy-up, run by the notification worker once a Central day. In this order:
+
+      1. Close (read, by the system) every unread row of a person who is no longer active staff
+         (`active`: the active accounts' emails; an empty list closes nothing, because "nobody is
+         active" is a failed read, never a fact). Unread Urgent rows are kept until read, but only
+         for people who can read them: a departed estimator's rows would otherwise grow forever.
+      2. Delete every row read more than `days` ago.
+      3. Delete every event detected more than `days` ago that has no unread row left (its read
+         rows go with it), after clearing it off any card that still points at it. Not the events
+         of `keep_sources`: a source whose fact can still hold (the Project scan's overdue bid
+         date) would record a deleted event again as news. Those are one per Project and fact.
+      4. Delete every card with nothing unread that has not changed in `days`.
+
+    Answers what it did, by step. Raises NotSetUp."""
+    now = now or project_facts.now_utc()
+    now_iso = _iso(now)
+    cutoff = _iso(now - timedelta(days=int(days)))
+    keep = {e for e in (_email(p) for p in active) if e}
+    sb = get_client()
+    done = {"closed": 0, "rows": 0, "events": 0, "cards": 0}
+    with _LOCK:
+        if keep:
+            people = {_email(c.get("person_email")) for c in _paged(
+                lambda: sb.table(CARDS).select("person_email").gt("unread_count", 0)
+                .order("person_email"))}
+            for person in sorted(p for p in people if p and p not in keep):
+                done["closed"] += len(_run(sb.table(ROWS).select("id").eq("person_email", person)
+                                           .is_("read_at", "null")).data or [])
+                _run(sb.table(ROWS).update({"read_at": now_iso, "read_by": "system"})
+                     .eq("person_email", person).is_("read_at", "null"))
+                _run(sb.table(CARDS).update({"unread_count": 0, "level": None, "pinned": False,
+                                             "read_at": now_iso})
+                     .eq("person_email", person).gt("unread_count", 0))
+        res = _run(sb.table(ROWS).delete().lt("read_at", cutoff))
+        done["rows"] = len(res.data or [])
+        kept = {str(s) for s in keep_sources}
+        old = [int(e["id"]) for e in _paged(
+            lambda: sb.table(EVENTS).select("id,source").lt("detected_at", cutoff).order("id"))
+            if str(e.get("source") or "") not in kept]
+        for part in _chunks(old):
+            busy = {int(r["event_id"]) for r in (_run(
+                sb.table(ROWS).select("event_id").in_("event_id", part)
+                .is_("read_at", "null")).data or [])}
+            gone = [i for i in part if i not in busy]
+            if not gone:
+                continue
+            _run(sb.table(CARDS).update({"newest_event_id": None}).in_("newest_event_id", gone))
+            _run(sb.table(ROWS).delete().in_("event_id", gone))
+            res = _run(sb.table(EVENTS).delete().in_("id", gone))
+            done["events"] += len(res.data or [])
+        res = _run(sb.table(CARDS).delete().eq("unread_count", 0).lt("last_changed_at", cutoff))
+        done["cards"] = len(res.data or [])
+    log.info("notification store: retention closed %d row(s), deleted %d row(s), %d event(s), "
+             "%d card(s)", done["closed"], done["rows"], done["events"], done["cards"])
+    return done
 
 
 # ── closing a Project's cards ─────────────────────────────────────────────

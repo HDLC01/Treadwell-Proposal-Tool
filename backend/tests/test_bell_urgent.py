@@ -325,8 +325,10 @@ def test_the_pop_up_check_reads_only_the_rows_it_could_offer(world, monkeypatch)
     at PostgREST's row cap, unordered, and could drop the newest row."""
     for i in range(30):
         world.project("p%d" % i, "Job %d" % i)
+    launch(world)
+    for i in range(30):
         world.customer_message("p%d" % i, "Job %d" % i)
-    launch(world)                              # all 30 recorded as seen, unread and pinned
+    world.open_panel("kyle")                   # all 30 seen, still unread and pinned
     world.now += timedelta(minutes=1)
     world.customer_message("p7", "Job 7", body="Are you coming?")
     read = []

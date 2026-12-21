@@ -9,7 +9,7 @@ without a tick, a reason and a note.
 EXECUTED, not read: backend/tests/js/group-followup-harness.js runs the real followupTaskHtml,
 followupDecisionHtml, wireFuDecision, fuDecide and fuSettle out of portal.js with only the network,
 the dialog and the repaint stubbed. Since 2026-10-28 the worker emails the customer itself, so the
-decision is the only follow-up task the drawer draws. The bell half is notifications.py, called directly.
+decision is the only follow-up task the drawer draws. The bell half is bell._followup_task_items, called directly.
 """
 import json
 import pathlib
@@ -21,7 +21,8 @@ from datetime import datetime, timezone
 import pytest
 
 import main
-import notifications as n
+import bell
+import project_facts
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
@@ -226,8 +227,11 @@ DECISION_TASK = {"id": "d1", "proposal_id": "s1", "link_proposal_id": "s2",
 
 
 def _bell(monkeypatch, *tasks):
-    monkeypatch.setattr(n, "_now", lambda: NOW)
-    return {r["id"]: r for r in n._followup_task_notifications({"followup_tasks": list(tasks)})}
+    monkeypatch.setattr(project_facts, "now_utc", lambda: NOW)
+    monkeypatch.setattr(bell, "_portal_configured", lambda: True)
+    monkeypatch.setitem(bell._HOOKS, "portal", lambda path, method="GET", body=None: {
+        "ok": True, "tasks": list(tasks)})
+    return {r["id"]: r for r in bell._followup_task_items()}
 
 
 @pytest.mark.parametrize("task", [
@@ -239,7 +243,7 @@ def _bell(monkeypatch, *tasks):
 ], ids=["group-reminder", "ordinary", "deposit"])
 def test_a_cadence_reminder_never_rings(monkeypatch, task):
     """2026-10-28: the worker emails the customer itself, so a reminder task left over from remind
-    mode is nobody's job. Mutation: drop the stage check in _followup_task_notifications."""
+    mode is nobody's job. Mutation: drop the stage check in bell._followup_task_items."""
     assert _bell(monkeypatch, task) == {}
 
 

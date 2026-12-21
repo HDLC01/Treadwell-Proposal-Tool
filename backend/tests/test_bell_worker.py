@@ -651,22 +651,28 @@ def test_open_events_answers_only_that_sources_unread_events_of_those_types(worl
     assert len(notification_store.open_events(main.bell.SCAN_SOURCE)) == 5
 
 
+def _status_answers(world, monkeypatch, answer):
+    """The portal's slim status read (#974) gives `answer`; every other read is the world's."""
+    from bell_world import _fake_portal
+    real = _fake_portal(world)
+
+    def portal(path, method="GET", body=None):
+        return answer if path == main.bell.STATUS_PATH else real(path, method, body)
+    monkeypatch.setitem(main.bell._HOOKS, "portal", portal)
+
+
 @pytest.mark.parametrize("board_copy", [None, []])
-def test_a_pipeline_answer_without_its_rows_never_makes_sent_jobs_overdue(world, monkeypatch,
-                                                                          board_copy):
-    """The portal answers 200 but without its `proposals` list. The board reads that as an empty
-    board; the bell must not read it as "nothing is sent" and raise "Bid date overdue" on every
-    sent job, whether it asks itself or the board has just cached that empty answer."""
+def test_a_status_answer_without_its_rows_never_makes_sent_jobs_overdue(world, monkeypatch,
+                                                                        board_copy):
+    """The portal answers 200 but without its `proposals` list. The bell must not read it as
+    "nothing is sent" and raise "Bid date overdue" on every sent job, whether or not the board has
+    just cached an empty answer of its own."""
     world.project("p1", "Jayhawk", deadline="2026-12-01")
     world.sent("p1", "Jayhawk")
     launch(world)
-    # Prod's read path: the app's own pipeline reader (main._bell_sent_rows), on a broken answer.
-    monkeypatch.setitem(main.bell._HOOKS, "pipeline", main._bell_sent_rows)
-    monkeypatch.setattr(main, "_portal", lambda path, method="GET", body=None: {"ok": False})
-    monkeypatch.setitem(main._PIPELINE_CACHE, "rows", board_copy)
-    monkeypatch.setitem(main._PIPELINE_CACHE, "fetched_at",
-                        None if board_copy is None else main.time.time())
-    monkeypatch.setattr(main.bell, "_TTL_S", 60)       # the board's copy is fresh enough to take
+    main.bell.reset_for_tests()
+    _status_answers(world, monkeypatch, {"ok": False})
+    monkeypatch.setitem(main.bell._HOOKS, "portal_rows", lambda: board_copy)
     world.now += timedelta(minutes=5)
 
     world.tick(scan=True)
@@ -677,11 +683,8 @@ def test_a_pipeline_answer_without_its_rows_never_makes_sent_jobs_overdue(world,
 
 def test_a_portal_with_nothing_sent_is_believed(world, monkeypatch):
     """A real answer with an empty list is a company with nothing sent: the scan runs on it."""
-    monkeypatch.setitem(main.bell._HOOKS, "pipeline", main._bell_sent_rows)
-    monkeypatch.setattr(main, "_portal",
-                        lambda path, method="GET", body=None: {"ok": True, "proposals": []})
-    monkeypatch.setitem(main._PIPELINE_CACHE, "rows", None)
-    monkeypatch.setitem(main._PIPELINE_CACHE, "fetched_at", None)
+    _status_answers(world, monkeypatch, {"ok": True, "proposals": []})
+    monkeypatch.setitem(main.bell._HOOKS, "portal_rows", lambda: None)
     launch(world)
     world.project("p1", "Jayhawk", deadline="2026-12-15")
     world.now += timedelta(minutes=5)
@@ -845,17 +848,12 @@ def test_a_roster_the_portal_will_not_give_counts_as_the_portal_down(world, monk
     assert [s["source"] for s in world.bell("kyle")["sources"]] == ["portal"]
 
 
-def test_a_portal_failure_inside_todays_builder_counts_as_the_portal_down(world, monkeypatch):
+@pytest.mark.parametrize("path", ["/api/admin/followup-tasks", "/api/admin/staff-events"])
+def test_a_portal_read_that_fails_inside_the_tick_counts_as_the_portal_down(world, path):
+    """The follow-up tasks read, or the outbox read (#974), failing while the roster answers."""
     world.project("p1", "Jayhawk")
     launch(world)
-    real = notifications.collect_items
-
-    def collect(*a, **k):
-        out = real(*a, **k)
-        if k.get("health") is not None:
-            k["health"]["portal"] = False         # its messages read failed
-        return out
-    monkeypatch.setattr(notifications, "collect_items", collect)
+    world.down_paths.add(path)
     world.now = central(world, 10)
     world.tick()
     world.now += timedelta(minutes=15)
