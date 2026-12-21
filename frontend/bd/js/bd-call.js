@@ -129,6 +129,19 @@
   function phoneText(c) { return c && c.phone ? BD.fmtPhone(c.phone) : ""; }
   function canText(c) { return !!(c && (c.phone_e164 || BD.e164(c.phone))); }
 
+  // An Unconfirmed phone or email (Part of #1064; BD.unconfirmed in bd-shared.js): the value the Nightly
+  // search filled in, in the caution style with the warning sign, wherever this box shows it (the header,
+  // a follow-up draft's To line). The sign shows its words and opens nothing: the confirm box cannot open
+  // over this sheet, and confirming stays on the contact, Contacts and This Week pages. It still calls and
+  // can still be texted.
+  /** `shown` (plain text) of contact `c`'s `kind` ("phone" | "email") as markup, marked while it is unconfirmed. */
+  function valueHTML(c, kind, shown) {
+    var mark = c && c["unconfirmed_" + kind];
+    if (!shown || !mark) return esc(shown || "");
+    return BD.unconfirmed.valueHTML({ kind: kind, mark: mark, name: c.name, wordsOnly: true },
+      kind === "email" ? BD.unconfirmed.emailHTML(shown) : esc(shown));
+  }
+
   /** "Wed, Nov 11 (in a week)"; the parenthesis only for a date still to come. */
   function dayWithRel(iso, t) {
     var d = BD.fmtDay(iso, t);
@@ -329,7 +342,12 @@
       this.keptReady = BDApi.get(BDApi.path("contacts", c.id)).then(function (r) {
         var x = (r && r.contact) || {};
         self.kept = { next_step: x.next_step || null, next_step_date: x.next_step_date || null, promised_date: x.promised_date || null };
-        ["email", "phone", "phone_e164", "title", "city"].forEach(function (k) { if (!self.contact[k] && x[k]) self.contact[k] = x[k]; });
+        ["email", "phone", "phone_e164", "title", "city"].forEach(function (k) {
+          if (self.contact[k] || !x[k]) return;
+          self.contact[k] = x[k];
+          // A value filled in from the server brings its Unconfirmed mark with it (Part of #1064).
+          if (k === "email" || k === "phone") self.contact["unconfirmed_" + k] = x["unconfirmed_" + k] || null;
+        });
       }, function () {
         self.kept = "next_step" in c ? { next_step: c.next_step || null, next_step_date: c.next_step_date || null,
           promised_date: c.promised_date || null } : null;
@@ -384,15 +402,15 @@
 
   Flow.prototype.headHTML = function () {
     var c = this.contact;
-    var meta;
+    var meta;                                     // markup, every value escaped
     if (this.recorded && this.at) {
-      meta = "Recorded call on " + BD.fmtDay(this.at, this.today);
+      meta = esc("Recorded call on " + BD.fmtDay(this.at, this.today));
     } else if (this.mode === "decide" && this.at) {
-      meta = (SAVED_WORD[this.outcome] || "Call") + " on " + BD.fmtDay(this.at, this.today);
+      meta = esc((SAVED_WORD[this.outcome] || "Call") + " on " + BD.fmtDay(this.at, this.today));
     } else {
       var bits = [];
-      if (phoneText(c)) bits.push(phoneText(c));
-      if (this.o.startedAt && !this.logPast) bits.push(BD.fmtBizTime(this.o.startedAt));
+      if (phoneText(c)) bits.push(valueHTML(c, "phone", phoneText(c)));
+      if (this.o.startedAt && !this.logPast) bits.push(esc(BD.fmtBizTime(this.o.startedAt)));
       meta = bits.join(" · ");
     }
     var titled = this.phase === "saved" || this.wrong;
@@ -401,7 +419,7 @@
       : '<span class="who-name call-name">' + esc(c.name || "") + "</span>";
     return '<div class="sheet-grab" aria-hidden="true"></div>' +
       '<div class="sheet-head call-head">' + BD.avatarHTML(c.name || "", "") +
-      '<div class="who">' + name + (meta ? '<span class="who-sub call-meta">' + esc(meta) + "</span>" : "") + "</div>" +
+      '<div class="who">' + name + (meta ? '<span class="who-sub call-meta">' + meta + "</span>" : "") + "</div>" +
       '<button type="button" class="btn btn-icon" data-act="close" aria-label="Close">' + icon("x", 20) + "</button></div>";
   };
 
@@ -529,12 +547,16 @@
     } else if (ch && this.drafts[ch]) {
       var d = this.drafts[ch];
       var sid = uid("subj"), bid = uid("body");
-      var to = ch === "sms" ? (phoneText(c) || d.to) : d.to;
+      // To: the contact's phone (or the draft's number), or the draft's address, marked while it is the
+      // contact's Unconfirmed phone or email.
+      var sameEmail = ch === "email" && !!d.to && String(d.to).trim().toLowerCase() === String(c.email || "").trim().toLowerCase();
+      var to = ch === "sms" ? (phoneText(c) ? valueHTML(c, "phone", phoneText(c)) : esc(d.to || ""))
+        : sameEmail ? valueHTML(c, "email", d.to) : esc(d.to || "");
       h += '<div class="call-draft" data-draft>' +
         '<div class="wrap-row call-draft-tag">' +
         (d.source === "ai" ? '<span class="pill pill-ai">' + icon("lightbulb", 14) + "AI draft</span>" : '<span class="pill pill-neutral">Standard text</span>') +
         '<span class="call-hint">Read it before you send.</span></div>' +
-        '<p class="call-draft-to"><span class="call-draft-to-k">To</span> <span class="call-draft-to-v">' + esc(to || "") + "</span></p>" +
+        '<p class="call-draft-to"><span class="call-draft-to-k">To</span> <span class="call-draft-to-v">' + to + "</span></p>" +
         (ch === "email" ? '<div class="field"><label for="' + sid + '">Subject</label>' +
           '<input class="input" type="text" id="' + sid + '" data-field="fu-subject" value="' + esc(d.subject || "") + '" /></div>' : "") +
         '<div class="field"><label for="' + bid + '">Message</label>' +

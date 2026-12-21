@@ -1261,7 +1261,9 @@
 /* ── the after-a-call sheet (bd-call.js) ────────────────────────────────────────────────── */
 .bd-app .call-head .who { min-width: 0; }
 .bd-app .call-name { font-size: 17px; font-weight: 600; line-height: 1.3; }
-.bd-app .call-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The margin and padding: room for the focus ring of an Unconfirmed phone's sign (Part of #1064), which the
+   overflow would cut; the text stays where it was. */
+.bd-app .call-meta { margin: -3px; padding: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bd-app .call-q { margin: 8px 0 16px; font-size: 22px; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; }
 .bd-app .call-tiles .call-tile { align-items: center; justify-content: center; text-align: center; }
 .bd-app .call-err { margin-top: 10px; }

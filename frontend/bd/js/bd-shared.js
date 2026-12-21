@@ -2143,17 +2143,21 @@
     return UNC_LEAD + " A guess.";
   }
 
-  /** The sign's spoken label: "Marisa Cole's email: found by search, not confirmed. Open to confirm." */
-  function uncLabel(name, kind, canAct) {
-    return (name ? name + "'s " : "The ") + UNC_FIELD[kind] + ": found by search, not confirmed. " +
-      (canAct ? "Open to confirm." : "Open to see where it came from.");
+  /** The sign's spoken label: "Marisa Cole's email: found by search, not confirmed. Open to confirm."
+   *  `wordsOnly`: a sign that opens no box (in the after-a-call box) ends at "not confirmed." */
+  function uncLabel(name, kind, canAct, wordsOnly) {
+    var said = (name ? name + "'s " : "The ") + UNC_FIELD[kind] + ": found by search, not confirmed.";
+    if (wordsOnly) return said;
+    return said + " " + (canAct ? "Open to confirm." : "Open to see where it came from.");
   }
 
-  /** The warning sign. o: {kind, mark, name, canAct}. */
+  /** The warning sign. o: {kind, mark, name, canAct, wordsOnly}. `wordsOnly` (the after-a-call box, a modal
+   *  sheet the confirm box cannot open over): a sign that shows its words and opens nothing, so it has no
+   *  pop-up and its label says no "Open to ...". */
   function uncSignHTML(o) {
     return '<button type="button" class="unc-sign" data-unc="' + esc(o.kind) + '" data-help="unconfirmed" data-tip="' +
-      esc(uncWords(o.mark, o.kind)) + '" aria-haspopup="dialog" aria-expanded="false" aria-label="' +
-      esc(uncLabel(o.name, o.kind, o.canAct)) + '">' + icon("warning", 16) + "</button>";
+      esc(uncWords(o.mark, o.kind)) + '"' + (o.wordsOnly ? "" : ' aria-haspopup="dialog" aria-expanded="false"') + ' aria-label="' +
+      esc(uncLabel(o.name, o.kind, o.canAct, o.wordsOnly)) + '">' + icon("warning", 16) + "</button>";
   }
 
   /** An email escaped, with a line break allowed after its @ and before each dot, so a long one wraps there on a
