@@ -636,6 +636,21 @@ def test_a_row_taken_off_with_custom_cadence_reads_back_the_week_of_and_an_old_o
     assert "Not this week" in words(node_html(html, 302)) and "Back the week" not in words(node_html(html, 302))
 
 
+def test_a_custom_cadence_row_whose_return_week_was_cleared_reads_taken_off_this_week(tmp_path):
+    """#1108: Clear on the contact page or the Contacts list reopens nothing, and the row no longer names a
+    week (return_week null): it reads "Taken off this week", never "Not this week"."""
+    out = company_week()
+    w = out["body"]["week"]
+    for r in w["rows"]:
+        if r["id"] == 304:
+            r.update(status="snoozed", snoozed_until=None, taken_off="custom_cadence", return_week=None)
+    for t in w["tasks"]:
+        if t["id"] in (304, 340):
+            t["status"] = "snoozed"
+    juniper = words(node_html(company_run(tmp_path, week=out)["els"]["lists"]["html"], 304))
+    assert "Taken off this week" in juniper and "Not this week" not in juniper and "Back the week" not in juniper, juniper
+
+
 def test_opening_a_row_shows_each_person_with_how_to_reach_them_and_where_things_stand(tmp_path):
     row = node_html(company_run(tmp_path)["els"]["lists"]["html"], 302)
     panel = row[row.index('id="wk-p-302"'):]

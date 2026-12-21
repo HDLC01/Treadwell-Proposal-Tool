@@ -320,12 +320,27 @@ def account_person(row: Row) -> dict:
     }
 
 
+def return_week(row: Row | None) -> dict | None:
+    """A return week (#1107, #1108; bd/return_weeks.py view): the Monday the company comes back on one
+    salesperson's This Week, whose list (`owner`), who chose it (`set_by`, null once that login is gone) and
+    when. None for no row."""
+    if row is None:
+        return None
+    return {
+        "week_start": iso_date(row["week_start"]),
+        "owner": user_ref(row["owner_id"], row.get("owner_name")),
+        "set_by": user_ref(row["set_by"], row.get("set_by_name")) if row.get("set_by") is not None else None,
+        "set_at": ts(row.get("set_at")),
+    }
+
+
 def account(row: Row, category: str, owner: dict | None, other_owners: int, people: list,
-            account_owner: dict | None = None) -> dict:
+            account_owner: dict | None = None, return_weeks: list | None = None) -> dict:
     """An account row of one tab (`category`): the company, its people on that tab, the owner,
     how many other people own someone there ("+N"), the last live talk and the Last connection
-    with anyone there, its Start week (#866; null when it has none) and the account's owner
-    (`account_owner`, contacts_service.account_owner_refs: who may delete it besides a BD admin)."""
+    with anyone there, its Start week (#866; null when it has none), the account's owner
+    (`account_owner`, contacts_service.account_owner_refs: who may delete it besides a BD admin) and every
+    list's return week at it (#1108, `return_weeks`: bd/return_weeks.py for_companies rows, soonest first)."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -340,6 +355,7 @@ def account(row: Row, category: str, owner: dict | None, other_owners: int, peop
         "start_week": iso_date(row.get("start_week")),
         "account_owner": account_owner,
         "people": [account_person(p) for p in people],
+        "return_weeks": [return_week(r) for r in (return_weeks or [])],
     }
 
 
@@ -360,14 +376,18 @@ def archived_account(row: Row, owner: dict | None, other_owners: int, people: li
 
 
 def done_account(row: Row, tab: str, owner: dict | None, other_owners: int, people: list,
-                 account_owner: dict | None, back: dict, undo: bool, no_answer_email: dict | None = None) -> dict:
+                 account_owner: dict | None, back: dict, undo: bool, no_answer_email: dict | None = None,
+                 return_weeks: list | None = None) -> dict:
     """A Done tab line (#1020, bd/done_tab.py): an account (the Done tab's `category`, "done") with its people on
     `tab` (the done row's tab, "bd" or "maintenance", or the other one when the company was moved after its Done
     and nobody is left on the row's tab), the row Undo reopens (`task_id`, `week_start`, whose list:
     `week_owner`), who pressed Done and when, when it comes back (`back_week` for maintenance, `due_again_from`
     for BD, `waiting` once that week has come or that date has passed), whether the asker gets Undo, and the
-    company's No-answer email (#991: NoAnswer or None; it stays due after Done, so the line says "Email to write")."""
-    out = account(row, "done", owner, other_owners, people, account_owner)
+    company's No-answer email (#991: NoAnswer or None; it stays due after Done, so the line says "Email to write"),
+    and `return_week` (#1108): the return week on the line's list (`week_owner`), else null; when set it is when
+    the company comes back, and the line is not waiting."""
+    out = account(row, "done", owner, other_owners, people, account_owner, return_weeks)
+    mine = next((r for r in (return_weeks or []) if r["owner_id"] == row["owner_id"]), None)
     out.update({
         "tab": tab,
         "task_id": row["task_id"],
@@ -378,7 +398,8 @@ def done_account(row: Row, tab: str, owner: dict | None, other_owners: int, peop
         "done_by_name": row.get("done_by_name") if row.get("done_by") is not None else None,
         "back_week": iso_date(back["back_week"]),
         "due_again_from": iso_date(back["due_again_from"]),
-        "waiting": bool(back["waiting"]),
+        "waiting": bool(back["waiting"]) and mine is None,
+        "return_week": iso_date(mine["week_start"]) if mine is not None else None,
         "undo": bool(undo),
         "no_answer_email": no_answer_email,
     })

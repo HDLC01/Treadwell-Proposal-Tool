@@ -208,8 +208,8 @@ def _open_task(conn, contact_id):
     The one rule (interactions_service.current_task) for which task is "this week's". Logging never
     closes it (#1011: only Done closes a row); its `done_by_name` names who pressed Done, for the
     page's done line. Carries `owner_id`, whose list it is on: the task routes (done, snooze, reopen)
-    let only that salesperson or a BD admin act on it, and the page shows its Done, Undo and "Not this
-    week" to them only."""
+    let only that salesperson or a BD admin act on it, and the page shows its Done, Undo and Custom
+    cadence to them only."""
     from psycopg import sql
 
     row = interactions_service.current_task(conn, contact_id)
@@ -260,7 +260,15 @@ def get_contact(id: str, user: dict = Depends(auth.current_user)):
         # `tries` and `no_answer_email` (#991, spec #988): the company's Unanswered tries and its No-answer email
         # for the reader (`for_me` for its owner alone), so the page says "Email to write" while one is due.
         na = no_answer.load(conn, [row["company_id"]], user["id"]).get(row["company_id"], {})
+        # `return_week` (#1108): the company's return week on the contact's owner's list (Custom cadence, "Back
+        # on This Week the week of <date>"), else null; `may_set_return_week`: the asker may set, change or clear
+        # it there (that salesperson or a BD admin, the company not archived).
+        owner = conn.execute("select id, role from users where id = %s", (row["owner_id"],)).fetchone() \
+            if row["owner_id"] is not None else None
+        may_set = return_weeks.may_change(user, owner) and row["archived_at"] is None
         return {"ok": True, "contact": serialize.contact(row), "account": account_block(conn, row["company_id"]),
+                "return_week": serialize.return_week(return_weeks.view(conn, row["company_id"], row["owner_id"])),
+                "may_set_return_week": bool(may_set),
                 "open_task": _open_task(conn, cid),
                 "pending_recommendation": _pending_recommendation(conn, cid),
                 "missed_call": _missed_call(conn, row),

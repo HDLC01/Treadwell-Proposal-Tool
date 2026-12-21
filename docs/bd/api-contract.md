@@ -674,10 +674,12 @@ week built before it can hold two people at one company, and they are one row al
   `closed_by_archive`), else `"custom_cadence"` on a `snoozed` row taken off with Custom cadence (#1107: a
   snoozed task with `custom_cadence`), else `null` (an old "Not this week" row, which the page still reads
   as "Not this week"). The page lists an archived row under "Taken off this week" as "Archived", with no
-  Undo (Restore the company instead), and a Custom cadence row as "Back the week of <date>" with Undo. The
-  row stays in `total` and is never done, so "N of 10 done" does not move.
+  Undo (Restore the company instead), and a Custom cadence row as "Back the week of <date>" with Undo (just
+  "Taken off this week" once its return week was cleared, #1108). The row stays in `total` and is never done,
+  so "N of 10 done" does not move.
 - `return_week` (#1107): on a row `taken_off` `"custom_cadence"`, the Monday of the week it comes back
-  (`YYYY-MM-DD`, its task's `snoozed_until`), else `null`.
+  (`YYYY-MM-DD`, its task's `snoozed_until`, which a Change on the contact page or the Contacts list moves,
+  #1108), else `null` (also after a Clear).
 - `misses` and `last_live_at` are the **company's**, over everyone there, whoever
   owns them, as of today (Central): the misses since the last live talk with anyone there. The page
   words it "Never reached after N tries" when `last_live_at` is null, else "N tries since the last
@@ -1385,8 +1387,9 @@ a Find email found detail a person used ("Email found on the web" / "Phone found
 `false` for a guess). A `contact_made_primary` / `contact_primary_removed` event (#1015) is "Made a
 primary contact" / "No longer a primary contact", `by` who did it (a company change that cleared it
 included). The Custom cadence lines (#1107) are `return_week_set` / `return_week_changed` (`detail`
-"Custom cadence: back on This Week the week of <day>", `by` who chose it), `return_week_cleared` (Undo:
-"Return week of <day> cleared"; Undo that puts back the replaced one is a `return_week_changed`) and `return_week_dropped` (`by` null: the Friday batch could not give the
+"Custom cadence: back on This Week the week of <day>", `by` who chose it), `return_week_cleared` (Undo, or Clear on
+the contact page or the Contacts list, #1108: "Return week of <day> cleared", `by` who; Undo that puts back the
+replaced one is a `return_week_changed`) and `return_week_dropped` (`by` null: the Friday batch could not give the
 company its row, "Return week of <day> dropped: <why>"), on the person it was chosen on. The old person star's `contact_starred` / `contact_unstarred` rows are never on the timeline.
 The Unconfirmed value lines (#1066) carry `source_url` and `found` the same way, and `detail` is the email
 or phone: `email_search_filled` / `phone_search_filled` ("Email found by search, not confirmed", `by` null:
@@ -1599,7 +1602,15 @@ says `"confirmed": true`. The size limits are PATCH's.
 `{ "ok": true, "contact": Contact, "open_task": Task | null, "pending_recommendation":
 Recommendation | null, "missed_call": { "interaction_id", "occurred_at", "followup_sent": false } |
 null, "find_email": FindEmail | null, "account": AccountBlock, "tries": { "count", "needed" } | null,
-"no_answer_email": NoAnswer | null }`. `tries` and `no_answer_email` (#991, spec #988) are the contact's
+"no_answer_email": NoAnswer | null, "return_week": ReturnWeek | null, "may_set_return_week": bool }`.
+`return_week` (#1108, GLOSSARY.md "Return week") is the contact's company's return week on the **contact's
+owner's** list (Custom cadence), else `null`: the page says "Back on This Week the week of <date>", with
+**Change** and **Clear** when `may_set_return_week` is true (that salesperson or a BD admin, the owner is a
+salesperson, the company is not archived), and the line alone for anyone else (the manager, the assistant,
+another salesperson). The page's **Custom cadence** button shows while the row is open on this week's list for
+whom the task routes let act on it (`/snooze`, as on This Week), and otherwise, with no return week set, while
+`may_set_return_week` is true (`PUT /api/bd/contacts/accounts/{id}/return-week`, which also works with no row
+this week). `tries` and `no_answer_email` (#991, spec #988) are the contact's
 company's, as on its WeekRow, for the reader (`for_me` for the email's owner alone): the page says
 "Email to write" while one is due, also after the row was marked Done. `account` (#1017) is the person's
 company as the contact page's Archive company and its notice read it: `{ "id", "name", "owner"
@@ -1732,6 +1743,10 @@ seed on its day, Wednesday 2026-11-04.
 | `start_week` | date or null | the account's **Start week** (#866): the Monday of the week its first maintenance follow-up comes up, or `null`. The Maintenance tab shows "First follow-up: week of Dec 14" while it is later than this week |
 | `account_owner` | UserRef or null | the account's owner (`contacts_service.account_owner`): on the BD tab the same as `owner`; on the Maintenance tab the BD tab's owner when the account has BD people too. Account delete goes by it |
 | `people` | [AccountPerson] | that tab's people, by name (any case), then id |
+| `return_weeks` | [ReturnWeek] | every salesperson's **return week** at the company (#1108, Custom cadence), soonest first, then by owner id; `[]` when there is none (always on the Archived tab: archiving clears them). The page shows "Back on This Week the week of <date>" among the row's flags, naming the salesperson when it is not the row's `owner`, and offers Change and Clear in the row's menu to that salesperson or a BD admin (`PUT .../accounts/{id}/return-week`) |
+
+**ReturnWeek** (#1107, #1108; `bd.return_weeks`): `{ "week_start": date (a Monday), "owner": UserRef (whose
+list), "set_by": UserRef | null (who chose it; `null` once that login is gone), "set_at": timestamp }`.
 
 An **Archived tab** row (`category` `archived`, #1017) is an Account with everyone there as `people`
 (`owner` and `account_owner` are both the account's owner, worked out from everyone there, as on the BD
@@ -1750,7 +1765,7 @@ is done. The latest row is the row (WeekRow, #828) of the company's latest task:
 made last. So a later row in any state (open, done, taken off with Custom cadence, carried; a Friday batch, a carried copy or
 Give me another) takes the company off, and a company Done in two weeks is listed once, from the later week. An
 archived company (`companies.archived_at`, #1017), a merged-away one and a deleted one are not
-listed. Nothing on it can be edited (D4). Twelve more fields:
+listed. Nothing on it can be edited (D4). Thirteen more fields:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -1762,7 +1777,8 @@ listed. Nothing on it can be edited (D4). Twelve more fields:
 | `done_by`, `done_by_name` | UserRef or null, string or null | who pressed Done; `null` when nobody was recorded (a row a logged call closed before #1011), and the page reads "Done <date>" |
 | `back_week` | date or null | maintenance: "Back the week of <Monday>", the Monday of its maintenance people's earliest `maintenance_due_date` (someone with none is due now), never before the week after `week_start`, never before its Start week. `null` on a BD line |
 | `due_again_from` | date or null | BD: "Due again from <date>", the earliest `next_due_date` of its BD people (someone never reached has none). `null` on a maintenance line, and when nobody there has one |
-| `waiting` | bool | "Due, waiting for a spot on the 10": `back_week` is this week or earlier, or `due_again_from` is before today, or a BD line has no date |
+| `waiting` | bool | "Due, waiting for a spot on the 10": `back_week` is this week or earlier, or `due_again_from` is before today, or a BD line has no date; never while `return_week` is set |
+| `return_week` | date or null | the return week on the line's list (`week_owner`, #1108): when one is set it is when the company comes back, and the line reads "Back on This Week the week of <Monday>" in place of `back_week` / `due_again_from`. `null` when that list has none |
 | `undo` | bool | the asker gets Undo: the row's week is this week (Central), and the asker may reopen it (the list's owner, or a BD admin). An earlier week's line has none; reopen on it answers as This Week's reopen does for an old week's row |
 | `no_answer_email` | NoAnswer or null | the company's No-answer email (#991) for the asker: Done does not save it, so the line says "Email to write" (with whose it is, for anyone but its owner) while it is `due`, until it is saved or they answer |
 
@@ -1980,6 +1996,57 @@ Maintenance account again, a start week still ahead holds it back again, and its
 
 ```json
 { "ok": true, "company": { "id": 17, "name": "Kaw Valley Cold Storage" }, "start_week": "2026-12-14", "calls_off": 1 }
+```
+
+#### `PUT /api/bd/contacts/accounts/{id}/return-week` (salesperson; only that list's salesperson, or an admin)
+
+Sets, changes or clears a company's **return week** on one salesperson's list (#1108, spec #1106; GLOSSARY.md
+"Return week", "Custom cadence"): the contact page's Custom cadence button with no open row, its "Back on This
+Week the week of <date>" line's Change and Clear, and the Contacts list row menu's Change and Clear. This
+Week's button on an open row stays `POST /api/bd/tasks/{id}/snooze`. Nothing is emailed or sent.
+
+Body `{ "return_week": "1_week" | "2_weeks" | "1_month" | "3_months" | "YYYY-MM-DD" | null, "owner"?: id,
+"contact_id"?: id }`. `return_week` is worked out on the server exactly as the task route does, with **this
+week** as the row's week (1 week is next Monday; a picked day is kept as its week's Monday, in a later week
+than this one and within a year: 400 `fields.return_week` with the task route's words); `null` clears it, and
+a missing key is 400 `"Pick when it comes back: 1 week, 2 weeks, 1 month, 3 months or a date."`. `owner` is
+whose list (default the caller, when the caller is a salesperson; a BD admin names it, else 400 `fields.owner`
+`"Say whose list: a salesperson's id."`; someone who is not a salesperson is 404 as their list is).
+`contact_id` names whose history gets the line; it must be someone at the company (else 400
+`fields.contact_id` `"Pick someone at this company."`). Without it the line goes on the person the return week
+was chosen on, else the owner's first person there (a Primary contact first).
+
+Who: that salesperson or a BD admin; another salesperson is 403 `"Only the list's salesperson or a BD admin
+can change its return week."`, the assistant and the manager 403 at the door. An unknown company is 404
+`"That company does not exist."`, one merged away 409, an archived one 409 `"Restore <Company> first."` (a
+clear too). A set or change at a company where nobody is on that list is 409 `"Nobody at <Company> is on
+<Owner>'s list."`. Refused, nothing changes. It takes the company's lock, then the list's (the builds' lock),
+before any task or return week changes.
+
+- **Set or change**: every **open** row of the company on that list this week comes off exactly as the task
+  route takes one off (`snoozed` until the return week's Monday, `custom_cadence`; its Undo, `reopen`, works as
+  on This Week and clears the return week). A done row, a row already taken off, or no row: only the date. A
+  row Custom cadence took off there (this week or later) then names the new week (`snoozed_until`). History:
+  `return_week_set`, or `return_week_changed` with the week it had. A Change that takes no row off keeps the
+  return week Undo would put back, so Undo on an earlier taken-off row still clears it. The same week again
+  with nothing to take off changes nothing and logs nothing.
+- **Return week already built**: when that week's Friday batch exists (Friday evening to Monday), the
+  company's row goes on that list at once, after what is there, unless it is there already in any state; the
+  return week is used up (`return_week` `null`, `placed` true when a row was added).
+- **Clear** (`null`): the return week is deleted (`return_week_cleared`, "Return week of <day> cleared"). Nothing
+  reopens: a row Custom cadence took off stays off and names no week (`snoozed_until` `null`; This Week reads
+  "Taken off this week"). The company is scored normally again from the next Friday batch. Nothing set:
+  nothing changes and nothing is logged.
+
+`{ "ok": true, "company": CompanyRef, "owner": UserRef, "return_week": ReturnWeek | null, "taken_off": [task
+ids], "placed": bool }`.
+
+```json
+{ "return_week": "2_weeks", "contact_id": 21 }
+```
+
+```json
+{ "ok": true, "company": { "id": 10, "name": "Prairie Ridge Builders LLC" }, "owner": { "id": 1, "name": "Avery Quill" }, "return_week": { "week_start": "2026-11-16", "owner": { "id": 1, "name": "Avery Quill" }, "set_by": { "id": 1, "name": "Avery Quill" }, "set_at": "2026-11-04T09:12:00-06:00" }, "taken_off": [302], "placed": false }
 ```
 
 #### `GET /api/bd/contacts/accounts/{id}/people` (salesperson; the delete's door)

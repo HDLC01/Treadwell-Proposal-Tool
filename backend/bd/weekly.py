@@ -566,19 +566,20 @@ def _lock_owner(conn: Any, owner_id: Any) -> None:
     conn.execute("select pg_advisory_xact_lock(%s, hashtext(%s))", (_LOCK_KEY, str(owner_id)))
 
 
-def lock_lists(conn: Any, contact_ids: Any, today: Any, task_ids: Any = ()) -> list:
+def lock_lists(conn: Any, contact_ids: Any, today: Any, task_ids: Any = (), owner_ids: Any = ()) -> list:
     """For a writer of people's tasks outside the builds (a company move and its Undo,
     bd/routers/accounts.py): takes the builds' per-owner lock of every list these people's tasks may
     be on, lowest owner id first, until the transaction ends. Those are the people's owners (a build
     picks only its owner's people), the owners of lists holding an open task of theirs this week or
-    later, and the owners of lists holding `task_ids`. Take it before changing a person or a task: a
-    build takes it before its carry-over changes tasks, and reads the people after it. Returns the ids."""
+    later, the owners of lists holding `task_ids`, and `owner_ids` (a return week's list, #1108, even
+    with nobody of theirs left there). Take it before changing a person or a task: a build takes it
+    before its carry-over changes tasks, and reads the people after it. Returns the ids."""
     rows = conn.execute(
         "select owner_id from contacts where id = any(%(c)s) and owner_id is not null"
         " union select b.owner_id from tasks t join task_batches b on b.id = t.batch_id"
         " where (t.contact_id = any(%(c)s) and t.status = 'open' and b.week_start >= %(ws)s) or t.id = any(%(t)s)",
         {"c": list(contact_ids), "t": list(task_ids), "ws": bizdate.week_start(_day(today))}).fetchall()
-    owners = sorted({int(r["owner_id"]) for r in rows})
+    owners = sorted({int(r["owner_id"]) for r in rows} | {int(o) for o in owner_ids})
     for owner_id in owners:
         _lock_owner(conn, owner_id)
     return owners
