@@ -28,9 +28,13 @@ def _before_014(url, tmp_path):
     older = tmp_path / "older"
     older.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if not path.name.startswith("014_"):
+        if path.name < "014_":                  # only the older ones: later ones (026) build on 014
             shutil.copy(path, older / path.name)
     _bd_db.migrate(url, directory=older)
+    upto = tmp_path / "upto"                    # the older ones and 014, to apply 014 alone next
+    shutil.copytree(older, upto)
+    shutil.copy(_bd_db.BACKEND / "bd" / "migrations" / FILE, upto / FILE)
+    return upto
 
 
 def _columns(conn, table):
@@ -52,7 +56,7 @@ def _seed(conn):
 
 
 def test_014_adds_the_starred_contact_and_keeps_every_row(fresh_db, tmp_path):
-    _before_014(fresh_db, tmp_path)
+    upto = _before_014(fresh_db, tmp_path)
     with _bd_db.connect(fresh_db) as conn:
         _seed(conn)
         before_cols = _columns(conn, "companies")
@@ -60,7 +64,7 @@ def test_014_adds_the_starred_contact_and_keeps_every_row(fresh_db, tmp_path):
         view = conn.execute("select * from bd.contacts_summary order by id").fetchall()
         assert "starred_contact_id" not in before_cols
 
-    assert _bd_db.migrate(fresh_db) == [FILE]
+    assert _bd_db.migrate(fresh_db, directory=upto) == [FILE]
 
     with _bd_db.connect(fresh_db) as conn:
         assert _columns(conn, "companies") == before_cols + ["starred_contact_id"]
@@ -69,7 +73,7 @@ def test_014_adds_the_starred_contact_and_keeps_every_row(fresh_db, tmp_path):
         assert conn.execute("select count(*) from bd.companies where starred_contact_id is not null").fetchone()[0] == 0
         assert [tuple(r) for r in conn.execute("select * from bd.contacts_summary order by id").fetchall()] == \
             [tuple(r) for r in view], "the view is untouched"
-    assert _bd_db.migrate(fresh_db) == []                  # applied once
+    assert _bd_db.migrate(fresh_db, directory=upto) == []  # applied once
 
 
 def test_a_star_names_a_real_contact_and_goes_when_they_are_erased(fresh_db):

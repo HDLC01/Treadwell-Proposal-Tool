@@ -112,12 +112,13 @@ CONTACT_SPEC = {
     "cadence": opt(is_str), "cadence_source": opt(is_str), "cadence_override": opt(is_str),
     "cadence_override_until": opt(is_date), "last_followup_at": opt(is_ts), "last_connection_at": opt(is_ts),
     "maintenance_due_date": opt(is_date), "maintenance_due": is_bool, "start_week": opt(is_date),
-    "starred": is_bool,
+    "cadence_from": opt(is_date), "primary": is_bool, "unconfirmed_email": opt(is_dict), "unconfirmed_phone": opt(is_dict),
 }
 CONTACT_COMPACT_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "company": is_dict, "phone": opt(is_str),
     "phone_e164": opt(is_str), "email": opt(is_str), "category": is_str, "confirmed": is_bool,
-    "lead_source": opt(is_str), "last_live_at": opt(is_ts), "cadence_status": is_str,
+    "lead_source": opt(is_str), "last_live_at": opt(is_ts), "cadence_status": is_str, "primary": is_bool,
+    "unconfirmed_email": opt(is_dict), "unconfirmed_phone": opt(is_dict),
 }
 CONTACT_REF_SPEC = {"id": is_int, "name": is_str, "company": is_dict}
 DUPLICATE_MATCH_SPEC = {"contact_id": is_int, "name": is_str, "company": is_str, "city": opt(is_str),
@@ -131,17 +132,20 @@ INTERACTION_SPEC = {
 BATCH_SPEC = {"id": is_int, "kind": is_str, "owner": is_dict, "week_start": is_date, "generated_at": is_ts}
 TASK_SPEC = {"id": is_int, "batch_id": is_int, "contact": opt(is_dict), "kind": is_str, "reason": is_str,
              "reasons": is_str_list, "score": is_int, "status": is_str, "done_at": opt(is_ts),
-             "done_by_name": opt(is_str), "snoozed_until": opt(is_date)}
+             "done_by_name": opt(is_str), "snoozed_until": opt(is_date), "carried_from_week": opt(is_date),
+             "closed_by_archive": is_bool}
 WEEK_ROW_PERSON_SPEC = {
     "id": is_int, "name": is_str, "title": opt(is_str), "phone": opt(is_str), "phone_e164": opt(is_str),
     "email": opt(is_str), "confirmed": is_bool, "last_live_at": opt(is_ts), "attempts_since_live": is_int,
     "last_connection_at": opt(is_ts), "promised_date": opt(is_date), "next_step": opt(is_str), "next_step_date": opt(is_date),
-    "task_id": opt(is_int), "not_right_person": is_bool, "starred": is_bool, "owner": opt(is_dict),
+    "task_id": opt(is_int), "not_right_person": is_bool, "primary": is_bool, "owner": opt(is_dict),
+    "maintenance_due": is_bool, "score": is_int,
+    "unconfirmed_email": opt(is_dict), "unconfirmed_phone": opt(is_dict),
 }
 WEEK_ROW_SPEC = {
     "id": is_int, "section": is_str, "batch_id": is_int, "task_ids": lambda v: type(v) is list and all(map(is_int, v)),
     "kind": is_str, "status": is_str, "done_at": opt(is_ts), "done_by_name": opt(is_str),
-    "snoozed_until": opt(is_date), "reason": is_str,
+    "snoozed_until": opt(is_date), "carried_from_week": opt(is_date), "taken_off": opt(is_str), "reason": is_str,
     "reasons": is_str_list, "score": is_int, "company": is_dict, "misses": is_int, "last_live_at": opt(is_ts),
     "last_connection_at": opt(is_ts), "account_owner": opt(is_dict),
     "category": is_str, "people": lambda v: type(v) is list,
@@ -153,10 +157,15 @@ RECOMMENDATION_SPEC = {
 }
 FOLLOWUP_SPEC = {"id": is_int, "contact_id": is_int, "interaction_id": opt(is_int), "channel": is_str,
                  "to": opt(is_str), "subject": opt(is_str), "body": is_str, "source": is_str, "status": is_str}
-CANDIDATE_SPEC = {
-    "id": is_int, "project_id": is_str, "project_name": opt(is_str), "company": opt(is_str),
-    "contact_name": opt(is_str), "email": opt(is_str), "phone": opt(is_str), "quote_total": opt(is_num),
-    "quote_date": opt(is_date), "status": is_str, "possible_duplicate": opt(is_dict),
+POTENTIAL_SPEC = {
+    "email": is_str, "name": opt(is_str), "company": opt(is_str), "company_source": is_str,
+    "company_note": opt(is_str), "phone": opt(is_str), "state": is_str, "added_by": opt(is_dict),
+    "set_aside_by": opt(is_dict), "decided_at": opt(is_ts), "contact": opt(is_dict),
+    "archived_account": opt(is_dict), "archived_contact": opt(is_dict), "proposals": lambda v: type(v) is list,
+}
+POTENTIAL_PROPOSAL_SPEC = {
+    "project_id": is_str, "project_name": opt(is_str), "scope_name": opt(is_str), "pipeline": is_str,
+    "bid": opt(is_num), "sent_at": is_ts, "outcome": is_str,
 }
 IMPORT_SPEC = {
     "id": is_int, "file_name": is_str, "dry_run": is_bool, "started_at": is_ts, "by": opt(is_dict),
@@ -208,7 +217,8 @@ CONTRACT_EXAMPLES = {
     "week_row_person": (WEEK_ROW_PERSON_SPEC, lambda: _block_after("### WeekRow")["people"][0]),
     "recommendation": (RECOMMENDATION_SPEC, lambda: _block_after("### Recommendation")),
     "followup_draft": (FOLLOWUP_SPEC, lambda: _block_after("### FollowupDraft")),
-    "candidate": (CANDIDATE_SPEC, lambda: _block_after("### Candidate\n")),
+    "potential_contact": (POTENTIAL_SPEC, lambda: _block_after("### PotentialContact\n")),
+    "potential_proposal": (POTENTIAL_PROPOSAL_SPEC, lambda: _block_after("### PotentialContact\n")["proposals"][0]),
     "import_record": (IMPORT_SPEC, _contract_import),
     "unmatched_call": (UNMATCHED_SPEC, _contract_unmatched),
 }
@@ -257,7 +267,7 @@ def contact_row(**kw):
         "created_at": utc(2026, 1, 12, 15, 0), "last_live_at": utc(2026, 10, 22, 16, 20),
         "last_attempt_at": utc(2026, 10, 22, 16, 20), "attempts_since_live": 0, "touches_this_year": 4,
         "last_followup_at": utc(2026, 10, 23, 14, 5), "maintenance_due_date": None, "maintenance_due": False,
-        "last_connection_at": utc(2026, 10, 29, 19, 5), "start_week": None,
+        "last_connection_at": utc(2026, 10, 29, 19, 5), "start_week": None, "cadence_from": None,
         "effective_frequency": 4, "touches_needed": 4, "cadence_interval_days": 91,
         "next_due_date": dt.date(2027, 1, 21), "cadence_status": "complete", "as_of": dt.date(2026, 11, 4),
     }
@@ -324,15 +334,16 @@ def draft_row(**kw):
     return row
 
 
-def candidate_row(**kw):
-    row = {"id": 92, "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer",
-           "company": "Switchgrass Construction", "contact_name": "Mia Thornton",
-           "email": "mia.thornton@switchgrass.example.com", "phone": "816-555-0182",
-           "quote_total": D("42800.00"), "quote_date": dt.date(2026, 10, 16), "status": "new",
-           "possible_duplicate_id": 15, "pd_name": "Angela Ruiz", "pd_company": "Switchgrass Construction",
-           "origin": "pull", "payload": {}, "created_at": utc(2026, 10, 17, 15)}
-    row.update(kw)
-    return row
+def potential_person(**kw):
+    """bd/potential_contacts.py's person dict, as the route hands it over."""
+    person = {"email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "phone": "816-555-0182",
+              "company": None, "company_source": "none", "company_note": None, "state": "to_review",
+              "added_by": None, "set_aside_by": None, "decided_at": None, "contact": None,
+              "proposals": [{"project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer",
+                             "scope_name": "Office", "pipeline": "direct", "bid": D("42800.00"),
+                             "sent_at": utc(2026, 10, 16, 14, 30), "outcome": "Won"}]}
+    person.update(kw)
+    return person
 
 
 def import_row(**kw):
@@ -532,7 +543,8 @@ FULL_CONTACT = {
     "cadence": "quarterly", "cadence_source": "global", "cadence_override": "monthly",
     "cadence_override_until": "2026-10-31", "last_followup_at": "2026-10-23T09:05:00-05:00",
     "last_connection_at": "2026-10-29T14:05:00-05:00", "maintenance_due_date": None, "maintenance_due": False,
-    "start_week": None, "starred": False,
+    "start_week": None, "cadence_from": None, "primary": False, "unconfirmed_email": None,
+    "unconfirmed_phone": None,
 }
 
 
@@ -559,7 +571,8 @@ def test_contact_minimal_row_every_optional_column_absent():
         "last_attempt_at": None, "attempts_since_live": 0, "touches_this_year": 0, "next_due_date": None,
         "cadence_status": "complete", "cadence": None, "cadence_source": None, "cadence_override": None,
         "cadence_override_until": None, "last_followup_at": None, "last_connection_at": None,
-        "maintenance_due_date": None, "maintenance_due": False, "start_week": None, "starred": False,
+        "maintenance_due_date": None, "maintenance_due": False, "start_week": None, "cadence_from": None,
+        "primary": False, "unconfirmed_email": None, "unconfirmed_phone": None,
     }
 
 
@@ -567,12 +580,14 @@ def test_a_maintenance_contact_carries_its_follow_up_clock_and_no_cadence():
     out = check_shape(serialize.contact(contact_row(
         category="maintenance", frequency_per_year=3, cadence=None, cadence_source=None,
         cadence_override=None, cadence_override_until=None, last_followup_at=utc(2026, 7, 3, 15, 0),
-        maintenance_due_date=dt.date(2026, 10, 31), maintenance_due=True, start_week=dt.date(2026, 10, 26))),
+        maintenance_due_date=dt.date(2026, 10, 31), maintenance_due=True, start_week=dt.date(2026, 10, 26),
+        cadence_from=dt.date(2026, 7, 3))),
         CONTACT_SPEC)
     assert (out["cadence"], out["cadence_source"], out["cadence_override"], out["cadence_override_until"]) == (
         None, None, None, None)
     assert (out["last_followup_at"], out["maintenance_due_date"], out["maintenance_due"], out["start_week"]) == (
         "2026-07-03T10:00:00-05:00", "2026-10-31", True, "2026-10-26")
+    assert out["cadence_from"] == "2026-07-03", "the account's restore day (#1018), as a date"
 
 
 def test_contact_all_nulls_row_matches_the_minimal_one():
@@ -718,7 +733,8 @@ def test_contact_compact_exact_output():
         "company": {"id": 10, "name": "Prairiefold Foods"}, "phone": "816-555-0110",
         "phone_e164": "+18165550110", "email": "victor.almeida@prairiefoldfoo.example.com",
         "category": "bd", "confirmed": True, "lead_source": "Current Account",
-        "last_live_at": "2026-10-22T11:20:00-05:00", "cadence_status": "complete",
+        "last_live_at": "2026-10-22T11:20:00-05:00", "cadence_status": "complete", "primary": False,
+        "unconfirmed_email": None, "unconfirmed_phone": None,
     }
     for leak in ("notes", "tags", "owner", "stage", "city", "importance"):
         assert leak not in out
@@ -854,7 +870,7 @@ def test_task_exact_output_passes_the_contact_through_untouched():
     assert without(out, "contact") == {
         "id": 401, "batch_id": 41, "kind": "followup", "reason": "Promised a call by Fri, Nov 6.",
         "reasons": ["Promised a call by Fri, Nov 6"], "score": 75, "status": "open", "done_at": None,
-        "done_by_name": None, "snoozed_until": None,
+        "done_by_name": None, "snoozed_until": None, "carried_from_week": None, "closed_by_archive": False,
     }
 
 
@@ -901,7 +917,10 @@ def test_task_done_and_snoozed_use_timestamp_and_date_formats():
     assert out["done_at"] == "2026-11-04T10:00:00-06:00"
     out = check_shape(serialize.task(task_row(status="snoozed", snoozed_until=dt.date(2026, 11, 9))), TASK_SPEC)
     assert out["snoozed_until"] == "2026-11-09"
-    assert "snooze_reason" not in out and "closed_by_archive" not in out and "contact_id" not in out
+    assert "snooze_reason" not in out and "contact_id" not in out
+    assert out["closed_by_archive"] is False                  # taken off with Not this week, not an archive
+    out = serialize.task(task_row(status="snoozed", snoozed_until=dt.date(2026, 11, 9), closed_by_archive=True))
+    assert out["closed_by_archive"] is True                   # #1017: its company's archive took it off
 
 
 # ── WeekRow (#828) ────────────────────────────────────────────────────────────────────────────
@@ -915,6 +934,22 @@ def test_week_row_person_exact_output():
     out = check_shape(serialize.week_row_person(contact_row(attempts_since_live=None), None, False),
                       WEEK_ROW_PERSON_SPEC)
     assert (out["task_id"], out["not_right_person"], out["attempts_since_live"]) == (None, False, 0)
+    assert (out["primary"], out["maintenance_due"], out["score"]) == (False, False, 0)
+    out = serialize.week_row_person(contact_row(category="maintenance", maintenance_due=True), None, False)
+    assert out["maintenance_due"] is True, "a due maintenance person says so: a due row leads with them"
+
+
+def test_primary_rides_the_contact_the_compact_contact_and_the_week_person():
+    """#1015: contacts_summary.is_primary becomes `primary` on every person shape, and a WeekRow person
+    carries the score the week view ordered them by."""
+    row = contact_row(is_primary=True)
+    assert serialize.contact(row)["primary"] is True
+    assert serialize.contact_compact(row)["primary"] is True
+    out = check_shape(serialize.week_row_person(row, 401, False, score=48), WEEK_ROW_PERSON_SPEC)
+    assert (out["primary"], out["score"]) == (True, 48)
+    for shape in (serialize.contact, serialize.contact_compact):
+        assert shape(contact_row(is_primary=False))["primary"] is False
+        assert "is_primary" not in shape(row) and "starred" not in shape(row)
 
 
 def test_week_row_takes_the_first_task_and_the_companys_facts():
@@ -944,6 +979,19 @@ def test_week_row_takes_the_first_task_and_the_companys_facts():
     out = serialize.week_row("ten", [first], "open", serialize.company_ref(10, "X"), None, [],
                              account_owner=avery, category="maintenance")
     assert (out["account_owner"], out["category"]) == (avery, "maintenance")
+    assert out["taken_off"] is None
+
+
+def test_week_row_says_archived_only_for_a_snoozed_row_an_archive_took_off():
+    """#1017: a snoozed row reads "Archived" when any of its tasks has closed_by_archive; a row taken off
+    with Not this week, and an open or done row, say nothing."""
+    company = serialize.company_ref(10, "X")
+    arch = serialize.task(task_row(status="snoozed", closed_by_archive=True))
+    skip = serialize.task(task_row(id=402, status="snoozed"))
+    assert serialize.week_row("ten", [skip, arch], "snoozed", company, None, [])["taken_off"] == "archived"
+    assert serialize.week_row("ten", [skip], "snoozed", company, None, [])["taken_off"] is None
+    assert serialize.week_row("ten", [arch], "open", company, None, [])["taken_off"] is None
+    assert serialize.week_row("ten", [arch], "done", company, None, [])["taken_off"] is None
 
 
 def test_week_row_reads_the_done_task_that_has_a_name_over_an_older_nameless_one():
@@ -1028,47 +1076,47 @@ def test_followup_draft_missing_required_column_is_a_key_error(key):
         serialize.followup_draft(without(draft_row(), key))
 
 
-# ══ REVIEW CANDIDATES ════════════════════════════════════════════════════════════════════════════
-def test_candidate_exact_output_money_is_a_float():
-    out = check_shape(serialize.candidate(candidate_row()), CANDIDATE_SPEC)
-    assert out == {
-        "id": 92, "project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer",
-        "company": "Switchgrass Construction", "contact_name": "Mia Thornton",
-        "email": "mia.thornton@switchgrass.example.com", "phone": "816-555-0182", "quote_total": 42800.0,
-        "quote_date": "2026-10-16", "status": "new",
-        "possible_duplicate": {"contact_id": 15, "name": "Angela Ruiz", "company": "Switchgrass Construction"},
-    }
-    assert type(out["quote_total"]) is float
-    assert "origin" not in out and "payload" not in out and "pd_name" not in out
+# ══ POTENTIAL BD CONTACTS (#1024) ═══════════════════════════════════════════════════════════════════
+def test_potential_contact_exact_output_money_is_a_float_and_the_send_is_central():
+    out = check_shape(serialize.potential_contact(potential_person()), POTENTIAL_SPEC)
+    [line] = out["proposals"]
+    check_shape(line, POTENTIAL_PROPOSAL_SPEC)
+    assert line == {"project_id": "8a4b2c1d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "project_name": "Warehouse 2 Sealer",
+                    "scope_name": "Office", "pipeline": "direct", "bid": 42800.0,
+                    "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won"}
+    assert type(line["bid"]) is float
+    assert {k: v for k, v in out.items() if k != "proposals"} == {
+        "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": None,
+        "company_source": "none", "company_note": None, "phone": "816-555-0182", "state": "to_review",
+        "added_by": None, "set_aside_by": None, "decided_at": None, "contact": None,
+        "archived_account": None, "archived_contact": None}
 
 
-@pytest.mark.parametrize("total", [D("0.00"), D("0.05"), D("999999999999.99")])
-def test_candidate_quote_total_round_trips_through_json(total):
-    out = serialize.candidate(candidate_row(quote_total=total))
-    assert json.loads(json.dumps(out))["quote_total"] == float(total)
+def test_potential_contact_at_an_archived_account_names_it_and_its_owner():
+    """#1029: the Archived account a person is at, with its owner (the page's Restore link), and the BD
+    contact they are there."""
+    person = potential_person(company="Cottonwood & Sons Paving", company_source="bd",
+                              company_note="Cottonwood & Sons Paving is archived in BD",
+                              archived_account={"id": 12, "name": "Cottonwood & Sons Paving",
+                                                "owner": {"id": 1, "name": "Avery Quill"}},
+                              archived_contact={"id": 23, "name": "Marisa Cole"})
+    out = check_shape(serialize.potential_contact(person), POTENTIAL_SPEC)
+    assert out["archived_account"] == {"id": 12, "name": "Cottonwood & Sons Paving", "owner": {"id": 1, "name": "Avery Quill"}}
+    assert out["archived_contact"] == {"id": 23, "name": "Marisa Cole"}
 
 
-def test_candidate_possible_duplicate_needs_the_id():
-    out = serialize.candidate(candidate_row(possible_duplicate_id=None))
-    assert out["possible_duplicate"] is None            # a stray pd_name alone is not a match
-    out = serialize.candidate(candidate_row(possible_duplicate_id=15, pd_name=None, pd_company=None))
-    assert out["possible_duplicate"] == {"contact_id": 15, "name": None, "company": None}
-    out = serialize.candidate(without(candidate_row(), "possible_duplicate_id", "pd_name", "pd_company"))
-    assert out["possible_duplicate"] is None
-
-
-def test_candidate_minimal_row():
-    minimal = {k: candidate_row()[k] for k in ("id", "project_id", "status")}
-    out = check_shape(serialize.candidate(minimal), CANDIDATE_SPEC)
-    for key in ("project_name", "company", "contact_name", "email", "phone", "quote_total", "quote_date",
-                "possible_duplicate"):
+def test_potential_contact_minimal_person():
+    out = check_shape(serialize.potential_contact({"email": "ann@a.example.com", "state": "to_review"}), POTENTIAL_SPEC)
+    assert out["proposals"] == [] and out["company_source"] == "none"
+    for key in ("name", "company", "company_note", "phone", "added_by", "set_aside_by", "decided_at", "contact",
+                "archived_account", "archived_contact"):
         assert out[key] is None
 
 
-@pytest.mark.parametrize("key", ["id", "project_id", "status"])
-def test_candidate_missing_required_column_is_a_key_error(key):
+@pytest.mark.parametrize("key", ["email", "state"])
+def test_potential_contact_missing_required_key_is_a_key_error(key):
     with pytest.raises(KeyError):
-        serialize.candidate(without(candidate_row(), key))
+        serialize.potential_contact(without(potential_person(), key))
 
 
 # ══ ADMIN ════════════════════════════════════════════════════════════════════════════════════════
@@ -1155,7 +1203,7 @@ def test_every_serializer_output_dumps_with_the_strictest_settings():
         serialize.duplicate_match(contact_row(), "Same email"), serialize.interaction(interaction_row()),
         serialize.task_batch(batch_row()), serialize.task(task_row(), serialize.contact_compact(contact_row())),
         serialize.recommendation(recommendation_row()), serialize.followup_draft(draft_row()),
-        serialize.candidate(candidate_row()), serialize.import_record(import_row()),
+        serialize.potential_contact(potential_person()), serialize.import_record(import_row()),
         serialize.unmatched_call(unmatched_row()),
     ]
     for out in outputs:
@@ -1218,7 +1266,6 @@ SELECT_CASES = {
     "task": ("select * from tasks order by id", serialize.task),
     "recommendation": (serialize.RECOMMENDATION_SELECT + " order by r.id", serialize.recommendation),
     "followup_draft": ("select * from followup_drafts order by id", serialize.followup_draft),
-    "candidate": (serialize.CANDIDATE_SELECT + " order by k.id", serialize.candidate),
     "import_record": (serialize.IMPORT_SELECT + " order by im.id", serialize.import_record),
     "unmatched_call": (serialize.UNMATCHED_SELECT + " order by uc.id", serialize.unmatched_call),
 }
@@ -1240,16 +1287,6 @@ def test_every_select_produces_every_column_its_serializer_reads(bd_seeded, bd_d
         read |= spy.read
     missing = read - set(rows[0])
     assert not missing, "%s reads columns its SELECT does not give: %s" % (name, sorted(missing))
-
-
-def test_candidate_select_gives_the_possible_duplicate_columns(bd_seeded, bd_db):
-    rows = bd_db.execute(serialize.CANDIDATE_SELECT + " where k.possible_duplicate_id is not null").fetchall()
-    assert rows, "the seed has a candidate with a possible duplicate"
-    for row in rows:
-        out = serialize.candidate(row)
-        assert out["possible_duplicate"]["contact_id"] == row["possible_duplicate_id"]
-        assert out["possible_duplicate"]["name"] is not None
-        assert out["possible_duplicate"]["company"] is not None
 
 
 def test_fetch_contact_and_fetch_contacts_agree_and_missing_is_none(bd_seeded, bd_db):
@@ -1278,7 +1315,8 @@ def test_fetch_contacts_where_params_and_order(bd_seeded, bd_db):
     assert [c["id"] for c in some] == [29, 25, 23]
     for c in everyone:
         assert "archived_at" not in c                                         # nobody is archived yet
-    bd_db.execute("update contacts set archived_at = %s where id = 23", (utc(2026, 11, 3, 18, 0),))
+    # #1017: an archive is the company's (Marisa 23 is at Cottonwood & Sons Paving, 12; Priya 25 is not).
+    bd_db.execute("update companies set archived_at = %s where id = 12", (utc(2026, 11, 3, 18, 0),))
     archived = serialize.fetch_contact(bd_db, 23)
     assert archived["archived_at"] == "2026-11-03T12:00:00-06:00"
     assert "archived_at" not in serialize.fetch_contact(bd_db, 25)
@@ -1329,7 +1367,7 @@ def test_fetch_tasks_joins_the_batch_and_survives_an_archived_contact(bd_seeded,
     assert len(serialize.fetch_tasks(bd_db, SQL("b.owner_id = %s"), (2,))) == 2
     assert serialize.fetch_tasks(bd_db, SQL("b.kind = %s"), ("ten_more",)) == []
     assert serialize.fetch_tasks(bd_db, SQL("t.id = %s"), (999999,)) == []
-    bd_db.execute("update contacts set archived_at = %s where id = 21", (utc(2026, 11, 3, 18, 0),))
+    bd_db.execute("update companies set archived_at = %s where id = 10", (utc(2026, 11, 3, 18, 0),))   # #1017
     task = serialize.fetch_tasks(bd_db, SQL("t.id = %s"), (302,))[0]
     assert task["contact"] is not None and task["contact"]["id"] == 21      # still shown, never a null card
     bd_db.execute("update tasks set status = 'done', done_at = %s where id = 304", (utc(2026, 11, 4, 16, 0),))
@@ -1354,15 +1392,13 @@ OPTIONAL_FK_CASES = {
     "interaction": ("interactions", "user_id", serialize.INTERACTION_SELECT, "i", serialize.interaction, "user"),
     "recommendation": ("ai_recommendations", "decided_by", serialize.RECOMMENDATION_SELECT, "r",
                        serialize.recommendation, "decided_by"),
-    "candidate": ("candidates", "possible_duplicate_id", serialize.CANDIDATE_SELECT, "k", serialize.candidate,
-                  "possible_duplicate"),
     "import_record": ("imports", "by_id", serialize.IMPORT_SELECT, "im", serialize.import_record, "by"),
 }
 
 
 @pytest.mark.parametrize("name", sorted(OPTIONAL_FK_CASES))
 def test_select_keeps_rows_whose_optional_user_or_contact_is_null(bd_seeded, bd_db, name):
-    """A phone call nobody logged, a pending recommendation, a candidate with no duplicate, an
+    """A phone call nobody logged, a pending recommendation, an
     import with no signed-in user: each must still come out (a LEFT join), with the field None."""
     table, column, select, alias, func, key = OPTIONAL_FK_CASES[name]
     total = bd_db.execute("select count(*) as n from " + table).fetchone()["n"]

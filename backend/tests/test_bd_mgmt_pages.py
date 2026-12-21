@@ -13,7 +13,7 @@ written out by hand from BD's role checks:
                                   (nothing admin-only is asked for)
               salesperson,        "Admin isn't part of your BD role." and no request: BD's page gate is
               manager             admin_area (#810: the salesperson's import is back on Contacts)
-  Review      every BD role       GET /api/bd/review/candidates?status=all (503 "not built yet" today)
+  Review      every BD role       GET /api/bd/review/candidates, no query string (#1024): one card a person
   Analytics   manager, admins     GET /api/bd/contacts (the owners) and GET /api/bd/analytics
               anyone else         "Analytics isn't part of your BD role." and no request
   a refused /api/bd/me: the server's own sentence, and no request, on all three.
@@ -46,11 +46,10 @@ ADMIN_IDS = ["ad-note", "ad-navbar", "ad-nav", "ad-s-users", "ad-s-friday", "ad-
              "ad-attach-results", "ad-attach-status", "ad-attach-outcome", "ad-attach-save", "ad-attach-save-label",
              "ad-attach-save-hint", "ad-attach-yes", "ad-s-recorders", "ad-recorders", "ad-h-recorders",
              "ad-s-dupes", "ad-dupes", "ad-h-dupes", "ad-dupes-count"]
-REVIEW_IDS = ["rv-body", "rv-views"]
+REVIEW_IDS = ["rv-body", "rv-views", "rv-note", "rv-tools", "rv-q", "rv-q-ico", "rv-pipes"]
 ANALYTICS_IDS = ["an-body", "an-tools", "an-sub", "an-export", "an-period", "an-custom", "an-from", "an-to",
                  "an-range-error", "an-owner"]
 
-NOT_BUILT_6 = {"status": 503, "body": {"ok": False, "error": "unavailable", "message": "This part is not built yet (Phase 6)."}}
 NOT_BUILT_7 = {"status": 503, "body": {"ok": False, "error": "unavailable", "message": "This part is not built yet (Phase 7)."}}
 NO_BD_ROLE = {"status": 403, "body": {"ok": False, "error": "forbidden",
                                       "message": "You don't have a BD role. Ask a BD admin to add you."}}
@@ -91,7 +90,17 @@ RESPONSES = {
         {"a": {"id": 10, "name": "Prairie Ridge Builders LLC", "people_count": 1, "city": "Lenexa"},
          "b": {"id": 11, "name": "Prairie Ridge Builders, Inc.", "people_count": 2, "city": "Lenexa"},
          "hints": {"phones": [], "email_domains": ["prairieridge.example.com"]}}], "total": 1, "merges": []}),
-    "GET /api/bd/review/candidates": NOT_BUILT_6,
+    "GET /api/bd/review/candidates": ok({"items": [
+        {"email": "mia.thornton@switchgrass.example.com", "name": "Mia <b>Thornton</b>", "company": None,
+         "company_source": "none", "company_note": None, "phone": "816-555-0182", "state": "to_review",
+         "added_by": None, "decided_at": None, "contact": None,
+         "proposals": [{"project_id": "p-1", "project_name": "Warehouse <i>2</i>", "scope_name": None,
+                        "pipeline": "gc", "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won"}]}],
+        "total": 1, "freshness": "live", "since": "2026-08-06"}),
+    # Potential BD Contacts' owner picker (#1027: an admin's and an assistant's page)
+    "GET /api/bd/users": ok({"items": [{"id": 1, "name": "Avery Quill", "role": "salesperson"},
+                                       {"id": 2, "name": "Blair <b>Fenn</b>", "role": "salesperson"},
+                                       {"id": 4, "name": "Devon Hale", "role": "manager"}], "total": 3}),
     "GET /api/bd/analytics": NOT_BUILT_7,
     "GET /api/bd/contacts": ok({"items": [{"id": 21, "name": "Dana Whitlow", "owner": {"id": 1, "name": "Avery <b>Quill</b>"}}],
                                 "total": 1}),
@@ -354,13 +363,87 @@ def test_people_has_a_pace_counts_from_date_for_each_salesperson_only(tmp_path):
     assert " disabled" not in cells[0] and " disabled" not in cells[1], "a salesperson is never an admin's login"
 
 
+def test_people_has_a_done_before_the_crm_number_for_each_salesperson_only(tmp_path):
+    """#1014 (spec #1009 P7): beside Pace counts from, a "Done before the CRM" column: a whole-number box with
+    the person's number (0 when they have none) for a salesperson, "Not used" for anyone else, hover words
+    on the header, values going in as text."""
+    users = [{"id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": True,
+              "last_seen_at": None, "pace_start": "2026-11-23", "done_before_crm": 20, "gmail": None},
+             {"id": 2, "name": "Blair <b>Fenn</b>", "email": "blair.fenn@example.com", "role": "salesperson",
+              "active": True, "last_seen_at": None, "pace_start": None, "done_before_crm": 0, "gmail": None},
+             {"id": 3, "name": "Casey Moret", "email": "casey.moret@example.com", "role": "assistant", "active": True,
+              "last_seen_at": None, "pace_start": None, "done_before_crm": 0, "gmail": None}]
+    out = run(tmp_path, "admin.html", ADMIN_IDS, me("admin"), name="before",
+              responses={"GET /api/bd/admin/users": ok({"items": users, "total": 3})})
+    html = out["els"]["ad-users"]["html"]
+    heads = re.findall(r'<th scope="col"[^>]*><[^>]*data-help="([^"]+)"', html)
+    assert heads.index("col-before") == heads.index("col-pace") + 1, heads            # beside Pace counts from
+    assert re.search(r'<th scope="col" class="ad-th-before"><[^>]*data-help="col-before"[^>]*>Done before the CRM<', html), html[:900]
+    cells = re.findall(r'<td class="ad-c-before">(.*?)</td>', html)
+    assert len(cells) == 3, cells
+    assert 'type="number"' in cells[0] and 'id="ad-before-1"' in cells[0] and 'value="20"' in cells[0]
+    assert 'min="0"' in cells[0] and 'step="1"' in cells[0] and "data-before-crm" in cells[0]
+    assert 'id="ad-before-2"' in cells[1] and 'value="0"' in cells[1]
+    assert "Done before the CRM, for Avery Quill" in cells[0]
+    assert "Blair &lt;b&gt;Fenn&lt;/b&gt;" in cells[1] and "<b>" not in html, "names go in as text"
+    assert "<input" not in cells[2] and "Not used" in cells[2]
+
+
+def test_an_assistant_never_sees_done_before_the_crm(tmp_path):
+    """Only a BD admin sees the People table, so an assistant on BD Admin has no box to change it and the
+    page never asks for the people list."""
+    out = run(tmp_path, "admin.html", ADMIN_IDS, me("assistant"), name="assistant-before")
+    assert "/api/bd/admin/users" not in [f["url"] for f in out["fetches"]]
+    every = " ".join(e.get("html") or "" for e in out["els"].values())
+    assert "data-before-crm" not in every and "ad-before-" not in every
+
+
 # ── Potential BD Contacts ───────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("role", list(PEOPLE))
-def test_review_asks_every_role_and_says_not_built_yet(tmp_path, role):
+def test_review_asks_every_role_once_with_no_query_string_and_shows_the_cards(tmp_path, role):
     out = run(tmp_path, "review.html", REVIEW_IDS, me(role), name=role)
-    assert [f["url"] for f in out["fetches"]] == ["/api/bd/review/candidates?status=all"]
-    assert "This part is not built yet (Phase 6)." in text(out, "rv-body")
-    assert "Try again" in text(out, "rv-body")
+    picks_owner = role in ("assistant", "admin", "super_admin")      # Add to BD's owner picker (#1027)
+    assert [f["url"] for f in out["fetches"]] == (["/api/bd/users"] if picks_owner else []) + [
+        "/api/bd/review/candidates"]
+    body = out["els"]["rv-body"]["html"]
+    if picks_owner:
+        assert "Blair &lt;b&gt;Fenn&lt;/b&gt;" in body and "Devon Hale" not in body, "salespeople only, as text"
+    else:
+        assert "<select" not in body
+    assert ('data-act="add"' in body) is (role != "manager")
+    assert ('data-act="set-aside"' in body) is (role != "manager"), "Not a BD contact (#1028)"
+    assert "Mia &lt;b&gt;Thornton&lt;/b&gt;" in body and "Warehouse &lt;i&gt;2&lt;/i&gt;" in body, "names go in as text"
+    assert "mia.thornton@switchgrass.example.com" in body and "816-555-0182" in body
+    assert "$42,800" in body and "Won" in body and ">GC<" in body and "1 proposal" in body
+    assert out["els"]["rv-tools"]["hidden"] is False
+    assert text(out, "rv-note") == "", "a live list has no note"
+
+
+@pytest.mark.parametrize("freshness, words", [
+    ("stale", "The proposal list can't be reached right now, so this list may be out of date."),
+    ("offline", "The proposal list can't be reached right now."),
+])
+def test_review_says_when_the_proposal_list_is_stale_or_offline(tmp_path, freshness, words):
+    answer = ok({"items": [], "total": 0, "freshness": freshness, "since": "2026-08-06"})
+    out = run(tmp_path, "review.html", REVIEW_IDS, me("salesperson"), name=freshness,
+              responses={"GET /api/bd/review/candidates": answer})
+    assert out["els"]["rv-note"]["hidden"] is False
+    assert text(out, "rv-note") == words
+    assert "role=" not in out["els"]["rv-note"]["html"], "the box itself is the live region, not the note"
+
+
+def test_reviews_note_box_is_a_live_region_from_the_first_paint():
+    """A live region inserted already holding its words is often not read out: #rv-note is in the page,
+    role="status" and never hidden, and only its contents change."""
+    page = (FRONTEND / "bd" / "review.html").read_text(encoding="utf-8")
+    assert re.search(r'<div id="rv-note" role="status"></div>', page), "role=status, not hidden"
+
+
+def test_review_shows_the_servers_sentence_when_the_list_fails(tmp_path):
+    down = {"status": 503, "body": {"ok": False, "error": "unavailable", "message": "The BD CRM is not turned on."}}
+    out = run(tmp_path, "review.html", REVIEW_IDS, me("manager"), name="down",
+              responses={"GET /api/bd/review/candidates": down})
+    assert "The BD CRM is not turned on." in text(out, "rv-body") and "Try again" in text(out, "rv-body")
 
 
 # ── Analytics ───────────────────────────────────────────────────────────────────────────────────

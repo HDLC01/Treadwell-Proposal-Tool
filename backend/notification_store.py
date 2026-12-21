@@ -23,6 +23,10 @@ and Gitea's stored card per subject that comes back to the top.
 THE BADGE is the number of cards with something Urgent or Normal unread that the person has not
 yet seen. Info is listed and never counted.
 
+URGENT (#971): a card holding an unread Urgent row is pinned above every other card. Its POP-UP
+CANDIDATES are the person's cards with an Urgent row they have neither read nor seen, newest first.
+Closing a pop-up marks that ONE card seen (mark_card_seen); opening it marks it read.
+
 A MISSING TABLE IS "BELL NOT SET UP" (NotSetUp), never a crash: the DDL is applied by hand to two
 databases (backend/ops/notifications.sql), so for a while one of them may not have it.
 
@@ -34,7 +38,7 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import project_facts
 from supabase_client import get_client, table_missing
@@ -158,13 +162,30 @@ def _event_row(ev: Mapping[str, Any], now_iso: str) -> Dict[str, Any]:
     }
 
 
-def record(events: Iterable[Mapping[str, Any]], people: Iterable[str], *, seen: bool = False,
+def _recipients(ev: Mapping[str, Any], everyone: List[str]) -> List[Tuple[str, str]]:
+    """Who one event goes to, and at what level: its own `to` list [(person, level)] when routing
+    gave it one (#970), else everyone in `people` at the event's level."""
+    level = ev.get("level") if ev.get("level") in _RANK else INFO
+    if "to" in ev:
+        out, seen = [], set()
+        for pair in ev.get("to") or ():
+            person, lvl = _email(pair[0]), pair[1] if pair[1] in _RANK else level
+            if person and person not in seen:
+                seen.add(person)
+                out.append((person, lvl))
+        return out
+    return [(p, level) for p in everyone]
+
+
+def record(events: Iterable[Mapping[str, Any]], people: Iterable[str] = (), *, seen: bool = False,
            now: Optional[datetime] = None) -> int:
-    """Record each event once and give it to every one of `people`, updating each person's card
-    for its subject. An event whose source key is already recorded is skipped, whoever asks and
-    however often. `seen` records the new rows as already seen (the first-run baseline: what
-    exists at launch must not arrive as a flood of new items). Answers how many events were new.
-    Raises NotSetUp when a table is missing."""
+    """Record each event once and give it to its people, updating each person's card for its
+    subject. An event carries its own recipients as `to`: [(person, level)], routing's answer
+    (notification_routing); an event without one goes to every one of `people`. An event whose
+    source key is already recorded is skipped, whoever asks and however often. `seen` records the
+    new rows as already seen (the first-run baseline: what exists at launch must not arrive as a
+    flood of new items). Answers how many events were new. Raises NotSetUp when a table is
+    missing."""
     now = now or project_facts.now_utc()
     now_iso = _iso(now)
     who = sorted({e for e in (_email(p) for p in people) if e})
@@ -177,10 +198,7 @@ def record(events: Iterable[Mapping[str, Any]], people: Iterable[str], *, seen: 
         return 0
     sb = get_client()
     with _LOCK:
-        known = set()
-        for part in _chunks(list(wanted)):
-            res = _run(sb.table(EVENTS).select("source_key").in_("source_key", part))
-            known.update(str(r.get("source_key")) for r in (res.data or []))
+        known = _known(sb, list(wanted))
         fresh = [ev for key, ev in wanted.items() if key not in known]
         if not fresh:
             return 0
@@ -191,17 +209,39 @@ def record(events: Iterable[Mapping[str, Any]], people: Iterable[str], *, seen: 
         by_key = {str(r.get("source_key")): r for r in made}
         events_in_order = [by_key[str(ev["source_key"])] for ev in fresh
                            if str(ev["source_key"]) in by_key]
-        if who and events_in_order:
-            _give(sb, events_in_order, who, seen=seen, now_iso=now_iso)
+        to = {str(ev["source_key"]): _recipients(ev, who) for ev in fresh}
+        if events_in_order and any(to.values()):
+            _give(sb, events_in_order, to, seen=seen, now_iso=now_iso)
     log.info("notification store: %d new event(s)", len(events_in_order))
     return len(events_in_order)
 
 
-def _give(sb, events: List[Dict[str, Any]], people: List[str], *, seen: bool,
-          now_iso: str) -> None:
-    rows = [{"event_id": ev["id"], "person_email": p, "level": ev["level"],
+def _known(sb, keys: List[str]) -> set:
+    known = set()
+    for part in _chunks(keys):
+        res = _run(sb.table(EVENTS).select("source_key").in_("source_key", part))
+        known.update(str(r.get("source_key")) for r in (res.data or []))
+    return known
+
+
+def known_keys(keys: Iterable[Any]) -> set:
+    """Which of these source keys are already recorded: a caller with work to do before it can
+    record an event (reading one Project on its own) does it only for the new ones. Raises
+    NotSetUp."""
+    wanted = [k for k in dict.fromkeys(str(k or "") for k in keys) if k]
+    if not wanted:
+        return set()
+    return _known(get_client(), wanted)
+
+
+def _give(sb, events: List[Dict[str, Any]], to: Mapping[str, List[Tuple[str, str]]], *,
+          seen: bool, now_iso: str) -> None:
+    rows = [{"event_id": ev["id"], "person_email": p, "level": lvl,
              "subject_kind": ev["subject_kind"], "subject_key": ev["subject_key"]}
-            for ev in events for p in people]
+            for ev in events for p, lvl in to.get(str(ev["source_key"]), ())]
+    if not rows:
+        return
+    people = {r["person_email"] for r in rows}
     made = _insert(sb, ROWS, rows)
     made.sort(key=lambda r: int(r.get("id") or 0))
     # The cards these rows touch, read once.
@@ -311,34 +351,126 @@ def feed(person: str, now: Optional[datetime] = None) -> Dict[str, Any]:
     # Every card the badge counts is in the panel, even below a long pinned list: a count the
     # person cannot open, and that opening the panel never clears, is worse than a longer list.
     shown = cards[:_FEED_LIMIT] + [c for c in cards[_FEED_LIMIT:] if _counts(c)]
+    out = [_card_out(c, events.get(int(c.get("newest_event_id") or 0)) or {}, today)
+           for c in shown]
+    popups = _popups(sb, person, cards)
+    return {"cards": out, "badge": sum(1 for c in cards if _counts(c)),
+            "urgent": sum(1 for c in cards if _is_pinned(c)),
+            "popups": [cid for cid, _ in popups], "popup_rows": dict(popups)}
+
+
+def _is_pinned(card: Mapping[str, Any]) -> bool:
+    """An unread Urgent card: pinned above everything else, and red (#971)."""
+    return (not card.get("dismissed_at") and bool(card.get("pinned"))
+            and int(card.get("unread_count") or 0) > 0)
+
+
+def _popups(sb, person: str, cards: List[Dict[str, Any]]) -> List[Tuple[str, int]]:
+    """The pop-up candidates (#971): (card id, newest unseen Urgent row id) for each of this
+    person's cards holding an Urgent row they have neither read nor seen, the newest Urgent row
+    first. The page keys a Close on both, so a newer Urgent row on a closed card pops up again, and
+    sends the row back so Close marks seen no further than what it showed. "Seen" is the card's own
+    watermark, which Close moves for that one card (mark_card_seen) and opening the panel moves for
+    every card it showed. Judged on the Urgent ROWS, not the card's newest line: a Normal line
+    arriving on a card whose Urgent item was already closed is news for the badge, not a second
+    pop-up.
+
+    It runs on every check of every tab, so it reads only what it could offer: the pinned cards
+    with any row past their seen mark, and only their rows past the lowest of those marks, newest
+    first. Urgent rows already seen (the launch baseline, closed pop-ups) are never read again."""
+    live = {(c.get("subject_kind"), c.get("subject_key")): c for c in cards
+            if _is_pinned(c) and int(c.get("newest_row_id") or 0) > int(c.get("seen_up_to") or 0)}
+    if not live:
+        return []
+    floor = min(int(c.get("seen_up_to") or 0) for c in live.values())
+    newest: Dict[Tuple[Any, Any], int] = {}
+    for part in _chunks(sorted({str(key) for _, key in live})):
+        res = _run(sb.table(ROWS).select("id,subject_kind,subject_key").eq("person_email", person)
+                   .eq("level", URGENT).is_("read_at", "null").gt("id", floor)
+                   .in_("subject_key", part).order("id", desc=True).limit(1000))
+        for r in res.data or []:
+            k = (r.get("subject_kind"), r.get("subject_key"))
+            card = live.get(k)
+            rid = int(r.get("id") or 0)
+            if card is not None and rid > int(card.get("seen_up_to") or 0):
+                newest[k] = max(newest.get(k, 0), rid)
+    order = sorted(newest.items(), key=lambda kv: -kv[1])
+    return [(card_id(str(k[0]), str(k[1])), rid) for k, rid in order]
+
+
+def _card_out(c: Mapping[str, Any], ev: Mapping[str, Any], today, *, more: Optional[int] = None,
+              mine: bool = True, team_line: bool = False) -> Dict[str, Any]:
+    """One card as the panel draws it. `c` is the person's own stored card, or {} for a card on
+    All team that is not theirs (never unread, never counted: it is not their news). `team_line`:
+    the event is not one this person was given, so it is told the way the team sees it ("Assigned
+    to RJ", not "Assigned to you") when the event has such a line."""
+    data = ev.get("data") or {}
+    body = (team_line and data.get("team_body")) or data.get("body") or ""
+    occurred = _when(ev.get("occurred_at"))
+    group = _group(occurred, today)
+    unread = int(c.get("unread_count") or 0)
+    return {
+        "id": card_id(ev.get("subject_kind") or c.get("subject_kind"),
+                      ev.get("subject_key") or c.get("subject_key")),
+        "subject_kind": ev.get("subject_kind") or c.get("subject_kind"),
+        "kind": ev.get("type") or "",
+        "event_id": ev.get("id"),
+        "level": c.get("level") if unread else (ev.get("level") or INFO),
+        "unread": unread > 0,
+        "unseen": _is_unseen(c) and unread > 0,
+        "pinned": bool(c.get("pinned")) and unread > 0,
+        "more": max(unread - 1, 0) if more is None else more,
+        "row_id": int(c.get("newest_row_id") or 0),
+        "title": str(data.get("title") or ""),
+        "body": str(body),
+        "icon": str(data.get("icon") or "info"),
+        "link": str(data.get("link") or ""),
+        "is_test": bool(ev.get("is_test")),
+        "occurred_at": ev.get("occurred_at"),
+        "group": group,
+        "time_label": _time_label(occurred, group),
+        "mine": mine,
+    }
+
+
+_TEAM_WINDOW = 500                                 # the newest events All team looks through
+
+
+def team_feed(person: str, may_see: Callable[[Mapping[str, Any]], bool],
+              now: Optional[datetime] = None) -> Dict[str, Any]:
+    """All team: the newest news on every subject whose page this person may open (`may_see`
+    answers that for one event), one card per subject, newest change first. A card that is also
+    on the person's own Bell shows their own read state; any other is listed and never unread. The
+    badge is the person's own and nothing here changes it. Raises NotSetUp."""
+    person = _email(person)
+    today = project_facts.biz_today(now)
+    sb = get_client()
+    res = _run(sb.table(EVENTS).select("*").order("id", desc=True).limit(_TEAM_WINDOW))
+    recent = sorted((dict(e) for e in (res.data or [])), key=lambda e: -int(e.get("id") or 0))
+    recent = recent[:_TEAM_WINDOW]
+    newest: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    count: Dict[Tuple[str, str], int] = {}
+    for ev in recent:
+        if not may_see(ev):
+            continue
+        k = (str(ev.get("subject_kind")), str(ev.get("subject_key")))
+        newest.setdefault(k, ev)
+        count[k] = count.get(k, 0) + 1
+    own_all = _person_cards(sb, person)
+    own = {(c.get("subject_kind"), c.get("subject_key")): c for c in own_all}
     out = []
-    for c in shown:
-        ev = events.get(int(c.get("newest_event_id") or 0)) or {}
-        data = ev.get("data") or {}
-        occurred = _when(ev.get("occurred_at"))
-        group = _group(occurred, today)
-        unread = int(c.get("unread_count") or 0)
-        out.append({
-            "id": card_id(c["subject_kind"], c["subject_key"]),
-            "subject_kind": c["subject_kind"],
-            "kind": ev.get("type") or "",
-            "event_id": ev.get("id"),
-            "level": c.get("level") if unread else (ev.get("level") or INFO),
-            "unread": unread > 0,
-            "unseen": _is_unseen(c) and unread > 0,
-            "pinned": bool(c.get("pinned")) and unread > 0,
-            "more": max(unread - 1, 0),
-            "row_id": int(c.get("newest_row_id") or 0),
-            "title": str(data.get("title") or ""),
-            "body": str(data.get("body") or ""),
-            "icon": str(data.get("icon") or "info"),
-            "link": str(data.get("link") or ""),
-            "is_test": bool(ev.get("is_test")),
-            "occurred_at": ev.get("occurred_at"),
-            "group": group,
-            "time_label": _time_label(occurred, group),
-        })
-    return {"cards": out, "badge": sum(1 for c in cards if _counts(c))}
+    for k, ev in newest.items():          # newest first: `recent` is in id order, newest first
+        card = own.get(k)
+        if card is not None and int(card.get("newest_event_id") or 0) in (0, int(ev["id"])):
+            out.append(_card_out(card, ev, today))
+        else:
+            # Not theirs, or theirs with newer team news on it than they were given: the team's
+            # newest line, with their own card's read state when they have one.
+            out.append(_card_out(card or {}, ev, today, more=count[k] - 1, mine=card is not None,
+                                 team_line=True))
+        if len(out) >= _FEED_LIMIT:
+            break
+    return {"cards": out, "badge": sum(1 for c in own_all if _counts(c))}
 
 
 # ── actions ───────────────────────────────────────────────────────────────
@@ -352,6 +484,34 @@ def mark_seen(person: str, up_to: int) -> int:
             _run(sb.table(CARDS).update({"seen_up_to": int(up_to)})
                  .eq("person_email", person).lt("seen_up_to", int(up_to)))
     return badge(person)
+
+
+def mark_card_seen(person: str, card: Optional[str], up_to: int = 0) -> bool:
+    """Seen, for ONE card: what closing its pop-up does (#971). The card stays unread and pinned; it
+    is no longer a pop-up candidate, in this tab or any other, and no longer counts in the badge
+    until something new happens on it. A card id and never a global row watermark: seen up to this
+    card's row would also mark every older card seen. `up_to` is the Urgent row the pop-up showed:
+    seen goes no further, so a newer row recorded on the card while the pop-up was up (by anyone's
+    check) still pops up (the mark-seen race, spec #967). 0 means up to the card's newest row.
+    Answers whether the person has such a card. Raises NotSetUp."""
+    person = _email(person)
+    subject = split_card_id(card)
+    if not person or not subject:
+        return False
+    kind, key = subject
+    sb = get_client()
+    with _LOCK:
+        found = _run(sb.table(CARDS).select("newest_row_id,seen_up_to").eq("person_email", person)
+                     .eq("subject_kind", kind).eq("subject_key", key)).data
+        if not found:
+            return False
+        newest = int(found[0].get("newest_row_id") or 0)
+        if int(up_to or 0) > 0:
+            newest = min(newest, int(up_to))
+        if newest > int(found[0].get("seen_up_to") or 0):
+            _run(sb.table(CARDS).update({"seen_up_to": newest}).eq("person_email", person)
+                 .eq("subject_kind", kind).eq("subject_key", key))
+    return True
 
 
 def _recount(sb, person: str, kind: str, key: str, now_iso: str) -> None:
@@ -434,3 +594,163 @@ def save_source(name: str, now: Optional[datetime] = None, **fields: Any) -> Non
     row = {"source": name, "updated_at": _iso(now or project_facts.now_utc())}
     row.update(fields)
     _run(get_client().table(SOURCES).upsert([row], on_conflict="source"))
+
+
+# ── events whose fact has cleared ─────────────────────────────────────────
+_PAGE = 1000          # rows per request: PostgREST (Supabase) answers at most 1,000 at a time
+
+
+def _paged(build: Callable[[], Any]) -> List[Dict[str, Any]]:
+    """Every row a query matches, a page at a time: `build` makes the query afresh (ordered, so
+    the pages do not overlap), and the database's cap on one answer is no cap here."""
+    out: List[Dict[str, Any]] = []
+    start = 0
+    while True:
+        rows = _run(build().range(start, start + _PAGE - 1)).data or []
+        out.extend(dict(r) for r in rows)
+        if len(rows) < _PAGE:
+            return out
+        start += _PAGE
+
+
+def open_events(source: str, types: Iterable[str] = ()) -> List[Dict[str, Any]]:
+    """The events of one source (of these types, when given) that somebody has still not read
+    (#972: a bid date alert whose Proposal has since been sent, Lost, archived or marked Test is
+    closed by the system). Reads the source's events first, a page at a time, then which of them
+    still have an unread row: never the unread rows of every source, which only grow (seen is not
+    read) and would pass the database's cap on one answer. Raises NotSetUp."""
+    sb = get_client()
+    types = sorted({str(t) for t in types if t})
+
+    def events():
+        q = (sb.table(EVENTS).select("id,type,source,source_key,project_key,proposal_id,data")
+             .eq("source", source))
+        if types:
+            q = q.in_("type", types)
+        return q.order("id")
+    found = [e for e in _paged(events) if e.get("source") == source
+             and (not types or str(e.get("type")) in types)]
+    unread = set()
+    for part in _chunks(sorted({int(e["id"]) for e in found})):
+        rows = _paged(lambda part=part: sb.table(ROWS).select("id,event_id")
+                      .in_("event_id", part).is_("read_at", "null").order("id"))
+        unread.update(int(r["event_id"]) for r in rows if r.get("event_id") is not None)
+    return [e for e in found if int(e["id"]) in unread]
+
+
+def close_events(event_ids: Iterable[Any], now: Optional[datetime] = None) -> int:
+    """Read, by the system, every unread row of these events: what the bell does when the fact
+    behind them clears. Each card touched is put back in step (unread count, level, pin); a card
+    left with nothing unread is read, not dismissed. Answers how many rows it closed. Raises
+    NotSetUp."""
+    ids = sorted({int(i) for i in event_ids if i is not None})
+    if not ids:
+        return 0
+    now_iso = _iso(now or project_facts.now_utc())
+    sb = get_client()
+    closed = 0
+    with _LOCK:
+        touched = set()
+        for part in _chunks(ids):
+            rows = _run(sb.table(ROWS).select("id,person_email,subject_kind,subject_key")
+                        .in_("event_id", part).is_("read_at", "null")).data or []
+            for r in rows:
+                touched.add((r["person_email"], r["subject_kind"], r["subject_key"]))
+            closed += len(rows)
+            if rows:
+                _run(sb.table(ROWS).update({"read_at": now_iso, "read_by": "system"})
+                     .in_("event_id", part).is_("read_at", "null"))
+        for person, kind, key in sorted(touched):
+            _recount(sb, person, kind, key, now_iso)
+    return closed
+
+
+# ── closing a Project's cards ─────────────────────────────────────────────
+def close_proposal(proposal_id: str, now: Optional[datetime] = None) -> int:
+    """A Proposal purged from the Trash: everybody's rows about it are read (by the system), and a
+    card that was about that Proposal alone is dismissed. The trash already raised its item, so the
+    purge itself is not news. A scope group's card stays, for its other Proposals. Answers how
+    many cards it closed. Raises NotSetUp."""
+    pid = str(proposal_id or "").strip()
+    if not pid:
+        return 0
+    now_iso = _iso(now or project_facts.now_utc())
+    sb = get_client()
+    with _LOCK:
+        evs = _run(sb.table(EVENTS).select("id,subject_kind,subject_key")
+                   .eq("proposal_id", pid)).data or []
+        ids = [int(e["id"]) for e in evs]
+        touched = set()
+        for part in _chunks(ids):
+            rows = _run(sb.table(ROWS).select("id,person_email,subject_kind,subject_key")
+                        .in_("event_id", part).is_("read_at", "null")).data or []
+            for r in rows:
+                touched.add((r["person_email"], r["subject_kind"], r["subject_key"]))
+            _run(sb.table(ROWS).update({"read_at": now_iso, "read_by": "system"})
+                 .in_("event_id", part).is_("read_at", "null"))
+        for person, kind, key in sorted(touched):
+            _recount(sb, person, kind, key, now_iso)
+        own = {(e["subject_kind"], e["subject_key"]) for e in evs
+               if e.get("subject_key") in ("proposal:" + pid, pid)}
+        closed = 0
+        for kind, key in sorted(own):
+            res = _run(sb.table(CARDS).update({"dismissed_at": now_iso})
+                       .eq("subject_kind", kind).eq("subject_key", key))
+            closed += len(res.data or [])
+    return closed
+
+
+# ── the role lists ────────────────────────────────────────────────────────
+def roles() -> Dict[str, List[str]]:
+    """{role: [email, ...]} for every role list (notification_roles), each sorted. Raises
+    NotSetUp."""
+    res = _run(get_client().table(ROLES).select("role,email"))
+    out: Dict[str, List[str]] = {}
+    for r in res.data or []:
+        email = _email(r.get("email"))
+        if email:
+            out.setdefault(str(r.get("role")), []).append(email)
+    return {k: sorted(set(v)) for k, v in out.items()}
+
+
+def _role_people(sb, role: str) -> List[str]:
+    res = _run(sb.table(ROLES).select("email").eq("role", role))
+    return sorted({e for e in (_email(r.get("email")) for r in res.data or []) if e})
+
+
+def _apply_role(sb, role: str, have: Iterable[str], want: Iterable[str]) -> List[str]:
+    """Move one role list from `have` to `want`: the new people go in FIRST, then only the ones
+    taken off come out, so a write that fails halfway leaves the list as it was or longer, never
+    empty (an empty Billing list means approvals reach no Billing person)."""
+    have, want = set(have), sorted(set(want))
+    new = [e for e in want if e not in have]
+    if new:
+        _insert(sb, ROLES, [{"role": role, "email": e} for e in new])
+    gone = sorted(have - set(want))
+    if gone:
+        _run(sb.table(ROLES).delete().eq("role", role).in_("email", gone))
+    return want
+
+
+def set_role(role: str, emails: Iterable[str]) -> List[str]:
+    """Replace one role list with `emails`. Answers the list as saved. Raises NotSetUp."""
+    people = {e for e in (_email(x) for x in emails) if e}
+    sb = get_client()
+    with _LOCK:
+        return _apply_role(sb, role, _role_people(sb, role), people)
+
+
+def change_role(role: str, *, add: Iterable[str] = (), remove: Iterable[str] = (),
+                most: Optional[int] = None, full: type = ValueError) -> List[str]:
+    """Put `add` on one role list and take `remove` off it, against the list as stored (two tabs
+    saving at once keep both changes). Raises `full` when the list would hold more than `most`.
+    Answers the list as saved. Raises NotSetUp."""
+    plus = {e for e in (_email(x) for x in add) if e}
+    minus = {e for e in (_email(x) for x in remove) if e}
+    sb = get_client()
+    with _LOCK:
+        have = _role_people(sb, role)
+        want = (set(have) | plus) - minus
+        if most is not None and len(want) > most:
+            raise full("a role list holds at most %d people" % most)
+        return _apply_role(sb, role, have, want)

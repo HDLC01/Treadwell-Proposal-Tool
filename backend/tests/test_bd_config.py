@@ -33,6 +33,10 @@ DEFAULTS = {
     "BD_CALL_SUMMARY_MODEL": "sonnet",   # the Claude CLI's --model for it
     "BD_FIND_EMAIL_ENABLED": False,      # Find email (#998): off unless switched on (staging only for now)
     "BD_FIND_EMAIL_MODEL": "sonnet",     # Find email's web-only Claude call (#997)
+    "BD_NIGHTLY_SEARCH_ENABLED": False,  # the Nightly search (#1069): off unless switched on
+    "BD_NIGHTLY_SEARCH_OWNERS": "",      # whose contacts it may touch: empty = nobody's (nothing runs)
+    "BD_NIGHTLY_SEARCH_START_HOUR": 1,   # the night's window, Central hours: 1 AM ...
+    "BD_NIGHTLY_SEARCH_END_HOUR": 5,     # ... to 5 AM
     "BD_RECORDINGS_DIR": "/app/data/bd_recordings",   # Record a Call's audio, on the data volume (#884)
     "BD_GMAIL_CLIENT_ID": "",            # Gmail follow-up drafts: all three unset = the feature is off
     "BD_GMAIL_CLIENT_SECRET": "",

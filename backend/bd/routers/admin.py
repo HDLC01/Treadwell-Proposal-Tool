@@ -22,6 +22,11 @@ lets in (its allowed domain, read through bd/auth.py's sign_in_domain, the one s
 gate): BD's own allowed-domain setting was not carried, because the tool's gate does that check.
 
 The rules worth knowing before changing anything here:
+  * Each person carries `pace_start` (#941) and `done_before_crm` (#1014, spec #1009 P7): the day their
+    pace counts from, and the companies they finished before the CRM (a whole number, 0 or more; empty
+    is 0; at most BEFORE_CRM_MAX). The pace adds that number in the year of their pace_start only
+    (bd/pace.py done_before_crm). A change to either is logged on the person (user_changed), as a role
+    change is, and follows the same admin rules.
   * GET /api/bd/admin/users's items also say who has connected Gmail for follow-up drafts: `gmail`
     {email, connected_at} or null (bd/gmail_drafts.connected_people). Never a token.
   * Only a super admin adds an admin or super admin, changes a user who is one, or makes someone
@@ -57,8 +62,8 @@ from typing import Any
 
 from fastapi import Body, Depends, Path, Query, Request
 
-from .. import (appsettings, auth, bizdate, config, db, errors, gmail_drafts, interactions_service, serialize, web,
-               weekly)
+from .. import (appsettings, auth, bizdate, config, db, errors, gmail_drafts, interactions_service, notify, serialize,
+               web, weekly)
 from ..auth import ROLES, name_of_email, refuse_login_change, refuse_new_login, require_role
 from ..events import log_event
 from ..paging import as_id, json_object, page_or_400, path_id
@@ -80,8 +85,12 @@ WEEKLY_KEYS = ("new_count", "followup_count", "run_day", "run_hour", "enabled")
 # and it is ignored.
 FREQUENCY_KEYS = ("maintenance",)
 
-USER_COLUMNS = "id, email, name, role, active, last_seen_at, pace_start"
+USER_COLUMNS = "id, email, name, role, active, last_seen_at, pace_start, done_before_crm"
 PACE_START_SENTENCE = "Use a real date like 2026-12-07, or leave it empty."
+# Done before the CRM (#1014): a whole number, 0 or more; empty is 0. The cap keeps it far inside the
+# column's integer (2 billion would be a 500, not a sentence): 10000 is about 19 years of ten a week.
+BEFORE_CRM_MAX = 10000
+BEFORE_CRM_SENTENCE = "Use a whole number from 0 to %d, or leave it empty." % BEFORE_CRM_MAX
 NAME_MAX = 120
 EMAIL_MAX = 254                                # the longest address mail allows (RFC 5321)
 USER_NOT_FOUND = "That user does not exist."
@@ -104,8 +113,10 @@ def _fail_fields(fields: dict, messages: dict | None = None, default: str = "Som
 
 def _person(row) -> dict:
     """serialize.user plus `pace_start` (#941): the day this person's pace counts from, "YYYY-MM-DD", or
-    null for January 1. Only the Admin routes carry it."""
-    return dict(serialize.user(row), pace_start=bizdate.iso_date(row["pace_start"]))
+    null for January 1; and `done_before_crm` (#1014): the companies they finished before the CRM, which
+    the pace adds in the year of their pace_start (0: none). Only the Admin routes carry them."""
+    return dict(serialize.user(row), pace_start=bizdate.iso_date(row["pace_start"]),
+                done_before_crm=row["done_before_crm"])
 
 
 # ── the people (BD logins) ───────────────────────────────────────────────────────────────────
@@ -193,6 +204,13 @@ def patch_user(user_id: str = Path(alias="id"), body: Any = Body(None), me: dict
                 pace_start = bizdate.exact_date(raw)               # a real "YYYY-MM-DD", nothing else
                 if pace_start is None or pace_start.year < 1900:
                     fields["pace_start"] = messages["pace_start"] = PACE_START_SENTENCE
+        before, before_given = 0, "done_before_crm" in body
+        if before_given:
+            raw = body["done_before_crm"]
+            if raw is not None and raw != "":                       # empty is 0
+                before = _whole(raw, 0, BEFORE_CRM_MAX)
+                if before is None:
+                    fields["done_before_crm"] = messages["done_before_crm"] = BEFORE_CRM_SENTENCE
         _fail_fields(fields, messages)
 
         new = {k: body[k] for k in ("role", "active", "name") if k in body}
@@ -202,14 +220,17 @@ def patch_user(user_id: str = Path(alias="id"), body: Any = Body(None), me: dict
         if pace_given and pace_start != target["pace_start"]:
             changed["pace_start"] = pace_start
             new["pace_start"] = pace_start
+        if before_given and before != target["done_before_crm"]:
+            changed["done_before_crm"] = before
+            new["done_before_crm"] = before
         row = target
         if changed:
             row = conn.execute(
-                "update users set role = %s, active = %s, name = %s, pace_start = %s where id = %s"
-                " returning " + USER_COLUMNS,
+                "update users set role = %s, active = %s, name = %s, pace_start = %s, done_before_crm = %s"
+                " where id = %s returning " + USER_COLUMNS,
                 (new.get("role", target["role"]), new.get("active", target["active"]),
                  new.get("name", target["name"]), new.get("pace_start", target["pace_start"]),
-                 target["id"])).fetchone()
+                 new.get("done_before_crm", target["done_before_crm"]), target["id"])).fetchone()
             log_event(conn, "user_changed", me,
                       data={"user_id": target["id"],
                             "changes": {k: {"from": _json_value(target[k]), "to": _json_value(v)}
@@ -355,11 +376,11 @@ def _js_truthy(v) -> bool:
 def weekly_run(body: Any = Body(None), me: dict = Depends(ADMIN_ONLY)):
     """"Run Friday batch now": the Friday batch of ONE salesperson (`owner`; default as
     GET /api/bd/week: the first active salesperson) for next week, or the Monday given as
-    `week_start`, which must be this Monday or next Monday (a later one would roll this week's
-    open tasks over to it). The same build as the Friday worker (weekly.build_batch: the
-    rollover first, then the split from settings.weekly; never the model). 409 when that week
-    already has a Friday batch, unless `force` (then the old one is kept, marked replaced, and
-    every open task of the week's Friday batches snoozed). Checks in this order: admin (403) ->
+    `week_start`, which must be this Monday or next Monday (a later one would carry this week's
+    open rows over to it). The same build as the Friday worker (weekly.build_batch: the
+    carry-over first, #1012, then the room it leaves split by settings.weekly; never the model). 409
+    when that week already has a Friday batch, unless `force` (then the old one is kept, marked
+    replaced, its carried copies moved to the new batch and its other open tasks snoozed). Checks in this order: admin (403) ->
     owner (404, also when nobody active is a salesperson) -> week_start (400) -> 409."""
     b = body if isinstance(body, dict) else {}
     with db.connect() as conn:
@@ -381,8 +402,15 @@ def weekly_run(body: Any = Body(None), me: dict = Depends(ADMIN_ONLY)):
             res = weekly.build_batch(conn, who, today, week_start=ws, force=_js_truthy(b.get("force")))
         except weekly.BatchExists:
             raise errors.conflict("A Friday batch already exists for %s that week." % who["name"]) from None
-        return {"ok": True, "batches": [serialize.task_batch(res["batch"])],
-                "tasks_created": res["tasks_created"]}
+        owner = conn.execute("select email from users where id = %s", (who["id"],)).fetchone()
+    # Committed, and the connection closed: only now the bell (#979). The owner hears of it, the admin
+    # who ran their own list does not (nobody is told what they did themselves).
+    notify.send("friday_built", owner_id=who["id"], owner_email=owner["email"] if owner else "",
+                owner_name=who.get("name"), week_start=ws.isoformat(), batch_id=res["batch"]["id"],
+                tasks_created=res["tasks_created"], actor_email=me.get("email"),
+                this_week=this_monday.isoformat())
+    return {"ok": True, "batches": [serialize.task_batch(res["batch"])],
+            "tasks_created": res["tasks_created"]}
 
 
 # ── the phone system ─────────────────────────────────────────────────────────────────────────

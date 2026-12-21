@@ -839,7 +839,7 @@ SIBLING_INTAKE_KEYS = (
     "address", "city", "state", "zip", "city_state",
     "county", "county_tax_rate", "county_remodel_rate", "county_notes",
     "architect", "drawings_dated", "addenda_count", "spec_section", "finish_tag", "plan_sheet",
-    "contact_name", "contact_email", "contact_phone", "source", "contact_notes",
+    "contact_name", "contact_company", "contact_email", "contact_phone", "source", "contact_notes",
 )
 # The JOB's conditions, as the workbook cells both intakes read back (the cell wins over the model:
 # js/work-types.js CONDITIONS, polish-estimate.js adopt). Local, prevailing wage, taxable, remodel tax
@@ -957,11 +957,17 @@ def live_scope_members(members: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def _group_rows_all(group_id: str) -> List[Dict[str, Any]]:
     """Every NOT-DELETED draft in a scope group, archived and test ones included, as {id, label,
     created_at, archived, is_test, project_name}, oldest first. Callers want `_group_rows` (the live
-    members) unless they are checking the test rule itself.
+    members) unless they are checking the test rule itself."""
+    return _scope_group_members([group_id]).get(group_id, [])
+
+
+def _scope_group_members(group_ids: Any) -> Dict[str, List[Dict[str, Any]]]:
+    """{group id: _group_rows_all's members} for every id in `group_ids`, in ONE read.
 
     ONE SMALL OBJECT PER DRAFT, never the blob: the projection names data->scope_group and three
     scalars only (the project name is the test rule's fallback, draft_is_test), and the group is
     found in Python (the ids are a few hundred rows, the objects a few dozen bytes each)."""
+    want = set(group_ids)
     res = (get_client().table("drafts")
            .select("id,created_at,scope_group:data->scope_group,archived:data->>archived,"
                    "is_test:data->>is_test,project_name:data->>project_name,"
@@ -970,22 +976,24 @@ def _group_rows_all(group_id: str) -> List[Dict[str, Any]]:
                    # The sheet it prices, which names it (sync_proposal_labels).
                    "base_tab_id:data->>base_tab_id")
            .is_("deleted_at", "null").execute())
-    out = []
+    out: Dict[str, List[Dict[str, Any]]] = {}
     for r in res.data or []:
         blob = r.get("data") or {}
         sg = r["scope_group"] if "scope_group" in r else blob.get("scope_group")
-        if isinstance(sg, dict) and not scope_group_problem(sg) and sg.get("id") == group_id:
-            out.append({"id": r["id"], "label": sg.get("label") or "",
-                        "proposal_of": (r["proposal_of"] if "proposal_of" in r
-                                        else blob.get("proposal_of")) or None,
-                        "base_tab_id": (r["base_tab_id"] if "base_tab_id" in r
-                                        else blob.get("base_tab_id")) or None,
-                        "created_at": r.get("created_at") or "",
-                        "archived": _truthy(r["archived"] if "archived" in r else blob.get("archived")),
-                        "is_test": r["is_test"] if "is_test" in r else blob.get("is_test"),
-                        "project_name": (r["project_name"] if "project_name" in r
-                                         else blob.get("project_name"))})
-    out.sort(key=lambda m: (str(m["created_at"]), str(m["id"])))
+        if isinstance(sg, dict) and not scope_group_problem(sg) and sg.get("id") in want:
+            out.setdefault(sg["id"], []).append({
+                "id": r["id"], "label": sg.get("label") or "",
+                "proposal_of": (r["proposal_of"] if "proposal_of" in r
+                                else blob.get("proposal_of")) or None,
+                "base_tab_id": (r["base_tab_id"] if "base_tab_id" in r
+                                else blob.get("base_tab_id")) or None,
+                "created_at": r.get("created_at") or "",
+                "archived": _truthy(r["archived"] if "archived" in r else blob.get("archived")),
+                "is_test": r["is_test"] if "is_test" in r else blob.get("is_test"),
+                "project_name": (r["project_name"] if "project_name" in r
+                                 else blob.get("project_name"))})
+    for members in out.values():
+        members.sort(key=lambda m: (str(m["created_at"]), str(m["id"])))
     return out
 
 
@@ -1401,10 +1409,15 @@ def estimate_digest(data: Dict[str, Any]) -> str:
 
     Not `updated_at`: every browser save bumps that, and the parent is also Base Bid 1's proposal,
     so typing its wording would call every other proposal stale. Keys sorted, so a jsonb read-back
-    (which reorders keys) gives the same answer."""
+    (which reorders keys) gives the same answer.
+
+    A blank Company box (#1030) is no box: both intakes save it as "", and a parent fanned out before
+    the key existed must not call its proposals stale the first time its intake is saved again."""
     src = data or {}
     picked = {k: src[k] for k in PROPOSAL_ESTIMATE_KEYS
               if k not in PROPOSAL_REFRESH_SKIPS and k in src}
+    if not str(picked.get("contact_company") or "").strip():
+        picked.pop("contact_company", None)
     blob = json.dumps(picked, sort_keys=True, separators=(",", ":"), default=str, ensure_ascii=False)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -3267,6 +3280,37 @@ def list_trashed(limit: int = 300) -> List[Dict[str, Any]]:
     return _list_summaries(trashed=True, limit=limit)
 
 
+_ALL_PAGE = 1000       # rows per request: PostgREST (Supabase) answers at most 1,000 at a time
+
+
+def list_all_drafts() -> List[Dict[str, Any]]:
+    """EVERY active project, as the board's card fields (_projected_summary), oldest first.
+
+    For the bell's Project scan (#972: bid dates, holds ending), which must see every Project and
+    not only the board's 300 most recently updated: a bid nobody has touched for weeks is exactly
+    the one going overdue. Read a page at a time, so the database's own cap on one answer is no cap
+    here either. Not cached (the scan runs every few minutes) and without `sent_revision` (what is
+    sent comes from the portal). With each Project's own adds and mutes (`notify_picks`,
+    set_notify_picks), so the scan's items honour a mute (decision 7 on #967). RAISES when the
+    store cannot be read: a scan that got no list must not read it as "no Projects" and close every
+    bid date alert."""
+    sb = get_client()
+    out: List[Dict[str, Any]] = []
+    start = 0
+    while True:
+        res = (sb.table("drafts").select(_SUMMARY_COLS + ",notify_picks:data->notify_picks")
+               .is_("deleted_at", "null")
+               .order("created_at").order("id").range(start, start + _ALL_PAGE - 1).execute())
+        rows = res.data or []
+        out.extend(dict(_projected_summary(r), project_name=r.get("project_name") or "(untitled)",
+                        notify_picks=r.get("notify_picks")
+                        if isinstance(r.get("notify_picks"), dict) else None)
+                   for r in rows)
+        if len(rows) < _ALL_PAGE:
+            return out
+        start += _ALL_PAGE
+
+
 # ── in-memory list cache ──────────────────────────────────────────────
 # list_drafts/list_trashed hit Supabase/PostgREST on EVERY call, and the Projects
 # dashboard refetches on each load — that round-trip is the load delay the user
@@ -3317,6 +3361,132 @@ def _sent_revisions(ids: List[str]) -> Dict[str, int]:
     return out
 
 
+# THE CARD PROJECTION: the draft fields the board's list reads, as named JSON paths rather than the
+# whole blob. Shared with sent_proposal_fields (#1023), so a field named here reaches both.
+_SUMMARY_COLS = (
+    "id,owner_email,created_at,updated_at,deleted_at,"
+    "project_name:data->>project_name,"
+    "work_type:data->>work_type,"
+    # Direct or GC, the New Project form's own radio. It decides which BOARD a project
+    # is on (pipelines.pipeline_of): Direct Projects or General Contractor. Named here for
+    # the reason `won_at` spells out below - this select names JSON paths, so a key it
+    # does not name reaches no card, and every GC project would sit on the Direct board.
+    "audience:data->>audience,"
+    "deadline:data->>deadline,"
+    "archived:data->>archived,"
+    # Test/demo, as set by hand on the Projects page. Tri-state (see _tribool):
+    # absent leaves the name heuristic in charge for legacy rows.
+    "is_test:data->>is_test,"
+    # Which step 2 this project was priced in. The beta polish calculator stamps
+    # polish_estimate.version = 2, and the Projects page has to know before it
+    # opens a card: resuming a beta bid on the live (spreadsheet) intake is the
+    # bug this exists to stop. One scalar out of the object, not the object —
+    # polish_estimate carries every area, material and crew line.
+    "polish_beta:data->polish_estimate->>version,"
+    # Who owns the follow-up. Persisted on the draft when staff send,
+    # so the Projects list can say who is chasing each bid without
+    # asking the portal for every row.
+    "assigned_estimator:data->>assigned_estimator,"
+    # Who the proposal was addressed to. The Active Projects board needs it for the
+    # "Created but not sent" column, where there is no portal row to read it off.
+    "contact_email:data->>contact_email,"
+    # Whether Generate has ever run for this project. Selected as ONE SCALAR from
+    # inside the blob rather than the blob itself: generate_result carries three
+    # download URLs and a totals object, and this list is read 300 rows at a time on
+    # every Projects page load. work_type is always present when the object is (see
+    # GenerateOut), so its presence is the cheapest honest existence test.
+    "has_files:data->generate_result->>work_type,"
+    # The card's money. The base tab's TOTAL LUMP SUM as a scalar, plus the legacy
+    # engine object for the drafts that predate it — see _bid_total for why the
+    # order matters and what showing only the second one cost.
+    "proposal_lump_sum:data->>proposal_lump_sum,"
+    "computed_bid:data->computed_bid,"
+    # Closed lost before it was ever sent — see set_close_lost.
+    "closed_lost_reason:data->closed_lost->>reason,"
+    "closed_lost_at:data->closed_lost->>at,"
+    # …and the sentence somebody had to write to close it. Selected because it has to be
+    # READABLE, not only stored: it is the tool's one required free-text field and the
+    # reason for requiring it was that a reason on its own tells the next person nothing.
+    # It reaches the DRAWER, never the card — see _not_sent_rows.
+    "closed_lost_note:data->closed_lost->>note,"
+    # On hold before it was ever sent — see set_on_hold. Named here for the reason
+    # `won_at` spells out below: this projection selects named JSON paths, so a key
+    # nobody names reaches no card, and the hold would appear to save and vanish.
+    "on_hold_reason:data->on_hold->>reason,"
+    "on_hold_until:data->on_hold->>until,"
+    "on_hold_note:data->on_hold->>note,"
+    # Marked won by hand — see set_won. Selected by NAME like every other field on this
+    # projection, which is exactly why it has to be listed here: this path selects named
+    # JSON paths rather than the blob, so a key that is not named reaches no card. The
+    # fast path is the one that serves every real page load; the full-blob `_summary`
+    # below only runs when PostgREST refuses this select.
+    "won_at:data->won->>at,"
+    # Handed to operations — see set_handed_off. Named for exactly the reason above,
+    # and it is the field the Handed Off TAB routes on, so an unnamed key here does not
+    # degrade the board, it empties a tab.
+    "handed_off_at:data->handed_off->>at,"
+    # The scope group this project is one proposal of (RJ, 2026-10-24: Breakroom, Lab
+    # 1 and Lab 2 under one project name) and what this scope is called. Named for the
+    # reason `won_at` gives above: a key this projection does not name reaches no
+    # card, and the board would draw three unrelated projects with one name.
+    "scope_group_id:data->scope_group->>id,"
+    "scope_label:data->scope_group->>label,"
+    # Whose base bid this proposal was made from (fan_out_proposals). Named for the
+    # reason `won_at` gives: the board opens such a scope on its proposal page.
+    "proposal_of:data->>proposal_of,"
+    # A split cleared this project's files, which were on the board (SPLIT_HAD_FILES).
+    "split_had_files:data->>split_had_files,"
+    # Starred (set_starred) and copied (copy_project). Named for the reason `won_at`
+    # gives: a key this projection does not name reaches no card, and the star would
+    # appear to save and the copy would never reach "Created but not sent".
+    "starred_at:data->starred->>at,"
+    "copied_from:data->copied_from->>id")
+
+
+def _projected_summary(r: Dict[str, Any]) -> Dict[str, Any]:
+    """One _SUMMARY_COLS row as a card's fields, without `sent_revision` (a second query) and with
+    the project name as stored (None when blank; the board's list says "(untitled)"). THE ONE
+    READING of the projection: the board's list and the sent-proposal people provider (#1023,
+    sent_proposal_fields) both use it, so the two can never read a won mark, a scope or the Bid
+    two ways."""
+    return {
+        "id": r["id"],
+        "project_name": r.get("project_name") or None,
+        "total": _bid_total({"proposal_lump_sum": r.get("proposal_lump_sum"),
+                             "computed_bid": r.get("computed_bid"),
+                             # Already selected for the card's own beta badge; passed in so
+                             # the fast path resolves money in the same order as the slow one.
+                             "polish_beta": _polish_beta(r.get("polish_beta"))}),
+        "work_type": r.get("work_type"),
+        "audience": r.get("audience"),
+        "deadline": r.get("deadline"),
+        "archived": _truthy(r.get("archived")),
+        "is_test": _tribool(r.get("is_test")),
+        "polish_beta": _polish_beta(r.get("polish_beta")),
+        "owner_email": r.get("owner_email"),
+        "assigned_estimator": r.get("assigned_estimator"),
+        "contact_email": r.get("contact_email"),
+        "has_files": bool(r.get("has_files")),
+        "closed_lost_reason": r.get("closed_lost_reason") or None,
+        "closed_lost_at": r.get("closed_lost_at") or None,
+        "closed_lost_note": r.get("closed_lost_note") or None,
+        "on_hold_reason": r.get("on_hold_reason") or None,
+        "on_hold_until": r.get("on_hold_until") or None,
+        "on_hold_note": r.get("on_hold_note") or None,
+        "won_at": r.get("won_at") or None,
+        "handed_off_at": r.get("handed_off_at") or None,
+        "scope_group_id": r.get("scope_group_id") or None,
+        "scope_label": r.get("scope_label") or None,
+        "proposal_of": r.get("proposal_of") or None,
+        "split_had_files": _truthy(r.get("split_had_files")),
+        "starred_at": r.get("starred_at") or None,
+        "copied_from": r.get("copied_from") or None,
+        "created_at": r.get("created_at"),
+        "updated_at": r.get("updated_at"),
+        "deleted_at": r.get("deleted_at"),
+    }
+
+
 def _build_summaries(trashed: bool, limit: int) -> List[Dict[str, Any]]:
     """Shared list builder; `trashed` selects deleted vs active via deleted_at.
 
@@ -3334,83 +3504,7 @@ def _build_summaries(trashed: bool, limit: int) -> List[Dict[str, Any]]:
         return q.not_.is_("deleted_at", "null") if trashed else q.is_("deleted_at", "null")
 
     try:
-        cols = ("id,owner_email,created_at,updated_at,deleted_at,"
-                "project_name:data->>project_name,"
-                "work_type:data->>work_type,"
-                # Direct or GC, the New Project form's own radio. It decides which BOARD a project
-                # is on (pipelines.pipeline_of): Direct Projects or General Contractor. Named here for
-                # the reason `won_at` spells out below - this select names JSON paths, so a key it
-                # does not name reaches no card, and every GC project would sit on the Direct board.
-                "audience:data->>audience,"
-                "deadline:data->>deadline,"
-                "archived:data->>archived,"
-                # Test/demo, as set by hand on the Projects page. Tri-state (see _tribool):
-                # absent leaves the name heuristic in charge for legacy rows.
-                "is_test:data->>is_test,"
-                # Which step 2 this project was priced in. The beta polish calculator stamps
-                # polish_estimate.version = 2, and the Projects page has to know before it
-                # opens a card: resuming a beta bid on the live (spreadsheet) intake is the
-                # bug this exists to stop. One scalar out of the object, not the object —
-                # polish_estimate carries every area, material and crew line.
-                "polish_beta:data->polish_estimate->>version,"
-                # Who owns the follow-up. Persisted on the draft when staff send,
-                # so the Projects list can say who is chasing each bid without
-                # asking the portal for every row.
-                "assigned_estimator:data->>assigned_estimator,"
-                # Who the proposal was addressed to. The Active Projects board needs it for the
-                # "Created but not sent" column, where there is no portal row to read it off.
-                "contact_email:data->>contact_email,"
-                # Whether Generate has ever run for this project. Selected as ONE SCALAR from
-                # inside the blob rather than the blob itself: generate_result carries three
-                # download URLs and a totals object, and this list is read 300 rows at a time on
-                # every Projects page load. work_type is always present when the object is (see
-                # GenerateOut), so its presence is the cheapest honest existence test.
-                "has_files:data->generate_result->>work_type,"
-                # The card's money. The base tab's TOTAL LUMP SUM as a scalar, plus the legacy
-                # engine object for the drafts that predate it — see _bid_total for why the
-                # order matters and what showing only the second one cost.
-                "proposal_lump_sum:data->>proposal_lump_sum,"
-                "computed_bid:data->computed_bid,"
-                # Closed lost before it was ever sent — see set_close_lost.
-                "closed_lost_reason:data->closed_lost->>reason,"
-                "closed_lost_at:data->closed_lost->>at,"
-                # …and the sentence somebody had to write to close it. Selected because it has to be
-                # READABLE, not only stored: it is the tool's one required free-text field and the
-                # reason for requiring it was that a reason on its own tells the next person nothing.
-                # It reaches the DRAWER, never the card — see _not_sent_rows.
-                "closed_lost_note:data->closed_lost->>note,"
-                # On hold before it was ever sent — see set_on_hold. Named here for the reason
-                # `won_at` spells out below: this projection selects named JSON paths, so a key
-                # nobody names reaches no card, and the hold would appear to save and vanish.
-                "on_hold_reason:data->on_hold->>reason,"
-                "on_hold_until:data->on_hold->>until,"
-                "on_hold_note:data->on_hold->>note,"
-                # Marked won by hand — see set_won. Selected by NAME like every other field on this
-                # projection, which is exactly why it has to be listed here: this path selects named
-                # JSON paths rather than the blob, so a key that is not named reaches no card. The
-                # fast path is the one that serves every real page load; the full-blob `_summary`
-                # below only runs when PostgREST refuses this select.
-                "won_at:data->won->>at,"
-                # Handed to operations — see set_handed_off. Named for exactly the reason above,
-                # and it is the field the Handed Off TAB routes on, so an unnamed key here does not
-                # degrade the board, it empties a tab.
-                "handed_off_at:data->handed_off->>at,"
-                # The scope group this project is one proposal of (RJ, 2026-10-24: Breakroom, Lab
-                # 1 and Lab 2 under one project name) and what this scope is called. Named for the
-                # reason `won_at` gives above: a key this projection does not name reaches no
-                # card, and the board would draw three unrelated projects with one name.
-                "scope_group_id:data->scope_group->>id,"
-                "scope_label:data->scope_group->>label,"
-                # Whose base bid this proposal was made from (fan_out_proposals). Named for the
-                # reason `won_at` gives: the board opens such a scope on its proposal page.
-                "proposal_of:data->>proposal_of,"
-                # A split cleared this project's files, which were on the board (SPLIT_HAD_FILES).
-                "split_had_files:data->>split_had_files,"
-                # Starred (set_starred) and copied (copy_project). Named for the reason `won_at`
-                # gives: a key this projection does not name reaches no card, and the star would
-                # appear to save and the copy would never reach "Created but not sent".
-                "starred_at:data->starred->>at,"
-                "copied_from:data->copied_from->>id")
+        cols = _SUMMARY_COLS
         try:
             res = _filtered(sb.table("drafts").select(cols)) \
                 .order(order_col, desc=True).limit(limit).execute()
@@ -3420,46 +3514,12 @@ def _build_summaries(trashed: bool, limit: int) -> List[Dict[str, Any]]:
             res = sb.table("drafts").select(cols).order("updated_at", desc=True).limit(limit).execute()
         rows = res.data or []
         sent = _sent_revisions([r["id"] for r in rows])
-        return [{
-            "id": r["id"],
-            "project_name": r.get("project_name") or "(untitled)",
-            "total": _bid_total({"proposal_lump_sum": r.get("proposal_lump_sum"),
-                                 "computed_bid": r.get("computed_bid"),
-                                 # Already selected for the card's own beta badge; passed in so
-                                 # the fast path resolves money in the same order as the slow one.
-                                 "polish_beta": _polish_beta(r.get("polish_beta"))}),
-            "work_type": r.get("work_type"),
-            "audience": r.get("audience"),
-            "deadline": r.get("deadline"),
-            "archived": _truthy(r.get("archived")),
-            "is_test": _tribool(r.get("is_test")),
-            "polish_beta": _polish_beta(r.get("polish_beta")),
-            "owner_email": r.get("owner_email"),
-            "assigned_estimator": r.get("assigned_estimator"),
-            "contact_email": r.get("contact_email"),
-            "has_files": bool(r.get("has_files")),
-            "closed_lost_reason": r.get("closed_lost_reason") or None,
-            "closed_lost_at": r.get("closed_lost_at") or None,
-            "closed_lost_note": r.get("closed_lost_note") or None,
-            "on_hold_reason": r.get("on_hold_reason") or None,
-            "on_hold_until": r.get("on_hold_until") or None,
-            "on_hold_note": r.get("on_hold_note") or None,
-            "won_at": r.get("won_at") or None,
-            "handed_off_at": r.get("handed_off_at") or None,
-            "scope_group_id": r.get("scope_group_id") or None,
-            "scope_label": r.get("scope_label") or None,
-            "proposal_of": r.get("proposal_of") or None,
-            "split_had_files": _truthy(r.get("split_had_files")),
-            "starred_at": r.get("starred_at") or None,
-            "copied_from": r.get("copied_from") or None,
-            "created_at": r.get("created_at"),
-            "updated_at": r.get("updated_at"),
-            "deleted_at": r.get("deleted_at"),
-            # Which version the customer has, or 0 if this was never sent. Lets the
-            # card say so, instead of every project looking like a fresh draft and
-            # nobody knowing which ones are live with a customer.
-            "sent_revision": sent.get(r["id"], 0),
-        } for r in rows]
+        return [dict(_projected_summary(r),
+                     project_name=r.get("project_name") or "(untitled)",
+                     # Which version the customer has, or 0 if this was never sent. Lets the
+                     # card say so, instead of every project looking like a fresh draft and
+                     # nobody knowing which ones are live with a customer.
+                     sent_revision=sent.get(r["id"], 0)) for r in rows]
     except Exception:  # noqa: BLE001 — fall back to the full-blob read
         try:
             res = _filtered(
@@ -3473,6 +3533,54 @@ def _build_summaries(trashed: bool, limit: int) -> List[Dict[str, Any]]:
         return [_summary(row) for row in (res.data or [])]
 
 
+# ── the drafts behind sent proposals, looked up by id (#1023) ─────────────────────────────────
+# Potential BD Contacts reads sent proposals back 90 days and more, so it cannot go through
+# list_drafts: that is the board's list, capped at the 300 most recently updated, and a proposal sent
+# 80 days ago whose draft nobody has touched since is not on it. These are looked up BY ID instead,
+# through the board's own projection (_SUMMARY_COLS, _projected_summary) plus the contact's name, phone
+# and the intake's Company box (#1030): named JSON paths, never the whole blob, which carries every
+# edited grid cell.
+_SENT_PROPOSAL_COLS = (_SUMMARY_COLS + ",contact_name:data->>contact_name,contact_phone:data->>contact_phone"
+                       ",contact_company:data->>contact_company")
+_SENT_PROPOSAL_CHUNK = 100     # ids per request: PostgREST puts an in.() filter in the URL
+
+
+def sent_proposal_fields(ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    """{draft id: its card fields (_projected_summary) + contact_name, contact_phone, contact_company,
+    `trashed` and `scope_members`} for the drafts among `ids`, trashed ones INCLUDED and marked, so the caller can
+    tell "in the Trash" from "not found" (absent).
+
+    `scope_members` is the ids of its scope group's LIVE members (live_scope_members, the board's
+    rule), oldest first, or [] when the draft is in no group. All the groups are read in one go.
+    Reads only. Raises when the store cannot be read: the caller answers "offline" rather than
+    listing proposals it could not Test-check."""
+    want = [str(i) for i in dict.fromkeys(ids or []) if i]
+    out: Dict[str, Dict[str, Any]] = {}
+    if not want:
+        return out
+    sb = get_client()
+    for at in range(0, len(want), _SENT_PROPOSAL_CHUNK):
+        chunk = want[at:at + _SENT_PROPOSAL_CHUNK]
+        res = sb.table("drafts").select(_SENT_PROPOSAL_COLS).in_("id", chunk).execute()
+        for r in res.data or []:
+            card = _projected_summary(r)
+            card.update(trashed=card.get("deleted_at") is not None,
+                        contact_name=r.get("contact_name") or None,
+                        contact_phone=r.get("contact_phone") or None,
+                        contact_company=r.get("contact_company") or None,
+                        scope_members=[])
+            out[card["id"]] = card
+    gids = {d["scope_group_id"] for d in out.values() if d.get("scope_group_id") and not d["trashed"]}
+    if gids:
+        groups = _scope_group_members(gids)
+        live = {gid: [m["id"] for m in live_scope_members(members)]
+                for gid, members in groups.items()}
+        for d in out.values():
+            if d.get("scope_group_id") and not d["trashed"]:
+                d["scope_members"] = live.get(d["scope_group_id"], [])
+    return out
+
+
 # ── events (history log) ──────────────────────────────────────────────
 def log_event(project_id: Optional[str], actor_email: Optional[str],
               action: str, detail: Optional[Dict[str, Any]] = None,
@@ -3480,18 +3588,39 @@ def log_event(project_id: Optional[str], actor_email: Optional[str],
     """Append an audit event (best-effort; never breaks the main flow).
 
     `strict=True` raises instead, for the one caller that must not act unrecorded: a look at a
-    customer's full bank numbers (#981) is refused when its row cannot be written."""
+    customer's full bank numbers (#981) is refused when its row cannot be written.
+
+    Every listener (add_event_listener) then hears it, with the same time: the bell records what
+    staff do the moment they do it (#970). A listener that fails is logged and ignored."""
+    at = _now_iso()
     try:
         get_client().table("events").insert({
             "project_id": project_id,
             "actor_email": actor_email,
             "action": action,
             "detail": detail or {},
-            "created_at": _now_iso(),
+            "created_at": at,
         }).execute()
     except Exception:  # noqa: BLE001 — logging must not break save/generate
         if strict:
             raise
+    for listener in list(_EVENT_LISTENERS):
+        try:
+            listener(project_id, actor_email, action, dict(detail or {}), at)
+        except Exception as exc:  # noqa: BLE001 — a listener must not break save/generate
+            _log.warning("an event listener failed: %s", type(exc).__name__)
+
+
+# Who hears each audit event as it is written (log_event). The bell is the one listener today
+# (bell.on_tool_event, #970): it turns what staff just did into a notification for the people it
+# concerns, with the real time and who did it, instead of reading the log back on every poll.
+_EVENT_LISTENERS: List[Callable[..., None]] = []
+
+
+def add_event_listener(listener: Callable[..., None]) -> None:
+    """Call `listener(project_id, actor_email, action, detail, at)` after every log_event."""
+    if listener not in _EVENT_LISTENERS:
+        _EVENT_LISTENERS.append(listener)
 
 
 # ── revisions ─────────────────────────────────────────────────────────

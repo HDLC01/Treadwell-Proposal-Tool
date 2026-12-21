@@ -143,7 +143,7 @@ def snapshot_others(db, gone_people, gone_companies):
 
 # ── who the dialog names ──────────────────────────────────────────────────────────────────────────
 def test_the_people_route_names_everyone_at_the_account_archived_and_maintenance_too(bd_seeded, bd_as_user, bd_db):
-    bd_db.execute("update bd.contacts set archived_at = bd_now() where id = %s", (RORY,))
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id = %s", (INC,))      # an Archived account (#1017)
     nell = bd_db.execute("insert into bd.contacts (company_id, name, owner_id, category) values (%s, 'Nell Brandt',"
                          " %s, 'maintenance') returning id", (INC, AVERY)).fetchone()["id"]
     r = bd_as_user(BLAIR).get(people_url(INC))

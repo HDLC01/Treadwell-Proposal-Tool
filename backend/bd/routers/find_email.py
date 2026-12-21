@@ -9,11 +9,18 @@
                                             email / Use this phone. Body {"replace"?: bool}
     POST /api/bd/contacts/{id}/found-details/{detail_id}/not-them   salesperson, assistant, admin: Not them
 
+    POST /api/bd/contacts/{id}/found-details/{detail_id}/confirm-value  salesperson, assistant, admin: Confirmed,
+                                            on an Unconfirmed email or phone (#1066)
+    POST /api/bd/contacts/{id}/found-details/{detail_id}/remove-value   salesperson, assistant, admin: Wrong,
+                                            remove, on one (#1066)
+
 Each answers {"ok": true, "find_email": FindEmail}; the search's POST adds "started" (false when a search
 was already open; a new search over the person's limits, 5 a minute and 50 a Central day (#1001), is 429
 with find_email.TOO_MANY / USED_UP_TODAY); use adds "contact" (the full Contact) and "possible_duplicates". With the switch off
 (BD_FIND_EMAIL_ENABLED) all four are 409 "Find email is not turned on." after the role check, and
-GET /api/bd/contacts/{id} carries "find_email": null, so the contact page shows no button.
+GET /api/bd/contacts/{id} carries "find_email": null, so the contact page shows no button. Confirmed and
+Wrong, remove answer with the switch off too ("find_email": null then), and add "contact" (the full Contact):
+an unconfirmed value must never be stranded by turning the search off.
 """
 from __future__ import annotations
 
@@ -69,3 +76,26 @@ def not_them(id: str, detail_id: str, user: dict = Depends(auth.require_role("sa
     with db.connect() as conn:
         find_email.not_them(conn, user, cid, did)
         return {"ok": True, "find_email": find_email.state(conn, cid)}
+
+
+def _settled(conn, cid: int) -> dict:
+    return {"ok": True, "contact": serialize.fetch_contact(conn, cid),
+            "find_email": find_email.state(conn, cid) if find_email.enabled() else None}
+
+
+@router.post("/api/bd/contacts/{id}/found-details/{detail_id}/confirm-value")
+def confirm_value(id: str, detail_id: str, user: dict = Depends(auth.require_role("salesperson", "assistant"))):
+    cid = path_id(id, CONTACT_NOT_FOUND)
+    did = path_id(detail_id, find_email.DETAIL_NOT_FOUND)
+    with db.connect() as conn:
+        dups = find_email.confirm_value(conn, user, cid, did)
+        return dict(_settled(conn, cid), possible_duplicates=dups)
+
+
+@router.post("/api/bd/contacts/{id}/found-details/{detail_id}/remove-value")
+def remove_value(id: str, detail_id: str, user: dict = Depends(auth.require_role("salesperson", "assistant"))):
+    cid = path_id(id, CONTACT_NOT_FOUND)
+    did = path_id(detail_id, find_email.DETAIL_NOT_FOUND)
+    with db.connect() as conn:
+        find_email.remove_value(conn, user, cid, did)
+        return _settled(conn, cid)

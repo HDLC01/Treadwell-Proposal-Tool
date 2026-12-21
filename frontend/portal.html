@@ -307,11 +307,20 @@
     .dh-acts { display:contents; }
     .dhead .dh-t { grid-column:1; grid-row:1; }
     .dh-acts .dclose { grid-column:2; grid-row:1; align-self:flex-start; }
-    .gm-head { grid-column:1 / -1; grid-row:2; justify-self:end; } }
+    .gm-head { grid-column:1 / -1; grid-row:2; justify-self:end; }
+    .bda-head { grid-column:1 / -1; grid-row:2; justify-self:end; }
+    .dhead:has(.bda-open) .gm-head { grid-row:3; } }
   /* The head's line under the title (js/gmail-connect.js headNoteHtml): what a press on the Gmail
      button, or Google's return, came to, on every tab. Always drawn and never display:none: it is a
      live region, and one that is hidden when its words arrive is not read out. Empty, it takes no
      height, and the negative margin cancels the .dh-t column's 3px gap above it. */
+  /* ADD TO BD (#1031, js/bd-drawer-add.js headHtml): left of the Gmail buttons, outlined like them.
+     The span is drawn empty until /api/bd/me says the person may add (and stays empty otherwise), so
+     it takes no room then. In a narrow drawer it takes the second row and the Gmail buttons drop to a
+     third, so neither covers the other and the order on screen is the order of the keys. */
+  .bda-head { display:flex; align-items:center; }
+  .bda-head:empty { display:none; }
+  .bda-head .btn { min-height:32px; padding:0 12px; font-size:13px; white-space:nowrap; }
   .dh-t .gm-head-note { font-size:13px; line-height:1.35; }
   .dh-t .gm-head-note:empty { margin-top:-3px; }
   .dclose:hover { color:var(--red-dark); }
@@ -449,6 +458,49 @@
   .gm-c-to { margin:0; font:400 14px system-ui; color:var(--ink); word-break:break-word; }
   .gm-c-help { margin:8px 0 0; }
   .gm-c-open { display:inline-flex; align-items:center; text-decoration:none; }
+  /* ADD TO BD's pop-up (#1031): the close-out dialog's card (.inv-ov, .inv-dlg, .co-f) appended to the
+     body, outside the drawer. One row per person the proposal went to, their state in words on a
+     chip (never colour alone), the page's own tokens only. */
+  .bda-pop { z-index:10100; }
+  .bda-dlg { width:min(680px,96vw); }
+  /* the heading and its X stay in view while the list scrolls under them */
+  .bda-h { position:sticky; top:-22px; z-index:1; background:#fff; margin:-22px -22px 0; padding:22px 22px 6px;
+    display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
+  .bda-x { min-width:32px; min-height:32px; display:inline-flex; align-items:center; justify-content:center;
+    margin:-6px -6px 0 0; }
+  .bda-list { list-style:none; margin:12px 0 0; padding:0; display:flex; flex-direction:column; gap:10px; }
+  .bda-row { border:1px solid var(--line); border-radius:10px; padding:12px 14px; display:flex;
+    flex-direction:column; gap:8px; }
+  .bda-row-not_a_person, .bda-row-in_bd { background:var(--surf-low); }
+  .bda-top { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
+  .bda-who { min-width:0; display:flex; flex-direction:column; gap:2px; }
+  .bda-name { font-weight:700; color:var(--ink); word-break:break-word; }
+  .bda-email { font-size:12.5px; color:var(--ink-v); word-break:break-all; }
+  .bda-chip { flex:0 0 auto; font-size:11px; font-weight:700; border:1px solid currentColor; border-radius:999px;
+    padding:2px 9px; color:var(--ink-v); white-space:nowrap; }
+  .bda-s-in_bd, .bda-s-added { color:var(--ok); }
+  .bda-s-not_a_bd_contact { color:var(--red-dark); }
+  .bda-line { margin:0; }
+  .bda-link { color:var(--red-dark); font-weight:700; white-space:nowrap; }
+  .bda-fields { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .bda-fields .co-f, .bda-owner { margin-top:0; }
+  .bda-dlg .co-f input { font:400 14px system-ui; color:var(--ink); padding:8px 10px;
+    border:1px solid var(--line); border-radius:7px; width:100%; background:#fff; }
+  .bda-dlg .co-f input:focus { outline:none; border-color:var(--red); box-shadow:0 0 0 1px var(--red); }
+  .bda-acts { display:flex; flex-wrap:wrap; gap:8px; }
+  .bda-acts .btn, .bda-dlg .inv-act .btn { min-height:38px; }
+  .bda-dlg .btn:disabled { opacity:.55; cursor:default; }
+  .bda-page { display:inline-flex; align-items:center; text-decoration:none; }
+  .bda-msg:empty { display:none; }
+  .bda-msg { margin:10px 0 0; }
+  .bda-row-msg { margin:0; }
+  @media (max-width:560px) { .bda-fields { grid-template-columns:1fr; } }
+  @media (max-width:767px) {
+    .bda-head .btn, .bda-dlg .btn, .bda-acts .btn, .bda-dlg .inv-act .btn { min-height:44px; }
+    .bda-dlg input, .bda-dlg select { min-height:44px; }
+    .bda-link { display:inline-flex; align-items:center; min-height:44px; }
+    .bda-x { min-width:44px; min-height:44px; }
+    .bda-dlg .inv-act { flex-wrap:wrap; } }
   /* ── the follow-up task card: since 2026-10-28 only the scope decision ──────
      The cadence emails the customer itself, so the remind-only email writer's styles (compose box,
      drawn button, the {link} notices) went with it. The status lines are plain ink until they
@@ -1054,6 +1106,9 @@
   <!-- The Gmail button on a Project's Follow-up tab (#956, window.TWGmailConnect). Before the page's
        script, which asks it for the button's markup on every paint of that tab. -->
   <script src="/js/gmail-connect.js"></script>
+  <!-- Add to BD on a sent project's drawer (#1031): the head action and its pop-up (window.TWBdAdd).
+       After auth.js (it reads the shared /api/bd/me answer), before the page's script. -->
+  <script src="/js/bd-drawer-add.js"></script>
   <script src="/js/portal.js"></script>
 </body>
 </html>

@@ -25,12 +25,18 @@ def fresh_db(bd_admin):
 
 
 def _before_018(url, tmp_path):
-    older = tmp_path / "older"
+    """Every migration before 018 applied; returns a folder holding those and 018 (027 changes 018's tables
+    and has its own test)."""
+    older, upto = tmp_path / "older", tmp_path / "upto"
     older.mkdir()
+    upto.mkdir()
     for path in (_bd_db.BACKEND / "bd" / "migrations").glob("*.sql"):
-        if not path.name.startswith("018_"):
+        if path.name < "018_":
             shutil.copy(path, older / path.name)
+        if path.name < "019_":
+            shutil.copy(path, upto / path.name)
     _bd_db.migrate(url, directory=older)
+    return upto
 
 
 def _tables(conn):
@@ -49,16 +55,16 @@ def _contact(conn):
 
 
 def test_018_adds_two_tables_and_keeps_every_row(fresh_db, tmp_path):
-    _before_018(fresh_db, tmp_path)
+    upto = _before_018(fresh_db, tmp_path)
     with _bd_db.connect(fresh_db) as conn:
         _contact(conn)
         before = _tables(conn)
         contacts = conn.execute("select * from bd.contacts order by id").fetchall()
-    assert _bd_db.migrate(fresh_db) == [FILE]
+    assert _bd_db.migrate(fresh_db, directory=upto) == [FILE]
     with _bd_db.connect(fresh_db) as conn:
         assert _tables(conn) == sorted(before + ["find_runs", "found_details"])
         assert conn.execute("select * from bd.contacts order by id").fetchall() == contacts
-    assert _bd_db.migrate(fresh_db) == []
+    assert _bd_db.migrate(fresh_db, directory=upto) == []
 
 
 def test_bd_app_reads_and_writes_both_tables_with_row_level_security(fresh_db):

@@ -1,8 +1,8 @@
 """Who may call each route #809 moves under /api/bd/, over HTTP, role by role: BD's checks unchanged.
 
 One table: the People routes, the settings save, the telephony status, the unmatched calls, the
-workbook import and its history, and the two unbuilt sections (Potential BD Contacts and Analytics,
-503 "not built yet" after the role check), with what each BD role gets on the fixture seed
+workbook import and its history, Potential BD Contacts (its list built in #1024, every BD role; Add to BD
+in #1027; Not a BD contact and Move back in #1028) and Analytics (503 "not built yet" after the role check), with what each BD role gets on the fixture seed
 (bd/ops/fixture_seed.py). Admins and super admins pass every role check. A refusal is BD's 403
 envelope and changes nothing.
 
@@ -26,7 +26,7 @@ import pytest
 ROLES = ("avery", "blair", "casey", "devon", "emery", "frankie")
 UID = {"avery": 1, "blair": 2, "casey": 3, "devon": 4, "emery": 5, "frankie": 6}
 
-OK, NO, NOT_BUILT = 200, 403, 503
+OK, BAD, NO, NOT_BUILT = 200, 400, 403, 503
 EVERYONE = {who: OK for who in ROLES}
 ADMINS = {"avery": NO, "blair": NO, "casey": NO, "devon": NO, "emery": OK, "frankie": OK}
 ASSISTANT = {"avery": NO, "blair": NO, "casey": OK, "devon": NO, "emery": OK, "frankie": OK}
@@ -47,13 +47,15 @@ TABLE = [
     ("dismiss", "POST", "/api/bd/admin/unmatched-calls/801/dismiss", {}, ASSISTANT),
     ("import", "POST", "/api/bd/admin/import", UPLOAD, IMPORTERS),
     ("imports", "GET", "/api/bd/admin/imports", None, IMPORTERS),
-    ("candidates", "GET", "/api/bd/review/candidates", None, {who: NOT_BUILT for who in ROLES}),
-    ("add_candidate", "POST", "/api/bd/review/candidates/601/add", {},
-     {"avery": NOT_BUILT, "blair": NOT_BUILT, "casey": NOT_BUILT, "devon": NO, "emery": NOT_BUILT,
-      "frankie": NOT_BUILT}),
-    ("ignore_candidate", "POST", "/api/bd/review/candidates/601/ignore", {},
-     {"avery": NOT_BUILT, "blair": NOT_BUILT, "casey": NOT_BUILT, "devon": NO, "emery": NOT_BUILT,
-      "frankie": NOT_BUILT}),
+    ("candidates", "GET", "/api/bd/review/candidates", None, EVERYONE),        # built in #1024: every BD role reads it
+    # built in #1027: past the role check, a body naming nobody is 400 (test_bd_potential_add.py adds people)
+    ("add_candidate", "POST", "/api/bd/review/candidates/add", {},
+     {"avery": BAD, "blair": BAD, "casey": BAD, "devon": NO, "emery": BAD, "frankie": BAD}),
+    # built in #1028: past the role check, a body naming nobody is 400 (test_bd_potential_set_aside.py)
+    ("set_aside_candidate", "POST", "/api/bd/review/candidates/set-aside", {},
+     {"avery": BAD, "blair": BAD, "casey": BAD, "devon": NO, "emery": BAD, "frankie": BAD}),
+    ("move_back_candidate", "POST", "/api/bd/review/candidates/move-back", {},
+     {"avery": BAD, "blair": BAD, "casey": BAD, "devon": NO, "emery": BAD, "frankie": BAD}),
     ("analytics", "GET", "/api/bd/analytics", None,
      {"avery": NO, "blair": NO, "casey": NO, "devon": NOT_BUILT, "emery": NOT_BUILT, "frankie": NOT_BUILT}),
     ("analytics_csv", "GET", "/api/bd/analytics/export.csv", None,
@@ -118,8 +120,9 @@ def test_the_table_covers_every_route_this_ticket_moved():
              ("GET", "/api/bd/admin/unmatched-calls"), ("POST", "/api/bd/admin/unmatched-calls/{id}/attach"),
              ("POST", "/api/bd/admin/unmatched-calls/{id}/dismiss"), ("POST", "/api/bd/admin/import"),
              ("GET", "/api/bd/admin/imports")}
-    unbuilt = {("GET", "/api/bd/review/candidates"), ("POST", "/api/bd/review/candidates/{id}/add"),
-               ("POST", "/api/bd/review/candidates/{id}/ignore"), ("GET", "/api/bd/analytics"),
+    unbuilt = {("GET", "/api/bd/review/candidates"), ("POST", "/api/bd/review/candidates/add"),
+               ("POST", "/api/bd/review/candidates/set-aside"), ("POST", "/api/bd/review/candidates/move-back"),
+               ("GET", "/api/bd/analytics"),
                ("GET", "/api/bd/analytics/export.csv")}
     served = {(m, r.path) for r in api.bd_routes() for m in r.methods}
     assert moved | unbuilt <= served

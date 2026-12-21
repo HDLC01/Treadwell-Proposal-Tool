@@ -1211,3 +1211,23 @@ def test_the_ai_drawings_date_fills_a_blank_intake_date_only(result):
     assert a["blankIso"]["writes"] == [{"drawings_dated": "2026-09-03"}], a["blankIso"]
     assert a["typed"]["writes"] == [], a["typed"]
     assert a["notADate"]["writes"] == [], a["notADate"]
+
+
+def test_the_ai_company_fills_a_blank_intake_company_box_only(result):
+    """#1030 (decided 9): the AI Autofill fills the intake's Company box only when the notes name the
+    company outright. The server drops any company the notes do not contain (test_intake_company_box.py);
+    the click writes what is left into the draft ONLY when the box is blank, so a company the estimator
+    typed always wins, and an answer with no company writes nothing. The banner says what it filled.
+
+    Mutation: drop the blank-box guard (`typed` writes); drop the write (`blank` writes nothing); stop
+    updating the page's own `state` (`withText` ends blank: the narrative save spreads the stale state)."""
+    a = result["aiCompany"]
+    assert a["blank"]["writes"] == [{"contact_company": "Nearman Builders"}], a["blank"]
+    assert "Nearman Builders" in a["blank"]["banner"], a["blank"]["banner"]
+    assert a["blankString"]["writes"] == [{"contact_company": "Nearman Builders"}], a["blankString"]
+    assert a["typed"]["writes"] == [], a["typed"]
+    assert "Nearman Builders" not in a["typed"]["banner"], a["typed"]["banner"]
+    assert a["none"]["writes"] == [], a["none"]
+    assert a["withText"]["final"] == "Nearman Builders", (
+        "the page's save of its load-time state put the blank box back over the AI's company")
+    assert a["typed"]["final"] == "Kaw Valley Co"

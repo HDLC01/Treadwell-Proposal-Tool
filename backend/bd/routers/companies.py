@@ -77,8 +77,9 @@ def get_company(id: str, user: dict = Depends(auth.current_user)):
         company = serialize.fetch_company(conn, cid)
         if company is None:
             raise errors.not_found(COMPANY_NOT_FOUND)
-        rows = conn.execute(serialize.CONTACT_SELECT + " where cs.company_id = %s and cs.archived_at is null"
-                            " order by cs.id", (cid,)).fetchall()
+        # Everyone there, an Archived account's people too (#1017): an archive is the whole company's, so
+        # they sleep together and the contact page's "Others at" card still names them.
+        rows = conn.execute(serialize.CONTACT_SELECT + " where cs.company_id = %s order by cs.id", (cid,)).fetchall()
     return {"ok": True, "company": company, "contacts": [serialize.contact_compact(r) for r in rows]}
 
 

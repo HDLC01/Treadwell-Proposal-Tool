@@ -226,7 +226,7 @@ def test_without_the_settings_the_empty_week_says_friday_at_4_pm(tmp_path):
 def test_what_the_page_offers_follows_can_and_not_the_role_name(tmp_path):
     """The page reads /api/bd/me's can (bd/auth.py can()), never a role name: a login whose can grants
     only "week" gets no picker and no buttons, whatever its role says, and one whose can grants
-    "send" and "run_batch" gets Give me 10 more and the manual run."""
+    "send" and "run_batch" gets Give me another and the manual run."""
     bare = me("Emery Stoll", "admin", uid=5)
     bare["body"]["can"] = {"week": True, "send": False, "run_batch": False, "pick_owner": False}
     out = run(tmp_path, bare, responses={"GET /api/bd/week": empty_week(), "GET /api/bd/settings": settings()},
@@ -242,6 +242,7 @@ def test_what_the_page_offers_follows_can_and_not_the_role_name(tmp_path):
               name="full")
     html = out["els"]["lists"]["html"]
     assert 'data-act="ten-more"' in html and 'data-act="run-weekly"' in html
+    assert "Give me another" in out["els"]["lists"]["text"] and "10 more" not in out["els"]["lists"]["text"]
 
     picker = me("Avery Quill", "salesperson")
     picker["body"]["can"] = {"week": True, "send": False, "run_batch": False, "pick_owner": True}
@@ -307,7 +308,8 @@ def week_with_a_pin_only_list(bd_call=False):
     """Dana's week, plus a list of its own (batch 210, ten_more) the server made when a company became a
     maintenance account and Hal's follow-up had to be pinned (#810; a move adds nothing mid-week since
     #859, 2026-12-02, but such lists already made stay and are still drawn): it holds that pin alone.
-    With `bd_call`, Give Me 10 More's list (211) holds one BD call too."""
+    With `bd_call`, a Give me another list (211) holds one BD call too, and an older one of the same week
+    (212, a week from before #1016 may hold several) one more."""
     out = week_with_dana()
     w = out["body"]["week"]
     pin_list = {"id": 210, "kind": "ten_more", "owner": {"id": 1, "name": "Avery Quill"}, "week_start": "2026-11-02",
@@ -328,30 +330,43 @@ def week_with_a_pin_only_list(bd_call=False):
                            "contact": {"id": 32, "name": "Wes Calder", "title": "", "phone": "913-555-0112",
                                        "phone_e164": "+19135550112", "company": {"id": 18, "name": "Osage Plains Brewing"},
                                        "category": "bd", "importance": 1, "confirmed": False}})
+        w["batches"].append({"id": 212, "kind": "ten_more", "owner": {"id": 1, "name": "Avery Quill"},
+                             "week_start": "2026-11-02", "generated_at": "2026-11-04T11:00:00-06:00"})
+        w["tasks"].append({"id": 322, "batch_id": 212, "kind": "new", "status": "done", "score": 40,
+                           "reason": "Never reached.", "reasons": ["Never reached"],
+                           "done_at": "2026-11-04T11:30:00-06:00", "snoozed_until": None,
+                           "contact": {"id": 33, "name": "Ada Reyes", "title": "", "phone": "913-555-0113",
+                                       "phone_e164": "+19135550113", "company": {"id": 20, "name": "Flint Hills Millwork"},
+                                       "category": "bd", "importance": 1, "confirmed": False}})
     by_id = {t["id"]: t for t in w["tasks"]}
     w["rows"] = [row_of(by_id[320], "due"), row_of(by_id[302], "ten")] + (
-        [row_of(by_id[321], "more")] if bd_call else [])
+        [row_of(by_id[321], "more"), row_of(by_id[322], "more")] if bd_call else [])
     return out
 
 
 def test_a_list_holding_only_a_pinned_follow_up_is_not_an_extra_list(tmp_path):
     """Stage 1's open item (a): the pin shows under Due now (here as Next up), and there is no
-    "0 more (to get ahead)" list for the list the server made to hold it."""
+    "Extra companies" list for the list the server made to hold it."""
     out = run(tmp_path, me("Avery Quill", "salesperson"),
               responses={"GET /api/bd/week": week_with_a_pin_only_list(), "GET /api/bd/settings": settings()}, name="pin")
     text = out["els"]["lists"]["text"]
     assert "Hal Brecken" in text
-    assert "more (to get ahead)" not in text, text[:600]
+    assert "Extra companies" not in text and 'id="wk-extra"' not in out["els"]["lists"]["html"], text[:600]
 
 
-def test_an_extra_list_with_a_bd_call_is_still_numbered_from_one(tmp_path):
-    """Give Me 10 More's list after a pin-only one: "1 more (to get ahead)", not "(2)" of two."""
+def test_give_me_another_rows_are_one_list_whatever_batch_holds_them(tmp_path):
+    """#1016: the rows Give me another added (section "more") are ONE "Extra companies" list, even across
+    two ten_more batches of one week, after a pin-only list that is not one of them: Wes (open) listed,
+    Ada (done) counted, "1 of 2 extra done"; the old "N more (to get ahead)" lists are gone."""
     out = run(tmp_path, me("Avery Quill", "salesperson"),
               responses={"GET /api/bd/week": week_with_a_pin_only_list(bd_call=True), "GET /api/bd/settings": settings()},
               name="pin-and-extra")
-    text = out["els"]["lists"]["text"]
-    assert "1 more (to get ahead)" in text and "(to get ahead) (" not in text, text[:800]
-    assert 'data-batch="211"' in out["els"]["lists"]["html"] and 'data-batch="210"' not in out["els"]["lists"]["html"]
+    text, html = out["els"]["lists"]["text"], out["els"]["lists"]["html"]
+    assert "to get ahead" not in text and "data-batch=" not in html, text[:800]
+    assert html.count('class="section wk-extra"') == 1 and html.count("Extra companies") == 1
+    assert "1 of 2 extra done" in text
+    extra = html[html.index('id="wk-extra"'):]
+    assert "Osage Plains Brewing" in extra and 'data-task="321"' in extra and 'data-task="320"' not in extra
 
 
 # ── one row per company (#828) ────────────────────────────────────────────────────────────────────
@@ -456,28 +471,64 @@ def test_a_company_is_one_row_and_the_10_counts_companies(tmp_path):
     assert 'data-task="301"' not in rest and re.findall(r'data-task="(\d+)"', rest)[:2] == ["302", "304"]
 
 
-def test_the_pace_card_counts_from_the_persons_start_date(tmp_path):
-    """#941: 1,492 a year from Dec 7: the card says "3% of the way to 102", "Today's pace: 16" and
-    "3 of 102 this year . 3 weeks left": the count is every touch this year (Hanz, 2026-12-14), so the
-    caption says "this year" whatever the start, never "since Dec 7"."""
-    def card(pace, today="2026-12-10"):
-        week = empty_week()
-        week["body"]["week"]["pace"] = pace
-        bd_me = me("Avery Quill", "salesperson")
-        bd_me["body"]["today"] = today
-        out = run(tmp_path, bd_me, responses={"GET /api/bd/week": week, "GET /api/bd/settings": settings()}, name=today)
-        return html_unescape(words(out["els"]["summary"]["html"]))
-    base = {"year": 2026, "as_of": "2026-12-10", "annual_target": 1492, "required_to_date": 16.4, "completed": 3,
-            "target_total": 102, "pct": 3, "delta": -13, "label": "2026 BD Pace: 3%"}
-    text = card(dict(base, start="2026-12-07"))
-    assert "3% of the way to 102" in text, text
-    assert "Today's pace: 16" in text, text
-    assert "3 of 102 this year · 3 weeks left" in text, text
-    assert "since" not in text
-    whole = dict(base, start="2026-01-01", target_total=1492, required_to_date=1406.2, completed=5, pct=0, delta=-1401)
-    text = card(whole)
-    assert "of the way to 1,492" in text and "5 of 1492 this year · 3 weeks left" in text, text
-    assert "since" not in text
+def pace_card(tmp_path, pace, today="2026-12-15"):
+    """The summary card's HTML for a WeekView whose pace is `pace`, read on `today`."""
+    week = empty_week()
+    week["body"]["week"]["pace"] = pace
+    bd_me = me("Avery Quill", "salesperson")
+    bd_me["body"]["today"] = today
+    out = run(tmp_path, bd_me, responses={"GET /api/bd/week": week, "GET /api/bd/settings": settings()},
+              name="%s-%s" % (today, re.sub(r"\W", "", str(pace.get("state")))))
+    return out["els"]["summary"]["html"]
+
+
+RJ_PACE = {"year": 2026, "as_of": "2026-12-15", "start": "2026-12-07", "annual_target": 520, "required_to_date": 12.8,
+           "completed": 11, "target_total": 35, "pct": 31, "delta": -2, "state": "behind",
+           "label": "2026 BD Pace: 31% — 2 companies behind pace"}
+
+
+def test_the_pace_card_counts_companies_done_from_the_start_against_the_new_goal(tmp_path):
+    """#1013: RJ on Dec 15, counted from Dec 7: "31% of the way to 35", "Today's pace: 12.8", and the caption
+    "11 of 35 companies done since Dec 7 . 2 weeks left"."""
+    html = pace_card(tmp_path, RJ_PACE)
+    text = html_unescape(words(html))
+    assert "31% of the way to 35" in text, text
+    assert "Today's pace: 12.8" in text, text
+    assert "Where you should be today: 12.8." in html, html
+    assert "11 of 35 companies done since Dec 7 · 2 weeks left" in text, text
+    assert "this year" not in text and "interaction" not in text and "extra call" not in text
+    whole = dict(RJ_PACE, start="2026-01-01", target_total=520, required_to_date=438.8, completed=1, pct=0,
+                 as_of="2026-11-04")
+    text = html_unescape(words(pace_card(tmp_path, whole, today="2026-11-04")))
+    assert "of the way to 520" in text and "1 of 520 companies done this year · 8 weeks left" in text, text
+
+
+@pytest.mark.parametrize("done, state, word, pill", [
+    (13, "ahead", "Ahead", "pill-ok"),
+    (12, "close", "Close", "pill-warn"),
+    (11, "behind", "Behind", "pill-danger"),
+])
+def test_the_bar_is_coloured_and_worded_by_its_state(tmp_path, done, state, word, pill):
+    """P3: green and Ahead at or above Today's pace, amber and Close less than 10% under it, red and Behind
+    further under. The word shows at every width (a pill), the bar carries the state's class, and its
+    label says it too."""
+    html = pace_card(tmp_path, dict(RJ_PACE, completed=done, state=state))
+    bar = re.search(r'<div class="progress wk-bar ([^"]*)" role="img" aria-label="([^"]*)"', html)
+    assert bar, html
+    assert bar.group(1) == "is-" + state
+    assert html_unescape(bar.group(2)).endswith(word + "."), bar.group(2)
+    tag = re.search(r'<span class="pill ([^"]*)" id="pace-state">([^<]*)</span>', html)
+    assert tag and tag.group(2) == word and pill in tag.group(1).split(), html
+    assert 'class="wk-delta is-%s"' % state in html
+    assert "show-phone" not in html[html.index('id="pace-state"') - 200:html.index('id="pace-state"')], \
+        "the word is not a phone-only pill any more"
+    for other in {"ahead", "close", "behind"} - {state}:
+        assert "is-" + other not in html
+
+
+def test_the_pace_words_go_in_as_text(tmp_path):
+    html = pace_card(tmp_path, dict(RJ_PACE, state="<img src=x>", start="<b>"))
+    assert "<img" not in html and "<b>" not in html
 
 
 def test_two_maintenance_rows_of_the_10_are_drawn_once_each_under_due_now(tmp_path):

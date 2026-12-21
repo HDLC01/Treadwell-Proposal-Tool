@@ -1,9 +1,16 @@
 """Lead autopilot: read the new bid invites, score them, draft the good ones.
 
-One daemon thread. Every sweep it takes the already-cached Basisboard inbox,
-picks the bid invites nobody (and no previous sweep) has scored yet, and runs
-them through the same prequalify code the drawer buttons use. Every lead gets a
-score the estimator sees when they open it.
+One daemon thread. Every sweep it takes the inbox the bell's notification worker
+last read (offer_inbox), picks the bid invites nobody (and no previous sweep) has
+scored yet, and runs them through the same prequalify code the drawer buttons
+use. Every lead gets a score the estimator sees when they open it.
+
+ON THE WORKER'S CLOCK (#973, spec #967). The notification worker starts this
+thread and hands it the inbox from its own Basisboard read, every 15 minutes in
+Central office hours. The sweep never asks Basisboard itself (it used to read the
+inbox every 90 seconds around the clock, once any request had started it), and it
+scores nothing outside office hours, so the Claude seat is not spent overnight
+while the office is empty. Neither the bell's check nor the Leads page starts it.
 
 It does NOT create the project. That is `create` mode, and it is off by default
 (Hanz, 2026-08-07): a project in the Active tab should mean a person decided to
@@ -32,13 +39,14 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
-import basisboard_client
 import leads
 import notifications
+import project_facts
 
 log = logging.getLogger("proposal_tool.leads_worker")
 
@@ -62,6 +70,22 @@ _HOOKS: Dict[str, Callable[..., Any]] = {}
 _ATTEMPTS: Dict[str, int] = {}
 _FAILS = 0
 _QUIET_UNTIL = 0.0
+
+# The inbox the notification worker last read, handed over by offer_inbox.
+_INBOX_LOCK = threading.Lock()
+_OFFERED: Dict[str, Any] = {"data": None}
+
+
+def offer_inbox(data: Optional[Dict[str, Any]]) -> None:
+    """The notification worker's latest read of the Basisboard inbox (basisboard_client.get_inbox's
+    answer), for the next sweeps to work from. None forgets it."""
+    with _INBOX_LOCK:
+        _OFFERED["data"] = data
+
+
+def _inbox() -> Dict[str, Any]:
+    with _INBOX_LOCK:
+        return _OFFERED["data"] or {}
 
 
 # ── config ────────────────────────────────────────────────────────────
@@ -191,8 +215,10 @@ def _sweep() -> None:
     mode = _mode()
     if mode == "off" or time.time() < _QUIET_UNTIL:
         return
+    if not project_facts.in_office_hours():
+        return                                    # no Claude runs while the office is empty
 
-    data = basisboard_client.get_inbox()          # 60 s TTL — shared with the page
+    data = _inbox()                               # the worker's read: never Basisboard from here
     if not data.get("ok"):
         return
     messages = data.get("messages") or []
@@ -232,17 +258,27 @@ def _run() -> None:
         time.sleep(_interval())
 
 
-def ensure_started(create_estimate: Callable[..., Any],
-                   prequalify: Callable[..., Any]) -> bool:
-    """Start the sweep thread, once, on the first request that touches leads or
-    the bell. Returns whether the autopilot is running.
+def set_hooks(create_estimate: Callable[..., Any], prequalify: Callable[..., Any]) -> None:
+    """main's two entry points (see the module docstring), lent once at import."""
+    _HOOKS["create_estimate"] = create_estimate
+    _HOOKS["prequalify"] = prequalify
 
-    Lazy rather than a startup hook so the app doesn't spend AI runs unattended
-    on a weekend nobody signs in; once someone opens any page, the bell poll
-    keeps it alive until the container restarts. Never raises — a worker that
-    can't start must not take a page down with it."""
+
+def ensure_started(create_estimate: Optional[Callable[..., Any]] = None,
+                   prequalify: Optional[Callable[..., Any]] = None) -> bool:
+    """Start the sweep thread, once. Returns whether the autopilot is running.
+
+    Called by the bell's notification worker after its Basisboard read (#973),
+    never by a request: the sweep has nothing to work from until that read, and
+    the read happens only in office hours, so nothing is spent on a weekend nobody
+    signs in. Never under pytest (tests call _sweep() directly). Never raises — a
+    worker that can't start must not take the app down with it."""
     global _THREAD
     if _mode() == "off":
+        return False
+    if create_estimate is not None and prequalify is not None:
+        set_hooks(create_estimate, prequalify)
+    if "pytest" in sys.modules or not _HOOKS.get("prequalify"):
         return False
     if _THREAD is not None and _THREAD.is_alive():
         return True
@@ -250,8 +286,6 @@ def ensure_started(create_estimate: Callable[..., Any],
         with _START_LOCK:
             if _THREAD is not None and _THREAD.is_alive():
                 return True
-            _HOOKS["create_estimate"] = create_estimate
-            _HOOKS["prequalify"] = prequalify
             _THREAD = threading.Thread(target=_run, name="leads-autopilot", daemon=True)
             _THREAD.start()
         log.info("Lead autopilot started (mode=%s, threshold=%s, batch=%s, every %ss)",

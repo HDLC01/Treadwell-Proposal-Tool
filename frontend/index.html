@@ -151,9 +151,14 @@
 
     <fieldset>
       <legend>Contact</legend>
-      <label>Contact name
-        <input type="text" name="contact_name">
-      </label>
+      <div class="row">
+        <label>Contact name
+          <input type="text" name="contact_name">
+        </label>
+        <label>Company (optional)
+          <input type="text" name="contact_company" autocomplete="organization" placeholder="e.g. Acme Builders">
+        </label>
+      </div>
       <div class="row">
         <label>Email
           <input type="email" name="contact_email">

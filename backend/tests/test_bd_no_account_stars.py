@@ -1,8 +1,8 @@
 """The account star is gone (#1010, spec #1009, GLOSSARY.md "BD account": accounts have no star since
 2026-12-15). The Weekly 10 is maintenance first, then BD by score; nothing reads the old account-star
 columns (companies.starred_by / starred_at, migration 012), which stay in the database, inert, until
-the cleanup ticket (#1021) drops them. The person star (companies.starred_contact_id, the `lead` key of a
-merge event) still works until Primary contacts (#1015) replace it.
+the cleanup ticket (#1021) drops them. The person star became the Primary contact (#1015,
+test_bd_contacts_primary.py): companies.starred_contact_id and a merge event's `lead` key are inert too.
 
 On the fixture seed (bd/ops/fixture_seed.py, today Wed 2026-11-04) Avery (1) owns Dana 21 (Prairie
 Ridge LLC, 10; tried Nov 2: resting), Marisa 23 (Cottonwood & Sons, 12), Priya 25 (Cedar Creek, 14;
@@ -11,7 +11,7 @@ Valley (17): Nora was never followed up (due), Hal is not due until Dec 18. Buil
 the week of Nov 9 the list is Nora (maintenance), then Lena, then Marisa, starred columns or not.
 
 Seams: the pure rules (weekly.py), the page's core script against them (bd-core.js through node), the
-Friday build and Give Me 10 More on the test database, and the BD HTTP API. Everything here is made up.
+Friday build and Give me another on the test database, and the BD HTTP API. Everything here is made up.
 """
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def _ranked(n_due, n_new, n_follow):
 @given(st.integers(0, 8), st.integers(0, 12), st.integers(0, 12), st.integers(0, 10), st.data())
 def test_a_stray_starred_flag_changes_no_pick(n_due, n_new, n_follow, new_count, data):
     """A pick still carrying an old `starred` key is picked as if it had none: up to 3 due maintenance
-    first, then the BD split, and Give Me 10 More takes it like any BD pick."""
+    first, then the BD split, and Give me another takes it like any BD pick."""
     plain = _ranked(n_due, n_new, n_follow)
     flags = data.draw(st.lists(st.booleans(), min_size=len(plain), max_size=len(plain)))
     flagged = [dict(p, starred=f) for p, f in zip(plain, flags)]
@@ -170,8 +170,12 @@ def test_the_page_picks_the_same_week_and_ignores_old_star_ids(tmp_path):
     assert [p["kind"] for p in six[:3]] == ["maintenance"] * 3 and len(six) == 10
 
 
-# ── the Friday build, the forced run and Give Me 10 More on the database ─────────────────────────
+# ── the Friday build, the forced run and Give me another on the database ─────────────────────────
 def _build(db, force=False):
+    # The seed week's open rows marked Done first, so nothing carries over (#1012) and the batch is
+    # picked whole.
+    db.execute("update bd.tasks t set status = 'done', done_at = bd_now() from bd.task_batches b"
+               " where b.id = t.batch_id and b.owner_id = %s and t.status = 'open'", (AVERY,))
     res = weekly.build_batch(db, AVERY, "2026-11-04", week_start=WEEK, force=force)
     return [(p["contact_id"], p["kind"]) for p in res["picks"]]
 
@@ -192,12 +196,12 @@ def test_the_forced_run_reads_no_star(bd_seeded, bd_db):
     assert _build(bd_db, force=True) == BASELINE
 
 
-def test_give_me_10_more_reads_no_star(bd_seeded, bd_db):
+def test_give_me_another_reads_no_star(bd_seeded, bd_db):
     """Bluestem starred in the old columns: Lena is still the first of the next ones (she was dropped
-    as a starred pick before #1010)."""
+    as a starred pick before #1010), then Marisa (23)."""
     _star(bd_db, [BLUESTEM])
-    res = weekly.ten_more(bd_db, AVERY, "2026-11-04")
-    assert [p["contact_id"] for p in res["picks"]] == [LENA, 23]
+    picks = [weekly.another(bd_db, AVERY, "2026-11-04")["picks"] for _ in range(2)]
+    assert [p["contact_id"] for got in picks for p in got] == [LENA, 23]
 
 
 # ── the routes ───────────────────────────────────────────────────────────────────────────────────
@@ -216,8 +220,8 @@ def test_no_account_star_route_is_registered(bd_app):
 
     routes = _bd_routes.real_routes()
     assert {r for r in routes if r[1] == "/api/bd/contacts/accounts/{id}/star"} == set()
-    assert {("PUT", "/api/bd/contacts/{id}/star"), ("DELETE", "/api/bd/contacts/{id}/star")} <= routes, \
-        "the person star still works until #1015"
+    assert {r for r in routes if r[1] == "/api/bd/contacts/{id}/star"} == set(), "the person star is gone (#1015)"
+    assert {("PUT", "/api/bd/contacts/{id}/primary"), ("DELETE", "/api/bd/contacts/{id}/primary")} <= routes
 
 
 def _old_star_week(db):
@@ -255,7 +259,8 @@ def test_the_contacts_rows_and_the_contact_answer_carry_no_account_star(bd_seede
         assert items and all(not ({"starred", "starred_by"} & set(a)) for a in items), category
         assert all("account_owner" in a for a in items), "account delete still names the account's owner"
     body = avery.get("/api/bd/contacts/%d" % DANA).json()
-    assert "account" not in body, "the contact answer's account key only carried the star"
+    # #1017 brought the account key back for Archive company; it carries no star.
+    assert not ({"starred", "starred_by"} & set(body["account"])), body["account"]
 
 
 # ── merge and Undo ───────────────────────────────────────────────────────────────────────────────
@@ -300,18 +305,6 @@ def test_undo_of_an_old_merge_event_holding_star_ignores_it(bd_seeded, bd_as_use
     assert _stars(bd_db, PRAIRIE, COTTONWOOD) == [(PRAIRIE, None), (COTTONWOOD, AVERY)]
 
 
-def test_a_merge_that_moves_the_person_star_still_undoes_it(bd_seeded, bd_as_user, bd_db):
-    """The `lead` key keeps working until Primary contacts (#1015)."""
-    avery, casey = bd_as_user(AVERY), bd_as_user(CASEY)
-    assert avery.put("/api/bd/contacts/%d/star" % DANA).status_code == 200
-    mid = _merge(casey, PRAIRIE, BLUESTEM)
-    lead = lambda co: bd_db.execute("select starred_contact_id from bd.companies where id = %s",   # noqa: E731
-                                    (co,)).fetchone()["starred_contact_id"]
-    assert lead(BLUESTEM) == DANA
-    assert casey.post(UNDO_URL % mid).status_code == 200
-    assert (lead(PRAIRIE), lead(BLUESTEM)) == (DANA, None)
-
-
 # ── the account's owner still serves account delete and Start week ───────────────────────────────
 def test_the_owner_helper_still_finds_the_accounts_owner(bd_seeded, bd_db):
     """Kaw Valley holds only maintenance people (Avery's), Bluestem Avery's and Blair's BD people
@@ -349,7 +342,7 @@ def test_no_page_doc_or_docstring_describes_account_stars(rel):
 
 def test_the_weekly_docstrings_say_maintenance_then_bd():
     for doc in (weekly.__doc__, week_router.__doc__, weekly.build_batch.__doc__, weekly.pick_weekly.__doc__,
-                weekly.rank_contacts.__doc__, weekly.ten_more.__doc__):
+                weekly.rank_contacts.__doc__, weekly.another.__doc__):
         assert "STARRED ACCOUNT" not in doc and "Starred account" not in doc and "starred pick" not in doc
     assert "1. DUE MAINTENANCE" in weekly.__doc__ and "0. STARRED" not in weekly.__doc__
     assert "THE STAR (" not in account_merge.__doc__

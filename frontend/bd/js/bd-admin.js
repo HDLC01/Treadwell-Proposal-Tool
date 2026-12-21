@@ -50,6 +50,11 @@
  * The "Of those, not from DSBC or website" goal is gone (Hanz, 2026-12-08), and with it the lock on
  * the DSBC Sales and Website Lead lead sources: they are ordinary choices now.
  *
+ * DONE BEFORE THE CRM (#1014, spec #1009 P7). Beside Pace counts from, each salesperson's number of
+ * companies finished before the CRM (users PATCH done_before_crm: a whole number, 0 or more, empty is 0).
+ * The pace on This Week adds it in the year of their Pace counts from date only. Only an admin sees the
+ * People table, so nobody else has the control.
+ *
  * GMAIL (Gmail follow-up drafts, api-contract.md). The People table's Gmail column says, read only, whose
  * Gmail is connected for follow-up drafts (GET /api/bd/admin/users' items[].gmail: {email, connected_at}
  * or null). Only the list carries it, so a role or sign-in change keeps the row's Gmail as it was.
@@ -89,10 +94,13 @@
     "col-role": "What this person can do in the BD CRM. Salespeople get a weekly list; an assistant handles " +
       "unknown calls, imports and duplicates; a manager can view any salesperson's week.",
     "role": "Changes save right away. Taking someone off Salesperson stops their weekly list.",
-    "col-pace": "The day this person's goal and Today's pace start from. Their goal for the year becomes their share of the " +
-      "year from that day; every touch this year still counts. Empty means January 1. A date from an earlier " +
-      "year counts as January 1 again, so every New Year starts the full year.",
+    "col-pace": "The day this person's pace starts from. It counts the companies they mark Done from that day, against " +
+      "ten a week to December 31. Empty means January 1. A date from an earlier year counts as January 1 again, so " +
+      "every New Year starts the full year.",
     "pace-start": "Changes save right away. Clear it to count from January 1.",
+    "col-before": "Companies this person finished before they used the BD CRM. Their pace adds this number, but only " +
+      "in the year of their Pace counts from date. 0 adds nothing.",
+    "before-crm": "Changes save right away. Empty means 0.",
     "col-signin": "Turn off to block someone from the BD CRM without deleting anything they added.",
     "signin": "Off means they cannot open the BD CRM. Their contacts and notes stay.",
     "you": "This is you. You cannot change your own role or sign-in.",
@@ -105,7 +113,8 @@
     "new-role": "What they can do. You can change it later in the table above.",
     "add-person": "Creates their BD login with the role you picked.",
     // Weekly call list
-    "friday": "Each salesperson gets a list of 10 companies to call every week. Set when it is made and how it is split.",
+    "friday": "Each salesperson gets a list of 10 companies to call every week. Set when it is made and how it is split. " +
+      "On This Week, Give me another adds one more company each time it is pressed, the next by score, and never changes the 10.",
     "weekly-on": "On: the list is made for every salesperson at the day and time below. Off: no list unless you make one below.",
     "run-day": "The day next week's list gets made. Friday, Saturday or Sunday.",
     "run-hour": "The hour the list gets made, in Central time.",
@@ -127,7 +136,7 @@
     "meet-goal": "Shown on This Week as 'Meetings this week: 2 of 5' when the goal is 5. Meetings, hosted events " +
       "and calls that set a meeting count. Set 0 to hide it.",
     "goals-save": "Saves the goals above. A new BD cadence applies to every BD contact without its own schedule right away.",
-    "live-talk": "Only live talks count toward follow-up goals and the yearly pace.",
+    "live-talk": "Only live talks count toward follow-up goals.",
     "fixed": "This rule is built in and is the same for everyone.",
     "counts": "A phone call where you talked or set a meeting, a meeting, or a hosted event.",
     "not-counts": "These are still logged on the contact, but they do not count toward goals.",
@@ -170,7 +179,8 @@
     "col-rows": "How many rows were in the file.",
     "col-created": "New contacts added.",
     "col-updated": "Contacts already here that got new details.",
-    "col-skipped": "Rows that match a contact already here and had nothing new to add. Nothing changed for them.",
+    "col-skipped": "Rows that match a contact already here and had nothing new to add, and rows for people at an " +
+      "archived company. Nothing changed for them.",
     "col-dupes": "Rows that may be the same person as a contact already here. They were added anyway, and a note " +
       "on the new contact's page names the match.",
     "col-problems": "Click to see which rows had a problem and why.",
@@ -278,7 +288,7 @@
       '<select class="select ad-role" id="ad-role-' + id + '" data-role' + help("role") + (locked ? " disabled" : "") +
       (why ? ' aria-describedby="ad-why-' + id + '"' : "") + ">" + roleOptions(u.role) + "</select>" +
       (why ? '<span class="ad-why" id="ad-why-' + id + '">' + esc(why) + "</span>" : "") + "</td>" +
-      paceCell(u) +
+      paceCell(u) + beforeCell(u) +
       '<td class="ad-c-active"><label class="ad-switch"' + help("signin") + '><button type="button" class="switch" role="switch" id="ad-active-' + id +
       '" data-active aria-checked="' + (u.active ? "true" : "false") + '" aria-label="' + (u.active ? "On" : "Off") +
       ", sign-in for " + esc(u.name) + '"' +
@@ -298,6 +308,19 @@
     return '<td class="ad-c-pace">' + label + '<label for="ad-pace-' + id + '" class="sr-only">Pace counts from, for ' + esc(u.name) + "</label>" +
       '<input class="input ad-pace" type="date" id="ad-pace-' + id + '" data-pace-start value="' + esc(u.pace_start || "") + '"' +
       help("pace-start") + " /></td>";
+  }
+
+  /** "Done before the CRM" (#1014, spec #1009 P7): a whole number for a salesperson, saved on change;
+   *  empty means 0. Anyone else has no pace, so "Not used", as Pace counts from says. */
+  function beforeCell(u) {
+    var label = '<span class="ad-before-label">Done before the CRM </span>';
+    if (u.role !== "salesperson") {
+      return '<td class="ad-c-before">' + label + '<span class="ad-pace-none">Not used</span></td>';
+    }
+    var id = esc(u.id);
+    return '<td class="ad-c-before">' + label + '<label for="ad-before-' + id + '" class="sr-only">Done before the CRM, for ' + esc(u.name) + "</label>" +
+      '<input class="input ad-before" type="number" min="0" max="10000" step="1" inputmode="numeric" id="ad-before-' + id +
+      '" data-before-crm value="' + esc(u.done_before_crm || 0) + '"' + help("before-crm") + " /></td>";
   }
 
   /** Whose Gmail is connected for follow-up drafts (read only): the address and since when, or "Not
@@ -320,6 +343,7 @@
         ? '<div class="table-wrap ad-table-wrap"><table class="table ad-users"><caption class="sr-only">People who can sign in to the BD CRM</caption><thead><tr>' +
           '<th scope="col">' + tip("col-person", "Person") + '</th><th scope="col">' + tip("col-role", "Role") +
           '</th><th scope="col">' + tip("col-pace", "Pace counts from") +
+          '</th><th scope="col" class="ad-th-before">' + tip("col-before", "Done before the CRM") +
           '</th><th scope="col">' + tip("col-signin", "Can sign in") + '</th><th scope="col">' + tip("col-seen", "Last used") +
           '</th><th scope="col">' + tip("col-gmail", "Gmail") + "</th></tr></thead><tbody>" +
           S.users.map(userRow).join("") + "</tbody></table></div>"
@@ -410,6 +434,28 @@
       ok: words });
   }
 
+  /** Saves a salesperson's "Done before the CRM" as it is changed; empty means 0. The server says when a
+   *  number is not a whole one of 0 or more, and the box goes back to what was saved. */
+  function changeBeforeCrm(inp) {
+    var id = Number(inp.closest(".ad-user").getAttribute("data-id"));
+    var u = userById(id);
+    if (!u) return;
+    var from = u.done_before_crm || 0, keep = inp.id;
+    if (inp.validity && inp.validity.badInput) { inp.value = String(from); return; }   // half typed: show the saved number
+    var to = inp.value === "" ? 0 : Number(inp.value);
+    if (to === from) { inp.value = String(from); return; }      // emptied at 0: nothing to save, show 0
+    var thisYear = String(S.today || BD.bizToday()).slice(0, 4);
+    var words = function (nu) {
+      var n = nu.done_before_crm || 0;
+      if (!n) return "Nothing done before the CRM is added to " + nu.name + "'s pace.";
+      if (!nu.pace_start || String(nu.pace_start).slice(0, 4) !== thisYear)
+        return nu.name + ": " + n + " done before the CRM. It counts once their Pace counts from date is in this year.";
+      return nu.name + "'s pace includes " + n + " done before the CRM.";
+    };
+    patchUser(id, { done_before_crm: inp.value === "" ? "" : to }, { keep: keep, undo: { done_before_crm: from },
+      undoOk: function (nu) { return "Put back: " + words(nu); }, ok: words });
+  }
+
   function toggleActive(sw) {
     var id = Number(sw.closest(".ad-user").getAttribute("data-id"));
     var u = userById(id);
@@ -435,6 +481,8 @@
       if (sel) changeRole(sel);
       var pace = e.target.closest && e.target.closest("input[data-pace-start]");
       if (pace) changePaceStart(pace);
+      var before = e.target.closest && e.target.closest("input[data-before-crm]");
+      if (before) changeBeforeCrm(before);
     });
     box.addEventListener("click", function (e) {
       var sw = e.target.closest && e.target.closest("button[data-active]");

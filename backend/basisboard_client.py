@@ -56,6 +56,7 @@ Read contract (https://api.basisboard.com/v1, `Authorization: Bearer <key>`):
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import os
@@ -265,6 +266,54 @@ class _Breaker:
 _BREAKER = _Breaker()
 
 
+# ── how many requests this process has made ──────────────────────────
+# Every request that leaves for Basisboard, retries included, is counted here, at the one place
+# they all leave from (`_get`): in all, and on the meter of whoever asked (`metered`). The bell's
+# worker reads its own meter to keep within its daily request budget (#973, notification_worker):
+# 10,000 a day is the whole account's, and our own polling once spent it by mid-afternoon
+# (basisboard-quota-is-self-inflicted). A meter is a context variable, not a thread's, because a
+# read's pages go out from a pool (`_Pool` carries the asker's context onto its threads); a page or
+# the Analytics refresh asking at the same moment is never charged to the worker.
+_REQUESTS_LOCK = threading.Lock()
+_REQUESTS = {"n": 0}
+_METER: "contextvars.ContextVar[Optional[Dict[str, int]]]" = contextvars.ContextVar(
+    "basisboard_meter", default=None)
+
+
+def _count_request() -> None:
+    meter = _METER.get()
+    with _REQUESTS_LOCK:
+        _REQUESTS["n"] += 1
+        if meter is not None:
+            meter["n"] += 1
+
+
+@contextmanager
+def metered():
+    """Count the Basisboard requests made by what runs inside this block, on this thread and on
+    the pools it starts, and nobody else's: `with metered() as m: ...; m["n"]`."""
+    meter = {"n": 0}
+    token = _METER.set(meter)
+    try:
+        yield meter
+    finally:
+        _METER.reset(token)
+
+
+class _Pool(ThreadPoolExecutor):
+    """A thread pool whose tasks run in the submitter's context, so a page fetched on a pool thread
+    is counted on the meter of whoever asked for the read (`metered`)."""
+
+    def submit(self, fn, /, *args, **kwargs):
+        return super().submit(contextvars.copy_context().run, fn, *args, **kwargs)
+
+
+def requests_made() -> int:
+    """Basisboard requests this process has sent since it started (every attempt counted)."""
+    with _REQUESTS_LOCK:
+        return _REQUESTS["n"]
+
+
 class BasisboardUnavailable(RuntimeError):
     """The breaker is open. Raised instead of dialling out, so no thread sleeps."""
 
@@ -375,6 +424,7 @@ def _get(client, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str
     rate_limited = False
     for attempt in range(_RETRIES + 1):
         _PACER.wait()
+        _count_request()
         try:
             resp = client.get(_api_base() + path, params=params)
         except httpx.TransportError as exc:                 # network blip / timeout
@@ -544,8 +594,19 @@ def _dollars(cents: Any) -> Optional[float]:
         return None
 
 
+def _bid_date(p: Dict[str, Any], invites: Dict[str, Any]) -> Optional[str]:
+    """An opportunity's bid date: its latest invite's deadline (projects carry none of their own),
+    or None."""
+    due = []
+    for bid in (p.get("bidInviteIds") or []):
+        inv = invites.get(bid)
+        if isinstance(inv, dict) and (inv.get("bidDeadlineAt") or inv.get("scrapedBidDeadlineAt")):
+            due.append(inv.get("bidDeadlineAt") or inv.get("scrapedBidDeadlineAt"))
+    return max(due) if due else None
+
+
 def _shape_project(p: Dict[str, Any], stages: Dict[str, Dict[str, Any]],
-                   users: Dict[str, str]) -> Dict[str, Any]:
+                   users: Dict[str, str], invites: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     st = stages.get(p.get("stageId")) or {}
     return {
         "id": p.get("id"),
@@ -559,20 +620,25 @@ def _shape_project(p: Dict[str, Any], stages: Dict[str, Dict[str, Any]],
         "estimators": [users.get(uid) for uid in (p.get("estimatorIds") or []) if users.get(uid)],
         "awarded": bool(p.get("awardedAt")),
         "archived": bool(p.get("archivedAt")),
+        # What the bell needs to tell "on the Bid Calendar with no Project" (#973). They come in
+        # the same detail answer the board already reads: no extra request.
+        "bid_deadline_at": _bid_date(p, invites or {}),
+        "submitted": bool(p.get("submittedAt")),
+        "lost": bool(p.get("lostAt")),
     }
 
 
 def _build_pipeline() -> Dict[str, Any]:
     """Fetch everything concurrently over one pooled client, then shape + sort."""
-    with _session() as client, ThreadPoolExecutor(max_workers=_CONCURRENCY) as ex:
+    with _session() as client, _Pool(max_workers=_CONCURRENCY) as ex:
         f_stages = ex.submit(_fetch_stages, client)
         f_users = ex.submit(_fetch_users, client)
         pids, total = _fetch_project_ids(client, _max_projects(), ex)
-        raw = _fetch_projects(client, pids, ex)
+        raw, invites, _ = _fetch_projects_full(client, pids, ex)
         stages, users = f_stages.result(), f_users.result()
 
     # Pipeline view = active bids: drop deleted + archived.
-    shaped = [_shape_project(p, stages, users) for p in raw
+    shaped = [_shape_project(p, stages, users, invites) for p in raw
               if not p.get("deletedAt") and not p.get("archivedAt")]
     shaped.sort(key=lambda x: (x["stage_order"], x["name"].lower()))
     stage_cols = sorted(
@@ -627,7 +693,7 @@ def get_pipeline() -> Dict[str, Any]:
 # ── inbox (lead messages) ─────────────────────────────────────────────
 def _build_inbox(status: str) -> Dict[str, Any]:
     """Fetch the message pages + the stats header over one pooled client."""
-    with _session() as client, ThreadPoolExecutor(max_workers=_CONCURRENCY) as ex:
+    with _session() as client, _Pool(max_workers=_CONCURRENCY) as ex:
         f_stats = ex.submit(_fetch_message_stats, client)
         messages, total = _fetch_messages(client, status, _max_messages(), ex)
         try:
@@ -960,7 +1026,7 @@ def _row_in_pull_window(row: Dict[str, Any], win: Dict[str, Any], today: str) ->
 
 def _build_analytics() -> Dict[str, Any]:
     """Fetch the bid history concurrently over one pooled client, then shape."""
-    with _session() as client, ThreadPoolExecutor(max_workers=_CONCURRENCY) as ex:
+    with _session() as client, _Pool(max_workers=_CONCURRENCY) as ex:
         f_stages = ex.submit(_fetch_stages, client)
         f_users = ex.submit(_fetch_users, client)
         f_trade = ex.submit(_fetch_trade_field_id, client)

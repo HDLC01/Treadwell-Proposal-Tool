@@ -321,11 +321,18 @@
     unconfirmed: "marked this contact as not confirmed", duplicate_cleared: "marked this as not a duplicate",
     owner_changed: "changed the owner", frequency_changed: "changed how often to follow up",
     merged: "merged a duplicate into this contact", archived: "archived this contact",
-    restored: "restored this contact", added_from_quote: "added this contact from a quote",
+    restored: "restored this contact", added_from_quote: "added this contact from a proposal",
     // A follow-up email saved in the person's Gmail drafts: never a live talk, never sent by the CRM.
     email_drafted: "drafted a follow-up email in Gmail",
     // A Find email found detail someone used (#999).
     email_found: "used an email found on the web", phone_found: "used a phone found on the web",
+    // A Primary contact marked or unmarked (#1015).
+    contact_made_primary: "made this a primary contact", contact_primary_removed: "took this off the primary contacts",
+    // Unconfirmed values (#1066): the Nightly search's fill, and a person's Confirmed / Wrong, remove.
+    email_search_filled: "found an email by search, not confirmed",
+    phone_search_filled: "found a phone by search, not confirmed",
+    email_checked: "confirmed the email", phone_checked: "confirmed the phone",
+    email_wrong: "removed the email: wrong", phone_wrong: "removed the phone: wrong",
   };
 
   // ── the redesign's helpers (docs: the apply plan, section 1.6) ───────────────────────────
@@ -357,51 +364,54 @@
   function coIconHTML() { return '<span class="bd-co-ico" aria-hidden="true">' + icon("building", 18) + "</span>"; }
   function coChevHTML() { return '<span class="bd-co-chev" aria-hidden="true">' + icon("chev-right", 18) + "</span>"; }
 
-  /** The star of a Starred contact (#861, GLOSSARY.md): the one person at a company to reach first. The
-   *  same on This Week (left of a person's avatar and name, and of Next up's name), on Contacts' person
-   *  rows and on the contact page, drawn full size (bd.css .bd-star .bd-pstar).
-   *  A toggle button (data-act="star-person", data-contact-star = the contact's id, aria-pressed) for
-   *  whom mayStarPerson allows; else, when `p` is starred, a plain filled star; else nothing. `p` is the
-   *  person ({id, name, starred}); `company` the company's name, for the words; `id` an optional id for
-   *  the button (a page puts focus back on it after a redraw). */
-  function personStarHTML(p, may, company, id) {
-    var on = !!(p && p.starred);
-    var cid = p && p.id != null ? ' data-contact-star="' + esc(p.id) + '"' : "";
+  /** The star of a Primary contact (#1015, GLOSSARY.md): a person at an account marked as one to reach
+   *  first; an account may have several. The same on This Week (left of a person's avatar and name, and
+   *  of Next up's name), on Contacts' person rows and on the contact page, drawn full size (bd.css
+   *  .bd-star .bd-pstar), filled bronze when on. A toggle button (data-act="primary-person",
+   *  data-contact-primary = the contact's id, aria-pressed) for whom mayMarkPrimary allows; else, when
+   *  `p` is primary, a plain filled star; else nothing. `p` is the person ({id, name, primary});
+   *  `company` the company's name, for the words; `id` an optional id for the button (a page puts focus
+   *  back on it after a redraw). */
+  function primaryHTML(p, may, company, id) {
+    var on = !!(p && p.primary);
+    var cid = p && p.id != null ? ' data-contact-primary="' + esc(p.id) + '"' : "";
     var where = company ? " at " + company : "";
     if (!may) {
-      return on ? '<span class="bd-star bd-pstar is-on is-static" role="img" aria-label="Starred contact"' + cid +
-        ' title="' + esc("Starred: the one to reach first" + where) + '">' + icon("star", 18) + "</span>" : "";
+      return on ? '<span class="bd-star bd-pstar is-on is-static" role="img" aria-label="Primary contact"' + cid +
+        ' title="' + esc("Primary contact" + where) + '">' + icon("star", 18) + "</span>" : "";
     }
     return '<button type="button" class="btn btn-icon btn-sm bd-star bd-pstar' + (on ? " is-on" : "") + '"' + (id ? ' id="' + esc(id) + '"' : "") +
-      ' data-act="star-person"' + cid + ' aria-pressed="' + (on ? "true" : "false") + '" aria-label="' + esc("Star " + ((p && p.name) || "this person")) +
-      '" title="' + esc(on ? "Starred: the one to reach first" + where + ". Click to take the star off." : "Star: the one to reach first" + where) + '">' +
+      ' data-act="primary-person"' + cid + ' aria-pressed="' + (on ? "true" : "false") + '" aria-label="' +
+      esc("Primary contact: " + ((p && p.name) || "this person")) + '" title="' +
+      esc(on ? "Primary contact" + where + ". Click to take it off." : "Make a primary contact" + where) + '">' +
       icon("star", 18) + "</button>";
   }
 
-  /** Star (on) or take the star off (off) contact `contactId` (#861): PUT or DELETE
-   *  /api/bd/contacts/{id}/star. Resolves the server's answer ({contact, company, starred, moved_from}). */
-  function setPersonStar(contactId, on) {
+  /** " is-primary" for a person line of a Primary contact (#1015: gold, bd.css), else "". */
+  function primaryClass(p) { return p && p.primary ? " is-primary" : ""; }
+
+  /** Mark (on) or unmark (off) contact `contactId` as a Primary contact (#1015): PUT or DELETE
+   *  /api/bd/contacts/{id}/primary. Resolves the server's answer ({contact, company, primary}). */
+  function setPrimary(contactId, on) {
     var Api = window.BDApi;
-    if (on) return Api.put(Api.path("contacts", contactId, "star"));
-    return Api.del(Api.path("contacts", contactId, "star"));
+    if (on) return Api.put(Api.path("contacts", contactId, "primary"));
+    return Api.del(Api.path("contacts", contactId, "primary"));
   }
 
-  /** May the signed-in person (`me`) star or unstar a contact (#861)? The rule PUT and DELETE
-   *  /api/bd/contacts/{id}/star apply: can.star_account (the person star's door), then a BD
-   *  admin on anyone, else the contact's owner (`owner`, a UserRef) only. Owning the account is not it. */
-  function mayStarPerson(can, me, owner) {
-    if (!can || can.star_account !== true) return false;
+  /** May the signed-in person (`me`) mark or unmark a Primary contact (#1015)? The rule PUT and DELETE
+   *  /api/bd/contacts/{id}/primary apply: can.set_primary, then a BD admin on anyone, else the
+   *  contact's owner (`owner`, a UserRef) only. Owning the account is not it. */
+  function mayMarkPrimary(can, me, owner) {
+    if (!can || can.set_primary !== true) return false;
     if (can.admin === true) return true;
     if (!me || me.id == null) return false;
     return !!(owner && owner.id === me.id);
   }
 
-  /** What the page says after a person's star (#861): it counts at once (this week's row leads with
-   *  them), and when the star moved, from whom (`movedFrom`, the answer's moved_from). */
-  function personStarWords(name, company, on, movedFrom) {
-    if (!on) return name + " is no longer starred.";
-    return name + " is starred" + (company ? " at " + company : "") + ". When it is on This Week, its row leads with them." +
-      (movedFrom && movedFrom.name ? " The star moved from " + movedFrom.name + "." : "");
+  /** What the page says after a person is marked or unmarked (#1015). Marking one never unmarks another. */
+  function primaryWords(name, company, on) {
+    if (!on) return name + " is no longer a primary contact.";
+    return name + " is now a primary contact" + (company ? " at " + company : "") + ".";
   }
 
   /** "Good morning" / "Good afternoon" / "Good evening" from the wall-clock hour of a Central ISO
@@ -598,38 +608,61 @@
     return Math.max(1, Math.floor(daysLeft / 7));
   }
 
-  /** The pace in words, one source for This Week (week.pace) and Analytics
-   *  (interactions_vs_target): {completed, required_to_date, target_total, start?} in, the contract's
-   *  half-up rounding (-14.5 -> -14). `target_total` is the goal from the person's start (#941);
-   *  `completed` is every touch this year whatever the start (Hanz, 2026-12-14), so the caption always
-   *  says "this year". Returns {pct, target, done, dueToday, delta, state ("behind" | "ahead" | "on"),
-   *  short ("15 behind"), sentence ("15 behind. About 2 extra calls a week catches up."), caption
-   *  ("61 of 90 this year · 8 weeks left", "78 of 102 this year · 2 weeks left")}. */
+  /** The pace in words, one source for This Week (week.pace) and Analytics (interactions_vs_target):
+   *  {completed, required_to_date, target_total, start?, state?} in. #1013: the pace counts companies
+   *  marked Done from the person's start (`start`, "YYYY-MM-DD"; none or January 1 is "this year") against
+   *  ten a week. `state` is the server's (ahead | close | behind); an answer without one (Analytics) gets
+   *  the same rule: ahead at or above Today's pace, close less than 10% under it, else behind, compared in
+   *  whole tenths. dueToday is Today's pace in tenths (12.8) and dueTodayText its words ("12.8", "13" for a
+   *  whole number), so the marker never reads as on pace when the words say short. delta is whole companies
+   *  over it, rounded down. Returns {pct, target, done, dueToday, dueTodayText, delta, state, word ("Ahead" | "Close" |
+   *  "Behind"), short (the word), pill (ok | warn | danger), lead ("2 companies short of Today's pace."),
+   *  sentence (lead plus "About 1 extra company a week catches up." when behind, or "Nice work."),
+   *  caption ("11 of 35 companies done since Dec 7 · 2 weeks left")}. When the answer's done_before_crm
+   *  (#1014) is above 0, `completed` already holds it and the caption says so: "31 of 55 companies done
+   *  since Nov 23 · includes 20 done before the CRM · 2 weeks left". */
   function paceWords(pace, today) {
     var p = pace || {};
     var done = Number(p.completed) || 0;
     var target = Number(p.target_total) || 0;
     var req = Number(p.required_to_date) || 0;
+    var reqTenths = Math.round(10 * req);
     var pct = target > 0 ? Math.round((100 * done) / target) : 0;
-    var delta = target > 0 ? Math.round(done - req) : 0;
-    var state = delta < 0 ? "behind" : (delta > 0 ? "ahead" : "on");
-    var weeks = weeksLeft(today);
-    var short, sentence;
-    if (state === "behind") {
-      var extra = Math.ceil(Math.abs(delta) / weeks);
-      short = Math.abs(delta) + " behind";
-      sentence = short + ". About " + plural(extra, "extra call") + " a week catches up.";
-    } else if (state === "ahead") {
-      short = delta + " ahead";
-      sentence = short + ". Nice work.";
-    } else {
-      short = "On pace";
-      sentence = "Right on pace.";
+    var delta = target > 0 ? Math.floor((10 * done - reqTenths) / 10) : 0;
+    if (delta === 0) delta = 0;
+    var state = p.state;
+    if (state !== "ahead" && state !== "close" && state !== "behind") {
+      state = 10 * done >= reqTenths ? "ahead" : (100 * done > 9 * reqTenths ? "close" : "behind");
     }
+    var weeks = weeksLeft(today);
+    var gap = reqTenths - 10 * done;                   // tenths short of Today's pace (negative: over it)
+    var co = function (n) { return plural(n, "company", "companies"); };
+    var lead, more = "";
+    if (state === "ahead") {
+      var over = Math.floor(-gap / 10);
+      if (over >= 1) { lead = co(over) + " more than Today's pace."; more = "Nice work."; }
+      else lead = "Right on Today's pace.";
+    } else {
+      var short = Math.max(1, Math.ceil(gap / 10));
+      lead = co(short) + " short of Today's pace.";
+      if (state === "behind") {
+        more = "About " + plural(Math.ceil(short / weeks), "extra company", "extra companies") + " a week catches up.";
+      }
+    }
+    var word = state === "ahead" ? "Ahead" : (state === "close" ? "Close" : "Behind");
+    var before = typeof p.done_before_crm === "number" && p.done_before_crm > 0 && Math.floor(p.done_before_crm) === p.done_before_crm
+      ? p.done_before_crm : 0;
+    var start = /^\d{4}-\d{2}-\d{2}$/.test(String(p.start || "")) ? String(p.start) : "";
+    var when = !start || start.slice(5) === "01-01" ? "this year"
+      : (today && start > String(today).slice(0, 10) ? "from " : "since ") + fmtBizDate(start, "monthday");
     return {
-      pct: pct, target: target, done: done, dueToday: Math.round(req), delta: delta, state: state,
-      short: short, sentence: sentence,
-      caption: done + " of " + target + " this year · " + plural(weeks, "week") + " left",
+      pct: pct, target: target, done: done, dueToday: reqTenths / 10,
+      dueTodayText: reqTenths % 10 === 0 ? String(reqTenths / 10) : (reqTenths / 10).toFixed(1),
+      delta: delta, state: state,
+      word: word, short: word, pill: state === "ahead" ? "ok" : (state === "close" ? "warn" : "danger"),
+      lead: lead, sentence: more ? lead + " " + more : lead,
+      caption: done + " of " + target + " " + (target === 1 ? "company" : "companies") + " done " + when +
+        (before ? " · includes " + before + " done before the CRM" : "") + " · " + plural(weeks, "week") + " left",
     };
   }
 
@@ -934,6 +967,41 @@
     return !!(owner && owner.id != null && me && owner.id === me.id);
   }
 
+  // ── archive a company (#1017, GLOSSARY.md "Archived account") ─────────────────────────────────────
+  /** May the signed-in person archive or restore an account? /api/bd/me's `can` and `user` (`me`), and the
+   *  account's owner (`owner`, a UserRef): can.archive_company, and then an admin on any account, anyone
+   *  else only on an account they own. The route's own rule (bd/auth.py may_archive_company). */
+  function mayArchiveCompany(can, me, owner) {
+    if (!can || can.archive_company !== true) return false;
+    if (can.admin === true) return true;
+    return !!(owner && owner.id != null && me && owner.id === me.id);
+  }
+
+  /** The confirm before an archive: "Archive Bluestem Logistics?" and "3 people. They leave every list
+   *  until you restore the company." */
+  function archiveConfirm(name, people) {
+    return { title: "Archive " + name + "?",
+      text: plural(Number(people) || 0, "person", "people") + ". They leave every list until you restore the company." };
+  }
+
+  /** "Bluestem Logistics is archived, by Avery Quill on Dec 15, 2026. Why: closed for winter." `a` carries
+   *  archived_at, archived_by (UserRef or null) and archive_reason (or null): who, when, why. */
+  function archivedWords(name, a) {
+    a = a || {};
+    var by = a.archived_by && a.archived_by.name;
+    var when = a.archived_at ? fmtBizDate(a.archived_at) : "";
+    var out = name + " is archived" + (by ? ", by " + by : "") + (when ? (by ? " on " : ", on ") + when : "") + ".";
+    var why = String(a.archive_reason || "").trim();
+    return out + (why ? " Why: " + why + (/[.!?]$/.test(why) ? "" : ".") : "");
+  }
+
+  /** Archive or restore account `id` (POST /api/bd/contacts/accounts/{id}/archive, body {archived, reason?}):
+   *  the one call the contact page and the Contacts page's Archived tab make. */
+  function archiveCompany(id, body) {
+    var Api = window.BDApi;
+    return Api.post(Api.path("contacts", "accounts", id, "archive"), body || {});
+  }
+
   /** "A", "A and B", "A, B and C"; blanks are left out. The one list-of-names helper (the recorder chip's
    *  computer names use it too). */
   function andList(names) {
@@ -1013,7 +1081,7 @@
   /** The pick lists and the maintenance number a page offers when GET /api/bd/settings did not
    *  answer: bd/appsettings.py's defaults (test_bd_shared_helpers_js keeps the two the same). */
   var SETTING_FALLBACK = {
-    lead_sources: ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc"],
+    lead_sources: ["Current Account", "DSBC Sales", "Website Lead", "Other/Misc", "Proposal"],
     industries: ["Manufacturing", "Other", "Food Processing", "GC", "Life Science", "Restaurant", "Education", "Warehouse", "Retail", "Healthcare"],
     stages: ["Meeting Set", "Met", "Proposal", "Won"],
     account_types: ["Utility", "Manufacturing", "Pharma", "GC"],
@@ -1175,7 +1243,7 @@
   }
 
   // ── toasts (#807: moved in from BD's own shell, which the tool's shell replaced) ─────────────
-  // The tool's toasts (#tw-toasts, auth.js) are its customer-message previews; BD's are the answers
+  // The tool's Urgent pop-up (#tw-urgent, auth.js, #971) is the bell's; BD's toasts are the answers
   // to what the person just did ("Done. Nothing logged.", with Undo), so they keep their own stack,
   // #bd-toasts, styled by bd.css and above an open sheet.
 
@@ -1577,10 +1645,15 @@
    *  /api/bd/contacts/{id}/gmail-compose) and opens it in their normal Gmail, as the AI draft's Open in
    *  Gmail does. The new tab is opened HERE, in the click, so no pop-up blocker stops it, and is sent on
    *  once the server answers; on any failure it goes to the link's own window, so the person always gets
-   *  one, and a 409 (not connected, the connection ended) reads the status again for the page. Not
-   *  connected (or not known yet), a middle or modified click, or a blocked pop-up: false, and the link
-   *  opens as it always has. True when it took the click. */
-  function gmailComposeClick(e, link, contactId) {
+   *  one, and a 409 (not connected, the connection ended) reads the status again for the page. The one
+   *  exception is the server refusing the ADDRESS (fields.to: none, not a plain address, or "Confirm the
+   *  email first" for an Unconfirmed email, settled question 8 on #1064), or the COMPANY (fields.company,
+   *  "Restore <Company> first.", #1019: it was archived since): the page was drawn before that changed, so
+   *  going to the link's window would write To the very person the server refused.
+   *  Then the tab is closed, the refusal is a toast, and `onRefused` (the page's, optional) reads the
+   *  contact again. Not connected (or not known yet), a middle or modified click, or a blocked pop-up:
+   *  false, and the link opens as it always has. True when it took the click. */
+  function gmailComposeClick(e, link, contactId, onRefused) {
     if (!e || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
     if (!gmailNow || gmailNow.connected !== true || !link || !contactId) return false;
     var fallback = link.href;
@@ -1593,6 +1666,12 @@
     window.BDApi.post(window.BDApi.path("contacts", contactId, "gmail-compose"), {}).then(function (r) {
       w.location.replace(gmailDraftUrl(r && r.draft && r.draft.gmail_url) || fallback);
     }, function (err) {
+      if (err && err.fields && (err.fields.to || err.fields.company)) {
+        try { w.close(); } catch (x) { /* a blank tab is left; it never goes To the address */ }
+        toast(errText(err), { kind: "error" });
+        if (typeof onRefused === "function") onRefused(err);
+        return;
+      }
       w.location.replace(fallback);
       if (err && err.status === 409) gmailStatus(true).then(function (gs) { if (gs) gmailSet(gs); });
     });
@@ -1890,10 +1969,14 @@
   }
 
   /** Show the words of `t` (an element with data-help), tied to `focusEl` (the control that has the
-   *  focus, when it is inside `t`) or to `t` itself. */
+   *  focus, when it is inside `t`) or to `t` itself. Words of its own (data-tip, already plain text: an
+   *  Unconfirmed value's "Found on <page>", #1066) win over the page's table. A control whose box is open
+   *  (aria-expanded) shows none to a mouse or the keyboard: the box says them; a tap still shows them, as
+   *  the box is a sheet at the bottom of a phone. */
   function showTip(t, focusEl) {
-    var words = tipText(t.getAttribute("data-help"));
+    var words = t.hasAttribute("data-tip") ? String(t.getAttribute("data-tip") || "") : tipText(t.getAttribute("data-help"));
     if (!words) return;
+    if (t.getAttribute("aria-expanded") === "true" && !TIP.touch) return;
     // A control a dialog now covers (the page behind an open BD.sheet is inert) shows nothing: its
     // words would float over the dialog, pointing at a button nobody can see.
     if (t.closest("[inert]")) return;
@@ -2013,8 +2096,244 @@
   /** Give the page's words (one table: {key: sentence}) and start showing them. */
   function tipsUse(table) {
     TIP.words = table || {};
+    tipsWire();
+  }
+
+  /** Start showing words without a table of the page's own: controls carrying their own (data-tip). */
+  function tipsWire() {
     if (document.body) tipBox();       // in place before any control names it
     wireTips();
+  }
+
+  // ── links to web pages (#999, moved here for #1066) ──────────────────────────────────────────
+  /** An http or https link as it may be put in an href, or "" (then it is shown as text only): a host,
+   *  no space and no control character. Every page link a search brought back goes through it. */
+  function webHref(u) {
+    var h = String(u == null ? "" : u).trim();
+    if (!/^https?:\/\/[^\s\/?#]+/i.test(h) || /[\s\u0000-\u001f\u007f]/.test(h)) return "";
+    return h;
+  }
+  /** A link's host, for "From example.com" and "Found on example.com". */
+  function hostOf(u) { return String(u || "").replace(/^https?:\/\//i, "").split(/[\/?#]/)[0]; }
+
+  // ── Unconfirmed email and Unconfirmed phone (#1066, spec #1064; GLOSSARY.md) ─────────────────
+  // A value the Nightly search put into the contact's Email or Phone that nobody has confirmed. The
+  // contact's unconfirmed_email / unconfirmed_phone ({found_detail_id, source_url, found}, or null) says
+  // so. It is drawn in BD's caution style with a warning sign in front: a real button whose spoken label
+  // names the field, the person and the state, whose words (BD.tips, per value: data-tip) show on hover,
+  // keyboard focus and tap, and which opens the confirm box (BD.unconfirmed.open): the words again, the
+  // page link, and Confirmed / Wrong, remove for anyone who can edit the contact (never a BD manager). Not
+  // "Needs confirming" or "Not the right person", which are about the contact.
+  var UNC_FIELD = { email: "email", phone: "phone" };
+  var UNC_LEAD = "Found by search, not confirmed.";
+  var UNC = { box: null, sign: null, o: null, placing: false };
+
+  /** The hover words: "Found by search, not confirmed." and where it came from. */
+  function uncWords(mark, kind) {
+    if (!mark) return "";
+    var src = webHref(mark.source_url);
+    if (mark.found) return UNC_LEAD + " Found on " + (src ? hostOf(src) : "a page") + ".";
+    if (kind === "email") return UNC_LEAD + (src ? " A guess from the company website's email pattern." : " A guess from co-workers' emails.");
+    return UNC_LEAD + " A guess.";
+  }
+
+  /** The sign's spoken label: "Marisa Cole's email: found by search, not confirmed. Open to confirm." */
+  function uncLabel(name, kind, canAct) {
+    return (name ? name + "'s " : "The ") + UNC_FIELD[kind] + ": found by search, not confirmed. " +
+      (canAct ? "Open to confirm." : "Open to see where it came from.");
+  }
+
+  /** The warning sign. o: {kind, mark, name, canAct}. */
+  function uncSignHTML(o) {
+    return '<button type="button" class="unc-sign" data-unc="' + esc(o.kind) + '" data-help="unconfirmed" data-tip="' +
+      esc(uncWords(o.mark, o.kind)) + '" aria-haspopup="dialog" aria-expanded="false" aria-label="' +
+      esc(uncLabel(o.name, o.kind, o.canAct)) + '">' + icon("warning", 16) + "</button>";
+  }
+
+  /** An email escaped, with a line break allowed after its @ and before each dot, so a long one wraps there on a
+   *  phone and never mid-word ("example.co / m"). */
+  function uncEmailHTML(v) {
+    return esc(v == null ? "" : String(v)).replace(/@/g, "@<wbr>").replace(/\./g, "<wbr>.");
+  }
+
+  /** The value in the caution style, the sign in front. `inner` is markup already escaped (the value, or
+   *  a tel: link around it: an unconfirmed phone still calls). */
+  function uncValueHTML(o, inner) {
+    return '<span class="unc-val" data-unc-field="' + esc(o.kind) + '">' + uncSignHTML(o) + '<span class="unc-text">' + inner + "</span></span>";
+  }
+
+  // The "Call <number>" buttons (#1067, settled question 20): an Unconfirmed phone shows the warning icon
+  // inside the button, and "not confirmed" in its spoken label. Not a sign of its own: the button still calls.
+  var UNC_CALL_WORDS = ", not confirmed";
+  /** The warning icon to put after a Call button's words (hidden from a screen reader, which hears
+   *  uncCallAttr's label): "" for a normal phone. */
+  function uncCallHTML(on) { return on ? '<span class="unc-call" aria-hidden="true">' + icon("warning", 16) + "</span>" : ""; }
+  /** ' aria-label="Call 913-555-0101, not confirmed"' for a Call button whose words are `words`; "" for a
+   *  normal phone, whose words are its name. */
+  function uncCallAttr(words, on) { return on ? ' aria-label="' + esc(words + UNC_CALL_WORDS) + '"' : ""; }
+  /** Words to add to an icon-only Call button's aria-label: "" for a normal phone. */
+  function uncCallWords(on) { return on ? UNC_CALL_WORDS : ""; }
+
+  // What Confirmed and Wrong, remove change on a person a list page holds (the Contacts page's account
+  // person, This Week's person and task contact): the server's answer's full Contact carries them all.
+  var UNC_KEYS = ["email", "phone", "phone_e164", "unconfirmed_email", "unconfirmed_phone"];
+  /** Copy the email, the phone and their unconfirmed marks of `contact` onto `who`, when it is that person. */
+  function uncPatch(who, contact) {
+    if (!who || !contact || String(who.id) !== String(contact.id)) return;
+    UNC_KEYS.forEach(function (k) { if (Object.prototype.hasOwnProperty.call(contact, k)) who[k] = contact[k]; });
+  }
+
+  /** Under the sign on a wide screen, above it when there is no room below, inside the screen; on a phone
+   *  bd.css makes it a sheet at the bottom and nothing is set here. A sign redrawn away closes it. */
+  function uncPlace() {
+    var box = UNC.box, s = UNC.sign;
+    if (!box) return;
+    if (!s || !s.isConnected || !s.getClientRects().length) { uncClose(false); return; }
+    var wideScreen = !window.matchMedia || window.matchMedia("(min-width: 768px)").matches;
+    box.classList.toggle("is-sheet", !wideScreen);
+    if (!wideScreen) { box.style.left = ""; box.style.top = ""; return; }
+    var r = s.getBoundingClientRect();
+    var vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    var w = box.offsetWidth, h = box.offsetHeight;
+    var top = r.bottom + TIP_GAP;
+    if (top + h > vh - TIP_GAP && r.top - TIP_GAP - h >= TIP_GAP) top = r.top - TIP_GAP - h;
+    box.style.left = Math.max(TIP_GAP, Math.min(r.left, vw - w - TIP_GAP)) + "px";
+    box.style.top = Math.max(TIP_GAP, Math.min(top, vh - h - TIP_GAP)) + "px";
+  }
+
+  /** Close the box; `back` puts the focus on its sign again (Escape, Close). */
+  function uncClose(back) {
+    var box = UNC.box, s = UNC.sign;
+    UNC.box = null;
+    UNC.sign = null;
+    UNC.o = null;
+    if (box && box.parentNode) box.parentNode.removeChild(box);
+    if (s) {
+      s.setAttribute("aria-expanded", "false");
+      if (back && s.isConnected) s.focus();
+    }
+  }
+
+  /** The box sits at the end of the page, so Tab past its last control (or Shift+Tab before its first)
+   *  closes it and puts the focus back on its sign, never in the browser bar or at the page's far end. */
+  function uncTab(e) {
+    var all = Array.prototype.filter.call(UNC.box.querySelectorAll("a[href], button:not([disabled])"),
+      function (el) { return el.getClientRects().length > 0; });
+    if (!all.length || document.activeElement !== (e.shiftKey ? all[0] : all[all.length - 1])) return;
+    e.preventDefault();
+    uncClose(true);
+  }
+
+  function uncKey(e) {
+    if (!UNC.box) return;
+    if (e.key === "Tab" && UNC.box.contains(document.activeElement)) { uncTab(e); return; }
+    if (e.key !== "Escape") return;
+    // The words over the page close first (BD.tips' own Escape runs before this, in the capture phase).
+    e.preventDefault();
+    uncClose(true);
+  }
+
+  /** Focus moved off the box some other way (a shortcut, a script): the box closes and leaves it there. */
+  function uncFocus(e) {
+    if (!UNC.box) return;
+    var t = e.target;
+    if (UNC.box.contains(t) || (UNC.sign && UNC.sign.contains(t))) return;
+    uncClose(false);
+  }
+
+  function uncOutside(e) {
+    if (!UNC.box) return;
+    var t = e.target;
+    if (UNC.box.contains(t) || (UNC.sign && UNC.sign.contains(t))) return;
+    uncClose(false);
+  }
+
+  /** Confirmed or Wrong, remove: the server's answer goes to o.done(answer, act); a refusal shows in the box. */
+  function uncAct(btn, act) {
+    var o = UNC.o;
+    if (!o) return;
+    var Api = window.BDApi;
+    var err = UNC.box.querySelector(".unc-pop-err");
+    Array.prototype.forEach.call(UNC.box.querySelectorAll("[data-unc-act]"), function (b) { setBusy(b, true); });
+    err.hidden = true;
+    var box = UNC.box;
+    var did = o.mark.found_detail_id;
+    Api.post(act === "confirm" ? Api.path("contacts", o.contactId, "found-details", did, "confirm-value")
+      : Api.path("contacts", o.contactId, "found-details", did, "remove-value"), {}).then(function (r) {
+      if (UNC.box === box) uncClose(false);
+      if (typeof o.done === "function") o.done(r, act);
+    }, function (e) {
+      if (UNC.box !== box) return;
+      Array.prototype.forEach.call(box.querySelectorAll("[data-unc-act]"), function (b) { setBusy(b, false); });
+      err.textContent = errText(e);
+      err.hidden = false;
+      // The value changed meanwhile (typed over, or settled in another tab): the page reads it again.
+      if (e && e.status === 409 && typeof o.stale === "function") o.stale(e);
+    });
+  }
+
+  /** The sentence naming a Possible duplicate `dup` ({name, company}) in a toast, the same after Details,
+   *  Use and Confirmed. "Prairie Ridge Builders, Inc." ends it with its own full stop, never two. */
+  function dupWords(dup) {
+    var at = String(dup && dup.company || "").replace(/\.+$/, "");
+    return "This may be the same person as " + dup.name + (at ? " at " + at : "") + ".";
+  }
+
+  /** The toast after Confirmed or Wrong, remove, from the server's answer `r`. Confirmed runs the Possible
+   *  duplicate check the way Use does (#1070): a match is named, as Use's toast names it. */
+  function uncSettled(kind, act, r) {
+    var word = kind === "email" ? "Email" : "Phone";
+    if (act !== "confirm") { toast(word + " removed.", { kind: "ok" }); return; }
+    var dup = ((r && r.possible_duplicates) || [])[0];
+    if (dup) toast(word + " confirmed. " + dupWords(dup), { kind: "info", ms: 8000 });
+    else toast(word + " confirmed.", { kind: "ok" });
+  }
+
+  /** Open the confirm box by `sign`. o: {kind, mark, name, value (as shown), canAct, contactId,
+   *  done(answer, act), stale(error)}. Pressing the same sign again closes it. */
+  function uncOpen(sign, o) {
+    if (UNC.box && UNC.sign === sign) { uncClose(true); return; }
+    uncClose(false);
+    hideTip();
+    var words = uncWords(o.mark, o.kind);
+    var src = webHref(o.mark && o.mark.source_url);
+    var box = document.createElement("div");
+    box.className = "unc-pop";
+    box.id = "unc-pop";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-labelledby", "unc-pop-h");
+    box.setAttribute("aria-describedby", "unc-pop-words");
+    var title = (o.kind === "email" ? "Email" : "Phone") + " not confirmed";
+    box.innerHTML = '<div class="unc-pop-head">' + icon("warning", 18) + '<h2 class="unc-pop-h" id="unc-pop-h">' + esc(title) + "</h2>" +
+      '<button type="button" class="btn btn-icon unc-pop-x" data-unc-close aria-label="Close">' + icon("x", 20) + "</button></div>" +
+      '<p class="unc-pop-val">' + (o.kind === "email" ? uncEmailHTML(o.value) : esc(o.value || "")) + "</p>" +
+      '<p class="unc-pop-words" id="unc-pop-words">' + esc(words) + "</p>" +
+      (src ? '<a class="unc-pop-src" href="' + esc(src) + '" target="_blank" rel="noopener noreferrer">Open the page: ' + esc(hostOf(src)) + "</a>" : "") +
+      (o.canAct ? '<div class="unc-pop-acts"><button type="button" class="btn btn-primary" data-unc-act="confirm">Confirmed</button>' +
+        '<button type="button" class="btn btn-tertiary" data-unc-act="remove">Wrong, remove</button></div>' : "") +
+      '<p class="unc-pop-err" role="alert" hidden></p>';
+    box.addEventListener("click", function (e) {
+      var t = e.target.closest ? e.target.closest("[data-unc-close], [data-unc-act]") : null;
+      if (!t) return;
+      if (t.hasAttribute("data-unc-close")) uncClose(true);
+      else uncAct(t, t.getAttribute("data-unc-act"));
+    });
+    document.body.appendChild(box);
+    UNC.box = box;
+    UNC.sign = sign;
+    UNC.o = o;
+    sign.setAttribute("aria-expanded", "true");
+    if (!UNC.placing) {
+      UNC.placing = true;
+      document.addEventListener("keydown", uncKey);
+      document.addEventListener("pointerdown", uncOutside, true);
+      document.addEventListener("focusin", uncFocus);
+      window.addEventListener("scroll", uncPlace, true);
+      window.addEventListener("resize", uncPlace);
+    }
+    uncPlace();
+    var first = box.querySelector("[data-unc-act]") || box.querySelector("[data-unc-close]");
+    if (first) first.focus();
   }
 
   window.BD = {
@@ -2049,10 +2368,11 @@
     avatarHTML: avatarHTML,
     coIconHTML: coIconHTML,
     coChevHTML: coChevHTML,
-    personStarHTML: personStarHTML,
-    setPersonStar: setPersonStar,
-    mayStarPerson: mayStarPerson,
-    personStarWords: personStarWords,
+    primaryHTML: primaryHTML,
+    primaryClass: primaryClass,
+    setPrimary: setPrimary,
+    mayMarkPrimary: mayMarkPrimary,
+    primaryWords: primaryWords,
     greeting: greeting,
     plural: plural,
     fmtCount: fmtCount,
@@ -2080,13 +2400,17 @@
     telHref: telHref,
     store: store,
     sheet: { open: sheetOpen, close: sheetClose },
-    tips: { use: tipsUse, html: tipHTML, text: tipText, hide: hideTip },
+    tips: { use: tipsUse, wire: tipsWire, html: tipHTML, text: tipText, hide: hideTip },
     dialog: dialog,
     CONTACT_DELETED_KEY: CONTACT_DELETED_KEY,
     mayDeleteContact: mayDeleteContact,
     confirmDeleteContact: confirmDeleteContact,
     deleteContact: deleteContact,
     mayDeleteCompany: mayDeleteCompany,
+    mayArchiveCompany: mayArchiveCompany,
+    archiveConfirm: archiveConfirm,
+    archivedWords: archivedWords,
+    archiveCompany: archiveCompany,
     andList: andList,
     companyDeleteWords: companyDeleteWords,
     confirmDeleteCompany: confirmDeleteCompany,
@@ -2094,6 +2418,10 @@
     deleteCompany: deleteCompany,
     menu: menu,
     safeHref: safeHref, gmailComposeHref: gmailComposeHref,
+    webHref: webHref, hostOf: hostOf,
+    unconfirmed: { words: uncWords, label: uncLabel, signHTML: uncSignHTML, valueHTML: uncValueHTML, emailHTML: uncEmailHTML,
+                   callHTML: uncCallHTML, callAttr: uncCallAttr, callWords: uncCallWords, patch: uncPatch,
+                   open: uncOpen, close: uncClose, settled: uncSettled },
     pageHref: pageHref,
     setting: setting,
     errText: errText,
@@ -2103,6 +2431,7 @@
     withRole: withRole,
     closeMenu: closeMenu,
     toast: toast,
+    dupWords: dupWords,
     announce: announce,
     callWords: callWords,
     dismissCall: dismissCall,

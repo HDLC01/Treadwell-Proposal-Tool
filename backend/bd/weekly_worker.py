@@ -27,6 +27,10 @@ second build of the same week impossible: an owner who already has one (an admin
 process got there first) is skipped. So restarting the app, or a tick that overlaps an admin's
 run, never makes a second batch.
 
+THE BELL (#979, spec #967). Once the tick's connection is closed (every batch committed), each
+salesperson whose batch was built gets an Info item, "Your Weekly 10", through bd/notify.py: never
+inside the BD transaction, and a bell that cannot record never costs anyone their list.
+
 A database behind the code (the migrations ledger, bd/ledger.py) builds nothing: the routes
 answer "database not up to date" then, and so does the worker, in its log.
 
@@ -45,7 +49,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from . import bizdate, config, db, ledger, weekly
+from . import bizdate, config, db, ledger, notify, weekly
 
 log = logging.getLogger("bd.weekly")
 
@@ -118,9 +122,16 @@ class Worker:
                     return []
                 built = weekly.run_due(conn, now, commit=True, failed=failed)
             self.failures += len(failed)
+            moment = bizdate.now_central() if now is None else bizdate.parse_ts(now).astimezone(bizdate.BIZ_TZ)
+            this_week = bizdate.week_start(moment.date()).isoformat()   # BD's own clock, as run_due's
             for b in built:
                 log.info("weekly batch built: owner %s, week of %s, batch %s, %s tasks",
                          b["owner_id"], b["week_start"], b["batch_id"], b["tasks_created"])
+                # Committed, and the connection closed: only now the bell.
+                notify.send("friday_built", owner_id=b["owner_id"], owner_email=b.get("owner_email"),
+                            owner_name=b.get("owner_name"), week_start=b["week_start"].isoformat()
+                            if hasattr(b["week_start"], "isoformat") else str(b["week_start"]),
+                            batch_id=b["batch_id"], tasks_created=b["tasks_created"], this_week=this_week)
             self.built.extend(built)
             return built
         except Exception:  # the worker must never take the app down

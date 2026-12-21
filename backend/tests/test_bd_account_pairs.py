@@ -46,11 +46,16 @@ def company(db, name, city="Lenexa"):
                       (name, normalize.normalize_company(name), city)).fetchone()["id"]
 
 
-def person(db, company_id, name, owner=AVERY, phone=None, email=None, category="bd", archived=False):
+def person(db, company_id, name, owner=AVERY, phone=None, email=None, category="bd"):
     return db.execute(
-        "insert into bd.contacts (company_id, name, owner_id, phone, email, category, archived_at)"
-        " values (%s, %s, %s, %s, %s, %s, case when %s then bd_now() end) returning id",
-        (company_id, name, owner, phone, email, category, archived)).fetchone()["id"]
+        "insert into bd.contacts (company_id, name, owner_id, phone, email, category)"
+        " values (%s, %s, %s, %s, %s, %s) returning id",
+        (company_id, name, owner, phone, email, category)).fetchone()["id"]
+
+
+def archive_company(db, company_id):
+    """An Archived account (#1017: an archive is the company's, never one person's)."""
+    db.execute("update bd.companies set archived_at = bd_now() where id = %s", (company_id,))
 
 
 def bd_pair(db, first, second):
@@ -126,8 +131,8 @@ def test_a_pair_is_listed_only_when_one_side_has_a_bd_person(bd_seeded, bd_db, b
     note would name two accounts the list under it never shows. Worked by hand:
         Evergy Services / Evergy Services Inc      maintenance people only        -> no pair
         Flint Hills Glass / Flint Hills Glass LLC  nobody at either               -> no pair
-        Kanza Tile / Kanza Tile Co                 an archived BD person and a
-                                                   maintenance person at the first -> no pair
+        Kanza Tile / Kanza Tile Co                 a BD and a maintenance person at
+                                                   the first, an Archived account -> no pair
         Wakarusa Stone / Wakarusa Stone LLC        maintenance at the first, a BD
                                                    person at the second           -> a pair, 1 and 1 people"""
     ev = company(bd_db, "Evergy Services"), company(bd_db, "Evergy Services Inc")
@@ -135,8 +140,9 @@ def test_a_pair_is_listed_only_when_one_side_has_a_bd_person(bd_seeded, bd_db, b
     person(bd_db, ev[1], "Lou Kemp", category="maintenance")
     flint = company(bd_db, "Flint Hills Glass"), company(bd_db, "Flint Hills Glass LLC")
     kanza = company(bd_db, "Kanza Tile"), company(bd_db, "Kanza Tile Co")
-    person(bd_db, kanza[0], "Tom Ashby", archived=True)
+    person(bd_db, kanza[0], "Tom Ashby")
     person(bd_db, kanza[0], "Bea Strand", category="maintenance")
+    archive_company(bd_db, kanza[0])                                # its BD person is asleep (#1017)
     waka = company(bd_db, "Wakarusa Stone"), company(bd_db, "Wakarusa Stone LLC")
     person(bd_db, waka[0], "Cole Imrie", category="maintenance")
     person(bd_db, waka[1], "Dell Okafor", BLAIR)
@@ -185,13 +191,18 @@ def test_the_free_mail_list_holds_the_common_ones(domain):
     assert domain in normalize.FREE_MAIL_DOMAINS
 
 
-def test_an_archived_persons_phone_or_email_is_no_hint(bd_seeded, bd_db, bd_as_user):
+def test_an_archived_account_is_in_no_pair_and_its_people_give_no_hint(bd_seeded, bd_db, bd_as_user):
+    """#1019 (spec #1009 decided 16): "Same company?" leaves an Archived account out altogether, whichever
+    side it is on, since it cannot be merged until it is restored. Restored, the pair and its hints are back."""
     a, b = company(bd_db, "Bison Flooring"), company(bd_db, "Bison Flooring LLC")
     person(bd_db, a, "Rae Lindgren", phone="913-555-0135", email="rae@bisonflooring.example.com")
-    person(bd_db, b, "Tom Ashby", phone="913-555-0135", email="tom@bisonflooring.example.com", archived=True)
+    person(bd_db, b, "Tom Ashby", phone="913-555-0135", email="tom@bisonflooring.example.com")
+    for asleep in (b, a):
+        archive_company(bd_db, asleep)
+        assert (a, b) not in pairs(bd_as_user(CASEY)), asleep
+        bd_db.execute("update bd.companies set archived_at = null where id = %s", (asleep,))
     body = _pair(bd_as_user(CASEY), a, b)
-    assert body["hints"] == {"phones": [], "email_domains": []}
-    assert (body["a"]["people_count"], body["b"]["people_count"]) == (1, 0)
+    assert body["hints"] == {"phones": ["+19135550135"], "email_domains": ["bisonflooring.example.com"]}
 
 
 def test_a_hint_alone_never_makes_a_pair(bd_seeded, bd_db, bd_as_user):
@@ -202,14 +213,14 @@ def test_a_hint_alone_never_makes_a_pair(bd_seeded, bd_db, bd_as_user):
     assert (a, b) not in found and found == [(12, 13), (10, 11)]
 
 
-def test_people_count_counts_every_category_but_not_the_archived(bd_seeded, bd_db, bd_as_user):
+def test_people_count_counts_every_category(bd_seeded, bd_db, bd_as_user):
     a, b = company(bd_db, "Bison Flooring"), company(bd_db, "Bison Flooring LLC")
     person(bd_db, a, "Rae Lindgren")
     person(bd_db, a, "Ida Moss", category="maintenance")
-    person(bd_db, a, "Lou Kemp", archived=True)
+    person(bd_db, b, "Lou Kemp")
     body = _pair(bd_as_user(CASEY), a, b)
     assert body["a"] == {"id": a, "name": "Bison Flooring", "city": "Lenexa", "people_count": 2}
-    assert body["b"] == {"id": b, "name": "Bison Flooring LLC", "city": "Lenexa", "people_count": 0}
+    assert body["b"] == {"id": b, "name": "Bison Flooring LLC", "city": "Lenexa", "people_count": 1}
 
 
 # ── paging and the query ────────────────────────────────────────────────────────────────────────

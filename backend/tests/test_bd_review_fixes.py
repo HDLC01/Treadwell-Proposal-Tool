@@ -236,7 +236,7 @@ def test_c3_the_user_lists_page(bd_seeded, bd_as_user, path, total):
 # ── C4: a path id that cannot name a row is a 404 everywhere ────────────────────────────────
 @pytest.mark.parametrize("who,method,path", [
     (1, "GET", "/api/bd/contacts/abc"), (1, "POST", "/api/bd/contacts/abc/confirm"),
-    (1, "POST", "/api/bd/contacts/abc/archive"), (1, "GET", "/api/bd/companies/abc"),
+    (1, "POST", "/api/bd/contacts/accounts/abc/archive"), (1, "GET", "/api/bd/companies/abc"),
     (6, "PATCH", "/api/bd/admin/users/abc"), (3, "POST", "/api/bd/admin/unmatched-calls/abc/dismiss"),
     (3, "POST", "/api/bd/admin/unmatched-calls/abc/attach"),
     (1, "POST", "/api/bd/tasks/abc/done"), (1, "PATCH", "/api/bd/interactions/abc"),
@@ -407,7 +407,7 @@ def test_data4_deleting_a_contact_with_events_is_refused(team, bd_as_user, bd_db
                                              "email": "lee.tran@wexford.example.com", "phone": "816-555-0161"})
     assert r.status_code in (200, 201), r.text
     cid = r.json()["contact"]["id"]
-    assert casey.post("/api/bd/contacts/%d/archive" % cid, json={}).status_code == 200
+    assert casey.post("/api/bd/contacts/%d/confirm" % cid, json={"confirmed": True}).status_code == 200
     n = bd_db.execute("select count(*) as n from bd.events where contact_id = %s", (cid,)).fetchone()["n"]
     assert n >= 2
     with pytest.raises(psycopg.errors.ForeignKeyViolation):

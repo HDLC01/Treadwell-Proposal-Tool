@@ -640,9 +640,6 @@ def test_the_header_draft_refuses_plainly(on, bd_as_user, bd_db):
     assert refused(avery.post(contact_preview_url(DANA)), 409, gd.NO_EMAIL)["fields"] == {"to": gd.NO_EMAIL}
     bd_db.execute("update bd.contacts set email = 'a@example.com, b@example.com' where id = %s", (DANA,))
     refused(avery.post(contact_preview_url(DANA)), 409, gd.BAD_EMAIL)
-    bd_db.execute("update bd.contacts set email = %s, archived_at = now() where id = %s", (DANA_EMAIL, DANA))
-    refused(avery.post(contact_preview_url(DANA)), 409, gd.ARCHIVED)
-    refused(avery.post(contact_save_url(DANA), json=REPLY), 409, gd.ARCHIVED)
     assert on["claude"].calls == [] and on["google"].seen == []
 
 
@@ -813,12 +810,53 @@ def test_the_envelope_with_no_signature_is_an_empty_email(on, bd_as_user, bd_cli
     assert text.strip() == "" and rich.strip() == '<div dir="ltr"></div>'
 
 
-def test_the_envelope_works_on_an_archived_contact_as_the_link_did(on, bd_as_user, bd_client, bd_db):
-    """The envelope shows on an archived contact (it always has): only Claude's Draft email asks to
-    restore them first."""
+# ── an Archived account (#1019, spec #1009: "Restore <Company> first.") ────────────────────────────
+# Nothing is written To anyone at a company put to sleep: Claude's Draft email (preview and save), a call's
+# Draft follow-up email (preview and save) and the envelope's blank draft are all 409, naming the company,
+# with fields.company (the page reads the contact again instead of offering Ask Claude again or the
+# Gmail window). Claude and Google are never asked. A restored company drafts again.
+RESTORE_PRAIRIE = "Restore Prairie Ridge Builders LLC first."
+
+
+def archive_prairie(client, archived=True):
+    """Dana's company (10), through the archive route, as its owner Avery."""
+    r = client.post("/api/bd/contacts/accounts/10/archive", json={"archived": archived})
+    assert r.status_code == 200, r.text
+
+
+def test_every_draft_to_someone_at_an_archived_company_is_refused(on, bd_as_user, bd_client, bd_db):
     avery = bd_as_user(AVERY)
     connect(bd_client, avery)
-    bd_db.execute("update bd.contacts set archived_at = now() where id = %s", (DANA,))
+    on["google"].seen.clear()
+    archive_prairie(avery)
+    events = count(bd_db, "select count(*) as n from bd.events")
+    for r in (avery.post(contact_preview_url(DANA)), avery.post(contact_save_url(DANA), json=REPLY),
+              avery.post(preview_url(DANA_CALL)), avery.post(save_url(DANA_CALL), json=REPLY),
+              avery.post(compose_url(DANA))):
+        assert refused(r, 409, RESTORE_PRAIRIE)["fields"] == {"company": RESTORE_PRAIRIE}
+    assert on["claude"].calls == [] and on["google"].seen == [], "neither Claude nor Gmail is asked"
+    assert count(bd_db, "select count(*) as n from bd.events") == events, "no history line"
+
+
+def test_the_company_is_checked_before_the_address(on, bd_as_user, bd_client, bd_db):
+    """With no email as well, the archive is what the person is told: fixing the address would not help."""
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    archive_prairie(avery)
+    bd_db.execute("update bd.contacts set email = null where id = %s", (DANA,))
+    for r in (avery.post(contact_preview_url(DANA)), avery.post(preview_url(DANA_CALL)), avery.post(compose_url(DANA))):
+        refused(r, 409, RESTORE_PRAIRIE)
+
+
+def test_a_restored_company_drafts_again(on, bd_as_user, bd_client):
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    archive_prairie(avery)
+    archive_prairie(avery, archived=False)
+    assert ok(avery.post(contact_preview_url(DANA)))["email"]["to"] == DANA_EMAIL
+    assert ok(avery.post(preview_url(DANA_CALL)))["email"]["to"] == DANA_EMAIL
+    assert ok(avery.post(save_url(DANA_CALL), json=REPLY))["draft"]["to"] == DANA_EMAIL
+    assert ok(avery.post(contact_save_url(DANA), json=REPLY))["draft"]["to"] == DANA_EMAIL
     assert ok(avery.post(compose_url(DANA)))["draft"]["to"] == DANA_EMAIL
 
 

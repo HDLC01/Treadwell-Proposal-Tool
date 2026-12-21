@@ -344,6 +344,10 @@ button {
   /* Form rows stack vertically */
   .row, .row.three { grid-template-columns: 1fr; gap: 8px; }
 
+  /* Both intakes' boxes are a thumb's height on a phone (44px, as BD's controls are) */
+  #intake-form input[type="text"], #intake-form input[type="email"], #intake-form input[type="number"],
+  #intake-form input[type="date"], #intake-form select { min-height: 44px; }
+
   /* Fieldsets get tighter padding */
   fieldset { padding: 12px 14px; margin-bottom: 12px; }
 

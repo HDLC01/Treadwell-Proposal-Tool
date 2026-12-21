@@ -320,7 +320,7 @@ def _unsaveable_cases(company_id):
         ("create company name NUL", 1, "POST", "/api/bd/contacts", '{"name": "Fictional Person", "company": {"name": %s}}' % NUL),
         ("update notes NUL", 1, "PATCH", "/api/bd/contacts/21", '{"notes": %s}' % NUL),
         ("update notes surrogate", 1, "PATCH", "/api/bd/contacts/21", '{"notes": %s}' % SURROGATE),
-        ("archive reason NUL", 1, "POST", "/api/bd/contacts/21/archive", '{"reason": %s}' % NUL),
+        ("archive reason NUL", 1, "POST", "/api/bd/contacts/accounts/10/archive", '{"reason": %s}' % NUL),   # #1017
         ("log summary NUL", 1, "POST", "/api/bd/contacts/21/interactions", '{"kind": "note", "summary": %s}' % NUL),
         ("new company name NUL", 1, "POST", "/api/bd/companies", '{"name": %s}' % NUL),
         ("company city surrogate", 1, "PATCH", "/api/bd/companies/%d" % company_id, '{"city": %s}' % SURROGATE),
@@ -429,7 +429,7 @@ LIMIT_200 = "Keep this to 200 characters or fewer."
     ("PATCH", "/api/bd/companies/16", lambda v: {"city": v}, "city"),
     ("PATCH", "/api/bd/companies/16", lambda v: {"industry": v}, "industry"),
     ("PATCH", "/api/bd/contacts/21", lambda v: {"company": {"name": v}}, "company"),
-    ("POST", "/api/bd/contacts/21/archive", lambda v: {"reason": v}, "reason"),
+    ("POST", "/api/bd/contacts/accounts/10/archive", lambda v: {"reason": v}, "reason"),   # #1017: the company's
 ], ids=["new-company-name", "new-company-city", "new-company-industry", "rename", "company-city",
         "company-industry", "contact-company-name", "archive-reason"])
 def test_company_text_and_the_archive_reason_stop_exactly_at_200(bd_seeded, bd_as_user, bd_db,
@@ -453,9 +453,10 @@ def test_the_200_character_values_are_stored_whole(bd_seeded, bd_as_user, bd_db)
                                                      "industry": "i" * 200}).status_code == 200
     row = bd_db.execute("select name, city, industry from bd.companies where id = 16").fetchone()
     assert (row["name"], row["city"], row["industry"]) == ("n" * 200, "c" * 200, "i" * 200)
-    assert avery.post("/api/bd/contacts/21/archive", json={"reason": "r" * 200}).status_code == 200
-    assert bd_db.execute("select detail from bd.events where contact_id = 21 and kind = 'archived'"
-                         " order by id desc limit 1").fetchone()["detail"] == "r" * 200
+    assert avery.post("/api/bd/contacts/accounts/10/archive", json={"reason": "r" * 200}).status_code == 200
+    assert bd_db.execute("select archive_reason from bd.companies where id = 10").fetchone()["archive_reason"] == "r" * 200
+    assert bd_db.execute("select data->>'reason' as reason from bd.events where kind = 'company_archived'"
+                         " order by id desc limit 1").fetchone()["reason"] == "r" * 200
 
 
 # ── size limits on a pick list (moved with PUT /api/bd/admin/settings, #809) ──────────────────────

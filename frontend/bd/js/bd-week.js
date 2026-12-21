@@ -18,7 +18,7 @@
  * The principle (docs/product-brief.md): the system manages the backlog, the salesperson manages
  * only the next 10. So this page shows ONLY this week's list: a greeting, the year's pace and the
  * week's 10 as dots, ONE "Next up" card, the rest of the 10 as compact rows, what is done (and what
- * was taken off), the next steps waiting to be confirmed, and "Give me 10 more". It never shows an
+ * was taken off), the next steps waiting to be confirmed, and "Give me another". It never shows an
  * overdue count, never lists the backlog, and the list never refills itself.
  *
  * Calling: every Call is a real tel: link whose click also opens the after-a-call sheet
@@ -55,21 +55,36 @@
  * Done or Not this week (#1011: the 409 is gone), and its Done has Undo; a logged call, meeting, email
  * or text clears the person's due state but leaves the row.
  *
+ * Carry-over (#1012, GLOSSARY.md "Carried-over row"): the Friday batch moves every row left open (not
+ * Done, not taken off) to the top of next week's 10. Such a row wears a "From last week" chip (WeekRow
+ * carried_from_week), on the list, on Next up and in next week's preview. On the old week the row's
+ * status is "carried": it is listed under "Taken off this week" as "Carried to next week", with no
+ * Undo (but Done until the week ends: it counts for this week and its copy leaves next week's list,
+ * decided 9), its dot is drawn as taken off, and the end card counts it. A Give me another press
+ * after the build puts its company straight on next week's list: the toast says so. Undo on a row closed
+ * before the build before Monday puts the row on next week's list at once (reopen answers "carried").
+ *
+ * Give me another (#1016, GLOSSARY.md "Give me another"): each press adds ONE company, the next by
+ * score (POST /api/bd/week/ten-more, the path keeps its old name), to the week's one Give me another
+ * batch. Its rows (section "more") are drawn as ONE list, "Extra companies", whatever batch holds them,
+ * and never move "N of 10 done". When nobody is left the 409's sentence shows under the button.
+ *
  * Accounts have no star (#1010, 2026-12-15): the 10 is up to 3 "Due now" rows, then BD by score. A row
  * an older build put first for a company's own star (its first reason the old star words) is drawn as
  * any row of its kind: light green only by WeekRow.category / a maintenance row, never by its reason.
  *
- * Starred contacts (#861, GLOSSARY.md): the one person at a company starred as the one to reach first.
- * Every person on a row (opened, or under Next up's "Also at") and Next up's own person carry a person
- * star (BD.personStarHTML, WeekRow.people[].starred) LEFT of their avatar and name: a button for whom
- * BD.mayStarPerson allows (a BD admin, or the person's owner, WeekRow.people[].owner: not the account's
- * owner), a plain star for anyone else
- * when it is on, else a same-width gap so the names line up. Pressing it stars them (PUT
- * /api/bd/contacts/{id}/star; one per company, so it moves) or takes it off (DELETE), and counts at once:
- * every row of that company leads with them (BDCore.leadFirst, the server's weekly.lead_first), so the
- * row's first line, its Call and Next up's Call dial them; then the week is read again (the server's
- * order is the truth, also after a star comes off) and focus stays on that person's star. It moves no
- * row and adds none.
+ * Primary contacts (#1015, GLOSSARY.md): people at a company marked as ones to reach first, several per
+ * company. Every person on a row (opened, or under Next up's "Also at") and Next up's own person carry a
+ * primary star (BD.primaryHTML, WeekRow.people[].primary) LEFT of their avatar and name: a button for
+ * whom BD.mayMarkPrimary allows (a BD admin, or the person's owner, WeekRow.people[].owner: not the
+ * account's owner), a plain filled star for anyone else when it is on, else a same-width gap so the names
+ * line up. A Primary contact's line is gold (bd.css .is-primary), also inside a green maintenance row,
+ * which stays green (decided 10). Pressing the star marks them (PUT /api/bd/contacts/{id}/primary) or
+ * unmarks them (DELETE); marking one never unmarks another. It counts at once: every row of that company
+ * orders its people again (BDCore.leadFirst, the server's weekly.lead_first: primaries by score, then the
+ * rest by score, anyone not the right person last), so the row's first line, its Call and Next up's Call
+ * dial the best-scoring primary; then the week is read again (the server's order is the truth) and focus
+ * stays on that person's star. It moves no row and adds none.
  *
  * Delete for good (#904, GLOSSARY.md), the Contacts page's rules on This Week:
  *   - A PERSON: the trash icon at the end of each person's line, after Call (and under Next up's "Also at"), for
@@ -99,7 +114,8 @@
  * paint is said in #live; a redraw with the same count says nothing.
  *
  * Hooks the tests use (the plan's 1.4 hook rules): exactly one node per ROW carries data-task, the
- * row's id (its first task; the Next up card or a list row), with data-status open | done | snoozed;
+ * row's id (its first task; the Next up card or a list row), with data-status open | done | snoozed |
+ * carried;
  * a person inside a row carries data-person (their contact id); the tracker dots carry
  * data-dot-task; tray items carry data-contact / data-rec; the menu's choices come back as the
  * "bd-menu" event, never as a click on a .menu node (heard on the document: a refresh that redrew
@@ -148,7 +164,7 @@
     doneOpen: null,    // null = the default for the width (open on desktop, closed on a phone)
     trayOpen: null,    // the contact id whose tray item is open (desktop)
     trayAll: false,    // "Show 2 more" pressed
-    moreMsg: "",       // the 409 sentence under Give me 10 more
+    moreMsg: "",       // the 409 sentence under Give me another
     offNow: {},        // row ids taken off in this page view (their Undo is shown)
     dueSaid: null,     // the "Due now" count the banner last drew for this list (null: not drawn yet)
     bannerLostFocus: false, // the banner went (or lost Show) while it held focus: renderAll re-homes it
@@ -230,27 +246,28 @@
     return rowsOf(S.week).filter(function (r) { return r.section === "ten"; });
   }
 
-  /** The "N more (to get ahead)" lists: Give Me 10 More's lists, each holding a BD row. A list the
-   *  server made only to pin a maintenance follow-up (a company made a maintenance account, #810,
-   *  until #859 stopped it on 2026-12-02; such lists already made stay) is not one: its pin is under
-   *  "Due now", and it would read "0 more". */
-  function extraBatches() {
-    var rows = rowsOf(S.week);
-    return batches().filter(function (b) {
-      return b.kind === "ten_more" && rows.some(function (r) { return r.batch_id === b.id && r.section === "more"; });
-    });
+  /** The "Extra companies" list (#1016): every row Give me another added this week (section "more"), in
+   *  one list whatever batch holds it. A pin a company move once made on a list of its own (#810, until
+   *  #859) is under "Due now", never here, and a row a press after the Friday batch sent to next week
+   *  (#1012) is not here either: it is listed as carried. */
+  function extraRows() {
+    return rowsOf(S.week).filter(function (r) { return r.section === "more" && !isCarried(r); });
   }
 
   function isOpen(r) { return r.status === "open"; }
+  /** Moved to next week's list by the Friday batch (#1012). */
+  function isCarried(r) { return r.status === "carried"; }
+  /** The "From last week" chip on a row the Friday batch carried over (#1012), else "". */
+  function fromLastWeekHTML(r) { return r && r.carried_from_week ? BD.pill("warn", "From last week") : ""; }
   /** A "Due now" row: maintenance follow-ups, pinned at the top (inside the 10 or on a pin's own list). */
   function isMaint(r) { return r.section === "due" || r.kind === "maintenance"; }
   /** Light green: a maintenance row, by its kind or section or WeekRow.category, never by its reason. */
   function isGreen(r) { return isMaint(r) || r.category === "maintenance"; }
-  /** May the person looking star or unstar person `p` on a row (#861)? The route's own rule
-   *  (BD.mayStarPerson): a BD admin, or the person's owner (WeekRow.people[].owner). */
-  function mayStarPerson(p) { return BD.mayStarPerson(S.can, S.me && S.me.user, p && p.owner); }
-  /** Person `p`'s star on row `r` (#861), with id `id`; "" when there is none to show. */
-  function pStarOf(r, p, id) { return BD.personStarHTML(p, mayStarPerson(p), companyName(r), id); }
+  /** May the person looking mark or unmark person `p` on a row as a Primary contact (#1015)? The route's
+   *  own rule (BD.mayMarkPrimary): a BD admin, or the person's owner (WeekRow.people[].owner). */
+  function mayMarkPrimary(p) { return BD.mayMarkPrimary(S.can, S.me && S.me.user, p && p.owner); }
+  /** Person `p`'s primary star on row `r` (#1015), with id `id`; "" when there is none to show. */
+  function pStarOf(r, p, id) { return BD.primaryHTML(p, mayMarkPrimary(p), companyName(r), id); }
   /** May the person looking delete person `p` for good (#853's rule: a BD admin, or p's owner)? */
   function mayDeletePerson(p) { return BD.mayDeleteContact(S.can, S.me && S.me.user, p); }
   /** May the person looking delete row `r`'s account and everyone at it (#904: a BD admin, or the
@@ -270,8 +287,8 @@
     var rows = rowsOf(S.week);
     var fri = fridayRows();
     var openFri = fri.filter(isOpen);
-    var extras = extraBatches();
-    var openExtra = rows.filter(function (r) { return r.section === "more" && isOpen(r); });
+    var extras = extraRows();
+    var openExtra = extras.filter(isOpen);
     // The open "Due now" rows (the server's order: they head every list) come first.
     var maint = rows.filter(function (r) { return isMaint(r) && isOpen(r); });
     var next = maint[0] || openFri[0] || openExtra[0] || null;
@@ -282,20 +299,22 @@
       return x < y ? -1 : (x > y ? 1 : order[a.id] - order[b.id]);
     });
     var off = rows.filter(function (r) { return r.status === "snoozed"; });
+    var carried = rows.filter(isCarried);
     var friDone = fri.filter(function (r) { return r.status === "done"; }).length;
     var friOff = fri.filter(function (r) { return r.status === "snoozed"; }).length;
+    var friCarried = fri.filter(isCarried).length;
     return {
       rows: rows, fri: fri, openFri: openFri, openExtra: openExtra, extras: extras, next: next,
       maint: maint, due: maint.filter(function (r) { return r !== next; }),
       // The 10's own maintenance rows are drawn in their group, never again here.
       rest: openFri.filter(function (r) { return r !== next && !isMaint(r); }),
-      done: done, off: off, friDone: friDone, friOff: friOff,
+      done: done, off: off, carried: carried, friDone: friDone, friOff: friOff, friCarried: friCarried,
     };
   }
 
   /** normal (something to call) | alldone | nothingleft | finished | empty. "finished" comes from
    *  data, never the clock: nothing open, something not done, and next week's Friday list already
-   *  made (the Friday run closed what was left as snoozed). */
+   *  made (the Friday run carried what was left to it, #1012). */
   function weekState(p) {
     if (!p.rows.length) return "empty";
     if (p.next) return "normal";
@@ -354,13 +373,13 @@
   /** The contacts whose details the page needs: Next up's first person (city, last live talk), and for
    *  the tray everyone on a closed row and on an open row of the 10 or Due now (a logged call leaves
    *  its row open since #1011, so its next step waits there too, after a reload as well). An open row
-   *  Give me 10 more added joins the tray once someone on it is called. */
+   *  Give me another added joins the tray once someone on it is called. */
   function wantedIds() {
     var p = parts();
     var ids = [];
     var add = function (id) { if (id != null && ids.indexOf(id) === -1) ids.push(id); };
     if (p.next && firstOf(p.next)) add(firstOf(p.next).id);
-    p.openFri.concat(p.maint, p.done, p.off).forEach(function (r) { (r.people || []).forEach(function (x) { add(x.id); }); });
+    p.openFri.concat(p.maint, p.done, p.off, p.carried).forEach(function (r) { (r.people || []).forEach(function (x) { add(x.id); }); });
     return ids;
   }
   /** GET /api/contacts/{id} and its timeline for each id (all in parallel). A failure leaves
@@ -428,6 +447,99 @@
   // ── words ────────────────────────────────────────────────────────────────────────────────
 
   function phoneOf(c) { return c && c.phone ? BD.fmtPhone(c.phone) : ""; }
+
+  // ── Unconfirmed phone (#1067, spec #1064; BD.unconfirmed in bd-shared.js) ──────────────────────
+  // This Week shows no email, so only the phone: on each person's line, in the preview and read-only rows
+  // and on Next up's read-only phone line, each its own piece of markup.
+  /** Confirmed and Wrong, remove: anyone who can edit a contact (never a BD manager), on a contact that is
+   *  not archived, as on the Contacts and contact pages. A row's person does not say archived; the contact's
+   *  details do, and a refusal ("This contact is archived") reads them again, so the buttons do not come back. */
+  function mayConfirmValue(c) {
+    var d = c && S.details[c.id];
+    var archived = !!((c && c.archived_at) || (d && d.contact && d.contact.archived_at));
+    return !!(S.can && S.can.edit_contact === true) && !archived;
+  }
+
+  function uncOpts(c) {
+    return { kind: "phone", mark: c.unconfirmed_phone, name: c.name, canAct: mayConfirmValue(c), contactId: c.id,
+             value: BD.fmtPhone(c.phone || c.phone_e164),
+             done: function (r, act) { settledPhone(c.id, act, r); },
+             stale: function (e) { BD.unconfirmed.close(false); fail(e); refreshAll([c.id]); } };
+  }
+
+  /** The phone of `c` as its own piece of markup: in the caution style with the warning sign while it is
+   *  an Unconfirmed phone. "" when there is none. */
+  function phoneHTML(c) {
+    var num = phoneOf(c);
+    if (!num) return "";
+    return c.unconfirmed_phone ? BD.unconfirmed.valueHTML(uncOpts(c), esc(num)) : '<span class="wk-phone">' + esc(num) + "</span>";
+  }
+
+  /** The person a warning sign belongs to, as a contact: the person line's, else the row's first (a preview
+   *  or read-only row, Next up). */
+  function signContact(sign) {
+    var host = sign.closest("[data-task], [data-preview-task]");
+    if (!host) return null;
+    if (host.hasAttribute("data-preview-task")) {
+      var nw = S.nextWeek, id = host.getAttribute("data-preview-task"), tasks = {};
+      ((nw && nw.tasks) || []).forEach(function (t) { tasks[t.id] = t; });
+      var pr = rowsOf(nw).filter(function (x) { return String(x.id) === id; })[0];
+      return pr ? asContact(pr, firstOf(pr) || {}, tasks) : null;
+    }
+    var r = rowOf(sign);
+    if (!r) return null;
+    var who = sign.closest("[data-person]");
+    if (who) return asContact(r, personOf(sign, r));
+    return sign.closest("#wk-next") ? contactFor(r) : asContact(r, firstOf(r) || {});
+  }
+
+  /** Where the focus goes once the week is drawn again after Confirmed or Wrong, remove on `sign`, in turn:
+   *  the same person's line, else the place the sign was in (Next up, the row's toggle, or a preview row,
+   *  which has no line or toggle), else Next up. Never the page's body. */
+  function backOf(sign) {
+    var num = function (el, attr) { return String(el.getAttribute(attr)).replace(/[^\d]/g, ""); };
+    var who = sign.closest("[data-person]");
+    var pre = sign.closest("[data-preview-task]"), task = sign.closest("[data-task]");
+    var place = sign.closest("#wk-next") ? "#wk-next"
+      : pre ? '#wk-preview [data-preview-task="' + num(pre, "data-preview-task") + '"]'
+      : task ? '[data-task="' + num(task, "data-task") + '"]' : null;
+    var out = [];
+    if (place && who) out.push(place + ' [data-person="' + num(who, "data-person") + '"] .wk-p-name');
+    if (place) out.push(task && !pre && place !== "#wk-next" ? "#wk-t-" + num(task, "data-task") : place);
+    out.push("#wk-next");
+    return out;
+  }
+
+  function openUnconfirmed(sign) {
+    var c = signContact(sign);
+    if (!c || !c.unconfirmed_phone) return;
+    var o = uncOpts(c), back = backOf(sign);
+    o.done = function (r, act) { settledPhone(c.id, act, r, back); };
+    BD.unconfirmed.open(sign, o);
+  }
+
+  /** After Confirmed or Wrong, remove: every copy of the person the page holds (this week's and next
+   *  week's rows and tasks, the contact details it loaded) takes the server's answer, and the week is drawn
+   *  again in place, the focus going to the first of `back` on show (backOf). */
+  function settledPhone(id, act, r, back) {
+    var contact = r && r.contact;
+    if (contact) {
+      [S.week, S.nextWeek].forEach(function (w) {
+        rowsOf(w).forEach(function (x) { (x.people || []).forEach(function (p) { BD.unconfirmed.patch(p, contact); }); });
+        ((w && w.tasks) || []).forEach(function (t) { BD.unconfirmed.patch(t.contact, contact); });
+      });
+      var d = S.details[id];
+      if (d) BD.unconfirmed.patch(d.contact, contact);
+    }
+    renderAll();
+    var to = shownTarget(back || ["#wk-next"]);
+    if (to) {
+      // A preview row (or the page's heading) is not a control: it takes the focus by script only.
+      if (to.tabIndex < 0 && !to.hasAttribute("tabindex")) to.setAttribute("tabindex", "-1");
+      to.focus();
+    }
+    BD.unconfirmed.settled("phone", act, r);      // names a Possible duplicate Confirmed found (#1070)
+  }
 
   /** The reason to show on a row: the first one the status pill does not already say, up to its
    *  first ";" ("Last live talk 7 months ago; needs 3 a year" -> "Last live talk 7 months ago"). */
@@ -508,12 +620,14 @@
 
   /** Every decision left from this week's calls: a pending suggestion made this week and/or a
    *  missed call this week with no follow-up yet, one item per person whose details are in hand (see
-   *  wantedIds: open rows too, since a logged call leaves its row open, #1011), soonest step first. */
+   *  wantedIds: open rows too, since a logged call leaves its row open, #1011), soonest step first.
+   *  A row taken off by its company's archive is left out (#1017): an Archived account leaves every list. */
   function trayItems() {
     if (!S.canSend || !S.week) return [];
     var ws = S.week.week_start;
     var seen = {}, items = [];
     rowsOf(S.week).forEach(function (r) {
+      if (r.taken_off === "archived") return;
       (r.people || []).forEach(function (p) {
         var cid = p.id;
         if (seen[cid]) return;
@@ -586,24 +700,21 @@
     var total = fri.length;
     var done = fri.filter(function (r) { return r.status === "done"; }).length;
     var mark = pw.target > 0 ? clamp(100 * pw.dueToday / pw.target) : 0;
-    var pillKind = pw.state === "behind" ? "warn" : "ok";
 
-    var words;
-    if (pw.sentence.indexOf(pw.short + ".") === 0) {
-      words = '<span class="wk-delta is-' + pw.state + '">' + esc(pw.short + ".") + "</span>" + esc(pw.sentence.slice(pw.short.length + 1));
-    } else {
-      words = '<span class="wk-delta is-' + pw.state + '">' + esc(pw.sentence) + "</span>";
-    }
+    // #1013 (P3): the bar is green and says Ahead at or above Today's pace, amber and Close less than 10%
+    // under it, red and Behind further under. The word is a pill at every width; the bar wears the state.
+    var words = '<span class="wk-delta is-' + pw.state + '">' + esc(pw.lead) + "</span>" +
+      (pw.sentence.length > pw.lead.length ? esc(pw.sentence.slice(pw.lead.length)) : "");
     var pace = '<div class="wk-pace">' +
       '<p class="wk-zone-label hide-phone">' + esc(year + " pace") + "</p>" +
       '<div class="wk-pace-line"><p class="wk-pace-big"><span class="wk-pace-num">' + esc(pw.pct + "%") + "</span> " +
       '<span class="wk-pace-of">' + esc("of the way to " + BD.fmtCount(pw.target)) + "</span></p>" +
-      '<span class="show-phone"><span class="pill pill-' + pillKind + '">' + esc(pw.short) + "</span></span></div>" +
-      '<div class="progress wk-bar" role="img" aria-label="' + esc(pw.pct + "% of the way to " + pw.target + ": " + pw.done +
-        " done. Where you should be today: " + pw.dueToday + ".") + '">' +
+      '<span class="pill pill-' + pw.pill + '" id="pace-state">' + esc(pw.word) + "</span></div>" +
+      '<div class="progress wk-bar is-' + pw.state + '" role="img" aria-label="' + esc(pw.pct + "% of the way to " + pw.target + ": " + pw.done +
+        " done. Where you should be today: " + pw.dueTodayText + ". " + pw.word + ".") + '">' +
       '<div class="progress-fill" data-w="' + clamp(pw.pct) + '"></div>' +
       (pw.target > 0 ? '<div class="progress-mark" data-l="' + mark + '"></div>' +
-        '<span class="progress-mark-label' + (mark < 30 ? " is-start" : "") + '" data-l="' + mark + '">' + esc("Today's pace: " + pw.dueToday) + "</span>" : "") +
+        '<span class="progress-mark-label' + (mark < 30 ? " is-start" : "") + '" data-l="' + mark + '">' + esc("Today's pace: " + pw.dueTodayText) + "</span>" : "") +
       "</div>" +
       '<p class="wk-pace-words hide-phone" id="pace-words">' + words + "</p>" +
       '<p class="wk-pace-caption hide-phone" id="pace-caption">' + esc(pw.caption) + "</p></div>";
@@ -625,13 +736,14 @@
         if (!list.length) return "";
         var d = list.filter(function (t) { return t.status === "done"; }).length;
         // Filled from the left: done, then to do, then taken off (the artboards' order).
-        var rank = function (t) { return t.status === "done" ? 0 : (t.status === "snoozed" ? 2 : 1); };
+        // A row carried to next week (#1012) is drawn as taken off.
+        var rank = function (t) { return t.status === "done" ? 0 : (t.status === "snoozed" || isCarried(t) ? 2 : 1); };
         var sorted = list.map(function (t, i) { return { t: t, i: i }; }).sort(function (a, b) {
           return rank(a.t) - rank(b.t) || a.i - b.i;
         }).map(function (x) { return x.t; });
         return '<div class="dots-group"><div class="dots-row">' + sorted.map(function (t) {
-          var cls = t.status === "done" ? " is-done" : (t.status === "snoozed" ? " is-off" : "");
-          var word = t.status === "done" ? "done" : (t.status === "snoozed" ? "taken off" : "to do");
+          var cls = t.status === "done" ? " is-done" : (t.status === "snoozed" || isCarried(t) ? " is-off" : "");
+          var word = t.status === "done" ? "done" : (t.status === "snoozed" ? "taken off" : (isCarried(t) ? "carried to next week" : "to do"));
           return '<span class="dot' + cls + '" data-dot-task="' + esc(t.id) + '" title="' + esc((t.company && t.company.name) + ", " + word) + '"></span>';
         }).join("") + '</div><span class="dots-legend hide-phone">' + esc(label + ": " + d + " of " + list.length) + "</span></div>";
       };
@@ -729,8 +841,8 @@
   function callBtnHTML(c) {
     var href = BD.telHref(c);
     if (!href) return '<span class="wk-nophone">No phone</span>';
-    return '<a class="btn-call" href="' + esc(href) + '" data-act="call" aria-label="' + esc("Call " + c.name + ", " + phoneOf(c)) + '">' +
-      icon("phone", 20) + "</a>";
+    return '<a class="btn-call" href="' + esc(href) + '" data-act="call" aria-label="' +
+      esc("Call " + c.name + ", " + phoneOf(c) + BD.unconfirmed.callWords(!!c.unconfirmed_phone)) + '">' + icon("phone", 20) + "</a>";
   }
 
   function companyName(r) { return (r && r.company && r.company.name) || ""; }
@@ -760,7 +872,13 @@
   function personHTML(r, p, tasks) {
     var c = asContact(r, p, tasks);
     var href = contactHref(c);
-    var sub = [c.title, phoneOf(c)].filter(Boolean).join(" · ");
+    // The title, then the phone as its own piece of markup (#1067): an Unconfirmed one carries its sign. On
+    // a phone, where the sign and the whole number do not fit beside Call, an Unconfirmed phone moves to a
+    // line of its own under the name (bd.css .wk-person.has-uphone).
+    var phone = phoneHTML(c);
+    var uphone = !!(phone && c.unconfirmed_phone);
+    // The dot rides with the phone (bd.css: .wk-p-subphone keeps one line), never left at the title's end.
+    var sub = (c.title ? esc(c.title) : "") + (phone ? (c.title ? " " : "") + '<span class="wk-p-subphone">' + (c.title ? "· " : "") + phone + "</span>" : "");
     // No "Needs confirming" flag (Hanz, 2026-12-02): only "Not the right person", what this week found.
     var flag = p.not_right_person ? BD.pill("warn", "Not the right person") : "";
     // The trash icon (#904), as on the Contacts page: the person's owner and the BD admins. The line's last
@@ -773,13 +891,16 @@
       esc("Delete " + c.name + " for good") + '" title="Delete for good">' + icon("trash", 16) + "</button>" :
       '<span class="wk-p-del-gap" aria-hidden="true"></span>';
     var acts = S.canAct ? '<div class="wk-p-acts">' + callBtnHTML(c) + moreBtnHTML("More for " + c.name, "wk-p-more") + "</div>" : "";
-    // The person's star (#861) left of their avatar and name: a button for who may star them, else a
-    // plain star, else a same-width gap so the names line up.
+    // The person's primary star (#1015) left of their avatar and name: a button for who may mark them,
+    // else a plain star when they are primary, else a same-width gap so the names line up. A Primary
+    // contact's whole line is gold.
     var star = pStarOf(r, p, "wk-ps-" + r.id + "-" + p.id) || '<span class="wk-pstar-gap" aria-hidden="true"></span>';
-    return '<div class="wk-person' + (del ? " has-del" : "") + (del && !mayDel ? " no-del" : "") + '" role="listitem" data-person="' + esc(p.id) + '">' + star + BD.avatarHTML(c.name || "", "sm") +
+    return '<div class="wk-person' + BD.primaryClass(p) + (del ? " has-del" : "") + (del && !mayDel ? " no-del" : "") + (uphone ? " has-uphone" : "") +
+      '" role="listitem" data-person="' + esc(p.id) + '">' + star + BD.avatarHTML(c.name || "", "sm") +
       '<div class="wk-p-who">' + (href ? '<a class="wk-p-name" href="' + esc(href) + '">' + esc(c.name) + "</a>" :
         '<span class="wk-p-name">' + esc(c.name) + "</span>") +
-      (sub ? '<span class="wk-p-sub">' + esc(sub) + "</span>" : "") + "</div>" +
+      (sub ? '<span class="wk-p-sub">' + sub + "</span>" : "") + "</div>" +
+      (uphone ? '<div class="wk-p-uphone">' + phone + "</div>" : "") +
       '<div class="wk-p-facts">' + personFacts(p).map(function (l) { return "<span>" + esc(l) + "</span>"; }).join("") +
       (flag ? '<span class="wk-p-flag">' + flag + "</span>" : "") + "</div>" + acts + del + "</div>";
   }
@@ -810,11 +931,16 @@
     var hook = o.preview ? ' data-preview-task="' + esc(r.id) + '"'
       : ' data-task="' + esc(r.id) + '" data-status="' + esc(r.status) + '" data-company="' + esc(r.company && r.company.id) + '"';
     var reason = reasonOf(r);
+    // A row with no buttons shows its first person's phone (.wk-row-meta): an Unconfirmed one, with its 44px
+    // sign, takes a line of its own under the company on a phone (bd.css .wk-co.has-uphone).
+    var uphone = (o.preview || !S.canAct) && !!(c.unconfirmed_phone && phoneOf(c));
     // A pinned maintenance follow-up says "Maintenance · due" (the neutral "Maintenance" pill would repeat it,
     // but a Key account pill still shows beside it).
     var status = BD.statusPill(c, r.reasons, maint);
-    var pill = (maint ? BD.kindPill(r) : "") + status;
-    var two = maint && status !== "";   // two pills: the middle column gives the pill cell more room
+    var from = fromLastWeekHTML(r);
+    var pill = (maint ? BD.kindPill(r) : "") + status + from;
+    // Two pills or more: the middle column gives the pill cell more room.
+    var two = (maint ? 1 : 0) + (status ? 1 : 0) + (from ? 1 : 0) > 1;
     // Admin acts AND picks: the manager's "Priority N" caption goes under the pill.
     if (!o.preview && S.canAct && S.canPick && r.score != null && !maint) pill += '<span class="wk-score">' + esc("Priority " + r.score) + "</span>";
     var acts;
@@ -823,12 +949,12 @@
     // a person's own choices are in their More inside the opened row, the account's delete under them).
     var quick = !o.preview && S.canAct && isOpen(r);
     if (o.preview) {
-      acts = '<span class="wk-row-meta">' + esc(phoneOf(c)) + "</span>";
+      acts = '<span class="wk-row-meta">' + phoneHTML(c) + "</span>";
     } else if (S.canAct) {
       acts = '<span class="wk-row-acts">' + (quick ? offBtnHTML(r) + doneBtnHTML(r, true) : "") +
         moreBtnHTML("More for " + companyName(r), "hide-phone") + "</span>";
     } else {
-      acts = '<span class="wk-row-meta"><span>' + esc(phoneOf(c)) + "</span>" +
+      acts = '<span class="wk-row-meta">' + phoneHTML(c) +
         (S.canPick && r.score != null && !maint ? '<span class="wk-score">' + esc("Priority " + r.score) + "</span>" : "") + "</span>";
     }
     var n = (r.people || []).length;
@@ -844,7 +970,7 @@
       : '<button type="button" class="wk-co-toggle" data-act="toggle" id="wk-t-' + esc(r.id) + '" aria-expanded="' + opened +
         '" aria-controls="wk-p-' + esc(r.id) + '">' + main + BD.coChevHTML() + "</button>";
     return '<li class="list-row wk-row wk-co' + (isGreen(r) ? " wk-maint" : "") + (opened ? " is-open" : "") + (two ? " wk-row-two" : "") +
-      (S.canAct && !o.preview ? "" : " is-readonly") + '"' + hook + ">" +
+      (S.canAct && !o.preview ? "" : " is-readonly") + (uphone ? " has-uphone" : "") + '"' + hook + ">" +
       '<div class="wk-co-head"><span class="wk-who">' + toggle + "</span>" +
       '<span class="wk-reason">' + reasonHTML(reason) + "</span>" +
       '<span class="wk-pill">' + pill + "</span>" + acts + "</div>" +
@@ -856,7 +982,7 @@
     var first = firstOf(r) || {};
     var d = S.details[c.id];
     var reason = reasonOf(r);
-    var kind = BD.kindPill(r);
+    var kind = BD.kindPill(r) + fromLastWeekHTML(r);
     var maint = isMaint(r);
     var metaWide = [c.title, companyName(r), c.city].filter(Boolean).join(" · ");
     var acts = "";
@@ -864,7 +990,8 @@
       var href = BD.telHref(c);
       acts = '<div class="wk-next-acts">' +
         (href
-          ? '<a class="btn btn-primary wk-call" href="' + esc(href) + '" data-act="call">' + icon("phone", 18) + esc("Call " + phoneOf(c)) + "</a>"
+          ? '<a class="btn btn-primary wk-call" href="' + esc(href) + '" data-act="call"' + BD.unconfirmed.callAttr("Call " + phoneOf(c), !!c.unconfirmed_phone) + ">" +
+            icon("phone", 18) + esc("Call " + phoneOf(c)) + BD.unconfirmed.callHTML(!!c.unconfirmed_phone) + "</a>"
           : '<button type="button" class="btn" disabled>No phone number</button>') +
         // Not this week and Done, maintenance included (#1011). The buttons after Call are one group
         // (bd.css .wk-next-acts-end): on a phone where Call's whole number and they do not fit one line,
@@ -875,7 +1002,9 @@
         moreBtnHTML("More for " + c.name, "wk-next-more") + "</span></div>" +
         (S.canPick && r.score != null && !maint ? '<p class="wk-score wk-next-score">' + esc("Priority " + r.score) + "</p>" : "");
     } else {
-      acts = '<p class="wk-next-phone">' + esc([phoneOf(c), S.canPick && r.score != null && !maint ? "Priority " + r.score : ""].filter(Boolean).join(" · ")) + "</p>";
+      var score = S.canPick && r.score != null && !maint ? "Priority " + r.score : "";
+      var ph = phoneHTML(c);
+      acts = '<p class="wk-next-phone">' + ph + (ph && score ? " · " : "") + esc(score) + "</p>";
     }
     var live = d ? lastLive(d) : null;
     var side, line;
@@ -904,8 +1033,8 @@
       '<article class="card wk-next' + (isGreen(r) ? " wk-maint" : "") + '" data-task="' + esc(r.id) + '" data-status="open" data-company="' + esc(r.company && r.company.id) + '">' +
       '<div class="wk-next-main">' +
       '<div class="wk-next-top"><p class="wk-next-label">Next up</p><span class="wk-next-kind-top">' + kind + "</span></div>" +
-      '<div class="wk-next-who">' + BD.avatarHTML(c.name || "", "lg") +
-      // Next up's person's own star (#861), left of their name.
+      '<div class="wk-next-who' + BD.primaryClass(first) + '">' + BD.avatarHTML(c.name || "", "lg") +
+      // Next up's person's own primary star (#1015), left of their name; gold when they are primary.
       '<div class="wk-next-id"><div class="wk-next-namerow">' + pStarOf(r, first, "wk-next-pstar") + '<h2 class="wk-next-name" id="wk-next-name">' +
       (contactHref(c) ? '<a href="' + esc(contactHref(c)) + '">' + esc(c.name) + "</a>" : esc(c.name)) + "</h2>" +
       '<span class="wk-next-kind">' + kind + "</span></div>" +
@@ -925,7 +1054,7 @@
 
   function tenMoreHTML(note) {
     if (!S.canAct) return "";
-    return '<div class="wk-ten"><button type="button" class="btn" id="ten-more-btn" data-act="ten-more">' + icon("plus", 18) + "Give me 10 more</button>" +
+    return '<div class="wk-ten"><button type="button" class="btn" id="ten-more-btn" data-act="ten-more">' + icon("plus", 18) + "Give me another</button>" +
       '<span class="wk-ten-note">' + esc(note) + "</span></div>" +
       (S.moreMsg ? '<p class="wk-ten-msg" role="status">' + esc(S.moreMsg) + "</p>" : "");
   }
@@ -934,7 +1063,8 @@
     var h;
     if (st === "finished") {
       var nw = S.nextWeek || {};
-      h = '<p class="wk-end-title">' + esc("This week is finished: " + p.friDone + " of " + p.fri.length + " done.") + "</p>" +
+      h = '<p class="wk-end-title">' + esc("This week is finished: " + p.friDone + " of " + p.fri.length + " done" +
+        (p.carried.length ? ", " + p.carried.length + " carried to next week." : ".")) + "</p>" +
         '<p class="wk-end-text">' + esc("Your next 10 are ready for " + BD.fmtDay(nw.week_start, S.today) + ".") + "</p>" +
         '<div class="wrap-row"><button type="button" class="btn" data-act="next-week" aria-expanded="' + S.preview + '" aria-controls="wk-preview">' +
         esc(S.preview ? "Hide next week's 10" : "See next week's 10") + "</button></div>";
@@ -943,7 +1073,9 @@
     } else {
       // A week of only maintenance follow-ups has no 10: count everything closed.
       var nDone = p.fri.length ? p.friDone : p.done.length, nOff = p.fri.length ? p.friOff : p.off.length;
-      h = '<p class="wk-end-title">' + esc("Nothing left this week. " + nDone + " done, " + nOff + " taken off.") + "</p>" + tenMoreHTML("Optional.");
+      var nCarried = p.fri.length ? p.friCarried : p.carried.length;
+      h = '<p class="wk-end-title">' + esc("Nothing left this week. " + nDone + " done, " + nOff + " taken off" +
+        (nCarried ? ", " + nCarried + " carried to next week." : ".")) + "</p>" + tenMoreHTML("Optional.");
     }
     return '<section class="wk-next-sec" id="wk-next" aria-label="This week"><div class="card wk-end' + (st === "alldone" ? " is-all" : "") + '">' + h + "</div></section>";
   }
@@ -965,19 +1097,18 @@
       '<div class="card card-flush"><ul class="list wk-list">' + p.rest.map(function (r) { return rowHTML(r); }).join("") + "</ul></div></section>";
   }
 
+  /** "Extra companies" (#1016): the one list of what Give me another added, its open rows drawn (Next up
+   *  is drawn above), its done ones counted. */
   function extrasHTML(p) {
-    var list = p.extras;
-    return list.map(function (b, i) {
-      var mine = p.rows.filter(function (r) { return r.batch_id === b.id && r.section === "more"; });
-      var d = mine.filter(function (r) { return r.status === "done"; }).length;
-      var open = mine.filter(function (r) { return isOpen(r) && r !== p.next; });
-      var title = mine.length + " more (to get ahead)" + (list.length > 1 ? " (" + (i + 1) + ")" : "");
-      return '<section class="section wk-extra" data-batch="' + esc(b.id) + '" aria-labelledby="wk-g' + esc(b.id) + '">' +
-        '<div class="section-head"><h2 class="section-title" id="wk-g' + esc(b.id) + '" tabindex="-1">' + esc(title) + "</h2>" +
-        '<span class="section-meta">' + esc(d + " of " + mine.length + " extra done") + "</span></div>" +
-        (open.length ? '<div class="card card-flush"><ul class="list wk-list">' + open.map(function (r) { return rowHTML(r); }).join("") + "</ul></div>" : "") +
-        "</section>";
-    }).join("");
+    var mine = p.extras;
+    if (!mine.length) return "";
+    var d = mine.filter(function (r) { return r.status === "done"; }).length;
+    var open = mine.filter(function (r) { return isOpen(r) && r !== p.next; });
+    return '<section class="section wk-extra" id="wk-extra" aria-labelledby="wk-extra-h">' +
+      '<div class="section-head"><h2 class="section-title" id="wk-extra-h" tabindex="-1">Extra companies</h2>' +
+      '<span class="section-meta">' + esc(d + " of " + mine.length + " extra done") + "</span></div>" +
+      (open.length ? '<div class="card card-flush"><ul class="list wk-list">' + open.map(function (r) { return rowHTML(r); }).join("") + "</ul></div>" : "") +
+      "</section>";
   }
 
   function trayBannerHTML() {
@@ -1015,19 +1146,40 @@
       '<span class="wk-outcome">' + esc(line) + "</span>" + undo + "</li>";
   }
 
+  /** A row taken off with Not this week, or taken off because its company was archived (#1017,
+   *  WeekRow.taken_off "archived"): that one reads "Archived" and has no Undo (Restore the company). */
   function offRowHTML(r) {
-    var undo = S.canAct && S.offNow[r.id]
+    var arch = r.taken_off === "archived";
+    var undo = S.canAct && S.offNow[r.id] && !arch
       ? '<button type="button" class="btn-link wk-undo" data-act="reopen" aria-label="' + esc("Undo for " + companyName(r)) + '">Undo</button>' : "";
     return '<li class="list-row wk-row wk-done-row is-off" data-task="' + esc(r.id) + '" data-status="snoozed">' +
       BD.avatarHTML(companyName(r), "", "off") +
       coWhoHTML(r) +
-      '<span class="wk-outcome">Not this week</span>' + undo + "</li>";
+      '<span class="wk-outcome">' + (arch ? "Archived" : "Not this week") + "</span>" + undo + "</li>";
+  }
+
+  /** A row the Friday batch carried to next week (#1012): in the taken-off part, no Undo (the row is on
+   *  next week's list now). Until the week ends (Friday evening and the weekend) it has Done: it counts
+   *  for this week and its copy comes off next week's list (decided 9; Undo through the toast). */
+  function carriedRowHTML(r) {
+    var w = S.week || {};
+    var done = S.canAct && w.week_end && S.today && S.today <= w.week_end
+      ? '<button type="button" class="btn btn-ok wk-row-btn wk-carried-done" data-act="done" aria-label="' +
+        esc("Done for " + companyName(r)) + '" title="Mark this row done for this week. It comes off next week\'s list.">' +
+        icon("check", 18) + '<span class="wk-row-word">Done</span></button>' : "";
+    return '<li class="list-row wk-row wk-done-row is-off" data-task="' + esc(r.id) + '" data-status="carried">' +
+      BD.avatarHTML(companyName(r), "", "off") +
+      coWhoHTML(r) +
+      '<span class="wk-outcome">Carried to next week</span>' + done + "</li>";
   }
 
   function doneHTML(p, st) {
     var finished = st === "finished";
-    var off = finished ? [] : p.off;
-    var notReached = finished ? p.off : [];
+    // Taken off: the rows carried to next week (#1012) first, then the ones taken off with Not this week
+    // or because their company was archived (#1017; those stay "Archived", never "not reached").
+    var isArch = function (r) { return r.taken_off === "archived"; };
+    var off = p.carried.concat(finished ? p.off.filter(isArch) : p.off);
+    var notReached = finished ? p.off.filter(function (r) { return !isArch(r); }) : [];
     if (!p.done.length && !off.length && !notReached.length) return "";
     var openNow = S.doneOpen == null ? !isPhone() : S.doneOpen;
     var cheer = p.done.length ? "Nice. " + p.done.length + " done." : "";
@@ -1035,7 +1187,8 @@
     if (p.done.length || off.length) {
       body = '<div class="card card-flush">' +
         (p.done.length ? '<ul class="list wk-list">' + p.done.map(doneRowHTML).join("") + "</ul>" : "") +
-        (off.length ? '<p class="wk-sublabel">Taken off this week</p><ul class="list wk-list">' + off.map(offRowHTML).join("") + "</ul>" : "") +
+        (off.length ? '<p class="wk-sublabel">Taken off this week</p><ul class="list wk-list">' +
+          off.map(function (r) { return isCarried(r) ? carriedRowHTML(r) : offRowHTML(r); }).join("") + "</ul>" : "") +
         "</div>";
     }
     var reached = "";
@@ -1086,7 +1239,7 @@
 
   function emptyHTML() {
     var run = S.canRun ? '<button type="button" class="btn" data-act="run-weekly">' + icon("refresh", 18) + "Make this week's list now</button>" : "";
-    var more = S.canAct ? '<button type="button" class="btn" id="ten-more-btn" data-act="ten-more">' + icon("plus", 18) + "Give me 10 more</button>" : "";
+    var more = S.canAct ? '<button type="button" class="btn" id="ten-more-btn" data-act="ten-more">' + icon("plus", 18) + "Give me another</button>" : "";
     return '<div class="card empty wk-empty"><div class="empty-ico">' + icon("calendar", 22) + "</div>" +
       '<p class="empty-title">Nothing on the list this week.</p>' +
       '<p class="empty-text">' + esc(nextListWords()) + "</p>" +
@@ -1100,10 +1253,10 @@
     var a = document.activeElement;
     if (!a || !main.contains(a) || a === main) return null;
     var host = a.closest("[data-task]"), act = a.getAttribute("data-act"), who = a.closest("[data-person]");
-    // A person's star (#861) goes by whose it is: a star moves its person to the row's front, and
-    // under Next up out of "Also at" into the name line (or back).
-    if (host && a.hasAttribute("data-contact-star")) {
-      return '[data-task="' + host.getAttribute("data-task") + '"] [data-contact-star="' + a.getAttribute("data-contact-star") + '"]';
+    // A person's primary star (#1015) goes by whose it is: marking can move its person to the row's
+    // front, and under Next up out of "Also at" into the name line (or back).
+    if (host && a.hasAttribute("data-contact-primary")) {
+      return '[data-task="' + host.getAttribute("data-task") + '"] [data-contact-primary="' + a.getAttribute("data-contact-primary") + '"]';
     }
     if (host && act) {
       return '[data-task="' + host.getAttribute("data-task") + '"] ' +
@@ -1136,7 +1289,7 @@
       h += previewHTML();
     }
     listsEl.innerHTML = h;
-    finishEl.innerHTML = st === "normal" ? '<div class="section wk-finish">' + tenMoreHTML("Your 10 stay as they are.") + "</div>" : "";
+    finishEl.innerHTML = st === "normal" ? '<div class="section wk-finish">' + tenMoreHTML("Adds one company. Your 10 stay as they are.") + "</div>" : "";
   }
 
   function renderTray() {
@@ -1240,36 +1393,36 @@
     }
   }
 
-  /** Star a person on a row, or take their star off (#861). One per company: every row of that company,
-   *  this week's and next week's, shows who has it now and leads with them at once (BDCore.leadFirst:
-   *  the row's first line, its Call and Next up's Call dial them); then the week is read again, as the
-   *  server's order is the truth (also when a star comes off). Focus stays on that person's star. */
-  function togglePersonStar(r, btn) {
+  /** Mark a person on a row as a Primary contact, or unmark them (#1015). Marking one never unmarks
+   *  another. Every row of that company, this week's and next week's, shows it and orders its people again
+   *  at once (BDCore.leadFirst: the row's first line, its Call and Next up's Call dial the best-scoring
+   *  primary); then the week is read again, as the server's order is the truth. Focus stays on that
+   *  person's star. */
+  function togglePrimary(r, btn) {
     var co = r.company || {};
-    var pid = Number(btn.getAttribute("data-contact-star"));
+    var pid = Number(btn.getAttribute("data-contact-primary"));
     var p = (r.people || []).filter(function (x) { return x.id === pid; })[0];
     if (!p) return;
-    var on = !p.starred;
-    var sel = '#main [data-task="' + r.id + '"] [data-contact-star="' + pid + '"]';
+    var on = !p.primary;
+    var sel = '#main [data-task="' + r.id + '"] [data-contact-primary="' + pid + '"]';
     var refocus = function () {
       var a = document.activeElement;
       if (a && a !== document.body && document.contains(a)) return;
       focusLater($(sel) ? sel : ($("#wk-t-" + r.id) ? "#wk-t-" + r.id : "#wk-next"));
     };
     BD.setBusy(btn, true);
-    BD.setPersonStar(pid, on).then(function (res) {
-      var lead = res.starred ? pid : null;
+    BD.setPrimary(pid, on).then(function (res) {
       [S.week, S.nextWeek].forEach(function (w) {
         rowsOf(w).forEach(function (x) {
           if (!x.company || x.company.id !== co.id) return;
-          (x.people || []).forEach(function (y) { if (lead != null || y.id === pid) y.starred = y.id === lead; });
-          if (lead != null && window.BDCore) x.people = window.BDCore.leadFirst(x.people, lead);
+          (x.people || []).forEach(function (y) { if (y.id === pid) y.primary = !!res.primary; });
+          if (window.BDCore) x.people = window.BDCore.leadFirst(x.people, x.category === "maintenance");
         });
       });
       renderMain();
       focusLater(sel);
       refocus();
-      var words = BD.personStarWords(p.name, companyName(r), !!res.starred, res.moved_from);
+      var words = BD.primaryWords(p.name, companyName(r), !!res.primary);
       toast(words, { kind: "ok" });
       BD.announce(words);
       return refreshAll().then(refocus, refocus);
@@ -1500,15 +1653,25 @@
       delete S.offNow[r.id];
       renderAll();
       focusShown(['[data-task="' + r.id + '"] [data-act="call"]', '[data-task="' + r.id + '"] [data-act="toggle"]']);
-      BD.announce(companyName(r) + " is back on the list.");
+      // Undo between the Friday batch and Monday puts the row on next week's list (#1012).
+      BD.announce(companyName(r) + (isCarried(r) ? " is back on next week's list." : " is back on the list."));
       refreshAll([]);
     });
+  }
+
+  /** Give me another (#1016): one company a press. The toast names it (the answer's task_id, so a row
+   *  another press added meanwhile is never named instead) and focus stays on the button, so pressing
+   *  again needs no Tab or scroll back to it. Each press closes the last press's toast, so a phone's
+   *  stack of two never covers the button (nor, on the 409, the sentence under it). */
+  var anotherToast = null;
+  function anotherSays(msg) {
+    if (anotherToast) anotherToast();
+    anotherToast = toast(msg, { kind: "ok" });
   }
 
   function tenMore(btn) {
     var w = S.week;
     var body = w.owner && w.owner.id != null ? { owner: w.owner.id } : {};
-    var before = rowsOf(w).length;
     if (btn.classList.contains("is-busy")) return;
     btn.classList.add("is-busy"); btn.setAttribute("aria-busy", "true");
     BDApi.post("/api/bd/week/ten-more", body).then(function (r) {
@@ -1516,19 +1679,15 @@
       setWeek(r.week);
       S.nextWeek = undefined;
       renderAll();
-      var added = rowsOf(r.week).length - before;
-      toast(added > 0 ? plural(added, "more company", "more companies") + " added below." : "Nothing new to add.", { kind: "ok" });
-      var ex = extraBatches();
-      var last = ex[ex.length - 1];
-      var head = last ? document.getElementById("wk-g" + last.id) : null;
-      if (head) {
-        var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        head.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
-        head.focus({ preventScroll: true });
-      }
+      focusLater("#ten-more-btn");
+      var added = rowsOf(r.week).filter(function (x) { return (x.task_ids || [x.id]).indexOf(r.task_id) >= 0; })[0];
+      if (!added) { anotherSays("Nothing new to add."); return; }
+      // After the Friday batch the new row goes straight to next week's list, carried (#1012, decided 9).
+      anotherSays(companyName(added) + (isCarried(added) ? " added to next week's list." : " added below."));
     }, function (e) {
       btn.classList.remove("is-busy"); btn.removeAttribute("aria-busy");
       if (e && e.status === 409) {
+        if (anotherToast) anotherToast();   // so it never sits over the sentence under the button
         S.moreMsg = e.message || "Everyone on your list is already covered this week.";
         renderMain();
         focusLater("#ten-more-btn");
@@ -1642,6 +1801,9 @@
     var target = e.target;
     if (!target.closest) return;
     if (target.closest("[data-call-root]") || target.closest(".menu")) return;   // BDCall's own, and the menu's
+    // An Unconfirmed phone's warning sign (#1067): its confirm box, never the row's toggle.
+    var sign = target.closest("button.unc-sign");
+    if (sign && main.contains(sign)) { openUnconfirmed(sign); return; }
     var btn = target.closest("[data-act]");
     if (!btn || !main.contains(btn)) {
       // A click anywhere else on a row's head (its reason, its pills) opens or closes it too.
@@ -1694,7 +1856,7 @@
     if (act === "tray-more") { S.trayAll = true; renderTray(); focusLater(".wk-tray-item:nth-child(4) .wk-tray-line"); return; }
     if (act === "tray-sheet") return openTraySheet();
     if (!r || !S.canAct) return;
-    if (act === "star-person") return togglePersonStar(r, btn);
+    if (act === "primary-person") return togglePrimary(r, btn);
     if (act === "delete-person") return deletePerson(r, btn);
     if (act === "delete-company") return deleteCompany(r, btn);
     if (act === "more") {
@@ -1897,7 +2059,10 @@
       }
       S.canRun = me.can.run_batch === true;
       S.canPick = me.can.pick_owner === true;
-      S.can = me.can;                                  // the person star (#861): mayStarPerson(p)
+      S.can = me.can;                                  // the primary star (#1015): mayMarkPrimary(p)
+      // Words that belong to one value (an Unconfirmed phone's "Found on <page>", #1067) show on hover,
+      // keyboard focus and tap.
+      BD.tips.wire();
       // ai_enabled only shows or hides "Suggest from my note", and the run day and hour only word the
       // empty week: a failure is just "off" and the default. A week drawn before they answer is
       // drawn again.

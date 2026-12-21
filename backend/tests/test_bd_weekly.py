@@ -12,16 +12,19 @@ Moved from BD's tests/test_weekly.py.
     (bd/ops/fixture_seed.py) against lists worked out by hand (below), or on data built in the test.
   * THE WEEK IS AT MOST 10 ROWS (#859): up to 3 due maintenance first, most overdue first (the rest
     wait for a later week), then BD for the room left, shared new : follow-up with new taking the
-    odd slot; a not-due one is never picked; the rollover re-creates it each Friday; Give Me 10 More
+    odd slot; a not-due one is never picked; the rollover re-creates it each Friday; Give me another
     never adds a maintenance follow-up. Random maintenance-heavy weeks are checked against bd-core.js.
-  * DATABASE: the split from settings, no refill, ten_more never re-adds, the rollover, the
-    unique index and a real race between two connections (the per-owner advisory lock, and the
-    index alone), run_due, the business-day override.
+  * DATABASE: the split from settings, no refill, Give me another (one company a press, #1016) never re-adds, the carry-over (#1012:
+    last week's open rows carry to the top; tests/test_bd_weekly_carry.py has the rest of its rules),
+    the unique index and a real race between two connections (the per-owner advisory lock, and the
+    index alone), run_due, the business-day override. A test about the PICK first marks the seed's
+    open rows Done (_finish), so nothing carries and the picks are the whole list.
 
 THE FIXTURE SEED, worked by hand with bd/priority.py's rules:
   Avery (1) owns 21, 23, 25, 27 (BD) and 30, 31 (maintenance). Her Friday batch 201 (week of Nov 2)
   holds 301 (Hal 30, open), 302 (Dana 21, open), 303 (Priya 25, done).
-  Built on FRI NOV 6 for the week of Nov 9 (the rollover snoozes 301 and 302 first):
+  Built on FRI NOV 6 for the week of Nov 9, with 301 and 302 marked Done first (_finish; left open,
+  they carry to the top instead, tests/test_bd_weekly_carry.py):
     31 Nora   maintenance, never followed up: due. Never contacted +40, not confirmed +8 = 48.
     21 Dana   tried Nov 2 (4 days ago: out of the 3-day cool-off). Live call Oct 20, 17 days,
               on the team's quarterly BD cadence (her stored 12 a year is not used) 30 x 17 / 91.25
@@ -35,15 +38,15 @@ THE FIXTURE SEED, worked by hand with bd/priority.py's rules:
     30 Hal    maintenance, followed up Aug 20: due on Aug 20 + 120 days = Fri Dec 18. Left out.
     -> 31 (maintenance) first, then the BD side by score: 21, 27, 23, 25.
   On WED NOV 4 (the seed day) Dana (Nov 2) and Priya (Nov 3) are still cooling off, and 30, 21, 25
-  are on this week's list, so Give Me 10 More finds 27 (68), 23 (58), then nobody (31 is due, but
-  Give Me 10 More never adds a maintenance follow-up, #859).
+  are on this week's list, so Give me another finds 27 (68), then 23 (58), then nobody (31 is due, but
+  Give me another never adds a maintenance follow-up, #859).
   Blair (2) owns 22, 24, 26, 28, 33, none ever reached or confirmed: 48 each, new. 22 and 33
   are both at Prairie Ridge Builders, Inc. (company 11), which takes one slot (#828): 22's (the
   lower id at a company). The four companies come in the week's random tie order, not by id.
 
 RANDOM AMONG TIES (Hanz, 2026-12-02). Equal scores are ordered by weekly.tie_key(week_start, owner,
-company id, else contact id), the same all week (the Friday build, a forced re-run and Give Me 10
-More agree) and reshuffled for a new week. Tests that used to read "ties by id" say so where changed.
+company id, else contact id), the same all week (the Friday build, a forced re-run and Give me
+another agree) and reshuffled for a new week. Tests that used to read "ties by id" say so where changed.
 """
 import datetime as dt
 import json
@@ -54,7 +57,8 @@ import pytest
 
 from bd import appsettings, bizdate, weekly
 from _node import last_json_line, run_node
-from test_bd_core_js import BAD_WEEKS, CORE, HARNESS, TIE_HASH_CASES, TIES, TODAY, WEEKLY_CASES, contact
+from test_bd_core_js import (BAD_WEEKS, CARRY_CASES, CORE, HARNESS, TIE_HASH_CASES, TIES, TODAY, WEEKLY_CASES,
+                             carry_args, contact)
 
 AVERY, BLAIR = 1, 2
 D = dt.date.fromisoformat
@@ -94,14 +98,14 @@ def test_task_kind(c, kind):
 
 def _py_pick(fn, args):
     """The Python twin of one bd-core case: pickWeekly(contacts, interactions, skip, today, nNew,
-    nFollow, bdCadence, weekStart, ownerId), pickNext(contacts, interactions, skip, today, n,
+    nFollow, bdCadence, weekStart, ownerId, carried, carriedMaintenance), pickNext(contacts, interactions, skip, today, n,
     bdCadence, weekStart, ownerId) or rankContacts(contacts, interactions, skip, today, bdCadence,
     weekStart, ownerId)."""
     contacts, interactions, skip, today = args[:4]
     assert interactions is None
-    rest = list(args[4:]) + [None] * 5
+    rest = list(args[4:]) + [None] * 7
     if fn == "pickWeekly":
-        n_new, n_follow, cadence, week, owner = rest[:5]
+        n_new, n_follow, cadence, week, owner, carried, carried_m = rest[:7]
     elif fn == "pickNext":
         n, cadence, week, owner = rest[:4]
     else:
@@ -109,7 +113,7 @@ def _py_pick(fn, args):
     assert cadence is None
     ranked = weekly.rank_contacts(contacts, weekly.facts_from_ids(skip), today, week, owner)
     if fn == "pickWeekly":
-        return weekly.pick_weekly(ranked, n_new, n_follow)
+        return weekly.pick_weekly(ranked, n_new, n_follow, carried or 0, carried_m or 0)
     if fn == "pickNext":
         return weekly.pick_next(ranked, n)
     return ranked
@@ -200,7 +204,7 @@ def _random_capped_sets(n_sets=40, seed=859):
 
 def test_the_capped_week_matches_bd_core_js_and_never_passes_ten(tmp_path):
     """The server's copy and the page's agree on maintenance-heavy weeks, and every week keeps the
-    rule: at most 10 rows, at most 3 maintenance and those first, Give Me 10 More never maintenance."""
+    rule: at most 10 rows, at most 3 maintenance and those first, Give me another never maintenance."""
     cases = _random_capped_sets()
     results = _harness(cases, tmp_path)
     capped = 0
@@ -216,6 +220,37 @@ def test_the_capped_week_matches_bd_core_js_and_never_passes_ten(tmp_path):
         assert kinds[:m] == ["maintenance"] * m, case["id"]
         capped += m == weekly.MAX_MAINTENANCE
     assert capped >= 10, "the random sets should often hit the maintenance cap"
+
+
+def test_the_carried_room_matches_bd_core_js(tmp_path):
+    """#1012: the server's pick_weekly and the page's pickWeekly leave the same room for carried rows
+    (max(0, 10 - carried), at most 3 - carried maintenance), on the parity table and on the capped
+    random weeks with a random carried count."""
+    rnd = random.Random(1012)
+    cases = [{"id": "carry:" + c[0], "fn": "pickWeekly", "args": carry_args(*c[1:5])} for c in CARRY_CASES]
+    for case in _random_capped_sets(n_sets=30, seed=1012):
+        if case["fn"] == "pickWeekly":
+            args = (list(case["args"]) + [None] * 9)[:9]
+            carried = rnd.choice([0, 1, 2, 4, 7, 9, 10, 11])
+            cases.append({"id": "r" + case["id"], "fn": "pickWeekly",
+                          "args": args + [carried, rnd.randint(0, min(carried, 4))]})
+    results = _harness(cases, tmp_path)
+    for case in cases:
+        got = _py_pick(case["fn"], case["args"])
+        assert _slim(got) == _slim(results[case["id"]]), case["id"]
+        carried, carried_m = case["args"][9], case["args"][10]
+        n_new, n_follow = case["args"][4], case["args"][5]
+        cap = 10 if n_new is None else n_new + n_follow
+        assert len(got) <= max(0, cap - carried), case["id"]
+        assert _kinds(got).count("maintenance") <= max(0, weekly.MAX_MAINTENANCE - carried_m), case["id"]
+
+
+def test_pick_weekly_leaves_room_for_the_carried_rows():
+    """pick_weekly(ranked, n_new, n_follow, carried, carried_maintenance) on the CARRY_CASES table."""
+    for cid, mix, carried, carried_m, split, want in CARRY_CASES:
+        args = carry_args(mix, carried, carried_m, split)
+        kinds = _kinds(_py_pick("pickWeekly", args))
+        assert (kinds.count("maintenance"), kinds.count("new"), kinds.count("followup")) == want, cid
 
 
 def test_bd_split_matches_the_pinned_table():
@@ -411,7 +446,7 @@ def test_maintenance_on_a_list_is_skipped():
     assert _ids(ranked) == [2, 3]
 
 
-def test_ten_more_is_the_same_ranking_and_never_adds_maintenance():
+def test_pick_next_is_the_same_ranking_and_never_adds_maintenance():
     contacts = _bd(8, 8) + [due(500, "2026-10-01"), due(501, "2026-09-15")]
     ranked = weekly.rank_contacts(contacts, {}, TODAY)
     nxt = weekly.pick_next(ranked)
@@ -498,7 +533,7 @@ def test_a_higher_score_still_always_comes_first():
 def test_company_picks_break_ties_by_company_at_random():
     """rank_companies (#828): 30 made-up companies of two tied people each, and one company with a key
     account. The key account's company leads; the rest come in the week's tie order of their company
-    ids, each led by its lower id; Give Me 10 More's next 10 and the Friday split follow that order."""
+    ids, each led by its lower id; pick_next's next 10 (what ten Give me another presses add) and the Friday split follow that order."""
     people = [contact(i, confirmed=False, company_id=700 + (i + 1) // 2) for i in range(1, 61)]
     people.append(contact(61, confirmed=False, importance=3, company_id=799))
     picks = weekly.rank_companies(people, {}, {}, TODAY, (), WEEK_A, PAT)
@@ -615,17 +650,26 @@ def _picked(db, batch_id):
     return [(r["contact_id"], r["kind"]) for r in _tasks(db, batch_id)]
 
 
+def _finish(db, owner=AVERY):
+    """Every open row on the owner's lists marked Done, as RJ finishing his week: nothing carries over
+    (#1012), so the next Friday batch is picked whole."""
+    db.execute("update bd.tasks t set status = 'done', done_at = bd_now() from bd.task_batches b"
+               " where b.id = t.batch_id and b.owner_id = %s and t.status = 'open'", (owner,))
+
+
 AVERYS_NOV_9 = [(31, "maintenance", 48), (21, "followup", 96), (27, "new", 68), (23, "followup", 58),
                 (25, "new", 53)]
 
 
 def test_the_friday_build_on_the_fixture_seed(bd_seeded, bd_db, bd_today):
     day = bd_today("2026-11-06")
+    _finish(bd_db)
     res = weekly.build_batch(bd_db, AVERY, day)
     rows = _tasks(bd_db, res["batch"]["id"])
     assert res["batch"]["week_start"] == D("2026-11-09") and res["batch"]["kind"] == "friday"
     assert [(r["contact_id"], r["kind"], r["score"]) for r in rows] == AVERYS_NOV_9
-    assert res["tasks_created"] == 5 and res["snoozed"] == 2
+    assert res["tasks_created"] == 5 and res["snoozed"] == 0 and res["carried"] == 0
+    assert all(r["carried_from_task_id"] is None for r in rows)
     assert rows[0]["reasons"] == ["No follow-up logged yet", "Never contacted",
                                   "Needs confirming: still the right person?"]
     # Dana's parts, most points first: promised (50), key account (20), the quote (15), the cadence
@@ -638,13 +682,14 @@ def test_the_friday_build_on_the_fixture_seed(bd_seeded, bd_db, bd_today):
 
 def test_blairs_friday_build_on_the_fixture_seed(bd_seeded, bd_db, bd_today):
     res = weekly.build_batch(bd_db, BLAIR, bd_today("2026-11-06"))
-    # All 48: the companies come in the week's random tie order (they came by id until 2026-12-02).
-    # 22 Rory is at company 11 (with 33, the higher id), 24 at 13, 26 at 15, 28 at 16.
-    want = sorted([(22, 11), (24, 13), (26, 15), (28, 16)],
+    # Her open 304 (Rory 22, company 11) carries to the top, as it was (score 38); 305 was taken off
+    # with "Not this week" and does not. The other three are 48: the companies come in the week's random
+    # tie order (they came by id until 2026-12-02): 24 at 13, 26 at 15, 28 at 16.
+    want = sorted([(24, 13), (26, 15), (28, 16)],
                   key=lambda p: (weekly.tie_key("2026-11-09", BLAIR, {"company_id": p[1]}), p[0]))
     assert [(r["contact_id"], r["kind"], r["score"]) for r in _tasks(bd_db, res["batch"]["id"])] == [
-        (cid, "new", 48) for cid, _ in want]
-    assert res["snoozed"] == 1                       # 304; 305 was already snoozed
+        (22, "new", 38)] + [(cid, "new", 48) for cid, _ in want]
+    assert res["carried"] == 1 and res["snoozed"] == 0
 
 
 # Data built in the test: a salesperson with `n_new` never-reached contacts and `n_follow` last
@@ -690,11 +735,22 @@ def test_short_side_is_filled(bd_db, bd_today):
     assert _kind_counts(bd_db, weekly.build_batch(bd_db, pat, bd_today("2026-11-06"))["batch"]["id"]) == (2, 8)
 
 
-def test_give_me_ten_more_never_repeats_this_weeks_ten_and_follows_the_same_order(bd_db, bd_today):
+def _press(db, owner, day, times):
+    """`times` Give me another presses on `day`: the contact ids they added, in order (#1016)."""
+    out = []
+    for _ in range(times):
+        res = weekly.another(db, owner, day)
+        assert res["tasks_created"] == 1
+        out += [p["contact_id"] for p in res["picks"]]
+    return out
+
+
+def test_give_me_another_never_repeats_this_weeks_ten_and_follows_the_same_order(bd_db, bd_today):
     """Hanz, 2026-12-02: random among ties, the same all week. 30 made-up companies, one person each,
     all 40 and new, so the whole order is the tie key of (the week of Nov 9, Pat, the company). The
-    Friday build (Fri Nov 6) takes the first 10, a forced re-run on Saturday the same 10, Give Me 10
-    More on Tuesday the next 10 and on Wednesday the 10 after; next week is a new shuffle."""
+    Friday build (Fri Nov 6) takes the first 10, a forced re-run on Saturday the same 10, ten Give me
+    another presses on Tuesday the next 10 and ten on Wednesday the 10 after, all on the week's one
+    Give me another list (#1016); next week is a new shuffle."""
     pat = _salesperson(bd_db, 30, 0)
     co = {r["id"]: r["company_id"] for r in bd_db.execute(
         "select id, company_id from bd.contacts where owner_id = %s", (pat,)).fetchall()}
@@ -709,30 +765,35 @@ def test_give_me_ten_more_never_repeats_this_weeks_ten_and_follows_the_same_orde
     assert ten == want[:10]
     again = weekly.build_batch(bd_db, pat, bd_today("2026-11-07"), force=True)
     assert [r["contact_id"] for r in _tasks(bd_db, again["batch"]["id"])] == ten, "a re-run must not reshuffle"
-    more = weekly.ten_more(bd_db, pat, bd_today("2026-11-10"))
-    assert [p["contact_id"] for p in more["picks"]] == want[10:20]
-    assert [r["contact_id"] for r in _tasks(bd_db, more["batch"]["id"])] == want[10:20]
-    assert not set(ten) & {p["contact_id"] for p in more["picks"]}
-    more2 = weekly.ten_more(bd_db, pat, bd_today("2026-11-11"))
-    assert [p["contact_id"] for p in more2["picks"]] == want[20:30]
+    more = _press(bd_db, pat, bd_today("2026-11-10"), 10)
+    assert more == want[10:20]
+    assert not set(ten) & set(more)
+    more2 = _press(bd_db, pat, bd_today("2026-11-11"), 10)
+    assert more2 == want[20:30]
+    batch = bd_db.execute("select id from bd.task_batches where owner_id = %s and kind = 'ten_more'",
+                          (pat,)).fetchall()
+    assert len(batch) == 1 and [r["contact_id"] for r in _tasks(bd_db, batch[0]["id"])] == want[10:30]
     with pytest.raises(weekly.NothingLeft):
-        weekly.ten_more(bd_db, pat, bd_today("2026-11-11"))
+        weekly.another(bd_db, pat, bd_today("2026-11-11"))
+    _finish(bd_db, pat)                              # nothing carries (#1012): the next week is picked whole
     nxt = weekly.build_batch(bd_db, pat, bd_today("2026-11-13"))
     assert [r["contact_id"] for r in _tasks(bd_db, nxt["batch"]["id"])] == order("2026-11-16")[:10]
     assert order("2026-11-16")[:10] != ten
 
 
-def test_the_rollover_closes_earlier_weeks_as_snoozed(bd_seeded, bd_db, bd_today):
+def test_the_carry_over_marks_earlier_weeks_open_rows_carried(bd_seeded, bd_db, bd_today):
+    """#1012 replaced the rollover (every open task closed as snoozed): last week's open rows are marked
+    carried and go to the top of the new list; nothing is snoozed."""
     res = weekly.build_batch(bd_db, AVERY, bd_today("2026-11-06"))
-    assert res["snoozed"] == 2
+    assert res["snoozed"] == 0 and res["carried"] == 2
     rows = [(r["id"], r["status"], r["snoozed_until"]) for r in _tasks(bd_db, 201)]
-    assert rows == [(301, "snoozed", D("2026-11-09")), (302, "snoozed", D("2026-11-09")), (303, "done", None)]
+    assert rows == [(301, "carried", None), (302, "carried", None), (303, "done", None)]
     # Blair's list is not Avery's: her open 304 stays open.
     assert bd_db.execute("select status from bd.tasks where id = 304").fetchone()["status"] == "open"
 
 
 def test_never_refills(bd_seeded, bd_db, bd_today):
-    """Skipping tasks leaves the slots empty: a second build is refused, and Give Me 10 More never
+    """Skipping tasks leaves the slots empty: a second build is refused, and Give me another never
     brings the skipped names back (on the seed nobody else is left)."""
     day = bd_today("2026-11-09")
     res = weekly.build_batch(bd_db, AVERY, day, week_start="2026-11-09")
@@ -744,11 +805,12 @@ def test_never_refills(bd_seeded, bd_db, bd_today):
         weekly.build_batch(bd_db, AVERY, day, week_start="2026-11-09")
     assert len(_tasks(bd_db, bid)) == 5
     with pytest.raises(weekly.NothingLeft):
-        weekly.ten_more(bd_db, AVERY, day)
+        weekly.another(bd_db, AVERY, day)
 
 
 def test_the_friday_batch_has_every_due_maintenance_contact_first(bd_seeded, bd_db, bd_today):
     bd_today("2026-11-06")
+    _finish(bd_db)
     due_ids = [r["id"] for r in bd_db.execute(
         "select id from bd.contacts_summary where owner_id = 1 and category = 'maintenance' and maintenance_due"
         " order by id").fetchall()]
@@ -762,12 +824,13 @@ def test_not_due_maintenance_is_never_picked(bd_seeded, bd_db, bd_today):
     for d in ("2026-11-04", "2026-11-06"):
         day = bd_today(d)
         assert 30 not in {p["contact_id"] for p in weekly.rank(bd_db, AVERY, day)}
-    # Give Me 10 More on the seed day, to the end of the list: 27, 23, never Hal (nor Nora: #859).
+    # Give me another on the seed day, to the end of the list: 27, 23, never Hal (nor Nora: #859).
     day = bd_today("2026-11-04")
-    assert [p["contact_id"] for p in weekly.ten_more(bd_db, AVERY, day)["picks"]] == [27, 23]
+    assert _press(bd_db, AVERY, day, 2) == [27, 23]
     with pytest.raises(weekly.NothingLeft):
-        weekly.ten_more(bd_db, AVERY, day)
-    # Nor Friday's build.
+        weekly.another(bd_db, AVERY, day)
+    # Nor Friday's build (the week finished first, so nothing carries: #1012).
+    _finish(bd_db)
     picked = {r["contact_id"] for r in _tasks(bd_db, weekly.build_batch(bd_db, AVERY, "2026-11-06")["batch"]["id"])}
     assert picked == {31, 21, 27, 23, 25}
 
@@ -780,40 +843,50 @@ def test_a_maintenance_contact_that_is_not_due_comes_on_when_it_falls_due(bd_see
     assert after[30]["reasons"][0] == "Follow-up due today"
 
 
-def test_rollover_recreates_a_due_maintenance_task(bd_seeded, bd_db, bd_today):
-    """Friday after Friday a due maintenance contact is back on the list: the rollover snoozes last
-    week's task, the next build makes a new one, until a follow-up is logged."""
+def test_a_due_maintenance_row_carries_until_done_and_comes_back_while_due(bd_seeded, bd_db, bd_today):
+    """Friday after Friday a due maintenance contact is on the list: left open, last week's row carries
+    (#1012); marked Done (which logs nothing) she is still due, so the next build picks her fresh; once
+    a follow-up is logged, nobody is pinned."""
+    _finish(bd_db)
     first = weekly.build_batch(bd_db, AVERY, bd_today("2026-11-06"))
     m1 = [r for r in _tasks(bd_db, first["batch"]["id"]) if r["kind"] == "maintenance"]
     assert [r["contact_id"] for r in m1] == [31]
     second = weekly.build_batch(bd_db, AVERY, bd_today("2026-11-13"))
     assert second["batch"]["week_start"] == D("2026-11-16")
-    assert [r["status"] for r in _tasks(bd_db, first["batch"]["id"]) if r["kind"] == "maintenance"] == ["snoozed"]
+    assert [r["status"] for r in _tasks(bd_db, first["batch"]["id"]) if r["kind"] == "maintenance"] == ["carried"]
     m2 = [r for r in _tasks(bd_db, second["batch"]["id"]) if r["kind"] == "maintenance"]
-    assert [r["contact_id"] for r in m2] == [31]
-    assert m2[0]["status"] == "open" and m2[0]["id"] > m1[0]["id"]
+    assert [(r["contact_id"], r["carried_from_task_id"]) for r in m2] == [(31, m1[0]["id"])]
+    _finish(bd_db)
+    third = weekly.build_batch(bd_db, AVERY, bd_today("2026-11-20"))
+    m3 = [r for r in _tasks(bd_db, third["batch"]["id"]) if r["kind"] == "maintenance"]
+    assert [(r["contact_id"], r["carried_from_task_id"], r["status"]) for r in m3] == [(31, None, "open")]
+    assert m3[0]["id"] > m2[0]["id"]
     # An email clears Nora for good (her clock restarts), so the next Friday nobody is pinned.
     bd_db.execute("insert into bd.interactions (contact_id, kind, direction, occurred_at, user_id)"
-                  " values (31, 'email', 'out', '2026-11-16T10:00:00-06:00', 1)")
-    third = weekly.build_batch(bd_db, AVERY, bd_today("2026-11-20"))
+                  " values (31, 'email', 'out', '2026-11-23T10:00:00-06:00', 1)")
+    _finish(bd_db)
+    third = weekly.build_batch(bd_db, AVERY, bd_today("2026-11-27"))
     assert [r["contact_id"] for r in _tasks(bd_db, third["batch"]["id"]) if r["kind"] == "maintenance"] == []
 
 
 def test_a_forced_re_run_recreates_the_maintenance_tasks(bd_seeded, bd_db, bd_today):
     day = bd_today("2026-11-06")
+    _finish(bd_db)
     first = weekly.build_batch(bd_db, AVERY, day)
     second = weekly.build_batch(bd_db, AVERY, day, force=True)
     assert _picked(bd_db, second["batch"]["id"])[0] == (31, "maintenance")
     assert {r["status"] for r in _tasks(bd_db, first["batch"]["id"])} == {"snoozed"}
 
 
-def test_ten_more_never_adds_a_mid_week_due_contact(bd_seeded, bd_db, bd_today):
+def test_give_me_another_never_adds_a_mid_week_due_contact(bd_seeded, bd_db, bd_today):
     """The week of 2026-12-14 was built on Fri 12-11 (Nora and the four BD contacts on it); Hal falls
-    due on Fri 12-18. Give Me 10 More never adds a maintenance follow-up (#859), so nobody is left;
+    due on Fri 12-18. Give me another never adds a maintenance follow-up (#859), so nobody is left;
     the next week's build (that Friday) has him."""
+    _finish(bd_db)
     weekly.build_batch(bd_db, AVERY, bd_today("2026-12-11"))
     with pytest.raises(weekly.NothingLeft):
-        weekly.ten_more(bd_db, AVERY, bd_today("2026-12-18"))
+        weekly.another(bd_db, AVERY, bd_today("2026-12-18"))
+    _finish(bd_db)                                   # nothing carries (#1012)
     nxt = weekly.build_batch(bd_db, AVERY, bd_today("2026-12-18"))
     rows = _tasks(bd_db, nxt["batch"]["id"])
     # Nora (never followed up) first, then Hal
@@ -821,21 +894,23 @@ def test_ten_more_never_adds_a_mid_week_due_contact(bd_seeded, bd_db, bd_today):
     assert rows[1]["reasons"][0] == "Follow-up due today"
 
 
-def test_ten_more_on_the_seed_day_never_re_adds(bd_seeded, bd_db, bd_today):
+def test_give_me_another_on_the_seed_day_never_re_adds(bd_seeded, bd_db, bd_today):
     """Wed Nov 4: 30, 21, 25 are on this week's list (in any state); Dana and Priya also cool off.
-    The extra ten is Lena (68), Marisa (58), then nobody (Nora is due, but Give Me 10 More never adds
+    The presses give Lena (68), Marisa (58), then nobody (Nora is due, but Give me another never adds
     a maintenance follow-up, #859); the Friday 10's counts never move (303 done of 301, 302, 303:
     the maintenance row is one of the 10)."""
     from bd.routers.week import friday_counts
 
     day = bd_today("2026-11-04")
-    res = weekly.ten_more(bd_db, AVERY, day)
+    res = weekly.another(bd_db, AVERY, day)
     assert res["batch"]["kind"] == "ten_more" and res["batch"]["week_start"] == D("2026-11-02")
-    assert [(p["contact_id"], p["kind"], p["score"]) for p in res["picks"]] == [
-        (27, "new", 68), (23, "followup", 58)]
-    assert res["tasks_created"] == 2
+    assert [(p["contact_id"], p["kind"], p["score"]) for p in res["picks"]] == [(27, "new", 68)]
+    assert res["tasks_created"] == 1
+    res2 = weekly.another(bd_db, AVERY, day)
+    assert [(p["contact_id"], p["kind"], p["score"]) for p in res2["picks"]] == [(23, "followup", 58)]
+    assert res2["batch"]["id"] == res["batch"]["id"]
     with pytest.raises(weekly.NothingLeft):
-        weekly.ten_more(bd_db, AVERY, day)
+        weekly.another(bd_db, AVERY, day)
     assert friday_counts(bd_db, AVERY, D("2026-11-02")) == {"done_count": 1, "total": 3}
 
 
@@ -858,7 +933,8 @@ def test_the_unique_index_refuses_a_second_live_friday_batch(bd_seeded, bd_db):
 
     with pytest.raises(UniqueViolation):
         bd_db.execute("insert into bd.task_batches (owner_id, week_start, kind) values (1, '2026-11-02', 'friday')")
-    # Give Me 10 More batches may repeat; a replaced Friday batch frees the slot.
+    # Several ten_more batches may share a week (Give me another makes one, older weeks may hold more);
+    # a replaced Friday batch frees the slot.
     bd_db.execute("insert into bd.task_batches (owner_id, week_start, kind) values (1, '2026-11-02', 'ten_more')")
     bd_db.execute("insert into bd.task_batches (owner_id, week_start, kind) values (1, '2026-11-02', 'ten_more')")
     bd_db.execute("update bd.task_batches set replaced_at = bd_now() where id = 201")
@@ -1024,30 +1100,39 @@ def test_run_due_in_one_transaction_keeps_the_built_owners(bd_seeded, bd_db_url,
     assert [r["owner_id"] for r in rows] == [AVERY]
 
 
-def test_ten_more_on_the_weekend_skips_next_weeks_open_list(bd_seeded, bd_db, bd_today):
-    """Finding: after Friday 16:00 built next week's list, Give Me 10 More on Saturday picked
-    people who are open on it. Anyone open on a later week's list is left out now. A contact Avery
-    adds on Saturday (never reached, not confirmed: 48) is the only one left for the extra ten."""
+def test_give_me_another_on_the_weekend_skips_next_weeks_open_list(bd_seeded, bd_db, bd_today):
+    """Finding: after Friday 16:00 built next week's list, Give Me 10 More (Give me another's old name)
+    on Saturday picked people who are open on it. Anyone open on a later week's list is left out now. A
+    contact Avery adds on Saturday (never reached, not confirmed: 48) is the only one left, and
+    since next week's list is built, that row goes straight to its top, carried (#1012, decided 9)."""
     bd_today("2026-11-06")
     nxt = weekly.build_batch(bd_db, AVERY, "2026-11-06")["batch"]["id"]
-    assert {r["contact_id"] for r in _tasks(bd_db, nxt)} == {31, 21, 27, 23, 25}
+    # Hal (30) and Dana (21) carried from batch 201; Nora is at Hal's company, so not picked.
+    assert {r["contact_id"] for r in _tasks(bd_db, nxt)} == {30, 21, 27, 23, 25}
     co = bd_db.execute("insert into bd.companies (name, normalized_name) values ('Test Mill', 'test mill')"
                        " returning id").fetchone()["id"]
     added = bd_db.execute("insert into bd.contacts (company_id, name, phone, email, category, owner_id)"
                           " values (%s, 'Kit Test', '913-555-0150', 'kit@example.com', 'bd', 1) returning id",
                           (co,)).fetchone()["id"]
     day = bd_today("2026-11-07")
-    res = weekly.ten_more(bd_db, AVERY, day)
+    res = weekly.another(bd_db, AVERY, day)
     assert [(p["contact_id"], p["kind"], p["score"]) for p in res["picks"]] == [(added, "new", 48)]
-    # This week's lists in any state are 30, 21, 25 (batch 201) and the extra ten's `added`.
+    with pytest.raises(weekly.NothingLeft):
+        weekly.another(bd_db, AVERY, day)
+    extra = _tasks(bd_db, res["batch"]["id"])
+    assert [(r["contact_id"], r["status"]) for r in extra] == [(added, "carried")]
+    copy = [r for r in _tasks(bd_db, nxt) if r["carried_from_task_id"] == extra[0]["id"]]
+    assert [(r["contact_id"], r["status"]) for r in copy] == [(added, "open")]
+    # This week's lists in any state are 30, 21, 25 (batch 201) and the pressed `added`; next
+    # week's open list adds 27 and 23.
     assert set(weekly.load_facts(bd_db, AVERY, D("2026-11-02"), any_status=True)) == {
-        30, 21, 25, added, 31, 27, 23}
+        30, 21, 25, added, 27, 23}
     # A done one on next week's list no longer counts there (only OPEN tasks of a later week do).
     bd_db.execute("update bd.tasks set status = 'done' where batch_id = %s", (nxt,))
     assert set(weekly.load_facts(bd_db, AVERY, D("2026-11-02"), any_status=True)) == {30, 21, 25, added}
-    # The Friday build's facts (open tasks of that week only): the rollover snoozed 301 and 302,
-    # 303 is done, and only the extra ten's task is open.
-    assert set(weekly.load_facts(bd_db, AVERY, D("2026-11-02"), any_status=False)) == {added}
+    # The Friday build's facts (open tasks of that week only): 301, 302 and the pressed row
+    # carried, 303 is done: nothing is open.
+    assert set(weekly.load_facts(bd_db, AVERY, D("2026-11-02"), any_status=False)) == set()
 
 
 def test_a_forced_re_run_closes_a_reopened_task_of_a_replaced_batch(bd_seeded, bd_db, bd_today):

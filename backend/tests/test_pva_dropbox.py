@@ -53,6 +53,7 @@ from dropbox.files import FileMetadata, FolderMetadata
 
 import pva_budget
 import pva_dropbox
+from _log_text import without_timestamps
 from test_pva_budget import LINK, PICK, as_admin, drafts, estimate, mob_for  # noqa: F401
 from test_raken_actuals import JOB, _clean, by_key, client, get, google  # noqa: F401
 
@@ -581,13 +582,14 @@ def test_no_name_figure_or_file_name_reaches_the_log(client, google, dbx, as_adm
     folder = PLANS + "/26.09.01 Secret Made-up Hall"
     dbx.file(folder + "/$ estimate sheet - Secret Made-up Hall v2.xlsx",
              book({"Epoxy": {"F73": "=A1", "G73": LABEL}}), day(9, 20))
-    dbx.file(folder + "/$ estimate sheet - Secret Made-up Hall.xlsx", epoxy(4321), day(9, 2))
+    dbx.file(folder + "/$ estimate sheet - Secret Made-up Hall.xlsx", epoxy(98765), day(9, 2))
     look(client)
     dbx.fail = True
     pva_dropbox.reset_for_tests()
     look(client)
-    for secret in ("Secret Made-up Hall", "4321", "estimate sheet", "Plans Specs"):
-        assert secret not in caplog.text
+    text = without_timestamps(caplog.text)   # a clock reading is no leak
+    for secret in ("Secret Made-up Hall", "98765", "estimate sheet", "Plans Specs"):
+        assert secret not in text
 
 
 # ── one folder, one job; the closest folder with a figure; copies; a restart; an outage ──────

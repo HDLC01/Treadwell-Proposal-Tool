@@ -126,9 +126,12 @@ def test_an_account_on_both_tabs_is_found_on_each(bd_seeded, bd_as_user, bd_db):
     assert hits(search(bd_as_user(AVERY), "bluestem.example.com")) == [("bd", 16, False, [29, 27, 28])]
 
 
-def test_an_archived_person_is_not_found(bd_seeded, bd_as_user, bd_db):
-    bd_db.execute("update bd.contacts set archived_at = bd_now() where id = 27")
-    assert search(bd_as_user(AVERY), "ortiz") == []
+def test_a_person_at_an_archived_account_is_found_on_the_archived_tab(bd_seeded, bd_as_user, bd_db):
+    """#1017: an archive is the company's; a search finds its people, on the Archived tab."""
+    bd_db.execute("update bd.contacts set archived_at = bd_now() where id = 27")     # read by nothing
+    assert hits(search(bd_as_user(AVERY), "ortiz")) == [("bd", 16, False, [27])]
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id = 16")
+    assert hits(search(bd_as_user(AVERY), "ortiz")) == [("archived", 16, False, [27])]
 
 
 @pytest.mark.parametrize("query,field", [

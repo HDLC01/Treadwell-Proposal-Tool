@@ -54,7 +54,8 @@ PER CONTACT. The contact page's header has "Draft email" too (Hanz, 2026-12-08).
 contact's NEWEST logged call that has a summary (kind call, latest occurred_at), exactly as from that
 call's own button; with no such call it writes a short check-in from the contact's name, company and
 notes and last few logged entries, under CHECKIN_PROMPT, which says there was no phone call (a logged
-meeting, email or text may be mentioned only as written). An archived contact is refused. The save is
+meeting, email or text may be mentioned only as written). Someone at an Archived account is refused (see
+AN ARCHIVED ACCOUNT below). The save is
 the same one function (_save_draft) as the per-call save; the event names the call used, or null (also
 when that call is gone by the time kept words are saved).
 
@@ -62,7 +63,10 @@ HISTORY. Saving writes one quiet event on the contact, "email_drafted" (who, whe
 or null): an event, never an interaction, so it never counts as a touch, toward pace, cadence or analytics.
 Connecting and disconnecting write "gmail_connected" / "gmail_disconnected" (and Google dropping it
 "gmail_connection_ended") with no contact: data.email is the person's sign-in email, and the actor is
-their BD login when they have one, else nobody.
+their BD login when they have one, else nobody. Google dropping it is also a Normal item on that
+person's own bell (#979, decision 21 on #967: whoever owns the connection, BD salesperson or
+estimator), told through bd/notify.py once the connection's end is committed. Disconnecting your own
+is not: nobody is told what they did themselves.
 
 THE ENVELOPE (Hanz, 2026-12-09: "Why is it not in my gmail its only the draft"). The envelope's link is
 Gmail's full-page new-email window, which is not the person's own Gmail. With Gmail connected, the page
@@ -70,8 +74,22 @@ asks compose_for_contact instead: a BLANK draft (no subject, nothing written, th
 contact, saved the same way as Claude's (_make_draft), whose Open in Gmail link the page opens, so the
 person writes in their normal Gmail's compose box. It writes NO history line: the person writes this
 email themselves, and "email_drafted" means the CRM wrote one (the auto-draft feature leans on that).
-The page's own "Did you send something?" logs it, as before. An archived contact is allowed, as the
-envelope's link always was; only Claude's Draft email asks to restore them first.
+The page's own "Did you send something?" logs it, as before.
+
+AN ARCHIVED ACCOUNT (#1019, spec #1009; GLOSSARY.md "Archived account"). No email is written To anyone at a
+company put to sleep: the header's Draft email (preview and save), each call's Draft follow-up email
+(preview and save) and the envelope's blank draft all refuse 409 "Restore <Company> first." with
+fields.company (contacts_service.restore_first), checked before the address, before Claude is asked and
+before Google is reached, on the company as it is at that request. The envelope allowed an archived contact
+until #1019; it no longer does. A restored company drafts again at once.
+
+CONFIRM THE EMAIL FIRST (#1068, spec #1064 decision 7 and settled question 8). While the contact's email is an
+Unconfirmed email (GLOSSARY.md: the Nightly search put it in and nobody has confirmed it), no draft goes To
+it: the header's Draft email, each call's Draft follow-up email (preview and save) and the envelope's blank
+draft all refuse CONFIRM_FIRST (require_confirmed_email), checked before Claude is asked or Google reached,
+on the contact as it is at that request. The pages show the button as "Confirm the email first" and open the
+confirm box instead; this refusal is for a page that is out of date. A Project's Write email (make_draft) is
+not affected: its addresses are the portal's contacts.
 """
 from __future__ import annotations
 
@@ -94,7 +112,8 @@ from email.utils import formataddr
 from html.parser import HTMLParser
 from typing import Any
 
-from . import auth, bizdate, config, db, errors, gmail, ledger
+from . import auth, bizdate, config, db, errors, gmail, ledger, notify
+from .contacts_service import restore_first
 from .events import log_event
 from .paging import as_id
 
@@ -115,12 +134,13 @@ CONNECT_FIRST = "Connect your Gmail first, so the CRM can save drafts there."
 ENDED = "Your Gmail connection ended. Connect Gmail again."
 NO_EMAIL = "This contact has no email address. Add one on the contact first."
 BAD_EMAIL = "This contact's email address doesn't look right. Fix it on the contact first."
+# An Unconfirmed email (#1068, spec #1064 decision 7): the Nightly search put it in and nobody checked it yet.
+CONFIRM_FIRST = "Confirm the email first."
 NOT_A_CALL = "Only a logged call can have a follow-up email."
 NO_SUMMARY = ("This call has no summary yet, so there is nothing to write the email from. "
               "Add what was said to the call, then try again.")
 NO_CALL = "That call does not exist."
 NO_CONTACT = "That contact does not exist."
-ARCHIVED = "This contact is archived. Restore them first to email them."
 NOT_THEIR_CALL = "Use one of this contact's logged calls, or none."
 CLAUDE_MISSING = "Claude is not available on this server. Write the email yourself."
 CLAUDE_FAILED = "Claude couldn't write the email just now. Try again in a minute, or write it yourself."
@@ -285,11 +305,18 @@ def _who(user_id) -> str:
 
 
 def _ended(email: str, user_id, token_enc: str | None) -> errors.ApiError:
-    """Mark the connection expired and answer the plain "connect again"."""
+    """Mark the connection expired and answer the plain "connect again". The first time it ends, its
+    owner's bell hears of it, after the commit: sent to the BD CRM to connect again only with an
+    ACTIVE BD login (one turned off cannot open it), else to the board's Follow-up tab."""
+    login = None
     with db.connect() as conn:
-        if _end(conn, email, "expired", token_enc):
+        ended = _end(conn, email, "expired", token_enc)
+        if ended:
             log_event(conn, "gmail_connection_ended", actor=None, contact_id=None,
                       data={"user_id": user_id, "email": email})
+            login = _bd_login(conn, person_email(email))
+    if ended:
+        notify.send("gmail_ended", email=email, bd_login=bool(login and login["active"]))
     log.info("gmail: %s's connection ended; they must connect again", _who(user_id))
     return errors.ApiError(409, ENDED, fields={"gmail": ENDED})
 
@@ -672,30 +699,61 @@ def _checked_email(row) -> str:
     return email
 
 
+def email_unconfirmed(conn, contact_id: int, email: Any) -> bool:
+    """True while the contact's email `email` is an Unconfirmed email (#1066; GLOSSARY.md): a 'filled' Found
+    detail holds it, compared trimmed and lower-cased as serialize.CONTACT_SELECT compares it."""
+    key = str(email or "").strip().lower()
+    return bool(key) and conn.execute(
+        "select 1 from found_details where contact_id = %s and kind = 'email' and status = 'filled' and value = %s"
+        " limit 1", (contact_id, key)).fetchone() is not None
+
+
+def require_confirmed_email(conn, contact_id: int, email: Any) -> None:
+    """409 CONFIRM_FIRST while the address is an Unconfirmed email: no draft goes To an address nobody checked
+    (#1068, spec #1064 decision 7). Every BD route that drafts To a contact calls it, at the preview AND at the
+    save (the contact is read again each time, so a value confirmed in between is allowed at the save), before
+    Claude is asked. The No-answer email (#988) must call it too and not offer itself for such a contact. It is
+    NOT in the shared draft maker (_make_draft / make_draft): a Project's Write email goes To the portal's
+    contacts, which have no Unconfirmed email."""
+    if email_unconfirmed(conn, contact_id, email):
+        raise errors.ApiError(409, CONFIRM_FIRST, fields={"to": CONFIRM_FIRST})
+
+
+def _awake(row) -> None:
+    """409 "Restore <Company> first." when the row's company (company_name, archived_at) is an Archived
+    account (#1019): nothing is drafted To anyone at a sleeping company."""
+    if row["archived_at"] is not None:
+        raise restore_first(row["company_name"], "company")
+
+
 def _the_call(conn, iid: int) -> dict:
     row = conn.execute(
         "select i.id, i.contact_id, i.kind, i.occurred_at, i.summary, c.name as contact_name,"
-        " c.email as contact_email, c.notes as contact_notes, co.name as company_name"
+        " c.email as contact_email, c.notes as contact_notes, co.name as company_name, co.archived_at"
         " from interactions i join contacts c on c.id = i.contact_id"
         " left join companies co on co.id = c.company_id where i.id = %s", (iid,)).fetchone()
     if row is None:
         raise errors.not_found(NO_CALL)
     if row["kind"] != "call":
         raise errors.conflict(NOT_A_CALL)
-    return dict(row, contact_email=_checked_email(row))
+    _awake(row)
+    email = _checked_email(row)
+    require_confirmed_email(conn, row["contact_id"], email)
+    return dict(row, contact_email=email)
 
 
 def _the_contact(conn, cid: int) -> dict:
-    """The contact the header's Draft email is for: there, not archived, with one plain address."""
+    """The contact the header's Draft email is for: there, not at an Archived account, with one plain address."""
     row = conn.execute(
         "select c.id as contact_id, c.name as contact_name, c.email as contact_email,"
-        " c.notes as contact_notes, c.archived_at, co.name as company_name"
+        " c.notes as contact_notes, co.archived_at, co.name as company_name"
         " from contacts c left join companies co on co.id = c.company_id where c.id = %s", (cid,)).fetchone()
     if row is None:
         raise errors.not_found(NO_CONTACT)
-    if row["archived_at"] is not None:
-        raise errors.conflict(ARCHIVED)
-    return dict(row, contact_email=_checked_email(row))
+    _awake(row)
+    email = _checked_email(row)
+    require_confirmed_email(conn, cid, email)
+    return dict(row, contact_email=email)
 
 
 def _newest_call(conn, cid: int) -> dict | None:
@@ -928,16 +986,23 @@ def save_for_contact(user: dict, cid: int, subject: Any, body: Any, interaction_
 
 
 def _the_envelope_contact(conn, cid: int) -> dict:
-    """The contact the envelope is for: there, with one plain address. An address that is missing or
-    wrong is a 400 here (not _checked_email's 409), so a 409 from this route always means Gmail."""
-    row = conn.execute("select id as contact_id, name as contact_name, email as contact_email"
-                       " from contacts where id = %s", (cid,)).fetchone()
+    """The contact the envelope is for: there, not at an Archived account (409 "Restore <Company> first."
+    with fields.company, #1019), with one plain address that is not an Unconfirmed email (settled question 8
+    on #1064). An address that is missing, wrong or unconfirmed is a 400 here (not the 409 of _checked_email /
+    require_confirmed_email), so any other 409 from this route means Gmail."""
+    row = conn.execute("select c.id as contact_id, c.name as contact_name, c.email as contact_email,"
+                       " co.name as company_name, co.archived_at"
+                       " from contacts c left join companies co on co.id = c.company_id where c.id = %s",
+                       (cid,)).fetchone()
     if row is None:
         raise errors.not_found(NO_CONTACT)
+    _awake(row)
     try:
-        return dict(row, contact_email=_checked_email(row))
+        email = _checked_email(row)
+        require_confirmed_email(conn, cid, email)
     except errors.ApiError as exc:
         raise errors.bad_request(exc.message, exc.fields) from None
+    return dict(row, contact_email=email)
 
 
 def compose_for_contact(user: dict, cid: int) -> dict:

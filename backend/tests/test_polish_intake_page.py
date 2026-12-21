@@ -2164,6 +2164,19 @@ def test_a_typed_spec_section_reaches_the_saved_draft_from_the_beta_intake(ran):
 
 
 @needs_node
+def test_the_company_box_saves_reloads_and_saves_blank_from_the_v2_intake(ran):
+    """#1030: the v2 intake's Company box, through the REAL readForm over the REAL page's inputs: a typed
+    company reaches the saved draft, comes back on reopening, and a cleared box saves a blank.
+
+    Mutation: rename the input or move it out of #intake-form (the harness stops finding it)."""
+    c = ran["company"]
+    assert "missing" not in c, "polish-intake.html has no contact_company input in #intake-form"
+    assert c["saved"] == "Nearman Builders"
+    assert c["reopenedWith"] == "Nearman Builders"
+    assert c["blankSaved"] == ""
+
+
+@needs_node
 def test_the_beta_intake_repaints_the_drawings_box_after_it_fills_the_audience(ran):
     """js/audience-box.js looks at the radios when it loads, and this page fills them later, once
     its sandbox has settled, so hydrate() has to ask for a repaint after writeForm.

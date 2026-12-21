@@ -83,19 +83,19 @@ def count(db, sql, params=()):
 # 16:15 CDT (the clocks went back on 1 Nov); 16:00 UTC on 12 Mar is 11:00 CDT (forward on 8 Mar).
 SEEDED_USERS = [
     {"id": 1, "name": "Avery Quill", "email": "avery.quill@example.com", "role": "salesperson", "active": True,
-     "last_seen_at": "2026-11-03T09:02:00-06:00", "pace_start": None},
+     "last_seen_at": "2026-11-03T09:02:00-06:00", "pace_start": None, "done_before_crm": 0},
     {"id": 2, "name": "Blair Fenn", "email": "blair.fenn@example.com", "role": "salesperson", "active": True,
-     "last_seen_at": None, "pace_start": None},
+     "last_seen_at": None, "pace_start": None, "done_before_crm": 0},
     {"id": 3, "name": "Casey Moret", "email": "casey.moret@example.com", "role": "assistant", "active": True,
-     "last_seen_at": "2026-11-02T08:30:00-06:00", "pace_start": None},
+     "last_seen_at": "2026-11-02T08:30:00-06:00", "pace_start": None, "done_before_crm": 0},
     {"id": 4, "name": "Devon Hale", "email": "devon.hale@example.com", "role": "manager", "active": True,
-     "last_seen_at": "2026-10-30T16:15:00-05:00", "pace_start": None},
+     "last_seen_at": "2026-10-30T16:15:00-05:00", "pace_start": None, "done_before_crm": 0},
     {"id": 5, "name": "Emery Stoll", "email": "emery.stoll@example.com", "role": "admin", "active": True,
-     "last_seen_at": None, "pace_start": None},
+     "last_seen_at": None, "pace_start": None, "done_before_crm": 0},
     {"id": 6, "name": "Frankie Oduya", "email": "frankie.oduya@example.com", "role": "super_admin", "active": True,
-     "last_seen_at": None, "pace_start": None},
+     "last_seen_at": None, "pace_start": None, "done_before_crm": 0},
     {"id": 7, "name": "Gale Ward", "email": "gale.ward@example.com", "role": "salesperson", "active": False,
-     "last_seen_at": "2026-03-12T11:00:00-05:00", "pace_start": None},
+     "last_seen_at": "2026-03-12T11:00:00-05:00", "pace_start": None, "done_before_crm": 0},
 ]
 
 
@@ -120,7 +120,7 @@ def test_adding_a_person_and_they_can_sign_in(bd_seeded, bd_as_user, bd_client):
                                        json={"email": "nell.ash@example.com", "name": "Nell Ash",
                                              "role": "salesperson"}))
     assert body["user"] == {"id": 8, "name": "Nell Ash", "email": "nell.ash@example.com", "role": "salesperson",
-                            "active": True, "last_seen_at": None, "pace_start": None}
+                            "active": True, "last_seen_at": None, "pace_start": None, "done_before_crm": 0}
     me = ok(bd_client.get("/api/bd/me", headers={"Authorization": "Bearer test:nell.ash@example.com"}))
     assert me["user"]["role"] == "salesperson"
 
@@ -131,7 +131,7 @@ def test_adding_trims_lowercases_names_from_the_email_and_logs_it(bd_seeded, bd_
     body = ok(bd_as_user(FRANKIE).post("/api/bd/admin/users",
                                        json={"email": " Rue.Tamsin@Example.COM ", "role": "manager"}))
     assert body["user"] == {"id": 9, "name": "Rue Tamsin", "email": "rue.tamsin@example.com", "role": "manager",
-                            "active": True, "last_seen_at": None, "pace_start": None}
+                            "active": True, "last_seen_at": None, "pace_start": None, "done_before_crm": 0}
     ev = bd_db.execute("select actor_id, contact_id, data from bd.events where kind = 'user_added' order by id").fetchall()
     assert [(e["actor_id"], e["contact_id"], e["data"]) for e in ev] == [
         (FRANKIE, None, {"user_id": 8, "role": "salesperson"}), (FRANKIE, None, {"user_id": 9, "role": "manager"})]
@@ -258,7 +258,7 @@ def test_a_patch_sets_and_clears_the_pace_date_and_logs_it(bd_seeded, bd_as_user
     assert str(bd_db.execute("select pace_start from bd.users where id = 1").fetchone()["pace_start"]) == "2026-12-07"
     # the same date again is no change (nothing logged)
     ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"pace_start": "2026-12-07"}))
-    body = ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"pace_start": None}))
+    body = ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"pace_start": None, "done_before_crm": 0}))
     assert body["user"]["pace_start"] is None
     ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"pace_start": "2026-12-14"}))
     body = ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"pace_start": ""}))     # empty clears too
@@ -297,6 +297,73 @@ def test_the_pace_date_follows_the_admin_rules(bd_seeded, bd_as_user):
     # a manager and an assistant may not set it at all
     for who in (DEVON, CASEY):
         assert bd_as_user(who).patch("/api/bd/admin/users/1", json={"pace_start": "2026-12-07"}).status_code == 403
+
+
+# ── Done before the CRM (#1014, spec #1009 P7) ────────────────────────────────────────────────
+BEFORE_SENTENCE = "Use a whole number from 0 to 10000, or leave it empty."
+
+
+def test_every_person_in_the_list_carries_their_done_before_crm(bd_seeded, bd_as_user, bd_db):
+    assert [u["done_before_crm"] for u in ok(bd_as_user(EMERY).get("/api/bd/admin/users"))["items"]] == [0] * 7
+    bd_db.execute("update bd.users set done_before_crm = 20 where id = 1")
+    items = ok(bd_as_user(EMERY).get("/api/bd/admin/users"))["items"]
+    assert [u["done_before_crm"] for u in items] == [20] + [0] * 6
+
+
+def test_a_patch_sets_done_before_crm_empty_is_0_and_each_change_is_logged(bd_seeded, bd_as_user, bd_db):
+    body = ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"done_before_crm": 20}))
+    assert body["user"]["done_before_crm"] == 20
+    assert bd_db.execute("select done_before_crm from bd.users where id = 1").fetchone()["done_before_crm"] == 20
+    ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"done_before_crm": 20}))     # the same: no change
+    assert ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"done_before_crm": ""}))["user"]["done_before_crm"] == 0
+    ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"done_before_crm": 5.0}))     # 5.0 is 5, as in JSON
+    assert ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"done_before_crm": None}))["user"]["done_before_crm"] == 0
+    ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"done_before_crm": 10000}))
+    ev = bd_db.execute("select actor_id, data from bd.events where kind = 'user_changed' order by id").fetchall()
+    assert [e["data"] for e in ev] == [
+        {"user_id": 1, "changes": {"done_before_crm": {"from": 0, "to": 20}}},
+        {"user_id": 1, "changes": {"done_before_crm": {"from": 20, "to": 0}}},
+        {"user_id": 1, "changes": {"done_before_crm": {"from": 0, "to": 5}}},
+        {"user_id": 1, "changes": {"done_before_crm": {"from": 5, "to": 0}}},
+        {"user_id": 1, "changes": {"done_before_crm": {"from": 0, "to": 10000}}},
+    ]
+    assert {e["actor_id"] for e in ev} == {EMERY}
+
+
+def test_done_before_crm_changes_with_the_pace_date_in_one_patch(bd_seeded, bd_as_user, bd_db):
+    body = ok(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"pace_start": "2026-11-23", "done_before_crm": 20}))
+    assert (body["user"]["pace_start"], body["user"]["done_before_crm"]) == ("2026-11-23", 20)
+    ev = bd_db.execute("select data from bd.events where kind = 'user_changed'").fetchall()
+    assert [e["data"] for e in ev] == [{"user_id": 1, "changes": {
+        "pace_start": {"from": None, "to": "2026-11-23"}, "done_before_crm": {"from": 0, "to": 20}}}]
+
+
+@pytest.mark.parametrize("bad", [-1, 2.5, "20", "twenty", True, False, [], {}, 10001, 2 ** 40, float("inf")])
+def test_a_bad_done_before_crm_is_400_and_changes_nothing(bd_seeded, bd_as_user, bd_db, bad):
+    if bad == float("inf"):
+        res = bd_as_user(EMERY).patch("/api/bd/admin/users/1", content=b'{"done_before_crm": 1e999}',
+                                      headers={"Content-Type": "application/json"})
+    else:
+        res = bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"done_before_crm": bad})
+    envelope(res, 400, "bad_request", BEFORE_SENTENCE, {"done_before_crm": BEFORE_SENTENCE})
+    assert bd_db.execute("select done_before_crm from bd.users where id = 1").fetchone()["done_before_crm"] == 0
+    assert count(bd_db, "bd.events where kind = 'user_changed'") == 0
+
+
+def test_a_bad_number_keeps_a_good_pace_date_from_saving_too(bd_seeded, bd_as_user, bd_db):
+    envelope(bd_as_user(EMERY).patch("/api/bd/admin/users/1", json={"pace_start": "2026-11-23", "done_before_crm": -1}),
+             400, "bad_request", BEFORE_SENTENCE, {"done_before_crm": BEFORE_SENTENCE})
+    assert bd_db.execute("select pace_start from bd.users where id = 1").fetchone()["pace_start"] is None
+
+
+def test_only_a_bd_admin_changes_done_before_crm(bd_seeded, bd_as_user, bd_db):
+    # a manager, an assistant and a salesperson may not, not even their own
+    for who in (DEVON, CASEY, AVERY):
+        envelope(bd_as_user(who).patch("/api/bd/admin/users/1", json={"done_before_crm": 20}), 403, "forbidden")
+    # only a super admin changes an admin's login, this number included
+    envelope(bd_as_user(EMERY).patch("/api/bd/admin/users/6", json={"done_before_crm": 3}), 403, "forbidden")
+    ok(bd_as_user(FRANKIE).patch("/api/bd/admin/users/6", json={"done_before_crm": 3}))
+    assert bd_db.execute("select done_before_crm from bd.users where id = 1").fetchone()["done_before_crm"] == 0
 
 
 def test_a_turned_off_login_is_turned_back_on(bd_seeded, bd_as_user, bd_client):

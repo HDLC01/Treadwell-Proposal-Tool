@@ -3106,8 +3106,11 @@
    *  Project a Connect comes back to. Nothing when the script did not load or the server has no
    *  Gmail set up: the head is then the title and the X, as before. What a press on it (or Google's
    *  return) came to is said in the script's own line under the title (headNoteHtml), so it is seen
-   *  on every tab of every drawer, not only where the Follow-up block is. */
-  function drawerHead(title, meta, pid) {
+   *  on every tab of every drawer, not only where the Follow-up block is.
+   *
+   *  ADD TO BD (#1031) is `lead`, markup bdAddHead built for a sent drawer: it goes BEFORE the Gmail
+   *  buttons, so they stay immediately left of the X. "" everywhere else. */
+  function drawerHead(title, meta, pid, lead) {
     const g = window.TWGmailConnect;
     const gpid = pid == null ? "" : pid;
     const gmail = g && typeof g.headHtml === "function" ? g.headHtml(gpid) : "";
@@ -3118,8 +3121,22 @@
           ${meta ? `<div class="dh-meta">${meta}</div>` : ""}
           ${gmailNote}
         </div>
-        <div class="dh-acts">${gmail}<button class="dclose" aria-label="Close">&times;</button></div>
+        <div class="dh-acts">${lead || ""}${gmail}<button class="dclose" aria-label="Close">&times;</button></div>
       </div>`;
+  }
+
+  /** ADD TO BD on a sent project's drawer (#1031, spec #1022): js/bd-drawer-add.js's head action, which it
+   *  shows only to a person whose BD login has `review_potential` (never a BD manager, decided 13, nor a
+   *  tool user with no BD login). Only on a SENT project the customer has (not a scope of a group still
+   *  waiting for its project's one email: the provider's own rule, sent_proposal_people.py, so the two
+   *  never drift) that is not a Test one (crm-core isTest: the flag, else the name), since test sends
+   *  never reach BD. It works on a project of any age (decided 8). Nothing when the script did not load,
+   *  or there is no board row to say what the project is. */
+  function bdAddHead(pid, row) {
+    const b = window.TWBdAdd;
+    if (!b || typeof b.headHtml !== "function" || !row) return "";
+    if (row.not_sent || row.portal_unknown || (row.scope_group && row.scope_send_pending) || isTest(row)) return "";
+    return b.headHtml(pid, row.project_name || "");
   }
 
   /** Head facts, middot-separated, with the empties dropped rather than leaving a dangling
@@ -5408,7 +5425,7 @@
       (p.customer_name || p.customer_email)
         ? `<span class="dh-who">${esc(p.customer_name || p.customer_email)}</span>` : "",
       headMoney(a && a.total != null ? a.total : null, row ? cardTotal(row) : null),
-    ]), pid);
+    ]), pid, bdAddHead(pid, row));
 
     // The tab strip is a THIRD flex item between .dhead and .dbody, not a child
     // of .dbody: #drawer is a flex column and .dhead pins by flex:0 0 auto, so a

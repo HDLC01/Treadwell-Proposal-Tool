@@ -63,6 +63,7 @@
   --bd-ok-bg: #e8f4ec;          /* the approved BD mock-up's ok ground */
   --bd-warn: #7a5c00;           /* caution-bronze */
   --bd-warn-bg: #fdf6e3;        /* caution-ground */
+  --bd-amber: #f59e0b;          /* amber: a fill only (the pace bar's Close), never text */
   --bd-info: #4a6b8a;           /* calm-blue */
   --bd-info-bg: #edf2f7;        /* the approved BD mock-up's info ground */
   --bd-neutral: #5c403f;        /* umber-ink */
@@ -310,6 +311,7 @@
 .bd-app .pill-info { background: var(--bd-info-bg); color: var(--bd-info); }
 .bd-app .pill-neutral, .bd-app .pill-ai { background: var(--bd-neutral-bg); color: var(--bd-neutral); }
 .bd-app .pill-ok { background: var(--bd-ok-bg); color: var(--bd-ok); }
+.bd-app .pill-danger { background: var(--bd-danger-bg); color: var(--bd-danger); }
 .bd-app .pill-outline { background: var(--bd-card); box-shadow: inset 0 0 0 1px var(--bd-pill-edge); color: var(--bd-neutral); }
 .bd-app .count {
   display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 7px;
@@ -642,6 +644,81 @@
    stays in the tab order for its words, and its own handler ignores the press. */
 .bd-app .btn:disabled[data-help], .bd-app .btn[aria-disabled="true"][data-help] { pointer-events: auto; }
 
+/* ── Unconfirmed email and phone (#1066, spec #1064; BD.unconfirmed in bd-shared.js) ──
+   A value the Nightly search filled in that nobody confirmed: BD's caution style (bronze text on the
+   caution ground, never amber text) with the warning sign in front, a real button. The sign's spoken label
+   and its icon carry the state, so it is never told by colour alone. A thin bronze edge keeps it marked
+   on a row that is already pale yellow (a search match, settled question 22). */
+.bd-app .unc-val { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 0 8px 0 0; border-radius: var(--bd-r-sm);
+  background: var(--bd-warn-bg); color: var(--bd-warn); box-shadow: inset 0 0 0 1px rgba(122, 92, 0, .35); font-weight: 600; vertical-align: middle; }
+.bd-app .unc-text { min-width: 0; overflow-wrap: anywhere; }
+.bd-app .unc-val a, .bd-app .unc-val a:visited { color: var(--bd-warn); text-decoration: underline; text-underline-offset: 2px; }
+.bd-app .unc-val a:hover { color: var(--bd-ink); }
+.bd-app .unc-sign { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 0;
+  padding: 0; border: 0; border-radius: var(--bd-r-sm); background: transparent; color: var(--bd-warn); cursor: pointer; }
+.bd-app .unc-sign:hover, .bd-app .unc-sign[aria-expanded="true"] { background: rgba(122, 92, 0, .12); }
+.bd-app .unc-sign:focus-visible { outline: 2px solid var(--bd-red); outline-offset: 1px; }
+.bd-app .unc-sign .tw-ico { width: 16px; height: 16px; }
+/* The confirm box: a small pop-over by the sign (placed by bd-shared.js), a sheet at the bottom of a phone. */
+.bd-app .unc-pop { position: fixed; left: 0; top: 0; z-index: var(--bd-z-pop); box-sizing: border-box; width: min(340px, calc(100vw - 32px));
+  padding: 12px 14px 14px; background: var(--bd-card); color: var(--bd-ink); border: 1px solid var(--bd-line);
+  border-radius: var(--bd-r-card); box-shadow: var(--bd-shadow-menu); font-size: 14px; line-height: 1.45; }
+.bd-app .unc-pop-head { display: flex; align-items: center; gap: 8px; color: var(--bd-warn); }
+.bd-app .unc-pop-head > .tw-ico { flex: none; width: 18px; height: 18px; }
+.bd-app .unc-pop-h { flex: 1; margin: 0; font-size: 15px; font-weight: 600; line-height: 1.3; color: var(--bd-ink); }
+.bd-app .unc-pop-x { flex: none; margin: -8px -8px -8px 0; }
+.bd-app .unc-pop-val { margin: 6px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.bd-app .unc-pop-words { margin: 6px 0 0; padding: 6px 8px; border-radius: var(--bd-r-sm); background: var(--bd-warn-bg); color: var(--bd-warn);
+  font-size: 13px; font-weight: 600; }
+.bd-app .unc-pop-src { display: inline-block; margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; color: var(--bd-link); text-underline-offset: 3px; }
+.bd-app .unc-pop-src:hover { color: var(--bd-link-hover); }
+.bd-app .unc-pop-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.bd-app .unc-pop-err { margin: 10px 0 0; font-size: 13px; color: var(--bd-danger); }
+.bd-app .unc-pop.is-sheet { left: 0; right: 0; top: auto; bottom: 0; width: 100%; border-width: 1px 0 0; border-radius: var(--bd-r-card) var(--bd-r-card) 0 0;
+  padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); box-shadow: var(--bd-shadow-sheet); }
+/* On a search-matched row (#1067), already the caution ground, the value's edge is solid bronze: the
+   warning sign and that line still mark it (settled question 22). */
+.bd-app .ct-person.is-match .unc-val { box-shadow: inset 0 0 0 1px var(--bd-warn); }
+/* The Contacts page's cells: the email cut short with "..." (its whole address in the box), the sign
+   smaller on a wide row so a phone fits its column. */
+.bd-app .ct-p-email .unc-val { min-width: 0; }
+.bd-app .ct-p-email .unc-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-app .ct-p-phone .unc-sign, .bd-app .ct-p-email .unc-sign { width: 26px; height: 26px; }
+.bd-app .ct-p-phone .unc-val, .bd-app .ct-p-email .unc-val { padding-right: 6px; }
+/* At phone width an Unconfirmed phone is a line of its own under the name (#1067): its 44px sign and the
+   whole number would not fit beside Call (This Week by the screen, Contacts by the list's width). */
+.bd-app .wk-p-uphone, .bd-app .ct-p-uphone { display: none; }
+.bd-app .wk-p-subphone { white-space: nowrap; }
+/* A row with no buttons (a manager's view, next week's preview) on a phone: an Unconfirmed phone in its
+   .wk-row-meta goes under the company, which keeps the row's width (#1067). */
+@container wk-main (max-width: 519.98px) {
+  .bd-app .wk-co.has-uphone > .wk-co-head { grid-template-columns: minmax(0, 1fr); grid-template-areas: "who" "acts" "pill" "reason"; }
+  .bd-app .wk-co.has-uphone .wk-row-meta { align-items: flex-start; }
+}
+.bd-app .unc-val[data-unc-field="phone"] .unc-text { white-space: nowrap; }
+@media (max-width: 767px) {
+  .bd-app .wk-person.has-uphone { grid-template-areas: "star av who acts" "star av uph uph" "star av facts facts"; }
+  .bd-app .wk-person.has-uphone.has-del { grid-template-areas: "star av who acts" "star av uph uph" "star av facts del"; }
+  .bd-app .wk-person.has-uphone.has-del.no-del { grid-template-areas: "star av who acts" "star av uph uph" "star av facts facts"; }
+  .bd-app .wk-person.has-uphone .wk-p-subphone { display: none; }
+  .bd-app .wk-person.has-uphone .wk-p-uphone { display: block; grid-area: uph; min-width: 0; }
+}
+@container ct-list (max-width: 759.98px) {
+  .bd-app .ct-person.has-uphone .ct-p-sub-phone { display: none; }
+  .bd-app .ct-person.has-uphone .ct-p-uphone { display: block; grid-column: 1; grid-row: 2; min-width: 0; }
+  .bd-app .ct-person.has-uphone .ct-p-status { grid-row: 3; }
+  .bd-app .ct-person.has-uphone .ct-p-call, .bd-app .ct-person.has-uphone .ct-p-trash { grid-row: 1 / span 3; }
+}
+/* A "Call <number>" button on an Unconfirmed phone (settled question 20): the warning icon after the words. */
+.bd-app .unc-call { display: inline-flex; align-items: center; margin-left: 2px; }
+.bd-app .unc-call .tw-ico { width: 16px; height: 16px; }
+@media (max-width: 767px) {
+  .bd-app .unc-sign { width: var(--bd-hit); height: var(--bd-hit); min-width: 44px; min-height: 44px; }
+  .bd-app .unc-val { padding-right: 10px; }
+  .bd-app .unc-pop-acts .btn { flex: 1 1 140px; }
+  .bd-app .unc-pop-src { display: inline-flex; align-items: center; min-height: 44px; margin-top: 2px; }
+}
+
 /* ── utilities ──────────────────────────────────────────────────────────────────────────── */
 .bd-app .muted { color: var(--bd-ink-2); }
 .bd-app .strong { font-weight: 600; }
@@ -681,13 +758,32 @@
 .bd-app .bd-co-chev { display: inline-flex; flex: none; color: var(--bd-ink-2); transition: transform .15s var(--bd-ease); }
 .bd-app [aria-expanded="true"] > .bd-co-chev { color: var(--bd-link); transform: rotate(90deg); }
 
-/* A person's star (#861, bd-shared.js BD.personStarHTML): an outline star, filled and bronze when on;
-   the same control on This Week, Contacts and the contact page. Accounts have none (#1010). */
+/* A person's primary star (#1015, bd-shared.js BD.primaryHTML): an outline star, filled and bronze when
+   they are a Primary contact; the same control on This Week, Contacts and the contact page. Accounts have
+   none (#1010). */
 .bd-app .bd-star { flex: none; color: var(--bd-ink-2); }
 .bd-app .bd-star .tw-ico { fill: none; }
 .bd-app .bd-star.is-on { color: var(--bd-warn); }
 .bd-app .bd-star.is-on .tw-ico { fill: currentColor; }
 .bd-app .bd-star.is-static { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; }
+
+/* A Primary contact's person line is gold (#1015, BD.primaryClass): the filled star's bronze on its cream
+   ground, with a bronze edge, wherever people are listed (This Week's opened row, Next up and its "Also
+   at", the Contacts page, Others at the company). Inside a green maintenance row only the person line is
+   gold; the row stays green (decided 10). The line reaches 10px past its column, as a search match does,
+   so its avatar and name stay where every other line's are. */
+.bd-app .wk-person.is-primary, .bd-app .ct-person.is-primary, .bd-app .cd-other.is-primary,
+.bd-app .wk-next-who.is-primary {
+  margin-left: -10px; margin-right: -10px; padding-left: 10px; padding-right: 10px; border-radius: var(--bd-r);
+  background: var(--bd-warn-bg); box-shadow: inset 3px 0 0 var(--bd-warn); }
+.bd-app .wk-person.is-primary + .wk-person, .bd-app .ct-person.is-primary + .ct-person,
+.bd-app .cd-other.is-primary + .cd-other { border-top-color: transparent; }
+.bd-app .wk-next-who.is-primary { padding-top: 8px; padding-bottom: 8px; }
+/* "Primary contact at <Company>" under the contact page's name (#1015). */
+.bd-app .cd-primary { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin: 2px 0;
+  padding: 2px 10px; border-radius: var(--bd-r-pill); background: var(--bd-warn-bg); color: var(--bd-warn);
+  font-size: 13px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.bd-app .cd-primary .tw-ico { flex: none; fill: currentColor; }
 
 /* Record a Call's bar (#884, bd-record.js) while a call is recorded ("Recording Dana Whitlow · 03:12 ·
    Stop Recording"), while it is saved, after a failed upload ("... Upload failed · Try again ·
@@ -762,13 +858,18 @@
 .bd-app .wk-pace-num { font-size: 30px; font-weight: 700; letter-spacing: -.02em; color: var(--bd-ink); }
 .bd-app .wk-pace-of { font-size: 14px; font-weight: 500; color: var(--bd-ink-2); }
 .bd-app .wk-bar { height: 8px; margin: 12px 0 30px; }
-.bd-app .wk-bar .progress-fill { background: var(--bd-red); }
+.bd-app .wk-bar .progress-fill { background: var(--bd-danger); }
+/* The pace bar's state (#1013, P3): green Ahead, amber Close, red Behind. */
+.bd-app .wk-bar.is-ahead .progress-fill { background: var(--bd-ok); }
+.bd-app .wk-bar.is-close .progress-fill { background: var(--bd-amber); }
+.bd-app .wk-bar.is-behind .progress-fill { background: var(--bd-danger); }
 .bd-app .wk-bar .progress-mark { height: 16px; margin-top: -8px; }
 .bd-app .wk-bar .progress-mark-label.is-start { transform: none; }
 .bd-app .wk-pace-words { font-size: 14px; color: var(--bd-ink); }
 .bd-app .wk-delta { font-weight: 600; }
-.bd-app .wk-delta.is-behind { color: var(--bd-warn); }
-.bd-app .wk-delta.is-ahead, .bd-app .wk-delta.is-on { color: var(--bd-ok); }
+.bd-app .wk-delta.is-behind { color: var(--bd-danger); }
+.bd-app .wk-delta.is-close { color: var(--bd-warn); }
+.bd-app .wk-delta.is-ahead { color: var(--bd-ok); }
 .bd-app .wk-pace-caption { margin-top: 4px; font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-week { padding-top: 16px; border-top: 1px solid var(--bd-line); }
 .bd-app .wk-week-line { display: flex; flex-direction: column; gap: 12px; }
@@ -851,6 +952,9 @@
 .bd-app .wk-next-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .bd-app .wk-next-label { font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--bd-link); }
 .bd-app .wk-next-kind-top { display: none; }
+/* Next up's kind pill and its "From last week" chip (#1012) side by side, wrapping whole. */
+.bd-app .wk-next-kind, .bd-app .wk-next-kind-top { flex-wrap: wrap; gap: 4px; }
+.bd-app .wk-next-kind { display: inline-flex; }
 .bd-app .wk-next-who { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 .bd-app .wk-next-id { min-width: 0; flex: 1; }
 .bd-app .wk-next-namerow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
@@ -913,7 +1017,7 @@
 .bd-app .wk-co-body { padding: 4px 16px 12px 60px; background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
 .bd-app .wk-co-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
 .bd-app .wk-co-note { padding-top: 10px; font-size: 13px; color: var(--bd-ink-2); }
-/* a person on a row (opened, or under Next up). Their star (#861) heads the line, left of the avatar and
+/* a person on a row (opened, or under Next up). Their primary star (#1015) heads the line, left of the avatar and
    name; a same-width gap where there is none, so the names line up.
    The opened row's left padding leaves room for it, so the names stay where they were. */
 .bd-app .wk-person { display: grid; grid-template-columns: 32px 32px minmax(0, 1fr) minmax(0, 1.2fr) auto;
@@ -1049,6 +1153,8 @@
 .bd-app .wk-who .who-sub a:hover { color: var(--bd-ink); text-decoration: underline; text-underline-offset: 3px; }
 .bd-app .wk-outcome { grid-area: outcome; font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-undo { grid-area: undo; }
+/* Done on a row carried to next week, until the week ends (#1012) */
+.bd-app .wk-carried-done { grid-area: undo; }
 @container wk-main (min-width: 520px) {
   .bd-app .wk-list .wk-row.wk-done-row { grid-template-columns: 40px minmax(0, 1fr) auto auto; grid-template-areas: "av who outcome undo";
     gap: 0 16px; padding: 8px 16px; }
@@ -1070,7 +1176,7 @@
 .bd-app .wk-notreached { margin-top: 12px; font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-names { margin: 4px 0 0; padding-left: 20px; font-size: 13px; color: var(--bd-ink); }
 
-/* Give me 10 more */
+/* Give me another (#1016) */
 .bd-app .wk-ten { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .bd-app .wk-ten-note { font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-ten-msg { margin-top: 8px; font-size: 13px; color: var(--bd-ink-2); }
@@ -1336,7 +1442,7 @@
 .bd-app .ct-person.is-match { margin: 0 -10px; padding: 9px 10px; border-radius: var(--bd-r); background: var(--bd-warn-bg); }
 .bd-app .ct-person.is-match + .ct-person { border-top-color: transparent; }
 .bd-app .ct-p-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
-/* a person's star (#861) heads their name cell, left of the avatar; a same-width gap where there is none */
+/* a person's primary star (#1015) heads their name cell, left of the avatar; a same-width gap where there is none */
 .bd-app .ct-p-who > .bd-pstar, .bd-app .ct-p-who > .ct-pstar-gap { flex: none; width: 32px; min-width: 32px; height: 32px;
   min-height: 32px; margin-right: -4px; }
 .bd-app .ct-p-who .who { min-width: 0; }
@@ -1354,6 +1460,39 @@
 .bd-app .ct-p-status { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .bd-app .ct-people-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
   padding: 8px 14px 10px calc(var(--ct-lead) + 51px); font-size: 13px; color: var(--bd-ink-2); background: var(--bd-paper); }
+/* An opened Archived account (#1017): who archived it, when and why, the tab Restore puts it back on,
+   and Restore (a full-height button, 44px on a phone too). */
+.bd-app .ct-archived { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding: 10px 14px 10px calc(var(--ct-lead) + 51px); background: var(--bd-info-bg); color: var(--bd-info);
+  border-top: 1px solid var(--bd-line); }
+.bd-app .ct-archived-text { display: flex; gap: 8px; align-items: flex-start; flex: 1 1 260px; margin: 0; font-size: 14px; }
+.bd-app .ct-archived-text .tw-ico { flex: none; margin-top: 2px; }
+.bd-app .ct-restore { min-height: var(--bd-hit); color: var(--bd-ink); }
+.bd-app .ct-archived-pill .tw-ico { margin-right: 4px; vertical-align: -2px; }
+/* A Done tab line (#1020): its words ("Done <date> by <name>", when it comes back) under the name, and Undo
+   at its end where the line has one, else a gap as wide, so the columns line up. The headings make room for
+   it: 1px border + 8px padding + the 64px Undo + its 4px gap. */
+.bd-app .ct-done-pill .tw-ico { flex: none; margin-right: 4px; vertical-align: -2px; }
+/* the words may wrap inside their pill on a narrow line (a phone, beside Undo) rather than run under it */
+.bd-app .ct-done-pill, .bd-app .ct-back { height: auto; min-height: 26px; padding-top: 4px; padding-bottom: 4px;
+  line-height: 1.25; white-space: normal; text-wrap: balance; text-align: left; }
+.bd-app .ct-done-undo, .bd-app .ct-done-gap { flex: none; width: 64px; }
+.bd-app .ct-done-undo { padding: 0 8px; }
+.bd-app .ct-colhead.is-done { padding-right: 77px; }
+/* The tabs on a phone or a tablet (#1017, #1020): they share the row, none scrolled out of sight, each as wide
+   as its words ("Maintenance" needs more room than "BD"). "BD accounts" reads "BD" there; the rest of its
+   name stays for a screen reader. Up to 1023px, because beside the side nav an 820 screen leaves the list
+   about 514px, less than four tabs with their counts need at full size. */
+@media (max-width: 1023px) {
+  .bd-app .ct-tabs.tabs { display: flex; width: 100%; overflow: visible; }
+  .bd-app .ct-tabs.tabs > button { flex: 1 1 auto; min-width: 0; gap: 6px; padding: 0 8px; font-size: 14px; }
+  .bd-app .ct-tab-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+/* Four tabs on a small phone (#1020: Done): two rows of two, each tab half the width, so every name and count
+   reads clearly instead of the four squeezed into one row. */
+@media (max-width: 479px) {
+  .bd-app .ct-tabs.tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 /* The pager under the list (25 account rows a page; Plan vs Actual's, #819): "1–25 of 256", Previous, the
    page numbers, Next. The page shown reads like a selected tab there: oxblood text on raised paper, no
@@ -1379,7 +1518,9 @@
   .bd-app .ct-c-people, .bd-app .ct-c-owner, .bd-app .ct-c-last { display: none; }
   .bd-app .ct-phone-only { display: inline; }
   .bd-app .ct-more, .bd-app .ct-more-gap { width: var(--bd-hit); }
-  .bd-app .ct-people, .bd-app .ct-people-foot { padding-left: 12px; padding-right: 12px; }
+  .bd-app .ct-done-undo { min-height: var(--bd-hit); }
+  .bd-app .ct-done-gap { width: 0; }
+  .bd-app .ct-people, .bd-app .ct-people-foot, .bd-app .ct-archived { padding-left: 12px; padding-right: 12px; }
   .bd-app .ct-person { grid-template-columns: minmax(0, 1fr) var(--bd-hit) var(--ct-w-del); row-gap: 4px; }
   .bd-app .ct-p-phone, .bd-app .ct-p-email, .bd-app .ct-p-last { display: none; }
   /* and the email cell stays hidden with Draft email in it (its flex rule above is more specific) */
@@ -1481,7 +1622,7 @@
 .bd-app .cd-head .avatar-xl { width: 56px; height: 56px; font-size: 18px; }
 .bd-app .cd-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .bd-app .cd-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-/* the person's star (#861), left of their name */
+/* the person's primary star (#1015), left of their name */
 .bd-app .cd-name-row > .bd-pstar { margin-right: -4px; }
 .bd-app .cd-name { overflow-wrap: anywhere; }
 .bd-app .cd-name:focus-visible { outline-offset: 4px; }
@@ -1648,6 +1789,8 @@
 .bd-app .cd-find-when { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--bd-ink-2); }
 .bd-app .cd-find-old { height: 22px; font-size: 12px; }
 .bd-app .cd-find-used { height: 22px; font-size: 12px; }
+/* The Found detail the Nightly search put into Details (#1066, settled question 24). */
+.bd-app .cd-find-filled { height: auto; min-height: 22px; padding-top: 2px; padding-bottom: 2px; font-size: 12px; white-space: normal; line-height: 1.35; }
 .bd-app .cd-find-acts { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 8px; }
 .bd-app .cd-tl-found { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .bd-app .cd-tl-src { overflow-wrap: anywhere; }
@@ -1694,6 +1837,8 @@
   .bd-app .cd-callbar.is-log-only .cd-callbar-log { flex: 1 1 auto; }
   .bd-app.cd-has-callbar .cd-page { padding-bottom: calc(var(--bd-hit) + 48px); }
   .bd-app.cd-has-callbar #bd-toasts { bottom: calc(var(--bd-hit) + 32px); }
+  /* The bell's Urgent pop-up (auth.js, #971) stays until clicked: it sits above the bar, not on Call. */
+  .bd-app.cd-has-callbar #tw-urgent { bottom: calc(var(--bd-hit) + 32px); }
 }
 /* Record a Call (#884): the header's button, its microphone in the one red; Play under a recorded call
    and its player. */
@@ -1711,6 +1856,10 @@
 .bd-app .cd-tl-why { font-size: 12px; line-height: 1.4; color: var(--bd-ink-2); }
 /* The header's Draft email (the contact's newest call, or a check-in), and why it is off, under the buttons. */
 .bd-app .cd-draft { padding: 0 14px; }
+/* "Confirm the email first" (#1068): a call's Draft follow-up email in the caution style while the email is an
+   Unconfirmed email; the header's is .btn-warn. Words, a warning icon and colour, never colour alone. */
+.bd-app .cd-tl-act.is-confirm-first { padding: 0 8px; border-radius: var(--bd-r-sm); background: var(--bd-warn-bg); color: var(--bd-warn); }
+.bd-app .cd-tl-act.is-confirm-first:hover { color: var(--bd-warn); box-shadow: inset 0 0 0 1px var(--bd-warn); text-decoration: none; }
 .bd-app .cd-head-why { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.4; color: var(--bd-ink-2); }
 /* The hint slot's two lines (Draft email's reason, Find email's line) read as one block, a line each. */
 .bd-app .cd-head-why + .cd-head-why { margin-top: -6px; }
@@ -1816,6 +1965,11 @@
 .bd-app .ad-c-pace { font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .ad-pace { width: 160px; }
 .bd-app .ad-pace-label { display: none; }
+/* Done before the CRM (#1014): a short whole number beside the pace date */
+.bd-app .ad-c-before { font-size: 13px; color: var(--bd-ink-2); }
+.bd-app .ad-before { width: 80px; }
+.bd-app .ad-users thead .ad-th-before { width: 96px; white-space: normal; }   /* two short lines: the table is wide already */
+.bd-app .ad-before-label { display: none; }
 .bd-app .ad-c-seen { font-size: 13px; color: var(--bd-ink-2); white-space: nowrap; }
 .bd-app .ad-seen-label { display: none; }
 /* People: whose Gmail is connected for follow-up drafts (read only) */
@@ -1936,9 +2090,9 @@
   .bd-app .ad-users tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--bd-line); }
   .bd-app .ad-users tr:last-child { border-bottom: 0; }
   .bd-app .ad-users td { display: block; height: auto; padding: 0 !important; border: 0; }
-  .bd-app .ad-c-who, .bd-app .ad-c-role, .bd-app .ad-c-pace, .bd-app .ad-c-gmail { grid-column: 1 / -1; }
-  .bd-app .ad-pace-label { display: inline; }
-  .bd-app .ad-pace { width: 100%; margin-top: 4px; }
+  .bd-app .ad-c-who, .bd-app .ad-c-role, .bd-app .ad-c-pace, .bd-app .ad-c-before, .bd-app .ad-c-gmail { grid-column: 1 / -1; }
+  .bd-app .ad-pace-label, .bd-app .ad-before-label { display: inline; }
+  .bd-app .ad-pace, .bd-app .ad-before { width: 100%; margin-top: 4px; }
   .bd-app .ad-gmail-label { display: inline; color: var(--bd-ink-2); }
   .bd-app .ad-gmail-since { display: inline; margin: 0 0 0 6px; }
   .bd-app .ad-who { min-width: 0; }
@@ -1953,32 +2107,97 @@
   .bd-app .ad-imports-cards { display: block; }
 }
 
-/* ── Potential BD Contacts ──────────────────────────────────────────────────────────────── */
+/* ── Potential BD Contacts (#1024: one card per person, their proposals inside; #1026 Edit) ────────── */
 .bd-app .rv-views { margin-bottom: 14px; }
+.bd-app .rv-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; }
+.bd-app .rv-tools[hidden] { display: none; }
+.bd-app .rv-search { flex: 1 1 260px; max-width: 420px; }
+.bd-app .rv-pipes { flex-wrap: nowrap; }
+.bd-app .rv-fresh { margin-bottom: 14px; }
 .bd-app .rv-list { display: flex; flex-direction: column; gap: 10px; container: rv-list / inline-size; }
 .bd-app .rv-note { margin-top: 4px; }
-.bd-app .rv-row { display: grid; grid-template-columns: 40px minmax(0, 1.3fr) minmax(0, 1fr); gap: 12px 16px; align-items: center; padding: 16px; }
-.bd-app .rv-row > .avatar { align-self: start; }
+.bd-app .rv-card { padding: 16px; }
+.bd-app .rv-card-head { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; }
 .bd-app .rv-who { min-width: 0; }
-.bd-app .rv-name { font-size: 15px; font-weight: 600; line-height: 1.35; color: var(--bd-ink); }
-.bd-app .rv-company { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--bd-ink-2); }
-.bd-app .rv-quote { min-width: 0; }
-.bd-app .rv-project { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.4; color: var(--bd-ink-2); }
-.bd-app .rv-amount { margin-top: 2px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
-.bd-app .rv-money { font-size: 20px; font-weight: 700; line-height: 1.25; color: var(--bd-ink); }
+.bd-app .rv-name { font-size: 15px; font-weight: 600; line-height: 1.35; color: var(--bd-ink); overflow-wrap: anywhere; }
+.bd-app .rv-company { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--bd-ink); }
+.bd-app .rv-company-note { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--bd-info); }
+.bd-app .rv-reach { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--bd-ink-2); overflow-wrap: anywhere; }
+.bd-app .rv-phone { white-space: nowrap; }
+.bd-app .rv-count { font-size: 13px; font-weight: 600; line-height: 26px; color: var(--bd-ink-2); white-space: nowrap; }
+.bd-app .rv-props { list-style: none; margin: 12px 0 0; padding: 0; border-top: 1px solid var(--bd-line); }
+.bd-app .rv-prop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px;
+  padding: 10px 0 10px 52px; border-bottom: 1px solid var(--bd-line); }
+.bd-app .rv-prop:last-child { border-bottom: 0; padding-bottom: 0; }
+.bd-app .rv-prop-what { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; flex: 1 1 240px; }
+.bd-app .rv-project { font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--bd-ink); overflow-wrap: anywhere; }
+.bd-app .rv-scope { font-weight: 400; color: var(--bd-ink-2); }
+.bd-app .rv-prop-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.bd-app .rv-money { font-size: 15px; font-weight: 700; line-height: 1.3; color: var(--bd-ink); font-variant-numeric: tabular-nums; }
 .bd-app .rv-date { font-size: 13px; color: var(--bd-ink-2); white-space: nowrap; }
 .bd-app .rv-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; padding: 20px; }
 .bd-app .rv-empty-ico { flex: none; width: 36px; height: 36px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
   background: var(--bd-ok-bg); color: var(--bd-ok); }
+.bd-app .rv-empty-ico.is-quiet { background: var(--bd-neutral-bg); color: var(--bd-neutral); }
 .bd-app .rv-empty-title { flex: 1 1 200px; font-size: 15px; font-weight: 600; color: var(--bd-ink); }
+.bd-app .rv-card-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; padding-top: 12px;
+  border-top: 1px solid var(--bd-line); }
+.bd-app .rv-edit-btn { gap: 6px; }
+/* #1026: the card's details, corrected in place (bd-review.js editHtml) */
+.bd-app .rv-edit { margin: 14px 0 0 52px; }
+.bd-app .rv-edit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 14px; }
+.bd-app .rv-edit-err { margin-top: 10px; }
+.bd-app .rv-edit-err[hidden] { display: none; }
+.bd-app .rv-edit-bar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+/* #1027: Add to BD with an admin's or an assistant's owner picker, and an Added card's foot
+   (bd-review.js reviewFootHtml, addedFootHtml) */
+.bd-app .rv-card-foot { align-items: center; }
+.bd-app .rv-owner { display: flex; align-items: center; gap: 8px; min-width: 0; margin-right: auto; }
+.bd-app .rv-owner > label { font-size: 14px; font-weight: 600; color: var(--bd-ink); }
+.bd-app .rv-owner-select { width: auto; min-width: 180px; max-width: 280px; min-height: 36px; font-size: 14px; }
+.bd-app .rv-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
+.bd-app .rv-add-btn { gap: 6px; }
+.bd-app .rv-added-foot { justify-content: space-between; }
+.bd-app .rv-added { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600;
+  line-height: 1.45; color: var(--bd-ok); }
+.bd-app .rv-added .tw-ico { flex: none; }
+/* #1028: Not a BD contact on a To review card, and a Not added card's foot with Move back
+   (bd-review.js reviewFootHtml, asideFootHtml) */
+.bd-app .rv-aside-btn, .bd-app .rv-back-btn { gap: 6px; }
+.bd-app .rv-aside-foot { justify-content: space-between; }
+.bd-app .rv-aside { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600;
+  line-height: 1.45; color: var(--bd-ink-2); }
+.bd-app .rv-aside .tw-ico { flex: none; }
+/* #1029: a person at an Archived account: the note in caution-bronze with the archive mark, and "Restore
+   <Company> first" in place of Add to BD (bd-review.js restoreHtml) */
+.bd-app .rv-company-note.is-archived { display: flex; align-items: flex-start; gap: 6px; font-weight: 600; color: var(--bd-warn); }
+.bd-app .rv-company-note.is-archived .tw-ico { flex: none; margin-top: 3px; }
+/* a long company name wraps inside the card instead of spilling past it (.btn is nowrap) */
+.bd-app .rv-restore { gap: 6px; min-width: 0; max-width: 100%; white-space: normal; text-align: center;
+  padding-top: 6px; padding-bottom: 6px; }
+.bd-app .rv-restore > span { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 767px) {
   /* the three tabs share the row, none scrolled out of sight */
   .bd-app .rv-views.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
   .bd-app .rv-views.tabs > button { min-width: 0; gap: 6px; padding: 0 6px; }
+  .bd-app .rv-search { max-width: none; flex-basis: 100%; }
+  .bd-app .rv-pipes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
 }
 @container rv-list (max-width: 520px) {
-  .bd-app .rv-row { grid-template-columns: 40px minmax(0, 1fr); }
-  .bd-app .rv-quote { grid-column: 2 / -1; }
+  .bd-app .rv-card-head { grid-template-columns: 40px minmax(0, 1fr); }
+  .bd-app .rv-count { grid-column: 2; line-height: 1.45; }
+  .bd-app .rv-prop { padding-left: 0; }
+  .bd-app .rv-phone { display: block; }
+  .bd-app .rv-sep { display: none; }
+  .bd-app .rv-edit { margin-left: 0; }
+  .bd-app .rv-edit-fields { grid-template-columns: minmax(0, 1fr); }
+  .bd-app .rv-edit-bar > .btn { flex: 1 1 0; }
+  .bd-app .rv-owner { flex: 1 1 100%; margin-right: 0; }
+  .bd-app .rv-owner-select { flex: 1 1 auto; min-width: 0; max-width: none; min-height: var(--bd-hit); }
+  .bd-app .rv-actions { flex: 1 1 100%; margin-left: 0; }
+  .bd-app .rv-actions > .btn { flex: 1 1 0; }
+  .bd-app .rv-added-foot > .btn, .bd-app .rv-aside-foot > .btn { flex: 1 1 100%; }
+  .bd-app .rv-actions > .rv-restore { flex: 1 1 100%; }
 }
 
 /* ── Analytics ──────────────────────────────────────────────────────────────────────────── */

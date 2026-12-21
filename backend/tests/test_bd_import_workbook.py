@@ -598,12 +598,70 @@ def test_people_without_email_match_on_name_within_the_company(casey, bd_db):
     assert (again["created"], again["skipped"]) == (0, 2)
 
 
-def test_an_archived_contact_is_not_brought_back(casey, bd_db):
-    ok_import(upload(casey, workbook_bytes(maint=None), dry_run="false"))
-    bd_db.execute("update bd.contacts set archived_at = bd_now() where name = 'Rita Okafor'")
-    rec = ok_import(upload(casey, workbook_bytes(maint=None), dry_run="false"))
-    assert rec["created"] == 0
+def test_a_person_at_an_archived_company_is_neither_brought_back_nor_changed(casey, bd_db):
+    """#1017: an archive is the company's. A row for someone at an Archived account is skipped: no second
+    copy, and the file's newer Title is not written onto the sleeping person. Restored, the same row
+    updates them, so the skip is the archive's doing."""
+    rita = BD_ROWS[2]
+    ok_import(upload(casey, workbook_bytes(bd=[rita], maint=None), dry_run="false"))
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id ="
+                  " (select company_id from bd.contacts where name = 'Rita Okafor')")
+    newer = workbook_bytes(bd=[dict(rita, Title="Plant Director")], maint=None)
+    rec = ok_import(upload(casey, newer, dry_run="false"))
+    assert (rec["created"], rec["updated"], rec["skipped"]) == (0, 0, 1)
     assert bd_db.execute("select count(*) as n from bd.contacts where name = 'Rita Okafor'").fetchone()["n"] == 1
+    assert contact_by_name(bd_db, "Rita Okafor")["title"] != "Plant Director"
+    bd_db.execute("update bd.companies set archived_at = null where id ="
+                  " (select company_id from bd.contacts where name = 'Rita Okafor')")
+    rec = ok_import(upload(casey, newer, dry_run="false"))
+    assert (rec["created"], rec["updated"]) == (0, 1)
+    assert contact_by_name(bd_db, "Rita Okafor")["title"] == "Plant Director"
+
+
+@pytest.mark.parametrize("dry_run", ["true", "false"], ids=["test_run", "import_now"])
+def test_nobody_is_added_to_or_changed_at_an_archived_company(casey, bd_db, dry_run):
+    """#1019: a row matching a person at an Archived account, and a NEW row naming one (by any spelling of
+    its name), are both skipped and counted as skipped, in the test run and in Import now alike. Nothing is
+    created or changed there: no person, no company, no meeting, no history line."""
+    rita = BD_ROWS[2]                                                   # Bluefen Cold Storage
+    ok_import(upload(casey, workbook_bytes(bd=[rita], maint=None), dry_run="false"))
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id ="
+                  " (select company_id from bd.contacts where name = 'Rita Okafor')")
+    before = counts(bd_db)
+    rows = [dict(rita, Title="Plant Director"),
+            {"Company Name": "BLUEFEN COLD STORAGE", "Contact Name": "Sol Vance", "Email": "sol@bluefen.example.com",
+             "Meeting Date": D(2026, 10, 14), "Owner": "Avery"},
+            {"Company Name": "Harrow Lane Foods", "Contact Name": "Ben Ruiz", "Owner": "Avery"}]
+    maint = [{"Account Name": "Bluefen Cold Storage Inc.", "Primary Contact": "Uma Hart", "Touch 1 Date": D(2026, 2, 3),
+              "Owner": "Avery"}]
+    rec = ok_import(upload(casey, workbook_bytes(bd=rows, maint=maint), dry_run=dry_run))
+    assert (rec["created"], rec["updated"], rec["skipped"], rec["possible_duplicates"]) == (1, 0, 3, 0)
+    assert rec["errors"] == []
+    after = counts(bd_db)
+    grew = 1 if dry_run == "false" else 0                               # Ben at Harrow Lane, a new company
+    # Import now's events: Ben's "created" line and the run's own "import_run" audit row; nothing at Bluefen.
+    assert after == dict(before, companies=before["companies"] + grew, contacts=before["contacts"] + grew,
+                         events=before["events"] + 2 * grew, imports=before["imports"] + 1)
+    assert bd_db.execute("select count(*) as n from bd.contacts where name in ('Sol Vance', 'Uma Hart')").fetchone()["n"] == 0
+    assert contact_by_name(bd_db, "Rita Okafor")["title"] != "Plant Director"
+
+
+def test_a_new_row_at_a_restored_company_is_added(casey, bd_db):
+    rita = BD_ROWS[2]
+    ok_import(upload(casey, workbook_bytes(bd=[rita], maint=None), dry_run="false"))
+    bd_db.execute("update bd.companies set archived_at = bd_now() where id ="
+                  " (select company_id from bd.contacts where name = 'Rita Okafor')")
+    bd_db.execute("update bd.companies set archived_at = null")
+    sol = {"Company Name": "Bluefen Cold Storage", "Contact Name": "Sol Vance", "Owner": "Avery"}
+    rec = ok_import(upload(casey, workbook_bytes(bd=[sol], maint=None), dry_run="false"))
+    assert (rec["created"], rec["skipped"], rec["possible_duplicates"]) == (1, 0, 1)
+
+
+def test_the_skipped_columns_tooltip_names_an_archived_company():
+    """The Admin page's import history: Skipped counts these too, so its tooltip says so."""
+    js = (pathlib.Path(__file__).resolve().parents[2] / "frontend" / "bd" / "js" / "bd-admin.js").read_text(encoding="utf-8")
+    tip = re.search(r'"col-skipped": (.*?),\s*"col-dupes"', js, re.S).group(1)
+    assert "archived" in tip.lower(), tip
 
 
 def test_the_same_email_or_phone_elsewhere_is_flagged(casey, bd_db):

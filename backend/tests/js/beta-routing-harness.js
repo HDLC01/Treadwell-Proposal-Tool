@@ -634,6 +634,7 @@ const PROJECT = {
   zip: "66210",
   architect: "",
   contact_name: "Dave",
+  contact_company: "Nearman Builders",   // the Company box (#1030): a plain named input both doors save
   contact_email: "dave@example.com",
   polish_sf: "2875",
   // The Drawings & specs box (2026-10-02, what Kyle's GC forms leave as "xx"). Plain named inputs,
@@ -683,6 +684,20 @@ const settled = () => new Promise((r) => setImmediate(r));
     // The door asks for the save to be answered once, before it leaves; the spreadsheet's Continue does not wait at all.
     out.waits = { beta: beta.FLUSHES.length, submit: submit.FLUSHES.length };
   }));
+}
+
+// ── the Company box (#1030) comes back on a reload, and a blank one saves blank ──
+{
+  const loaded = build({ contact_name: "Dave", contact_company: "Nearman Builders" });
+  const box = loaded.byName("contact_company");
+  const blank = build({});
+  blank.setWorkType("polish");
+  blank.fill(Object.assign({}, PROJECT, { contact_company: "" }));
+  blank.fire(blank.form, "submit");
+  out.company = {
+    reloaded: box ? box.value : null,
+    blankSaved: blank.SAVES[0] ? blank.SAVES[0].contact_company : null,
+  };
 }
 
 // ── the beta button is not a way around the required fields ─────────────────

@@ -910,11 +910,12 @@ def test_delete_for_good_goes_back_to_the_company_when_people_are_left(page_as, 
 
 
 def test_archive_asks_first_then_restore_brings_them_back(page_as, expect):
+    """#1017: Archive company. Marisa is at Cottonwood & Sons Paving (12), Avery's, one person."""
     _, pg = page_as(contact_path(MARISA), AVERY)
     pg.locator('[data-act="archive"]').click()
     dlg = pg.locator(".dialog")
-    expect(dlg).to_contain_text("Archive Marisa Cole?")
-    expect(dlg).to_contain_text("Their history is kept.")
+    expect(dlg).to_contain_text("Archive Cottonwood & Sons Paving?")
+    expect(dlg).to_contain_text("1 person. They leave every list until you restore the company.")
     dlg.locator('[data-act="no"]').click()
     expect(pg.locator(".dialog")).to_have_count(0)
     assert contact(pg, MARISA)["contact"].get("archived_at") in (None, "")
@@ -923,9 +924,9 @@ def test_archive_asks_first_then_restore_brings_them_back(page_as, expect):
     pg.locator(".dialog input").fill("Company closed")
     pg.locator('.dialog [data-act="yes"]').click()
     notice = pg.locator(".panel-info.cd-notice")
-    expect(notice).to_contain_text("Archived on Nov 4, 2026.")
+    expect(notice).to_contain_text("Cottonwood & Sons Paving is archived, by Avery Quill on Nov 4, 2026. Why: Company closed.")
     assert contact(pg, MARISA)["contact"].get("archived_at")
-    expect(pg.locator("#cd-history")).to_contain_text("Company closed")
+    expect(pg.locator("#cd-history")).to_contain_text("Archived Cottonwood & Sons Paving")
     assert pg.locator('#cd-next [data-act="call"]').count() == 0, "an archived contact is off every list"
     notice.locator('[data-act="restore"]').click()
     expect(pg.locator(".panel-info.cd-notice")).to_have_count(0)
@@ -1014,6 +1015,22 @@ def test_phone_call_bar_and_folded_details(page_as, expect):
     assert sideways(pg) <= 1, "scrolls sideways at 390 wide"
     callbar.locator('[data-act="log-menu"]').click()
     assert menu_acts(pg)[0] == "log-call"
+
+
+def test_phone_the_bells_urgent_pop_up_sits_above_the_call_bar(page_as, expect):
+    """The bell's Urgent pop-up (#971) stays until clicked, so on the phone it must not cover Call
+    and Log: it sits above the call bar."""
+    _, pg = page_as(contact_path(DANA, "&from=week"), AVERY, PHONE)
+    callbar = pg.locator(".cd-callbar")
+    expect(callbar).to_be_visible()
+    pg.locator("#tw-urgent").wait_for(state="attached", timeout=15000)
+    pg.evaluate("() => { const p = document.getElementById('tw-urgent'); p.classList.add('is-on');"
+                " document.getElementById('tw-urgent-title').textContent = 'Lee \u00b7 Sysco';"
+                " document.getElementById('tw-urgent-acts').hidden = false; }")
+    pop = pg.locator("#tw-urgent").bounding_box()
+    bar = callbar.bounding_box()
+    assert pop["height"] > 0
+    assert pop["y"] + pop["height"] <= bar["y"] + 1, (pop, bar)
 
 
 def test_desktop_keeps_details_open_and_has_no_call_bar(page_as, expect):
@@ -1793,17 +1810,23 @@ def test_the_contact_page_has_no_account_star(env, page_as, expect, who):
     expect(pg.locator(".cd-sub .bd-star")).to_have_count(0)
     expect(pg.locator('[data-act="star"]')).to_have_count(0)
     expect(pg.locator("#cd-pstar")).to_have_count(0 if who == CASEY else 1)
-    assert "account" not in contact(pg, 27)       # the key only ever carried the account star (#1010)
+    # #1017 brought the account key back for Archive company; it carries no star.
+    assert not ({"starred", "starred_by"} & set(contact(pg, 27)["account"]))
 
 
-# ── Starred contacts (#861) ───────────────────────────────────────────────────────────────────────
-def test_the_contact_page_stars_the_person_left_of_their_name(env, page_as, expect):
+# ── Primary contacts (#1015) ─────────────────────────────────────────────────────────────────────
+GOLD = "rgb(253, 246, 227)"          # --bd-warn-bg
+
+
+def test_the_contact_page_marks_a_primary_contact_and_says_so_in_the_header(env, page_as, expect):
     """Nora (31, Avery's) at Kaw Valley Cold Storage (17): the star sits before her name, full size;
-    pressed, it fills, keeps focus, says so, and the server keeps it. Pressed again it comes off."""
+    pressed, it fills, keeps focus, says so, the header reads "Primary contact at Kaw Valley Cold Storage"
+    and the server keeps it; her history says who made her one. Pressed again it comes off."""
     _, pg = page_as(contact_path(31), AVERY)
     btn = pg.locator("#cd-pstar")
     expect(btn).to_have_attribute("aria-pressed", "false")
-    expect(btn).to_have_accessible_name("Star Nora Lindqvist")
+    expect(btn).to_have_accessible_name("Primary contact: Nora Lindqvist")
+    expect(pg.locator("#cd-primary")).to_have_count(0)
     sb, nb = btn.bounding_box(), pg.locator("#cd-title").bounding_box()
     assert sb["x"] + sb["width"] <= nb["x"], (sb, nb)
     svg = btn.locator("svg").bounding_box()
@@ -1811,16 +1834,37 @@ def test_the_contact_page_stars_the_person_left_of_their_name(env, page_as, expe
     btn.click()
     expect(pg.locator("#cd-pstar")).to_have_attribute("aria-pressed", "true")
     expect(pg.locator("#cd-pstar")).to_be_focused()
-    expect(toasts(pg)).to_contain_text("Nora Lindqvist is starred at Kaw Valley Cold Storage.")
-    assert contact(pg, 31)["contact"]["starred"] is True
+    expect(toasts(pg)).to_contain_text("Nora Lindqvist is now a primary contact at Kaw Valley Cold Storage.")
+    expect(pg.locator("#cd-primary")).to_have_text("Primary contact at Kaw Valley Cold Storage")
+    expect(pg.locator("#cd-history")).to_contain_text("Made a primary contact")
+    expect(pg.locator("#cd-history")).to_contain_text("Avery Quill made this a primary contact.")
+    assert contact(pg, 31)["contact"]["primary"] is True
     pg.locator("#cd-pstar").click()
     expect(pg.locator("#cd-pstar")).to_have_attribute("aria-pressed", "false")
-    assert run_sql(env[1], "select starred_contact_id from companies where id = 17") == [{"starred_contact_id": None}]
+    expect(pg.locator("#cd-primary")).to_have_count(0)
+    expect(pg.locator("#cd-history")).to_contain_text("No longer a primary contact")
+    assert run_sql(env[1], "select primary_at from contacts where id = 31") == [{"primary_at": None}]
 
 
-def test_someone_who_may_not_star_the_person_sees_a_plain_star(env, page_as, expect):
-    """Sam (28) is Blair's: on his page Avery, who owns the account, gets no person star button."""
-    run_sql(env[1], "update companies set starred_contact_id = 28 where id = 16")
+def test_someone_who_may_not_mark_the_person_sees_a_plain_star_and_the_header(env, page_as, expect):
+    """Sam (28) is Blair's and primary: on his page Avery, who owns the account, gets no button, but the
+    plain star and "Primary contact at Bluestem Logistics"."""
+    run_sql(env[1], "update contacts set primary_at = bd_now(), primary_by = 2 where id = 28")
     _, pg = page_as(contact_path(28), AVERY)
     expect(pg.locator(".cd-name-row .bd-pstar.is-static")).to_be_visible()
-    expect(pg.locator('[data-act="star-person"]')).to_have_count(0)
+    expect(pg.locator('[data-act="primary-person"]')).to_have_count(0)
+    expect(pg.locator("#cd-primary")).to_have_text("Primary contact at Bluestem Logistics")
+
+
+def test_others_at_the_company_shows_its_primary_contacts_in_gold(env, page_as, expect):
+    """On Lena's page (27, Bluestem), Sam (28) is primary: his line in "Others at Bluestem Logistics" is
+    gold, and Ines's (29) is not."""
+    run_sql(env[1], "update contacts set primary_at = bd_now(), primary_by = 2 where id = 28")
+    _, pg = page_as(contact_path(27), AVERY)
+    others = pg.locator("#cd-others .cd-other")
+    expect(others).to_have_count(2)
+    got = pg.evaluate("""() => [...document.querySelectorAll('#cd-others .cd-other')].map(li => ({
+      name: li.querySelector('.who-name').textContent, gold: li.classList.contains('is-primary'),
+      bg: getComputedStyle(li).backgroundColor}))""")
+    assert {g["name"]: (g["gold"], g["bg"] == GOLD) for g in got} == {
+        "Sam Achebe": (True, True), "Ines Varga": (False, False)}, got

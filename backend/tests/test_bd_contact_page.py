@@ -107,12 +107,15 @@ HISTORY = [
           "2026-10-20T10:00:00-05:00"),
 ]
 TASK = {"id": 302, "status": "open", "kind": "followup", "score": 82, "reasons": ["Key account"]}
+# Dana's company as the contact answer carries it (#1017): Avery owns the account, one person there.
+ACCOUNT = {"id": 10, "name": "Prairie Ridge Builders LLC", "owner": {"id": 1, "name": "Avery Quill"}, "people": 1,
+           "archived_at": None, "archived_by": None, "archive_reason": None}
 
 
 def contact_responses(name="Dana Whitlow"):
     return {
         "GET /api/bd/contacts/21": ok({"contact": dana(name), "open_task": TASK, "pending_recommendation": None,
-                                       "missed_call": None}),
+                                       "missed_call": None, "account": ACCOUNT}),
         "GET /api/bd/contacts/21/interactions": ok({"items": HISTORY}),
         "GET /api/bd/settings": ok({"settings": {"ai_enabled": False, "bd_cadence": "monthly"}}),
         "GET /api/bd/companies/10": ok({"company": {"id": 10, "name": "Prairie Ridge Builders LLC"}, "contacts": []}),
@@ -150,7 +153,8 @@ def test_an_assistant_adds_a_note_but_has_no_way_to_log_a_call(tmp_path):
     out, html = contact_page(tmp_path, "assistant")
     assert 'data-act="call"' not in html, "no Call button"
     assert 'id="cd-note"' in html, "the note box"
-    assert 'data-act="edit"' in html and "Edit details" in html and 'data-act="archive"' in html
+    assert 'data-act="edit"' in html and "Edit details" in html
+    assert 'data-act="archive"' not in html, "Archive company is the account owner's or a BD admin's (#1017)"
     assert acts(html, "entry-edit") == [] and acts(html, "entry-delete") == []
     assert "log-sent" not in html
 
@@ -355,6 +359,38 @@ def test_an_archived_contact_has_no_draft_follow_up_email(tmp_path):
     out, html = contact_page(tmp_path, "salesperson",
                              responses=gmail_responses(contact={"archived_at": "2026-11-03T10:00:00-06:00"}), name="gd-arch")
     assert draft_buttons(html) == {}
+
+
+def archived_responses():
+    """Dana's company archived by Avery, with a reason that carries markup (#1017)."""
+    res = contact_responses()
+    body = res["GET /api/bd/contacts/21"]["body"]
+    body["contact"] = dict(body["contact"], archived_at="2026-11-03T10:00:00-06:00")
+    body["account"] = dict(ACCOUNT, archived_at="2026-11-03T10:00:00-06:00", archived_by={"id": 1, "name": "Avery Quill"},
+                           archive_reason="Closed <b>for</b> winter")
+    return res
+
+
+@pytest.mark.parametrize("role, restore", [("salesperson", True), ("admin", True), ("manager", False),
+                                           ("assistant", False)])
+def test_an_archived_account_shows_its_notice_with_restore_for_the_owner_and_an_admin(tmp_path, role, restore):
+    out, html = contact_page(tmp_path, role, responses=archived_responses(), name="arch-" + role)
+    assert 'id="cd-archived"' in html
+    assert ("Prairie Ridge Builders LLC is archived, by Avery Quill on Nov 3, 2026. Why: Closed &lt;b&gt;for&lt;/b&gt; "
+            "winter.") in html, "who, when and why, every value escaped"
+    assert ('data-act="restore"' in html) is restore
+    for gone in ('data-act="archive"', 'data-act="done"', 'data-act="record"', 'data-act="gmail-draft"'):
+        assert gone not in html, gone
+
+
+def test_an_archived_account_offers_no_way_to_email_its_people(tmp_path):
+    """#1019: no email is written To anyone at a sleeping company, so the page offers none. The header's
+    envelope is gone and Details' email is text, as for an Unconfirmed email; with Gmail connected both
+    would only meet "Restore <Company> first." (the server refuses the blank draft)."""
+    out, html = contact_page(tmp_path, "salesperson", responses=archived_responses(), name="arch-mail")
+    assert "mail.google.com" not in html
+    assert 'data-act="mail-out"' not in html and 'data-act="mail-detail"' not in html
+    assert "dana.whitlow@prairieridge.example.com" in html, "the address is still shown, as text"
 
 
 def test_a_voicemail_has_no_draft_follow_up_email_and_a_recorded_call_waiting_on_its_summary_says_why(tmp_path):

@@ -797,5 +797,26 @@ async function autofillClick(h, reply, tw) {
     typed: await dd({ drawings_dated: "2026-08-15" }, "9/3/26"),
     notADate: await dd({}, "Yes"),
   };
+  // THE AI'S COMPANY (#1030) fills a BLANK intake Company box, and never overwrites one typed. The
+  // server already dropped any company the notes do not name, so what arrives here is the notes' own.
+  // The page's own `state` is the blob as it was at load, and a reply with proposal text saves
+  // `{...state, ...narrative}` after the company is written: `final` is what the draft holds at the end.
+  const co = async (stored, reply) => {
+    const hh = harness({ state: Object.assign({ work_type: "epoxy" }, stored) });
+    hh.openDraft();
+    const tw = store(stored);
+    const banners = await autofillClick(hh, { ok: true, cell_values: reply }, tw);
+    return { writes: tw.writes.filter((w) => !("texture" in w)), final: tw.getState().contact_company,
+             banner: banners.length ? banners[banners.length - 1].html : "" };
+  };
+  out.aiCompany = {
+    blank: await co({}, { "Epoxy!B4": "Yes", contact_company: "Nearman Builders" }),
+    blankString: await co({ contact_company: "  " }, { contact_company: "Nearman Builders" }),
+    typed: await co({ contact_company: "Kaw Valley Co" }, { contact_company: "Nearman Builders" }),
+    none: await co({}, { "Epoxy!B4": "Yes" }),
+    // the intake saved a blank box, and the reply carries proposal text too: the company must survive
+    // the page's later save of its load-time state
+    withText: await co({ contact_company: "" }, { contact_company: "Nearman Builders", texture: "Smooth" }),
+  };
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e && e.stack || e); process.exit(1); });

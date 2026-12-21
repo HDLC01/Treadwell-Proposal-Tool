@@ -1,9 +1,9 @@
-"""Each person has their own read state for today's items (#969, spec #967, seam 1).
+"""Each person has their own read state (#969, spec #967, seam 1).
 
-Driven through the feed API as a signed-in person, the way the bell on every page drives it. The
-sources are faked where today's item builder reads them (the drafts list, the portal's message
-cache, the events log), the store is the in-memory data-store fake with identity ids, and the clock
-is set in Central. What is checked is what a person sees: their cards, their badge, their order.
+Driven through the feed API as a signed-in person (tests/bell_world.py). What is checked is what a
+person sees: their cards, their badge, their order. Since #970 each item is routed: Kyle is the
+estimator of every Project here, and Will has opted in to the "Customer question" step on the
+Notification Sending roster, so a Customer's question reaches both of them.
 
 The demo: Kyle opens his bell and Will's badge stays where it was.
 """
@@ -11,110 +11,17 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi.testclient import TestClient
 
-import basisboard_client
-import bell
-import main
 import notification_store
-import notifications
-import profiles
-import project_facts
-import supabase_client
+from bell_world import GONE, KYLE, NOON_ISH, WILL, World, client, launch  # noqa: F401
+from bell_world import world as _world  # noqa: F401
 from conftest import FakeClient
-
-client = TestClient(main.app)
-
-KYLE, WILL, RJ, KYLENE = ("kyle@wetreadwell.com", "will@wetreadwell.com", "rj@wetreadwell.com",
-                          "kylene@wetreadwell.com")
-GONE = "paused@wetreadwell.com"
-TOKENS = {"kyle": KYLE, "will": WILL, "rj": RJ, "kylene": KYLENE}
-
-# 10:00 AM Central on Tuesday 15 December 2026.
-NOON_ISH = datetime(2026, 12, 15, 16, 0, tzinfo=timezone.utc)
-
-
-class World:
-    def __init__(self):
-        self.now = NOON_ISH
-        self.state = {}                    # the old bell's JSON state (its source caches)
-        self.projects = []                 # the drafts list
-        self.events = []                   # the tool's events log
-        self.store = {"profiles": [
-            {"id": "u%d" % i, "email": e, "role": "user", "status": s}
-            for i, (e, s) in enumerate([(KYLE, "active"), (WILL, "active"), (RJ, "active"),
-                                        (KYLENE, "active"), (GONE, "paused")])]}
-        self.db = FakeClient(self.store, identity=("notification_events", "notifications"))
-        self._msg = 100
-
-    # ── the sources ──
-    def project(self, pid, name, **kw):
-        self.projects.append(dict({"id": pid, "project_name": name, "archived": False,
-                                   "deadline": "2027-03-01"}, **kw))
-
-    def customer_message(self, pid, name, body="When can you start?", at=None):
-        self._msg += 1
-        self.state.setdefault("portal_messages", []).insert(0, {
-            "id": self._msg, "proposal_id": pid, "project_name": name, "customer_name": "Dana",
-            "body": body, "created_at": (at or self.now).isoformat()})
-        return self._msg
-
-    def filed_to_dropbox(self, pid, name):
-        self.events.insert(0, {"id": len(self.events) + 1, "action": "to_dropbox", "project_id": pid,
-                               "created_at": self.now.isoformat(),
-                               "detail": {"project_name": name, "label": "Commercial"}})
-
-    # ── a signed-in person ──
-    def bell(self, who, **params):
-        r = client.get("/api/bell", params=params, headers={"Authorization": "Bearer " + who})
-        assert r.status_code == 200, r.text
-        return r.json()
-
-    def post(self, who, action, body):
-        r = client.post("/api/bell/" + action, json=body,
-                        headers={"Authorization": "Bearer " + who})
-        assert r.status_code == 200, r.text
-        return r.json()
-
-    def open_panel(self, who):
-        """What the bell does when the panel opens: read, then seen up to the newest row shown."""
-        feed = self.bell(who)
-        newest = max([c["row_id"] for c in feed["cards"]] or [0])
-        return feed, self.post(who, "seen", {"up_to": newest})
-
-    def badge(self, who):
-        return self.bell(who)["badge"]
-
-    def card(self, who, title_part):
-        hits = [c for c in self.bell(who)["cards"] if title_part in c["title"]]
-        assert len(hits) == 1, [c["title"] for c in self.bell(who)["cards"]]
-        return hits[0]
 
 
 @pytest.fixture
-def world(monkeypatch):
-    w = World()
-    monkeypatch.setattr(notification_store, "get_client", lambda: w.db)
-    monkeypatch.setattr(profiles, "get_client", lambda: w.db)
-    monkeypatch.setattr(project_facts, "now_utc", lambda: w.now)
-    monkeypatch.setattr(notifications, "_load_state", lambda: w.state)
-    monkeypatch.setattr(notifications, "_save_state", lambda st: None)
-    monkeypatch.setattr(notifications.drafts_mod, "list_drafts", lambda *a, **k: list(w.projects))
-    monkeypatch.setattr(notifications.drafts_mod, "list_events", lambda *a, **k: list(w.events))
-    monkeypatch.setattr(basisboard_client, "is_configured", lambda: False)
-    monkeypatch.delenv("PORTAL_ADMIN_URL", raising=False)
-    monkeypatch.delenv("SERVICE_TOKEN", raising=False)
-    monkeypatch.setattr(main.leads_worker, "ensure_started", lambda **k: None)
-    monkeypatch.setattr(supabase_client, "verify_token",
-                        lambda authorization: TOKENS[(authorization or "").split()[-1]])
-    bell.reset_for_tests()
-    yield w
-    bell.reset_for_tests()
-
-
-def launch(world):
-    """The first time anybody opens the bell after the deploy."""
-    world.bell("kyle")
+def world(_world):
+    _world.recipients.append({"id": 1, "email": WILL, "kind": "question", "enabled": True})
+    return _world
 
 
 # ── the demo ─────────────────────────────────────────────────────────────────
@@ -163,23 +70,11 @@ def test_the_first_run_records_what_already_exists_as_seen(world):
     world.project("p2", "Sysco")
     world.customer_message("p2", "Sysco", at=NOON_ISH - timedelta(days=3))
 
-    for who in ("kyle", "will", "rj"):
-        feed = world.bell(who)
-        assert {c["title"] for c in feed["cards"]} >= {"Jayhawk", "Dana · Sysco"}, who
-        assert feed["badge"] == 0, who
-
-
-def test_news_after_launch_reaches_every_active_staff_member(world):
-    """For this ticket every item goes to everybody, as the old bell did. RJ, who had never opened
-    the bell, finds it waiting."""
-    world.project("p1", "Jayhawk")
-    launch(world)
-    world.customer_message("p1", "Jayhawk")
-    world.bell("kyle")                      # recorded on Kyle's request
-    assert world.badge("rj") == 1
-    assert world.badge("kylene") == 1
-    people = {r["person_email"] for r in world.store["notifications"]}
-    assert GONE not in people, "a paused account was given the item"
+    kyle = world.bell("kyle")
+    assert {c["title"] for c in kyle["cards"]} >= {"Jayhawk", "Dana · Sysco"}
+    assert kyle["badge"] == 0
+    will = world.bell("will")
+    assert [c["title"] for c in will["cards"]] == ["Dana · Sysco"] and will["badge"] == 0
 
 
 # ── seen is up to the newest row the panel showed ────────────────────────────
@@ -239,6 +134,7 @@ def test_all_news_on_one_project_is_one_card_with_and_n_more(world):
     world.customer_message("p1", "Jayhawk", body="First question")
     world.now += timedelta(minutes=5)
     world.customer_message("p1", "Jayhawk", body="Second question")
+    world.bell("will")                      # somebody's poll finds it
     world.now += timedelta(minutes=5)
     world.filed_to_dropbox("p1", "Jayhawk")
 
@@ -297,9 +193,9 @@ def test_info_is_listed_and_never_counted(world):
     world.project("p1", "Jayhawk")
     launch(world)
     world.filed_to_dropbox("p1", "Jayhawk")
-    card = world.card("will", "Jayhawk")
+    card = world.card("kyle", "Jayhawk")
     assert card["level"] == "info" and card["unread"] is True
-    assert world.badge("will") == 0
+    assert world.badge("kyle") == 0
 
 
 # ── time is the real time, in Central ────────────────────────────────────────
@@ -349,7 +245,7 @@ def test_a_moved_bid_date_brings_a_new_line(world):
     launch(world)
     assert "Dec 20" in world.card("kyle", "Jayhawk")["body"]
 
-    world.projects[0]["deadline"] = "2026-12-21"
+    world.set("p1", deadline="2026-12-21")
     world.now += timedelta(minutes=1)
 
     card = world.card("kyle", "Jayhawk")
@@ -396,7 +292,8 @@ class _RacingDb(FakeClient):
 
 
 def _racing(world, monkeypatch, action):
-    """Will's poll records news on Jayhawk while Kyle does `action` at the worst moment."""
+    """Will's poll records news on Jayhawk (an Info line for Kyle: the Proposal was sent) while
+    Kyle does `action` at the worst moment."""
     db = _RacingDb(world.store, identity=("notification_events", "notifications"))
     monkeypatch.setattr(notification_store, "get_client", lambda: db)
     done = []
@@ -408,7 +305,9 @@ def _racing(world, monkeypatch, action):
         done.append(t)
     db.race = race
     world.now += timedelta(minutes=1)
-    world.filed_to_dropbox("p1", "Jayhawk")
+    world.state.setdefault("crm_events", []).append({
+        "id": "crm:sent:p1:" + world.now.isoformat(), "kind": "crm_step", "proposal_id": "p1",
+        "ts": world.now.isoformat(), "title": "Jayhawk", "body": "Proposal sent to the customer"})
     world.bell("will")
     for x in done:
         if isinstance(x, threading.Thread):
@@ -462,7 +361,8 @@ def test_asking_again_and_again_records_nothing_twice(world):
         world.bell(who)
     keys = [e["source_key"] for e in world.store["notification_events"]]
     assert sorted(keys) == sorted(set(keys)) and len(keys) == 2
-    assert len(world.store["notifications"]) == 2 * 4        # two items, four active people
+    # The overdue bid is Kyle's alone; the question is Kyle's and Will's (his opt-in).
+    assert len(world.store["notifications"]) == 1 + 2
 
 
 # ── setup and the old routes ─────────────────────────────────────────────────
