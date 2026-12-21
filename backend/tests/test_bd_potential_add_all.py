@@ -39,6 +39,7 @@ ALREADY_SET_ASIDE = "Already marked as not a BD contact."
 IN_BD = "Already in BD."
 NO_NAME = "No name yet. Edit their card first."
 NO_COMPANY = "No company yet. Edit their card first."
+OFFLINE = "The proposal list can't be reached right now. Nobody was added."
 
 MIA = "mia.thornton@switchgrass.example.com"      # a new company, Switchgrass
 LEE = "lee.tran@switchgrass.example.com"          # the same new company
@@ -260,13 +261,27 @@ def test_a_person_not_on_that_proposal_is_skipped(bd_seeded, bd_db, bd_as_user, 
     assert body["added"] == [MIA]
     assert skips(body) == {ELI: NOT_ON_LIST, "nobody@else.example.com": NOT_ON_LIST}
     assert contacts(bd_db, ELI) == [] and stored(bd_db, ELI) is None
+    # Eli is still To review (Shop Floor), so his card comes back and the page keeps him; nobody@ is no card
+    assert items(body)[ELI]["state"] == "to_review" and "nobody@else.example.com" not in items(body)
+
+
+def test_a_name_too_long_is_skipped_with_its_own_words_not_no_name(bd_seeded, bd_db, bd_as_user, provide):
+    """A name is there, just over 200 characters: the reason says so, rather than "No name yet"."""
+    provide([dict(r, name="M" * 201) if r["email"] == MIA else r for r in ROWS])
+    body = ok(add_all(bd_as_user, emails=[MIA, LEE]))
+    assert body["added"] == [LEE]
+    assert skips(body) == {MIA: "Name: Keep this to 200 characters or fewer. Edit their card first."}
+    assert contacts(bd_db, MIA) == []
 
 
 def test_with_the_proposal_list_down_nobody_is_added(bd_seeded, bd_db, bd_as_user, provide):
+    """Nobody is on the list while it is offline: a 503 before anyone is touched, so the page reloads and says
+    the list is down, rather than reading a box of "not on the list" skips as people gone from it."""
     provide([], freshness="offline")
     before = count(bd_db, "contacts")
-    body = ok(add_all(bd_as_user, emails=[MIA, LEE]))
-    assert body["added"] == [] and skips(body) == {MIA: NOT_ON_LIST, LEE: NOT_ON_LIST}
+    r = add_all(bd_as_user, emails=[MIA, LEE])
+    assert r.status_code == 503, r.text
+    assert r.json()["message"] == OFFLINE
     assert count(bd_db, "contacts") == before and count(bd_db, "potential_contacts") == 0
 
 

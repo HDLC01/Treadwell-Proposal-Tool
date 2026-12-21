@@ -3499,15 +3499,18 @@ the button pressed (`true` for Add all as maintenance, as on `/add`):
 - **Skipped, never the whole box.** A person who cannot be added is left as they are and listed in
   `skipped` with the reason, and the rest are still added:
   - `"No name yet. Edit their card first."` / `"No company yet. Edit their card first."`: a blank name or
-    company;
+    company; any other field Add contact refuses names the field and says what it said, for example
+    `"Name: Keep this to 200 characters or fewer. Edit their card first."`;
   - `"Restore <Company> first."`: at an Archived account;
   - `"Already in BD."`: their email or phone is a BD contact's now (where `/add` says 404 "That person is
     not on the review list."), for example a second person on one office phone once the first is added;
   - `"Already added to BD."` / `"Already marked as not a BD contact."`: decided meanwhile, by anyone;
-  - `"That person is not on the review list."`: not on that proposal, a skipped address, or the proposal
-    list `offline`.
+  - `"That person is not on the review list."`: not on that proposal, or a skipped address. A person
+    still on the list through another proposal comes back in `items` as they are, so the page keeps them.
 - The proposal side is read once for the box, with no BD connection held; the window widens to the
-  box's proposal as the drawer's does.
+  box's proposal as the drawer's does. With the proposal list `offline` nobody is on the list, so the
+  answer is 503 `"The proposal list can't be reached right now. Nobody was added."` before anyone is
+  touched.
 
 Response 200: `added` (the emails added, in the order sent), `skipped` (`{email, name, reason}`, `name`
 the card's or `null`), `items` (the card of every person named that is still a card, as it is now: an
@@ -3525,6 +3528,9 @@ decided meanwhile to their tab) and `possible_duplicates` (how many of the peopl
   true or false."`. Nobody is added.
 - A manager is 403. The log line carries counts only (added, as maintenance, skipped, possible
   duplicates): never an email, a phone, a name, a company, a project or its id.
+- Any other failure part-way (a 500, or an answer lost after the server finished) can leave the people
+  before it added, since each person is their own transaction; the page reloads the list on any error.
+  The box's note of who was skipped stays on To review even when nobody is left in the box.
 
 #### `POST /api/bd/review/candidates/set-aside` (salesperson, assistant)
 

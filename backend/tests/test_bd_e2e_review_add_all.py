@@ -198,6 +198,8 @@ def test_a_box_with_nobody_the_viewer_may_add_shows_neither_button(env, page_as,
     expect(bar(box(pg, FREEZER))).to_have_count(0)
     expect(box(pg, FREEZER).locator("button[data-act^=add-all]")).to_have_count(0)
     expect(add_all_btn(box(pg, WAREHOUSE))).to_be_visible()  # Pat is there too, but so are four others
+    # the label counts who may be added: Pat, at the Archived account, is not one of them
+    expect(add_all_btn(box(pg, WAREHOUSE))).to_have_attribute("aria-label", "Add all 4 on Warehouse 2 Sealer to BD")
 
 
 def test_a_manager_sees_no_add_all(page_as, expect):
@@ -298,6 +300,63 @@ def test_people_decided_meanwhile_by_someone_else_are_skipped_and_move_to_their_
     assert tabs(pg) == ["To review 3", "Added 3", "Not added 1"], "the people decided elsewhere moved at once"
     show(pg, expect, "added")
     expect(person(box(pg, WAREHOUSE), LEE).locator(".rv-added")).to_contain_text("Added to BD by Emery Stoll")
+
+
+def test_a_box_left_with_nobody_on_to_review_still_says_who_was_skipped_and_why(page_as, expect):
+    """Emery set Eli aside and added Kim after Avery's page loaded. Shop Floor's Add all adds Mia and skips Eli,
+    and Freezer Floor's adds nobody: both boxes have nobody left To review, yet each stays with its note."""
+    _, pg = page_as(AVERY)
+    _, other = page_as(EMERY)
+    person(box(other, SHOP), ELI).locator("button[data-act=set-aside]").click()
+    expect(other.locator("#rv-views")).to_contain_text("Not added 1")
+    person(box(other, FREEZER), KIM).locator("button[data-act=add]").click()
+    expect(other.locator("#rv-views")).to_contain_text("Added 1")
+    add_all_btn(box(pg, SHOP)).click()
+    note = box(pg, SHOP).locator(".rv-proj-note")
+    expect(note.locator("li")).to_have_text(["Eli Marchetti: Already marked as not a BD contact."], timeout=ANSWER)
+    expect(note.locator("p")).to_have_text("Skipped 1 person:")
+    expect(note).to_be_focused()
+    expect(box(pg, SHOP).locator(".rv-card, .rv-proj-bar")).to_have_count(0)
+    expect(toast(pg)).to_contain_text("Added Mia Thornton to BD. Skipped 1.")
+    add_all_btn(box(pg, FREEZER)).click()
+    note = box(pg, FREEZER).locator(".rv-proj-note")
+    expect(note.locator("li")).to_have_text(["Kim Ash: Already added to BD."], timeout=ANSWER)
+    expect(box(pg, FREEZER).locator(".rv-card, .rv-proj-bar")).to_have_count(0)
+    expect(toast(pg)).to_contain_text("Nobody was added. Skipped 1.")
+    assert tabs(pg) == ["To review 4", "Added 2", "Not added 1"]
+    assert [n for n, _ in box_names(pg)] == [WAREHOUSE, FREEZER, SHOP], "the boxes keep their order"
+    shot(pg, "review-add-all-empty-box-desktop.png")
+
+
+def test_a_failure_after_some_were_added_reloads_the_list(env, page_as, expect):
+    """The server added everyone it could, then the answer was lost (a 500 from a proxy, say): the page reloads
+    rather than showing people in BD as still To review."""
+    p, pg = page_as(AVERY)
+
+    def lost(route):
+        route.fetch()                                        # the server does the work
+        route.fulfill(status=500, content_type="application/json",
+                      body='{"ok": false, "error": "error", "message": "Something went wrong."}')
+    pg.route("**" + ADD_ALL, lost)
+    add_all_btn(box(pg, WAREHOUSE)).click()
+    expect(pg.locator("#rv-views")).to_contain_text("Added 4", timeout=ANSWER)
+    assert tabs(pg) == ["To review 3", "Added 4", "Not added 0"]
+    expect(person(box(pg, WAREHOUSE), MIA)).to_have_count(0)
+    expect(toast(pg)).to_contain_text("Something went wrong.")
+    assert contact_of(env, MIA) is not None
+    assert p.bd_errors() == [(500, ADD_ALL)]
+    p.http.clear()
+
+
+def test_with_the_proposal_list_down_add_all_adds_nobody_and_the_page_says_so(env, page_as, expect):
+    p, pg = page_as(AVERY)
+    set_sent_proposals(env[0], [], "offline")                # it went down after the page loaded
+    add_all_btn(box(pg, WAREHOUSE)).click()
+    expect(pg.locator("#rv-body")).to_contain_text("No one to show until the proposal list is back.", timeout=ANSWER)
+    expect(toast(pg)).to_contain_text("The proposal list can't be reached right now. Nobody was added.")
+    assert all(contact_of(env, e) is None for e in WAREHOUSE_PEOPLE)
+    assert p.bd_errors() == [(503, ADD_ALL)]
+    p.http.clear()
 
 
 def test_the_add_all_buttons_are_off_while_the_box_is_busy_so_a_double_press_is_one_request(env, page_as, expect):

@@ -801,21 +801,32 @@ def _add_one(conn, key: str, actor: dict, owner_id: Any, rows: list, since: _dt.
     return _card(key, lines, decision, accounts), contact, dups, category
 
 
-
 # ── Add all, one project box at once (#1094) ─────────────────────────────────────────────────────────
 MAX_BOX = 50                       # the most people one Add all names (a proposal goes to a handful)
 IN_BD_NOW = "Already in BD."
 NO_NAME = "No name yet. Edit their card first."
 NO_COMPANY = "No company yet. Edit their card first."
+LIST_DOWN = "The proposal list can't be reached right now. Nobody was added."
+FIELD_WORDS = {"name": "Name", "company": "Company", "phone": "Phone", "email": "Email"}
+EDIT_FIRST = "Edit their card first."
 
 
 def _skip_words(e) -> str:
-    """Why a person was skipped, in the page's words, from the refusal a single Add would give."""
+    """Why a person was skipped, in the page's words, from the refusal a single Add would give. A blank name
+    or company has its own words; any other field (one too long, a phone Add contact refuses) names the
+    field and says what Add contact said about it."""
+    from . import contacts_service
+
     fields = e.fields or {}
-    if "name" in fields:
-        return NO_NAME
-    if "company" in fields and e.status == 400:
-        return NO_COMPANY
+    if e.status == 400:
+        name, company = fields.get("name"), fields.get("company")
+        if name is not None and name == contacts_service.validate_new({}).get("name"):
+            return NO_NAME
+        if company is not None and company == contacts_service.validate_new({}).get("company"):
+            return NO_COMPANY
+        for key, label in FIELD_WORDS.items():
+            if fields.get(key):
+                return "%s: %s %s" % (label, fields[key], EDIT_FIRST)
     if "owner_id" in fields:
         return fields["owner_id"]
     return e.message
@@ -847,16 +858,20 @@ def add_all(project_id: str, keys: list, actor: dict, owner_id: Any = None, as_m
     company, everyone with the one owner. Answers {"added": [keys], "skipped": [{"email", "name",
     "reason"}], "items": [each person's card as it is now], "possible_duplicates": N}.
 
-      * The provider is read ONCE, with no BD connection held; `project_id` widens the window (_read).
+      * The provider is read ONCE, with no BD connection held; `project_id` widens the window (_read). With the
+        proposal list offline nobody is on the list: 503 LIST_DOWN before anyone is touched.
       * The owner is checked first, on its own: a refusal is 400 and nobody is added.
       * Each person is their own transaction, under their own lock (_hold), so a double press or two people
         pressing at once add each person once: the second finds them added and skips them. A person's
         refusal rolls back only that person, and is a skip with the reason (_skip_words): a blank name or
         company, an Archived account, in BD now (IN_BD_NOW, where a single Add stops), added or set aside
-        meanwhile. A key not on that proposal (in the window) is skipped NOT_ON_LIST, untouched."""
+        meanwhile. A key not on that proposal (in the window) is skipped NOT_ON_LIST, untouched, with their
+        card as it is now when they are still a card (on another proposal), so the page keeps them."""
     from . import errors
 
-    rows, since, _freshness = _read(project_id)
+    rows, since, freshness = _read(project_id)
+    if freshness == sent_proposals.OFFLINE:
+        raise errors.unavailable(LIST_DOWN)
     cut = bizdate.central_midnight(since)
     box = {person_key(r.get("email")) for r in rows
            if str(r.get("project_id")) == project_id and (_sent(r.get("sent_at")) or cut) >= cut}
@@ -869,7 +884,11 @@ def add_all(project_id: str, keys: list, actor: dict, owner_id: Any = None, as_m
     kinds = {BD_KIND: 0, MAINTENANCE_KIND: 0}
     for key in keys:
         if key not in box:
-            skipped_people.append({"email": key, "name": None, "reason": NOT_ON_LIST})
+            with db.connect() as conn:
+                card = _current_card(conn, key, rows, since)
+            skipped_people.append({"email": key, "name": (card or {}).get("name"), "reason": NOT_ON_LIST})
+            if card is not None:
+                cards.append(card)
             continue
         try:
             with db.connect() as conn:
@@ -891,6 +910,7 @@ def add_all(project_id: str, keys: list, actor: dict, owner_id: Any = None, as_m
     log.info("potential BD contacts added from one proposal: %d added (%d as maintenance), %d skipped,"
              " %d possible duplicate(s)", len(added), kinds[MAINTENANCE_KIND], len(skipped_people), dups)
     return {"added": added, "skipped": skipped_people, "items": cards, "possible_duplicates": dups}
+
 
 def _join_target(conn, key: str, lines: list, decision: Optional[dict], as_maintenance: bool) -> tuple:
     """(card, account or None, category, accounts) for an add (see add's THE CATEGORY). `account` is the BD

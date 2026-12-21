@@ -160,7 +160,8 @@ def add_all_potential_contacts(body: Any = Body(None),
     """Add all to BD and Add all as maintenance on one project box (#1094): `project_id` is the box's
     proposal, `emails` the people the page shows To review in it (each once, at most MAX_BOX). The server
     checks who may, the owner, and each person again (potential_contacts.add_all holds the rules); a person
-    who cannot be added is skipped with the reason, never the whole box."""
+    who cannot be added is skipped with the reason, never the whole box. With the proposal list offline it
+    is 503 and nobody is added."""
     body = paging.json_object(body)
     fields: dict = {}
     project_id = body.get("project_id")

@@ -153,7 +153,8 @@
   var deciding = null;
   // The project box whose Add all is out (#1094): its key and the button pressed ("add-all" or
   // "add-all-maintenance"), or null. Each box's Owner pick by its key (a redraw keeps it), and what each
-  // box's last Add all skipped by its key ([{email, name, reason}]), until the next load or its next Add all.
+  // box's last Add all skipped by its key ({head, skipped: [{email, name, reason}]}, the head so the box can
+  // still be drawn when nobody is left in it), until the next load or its next Add all.
   var addingAll = null;
   var addingAllAs = null;
   var boxOwners = {};
@@ -273,21 +274,33 @@
       if (!props.length) put(NO_PROPOSAL, null, p);
       props.forEach(function (x) { put(keyOf(x), x, p); });
     });
-    return list.sort(function (a, b) {
-      if (!a.head !== !b.head) return a.head ? -1 : 1;
-      return sentMs(b.head) - sentMs(a.head) ||
-        trim(a.head && a.head.project_name).localeCompare(trim(b.head && b.head.project_name)) ||
-        (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-    });
+    return list.sort(byBox);
+  }
+
+  /** The boxes' order: newest sent first, the No proposal on record box last. */
+  function byBox(a, b) {
+    if (!a.head !== !b.head) return a.head ? -1 : 1;
+    return sentMs(b.head) - sentMs(a.head) ||
+      trim(a.head && a.head.project_name).localeCompare(trim(b.head && b.head.project_name)) ||
+      (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
   }
 
   /** The boxes the tab shows: those on the picked pipeline with someone on the tab who matches the search,
-   *  each with only those people. */
+   *  each with only those people. On To review a box whose last Add all skipped someone stays, with nobody
+   *  left in it if need be, so its note of who was skipped and why is still there to read (#1094). */
   function shownBoxes() {
-    return projects().filter(matchesPipe).map(function (b) {
+    var noted = view === "to_review" ? boxNotes : {};
+    var seen = {};
+    var list = projects().filter(matchesPipe).map(function (b) {
+      seen[b.key] = true;
       var people = b.people.filter(function (p) { return p.state === view && matchesQuery(p); }).sort(byPerson);
-      return people.length ? { key: b.key, head: b.head, people: people } : null;
+      return people.length || noted[b.key] ? { key: b.key, head: b.head, people: people } : null;
     }).filter(Boolean);
+    Object.keys(noted).forEach(function (key) {
+      var b = { key: key, head: noted[key].head, people: [] };
+      if (!seen[key] && matchesPipe(b)) list.push(b);
+    });
+    return list.sort(byBox);
   }
 
   function updateCounts() {
@@ -415,7 +428,7 @@
   function boxBarHtml(b, n) {
     if (!mayAddAll(b)) return "";
     var where = projectWords(b.head);
-    var count = b.people.length;
+    var count = b.people.filter(mayAdd).length;   // the label counts who may be added, not people at Archived accounts
     var off = busy() || boxHeld(b) ? " disabled" : "";
     var addOff = off || (boxNoOwner(b.key) ? " disabled" : "");
     var picker = picksOwner() ? ownerPickerHtml("rv-bo-" + n, boxOwnerOf(b.key), "box-owner", busy() ? " disabled" : "") : "";
@@ -428,7 +441,7 @@
 
   /** Who a box's last Add all skipped, and why (#1094), on To review only. It takes focus after the press. */
   function boxNoteHtml(b, n) {
-    var skipped = view === "to_review" ? boxNotes[b.key] : null;
+    var skipped = view === "to_review" && boxNotes[b.key] ? boxNotes[b.key].skipped : null;
     if (!skipped || !skipped.length) return "";
     var head = "Skipped " + skipped.length + (skipped.length === 1 ? " person:" : " people:");
     return '<div class="panel-warn rv-proj-note" id="rv-bn-' + n + '" tabindex="-1">' + BD.icon("warning", 18) +
@@ -526,8 +539,8 @@
     var hid = "rv-h-" + n;
     return '<div class="card rv-proj" data-key="' + esc(b.key) + '">' +
       boxHeadHtml(b.head, hid) + boxBarHtml(b, n) + boxNoteHtml(b, n) +
-      '<div class="rv-people">' + b.people.map(function (p, k) { return cardHtml(p, n + "-" + k, b.key); }).join("") +
-      "</div></div>";
+      (b.people.length ? '<div class="rv-people">' + b.people.map(function (p, k) { return cardHtml(p, n + "-" + k, b.key); }).join("") +
+        "</div>" : "") + "</div>";
   }
 
   /** The empty tab: a check when there is nothing left to do, a quiet "i" when nothing matches or the
@@ -797,7 +810,8 @@
       addingAllAs = null;
       var cards = {};
       (res.items || []).forEach(function (c) { if (c && c.email) cards[c.email] = c; });
-      // each person named: their card as it is now; a skipped one with no card is off the list (in BD now)
+      // each person named: their card as it is now; a skipped one with no card is off the list (in BD now,
+      // or on no proposal in the window now)
       body.emails.forEach(function (email) {
         var at = items.indexOf(find(email));
         if (at === -1) return;
@@ -805,21 +819,18 @@
         else if ((res.added || []).indexOf(email) === -1) items.splice(at, 1);
       });
       (res.added || []).forEach(function (email) { delete owners[email]; });
-      if ((res.skipped || []).length) boxNotes[key] = res.skipped;
+      if ((res.skipped || []).length) boxNotes[key] = { head: b.head, skipped: res.skipped };
       render();
       focusBox(key, after, act);
       var added = (res.added || []).map(function (email) { return cards[email] || find(email); }).filter(Boolean);
       BD.toast(addAllWords(added, res), { kind: added.length ? "ok" : "error" });
     }, function (e) {
+      // Any failure reloads the list: each person is added on their own, so some may be in BD already (a
+      // database error, or a timeout after the server finished), and a 503 means the proposal list is down.
       addingAll = null;
       addingAllAs = null;
       BD.toast(BD.errText(e), { kind: "error" });
-      if (e && (e.status === 409 || e.status === 404)) {
-        load().then(function () { $("rv-title").focus(); });
-        return;
-      }
-      render();
-      focusBox(key, after, act);
+      load().then(function () { focusBox(key, after, act); });
     });
   }
 
