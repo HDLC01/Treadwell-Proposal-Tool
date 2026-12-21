@@ -121,6 +121,14 @@ _Avoid_: Owner (on a Direct job the Customer is the owner), boss
 Monday to Friday, 7 AM to 5 PM Central; holidays count, for now. The Bell reads Basisboard and the Lead inbox, and the Lead autopilot scores Leads, only in office hours (#973). An Unanswered question is counted in office hours: one asked at 7 PM Friday starts counting at 7 AM Monday (#975).
 _Avoid_: Workday (a weekday inside a job's Duration), business hours
 
+**Quiet hours**:
+Monday to Friday 8 PM to 7 AM Central, and all of Saturday and Sunday. No staff email goes out in them: the Urgent email and the portal's Customer-message emails to staff (a chat question, an email reply, a follow-up worker note) wait until the next weekday 7 AM. A Customer's own emails are never held, and the other portal step emails (sent, approved, deposits, contacts) go at once. The Bell card still shows the real time (#976).
+_Avoid_: Office hours (the opposite clock, used for counting), night mode, do not disturb
+
+**Urgent email**:
+The email sent for an Urgent notification still unread 15 minutes after the Bell got it, once per person, through the portal's staff alert endpoint and naming its notify step. Nobody the portal already emailed about the same moment gets it, and Quiet hours hold it until 7 AM, when it goes only if the card is still unread. A person on a role list with no sign-in gets it at once and has no card (#976).
+_Avoid_: Alert email, reminder (that is the Follow-up cadence)
+
 **Staff-event outbox**:
 The portal's list of moments staff need to hear about, written where each one happens, with who did it (the Customer, staff or the system) and when: a Proposal sent, opened, Approved, reopened or closed Lost, a Customer's status answer, a deposit step, contacts, a Customer message, a Proposal deleted, and the follow-up worker's "Follow-ups done" and each "Decide the other scopes" reminder, and a Revision that cleared an approval after the deposit details were sent or the deposit was received (#975). The Bell reads it in order, so a Customer's steps are never guessed from a snapshot (#974). An out-of-office reply and a restore write nothing.
 _Avoid_: Event log (the tool's own Projects history), feed

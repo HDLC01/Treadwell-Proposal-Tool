@@ -90,6 +90,11 @@ services:
       # the same key as prod, so every staging read spends prod's 10,000-a-day quota. Switch on by
       # hand (BELL_BASISBOARD_ENABLED=on in /opt/treadwell-staging/.env) only to check it, then off.
       - BELL_BASISBOARD_ENABLED=${BELL_BASISBOARD_ENABLED:-off}
+      # The bell's Urgent email (#976), OFF on staging unless switched on by hand: it emails people
+      # through the portal. To check it, set BELL_URGENT_EMAIL_ENABLED=on with the worker on and
+      # BELL_WORKER_ONLY set to the fixture users (only they are emailed), and the portal's
+      # STAFF_ALERT_EMAILS=on, then turn all of them off again.
+      - BELL_URGENT_EMAIL_ENABLED=${BELL_URGENT_EMAIL_ENABLED:-off}
       # The bell's BD morning list (#979): each salesperson's This Week calls due, OFF on staging
       # whatever .env says (not a ${...} value on purpose): staging's BD data holds RJ's real
       # contacts. Prod's compose file leaves it unset (on).

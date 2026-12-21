@@ -376,6 +376,18 @@ def _only_staff(pairs: List[Tuple[str, str]], staff: Iterable[str]) -> List[Tupl
     return [p for p in pairs if (not staff or p[0] in staff) and (only is None or p[0] in only)]
 
 
+def _email_only(pairs: List[Tuple[str, str]], staff: Iterable[str]) -> List[str]:
+    """The Urgent recipients with no sign-in (#976): routed to, but not active staff, when the staff
+    list could be read at all, and allowed by BELL_WORKER_ONLY. They get the email at once and no
+    bell card (notification_store). A Normal or Info item for such a person is not sent anywhere."""
+    staff = set(staff)
+    if not staff:
+        return []
+    only = only_people()
+    return [p for p, lvl in pairs if lvl == store.URGENT and p not in staff
+            and (only is None or p in only)]
+
+
 def _page(subject_kind: str, rule: str, summary: Optional[Mapping[str, Any]]) -> str:
     """The page an event belongs to, which decides who sees it on All team."""
     if subject_kind == "project":
@@ -440,6 +452,7 @@ def to_events(items: Iterable[Mapping[str, Any]], summaries: Iterable[Mapping[st
         occurred = project_facts.to_central(it.get("ts")) or now
         body = it.get("body") or ""
         facts = _facts(pid, summary, rows or _NO_ROWS, roles, rost or _EMPTY_ROSTER)
+        routed = routing.route(rule, facts)
         out.append({
             "type": kind or "item",
             "level": routing.level_of(rule),
@@ -453,9 +466,10 @@ def to_events(items: Iterable[Mapping[str, Any]], summaries: Iterable[Mapping[st
             "source_key": key,
             "data": {"title": it.get("title") or "", "body": body,
                      "icon": it.get("icon") or "info", "link": it.get("link") or "",
-                     "rule": rule, "page": _page(subject[0], rule, summary)},
+                     "rule": rule, "page": _page(subject[0], rule, summary),
+                     "email_only": _email_only(routed, staff)},
             "is_test": bool((summary or {}).get("is_test")),
-            "to": _only_staff(routing.route(rule, facts), staff),
+            "to": _only_staff(routed, staff),
         })
     return out
 
@@ -591,6 +605,7 @@ def _project_event(pid: str, rule: str, summary: Optional[Mapping[str, Any]], ke
                    at: str, source_key: str, body: str, link: str,
                    new_estimator: str = "") -> Dict[str, Any]:
     facts = _facts(pid, summary, rows, roles, rost, actor=actor, new_estimator=new_estimator)
+    routed = routing.route(rule, facts)
     return {
         "type": rule, "level": routing.level_of(rule),
         "subject_kind": "project", "subject_key": key, "project_key": key, "proposal_id": pid,
@@ -598,9 +613,10 @@ def _project_event(pid: str, rule: str, summary: Optional[Mapping[str, Any]], ke
         "occurred_at": at, "source": TOOL_SOURCE, "source_key": source_key,
         "data": {"title": str((summary or {}).get("project_name") or "A project"), "body": body,
                  "icon": _ACTION_ICON.get(rule, "info"), "link": link, "rule": rule,
-                 "page": _page("project", rule, summary)},
+                 "page": _page("project", rule, summary),
+                 "email_only": _email_only(routed, staff)},
         "is_test": bool((summary or {}).get("is_test")),
-        "to": _only_staff(routing.route(rule, facts), staff),
+        "to": _only_staff(routed, staff),
     }
 
 
