@@ -14,13 +14,13 @@ reached. What is proven:
     again on the words as they were left, with no second preview; a reload never opens it by itself again;
   * an email never shown opens by itself once, on load; closed, a reload does not open it again;
   * with no address for Dana, the row offers Add an email (no pop-up); it opens Dana's contact page with
-    Details open and the focus on Find email, and no search starts;
+    Details open and the focus on Edit details, and no search starts (nobody searches by hand since #1103);
   * with Avery's Gmail not connected, the row offers Connect Gmail; back from Google connected, the pop-up
     opens again on its words and the row reads Write the email;
   * the pop-up's own Connect Gmail (after a refused save) comes back the same way; with a dialled call
     waiting, the call box opens first and the pop-up once it closes;
   * an Unconfirmed email offers Confirm the email first; confirmed, the row reads Write the email;
-  * a bad address with a phone on file (no Find email offered, #998) lands on Edit details;
+  * a bad address with a phone on file lands on Edit details the same way;
   * two emails closed unsaved each keep their own words in the tab;
   * with two emails never shown, only the first in list order opens by itself (an open row before a Done one);
   * Done with the email still unsaved keeps "Email to write" on the Done row, on Dana's contact page and on
@@ -260,7 +260,7 @@ def test_an_email_never_shown_opens_by_itself_once_on_load(page_as, expect):
 
 # ── the email cannot be saved yet: the button says what to do ─────────────────────────────────────────
 @pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["desktop", "phone"])
-def test_with_no_address_add_an_email_opens_the_contact_page_with_find_email_ready(page_as, expect, viewport):
+def test_with_no_address_add_an_email_opens_the_contact_page_with_edit_details_ready(page_as, expect, viewport):
     p, pg, side = page_as(AVERY, viewport=viewport)
     run_sql(side.url, "update contacts set email = null where id = %s", (DANA_C,))
     miss_dana(pg)
@@ -278,8 +278,8 @@ def test_with_no_address_add_an_email_opens_the_contact_page_with_find_email_rea
     pg.on("request", lambda r: finds.append(r.method) if "/find-email" in r.url and r.method == "POST" else None)
     add.click()
     pg.wait_for_selector("#cd-title", timeout=15000)
-    find = pg.locator('.cd-head [data-act="find-email"]')
-    expect(find).to_be_focused()
+    expect(pg.locator('#cd-details [data-act="edit"]')).to_be_focused()
+    expect(pg.locator('[data-act="find-email"]')).to_have_count(0)   # #1103: no Find button to press
     expect(pg.locator("#cd-details-fold")).to_have_attribute("open", "")
     expect(pg.locator("#cd-na")).to_contain_text("Email to write")
     assert "add=email" not in pg.url, pg.url
@@ -397,8 +397,8 @@ def test_an_unconfirmed_email_asks_to_confirm_first_then_reads_write_the_email(p
 
 
 def test_a_bad_address_with_a_phone_on_file_lands_on_edit_details(page_as, expect):
-    """Find email is offered only to a person missing an email or a phone (#998): Dana has a phone, so Add an email
-    focuses Edit details, where the address is fixed, and still starts no search."""
+    """A mistyped address with a phone on file: Add an email focuses Edit details, where the address is fixed, and
+    starts no search (the Nightly search is the only search since #1103)."""
     p, pg, side = page_as(AVERY)
     run_sql(side.url, "update contacts set email = 'dana at prairieridge' where id = %s", (DANA_C,))
     miss_dana(pg)

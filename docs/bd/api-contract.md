@@ -738,7 +738,7 @@ out on every read from the logged entries. Only the shown mark and the save are 
   ended the owner's connection: "Reconnect Gmail"). Always `null` on `saved` and `next_week`. Worked out
   on read, so connecting Gmail or fixing the address clears it at once. The email stays due whatever it
   says; the row picks its button from it: **Write the email** (`null`), **Add an email** (`NO_EMAIL`,
-  `BAD_EMAIL`: the person's contact page with Find email ready, `&add=email`; it never starts a search),
+  `BAD_EMAIL`: the person's contact page with Edit details ready, `&add=email`; it never starts a search),
   **Confirm the email first** (`UNCONFIRMED_EMAIL`: the email's confirm box), **Connect Gmail**
   (`GMAIL_NOT_CONNECTED`), **Reconnect Gmail** (`GMAIL_ENDED`), or the words "Gmail drafts are not set up
   on this server yet." (`GMAIL_OFF`). The preview still writes it while the owner's Gmail is not

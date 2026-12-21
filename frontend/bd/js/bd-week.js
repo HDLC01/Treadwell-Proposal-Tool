@@ -118,7 +118,7 @@
  * on Next up, an open row, a Done row, a carried row or one taken off alike: only its save (or the company
  * answering) ends it, never Done. Its owner (for_me) gets the button its `blocked` names: Write the email
  * (the pop-up again, with the words typed in this tab kept, BDDraft's kept words), Add an email (no email
- * or a bad one: the person's contact page with Find email ready, &add=email, which never starts a search),
+ * or a bad one: the person's contact page with Edit details ready, &add=email, which never starts a search),
  * Confirm the email first (an Unconfirmed email: its confirm box), Connect Gmail / Reconnect Gmail (Google,
  * then back here with ?noanswer=<id>, which opens the pop-up again), or the words "Gmail drafts are not set
  * up on this server yet." Anyone else reads "Email to write (Avery's)" and gets no button. When the page

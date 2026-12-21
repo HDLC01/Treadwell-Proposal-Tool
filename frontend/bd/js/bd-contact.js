@@ -481,8 +481,8 @@
     return '<p class="cd-na" id="cd-na">' + BD.pill("warn", "Email to write" + who, "mail") + to + "</p>";
   }
 
-  /** Arrived from This Week's Add an email (&add=email): Details open and the focus on Find email, ready to
-   *  press (never pressed for them: no search starts), else on Edit details. The address forgets it. */
+  /** Arrived from This Week's Add an email (&add=email): Details open and the focus on Edit details, ready to
+   *  press. No search starts (#1103: the Nightly search is the only search). The address forgets it. */
   function takeAddEmail() {
     if (BD.qs("add") !== "email") return;
     try {
@@ -492,8 +492,7 @@
     } catch (e) { /* the address keeps it */ }
     var fold = $("cd-details-fold");
     if (fold && !fold.open) fold.open = true;
-    var target = root.querySelector('.cd-head [data-act="find-email"]:not([disabled])') ? '.cd-head [data-act="find-email"]'
-      : '#cd-details [data-act="edit"]';
+    var target = '#cd-details [data-act="edit"]';
     var el = root.querySelector(target);
     if (el && el.scrollIntoView) el.scrollIntoView({ block: "center" });
     focusOn(target, "#cd-det-h", "#cd-title");
