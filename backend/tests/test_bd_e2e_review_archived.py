@@ -127,7 +127,7 @@ def test_the_owner_sees_the_note_and_restore_first_in_place_of_add(page_as, expe
     expect(ivy.get_by_role("link", name=RESTORE)).to_have_count(1)
     expect(ivy.get_by_role("button", name="Add Ivy Ruiz to BD")).to_have_count(0)
     # the live card beside them is as before
-    assert buttons(card_of(pg, MIA)) == ["Edit", "Not a BD contact", "Add to BD"]
+    assert buttons(card_of(pg, MIA)) == ["Edit", "Not a BD contact", "Add as maintenance", "Add to BD"]   # #1091
     shot(pg, "review-archived-owner-desktop.png")
 
 
@@ -176,7 +176,9 @@ def test_after_a_restore_the_contact_leaves_and_the_new_person_can_be_added(env,
     expect(card_of(pg, MARISA)).to_have_count(0)
     ivy = card_of(pg, IVY)
     expect(ivy.locator(".rv-company-note")).to_have_text("Cottonwood & Sons Paving is already in BD")
-    expect(ivy.get_by_role("button", name="Add Ivy Ruiz to BD")).to_be_visible()
+    # #1091: a BD account again, so one "Add to <Company>" that joins it as it is
+    expect(ivy.get_by_role("button", name="Add Ivy Ruiz to Cottonwood & Sons Paving")).to_be_visible()
+    expect(ivy.locator(".rv-kind")).to_have_text("BD account")
     expect(pg.locator("#rv-body a.rv-restore")).to_have_count(0)
 
 

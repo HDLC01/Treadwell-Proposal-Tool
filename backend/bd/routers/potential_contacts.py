@@ -9,8 +9,10 @@
                                           the name, company and phone typed on a To review card, for
                                           everyone. Body {email, name?, company?, phone?}; answers the card
                                           and `in_bd` (a typed phone made them a BD contact's match)
-    POST /api/bd/review/candidates/add    the same roles (#1027): Add to BD. Body {email, owner_id?}; 201 with
-                                          the card (now Added), the new Contact and its possible duplicates
+    POST /api/bd/review/candidates/add    the same roles (#1027): Add to BD. Body {email, owner_id?,
+                                          as_maintenance?} (#1091: Add as maintenance, for a company not in
+                                          BD yet); 201 with the card (now Added), the new Contact and its
+                                          possible duplicates
     POST /api/bd/review/candidates/set-aside   the same roles (#1028): Not a BD contact. Body {email}; the
                                           card, now on Not added for good (until Move back)
     POST /api/bd/review/candidates/move-back   the same roles (#1028): Move back. Body {email}; the card, back
@@ -41,6 +43,7 @@ router = web.make_router()
 STATE_WORDS = "Use to_review, added, not_a_bd_contact or all."
 ONE_EMAIL = "Use one email address."
 NOTHING_TO_SAVE = "Send a name, a company or a phone to save."
+TRUE_OR_FALSE = "Use true or false."
 A_PROJECT = "Use a project id."
 _PROJECT_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 # The longest name and company Add contact takes (Add to BD, #1027, writes them), and a phone.
@@ -131,10 +134,17 @@ def add_potential_contact(body: Any = Body(None),
                           user: dict = Depends(auth.require_role("salesperson", "assistant"))):
     """Add to BD (#1027): the person on a To review card becomes a BD contact (potential_contacts.add holds
     the rules). `owner_id` is an admin's or an assistant's pick on the card; a salesperson owns what they
-    add."""
+    add. `as_maintenance` (#1091, true or false; null is false) is Add as maintenance: it makes a company not
+    in BD yet a Maintenance account, and is ignored for a company already in BD, which the person joins as
+    it is."""
     body = paging.json_object(body)
     key = _person(body)
-    card, contact, dups = potential_contacts.add(key, user, body.get("owner_id"), project_id=_drawer(body))
+    project_id = _drawer(body)
+    as_maintenance = body.get("as_maintenance")
+    if as_maintenance is not None and not isinstance(as_maintenance, bool):
+        raise errors.bad_request("Some fields need fixing.", {"as_maintenance": TRUE_OR_FALSE})
+    card, contact, dups = potential_contacts.add(key, user, body.get("owner_id"), project_id=project_id,
+                                                 as_maintenance=as_maintenance is True)
     return {"ok": True, "item": serialize.potential_contact(card), "contact": contact, "possible_duplicates": dups}
 
 

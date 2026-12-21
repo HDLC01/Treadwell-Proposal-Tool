@@ -141,7 +141,7 @@ def test_add_moves_the_card_to_added_with_who_and_a_link_to_the_new_contact(env,
     pg.locator('#rv-views button[data-view="added"]').click()
     expect(pg.locator('#rv-views button[data-view="added"]')).to_have_attribute("aria-pressed", "true")
     added = card_of(pg, MIA)
-    expect(added.locator(".rv-added")).to_contain_text("Added by Avery Quill · ")
+    expect(added.locator(".rv-added")).to_contain_text("Added to BD by Avery Quill · ")    # #1091 names the kind
     expect(added.locator("button")).to_have_count(0)
     link = added.get_by_role("link", name="Open contact Mia Thornton")
     assert link.get_attribute("href") == "/bd/contact.html?id=%d" % made["id"]
@@ -159,7 +159,7 @@ def test_the_added_card_shows_after_a_reload_for_everyone_and_with_the_proposal_
     assert tabs(other) == ["To review 0", "Added 1", "Not added 0"]
     other.locator('#rv-views button[data-view="added"]').click()
     eli = card_of(other, ELI)
-    expect(eli.locator(".rv-added")).to_contain_text("Added by Avery Quill")
+    expect(eli.locator(".rv-added")).to_contain_text("Added to BD by Avery Quill")
     expect(eli.locator(".rv-prop")).to_contain_text("Tasting Room Floor")
 
 
@@ -378,7 +378,9 @@ def test_on_a_phone_the_card_fits_and_every_control_is_big_enough(page_as, expec
     pg.evaluate("() => document.fonts.ready.then(() => true)")
     assert sideways(pg) <= 1
     controls = pg.locator("#rv-body .rv-card-foot button, #rv-body .rv-card-foot select")
-    assert controls.count() == (12 if email == EMERY else 9)       # Edit, Not a BD contact (#1028), Add; a picker
+    # Edit, Not a BD contact (#1028), Add as maintenance (#1091: none of the three companies is in BD) and
+    # Add to BD; a picker
+    assert controls.count() == (15 if email == EMERY else 12)
     for i in range(controls.count()):
         bb = controls.nth(i).bounding_box()
         assert bb["height"] >= 44, (i, bb)

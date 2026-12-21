@@ -104,7 +104,7 @@ def test_two_proposals_to_one_email_make_one_card_with_two_lines_newest_first(bd
         "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "phone": "816-555-0182",
         "company": "Switchgrass", "company_source": "email", "company_note": None,
         "state": "to_review", "added_by": None, "set_aside_by": None, "decided_at": None, "contact": None,
-        "archived_account": None, "archived_contact": None,
+        "archived_account": None, "archived_contact": None, "account_kind": None, "added_as": None,
         "proposals": [
             {"project_id": "p-new", "project_name": "Warehouse 2 Sealer", "scope_name": "Office", "pipeline": "direct",
              "bid": 42800.0, "sent_at": "2026-10-16T09:30:00-05:00", "outcome": "Won"},
