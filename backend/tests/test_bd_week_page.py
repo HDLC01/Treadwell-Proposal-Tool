@@ -79,7 +79,7 @@ def asked(out):
 
 def test_the_page_runs_the_bd_shell_then_the_call_sheet_then_the_week():
     assert page_scripts() == ["bd/js/bd-api.js", "bd/js/bd-shared.js", "bd/js/bd-core.js", "bd/js/bd-call.js",
-                              "bd/js/bd-week.js"]
+                              "bd/js/bd-draft.js", "bd/js/bd-week.js"]
 
 
 @pytest.mark.parametrize("answer,sentence", [

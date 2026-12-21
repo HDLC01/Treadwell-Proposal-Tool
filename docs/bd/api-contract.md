@@ -2546,7 +2546,9 @@ opens by itself when Google sends the person back. A save refused with `fields.g
 words in the tab's sessionStorage until the person is back. The header also has "Draft email", beside
 Record a Call, for the same people on the same contacts, and off for the same reasons: it uses the
 contact routes below (the newest call with a summary, or a check-in) and comes back from Google with
-`&draft=contact`. Every BD page says the `?gmail=` result in a
+`&draft=contact`. The email pop-up both open is the shared draft pop-up (`bd-draft.js`, `window.BDDraft`,
+#989), which This Week loads too; the page hands it these routes, and the pop-up asks none itself.
+Every BD page says the `?gmail=` result in a
 toast and takes it off the address (`bd-shared.js`, `BD.gmail`). The account menu is a "Gmail" button in
 the top bar, shown while connected, with "Disconnect Gmail". BD Admin's People table has a read-only
 Gmail column from the list's `gmail`.
