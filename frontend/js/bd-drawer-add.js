@@ -31,8 +31,11 @@
  * own routes (docs/bd/api-contract.md) with the email in the BODY and the drawer's project id beside it,
  * so a decision here is the page's: an add shows there as Added by the person who pressed it. Add saves a
  * changed name or company first (POST .../edit, only what changed), then adds (POST .../add). An admin's
- * and an assistant's pop-up picks the owner (decided 5: an admin's starts on themselves, an assistant's on
- * the first salesperson, from GET /api/bd/users); a salesperson owns what they add. One press at a time;
+ * and an assistant's pop-up picks the owner (from GET /api/bd/users; an admin's lists "Me (<name>)" first),
+ * starting for both on the first active salesperson by lowest id, as the page's does (#1090, spec #1089
+ * open question 1: an admin's used to start on themselves). With no salesperson an assistant is told Add
+ * is off; an admin's picker says "No salesperson" and Add stays off until they pick "Me" on purpose. A
+ * salesperson owns what they add. One press at a time;
  * after each the list is read again, so it shows what is true now, and a line (role="status") says what
  * the press came to, in the page's words (a possible duplicate, where Move back took someone), or the
  * server's when it refused. A changed name or company is saved first for Not a BD contact too, so the
@@ -246,8 +249,12 @@
       const choices = [];
       if (isAdmin()) choices.push({ id: me.user.id, name: "Me (" + (me.user.name || "you") + ")" });
       (sellers || []).forEach((u) => { if (!isAdmin() || u.id !== me.user.id) choices.push(u); });
+      // An admin with nobody picked (no salesperson, or they did not load): the picker says so first rather
+      // than showing "Me" as if it were picked, and Add stays off until they pick.
+      const none = owner == null ? '<option value="" selected>' +
+        esc(sellersFailed ? "Couldn't load salespeople" : "No salesperson") + "</option>" : "";
       return '<label class="inv-f co-f bda-owner"><span>Owner of the people you add</span>' +
-        '<select id="bda-owner" data-bda-owner="1"' + (pop.busy ? " disabled" : "") + ">" +
+        '<select id="bda-owner" data-bda-owner="1"' + (pop.busy ? " disabled" : "") + ">" + none +
         choices.map((u) => '<option value="' + esc(u.id) + '"' + (u.id === owner ? " selected" : "") + ">" +
           esc(u.name) + "</option>").join("") + "</select></label>";
     }
@@ -317,11 +324,9 @@
         sellersFailed = true;
       }
       if (owner == null) {
-        if (isAdmin()) owner = me.user.id;
-        else {
-          const ids = sellers.map((u) => u.id).sort((a, b) => a - b);
-          owner = ids.length ? ids[0] : null;
-        }
+        // the first active salesperson by id, for an admin too (#1090): the server's rule for no owner named
+        const ids = sellers.map((u) => u.id).sort((a, b) => a - b);
+        owner = ids.length ? ids[0] : null;
       }
     }
 
@@ -439,8 +444,17 @@
       const t = e && e.target;
       if (!t || !t.dataset || !pop) return;
       if (t.dataset.bdaOwner) {
-        const id = Number(t.value);
+        const had = owner != null;
+        const id = t.value === "" || t.value == null ? NaN : Number(t.value);
         owner = Number.isFinite(id) ? id : null;
+        // Add follows whether anyone is picked (an admin with no salesperson picking "Me"): only the rows'
+        // buttons are redrawn, so the picker keeps its focus
+        if (had !== (owner != null)) {
+          (pop.items || []).forEach((p, i) => {
+            const acts = p.state === "to_review" ? byId("bda-acts-" + i) : null;
+            if (acts) acts.innerHTML = actsInner(p, i);
+          });
+        }
         return;
       }
       const p = pop.items[Number(t.dataset.bdaI)];
