@@ -460,13 +460,24 @@ def test_with_reduced_motion_every_sheet_and_dialog_takes_focus(page_as, expect,
     pg.keyboard.press("Escape")
 
 
-def test_not_this_week_takes_the_task_off_with_undo(page_as, expect):
-    _, pg = page_as(contact_path(DANA), AVERY)
-    pg.locator('.cd-head [data-act="log-menu"]').click()
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
+def test_custom_cadence_takes_the_task_off_with_undo(page_as, expect, viewport):
+    """#1107 C5: the contact page's Log menu has the same Custom cadence as This Week: the picker named for
+    the company, then "Taken off this week. Back the week of Nov 16." (2 weeks from the week of Nov 2), and
+    Undo puts the row back and clears the return week."""
+    _, pg = page_as(contact_path(DANA), AVERY, viewport)
+    pg.locator('[data-act="log-menu"]:visible').first.click()          # the header's, or the phone's call bar's
+    expect(pg.locator('.menu [data-act="snooze"]')).to_have_text("Custom cadence")
     pg.locator('.menu [data-act="snooze"]').click()
+    dlg = pg.locator(".cc-dialog")
+    expect(dlg.locator(".dialog-title")).to_have_text("Custom cadence for Prairie Ridge Builders LLC")
+    expect(dlg.locator('[data-cc="2_weeks"]')).to_have_attribute(
+        "aria-label", "2 weeks: Prairie Ridge Builders LLC back the week of Nov 16")
+    dlg.locator('[data-cc="2_weeks"]').click()
     off = pg.locator(".cd-off")
-    expect(off).to_contain_text("Taken off this week.")
-    assert contact(pg, DANA)["open_task"]["status"] == "snoozed"
+    expect(off).to_contain_text("Taken off this week. Back the week of Nov 16.")
+    task = contact(pg, DANA)["open_task"]
+    assert (task["status"], task["custom_cadence"], task["snoozed_until"]) == ("snoozed", True, "2026-11-16")
     expect(pg.locator(".cd-head")).not_to_contain_text("On this week's list")
     off.locator('[data-act="snooze-undo"]').click()
     expect(pg.locator(".cd-head")).to_contain_text("On this week's list")
@@ -530,8 +541,8 @@ def test_the_contact_page_has_no_done_without_an_open_row_it_may_close(page_as, 
     """No Done for a contact with no row this week (Marisa), a row already done (Priya), or a viewer
     who may not act on the row (the manager, the assistant, and another salesperson: Dana's row is on
     Avery's list, Rory's on Blair's, and the done route answers 403 to anyone but its owner or an
-    admin). A maintenance row has Done (#1011: test_a_maintenance_contact_has_done_and_not_this_week).
-    The Log menu's "Not this week" follows the same rule."""
+    admin). A maintenance row has Done (#1011: test_a_maintenance_contact_has_done_and_custom_cadence).
+    The Log menu's Custom cadence follows the same rule."""
     _, pg = page_as(contact_path(cid), who)
     pg.wait_for_timeout(200)
     assert pg.locator('[data-act="done"]').count() == 0
@@ -1174,9 +1185,9 @@ def test_a_pinned_maintenance_contact_has_one_maintenance_pill(env, page_as, exp
 
 
 @pytest.mark.parametrize("viewport", [DESKTOP, PHONE], ids=["1280", "390"])
-def test_a_maintenance_contact_has_done_and_not_this_week(page_as, expect, viewport):
+def test_a_maintenance_contact_has_done_and_custom_cadence(page_as, expect, viewport):
     """#1011: only Done closes a row, so Hal's maintenance row has the header's Done and the Log menu's
-    Not this week like any row. Done takes it off ("Done by Avery Quill"), and Undo puts it back."""
+    Custom cadence like any row. Done takes it off ("Done by Avery Quill"), and Undo puts it back."""
     _, pg = page_as(contact_path(HAL), AVERY, viewport)
     btn = pg.locator(HEAD_DONE)
     expect(btn).to_be_visible()

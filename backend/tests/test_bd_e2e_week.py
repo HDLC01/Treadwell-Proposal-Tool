@@ -26,7 +26,7 @@ are worked by hand from the seed, never read back from the page's own rules:
   (pin_on_its_own_list): a list of her own, as a company move made one before 2026-12-02.
   Blair Fenn (salesperson, id 2): Rory Sandell open, Sam Achebe taken off.
 
-What it proves, for the ticket: the week draws and acts (done, Not this week, reopen, not the right
+What it proves, for the ticket: the week draws and acts (done, Custom cadence, reopen, not the right
 person, ten more); a call logged from the call sheet shows in that contact's history; a call's
 outcome changed after a touch saves; the wrong-person fallback with no task confirms the contact;
 each task's contact detail loads (the done line's outcome and the tray); a suggested step's Confirm
@@ -39,7 +39,7 @@ number keeps its More menu.
 
 One row per company (#828): the Friday batch gives a company with two people one slot and one row;
 a row opens by click, Enter or Space; a voicemail on one person leaves the row open and "N of 10
-done" where it was (#1011: only Done closes a row); Not this week, Done and Undo act on the whole row;
+done" where it was (#1011: only Done closes a row); Custom cadence (#1107), Done and Undo act on the whole row;
 "Due now" is one row per maintenance company; Give me another never adds a company already on the
 list in any state; a manager opens a row but cannot act on it; a long company name fits at 390 and
 320. The second person at a company (Sue Marlow, Tess Rowan) is added inside each test, so the
@@ -137,6 +137,22 @@ def choose(pg, nd, act):
     pg.locator('.menu [data-act="%s"]' % act).click()
 
 
+# Custom cadence (#1107): the seed's Wednesday, Nov 4, is in the week of Nov 2, so "1 week" is Nov 9.
+BACK_NOV_9 = "Back the week of Nov 9"
+
+
+def pick_cadence(pg, choice="1_week"):
+    """The Custom cadence picker (#1107) a row's button opened: choose `choice` and wait for it to close."""
+    dlg = pg.locator(".cc-dialog")
+    dlg.wait_for(state="visible")
+    dlg.locator('[data-cc="%s"]' % choice).click()
+    dlg.wait_for(state="detached")
+
+
+def cadence_toast(company):
+    return company + " is off this week's list. " + BACK_NOV_9 + "."
+
+
 def summary(pg):
     return re.sub(r"\s+", " ", pg.inner_text("#summary")).strip()
 
@@ -192,9 +208,9 @@ def open_more(pg, nd):
 
 
 def assert_take_off(pg, nd, who):
-    """A due maintenance row has Not this week and Done like any row (#1011: only Done closes a row,
+    """A due maintenance row has Custom cadence and Done like any row (#1011: only Done closes a row,
     so nothing else would take it off): both as buttons, and Done in its More menu (Next up's menu
-    leaves out the Not this week its button holds), beside logging a meeting and "Not the right
+    leaves out the Custom cadence its button holds), beside logging a meeting and "Not the right
     person"."""
     for act in ("snooze", "done"):
         assert nd.locator('[data-act="%s"]' % act).count() >= 1, "%s: no %s button" % (who, act)
@@ -256,7 +272,7 @@ def test_the_week_reads_like_the_fixture_seed(page_as, expect):
                   CAPTION_SEED):
         assert words in s, (words, s)
     assert pg.locator("[data-dot-task]").count() == 3, "the maintenance row is one of the 10 (#859)"
-    # Next up: the maintenance follow-up, with Not this week and Done like any row (#1011).
+    # Next up: the maintenance follow-up, with Custom cadence and Done like any row (#1011).
     nxt = pg.locator("#wk-next")
     assert nxt.locator("[data-task]").get_attribute("data-task") == str(HAL)
     # Its people go by score (#1015): Nora (48) leads Hal (27), whose task it is.
@@ -587,7 +603,7 @@ def test_done_names_who_pressed_it_from_its_own_answer_before_the_refresh(page_a
 
 def test_next_up_has_the_one_click_done_too_maintenance_included(page_as, expect):
     """Hal's maintenance row is Next up and has Done (#1011); an email to him leaves it Next up, and
-    its Done takes it off. Then Dana is Next up: her card has Done beside Not this week."""
+    its Done takes it off. Then Dana is Next up: her card has Done beside Custom cadence."""
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     log_by_api(pg, HAL_C, "email")
@@ -609,7 +625,7 @@ def test_next_up_has_the_one_click_done_too_maintenance_included(page_as, expect
 
 def test_a_due_maintenance_row_has_the_one_click_done(env, page_as, expect):
     """Nora (due, never followed up) at a company of her own: a "Due now" row. It and Hal's maintenance
-    Next up both have Done and Not this week (#1011: only Done closes a row; the 409 is gone). Nora's
+    Next up both have Done and Custom cadence (#1011: only Done closes a row; the 409 is gone). Nora's
     Done takes the row off while she is still due, names who pressed it, and Undo puts it back."""
     nora_elsewhere(env)
     pin_on_its_own_list(env, NORA_C)
@@ -669,7 +685,7 @@ def test_on_a_phone_the_one_click_done_shows_as_an_icon_and_the_row_fits(env, pa
         return (p["x"] + p["width"] <= q["x"] + 0.5 or q["x"] + q["width"] <= p["x"] + 0.5 or
                 p["y"] + p["height"] <= q["y"] + 0.5 or q["y"] + q["height"] <= p["y"] + 0.5)
     off = row.locator('.wk-co-head [data-act="snooze"]').bounding_box()
-    assert apart(b, off), ("Done and Not this week overlap", b, off)
+    assert apart(b, off), ("Done and Custom cadence overlap", b, off)
     for sel in (".wk-co-name", ".wk-co-first", ".wk-pill .pill", ".wk-reason"):
         for x in row.locator(".wk-co-head " + sel).all():
             if x.is_visible():
@@ -685,7 +701,7 @@ def test_on_a_phone_the_one_click_done_shows_as_an_icon_and_the_row_fits(env, pa
 # ── the company line (Hanz, 2026-12-15: "remove the call icon on the company container. So the call icon
 # would be for the contacts only"; "quick access buttons for the weekly list ... make these containers
 # wider so we could fit the buttons") ───────────────────────────────────────────────────────────────
-# The line holds Not this week, Done and More; pressing it opens its people, and each person keeps a
+# The line holds Custom cadence (#1107; it replaced Not this week), Done and More; pressing it opens its people, and each person keeps a
 # Call. The lists run the page's full width, under the "Next steps to confirm" panel, which sits beside
 # Next up, so both buttons keep their words from 1280 up. Next up keeps its Call: it dials one person.
 WIDE = {"width": 1600, "height": 1000}
@@ -693,7 +709,7 @@ LINE_OFF = '.wk-co-head [data-act="snooze"]'
 
 
 @pytest.mark.parametrize("viewport", [DESKTOP, WIDE], ids=["1280", "1600"])
-def test_the_company_line_has_not_this_week_and_done_in_words_and_no_call(env, page_as, expect, viewport):
+def test_the_company_line_has_custom_cadence_and_done_in_words_and_no_call(env, page_as, expect, viewport):
     sue = add_sue(env)
     _, pg = page_as("/bd/", AVERY, viewport)
     wait_week(pg)
@@ -705,17 +721,18 @@ def test_the_company_line_has_not_this_week_and_done_in_words_and_no_call(env, p
     off, done, more = (head.locator('[data-act="%s"]' % a) for a in ("snooze", "done", "more"))
     for b in (off, done, more):
         expect(b).to_be_visible()
-    expect(off).to_have_attribute("aria-label", "Not this week for " + PRAIRIE_NAME)
+    expect(off).to_have_attribute("aria-label", "Custom cadence for " + PRAIRIE_NAME)
     expect(done).to_have_attribute("aria-label", "Done for " + PRAIRIE_NAME)
-    assert (off.inner_text().strip(), done.inner_text().strip()) == ("Not this week", "Done"), "with their words"
-    # Coloured (Hanz, 2026-12-15): Done in ledger green, Not this week in caution bronze (bd.css .btn-ok, .btn-warn).
+    assert (off.inner_text().strip(), done.inner_text().strip()) == ("Custom cadence", "Done"), "with their words"
+    assert pg.get_by_text("Not this week").count() == 0, "the old button is gone"
+    # Coloured (Hanz, 2026-12-15): Done in ledger green, Custom cadence in caution bronze (bd.css .btn-ok, .btn-warn).
     colour = lambda b: b.evaluate("el => getComputedStyle(el).color")
-    assert (colour(off), colour(done)) == ("rgb(122, 92, 0)", "rgb(15, 123, 52)"), "bronze Not this week, green Done"
+    assert (colour(off), colour(done)) == ("rgb(122, 92, 0)", "rgb(15, 123, 52)"), "bronze Custom cadence, green Done"
     for b in (off, done):
         assert b.evaluate("el => el.scrollWidth <= el.clientWidth"), "a button's words are cut"
     o, d, m = (b.bounding_box() for b in (off, done, more))
     mid = lambda x: x["y"] + x["height"] / 2
-    assert o["x"] + o["width"] <= d["x"] and d["x"] + d["width"] <= m["x"], "Not this week, Done, More"
+    assert o["x"] + o["width"] <= d["x"] and d["x"] + d["width"] <= m["x"], "Custom cadence, Done, More"
     assert abs(mid(o) - mid(d)) <= 2 and abs(mid(d) - mid(m)) <= 2, "on one line"
     expect(pg.locator(NEXT_CALL)).to_be_visible()                # Next up dials its named person
     # Pressing the line still opens its people; each person's line keeps its own Call and More.
@@ -796,9 +813,10 @@ def test_the_panel_beside_next_up_never_pushes_the_lists_down(page_as, expect, s
     assert sideways(pg) <= 1
 
 
-def test_the_lines_not_this_week_keeps_focus_by_the_list_when_next_up_has_no_phone(env, page_as, expect):
+def test_the_lines_custom_cadence_keeps_focus_by_the_list_when_next_up_has_no_phone(env, page_as, expect):
     """Next up (Hal, and Nora under him) has no phone number, so it has no Call to take focus, and every
-    row is closed. The line's Not this week leaves focus on that row's Undo in "Taken off this week", by
+    row is closed. The line's Custom cadence, by keyboard alone (#1107: Enter opens the picker with focus
+    on its first choice, Enter takes it), leaves focus on that row's Undo in "Taken off this week", by
     the list, never on the page's heading at the top."""
     run_sql(env[1], "update contacts set phone = null where id in (%s, %s)", (HAL_C, NORA_C))
     _, pg = page_as("/bd/", AVERY)
@@ -806,7 +824,10 @@ def test_the_lines_not_this_week_keeps_focus_by_the_list_when_next_up_has_no_pho
     expect(pg.locator('#wk-next [data-act="call"]')).to_have_count(0)
     node(pg, DANA).locator(LINE_OFF).focus()
     pg.keyboard.press("Enter")
-    expect(toasts(pg)).to_contain_text("Taken off this week.")
+    expect(pg.locator(".cc-dialog")).to_be_visible()
+    pg.wait_for_function("() => document.activeElement && document.activeElement.dataset.cc === '1_week'")
+    pg.keyboard.press("Enter")
+    expect(toasts(pg)).to_contain_text(cadence_toast(PRAIRIE_NAME))
     pg.wait_for_timeout(300)
     assert pg.evaluate("() => document.activeElement.tagName") != "H1", "focus went to the page heading"
     assert pg.evaluate("() => { const a = document.activeElement; return a.dataset.act + ' ' +"
@@ -841,17 +862,18 @@ def test_on_a_phone_next_ups_call_shows_its_whole_number_beside_done(page_as, ex
     assert sideways(pg) <= 1
 
 
-def test_not_this_week_on_the_company_line_takes_the_row_off_with_undo(env, page_as, expect):
-    """The line's Not this week is the old one: the row comes off (not done), the list does not refill,
-    and the toast's Undo puts it back."""
+def test_custom_cadence_on_the_company_line_takes_the_row_off_with_undo(env, page_as, expect):
+    """The line's Custom cadence (#1107): the row comes off (not done) and reads "Back the week of Nov 9",
+    the list does not refill, and the toast's Undo puts it back."""
     add_sue(env)
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     total = pg.locator("[data-task]").count()
     node(pg, DANA).locator(LINE_OFF).click()
-    expect(toasts(pg)).to_contain_text("Taken off this week.")
-    expect(pg.locator('#wk-done [data-task="%d"][data-status="snoozed"]' % DANA)).to_contain_text("Not this week")
-    assert focus_is_on_the_page(pg), "focus fell to <body> after the line's Not this week"
+    pick_cadence(pg)
+    expect(toasts(pg)).to_contain_text(cadence_toast(PRAIRIE_NAME))
+    expect(pg.locator('#wk-done [data-task="%d"][data-status="snoozed"]' % DANA)).to_contain_text(BACK_NOV_9)
+    assert focus_is_on_the_page(pg), "focus fell to <body> after the line's Custom cadence"
     assert [r["status"] for r in week_json(pg)["rows"] if r["id"] == DANA] == ["snoozed"]
     assert pg.locator("[data-task]").count() == total and "1 of 3 done" in summary(pg)
     toasts(pg).get_by_role("button", name="Undo").click()
@@ -871,7 +893,7 @@ def test_on_a_phone_the_company_lines_buttons_are_named_icons(env, page_as, expe
     head = row.locator(".wk-co-head")
     assert head.locator('[data-act="call"], a[href^="tel:"]').count() == 0
     card = pg.locator("#wk-rest .card").bounding_box()
-    for act, name in (("snooze", "Not this week for "), ("done", "Done for ")):
+    for act, name in (("snooze", "Custom cadence for "), ("done", "Done for ")):
         b = head.locator('[data-act="%s"]' % act)
         expect(b).to_be_visible()
         expect(b).to_have_attribute("aria-label", name + LONG_NAME)
@@ -884,13 +906,14 @@ def test_on_a_phone_the_company_lines_buttons_are_named_icons(env, page_as, expe
     expect(row.locator('[data-person] [data-act="call"]')).to_have_count(2)
 
 
-def test_not_this_week_takes_one_off_and_the_list_never_refills(page_as, expect):
+def test_custom_cadence_from_the_menu_takes_one_off_and_the_list_never_refills(page_as, expect):
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     total = pg.locator("[data-task]").count()
     choose(pg, node(pg, DANA), "snooze")
-    expect(toasts(pg)).to_contain_text("Taken off this week.")
-    expect(pg.locator('#wk-done [data-task="%d"][data-status="snoozed"]' % DANA)).to_contain_text("Not this week")
+    pick_cadence(pg)
+    expect(toasts(pg)).to_contain_text(cadence_toast(PRAIRIE_NAME))
+    expect(pg.locator('#wk-done [data-task="%d"][data-status="snoozed"]' % DANA)).to_contain_text(BACK_NOV_9)
     expect(pg.locator(".dot.is-off")).to_have_count(1)
     pg.wait_for_timeout(400)
     assert pg.locator("[data-task]").count() == total, "taking one off must not pull in a new one"
@@ -1328,9 +1351,9 @@ def test_maintenance_accounts_are_light_green_and_bd_accounts_are_not(env, page_
     assert bd.evaluate("e => getComputedStyle(e).backgroundColor") != green
 
 
-def test_a_maintenance_task_whose_person_is_due_takes_done_not_this_week_and_undo(env, page_as, expect):
+def test_a_maintenance_task_whose_person_is_due_takes_done_custom_cadence_and_undo(env, page_as, expect):
     """#1011: the 409 is gone. Nora, pinned on a list of her own, has never been followed up (due); her
-    task takes Not this week and Done like any task, Undo puts it back each time, and she stays due."""
+    task takes Custom cadence and Done like any task, Undo puts it back each time, and she stays due."""
     pin_on_its_own_list(env, NORA_C)
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
@@ -1339,7 +1362,8 @@ def test_a_maintenance_task_whose_person_is_due_takes_done_not_this_week_and_und
     nora = [t["id"] for t in week_json(pg)["tasks"] if t["contact"]["id"] == NORA_C]
     assert len(nora) == 1
     for act, status in (("snooze", "snoozed"), ("done", "done")):
-        assert post_status(pg, "/api/bd/tasks/%d/%s" % (nora[0], act)) == {"ok": True}, act
+        body = {"return_week": "1_week"} if act == "snooze" else None
+        assert post_status(pg, "/api/bd/tasks/%d/%s" % (nora[0], act), body) == {"ok": True}, act
         assert [t["status"] for t in week_json(pg)["tasks"] if t["id"] == nora[0]] == [status]
         assert api(pg, "/api/bd/contacts/%d" % NORA_C)["contact"]["maintenance_due"] is True, act
         assert post_status(pg, "/api/bd/tasks/%d/reopen" % nora[0]) == {"ok": True}, act
@@ -1451,7 +1475,7 @@ def test_the_week_with_every_bd_task_done_is_not_all_done_while_a_maintenance_ro
 
 def test_due_now_group_sits_above_the_rest_of_the_10(env, page_as, expect):
     """Nora pinned on a list of her own is listed under "Due now", between Next up (Hal) and "Rest of
-    your 10" (Dana only), with Not this week and Done (#1011); once her row is Done the group is gone. Nora is moved
+    your 10" (Dana only), with Custom cadence and Done (#1011); once her row is Done the group is gone. Nora is moved
     to a company of her own first (Osage Plains Brewing): at Kaw Valley she would be on Hal's row."""
     nora_elsewhere(env)
     pin_on_its_own_list(env, NORA_C)
@@ -1655,15 +1679,15 @@ def test_at_1600_the_rows_stay_two_lines_with_the_buttons_words(page_as):
     heights = pg.locator("#wk-rest .wk-row").evaluate_all("rs => rs.map(r => r.getBoundingClientRect().height)")
     assert heights and max(heights) <= 96, heights
     assert node(pg, DANA).locator(".wk-co-name").evaluate(LINES) == 1
-    for act, word in (("snooze", "Not this week"), ("done", "Done")):
+    for act, word in (("snooze", "Custom cadence"), ("done", "Done")):
         b = node(pg, DANA).locator('.wk-co-head [data-act="%s"]' % act)
         assert b.inner_text().strip() == word and b.evaluate("el => el.scrollWidth <= el.clientWidth"), act
 
 
 def test_at_1280_beside_the_tray_rows_stay_two_lines(page_as):
     """Beside the tray a row is name over company on the left and the pill over the reason on the
-    right: never the four-line stack. BD put Not this week beside Call on Next up; beside the tool's
-    sidebar and the tray the card is narrower, so Call has its own line and Not this week, Done and
+    right: never the four-line stack. BD put Not this week (Custom cadence since #1107) beside Call on Next up; beside the tool's
+    sidebar and the tray the card is narrower, so Call has its own line and Custom cadence, Done and
     More share the next (two lines, never three: a deviation from BD noted for Hanz in the PR). The
     maintenance Next up (Hal) has the same buttons since #1011, so it is measured the same way. Measured in DejaVu Sans, the font CI's
     Linux falls back to and wider than Windows' or a Mac's: a company name that fits there fits
@@ -1675,14 +1699,14 @@ def test_at_1280_beside_the_tray_rows_stay_two_lines(page_as):
     heights = pg.locator("#wk-rest .wk-row").evaluate_all("rs => rs.map(r => r.getBoundingClientRect().height)")
     assert heights and max(heights) <= 96, heights
     assert node(pg, DANA).locator(".wk-co-name").evaluate(LINES) == 1, "the company's name stays on one line"
-    for act, word in (("snooze", "Not this week"), ("done", "Done")):
+    for act, word in (("snooze", "Custom cadence"), ("done", "Done")):
         b = node(pg, DANA).locator('.wk-co-head [data-act="%s"]' % act)
         assert b.inner_text().strip() == word and b.evaluate("el => el.scrollWidth <= el.clientWidth"), act
     def next_up_two_lines():
         call_box = pg.locator(NEXT_CALL).bounding_box()
         snooze = pg.locator('#wk-next [data-act="snooze"]').bounding_box()
         more = pg.locator(NEXT_MORE).bounding_box()
-        assert abs(more["y"] - snooze["y"]) <= 4, "Not this week and More share a line"
+        assert abs(more["y"] - snooze["y"]) <= 4, "Custom cadence and More share a line"
         assert snooze["y"] - call_box["y"] <= call_box["height"] + 16, "the buttons take two lines at most"
         card = pg.locator("#wk-next .wk-next").bounding_box()
         assert more["x"] + more["width"] <= card["x"] + card["width"], "nothing runs out of the card"
@@ -1714,8 +1738,9 @@ def test_on_a_phone_the_pin_fits_and_its_buttons_stay_tappable(page_as, expect):
 
 
 def test_on_a_phone_a_row_with_no_phone_number_can_still_be_taken_off(env, page_as, expect):
-    """A row's More menu is hidden on a phone. The line's own Not this week takes a row off whether or
-    not anyone there has a phone number (it no longer stands in for a Call), and a keyboard reaches it."""
+    """A row's More menu is hidden on a phone. The line's own Custom cadence takes a row off whether or
+    not anyone there has a phone number (it no longer stands in for a Call), and a keyboard reaches it:
+    the picker is a bottom sheet there, its choices 44px or more inside the screen."""
     _base, url, _b = env
     run_sql(url, "update contacts set phone = null where id = %s", (DANA_C,))
     _, pg = page_as("/bd/", AVERY, PHONE)
@@ -1726,7 +1751,14 @@ def test_on_a_phone_a_row_with_no_phone_number_can_still_be_taken_off(env, page_
     assert b["x"] + b["width"] <= PHONE["width"] + 0.5 and b["height"] >= 44 - 0.5, b
     off.focus()
     pg.keyboard.press("Enter")
-    expect(toasts(pg)).to_contain_text("Taken off this week.")
+    dlg = pg.locator(".cc-dialog")
+    expect(dlg).to_be_visible()
+    for c in dlg.locator("[data-cc], button").all():
+        cb = c.bounding_box()
+        assert cb["height"] >= 44 - 0.5 and cb["x"] >= -0.5 and cb["x"] + cb["width"] <= PHONE["width"] + 0.5, cb
+    pg.wait_for_function("() => document.activeElement && document.activeElement.dataset.cc === '1_week'")
+    pg.keyboard.press("Enter")
+    expect(toasts(pg)).to_contain_text(cadence_toast(PRAIRIE_NAME))
     expect(pg.locator('#wk-done [data-task="%d"][data-status="snoozed"]' % DANA)).to_have_count(1)
 
 
@@ -1843,8 +1875,8 @@ def test_after_not_the_right_person_the_row_leads_with_someone_else_there(env, p
 @pytest.mark.parametrize("act", ["done", "snooze"])
 def test_on_a_phone_a_row_button_leaves_focus_on_the_page(env, page_as, act):
     """On a phone the Done section starts closed, so the row's Undo is hidden after the line's Done:
-    focus goes to the next thing on show (the Done toggle), never to <body>. The same for its "Not
-    this week", with the row opened."""
+    focus goes to the next thing on show (the Done toggle), never to <body>. The same for its Custom
+    cadence (#1107, through its picker), with the row opened."""
     add_sue(env)
     _, pg = page_as("/bd/", AVERY, PHONE)
     wait_week(pg)
@@ -1852,6 +1884,8 @@ def test_on_a_phone_a_row_button_leaves_focus_on_the_page(env, page_as, act):
     row = node(pg, DANA)
     row.locator('[data-act="toggle"]').click()
     row.locator('.wk-co-head [data-act="%s"]' % act).click()
+    if act == "snooze":
+        pick_cadence(pg)
     pg.wait_for_selector('[data-task="%d"]:not([data-status="open"])' % DANA, state="attached", timeout=10000)
     pg.wait_for_timeout(300)
     assert focus_is_on_the_page(pg), "focus fell to <body> after %s at 390" % act
@@ -2070,9 +2104,9 @@ def test_a_voicemail_on_one_person_leaves_the_row_open(env, page_as, expect):
     expect(pg.locator('#wk-done [data-task="%d"][data-status="done"]' % DANA)).to_have_count(1)
 
 
-def test_not_this_week_and_undo_act_on_the_company_row(env, page_as, expect):
-    """Not this week on the opened row's line takes Prairie Ridge off as one row (Dana and Sue under
-    it); the list does not refill and nothing counts as done. Undo puts the whole row back."""
+def test_custom_cadence_and_undo_act_on_the_company_row(env, page_as, expect):
+    """Custom cadence (#1107) on the opened row's line takes Prairie Ridge off as one row (Dana and Sue
+    under it); the list does not refill and nothing counts as done. Undo puts the whole row back."""
     add_sue(env)
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
@@ -2080,7 +2114,8 @@ def test_not_this_week_and_undo_act_on_the_company_row(env, page_as, expect):
     row = node(pg, DANA)
     row.locator('[data-act="toggle"]').click()
     row.locator(LINE_OFF).click()
-    expect(toasts(pg)).to_contain_text("Taken off this week.")
+    pick_cadence(pg, "2_weeks")
+    expect(toasts(pg)).to_contain_text(PRAIRIE_NAME + " is off this week's list. Back the week of Nov 16.")
     off = pg.locator('#wk-done [data-task="%d"][data-status="snoozed"]' % DANA)
     expect(off.locator(".who-name")).to_have_text("Prairie Ridge Builders LLC")
     expect(off.locator(".who-sub")).to_have_text("Dana Whitlow, Sue Marlow")
@@ -2136,7 +2171,7 @@ def test_give_me_another_never_adds_a_company_already_on_the_list(env, page_as, 
     _, pg = page_as("/bd/", AVERY)
     wait_week(pg)
     if state == "snoozed":
-        assert post_status(pg, "/api/bd/tasks/%d/snooze" % DANA) == {"ok": True}
+        assert post_status(pg, "/api/bd/tasks/%d/snooze" % DANA, {"return_week": "1_week"}) == {"ok": True}
         reload_week(pg)
     press_another(pg, expect, "Bluestem Logistics")
     press_another(pg, expect, "Cottonwood & Sons Paving")
@@ -2183,7 +2218,7 @@ def test_a_menu_choice_made_while_the_week_refreshes_still_acts(page_as, expect)
 
 def test_a_manager_opens_a_company_row_but_cannot_act_on_it(env, page_as, expect):
     """Devon (manager) looks at Avery's week: Prairie Ridge's row opens to Dana and Sue with their
-    titles and phones, beside the company score, and has no Call, More, Not this week or Done. The
+    titles and phones, beside the company score, and has no Call, More, Custom cadence or Done. The
     server refuses him the row's buttons (403) and the row stays open."""
     sue = add_sue(env)
     _, pg = page_as("/bd/?owner=1", DEVON)
@@ -2922,3 +2957,86 @@ def test_give_me_another_after_the_friday_run_says_the_row_went_to_next_week(env
     assert pg.locator(".wk-extra").count() == 0
     nxt = week_json(pg, owner=1, week_start="2026-11-09")
     assert "Test Mill" in [r["company"]["name"] for r in nxt["rows"] if r["carried_from_week"] == "2026-11-02"]
+
+
+# ── Custom cadence (#1107, spec #1106): the picker, the taken-off line and Undo, on a computer and a phone ──
+# The seed's Wednesday, Nov 4, 2026, in the week of Nov 2. Worked by hand (bd/return_weeks.py parse):
+#   1 week   -> Mon, Nov 9       (the Monday after the row's week)
+#   2 weeks  -> Mon, Nov 16
+#   1 month  -> Fri, Dec 4  -> its Monday, Nov 30
+#   3 months -> Thu, Feb 4, 2027 -> its Monday, Feb 1, 2027
+#   a picked Thu, Nov 19 -> Mon, Nov 16; a picked Fri, Nov 6 is in the row's own week: refused
+CADENCE_LABELS = ["1 week: %s back the week of Nov 9", "2 weeks: %s back the week of Nov 16",
+                  "1 month: %s back the week of Nov 30", "3 months: %s back the week of Feb 1, 2027"]
+
+
+def return_weeks_of(url, company, owner=1):
+    return [str(r["week_start"]) for r in run_sql(
+        url, "select week_start from return_weeks where company_id = %s and owner_id = %s", (company, owner))]
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, {"width": 375, "height": 812}], ids=["1280", "375"])
+def test_the_custom_cadence_picker_names_the_company_refuses_a_bad_date_and_undo_clears_it(env, page_as, expect, viewport):
+    """#1107: the line's Custom cadence opens a picker named for the company whose four choices each say
+    the week they mean (C1). Escape changes nothing. A picked day in the row's own week is refused in the
+    picker's own words and nothing is sent; a day two weeks on takes the row off: the toast and the
+    taken-off line say "Back the week of Nov 16", the return week is saved, nothing counts as done. The
+    row's Undo puts it back and clears the return week. Every control is 44px or more on the phone."""
+    _base, url, _b = env
+    _, pg = page_as("/bd/", AVERY, viewport)
+    wait_week(pg)
+    settled(pg)
+    off = node(pg, DANA).locator(LINE_OFF)
+    off.click()
+    dlg = pg.locator(".cc-dialog")
+    expect(dlg).to_be_visible()
+    expect(dlg).to_have_attribute("role", "dialog")
+    expect(dlg).to_have_attribute("aria-modal", "true")
+    expect(dlg.locator(".dialog-title")).to_have_text("Custom cadence for " + PRAIRIE_NAME)
+    assert dlg.locator("[data-cc]").evaluate_all("bs => bs.map(b => b.getAttribute('aria-label'))") == \
+        [x % PRAIRIE_NAME for x in CADENCE_LABELS]
+    assert [re.sub(r"\s+", " ", t).strip() for t in dlg.locator("[data-cc]").all_inner_texts()] == \
+        ["1 week Week of Nov 9", "2 weeks Week of Nov 16", "1 month Week of Nov 30", "3 months Week of Feb 1, 2027"]
+    expect(dlg.get_by_label("Or pick a date")).to_be_visible()
+    if viewport is not DESKTOP:
+        for c in dlg.locator("button, input").all():
+            b = c.bounding_box()
+            assert b["height"] >= 44 - 0.5 and b["x"] >= -0.5 and b["x"] + b["width"] <= 375 + 0.5, b
+    pg.keyboard.press("Escape")
+    expect(dlg).to_have_count(0)
+    assert row_status(week_json(pg), PRAIRIE) == ["open"] and return_weeks_of(url, PRAIRIE) == []
+    expect(off).to_be_focused()                                     # focus goes back to the button
+
+    off.click()
+    dlg.get_by_label("Or pick a date").fill("2026-11-06")
+    dlg.locator('[data-act="date"]').click()
+    expect(dlg.locator(".cc-err")).to_have_text("Pick a day after this row's week.")
+    expect(dlg.get_by_label("Or pick a date")).to_have_attribute("aria-invalid", "true")
+    assert row_status(week_json(pg), PRAIRIE) == ["open"], "nothing was sent"
+    dlg.get_by_label("Or pick a date").fill("2026-11-19")
+    expect(dlg.locator(".cc-err")).to_be_hidden()
+    dlg.locator('[data-act="date"]').click()
+    expect(toasts(pg)).to_contain_text(PRAIRIE_NAME + " is off this week's list. Back the week of Nov 16.")
+    expect(pg.locator("#bd-live")).to_contain_text("Back the week of Nov 16")      # said out loud too
+    assert row_status(week_json(pg), PRAIRIE) == ["snoozed"]
+    assert return_weeks_of(url, PRAIRIE) == ["2026-11-16"]
+    assert "1 of 3 done" in summary(pg), "Custom cadence is not Done"
+    if pg.locator('[data-act="toggle-done"][aria-expanded="false"]').count():
+        pg.locator('[data-act="toggle-done"]:visible').first.click()
+    line = pg.locator('#wk-done [data-task="%d"][data-status="snoozed"]' % DANA)
+    expect(line.locator(".wk-outcome")).to_have_text("Back the week of Nov 16")
+    line.locator('[data-act="reopen"]').click()
+    expect(pg.locator('#wk-rest [data-task="%d"][data-status="open"]' % DANA)).to_be_visible()
+    assert row_status(week_json(pg), PRAIRIE) == ["open"] and return_weeks_of(url, PRAIRIE) == []
+    assert sideways(pg) <= 1
+
+
+def test_a_row_an_old_not_this_week_took_off_still_reads_not_this_week(page_as, expect):
+    """#1107: rows already snoozed keep their snooze until it ends. Sam's Bluestem row (305) was taken
+    off Blair's list the old way in the seed: it still reads "Not this week", with no Custom cadence on it."""
+    _, pg = page_as("/bd/", "blair.fenn@example.com")
+    wait_week(pg)
+    if pg.locator('[data-act="toggle-done"][aria-expanded="false"]').count():
+        pg.locator('[data-act="toggle-done"]:visible').first.click()
+    row = pg.locator('#wk-done [data-task="305"][data-status="snoozed"]')
+    expect(row.locator(".wk-outcome")).to_have_text("Not this week")

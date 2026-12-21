@@ -23,7 +23,7 @@ one owner's week at one company (the contact's company now) in one place, which 
 group for `maintenance` tasks (any batch) and the batch for the others. A row built after #828 holds
 one task (a due maintenance company: one per due person); a week built before it can hold two people
 at one company, and is shown as one row all the same. The task buttons act on the WHOLE row of the
-task named in the path: done, "Not this week" and Reopen change every task of the row, and the row's
+task named in the path: done, Custom cadence (snooze) and Reopen change every task of the row, and the row's
 status is company_facts.row_status of its tasks. "Not the right person" marks one person (body
 `contact_id`, default the task's) and never closes the row: its answer says `nobody_left` when nobody
 else on it can be called.
@@ -59,8 +59,8 @@ re-run may have moved a copy to its new batch meanwhile.
 
 ARCHIVED ACCOUNTS (#1017, GLOSSARY.md "Archived account"). Archiving a company takes off every open row of
 its people on this week's list and later ones (snoozed, closed_by_archive: bd/routers/account_archive.py);
-the WeekRow says `taken_off: "archived"` so the page reads "Archived", not "Not this week", and the row
-stays in the total, not done. Done, "Not this week" and Undo on a row whose company is archived answer 409
+the WeekRow says `taken_off: "archived"` so the page reads "Archived", not "Back the week of", and the row
+stays in the total, not done. Done, Custom cadence and Undo on a row whose company is archived answer 409
 "Restore <Company> first." and change nothing (checked once the row is locked, before its state): without
 it an archived company's row could be marked Done and counted. Restore reopens what the archive took off.
 
@@ -96,7 +96,7 @@ from typing import Any
 
 from fastapi import Body, Depends, Path, Query
 
-from .. import appsettings, bizdate, company_facts, db, errors, no_answer, paging, priority, serialize, web, weekly
+from .. import appsettings, bizdate, company_facts, db, errors, no_answer, paging, priority, return_weeks, serialize, web, weekly
 from .. import pace as pacemod
 from ..auth import current_user, has_role, is_admin, require_role
 from ..contacts_service import RESTORE_FIRST, account_owner_refs, archived_company_of
@@ -104,7 +104,6 @@ from ..events import log_event
 
 router = web.make_router()
 
-MAX_REASON = 500
 MAX_NOTE = 2000
 # Last week's carried row (#1012, spec #1009 decided 9): from Monday its copy is this week's row; before
 # Monday (after the Friday batch) it is next week's.
@@ -487,7 +486,7 @@ def task_done(task_id: str = Path(alias="id"), body: Any = Body(None), me: dict 
         # admin acting on it.
         conn.execute(
             "update tasks set status = 'done', done_at = bd_now(), done_by = %s, snoozed_until = null,"
-            " closed_by_archive = false where id = any(%s) and status <> 'done'", (me["id"], _ids(tasks)))
+            " custom_cadence = false, closed_by_archive = false where id = any(%s) and status <> 'done'", (me["id"], _ids(tasks)))
         row = conn.execute(
             "select t.id, t.batch_id, t.status, t.done_at, u.name as done_by_name from tasks t"
             " left join users u on u.id = t.done_by where t.id = %s", (task["id"],)).fetchone()
@@ -498,11 +497,23 @@ def task_done(task_id: str = Path(alias="id"), body: Any = Body(None), me: dict 
                 "done_count": n["done_count"], "total": n["total"]}
 
 
+def _company_of(conn, task) -> int:
+    """The company a task's row is for: its person's company now (_row_key)."""
+    return conn.execute("select company_id from contacts where id = %s", (task["contact_id"],)).fetchone()["company_id"]
+
+
 @router.post("/api/bd/tasks/{id}/snooze")
 def task_snooze(task_id: str = Path(alias="id"), body: Any = Body(None), me: dict = Depends(current_user)):
+    """Custom cadence (#1107; the route kept the old "Not this week" path): body {"return_week": "1_week" |
+    "2_weeks" | "1_month" | "3_months" | "YYYY-MM-DD"} (return_weeks.parse). The whole row comes off this
+    week, snoozed until its return week's Monday and marked custom_cadence; the company's return week on the
+    row owner's list is set (bd/return_weeks.py). It is not Done: the counts read as after any take-off. When
+    that week's Friday batch is already built, the row goes on it at once (weekly.place_return) and the return
+    week is cleared."""
     with db.connect() as conn:
         task = _salesperson_task(conn, me, task_id)
-        reason = _body_text(body, "reason", MAX_REASON, "reason")
+        today = bizdate.today_central()
+        week = return_weeks.parse(paging.json_object(body).get("return_week"), task["week_start"], today)
         task = _lock_list(conn, task)
         tasks = _row_tasks(conn, task)
         _not_archived(conn, task)
@@ -511,16 +522,19 @@ def task_snooze(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
             raise errors.conflict(_moved_words(task))
         if status != "open":
             raise errors.conflict("Only an open task can be skipped.")
-        # Back on the next week's Monday: the company is simply scored again on Friday.
-        until = bizdate.add_days(task["week_start"], 7)
         conn.execute(
-            "update tasks set status = 'snoozed', snoozed_until = %s, snooze_reason = %s,"
-            " closed_by_archive = false where id = any(%s) and status = 'open'", (until, reason, _ids(tasks)))
+            "update tasks set status = 'snoozed', snoozed_until = %s, snooze_reason = null, custom_cadence = true,"
+            " closed_by_archive = false where id = any(%s) and status = 'open'", (week, _ids(tasks)))
+        company_id = _company_of(conn, task)
+        return_weeks.set_week(conn, company_id, task["owner_id"], week, task["contact_id"], me)
+        if weekly.place_return(conn, task["owner_id"], company_id, week, today) is not None:
+            return_weeks.delete(conn, company_id, task["owner_id"])
         row = conn.execute("select id, status, snoozed_until from tasks where id = %s", (task["id"],)).fetchone()
         n = friday_counts(conn, task["owner_id"], task["week_start"])
         return {"ok": True,
                 "task": {"id": row["id"], "status": row["status"],
-                         "snoozed_until": bizdate.iso_date(row["snoozed_until"])},
+                         "snoozed_until": bizdate.iso_date(row["snoozed_until"]), "custom_cadence": True},
+                "return_week": bizdate.iso_date(week),
                 "done_count": n["done_count"], "total": n["total"]}
 
 
@@ -547,18 +561,29 @@ def task_reopen(task_id: str = Path(alias="id"), body: Any = Body(None), me: dic
         carried = weekly.carry_forward(conn, task["owner_id"], task["week_start"], _ids(tasks)) if built else []
         if built and not carried:
             raise errors.conflict(CANNOT_CARRY)
+        # Undo of a Custom cadence (#1107): the company's return week on this list is cleared, or the one the
+        # choice replaced is put back as it was (return_weeks.undo); one whose Friday batch is already built
+        # gets its row at once, as a new choice would.
+        if any(t["custom_cadence"] for t in tasks):
+            company_id = _company_of(conn, task)
+            back = return_weeks.undo(conn, company_id, task["owner_id"], task["week_start"], me, task["contact_id"])
+            if back is not None and weekly.place_return(conn, task["owner_id"], company_id, back,
+                                                        bizdate.today_central()) is not None:
+                return_weeks.delete(conn, company_id, task["owner_id"])
         if carried:
             conn.execute(
                 "update tasks set status = 'snoozed', snoozed_until = %s, done_at = null, done_by = null,"
-                " snooze_reason = null, closed_by_archive = false where id = any(%s) and not (id = any(%s))",
-                (monday, _ids(tasks), carried))
+                " snooze_reason = null, custom_cadence = false, closed_by_archive = false"
+                " where id = any(%s) and not (id = any(%s))", (monday, _ids(tasks), carried))
         else:
             conn.execute(
                 "update tasks set status = 'open', done_at = null, done_by = null, snoozed_until = null,"
-                " snooze_reason = null, closed_by_archive = false where id = any(%s)", (_ids(tasks),))
+                " snooze_reason = null, custom_cadence = false, closed_by_archive = false where id = any(%s)",
+                (_ids(tasks),))
         row = conn.execute("select id, status from tasks where id = %s", (task["id"],)).fetchone()
+        # custom_cadence false: the page drops "Back the week of" from the row at once (bd-week.js applyRow).
         return {"ok": True, "task": {"id": row["id"], "status": row["status"], "done_at": None,
-                                     "snoozed_until": None, "done_by_name": None}}
+                                     "snoozed_until": None, "done_by_name": None, "custom_cadence": False}}
 
 
 def _row_person(body, on_row: list, task) -> int:
@@ -599,7 +624,7 @@ def task_not_right_person(task_id: str = Path(alias="id"), body: Any = Body(None
             {"note": note, "id": who}).fetchone()
         log_event(conn, "unconfirmed", actor=me, contact_id=who, detail=note,
                   data={"task_id": task["id"], "via": "not_right_person"})
-        # The row stays open, even with nobody left to call (#1011, A1: only Done or "Not this week" take
+        # The row stays open, even with nobody left to call (#1011, A1: only Done or Custom cadence take
         # a row off); the answer says when nobody else on it can be called, so the page can say so.
         left = conn.execute("select p.id from contacts p where p.id = any(%(people)s) and " + company_facts.CALLABLE_SQL,
                             {"people": on_row, "tasks": [str(i) for i in _ids(tasks)]}).fetchall()

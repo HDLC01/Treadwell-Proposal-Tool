@@ -74,7 +74,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from . import bizdate, call_check, db, interactions_service, notify, recorder, recordings
+from . import bizdate, call_check, db, interactions_service, notify, recorder, recordings, return_weeks
 from .events import log_event
 
 log = logging.getLogger("bd.call_summary")
@@ -394,6 +394,10 @@ def accept(conn, interaction_id, person: dict, today: _dt.date, seen_step_id=Non
             step = {"action": held["action"], "date": day, "asked": bool(held["promised"]) and day is not None,
                     "why": held["reason"]}
             status, _rid = _apply_step(conn, call["contact_id"], call["id"], step, today, held_id=held["id"])
+            if status == "confirmed":
+                # A person took the step (#1107): like the tray's confirm, a company held for its return week
+                # is scored again from the step's week (bd/return_weeks.py note_step).
+                return_weeks.note_step(conn, call["contact_id"], day)
             if status == "pending":
                 bell = {"contact_id": call["contact_id"], "contact_name": call["contact_name"],
                         "person_email": call["salesperson_email"], "action": held["action"],

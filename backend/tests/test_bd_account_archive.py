@@ -220,7 +220,8 @@ def test_the_task_buttons_say_restore_first_and_change_nothing(bd_seeded, bd_as_
         bd_as_user(AVERY).post("/api/bd/tasks/302/done", json={})
     assert bd_as_user(AVERY).post(url(10), json={}).status_code == 200
     before = task(bd_db, 302)
-    r = bd_as_user(AVERY).post("/api/bd/tasks/302/" + button, json={})
+    body = {"return_week": "2_weeks"} if button == "snooze" else {}
+    r = bd_as_user(AVERY).post("/api/bd/tasks/302/" + button, json=body)
     assert r.status_code == 409 and r.json()["message"] == RESTORE_PRAIRIE
     assert task(bd_db, 302) == before
 

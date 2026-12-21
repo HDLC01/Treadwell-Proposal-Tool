@@ -17,7 +17,9 @@ Nightly search put a value into the field, no person), email_checked / phone_che
 and email_wrong / phone_wrong (a person pressed Wrong, remove), each carrying the page the same way, and
 no_answer_email_drafted (#990: a No-answer email saved in its owner's Gmail drafts, "No-answer email drafted":
 never an interaction, never a touch, never pace; "data" holds the no_answer_emails row, the try that reached the
-count and Gmail's draft id). None of them
+count and Gmail's draft id), and the Custom cadence lines (#1107, bd/return_weeks.py): return_week_set,
+return_week_changed, return_week_cleared and return_week_dropped (the Friday batch could not give the company
+its return row: no actor), each with a `detail` sentence and "data" {company_id, owner_id, week_start}. None of them
 is "confirmed" or "unconfirmed", which are about the contact ("still the right person?"). Other kinds
 (settings_changed, user_added, interaction_deleted, ...) are fine for audit rows without a contact; the timeline
 shows only rows with a contact_id, and never AUDIT_ONLY_KINDS.
@@ -35,7 +37,8 @@ TIMELINE_KINDS = ("created", "confirmed", "unconfirmed", "duplicate_cleared", "o
                   "frequency_changed", "merged", "archived", "restored", "added_from_quote", "email_drafted",
                   "email_found", "phone_found", "contact_made_primary", "contact_primary_removed",
                   "email_search_filled", "phone_search_filled", "email_checked", "phone_checked", "email_wrong",
-                  "phone_wrong", "no_answer_email_drafted")
+                  "phone_wrong", "no_answer_email_drafted", "return_week_set", "return_week_changed",
+                  "return_week_cleared", "return_week_dropped")
 # Rows with a contact_id that stay in the audit log and off the timeline: the old person star's (#861,
 # before Primary contacts replaced it, #1015).
 AUDIT_ONLY_KINDS = ("contact_starred", "contact_unstarred")

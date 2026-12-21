@@ -25,7 +25,7 @@ What "recompute" means here
 
 ONLY DONE CLOSES A ROW (#1011, spec #1009 A1; GLOSSARY.md "Done"). Logging or editing an entry, of any
 kind, never closes a task on any week's list, BD or maintenance: the row stays open on This Week until
-someone presses Done (or "Not this week") on it (bd/routers/week.py). A maintenance contact's follow-up
+someone presses Done (or Custom cadence) on it (bd/routers/week.py). A maintenance contact's follow-up
 still clears their due state (the contacts_summary view reads it from the interactions), but their row
 stays for Done. No caller asks for a close: the manual log, the Call recorder, Record a Call, the
 admin's Unmatched call attach and the recorder's join all leave every task as it was.
@@ -203,7 +203,7 @@ def apply_touch(conn, contact_id, occurred_at) -> None:
 def current_task(conn, contact_id, today=None):
     """This week's (Monday-Sunday, Central) task for the contact: the latest one, from the latest
     batch of the week, whatever its status, or None (api.js currentTask). The contact page's
-    open_task: its Done, "Not this week" and done line act on it."""
+    open_task: its Done, Custom cadence and done line act on it."""
     ws = bizdate.week_start(today or bizdate.today_central())
     return conn.execute(
         "select t.* from tasks t join task_batches b on b.id = t.batch_id"

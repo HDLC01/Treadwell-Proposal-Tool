@@ -7103,6 +7103,196 @@ $bd_sql$;
 end
 $bd_migration$;
 
+-- 033_custom_cadence.sql
+do $bd_migration$
+begin
+  if not exists (select 1 from bd.schema_migrations where name = '033_custom_cadence.sql') then
+    execute $bd_sql$
+-- Applied only by backend/bd/migrate.py or by the generated BD part of
+-- backend/staging/schema_pg.sql, each inside ONE transaction, so the SET LOCAL below puts every
+-- object this file creates in schema bd.
+set local search_path = bd, pg_catalog;
+
+-- 033: Custom cadence (#1107, spec #1106; GLOSSARY.md "Custom cadence", "Return week"). Custom cadence on
+-- This Week takes a company's row off this week's list and names the week it comes back: its RETURN WEEK.
+-- In that week the Friday batch puts the company on the list for sure, whatever its score; after that week
+-- the usual schedule picks up again (one date, no lasting change). Nothing is emailed or sent.
+--
+--   * return_weeks: ONE return week per company and list owner (a This Week row is one salesperson's week at
+--     one company, so the date belongs to the company on that salesperson's list; another salesperson who
+--     owns someone at the same company is not affected). week_start is the Monday of the return week
+--     (Central). early_from is the Monday from which the company is scored normally again before its return
+--     week: a next step or promised call a PERSON saved after the date was chosen, dated in an earlier week
+--     (bd/return_weeks.py). contact_id is the person whose row or page it was chosen on (the history line
+--     goes on their timeline; deleting them keeps the date). set_by / set_at: who chose it and when.
+--     old_steps: the next step and promise dates the company's people on that list had when the date was
+--     chosen, {"<contact id>": ["YYYY-MM-DD" or null, ...]}. A save that sends one of those again (a step's
+--     wording edited, the Undo of "Clear next step") is not a step set after the date and lets nothing back.
+--     prev: the return week this choice replaced, {"week_start", "early_from", "old_steps"}, else null, so
+--     Undo puts it back as it was.
+--     The Friday batch of the return week deletes the row once that week's list has the company's row (or
+--     cannot have it: then a history line says it was dropped). Deleting the company deletes its rows.
+--   * tasks.custom_cadence: the task was taken off with Custom cadence (status snoozed, snoozed_until its
+--     return week's Monday), so This Week reads "Back the week of <date>" rather than "Not this week".
+--   * tasks.return_row: the task is a return week's guaranteed row (the Friday batch put it on the list
+--     because the salesperson chose this week). A forced re-run moves an open one to the new batch, as it
+--     moves carried copies.
+--
+-- ADDITIVE ONLY: a new table and two new task columns with a default of false. No existing row changes
+-- meaning, so going back to the old code is a rollback (the cut-over's reverse copy does not carry them:
+-- a rollback loses the return weeks and both marks, bd/ops/cutover.py). grants.sql walks the catalog, so
+-- bd_app's privileges need no change. tests/test_bd_migrate_033_custom_cadence.py.
+create table return_weeks (
+  company_id  bigint not null references companies (id) on delete cascade,
+  owner_id    bigint not null references users (id),
+  week_start  date not null,
+  early_from  date,
+  contact_id  bigint references contacts (id) on delete set null,
+  set_by      bigint references users (id),
+  set_at      timestamptz not null default bd_now(),
+  old_steps   jsonb not null default '{}'::jsonb,
+  prev        jsonb,
+  primary key (company_id, owner_id),
+  constraint return_weeks_week_start_check check (extract(isodow from week_start) = 1),
+  constraint return_weeks_early_from_check check (
+    early_from is null or (extract(isodow from early_from) = 1 and early_from < week_start))
+);
+create index return_weeks_owner_week_idx on return_weeks (owner_id, week_start);
+
+alter table tasks add column custom_cadence boolean not null default false;
+alter table tasks add column return_row boolean not null default false;
+$bd_sql$;
+    insert into bd.schema_migrations (name) values ('033_custom_cadence.sql');
+    execute $bd_sql$
+-- THE PRIVILEGE MODEL OF SCHEMA bd (#802, #805). Not a numbered migration: it is re-applied in
+-- full after every run, by backend/bd/migrate.py (inside each migration's transaction and once
+-- more at the end) and by the generated BD part of backend/staging/schema_pg.sql. So it is safe to
+-- run any number of times, and it covers every object a LATER migration adds without being edited:
+-- each step below walks the catalog of schema bd instead of naming objects.
+--
+-- Every grant or revoke that names a role other than public sits in a block that first checks the
+-- role exists: staging has no anon or authenticated roles, and a plain revoke would fail every
+-- staging deploy. bd_app itself is made by hand on prod and by the staging schema file on staging;
+-- when it is missing, its part is skipped and the runner says so.
+--
+-- What this leaves:
+--   public                          nothing on schema bd or anything in it
+--   anon, authenticated, service_role   nothing on schema bd or anything in it (where they exist)
+--   bd_app                          USAGE on the schema; select/insert/update/delete on the tables;
+--                                   select only on the ledger and on the views; USAGE, SELECT and
+--                                   UPDATE on every sequence (UPDATE so the copy tool can set them
+--                                   past the highest id); execute on the functions. Nothing else,
+--                                   and its search_path is bd, pg_catalog on the login itself.
+--   every table                     row level security on, with one policy, bd_app_all, for bd_app
+--   every view                      security_invoker on
+--   every function                  search_path pinned to bd, pg_catalog
+
+-- ── 1. public: nothing ──────────────────────────────────────────────────────────────────────────
+revoke all on schema bd from public;
+revoke all on all tables in schema bd from public;
+revoke all on all sequences in schema bd from public;
+revoke all on all functions in schema bd from public;
+
+-- ── 2. Supabase's API roles: nothing, where they exist ──────────────────────────────────────────
+do $bd_grants$
+declare
+  r text;
+begin
+  foreach r in array array['anon', 'authenticated', 'service_role'] loop
+    if exists (select 1 from pg_catalog.pg_roles where rolname = r) then
+      execute pg_catalog.format('revoke all on schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all tables in schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all sequences in schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all functions in schema bd from %I', r);
+    end if;
+  end loop;
+end
+$bd_grants$;
+
+-- ── 3. functions: search_path pinned; views: security_invoker on ───────────────────────────────
+do $bd_grants$
+declare
+  f regprocedure;
+  v regclass;
+begin
+  for f in
+    select p.oid::regprocedure from pg_catalog.pg_proc p
+     where p.pronamespace = 'bd'::regnamespace
+       and not coalesce('search_path=bd, pg_catalog' = any (p.proconfig), false)
+  loop
+    execute pg_catalog.format('alter function %s set search_path = bd, pg_catalog', f);
+  end loop;
+  for v in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind = 'v'
+       and not coalesce('security_invoker=on' = any (c.reloptions), false)
+  loop
+    execute pg_catalog.format('alter view %s set (security_invoker = on)', v);
+  end loop;
+end
+$bd_grants$;
+
+-- ── 4. row level security on every table, one policy for bd_app ────────────────────────────────
+do $bd_grants$
+declare
+  t regclass;
+  has_app boolean := exists (select 1 from pg_catalog.pg_roles where rolname = 'bd_app');
+begin
+  for t in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind in ('r', 'p')
+  loop
+    if not (select c.relrowsecurity from pg_catalog.pg_class c where c.oid = t) then
+      execute pg_catalog.format('alter table %s enable row level security', t);
+    end if;
+    if has_app and not exists (select 1 from pg_catalog.pg_policy
+                                where polrelid = t and polname = 'bd_app_all') then
+      execute pg_catalog.format(
+        'create policy bd_app_all on %s as permissive for all to bd_app using (true) with check (true)', t);
+    end if;
+  end loop;
+end
+$bd_grants$;
+
+-- ── 5. bd_app: the BD CRM's own login ───────────────────────────────────────────────────────────
+do $bd_grants$
+declare
+  t regclass;
+begin
+  if not exists (select 1 from pg_catalog.pg_roles where rolname = 'bd_app') then
+    return;
+  end if;
+  grant usage on schema bd to bd_app;
+  for t in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind in ('r', 'p', 'v')
+  loop
+    if t = 'bd.schema_migrations'::regclass
+       or (select c.relkind from pg_catalog.pg_class c where c.oid = t) = 'v' then
+      -- The ledger is written only by the admin login, and a view is read-only.
+      execute pg_catalog.format('revoke all on %s from bd_app', t);
+      execute pg_catalog.format('grant select on %s to bd_app', t);
+    else
+      execute pg_catalog.format('revoke truncate, references, trigger on %s from bd_app', t);
+      execute pg_catalog.format('grant select, insert, update, delete on %s to bd_app', t);
+    end if;
+  end loop;
+  grant usage, select, update on all sequences in schema bd to bd_app;
+  grant execute on all functions in schema bd to bd_app;
+  -- Only when it is not already so: the setting is cluster-wide, and rewriting it on every run
+  -- would make runs against two databases of one server collide.
+  if not exists (select 1 from pg_catalog.pg_db_role_setting
+                  where setrole = 'bd_app'::regrole and setdatabase = 0
+                    and 'search_path=bd, pg_catalog' = any (setconfig)) then
+    alter role bd_app set search_path = bd, pg_catalog;
+  end if;
+end
+$bd_grants$;
+$bd_sql$;
+  end if;
+end
+$bd_migration$;
+
 -- grants.sql, re-applied on every deploy
 -- THE PRIVILEGE MODEL OF SCHEMA bd (#802, #805). Not a numbered migration: it is re-applied in
 -- full after every run, by backend/bd/migrate.py (inside each migration's transaction and once

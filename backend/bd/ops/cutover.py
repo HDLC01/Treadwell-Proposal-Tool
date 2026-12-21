@@ -46,6 +46,10 @@ means those accounts' rows lead with their best person again.
 And companies.archived_at, archived_by, archive_reason and cadence_from (028, #1017): a rollback loses
 the Archived accounts (the old app archives a person, contacts.archived_at, which the copy still carries
 both ways), which only means those companies are live again.
+And tasks.custom_cadence and return_row, and the table return_weeks (033, #1107): a rollback loses the
+Custom cadence return weeks and both marks, which only means those companies are scored on Friday like any
+other (no guaranteed row in their return week), and the rows taken off with Custom cadence read as an
+ordinary snooze until their snooze ends.
 Generated columns (contacts.email_lower and phone_e164, interactions.counts_as_touch) are never
 written: the database fills them. The old migrations table (public.schema_migrations) is never copied,
 and bd.schema_migrations is never written.
@@ -247,7 +251,8 @@ MAP: tuple = (
         ("id", BIGINT), ("batch_id", BIGINT), ("contact_id", BIGINT), ("kind", TEXT), ("reason", TEXT),
         ("reasons", TEXTS), ("score", INT), ("status", TEXT), ("done_at", TS), ("snoozed_until", DATE),
         ("snooze_reason", TEXT), ("closed_by_archive", BOOL), ("created_at", TS)),
-        tool_only=(("done_by", BIGINT), ("carried_from_task_id", BIGINT))),
+        tool_only=(("done_by", BIGINT), ("carried_from_task_id", BIGINT), ("custom_cadence", BOOL),
+                   ("return_row", BOOL))),
     Table("ai_recommendations", "ai_recommendations", (
         ("id", BIGINT), ("contact_id", BIGINT), ("interaction_id", BIGINT), ("action", TEXT), ("due_date", DATE),
         ("reason", TEXT), ("source", TEXT), ("status", TEXT), ("created_at", TS), ("decided_at", TS),
@@ -290,7 +295,7 @@ MAP: tuple = (
 # keyed by the person's sign-in email since 017) and Find email's runs and found details (018, #998)
 # have no place in the old app, nor have Potential BD Contacts' per-person decisions (023, #1026; the old
 # per-project candidates table is still copied as it was, and nothing reads it any more), nor the No-answer
-# emails shown and saved (031, #990):
+# emails shown and saved (031, #990), nor the Custom cadence return weeks (033, #1107):
 # a rollback leaves them in schema bd, where the next forward copy's preflight names them like any table
 # holding rows.
 TOOL_ONLY_TABLES: tuple = (
@@ -339,6 +344,10 @@ TOOL_ONLY_TABLES: tuple = (
         ("id", BIGINT), ("company_id", BIGINT), ("contact_id", BIGINT), ("owner_id", BIGINT), ("kind", TEXT),
         ("try_interaction_id", BIGINT), ("week_start", DATE), ("shown_at", TS), ("saved_at", TS), ("saved_by", BIGINT),
         ("gmail_draft_id", TEXT), ("created_at", TS)), identity=False),
+    Table("", "return_weeks", (
+        ("company_id", BIGINT), ("owner_id", BIGINT), ("week_start", DATE), ("early_from", DATE),
+        ("contact_id", BIGINT), ("set_by", BIGINT), ("set_at", TS), ("old_steps", JSONB), ("prev", JSONB)),
+        key=("company_id", "owner_id"), identity=False),
 )
 
 # bd_carry in the OLD database (see BD_CARRY): the BD-only state a reverse copy saves for the next

@@ -586,20 +586,54 @@ def test_a_closed_row_shows_the_company_the_person_to_call_first_the_reason_and_
     assert "Never reached after 2 tries" in words(node_html(html, 304))
 
 
-def test_the_company_line_has_not_this_week_done_and_more_but_no_call(tmp_path):
+def test_the_company_line_has_custom_cadence_done_and_more_but_no_call(tmp_path):
     """Hanz, 2026-12-15: "remove the call icon on the company container. So the call icon would be for
-    the contacts only", and quick buttons on the line. The line holds Not this week, Done and More, in
-    that order, each named for the company; no Call and no phone link. Each person inside keeps a Call."""
+    the contacts only", and quick buttons on the line. The line holds Custom cadence (#1107: it replaced
+    Not this week, which is gone), Done and More, in that order, each named for the company; no Call and
+    no phone link. Each person inside keeps a Call."""
     row = node_html(company_run(tmp_path)["els"]["lists"]["html"], 302)
     head, panel = row[:row.index('id="wk-p-302"')], row[row.index('id="wk-p-302"'):]
     assert 'data-act="call"' not in head and "tel:" not in head, "no Call on the company line"
     acts = re.findall(r'<button[^>]*data-act="(snooze|done|more)"[^>]*aria-label="([^"]*)"', head)
-    assert acts == [("snooze", "Not this week for Prairie Ridge Builders LLC"),
+    assert acts == [("snooze", "Custom cadence for Prairie Ridge Builders LLC"),
                     ("done", "Done for Prairie Ridge Builders LLC"),
                     ("more", "More for Prairie Ridge Builders LLC")], acts
-    assert "Key account Not this week Done" in words(head), "each button says what it does: " + words(head)
+    assert "Key account Custom cadence Done" in words(head), "each button says what it does: " + words(head)
+    assert "Not this week" not in row, "the old button is gone"
     assert re.findall(r'<a[^>]*href="(tel:[^"]+)"[^>]*data-act="call"', panel) == ["tel:+19135550101", "tel:+19135550107"]
     assert 'data-act="snooze"' not in panel and 'data-act="done"' not in panel, "the line holds them, once"
+
+
+def test_next_up_has_custom_cadence_named_for_its_company_and_no_not_this_week(tmp_path):
+    """#1107: Next up's own button is Custom cadence too, named for the company, and nothing on the page
+    says Not this week while no row was taken off with it."""
+    html = company_run(tmp_path)["els"]["lists"]["html"]
+    nxt = node_html(html, 301)
+    assert re.findall(r'<button[^>]*data-act="snooze"[^>]*aria-label="([^"]*)"', nxt) == \
+        ["Custom cadence for Kaw Valley Cold Storage"]
+    assert "Custom cadence" in words(nxt)
+    assert "Not this week" not in html
+
+
+def test_a_row_taken_off_with_custom_cadence_reads_back_the_week_of_and_an_old_one_not_this_week(tmp_path):
+    """#1107: under "Taken off this week" a Custom cadence row reads "Back the week of <its return week>"
+    (WeekRow taken_off "custom_cadence", return_week); a row an old Not this week took off still reads
+    "Not this week" (taken_off null); an archived one "Archived". Worked by hand: Juniper Hollow back the
+    week of Nov 16, Prairie Ridge the old way."""
+    out = company_week()
+    w = out["body"]["week"]
+    for r in w["rows"]:
+        if r["id"] == 304:
+            r.update(status="snoozed", snoozed_until="2026-11-16", taken_off="custom_cadence", return_week="2026-11-16")
+        if r["id"] == 302:
+            r.update(status="snoozed", snoozed_until="2026-11-09", taken_off=None, return_week=None)
+    for t in w["tasks"]:
+        if t["id"] in (304, 302, 340):
+            t["status"] = "snoozed"
+    html = company_run(tmp_path, week=out)["els"]["lists"]["html"]
+    juniper = words(node_html(html, 304))
+    assert "Juniper Hollow" in juniper and "Back the week of Nov 16" in juniper and "Not this week" not in juniper, juniper
+    assert "Not this week" in words(node_html(html, 302)) and "Back the week" not in words(node_html(html, 302))
 
 
 def test_opening_a_row_shows_each_person_with_how_to_reach_them_and_where_things_stand(tmp_path):

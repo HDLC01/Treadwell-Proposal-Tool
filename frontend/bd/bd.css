@@ -259,8 +259,9 @@
 .bd-app .btn-tertiary:hover, .bd-app .btn-ghost:hover { background: var(--bd-recessed); border-color: transparent; color: var(--bd-link-hover); }
 .bd-app .btn-danger { background: var(--bd-card); border-color: var(--bd-danger-edge); color: var(--bd-danger); }
 .bd-app .btn-danger:hover { background: var(--bd-danger-bg); border-color: var(--bd-danger); color: var(--bd-danger); }
-/* Done and Not this week (This Week and the contact page; Hanz, 2026-12-15: "can we put colors on these?"):
-   green for Done, bronze for Not this week. Tinted, not filled, so Call stays the page's one filled button. */
+/* Done and Custom cadence (This Week and the contact page; Hanz, 2026-12-15: "can we put colors on these?";
+   Custom cadence took Not this week's place and colour, #1107): green for Done, bronze for Custom cadence.
+   Tinted, not filled, so Call stays the page's one filled button. */
 .bd-app .btn-ok { background: var(--bd-ok-bg); border-color: rgba(15, 123, 52, .35); color: var(--bd-ok); }
 .bd-app .btn-ok:hover { background: var(--bd-ok-bg); border-color: var(--bd-ok); color: var(--bd-ok); }
 .bd-app .btn-ok:active { background: var(--bd-ok); border-color: var(--bd-ok); color: var(--bd-white); }
@@ -547,6 +548,17 @@
   .bd-app .dialog.is-open { transform: none; }
   .bd-app .dialog-actions .btn { flex: 1 1 auto; }
 }
+/* The Custom cadence picker (#1107, BD.customCadence): four choices two by two, each with the week it
+   means, then a date. Every control keeps the 44px touch height. */
+.bd-app .cc-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+.bd-app .cc-choice { flex-direction: column; align-items: flex-start; gap: 2px; min-height: 56px; padding: 8px 12px; white-space: normal; text-align: left; }
+.bd-app .cc-word { font-size: 15px; font-weight: 600; }
+.bd-app .cc-when { font-size: 13px; font-weight: 400; color: var(--bd-ink-2); }
+.bd-app .cc-date { display: flex; gap: 8px; }
+.bd-app .cc-date .input { flex: 1 1 auto; min-width: 0; }
+.bd-app .cc-date .btn { flex: none; }
+.bd-app .cc-hint { margin: 6px 0 0; font-size: 12px; color: var(--bd-ink-2); }
+.bd-app .cc-err { margin: 6px 0 0; font-size: 13px; color: var(--bd-danger); }
 .bd-app .menu {
   position: absolute; z-index: var(--bd-z-menu); min-width: 220px; padding: 6px; background: var(--bd-card);
   border: 1px solid var(--bd-line); border-radius: var(--bd-r-card); box-shadow: var(--bd-shadow-menu);
@@ -984,7 +996,9 @@
 .bd-app .wk-next-line { margin-top: 4px; font-size: 13px; color: var(--bd-ink-2); }
 .bd-app .wk-next-stays { margin-top: 10px; font-size: 13px; line-height: 1.45; color: var(--bd-ink-2); }
 .bd-app .wk-next-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
-.bd-app .wk-next-acts-end { display: contents; }
+/* Custom cadence, Done and More stay one group (#1107: "Custom cadence" is wider than the old "Not this
+   week"): beside Call while they fit, else together on the next line, never split over two. */
+.bd-app .wk-next-acts-end { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
 .bd-app .wk-call { white-space: nowrap; }
 .bd-app .wk-next-phone { margin-top: 12px; font-size: 15px; font-weight: 600; color: var(--bd-ink); }
 .bd-app .wk-next-side { display: none; flex-direction: column; gap: 4px; min-width: 0; padding-left: 16px; border-left: 1px solid var(--bd-line); font-size: 13px; }
@@ -1094,7 +1108,7 @@
 .bd-app .wk-nowrap { white-space: nowrap; }
 .bd-app .wk-pill .pill { margin: 4px 0 2px; height: 24px; font-size: 12px; }
 .bd-app .wk-pill .pill + .pill { margin-left: 4px; }
-/* The company line's buttons (bd-week.js .wk-row-acts; Hanz, 2026-12-15): Not this week, Done and More,
+/* The company line's buttons (bd-week.js .wk-row-acts; Hanz, 2026-12-15): Custom cadence, Done and More,
    never a Call (each person inside the row has their own). Under a 720px list (every phone) they are
    icons named for the company (aria-label): a column of them beside the company under 520, a row from
    520; from 720 up, a row with their words. From 720 their column is at least 286px, their width in the

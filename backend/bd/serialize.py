@@ -564,6 +564,8 @@ def task(row: Row, contact: Any = None) -> dict:
         "carried_from_week": iso_date(row.get("carried_from_week")) if row.get("carried_from_task_id") is not None else None,
         # Taken off by its company's archive (#1017): the week reads its row "Archived".
         "closed_by_archive": bool(row.get("closed_by_archive")),
+        # Taken off with Custom cadence (#1107): snoozed until its return week's Monday (snoozed_until).
+        "custom_cadence": bool(row.get("custom_cadence")),
     }
 
 
@@ -598,6 +600,15 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool, score: Any =
     }
 
 
+def _taken_off(status: str, tasks: list) -> str | None:
+    """Why a snoozed row is off (week_row's `taken_off`): its archive first, then Custom cadence."""
+    if status != "snoozed":
+        return None
+    if any(t.get("closed_by_archive") for t in tasks):
+        return "archived"
+    return "custom_cadence" if any(t.get("custom_cadence") for t in tasks if t["status"] == "snoozed") else None
+
+
 def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, people: list,
              account_owner: dict | None = None, category: str = "bd", no_answer: dict | None = None) -> dict:
     """A company row of This Week (#828). `tasks` are the row's Task objects in list order (the first
@@ -627,9 +638,13 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
                               None),
         # The week a carried-over row came from (#1012; the page's "From last week"), else null.
         "carried_from_week": next((t.get("carried_from_week") for t in tasks if t.get("carried_from_week")), None),
-        # Why a snoozed row is off (#1017): "archived" when its company's archive took it off (the page reads
-        # "Archived", not "Not this week"), else null.
-        "taken_off": "archived" if status == "snoozed" and any(t.get("closed_by_archive") for t in tasks) else None,
+        # Why a snoozed row is off: "archived" when its company's archive took it off (#1017: the page reads
+        # "Archived"), "custom_cadence" when Custom cadence did (#1107: "Back the week of <date>"), else null
+        # (an old "Not this week").
+        "taken_off": _taken_off(status, tasks),
+        # The week it comes back (#1107): the Monday a Custom cadence took it off until, else null.
+        "return_week": next((t["snoozed_until"] for t in tasks if t["status"] == "snoozed" and t.get("custom_cadence")),
+                            None) if status == "snoozed" else None,
         "reason": first["reason"],
         "reasons": list(first["reasons"]),
         "score": first["score"],
@@ -641,7 +656,7 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
         "category": category,
         "people": people,
         # The company's Unanswered tries ({count, needed}, or null where nothing is counted) and its No-answer
-        # email (#990, spec #988): the row's status still moves only on Done or Not this week (#1011).
+        # email (#990, spec #988): the row's status still moves only on Done or Custom cadence (#1011, #1107).
         "tries": (no_answer or {}).get("tries"),
         "no_answer_email": (no_answer or {}).get("email"),
     }

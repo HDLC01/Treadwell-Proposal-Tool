@@ -261,14 +261,15 @@ def test_the_contact_answers_null_with_nothing_due(released, bd_as_user):
     assert got["no_answer_email"] is None and got["tries"] == {"count": 0, "needed": 1}
 
 
-# ── 4. Done and Not this week while the email is due: no warning, and it stays due ─────────────────
+# ── 4. Done and Custom cadence while the email is due: no warning, and it stays due ───────────────
 @pytest.mark.parametrize("button, status", [("done", "done"), ("snooze", "snoozed")])
 def test_done_while_the_email_is_due_keeps_it_due_on_the_row_the_contact_and_the_done_tab(
         released, bd_as_user, button, status):
     avery = bd_as_user(AVERY)
     iid = log(avery)["interaction"]["id"]
     want = due_email(iid, blocked="GMAIL_OFF", shown=False)
-    got = ok(avery.post("/api/bd/tasks/%d/%s" % (PRAIRIE_ROW, button), json={}))
+    body = {"return_week": "1_week"} if button == "snooze" else {}     # Custom cadence names its week (#1107)
+    got = ok(avery.post("/api/bd/tasks/%d/%s" % (PRAIRIE_ROW, button), json=body))
     assert got["task"]["status"] == status, "no refusal and no question first"
     r = row(week(avery), PRAIRIE)
     assert r["status"] == status and r["no_answer_email"] == want
@@ -278,7 +279,7 @@ def test_done_while_the_email_is_due_keeps_it_due_on_the_row_the_contact_and_the
         assert line["no_answer_email"] == want
         assert done_line(bd_as_user(EMERY))["no_answer_email"] == dict(want, for_me=False, blocked=None)
     else:
-        assert line is None, "Not this week is not Done: the Done tab does not list it"
+        assert line is None, "Custom cadence is not Done: the Done tab does not list it"
 
 
 def test_a_done_tab_line_with_nothing_due_has_no_email(released, bd_as_user):
