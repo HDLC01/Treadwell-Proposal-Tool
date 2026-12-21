@@ -41,9 +41,13 @@ def start(conn, interaction_id, *, speech: bool = True) -> None:
 
 def mark_checked(conn, interaction_id) -> None:
     """Checked by nobody: a recording with no speech, or a call whose summary a person wrote. A call already
-    checked keeps who checked it and when."""
+    checked keeps who checked it and when. A step of Claude's held on the call (the summary worker got there
+    before the after-a-call box's words) is set aside: nobody accepted it, so it never reaches the contact, and
+    a checked call holds nothing."""
     conn.execute("update call_checks set accepted_at = bd_now() where interaction_id = %s and accepted_at is null",
                  (interaction_id,))
+    conn.execute("update ai_recommendations set status = 'dismissed', decided_at = bd_now()"
+                 " where interaction_id = %s and status = 'held'", (interaction_id,))
 
 
 def waiting(conn, interaction_id) -> bool:

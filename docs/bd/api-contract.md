@@ -261,7 +261,7 @@ newest first.
 | `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes", "transcribed_at" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted), `format` `webm` \| `ogg` \| `mp4`, and `transcribed_at` when its transcript was made (#885; `null` until then, also set for a recording with no speech); `null` for every other entry |
 | `provider` | `manual` (typed in) \| `workbook` (imported) \| `quo` \| `resend` \| other provider names later |
 | `external_id` | the provider's id; `(provider, external_id)` is unique so replays never double-log |
-| `check` | a Recorded call's check (#1096, GLOSSARY.md "Waiting for you to check"), `null` for every other entry: `{ "state", "accepted_at", "accepted_by", "edited_at", "edited_by", "can_check", "held_step", "summary_coming" }`. `state` is `waiting` (filed after the release and not accepted yet: Claude's step is held) or `checked`. `accepted_by` is a UserRef, `null` when nobody pressed Accept (the calls already in the CRM when 032 ran, a recording with no speech, a call whose summary a person wrote in the after-a-call box). `edited_by`/`edited_at`: who last edited the call's summary, held step or transcript (#1097), else `null`. `can_check`: may the signed-in user Accept it (the person who logged it, or an admin: `PATCH`'s rule). `held_step` is Claude's step held until Accept, `{ "id", "action", "due_date", "reason", "promised" }` (`promised`: the contact asked for that day), else `null`. `summary_coming`: Claude's summary is still to be written (a transcript, no summary, the worker not done with the call) |
+| `check` | a Recorded call's check (#1096, GLOSSARY.md "Waiting for you to check"), `null` for every other entry: `{ "state", "accepted_at", "accepted_by", "edited_at", "edited_by", "can_check", "held_step", "summary_coming" }`. `state` is `waiting` (filed after the release and not accepted yet: Claude's step is held) or `checked`. `accepted_by` is a UserRef, `null` when nobody pressed Accept (the calls already in the CRM when 032 ran, a recording with no speech, a call whose summary a person wrote in the after-a-call box, which sets aside any step Claude held on it). `edited_by`/`edited_at`: who last edited the call's summary, held step or transcript (#1097), else `null`. `can_check`: may the signed-in user Accept it (the person who logged it, or an admin: `PATCH`'s rule). `held_step` is Claude's step held until Accept, `{ "id", "action", "due_date", "reason", "promised" }` (`promised`: the contact asked for that day), else `null`. `summary_coming`: Claude's summary is still to be written (a transcript, no summary, the worker not done with the call) |
 
 ### Task, TaskBatch
 
@@ -1321,10 +1321,15 @@ call's check goes with it, and a step held on it is set to `dismissed`, so nothi
 
 #### `POST /api/bd/interactions/{id}/accept` (whoever logged it; admin)
 
-**Accept** on a Recorded call that waits for its check (#1096, GLOSSARY.md "Waiting for you to check"). No body
-is needed (`{}` is fine). Someone else's call is 403 `"Only the person who logged this can change it."`
-(`PATCH`'s rule: the person who logged it, or an admin); an entry with no check (anything that is not a
-Recorded call) is 409 `"That call has nothing to check."`; a missing one is 404.
+**Accept** on a Recorded call that waits for its check (#1096, GLOSSARY.md "Waiting for you to check"). Body:
+`{ "held_step_id": number | null }`, the `check.held_step.id` the page showed (`null` when it showed none).
+Someone else's call is 403 `"Only the person who logged this can change it."` (`PATCH`'s rule: the person who
+logged it, or an admin); then a body with no `held_step_id`, or one that is not an id or `null`, is 400 with
+`fields.held_step_id` `"Say which suggested next step you saw (null for none)."`; an entry with no check (anything
+that is not a Recorded call) is 409 `"That call has nothing to check."`; a missing one is 404. When the call now
+holds another step than the one named (Claude's summary arrived, or was redone, after the page loaded), nothing is
+accepted: 409 `"Claude's suggested next step changed after you opened this call. Look at it again, then accept."`,
+and the page reads the contact again so the person sees the new step. A step nobody saw never lands.
 
 The call is checked, by the caller, now, and Claude's held step is applied by **Option B** worked out at this
 moment, not when Claude answered (see "The call summary" below): with no person's step ahead it becomes the

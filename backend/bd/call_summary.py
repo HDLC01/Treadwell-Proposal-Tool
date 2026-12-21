@@ -43,9 +43,9 @@ CHECK THE CALL (#1096, spec #1095; bd/call_check.py). On a call that WAITS for i
 HELD: an ai_recommendations row, status 'held', on the call (with `promised`, whether the contact asked for
 that day). Nothing reaches the contact: no next step, no promised date, no pending suggestion made or set
 aside, and no bell. accept() (POST /api/bd/interactions/{id}/accept) marks the call checked by the person and
-applies the held step by Option B worked out at that moment (_apply_step: a person's step ahead then, or
-not, decides; a date already past becomes today), so the bell for a pending suggestion is sent then, by the
-route, after its commit. Accepting an older call never replaces a step a newer Recorded call set or left
+applies the held step (the one the page showed: StepChanged, nothing accepted, when it is not) by Option B
+worked out at that moment (_apply_step: a person's step ahead then, or not, decides; a date already past
+becomes today), so the bell for a pending suggestion is sent then, by the route, after its commit. Accepting an older call never replaces a step a newer Recorded call set or left
 pending (_newer_call_step): its step is set aside. An accepted step stays Claude's (decided_by null), so the
 next Recorded call replaces it. A call accepted before Claude answers is checked, so its summary's step is
 applied at once. A call that does not wait (checked, or one with no check) is written exactly as above.
@@ -339,6 +339,11 @@ class NothingToCheck(LookupError):
     """The call has no check: it is not a Recorded call."""
 
 
+class StepChanged(Exception):
+    """The held step is not the one the person was shown (the summary came, or was redone, after the page
+    loaded): nothing is accepted, so a step nobody saw never lands."""
+
+
 def _newer_call_step(conn, contact: dict, call: dict) -> bool:
     """Has a Recorded call newer than `call` already set the contact's step, or left a suggestion pending under a
     person's step? Accepting an older call never replaces it (spec #1095 open question 4, recommended answer)."""
@@ -351,12 +356,14 @@ def _newer_call_step(conn, contact: dict, call: dict) -> bool:
                or (r["action"] == contact["next_step"] and r["due_date"] == contact["next_step_date"]) for r in rows)
 
 
-def accept(conn, interaction_id, person: dict, today: _dt.date) -> dict:
+def accept(conn, interaction_id, person: dict, today: _dt.date, seen_step_id=None) -> dict:
     """Accept one Recorded call, in the caller's transaction (the route has checked who may). Marks it checked by
     `person` now and applies its held step by Option B, worked out at this moment (a date already past becomes
     today). Never changes the call's outcome, transcript or summary, a This Week row or an Unanswered try.
     Returns {"changed", "step": "confirmed" | "pending" | "set_aside" | None, "bell": the bell's facts or None}.
-    A call already checked changes nothing. NothingToCheck when the call has no check."""
+    A call already checked changes nothing. NothingToCheck when the call has no check. `seen_step_id` is the held
+    step the person was shown (None: none was); StepChanged, and nothing accepted, when the call now holds
+    another (or one where none was shown)."""
     call = conn.execute(
         "select i.id, i.contact_id, i.occurred_at, cc.accepted_at, c.name as contact_name,"
         " coalesce(o.email, case when u.role = 'salesperson' then u.email end) as salesperson_email"
@@ -368,10 +375,12 @@ def accept(conn, interaction_id, person: dict, today: _dt.date) -> dict:
         raise NothingToCheck()
     if call["accepted_at"] is not None:
         return {"changed": False, "step": None, "bell": None}
-    conn.execute("update call_checks set accepted_at = bd_now(), accepted_by = %s where interaction_id = %s",
-                 (person["id"], call["id"]))
     held = conn.execute("select * from ai_recommendations where interaction_id = %s and status = 'held'"
                         " order by id desc limit 1 for update", (call["id"],)).fetchone()
+    if (held["id"] if held is not None else None) != seen_step_id:
+        raise StepChanged()
+    conn.execute("update call_checks set accepted_at = bd_now(), accepted_by = %s where interaction_id = %s",
+                 (person["id"], call["id"]))
     status, bell = None, None
     if held is not None:
         contact = conn.execute("select id, next_step, next_step_date from contacts where id = %s for update",

@@ -6942,10 +6942,12 @@ set local search_path = bd, pg_catalog;
 --   * ai_recommendations.status gains 'held': Claude's step on a call that waits. It reaches nothing (not
 --     the contact, not This Week, not the suggestion under a person's step, no bell) until Accept applies it
 --     by Option B. `promised` keeps whether the contact asked for that day, which Option B reads at Accept.
+--     ai_recommendations_held_idx finds a call's held step: every timeline row and Interaction answer looks it
+--     up by the call (serialize.INTERACTION_SELECT), and the table had only its (contact_id, status) index.
 --
--- ADDITIVE ONLY: a new table, one new column with a default, and a check that allows one more value. No
--- existing row is changed or deleted, so a rollback is going back to the old code (it never reads a held
--- row: every reader asks for 'pending' or 'confirmed'). grants.sql walks the catalog, so bd_app's
+-- ADDITIVE ONLY: a new table, one new column with a default, a check that allows one more value and a partial
+-- index. No existing row is changed or deleted, so a rollback is going back to the old code (it never reads
+-- a held row: every reader asks for 'pending' or 'confirmed'). grants.sql walks the catalog, so bd_app's
 -- privileges need no change. tests/test_bd_migrate_032_call_checks.py.
 create table call_checks (
   interaction_id    bigint primary key references interactions (id) on delete cascade,
@@ -6968,6 +6970,7 @@ alter table ai_recommendations add column promised boolean not null default fals
 alter table ai_recommendations drop constraint ai_recommendations_status_check;
 alter table ai_recommendations add constraint ai_recommendations_status_check
   check (status in ('pending', 'confirmed', 'changed', 'dismissed', 'held'));
+create index ai_recommendations_held_idx on ai_recommendations (interaction_id) where status = 'held';
 $bd_sql$;
     insert into bd.schema_migrations (name) values ('032_call_checks.sql');
     execute $bd_sql$

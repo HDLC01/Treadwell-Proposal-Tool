@@ -28,7 +28,7 @@ import pytest
 
 from bd import bizdate, notify
 from test_bd_call_summary import (AVERY, DANA, FRANKIE, GOOD, MARISA, NOW, UPLOAD, WORDS,  # noqa: F401
-                                  FakeClaude, calls, clock, contact_step, interaction, ok, tick)
+                                  FakeClaude, calls, clock, contact_step, interaction, ok, seen, tick)
 
 BLAIR, CASEY, DEVON, EMERY = 2, 3, 4, 5
 WEBM = b"\x1aE\xdf\xa3" + b"MADE-UP-AUDIO" * 40
@@ -184,6 +184,49 @@ def test_an_unmatched_call_attached_to_a_contact_waits_from_the_attach(calls, bd
     assert entry(bd_as_user(AVERY), MARISA, iid)["check"]["can_check"] is True, "it is the recording person's"
 
 
+def test_a_call_recorder_call_with_no_speech_is_checked_alone_or_joined(calls, bd_db, bd_as_user, bd_client):
+    intent = ok(bd_as_user(AVERY).post("/api/bd/contacts/%d/call-intents" % MARISA, json={"phone": "816.555.0103"}))
+    filed = upload(bd_client, bd_as_user, intent["call_intent"]["id"], "QUIET-1", silent=True)
+    assert filed["result"] == "interaction_created"
+    row = check_row(bd_db, filed["interaction_id"])
+    assert row["accepted_at"] is not None and row["accepted_by"] is None, "no speech: checked, by nobody"
+    intent = ok(bd_as_user(AVERY).post("/api/bd/contacts/%d/call-intents" % DANA, json={"phone": "913-555-0101"}))
+    own = ok(bd_as_user(AVERY).post("/api/bd/contacts/%d/interactions" % DANA,
+                                    json={"kind": "call", "outcome": "no_answer"}))["interaction"]
+    joined = upload(bd_client, bd_as_user, intent["call_intent"]["id"], "QUIET-2", phone="913-555-0101", silent=True)
+    assert joined["result"] == "interaction_updated" and joined["interaction_id"] == own["id"]
+    row = check_row(bd_db, own["id"])
+    assert row["accepted_at"] is not None and row["accepted_by"] is None
+
+
+def test_an_unmatched_call_with_no_speech_is_checked_when_attached(calls, bd_db, bd_as_user, bd_client):
+    filed = upload(bd_client, bd_as_user, None, "LOOSE-QUIET", silent=True)
+    assert filed["result"] == "unmatched"
+    out = ok(bd_as_user(CASEY).post("/api/bd/admin/unmatched-calls/%d/attach" % filed["unmatched_call_id"],
+                                    json={"contact_id": MARISA}))
+    row = check_row(bd_db, out["interaction"]["id"])
+    assert row["accepted_at"] is not None and row["accepted_by"] is None
+    assert out["interaction"]["check"]["state"] == "checked"
+
+
+def test_the_box_saved_after_claudes_summary_sets_the_held_step_aside(calls, bd_db, bd_as_user, bells):
+    """Claude holds a step on the recorder's call, then Avery saves the after-a-call box with her own words: the
+    call is checked by nobody (open question 1) and Claude's held step reaches nothing, now or later."""
+    iid = calls(MARISA)
+    assert tick(FakeClaude(GOOD))[0]["step"] == "held"
+    before = contact_step(bd_db, MARISA)
+    joined = ok(bd_as_user(AVERY).post("/api/bd/contacts/%d/interactions" % MARISA,
+                                       json={"kind": "call", "outcome": "answered", "summary": "Wants the spec sheet."}))
+    assert joined["interaction"]["id"] == iid
+    row = check_row(bd_db, iid)
+    assert row["accepted_at"] is not None and row["accepted_by"] is None
+    [rec] = recs(bd_db, MARISA)
+    assert rec["status"] == "dismissed", "a checked call holds nothing"
+    shown = entry(bd_as_user(AVERY), MARISA, iid)["check"]
+    assert shown["state"] == "checked" and shown["held_step"] is None
+    assert contact_step(bd_db, MARISA) == before and bells == []
+
+
 def test_typed_calls_and_notes_have_no_check(bd_seeded, bd_as_user, clock):
     clock(NOW)
     i = ok(bd_as_user(AVERY).post("/api/bd/contacts/%d/interactions" % MARISA,
@@ -191,8 +234,9 @@ def test_typed_calls_and_notes_have_no_check(bd_seeded, bd_as_user, clock):
     assert i["check"] is None
 
 
-def upload(bd_client, bd_as_user, intent_id, call_id, phone="816.555.0103", them=WORDS):
-    """The Call recorder's upload, with Avery's key (made here once per test by the calls fixture's key)."""
+def upload(bd_client, bd_as_user, intent_id, call_id, phone="816.555.0103", them=WORDS, silent=False):
+    """The Call recorder's upload, with Avery's key (made here once per test by the calls fixture's key).
+    `silent`: a recording in which nobody spoke (no segments)."""
     import test_bd_call_summary as cs
     key = ok(bd_as_user(FRANKIE).post(cs.KEYS, json={"user_id": AVERY, "label": "Avery's laptop %s" % call_id}))["key"]
     now = bizdate.now_central()
@@ -202,6 +246,8 @@ def upload(bd_client, bd_as_user, intent_id, call_id, phone="816.555.0103", them
             "segments": [{"speaker": "me", "start": 0.5, "end": 3.0, "text": "Hi, it's Avery at Treadwell."},
                          {"speaker": "them", "start": 3.2, "end": 23.2, "text": them}],
             "speech_seconds": {"me": 2.5, "them": 20.0}}
+    if silent:
+        body.update(segments=[], speech_seconds={"me": 0.0, "them": 0.0})
     return ok(bd_client.post(UPLOAD, json=body, headers={"Authorization": "Bearer " + key}))
 
 
@@ -209,7 +255,7 @@ def upload(bd_client, bd_as_user, intent_id, call_id, phone="816.555.0103", them
 def test_accept_with_no_step_ahead_puts_the_held_step_on_the_contact(calls, bd_db, bd_as_user, bells):
     iid = calls(MARISA)
     tick(FakeClaude(GOOD))
-    got = ok(bd_as_user(AVERY).post(accept_path(iid), json={}))
+    got = ok(bd_as_user(AVERY).post(accept_path(iid), json=seen(iid)))
     assert got["changed"] is True and got["step"] == "confirmed"
     assert got["interaction"]["check"]["state"] == "checked"
     assert got["interaction"]["check"]["accepted_by"] == {"id": AVERY, "name": "Avery Quill"}
@@ -231,7 +277,7 @@ def test_accept_with_a_persons_step_ahead_makes_the_pending_suggestion_and_only_
     iid = calls(DANA, "913-555-0101")
     tick(FakeClaude(DANA_REPLY))
     assert bells == []
-    got = ok(bd_as_user(AVERY).post(accept_path(iid), json={}))
+    got = ok(bd_as_user(AVERY).post(accept_path(iid), json=seen(iid)))
     assert got["step"] == "pending"
     assert contact_step(bd_db, DANA) == before, "the person's step still wins"
     shown = ok(bd_as_user(AVERY).get("/api/bd/contacts/%d" % DANA))["pending_recommendation"]
@@ -249,28 +295,54 @@ def test_option_b_is_worked_out_at_accept_not_when_claude_answered(calls, bd_db,
     tick(FakeClaude(DANA_REPLY))
     bd_db.execute("update bd.contacts set next_step = null, next_step_date = null, promised_date = null"
                   " where id = %s", (DANA,))
-    assert ok(bd_as_user(AVERY).post(accept_path(iid), json={}))["step"] == "confirmed"
+    assert ok(bd_as_user(AVERY).post(accept_path(iid), json=seen(iid)))["step"] == "confirmed"
     assert contact_step(bd_db, DANA)["next_step"] == "Call Dana about the sample board" and bells == []
 
 
 def test_a_second_accept_changes_nothing(calls, bd_db, bd_as_user, bells):
     iid = calls(DANA, "913-555-0101")
     tick(FakeClaude(DANA_REPLY))
-    ok(bd_as_user(AVERY).post(accept_path(iid), json={}))
+    ok(bd_as_user(AVERY).post(accept_path(iid), json=seen(iid)))
     first = check_row(bd_db, iid)
     recs_after = recs(bd_db, DANA)
-    again = ok(bd_as_user(EMERY).post(accept_path(iid), json={}))
+    again = ok(bd_as_user(EMERY).post(accept_path(iid), json=seen(iid)))
     assert again["changed"] is False and again["step"] is None
     assert check_row(bd_db, iid) == first, "still Avery's Accept"
     assert recs(bd_db, DANA) == recs_after and len(bells) == 1
     assert bd_db.execute("select count(*) as n from bd.events where kind = 'call_accepted'").fetchone()["n"] == 1
 
 
+def test_accept_from_a_page_that_never_showed_the_step_accepts_nothing(calls, bd_db, bd_as_user, bells):
+    """Avery opens Marisa while Claude is still writing (no step shown), Claude then holds a step, and she
+    presses Accept on the old page: nothing lands, and the page is told to look again."""
+    iid = calls(MARISA)
+    shown = entry(bd_as_user(AVERY), MARISA, iid)["check"]
+    assert shown["held_step"] is None and shown["summary_coming"] is True
+    tick(FakeClaude(GOOD))
+    changed = "Claude's suggested next step changed after you opened this call. Look at it again, then accept."
+    refused(bd_as_user(AVERY).post(accept_path(iid), json={"held_step_id": None}), 409, changed)
+    held = seen(iid)["held_step_id"]
+    refused(bd_as_user(AVERY).post(accept_path(iid), json={"held_step_id": held + 1000}), 409, changed)
+    assert check_row(bd_db, iid)["accepted_at"] is None and contact_step(bd_db, MARISA)["next_step"] is None
+    assert [r["status"] for r in recs(bd_db, MARISA)] == ["held"] and bells == []
+    assert bd_db.execute("select count(*) as n from bd.events where kind = 'call_accepted'").fetchone()["n"] == 0
+    assert ok(bd_as_user(AVERY).post(accept_path(iid), json={"held_step_id": held}))["step"] == "confirmed"
+
+
+@pytest.mark.parametrize("body", [{}, None, {"held_step_id": "abc"}, {"held_step_id": True}, {"held_step_id": 0}])
+def test_accept_must_say_which_step_the_page_showed(calls, bd_db, bd_as_user, body):
+    iid = calls(MARISA)
+    tick(FakeClaude(GOOD))
+    got = refused(bd_as_user(AVERY).post(accept_path(iid), json=body), 400)
+    assert got["fields"] == {"held_step_id": "Say which suggested next step you saw (null for none)."}
+    assert check_row(bd_db, iid)["accepted_at"] is None
+
+
 @pytest.mark.parametrize("who", [BLAIR, CASEY, DEVON])
 def test_only_the_person_who_logged_it_or_a_bd_admin_may_accept(calls, bd_db, bd_as_user, who):
     iid = calls(MARISA)
     tick(FakeClaude(GOOD))
-    refused(bd_as_user(who).post(accept_path(iid), json={}), 403, NOT_YOURS)
+    refused(bd_as_user(who).post(accept_path(iid), json=seen(iid)), 403, NOT_YOURS)
     assert check_row(bd_db, iid)["accepted_at"] is None and contact_step(bd_db, MARISA)["next_step"] is None
     assert entry(bd_as_user(who), MARISA, iid)["check"]["can_check"] is False
 
@@ -280,32 +352,42 @@ def test_a_bd_admin_may_accept_someone_elses_call_and_is_named(calls, bd_db, bd_
     iid = calls(MARISA)
     tick(FakeClaude(GOOD))
     assert entry(bd_as_user(who), MARISA, iid)["check"]["can_check"] is True
-    ok(bd_as_user(who).post(accept_path(iid), json={}))
+    ok(bd_as_user(who).post(accept_path(iid), json=seen(iid)))
     assert check_row(bd_db, iid)["accepted_by"] == who
     assert contact_step(bd_db, MARISA)["next_step"] == "Call Marisa about the sealer"
 
 
+DANA_TASK = 302                                  # the seed's open task for Dana on Avery's week
+
+
 def test_accept_changes_no_outcome_transcript_summary_row_or_try(calls, bd_db, bd_as_user):
-    iid = calls(MARISA, them="Hello?", them_seconds=1.0)          # a no-answer call: an Unanswered try
-    tick(FakeClaude(dict(GOOD, outcome="no_answer")))
+    """Dana's company has an open row on Avery's week (task 302), and the no-answer call is an Unanswered try
+    there (counted from the day before, #990). Accepting the call changes neither."""
+    bd_db.execute("insert into bd.settings (key, value) values ('no_answer_tries_from', to_jsonb('2026-11-03'::text))"
+                  " on conflict (key) do update set value = excluded.value")
+    iid = calls(DANA, "913-555-0101", them="Hello?", them_seconds=1.0)
+    tick(FakeClaude(dict(DANA_REPLY, outcome="no_answer")))
     call_before = interaction(bd_db, iid)
+    assert call_before["outcome"] == "no_answer"
     tasks_before = bd_db.execute("select * from bd.tasks order by id").fetchall()
     week_before = ok(bd_as_user(AVERY).get("/api/bd/week"))["week"]
-    ok(bd_as_user(AVERY).post(accept_path(iid), json={}))
+    [row_before] = [r for r in week_before["rows"] if DANA_TASK in r["task_ids"]]
+    assert row_before["status"] == "open" and row_before["tries"]["count"] >= 1, row_before
+    got = ok(bd_as_user(AVERY).post(accept_path(iid), json=seen(iid)))
+    assert got["changed"] is True
     assert interaction(bd_db, iid) == call_before
     assert bd_db.execute("select * from bd.tasks order by id").fetchall() == tasks_before
     week_after = ok(bd_as_user(AVERY).get("/api/bd/week"))["week"]
+    assert [r for r in week_after["rows"] if DANA_TASK in r["task_ids"]] == [row_before]
     for key in ("pace", "touches_this_week"):
-        assert week_after[key] == week_before[key], key
-    tries = [(r["id"], r.get("tries")) for r in week_before.get("rows", [])]
-    assert [(r["id"], r.get("tries")) for r in week_after.get("rows", [])] == tries
+        assert week_after.get(key) == week_before.get(key), key
 
 
 def test_accept_logs_one_event_with_no_words_of_the_call(calls, bd_db, bd_as_user, caplog):
     caplog.set_level(logging.DEBUG)
     iid = calls(MARISA)
     tick(FakeClaude(GOOD))
-    ok(bd_as_user(AVERY).post(accept_path(iid), json={}))
+    ok(bd_as_user(AVERY).post(accept_path(iid), json=seen(iid)))
     [ev] = bd_db.execute("select * from bd.events where kind = 'call_accepted'").fetchall()
     assert ev["actor_id"] == AVERY and ev["contact_id"] is None, "an audit row, never on the timeline"
     assert ev["data"]["interaction_id"] == iid and ev["data"]["contact_id"] == MARISA
@@ -318,15 +400,15 @@ def test_accept_on_a_call_with_nothing_to_check_is_refused(bd_seeded, bd_as_user
     clock(NOW)
     i = ok(bd_as_user(AVERY).post("/api/bd/contacts/%d/interactions" % MARISA,
                                   json={"kind": "call", "outcome": "answered"}))["interaction"]
-    refused(bd_as_user(AVERY).post(accept_path(i["id"]), json={}), 409, "That call has nothing to check.")
-    refused(bd_as_user(AVERY).post(accept_path(999999), json={}), 404)
+    refused(bd_as_user(AVERY).post(accept_path(i["id"]), json={"held_step_id": None}), 409, "That call has nothing to check.")
+    refused(bd_as_user(AVERY).post(accept_path(999999), json={"held_step_id": None}), 404)
 
 
 def test_accept_before_the_summary_then_claudes_step_goes_on_by_todays_rule(calls, bd_db, bd_as_user):
     """Open question 2 (recommended answer): Claude can't be reached yet; Avery accepts the call with its
     transcript only. When the summary arrives, its step is applied at once."""
     iid = calls(MARISA)
-    got = ok(bd_as_user(AVERY).post(accept_path(iid), json={}))
+    got = ok(bd_as_user(AVERY).post(accept_path(iid), json=seen(iid)))
     assert got["step"] is None and got["interaction"]["check"]["summary_coming"] is True
     assert tick(FakeClaude(GOOD))[0]["step"] == "confirmed"
     assert contact_step(bd_db, MARISA)["next_step"] == "Call Marisa about the sealer"
@@ -349,9 +431,9 @@ def test_accepting_an_older_call_never_replaces_the_step_a_newer_call_set(calls,
     newer = calls(MARISA, them="Actually call me on the 20th instead, please.")
     tick(FakeClaude({"summary": "Marisa moved the call to the 20th.", "outcome": "answered",
                      "next_step": {"action": "Call Marisa on the 20th", "date": "2026-11-20"}}))
-    ok(bd_as_user(AVERY).post(accept_path(newer), json={}))
+    ok(bd_as_user(AVERY).post(accept_path(newer), json=seen(newer)))
     assert contact_step(bd_db, MARISA)["next_step"] == "Call Marisa on the 20th"
-    got = ok(bd_as_user(AVERY).post(accept_path(older), json={}))
+    got = ok(bd_as_user(AVERY).post(accept_path(older), json=seen(older)))
     assert got["step"] == "set_aside"
     assert contact_step(bd_db, MARISA)["next_step"] == "Call Marisa on the 20th"
     statuses = {r["interaction_id"]: r["status"] for r in recs(bd_db, MARISA)}
@@ -362,7 +444,7 @@ def test_a_held_step_dated_before_accept_day_goes_on_dated_today(calls, bd_db, b
     iid = calls(MARISA)
     tick(FakeClaude(dict(GOOD, next_step={"action": "Call Marisa back", "date": "2026-11-05"})))
     clock("2026-11-10T09:00:00-06:00")
-    ok(bd_as_user(AVERY).post(accept_path(iid), json={}))
+    ok(bd_as_user(AVERY).post(accept_path(iid), json=seen(iid)))
     assert contact_step(bd_db, MARISA)["next_step_date"] == dt.date(2026, 11, 10)
 
 

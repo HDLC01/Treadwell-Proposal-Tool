@@ -57,6 +57,7 @@ import decimal
 from collections.abc import Mapping
 from typing import Any
 
+from .auth import may_change_entry
 from .bizdate import iso_date, to_iso_central
 from .matching import filled_detail
 
@@ -447,12 +448,6 @@ def recording(row: Row) -> dict | None:
             "size_bytes": row.get("recording_size"), "transcribed_at": ts(row.get("recording_transcribed_at"))}
 
 
-def _may_change_entry(viewer: Any, logged_by: Any) -> bool:
-    """auth.may_change_entry, read here without importing auth (the person who logged it, or an admin)."""
-    return bool(viewer) and (viewer.get("role") in ("admin", "super_admin")
-                             or (logged_by is not None and logged_by == viewer.get("id")))
-
-
 def call_check(row: Row, viewer: Any = None) -> dict | None:
     """A Recorded call's check (#1096), from INTERACTION_SELECT's check_* and held_* columns, or None for an
     entry with no check (anything that is not a Recorded call). `can_check`: may `viewer` (the signed-in BD
@@ -473,7 +468,7 @@ def call_check(row: Row, viewer: Any = None) -> dict | None:
         "edited_at": ts(row.get("check_edited_at")),
         "edited_by": user_ref(row["check_edited_by"], row.get("check_edited_by_name"))
         if row.get("check_edited_by") is not None else None,
-        "can_check": _may_change_entry(viewer, row.get("user_id")),
+        "can_check": may_change_entry(viewer, row.get("user_id")),
         "held_step": held,
         "summary_coming": bool((row.get("transcript") or "").strip()) and not (row.get("summary") or "").strip()
         and row.get("summary_done_at") is None,

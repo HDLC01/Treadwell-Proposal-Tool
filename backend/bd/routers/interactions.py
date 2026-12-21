@@ -15,7 +15,8 @@ Who:
            or "They sent it" (in) for an email or text (#867); on any other kind it is left off
     DELETE admin
     POST .../accept  the user who logged it, or an admin (PATCH's rule, NOT_YOURS when refused): a Recorded
-           call's check (#1096)
+           call's check (#1096). The body names the held step the page showed ({"held_step_id": id or null});
+           409 STEP_CHANGED when the call now holds another, so a step nobody saw never lands
 
 POST and PATCH answer `no_answer_email` (#990, spec #988): the No-answer email of the contact's company after
 the change (bd/no_answer.py), or null. The page opens the pop-up only when it is due, `for_me` and its `id` is
@@ -46,6 +47,8 @@ NOT_YOURS = svc.NOT_YOURS
 NO_CONTACT = "That contact does not exist."
 NO_INTERACTION = svc.NO_INTERACTION
 NOTHING_TO_CHECK = "That call has nothing to check."
+STEP_CHANGED = "Claude's suggested next step changed after you opened this call. Look at it again, then accept."
+SAY_THE_STEP = "Say which suggested next step you saw (null for none)."
 
 
 # ── input helpers ────────────────────────────────────────────────────────────────────────────
@@ -224,11 +227,13 @@ def delete_interaction(id: str, user: dict = Depends(auth.require_role())):
 @router.post("/api/bd/interactions/{id}/accept")
 def accept_call(id: str, body: Any = Body(None), user: dict = Depends(auth.current_user)):
     """Accept a Recorded call (#1096): it is checked, by this person, now, and Claude's held step is applied by
-    Option B at this moment (call_summary.accept). One click: no body is needed. A call already checked changes
+    Option B at this moment (call_summary.accept). One click: the page sends {"held_step_id"}, the held step it
+    showed (null when it showed none), and a call that now holds another step answers 409 STEP_CHANGED with
+    nothing accepted (the summary came, or was redone, after the page loaded). A call already checked changes
     nothing and answers as it is (two tabs, a double click). The bell for a step left pending is sent after the
     commit, as the summary worker sends it."""
     iid = paging.path_id(id, NO_INTERACTION)
-    paging.json_object(body)
+    body = paging.json_object(body)
     with db.connect() as conn:
         row = conn.execute("select id, contact_id, user_id from interactions where id = %s for update",
                            (iid,)).fetchone()
@@ -236,10 +241,16 @@ def accept_call(id: str, body: Any = Body(None), user: dict = Depends(auth.curre
             raise errors.not_found(NO_INTERACTION)
         if not auth.may_change_entry(user, row["user_id"]):
             raise errors.forbidden(NOT_YOURS)
+        seen = body.get("held_step_id")
+        if "held_step_id" not in body or (seen is not None and paging.as_id(seen) is None):
+            raise errors.bad_request(fields={"held_step_id": SAY_THE_STEP})
+        seen = paging.as_id(seen) if seen is not None else None
         try:
-            out = call_summary.accept(conn, iid, user, bizdate.today_central())
+            out = call_summary.accept(conn, iid, user, bizdate.today_central(), seen)
         except call_summary.NothingToCheck:
             raise errors.conflict(NOTHING_TO_CHECK) from None
+        except call_summary.StepChanged:
+            raise errors.conflict(STEP_CHANGED) from None
         irow = svc.fetch_interaction_row(conn, iid)
         crow = svc.recompute_contact(conn, row["contact_id"])
     if out["bell"] is not None:

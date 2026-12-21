@@ -8,7 +8,8 @@ prod (by hand, with bd.migrate) and staging (the regenerated schema_pg.sql).
   * every Recorded call already in the CRM (both providers: the Call recorder's and Record a Call's) gets a
     row marked checked by nobody, so only calls filed after the release wait (Q7);
   * ai_recommendations.status gains 'held' (Claude's step on a call that waits for its check), and the table
-    gains `promised` (the contact asked for that day), so a held step keeps what Option B needs at Accept.
+    gains `promised` (the contact asked for that day), so a held step keeps what Option B needs at Accept;
+    a partial index finds a call's held step by the call (every timeline row looks it up).
 No existing row is changed or deleted. bd_app gets the new table through grants.sql. All data is made up
 (example.com addresses).
 """
@@ -122,6 +123,15 @@ def test_a_held_suggestion_is_allowed_and_a_made_up_status_is_not(fresh_db):
     with _bd_db.connect(fresh_db) as conn, pytest.raises(psycopg.errors.CheckViolation):
         conn.execute("insert into bd.ai_recommendations (contact_id, action, source, status)"
                      " values (%s, 'Call Dana', 'ai', 'later')", (dana,))
+
+
+def test_a_calls_held_step_is_found_by_an_index_on_the_call(fresh_db):
+    _bd_db.migrate(fresh_db)
+    with _bd_db.connect(fresh_db) as conn:
+        [(definition,)] = conn.execute(
+            "select indexdef from pg_indexes where schemaname = 'bd' and indexname = 'ai_recommendations_held_idx'"
+        ).fetchall()
+    assert "(interaction_id)" in definition and "WHERE (status = 'held'::text)" in definition, definition
 
 
 def test_bd_app_files_and_accepts_a_check(fresh_db):

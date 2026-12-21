@@ -111,6 +111,15 @@ def tick(runner):
     return call_summary_worker.Worker(runner=runner).tick()
 
 
+def seen(iid):
+    """Accept's body (#1096): the held step the contact page shows on the call (its check.held_step), or none."""
+    from bd import db
+    with db.connect() as conn:
+        row = conn.execute("select id from ai_recommendations where interaction_id = %s and status = 'held'"
+                           " order by id desc limit 1", (iid,)).fetchone()
+    return {"held_step_id": row["id"] if row else None}
+
+
 def accepted(bd_as_user, done, who=AVERY):
     """Accept (#1096) each call the tick summarised, as Avery: a Recorded call waits for its check, and Claude's
     step is applied only then. Returns the tick's answers with `step` as Accept applied it."""
@@ -118,7 +127,8 @@ def accepted(bd_as_user, done, who=AVERY):
     for d in done:
         if d["result"] == "summarized":
             assert d["step"] in ("held", None), d
-            got = ok(bd_as_user(who).post("/api/bd/interactions/%d/accept" % d["interaction_id"], json={}))
+            got = ok(bd_as_user(who).post("/api/bd/interactions/%d/accept" % d["interaction_id"],
+                                            json=seen(d["interaction_id"])))
             d = dict(d, step=got["step"])
         out.append(d)
     return out

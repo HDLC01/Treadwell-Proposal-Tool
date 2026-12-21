@@ -6,7 +6,8 @@
   * Accept takes the box away in one click, with no confirm, and the held step goes on by today's rule (the
     Next step card shows it);
   * someone who may not check it (another salesperson, the manager) sees the call as before: no box, no
-    Accept; a BD admin sees the box;
+    Accept; a BD admin sees the box, which names whose check it is;
+  * a page opened before Claude held the step accepts nothing: the server refuses, and the page shows the step;
   * screenshots, desktop 1280 and phone 375, when TW_SHOTS names a folder (looked at by hand).
 
 The call is filed by the Call recorder's upload (a curl-shaped client with a recorder key) and summarised by the
@@ -70,11 +71,14 @@ def waiting_call(env, monkeypatch, call_id="E2E-CHK-1"):
     return iid
 
 
-def shoot(pg, name):
+def shoot(pg, name, at=None):
+    """The visible screen with `at` (a locator) scrolled to its middle, so a sticky bar covers nothing."""
     folder = os.environ.get("TW_SHOTS")
     if folder:
         pathlib.Path(folder).mkdir(parents=True, exist_ok=True)
-        pg.screenshot(path=str(pathlib.Path(folder) / name), full_page=True)
+        if at is not None:
+            at.evaluate("e => e.scrollIntoView({block: 'center'})")
+        pg.screenshot(path=str(pathlib.Path(folder) / name))
 
 
 def test_a_waiting_call_shows_the_check_box_and_accept_takes_it_away_in_one_click(env, page_as, expect, monkeypatch):
@@ -97,16 +101,17 @@ def test_a_waiting_call_shows_the_check_box_and_accept_takes_it_away_in_one_clic
     nxt = pg.locator("#cd-next")
     expect(nxt).not_to_contain_text("Call Marisa about the sealer")       # held: not on the contact yet
     accept = box.get_by_role("button", name="Accept")
+    expect(accept).to_have_attribute("aria-label", "Accept today's call")   # names the call for a screen reader
     height = accept.bounding_box()["height"]
     assert height >= 44, height
-    shoot(pg, "check-desktop-waiting.png")
+    shoot(pg, "check-desktop-waiting.png", box)
     accept.click()
     expect(pg.locator("[data-check]")).to_have_count(0)
     assert dialogs == [], "Accept asks nothing"
     expect(nxt.locator(".cd-step-title")).to_have_text("Call Marisa about the sealer")
     expect(item.locator(".cd-tl-text")).to_have_text(SUMMARY)            # the call as any checked call reads
     expect(toasts(pg)).to_contain_text("Call checked. Its next step is on the contact.")
-    shoot(pg, "check-desktop-accepted.png")
+    shoot(pg, "check-desktop-accepted.png", item)
 
 
 def test_on_a_phone_the_check_box_fits_and_accept_is_a_full_size_control(env, page_as, expect, monkeypatch):
@@ -118,10 +123,10 @@ def test_on_a_phone_the_check_box_fits_and_accept_is_a_full_size_control(env, pa
     accept = box.get_by_role("button", name="Accept")
     assert accept.bounding_box()["height"] >= 44
     assert pg.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth"), "nothing runs sideways"
-    shoot(pg, "check-phone-waiting.png")
+    shoot(pg, "check-phone-waiting.png", accept)
     accept.click()
     expect(pg.locator("[data-check]")).to_have_count(0)
-    shoot(pg, "check-phone-accepted.png")
+    shoot(pg, "check-phone-accepted.png", pg.locator('[data-interaction="%d"]' % iid))
 
 
 @pytest.mark.parametrize("email", [BLAIR, DEVON])
@@ -138,4 +143,25 @@ def test_someone_who_may_not_check_it_sees_the_call_as_before(env, page_as, expe
 def test_a_bd_admin_sees_the_check_box_on_someone_elses_call(env, page_as, expect, monkeypatch):
     iid = waiting_call(env, monkeypatch, "E2E-CHK-4")
     pg = page_as("/bd/contact.html?id=%d" % MARISA, EMERY)
-    expect(pg.locator('[data-interaction="%d"] [data-check]' % iid)).to_be_visible()
+    box = pg.locator('[data-interaction="%d"] [data-check]' % iid)
+    expect(box).to_be_visible()
+    expect(box.locator(".cd-check-wait")).to_have_text("Waiting for Avery Quill to check")
+
+
+def test_a_page_opened_before_claudes_step_accepts_nothing_and_shows_the_step(env, page_as, expect, monkeypatch):
+    """Avery opens Marisa while Claude is still writing, Claude then holds a step, and she presses Accept on the
+    old page: the server takes nothing, and the page is read again so the step shows for her to check."""
+    base, url, _b = env
+    add_key(url)
+    iid = record_call(base, MARISA, "816.555.0103", "E2E-CHK-5", "Send me the sealer spec sheet. Call me after the 15th.")
+    pg = page_as("/bd/contact.html?id=%d" % MARISA, AVERY)
+    box = pg.locator('[data-interaction="%d"] [data-check]' % iid)
+    expect(box.locator("[data-check-step]")).to_have_text("It comes with the summary.")
+    assert summarize(url, REPLY, monkeypatch)["step"] == "held"
+    box.get_by_role("button", name="Accept").click()
+    expect(toasts(pg)).to_contain_text("Claude's suggested next step changed after you opened this call.")
+    expect(box.locator("[data-check-step]")).to_have_text("Call Marisa about the sealer, Mon, Nov 16")
+    expect(pg.locator("#cd-next")).not_to_contain_text("Call Marisa about the sealer")
+    box.get_by_role("button", name="Accept").click()
+    expect(pg.locator("[data-check]")).to_have_count(0)
+    expect(pg.locator("#cd-next .cd-step-title")).to_have_text("Call Marisa about the sealer")
