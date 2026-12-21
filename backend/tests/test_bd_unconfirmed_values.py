@@ -24,8 +24,8 @@ import pytest
 
 from bd import config as bd_config
 from bd import find_email
-from test_bd_find_email import (AVERY, BLAIR, CASEY, DEVON, EMERY, FakeClaude, ok, refused, tick,  # noqa: F401
-                                url)
+from test_bd_find_email import (AVERY, BLAIR, CASEY, DEVON, EMERY, FakeClaude, ok, queued_search, refused,  # noqa: F401
+                                tick, url)
 
 DANA, MARISA, WES = 21, 23, 32
 NOW = "2026-11-04T10:30:00-06:00"
@@ -244,14 +244,49 @@ def test_wrong_remove_empties_the_field_marks_it_not_them_and_queues_no_search(s
     [line] = events(casey, MARISA, "email_wrong")
     assert line["by"] == {"id": CASEY, "name": "Casey Moret"} and line["detail"] == "mcole@cottonwoodpaving.example.com"
 
-    # A later person's Find email: Claude is told the value, and the server drops it again.
-    ok(bd_as_user(AVERY).post(url(MARISA)))
+    # A later search (the Nightly search's, after 90 days): Claude is told the value, and the server drops it.
+    queued_search(MARISA, by=None)
     claude = FakeClaude({"results": [
         {"kind": "email", "value": "mcole@cottonwoodpaving.example.com", "source": TEAM_PAGE, "found": True,
          "reason": "x"}]})
     tick(claude)
     assert "mcole@cottonwoodpaving.example.com" in claude.calls[0]["input"].split("Never offer them again:")[1]
     assert ok(bd_as_user(AVERY).get(url(MARISA)))["find_email"]["details"] == []
+
+
+def shown(bd_db, did, kind, value, source=None, found=False):
+    """Another result of the same search as found detail `did`, still shown in the box. Returns its id."""
+    return bd_db.execute(
+        "insert into bd.found_details (contact_id, run_id, kind, value, source_url, found, reason)"
+        " select contact_id, run_id, %s, %s, %s, %s, 'Another result.' from bd.found_details where id = %s"
+        " returning id", (kind, value, source, found, did)).fetchone()["id"]
+
+
+def test_after_wrong_remove_the_other_results_stay_and_use_on_one_saves_a_confirmed_value(seeded, find_on,
+                                                                                          bd_as_user, bd_db):
+    """Spec #1102 S2 (kept by #1103): Wrong, remove marks only that value Not them; the search's other results stay
+    in the box, and the pick is the existing Use, which saves a normal, confirmed value straight away."""
+    did = filled(bd_db, MARISA, "email", "mcole@cottonwoodpaving.example.com")
+    page = shown(bd_db, did, "email", "marisa.cole@cottonwoodpaving.example.com", TEAM_PAGE, True)
+    guess = shown(bd_db, did, "email", "marisa@cottonwoodpaving.example.com")
+    profile = shown(bd_db, did, "profile", "https://www.linkedin.com/in/marisa-cole-example")
+    avery = bd_as_user(AVERY)
+
+    got = ok(avery.post(remove_url(MARISA, did)))
+    assert got["contact"]["email"] is None
+    assert [(d["id"], d["status"], d["unconfirmed"]) for d in got["find_email"]["details"]] == [
+        (page, "shown", False), (guess, "shown", False), (profile, "shown", False)]
+
+    got = ok(avery.post("/api/bd/contacts/%d/found-details/%d/use" % (MARISA, page), json={}))
+    assert got["contact"]["email"] == "marisa.cole@cottonwoodpaving.example.com"
+    assert got["contact"]["unconfirmed_email"] is None                 # a value picked is never Unconfirmed
+    assert [(d["id"], d["status"]) for d in got["find_email"]["details"]] == [
+        (page, "used"), (guess, "shown"), (profile, "shown")]
+    assert tuple(detail_row(bd_db, did).values()) == ("not_them", AVERY)
+    [line] = events(avery, MARISA, "email_found")
+    assert line["by"] == {"id": AVERY, "name": "Avery Quill"}
+    # Draft email reads the contact's email as a normal one now: nothing left to confirm.
+    assert contact(avery, MARISA)["unconfirmed_email"] is None
 
 
 def test_wrong_remove_on_a_phone_empties_the_phone(seeded, bd_as_user, bd_db):

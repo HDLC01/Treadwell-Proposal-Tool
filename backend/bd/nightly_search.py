@@ -7,8 +7,8 @@ email or a phone, and its best result goes into each still-empty field as an Unc
     nightly_search.queue_next(conn, now, owners)   # the look's step, inside one transaction
 
 THIS MODULE ONLY QUEUES. Each look records at most one automatic find run (find_runs.automatic, no starter,
-migration 027), and Find email's worker (bd/find_email_worker.py) runs it exactly as it runs a person's: the
-same web-only Claude call, the same checks, the same found details. The choice and the fill happen in the
+migration 027), and Find email's worker (bd/find_email_worker.py) runs it: the web-only Claude call, the
+checks, the found details. Since #1103 nobody searches by hand, so this is the only search. The choice and the fill happen in the
 transaction that keeps the results (find_email._keep and _fill), so they see the contact as it is then.
 
 WHEN. A look queues only inside the night's window, in Central time: from BD_NIGHTLY_SEARCH_START_HOUR (1 AM)
@@ -19,8 +19,7 @@ and a missed night is not made up during the day. The night is the Central date 
 HOW MANY. At most PER_NIGHT (10) automatic runs are created in one night. The count lives in the database
 (automatic runs whose created_at falls in the night; created_at is the look's own moment), so a restart
 mid-night never doubles a night. One automatic run at a time: a look queues the next only after the last one
-ended, so a person who presses Find email at night waits behind at most one, and no automatic run waits long
-enough to be failed as stale. A transaction advisory lock (LOCK) makes two processes take turns, so two looks
+ended, so no automatic run waits long enough to be failed as stale. A transaction advisory lock (LOCK) makes two processes take turns, so two looks
 at the same moment still make one run.
 
 WHO (decision 1, settled questions 2, 3 and 15; _PICK below). A contact is picked when its email or its phone is
@@ -154,7 +153,7 @@ def queue_next(conn, now: Any, owners: Any) -> dict | None:
         " on conflict (contact_id) where state in ('queued', 'running') do nothing returning id",
         (pick["id"], bizdate.parse_ts(now))).fetchone()
     if run is None:
-        return None                   # a person pressed Find email on it at this very moment
+        return None                   # another search opened on it at this very moment
     log.info("nightly search queued run %s for contact %s (%s of %s tonight)", run["id"], pick["id"], made + 1,
              PER_NIGHT)
     return {"run_id": run["id"], "contact_id": pick["id"]}

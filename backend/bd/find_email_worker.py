@@ -1,5 +1,5 @@
-"""Find email's worker (#998, spec #947): a background thread that runs the searches people asked for,
-one at a time. The search itself (the ask, the checks, what is kept) is bd/find_email.py.
+"""Find email's worker (#998, spec #947): a background thread that runs the queued searches, one at a
+time. Since #1103 only the Nightly search queues them (bd/nightly_search.py); nobody starts one by hand. The search itself (the ask, the checks, what is kept) is bd/find_email.py.
 
 Built like the call summary's worker (bd/call_summary_worker.py), for the same reasons:
 
@@ -12,10 +12,9 @@ Built like the call summary's worker (bd/call_summary_worker.py), for the same r
   * It runs only when BD_FIND_EMAIL_ENABLED (default off) and BD itself (BD_ENABLED) are on.
   * Claude runs with no database connection held (find_email.run_one).
 
-One deliberate difference: NOTHING IS RETRIED ON ITS OWN. A person pressed Find email, so a failed run
-is marked failed with a plain reason and waits for them to press Search again. The Nightly search's
-automatic runs (bd/nightly_search.py, #1069) are run here too, the same way, oldest first beside people's;
-it is the nightly worker, not this one, that may queue a failed contact again on a later night.
+One deliberate difference: NOTHING IS RETRIED HERE. A failed run is marked failed with a plain reason; it
+is the nightly worker (bd/nightly_search.py, #1069), not this one, that may queue a failed contact again on a
+later night. A person's run still queued from before #1103 is run the same way, oldest first.
 
 THE RUNNER is handed in by main.py at startup (set_runner(main._bd_find_email_via_cli)): BD never
 imports main.py. It is the web-only runner (backend/claude_web_runner.py): web search and web page

@@ -158,10 +158,11 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/contacts/{id}/gmail-compose"): _open("salesperson"),
     ("POST", "/api/bd/no-answer-emails/preview"): _open("salesperson"),
     ("POST", "/api/bd/no-answer-emails"): _open("salesperson"),
-    # Find email (#998): the edit-contact rule to start; a BD manager reads the results (decision 10)
-    ("POST", "/api/bd/contacts/{id}/find-email"): _open("salesperson", "assistant"),
+    # Find email (#998): nobody starts a search by hand since #1103, so the start route has no role rule (it
+    # refuses every BD role alike); a BD manager reads the results (decision 10)
+    ("POST", "/api/bd/contacts/{id}/find-email"): ANY,
     ("GET", "/api/bd/contacts/{id}/find-email"): ANY,
-    # Use this email / phone and Not them (#999): the edit-contact rule, as Find is.
+    # Use this email / phone and Not them (#999): the edit-contact rule.
     ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/use"): _open("salesperson", "assistant"),
     ("POST", "/api/bd/contacts/{id}/found-details/{detail_id}/not-them"): _open("salesperson", "assistant"),
     # Confirmed and Wrong, remove on an Unconfirmed email or phone (#1066): the edit-contact rule, as Use is.
