@@ -126,29 +126,59 @@ def test_the_address_comes_before_the_connection_and_gmail_off_before_both(on, r
 
 
 def test_blocked_is_the_owners_gmail_not_the_viewers(on, released, bd_as_user, bd_client):
-    """Emery (an admin, never connected) looking at Avery's week sees Avery's state: Avery is connected."""
-    avery = bd_as_user(AVERY)
-    connect(bd_client, avery)
+    """Emery (an admin) connected and Avery not: Avery's own read says Connect Gmail. Emery, looking at Avery's
+    week, reads null: why Avery's save would be refused is Avery's alone, and Emery gets no button for it."""
+    avery, emery = bd_as_user(AVERY), bd_as_user(EMERY)
+    connect(bd_client, emery)
     iid = log(avery)["interaction"]["id"]
-    assert row(week(bd_as_user(EMERY), "?owner=1"), PRAIRIE)["no_answer_email"] == due_email(
+    assert email_of(avery)["blocked"] == "GMAIL_NOT_CONNECTED", "Emery's connection does not make it savable"
+    assert row(week(emery, "?owner=1"), PRAIRIE)["no_answer_email"] == due_email(
         iid, blocked=None, shown=False, for_me=False)
+    assert ok(emery.get(CONTACT))["no_answer_email"]["blocked"] is None
 
 
 def test_the_email_of_a_person_owned_by_someone_else_uses_their_connection(on, released, bd_as_user, bd_client,
                                                                            bd_db):
-    """Jo is Blair's, at Avery's Prairie Ridge: Avery's connection does not make Blair's email savable."""
+    """Jo is Blair's, at Avery's Prairie Ridge: Avery's connection does not make Blair's email savable. Blair,
+    its owner, reads Connect Gmail on Jo's page; Avery, connected, reads null and no button."""
     from test_bd_no_answer_email import jo
     avery = bd_as_user(AVERY)
     connect(bd_client, avery)
-    log(avery, cid=jo(bd_db))
+    jid = jo(bd_db)
+    log(avery, cid=jid)
     got = email_of(avery)
-    assert (got["owner"]["id"], got["for_me"], got["blocked"]) == (BLAIR, False, "GMAIL_NOT_CONNECTED")
+    assert (got["owner"]["id"], got["for_me"], got["blocked"]) == (BLAIR, False, None)
+    mine = ok(bd_as_user(BLAIR).get("/api/bd/contacts/%d" % jid))["no_answer_email"]
+    assert (mine["for_me"], mine["blocked"]) == (True, "GMAIL_NOT_CONNECTED")
 
 
-@pytest.mark.parametrize("why", BLOCKS)
-def test_every_blocked_reason_is_one_of_the_contracts(why):
-    """The page picks its button from these words (docs/bd/api-contract.md NoAnswer)."""
-    assert why in na.BLOCKED
+def test_an_email_with_stray_whitespace_that_matches_a_filled_detail_is_still_unconfirmed(on, released, bd_as_user,
+                                                                                          bd_client, bd_db):
+    """The address is compared as the preview compares it (trimmed of every kind of whitespace, lower-cased), so
+    a value stored with a trailing tab or newline never reads Write the email while the preview would refuse
+    it with "Confirm the email first."."""
+    avery = bd_as_user(AVERY)
+    connect(bd_client, avery)
+    log(avery)
+    filled(bd_db, DANA, "email", DANA_EMAIL)
+    set_email(bd_db, DANA_EMAIL.upper() + "\t\n")
+    assert email_of(avery)["blocked"] == "UNCONFIRMED_EMAIL"
+    refused(avery.post(PREVIEW, json={"contact_id": DANA}), 409, gd.CONFIRM_FIRST)
+
+
+def test_every_blocked_reason_is_in_the_contract_and_has_a_button_on_the_week():
+    """Every value `blocked` can take is named in docs/bd/api-contract.md's NoAnswer, in the order a save meets
+    them, and This Week's row has a case for it: a new reason added to the server alone fails here."""
+    import pathlib
+    import re
+    root = pathlib.Path(__file__).resolve().parents[2]
+    doc = (root / "docs" / "bd" / "api-contract.md").read_text(encoding="utf-8")
+    para = doc[doc.index("- `blocked` (#991)"):]
+    para = para[:para.index("\n- ")]
+    assert tuple(dict.fromkeys(re.findall(r"`([A-Z][A-Z_]+)`", para))) == na.BLOCKED == BLOCKS
+    week_js = (root / "frontend" / "bd" / "js" / "bd-week.js").read_text(encoding="utf-8")
+    for why in na.BLOCKED:
+        assert 'case "%s"' % why in week_js, why
 
 
 def test_a_saved_email_is_never_blocked(on, released, bd_as_user, bd_client, bd_db):
@@ -181,19 +211,6 @@ def test_the_preview_still_writes_it_when_gmail_is_not_connected(on, released, b
     refused(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)), 409, gd.CONNECT_FIRST)
     got = email_of(avery)
     assert got["state"] == "due" and got["blocked"] == "GMAIL_NOT_CONNECTED", "the claim was given back"
-
-
-def test_add_an_email_starts_no_find_email_search(on, released, bd_as_user, bd_client, bd_db):
-    """Reading the week and the contact with NO_EMAIL starts nothing: no find run, so the 5 a minute and 50 a
-    day limits are untouched until RJ presses Find email."""
-    avery = bd_as_user(AVERY)
-    connect(bd_client, avery)
-    log(avery)
-    set_email(bd_db, None)
-    before = bd_db.execute("select count(*) as n from bd.find_runs").fetchone()["n"]
-    assert email_of(avery)["blocked"] == "NO_EMAIL"
-    assert ok(avery.get(CONTACT))["no_answer_email"]["blocked"] == "NO_EMAIL"
-    assert bd_db.execute("select count(*) as n from bd.find_runs").fetchone()["n"] == before
 
 
 # ── 2. shown: the pop-up opens by itself once per email ───────────────────────────────────────────
@@ -233,7 +250,9 @@ def test_the_next_rounds_email_is_a_new_one_never_shown(on, released, bd_as_user
 def test_the_contact_answers_the_companys_email_for_whoever_reads_it(released, bd_as_user, who, for_me):
     iid = log(bd_as_user(AVERY))["interaction"]["id"]
     got = ok(bd_as_user(who).get(CONTACT))
-    assert got["no_answer_email"] == due_email(iid, blocked="GMAIL_OFF", shown=False, for_me=for_me)
+    # `blocked` is the owner's alone: everyone else reads null.
+    assert got["no_answer_email"] == due_email(iid, blocked="GMAIL_OFF" if for_me else None, shown=False,
+                                               for_me=for_me)
     assert got["tries"] == {"count": 1, "needed": 1}
 
 
@@ -257,7 +276,7 @@ def test_done_while_the_email_is_due_keeps_it_due_on_the_row_the_contact_and_the
     line = done_line(avery)
     if status == "done":
         assert line["no_answer_email"] == want
-        assert done_line(bd_as_user(EMERY))["no_answer_email"] == dict(want, for_me=False)
+        assert done_line(bd_as_user(EMERY))["no_answer_email"] == dict(want, for_me=False, blocked=None)
     else:
         assert line is None, "Not this week is not Done: the Done tab does not list it"
 

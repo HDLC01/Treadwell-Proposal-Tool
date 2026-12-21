@@ -131,13 +131,13 @@ def test_a_call_nobody_answered_or_a_voicemail_we_left_makes_the_email_due_for_t
 @pytest.mark.parametrize("who, query", [(EMERY, "?owner=1"), (DEVON, "?owner=1")])
 def test_anyone_else_looking_at_averys_week_sees_the_email_as_avery_s(released, bd_as_user, who, query):
     iid = log(bd_as_user(AVERY))["interaction"]["id"]
-    assert row(week(bd_as_user(who), query), PRAIRIE)["no_answer_email"] == due_email(iid, for_me=False, blocked=OFF)
+    assert row(week(bd_as_user(who), query), PRAIRIE)["no_answer_email"] == due_email(iid, for_me=False, blocked=None)
 
 
 def test_an_admin_logging_a_try_on_averys_contact_gets_no_email_of_their_own(released, bd_as_user):
     """The email is always the contact owner's, whoever logged the try (answer 15)."""
     got = log(bd_as_user(EMERY))
-    assert got["no_answer_email"] == due_email(got["interaction"]["id"], for_me=False, blocked=OFF)
+    assert got["no_answer_email"] == due_email(got["interaction"]["id"], for_me=False, blocked=None)
     assert row(week(bd_as_user(AVERY)), PRAIRIE)["no_answer_email"]["for_me"] is True
 
 
@@ -145,7 +145,7 @@ def test_a_try_to_anyone_at_the_company_counts_and_the_email_is_that_persons_own
     """Jo is Blair's, at Avery's Prairie Ridge: the try to Jo reached the count, so it is Blair's email, To Jo."""
     jid = jo(bd_db)
     got = log(bd_as_user(AVERY), cid=jid)
-    assert got["no_answer_email"] == due_email(got["interaction"]["id"], contact_id=jid, for_me=False, blocked=OFF,
+    assert got["no_answer_email"] == due_email(got["interaction"]["id"], contact_id=jid, for_me=False, blocked=None,
                                                to={"name": "Jo Ferris", "email": "jo.ferris@prairieridge.example.com"},
                                                owner={"id": BLAIR, "name": "Blair Fenn"})
     assert row(week(bd_as_user(AVERY)), PRAIRIE)["no_answer_email"]["owner"]["id"] == BLAIR

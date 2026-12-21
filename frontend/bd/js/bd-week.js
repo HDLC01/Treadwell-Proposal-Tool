@@ -970,11 +970,13 @@
       case "NO_EMAIL": case "BAD_EMAIL":
         return '<a class="btn wk-na-btn" data-act="na-add" href="' + esc(BD.pageHref("/bd/contact.html?id=", na.contact_id, "&from=week&add=email")) +
           '" aria-label="' + esc("Add an email for " + to) + '">' + icon("plus", 18) + "<span>Add an email</span></a>";
-      case "UNCONFIRMED_EMAIL":
-        return naPerson(r, na) && (naPerson(r, na).unconfirmed_email)
+      case "UNCONFIRMED_EMAIL": {
+        var who = naPerson(r, na);
+        return who && who.unconfirmed_email
           ? b("na-confirm", " btn-warn", "warning", "Confirm the email first", "Confirm " + to + "'s email first")
           : '<a class="btn btn-warn wk-na-btn" data-act="na-add" href="' + esc(BD.pageHref("/bd/contact.html?id=", na.contact_id, "&from=week")) +
-            '">' + icon("warning", 18) + "<span>Confirm the email first</span></a>";
+            '" aria-label="' + esc("Confirm " + to + "'s email first") + '">' + icon("warning", 18) + "<span>Confirm the email first</span></a>";
+      }
       case "GMAIL_NOT_CONNECTED": return b("na-connect", "", "mail", "Connect Gmail", "Connect Gmail to save the email to " + to);
       case "GMAIL_ENDED": return b("na-connect", "", "mail", "Reconnect Gmail", "Reconnect Gmail to save the email to " + to);
       case "GMAIL_OFF": return '<span class="wk-na-why">' + esc(NA_OFF) + "</span>";
@@ -1671,14 +1673,18 @@
 
   function onCallChange(r, c, ev) {
     BD.store.del(CALL_KEY, { session: true });
-    var res = ev && ev.result;
-    if (!res) return;                                 // closed with nothing sent: nothing changed
+    var res = ev && ev.result, closed = !!ev && ev.type === "closed";
+    if (!res) {                                       // closed with nothing sent: nothing changed
+      if (closed) naTakePending();
+      return;
+    }
     var na = noAnswerFor(ev), seq = ++callSeq;
     // A logged call leaves the row open (#1011): the refresh brings its people's new facts.
     refreshAll([c.id]).then(function () {
       // The No-answer email this entry made due opens once the after-a-call box has closed (#990), as the
       // sheet's latest answer has it (changed to Answered meanwhile, there is none).
-      if (na && seq === callSeq && !window.BDCall.isOpen()) { openNoAnswer(r, na); return; }
+      if (na && seq === callSeq && !window.BDCall.isOpen()) { naPending = null; openNoAnswer(r, na); return; }
+      if (closed && seq === callSeq && naTakePending()) return;
       // The redraw replaced the focused element: put focus back on the row, not on <body>.
       var a = document.activeElement;
       if (window.BDCall.isOpen() || (a && a !== document.body && document.contains(a))) return;
@@ -1698,6 +1704,9 @@
   // the sheet has closed, and once per email on this page. Saving it leaves the row open; its Saved view
   // offers "Mark <Company> Done", the row's own Done, never pressed for the person.
   var naOpened = {}, naAsking = {};
+  /** An email that was to open by itself while a call box was open (back from Google with a dialled call
+   *  not yet saved): it opens once that box closes, unless something opened meanwhile. */
+  var naPending = null;
 
   /** The No-answer email an after-a-call event should open, or null. */
   function noAnswerFor(ev) {
@@ -1718,7 +1727,11 @@
     BD.gmail.status().then(function (g) {
       delete naAsking[na.id];
       // Something else opened meanwhile: not marked opened, so the next closed call box tries again.
-      if ((!byButton && naOpened[na.id]) || window.BDDraft.isOpen() || window.BDCall.isOpen()) return;
+      if ((!byButton && naOpened[na.id]) || window.BDDraft.isOpen() || window.BDCall.isOpen()) {
+        if (!byButton && !naOpened[na.id] && window.BDCall.isOpen()) naPending = na.id;
+        return;
+      }
+      if (naPending === na.id) naPending = null;
       naOpened[na.id] = true;
       // The call box's toast ("...waits in Next steps", Show the sheet) would sit over the pop-up's buttons.
       BD.clearToasts();
@@ -1828,6 +1841,18 @@
     if (BD.gmail.takeReturn() !== "connected") return true;
     var hit = naRowOf(id);
     if (hit && naWritable(hit.na)) openNoAnswer(hit.r, hit.na, false);
+    return true;
+  }
+
+  /** The email that waited for a call box to close (naPending): its pop-up now, when it is still mine to
+   *  write and nothing else is open. True when it opens. */
+  function naTakePending() {
+    var id = naPending;
+    naPending = null;
+    if (id == null || naOpened[id] || window.BDCall.isOpen() || window.BDDraft.isOpen()) return false;
+    var hit = naRowOf(id);
+    if (!hit || !naWritable(hit.na)) return false;
+    openNoAnswer(hit.r, hit.na, false);
     return true;
   }
 

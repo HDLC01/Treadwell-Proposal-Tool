@@ -729,8 +729,9 @@ out on every read from the logged entries. Only the shown mark and the save are 
   takes it off This Week.
 - `kind`: `null` until saved, then `no_answer` (#992 adds `header_draft`, a header Draft email that
   counts as the round's email).
-- `blocked` (#991): on a `due` email, why it cannot be saved yet, for its **owner** (whoever reads it), or
-  `null` when it can be. In the order a save meets them: `GMAIL_OFF` (Gmail drafts are not set up on this
+- `blocked` (#991): on a `due` email read by its **owner** (`for_me`), why it cannot be saved yet, or
+  `null` when it can be. Everyone else reads `null`: it is about the owner's own Gmail connection, and
+  nobody else gets a button for it. In the order a save meets them: `GMAIL_OFF` (Gmail drafts are not set up on this
   server), `NO_EMAIL` (the person tried has no email), `BAD_EMAIL` (one that is not a plain address),
   `UNCONFIRMED_EMAIL` (#1068: an Unconfirmed email, the Nightly search's, nobody has confirmed),
   `GMAIL_NOT_CONNECTED` (the owner never connected Gmail, or disconnected) and `GMAIL_ENDED` (Google

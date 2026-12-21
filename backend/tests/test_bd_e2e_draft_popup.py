@@ -133,8 +133,8 @@ def test_on_this_week_closing_keeps_the_words_and_save_ends_on_saved(week_as, ex
     expect(s).to_have_count(0)
     expect(pg.locator("#wk-greeting")).to_be_focused()
     kept = pg.evaluate("() => JSON.parse(sessionStorage.getItem('bd_gmail_draft'))")
-    assert kept == {"id": "week-test", "subject": EMAIL["subject"], "body": "Hi Dana,\n\nMy own words.",
-                    "contact": "21"}, kept
+    assert kept == [{"id": "week-test", "subject": EMAIL["subject"], "body": "Hi Dana,\n\nMy own words.",
+                     "contact": "21"}], kept
 
     pg.evaluate("() => window.__open()")
     s = sheet(pg)

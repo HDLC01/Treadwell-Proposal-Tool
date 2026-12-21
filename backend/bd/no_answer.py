@@ -225,15 +225,16 @@ def _shown(conn, ids: list) -> set:
 
 
 def _reach(conn, contact_ids: list) -> dict:
-    """{contact_id: what `blocked` reads}: the person's address, whether it is an Unconfirmed email (#1066, as
-    gmail_drafts.email_unconfirmed compares it), and their OWNER's Gmail connection (found by the owner's
-    sign-in email, as gmail_drafts.status finds it: none, live, or ended and why)."""
+    """{contact_id: what `blocked` reads}: the person's address, the values of their 'filled' email Found details
+    (an Unconfirmed email, #1066, is one of them: `blocked` compares the address trimmed and lower-cased in
+    Python, exactly as gmail_drafts.email_unconfirmed does at the preview), and their OWNER's Gmail connection
+    (found by the owner's sign-in email, as gmail_drafts.status finds it: none, live, or ended and why)."""
     if not contact_ids:
         return {}
     return {r["id"]: r for r in conn.execute(
         "select c.id, c.email,"
-        " exists (select 1 from found_details f where f.contact_id = c.id and f.kind = 'email'"
-        "   and f.status = 'filled' and f.value = lower(btrim(c.email))) as unconfirmed,"
+        " array(select f.value from found_details f where f.contact_id = c.id and f.kind = 'email'"
+        "   and f.status = 'filled') as filled,"
         " g.email is not null as has_connection, g.disconnected_at, g.disconnected_reason"
         " from contacts c left join users u on u.id = c.owner_id"
         " left join gmail_connections g on g.email = lower(btrim(u.email))"
@@ -249,7 +250,7 @@ def blocked(r: Any, off: bool) -> str | None:
         return "NO_EMAIL"
     if not gd._EMAIL.match(address):
         return "BAD_EMAIL"
-    if r["unconfirmed"]:
+    if address.lower() in (r.get("filled") or ()):
         return "UNCONFIRMED_EMAIL"
     if not r["has_connection"] or r["disconnected_at"] is not None:
         return "GMAIL_ENDED" if r["has_connection"] and r["disconnected_reason"] == "expired" else "GMAIL_NOT_CONNECTED"
@@ -294,12 +295,14 @@ def _load(conn, company_ids: Any, me_id: Any) -> dict:
 
 
 def _fill_in(conn, ids: list, out: dict) -> None:
-    """Each email's `shown`, and each due one's `blocked` (#991), in two reads for every company at once."""
+    """Each email's `shown`, and each due one's `blocked` (#991), in two reads for every company at once.
+    `blocked` is its owner's alone (for_me): it says why THEIR save would be refused (their Gmail connection
+    among it), and nobody else gets a button for it, so everyone else reads null."""
     emails = [v["email"] for v in out.values() if v["email"] is not None]
     if not emails:
         return
     shown = _shown(conn, ids)
-    due = [e for e in emails if e["state"] == "due"]
+    due = [e for e in emails if e["state"] == "due" and e["for_me"]]
     reach = _reach(conn, sorted({e["contact_id"] for e in due}))
     off = gd.setup_problem() is not None
     for e in emails:
