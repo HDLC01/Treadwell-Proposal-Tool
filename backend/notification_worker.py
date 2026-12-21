@@ -56,8 +56,8 @@ first read is a baseline: what Basisboard holds then is not news. The board and 
 each take their own: one that did not answer then takes it at its next answer (FIRST_READS).
 
 THE SWITCHES:
-  BELL_WORKER_ENABLED  on | off  (default ON: the bell gets nothing new without it. It sends no
-                                  email yet, and reads only what the feed used to read.)
+  BELL_WORKER_ENABLED  on | off  (default ON: the bell gets nothing new without it, and no Urgent
+                                  email goes out. It reads only what the feed used to read.)
   BELL_WORKER_ONLY     emails    (bell.only_people: when set, only these people get bell rows, for
                                   staging's fixture users)
   BELL_BASISBOARD_ENABLED       on | off  (default ON: Basisboard and the Lead inbox on the clock
@@ -66,6 +66,14 @@ THE SWITCHES:
                                            it works only from this worker's read)
   BELL_BASISBOARD_EVERY_MIN     minutes between reads (default 15, 5 to 240)
   BELL_BASISBOARD_DAILY_BUDGET  requests a Central day (default 1000, 0 to 10000)
+  BELL_URGENT_EMAIL_ENABLED     on | off  (default ON: each tick ends by emailing the Urgent rows
+                                           whose time has come, through the portal's staff
+                                           alert endpoint (#976, bell_email). Staging's
+                                           compose defaults it to OFF: it would email real
+                                           people)
+  BELL_URGENT_EMAIL_NEEDS_ONLY  on | off  (default OFF. Staging's compose sets it ON: the Urgent
+                                           email sends nothing unless BELL_WORKER_ONLY names
+                                           the fixture users)
   BELL_BD_MORNING_ENABLED       on | off  (default ON: the BD morning list above. Staging's compose
                                            keeps it OFF, whatever its .env says: staging's BD data
                                            holds RJ's real contacts)
@@ -93,6 +101,7 @@ from typing import Any, Dict, Iterable, List, Optional
 import basisboard_client
 import bell
 import bell_bd
+import bell_email
 import bell_outbox
 import bell_timers
 import leads_worker
@@ -478,6 +487,13 @@ def _tick(now: datetime, scan: Optional[bool]) -> Dict[str, Any]:
             log.warning("bell: the timers failed (%s)", type(exc).__name__)
     if bd_morning_due(now):
         new += _bd_morning(now)
+    try:
+        # After everything new is recorded: an Urgent row's email (#976, bell_email).
+        bell_email.send_due(now)
+    except store.NotSetUp:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the rows wait for the next tick
+        log.warning("bell: the Urgent email failed (%s)", type(exc).__name__)
     tidied = retention_due(now) and _retention(now)
     return {"ran": True, "set_up": True, "new": new, "scanned": scanned,
             "basisboard": wants_basisboard, "retention": bool(tidied)}

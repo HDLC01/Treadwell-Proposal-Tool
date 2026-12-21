@@ -20,6 +20,7 @@ included), the way the spec's seam drives it; `tick=False` reads the feed alone.
 from datetime import datetime, timezone
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 import basisboard_client
@@ -56,6 +57,10 @@ class World:
         self.recipients = []               # the Notification Sending roster's rows
         self.overrides = []                # its per-project adds and mutes
         self.portal_down = False           # the portal answers nothing while this is set
+        self.alerts = []                   # what the bell asked the portal to email (#976)
+        self.alert_fail = set()            # addresses the portal's alert email fails to reach
+        self.alert_invalid = set()         # addresses the portal refuses as not an address
+        self.alert_status = 0              # the portal refuses the whole alert with this status
         self.down_paths = set()            # ...or only these paths (no query string)
         self.store = {"profiles": [
             {"id": "u%d" % i, "email": e, "role": role, "status": s}
@@ -215,6 +220,15 @@ def _fake_portal(world):
             rows = [dict(r) for r in world.outbox if r["id"] > after][:limit]
             return {"ok": True, "events": rows,
                     "max_id": max([r["id"] for r in world.outbox] or [0])}
+        if base == "/api/admin/staff-alert":
+            world.alerts.append(dict(body or {}))
+            if world.alert_status:
+                raise HTTPException(world.alert_status, "bad_recipients")
+            to = list((body or {}).get("to") or [])
+            bad = [e for e in to if e in world.alert_invalid]
+            good = [e for e in to if e not in world.alert_invalid]
+            return {"ok": True, "emailed": [e for e in good if e not in world.alert_fail],
+                    "failed": [e for e in good if e in world.alert_fail], "invalid": bad}
         if base == "/api/admin/staff-events/prune":
             world.pruned.append((body or {}).get("through"))
             return {"ok": True, "deleted": 0}
@@ -262,6 +276,8 @@ def world(monkeypatch):
     monkeypatch.delenv("SERVICE_TOKEN", raising=False)
     monkeypatch.delenv("BELL_WORKER_ENABLED", raising=False)
     monkeypatch.delenv("BELL_WORKER_ONLY", raising=False)
+    monkeypatch.delenv("BELL_URGENT_EMAIL_ENABLED", raising=False)
+    monkeypatch.delenv("BELL_URGENT_EMAIL_NEEDS_ONLY", raising=False)
     monkeypatch.setattr(main.leads_worker, "ensure_started", lambda **k: None)
     monkeypatch.setattr(supabase_client, "verify_token",
                         lambda authorization: TOKENS[(authorization or "").split()[-1]])

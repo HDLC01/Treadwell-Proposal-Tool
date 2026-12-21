@@ -95,6 +95,33 @@ def add_office_hours(start: datetime, hours: float) -> datetime:
         at = closing
 
 
+# Quiet hours (GLOSSARY.md, decision 9 on #967; #976): a weekday 8 PM to 7 AM Central, and the whole
+# weekend, Friday 8 PM to Monday 7 AM. The bell's own Urgent email waits them out, and so do the
+# portal's staff emails about a Customer's message (its held-email queue). The bell row always
+# shows the real time.
+QUIET_FROM, QUIET_UNTIL = 20, 7
+
+
+def in_quiet_hours(now: Optional[datetime] = None) -> bool:
+    """Is `now` inside quiet hours, in Central?"""
+    local = biz_now(now)
+    return local.weekday() >= 5 or local.hour >= QUIET_FROM or local.hour < QUIET_UNTIL
+
+
+def after_quiet_hours(when: datetime) -> datetime:
+    """`when` itself outside quiet hours, else the next weekday 7 AM Central after it. A wall-clock
+    time in Central, so a daylight-saving change in the night moves nothing."""
+    if not in_quiet_hours(when):
+        return when
+    local = biz_now(when)
+    day = local.date()
+    if local.hour >= QUIET_UNTIL or local.weekday() >= 5:
+        day += timedelta(days=1)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    return datetime(day.year, day.month, day.day, QUIET_UNTIL, tzinfo=biz_tz())
+
+
 def to_central(stamp: Any) -> Optional[datetime]:
     """An ISO stamp as the real moment in Central, or None when it cannot be read. Takes "Z" and
     any offset; a time with no offset is read as UTC. A plain date ("2026-12-15": a deadline, a
