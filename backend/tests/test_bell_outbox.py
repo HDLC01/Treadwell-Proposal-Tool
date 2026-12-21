@@ -335,9 +335,22 @@ def test_the_worker_keeps_the_scan_events_and_passes_the_active_staff(world, mon
                         lambda active, now=None, days=90, keep_sources=(), keep_keys=():
                         seen.append((sorted(active), tuple(keep_sources), tuple(keep_keys))) or {})
     launch(world)
-    assert seen and seen[0][1] == (bell.SCAN_SOURCE, bell_timers.SOURCE)
+    # The timers' events are kept by key once a scan has said which facts still hold (#975):
+    # launch day's scan found none.
+    assert seen and seen[0][1] == (bell.SCAN_SOURCE,)
     assert seen[0][2] == (), "the follow-up tasks are not read any more (#975)"
     assert KYLE in seen[0][0] and "paused@example.test" not in seen[0][0]
+
+
+def test_before_any_scan_the_worker_keeps_every_timer_event(world, monkeypatch):
+    """No scan in this process yet (the app just restarted): nothing says which of the timers'
+    facts still hold, so retention keeps them all rather than raise one again as news."""
+    seen = []
+    monkeypatch.setattr(notification_store, "retention",
+                        lambda active, now=None, days=90, keep_sources=(), keep_keys=():
+                        seen.append((tuple(keep_sources), tuple(keep_keys))) or {})
+    world.tick(scan=False)
+    assert seen == [((bell.SCAN_SOURCE, bell_timers.SOURCE), ())]
 
 
 def test_retention_with_no_staff_list_closes_nobody(world):

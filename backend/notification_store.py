@@ -514,18 +514,6 @@ def mark_card_seen(person: str, card: Optional[str], up_to: int = 0) -> bool:
     return True
 
 
-def has_card(person: str, card: Optional[str]) -> bool:
-    """Does this person have this card on their own Bell (read or not, dismissed or not)? Raises
-    NotSetUp."""
-    person = _email(person)
-    subject = split_card_id(card)
-    if not person or not subject:
-        return False
-    found = _run(get_client().table(CARDS).select("subject_key").eq("person_email", person)
-                 .eq("subject_kind", subject[0]).eq("subject_key", subject[1])).data
-    return bool(found)
-
-
 def _recount(sb, person: str, kind: str, key: str, now_iso: str) -> None:
     """Put a card's unread count, level and pin back in step with its unread rows."""
     res = _run(sb.table(ROWS).select("id,level").eq("person_email", person)
@@ -649,6 +637,64 @@ def open_events(source: str, types: Iterable[str] = ()) -> List[Dict[str, Any]]:
                       .in_("event_id", part).is_("read_at", "null").order("id"))
         unread.update(int(r["event_id"]) for r in rows if r.get("event_id") is not None)
     return [e for e in found if int(e["id"]) in unread]
+
+
+_EVENT_COLUMNS = "id,type,source,source_key,project_key,proposal_id,occurred_at,data"
+
+
+def find_events(types: Iterable[str], *, source: Optional[str] = None,
+                proposal_ids: Optional[Iterable[Any]] = None,
+                project_keys: Optional[Iterable[Any]] = None) -> List[Dict[str, Any]]:
+    """Every event of these types, read or not (of one source, when given), on these Proposals or
+    these Project keys (#975: a Handled marker, a Customer question on one Project). An empty list
+    of Proposals or Project keys finds nothing; neither given reads every event of the types.
+    Raises NotSetUp."""
+    sb = get_client()
+    types = sorted({str(t) for t in types if t})
+    if not types:
+        return []
+    column, values = ("proposal_id", proposal_ids) if proposal_ids is not None \
+        else ("project_key", project_keys) if project_keys is not None else ("", None)
+    wanted = None if values is None else sorted({str(v) for v in values if v})
+    if wanted is not None and not wanted:
+        return []
+
+    def build(part=None):
+        q = sb.table(EVENTS).select(_EVENT_COLUMNS).in_("type", types)
+        if source:
+            q = q.eq("source", source)
+        if part is not None:
+            q = q.in_(column, part)
+        return q.order("id")
+    if wanted is None:
+        found = _paged(build)
+    else:
+        found = []
+        for part in _chunks(wanted):
+            found.extend(_paged(lambda part=part: build(part)))
+    return [e for e in found if str(e.get("type")) in types
+            and (not source or e.get("source") == source)
+            and (wanted is None or str(e.get(column) or "") in wanted)]
+
+
+def cards_holding(person: str, event_ids: Iterable[Any], *, unread_only: bool = False) -> set:
+    """The card ids on this person's own Bell that hold a row of one of these events (an unread
+    one, with `unread_only`): who may press Handled, and on which card (#975). Raises NotSetUp."""
+    person = _email(person)
+    ids = sorted({int(i) for i in event_ids if i is not None})
+    if not person or not ids:
+        return set()
+    sb = get_client()
+    out = set()
+    for part in _chunks(ids):
+        q = (sb.table(ROWS).select("id,event_id,subject_kind,subject_key")
+             .eq("person_email", person).in_("event_id", part))
+        if unread_only:
+            q = q.is_("read_at", "null")
+        for r in _run(q).data or []:
+            if r.get("subject_kind") and r.get("subject_key"):
+                out.add(card_id(str(r["subject_kind"]), str(r["subject_key"])))
+    return out
 
 
 def close_events(event_ids: Iterable[Any], now: Optional[datetime] = None) -> int:

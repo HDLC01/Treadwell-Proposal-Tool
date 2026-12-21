@@ -271,10 +271,11 @@ def _one_event(r: Mapping[str, Any], found: Mapping[str, Dict[str, Any]], groups
     ev["data"]["outbox_id"] = r.get("id")
     tab = _TAB.get(rule)
     if tab:
-        # The scope decision opens a scope still open, which the portal names (its own approved
-        # scope's drawer shows the deposit task first); everything else opens its own Proposal.
+        # A scope group's note opens a scope still open, which the portal names (its home scope
+        # may be approved or paused, and an approved scope's drawer shows the deposit task
+        # first); a Proposal on its own opens itself.
         d = r.get("detail") if isinstance(r.get("detail"), Mapping) else {}
-        opens = str(d.get("link_proposal_id") or "").strip() if rule == "decide_scopes" else ""
+        opens = str(d.get("link_proposal_id") or "").strip()
         ev["data"]["link"] = tab_link(opens or pid, found.get(opens) or summary, tab)
     # Who the portal already emailed about it: the staff email path (#976) reads this, so a
     # person is never emailed twice for one moment.

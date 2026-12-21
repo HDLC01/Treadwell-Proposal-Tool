@@ -223,6 +223,7 @@ async function page(feed, opts) {
     .find((c) => c.querySelector(".tw-notif-title").textContent.indexOf(title) >= 0);
   return {
     sent, navigated, view, card,
+    serve: (f) => { feed = f; },          // what /api/bell answers from now on
     openBell: async () => { bellBtn.fire("click"); await settle(); },
     press: async (title, cls) => { card(title).querySelector(cls).fire("click"); await settle(); },
     switchTo: async (label) => {
@@ -379,12 +380,34 @@ const FEED = { ok: true, set_up: true, badge: 2, urgent: 1, popups: ["project|pr
   p = await page(Q);
   await p.openBell();
   out.handled = { before: p.view().cards.map((c) => ({ title: c.title, buttons: c.buttons })) };
+  // The server, asked again after Handled: the question is read, the card has nothing unread.
+  p.serve({ ok: true, set_up: true, badge: 1, urgent: 0, popups: [], cards: [
+    C({ id: "project|proposal:p1", event_id: 11, row_id: 14, kind: "question_unanswered",
+        level: "urgent", unread: false, pinned: false, title: "Jayhawk",
+        body: "No staff reply in 4 office hours", handle: false }),
+    Q.cards[1]] });
+  const at = p.sent.length;
   await p.press("Jayhawk", ".tw-notif-handled");
-  out.handled.sent = p.sent.slice(-1)[0];
+  out.handled.sent = p.sent.slice(at).map((r) => ({ method: r.method, path: r.path, body: r.body }));
   out.handled.after = p.view().cards.map((c) => ({ title: c.title, unread: c.unread,
                                                     buttons: c.buttons }));
   out.handled.pinned = p.view().pinned;
   out.handled.navigated = p.navigated;
+
+  // 16. Handled on a card whose newest line is another one (the Customer opened it again): that
+  //     line stays unread here, and the server's answer is what the card then shows.
+  const Q2 = { ok: true, set_up: true, badge: 1, urgent: 1, popups: [], cards: [
+    C({ id: "project|proposal:p1", event_id: 12, row_id: 15, kind: "proposal_viewed", more: 1,
+        title: "Jayhawk", body: "Opened the proposal", handle: true })] };
+  p = await page(Q2);
+  await p.openBell();
+  p.serve({ ok: true, set_up: true, badge: 1, urgent: 0, popups: [], cards: [
+    C({ id: "project|proposal:p1", event_id: 12, row_id: 15, kind: "proposal_viewed",
+        level: "normal", pinned: false, title: "Jayhawk", body: "Opened the proposal",
+        handle: false })] });
+  await p.press("Jayhawk", ".tw-notif-handled");
+  out.handledOther = p.view().cards.map((c) => ({ title: c.title, unread: c.unread,
+                                                   buttons: c.buttons }));
 
   process.stdout.write(JSON.stringify(out) + "\n");
 })().catch((e) => { process.stderr.write(String(e && e.stack || e) + "\n"); process.exit(1); });

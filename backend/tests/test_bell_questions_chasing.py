@@ -24,6 +24,7 @@ import pytest
 
 import bell
 import notification_routing as routing
+import notification_store
 import project_facts
 from bell_world import ADMIN, KYLE, KYLENE, RJ, WILL, client, launch  # noqa: F401
 from bell_world import world as _world  # noqa: F401
@@ -294,8 +295,8 @@ def test_an_out_of_office_is_never_a_question(world):
 
 
 def test_a_handled_question_still_waiting_after_90_days_is_not_raised_again(world):
-    """Retention keeps the timers' events (like the Project scan's): deleting a closed
-    escalation would raise the same question again as news."""
+    """Retention keeps the Handled line a question still waiting rests on: deleting it would
+    raise the same question again as news. The closed escalation itself may go."""
     world.now = central(15, 9, 0)
     row = sent_job(world)
     launch(world)
@@ -306,8 +307,214 @@ def test_a_handled_question_still_waiting_after_90_days_is_not_raised_again(worl
     world.now += timedelta(days=91)
     world.tick()                                # the day's retention runs here
     world.tick()
-    assert len(escalations(world)) == 1
+    assert len(events(world, "question_handled")) == 1, "the Handled line was deleted"
+    assert all(by == "system" for ev in escalations(world) for _p, _l, by in rows_of(world, ev))
+    assert len(escalations(world)) <= 1
     assert world.bell("kyle")["badge"] == 0 and world.bell("admin")["badge"] == 0
+
+
+# ── Handled, after review (#975) ─────────────────────────────────────────────
+def handled(world, who="kyle", title="Jayhawk"):
+    card = world.card(who, title)
+    assert card["handle"] is True, "Handled is not offered"
+    return world.post(who, "handled", {"card": card["id"]})
+
+
+def test_after_handled_a_new_question_gets_its_own_4_office_hours(world):
+    """The portal's oldest unanswered time stays on the handled question until somebody types a
+    reply, so the second question is timed from its own line (story 37)."""
+    world.now = central(15, 9, 0)
+    row = sent_job(world)
+    launch(world)
+    ask(world, row)
+    world.now = central(15, 10, 0)
+    handled(world)
+    world.now = central(15, 11, 0)
+    ask(world, row)
+    assert row["oldest_unanswered_at"] == central(15, 9, 0).isoformat()
+    world.tick()
+    world.now = central(15, 14, 59)
+    world.tick()
+    assert escalations(world) == []
+
+    world.now = central(15, 15, 0)
+    world.tick()
+
+    [ev] = escalations(world)
+    assert people(world, ev) == sorted([ADMIN, KYLE])
+    head = world.card("admin", "Jayhawk")
+    assert head["pinned"] and head["body"] == \
+        "No staff reply in 4 office hours · asked Tue Dec 15, 11:00 AM"
+
+
+def test_handled_twice_and_a_third_question_still_rings(world):
+    world.now = central(15, 9, 0)
+    row = sent_job(world)
+    launch(world)
+    ask(world, row)
+    world.now = central(15, 10, 0)
+    handled(world)
+    world.now = central(15, 11, 0)
+    ask(world, row)
+    world.now = central(15, 12, 0)
+    handled(world)
+    world.now = central(15, 16, 30)
+    world.tick()
+    assert escalations(world) == []
+    assert world.card("kyle", "Jayhawk")["handle"] is False
+
+    world.now = central(16, 8, 0)
+    ask(world, row)
+    world.now = central(16, 12, 0)
+    world.tick()
+    assert len(escalations(world)) == 1
+
+
+def test_handled_is_still_offered_after_the_estimator_reads_the_question(world):
+    """Kyle clicks the card to read the question, then answers it by phone: the button must not
+    vanish at the moment he read it, or the 4-hour escalation fires anyway."""
+    world.now = central(15, 9, 0)
+    row = sent_job(world)
+    launch(world)
+    ask(world, row)
+    world.now = central(15, 9, 5)
+    world.post("kyle", "read", {"card": world.card("kyle", "Jayhawk")["id"]})
+    card = world.card("kyle", "Jayhawk")
+    assert not card["unread"] and card["handle"] is True
+
+    handled(world)
+    world.now = central(15, 13, 0)
+    world.tick()
+    assert escalations(world) == []
+
+
+def test_handled_is_offered_when_a_newer_line_is_the_cards_newest(world):
+    world.now = central(15, 9, 0)
+    row = sent_job(world)
+    launch(world)
+    ask(world, row)
+    world.now = central(15, 9, 30)
+    world.opened("p1", "Jayhawk")
+    card = world.card("kyle", "Jayhawk")
+    assert card["kind"] != "customer_question" and card["handle"] is True
+
+
+def test_billing_holding_the_card_for_a_deposit_line_cannot_press_handled(world):
+    """Kylene has the Project's card from the deposit item, not from the question: Handled is
+    neither offered to her nor accepted from her, and Kyle's question still escalates."""
+    world.now = central(15, 10, 0)
+    row = approved_job(world, central(1, 9, 0))
+    launch(world)
+    ask(world, row)
+    kylene = world.card("kylene", "Jayhawk")
+    assert kylene["handle"] is False
+
+    out = world.post("kylene", "handled", {"card": kylene["id"]})
+
+    assert out["found"] is False
+    assert events(world, "question_handled") == []
+    assert world.card("kyle", "Jayhawk")["pinned"]
+    world.now = central(15, 14, 0)
+    world.tick()
+    assert people(world, escalations(world)[0]) == sorted([ADMIN, KYLE])
+
+
+def test_handled_while_the_status_read_is_down_still_holds(world):
+    """The question came in through the outbox while the status read failed: Handled is still
+    offered (the line is unread) and still stops the escalation, without the status read."""
+    world.now = central(15, 9, 0)
+    row = sent_job(world)
+    launch(world)
+    world.down_paths.add("/api/admin/proposal-status")
+    ask(world, row)
+    handled(world)
+    world.down_paths.clear()
+    world.now = central(15, 13, 0)
+    world.tick()
+    assert escalations(world) == []
+    assert world.bell("admin")["cards"] == []
+
+
+def test_an_escalation_a_handled_press_missed_is_closed_by_the_next_scan(world, monkeypatch):
+    """A scan records the escalation while Handled is being pressed, after it collected the lines
+    to close: the Handled line still says the question is dealt with, so the next scan closes it."""
+    world.now = central(15, 9, 0)
+    row = sent_job(world)
+    launch(world)
+    ask(world, row)
+    world.now = central(15, 13, 0)
+    world.tick()
+    real = notification_store.close_events
+    monkeypatch.setattr(notification_store, "close_events", lambda ids, now=None: 0)
+    handled(world)
+    monkeypatch.setattr(notification_store, "close_events", real)
+    [ev] = escalations(world)
+    assert all(by is None for _p, _l, by in rows_of(world, ev))
+
+    world.now = central(15, 13, 5)
+    world.tick()
+
+    assert rows_of(world, ev) == [(ADMIN, "urgent", "system"), (KYLE, "urgent", "system")]
+
+
+# ── unknown is not answered; clocks from two machines ───────────────────────
+def test_while_the_portal_cannot_count_the_unanswered_an_escalation_stays_open(world):
+    world.now = central(15, 9, 0)
+    row = sent_job(world)
+    launch(world)
+    ask(world, row)
+    world.now = central(15, 13, 0)
+    world.tick()
+    [ev] = escalations(world)
+    row.update(unanswered=None, oldest_unanswered_at=None)      # the portal's count failed
+
+    world.now = central(15, 13, 5)
+    world.tick()
+
+    assert all(by is None for _p, _l, by in rows_of(world, ev)), "closed on an unknown count"
+    [question] = events(world, "customer_question")
+    assert all(by is None for _p, _l, by in rows_of(world, question))
+    assert world.card("kyle", "Jayhawk")["pinned"]
+
+
+def test_a_question_the_portal_cannot_count_is_never_raised(world):
+    world.now = central(15, 9, 0)
+    row = sent_job(world)
+    launch(world)
+    ask(world, row)
+    row["unanswered"] = None
+    world.now = central(15, 16, 0)
+    world.tick()
+    assert escalations(world) == []
+
+
+def test_a_question_line_stamped_just_before_the_portals_own_time_stays_open(world):
+    """The outbox line and the message are stamped by two clocks: a line 30 seconds older than
+    the portal's oldest unanswered time is that same question, still waiting."""
+    world.now = central(15, 9, 0)
+    row = sent_job(world)
+    launch(world)
+    ask(world, row)
+    row["oldest_unanswered_at"] = (central(15, 9, 0) + timedelta(seconds=30)).isoformat()
+    world.now = central(15, 9, 5)
+    world.tick()
+    [question] = events(world, "customer_question")
+    assert all(by is None for _p, _l, by in rows_of(world, question))
+
+
+def test_a_question_newer_than_the_status_read_is_not_closed_as_answered(world):
+    """The status read was made a moment before the question was saved, so it says nothing
+    waits: a line that new is left for the next scan, which sees the question."""
+    world.now = central(15, 9, 0)
+    sent_job(world, unanswered=0, oldest_unanswered_at=None)
+    launch(world)
+    world.customer_message("p1", "Jayhawk", at=world.now - timedelta(seconds=20))
+    world.tick()
+    [question] = events(world, "customer_question")
+    assert all(by is None for _p, _l, by in rows_of(world, question))
+    world.now = central(15, 9, 10)
+    world.tick()                                # still nothing waiting: it was answered
+    assert all(by == "system" for _p, _l, by in rows_of(world, question))
 
 
 def test_a_question_already_overdue_at_launch_is_recorded_read(world):
@@ -421,6 +628,58 @@ def test_a_revision_that_clears_the_approval_closes_the_unpaid_item(world):
     assert rows_of(world, ev) == [(KYLENE, "normal", "system")]
 
 
+def test_a_lost_proposal_that_keeps_its_approval_time_is_not_chased(world):
+    world.now = central(15, 10, 0)
+    approved_job(world, central(15, 9, 0))
+    world.portal_rows[0]["proposal_status"] = "closed_lost"
+    launch(world)
+    world.now = central(28, 10, 0)
+    world.tick()
+    assert events(world, "deposit_unpaid") == []
+
+
+def test_a_fact_already_recorded_is_not_built_again_every_scan(world, monkeypatch):
+    """Building an item reads the Projects list (and each Project past it); a deposit never
+    marked received holds for weeks, and the scan runs every few minutes."""
+    import bell_outbox
+    built = []
+    real = bell_outbox.summaries_for
+    monkeypatch.setattr(bell_outbox, "summaries_for",
+                        lambda pids: built.append(list(pids)) or real(pids))
+    world.now = central(15, 10, 0)
+    approved_job(world, central(1, 9, 0))
+    launch(world)
+    assert built == [["p1"]]
+    for minutes in (5, 10, 15):
+        world.now = central(15, 10, minutes)
+        world.tick()
+    assert built == [["p1"]]
+    assert len(events(world, "deposit_unpaid")) == 1
+
+
+def test_retention_lets_a_settled_item_go_and_keeps_one_still_holding(world):
+    """Retention keeps only the timers' events whose fact still holds: a deposit since received
+    goes after 90 days, one still not in stays (deleting it would chase it again as new)."""
+    world.now = central(15, 10, 0)
+    paid = approved_job(world, central(15, 9, 0))
+    approved_job(world, central(15, 9, 0), pid="p2", name="Sysco")
+    launch(world)
+    world.now = central(22, 10, 0)
+    world.tick()
+    assert len(events(world, "deposit_unpaid")) == 2
+    paid["deposit_status"] = "received"
+    world.tick()
+    world.post("kylene", "read", {"card": world.card("kylene", "Sysco")["id"]})
+
+    world.now += timedelta(days=91)
+    world.tick()                                # the day's retention runs here
+    world.tick()
+
+    left = events(world, "deposit_unpaid")
+    assert [e["proposal_id"] for e in left] == ["p2"]
+    assert world.bell("kylene")["badge"] == 0
+
+
 def test_a_deposit_already_overdue_at_launch_is_recorded_read(world):
     world.now = central(15, 10, 0)
     approved_job(world, central(1, 9, 0))
@@ -442,6 +701,16 @@ def test_follow_ups_done_is_a_normal_item_for_the_estimator(world):
     assert card["link"] == "/portal.html?open=p1&sec=followup"
     [ev] = events(world, "followups_done")
     assert people(world, ev) == [KYLE]
+
+
+def test_a_scope_groups_follow_ups_done_opens_the_scope_the_portal_names(world):
+    """The group's note lives on its home scope, which may be approved or paused: the card opens
+    the open scope the portal's email button opens."""
+    sent_job(world, "s1", "Acme Labs")
+    launch(world)
+    world.outbox_row("s1", "followups_done", actor_kind="system", project="Acme Labs",
+                     step="not_opened", sent=2, emailed=[KYLE], link_proposal_id="s2")
+    assert world.card("kyle", "Acme Labs")["link"] == "/portal.html?open=s2&sec=followup"
 
 
 def test_decide_the_other_scopes_is_raised_again_with_each_reminder(world):

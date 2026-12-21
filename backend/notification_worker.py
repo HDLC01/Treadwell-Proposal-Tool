@@ -125,6 +125,7 @@ _HEALTH: Dict[str, Dict[str, Any]] = {}       # source -> {"first_failure_at": d
 
 
 def reset_for_tests() -> None:
+    bell_timers.reset_for_tests()
     with _LOCK:
         _CLOCK.clear()
         # bb: Basisboard's read clock, loaded from the store once (_bb_state).
@@ -500,9 +501,16 @@ def _retention(now: datetime) -> bool:
                     type(exc).__name__)
         active = []
     try:
-        # The scan's and the timers' events stay while their fact can still hold: deleting one
-        # would raise the same overdue bid date, or the same unanswered question, again as news.
-        store.retention(active, now=now, keep_sources=(bell.SCAN_SOURCE, bell_timers.SOURCE))
+        # The scan's events stay while their fact can still hold: deleting one would raise the
+        # same overdue bid date again as news. So do the timers' whose fact the last scan saw
+        # still holding (a question still late, a deposit still not in, the Handled line a
+        # waiting question rests on); before any scan in this process, all of the timers'.
+        live = bell_timers.live_keys()
+        if live is None:
+            store.retention(active, now=now, keep_sources=(bell.SCAN_SOURCE, bell_timers.SOURCE))
+        else:
+            store.retention(active, now=now, keep_sources=(bell.SCAN_SOURCE,),
+                            keep_keys=sorted(live))
     except store.NotSetUp:
         raise
     except Exception as exc:  # noqa: BLE001 - tried again on the next tick

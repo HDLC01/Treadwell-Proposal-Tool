@@ -1209,14 +1209,15 @@
       list.querySelectorAll(".tw-notif-handled").forEach((b) =>
         b.addEventListener("click", (e) => { e.stopPropagation(); handledCard(b.dataset.card); }));
     }
-    /** Handled: the question is dealt with, for everyone it went to (the server marks it read
-     *  and never raises it again), so here the card is read and offers Handled no more. */
+    /** Handled: the question is dealt with, for everyone it went to (the server reads the
+     *  question and its escalation and never raises it again). Any other line on the card stays
+     *  as it was, so the card is not guessed read here: the bell asks the server how it stands. */
     function handledCard(id) {
       const c = cards.find((x) => x.id === id);
-      if (c) { c.unread = false; c.unseen = false; c.more = 0; c.pinned = false; c.handle = false; }
+      if (c) c.handle = false;
       closeHere(id);
-      post("/api/bell/handled", { card: id });
       renderList();
+      post("/api/bell/handled", { card: id }).then(() => check(true));
     }
     function readCard(id, leaving) {
       const c = cards.find((x) => x.id === id);

@@ -10796,9 +10796,10 @@ def api_bell_dismiss(body: BellCardIn, request: Request) -> Dict[str, Any]:
 @app.post("/api/bell/handled")
 def api_bell_handled(body: BellCardIn, request: Request) -> Dict[str, Any]:
     """The Handled button on a Project card holding a Customer question (#975, decision 20 on
-    #967): a call answered it, so its open questions and their 4-office-hour escalation are read
-    for everyone they went to, and that question is never raised again. Only on the caller's own
-    card (`found` False otherwise, and nothing changes)."""
+    #967): a call answered it, so the Project's questions and their 4-office-hour escalation are
+    read for everyone they went to, and no question asked before it is raised again. Only for a
+    person who was given a question or its escalation on that card (`found` False otherwise, and
+    nothing changes)."""
     return _bell_action(request, lambda person: bell_timers.handle(person, body.card))
 
 

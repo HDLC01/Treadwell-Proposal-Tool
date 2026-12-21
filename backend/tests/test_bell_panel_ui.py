@@ -123,15 +123,25 @@ def test_a_question_card_offers_handled_and_no_other_card_does(ran):
     assert before["Sysco"] == ["Mark read", "Dismiss"]
 
 
-def test_handled_sends_that_one_card_and_reads_it_here(ran):
+def test_handled_sends_that_one_card_then_asks_how_the_card_stands(ran):
     h = ran["handled"]
-    assert h["sent"]["path"] == "/api/bell/handled"
-    assert h["sent"]["body"] == {"card": "project|proposal:p1"}
+    assert h["sent"][0] == {"method": "POST", "path": "/api/bell/handled",
+                            "body": {"card": "project|proposal:p1"}}
+    assert {"method": "GET", "path": "/api/bell", "body": None} in h["sent"][1:], \
+        "the bell did not ask the server again after Handled"
     after = {c["title"]: c for c in h["after"]}
     assert after["Jayhawk"]["unread"] is False
     assert after["Jayhawk"]["buttons"] == ["Dismiss"], "Handled stays on a handled card"
     assert after["Sysco"]["unread"] is True
     assert h["pinned"] == [False, False] and h["navigated"] == []
+
+
+def test_handled_leaves_another_unread_line_on_the_card_unread(ran):
+    """The server reads only the question and its escalation: a newer line on the card (the
+    Customer opened it again) is still unread, so the card is not shown read."""
+    [card] = ran["handledOther"]
+    assert card["unread"] is True
+    assert card["buttons"] == ["Mark read", "Dismiss"]
 
 
 def test_handled_is_a_44px_target_on_a_phone():

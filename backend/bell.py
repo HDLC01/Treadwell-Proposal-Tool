@@ -1148,10 +1148,6 @@ def plural(n: int, word: str) -> str:
 
 
 # ── the feed ──────────────────────────────────────────────────────────────
-# The lines a Handled button clears (bell_timers): a Customer question and its escalation.
-HANDLE_KINDS = ("customer_question", "question_unanswered")
-
-
 def not_set_up() -> Dict[str, Any]:
     return {"ok": True, "set_up": False, "note": NOT_SET_UP, "cards": [], "badge": 0,
             "urgent": 0, "popups": [], "popup_rows": {}, "sources": []}
@@ -1207,7 +1203,8 @@ def feed(person: str, now: Optional[datetime] = None, *, view: str = MINE,
     clock and records what is new; this never calls the portal, Basisboard, the Lead inbox or the
     Projects list, so a slow source can never hold the bell. Never raises for a missing table: that
     is "not set up"."""
-    import notification_worker      # here: the worker imports this module
+    import bell_timers              # here: both import this module
+    import notification_worker
     person = (person or "").strip().lower()
     try:
         if view == TEAM:
@@ -1218,13 +1215,14 @@ def feed(person: str, now: Optional[datetime] = None, *, view: str = MINE,
         else:
             out = store.feed(person, now=now)
         lines = notification_worker.source_lines(now)
+        # The Handled button (#975, decision 20 on #967): a card of your own holding a Customer
+        # question, or its 4-office-hour escalation, while that question still waits for a reply
+        # (bell_timers.handle_cards), whatever the card's newest line and read or not.
+        offers = bell_timers.handle_cards(person, out.get("cards") or [])
     except store.NotSetUp:
         return not_set_up()
     for card in out.get("cards") or []:
-        # The Handled button (#975, decision 20 on #967): a card of your own whose newest unread
-        # line is a Customer question, or its 4-office-hour escalation (bell_timers.handle).
-        card["handle"] = bool(card.get("mine", True) and card.get("unread")
-                              and card.get("kind") in HANDLE_KINDS)
+        card["handle"] = card.get("id") in offers
     return {"ok": True, "set_up": True, "view": TEAM if view == TEAM else MINE, **out,
             "sources": lines}
 
