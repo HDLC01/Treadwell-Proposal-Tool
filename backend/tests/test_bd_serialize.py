@@ -167,7 +167,10 @@ POTENTIAL_SPEC = {
     "email": is_str, "name": opt(is_str), "company": opt(is_str), "company_source": is_str,
     "company_note": opt(is_str), "phone": opt(is_str), "state": is_str, "added_by": opt(is_dict),
     "set_aside_by": opt(is_dict), "decided_at": opt(is_ts), "contact": opt(is_dict),
-    "archived_account": opt(is_dict), "archived_contact": opt(is_dict), "proposals": lambda v: type(v) is list,
+    "archived_account": opt(is_dict), "archived_contact": opt(is_dict),
+    "account_kind": opt(lambda v: v in ("bd", "maintenance")), "account_name": opt(is_str),
+    "added_as": opt(lambda v: v in ("bd", "maintenance")),
+    "proposals": lambda v: type(v) is list,
 }
 POTENTIAL_PROPOSAL_SPEC = {
     "project_id": is_str, "project_name": opt(is_str), "scope_name": opt(is_str), "pipeline": is_str,
@@ -1096,7 +1099,8 @@ def test_potential_contact_exact_output_money_is_a_float_and_the_send_is_central
         "email": "mia.thornton@switchgrass.example.com", "name": "Mia Thornton", "company": None,
         "company_source": "none", "company_note": None, "phone": "816-555-0182", "state": "to_review",
         "added_by": None, "set_aside_by": None, "decided_at": None, "contact": None,
-        "archived_account": None, "archived_contact": None}
+        "archived_account": None, "archived_contact": None, "account_kind": None, "account_name": None,
+        "added_as": None}
 
 
 def test_potential_contact_at_an_archived_account_names_it_and_its_owner():
@@ -1116,8 +1120,19 @@ def test_potential_contact_minimal_person():
     out = check_shape(serialize.potential_contact({"email": "ann@a.example.com", "state": "to_review"}), POTENTIAL_SPEC)
     assert out["proposals"] == [] and out["company_source"] == "none"
     for key in ("name", "company", "company_note", "phone", "added_by", "set_aside_by", "decided_at", "contact",
-                "archived_account", "archived_contact"):
+                "archived_account", "archived_contact", "account_kind", "account_name", "added_as"):
         assert out[key] is None
+
+
+def test_potential_contact_names_the_kind_of_its_account_and_what_it_was_added_as():
+    """#1091: the kind of the account the company note names, and on an Added card what Add made them."""
+    out = check_shape(serialize.potential_contact(potential_person(account_kind="maintenance",
+                                                                   account_name="Kaw Valley Cold Storage")),
+                      POTENTIAL_SPEC)
+    assert (out["account_kind"], out["account_name"], out["added_as"]) == (
+        "maintenance", "Kaw Valley Cold Storage", None)
+    out = check_shape(serialize.potential_contact(potential_person(state="added", added_as="bd")), POTENTIAL_SPEC)
+    assert (out["account_kind"], out["added_as"]) == (None, "bd")
 
 
 @pytest.mark.parametrize("key", ["email", "state"])

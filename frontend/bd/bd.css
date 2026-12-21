@@ -2162,6 +2162,12 @@
 .bd-app .rv-restore { gap: 6px; min-width: 0; max-width: 100%; white-space: normal; text-align: center;
   padding-top: 6px; padding-bottom: 6px; }
 .bd-app .rv-restore > span { min-width: 0; overflow-wrap: anywhere; }
+/* #1091: Add as maintenance beside Add to BD, or one "Add to <Company>" with the note naming the account's
+   kind (bd-review.js addBtnsHtml). A long company name wraps inside the button, as Restore's does. */
+.bd-app .rv-actions > .rv-add-btn { min-width: 0; max-width: 100%; white-space: normal; text-align: center;
+  padding-top: 6px; padding-bottom: 6px; }
+.bd-app .rv-add-btn > span { min-width: 0; overflow-wrap: anywhere; }
+.bd-app .rv-kind { align-self: center; font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--bd-ink-2); }
 @media (max-width: 767px) {
   /* the three tabs share the row, none scrolled out of sight */
   .bd-app .rv-views.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
@@ -2184,6 +2190,9 @@
   .bd-app .rv-actions > .btn { flex: 1 1 0; }
   .bd-app .rv-added-foot > .btn, .bd-app .rv-aside-foot > .btn { flex: 1 1 100%; }
   .bd-app .rv-actions > .rv-restore { flex: 1 1 100%; }
+  /* each Add button on its own row under Edit and Not a BD contact, the kind's note above it */
+  .bd-app .rv-actions > .rv-add-btn { flex: 1 1 100%; }
+  .bd-app .rv-kind { flex: 1 1 100%; text-align: center; }
 }
 
 /* ── Analytics ──────────────────────────────────────────────────────────────────────────── */

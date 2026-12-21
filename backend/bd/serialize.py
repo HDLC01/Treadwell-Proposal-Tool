@@ -649,6 +649,11 @@ def potential_contact(person: Mapping[str, Any]) -> dict:
         # there, that contact ({id, name}); else null. The page offers "Restore <Company> first" instead of Add.
         "archived_account": person.get("archived_account"),
         "archived_contact": person.get("archived_contact"),
+        # #1091: the kind ("bd" | "maintenance") of the live account the company note names, so the page offers
+        # one "Add to <Company>"; null when the company is not in BD. On an Added card, what Add made them.
+        "account_kind": person.get("account_kind"),
+        "account_name": person.get("account_name"),
+        "added_as": person.get("added_as"),
         "proposals": [potential_proposal(p) for p in person.get("proposals") or ()],
     }
 
