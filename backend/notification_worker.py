@@ -493,7 +493,8 @@ def _retention(now: datetime) -> bool:
                     type(exc).__name__)
         active = []
     try:
-        store.retention(active, now=now, keep_sources=(bell.SCAN_SOURCE,))
+        store.retention(active, now=now, keep_sources=(bell.SCAN_SOURCE,),
+                        keep_keys=(bell.FOLLOWUP_TASK_KEY,))
     except store.NotSetUp:
         raise
     except Exception as exc:  # noqa: BLE001 - tried again on the next tick

@@ -15,10 +15,12 @@ import pytest
 
 import bell
 import bell_outbox
+import drafts
 import main
 import notification_routing as routing
 import notification_store
 import notification_worker
+import notifications
 from bell_world import KYLE, KYLENE, RJ, WILL, World, client, launch  # noqa: F401
 from bell_world import world as _world  # noqa: F401
 
@@ -51,7 +53,11 @@ def test_reopening_a_lost_but_approved_proposal_gives_no_approved(world):
     launch(world)
     world.approved("p1", "Jayhawk")
     world.tick()
+    # The old bell's trigger: the status read goes Lost, then back to Approved on the reopen.
+    world.portal_rows[0]["proposal_status"] = "closed_lost"
     staff_row(world, "p1", "proposal_lost", reason="price")
+    world.tick()
+    world.portal_rows[0]["proposal_status"] = "approved"
     staff_row(world, "p1", "proposal_reopened")
     world.tick()
 
@@ -62,7 +68,7 @@ def test_reopening_a_lost_but_approved_proposal_gives_no_approved(world):
     assert reopened[0]["data"]["body"] == "Reopened by staff · by RJ"
     assert events(world, "proposal_lost")[0]["data"]["body"] == \
         "Closed Lost by staff · price · by RJ"
-    assert RJ not in people(world, reopened[0]), "the person who did it is not told"
+    assert people(world, reopened[0]) == [KYLE], "the estimator hears staff reopened it"
 
 
 def test_replaying_an_outbox_page_with_more_than_800_proposals_makes_no_duplicates(world):
@@ -128,7 +134,7 @@ def test_a_type_the_tool_does_not_know_passes_the_cursor_and_reaches_nobody(worl
     world.outbox_row("p1", "something_new", project="Jayhawk")
     world.tick()
 
-    assert events(world) == [] or all(e["type"] != "something_new" for e in events(world))
+    assert events(world) == [], "a row type the tool does not know reaches nobody"
     saved = json.loads(notification_store.source(bell_outbox.SOURCE)["read_cursor"])
     assert saved["after"] == world.outbox[-1]["id"]
 
@@ -208,8 +214,8 @@ def test_a_deposit_invoice_is_info_for_billing_and_says_how_it_went(world):
 
     auto, resent = sorted(events(world, "deposit_invoice"), key=lambda e: e["id"])
     assert auto["level"] == routing.INFO and people(world, auto) == [KYLENE]
-    assert auto["data"]["body"] == "Deposit invoice INV-1001 · sent automatically"
-    assert resent["data"]["body"] == "Deposit invoice INV-1001 · resent · by Will"
+    assert auto["data"]["body"] == "Deposit invoice INV-1001 issued automatically"
+    assert resent["data"]["body"] == "Deposit invoice INV-1001 issued again · by Will"
 
 
 def test_deposit_received_names_who_marked_it(world):
@@ -325,10 +331,11 @@ def test_retention_keeps_the_project_scans_events_so_an_old_overdue_bid_is_not_n
 def test_the_worker_keeps_the_scan_events_and_passes_the_active_staff(world, monkeypatch):
     seen = []
     monkeypatch.setattr(notification_store, "retention",
-                        lambda active, now=None, days=90, keep_sources=():
-                        seen.append((sorted(active), tuple(keep_sources))) or {})
+                        lambda active, now=None, days=90, keep_sources=(), keep_keys=():
+                        seen.append((sorted(active), tuple(keep_sources), tuple(keep_keys))) or {})
     launch(world)
     assert seen and seen[0][1] == (bell.SCAN_SOURCE,)
+    assert seen[0][2] == (bell.FOLLOWUP_TASK_KEY,)
     assert KYLE in seen[0][0] and "paused@example.test" not in seen[0][0]
 
 
@@ -387,3 +394,114 @@ def test_the_worker_no_longer_reads_the_old_bells_state(world):
     assert not hasattr(notifications, "STATE_PATH") and not hasattr(notifications, "_load_state")
     assert "pipeline" not in bell._HOOKS
     assert notification_worker.retention_due(world.now)
+
+
+# ── review fixes (#974) ─────────────────────────────────────────────────────
+def test_a_row_with_a_number_the_tool_cannot_read_still_reaches_people(world):
+    world.project("p1", "Jayhawk")
+    world.sent("p1", "Jayhawk", estimator_email=KYLE)
+    launch(world)
+    world.outbox_row("p1", "customer_delayed", project="Jayhawk", months="a few")
+    world.approved("p1", "Jayhawk", batch_count="two")
+    world.opened("p1", "Jayhawk", revision_no="2nd")
+    world.tick()
+
+    assert events(world, "customer_delayed")[0]["data"]["body"] == "Customer says it is delayed"
+    assert events(world, "proposal_approved")[0]["data"]["body"] == \
+        "Approved the proposal · $12,000"
+    assert events(world, "proposal_viewed")[0]["data"]["body"] == "Opened the proposal"
+
+
+def test_one_row_the_tool_cannot_turn_into_an_event_is_passed_over_not_a_stuck_outbox(
+        world, monkeypatch):
+    """One bad row must not stop every Customer step after it: it is passed over (logged by its
+    id and the exception type), the rest are recorded, and the cursor moves on."""
+    world.project("p1", "Jayhawk")
+    world.sent("p1", "Jayhawk", estimator_email=KYLE)
+    launch(world)
+    bad = world.outbox_row("p1", "customer_back_on", project="Jayhawk")
+    world.opened("p1", "Jayhawk")
+    real = bell_outbox.words
+
+    def words(rule, row):
+        if row.get("id") == bad:
+            raise ValueError("a detail a later portal writes differently")
+        return real(rule, row)
+    monkeypatch.setattr(bell_outbox, "words", words)
+    world.tick()
+    world.tick()
+
+    assert events(world, "customer_back_on") == []
+    assert len(events(world, "proposal_viewed")) == 1
+    saved = json.loads(notification_store.source(bell_outbox.SOURCE)["read_cursor"])
+    assert saved["after"] == world.outbox[-1]["id"]
+    assert notification_worker._health(notification_worker.PORTAL).get("first_failure_at") \
+        is None, "one bad row is not the portal being down"
+
+
+def test_a_project_deleted_from_the_tool_is_told_once_not_twice(world):
+    """The tool's delete hides the portal row (which writes "proposal_deleted") and then trashes
+    the draft (which logs "trashed"): one action, one line on the card."""
+    world.project("p1", "Jayhawk")                      # Kyle created it
+    world.sent("p1", "Jayhawk", assigned_estimator=RJ, estimator_email=RJ)
+    launch(world)
+    staff_row(world, "p1", "proposal_deleted", by=WILL)
+    drafts.trash_draft("p1", WILL)
+    world.tick()
+
+    assert events(world, "proposal_deleted") == []
+    trashed, = events(world, "trashed")
+    assert people(world, trashed) == sorted([KYLE, RJ])
+    assert world.badge("rj") == 1
+
+
+def test_retention_never_leaves_an_unread_card_blank(world):
+    """A card whose newest event was read and is 90 days old, while an older line on it is still
+    unread: the card points at its newest surviving event, not at nothing."""
+    world.project("p1", "Jayhawk")
+    world.sent("p1", "Jayhawk", estimator_email=KYLE)
+    launch(world)
+    world.customer_message("p1", "Jayhawk", body="When can you start?")
+    world.tick()
+    world.now += timedelta(minutes=5)
+    world.opened("p1", "Jayhawk")
+    world.tick()
+    viewed, = events(world, "proposal_viewed")
+    world.post("kyle", "read", {"event_id": viewed["id"]})
+
+    world.now += timedelta(days=91)
+    notification_store.retention([KYLE, WILL, KYLENE, RJ], now=world.now,
+                                 keep_sources=(bell.SCAN_SOURCE,))
+
+    assert events(world, "proposal_viewed") == []
+    card = world.card("kyle", "Jayhawk", tick=False)
+    assert card["unread"] and card["pinned"]
+    assert card["body"] == "When can you start?"
+
+
+def test_a_scope_decision_still_waiting_after_90_days_does_not_ring_again(world):
+    world.project("p1", "Jayhawk")
+    world.sent("p1", "Jayhawk", estimator_email=KYLE)
+    launch(world)
+    world.followup_tasks.append({"id": 7, "stage": "decision", "proposal_id": "p1",
+                                 "project_name": "Jayhawk", "due_at": "2026-12-01"})
+    world.tick()
+    card = world.card("kyle", "Jayhawk", tick=False)
+    world.post("kyle", "read", {"card": card["id"]})
+    assert world.badge("kyle") == 0
+
+    world.now += timedelta(days=91)
+    world.tick()                                # the day's retention runs here
+    world.tick()
+
+    assert world.badge("kyle") == 0
+    assert len([e for e in events(world) if e["source_key"].startswith("fut:")]) == 1
+
+
+def test_the_first_run_waits_for_the_portal_without_spending_a_basisboard_read(
+        world, monkeypatch):
+    calls = []
+    monkeypatch.setattr(notifications, "collect_items",
+                        lambda **kw: calls.append(kw) or ([], []))
+    assert bell.record_todays_items(basisboard=True, rost=None, rows=None) == 0
+    assert calls == [], "a read the first run throws away spends the shared daily quota"

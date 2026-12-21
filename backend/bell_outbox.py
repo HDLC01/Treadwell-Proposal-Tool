@@ -22,7 +22,13 @@ listening is not news). The portal ships first, so rows it wrote before the tool
 passed over; the old bell announced those as they happened.
 
 Each row maps to one routing rule (RULES). A type this table does not know reaches nobody and the
-cursor still passes it: a new kind of row is given recipients on purpose, in both repos.
+cursor still passes it: a new kind of row is given recipients on purpose, in both repos. A row this
+module cannot turn into an event (a detail a later portal writes in another shape) is passed over
+on its own, logged by its id: one bad row must never stop every Customer step after it.
+
+"Proposal deleted in the portal" is told only when the tool did not trash the same Project: the
+tool's own delete hides the portal row first and then trashes the draft, which raises "Moved to the
+Trash" for the same people, so recording both would be two lines for one action.
 
 Logs carry fixed text, counts and exception types, never an email, a name or a card's text.
 """
@@ -83,6 +89,14 @@ def _by(who: Any) -> str:
     return bell.person_name(who) if who and "@" in str(who) else str(who or "")
 
 
+def _int(value: Any) -> int:
+    """A whole number from an outbox detail, or 0 when it is missing or not a number."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _money(value: Any) -> str:
     try:
         return "${:,.0f}".format(float(value))
@@ -106,22 +120,22 @@ def words(rule: str, row: Mapping[str, Any]) -> str:
             parts.append(str(d["options"]))
         if _money(d.get("total")):
             parts.append(_money(d.get("total")))
-        if int(d.get("batch_count") or 0) > 1:
-            parts.append("one of %d approved together" % int(d["batch_count"]))
+        if _int(d.get("batch_count")) > 1:
+            parts.append("one of %d approved together" % _int(d.get("batch_count")))
         return " · ".join(parts)
     if rule == "proposal_viewed":
-        rev = int(d.get("revision_no") or 0)
+        rev = _int(d.get("revision_no"))
         return ("Opened revision %d" % rev) if rev > 1 else "Opened the proposal"
     if rule == "proposal_sent":
         return "Proposal sent" + by
     if rule == "revision_sent":
-        return "Revision %d sent" % int(d.get("revision_no") or 2) + by
+        return "Revision %d sent" % (_int(d.get("revision_no")) or 2) + by
     if rule == "proposal_lost":
         return routing.RULES[rule].words + (" · " + str(d["reason"]) if d.get("reason") else "") + by
     if rule in ("proposal_reopened", "proposal_deleted"):
         return routing.RULES[rule].words + by
     if rule == "customer_delayed":
-        months = int(d.get("months") or 0)
+        months = _int(d.get("months"))
         until = bell._day(d.get("until"))
         return ("Customer says it is delayed"
                 + (" · about %d month%s" % (months, "" if months == 1 else "s") if months else "")
@@ -134,11 +148,12 @@ def words(rule: str, row: Mapping[str, Any]) -> str:
     if rule == "deposit_received":
         return "Deposit received" + by
     if rule == "deposit_invoice":
+        # Written when the invoice is issued, before its email goes out: "issued", never "sent".
         no = str(d.get("invoice_no") or "")
-        how = (" · resent" + by) if d.get("how") == "resend" else " · sent automatically"
+        how = (" issued again" + by) if d.get("how") == "resend" else " issued automatically"
         return "Deposit invoice" + (" " + no if no else "") + how
     if rule == "contacts_received":
-        n = int(d.get("count") or 0)
+        n = _int(d.get("count"))
         return "Project contacts sent" + (" (%d)" % n if n else "")
     return ""
 
@@ -160,48 +175,79 @@ def _summaries(pids: List[str]) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, An
     return out, project_facts.scope_groups(listed)
 
 
+def _in_the_trash(pids: List[str]) -> set:
+    """Which of these Proposals are in the tool's Trash. A failed read answers none: told twice is
+    better than never told."""
+    if not pids:
+        return set()
+    try:
+        res = drafts_mod.get_client().table("drafts").select("id,deleted_at") \
+            .in_("id", sorted(set(pids))).execute()
+    except Exception as exc:  # noqa: BLE001 - the row is recorded, at worst beside the trash line
+        log.warning("bell: the Trash could not be read (%s)", type(exc).__name__)
+        return set()
+    return {str(r.get("id")) for r in (res.data or []) if r.get("deleted_at")}
+
+
 def to_events(rows: List[Mapping[str, Any]], *, rost: Mapping[str, Any],
               portal_rows: Mapping[str, Mapping[str, Any]], now: datetime
               ) -> List[Dict[str, Any]]:
-    """One routed event per outbox row this table knows, on its Project's card."""
+    """One routed event per outbox row this table knows, on its Project's card. A row that cannot
+    be turned into an event is passed over on its own (logged by its id and the exception type)."""
     wanted = [r for r in rows if RULES.get(str(r.get("event_type") or ""))
               and str(r.get("proposal_id") or "").strip()]
+    trashed = _in_the_trash([str(r["proposal_id"]).strip() for r in wanted
+                             if r.get("event_type") == "proposal_deleted"])
+    wanted = [r for r in wanted if not (r.get("event_type") == "proposal_deleted"
+                                        and str(r["proposal_id"]).strip() in trashed)]
     if not wanted:
         return []
     found, groups = _summaries(sorted({str(r["proposal_id"]).strip() for r in wanted}))
     roles, staff = bell._roles(), bell._staff_or_none()
     out: List[Dict[str, Any]] = []
     for r in wanted:
-        rule = RULES[str(r["event_type"])]
-        pid = str(r["proposal_id"]).strip()
-        summary = found.get(pid)
-        kind = r.get("actor_kind") if r.get("actor_kind") in ("customer", "staff", "system") \
-            else "system"
-        actor = str(r.get("actor_email") or "") if kind == "staff" else ""
-        at = project_facts.to_central(r.get("occurred_at")) or now
-        ev = bell._project_event(
-            pid, rule, summary, bell._key_of(pid, summary, groups), roles=roles,
-            rost=rost if routing.RULES[rule].step else bell._EMPTY_ROSTER, rows=portal_rows,
-            staff=staff, actor=actor, at=at.isoformat(), source_key="outbox:%s" % r.get("id"),
-            body=words(rule, r), link=bell._board_link(pid, summary))
-        ev["actor_kind"] = kind
-        ev["actor_email"] = str(r.get("actor_email") or "") or None
-        ev["source"] = SOURCE
-        if not summary and r.get("project_name"):
-            ev["data"]["title"] = str(r["project_name"])
-        if rule in _WRITTEN_BY_CUSTOMER:
-            # A Customer's own words carry the name of the person who wrote them (story 26: a
-            # question from the GC's PM does not show under the main Customer's name).
-            d = r.get("detail") if isinstance(r.get("detail"), Mapping) else {}
-            who = _by(d.get("author") or r.get("actor_email")) or "A customer"
-            ev["data"]["title"] = who + " · " + ev["data"]["title"]
-        ev["data"]["icon"] = _ICON.get(rule, "info")
-        ev["data"]["outbox_id"] = r.get("id")
-        # Who the portal already emailed about it: the staff email path (#976) reads this, so a
-        # person is never emailed twice for one moment.
-        ev["data"]["emailed"] = [str(e) for e in (r.get("emailed") or []) if e]
-        out.append(ev)
+        try:
+            out.append(_one_event(r, found, groups, roles=roles, staff=staff, rost=rost,
+                                  portal_rows=portal_rows, now=now))
+        except (TypeError, ValueError, KeyError, AttributeError, IndexError) as exc:
+            log.warning("bell: outbox row %s was passed over (%s)", r.get("id"),
+                        type(exc).__name__)
     return out
+
+
+def _one_event(r: Mapping[str, Any], found: Mapping[str, Dict[str, Any]], groups: Any, *,
+               roles: Any, staff: Any, rost: Mapping[str, Any],
+               portal_rows: Mapping[str, Mapping[str, Any]], now: datetime) -> Dict[str, Any]:
+    """One outbox row as a routed event on its Project's card."""
+    rule = RULES[str(r["event_type"])]
+    pid = str(r["proposal_id"]).strip()
+    summary = found.get(pid)
+    kind = r.get("actor_kind") if r.get("actor_kind") in ("customer", "staff", "system") \
+        else "system"
+    actor = str(r.get("actor_email") or "") if kind == "staff" else ""
+    at = project_facts.to_central(r.get("occurred_at")) or now
+    ev = bell._project_event(
+        pid, rule, summary, bell._key_of(pid, summary, groups), roles=roles,
+        rost=rost if routing.RULES[rule].step else bell._EMPTY_ROSTER, rows=portal_rows,
+        staff=staff, actor=actor, at=at.isoformat(), source_key="outbox:%s" % r.get("id"),
+        body=words(rule, r), link=bell._board_link(pid, summary))
+    ev["actor_kind"] = kind
+    ev["actor_email"] = str(r.get("actor_email") or "") or None
+    ev["source"] = SOURCE
+    if not summary and r.get("project_name"):
+        ev["data"]["title"] = str(r["project_name"])
+    if rule in _WRITTEN_BY_CUSTOMER:
+        # A Customer's own words carry the name of the person who wrote them (story 26: a
+        # question from the GC's PM does not show under the main Customer's name).
+        d = r.get("detail") if isinstance(r.get("detail"), Mapping) else {}
+        who = _by(d.get("author") or r.get("actor_email")) or "A customer"
+        ev["data"]["title"] = who + " · " + ev["data"]["title"]
+    ev["data"]["icon"] = _ICON.get(rule, "info")
+    ev["data"]["outbox_id"] = r.get("id")
+    # Who the portal already emailed about it: the staff email path (#976) reads this, so a
+    # person is never emailed twice for one moment.
+    ev["data"]["emailed"] = [str(e) for e in (r.get("emailed") or []) if e]
+    return ev
 
 
 def _page(portal, after: int, limit: int = PAGE) -> Tuple[List[Mapping[str, Any]], int]:

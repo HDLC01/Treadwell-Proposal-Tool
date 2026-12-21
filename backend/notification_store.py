@@ -670,7 +670,8 @@ KEEP_DAYS = 90
 
 
 def retention(active: Iterable[str], now: Optional[datetime] = None,
-              days: int = KEEP_DAYS, keep_sources: Iterable[str] = ()) -> Dict[str, int]:
+              days: int = KEEP_DAYS, keep_sources: Iterable[str] = (),
+              keep_keys: Iterable[str] = ()) -> Dict[str, int]:
     """The daily tidy-up, run by the notification worker once a Central day. In this order:
 
       1. Close (read, by the system) every unread row of a person who is no longer active staff
@@ -679,9 +680,11 @@ def retention(active: Iterable[str], now: Optional[datetime] = None,
          for people who can read them: a departed estimator's rows would otherwise grow forever.
       2. Delete every row read more than `days` ago.
       3. Delete every event detected more than `days` ago that has no unread row left (its read
-         rows go with it), after clearing it off any card that still points at it. Not the events
-         of `keep_sources`: a source whose fact can still hold (the Project scan's overdue bid
-         date) would record a deleted event again as news. Those are one per Project and fact.
+         rows go with it). Not the events of `keep_sources`, nor those whose source key starts
+         with one of `keep_keys`: a fact that can still hold (the Project scan's overdue bid date,
+         a "Decide the other scopes" task still waiting) would be recorded again as news. Those
+         are one per Project and fact. A card that pointed at a deleted event is pointed at its
+         newest surviving line for that person, so an unread card is never left blank.
       4. Delete every card with nothing unread that has not changed in `days`.
 
     Answers what it did, by step. Raises NotSetUp."""
@@ -707,9 +710,13 @@ def retention(active: Iterable[str], now: Optional[datetime] = None,
         res = _run(sb.table(ROWS).delete().lt("read_at", cutoff))
         done["rows"] = len(res.data or [])
         kept = {str(s) for s in keep_sources}
+        prefixes = tuple(str(k) for k in keep_keys if k)
         old = [int(e["id"]) for e in _paged(
-            lambda: sb.table(EVENTS).select("id,source").lt("detected_at", cutoff).order("id"))
-            if str(e.get("source") or "") not in kept]
+            lambda: sb.table(EVENTS).select("id,source,source_key").lt("detected_at", cutoff)
+            .order("id"))
+            if str(e.get("source") or "") not in kept
+            and not (prefixes and str(e.get("source_key") or "").startswith(prefixes))]
+        repoint = set()
         for part in _chunks(old):
             busy = {int(r["event_id"]) for r in (_run(
                 sb.table(ROWS).select("event_id").in_("event_id", part)
@@ -717,10 +724,21 @@ def retention(active: Iterable[str], now: Optional[datetime] = None,
             gone = [i for i in part if i not in busy]
             if not gone:
                 continue
+            for c in _run(sb.table(CARDS).select("person_email,subject_kind,subject_key")
+                          .in_("newest_event_id", gone)).data or []:
+                repoint.add((c["person_email"], c["subject_kind"], c["subject_key"]))
             _run(sb.table(CARDS).update({"newest_event_id": None}).in_("newest_event_id", gone))
             _run(sb.table(ROWS).delete().in_("event_id", gone))
             res = _run(sb.table(EVENTS).delete().in_("id", gone))
             done["events"] += len(res.data or [])
+        for person, kind, key in sorted(repoint):
+            left = _run(sb.table(ROWS).select("id,event_id").eq("person_email", person)
+                        .eq("subject_kind", kind).eq("subject_key", key)
+                        .order("id", desc=True).limit(1)).data or []
+            if left:
+                _run(sb.table(CARDS).update({"newest_event_id": left[0]["event_id"],
+                                             "newest_row_id": left[0]["id"]})
+                     .eq("person_email", person).eq("subject_kind", kind).eq("subject_key", key))
         res = _run(sb.table(CARDS).delete().eq("unread_count", 0).lt("last_changed_at", cutoff))
         done["cards"] = len(res.data or [])
     log.info("notification store: retention closed %d row(s), deleted %d row(s), %d event(s), "

@@ -902,11 +902,14 @@ def record_todays_items(*, basisboard: bool, rost: Optional[Mapping[str, Any]],
     many events were new. Raises NotSetUp."""
     src = store.source(SOURCE)
     first = src is None
+    if first and (rost is None or rows is None):
+        # Before Basisboard is read: a read this run would throw away spends the shared daily
+        # quota. The follow-up tasks are still asked, so the health line knows the portal answered.
+        _followup_task_items(health)
+        return 0
     items, saves = notifications.collect_items(basisboard=basisboard, baseline=baseline,
                                                found=found)
     items = list(items) + _followup_task_items(health)
-    if first and (rost is None or rows is None):
-        return 0
     try:
         summaries = drafts_mod.list_drafts()
     except Exception as exc:  # noqa: BLE001 - the items still record, routed on what is known
@@ -927,6 +930,9 @@ def record_todays_items(*, basisboard: bool, rost: Optional[Mapping[str, Any]],
 
 # ── follow-up decision tasks (the portal's remind mode) ──────────────────────
 FOLLOWUP_TASKS_PATH = "/api/admin/followup-tasks"
+# A task's source key starts with this. It is read again every run while it waits, so retention
+# keeps these events: deleting one would ring the same task again as new.
+FOLLOWUP_TASK_KEY = "fut:"
 _FOLLOWUP_TASKS_MAX = 25
 
 
@@ -985,7 +991,7 @@ def _followup_task_items(health: Optional[Dict[str, Any]] = None) -> List[Dict[s
             if sibs:
                 pid = sibs[0]
         out.append({
-            "id": "fut:%s" % t.get("id"), "kind": "followup_task", "icon": "mail",
+            "id": FOLLOWUP_TASK_KEY + str(t.get("id")), "kind": "followup_task", "icon": "mail",
             "proposal_id": t.get("proposal_id") or pid, "ts": due or now.isoformat(),
             "title": t.get("project_name") or "A project",
             "body": "Decide the other scopes: %s" % (t.get("project_name") or "a project"),
