@@ -611,6 +611,13 @@
     BD.unconfirmed.open(sign, uncOpts(p, kind, acct.getAttribute("data-tab")));
   }
 
+  /** Results waiting (#1104, spec #1102 S1; BD.waiting): an empty email or phone with a found one still to pick
+   *  reads "Found, pick one", a link to the person's page (its results box), instead of "No email" / "No phone".
+   *  Not on the Archived tab: nobody picks for an Archived account's people until it is restored. */
+  function waitingHtml(p, kind, tab, href) {
+    return tab !== "archived" && BD.waiting.on(p, kind) ? BD.waiting.linkHTML({ kind: kind, name: p.name, href: href }) : "";
+  }
+
   function personHtml(p, tab, hit, a) {
     var href = BD.pageHref("/bd/contact.html?id=", p.id);
     var tel = BD.telHref(p);
@@ -627,7 +634,9 @@
       ? BD.unconfirmed.valueHTML(uncOpts(p, "email", tab), '<span class="ct-p-unc-mail" title="' + esc(p.email) + '">' + esc(p.email) + "</span>") + draftLinkHtml(p, tab)
       : mail ? '<a class="ct-p-mail" href="' + esc(mail) + '" target="_blank" rel="noopener noreferrer" title="' + esc(p.email) + '">' + esc(p.email) + "</a>" +
         draftLinkHtml(p, tab)
-      : p.email ? '<span class="ct-p-text-mail" title="' + esc(p.email) + '">' + esc(p.email) + "</span>" : '<span class="ct-none">No email</span>';
+      : p.email ? '<span class="ct-p-text-mail" title="' + esc(p.email) + '">' + esc(p.email) + "</span>"
+      : waitingHtml(p, "email", tab, href) || '<span class="ct-none">No email</span>';
+    var waitPhone = phone ? "" : waitingHtml(p, "phone", tab, href);
     var match = !!(hit && hit.people.indexOf(p.id) !== -1);
     // At phone width an Unconfirmed phone, its sign and the whole number, is a line of its own under the
     // name (#1067, settled question 21; bd.css .ct-person.has-uphone): beside Call it would not fit.
@@ -639,9 +648,9 @@
       '<span class="who"><a class="who-name ct-p-name" href="' + esc(href) + '">' + esc(p.name) + "</a>" +
       (match ? '<span class="sr-only"> (matches your search)</span>' : "") +
       (p.title ? '<span class="who-sub">' + esc(p.title) + "</span>" : "") +
-      '<span class="who-sub ct-p-sub-phone">' + (phone ? esc(phone) : "No phone") + "</span></span></div>" +
+      '<span class="who-sub ct-p-sub-phone">' + (phone ? esc(phone) : waitPhone || "No phone") + "</span></span></div>" +
       (uphone ? '<div class="ct-p-uphone">' + phoneHtml(p, "", phone, tab) + "</div>" : "") +
-      '<div class="ct-p-phone">' + (tel ? phoneHtml(p, tel, phone, tab) : (phone && !uphone ? esc(phone) : '<span class="ct-none">No phone</span>')) + "</div>" +
+      '<div class="ct-p-phone">' + (tel ? phoneHtml(p, tel, phone, tab) : (phone && !uphone ? esc(phone) : waitPhone || '<span class="ct-none">No phone</span>')) + "</div>" +
       '<div class="ct-p-email">' + emailHtml + "</div>" +
       '<div class="ct-p-status">' + BD.statusPill(p) + cadPill(p) + "</div>" +
       '<div class="ct-p-last">' + (p.last_connection_at ? esc(BD.fmtBizDate(p.last_connection_at)) : '<span class="ct-none">Never</span>') + "</div>" +

@@ -2186,11 +2186,40 @@
 
   // What Confirmed and Wrong, remove change on a person a list page holds (the Contacts page's account
   // person, This Week's person and task contact): the server's answer's full Contact carries them all.
-  var UNC_KEYS = ["email", "phone", "phone_e164", "unconfirmed_email", "unconfirmed_phone"];
-  /** Copy the email, the phone and their unconfirmed marks of `contact` onto `who`, when it is that person. */
+  var UNC_KEYS = ["email", "phone", "phone_e164", "unconfirmed_email", "unconfirmed_phone",
+                  "results_waiting_email", "results_waiting_phone"];
+  /** Copy the email, the phone, their unconfirmed marks and their Results waiting flags (#1104: Wrong, remove
+   *  with other results left turns the field "Found, pick one") of `contact` onto `who`, when it is that person. */
   function uncPatch(who, contact) {
     if (!who || !contact || String(who.id) !== String(contact.id)) return;
     UNC_KEYS.forEach(function (k) { if (Object.prototype.hasOwnProperty.call(contact, k)) who[k] = contact[k]; });
+  }
+
+  // ── Results waiting (#1104, spec #1102 S1; GLOSSARY.md) ──────────────────────────────────────
+  // An empty email or phone with a Found detail of that kind still to pick (the contact's
+  // results_waiting_email / results_waiting_phone, worked out by the server). Drawn where the empty field
+  // would read "None", "No email" or "No phone": a real link in BD's caution style with the warning icon and
+  // words, never colour alone. The contact page's goes to its results box ("Found on the web, pick one"),
+  // a list's to the contact page ("Found, pick one"). Picking is the box's Use (a confirmed value).
+  var RW_WORDS = { page: "Found on the web, pick one", list: "Found, pick one" };
+
+  /** Whether `c`'s email (kind "email") or phone ("phone") is "results waiting": the server says so and the
+   *  field is still empty on the page. */
+  function rwOn(c, kind) {
+    if (!c || !c["results_waiting_" + kind]) return false;
+    var v = kind === "phone" ? (c.phone || c.phone_e164) : c.email;
+    return !String(v == null ? "" : v).trim();
+  }
+
+  /** The link. o: {kind, name, href, page (the contact page's own, to the box), act (its data-act, if any)}.
+   *  Its spoken name starts with the words shown, then names the person and the field and where it goes. */
+  function rwLinkHTML(o) {
+    var words = o.page ? RW_WORDS.page : RW_WORDS.list;
+    var label = words + ": " + (o.name ? o.name + "'s " : "the ") + UNC_FIELD[o.kind] +
+      (o.page ? ". Go to the results." : ". Open the contact page.");
+    return '<a class="rw-link" data-rw="' + esc(o.kind) + '" href="' + esc(o.href) + '"' +
+      (o.act ? ' data-act="' + esc(o.act) + '"' : "") + ' aria-label="' + esc(label) + '">' +
+      icon("warning", 16) + '<span class="rw-text">' + esc(words) + "</span></a>";
   }
 
   /** Under the sign on a wide screen, above it when there is no room below, inside the screen; on a phone
@@ -2432,6 +2461,7 @@
     unconfirmed: { words: uncWords, label: uncLabel, signHTML: uncSignHTML, valueHTML: uncValueHTML, emailHTML: uncEmailHTML,
                    callHTML: uncCallHTML, callAttr: uncCallAttr, callWords: uncCallWords, patch: uncPatch,
                    open: uncOpen, close: uncClose, settled: uncSettled },
+    waiting: { on: rwOn, linkHTML: rwLinkHTML, words: RW_WORDS },
     pageHref: pageHref,
     setting: setting,
     errText: errText,

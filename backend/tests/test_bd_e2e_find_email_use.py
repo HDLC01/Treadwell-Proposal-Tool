@@ -72,7 +72,8 @@ def test_use_this_email_fills_details_turns_draft_email_on_and_writes_the_histor
     pg = open_(MARISA, AVERY)
     draft = pg.locator(".cd-head .cd-draft")
     expect(draft).to_be_disabled()
-    expect(pg.locator("#cd-gd-why-contact")).to_have_text("Add an email address for Marisa in Details first.")
+    # Found emails wait to be picked (#1104): the reason says so.
+    expect(pg.locator("#cd-gd-why-contact")).to_have_text("Pick one of the emails found for Marisa in Details first.")
 
     pg.locator("#cd-find .cd-find-item").nth(0).get_by_role("button", name="Use this email").click()
 
