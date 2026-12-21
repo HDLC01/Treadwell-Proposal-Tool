@@ -95,7 +95,15 @@ def tabs(pg):
 
 
 def card_of(pg, email):
-    return pg.locator('#rv-body .rv-card[data-email="%s"]' % email)
+    """The person's card in the first project box they are under (#1092: a person on two proposals has a
+    card under each box; test_bd_e2e_review_projects.py checks both)."""
+    return pg.locator('#rv-body .rv-card[data-email="%s"]' % email).first
+
+
+def projects_of(pg, email):
+    """The headings of the project boxes a person's card is under, in page order (#1092: the box's head
+    carries the proposal; the card no longer lists it)."""
+    return words(pg.locator("#rv-body .rv-proj").filter(has=pg.locator('.rv-card[data-email="%s"]' % email)).locator("h2"))
 
 
 def show(pg, view, expect):
@@ -142,7 +150,7 @@ def test_not_a_bd_contact_then_move_back_round_trips_a_card_with_the_counts_righ
     show(pg, "not_a_bd_contact", expect)
     aside = card_of(pg, MIA)
     expect(aside.locator(".rv-aside")).to_contain_text("Set aside by Avery Quill · ")
-    assert words(aside.locator(".rv-project")) == ["Warehouse 2 Sealer · Office", "Shop Floor"], "newest first"
+    assert projects_of(pg, MIA) == ["Warehouse 2 Sealer · Office", "Shop Floor"], "newest first"
     shot(pg, "review-not-added-desktop.png")
 
     aside.get_by_role("button", name="Move back Mia Thornton to To review").click()
@@ -171,7 +179,7 @@ def test_a_new_proposal_does_not_bring_a_set_aside_person_back(env, page_as, exp
     _, again = page_as(CASEY, rows=later)
     assert tabs(again) == ["To review 2", "Added 0", "Not added 1"]
     show(again, "not_a_bd_contact", expect)
-    assert words(card_of(again, ELI).locator(".rv-project")) == ["Barrel Room", "Tasting Room Floor"]
+    assert projects_of(again, ELI) == ["Barrel Room", "Tasting Room Floor"]
 
 
 def test_with_the_proposal_list_down_not_added_still_shows_from_its_snapshot(env, page_as, expect):
@@ -185,7 +193,7 @@ def test_with_the_proposal_list_down_not_added_still_shows_from_its_snapshot(env
     show(down, "not_a_bd_contact", expect)
     eli = card_of(down, ELI)
     expect(eli.locator(".rv-aside")).to_contain_text("Set aside by Avery Quill")
-    expect(eli.locator(".rv-prop")).to_contain_text("Tasting Room Floor")
+    assert projects_of(down, ELI) == ["Tasting Room Floor"]
     expect(eli.locator("button")).to_have_count(0)                  # a manager reads, and never moves back
 
 
@@ -281,7 +289,7 @@ def test_on_a_phone_both_buttons_fit_and_are_big_enough(env, page_as, expect):
     pg.evaluate("() => document.fonts.ready.then(() => true)")
     assert sideways(pg) <= 1
     aside_btns = pg.locator("#rv-body button[data-act=set-aside]")
-    assert aside_btns.count() == 3
+    assert aside_btns.count() == 4                  # Mia's card under each of her two boxes (#1092)
     for i in range(aside_btns.count()):
         bb = aside_btns.nth(i).bounding_box()
         assert bb["height"] >= 44, (i, bb)

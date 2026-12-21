@@ -1138,6 +1138,11 @@ Potential BD Contacts (#1026, spec #1022) reads one key; every BD role reads the
   Projects shows only to a person with this key, so never to a BD manager (decided 13) or to a tool user
   with no BD login. Its pop-up calls the same routes as the page.
 
+The page is grouped by project (#1092, spec #1089), in the browser over the one list answer: a box per
+proposal (`project_id`) with the cards of the people it went to under it, so a person on two proposals has
+a card under each box. Every button above acts on the person (their email), so it changes their card
+under every box, and an owner pick is the same in every box. No route or role changes.
+
 #### `GET /api/bd/settings` (any BD role)
 
 `{ "ok": true, "settings": Settings }`.
@@ -3033,7 +3038,12 @@ review never knew it). Prod held no old decided rows on 2026-12-15, so only stag
 list answered; the page says the list may be out of date); `offline` (nothing could be read: no items,
 and the page says "The proposal list can't be reached right now"). Search and the Direct / GC filter run
 in the browser over this one answer: no email, name or company ever goes in a query string. Nothing
-about a person is logged: a list logs its counts and the freshness word.
+about a person is logged: a list logs its counts and the freshness word. The page groups this answer by
+proposal (#1092): a box per `project_id` in the items' `proposals`, newest `sent_at` first, with everyone
+whose card lists it under it (a decided card with no proposals goes in a last box, "No proposal on
+record"); the filter goes by the box's `pipeline`. A box's head is the newest send of its proposal on any
+card; on the same `sent_at`, a Won or Lost line over a Waiting one (a decision's snapshot taken before the
+outcome came in still says Waiting). The answer itself is one item per person, as above.
 
 **The project drawer's list: `GET /api/bd/review/candidates` with `project_id` (any BD role).** The
 project drawer's **Add to BD** (#1031): everyone ONE sent proposal went to, for the pop-up on its

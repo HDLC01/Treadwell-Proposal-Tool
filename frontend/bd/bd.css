@@ -2111,7 +2111,8 @@
   .bd-app .ad-imports-cards { display: block; }
 }
 
-/* ── Potential BD Contacts (#1024: one card per person, their proposals inside; #1026 Edit) ────────── */
+/* ── Potential BD Contacts (#1024 one card per person; #1026 Edit; #1092 a box per project, its people's
+   cards under it) ──────────────────────────────────────────────────────────────────────────────────── */
 .bd-app .rv-views { margin-bottom: 14px; }
 .bd-app .rv-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; }
 .bd-app .rv-tools[hidden] { display: none; }
@@ -2120,21 +2121,20 @@
 .bd-app .rv-fresh { margin-bottom: 14px; }
 .bd-app .rv-list { display: flex; flex-direction: column; gap: 10px; container: rv-list / inline-size; }
 .bd-app .rv-note { margin-top: 4px; }
-.bd-app .rv-card { padding: 16px; }
-.bd-app .rv-card-head { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; }
+.bd-app .rv-proj { padding: 0; }
+.bd-app .rv-proj-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px;
+  padding: 14px 16px; border-bottom: 1px solid var(--bd-line); }
+.bd-app .rv-proj-name { font-size: 16px; font-weight: 600; line-height: 1.4; color: var(--bd-ink); overflow-wrap: anywhere; min-width: 0; }
+.bd-app .rv-card { padding: 14px 16px; }
+.bd-app .rv-card + .rv-card { border-top: 1px solid var(--bd-line); }
+.bd-app .rv-card-head { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 4px 12px; align-items: start; }
 .bd-app .rv-who { min-width: 0; }
 .bd-app .rv-name { font-size: 15px; font-weight: 600; line-height: 1.35; color: var(--bd-ink); overflow-wrap: anywhere; }
 .bd-app .rv-company { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--bd-ink); }
 .bd-app .rv-company-note { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--bd-info); }
 .bd-app .rv-reach { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .rv-phone { white-space: nowrap; }
-.bd-app .rv-count { font-size: 13px; font-weight: 600; line-height: 26px; color: var(--bd-ink-2); white-space: nowrap; }
-.bd-app .rv-props { list-style: none; margin: 12px 0 0; padding: 0; border-top: 1px solid var(--bd-line); }
-.bd-app .rv-prop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px;
-  padding: 10px 0 10px 52px; border-bottom: 1px solid var(--bd-line); }
-.bd-app .rv-prop:last-child { border-bottom: 0; padding-bottom: 0; }
 .bd-app .rv-prop-what { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; flex: 1 1 240px; }
-.bd-app .rv-project { font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--bd-ink); overflow-wrap: anywhere; }
 .bd-app .rv-scope { font-weight: 400; color: var(--bd-ink-2); }
 .bd-app .rv-prop-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .bd-app .rv-money { font-size: 15px; font-weight: 700; line-height: 1.3; color: var(--bd-ink); font-variant-numeric: tabular-nums; }
@@ -2144,8 +2144,7 @@
   background: var(--bd-ok-bg); color: var(--bd-ok); }
 .bd-app .rv-empty-ico.is-quiet { background: var(--bd-neutral-bg); color: var(--bd-neutral); }
 .bd-app .rv-empty-title { flex: 1 1 200px; font-size: 15px; font-weight: 600; color: var(--bd-ink); }
-.bd-app .rv-card-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; padding-top: 12px;
-  border-top: 1px solid var(--bd-line); }
+.bd-app .rv-card-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .bd-app .rv-edit-btn { gap: 6px; }
 /* #1026: the card's details, corrected in place (bd-review.js editHtml) */
 .bd-app .rv-edit { margin: 14px 0 0 52px; }
@@ -2186,6 +2185,9 @@
   padding-top: 6px; padding-bottom: 6px; }
 .bd-app .rv-add-btn > span { min-width: 0; overflow-wrap: anywhere; }
 .bd-app .rv-kind { align-self: center; font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--bd-ink-2); }
+/* #1092: the person's form is open under another project; this card's Add and Not a BD contact wait for it
+   (bd-review.js reviewFootHtml) */
+.bd-app .rv-held { flex: 1 1 100%; font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 @media (max-width: 767px) {
   /* the three tabs share the row, none scrolled out of sight */
   .bd-app .rv-views.tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
@@ -2194,9 +2196,6 @@
   .bd-app .rv-pipes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
 }
 @container rv-list (max-width: 520px) {
-  .bd-app .rv-card-head { grid-template-columns: 40px minmax(0, 1fr); }
-  .bd-app .rv-count { grid-column: 2; line-height: 1.45; }
-  .bd-app .rv-prop { padding-left: 0; }
   .bd-app .rv-phone { display: block; }
   .bd-app .rv-sep { display: none; }
   .bd-app .rv-edit { margin-left: 0; }

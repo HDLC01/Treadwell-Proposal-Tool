@@ -102,7 +102,15 @@ def tabs(pg):
 
 
 def card_of(pg, email):
-    return pg.locator('#rv-body .rv-card[data-email="%s"]' % email)
+    """The person's card in the first project box they are under (#1092: a person on two proposals has a
+    card under each box; test_bd_e2e_review_projects.py checks both)."""
+    return pg.locator('#rv-body .rv-card[data-email="%s"]' % email).first
+
+
+def projects_of(pg, email):
+    """The headings of the project boxes a person's card is under, in page order (#1092: the box's head
+    carries the proposal; the card no longer lists it)."""
+    return words(pg.locator("#rv-body .rv-proj").filter(has=pg.locator('.rv-card[data-email="%s"]' % email)).locator("h2"))
 
 
 def shot(pg, name):
@@ -160,7 +168,7 @@ def test_the_added_card_shows_after_a_reload_for_everyone_and_with_the_proposal_
     other.locator('#rv-views button[data-view="added"]').click()
     eli = card_of(other, ELI)
     expect(eli.locator(".rv-added")).to_contain_text("Added to BD by Avery Quill")
-    expect(eli.locator(".rv-prop")).to_contain_text("Tasting Room Floor")
+    assert projects_of(other, ELI) == ["Tasting Room Floor"]
 
 
 def test_a_blank_company_opens_the_form_with_add_contacts_words(env, page_as, expect):
@@ -183,7 +191,7 @@ def test_a_blank_company_opens_the_form_with_add_contacts_words(env, page_as, ex
 # ── who sees what ────────────────────────────────────────────────────────────────────────────────
 def test_a_manager_sees_no_add(page_as, expect):
     _, pg = page_as(DEVON)
-    expect(pg.locator("#rv-body .rv-card")).to_have_count(3)
+    expect(pg.locator("#rv-body .rv-card")).to_have_count(4)   # Mia under each of her two boxes (#1092)
     assert pg.locator("#rv-body button, #rv-body select").count() == 0
 
 
@@ -379,8 +387,8 @@ def test_on_a_phone_the_card_fits_and_every_control_is_big_enough(page_as, expec
     assert sideways(pg) <= 1
     controls = pg.locator("#rv-body .rv-card-foot button, #rv-body .rv-card-foot select")
     # Edit, Not a BD contact (#1028), Add as maintenance (#1091: none of the three companies is in BD) and
-    # Add to BD; a picker
-    assert controls.count() == (15 if email == EMERY else 12)
+    # Add to BD; a picker. Four cards: Mia's under each of her two boxes (#1092)
+    assert controls.count() == (20 if email == EMERY else 16)
     for i in range(controls.count()):
         bb = controls.nth(i).bounding_box()
         assert bb["height"] >= 44, (i, bb)
