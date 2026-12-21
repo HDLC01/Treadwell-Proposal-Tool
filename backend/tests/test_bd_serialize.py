@@ -127,8 +127,10 @@ INTERACTION_SPEC = {
     "id": is_int, "contact_id": is_int, "contact": is_dict, "kind": is_str, "direction": opt(is_str),
     "counts_as_touch": is_bool, "occurred_at": is_ts, "duration_s": opt(is_int), "outcome": opt(is_str),
     "summary": opt(is_str), "transcript": opt(is_str), "recording_url": opt(is_str), "recording": opt(is_dict), "provider": is_str,
-    "external_id": opt(is_str), "user": opt(is_dict),
+    "external_id": opt(is_str), "user": opt(is_dict), "check": opt(is_dict),
 }
+CHECK_SPEC = {"state": is_str, "accepted_at": opt(is_ts), "accepted_by": opt(is_dict), "edited_at": opt(is_ts),
+              "edited_by": opt(is_dict), "can_check": is_bool, "held_step": opt(is_dict), "summary_coming": is_bool}
 BATCH_SPEC = {"id": is_int, "kind": is_str, "owner": is_dict, "week_start": is_date, "generated_at": is_ts}
 TASK_SPEC = {"id": is_int, "batch_id": is_int, "contact": opt(is_dict), "kind": is_str, "reason": is_str,
              "reasons": is_str_list, "score": is_int, "status": is_str, "done_at": opt(is_ts),
@@ -796,8 +798,38 @@ def test_interaction_exact_output():
         "occurred_at": "2026-11-02T09:20:00-06:00", "duration_s": 480, "outcome": "answered",
         "summary": "Spring bid list is out in January.", "transcript": "Troy: Hi Megan.",
         "recording_url": "https://example.com/recordings/AC002701.mp3", "recording": None, "provider": "quo",
-        "external_id": "AC002701", "user": {"id": 1, "name": "Troy"},
+        "external_id": "AC002701", "user": {"id": 1, "name": "Troy"}, "check": None,
     }
+
+
+def test_a_recorded_calls_check_says_waiting_or_checked_who_may_check_it_and_its_held_step():
+    """#1096: the check_* and held_* columns INTERACTION_SELECT joins from call_checks, ai_recommendations
+    (status held) and call_summary_runs. An entry with no check row has `check` null."""
+    row = interaction_row(id=1111, provider="treadwell-recorder", user_id=1, summary=None, transcript="Avery: Hi.",
+                          check_id=1111, check_accepted_at=None, check_accepted_by=None, held_id=None,
+                          summary_done_at=None)
+    avery, blair = {"id": 1, "role": "salesperson"}, {"id": 2, "role": "salesperson"}
+    out = check_shape(serialize.interaction(row, avery)["check"], CHECK_SPEC)
+    assert out == {"state": "waiting", "accepted_at": None, "accepted_by": None, "edited_at": None, "edited_by": None,
+                   "can_check": True, "held_step": None, "summary_coming": True}
+    assert serialize.interaction(row, blair)["check"]["can_check"] is False
+    assert serialize.interaction(row)["check"]["can_check"] is False, "no viewer: nobody may"
+    for role in ("admin", "super_admin"):
+        assert serialize.interaction(row, {"id": 9, "role": role})["check"]["can_check"] is True
+    held = dict(row, summary="Wants the spec sheet.", summary_done_at=utc(2026, 11, 4, 16, 31), held_id=7,
+                held_action="Call Dana", held_due_date=dt.date(2026, 11, 16), held_reason="She asked.",
+                held_promised=True)
+    out = serialize.interaction(held, avery)["check"]
+    assert out["held_step"] == {"id": 7, "action": "Call Dana", "due_date": "2026-11-16", "reason": "She asked.",
+                                "promised": True}
+    assert out["summary_coming"] is False
+    done = dict(held, held_id=None, check_accepted_at=utc(2026, 11, 4, 17, 0), check_accepted_by=1,
+                check_accepted_by_name="Avery Quill")
+    out = check_shape(serialize.interaction(done, avery)["check"], CHECK_SPEC)
+    assert (out["state"], out["accepted_at"], out["accepted_by"]) == (
+        "checked", "2026-11-04T11:00:00-06:00", {"id": 1, "name": "Avery Quill"})
+    nobody = dict(done, check_accepted_by=None, check_accepted_by_name=None)
+    assert serialize.interaction(nobody, avery)["check"]["accepted_by"] is None, "the migration's rows: no person"
 
 
 def test_a_call_made_with_record_a_call_carries_its_recording():
@@ -819,7 +851,7 @@ def test_interaction_minimal_row_and_null_columns_agree():
     minimal = {k: interaction_row()[k] for k in INTERACTION_REQUIRED}
     out = check_shape(serialize.interaction(minimal), INTERACTION_SPEC)
     for key in ("direction", "duration_s", "outcome", "summary", "transcript", "recording_url", "recording",
-                "external_id", "user"):
+                "external_id", "user", "check"):
         assert out[key] is None
     nulls = dict.fromkeys(interaction_row()) | minimal
     assert serialize.interaction(nulls) == out

@@ -67,6 +67,12 @@
  * an ordinary logged call in History, its words under the Transcript toggle and, once Claude has read
  * it (the call summary, #848), its two or three lines on top as the entry's text.
  *
+ * CHECK THE CALL (#1096). A Recorded call filed after the release waits for its salesperson's check: to the
+ * person who may check it (i.check.can_check: the one who logged it, or a BD admin) its History entry is a
+ * check box, "Waiting for you to check", with Claude's Call summary, the next step Claude suggests (held:
+ * it goes nowhere until Accept) and Accept (one click, no confirm: POST /api/bd/interactions/{id}/accept).
+ * Anyone else sees the call as before.
+ *
  * RECORD A CALL (#884). Beside Log, for a person with can.send on a contact that is not archived, when
  * the browser can record (window.BDRecord, bd-record.js: the red bar, the leave guard, the upload).
  * A call it filed shows in History as a "Recorded call" until its transcript says how it went (#885),
@@ -957,12 +963,14 @@
       links += '<button type="button" class="btn-link cd-tl-tx" data-act="transcript" aria-expanded="false" aria-controls="cd-tx-' + i.id + '">Transcript</button>';
     }
     var editing = S.editing != null && S.editing === i.id;
+    // A Recorded call that waits for this person's check (#1096): its words show in the check box.
+    var checking = !!(i.check && i.check.state === "waiting" && i.check.can_check);
     var words = kindWord(i) + ", " + when.join(", ");
     return '<li class="tl-item cd-tl-item" data-row="' + n + '" data-interaction="' + esc(i.id) + '">' +
       '<span class="cd-tl-ico' + (i.counts_as_touch ? " is-touch" : "") + '" aria-hidden="true">' + ico(kindIcon(i), 20) + "</span>" +
       '<div class="cd-tl-main"><div class="cd-tl-top"><span class="cd-tl-kind"><span class="cd-tl-word">' + esc(kindWord(i)) + "</span>" + pill + "</span>" +
       '<span class="cd-tl-when">' + esc(when.join(" · ")) + "</span></div>" +
-      (editing ? entryEditorHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>" : "")) +
+      (editing ? entryEditorHtml(i) : (checking ? checkBoxHtml(i) : (i.summary ? '<p class="cd-tl-text">' + esc(i.summary) + "</p>" : ""))) +
       (sent && i.user && i.user.name ? '<p class="cd-tl-by">Logged by ' + esc(i.user.name) + ".</p>" : "") +
       (links ? '<p class="cd-tl-links">' + links + "</p>" : "") +
       (i.recording && i.kind !== "note" ? '<div class="cd-tl-txslot" data-tx-slot="' + esc(i.id) + '">' + transcriptStateHtml(i) + "</div>" : "") +
@@ -973,6 +981,70 @@
           : esc(i.transcript)) + "</div>" : "") +
       (editing ? "" : entryActsHtml(i, words)) +
       "</div></li>";
+  }
+
+  /** The check box of a Recorded call that waits for this person's check (#1096, GLOSSARY.md "Waiting for you
+   *  to check"): Claude's Call summary, then the next step Claude suggests (held: it goes nowhere until
+   *  Accept), then Accept. The transcript stays under its Transcript toggle below. Only the person who may
+   *  check the call (the one who logged it, or a BD admin: check.can_check) sees it; anyone else sees the call
+   *  as before. */
+  function checkBoxHtml(i) {
+    var c = i.check, held = c.held_step;
+    // A Record a Call call whose transcript is still to be made: Claude writes the summary from it after.
+    var noTranscriptYet = !i.transcript && !!(i.recording && !i.recording.transcribed_at);
+    var coming = c.summary_coming || noTranscriptYet;
+    var summary = i.summary ? '<p class="cd-tl-text" data-check-summary>' + esc(i.summary) + "</p>"
+      : '<p class="cd-tl-note" data-check-summary>' + (noTranscriptYet ? "Claude writes the summary once the transcript is made."
+        : (c.summary_coming ? "Claude is writing the summary." : "No summary on this call.")) + "</p>";
+    var step = held ? '<p class="cd-check-step" data-check-step>' + esc(held.action) +
+        (held.due_date ? '<span class="cd-check-when">, ' + esc(BD.fmtDay(held.due_date, S.today)) + "</span>" : "") + "</p>"
+      : '<p class="cd-tl-note" data-check-step>' + (coming ? "It comes with the summary." : "No next step suggested.") + "</p>";
+    // A BD admin checking someone else's call reads whose check it is.
+    var me = S.me && S.me.user;
+    var mine = !i.user || !!(me && i.user.id === me.id);
+    var wait = mine ? "Waiting for you to check" : "Waiting for " + (i.user.name || "its salesperson") + " to check";
+    return '<div class="cd-check" data-check="' + esc(i.id) + '">' +
+      '<p class="cd-check-wait"><span class="pill pill-warn">' + esc(wait) + "</span></p>" +
+      '<p class="cd-check-label">Call summary</p>' + summary +
+      '<p class="cd-check-label">Suggested next step</p>' + step +
+      '<div class="cd-check-acts"><button type="button" class="btn" data-act="check-accept" data-entry="' + esc(i.id) +
+      '" data-held="' + esc(held ? held.id : "") + '" aria-label="' + esc(acceptLabel(i)) +
+      '">Accept</button></div></div>';
+  }
+
+  /** Accept's name for a screen reader, which names the call (a contact can have several waiting). */
+  function acceptLabel(i) {
+    var day = dayWord(i.occurred_at);
+    return day === "Today" ? "Accept today's call" : (day ? "Accept the call on " + day : "Accept the call");
+  }
+
+  /** Accept (#1096): one click, no confirm. The call is checked and Claude's step goes on by today's rule
+   *  (POST /api/bd/interactions/{id}/accept), so the whole contact is read again: its next step may change.
+   *  The body names the step this box showed (null for none): when Claude's step changed after the page
+   *  loaded the server accepts nothing (409), and the page is read again so the person sees the new step. */
+  function acceptCall(btn) {
+    var id = Number(btn.getAttribute("data-entry"));
+    var held = btn.getAttribute("data-held");
+    setBusy(btn, true);
+    Api.post(Api.path("interactions", id, "accept"), { held_step_id: held ? Number(held) : null }).then(function (d) {
+      var said = function () {
+        focusOn('#cd-history li[data-interaction="' + id + '"]', "#cd-hist-h");
+        BD.toast(acceptedWords(d), { kind: "ok" });
+      };
+      return reload().then(said, said);
+    }, function (e) {
+      setBusy(btn, false);
+      fail(e);
+      if (e && e.status === 409) reload().then(null, function () {});
+    });
+  }
+
+  function acceptedWords(d) {
+    var held = d && d.step;
+    if (held === "confirmed") return "Call checked. Its next step is on the contact.";
+    if (held === "pending") return "Call checked. Its next step is a suggestion under yours.";
+    if (held === "set_aside") return "Call checked. A newer call's next step stays.";
+    return "Call checked.";
   }
 
   /** May this person change this logged entry? The one who logged it, or manage_entries (BD's rule on
@@ -2380,6 +2452,7 @@
       case "record": startRecording(); break;
       case "play": togglePlay(btn); break;
       case "make-transcript": makeTranscript(btn); break;
+      case "check-accept": acceptCall(btn); break;
       case "confirm-toggle": toggleConfirm(btn); break;
       case "edit": openEdit(btn, "details"); break;
       case "cadence": openEdit(btn, "cadence"); break;

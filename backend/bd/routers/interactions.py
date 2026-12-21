@@ -1,5 +1,6 @@
 """Interactions: GET/POST /api/bd/contacts/{id}/interactions (the timeline and logging),
-PATCH/DELETE /api/bd/interactions/{id} (docs/bd/api-contract.md "Interactions").
+PATCH/DELETE /api/bd/interactions/{id}, POST /api/bd/interactions/{id}/accept (docs/bd/api-contract.md
+"Interactions").
 
 BD's interactions routes, moved under /api/bd/ (#807) with the same checks, answers and words. This
 Week's call dialog logs calls through them. The rules live in bd/interactions_service.py (shared
@@ -13,6 +14,9 @@ Who:
            an assistant cannot turn her note into another kind. `direction` is "I sent it" (out)
            or "They sent it" (in) for an email or text (#867); on any other kind it is left off
     DELETE admin
+    POST .../accept  the user who logged it, or an admin (PATCH's rule, NOT_YOURS when refused): a Recorded
+           call's check (#1096). The body names the held step the page showed ({"held_step_id": id or null});
+           409 STEP_CHANGED when the call now holds another, so a step nobody saw never lands
 
 POST and PATCH answer `no_answer_email` (#990, spec #988): the No-answer email of the contact's company after
 the change (bd/no_answer.py), or null. The page opens the pop-up only when it is due, `for_me` and its `id` is
@@ -28,7 +32,7 @@ from typing import Any
 
 from fastapi import Body, Depends
 
-from .. import auth, bizdate, db, errors, events, paging, recordings, serialize, web
+from .. import auth, bizdate, call_summary, db, errors, events, notify, paging, recordings, serialize, web
 from .. import interactions_service as svc
 from .. import no_answer, recorder
 
@@ -42,6 +46,9 @@ ASSISTANT_NOTES_ONLY = "Assistants can add notes only."
 NOT_YOURS = svc.NOT_YOURS
 NO_CONTACT = "That contact does not exist."
 NO_INTERACTION = svc.NO_INTERACTION
+NOTHING_TO_CHECK = "That call has nothing to check."
+STEP_CHANGED = "Claude's suggested next step changed after you opened this call. Look at it again, then accept."
+SAY_THE_STEP = "Say which suggested next step you saw (null for none)."
 
 
 # ── input helpers ────────────────────────────────────────────────────────────────────────────
@@ -116,7 +123,7 @@ def list_interactions(id: str, user: dict = Depends(auth.current_user)):
         c = conn.execute("select id, source, created_at from contacts where id = %s", (cid,)).fetchone()
         if c is None:
             raise errors.not_found(NO_CONTACT)
-        items = svc.timeline(conn, c)
+        items = svc.timeline(conn, c, user)
     return {"ok": True, "items": items}
 
 
@@ -154,7 +161,7 @@ def log_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth.c
     # key (docs/bd/api-contract.md, POST /api/bd/interactions); no page reads it.
     return {
         "ok": True,
-        "interaction": serialize.interaction(out["interaction"]),
+        "interaction": serialize.interaction(out["interaction"], user),
         "contact": serialize.contact(crow),
         "task": None,
         "recommendation": serialize.recommendation(out["recommendation"]) if out["recommendation"] else None,
@@ -171,7 +178,7 @@ def patch_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth
         row = conn.execute("select * from interactions where id = %s for update", (iid,)).fetchone()
         if row is None:
             raise errors.not_found(NO_INTERACTION)
-        if not auth.is_admin(user) and row["user_id"] != user["id"]:
+        if not auth.may_change_entry(user, row["user_id"]):
             raise errors.forbidden(NOT_YOURS)
         changes = {}
         if "kind" in body or "outcome" in body:
@@ -195,7 +202,7 @@ def patch_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth
             changes["transcript"] = _text(body["transcript"], "transcript", svc.TRANSCRIPT_MAX, None)
         irow = svc.update_interaction(conn, row, changes)
         email = no_answer.for_contact(conn, row["contact_id"], user["id"])
-    return {"ok": True, "interaction": serialize.interaction(irow), "no_answer_email": email}
+    return {"ok": True, "interaction": serialize.interaction(irow, user), "no_answer_email": email}
 
 
 @router.delete("/api/bd/interactions/{id}")
@@ -215,3 +222,38 @@ def delete_interaction(id: str, user: dict = Depends(auth.require_role())):
     # Its Record a Call audio (#884), once the delete has committed.
     recordings.remove(audio)
     return {"ok": True, "deleted": iid}
+
+
+@router.post("/api/bd/interactions/{id}/accept")
+def accept_call(id: str, body: Any = Body(None), user: dict = Depends(auth.current_user)):
+    """Accept a Recorded call (#1096): it is checked, by this person, now, and Claude's held step is applied by
+    Option B at this moment (call_summary.accept). One click: the page sends {"held_step_id"}, the held step it
+    showed (null when it showed none), and a call that now holds another step answers 409 STEP_CHANGED with
+    nothing accepted (the summary came, or was redone, after the page loaded). A call already checked changes
+    nothing and answers as it is (two tabs, a double click). The bell for a step left pending is sent after the
+    commit, as the summary worker sends it."""
+    iid = paging.path_id(id, NO_INTERACTION)
+    body = paging.json_object(body)
+    with db.connect() as conn:
+        row = conn.execute("select id, contact_id, user_id from interactions where id = %s for update",
+                           (iid,)).fetchone()
+        if row is None:
+            raise errors.not_found(NO_INTERACTION)
+        if not auth.may_change_entry(user, row["user_id"]):
+            raise errors.forbidden(NOT_YOURS)
+        seen = body.get("held_step_id")
+        if "held_step_id" not in body or (seen is not None and paging.as_id(seen) is None):
+            raise errors.bad_request(fields={"held_step_id": SAY_THE_STEP})
+        seen = paging.as_id(seen) if seen is not None else None
+        try:
+            out = call_summary.accept(conn, iid, user, bizdate.today_central(), seen)
+        except call_summary.NothingToCheck:
+            raise errors.conflict(NOTHING_TO_CHECK) from None
+        except call_summary.StepChanged:
+            raise errors.conflict(STEP_CHANGED) from None
+        irow = svc.fetch_interaction_row(conn, iid)
+        crow = svc.recompute_contact(conn, row["contact_id"])
+    if out["bell"] is not None:
+        notify.send("next_step_pending", **out["bell"])
+    return {"ok": True, "changed": out["changed"], "step": out["step"],
+            "interaction": serialize.interaction(irow, user), "contact": serialize.contact(crow)}

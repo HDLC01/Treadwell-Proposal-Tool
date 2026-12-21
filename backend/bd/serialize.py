@@ -23,7 +23,8 @@ Objects and the functions that make them:
     AccountPerson      account_person(row)           contacts_summary row
     (Done tab line)    done_account(...)             a Done tab line (#1020, bd/done_tab.py)
     (company move)     account_move(...)             what POST /api/bd/contacts/accounts/{id}/move answers
-    Interaction        interaction(row)              INTERACTION_SELECT row
+    Interaction        interaction(row, viewer)      INTERACTION_SELECT row (+ the signed-in user, #1096)
+    (call check)       call_check(row, viewer)       INTERACTION_SELECT row: a Recorded call's check, or None
     TaskBatch          task_batch(row)               BATCH_SELECT row
     Task               task(row, contact)            tasks row + an already-serialised ContactCompact
     WeekRow            week_row(...)                 one company row of This Week (#828)
@@ -56,6 +57,7 @@ import decimal
 from collections.abc import Mapping
 from typing import Any
 
+from .auth import may_change_entry
 from .bizdate import iso_date, to_iso_central
 from .matching import filled_detail
 
@@ -409,12 +411,22 @@ INTERACTION_SELECT = (
     " i.transcript, i.recording_url, i.provider, i.external_id, i.user_id, u.name as user_name,"
     " i.followup_status, i.followup_at, i.created_at,"
     " cr.format as recording_format, cr.size_bytes as recording_size, cr.duration_s as recording_duration_s,"
-    " cr.audio_deleted_at as recording_deleted_at, cr.transcribed_at as recording_transcribed_at"
+    " cr.audio_deleted_at as recording_deleted_at, cr.transcribed_at as recording_transcribed_at,"
+    " cc.interaction_id as check_id, cc.accepted_at as check_accepted_at, cc.accepted_by as check_accepted_by,"
+    " ab.name as check_accepted_by_name, cc.edited_at as check_edited_at, cc.edited_by as check_edited_by,"
+    " eb.name as check_edited_by_name, hs.id as held_id, hs.action as held_action, hs.due_date as held_due_date,"
+    " hs.reason as held_reason, hs.promised as held_promised, sr.done_at as summary_done_at"
     " from interactions i"
     " join contacts c on c.id = i.contact_id"
     " join companies co on co.id = c.company_id"
     " left join users u on u.id = i.user_id"
     " left join call_recordings cr on cr.interaction_id = i.id"
+    " left join call_checks cc on cc.interaction_id = i.id"
+    " left join users ab on ab.id = cc.accepted_by"
+    " left join users eb on eb.id = cc.edited_by"
+    " left join call_summary_runs sr on sr.interaction_id = i.id"
+    " left join lateral (select r.id, r.action, r.due_date, r.reason, r.promised from ai_recommendations r"
+    " where r.interaction_id = i.id and r.status = 'held' order by r.id desc limit 1) hs on true"
 )
 
 
@@ -436,7 +448,36 @@ def recording(row: Row) -> dict | None:
             "size_bytes": row.get("recording_size"), "transcribed_at": ts(row.get("recording_transcribed_at"))}
 
 
-def interaction(row: Row) -> dict:
+def call_check(row: Row, viewer: Any = None) -> dict | None:
+    """A Recorded call's check (#1096), from INTERACTION_SELECT's check_* and held_* columns, or None for an
+    entry with no check (anything that is not a Recorded call). `can_check`: may `viewer` (the signed-in BD
+    user) Accept or edit it (the rule for editing a logged call). `held_step`: Claude's step held until
+    Accept, else None. `summary_coming`: Claude's summary is still to be written (a transcript, no summary,
+    and the summary worker not done with the call)."""
+    if row.get("check_id") is None:
+        return None
+    held = None
+    if row.get("held_id") is not None:
+        held = {"id": row["held_id"], "action": row["held_action"], "due_date": iso_date(row.get("held_due_date")),
+                "reason": row.get("held_reason") or "", "promised": bool(row.get("held_promised"))}
+    return {
+        "state": "checked" if row.get("check_accepted_at") is not None else "waiting",
+        "accepted_at": ts(row.get("check_accepted_at")),
+        "accepted_by": user_ref(row["check_accepted_by"], row.get("check_accepted_by_name"))
+        if row.get("check_accepted_by") is not None else None,
+        "edited_at": ts(row.get("check_edited_at")),
+        "edited_by": user_ref(row["check_edited_by"], row.get("check_edited_by_name"))
+        if row.get("check_edited_by") is not None else None,
+        "can_check": may_change_entry(viewer, row.get("user_id")),
+        "held_step": held,
+        "summary_coming": bool((row.get("transcript") or "").strip()) and not (row.get("summary") or "").strip()
+        and row.get("summary_done_at") is None,
+    }
+
+
+def interaction(row: Row, viewer: Any = None) -> dict:
+    """An Interaction. `viewer` is the signed-in BD user the answer is for: a Recorded call's `check` says
+    whether they may check it (None: nobody may)."""
     return {
         "id": row["id"],
         "contact_id": row["contact_id"],
@@ -455,6 +496,7 @@ def interaction(row: Row) -> dict:
         "provider": row["provider"],
         "external_id": row.get("external_id"),
         "user": user_ref(row["user_id"], row.get("user_name")) if row.get("user_id") is not None else None,
+        "check": call_check(row, viewer),
     }
 
 
@@ -803,9 +845,9 @@ def fetch_company(conn: Any, company_id: Any) -> dict | None:
     return company(row) if row else None
 
 
-def fetch_interaction(conn: Any, interaction_id: Any) -> dict | None:
+def fetch_interaction(conn: Any, interaction_id: Any, viewer: Any = None) -> dict | None:
     row = conn.execute(INTERACTION_SELECT + " where i.id = %s", (interaction_id,)).fetchone()
-    return interaction(row) if row else None
+    return interaction(row, viewer) if row else None
 
 
 def fetch_tasks(conn: Any, where: Any = None, params: Any = (), order: str = "id",

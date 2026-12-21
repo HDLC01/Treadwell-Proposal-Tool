@@ -320,23 +320,27 @@ def update_interaction(conn, row, changes: dict):
 
 def delete_interaction(conn, interaction_id) -> bool:
     """Delete one interaction (recommendations, drafts and phone events that pointed at it keep
-    their rows with the link set to null, by the schema's foreign keys)."""
+    their rows with the link set to null, by the schema's foreign keys). A Recorded call's check goes
+    with it, and Claude's step held on it (#1096) is set aside, so nothing can apply it later."""
+    conn.execute("update ai_recommendations set status = 'dismissed', decided_at = bd_now()"
+                 " where interaction_id = %s and status = 'held'", (interaction_id,))
     return conn.execute("delete from interactions where id = %s returning id",
                         (interaction_id,)).fetchone() is not None
 
 
 # ── the contact timeline ─────────────────────────────────────────────────────────────────────
-def timeline(conn, contact_row) -> list:
+def timeline(conn, contact_row, viewer=None) -> list:
     """GET /api/bd/contacts/{id}/interactions items, newest first (api.js timeline): every
     interaction, every event row for the contact (but the audit-only kinds, events.AUDIT_ONLY_KINDS), and
     for a workbook contact with no logged
     "created" event, a synthetic "created ... Imported from the workbook" event at its created_at
-    by whoever ran the latest import. Ties keep that order (interactions, events, created)."""
+    by whoever ran the latest import. Ties keep that order (interactions, events, created). `viewer` is the
+    signed-in user: a Recorded call's `check` says whether they may check it (#1096)."""
     cid = contact_row["id"]
     items = []
     for r in conn.execute(serialize.INTERACTION_SELECT + " where i.contact_id = %s order by i.id", (cid,)):
         items.append((r["occurred_at"], {"type": "interaction", "at": serialize.ts(r["occurred_at"]),
-                                         "interaction": serialize.interaction(r)}))
+                                         "interaction": serialize.interaction(r, viewer)}))
     has_created = False
     for e in conn.execute(
             "select e.id, e.kind, e.at, e.detail, e.data, e.actor_id, u.name as actor_name"

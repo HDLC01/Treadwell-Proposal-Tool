@@ -62,7 +62,8 @@ from typing import Any
 
 from fastapi import Body, Depends, Path, Query, Request
 
-from .. import (appsettings, auth, bizdate, config, db, errors, gmail_drafts, interactions_service, notify, serialize,
+from .. import (appsettings, auth, bizdate, call_check, call_summary, config, db, errors, gmail_drafts,
+               interactions_service, notify, serialize,
                web, weekly)
 from ..auth import ROLES, name_of_email, refuse_login_change, refuse_new_login, require_role
 from ..events import log_event
@@ -527,6 +528,10 @@ def attach_unmatched(call_id: str = Path(alias="id"), body: Any = Body(None), me
         except psycopg.errors.UniqueViolation:
             raise errors.conflict("That call is already on a contact's timeline.") from None
         interaction_id = logged["interaction"]["id"]
+        if call["provider"] in call_summary.PROVIDERS:
+            # A Recorded call waits for the recording person's check from the attach (#1096); one with no
+            # speech has nothing to check.
+            call_check.start(conn, interaction_id, speech=bool((call["transcript"] or "").strip()))
 
         if save_number:
             # The caller's number as the shared rule reads it: a US one as 816-555-0110, another
@@ -539,7 +544,7 @@ def attach_unmatched(call_id: str = Path(alias="id"), body: Any = Body(None), me
             "update unmatched_calls set status = 'attached', attached_interaction_id = %s,"
             " handled_by = %s, handled_at = bd_now() where id = %s",
             (interaction_id, me["id"], call["id"]))
-        interaction = serialize.fetch_interaction(conn, interaction_id)
+        interaction = serialize.fetch_interaction(conn, interaction_id, me)
     return {"ok": True, "unmatched_call": {"id": call["id"], "status": "attached"},
             "interaction": interaction}
 

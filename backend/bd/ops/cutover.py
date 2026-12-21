@@ -251,7 +251,8 @@ MAP: tuple = (
     Table("ai_recommendations", "ai_recommendations", (
         ("id", BIGINT), ("contact_id", BIGINT), ("interaction_id", BIGINT), ("action", TEXT), ("due_date", DATE),
         ("reason", TEXT), ("source", TEXT), ("status", TEXT), ("created_at", TS), ("decided_at", TS),
-        ("decided_by", BIGINT))),
+        ("decided_by", BIGINT)),
+        tool_only=(("promised", BOOL),)),
     Table("followup_drafts", "followup_drafts", (
         ("id", BIGINT), ("contact_id", BIGINT), ("interaction_id", BIGINT), ("channel", TEXT),
         ("to_address", TEXT), ("subject", TEXT), ("body", TEXT), ("source", TEXT), ("status", TEXT),
@@ -307,6 +308,9 @@ TOOL_ONLY_TABLES: tuple = (
     Table("", "call_summary_runs", (
         ("interaction_id", BIGINT), ("attempts", INT), ("next_at", TS), ("last_error", TEXT), ("done_at", TS),
         ("updated_at", TS)), key=("interaction_id",), identity=False),
+    Table("", "call_checks", (
+        ("interaction_id", BIGINT), ("accepted_at", TS), ("accepted_by", BIGINT), ("edited_at", TS),
+        ("edited_by", BIGINT), ("first_transcript", TEXT), ("created_at", TS)), key=("interaction_id",), identity=False),
     Table("", "call_recordings", (
         ("interaction_id", BIGINT), ("file_name", TEXT), ("format", TEXT), ("size_bytes", BIGINT),
         ("duration_s", INT), ("created_at", TS), ("dropbox_path", TEXT), ("dropbox_copied_at", TS),

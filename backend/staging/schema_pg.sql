@@ -6916,6 +6916,193 @@ $bd_sql$;
 end
 $bd_migration$;
 
+-- 032_call_checks.sql
+do $bd_migration$
+begin
+  if not exists (select 1 from bd.schema_migrations where name = '032_call_checks.sql') then
+    execute $bd_sql$
+-- Applied only by backend/bd/migrate.py or by the generated BD part of
+-- backend/staging/schema_pg.sql, each inside ONE transaction, so the SET LOCAL below puts every
+-- object this file creates in schema bd.
+set local search_path = bd, pg_catalog;
+
+-- 032: Check the call (#1096, spec #1095; GLOSSARY.md "Recorded call", "Call summary", "Waiting for you to
+-- check"). Every Recorded call filed from now on waits for its salesperson's check, and Claude's next step
+-- waits with it (bd/call_check.py, bd/call_summary.py):
+--
+--   * call_checks: one row per Recorded call, keyed by the call and deleted with it, like call_summary_runs
+--     and call_recordings. A call WAITS while accepted_at is null and is CHECKED once it is set; accepted_by
+--     is who pressed Accept, null when nobody did (this file's rows, a recording with no speech). edited_at
+--     and edited_by are who last edited the call's summary, held step or transcript (#1097), and
+--     first_transcript is the transcript as it was before its first edit, kept once. A call with no row is
+--     not a Recorded call and has no check.
+--   * every Recorded call already in the CRM (both providers: the Call recorder's 'treadwell-recorder' and
+--     Record a Call's 'record-a-call') gets a row marked checked by nobody, at the time this file runs, so
+--     only calls filed after the release wait (settled with Hanz, Q7).
+--   * ai_recommendations.status gains 'held': Claude's step on a call that waits. It reaches nothing (not
+--     the contact, not This Week, not the suggestion under a person's step, no bell) until Accept applies it
+--     by Option B. `promised` keeps whether the contact asked for that day, which Option B reads at Accept.
+--     ai_recommendations_held_idx finds a call's held step: every timeline row and Interaction answer looks it
+--     up by the call (serialize.INTERACTION_SELECT), and the table had only its (contact_id, status) index.
+--
+-- ADDITIVE ONLY: a new table, one new column with a default, a check that allows one more value and a partial
+-- index. No existing row is changed or deleted, so a rollback is going back to the old code (it never reads
+-- a held row: every reader asks for 'pending' or 'confirmed'). grants.sql walks the catalog, so bd_app's
+-- privileges need no change. tests/test_bd_migrate_032_call_checks.py.
+create table call_checks (
+  interaction_id    bigint primary key references interactions (id) on delete cascade,
+  accepted_at       timestamptz,
+  accepted_by       bigint references users (id),
+  edited_at         timestamptz,
+  edited_by         bigint references users (id),
+  first_transcript  text,
+  created_at        timestamptz not null default bd_now(),
+  constraint call_checks_accepted_by_check check (accepted_by is null or accepted_at is not null),
+  constraint call_checks_edited_by_check check (edited_by is null or edited_at is not null)
+);
+create index call_checks_waiting_idx on call_checks (interaction_id) where accepted_at is null;
+
+insert into call_checks (interaction_id, accepted_at)
+select i.id, bd_now() from interactions i where i.provider in ('treadwell-recorder', 'record-a-call')
+on conflict (interaction_id) do nothing;
+
+alter table ai_recommendations add column promised boolean not null default false;
+alter table ai_recommendations drop constraint ai_recommendations_status_check;
+alter table ai_recommendations add constraint ai_recommendations_status_check
+  check (status in ('pending', 'confirmed', 'changed', 'dismissed', 'held'));
+create index ai_recommendations_held_idx on ai_recommendations (interaction_id) where status = 'held';
+$bd_sql$;
+    insert into bd.schema_migrations (name) values ('032_call_checks.sql');
+    execute $bd_sql$
+-- THE PRIVILEGE MODEL OF SCHEMA bd (#802, #805). Not a numbered migration: it is re-applied in
+-- full after every run, by backend/bd/migrate.py (inside each migration's transaction and once
+-- more at the end) and by the generated BD part of backend/staging/schema_pg.sql. So it is safe to
+-- run any number of times, and it covers every object a LATER migration adds without being edited:
+-- each step below walks the catalog of schema bd instead of naming objects.
+--
+-- Every grant or revoke that names a role other than public sits in a block that first checks the
+-- role exists: staging has no anon or authenticated roles, and a plain revoke would fail every
+-- staging deploy. bd_app itself is made by hand on prod and by the staging schema file on staging;
+-- when it is missing, its part is skipped and the runner says so.
+--
+-- What this leaves:
+--   public                          nothing on schema bd or anything in it
+--   anon, authenticated, service_role   nothing on schema bd or anything in it (where they exist)
+--   bd_app                          USAGE on the schema; select/insert/update/delete on the tables;
+--                                   select only on the ledger and on the views; USAGE, SELECT and
+--                                   UPDATE on every sequence (UPDATE so the copy tool can set them
+--                                   past the highest id); execute on the functions. Nothing else,
+--                                   and its search_path is bd, pg_catalog on the login itself.
+--   every table                     row level security on, with one policy, bd_app_all, for bd_app
+--   every view                      security_invoker on
+--   every function                  search_path pinned to bd, pg_catalog
+
+-- ── 1. public: nothing ──────────────────────────────────────────────────────────────────────────
+revoke all on schema bd from public;
+revoke all on all tables in schema bd from public;
+revoke all on all sequences in schema bd from public;
+revoke all on all functions in schema bd from public;
+
+-- ── 2. Supabase's API roles: nothing, where they exist ──────────────────────────────────────────
+do $bd_grants$
+declare
+  r text;
+begin
+  foreach r in array array['anon', 'authenticated', 'service_role'] loop
+    if exists (select 1 from pg_catalog.pg_roles where rolname = r) then
+      execute pg_catalog.format('revoke all on schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all tables in schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all sequences in schema bd from %I', r);
+      execute pg_catalog.format('revoke all on all functions in schema bd from %I', r);
+    end if;
+  end loop;
+end
+$bd_grants$;
+
+-- ── 3. functions: search_path pinned; views: security_invoker on ───────────────────────────────
+do $bd_grants$
+declare
+  f regprocedure;
+  v regclass;
+begin
+  for f in
+    select p.oid::regprocedure from pg_catalog.pg_proc p
+     where p.pronamespace = 'bd'::regnamespace
+       and not coalesce('search_path=bd, pg_catalog' = any (p.proconfig), false)
+  loop
+    execute pg_catalog.format('alter function %s set search_path = bd, pg_catalog', f);
+  end loop;
+  for v in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind = 'v'
+       and not coalesce('security_invoker=on' = any (c.reloptions), false)
+  loop
+    execute pg_catalog.format('alter view %s set (security_invoker = on)', v);
+  end loop;
+end
+$bd_grants$;
+
+-- ── 4. row level security on every table, one policy for bd_app ────────────────────────────────
+do $bd_grants$
+declare
+  t regclass;
+  has_app boolean := exists (select 1 from pg_catalog.pg_roles where rolname = 'bd_app');
+begin
+  for t in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind in ('r', 'p')
+  loop
+    if not (select c.relrowsecurity from pg_catalog.pg_class c where c.oid = t) then
+      execute pg_catalog.format('alter table %s enable row level security', t);
+    end if;
+    if has_app and not exists (select 1 from pg_catalog.pg_policy
+                                where polrelid = t and polname = 'bd_app_all') then
+      execute pg_catalog.format(
+        'create policy bd_app_all on %s as permissive for all to bd_app using (true) with check (true)', t);
+    end if;
+  end loop;
+end
+$bd_grants$;
+
+-- ── 5. bd_app: the BD CRM's own login ───────────────────────────────────────────────────────────
+do $bd_grants$
+declare
+  t regclass;
+begin
+  if not exists (select 1 from pg_catalog.pg_roles where rolname = 'bd_app') then
+    return;
+  end if;
+  grant usage on schema bd to bd_app;
+  for t in
+    select c.oid::regclass from pg_catalog.pg_class c
+     where c.relnamespace = 'bd'::regnamespace and c.relkind in ('r', 'p', 'v')
+  loop
+    if t = 'bd.schema_migrations'::regclass
+       or (select c.relkind from pg_catalog.pg_class c where c.oid = t) = 'v' then
+      -- The ledger is written only by the admin login, and a view is read-only.
+      execute pg_catalog.format('revoke all on %s from bd_app', t);
+      execute pg_catalog.format('grant select on %s to bd_app', t);
+    else
+      execute pg_catalog.format('revoke truncate, references, trigger on %s from bd_app', t);
+      execute pg_catalog.format('grant select, insert, update, delete on %s to bd_app', t);
+    end if;
+  end loop;
+  grant usage, select, update on all sequences in schema bd to bd_app;
+  grant execute on all functions in schema bd to bd_app;
+  -- Only when it is not already so: the setting is cluster-wide, and rewriting it on every run
+  -- would make runs against two databases of one server collide.
+  if not exists (select 1 from pg_catalog.pg_db_role_setting
+                  where setrole = 'bd_app'::regrole and setdatabase = 0
+                    and 'search_path=bd, pg_catalog' = any (setconfig)) then
+    alter role bd_app set search_path = bd, pg_catalog;
+  end if;
+end
+$bd_grants$;
+$bd_sql$;
+  end if;
+end
+$bd_migration$;
+
 -- grants.sql, re-applied on every deploy
 -- THE PRIVILEGE MODEL OF SCHEMA bd (#802, #805). Not a numbered migration: it is re-applied in
 -- full after every run, by backend/bd/migrate.py (inside each migration's transaction and once
