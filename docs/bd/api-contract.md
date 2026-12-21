@@ -1411,7 +1411,8 @@ caller and the time as the call's last editor (`check.edited_by`, `check.edited_
 themselves). The first time the transcript changes, the transcript as it was is kept as `check.first_transcript`,
 once: a later edit never overwrites it. Saving what is already there is not an edit. A transcript edit never
 changes the summary, never runs the opening-words rule again, so the outcome and any Unanswered try stay as they
-are, and is not a person picking the outcome. An edited summary is the person's words: the call summary worker
+are, and is not a person picking the outcome. Emptying the transcript of a Recorded call that has one is 400
+`{"transcript": "The transcript can't be empty."}`, and saves nothing. An edited summary is the person's words: the call summary worker
 never writes over it (a call with a summary is never asked about, and one typed while Claude runs wins). An edit
 never accepts the call: it keeps waiting until Accept.
 
@@ -1421,13 +1422,16 @@ check.held_step.id the page showed, "action": text, "due_date": "YYYY-MM-DD" | n
 (403 as above): not an object with an id is 400 `{"held_step": "Send the step as {id, action, due_date}."}`; an
 empty `action` 400 `{"action": "Say what's next."}`, over 500 characters `{"action": "Use at most 500
 characters."}`; a `due_date` that is not a date 400 `{"due_date": "Use a date (YYYY-MM-DD)."}`, one before today
-(Central) `{"due_date": "Pick today or a later day."}`; a `promised` that is not true or false 400 `{"promised":
+(Central) `{"due_date": "Pick today or a later day."}` unless it is the step's own day (a call left waiting past its
+step's day keeps that day while its words are fixed; Accept moves it to today); a `promised` that is not true or false 400 `{"promised":
 "Use true or false."}`. An entry with no check is 409 `"That call has nothing to check."`; a call already checked
 is 409 `"This call is already checked. Change its next step on the contact."` (its step lives on the contact, and
 the contact's step editor changes it); a call that holds no step, or another than the one named, is 409 `"Claude's
 suggested next step changed after you opened this call. Look at it again."`. Any refusal saves nothing of the
-body. The step stays held (nothing reaches the contact) and is the caller's from then (`decided_by`): Accept
-applies it by Option B, and the next Recorded call never replaces it.
+body. A change is a new held step with a new `id` (the old one is set to `dismissed`, as Redo summary does), so a
+page that showed the step before the change can neither accept it nor write over it: its Accept and its own edit
+get the 409s above, and the page reads the call again. The step stays held (nothing reaches the contact) and is
+the caller's from then (`decided_by`): Accept applies it by Option B, and the next Recorded call never replaces it.
 
 #### `DELETE /api/bd/interactions/{id}` (admin)
 
@@ -1442,7 +1446,8 @@ Someone else's call is 403 `"Only the person who logged this can change it."` (`
 logged it, or an admin); then a body with no `held_step_id`, or one that is not an id or `null`, is 400 with
 `fields.held_step_id` `"Say which suggested next step you saw (null for none)."`; an entry with no check (anything
 that is not a Recorded call) is 409 `"That call has nothing to check."`; a missing one is 404. When the call now
-holds another step than the one named (Claude's summary arrived, or was redone, after the page loaded), nothing is
+holds another step than the one named (Claude's summary arrived, or was redone, or someone changed the step, after
+the page loaded), nothing is
 accepted: 409 `"Claude's suggested next step changed after you opened this call. Look at it again, then accept."`,
 and the page reads the contact again so the person sees the new step. A step nobody saw never lands.
 

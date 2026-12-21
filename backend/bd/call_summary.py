@@ -352,31 +352,47 @@ class AlreadyChecked(Exception):
     """The call is checked: its step, if any, lives on the contact now, changed with the contact's step editor."""
 
 
-def edit_held(conn, interaction_id, person: dict, seen_step_id, action: str, due_date, promised) -> bool:
+class PastDay(ValueError):
+    """The held step was moved to a day before today (Central). Its own day, already past, may stay."""
+
+
+def edit_held(conn, interaction_id, person: dict, seen_step_id, action: str, due_date, promised,
+              today: _dt.date) -> bool:
     """Change Claude's held step before Accept (#1097), in the caller's transaction (the route has checked who may
     and the values): its words and date, and whether the contact asked for that day (`promised`; None keeps it
     when the date stays, and drops it when the date changes or goes). From then the step is the PERSON's
     (decided_by, spec #1095 open question 5, recommended answer): Accept applies it by today's rule, and a later
-    Recorded call never replaces it. The call keeps waiting. Returns whether anything changed (the same words,
+    Recorded call never replaces it. The call keeps waiting.
+
+    A change is a NEW held row, and the old one is set aside (dismissed), as Redo summary does: Accept and a
+    second edit name the step the page showed by its id, so a page opened before this edit can neither accept
+    the changed step nor write over it (StepChanged, 409). Returns whether anything changed (the same words,
     date and promise change nothing, and keep the step Claude's). NothingToCheck when the call has no check,
-    AlreadyChecked once it is checked, StepChanged when it holds no step or not the one the page showed."""
+    AlreadyChecked once it is checked, StepChanged when it holds no step or not the one the page showed, PastDay
+    when the day moves to one before `today` (a day already past may stay, so the words can still be fixed)."""
     call = conn.execute("select accepted_at from call_checks where interaction_id = %s for update",
                         (interaction_id,)).fetchone()
     if call is None:
         raise NothingToCheck()
     if call["accepted_at"] is not None:
         raise AlreadyChecked()
-    held = conn.execute("select id, action, due_date, promised from ai_recommendations where interaction_id = %s"
+    held = conn.execute("select * from ai_recommendations where interaction_id = %s"
                         " and status = 'held' order by id desc limit 1 for update", (interaction_id,)).fetchone()
     if held is None or held["id"] != seen_step_id:
         raise StepChanged()
+    if due_date is not None and due_date < today and due_date != held["due_date"]:
+        raise PastDay()
     if promised is None:
         promised = bool(held["promised"]) and due_date == held["due_date"]
     promised = bool(promised) and due_date is not None
     if (action, due_date, promised) == (held["action"], held["due_date"], bool(held["promised"])):
         return False
-    conn.execute("update ai_recommendations set action = %s, due_date = %s, promised = %s, decided_by = %s"
-                 " where id = %s", (action, due_date, promised, person["id"], held["id"]))
+    conn.execute("update ai_recommendations set status = 'dismissed', decided_at = bd_now() where id = %s",
+                 (held["id"],))
+    conn.execute("insert into ai_recommendations (contact_id, interaction_id, action, due_date, reason, source, status,"
+                 " promised, decided_by) values (%s, %s, %s, %s, %s, %s, 'held', %s, %s)",
+                 (held["contact_id"], interaction_id, action, due_date, held["reason"], held["source"], promised,
+                  person["id"]))
     return True
 
 

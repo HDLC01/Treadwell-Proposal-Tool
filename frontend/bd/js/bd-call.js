@@ -155,6 +155,8 @@
   /** The one inline editor for a next step: "Next step", When (In a week / In a month / In 3
    *  months / Pick a date), "<Name> asked for this date", Save and Cancel. It renders into `el`
    *  and calls onSave({action, date, promised}) or onCancel(); it never sends anything itself.
+   *  `keepDay` (the held step of a Recorded call, #1097): the day it opened with may stay as it is,
+   *  even when it is past or there is none, so only the words change.
    *  Returns {save()} (true when it saved) so a pinned button can save an open editor first. */
   function stepEditor(el, opts) {
     var o = opts || {};
@@ -192,8 +194,9 @@
     function save() {
       var action = st.action.trim();
       if (!action) { st.err = "Say what to do next."; draw(); focus('[data-field="recaction"]'); return false; }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(st.date)) { st.err = "Pick a date."; draw(); focus('[data-chip="pick"]'); return false; }
-      if (t && st.date < t) { st.err = "Pick today or a later day."; draw(); focus('[data-field="recdate"]'); return false; }
+      var kept = !!o.keepDay && st.date === String(o.date || "");
+      if (!kept && !/^\d{4}-\d{2}-\d{2}$/.test(st.date)) { st.err = "Pick a date."; draw(); focus('[data-chip="pick"]'); return false; }
+      if (!kept && t && st.date < t) { st.err = "Pick today or a later day."; draw(); focus('[data-field="recdate"]'); return false; }
       if (typeof o.onSave === "function") o.onSave({ action: action, date: st.date, promised: st.promised });
       return true;
     }

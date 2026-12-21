@@ -1089,7 +1089,7 @@
       : (held ? '<p class="cd-check-step" data-check-step>' + esc(held.action) +
         (held.due_date ? '<span class="cd-check-when">, ' + esc(BD.fmtDay(held.due_date, S.today)) + "</span>" : "") + "</p>"
       : '<p class="cd-tl-note" data-check-step>' + (coming ? "It comes with the summary." : "No next step suggested.") + "</p>");
-    var tx = !i.transcript ? "" : partHeadHtml(i, "Transcript", part ? null : "transcript") +
+    var tx = !i.transcript ? "" : partHeadHtml(i, "transcript", !part) +
       (part === "transcript" ? partEditorHtml(i, "transcript")
         : '<p class="cd-tl-links cd-check-txlink">' + transcriptToggleHtml(i) + "</p>" + transcriptHtml(i));
     // A BD admin checking someone else's call reads whose check it is.
@@ -1098,20 +1098,21 @@
     var wait = mine ? "Waiting for you to check" : "Waiting for " + (i.user.name || "its salesperson") + " to check";
     return '<div class="cd-check" data-check="' + esc(i.id) + '">' +
       '<p class="cd-check-wait"><span class="pill pill-warn">' + esc(wait) + "</span></p>" +
-      partHeadHtml(i, "Call summary", part ? null : "summary") + summary +
-      partHeadHtml(i, "Suggested next step", part || !held ? null : "step") + step + tx +
+      partHeadHtml(i, "summary", !part) + summary +
+      partHeadHtml(i, "step", !part && !!held) + step + tx +
       (part ? "" : '<div class="cd-check-acts"><button type="button" class="btn" data-act="check-accept" data-entry="' + esc(i.id) +
         '" data-held="' + esc(held ? held.id : "") + '" aria-label="' + esc(acceptLabel(i)) +
         '">Accept</button></div>') + "</div>";
   }
 
   var EDIT_PART = { summary: "Edit the call summary", step: "Edit the suggested next step", transcript: "Edit the transcript" };
+  var PART_LABEL = { summary: "Call summary", step: "Suggested next step", transcript: "Transcript" };
 
-  /** A part's label in the check box, with its Edit (#1097) when `part` is given. */
-  function partHeadHtml(i, label, part) {
-    var key = { "Call summary": "summary", "Suggested next step": "step", "Transcript": "transcript" }[label];
-    return '<div class="cd-check-head"><p class="cd-check-label" id="cd-chk-' + key + "-" + esc(i.id) + '">' + esc(label) + "</p>" +
-      (part ? '<button type="button" class="btn-link cd-check-edit" data-act="check-edit" data-part="' + part +
+  /** Part `part`'s label in the check box (its id names the part's text box), with its Edit (#1097) when
+   *  `editable`. */
+  function partHeadHtml(i, part, editable) {
+    return '<div class="cd-check-head"><p class="cd-check-label" id="cd-chk-' + part + "-" + esc(i.id) + '">' + esc(PART_LABEL[part]) + "</p>" +
+      (editable ? '<button type="button" class="btn-link cd-check-edit" data-act="check-edit" data-part="' + part +
         '" data-entry="' + esc(i.id) + '" aria-label="' + esc(EDIT_PART[part]) + '">' + ico("pencil", 16) + "Edit</button>" : "") +
       "</div>";
   }
@@ -1136,7 +1137,7 @@
     S.editing = id;
     S.editPart = part;
     redrawHistory();
-    if (part === "step") { mountHeldStep(it); return; }
+    if (part === "step") return;   // redrawHistory mounted the step editor
     var ta = $(part === "transcript" ? "cd-entry-tx" : "cd-entry-text");
     if (ta) { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) { /* not a text box */ } }
   }
@@ -1149,6 +1150,8 @@
       action: held.action, date: held.due_date || "", promised: !!held.promised,
       promisedLabel: first() + " asked for this date", today: S.today,
       actionLabel: "What's next", dateLabel: "When",
+      // A call left waiting past its step's day, or a step with no day: its words can be fixed and the day kept.
+      keepDay: true,
       onSave: function (v) { saveHeldStep(it.id, held, v, host); },
       onCancel: function () { cancelEntry(it.id); },
     });
@@ -1408,6 +1411,12 @@
   function redrawHistory() {
     var hist = $("cd-history");
     if (hist) hist.outerHTML = historyHtml();
+    // The held step's editor (#1097) lives in BDCall, outside the markup: mounted again after every redraw (Show
+    // more, a settled transcript), so an open edit never loses its Save and Cancel.
+    if (S.editing != null && S.editPart === "step") {
+      var it = interactionOf(S.editing);
+      if (it) mountHeldStep(it);
+    }
   }
 
   function editEntry(id) {
@@ -1455,6 +1464,10 @@
     if (BD.isMessageKind(it.kind) && S.editDir !== BD.normDir(it.direction)) body.direction = S.editDir;
     if (!Object.keys(body).length) { cancelEntry(id); return; }
     if (ta && !text && it.kind === "note") { err.textContent = "Type the note first."; err.hidden = false; ta.focus(); return; }
+    // A Recorded call's transcript is fixed, never emptied (#1097; the server refuses it too).
+    if ("transcript" in body && !body.transcript && it.check) {
+      err.textContent = "The transcript can't be empty. Press Cancel to keep it as it was."; err.hidden = false; tx.focus(); return;
+    }
     var part = S.editPart;
     setBusy(btn, true);
     Api.patch(Api.path("interactions", id), body).then(function () {

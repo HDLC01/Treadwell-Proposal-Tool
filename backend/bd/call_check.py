@@ -71,6 +71,12 @@ def record_edit(conn, interaction_id, person: dict, *, first_transcript: str | N
     return row is not None
 
 
+def has_check(conn, interaction_id) -> bool:
+    """Is this a Recorded call (it has a check, waiting or accepted)?"""
+    return conn.execute("select 1 from call_checks where interaction_id = %s",
+                        (interaction_id,)).fetchone() is not None
+
+
 def waiting(conn, interaction_id) -> bool:
     """Does this call wait for its check? Locks its check row for the caller's transaction."""
     row = conn.execute("select accepted_at from call_checks where interaction_id = %s for update",

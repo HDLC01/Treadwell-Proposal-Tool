@@ -57,6 +57,7 @@ STEP_CHANGED = "Claude's suggested next step changed after you opened this call.
 SAY_THE_STEP = "Say which suggested next step you saw (null for none)."
 HELD_GONE = "This call is already checked. Change its next step on the contact."
 HELD_CHANGED = "Claude's suggested next step changed after you opened this call. Look at it again."
+TRANSCRIPT_EMPTY = "The transcript can't be empty."
 HELD_SHAPE = "Send the step as {id, action, due_date}."
 HELD_ACTION_MAX = 500      # the contact's next_step (contacts_service.TEXT_MAX), as the suggestion's Confirm
 
@@ -120,8 +121,8 @@ def _direction(value):
 
 def _held_step(value):
     """PATCH's `held_step` (#1097), checked: (id, action, due_date, promised or None). 400 with the field to fix, in
-    the words of the suggestion's Confirm (bd/routers/recommendations.py); a date before today (Central) is
-    refused, as the step editor refuses it."""
+    the words of the suggestion's Confirm (bd/routers/recommendations.py). A date before today (Central) is refused
+    by call_summary.edit_held, unless it is the step's own day (the words of a step left waiting can be fixed)."""
     sid = paging.as_id(value.get("id")) if isinstance(value, dict) else None
     if sid is None:
         raise errors.bad_request("Some fields need fixing.", {"held_step": HELD_SHAPE})
@@ -139,9 +140,6 @@ def _held_step(value):
             day = bizdate.parse_date(day)
         except ValueError:
             fields["due_date"] = "Use a date (YYYY-MM-DD)."
-        else:
-            if day < bizdate.today_central():
-                fields["due_date"] = "Pick today or a later day."
     else:
         day = None
     promised = value.get("promised")
@@ -244,25 +242,30 @@ def patch_interaction(id: str, body: Any = Body(None), user: dict = Depends(auth
             changes["summary"] = _text(body["summary"], "summary", svc.SUMMARY_MAX, "")
         if "transcript" in body:
             changes["transcript"] = _text(body["transcript"], "transcript", svc.TRANSCRIPT_MAX, None)
+            # A Recorded call's transcript is fixed, never emptied (#1097): an empty one would hide it, and its
+            # first transcript, from every reader.
+            if changes["transcript"] is None and row["transcript"] and call_check.has_check(conn, iid):
+                raise errors.bad_request("Some fields need fixing.", {"transcript": TRANSCRIPT_EMPTY})
         held = _held_step(body["held_step"]) if "held_step" in body else None
         stepped = False
         if held is not None:
             # Claude's held step, changed before Accept (#1097): the person's step from now.
             try:
-                stepped = call_summary.edit_held(conn, iid, user, *held)
+                stepped = call_summary.edit_held(conn, iid, user, *held, bizdate.today_central())
             except call_summary.NothingToCheck:
                 raise errors.conflict(NOTHING_TO_CHECK) from None
             except call_summary.AlreadyChecked:
                 raise errors.conflict(HELD_GONE) from None
             except call_summary.StepChanged:
                 raise errors.conflict(HELD_CHANGED) from None
+            except call_summary.PastDay:
+                raise errors.bad_request("Some fields need fixing.", {"due_date": "Pick today or a later day."}) from None
         # Edited by (#1097): what really changed on a Recorded call. A transcript edit keeps the first transcript.
         said = "summary" in changes and (changes["summary"] or "") != (row["summary"] or "")
         heard = "transcript" in changes and (changes["transcript"] or "") != (row["transcript"] or "")
-        irow = svc.update_interaction(conn, row, changes)
         if said or heard or stepped:
             call_check.record_edit(conn, iid, user, first_transcript=(row["transcript"] or "") if heard else None)
-            irow = svc.fetch_interaction_row(conn, iid)
+        irow = svc.update_interaction(conn, row, changes)
         email = no_answer.for_contact(conn, row["contact_id"], user["id"])
     return {"ok": True, "interaction": serialize.interaction(irow, user), "no_answer_email": email}
 
