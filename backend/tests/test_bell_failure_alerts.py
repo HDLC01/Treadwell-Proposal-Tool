@@ -21,6 +21,7 @@ system alert sender (the tool's own email path, system_email) that records what 
     Info: a role or access change.
   * Staging: BELL_SYSTEM_EMAIL_ENABLED off sends nothing, and BELL_WORKER_ONLY limits it.
 """
+import pathlib
 from datetime import datetime, timedelta
 
 import httpx
@@ -42,6 +43,8 @@ from bell_world import ADMIN, KYLE, KYLENE, RJ, TOKENS, WILL, client, launch  # 
 from bell_world import world as _world  # noqa: F401
 
 CT = project_facts.biz_tz()
+ICONS = (pathlib.Path(__file__).resolve().parents[2] / "frontend" / "js" / "icons.js").read_text(
+    encoding="utf-8")
 
 
 def central(day, hour, minute=0):
@@ -109,6 +112,7 @@ def test_a_failed_delivery_rings_its_sender_and_the_estimator_and_never_says_sen
                      project="Jayhawk", revision_no=1, reached=0, failed=2, by=RJ)
     at(world, central(15, 10, 1))
     rj = card_of(world, "rj", "Jayhawk")
+    assert rj["icon"] == "warning"
     assert rj["level"] == "urgent" and rj["pinned"], "RJ's own failure still reaches RJ"
     assert rj["body"] == "The proposal reached nobody · by RJ"
     assert card_of(world, "kyle", "Jayhawk")["level"] == "urgent"
@@ -274,6 +278,8 @@ def test_a_system_alert_at_2am_with_the_portal_down_emails_the_admin_at_once(wor
     assert world.alerts == [], "never through the portal"
     card = card_of(world, "admin", "Claude sign-in expired")
     assert card["level"] == "urgent" and card["pinned"]
+    assert card["icon"] == "warning" and ICONS.count("\n    warning:") == 1, \
+        "a card's icon is a js/icons.js name, or it draws nothing"
     for who in ("kyle", "will", "kylene", "rj"):
         assert mine(world, who) == []
         assert all("Claude" not in c["title"] for c in world.team(who)["cards"])

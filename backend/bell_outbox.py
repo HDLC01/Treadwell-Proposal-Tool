@@ -106,9 +106,9 @@ _ICON = {
     "deposit_details": "cash", "deposit_received": "cash", "deposit_invoice": "file",
     "contacts_received": "users", "customer_question": "message", "proposal_deleted": "trash",
     "followups_done": "phone", "decide_scopes": "mail", "approval_cleared": "undo",
-    "delivery_failed": "alert", "reply_email_failed": "alert", "deposit_invoice_failed": "alert",
-    "contract_failed": "alert", "ach_refused": "alert", "inbound_lost": "alert",
-    "team_email_failed": "alert", "followup_email_failing": "alert",
+    "delivery_failed": "warning", "reply_email_failed": "warning", "deposit_invoice_failed": "warning",
+    "contract_failed": "warning", "ach_refused": "warning", "inbound_lost": "warning",
+    "team_email_failed": "warning", "followup_email_failing": "warning",
 }
 # The drawer tab a card opens on (spec #967: "each card opens the Project drawer on the right tab").
 _TAB = {"followups_done": "followup", "decide_scopes": "followup"}
@@ -191,7 +191,7 @@ def words(rule: str, row: Mapping[str, Any]) -> str:
     d = row.get("detail") if isinstance(row.get("detail"), Mapping) else {}
     staff = _by(d.get("by") or row.get("actor_email"))
     by = (" · by " + staff) if staff else ""
-    if routing.RULES.get(rule) and _ICON.get(rule) == "alert":
+    if routing.RULES.get(rule) and _ICON.get(rule) == "warning":
         return _failure_words(rule, str(row.get("event_type") or ""), d, by)
     if rule == "customer_question":
         return " ".join(str(d.get("preview") or "").split()) or "New message"
@@ -328,7 +328,7 @@ def _system_event(r: Mapping[str, Any], *, roles: Any, staff: Any, now: datetime
         "subject_kind": "system", "subject_key": SYSTEM_SUBJECT[rule],
         "actor_kind": "system", "actor_email": None,
         "occurred_at": at.isoformat(), "source": SOURCE, "source_key": "outbox:%s" % r.get("id"),
-        "data": {"title": "The portal", "body": words(rule, r), "icon": _ICON.get(rule, "alert"),
+        "data": {"title": "The portal", "body": words(rule, r), "icon": _ICON.get(rule, "warning"),
                  "link": "/admin.html", "rule": rule, "page": "/admin.html",
                  "email_only": bell._email_only(routed, staff), "outbox_id": r.get("id"),
                  "emailed": [str(e) for e in (r.get("emailed") or []) if e]},

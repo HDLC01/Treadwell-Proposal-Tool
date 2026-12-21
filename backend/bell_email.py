@@ -41,10 +41,11 @@ Launch day stays quiet: the rows recorded as the first run's baseline are given 
 carry a due time.
 
 THE SWITCHES: BELL_URGENT_EMAIL_ENABLED on | off (default ON; staging's compose keeps it OFF unless
-the box's .env switches it on): the emails through the portal. BELL_SYSTEM_EMAIL_ENABLED (system_email,
-default ON, staging OFF): the System alerts through the tool's own path. BELL_URGENT_EMAIL_NEEDS_ONLY on | off (default OFF; staging's
-compose sets it ON): when on, nothing is sent unless BELL_WORKER_ONLY names the people this server
-may email, so switching the email on there without the fixture list emails nobody. The worker off
+the box's .env switches it on): the emails through the portal. BELL_SYSTEM_EMAIL_ENABLED
+(system_email; default ON, staging OFF): the System alerts through the tool's own path.
+BELL_URGENT_EMAIL_NEEDS_ONLY on | off (default OFF; staging's compose sets it ON): when on, nothing
+is sent (either path) unless BELL_WORKER_ONLY names the people this server may email, so switching
+the email on there without the fixture list emails nobody. The worker off
 (BELL_WORKER_ENABLED) sends nothing either, and BELL_WORKER_ONLY limits the email to those people
 too: anyone else's row is dropped, never sent.
 

@@ -154,7 +154,7 @@ def _event(rule: str, subject_key: str, key: str, title: str, body: str, at: dat
         "subject_kind": "system", "subject_key": subject_key,
         "actor_kind": "staff" if actor else "system", "actor_email": actor or None,
         "occurred_at": at.isoformat(), "source": SOURCE, "source_key": key,
-        "data": {"title": title, "body": body, "icon": "alert", "link": link, "rule": rule,
+        "data": {"title": title, "body": body, "icon": "warning", "link": link, "rule": rule,
                  "page": ADMIN_PAGE, "email_only": bell._email_only(routed, staff)},
         "is_test": False,
         "to": bell.only_staff(routed, staff),
