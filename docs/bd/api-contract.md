@@ -3051,6 +3051,16 @@ A FindEmail:
 - `results_waiting_email`, `results_waiting_phone` (#1104): the contact's field of that kind is empty and at
   least one `shown` detail of that kind is listed here to pick, the same test as the Contact's fields of
   the same names. The page's empty field links to this box.
+- `looks_again_email`, `looks_again_phone` (#1105, spec #1102 S3): for a field the search found nothing for
+  (empty, nothing of that kind left to pick), the Central date (`YYYY-MM-DD`) after which the Nightly search
+  looks for it again: 90 days after the latest finished automatic search, or after a later Wrong, remove of
+  that field, and 90 days after the last of every 3 failed automatic tries in a row (the later of the two). The
+  search looks on a night later than this date; the date may already be past while the contact waits its turn.
+  `null` for a field with a value, with results waiting, or with no wait (no automatic search has finished and
+  fewer than 3 tries failed); both `null` whenever the Nightly search would not look at the contact (switched
+  off, its owner not in `BD_NIGHTLY_SEARCH_OWNERS`, an Archived account, a Possible duplicate). The page's
+  results box shows it at its foot: "Nothing found yet. The nightly search looks again after <Mon D>." (one
+  line per field, starting "Email: " / "Phone: ", when the two dates differ).
 
 Claude is given every value marked Not them on the contact, so it does not offer them again, and the
 server drops them again from whatever it returns: Not them is matched by contact, kind and value, so a
@@ -3073,12 +3083,17 @@ is `null`) and Find email's worker runs them like any other. Its rules:
 - When: from `BD_NIGHTLY_SEARCH_START_HOUR` (1) until `BD_NIGHTLY_SEARCH_END_HOUR` (5), Central time. A missed
   night is not made up in the day. One automatic run open at a time; at most 10 created in a night, counted in
   the database.
-- Who: a contact whose email or phone is blank, whose BD account is not archived, that is not a Possible
-  duplicate, has no finished automatic run (one per contact, ever), fewer than 3 failed ones and none tonight
-  (a failed run waits for a later night; after 3 it is not tried again, and nobody can search it by hand since
-  #1103: #1105 decides when it is tried again), no search open, and an allowed owner. People on this week's list
-  first, then BD before Maintenance, then the oldest contact first.
-- The fill: in the transaction that keeps the results, each field that is still empty gets the first result
+- Who (per field, #1105): a field is due when it is blank, no found detail of its kind is `shown` (Results
+  waiting waits for a person to pick), and the night is past its wait (`looks_again_*` above): 90 days after the
+  contact's latest finished automatic run or a later Wrong, remove of that field, and after every 3 failed
+  automatic runs in a row, 90 days after the last. A field the search filled is not blank, so it is not searched
+  while it holds the value. Only automatic runs count (a person's run from before #1103 starts no wait). A contact
+  is picked when a field is due, its BD account is not archived, it is not a Possible duplicate, it had no
+  automatic run tonight, no search is open on it, and its owner is allowed. Contacts with no finished automatic
+  run first, then the ones due again; inside each, people on this week's list first, then BD before Maintenance,
+  then the oldest contact first. The run records the due fields (`find_runs.wanted`, migration 034): the worker
+  asks Claude only for those and fills only those.
+- The fill: in the transaction that keeps the results, each field the run was queued for that is still empty gets the first result
   found on a page, else (emails only) the first guess, from this run's results in Claude's order and then the
   contact's other `shown` found details. A generic email (info@, office@, ...), a phone a co-worker at the same
   account holds and a phone Claude calls a company line (the prompt asks it to start that reason with "Company
@@ -3112,7 +3127,7 @@ Use, Not them, Confirmed or Wrong, remove). The contact page reads the same from
 and does not poll this route. 404 `"That contact does not exist."`.
 
 ```json
-{ "ok": true, "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false }, { "id": 4, "run_id": 7, "kind": "profile", "value": "https://www.linkedin.com/in/marisa-cole-example", "source_url": null, "found": false, "reason": "A LinkedIn profile with her name and company.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ], "results_waiting_email": true, "results_waiting_phone": false } }
+{ "ok": true, "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false }, { "id": 4, "run_id": 7, "kind": "profile", "value": "https://www.linkedin.com/in/marisa-cole-example", "source_url": null, "found": false, "reason": "A LinkedIn profile with her name and company.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ], "results_waiting_email": true, "results_waiting_phone": false, "looks_again_email": null, "looks_again_phone": null } }
 ```
 
 #### `POST /api/bd/contacts/{id}/found-details/{detail_id}/use` (salesperson, assistant)
@@ -3137,7 +3152,7 @@ archived. Restore them first."`; 400 `{"replace": "Use true or false."}`; 404 `"
 of another contact's); 404 `"That contact does not exist."`.
 
 ```json
-{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": "marisa.cole@cottonwoodpaving.example.com", "duplicate_of": null }, "possible_duplicates": [], "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "used", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ], "results_waiting_email": false, "results_waiting_phone": false } }
+{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": "marisa.cole@cottonwoodpaving.example.com", "duplicate_of": null }, "possible_duplicates": [], "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "used", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ], "results_waiting_email": false, "results_waiting_phone": false, "looks_again_email": null, "looks_again_phone": null } }
 ```
 
 (The example's `contact` is cut short: it is the full Contact.)
@@ -3183,7 +3198,7 @@ answer and the refusals are Confirmed's above (with no `possible_duplicates`: an
 nobody): a value no longer in the field is refused, so a value a person typed is never emptied.
 
 ```json
-{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": null, "unconfirmed_email": null, "results_waiting_email": false }, "find_email": { "run": { "id": 9, "state": "done", "failure": null, "started_by": null, "created_at": "2026-11-04T01:00:00-06:00", "finished_at": "2026-11-04T01:01:40-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [], "results_waiting_email": false, "results_waiting_phone": false } }
+{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": null, "unconfirmed_email": null, "results_waiting_email": false }, "find_email": { "run": { "id": 9, "state": "done", "failure": null, "started_by": null, "created_at": "2026-11-04T01:00:00-06:00", "finished_at": "2026-11-04T01:01:40-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [], "results_waiting_email": false, "results_waiting_phone": false, "looks_again_email": "2027-02-02", "looks_again_phone": null } }
 ```
 
 (The example's `contact` is cut short: it is the full Contact.)

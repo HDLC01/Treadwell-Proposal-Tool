@@ -74,22 +74,23 @@ it without asking (settled question 12), and the old filled detail goes back to 
 Not them, both work with Find email's switch off: turning the search off must not strand a value nobody checked.
 
 THE NIGHTLY SEARCH'S FILL (#1069, spec #1064 decision 4; _fill()). An automatic run (find_runs.automatic, no
-starter) is searched and checked exactly like any other. Then, in the same transaction that keeps its results,
-the contact is locked and re-read, and each field that is STILL empty (a person may have typed one meanwhile:
-never overwritten) gets the best candidate: the first found on a page, else (emails only, settled question 6)
-the first guess, in Claude's order (settled question 5). The candidates are this run's results in Claude's
-order, then the contact's other shown found details oldest first (settled question 3 (b)); used and Not them
-ones never are. Skipped, and left as found details (settled question 16): a generic email (info@, office@, ...,
-GENERIC_LOCAL_PARTS), a phone a co-worker at the same BD account already holds, and a phone Claude's reason
-calls a company line (company_line(): the "Company line:" mark the prompt asks for, or a main, company or
-front-desk line, never one it calls the person's own direct or cell line). Nothing is filled when the
-account was archived or the contact flagged a Possible duplicate while Claude searched. The filled detail's status becomes 'filled' (the field now
-reads unconfirmed), every other one stays shown, the email is written in lower case and the phone in its
-display form (as Use writes them), the Possible duplicate flag is never set (settled question 1), and a history
-line with no person records it ("email_search_filled" / "phone_search_filled", with the page and found or
-guessed). When a person pressed Find email while the automatic run was open (find_runs.pressed_at, migration
-030; settled question 4), nothing is filled: the person was watching for the results and picks with Use. No
-press can set that mark since #1103; the column and its old values stay, and the fill still reads them.
+starter) is searched and checked exactly like any other. Then, in the same transaction that keeps its results, the
+contact is locked and re-read, and each field that is STILL empty (a person may have typed one meanwhile: never
+overwritten) gets the best candidate: the first found on a page, else (emails only, settled question 6) the first
+guess, in Claude's order (settled question 5). Only the fields the run was queued for (find_runs.wanted, #1105) are
+asked for and filled; a run from before #1105 (wanted null) does every empty field. The candidates are this run's
+results in Claude's order, then the contact's other shown found details oldest first (settled question 3 (b)); used
+and Not them ones never are. Skipped, and left as found details (settled question 16): a generic email (info@,
+office@, ..., GENERIC_LOCAL_PARTS), a phone a co-worker at the same BD account already holds, and a phone Claude's
+reason calls a company line (company_line(): the "Company line:" mark the prompt asks for, or a main, company or
+front-desk line, never one it calls the person's own direct or cell line). Nothing is filled when the account was
+archived or the contact flagged a Possible duplicate while Claude searched. The filled detail's status becomes
+'filled' (the field now reads unconfirmed), every other one stays shown, the email is written in lower case and the
+phone in its display form (as Use writes them), the Possible duplicate flag is never set (settled question 1), and a
+history line with no person records it ("email_search_filled" / "phone_search_filled", with the page and found or
+guessed). When a person pressed Find email while the automatic run was open (find_runs.pressed_at, migration 030;
+settled question 4), nothing is filled: the person was watching for the results and picks with Use. No press can set
+that mark since #1103; the column and its old values stay, and the fill still reads them.
 
 LOGS name the run by id and an error by its class. Never Claude's reply, the contact's name or a value
 found: they are about a real person.
@@ -476,8 +477,11 @@ def state(conn, contact_id: int) -> dict:
     """{"run": the latest run or null, "open": whether a search is running, "searched_on": the Central
     date of the latest search that finished, "details": what was found, oldest first, without the ones
     marked Not them, "results_waiting_email" / "results_waiting_phone": whether the field is empty with a
-    shown detail of that kind left to pick (#1104, serialize.results_waiting_sql, the contact shapes' test)}.
+    shown detail of that kind left to pick (#1104, serialize.results_waiting_sql, the contact shapes' test),
+    "looks_again_email" / "looks_again_phone": for a field the search found nothing for, the Central date after
+    which the Nightly search looks again (#1105, nightly_search.looks_again), else null}.
     The "older than 90 days" mark went with Search again (#1103)."""
+    from . import nightly_search                     # it imports this module
     latest = conn.execute(_RUN_SQL + " order by r.id desc limit 1", (contact_id,)).fetchone()
     done = conn.execute("select finished_at from find_runs where contact_id = %s and state = 'done'"
                         " order by id desc limit 1", (contact_id,)).fetchone()
@@ -488,6 +492,7 @@ def state(conn, contact_id: int) -> dict:
                        + serialize.results_waiting_sql("c", "email") + " as rw_email, "
                        + serialize.results_waiting_sql("c", "phone") + " as rw_phone"
                        " from contacts c where c.id = %s", (contact_id,)).fetchone() or {}
+    again = nightly_search.looks_again(conn, contact_id)
     return {
         "run": _run(latest),
         "open": bool(latest) and latest["state"] in OPEN_STATES,
@@ -495,6 +500,8 @@ def state(conn, contact_id: int) -> dict:
         "details": [_detail(r, own.get(r["kind"])) for r in details],
         "results_waiting_email": bool(own.get("rw_email")),
         "results_waiting_phone": bool(own.get("rw_phone")),
+        "looks_again_email": bizdate.iso_date(again["email"]),
+        "looks_again_phone": bizdate.iso_date(again["phone"]),
     }
 
 
@@ -519,12 +526,23 @@ def fail_stale(conn) -> int:
     return len(rows)
 
 
+def wanted_fields(contact: Any, queued_for: Any) -> list:
+    """What a run asks Claude for: what the contact is missing (missing()), and for a Nightly search's run only the
+    fields it was queued for (find_runs.wanted, #1105): a field with results waiting, or one still inside its 90
+    days, is not searched. `queued_for` None (a run from before #1105, or a person's from before #1103) asks for
+    every empty field, as before."""
+    if contact is None:
+        return []
+    lacking = missing(contact)
+    return lacking if queued_for is None else [k for k in lacking if k in queued_for]
+
+
 def _take(conn) -> Any:
     """The oldest queued run, now running, with its contact; or None."""
     run = conn.execute(
         "update find_runs set state = 'running', started_at = bd_now() where id = ("
         " select id from find_runs where state = 'queued' order by id limit 1 for update skip locked)"
-        " returning id, contact_id").fetchone()
+        " returning id, contact_id, wanted").fetchone()
     if run is None:
         return None
     contact = conn.execute(
@@ -535,7 +553,7 @@ def _take(conn) -> Any:
     not_them = [(r["kind"], r["value"]) for r in conn.execute(
         "select kind, value from found_details where contact_id = %s and status = 'not_them' order by id",
         (run["contact_id"],)).fetchall()]
-    patterns = company_patterns(conn, run["contact_id"]) if contact is not None and "email" in missing(contact) else []
+    patterns = company_patterns(conn, run["contact_id"]) if "email" in wanted_fields(contact, run["wanted"]) else []
     return run, contact, not_them, patterns
 
 
@@ -551,7 +569,7 @@ def _keep(run_id: int, contact_id: int, results: list) -> int:
     found details were kept. Nothing when the run is no longer running (failed as stale meanwhile). A Nightly
     search's run also fills the contact's still-empty fields here (_fill), in the same transaction."""
     with db.connect() as conn:
-        still = conn.execute("select automatic, pressed_at from find_runs where id = %s and state = 'running'"
+        still = conn.execute("select automatic, pressed_at, wanted from find_runs where id = %s and state = 'running'"
                              " for update", (run_id,)).fetchone()
         if still is None:
             return 0
@@ -575,11 +593,9 @@ def _keep(run_id: int, contact_id: int, results: list) -> int:
                 (contact_id, run_id, r["kind"], r["value"], r["source_url"], r["found"], r["reason"])).fetchone()
             order.append(made["id"])
             kept += 1
-        # Done first: a second finished automatic run on the contact (migration 027's index) fails here, before
-        # anything is filled, and run_one fails the run instead of leaving it running.
         conn.execute("update find_runs set state = 'done', finished_at = bd_now() where id = %s", (run_id,))
         if fill:
-            _fill(conn, run_id, contact_id, order)
+            _fill(conn, run_id, contact_id, order, still["wanted"])
         return kept
 
 
@@ -601,9 +617,11 @@ def company_line(reason: str | None) -> bool:
     return not OWN_LINE.search(text) and MAIN_LINE.search(text) is not None
 
 
-def _fill(conn, run_id: int, contact_id: int, order: list) -> None:
+def _fill(conn, run_id: int, contact_id: int, order: list, queued_for: Any = None) -> None:
     """The Nightly search's fill (see THE NIGHTLY SEARCH'S FILL above), inside _keep's transaction, the contact
-    already locked. `order` is this run's results' found detail ids, in Claude's order."""
+    already locked. `order` is this run's results' found detail ids, in Claude's order. `queued_for` is the run's
+    find_runs.wanted (#1105): only those fields are filled, so a field with results waiting keeps them for a person
+    to pick; None (a run from before #1105) fills every empty field."""
     contact = conn.execute(
         "select c.id, c.company_id, c.email, c.phone, c.duplicate_of, co.archived_at from contacts c"
         " left join companies co on co.id = c.company_id where c.id = %s", (contact_id,)).fetchone()
@@ -614,6 +632,8 @@ def _fill(conn, run_id: int, contact_id: int, order: list) -> None:
     rank = {did: i for i, did in enumerate(order)}
     shown = sorted(shown, key=lambda r: (rank.get(r["id"], len(rank)), r["id"]))
     for kind in ("email", "phone"):
+        if queued_for is not None and kind not in queued_for:
+            continue                                    # not what the run was queued for (#1105)
         if str(contact[kind] or "").strip():
             continue                                    # typed in meanwhile, or never missing: never overwritten
         candidates = [r for r in shown if r["kind"] == kind and not _skipped(conn, contact, r)]
@@ -641,9 +661,9 @@ def run_one(runner: Callable[..., Any], model: str) -> dict | None:
         return None
     run, contact, not_them, patterns = taken
     run_id, contact_id = run["id"], run["contact_id"]
-    wanted = missing(contact) if contact is not None else []
+    wanted = wanted_fields(contact, run["wanted"])
     if not wanted:
-        # Erased, or both details typed in while the run waited: nothing to look for.
+        # Erased, or the details it was queued for typed in while the run waited: nothing to look for.
         _finish(run_id, None)
         return {"run_id": run_id, "result": "done", "kept": 0}
     try:

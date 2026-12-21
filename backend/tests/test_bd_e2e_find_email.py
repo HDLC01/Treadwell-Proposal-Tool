@@ -253,6 +253,35 @@ def test_an_archived_contacts_box_is_read_only_for_everyone(page_as, expect):
     expect(pg.locator("#cd-find button")).to_have_count(0)
 
 
+# ── when the nightly search looks again (#1105) ──────────────────────────────────────────────────
+def test_a_field_with_nothing_found_says_when_the_nightly_search_looks_again(page_as, expect):
+    """Nov 4 + 90 days is Feb 2, 2027 (the page names the year when it is not this one's). A manager reads it too."""
+    open_, url = page_as
+    finished_search(url, MARISA, automatic=True)
+    for who in (AVERY, DEVON):
+        pg = open_(MARISA, who)
+        expect(pg.locator("#cd-find .cd-find-next")).to_have_text(
+            "Nothing found yet. The nightly search looks again after Feb 2, 2027.")
+        expect(pg.locator("#cd-find .cd-find-foot")).to_contain_text("Searched on Nov 4")
+
+
+def test_each_field_names_its_own_date_when_they_differ_and_results_waiting_shows_none(page_as, expect):
+    """Wes: the search on Oct 1 found nothing (phone: Dec 30); his email was removed as wrong on Oct 20 (email:
+    Jan 18, 2027). Lena: a phone guess waits to be picked, so nothing is said about a next look."""
+    open_, url = page_as
+    finished_search(url, WES, finished="2026-10-01 15:00:00+00", automatic=True)
+    run_sql(url, "insert into events (kind, actor_id, contact_id, detail, at) values ('email_wrong', 1, %s,"
+                 " 'wes@osageplains.example.com', '2026-10-20 15:00:00+00')", (WES,))
+    pg = open_(WES, AVERY)
+    expect(pg.locator("#cd-find .cd-find-next")).to_have_text([
+        "Email: Nothing found yet. The nightly search looks again after Jan 18, 2027.",
+        "Phone: Nothing found yet. The nightly search looks again after Dec 30."])
+    finished_search(url, LENA, automatic=True, details=[("phone", "+19135550142", None, False, "A guess.")])
+    pg = open_(LENA, AVERY)
+    expect(pg.locator("#cd-find .cd-find-item")).to_have_count(1)
+    expect(pg.locator("#cd-find .cd-find-next")).to_have_count(0)
+
+
 # ── the action row's shape, now without Find ─────────────────────────────────────────────────────
 ROW_SHAPE = """() => {
   const row = document.querySelector('.cd-head-actions');
