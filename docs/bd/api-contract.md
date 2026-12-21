@@ -1109,7 +1109,8 @@ Potential BD Contacts (#1026, spec #1022) reads one key; every BD role reads the
   To review card's **Edit** (`POST /api/bd/review/candidates/edit`) and **Add to BD**
   (`POST /api/bd/review/candidates/add`, #1027), both salesperson, assistant, admins. An admin's and an
   assistant's card also shows the owner picker (Add to BD's `owner_id`); a salesperson's never does (they
-  own what they add). A To review card's **Not a BD contact**
+  own what they add). The picker starts on the first active salesperson by lowest id for an admin and an
+  assistant alike (#1090); an admin's also lists "Me (<name>)" first. A To review card's **Not a BD contact**
   (`POST /api/bd/review/candidates/set-aside`) and a Not added card's **Move back**
   (`POST /api/bd/review/candidates/move-back`) read it too (#1028), and so does the project drawer's
   **Add to BD** (#1031): the head action on a sent, non-Test project's drawer on Direct Projects and GC
@@ -3124,13 +3125,15 @@ Response 201: the card, now `added`, the new Contact and Add contact's `possible
   or the email domain, following merges), so the person joins it; otherwise the card's company by name,
   found or created under the same per-name lock as Add contact. The possible-duplicate flag is Add
   contact's (same company name, else email, else phone).
-- The owner (spec decision 5), always sent to the create path explicitly: a salesperson owns what they
-  add (naming anyone else is 400 `owner_id` `"A salesperson owns the people they add."`); an admin owns
-  it unless they name an active salesperson; an assistant's goes to the first active salesperson (by id,
-  as Add contact starts) unless they name another. Anyone else (a turned-off login, a manager, an
-  assistant, another admin, an id that is not one) is 400 `owner_id` `"Pick an active salesperson."`;
-  an assistant with no active salesperson to pick is 400 `owner_id` `"There is no active salesperson to
-  own them."`. Never the create path's silent first-salesperson default.
+- The owner, always sent to the create path explicitly: a salesperson owns what they add (naming anyone
+  else is 400 `owner_id` `"A salesperson owns the people they add."`). An admin's or an assistant's add
+  that names no owner goes to the first active salesperson by lowest id (RJ today; the next one when his
+  login is off), the salesperson the page's and the project drawer's Owner picker start on (#1090, spec
+  #1089; it used to be the admin themselves). An admin may name themselves or any active salesperson; an
+  assistant any active salesperson. Anyone else (a turned-off login, a manager, an assistant, another
+  admin, an id that is not one) is 400 `owner_id` `"Pick an active salesperson."`; an admin or an
+  assistant naming no owner with no active salesperson to pick is 400 `owner_id` `"There is no active
+  salesperson to own them."`. Never the create path's own default.
 - The card moves to Added for everyone (`added_by` the person who pressed it, `decided_at`, `contact`),
   and the decision keeps a snapshot (name, company, newest five proposals; never a phone or an email)
   for when the proposal side is down. Typed corrections stay on the row. A correction and an Add of one

@@ -13,13 +13,15 @@ What a person must see:
     Not a BD contact;
   * every press calls the page's own BD routes with the email in the BODY and the project id beside it,
     never an email in an address; Add sends a changed name or company first (the edit route), then adds;
-  * an admin's and an assistant's pop-up picks the owner (decided 5); a salesperson's never does;
+  * an admin's and an assistant's pop-up picks the owner, starting on the first active salesperson by id
+    for both (#1090); a salesperson's never does;
   * Escape closes the pop-up and nothing else; no inline style or handler (CSP).
 
 Made-up people only (example.com); this repo is public. Skipped when node isn't installed.
 """
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 
@@ -158,7 +160,7 @@ def opened(role="salesperson", items=ITEMS, freshness="live", responses=None, th
   %s
   await settle();
   out({ first, html: pop(w), calls: w.calls, open: w.body.kids.length, head: w.head.innerHTML,
-        focused: w.focused, during: typeof during === "undefined" ? null : during });
+        focused: w.focused, during: typeof during === "undefined" ? null : during, nodes: w.nodes });
 })();
 """ % (json.dumps({"me": me(role), "responses": r}), json.dumps(PID), json.dumps(PID), then))
 
@@ -520,20 +522,57 @@ def test_one_press_at_a_time():
                                                     got["during"]))
 
 
-# ── the owner (decided 5) ─────────────────────────────────────────────────────────────────────────
+# ── the owner (#1090: the first active salesperson for an admin too) ──────────────────────────────
 def test_a_salesperson_has_no_owner_picker():
     got = opened("salesperson")
     assert 'id="bda-owner"' not in got["html"] and not [c for c in got["calls"] if "/api/bd/users" in c["url"]]
 
 
-@pytest.mark.parametrize("role,first", [("admin", 5), ("assistant", 1)])
+@pytest.mark.parametrize("role,first", [("admin", 1), ("assistant", 1)])
 def test_an_admin_or_an_assistant_picks_the_owner(role, first):
+    """#1090 (spec #1089, open question 1): an admin's picker starts on the first active salesperson by
+    id too, as the Potential BD Contacts page's does; "Me" is still its first choice."""
     got = opened(role, responses={ADD: {"status": 201, "body": {"ok": True, "item": ITEMS[0]}}},
                  then='await g.onClick({ target: el({ bdaAct: "add", bdaI: "0" }) });')
     assert 'id="bda-owner"' in got["first"]
     assert 'value="%d" selected' % first in got["first"]
     assert posts(got) == [(ADD, {"email": "mia.thornton@switchgrass.example.com", "project_id": PID,
                                  "owner_id": first})]
+    names = re.findall(r"<option[^>]*>([^<]*)</option>", got["first"])
+    assert names == (["Me (Emery Stoll)", "Avery Quill", "Blair Fenn"] if role == "admin" else ["Avery Quill", "Blair Fenn"])
+
+
+@pytest.mark.parametrize("role", ["admin", "assistant"])
+def test_with_the_first_salespersons_login_off_the_picker_starts_on_the_next(role):
+    got = opened(role, responses={GET_USERS: {"status": 200, "body": {"ok": True, "items": USERS[1:]}},
+                                  ADD: {"status": 201, "body": {"ok": True, "item": ITEMS[0]}}},
+                 then='await g.onClick({ target: el({ bdaAct: "add", bdaI: "0" }) });')
+    assert 'value="2" selected' in got["first"]
+    assert posts(got)[0][1]["owner_id"] == 2
+
+
+def test_an_admin_with_no_salesperson_starts_on_nobody_and_add_is_off_until_they_pick_themselves():
+    nobody = {GET_USERS: {"status": 200, "body": {"ok": True, "items": [USERS[2], USERS[3]]}},
+              ADD: {"status": 201, "body": {"ok": True, "item": ITEMS[0]}}}
+    got = opened("admin", responses=nobody, then='await g.onClick({ target: el({ bdaAct: "add", bdaI: "0" }) });')
+    assert posts(got) == []
+    assert re.findall(r"<option[^>]*>([^<]*)</option>", got["first"]) == ["No salesperson", "Me (Emery Stoll)"]
+    assert '<option value="" selected>' in got["first"]
+    assert re.search(r'<button[^>]*data-bda-act="add"[^>]*disabled', row_html(got["first"], 0))
+    got = opened("admin", responses=nobody, then="""
+g.onInput({ target: el({ bdaOwner: "1", value: "5" }) });
+await g.onClick({ target: el({ bdaAct: "add", bdaI: "0" }) });""")
+    acts = got["nodes"]["bda-acts-0"]["innerHTML"]
+    assert re.search(r'<button[^>]*data-bda-act="add"', acts) and not re.search(r'data-bda-act="add"[^>]*disabled', acts)
+    assert posts(got)[0][1]["owner_id"] == 5
+
+
+def test_an_admin_whose_salespeople_did_not_load_cannot_add_until_they_pick_themselves():
+    got = opened("admin", responses={GET_USERS: {"status": 500, "body": {"ok": False}}},
+                 then='await g.onClick({ target: el({ bdaAct: "add", bdaI: "0" }) });')
+    assert posts(got) == []
+    assert re.findall(r"<option[^>]*>([^<]*)</option>", got["first"].replace("&#39;", "'")) == [
+        "Couldn't load salespeople", "Me (Emery Stoll)"]
 
 
 def test_a_picked_owner_is_sent():

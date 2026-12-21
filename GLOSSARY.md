@@ -507,7 +507,7 @@ The BD CRM page that lists everyone the tool has sent a Proposal to in the last 
 _Avoid_: Candidates (the API's old word), review list, leads, monthly review
 
 **Potential BD contact**:
-One person on Potential BD Contacts: someone the tool sent a Proposal to, found by their email address, with every Proposal sent to them in the window. Add to BD makes them a BD contact owned by the salesperson who pressed it (an admin or an assistant picks the owner on the card), with the Proposal lead source; the card then shows "Added by <name>".
+One person on Potential BD Contacts: someone the tool sent a Proposal to, found by their email address, with every Proposal sent to them in the window. Add to BD makes them a BD contact owned by the salesperson who pressed it (an admin or an assistant picks the owner on the card; the picker starts on the first active salesperson, RJ today), with the Proposal lead source; the card then shows "Added by <name>".
 _Avoid_: Candidate, lead (that is an incoming request for a bid), prospect
 
 **Not a BD contact**:

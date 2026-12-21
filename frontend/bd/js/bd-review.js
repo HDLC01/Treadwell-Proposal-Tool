@@ -25,9 +25,11 @@
  *
  * ADD TO BD (#1027): a To review card's Add to BD sends POST /api/bd/review/candidates/add, the email in
  * the body. A salesperson owns what they add, so their card has no owner picker; an admin's and an
- * assistant's card has one ("Owner"), the active salespeople from GET /api/bd/users, starting on the admin
- * themselves (listed first as "Me") or, for an assistant, on the first salesperson (lowest id, as the
- * server and Add contact start). The answer is the person's card, now Added: it moves to the Added tab at
+ * assistant's card has one ("Owner"), the active salespeople from GET /api/bd/users (an admin's lists
+ * "Me (<name>)" first), starting for both on the first active salesperson by lowest id, RJ today and the
+ * next one when his login is off (#1090: the server's rule for an add that names no owner). With no
+ * active salesperson the picker says "No salesperson" and Add stays off; an admin may still pick "Me" on
+ * purpose, which turns that card's Add on. The answer is the person's card, now Added: it moves to the Added tab at
  * once, the counts follow, and the Added card says "Added by <name>" with the date and links to the new
  * contact's page. A blank name or company opens the card's form with the server's words under the box to
  * fill; "Already added to BD." and "not on the review list" reload the list, so the page shows what is
@@ -139,9 +141,9 @@
     if (isAdmin()) return [{ id: me.id, name: "Me (" + (me.name || "you") + ")" }].concat(sellers.filter(function (u) { return u.id !== me.id; }));
     return sellers;
   }
-  /** Where the picker starts: the admin themselves, else the first salesperson by id (the server's rule). */
+  /** Where the picker starts, for an admin and an assistant alike (#1090): the first active salesperson by
+   *  id, the server's rule for an add that names no owner; null when there is none. */
   function defaultOwner() {
-    if (isAdmin()) return me.id;
     var ids = BD.withRole(users, ["salesperson"]).map(function (u) { return u.id; }).sort(function (a, b) { return a - b; });
     return ids.length ? ids[0] : null;
   }
@@ -247,9 +249,11 @@
       var opts = ownerChoices().map(function (u) {
         return '<option value="' + esc(u.id) + '"' + (u.id === pick ? " selected" : "") + ">" + esc(u.name) + "</option>";
       }).join("");
+      // Nobody picked (no salesperson, or they did not load): the picker says so first rather than showing
+      // an admin's "Me" as if it were picked, and Add stays off (noOwner).
+      var none = pick == null ? '<option value="" selected>' + (usersFailed ? "Couldn't load salespeople" : "No salesperson") + "</option>" : "";
       picker = '<div class="rv-owner"><label for="' + id + '">Owner</label>' +
-        '<select class="select rv-owner-select" id="' + id + '" data-act="owner"' + off + ">" +
-        (opts || '<option value="">' + (usersFailed ? "Couldn't load salespeople" : "No salesperson") + "</option>") +
+        '<select class="select rv-owner-select" id="' + id + '" data-act="owner"' + off + ">" + none + opts +
         "</select></div>";
     }
     return '<div class="rv-card-foot">' + picker + '<div class="rv-actions">' +
@@ -578,8 +582,8 @@
     can = res.body.can || {};
     me = res.body.user || null;
     // The owner picker's people (an admin's and an assistant's page only), asked beside the list, and in
-    // before the first draw. If they do not load, an admin's picker still holds "Me"; an assistant's says
-    // the salespeople did not load and their Add stays off (noOwner).
+    // before the first draw. If they do not load, the picker says so and Add stays off (noOwner); an
+    // admin's still holds "Me" to pick on purpose.
     if (picksOwner()) {
       people = Api.get("/api/bd/users").then(function (r) { users = r.items || []; },
         function () { users = []; usersFailed = true; });
@@ -616,7 +620,15 @@
     $("rv-body").addEventListener("change", function (e) {
       var pick = e.target.closest && e.target.closest("select[data-act=owner]");
       var card = pick && pick.closest(".rv-card");
-      if (card && pick.value) owners[card.getAttribute("data-email")] = Number(pick.value);
+      if (!card) return;
+      var email = card.getAttribute("data-email");
+      if (pick.value) owners[email] = Number(pick.value);
+      else delete owners[email];
+      // Only this card's Add follows the pick (on when an admin with no salesperson picks "Me"); the picker
+      // keeps its focus, so nothing is redrawn.
+      var add = card.querySelector("button[data-act=add]");
+      var p = find(email);
+      if (add && p) add.disabled = busy() || noOwner(p);
     });
     $("rv-body").addEventListener("submit", function (e) {
       var form = e.target.closest && e.target.closest("form.rv-edit");
