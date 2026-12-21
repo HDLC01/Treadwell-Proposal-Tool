@@ -2567,9 +2567,10 @@
     var t = e.target;
     if (!t.closest) return;
     if (t.closest(".menu")) return;
-    // An Unconfirmed value's warning sign (#1066): its confirm box.
+    // An Unconfirmed value's warning sign (#1066): its confirm box. Not a sign BDCall drew (a follow-up's To
+    // line, Part of #1064): that one shows its words and opens nothing, as on This Week.
     var sign = t.closest("button.unc-sign");
-    if (sign && root.contains(sign)) { openUnconfirmed(sign); return; }
+    if (sign && root.contains(sign) && !sign.closest("[data-call-root]")) { openUnconfirmed(sign); return; }
     var btn = t.closest("[data-act]");
     if (!btn || !root.contains(btn)) return;
     var act = btn.getAttribute("data-act");
