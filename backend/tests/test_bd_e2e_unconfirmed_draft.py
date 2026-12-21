@@ -168,7 +168,7 @@ def test_wrong_remove_from_the_box_leaves_no_email_and_draft_email_off(open_as, 
     box(pg).get_by_role("button", name="Wrong, remove").click()
     expect(toasts(pg)).to_contain_text("Email removed.")
     expect(header_draft(pg)).to_be_disabled()
-    expect(pg.locator("#cd-gd-why-contact")).to_contain_text(NO_EMAIL_WHY[:-1])    # "..., or press Find email."
+    expect(pg.locator("#cd-gd-why-contact")).to_have_text(NO_EMAIL_WHY)              # no "or press Find email" (#1103)
     expect(call_draft(pg)).to_be_disabled()
     expect(pg.locator("#cd-gd-why-%d" % CALL)).to_have_text(NO_EMAIL_WHY)
     expect(pg.locator("#cd-hist-h")).to_be_focused()                 # the button it came from is off now

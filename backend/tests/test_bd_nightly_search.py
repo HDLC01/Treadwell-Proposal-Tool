@@ -25,7 +25,7 @@ import time
 import pytest
 
 from bd import bizdate, config as bd_config, db, find_email, find_email_worker, ledger, nightly_search
-from test_bd_find_email import AVERY, BLAIR, FakeClaude, ok, url
+from test_bd_find_email import AVERY, BLAIR, NIGHTLY_ONLY, FakeClaude, ok, queued_search, refused, url
 
 DANA, RORY, MARISA, THEO, PRIYA, OWEN, LENA, SAM, INES, HAL, NORA, WES, DUP = (21, 22, 23, 24, 25, 26, 27, 28, 29,
                                                                              30, 31, 32, 33)
@@ -297,15 +297,10 @@ def test_never_more_than_10_in_one_night_even_after_a_restart_and_a_new_contact_
     assert sorted(later) == sorted(set(range(21, 34)) - set(first + rest))
 
 
-def test_automatic_runs_have_no_starter_and_leave_every_persons_limits_untouched(night, bd_db, bd_as_user):
+def test_automatic_runs_have_no_starter(night, bd_db):
     blank(bd_db, "phone", *range(21, 33))
     assert len(search_night(night)) == 10
     assert [r["started_by"] for r in auto_runs(bd_db)] == [None] * 10
-    # Avery's 5 a minute (and 50 a day) are all still hers, in the same minute as the night's runs.
-    blank(bd_db, "email", THEO, OWEN, SAM, INES, DUP)
-    avery = bd_as_user(AVERY)
-    for cid in (THEO, OWEN, SAM, INES, DUP):
-        assert ok(avery.post(url(cid)))["started"] is True, cid
 
 
 # ── who is searched ──────────────────────────────────────────────────────────────────────────────
@@ -337,9 +332,9 @@ def test_a_contact_a_person_already_searched_is_still_searched(night, bd_db):
     assert search_night(night) == [MARISA]
 
 
-def test_a_contact_with_a_search_open_is_left_for_this_look(night, bd_db, bd_as_user):
+def test_a_contact_with_a_search_open_is_left_for_this_look(night, bd_db):
     blank(bd_db, "email", MARISA, THEO)
-    ok(bd_as_user(AVERY).post(url(MARISA)))                     # a person's search is waiting
+    queued_search(MARISA)                                       # a person's search from before #1103 is waiting
     made = queue(night)
     assert made["contact_id"] == THEO
 
@@ -389,37 +384,27 @@ def test_a_run_stopped_by_a_restart_does_not_use_up_the_search(night, bd_db, at)
     assert contact_row(bd_db, MARISA)["email"] == PAGE_EMAIL
 
 
-def test_a_person_pressing_find_email_on_a_queued_automatic_search_skips_only_the_fill(night, bd_db, bd_as_user, at):
-    """Settled question 4: the run keeps no starter and its automatic mark (never in the person's limits); its
-    results stay as found details, nothing is filled, and the contact's automatic search is used up."""
+def test_a_press_from_an_old_page_is_refused_and_the_queued_automatic_search_still_fills(night, bd_db, bd_as_user):
+    """#1103: nobody can start a search by hand, so a press never marks the automatic run either."""
     blank(bd_db, "email", MARISA)
     made = queue(night)
-    pressed = ok(bd_as_user(AVERY).post(url(MARISA)))
-    assert pressed["started"] is False and pressed["find_email"]["run"]["id"] == made["run_id"]
+    refused(bd_as_user(AVERY).post(url(MARISA)), 409, NIGHTLY_ONLY)
+    finish(FakeClaude({"results": [page_email()]}))
+    [run] = auto_runs(bd_db, MARISA)
+    assert (run["id"], run["state"], run["started_by"], run["pressed_at"]) == (made["run_id"], "done", None, None)
+    assert contact_row(bd_db, MARISA)["email"] == PAGE_EMAIL
+    assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "filled")]
+
+
+def test_an_automatic_run_a_person_pressed_on_before_the_change_still_fills_nothing(night, bd_db, at):
+    """Settled question 4, for a run marked before #1103 retired the press: the fill still reads the mark, so
+    its results stay as found details, nothing is filled, and the contact's automatic search is used up."""
+    blank(bd_db, "email", MARISA)
+    made = queue(night)
+    bd_db.execute("update bd.find_runs set pressed_at = bd_now() where id = %s", (made["run_id"],))
     finish(FakeClaude({"results": [page_email()]}))
     [run] = auto_runs(bd_db, MARISA)
     assert (run["state"], run["started_by"], run["automatic"]) == ("done", None, True)
-    assert contact_row(bd_db, MARISA)["email"] is None
-    assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "shown")]
-    assert search_night(at("2026-11-06T01:30:00-06:00")) == []
-
-
-def test_a_press_that_meets_a_nightly_run_queued_that_same_moment_still_skips_the_fill(night, bd_db, bd_as_user,
-                                                                                       monkeypatch):
-    """Settled question 4, at the same instant: the press saw no open search, then the nightly look queued one
-    before the press's own insert. The press answers that run, so it marks it pressed too."""
-    blank(bd_db, "email", MARISA)
-    real = find_email._check_limits
-
-    def nightly_queues_meanwhile(conn, user):
-        real(conn, user)
-        assert queue(night) is not None
-
-    monkeypatch.setattr(find_email, "_check_limits", nightly_queues_meanwhile)
-    pressed = ok(bd_as_user(AVERY).post(url(MARISA)))
-    [run] = auto_runs(bd_db, MARISA)
-    assert pressed["started"] is False and pressed["find_email"]["run"]["id"] == run["id"]
-    finish(FakeClaude({"results": [page_email()]}))
     assert contact_row(bd_db, MARISA)["email"] is None
     assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "shown")]
 
@@ -684,12 +669,14 @@ def test_the_logs_never_name_the_person_or_a_value(night, bd_db, caplog):
     assert "Marisa" not in caplog.text and PAGE_EMAIL not in caplog.text and "cottonwood" not in caplog.text
 
 
-def test_a_person_s_find_email_still_fills_nothing_on_its_own(bd_seeded, at, bd_db, bd_as_user, monkeypatch):
-    """Only the Nightly search makes an Unconfirmed value: a person's search waits for their Use, as before."""
+def test_a_person_s_search_left_from_before_still_fills_nothing_on_its_own(bd_seeded, at, bd_db, monkeypatch):
+    """Only the Nightly search makes an Unconfirmed value: a person's search still queued from before the press
+    went (#1103) waits for their Use, as before."""
+    monkeypatch.setattr(bd_config, "BD_ENABLED", True)
     monkeypatch.setattr(bd_config, "BD_FIND_EMAIL_ENABLED", True)
     at("2026-11-04T10:30:00-06:00")
     blank(bd_db, "email", MARISA)
-    ok(bd_as_user(AVERY).post(url(MARISA)))
+    queued_search(MARISA)
     finish(FakeClaude({"results": [page_email()]}))
     assert contact_row(bd_db, MARISA)["email"] is None
     assert details(bd_db, MARISA) == [("email", PAGE_EMAIL, "shown")]

@@ -20,7 +20,7 @@ import pytest
 from bd import config as bd_config
 from bd import find_email
 from test_bd_find_email import (AVERY, BLAIR, CASEY, DEVON, EMERY, FOUND_EMAIL, GOOD, MARISA, RORY,  # noqa: F401
-                                TEAM_PAGE, FakeClaude, contact_row, ok, on, refused, tick, url)
+                                TEAM_PAGE, FakeClaude, contact_row, ok, on, queued_search, refused, tick, url)
 
 DANA_EMAIL = "dana.whitlow@prairieridge.example.com"
 CONTACT_PAGE = "https://prairieridgebuilders.example.com/contact"
@@ -43,7 +43,7 @@ def not_them_url(cid, did):
 
 def searched(bd_as_user, cid, reply):
     """A finished search for the contact that brought back `reply`: its found details by value."""
-    ok(bd_as_user(AVERY).post(url(cid)))
+    queued_search(cid)
     tick(FakeClaude(reply))
     return {d["value"]: d for d in ok(bd_as_user(AVERY).get(url(cid)))["find_email"]["details"]}
 
@@ -193,7 +193,7 @@ def test_a_value_marked_not_them_reaches_claude_and_a_later_search_never_shows_i
     ok(avery.post(not_them_url(MARISA, found[FOUND_EMAIL]["id"])))
     ok(avery.post(not_them_url(MARISA, found[PROFILE]["id"])))
 
-    ok(avery.post(url(MARISA)))
+    queued_search(MARISA, by=None)
     again = "m.cole@cottonwoodpaving.example.com"
     claude = FakeClaude({"results": [
         {"kind": "email", "value": FOUND_EMAIL.upper(), "source": TEAM_PAGE, "found": True, "reason": "x"},
@@ -217,7 +217,7 @@ def test_every_value_marked_not_them_reaches_claude_even_after_many_rejected_sea
                       " status_at) values (%s, %s, 'email', %s, false, 'not_them', %s, bd_now())",
                       (MARISA, run_id, value, AVERY))
 
-    ok(bd_as_user(AVERY).post(url(MARISA)))
+    queued_search(MARISA, by=None)
     claude = FakeClaude({"results": []})
     tick(claude)
     [call] = claude.calls
@@ -232,7 +232,7 @@ def test_the_message_to_claude_names_every_value_marked_not_them():
     assert [v for _, v in rejected if v not in message] == []
 
 
-def test_search_again_keeps_the_statuses_of_earlier_results(on, bd_as_user, bd_db):
+def test_a_later_search_keeps_the_statuses_of_earlier_results(on, bd_as_user, bd_db):
     found = searched(bd_as_user, RORY, {"results": RORYS["results"] + [
         {"kind": "email", "value": "rsandell@prairieridgebuilders.example.com", "source": None, "found": False,
          "reason": "Another pattern."}]})
@@ -240,7 +240,7 @@ def test_search_again_keeps_the_statuses_of_earlier_results(on, bd_as_user, bd_d
     ok(avery.post(use_url(RORY, found["+19135550142"]["id"]), json={}))
     ok(avery.post(not_them_url(RORY, found["rory.sandell@prairieridgebuilders.example.com"]["id"])))
 
-    ok(avery.post(url(RORY)))
+    queued_search(RORY, by=None)
     tick(FakeClaude({"results": [
         {"kind": "email", "value": "rory.sandell@prairieridgebuilders.example.com", "source": None,
          "found": False, "reason": "x"},

@@ -1408,7 +1408,7 @@ company as the contact page's Archive company and its notice read it: `{ "id", "
 many people are there: the confirm's "3 people."), "archived_at" (or null), "archived_by" (UserRef or
 null), "archive_reason" (or null) }`. The Contact's own `archived_at` is the company's. `find_email`
 is Find email's state and what it found (see `GET /api/bd/contacts/{id}/find-email`), or `null` while its
-switch (`BD_FIND_EMAIL_ENABLED`) is off, when the contact page shows no Find button. The `account` key
+switch (`BD_FIND_EMAIL_ENABLED`) is off, when the contact page shows no results box. The `account` key
 (the company's id and owner, added in #873 to draw the company's star) went in #1010, as nothing read it;
 #1017 brought the key back, as the AccountBlock above. `open_task` is this week's latest task for the contact, in any state, from anyone's list, with one more key, `owner_id`: the salesperson whose list it is on. The task routes (`/done`, `/snooze`, `/reopen`) let only that salesperson or a BD admin act on it, so the page shows its Done and "Not this week" to them only, maintenance included (#1011). When it is `done`, its `done_by_name` is the page's done line ("Done by <name>"; "Done" with its date when `null`), with Undo for any done row of this week, wherever it was marked Done. `missed_call` is the
 latest voicemail or no-answer call when nobody has talked live since, it is at most 14 Central days
@@ -2833,29 +2833,31 @@ same 400s for `subject` and `body` as the other saves. Writes a `no_answer_email
 
 ### Find email (#998, #999)
 
-Find email asks Claude to look on the public web for a contact's missing email or phone (GLOSSARY.md
-"Find email", "Found detail"). A press records a find run and answers at once; a worker in the app
-(`backend/bd/find_email_worker.py`, started from `main.py`'s startup hooks, the rules in
-`backend/bd/find_email.py`) runs the search through the web-only Claude call (web search and web page
-reading only; social sites are never read), which takes 30 to 60 seconds. The page checks
-`GET .../find-email` every few seconds while `open` is true. A search a person starts never writes onto the
-contact by itself: the person presses Use this email / Use this phone (`.../use` below), which writes a
-normal, confirmed value; Not them hides one found detail for good. The one exception is the Nightly search
-(below), which may write one Unconfirmed email or phone per empty field; Draft email stays refused until that
-email is confirmed (#1068). `BD_FIND_EMAIL_ENABLED` (default off, and only with `BD_ENABLED`) is the switch;
-with it off all four routes answer 409 `"Find email is not turned on."` (`{"find_email": ...}` in
-`fields`) after the role check, and `GET /api/bd/contacts/{id}` carries `"find_email": null`.
+Find email is the search that asks Claude to look on the public web for a contact's missing email or phone
+(GLOSSARY.md "Find email", "Found detail"). Since #1103 (spec #1102) only the Nightly search (below) starts
+one: nobody searches by hand, and the start route refuses every request. A find run waits for a worker in the
+app (`backend/bd/find_email_worker.py`, started from `main.py`'s startup hooks, the rules in
+`backend/bd/find_email.py`), which runs the search through the web-only Claude call (web search and web page
+reading only; social sites are never read), which takes 30 to 60 seconds. The page reads the state with the
+contact and does not poll it. What a search finds stays as found details: a person presses Use this email /
+Use this phone (`.../use` below), which writes a normal, confirmed value; Not them hides one found detail for
+good. The Nightly search may also write one Unconfirmed email or phone per empty field; Draft email stays
+refused until that email is confirmed (#1068). `BD_FIND_EMAIL_ENABLED` (default off, and only with
+`BD_ENABLED`) is the web search's switch; with it off the start route, the state route, use and not-them
+answer 409 `"Find email is not turned on."` (`{"find_email": ...}` in `fields`) after the role check, and
+`GET /api/bd/contacts/{id}` carries `"find_email": null`.
 
 A FindEmail:
 
 - `run`: the contact's latest find run, or `null`: `state` `queued` | `running` | `done` | `failed`,
   `failure` (a plain sentence, only on a failed run: `"The search took too long."`, `"Claude couldn't
   search the web just now."`, `"The search came back in a form the CRM can't read."`, `"The search
-  stopped before it finished."`, `"The search's results couldn't be saved."`), `started_by` (UserRef),
-  `created_at` (the press) and `finished_at`.
+  stopped before it finished."`, `"The search's results couldn't be saved."`), `started_by` (UserRef:
+  `null` on the Nightly search's runs; a person only on a run started before #1103), `created_at` (when it
+  was queued) and `finished_at`.
 - `open`: a search is queued or running. At most one per contact.
-- `searched_on`: the Central date the latest finished search ended, or `null`; `older_than_90_days`
-  whether that is more than 90 days before today (Central).
+- `searched_on`: the Central date the latest finished search ended, or `null`. (The `older_than_90_days`
+  mark went with Search again in #1103.)
 - `details`: every found detail kept for the contact, oldest first, from every search (a value is kept
   once): `kind` `email` | `phone` | `profile` (a link to a page about the person), `value` (an email in
   lower case, a phone in E.164, or an http/https link), `source_url` (the page it was found on, http or
@@ -2874,9 +2876,9 @@ The server checks each result Claude brings back before keeping it: an email mus
 shape, a phone must parse as the CRM parses phones, every link must be http or https (a result whose
 source page is not is dropped whole), a "found" result with no page is kept as a guess, and only what
 the contact is missing is kept (an email when it has none, a phone when it has none; profile links
-always). A failed search changes nothing on the contact and is never tried again on its own: the person
-presses Search again (a Nightly search's failed run is the exception, below). The logs name a run by id and a
-failure by its kind, never the reply.
+always). A failed search changes nothing on the contact; the worker never retries it, and the Nightly search
+decides whether a later night tries the contact again (below). The logs name a run by id and a failure by its
+kind, never the reply.
 
 THE NIGHTLY SEARCH (#1069, spec #1064; GLOSSARY.md "Nightly search"; `backend/bd/nightly_search.py`, started from
 `main.py`'s startup hooks) has no route. Overnight it records automatic find runs (no starter: `run.started_by`
@@ -2889,7 +2891,8 @@ is `null`) and Find email's worker runs them like any other. Its rules:
   the database.
 - Who: a contact whose email or phone is blank, whose BD account is not archived, that is not a Possible
   duplicate, has no finished automatic run (one per contact, ever), fewer than 3 failed ones and none tonight
-  (a failed run waits for a later night), no search open, and an allowed owner. People on this week's list
+  (a failed run waits for a later night; after 3 it is not tried again, and nobody can search it by hand since
+  #1103: #1105 decides when it is tried again), no search open, and an allowed owner. People on this week's list
   first, then BD before Maintenance, then the oldest contact first.
 - The fill: in the transaction that keeps the results, each field that is still empty gets the first result
   found on a page, else (emails only) the first guess, from this run's results in Claude's order and then the
@@ -2901,35 +2904,31 @@ is `null`) and Find email's worker runs them like any other. Its rules:
   `unconfirmed_email` / `unconfirmed_phone`), the rest stay `shown`; the Possible duplicate flag is never set;
   the history gets `email_search_filled` / `phone_search_filled` with no person (`by: null`), the page and
   `found`.
-- A person's own searches and limits: a person's 50 a day and 5 a minute never count automatic runs. A press
-  of Find email on a contact whose automatic run is open answers that run (`started: false`) and nothing is
-  filled: its results stay `shown` for the person to Use, and the contact's automatic search is used up.
+- No press (#1103): nobody can start a search or mark an automatic run. A run a person pressed on before
+  #1103 (`find_runs.pressed_at` set) still fills nothing: its results stay `shown` for a person to Use.
 
-#### `POST /api/bd/contacts/{id}/find-email` (salesperson, assistant)
+#### `POST /api/bd/contacts/{id}/find-email` (any BD role; refused, always)
 
-Starts a search, the edit-contact rule (no owner check: any contact the person can edit). No body is
-read. `started` is `false` when a search was already open: the answer is that search, and no second
-one starts. When the open search is the Nightly search's, it then fills nothing (see THE NIGHTLY SEARCH).
-409 `"This contact is archived. Restore them before you search for them."`; 409 `"This
-contact already has an email and a phone."`; 404 `"That contact does not exist."`.
-
-Per-person limits (#1001), counted from the searches that person started: 429 `"You've used today's
-searches. Try again tomorrow."` after 50 in a day (the day in Central time), and 429 `"That's a lot of
-searches in a minute. Wait a minute and try again."` after 5 in a minute. A refusal records no search.
-A press that answers a search already open on the contact is not a new search: it is never counted and
-never refused.
+Nobody starts a search by hand (#1103, spec #1102): the Nightly search is the only search. Every request is
+refused, for every role, and no find run is recorded, so an old open page or a script cannot start one. No
+body is read and the contact is not looked up, so any numeric id gets the same answer (a malformed id such
+as `abc` gets the usual 404 `"That contact does not exist."`). With the switch off the
+switch's own 409 `"Find email is not turned on."` comes first; otherwise 409 `"Search runs by itself
+overnight now. What it finds shows in Details."` (`{"find_email": ...}` in `fields`). The per-person limits
+(5 a minute, 50 a day, #1001) and their 429s are gone with the press.
 
 ```json
-{ "ok": true, "started": true, "find_email": { "run": { "id": 7, "state": "queued", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": null }, "open": true, "searched_on": null, "older_than_90_days": false, "details": [] } }
+{ "ok": false, "error": "conflict", "message": "Search runs by itself overnight now. What it finds shows in Details.", "fields": { "find_email": "Search runs by itself overnight now. What it finds shows in Details." } }
 ```
 
 #### `GET /api/bd/contacts/{id}/find-email` (any BD role)
 
 The search's state and what it found. A BD manager reads it too (the page shows it read-only, without
-Find or Search again). 404 `"That contact does not exist."`.
+Use, Not them, Confirmed or Wrong, remove). The contact page reads the same from `GET /api/bd/contacts/{id}`
+and does not poll this route. 404 `"That contact does not exist."`.
 
 ```json
-{ "ok": true, "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "older_than_90_days": false, "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false }, { "id": 4, "run_id": 7, "kind": "profile", "value": "https://www.linkedin.com/in/marisa-cole-example", "source_url": null, "found": false, "reason": "A LinkedIn profile with her name and company.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ] } }
+{ "ok": true, "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false }, { "id": 4, "run_id": 7, "kind": "profile", "value": "https://www.linkedin.com/in/marisa-cole-example", "source_url": null, "found": false, "reason": "A LinkedIn profile with her name and company.", "status": "shown", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ] } }
 ```
 
 #### `POST /api/bd/contacts/{id}/found-details/{detail_id}/use` (salesperson, assistant)
@@ -2954,7 +2953,7 @@ archived. Restore them first."`; 400 `{"replace": "Use true or false."}`; 404 `"
 of another contact's); 404 `"That contact does not exist."`.
 
 ```json
-{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": "marisa.cole@cottonwoodpaving.example.com", "duplicate_of": null }, "possible_duplicates": [], "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "older_than_90_days": false, "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "used", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ] } }
+{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": "marisa.cole@cottonwoodpaving.example.com", "duplicate_of": null }, "possible_duplicates": [], "find_email": { "run": { "id": 7, "state": "done", "failure": null, "started_by": { "id": 1, "name": "Avery Quill" }, "created_at": "2026-11-04T10:30:00-06:00", "finished_at": "2026-11-04T10:30:52-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [ { "id": 3, "run_id": 7, "kind": "email", "value": "marisa.cole@cottonwoodpaving.example.com", "source_url": "https://cottonwoodpaving.example.com/about/team", "found": true, "reason": "Listed on the company's team page as Owner.", "status": "used", "created_at": "2026-11-04T10:30:52-06:00", "unconfirmed": false } ] } }
 ```
 
 (The example's `contact` is cut short: it is the full Contact.)
@@ -3000,7 +2999,7 @@ answer and the refusals are Confirmed's above (with no `possible_duplicates`: an
 nobody): a value no longer in the field is refused, so a value a person typed is never emptied.
 
 ```json
-{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": null, "unconfirmed_email": null }, "find_email": { "run": { "id": 9, "state": "done", "failure": null, "started_by": null, "created_at": "2026-11-04T01:00:00-06:00", "finished_at": "2026-11-04T01:01:40-06:00" }, "open": false, "searched_on": "2026-11-04", "older_than_90_days": false, "details": [] } }
+{ "ok": true, "contact": { "id": 23, "name": "Marisa Cole", "email": null, "unconfirmed_email": null }, "find_email": { "run": { "id": 9, "state": "done", "failure": null, "started_by": null, "created_at": "2026-11-04T01:00:00-06:00", "finished_at": "2026-11-04T01:01:40-06:00" }, "open": false, "searched_on": "2026-11-04", "details": [] } }
 ```
 
 (The example's `contact` is cut short: it is the full Contact.)

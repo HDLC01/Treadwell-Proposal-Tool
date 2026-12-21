@@ -1,8 +1,9 @@
 """Find email (#998, spec #947; GLOSSARY.md "Find email", "Found detail"): ask Claude to look on the public
-web for a BD contact's missing email or phone, and keep what it brings back as found details.
+web for a BD contact's missing email or phone, and keep what it brings back as found details. Since #1103
+(spec #1102) only the Nightly search (bd/nightly_search.py) starts one: nobody searches by hand.
 
     from bd import find_email
-    find_email.start(conn, user, contact_id)     # a press: (state, started)
+    find_email.refuse_manual()                   # what a request to start a search by hand gets (409)
     find_email.state(conn, contact_id)           # what the contact page shows
     find_email.run_one(runner, model)            # the worker's step: one queued run, or None
     find_email.use(conn, user, contact_id, detail_id, replace)   # Use this email / phone (#999)
@@ -10,18 +11,20 @@ web for a BD contact's missing email or phone, and keep what it brings back as f
     find_email.confirm_value(conn, user, contact_id, detail_id)  # Confirmed, on an Unconfirmed value (#1066)
     find_email.remove_value(conn, user, contact_id, detail_id)   # Wrong, remove, on one (#1066)
 
-THE PRESS records a find run (migration 018, find_runs) and answers at once: a search takes 30 to 60
-seconds, longer than a request should be held open at the proxy. At most one run per contact is open
-(queued or running); a second press while one is open answers that run (the partial unique index
-find_runs_one_open_idx is the lock, so two presses at the same moment still make one run).
+NO PRESS (#1103). The Find email button and Search again are gone from the contact page, and the route that
+started a search (POST /api/bd/contacts/{id}/find-email) refuses every request with NIGHTLY_ONLY and records
+nothing, for every role, so an old open page or a script cannot start one. The per-person limits that counted
+presses (5 a minute, 50 a day, #1001) went with it. A search is a find run (migration 018, find_runs) the
+Nightly search records; at most one run per contact is open (queued or running: the partial unique index
+find_runs_one_open_idx). A person's run still queued from before the press went is run like any other.
 
 THE WORKER (bd/find_email_worker.py) calls run_one: it takes the oldest queued run, reads the contact,
 lets go of the database, asks Claude through the web-only runner main.py handed it, and then, on a new
-connection, keeps what passed the checks and marks the run done. Nothing is retried on its own: a run
-that fails (the CLI errors, takes too long, or answers something that is not the JSON asked for) is
-marked failed with a plain sentence and waits for a person to press Search again. A run that was still
-open when the app restarted is failed the same way by the next look (STALE_RUNNING / STALE_QUEUED), so
-it never blocks Search again.
+connection, keeps what passed the checks and marks the run done. This worker retries nothing: a run that
+fails (the CLI errors, takes too long, or answers something that is not the JSON asked for) is marked failed
+with a plain sentence; the Nightly search decides whether a later night tries the contact again. A run that
+was still open when the app restarted is failed the same way by the next look (STALE_RUNNING /
+STALE_QUEUED), so it never blocks the next search.
 
 THE REPLY IS UNTRUSTED. Claude read pages written by strangers, so every result is checked before it is
 stored (check_reply): the kind is email, phone or profile; an email has an email's shape; a phone parses
@@ -32,15 +35,15 @@ stripped of control characters and capped. Only what the contact is missing is k
 contact with no email); profile links always. A value already kept for the contact is not kept twice.
 The server never opens a source page itself (decision 9).
 
-WHAT REACHES THE CONTACT. A person's search never writes the contact on its own: a person presses Use (#999,
-use()), which writes the value into the contact's email or phone as a normal, confirmed value, marks the found
-detail used, and logs "email_found" / "phone_found" ("Email found on the web", decision 15) with who used it
-and the source page. The general contact edit logs nothing when an email or phone changes, so that event is
-the only record of where an address came from. The possible-duplicate check Details runs runs here too. A
-field that already holds another value (typed into Details meanwhile) is replaced only when the caller says so
-(decision 7). The ONE exception is the Nightly search (#1069, bd/nightly_search.py): its automatic run may
-write one Unconfirmed value per empty field (see THE NIGHTLY SEARCH'S FILL below). Draft email stays blocked
-until a person confirms the email (#1068).
+WHAT REACHES THE CONTACT. A found detail reaches the contact when a person presses Use (#999, use()), which
+writes the value into the contact's email or phone as a normal, confirmed value, marks the found detail used,
+and logs "email_found" / "phone_found" ("Email found on the web", decision 15) with who used it and the source
+page. The general contact edit logs nothing when an email or phone changes, so that event is the only record
+of where an address came from. The possible-duplicate check Details runs runs here too. A field that already
+holds another value (typed into Details meanwhile) is replaced only when the caller says so (decision 7). The
+ONE exception is the Nightly search (#1069, bd/nightly_search.py): its automatic run may write one Unconfirmed
+value per empty field (see THE NIGHTLY SEARCH'S FILL below). Draft email stays blocked until a person confirms
+the email (#1068).
 
 NOT THEM (#999, not_them()) is a status on one found detail, never "Not the right person" on the contact.
 It is matched by contact, kind and value (_key), so a later search cannot bring it back: every value
@@ -58,16 +61,6 @@ company email there is no pattern: Claude may take the domain and pattern from t
 and that is a guess too, naming that page as its source. With no pattern sent, check_reply drops an email
 that names no page: it has nothing to come from. Only a contact missing an email gets either.
 
-LIMITS (#1001, decisions 1 and 2; _check_limits()). A web search on the shared Claude Team seat costs far
-more than a text-only call, so each person may start SEARCHES_PER_MINUTE searches in any minute and
-SEARCHES_PER_DAY in a Central day (bd_today(): the day in Central time, never UTC's). Both are counted from
-the find runs that person started, in the database, so every app process sees the same count. Over either
-the press is refused (429, TOO_MANY / USED_UP_TODAY; the day's first, because waiting a minute won't help)
-and no run is recorded, so the worker has nothing to hand Claude. A press that answers a search already open
-on the contact starts nothing, so it is neither counted nor refused. A per-person transaction lock, taken
-before the look for an open search, makes two presses at the same moment take turns, so the count never runs
-one over and a twin press on the same contact answers its twin's search.
-
 UNCONFIRMED VALUES (#1066, spec #1064; GLOSSARY.md "Unconfirmed email", "Unconfirmed phone"). The Nightly search
 (#1069) puts its best result into an empty field and marks that found detail 'filled' (migration 027). The
 field reads unconfirmed while it still holds that value (serialize.CONTACT_SELECT works it out; nothing is
@@ -77,11 +70,11 @@ offers it again, and queues nothing. Both refuse a value no longer in the field 
 Wrong, remove never empties a value a person typed. Neither touches the contact's "still the right person?"
 mark, and they log their own history lines (email_checked / phone_checked, email_wrong / phone_wrong), never
 "confirmed" or "unconfirmed", which are about the contact. A person's Use over an unconfirmed value replaces
-it without asking (settled question 12), and the old filled detail goes back to a shown one. Unlike Find and
-Use, both work with Find email's switch off: turning the search off must not strand a value nobody checked.
+it without asking (settled question 12), and the old filled detail goes back to a shown one. Unlike Use and
+Not them, both work with Find email's switch off: turning the search off must not strand a value nobody checked.
 
 THE NIGHTLY SEARCH'S FILL (#1069, spec #1064 decision 4; _fill()). An automatic run (find_runs.automatic, no
-starter) is searched and checked exactly like a person's. Then, in the same transaction that keeps its results,
+starter) is searched and checked exactly like any other. Then, in the same transaction that keeps its results,
 the contact is locked and re-read, and each field that is STILL empty (a person may have typed one meanwhile:
 never overwritten) gets the best candidate: the first found on a page, else (emails only, settled question 6)
 the first guess, in Claude's order (settled question 5). The candidates are this run's results in Claude's
@@ -95,7 +88,8 @@ reads unconfirmed), every other one stays shown, the email is written in lower c
 display form (as Use writes them), the Possible duplicate flag is never set (settled question 1), and a history
 line with no person records it ("email_search_filled" / "phone_search_filled", with the page and found or
 guessed). When a person pressed Find email while the automatic run was open (find_runs.pressed_at, migration
-030; settled question 4), nothing is filled: the person is watching for the results and picks with Use.
+030; settled question 4), nothing is filled: the person was watching for the results and picks with Use. No
+press can set that mark since #1103; the column and its old values stay, and the fill still reads them.
 
 LOGS name the run by id and an error by its class. Never Claude's reply, the contact's name or a value
 found: they are about a real person.
@@ -118,8 +112,8 @@ log = logging.getLogger("bd.find_email")
 
 # ── what a person reads ──────────────────────────────────────────────────────────────────────────
 OFF = "Find email is not turned on."
-ARCHIVED = "This contact is archived. Restore them before you search for them."
-NOTHING_MISSING = "This contact already has an email and a phone."
+# A request to start a search by hand (#1103): the Nightly search is the only search.
+NIGHTLY_ONLY = "Search runs by itself overnight now. What it finds shows in Details."
 # A failed run's sentence (find_runs.failure): plain, and never Claude's words or an error's text.
 TOO_LONG = "The search took too long."
 FAILED = "Claude couldn't search the web just now."
@@ -134,9 +128,6 @@ ALREADY_USED = "That found detail was already used."
 MARKED_NOT_THEM = "That found detail was marked Not them."
 HAS_ONE = {"email": "This contact already has an email.", "phone": "This contact already has a phone."}
 REPLACE = "Details already has %s."
-# The per-person limits (#1001).
-TOO_MANY = "That's a lot of searches in a minute. Wait a minute and try again."
-USED_UP_TODAY = "You've used today's searches. Try again tomorrow."
 # The history line a Use writes (decision 15): "Email found on the web" / "Phone found on the web".
 USED_EVENT = {"email": "email_found", "phone": "phone_found"}
 # Unconfirmed values (#1066): Confirmed and Wrong, remove. Never "confirmed" / "unconfirmed" (the contact's).
@@ -175,10 +166,6 @@ REASON_MAX = 300
 INPUT_MAX = 200             # each fact about the contact that goes to Claude
 URL_MAX = 2000
 EMAIL_MAX = 254
-STALE_DAYS = 90             # "older than 90 days" (decision 3)
-SEARCHES_PER_MINUTE = 5     # per person (decision 2)
-SEARCHES_PER_DAY = 50       # per person, a Central day (decision 1)
-_LIMIT_LOCK = 0x0BDC0018    # pg_advisory_xact_lock(_LIMIT_LOCK, hashtext(user id)): one person's presses take turns
 # A run still running this long after the worker took it outlived the runner's own time limit (three
 # minutes): the app stopped under it. A queued one this old was never picked up.
 STALE_RUNNING = "10 minutes"
@@ -233,6 +220,12 @@ def enabled() -> bool:
 def require_on() -> None:
     if not enabled():
         raise errors.ApiError(409, OFF, fields={"find_email": OFF})
+
+
+def refuse_manual() -> None:
+    """A request to start a search by hand (#1103): always refused, after the switch's own refusal. Nothing is
+    read or recorded."""
+    raise errors.ApiError(409, NIGHTLY_ONLY, fields={"find_email": NIGHTLY_ONLY})
 
 
 # ── checking what Claude brought back ────────────────────────────────────────────────────────────
@@ -481,8 +474,8 @@ def _detail(row: Any, field: Any = None) -> dict:
 
 def state(conn, contact_id: int) -> dict:
     """{"run": the latest run or null, "open": whether a search is running, "searched_on": the Central
-    date of the latest search that finished, "older_than_90_days", "details": what was found, oldest
-    first, without the ones marked Not them}."""
+    date of the latest search that finished, "details": what was found, oldest first, without the ones
+    marked Not them}. The "older than 90 days" mark went with Search again (#1103)."""
     latest = conn.execute(_RUN_SQL + " order by r.id desc limit 1", (contact_id,)).fetchone()
     done = conn.execute("select finished_at from find_runs where contact_id = %s and state = 'done'"
                         " order by id desc limit 1", (contact_id,)).fetchone()
@@ -495,7 +488,6 @@ def state(conn, contact_id: int) -> dict:
         "run": _run(latest),
         "open": bool(latest) and latest["state"] in OPEN_STATES,
         "searched_on": bizdate.iso_date(day),
-        "older_than_90_days": day is not None and bizdate.days_between(day, bizdate.today_central()) > STALE_DAYS,
         "details": [_detail(r, own.get(r["kind"])) for r in details],
     }
 
@@ -510,51 +502,9 @@ def contact_or_404(conn, contact_id: int, lock: bool = False) -> dict:
     return row
 
 
-# ── a press ──────────────────────────────────────────────────────────────────────────────────────
-def start(conn, user: dict, contact_id: int) -> tuple:
-    """Record a find run for the contact, or find the open one. Returns (state, started)."""
-    contact = contact_or_404(conn, contact_id)
-    if contact["archived_at"] is not None:
-        raise errors.conflict(ARCHIVED)
-    if not missing(contact):
-        raise errors.conflict(NOTHING_MISSING)
-    # The person's turn first, then the look for an open search: a twin press from a second tab waits here
-    # and then sees the run the first one recorded, so it answers that search instead of counting it.
-    conn.execute("select pg_advisory_xact_lock(%s, hashtext(%s))", (_LIMIT_LOCK, str(user.get("id"))))
-    if conn.execute("select 1 from find_runs where contact_id = %s and state in ('queued', 'running')",
-                    (contact_id,)).fetchone() is not None:
-        # A Nightly search's run (#1069, settled question 4): it keeps no starter, so it never counts in this
-        # person's limits; the press only marks it, so its results wait for this person's Use, unfilled.
-        conn.execute("update find_runs set pressed_at = coalesce(pressed_at, bd_now()) where contact_id = %s"
-                     " and automatic and state in ('queued', 'running')", (contact_id,))
-        return state(conn, contact_id), False
-    _check_limits(conn, user)
-    made = conn.execute(
-        "insert into find_runs (contact_id, started_by) values (%s, %s)"
-        " on conflict (contact_id) where state in ('queued', 'running') do nothing returning id",
-        (contact_id, user.get("id"))).fetchone()
-    if made is None:
-        # The Nightly search queued its run between the look above and this insert: the press answers it.
-        conn.execute("update find_runs set pressed_at = coalesce(pressed_at, bd_now()) where contact_id = %s"
-                     " and automatic and state in ('queued', 'running')", (contact_id,))
-    return state(conn, contact_id), made is not None
-
-
-def _check_limits(conn, user: dict) -> None:
-    """Refuse a new search over the person's limits (see LIMITS above). The caller holds the person's turn."""
-    row = conn.execute(
-        "select count(*) filter (where bd_date(created_at) = bd_today()) as today,"
-        " count(*) filter (where created_at > bd_now() - interval '1 minute') as last_minute"
-        " from find_runs where started_by = %s", (user.get("id"),)).fetchone()
-    if row["today"] >= SEARCHES_PER_DAY:
-        raise errors.rate_limited(USED_UP_TODAY)
-    if row["last_minute"] >= SEARCHES_PER_MINUTE:
-        raise errors.rate_limited(TOO_MANY)
-
-
 # ── the worker's step ────────────────────────────────────────────────────────────────────────────
 def fail_stale(conn) -> int:
-    """Fail every run the app stopped under (see STALE_RUNNING), so Search again works. Returns how many."""
+    """Fail every run the app stopped under (see STALE_RUNNING), so it blocks no later search. Returns how many."""
     rows = conn.execute(
         "update find_runs set state = 'failed', failure = %s, finished_at = bd_now()"
         " where (state = 'running' and started_at < bd_now() - %s::interval)"
@@ -575,7 +525,7 @@ def _take(conn) -> Any:
         "select c.name, c.title, c.city, c.email, c.phone, co.name as company_name from contacts c"
         " left join companies co on co.id = c.company_id where c.id = %s", (run["contact_id"],)).fetchone()
     # Every one (#999), not the newest few: one search keeps at most MAX_RESULTS, so the list grows by at
-    # most that much per Search again, and each value is one capped line.
+    # most that much per search, and each value is one capped line.
     not_them = [(r["kind"], r["value"]) for r in conn.execute(
         "select kind, value from found_details where contact_id = %s and status = 'not_them' order by id",
         (run["contact_id"],)).fetchall()]

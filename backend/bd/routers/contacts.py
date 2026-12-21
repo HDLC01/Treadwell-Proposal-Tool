@@ -254,7 +254,7 @@ def get_contact(id: str, user: dict = Depends(auth.current_user)):
         row = _summary_row(conn, cid)
         if row is None:
             raise errors.not_found(CONTACT_NOT_FOUND)
-        # Find email (#998): its state and what it found, or null with its switch off (no button then).
+        # Find email (#998): its state and what it found, or null with its switch off (no results box then).
         # `account` (#1017): the person's account, its owner and people count (the page offers Archive company
         # to the owner or a BD admin and names the people in its confirm) and its archive, when it has one.
         return {"ok": True, "contact": serialize.contact(row), "account": account_block(conn, row["company_id"]),
