@@ -98,6 +98,12 @@ services:
       # And never without the fixture list: switched on with BELL_WORKER_ONLY empty, it emails
       # nobody (not a ${...} value on purpose, so .env cannot lift it).
       - BELL_URGENT_EMAIL_NEEDS_ONLY=on
+      # The tool's own System alert email (#977): sent from the tool through Resend, at once, day
+      # or night, to the System alerts list (Claude, Raken or Google sign-in, BasisBoard cut-off,
+      # portal down, the portal's follow-up worker stopped, backup failed). OFF on staging unless
+      # switched on by hand. It also needs SYSTEM_ALERT_RESEND_KEY and SYSTEM_ALERT_FROM, and it
+      # keeps to the fixture list above: with BELL_WORKER_ONLY empty it emails nobody.
+      - BELL_SYSTEM_EMAIL_ENABLED=${BELL_SYSTEM_EMAIL_ENABLED:-off}
       # The bell's BD morning list (#979): each salesperson's This Week calls due, OFF on staging
       # whatever .env says (not a ${...} value on purpose): staging's BD data holds RJ's real
       # contacts. Prod's compose file leaves it unset (on).

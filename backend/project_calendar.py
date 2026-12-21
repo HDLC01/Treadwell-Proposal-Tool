@@ -313,6 +313,19 @@ def _google_error(resp: Any) -> Tuple[str, FrozenSet[str]]:
     return "", frozenset(reasons)
 
 
+def _system_alert(refused: bool) -> None:
+    """The admin's System alert for the Google calendar sign-in (#977): raised when Google refuses
+    it, ended when a token is minted again. Never raises."""
+    try:
+        import system_alerts
+        if refused:
+            system_alerts.trouble("google")
+        else:
+            system_alerts.ok("google")
+    except Exception as exc:  # noqa: BLE001 - the alert is not worth the read
+        log.warning("calendar: the system alert was not kept (%s)", type(exc).__name__)
+
+
 class _GoogleSource:
     """What every real source shares: read ONE calendar's events, read-only by scope.
 
@@ -397,6 +410,7 @@ class _GoogleSource:
             # and that code are logged.
             code, _reasons = _google_error(resp)
             if resp.status_code in (400, 401) and code in self._SIGNIN_ERRORS:
+                _system_alert(True)
                 raise CalendarError(REASON_SIGNIN, "token endpoint answered %s %s"
                                     % (resp.status_code, code))
             raise CalendarError(REASON_UPSTREAM, "token endpoint answered %s" % resp.status_code)
@@ -407,6 +421,8 @@ class _GoogleSource:
         with self._lock:
             self._token = str(token)
             self._token_exp = time.time() + float(body.get("expires_in") or 3600)
+        _system_alert(False)
+        with self._lock:
             return self._token
 
     def list_events(self, calendar_id: str, time_min: str, time_max: str) -> EventList:

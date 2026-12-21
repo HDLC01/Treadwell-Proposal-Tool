@@ -433,6 +433,20 @@ def finish_sign_in(code: str, state: str, admin_email: str) -> None:
         _keep_access(body)
     _forget_summary()
     log.info("raken: connected")
+    _system_alert(False)
+
+
+def _system_alert(refused: bool) -> None:
+    """The admin's System alert for the Raken sign-in (#977): raised when Raken refuses it, ended
+    when it is renewed or connected again. Never raises."""
+    try:
+        import system_alerts
+        if refused:
+            system_alerts.trouble("raken")
+        else:
+            system_alerts.ok("raken")
+    except Exception as exc:  # noqa: BLE001 - the alert is not worth the read
+        log.warning("raken: the system alert was not kept (%s)", type(exc).__name__)
 
 
 def _renew() -> str:
@@ -452,12 +466,14 @@ def _renew() -> str:
         except RakenError:
             pass   # logged in _write_file; the sign-in is dead either way, and the admin is told so
         log.warning("raken: the sign-in was refused at renewal; an admin must connect again")
+        _system_alert(True)
         raise
     # Raken may rotate it; when it does not, the one we sent stays good.
     _write_file(str(body.get("refresh_token") or refresh))   # saved BEFORE the access token is used
     log.info("raken: sign-in renewed (refresh token %s)",
              "rotated" if body.get("refresh_token") and body.get("refresh_token") != refresh
              else "kept")
+    _system_alert(False)
     return _keep_access(body)
 
 

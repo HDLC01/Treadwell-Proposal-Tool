@@ -32,6 +32,10 @@ THE URGENT EMAIL (#976, decision 2 on #967): each Urgent row carries when it is 
 it, or at 7 AM Central when that falls in quiet hours (project_facts.after_quiet_hours); none at all
 for a person the portal already emailed about the same moment (the event's `emailed` list) and none
 for the first run's baseline. bell_email sends what is due while the row is still unread, once.
+TWO RULES ARE TIMED DIFFERENTLY (#977, the rule's `email`, notification_routing): a "night" rule
+(ACH refused, a signed contract not built) is due 15 minutes later whatever the hour, never held by
+quiet hours; a "system" rule (a System alert) is due at once, day or night, and bell_email sends it
+through the tool's own email path.
 A RECIPIENT WITH NO SIGN-IN (the event's `email_only` list: an Urgent recipient with no account at
 all, bell._email_only) gets a row due at once (quiet hours still hold it) and NO card, so nothing of
 theirs is ever on a bell; the row is the email's ledger, closed once the email has gone or been
@@ -50,6 +54,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+import notification_routing as routing
 import project_facts
 from supabase_client import get_client, table_missing
 
@@ -256,12 +261,22 @@ def _people_in(ev: Mapping[str, Any], key: str) -> List[str]:
     return [e for e in (_email(x) for x in found or ()) if e] if isinstance(found, list) else []
 
 
-def email_due(level: str, now: datetime) -> Optional[datetime]:
+def email_due(level: str, now: datetime, way: str = "") -> Optional[datetime]:
     """When an Urgent row is due its email: EMAIL_AFTER after the bell got it, held to 7 AM Central
-    by quiet hours. None for any other level."""
+    by quiet hours. A "night" rule is never held, a "system" rule is due at once (#977). None for
+    any other level."""
     if level != URGENT:
         return None
+    if way == "system":
+        return now
+    if way == "night":
+        return now + EMAIL_AFTER
     return project_facts.after_quiet_hours(now + EMAIL_AFTER)
+
+
+def _way(ev: Mapping[str, Any]) -> str:
+    """How one recorded event's Urgent email goes, from its rule."""
+    return routing.email_way(str((ev.get("data") or {}).get("rule") or ev.get("type") or ""))
 
 
 def _due_iso(when: Optional[datetime]) -> Optional[str]:
@@ -276,8 +291,9 @@ def _give(sb, events: List[Dict[str, Any]], to: Mapping[str, List[Tuple[str, str
         emailed = set(_people_in(ev, "emailed"))
         pairs = list(to.get(str(ev["source_key"]), ()))
         given = {p for p, _ in pairs}
+        way = _way(ev)
         for p, lvl in pairs:
-            due = None if seen or p in emailed else email_due(lvl, now)
+            due = None if seen or p in emailed else email_due(lvl, now, way)
             rows.append({"event_id": ev["id"], "person_email": p, "level": lvl,
                          "subject_kind": ev["subject_kind"], "subject_key": ev["subject_key"],
                          "email_due_at": _due_iso(due), "created_at": now_iso})
@@ -288,7 +304,8 @@ def _give(sb, events: List[Dict[str, Any]], to: Mapping[str, List[Tuple[str, str
                 continue
             rows.append({"event_id": ev["id"], "person_email": p, "level": URGENT,
                          "subject_kind": ev["subject_kind"], "subject_key": ev["subject_key"],
-                         "email_due_at": _due_iso(project_facts.after_quiet_hours(now)),
+                         "email_due_at": _due_iso(now if way == "system"
+                                                  else project_facts.after_quiet_hours(now)),
                          "created_at": now_iso})
     if not rows:
         return

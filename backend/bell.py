@@ -264,6 +264,15 @@ def _read_roster() -> Dict[str, Any]:
 
 
 STATUS_PATH = "/api/admin/proposal-status"
+# The portal's follow-up worker as its status read last described it (#977): {"enabled",
+# "heartbeat_at", "tick_seconds"}, or None from a portal that does not say.
+_FOLLOWUP_WORKER: Dict[str, Any] = {"state": None}
+
+
+def followup_worker_state() -> Optional[Mapping[str, Any]]:
+    """The portal's follow-up worker heartbeat, from its last status read (#977), or None."""
+    found = _FOLLOWUP_WORKER.get("state")
+    return found if isinstance(found, Mapping) else None
 
 
 def _read_sent_rows() -> Dict[str, Mapping[str, Any]]:
@@ -275,9 +284,12 @@ def _read_sent_rows() -> Dict[str, Mapping[str, Any]]:
     portal = _HOOKS.get("portal")
     if not _portal_configured() or portal is None:
         return {}
-    rows = (portal(STATUS_PATH, "GET") or {}).get("proposals")
+    found = portal(STATUS_PATH, "GET") or {}
+    rows = found.get("proposals")
     if not isinstance(rows, list):
         raise ValueError("the portal's status read came back without its proposals")
+    worker = found.get("followup_worker")
+    _FOLLOWUP_WORKER["state"] = dict(worker) if isinstance(worker, Mapping) else None
     return {str(r.get("proposal_id")): r for r in rows
             if isinstance(r, Mapping) and r.get("proposal_id") and r.get("sent", True)}
 
@@ -299,6 +311,7 @@ def reset_for_tests() -> None:
         _CACHE.update(staff_at=0.0, staff=None, accounts=None)
     _ROSTER.reset()
     _SENT_ROWS.reset()
+    _FOLLOWUP_WORKER["state"] = None
 
 
 def _portal_rows(refresh: bool = True) -> Optional[Dict[str, Mapping[str, Any]]]:
@@ -589,6 +602,8 @@ def on_tool_event(project_id: Optional[str], actor_email: Optional[str], action:
     that isn't set up yet records nothing."""
     pid = str(project_id or "").strip()
     if not pid:
+        if action in _ACCESS_WORDS:
+            _record_access_change(actor_email or "", action, detail or {}, at)
         return
     try:
         if action == "purged_project":
@@ -601,6 +616,45 @@ def on_tool_event(project_id: Optional[str], actor_email: Optional[str], action:
         return
     except Exception as exc:  # noqa: BLE001 - see the docstring
         log.warning("bell: a tool event was not recorded (%s)", type(exc).__name__)
+
+
+# A role or access change (#977): Info for the System alerts list, never for whoever made it.
+_ACCESS_WORDS = {
+    "role_changed": "Role changed",
+    "status_changed": "Account status changed",
+    "banned": "Account banned",
+    "unbanned": "Account unbanned",
+    "deleted_user": "Account removed",
+    "nav_access_changed": "Page access changed for a role",
+    "special_permissions_changed": "Special permissions changed",
+}
+
+
+def _target_name(detail: Mapping[str, Any]) -> str:
+    """Whose account changed, as a name: the change's own email, else the account it names."""
+    email = str(detail.get("email") or "")
+    if not email and detail.get("target"):
+        try:
+            email = str((profiles.get_by_id(str(detail.get("target"))) or {}).get("email") or "")
+        except Exception as exc:  # noqa: BLE001 - the line names nobody instead
+            log.warning("bell: an account could not be read (%s)", type(exc).__name__)
+    return person_name(email) if email else ""
+
+
+def _record_access_change(actor: str, action: str, detail: Mapping[str, Any], at: str) -> None:
+    import system_alerts              # here: it imports this module
+    words = _ACCESS_WORDS[action]
+    who = _target_name(detail) if action not in (
+        "nav_access_changed", "special_permissions_changed") else ""
+    extra = ""
+    if action == "role_changed" and detail.get("role"):
+        extra = " to " + str(detail.get("role"))
+    elif action == "status_changed" and detail.get("status"):
+        extra = " to " + str(detail.get("status"))
+    body = words + (" for " + who if who else "") + extra + (
+        " · by " + person_name(actor) if actor else "")
+    system_alerts.note("access_changed", "access", "access:%s:%s:%s" % (action, actor, at),
+                       "Access changed", body, now=project_facts.to_central(at), actor=actor)
 
 
 def _tool_event(pid: str, rule: str, summary: Optional[Mapping[str, Any]],

@@ -29,7 +29,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -5209,6 +5209,37 @@ def _cli_env() -> Dict[str, str]:
     }
 
 
+# What the Claude CLI prints when its sign-in is the problem, not the request (#977): an expired or
+# revoked CLAUDE_CODE_OAUTH_TOKEN, or no sign-in at all. Matched in lower case.
+_CLAUDE_SIGN_IN_MARKERS = ("invalid api key", "oauth token has expired", "token has expired",
+                           "authentication_error", "authentication failed", "please run /login",
+                           "not logged in", "invalid bearer token", "401 unauthorized",
+                           "oauth token revoked")
+
+
+def _claude_sign_in_refused(out: str, err: str) -> bool:
+    text = ((out or "") + "\n" + (err or "")).lower()
+    return any(m in text for m in _CLAUDE_SIGN_IN_MARKERS)
+
+
+def _system_alert(source: str) -> None:
+    """A System alert for the admin (system_alerts.trouble). Never raises."""
+    try:
+        import system_alerts
+        system_alerts.trouble(source)
+    except Exception as exc:  # noqa: BLE001 - the alert is not worth the request
+        log.warning("system alert %s not raised (%s)", source, type(exc).__name__)
+
+
+def _system_ok(source: str) -> None:
+    """The source works: ends an open System alert (system_alerts.ok). Never raises."""
+    try:
+        import system_alerts
+        system_alerts.ok(source)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("system alert %s not cleared (%s)", source, type(exc).__name__)
+
+
 def _autofill_via_cli(user_input: str,
                       system_prompt: str = _AUTOFILL_SYSTEM_PROMPT, *,
                       model: Optional[str] = None, timeout: int = 60,
@@ -5304,10 +5335,15 @@ def _autofill_via_cli(user_input: str,
                  proc.returncode, len(out), len(err))
 
     if proc.returncode != 0:
+        if _claude_sign_in_refused(out, err):
+            # The token expired or was refused: every Claude feature is down until a new one is
+            # set. One System alert for the admin per outage (#977).
+            _system_alert("claude")
         raise RuntimeError(
             f"claude CLI exited with code {proc.returncode}. "
             f"stderr: {err[:200] if log_reply else '(not shown)'}"
         )
+    _system_ok("claude")
     if not out:
         raise ValueError("claude CLI returned empty stdout. "
                          f"stderr: {err[:200] if log_reply else '(not shown)'}")
@@ -11107,6 +11143,37 @@ def api_to_dropbox(payload: ToDropboxIn, request: Request) -> Dict[str, Any]:
 
 
 # ─── Identity + admin (Supabase profiles / roles) ─────────────────────
+# A new staff account's first sign-in (#977, story 71, decision 16): a Normal item for the System alerts
+# list. "New" is a profile made within the last day, so the accounts that already exist are never
+# announced on the day this ships; the bell records it once per account (its key is the account),
+# and this process asks once per account.
+_FIRST_SIGN_IN_WITHIN = timedelta(days=1)
+_SIGN_INS_NOTED: set = set()
+
+
+def _note_first_sign_in(user_id: str, prof: Optional[Dict[str, Any]]) -> None:
+    if not user_id or user_id in _SIGN_INS_NOTED or not prof:
+        return
+    _SIGN_INS_NOTED.add(user_id)
+    try:
+        # A row ensure_profile has just inserted carries no created_at at all: new. A stored row
+        # is new when it was made within the last day; one with no time is not judged new.
+        if "created_at" in prof:
+            made = prof.get("created_at")
+            when = datetime.fromisoformat(str(made).replace("Z", "+00:00")) if made else None
+            if when is None or when.tzinfo is None or \
+                    project_facts.now_utc() - when > _FIRST_SIGN_IN_WITHIN:
+                return
+        import system_alerts
+        mail = str(prof.get("email") or "")
+        system_alerts.note("first_sign_in", "accounts", "first_sign_in:" + str(user_id),
+                           "New account signed in",
+                           "%s signed in for the first time (%s)." % (
+                               bell.person_name(mail), mail or "no email"))
+    except Exception as exc:  # noqa: BLE001 - the sign-in is not worth the item
+        log.warning("first sign-in not noted (%s)", type(exc).__name__)
+
+
 @app.get("/api/me")
 def api_me(request: Request) -> Dict[str, Any]:
     """Current signed-in user (drives the login indicator + Admin link).
@@ -11120,6 +11187,7 @@ def api_me(request: Request) -> Dict[str, Any]:
         name = meta.get("full_name") or meta.get("name")
         if claims.get("sub"):
             prof = profiles.ensure_profile(claims["sub"], email or claims.get("email"), name)
+            _note_first_sign_in(claims["sub"], prof)
         else:
             prof = profiles.get_by_email(email)
     except Exception as exc:  # noqa: BLE001

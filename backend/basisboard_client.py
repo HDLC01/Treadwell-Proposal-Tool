@@ -406,6 +406,26 @@ def _retry_after(resp) -> Optional[float]:
         return None                                          # HTTP-date form; back off normally
 
 
+# A cut-off is "too many requests" again this long after the first, with no good answer in between
+# (#977): one burst of 429s that clears by itself is not worth waking the admin.
+CUT_OFF_AFTER_S = 600
+
+
+def _cut_off(refused: bool) -> None:
+    """The admin's System alert for a BasisBoard cut-off (system_alerts): a 429 starts the outage
+    and raises the alert once it is CUT_OFF_AFTER_S old, a good answer ends it. Never raises, and
+    a good answer costs nothing while there is no outage."""
+    try:
+        import system_alerts
+        from datetime import timedelta
+        if refused:
+            system_alerts.trouble("basisboard", after=timedelta(seconds=CUT_OFF_AFTER_S))
+        else:
+            system_alerts.ok("basisboard")
+    except Exception as exc:  # noqa: BLE001 - the alert is not worth the read
+        log.warning("Basisboard system alert not kept (%s)", type(exc).__name__)
+
+
 def _get(client, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Authenticated GET, retrying transient errors with exponential backoff.
     Raises otherwise (the assembler wraps everything).
@@ -433,6 +453,7 @@ def _get(client, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str
             if resp.status_code not in _TRANSIENT:
                 resp.raise_for_status()
                 _BREAKER.ok()
+                _cut_off(False)
                 return resp.json()
             if resp.status_code == 429:
                 _PACER.back_off()
@@ -441,6 +462,7 @@ def _get(client, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str
                 # to open the breaker, and sleeping through three more attempts is
                 # exactly what filled the pool.
                 _BREAKER.fail(rate_limited=True)
+                _cut_off(True)
                 raise BasisboardUnavailable("Basisboard rate-limited us") from None
             last = httpx.HTTPStatusError(f"transient {resp.status_code}",
                                          request=resp.request, response=resp)

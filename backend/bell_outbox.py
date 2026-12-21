@@ -26,6 +26,14 @@ cursor still passes it: a new kind of row is given recipients on purpose, in bot
 module cannot turn into an event (a detail a later portal writes in another shape) is passed over
 on its own, logged by its id: one bad row must never stop every Customer step after it.
 
+FAILURES (#977) come the same way: a delivery that failed, a bounce or a spam complaint (Resend's
+webhook), a staff reply's email that failed, the deposit invoice that failed on approval, a signed
+contract not built or saved, an ACH payment refused, a Customer's email lost on the way in, a team
+email that failed, and follow-up emails that keep failing. A failure of a staff member's own action
+goes to them too (routing's `own`). A row about no one Proposal (a team email, an email that could
+not be placed) has an empty proposal id and lands on a System card of its own (SYSTEM_SUBJECT), for
+the System alerts list.
+
 "Proposal deleted in the portal" is told only when the tool did not trash the same Project: the
 tool's own delete hides the portal row first and then trashes the draft, which raises "Moved to the
 Trash" for the same people, so recording both would be two lines for one action.
@@ -76,7 +84,21 @@ RULES = {
     "followups_done": "followups_done",
     "scope_decision": "decide_scopes",
     "approval_cleared": "approval_cleared",
+    # #977: failures
+    "delivery_failed": "delivery_failed",
+    "email_bounced": "delivery_failed",
+    "email_complained": "delivery_failed",
+    "reply_email_failed": "reply_email_failed",
+    "deposit_invoice_failed": "deposit_invoice_failed",
+    "contract_failed": "contract_failed",
+    "ach_refused": "ach_refused",
+    "inbound_lost": "inbound_lost",
+    "team_email_failed": "team_email_failed",
+    "followup_email_failing": "followup_email_failing",
 }
+# A failure row about no one Proposal: its System card (#977). Only rules for role lists may be.
+SYSTEM_SUBJECT = {"inbound_lost": "portal_inbound", "team_email_failed": "portal_email",
+                  "followup_email_failing": "portal_followups"}
 _ICON = {
     "proposal_sent": "send", "revision_sent": "send", "proposal_viewed": "eye",
     "proposal_approved": "check-circle", "proposal_reopened": "undo", "proposal_lost": "x",
@@ -84,6 +106,9 @@ _ICON = {
     "deposit_details": "cash", "deposit_received": "cash", "deposit_invoice": "file",
     "contacts_received": "users", "customer_question": "message", "proposal_deleted": "trash",
     "followups_done": "phone", "decide_scopes": "mail", "approval_cleared": "undo",
+    "delivery_failed": "alert", "reply_email_failed": "alert", "deposit_invoice_failed": "alert",
+    "contract_failed": "alert", "ach_refused": "alert", "inbound_lost": "alert",
+    "team_email_failed": "alert", "followup_email_failing": "alert",
 }
 # The drawer tab a card opens on (spec #967: "each card opens the Project drawer on the right tab").
 _TAB = {"followups_done": "followup", "decide_scopes": "followup"}
@@ -116,11 +141,58 @@ def _money(value: Any) -> str:
         return ""
 
 
+def _contacts(n: int) -> str:
+    return "%d contact%s" % (n, "" if n == 1 else "s")
+
+
+def _failure_words(rule: str, kind: str, d: Mapping[str, Any], by: str) -> str:
+    """The line for a failure row (#977)."""
+    if rule == "delivery_failed":
+        to = str(d.get("to") or "")
+        if kind == "email_bounced":
+            return "Email bounced" + (" · " + to if to else "") + (
+                " · " + str(d["reason"]) if d.get("reason") else "")
+        if kind == "email_complained":
+            return "Customer marked our email as spam" + (" · " + to if to else "")
+        rev = _int(d.get("revision_no"))
+        doc = ("Revision %d" % rev) if rev > 1 else "The proposal"
+        n = _int(d.get("failed"))
+        reached = _int(d.get("reached"))
+        return (doc + (" reached nobody" if not reached else
+                       " did not reach " + _contacts(n) if n else " did not reach everyone")
+                + (" · " + to if to else "") + by)
+    if rule == "reply_email_failed":
+        n = _int(d.get("failed"))
+        return "Your reply was saved, but its email did not reach " + (
+            _contacts(n) if n else "the customer")
+    if rule == "deposit_invoice_failed":
+        return "The deposit invoice failed to issue on approval"
+    if rule == "contract_failed":
+        return ("Signed contract not saved" if d.get("step") == "not_saved"
+                else "Signed contract not built")
+    if rule == "ach_refused":
+        return "A bank transfer (ACH) payment was refused: bank transfer is not available"
+    if rule == "inbound_lost":
+        who = str(d.get("from") or "")
+        return "A customer email could not be filed" + (" · from " + who if who else "")
+    if rule == "team_email_failed":
+        n = _int(d.get("missed"))
+        step = str(d.get("step") or "").replace("_", " ")
+        return ("A team email did not reach " + ("%d of the team" % n if n else "everyone")
+                + (" · " + step if step else ""))
+    if rule == "followup_email_failing":
+        n = _int(d.get("tries"))
+        return "Follow-up emails keep failing" + (" (%d tries in a row)" % n if n else "")
+    return ""
+
+
 def words(rule: str, row: Mapping[str, Any]) -> str:
     """The card's line for one outbox row: what happened and, for staff, who did it. Plain words."""
     d = row.get("detail") if isinstance(row.get("detail"), Mapping) else {}
     staff = _by(d.get("by") or row.get("actor_email"))
     by = (" · by " + staff) if staff else ""
+    if routing.RULES.get(rule) and _ICON.get(rule) == "alert":
+        return _failure_words(rule, str(row.get("event_type") or ""), d, by)
     if rule == "customer_question":
         return " ".join(str(d.get("preview") or "").split()) or "New message"
     if rule == "deposit_details":
@@ -220,24 +292,49 @@ def to_events(rows: List[Mapping[str, Any]], *, rost: Mapping[str, Any],
     """One routed event per outbox row this table knows, on its Project's card. A row that cannot
     be turned into an event is passed over on its own (logged by its id and the exception type)."""
     wanted = [r for r in rows if RULES.get(str(r.get("event_type") or ""))
-              and str(r.get("proposal_id") or "").strip()]
+              and (str(r.get("proposal_id") or "").strip()
+                   or RULES[str(r.get("event_type"))] in SYSTEM_SUBJECT)]
     trashed = _in_the_trash([str(r["proposal_id"]).strip() for r in wanted
                              if r.get("event_type") == "proposal_deleted"])
     wanted = [r for r in wanted if not (r.get("event_type") == "proposal_deleted"
                                         and str(r["proposal_id"]).strip() in trashed)]
     if not wanted:
         return []
-    found, groups = summaries_for(sorted({str(r["proposal_id"]).strip() for r in wanted}))
+    pids = sorted({str(r.get("proposal_id") or "").strip() for r in wanted} - {""})
+    found, groups = summaries_for(pids) if pids else ({}, {})
     roles, staff = bell._roles(), bell._staff_or_none()
     out: List[Dict[str, Any]] = []
     for r in wanted:
         try:
+            if not str(r.get("proposal_id") or "").strip():
+                out.append(_system_event(r, roles=roles, staff=staff, now=now))
+                continue
             out.append(_one_event(r, found, groups, roles=roles, staff=staff, rost=rost,
                                   portal_rows=portal_rows, now=now))
         except (TypeError, ValueError, KeyError, AttributeError, IndexError) as exc:
             log.warning("bell: outbox row %s was passed over (%s)", r.get("id"),
                         type(exc).__name__)
     return out
+
+
+def _system_event(r: Mapping[str, Any], *, roles: Any, staff: Any, now: datetime
+                  ) -> Dict[str, Any]:
+    """A failure row about no one Proposal (#977), on its System card for the System alerts list."""
+    rule = RULES[str(r["event_type"])]
+    routed = routing.route(rule, routing.Facts(roles=roles))
+    at = project_facts.to_central(r.get("occurred_at")) or now
+    return {
+        "type": rule, "level": routing.level_of(rule),
+        "subject_kind": "system", "subject_key": SYSTEM_SUBJECT[rule],
+        "actor_kind": "system", "actor_email": None,
+        "occurred_at": at.isoformat(), "source": SOURCE, "source_key": "outbox:%s" % r.get("id"),
+        "data": {"title": "The portal", "body": words(rule, r), "icon": _ICON.get(rule, "alert"),
+                 "link": "/admin.html", "rule": rule, "page": "/admin.html",
+                 "email_only": bell._email_only(routed, staff), "outbox_id": r.get("id"),
+                 "emailed": [str(e) for e in (r.get("emailed") or []) if e]},
+        "is_test": False,
+        "to": bell._only_staff(routed, staff),
+    }
 
 
 def _one_event(r: Mapping[str, Any], found: Mapping[str, Dict[str, Any]], groups: Any, *,
