@@ -1082,7 +1082,8 @@
         (href
           ? '<a class="btn btn-primary wk-call" href="' + esc(href) + '" data-act="call"' + BD.unconfirmed.callAttr("Call " + phoneOf(c), !!c.unconfirmed_phone) + ">" +
             icon("phone", 18) + esc("Call " + phoneOf(c)) + BD.unconfirmed.callHTML(!!c.unconfirmed_phone) + "</a>"
-          : '<button type="button" class="btn" disabled>No phone number</button>' + waitingHTML(c)) +
+          // No number: "Found, pick one" in Call's place while a found phone waits (#1104), else Call off.
+          : waitingHTML(c) || '<button type="button" class="btn" disabled>No phone number</button>') +
         // Not this week and Done, maintenance included (#1011). The buttons after Call are one group
         // (bd.css .wk-next-acts-end): on a phone where Call's whole number and they do not fit one line,
         // they move together under Call instead of squeezing it.

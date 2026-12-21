@@ -2212,12 +2212,14 @@
   }
 
   /** The link. o: {kind, name, href, page (the contact page's own, to the box), act (its data-act, if any)}.
-   *  Its spoken name starts with the words shown, then names the person and the field and where it goes. */
+   *  Its spoken name starts with the words shown, then names the person and the field and where it goes.
+   *  A list's goes to the contact page's results box (#cd-find): the page unfolds Details and focuses it. */
   function rwLinkHTML(o) {
     var words = o.page ? RW_WORDS.page : RW_WORDS.list;
+    var href = o.page ? o.href : String(o.href).split("#")[0] + "#cd-find";
     var label = words + ": " + (o.name ? o.name + "'s " : "the ") + UNC_FIELD[o.kind] +
       (o.page ? ". Go to the results." : ". Open the contact page.");
-    return '<a class="rw-link" data-rw="' + esc(o.kind) + '" href="' + esc(o.href) + '"' +
+    return '<a class="rw-link" data-rw="' + esc(o.kind) + '" href="' + esc(href) + '"' +
       (o.act ? ' data-act="' + esc(o.act) + '"' : "") + ' aria-label="' + esc(label) + '">' +
       icon("warning", 16) + '<span class="rw-text">' + esc(words) + "</span></a>";
   }

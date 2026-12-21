@@ -29,6 +29,7 @@ from test_bd_e2e_week import post_status, reload_week
 
 MARISA = 23
 RORY, RORYS = 22, 11                      # Rory Sandell and his company
+DANAS_COMPANY = 10                        # Prairie Ridge Builders LLC
 CONNECTED = {"available": True, "connected": True, "email": AVERY, "connected_at": "2026-11-04T09:00:00-06:00",
              "message": None}
 PAGE_WORDS = "Found on the web, pick one"
@@ -195,6 +196,37 @@ def test_not_them_on_the_last_result_turns_the_field_plain(page_as, expect):
     expect(pg.locator("#cd-details a.rw-link")).to_have_count(0)
 
 
+def test_not_them_on_the_last_email_turns_draft_emails_reasons_to_add_one(page_as, expect):
+    """Nothing left to pick after Not them: the header's and every call entry's Draft email reason say to add
+    an email, in place (no reload)."""
+    _open, url = page_as
+    blank(url, DANA, "email")
+    found(url, DANA, "email", EMAIL_A)
+    pg = contact_page(page_as, DANA, AVERY)
+    whys = pg.locator('[id^="cd-gd-why-"]')
+    expect(pg.locator("#cd-gd-why-contact")).to_have_text("Pick one of the emails found for Dana in Details first.")
+    pg.locator("#cd-find").get_by_role("button", name="Not them").click()
+    expect(detail(pg, "Email").locator(".cd-none-val")).to_have_text("None")
+    expect(pg.locator("#cd-gd-why-contact")).to_have_text("Add an email address for Dana in Details first.")
+    expect(whys.filter(has_text="Pick one")).to_have_count(0)
+    expect(pg.locator("#cd-find")).to_be_focused()
+
+
+def test_an_archived_accounts_person_reads_plain_none_on_the_contact_page(page_as, expect):
+    """Nobody picks for an Archived account's people until it is restored (the box has no Use): no link."""
+    _open, url = page_as
+    blank(url, DANA, "email", "phone")
+    found(url, DANA, "email", EMAIL_A)
+    found(url, DANA, "phone", PHONE_A)
+    run_sql(url, "update companies set archived_at = bd_now() where id = (select company_id from contacts where id = %s)",
+            (DANA,))
+    pg = contact_page(page_as, DANA, AVERY)
+    expect(pg.locator("#cd-find .cd-find-item")).to_have_count(2)
+    expect(detail(pg, "Email").locator(".cd-none-val")).to_have_text("None")
+    expect(detail(pg, "Phone").locator(".cd-none-val")).to_have_text("None")
+    expect(pg.locator("#cd-details a.rw-link")).to_have_count(0)
+
+
 def test_wrong_remove_with_others_left_reads_waiting_then_use_turns_it_normal(page_as, expect):
     """Spec S2: after Wrong, remove the other results stay; the field points at them; Use saves a confirmed
     value (no warning sign)."""
@@ -277,14 +309,47 @@ def test_a_contacts_row_with_nothing_found_reads_no_phone_and_no_email(page_as, 
         expect(rory.locator(".ct-p-sub-phone")).to_have_text("No phone")
 
 
-def test_the_contacts_link_opens_the_contact_page(page_as, expect):
+@pytest.mark.parametrize("viewport", WIDTHS, ids=WIDTH_IDS)
+def test_the_contacts_link_opens_the_contact_page_on_the_results(page_as, expect, viewport):
+    """The list's link lands on the contact page's results box, with Details unfolded on a phone."""
     _open, url = page_as
-    blank(url, DANA, "email")
+    blank(url, DANA, "email", "phone")
     found(url, DANA, "email", EMAIL_A)
-    pg = contacts(page_as, AVERY)
-    person(pg, DANA).locator(".ct-p-email a.rw-link").click()
+    found(url, DANA, "phone", PHONE_A)
+    pg = contacts(page_as, AVERY, viewport)
+    cell = ".ct-p-sub-phone" if viewport is PHONE_375 else ".ct-p-email"
+    person(pg, DANA).locator(cell + " a.rw-link").click()
     pg.locator("#cd-title").wait_for(timeout=15000)
-    expect(pg.locator("#cd-details a.rw-link")).to_have_text(PAGE_WORDS)
+    expect(pg.locator("#cd-find")).to_be_focused()
+    expect(pg.locator("#cd-details-fold")).to_have_attribute("open", "")
+    expect(pg.locator("#cd-details a.rw-link").first).to_have_text(PAGE_WORDS)
+
+
+def test_this_weeks_link_opens_the_contact_page_on_the_results(page_as, expect):
+    _open, url = page_as
+    blank(url, NORA, "phone")
+    found(url, NORA, "phone", PHONE_A)
+    pg = week(page_as, AVERY, PHONE_375)
+    pg.locator("#wk-next a.rw-link").click()
+    pg.locator("#cd-title").wait_for(timeout=15000)
+    expect(pg.locator("#cd-find")).to_be_focused()
+    expect(pg.locator("#cd-details-fold")).to_have_attribute("open", "")
+
+
+def test_the_archived_tab_reads_no_phone_and_no_email_not_found_pick_one(page_as, expect):
+    """Contacts' Archived tab: nobody picks for an Archived account's people until it is restored."""
+    open_, url = page_as
+    blank(url, DANA, "email", "phone")
+    found(url, DANA, "email", EMAIL_A)
+    found(url, DANA, "phone", PHONE_A)
+    run_sql(url, "update companies set archived_at = bd_now() where id = (select company_id from contacts where id = %s)",
+            (DANA,))
+    pg = open_("/bd/contacts.html?tab=archived&company=%d" % DANAS_COMPANY, AVERY)
+    pg.locator('.ct-acct.is-open[data-acct="%d"] .ct-person' % DANAS_COMPANY).first.wait_for(timeout=15000)
+    row = person(pg, DANA)
+    expect(row.locator("a.rw-link")).to_have_count(0)
+    expect(row.locator(".ct-p-phone .ct-none")).to_have_text("No phone")
+    expect(row.locator(".ct-p-email .ct-none")).to_have_text("No email")
 
 
 def test_a_contacts_rows_wrong_remove_with_others_left_reads_found_pick_one_in_place(page_as, expect):
@@ -351,7 +416,8 @@ def test_next_up_for_a_salesperson_keeps_call_off_and_says_found_pick_one(page_a
     found(url, NORA, "phone", PHONE_A)
     pg = week(page_as, AVERY)
     expect(pg.locator("#wk-next .wk-call")).to_have_count(0)
-    expect(pg.locator("#wk-next .wk-next-acts button[disabled]").first).to_have_text("No phone number")
+    # "Found, pick one" in the Call button's place, never beside a "No phone number" (spec #1102 S1).
+    expect(pg.locator("#wk-next").get_by_text("No phone number")).to_have_count(0)
     link = pg.locator("#wk-next .wk-next-acts a.rw-link")
     assert_waiting_link(expect, link, LIST_WORDS, "Nora Lindqvist", "phone", "/bd/contact.html?id=%d" % NORA)
 

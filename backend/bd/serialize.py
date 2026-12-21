@@ -57,7 +57,6 @@ import decimal
 from collections.abc import Mapping
 from typing import Any
 
-from . import config
 from .auth import may_change_entry
 from .bizdate import iso_date, to_iso_central
 from .matching import filled_detail
@@ -174,16 +173,12 @@ def unconfirmed(row: Row, kind: str) -> dict | None:
             "found": bool(row.get(p + "_found"))}
 
 
-def _find_on() -> bool:
-    """Find email's switch (find_email.enabled; read here, since find_email imports this module)."""
-    return bool(config.BD_ENABLED) and bool(config.BD_FIND_EMAIL_ENABLED)
-
-
 def _unconfirmed_pair(row: Row) -> dict:
     """The Unconfirmed marks and, beside them, the Results waiting flags (#1104): every contact shape has both.
     Results waiting is false with Find email's switch off: there is no results box then and Use is refused, so
     nothing can be picked (an Unconfirmed value still shows: Confirmed and Wrong, remove work with it off)."""
-    on = _find_on()
+    from . import find_email    # here, not at the top: find_email imports this module
+    on = find_email.enabled()
     return {"unconfirmed_email": unconfirmed(row, "email"), "unconfirmed_phone": unconfirmed(row, "phone"),
             "results_waiting_email": on and bool(row.get("rw_email")),
             "results_waiting_phone": on and bool(row.get("rw_phone"))}

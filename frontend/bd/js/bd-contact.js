@@ -1594,6 +1594,15 @@
     mark.email = S.c.email; mark.phone = S.c.phone; mark.phone_e164 = S.c.phone_e164;
     return BD.waiting.on(mark, kind);
   }
+  /** Opened from a list's "Found, pick one" (#1104, BD.waiting: its link ends in #cd-find): the results box,
+   *  Details unfolded on a phone, the focus on it. Once, on the first draw. */
+  function landOnFind() {
+    if (location.hash !== "#cd-find" || !$("cd-find")) return;
+    var fold = $("cd-details-fold");
+    if (fold) fold.open = true;
+    focusOn("#cd-find");
+  }
+
   /** The empty field's link to the box, "Found on the web, pick one" (#1104). */
   function waitingHtml(c, kind) {
     return BD.waiting.linkHTML({ kind: kind, name: c.name, href: "#cd-find", page: true, act: "find-go" });
@@ -1844,6 +1853,9 @@
     Api.post(Api.path("contacts", S.id, "found-details", d.id, "not-them"), {}).then(function (r) {
       setFind(r.find_email);
       redrawFind();
+      // The last email to pick gone: Draft email's reasons (the header's and each call's) say to add one now.
+      syncHeadDraft();
+      if (!S.editing) redrawHistory();
       focusOn("#cd-find", "#cd-det-h");
       BD.toast("Hidden. It won't be suggested again.", { kind: "ok" });
     }, function (e) { setBusy(btn, false); fail(e); });
@@ -2634,6 +2646,7 @@
       S.settings = r[0];
       S.gmail = r[2];
       render();
+      landOnFind();
       if (S.canSend) resumeDraft(BD.gmail.takeReturn());
       takeAddEmail();
       return loadOthers().then(redrawOthers);
