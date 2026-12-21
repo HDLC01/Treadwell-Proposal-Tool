@@ -32,6 +32,10 @@ ROUTE = "/api/bd/review/candidates"
 ADD, ADD_ALL = ROUTE + "/add", ROUTE + "/add-all"
 SHOTS = os.environ.get("BD_SHOTS_DIR")
 KAW, BLUESTEM = 17, 16
+# One Add all adds a whole box, one person at a time on the server: on a loaded CI box (six browsers and their
+# servers at once) its answer can take longer than an expect's default 5 seconds, so the first wait after a
+# press gets longer.
+ANSWER = 20000
 
 MIA, LEE = "mia.thornton@switchgrass.example.com", "lee.tran@switchgrass.example.com"
 JO, PAT = "jo.park@bluestem.example.com", "pat.lund@kawvalley.example.com"
@@ -233,7 +237,7 @@ def test_add_all_to_bd_adds_everyone_who_can_be_and_the_box_says_who_was_skipped
     assert tabs(pg) == ["To review 7", "Added 0", "Not added 0"]
     add_all_btn(box(pg, WAREHOUSE)).click()
     note = box(pg, WAREHOUSE).locator(".rv-proj-note")
-    expect(note).to_be_visible()
+    expect(note).to_be_visible(timeout=ANSWER)
     assert p.posted == [(ADD_ALL, {"project_id": "p-1", "emails": WAREHOUSE_PEOPLE})], "one request for the box"
     assert tabs(pg) == ["To review 3", "Added 4", "Not added 0"], "people, at once"
     expect(note.locator("p")).to_have_text("Skipped 1 person:")
@@ -260,7 +264,7 @@ def test_add_all_as_maintenance_with_the_owner_picked_on_the_box(env, page_as, e
     p, pg = page_as(CASEY)
     bar(box(pg, WAREHOUSE)).get_by_label("Owner").select_option(label="Blair Fenn")
     add_all_btn(box(pg, WAREHOUSE), True).click()
-    expect(box(pg, WAREHOUSE).locator(".rv-proj-note")).to_be_visible()
+    expect(box(pg, WAREHOUSE).locator(".rv-proj-note")).to_be_visible(timeout=ANSWER)
     assert p.posted == [(ADD_ALL, {"project_id": "p-1", "emails": WAREHOUSE_PEOPLE, "owner_id": 2,
                                    "as_maintenance": True})]
     got = {e: contact_of(env, e) for e in (JO, LEE, MIA, PAT)}
@@ -272,7 +276,7 @@ def test_add_all_as_maintenance_with_the_owner_picked_on_the_box(env, page_as, e
 def test_a_box_whose_everyone_is_added_leaves_and_focus_goes_to_the_next_boxs_add_all(page_as, expect):
     _, pg = page_as(AVERY)
     add_all_btn(box(pg, FREEZER), True).click()
-    expect(box(pg, FREEZER)).to_have_count(0)
+    expect(box(pg, FREEZER)).to_have_count(0, timeout=ANSWER)
     expect(add_all_btn(box(pg, SHOP), True)).to_be_focused()
     expect(toast(pg)).to_contain_text("Added Kim Ash as maintenance.")
 
@@ -287,7 +291,7 @@ def test_people_decided_meanwhile_by_someone_else_are_skipped_and_move_to_their_
     lee = contact_of(env, LEE)["id"]
     add_all_btn(box(pg, WAREHOUSE)).click()
     note = box(pg, WAREHOUSE).locator(".rv-proj-note")
-    expect(note).to_contain_text("Skipped 3 people:")
+    expect(note).to_contain_text("Skipped 3 people:", timeout=ANSWER)
     expect(note).to_contain_text("Lee Tran: Already added to BD.")
     expect(note).to_contain_text("Jo Park: Already marked as not a BD contact.")
     assert contact_of(env, LEE)["id"] == lee and contact_of(env, JO) is None, "never twice"
@@ -309,7 +313,7 @@ def test_the_add_all_buttons_are_off_while_the_box_is_busy_so_a_double_press_is_
     pg.wait_for_timeout(300)
     assert len(held) == 1
     held[0].continue_()
-    expect(box(pg, SHOP)).to_have_count(0)
+    expect(box(pg, SHOP)).to_have_count(0, timeout=ANSWER)
     assert [u for u, _b in p.posted] == [ADD_ALL]
     assert contact_of(env, ELI) is not None and contact_of(env, MIA) is not None
 
@@ -319,7 +323,7 @@ def test_search_narrows_the_box_and_add_all_sends_only_the_people_shown(page_as,
     pg.fill("#rv-q", "switchgrass")
     expect(add_all_btn(box(pg, WAREHOUSE))).to_have_attribute("aria-label", "Add all 2 on Warehouse 2 Sealer to BD")
     add_all_btn(box(pg, WAREHOUSE)).click()
-    expect(pg.locator("#rv-views")).to_contain_text("Added 2")
+    expect(pg.locator("#rv-views")).to_contain_text("Added 2", timeout=ANSWER)
     assert p.posted == [(ADD_ALL, {"project_id": "p-1", "emails": [LEE, MIA]})]
 
 
@@ -339,7 +343,7 @@ def test_an_archived_accounts_person_in_the_box_is_skipped_with_restore_first(en
     _, pg = page_as(AVERY)
     add_all_btn(box(pg, WAREHOUSE)).click()
     note = box(pg, WAREHOUSE).locator(".rv-proj-note")
-    expect(note).to_contain_text("Pat Lund: Restore Kaw Valley Cold Storage first.")
+    expect(note).to_contain_text("Pat Lund: Restore Kaw Valley Cold Storage first.", timeout=ANSWER)
     assert contact_of(env, PAT) is None and contact_of(env, MIA) is not None
 
 
@@ -359,6 +363,6 @@ def test_on_a_phone_the_box_buttons_fit_and_are_big_enough(page_as, expect, emai
     shot(pg, "review-add-all-%s-phone.png" % tag)
     if email == AVERY:
         add_all_btn(box(pg, WAREHOUSE)).click()
-        expect(box(pg, WAREHOUSE).locator(".rv-proj-note")).to_be_visible()
+        expect(box(pg, WAREHOUSE).locator(".rv-proj-note")).to_be_visible(timeout=ANSWER)
         assert sideways(pg) <= 1
         shot(pg, "review-add-all-skipped-phone.png")
