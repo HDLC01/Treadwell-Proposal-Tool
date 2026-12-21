@@ -4,9 +4,11 @@ runner boundary: the worker is handed a runner(user_input, system_prompt, model)
 it the container's CLI (main._bd_call_summary_via_cli), and the fake answers what the CLI's JSON
 would be, or raises what the CLI raises.
 
-    a good reply       the summary on the call; the next step on This Week (the contact's next step
-                       and an ai_recommendations row, confirmed) when the contact has no step ahead,
-                       else a pending suggestion under the person's own step (Option B)
+    a good reply       the summary on the call; Claude's step HELD while the call waits for its check
+                       (#1096: every Recorded call filed after migration 032); on Accept, the next step
+                       on This Week (the contact's next step and an ai_recommendations row, confirmed)
+                       when the contact has no step ahead, else a pending suggestion under the person's
+                       own step (Option B). test_bd_call_check.py covers the check itself
     a failed reply     (the CLI errors or times out, the reply is not the JSON asked for) writes
                        nothing and is tried again later, with backoff
     the model          BD_CALL_SUMMARY_MODEL, default sonnet, reaches the runner
@@ -109,6 +111,19 @@ def tick(runner):
     return call_summary_worker.Worker(runner=runner).tick()
 
 
+def accepted(bd_as_user, done, who=AVERY):
+    """Accept (#1096) each call the tick summarised, as Avery: a Recorded call waits for its check, and Claude's
+    step is applied only then. Returns the tick's answers with `step` as Accept applied it."""
+    out = []
+    for d in done:
+        if d["result"] == "summarized":
+            assert d["step"] in ("held", None), d
+            got = ok(bd_as_user(who).post("/api/bd/interactions/%d/accept" % d["interaction_id"], json={}))
+            d = dict(d, step=got["step"])
+        out.append(d)
+    return out
+
+
 def interaction(bd_db, iid):
     return bd_db.execute("select * from bd.interactions where id = %s", (iid,)).fetchone()
 
@@ -132,7 +147,7 @@ def test_a_good_reply_writes_the_summary_and_puts_the_next_step_on_a_contact_wit
         calls, bd_db, bd_as_user):
     iid = calls(MARISA)
     claude = FakeClaude(GOOD)
-    done = tick(claude)
+    done = accepted(bd_as_user, tick(claude))
     assert [d["result"] for d in done] == ["summarized"] and done[0]["step"] == "confirmed"
     assert interaction(bd_db, iid)["summary"] == GOOD["summary"]
     assert contact_step(bd_db, MARISA) == {"next_step": "Call Marisa about the sealer",
@@ -188,7 +203,7 @@ def test_a_persons_step_ahead_stays_and_the_ai_step_waits_as_a_suggestion(calls,
     iid = calls(DANA, "913-555-0101", them="Sure. Send the sample board and call me next Thursday.")
     reply = {"summary": "Dana wants the sample board.", "outcome": "answered",
              "next_step": {"action": "Call Dana about the sample board", "date": "2026-11-12"}}
-    done = tick(FakeClaude(reply))
+    done = accepted(bd_as_user, tick(FakeClaude(reply)))
     assert done[0]["result"] == "summarized" and done[0]["step"] == "pending"
     assert contact_step(bd_db, DANA) == before, "the person's step and promise stay"
     assert interaction(bd_db, iid)["summary"] == "Dana wants the sample board."
@@ -206,9 +221,9 @@ def test_with_a_persons_step_ahead_only_the_newest_suggestion_waits(calls, bd_db
         return {"summary": "Dana talked about the floor.", "outcome": "answered",
                 "next_step": {"action": "Call Dana on %s" % day, "date": day}}
     calls(DANA, "913-555-0101")
-    assert tick(FakeClaude(reply("2026-11-12")))[0]["step"] == "pending"
+    assert accepted(bd_as_user, tick(FakeClaude(reply("2026-11-12"))))[0]["step"] == "pending"
     calls(DANA, "913-555-0101")
-    assert tick(FakeClaude(reply("2026-11-13")))[0]["step"] == "pending"
+    assert accepted(bd_as_user, tick(FakeClaude(reply("2026-11-13"))))[0]["step"] == "pending"
     waiting = bd_db.execute("select id, action from bd.ai_recommendations where contact_id = %s and status = 'pending'",
                             (DANA,)).fetchall()
     assert [w["action"] for w in waiting] == ["Call Dana on 2026-11-13"]
@@ -227,7 +242,7 @@ def test_a_past_step_does_not_count_as_one_ahead(calls, bd_db, bd_as_user):
     calls(DANA, "913-555-0101", them="Call me next week about the floor.")
     reply = {"summary": "Dana asked for a call next week.", "outcome": "answered",
              "next_step": {"action": "Call Dana about the floor", "date": "2026-11-11"}}
-    assert tick(FakeClaude(reply))[0]["step"] == "confirmed"
+    assert accepted(bd_as_user, tick(FakeClaude(reply)))[0]["step"] == "confirmed"
     assert contact_step(bd_db, DANA) == {"next_step": "Call Dana about the floor",
                                          "next_step_date": dt.date(2026, 11, 11), "promised_date": None}
     # No older suggestion is left to show under the step the AI just set (nor to overwrite it).
@@ -249,13 +264,13 @@ def test_a_past_promise_never_makes_the_ai_step_look_like_a_persons(calls, bd_db
                 "next_step": {"action": "Try Marisa again on %s" % day, "date": day}}
     iid = calls(MARISA, them="Hello?", them_seconds=1.0)
     assert interaction(bd_db, iid)["outcome"] == "no_answer", "not a touch: it clears no promise"
-    assert tick(FakeClaude(no_answer("2026-11-11")))[0]["step"] == "confirmed"
+    assert accepted(bd_as_user, tick(FakeClaude(no_answer("2026-11-11"))))[0]["step"] == "confirmed"
     assert contact_step(bd_db, MARISA) == {"next_step": "Try Marisa again on 2026-11-11",
                                            "next_step_date": dt.date(2026, 11, 11), "promised_date": None}
     # A past promise left on the AI's step (as one set before this rule was) still does not make it a person's.
     bd_db.execute("update bd.contacts set promised_date = '2026-10-30' where id = %s", (MARISA,))
     calls(MARISA, them="Hello?", them_seconds=1.0)
-    assert tick(FakeClaude(no_answer("2026-11-12")))[0]["step"] == "confirmed"
+    assert accepted(bd_as_user, tick(FakeClaude(no_answer("2026-11-12"))))[0]["step"] == "confirmed"
     assert contact_step(bd_db, MARISA) == {"next_step": "Try Marisa again on 2026-11-12",
                                            "next_step_date": dt.date(2026, 11, 12), "promised_date": None}
     assert ok(bd_as_user(AVERY).get("/api/bd/contacts/%d" % MARISA))["pending_recommendation"] is None
@@ -263,28 +278,28 @@ def test_a_past_promise_never_makes_the_ai_step_look_like_a_persons(calls, bd_db
 
 def test_a_step_the_ai_set_is_not_a_persons_and_the_next_call_replaces_it(calls, bd_db, bd_as_user):
     calls(MARISA)
-    tick(FakeClaude(GOOD))
+    accepted(bd_as_user, tick(FakeClaude(GOOD)))
     calls(MARISA, them="Actually call me on the 20th instead, please.")
     reply = {"summary": "Marisa moved the call to the 20th.", "outcome": "answered",
              "next_step": {"action": "Call Marisa on the 20th", "date": "2026-11-20"}}
-    assert tick(FakeClaude(reply))[0]["step"] == "confirmed"
+    assert accepted(bd_as_user, tick(FakeClaude(reply)))[0]["step"] == "confirmed"
     assert contact_step(bd_db, MARISA)["next_step"] == "Call Marisa on the 20th"
     assert [r["status"] for r in ai_recs(bd_db, MARISA)] == ["confirmed", "confirmed"]
     assert ok(bd_as_user(AVERY).get("/api/bd/contacts/%d" % MARISA))["pending_recommendation"] is None
 
 
-def test_no_next_step_in_the_reply_writes_only_the_summary(calls, bd_db):
+def test_no_next_step_in_the_reply_writes_only_the_summary(calls, bd_db, bd_as_user):
     iid = calls(MARISA)
     reply = {"summary": "Marisa is not interested this year.", "outcome": "answered", "next_step": None}
-    assert tick(FakeClaude(reply))[0]["step"] is None
+    assert accepted(bd_as_user, tick(FakeClaude(reply)))[0]["step"] is None
     assert interaction(bd_db, iid)["summary"] == "Marisa is not interested this year."
     assert contact_step(bd_db, MARISA)["next_step"] is None and ai_recs(bd_db, MARISA) == []
 
 
-def test_a_date_before_the_call_day_becomes_today(calls, bd_db):
+def test_a_date_before_the_call_day_becomes_today(calls, bd_db, bd_as_user):
     calls(MARISA)
     reply = dict(GOOD, next_step={"action": "Call Marisa back", "date": "2026-10-01"})
-    tick(FakeClaude(reply))
+    accepted(bd_as_user, tick(FakeClaude(reply)))
     assert contact_step(bd_db, MARISA)["next_step_date"] == dt.date(2026, 11, 4)
 
 

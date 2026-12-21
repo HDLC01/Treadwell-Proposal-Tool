@@ -8,8 +8,9 @@
   * a recorded call (sent by a curl-shaped client with a recorder key, as the Windows recorder will)
     shows in the contact's History, its words under the Transcript toggle;
   * its call summary (#848, the worker run in this process with Claude faked) shows on top of the call,
-    over the Transcript toggle; the next step is set on a contact with none ahead, and under a person's
-    own step ahead the AI's shows as a suggestion;
+    over the Transcript toggle, in the check box while the call waits for its check (#1096); on Accept the
+    next step is set on a contact with none ahead, and under a person's own step ahead the AI's shows as a
+    suggestion (tests/test_bd_e2e_call_check.py covers the check box itself);
   * the BD Admin page: the super admin makes a key and sees it once, and turns it off; a plain admin
     sees the list only.
 
@@ -345,13 +346,15 @@ def test_a_recorded_calls_summary_shows_above_its_transcript_and_its_step_is_set
     done = summarize(url, {"summary": "Marisa wants the sealer spec sheet.\nCall her after the 15th.",
                            "outcome": "answered",
                            "next_step": {"action": "Call Marisa about the sealer", "date": "2026-11-16"}}, monkeypatch)
-    assert done["result"] == "summarized" and done["step"] == "confirmed", done
+    assert done["result"] == "summarized" and done["step"] == "held", done
     pg = page_as("/bd/contact.html?id=%d" % MARISA, AVERY, wait="#cd-title")
     item = pg.locator('[data-interaction="%d"]' % iid)
     expect(item.locator(".cd-tl-text")).to_have_text("Marisa wants the sealer spec sheet.\nCall her after the 15th.")
     text = item.inner_text()
     assert text.index("Marisa wants the sealer spec sheet.") < text.index("Transcript"), "the summary sits on top"
     expect(item.locator(".cd-tl-transcript")).to_be_hidden()
+    item.get_by_role("button", name="Accept").click()               # the step waits for the check (#1096)
+    expect(item.locator("[data-check]")).to_have_count(0)
     nxt = pg.locator("#cd-next")
     expect(nxt.locator(".cd-step-title")).to_have_text("Call Marisa about the sealer")
     expect(nxt).to_contain_text("Mon, Nov 16")
@@ -364,8 +367,10 @@ def test_a_persons_step_ahead_stays_with_the_ai_step_shown_under_it_as_a_suggest
     done = summarize(url, {"summary": "Dana wants the sample board.", "outcome": "answered",
                            "next_step": {"action": "Call Dana about the sample board", "date": "2026-11-12"}},
                      monkeypatch)
-    assert done["step"] == "pending", done
+    assert done["step"] == "held", done
     pg = page_as("/bd/contact.html?id=%d" % DANA, AVERY, wait="#cd-title")
+    pg.locator("[data-check]").get_by_role("button", name="Accept").click()     # the check first (#1096)
+    expect(pg.locator("[data-check]")).to_have_count(0)
     nxt = pg.locator("#cd-next")
     own = nxt.locator("[data-own-step]")
     expect(own).to_be_visible()

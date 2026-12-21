@@ -170,7 +170,7 @@ def save_recording(me: dict = Depends(CALLER), target: Target = Depends(recordin
     else:
         log.info("recorded call %d filed by user %d: %s, %d bytes, %d s", int(iid), int(me["id"]), upload.fmt,
                  int(upload.size), int(target.duration_s))
-    return {"ok": True, "duplicate": duplicate, "interaction": serialize.interaction(row)}
+    return {"ok": True, "duplicate": duplicate, "interaction": serialize.interaction(row, me)}
 
 
 @router.get("/api/bd/interactions/{id}/recording")
@@ -225,7 +225,7 @@ def save_transcript(interaction_id: str = Path(alias="id"), body: Any = Body(Non
         call = conn.execute("select * from interactions where id = %s for update", (iid,)).fetchone()
         if call is None:
             raise errors.not_found(interactions_service.NO_INTERACTION)
-        if not auth.is_admin(me) and call["user_id"] != me["id"]:
+        if not auth.may_change_entry(me, call["user_id"]):
             raise errors.forbidden(interactions_service.NOT_YOURS)
         row = conn.execute("select * from call_recordings where interaction_id = %s for update", (iid,)).fetchone()
         if row is None:
@@ -242,7 +242,7 @@ def save_transcript(interaction_id: str = Path(alias="id"), body: Any = Body(Non
                  int(me["id"]), len(rec.clean_segments(segments)), rec.speech_seconds(segments), out["heard"])
     step = out["step_before"]
     return {"ok": True, "duplicate": duplicate, "heard": out["heard"],
-            "interaction": serialize.interaction(out["interaction"]),
+            "interaction": serialize.interaction(out["interaction"], me),
             "step_before": None if step is None else {"next_step": step["next_step"],
                                                       "next_step_date": serialize.iso_date(step["next_step_date"]),
                                                       "promised_date": serialize.iso_date(step["promised_date"])}}

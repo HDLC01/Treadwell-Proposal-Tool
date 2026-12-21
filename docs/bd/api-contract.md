@@ -245,7 +245,8 @@ newest first.
   "recording": null,
   "provider": "quo",
   "external_id": "AC002701",
-  "user": { "id": 1, "name": "Troy" }
+  "user": { "id": 1, "name": "Troy" },
+  "check": null
 }
 ```
 
@@ -260,6 +261,7 @@ newest first.
 | `recording` | a call made with Record a Call (#884): `{ "url", "format", "duration_s", "size_bytes", "transcribed_at" }`, where `url` is its Play address (`GET /api/bd/interactions/{id}/recording`, `null` once the server copy is deleted), `format` `webm` \| `ogg` \| `mp4`, and `transcribed_at` when its transcript was made (#885; `null` until then, also set for a recording with no speech); `null` for every other entry |
 | `provider` | `manual` (typed in) \| `workbook` (imported) \| `quo` \| `resend` \| other provider names later |
 | `external_id` | the provider's id; `(provider, external_id)` is unique so replays never double-log |
+| `check` | a Recorded call's check (#1096, GLOSSARY.md "Waiting for you to check"), `null` for every other entry: `{ "state", "accepted_at", "accepted_by", "edited_at", "edited_by", "can_check", "held_step", "summary_coming" }`. `state` is `waiting` (filed after the release and not accepted yet: Claude's step is held) or `checked`. `accepted_by` is a UserRef, `null` when nobody pressed Accept (the calls already in the CRM when 032 ran, a recording with no speech, a call whose summary a person wrote in the after-a-call box). `edited_by`/`edited_at`: who last edited the call's summary, held step or transcript (#1097), else `null`. `can_check`: may the signed-in user Accept it (the person who logged it, or an admin: `PATCH`'s rule). `held_step` is Claude's step held until Accept, `{ "id", "action", "due_date", "reason", "promised" }` (`promised`: the contact asked for that day), else `null`. `summary_coming`: Claude's summary is still to be written (a transcript, no summary, the worker not done with the call) |
 
 ### Task, TaskBatch
 
@@ -1314,7 +1316,29 @@ kind has none (meeting, hosted event, note): then it is `null`. Answers `{ "ok":
 
 #### `DELETE /api/bd/interactions/{id}` (admin)
 
-`{ "ok": true, "deleted": id }`. An `interaction_deleted` audit row is logged with no contact.
+`{ "ok": true, "deleted": id }`. An `interaction_deleted` audit row is logged with no contact. A Recorded
+call's check goes with it, and a step held on it is set to `dismissed`, so nothing applies it later.
+
+#### `POST /api/bd/interactions/{id}/accept` (whoever logged it; admin)
+
+**Accept** on a Recorded call that waits for its check (#1096, GLOSSARY.md "Waiting for you to check"). No body
+is needed (`{}` is fine). Someone else's call is 403 `"Only the person who logged this can change it."`
+(`PATCH`'s rule: the person who logged it, or an admin); an entry with no check (anything that is not a
+Recorded call) is 409 `"That call has nothing to check."`; a missing one is 404.
+
+The call is checked, by the caller, now, and Claude's held step is applied by **Option B** worked out at this
+moment, not when Claude answered (see "The call summary" below): with no person's step ahead it becomes the
+contact's `next_step` (a held date already past becomes today), with a person's step still ahead it becomes the
+`pending_recommendation` under it, and only then is the Info bell sent (spec #967). Accepting an older call never
+replaces a step a newer Recorded call set, or a suggestion a newer one left pending: its step is set aside
+(`dismissed`). An accepted step stays Claude's (`decided_by: null`), so the next Recorded call can replace it. A call
+already checked changes nothing and answers as it is (two tabs, a double click). Accept never changes the call's
+outcome, transcript or summary, never counts or uncounts an Unanswered try, and never opens or closes a This Week
+row. It logs one `call_accepted` audit row with no contact (who, which call, which contact, what happened to the
+step; no word of the call). Answers `{ "ok": true, "changed": bool, "step": "confirmed" | "pending" | "set_aside" |
+null, "interaction": Interaction, "contact": Contact }`; `step` is `null` when there was no held step (Claude has
+not written the summary yet, or suggested none) or nothing changed. Accepted before Claude's summary arrives,
+the call is checked with no summary, and the summary's step is applied by Option B as soon as it is written.
 
 ### Contacts (#807, #808)
 
@@ -2432,6 +2456,11 @@ out from the call's Central date; a day before today becomes today; `null` for n
 
 What is written, in one transaction:
 - the call's `summary`. The contact page shows it as the call's text, on top of its Transcript toggle;
+- on a call that **waits for its check** (#1096: every Recorded call filed after migration 032), the step is
+  only HELD: a Recommendation `status: "held"` on the call (the Interaction's `check.held_step`). Nothing reaches
+  the contact: no `next_step`, no `promised_date`, no pending suggestion is made or set aside, and no bell. Accept
+  (`POST /api/bd/interactions/{id}/accept`) applies it by Option B at that moment. A call that is checked (the
+  calls already in the CRM, or one accepted before Claude answered) is written as follows, at once;
 - **Option B** for the step. When the contact has no step ahead (no `next_step`, a `next_step_date`
   that is past, or one a touch already met and cleared, and no `promised_date` ahead), the step
   becomes the contact's `next_step` and `next_step_date` (and `promised_date` when

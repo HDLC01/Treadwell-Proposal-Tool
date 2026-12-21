@@ -38,6 +38,18 @@ WHAT IS WRITTEN (in one transaction, after the reply, never while Claude runs):
   * the outcome check only flags a disagreement with the call's outcome in the log; it never changes
     the outcome (a person changes that).
 
+CHECK THE CALL (#1096, spec #1095; bd/call_check.py). On a call that WAITS for its salesperson's check
+(every Recorded call filed after migration 032), the summary is written as above but Claude's step is only
+HELD: an ai_recommendations row, status 'held', on the call (with `promised`, whether the contact asked for
+that day). Nothing reaches the contact: no next step, no promised date, no pending suggestion made or set
+aside, and no bell. accept() (POST /api/bd/interactions/{id}/accept) marks the call checked by the person and
+applies the held step by Option B worked out at that moment (_apply_step: a person's step ahead then, or
+not, decides; a date already past becomes today), so the bell for a pending suggestion is sent then, by the
+route, after its commit. Accepting an older call never replaces a step a newer Recorded call set or left
+pending (_newer_call_step): its step is set aside. An accepted step stays Claude's (decided_by null), so the
+next Recorded call replaces it. A call accepted before Claude answers is checked, so its summary's step is
+applied at once. A call that does not wait (checked, or one with no check) is written exactly as above.
+
 THE BELL (#979, spec #967). A suggestion left PENDING (a person's own step is still ahead) is an Info
 item for that salesperson (spec #967): the contact's salesperson, whose contact the suggestion sits
 under, whoever logged the call (an assistant's call on Avery's contact is Avery's to confirm); for a
@@ -62,7 +74,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from . import bizdate, db, interactions_service, notify, recorder, recordings
+from . import bizdate, call_check, db, interactions_service, notify, recorder, recordings
 from .events import log_event
 
 log = logging.getLogger("bd.call_summary")
@@ -249,9 +261,51 @@ def _persons_step_ahead(conn, contact: dict, today: _dt.date) -> bool:
     return not by_ai
 
 
+def _reason(step: dict, occurred_at) -> str:
+    return step["why"] or "From the recorded call on %s." % interactions_service.short_date(bizdate.biz_date(occurred_at))
+
+
+def _apply_step(conn, contact_id, interaction_id, step: dict, today: _dt.date, held_id=None) -> tuple:
+    """Option B, in the caller's transaction: Claude's step `step` ({action, date, asked, why}) from the call
+    `interaction_id` becomes the contact's next step when no person's step is ahead, else the pending suggestion
+    under theirs. Every other suggestion still pending on the contact is set aside. `held_id` is the held
+    suggestion being applied at Accept (#1096), else a new row is made. Returns (status, recommendation id)."""
+    contact = conn.execute("select id, next_step, next_step_date, promised_date from contacts where id = %s"
+                           " for update", (contact_id,)).fetchone()
+    status = "pending" if _persons_step_ahead(conn, contact, today) else "confirmed"
+    # Only the newest suggestion waits; none is left under (or able to overwrite) a step set now.
+    conn.execute("update ai_recommendations set status = 'dismissed', decided_at = bd_now()"
+                 " where contact_id = %s and status = 'pending'", (contact["id"],))
+    if held_id is None:
+        rid = conn.execute(
+            "insert into ai_recommendations (contact_id, interaction_id, action, due_date, reason, source, status,"
+            " promised, decided_at) values (%s, %s, %s, %s, %s, 'ai', %s, %s, case when %s = 'confirmed' then bd_now() end)"
+            " returning id", (contact["id"], interaction_id, step["action"], step["date"], step["why"], status,
+                              bool(step["asked"]), status)).fetchone()["id"]
+    else:
+        rid = held_id
+        conn.execute("update ai_recommendations set status = %s, due_date = %s,"
+                     " decided_at = case when %s = 'confirmed' then bd_now() end where id = %s",
+                     (status, step["date"], status, rid))
+    if status == "confirmed":
+        promised = contact["promised_date"]
+        if step["asked"]:
+            promised = step["date"]
+        elif promised is not None and (promised == contact["next_step_date"] or promised < today):
+            promised = None           # it went with the step this one replaces, or is already past
+        conn.execute("update contacts set next_step = %s, next_step_date = %s, promised_date = %s where id = %s",
+                     (step["action"], step["date"], promised, contact["id"]))
+        # An audit row with no contact_id, so it never shows on the contact's timeline.
+        log_event(conn, "next_step_set_by_ai", actor=None, contact_id=None,
+                  data={"contact_id": contact["id"], "interaction_id": interaction_id, "recommendation_id": rid,
+                        "due_date": step["date"].isoformat() if step["date"] else None})
+    return status, rid
+
+
 def _write(conn, call: dict, reply: dict, today: _dt.date) -> dict:
-    """Write the summary and the next step (Option B) in the caller's transaction. Returns
-    {"result": "summarized" | "skipped", "step": "confirmed" | "pending" | None}."""
+    """Write the summary and the next step in the caller's transaction. Returns
+    {"result": "summarized" | "skipped", "step": "confirmed" | "pending" | "held" | None}. On a call that waits
+    for its check (#1096) the step is held on the call and nothing reaches the contact; else Option B."""
     row = conn.execute("select id, contact_id, summary from interactions where id = %s for update",
                        (call["id"],)).fetchone()
     if row is None:                       # deleted while Claude ran (its run row went with it)
@@ -259,36 +313,86 @@ def _write(conn, call: dict, reply: dict, today: _dt.date) -> dict:
     if (row["summary"] or "").strip():    # a person's words got there first: theirs stay
         _mark_done(conn, call)
         return {"result": "skipped", "step": None}
-    contact = conn.execute("select id, next_step, next_step_date, promised_date from contacts where id = %s"
-                           " for update", (row["contact_id"],)).fetchone()
+    held = call_check.waiting(conn, row["id"])
     conn.execute("update interactions set summary = %s where id = %s", (reply["summary"], row["id"]))
     step, status = reply["next_step"], None
     if step is not None:
-        status = "pending" if _persons_step_ahead(conn, contact, today) else "confirmed"
-        # Only the newest suggestion waits; none is left under (or able to overwrite) a step set now.
-        conn.execute("update ai_recommendations set status = 'dismissed', decided_at = bd_now()"
-                     " where contact_id = %s and status = 'pending'", (contact["id"],))
-        reason = step["why"] or "From the recorded call on %s." % interactions_service.short_date(
-            bizdate.biz_date(call["occurred_at"]))
-        rid = conn.execute(
-            "insert into ai_recommendations (contact_id, interaction_id, action, due_date, reason, source, status,"
-            " decided_at) values (%s, %s, %s, %s, %s, 'ai', %s, case when %s = 'confirmed' then bd_now() end)"
-            " returning id", (contact["id"], row["id"], step["action"], step["date"], reason, status, status)
-        ).fetchone()["id"]
-        if status == "confirmed":
-            promised = contact["promised_date"]
-            if step["asked"]:
-                promised = step["date"]
-            elif promised is not None and (promised == contact["next_step_date"] or promised < today):
-                promised = None           # it went with the step this one replaces, or is already past
-            conn.execute("update contacts set next_step = %s, next_step_date = %s, promised_date = %s where id = %s",
-                         (step["action"], step["date"], promised, contact["id"]))
-            # An audit row with no contact_id, so it never shows on the contact's timeline.
-            log_event(conn, "next_step_set_by_ai", actor=None, contact_id=None,
-                      data={"contact_id": contact["id"], "interaction_id": row["id"], "recommendation_id": rid,
-                            "due_date": step["date"].isoformat() if step["date"] else None})
+        step = dict(step, why=_reason(step, call["occurred_at"]))
+        if held:
+            # Held until Accept: not the contact's step, not a suggestion under a person's step, no bell. Only
+            # the newest held step of the call is kept.
+            conn.execute("update ai_recommendations set status = 'dismissed', decided_at = bd_now()"
+                         " where interaction_id = %s and status = 'held'", (row["id"],))
+            conn.execute(
+                "insert into ai_recommendations (contact_id, interaction_id, action, due_date, reason, source, status,"
+                " promised) values (%s, %s, %s, %s, %s, 'ai', 'held', %s)",
+                (row["contact_id"], row["id"], step["action"], step["date"], step["why"], bool(step["asked"])))
+            status = "held"
+        else:
+            status, _rid = _apply_step(conn, row["contact_id"], row["id"], step, today)
     _mark_done(conn, call)
     return {"result": "summarized", "step": status}
+
+
+# ── Accept (#1096) ───────────────────────────────────────────────────────────────────────────────
+class NothingToCheck(LookupError):
+    """The call has no check: it is not a Recorded call."""
+
+
+def _newer_call_step(conn, contact: dict, call: dict) -> bool:
+    """Has a Recorded call newer than `call` already set the contact's step, or left a suggestion pending under a
+    person's step? Accepting an older call never replaces it (spec #1095 open question 4, recommended answer)."""
+    rows = conn.execute(
+        "select r.action, r.due_date, r.status from ai_recommendations r join interactions n on n.id = r.interaction_id"
+        " where r.contact_id = %s and r.source = 'ai' and r.interaction_id <> %s"
+        " and (r.status = 'pending' or (r.status = 'confirmed' and r.decided_by is null))"
+        " and (n.occurred_at, n.id) > (%s, %s)", (contact["id"], call["id"], call["occurred_at"], call["id"])).fetchall()
+    return any(r["status"] == "pending"
+               or (r["action"] == contact["next_step"] and r["due_date"] == contact["next_step_date"]) for r in rows)
+
+
+def accept(conn, interaction_id, person: dict, today: _dt.date) -> dict:
+    """Accept one Recorded call, in the caller's transaction (the route has checked who may). Marks it checked by
+    `person` now and applies its held step by Option B, worked out at this moment (a date already past becomes
+    today). Never changes the call's outcome, transcript or summary, a This Week row or an Unanswered try.
+    Returns {"changed", "step": "confirmed" | "pending" | "set_aside" | None, "bell": the bell's facts or None}.
+    A call already checked changes nothing. NothingToCheck when the call has no check."""
+    call = conn.execute(
+        "select i.id, i.contact_id, i.occurred_at, cc.accepted_at, c.name as contact_name,"
+        " coalesce(o.email, case when u.role = 'salesperson' then u.email end) as salesperson_email"
+        " from interactions i join call_checks cc on cc.interaction_id = i.id"
+        " join contacts c on c.id = i.contact_id left join users u on u.id = i.user_id"
+        " left join users o on o.id = c.owner_id where i.id = %s for update of cc",
+        (interaction_id,)).fetchone()
+    if call is None:
+        raise NothingToCheck()
+    if call["accepted_at"] is not None:
+        return {"changed": False, "step": None, "bell": None}
+    conn.execute("update call_checks set accepted_at = bd_now(), accepted_by = %s where interaction_id = %s",
+                 (person["id"], call["id"]))
+    held = conn.execute("select * from ai_recommendations where interaction_id = %s and status = 'held'"
+                        " order by id desc limit 1 for update", (call["id"],)).fetchone()
+    status, bell = None, None
+    if held is not None:
+        contact = conn.execute("select id, next_step, next_step_date from contacts where id = %s for update",
+                               (call["contact_id"],)).fetchone()
+        if _newer_call_step(conn, contact, call):
+            conn.execute("update ai_recommendations set status = 'dismissed', decided_at = bd_now() where id = %s",
+                         (held["id"],))
+            status = "set_aside"
+        else:
+            day = max(held["due_date"], today) if held["due_date"] is not None else None
+            step = {"action": held["action"], "date": day, "asked": bool(held["promised"]) and day is not None,
+                    "why": held["reason"]}
+            status, _rid = _apply_step(conn, call["contact_id"], call["id"], step, today, held_id=held["id"])
+            if status == "pending":
+                bell = {"contact_id": call["contact_id"], "contact_name": call["contact_name"],
+                        "person_email": call["salesperson_email"], "action": held["action"],
+                        "interaction_id": call["id"]}
+    # An audit row with no contact_id, so it never shows on the contact's timeline; no word of the call.
+    log_event(conn, "call_accepted", actor=person, contact_id=None,
+              data={"interaction_id": call["id"], "contact_id": call["contact_id"], "step": status})
+    return {"changed": True, "step": status, "bell": bell}
 
 
 # ── one call ─────────────────────────────────────────────────────────────────────────────────────

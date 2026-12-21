@@ -40,7 +40,7 @@ from bd import db as bd_dbmod
 from bd import gmail_drafts as gd
 from bd import weekly_worker
 from conftest import FakeClient
-from test_bd_call_summary import DANA, MARISA, FakeClaude, calls, clock, tick  # noqa: F401
+from test_bd_call_summary import DANA, MARISA, FakeClaude, accepted, calls, clock, tick  # noqa: F401
 from test_bd_gmail_api import (CODE, DANA_CALL, HEADERS, REFRESH, REPLY, claude, come_back,  # noqa: F401
                                connect, google, ok, on, refused, save_url)
 from test_bd_gmail_per_person import RILEY, as_person, board_connect  # noqa: F401
@@ -220,15 +220,17 @@ def test_an_admin_building_this_weeks_list_on_a_wednesday_says_this_week(bd_seed
 
 
 # ── a call summary that left a suggested next step pending ───────────────────
-def test_a_pending_suggestion_is_an_info_item_for_the_salesperson(calls, bd_db, bell_store):  # noqa: F811
-    calls(DANA, "913-555-0101", them="Sure. Send the sample board and call me next Thursday.")
+def test_a_pending_suggestion_is_an_info_item_for_the_salesperson(calls, bd_db, bd_as_user, bell_store):  # noqa: F811
+    iid = calls(DANA, "913-555-0101", them="Sure. Send the sample board and call me next Thursday.")
     reply = {"summary": "Dana wants the sample board.", "outcome": "answered",
              "next_step": {"action": "Call Dana about the sample board", "date": "2026-11-12"}}
     bell_store.probe = lambda: bd_db.execute(
         "select count(*) as n from bd.ai_recommendations where contact_id = %s and status = 'pending'"
         " and action = 'Call Dana about the sample board'", (DANA,)).fetchone()["n"]
 
-    done = tick(FakeClaude(reply))
+    assert tick(FakeClaude(reply))[0]["step"] == "held"
+    assert bell_store.rows() == [], "held while the call waits for its check (#1096): no bell yet"
+    done = accepted(bd_as_user, [{"interaction_id": iid, "result": "summarized", "step": "held"}])
 
     assert done[0]["step"] == "pending"
     [row] = bell_store.rows()
@@ -246,44 +248,45 @@ PENDING_REPLY = {"summary": "Dana wants the sample board.", "outcome": "answered
 
 
 def test_a_pending_suggestion_goes_to_the_contacts_salesperson_not_whoever_logged_the_call(  # noqa: F811
-        calls, bd_db, bell_store):
+        calls, bd_db, bd_as_user, bell_store):
     """Casey (an assistant) logs a recorded call on Avery's Dana: the suggestion sits under Avery's
     contact, so it is Avery's to confirm, not Casey's (spec #967: "That salesperson")."""
     iid = calls(DANA, "913-555-0101", them="Sure. Send the sample board and call me next Thursday.")
     bd_db.execute("update bd.interactions set user_id = %s where id = %s", (CASEY, iid))
 
-    assert tick(FakeClaude(PENDING_REPLY))[0]["step"] == "pending"
+    assert accepted(bd_as_user, tick(FakeClaude(PENDING_REPLY)), who=EMERY)[0]["step"] == "pending"
 
     assert [r["person_email"] for r in bell_store.rows()] == [AVERY_EMAIL]
 
 
 def test_a_pending_suggestion_on_a_contact_with_no_salesperson_goes_to_the_salesperson_who_called(  # noqa: F811
-        calls, bd_db, bell_store):
+        calls, bd_db, bd_as_user, bell_store):
     iid = calls(DANA, "913-555-0101", them="Sure. Send the sample board and call me next Thursday.")
     bd_db.execute("update bd.contacts set owner_id = null where id = %s", (DANA,))
 
-    assert tick(FakeClaude(PENDING_REPLY))[0]["step"] == "pending"
+    assert accepted(bd_as_user, tick(FakeClaude(PENDING_REPLY)), who=EMERY)[0]["step"] == "pending"
 
     assert [r["person_email"] for r in bell_store.rows()] == [AVERY_EMAIL]
     assert iid
 
 
-def test_a_pending_suggestion_with_no_salesperson_at_all_tells_nobody(calls, bd_db, bell_store):  # noqa: F811
+def test_a_pending_suggestion_with_no_salesperson_at_all_tells_nobody(calls, bd_db, bd_as_user,  # noqa: F811
+                                                                     bell_store):
     iid = calls(DANA, "913-555-0101", them="Sure. Send the sample board and call me next Thursday.")
     bd_db.execute("update bd.contacts set owner_id = null where id = %s", (DANA,))
     bd_db.execute("update bd.interactions set user_id = %s where id = %s", (CASEY, iid))
 
-    assert tick(FakeClaude(PENDING_REPLY))[0]["step"] == "pending"
+    assert accepted(bd_as_user, tick(FakeClaude(PENDING_REPLY)), who=EMERY)[0]["step"] == "pending"
 
     assert bell_store.rows() == []
 
 
-def test_a_next_step_the_ai_set_itself_is_not_an_item(calls, bell_store):  # noqa: F811
+def test_a_next_step_the_ai_set_itself_is_not_an_item(calls, bd_as_user, bell_store):  # noqa: F811
     calls(MARISA)
     reply = {"summary": "Marisa wants the spec sheet.", "outcome": "answered",
              "next_step": {"action": "Call Marisa", "date": "2026-11-16"}}
 
-    done = tick(FakeClaude(reply))
+    done = accepted(bd_as_user, tick(FakeClaude(reply)))
 
     assert done[0]["step"] == "confirmed" and bell_store.rows() == []
 

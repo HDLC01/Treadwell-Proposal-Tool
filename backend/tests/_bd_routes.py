@@ -94,6 +94,7 @@ ROUTE_ROLES = {
     ("POST", "/api/bd/contacts/{id}/interactions"): _open("salesperson", "assistant"),   # assistant: notes only
     ("PATCH", "/api/bd/interactions/{id}"): ANY,                                       # whoever logged it, admin
     ("DELETE", "/api/bd/interactions/{id}"): ADMIN_ONLY,
+    ("POST", "/api/bd/interactions/{id}/accept"): ANY,                                 # whoever logged it, admin (#1096)
     # Record a Call (#884): record on a contact (can.send), Play for anyone who sees the history
     ("POST", "/api/bd/contacts/{id}/recordings"): _open("salesperson"),
     ("GET", "/api/bd/interactions/{id}/recording"): ANY,
@@ -189,7 +190,7 @@ ROUTE_ROLES = {
 
 # Routes whose heading names a person, not a role ("whoever logged it"): every role can be that
 # person, so the door is ownership, tested in test_bd_authz_matrix.py (the entry's author).
-OWNERSHIP_GATED = frozenset({("PATCH", "/api/bd/interactions/{id}")})
+OWNERSHIP_GATED = frozenset({("PATCH", "/api/bd/interactions/{id}"), ("POST", "/api/bd/interactions/{id}/accept")})
 
 
 # ── the contract's route list ────────────────────────────────────────────────────────────────────

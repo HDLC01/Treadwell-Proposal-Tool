@@ -1893,6 +1893,15 @@
 @media (max-width: 767px) {
   .bd-app .cd-tl-txstate .btn-link { min-height: var(--bd-hit); }
 }
+/* A Recorded call waiting for its salesperson's check (#1096): Claude's summary, the held step, and Accept */
+.bd-app .cd-check { margin-top: 6px; padding: 10px 14px 12px; border: 1px solid var(--bd-line); border-radius: var(--bd-r);
+  background: var(--bd-card); }
+.bd-app .cd-check-wait { margin: 0 0 2px; }
+.bd-app .cd-check-label { margin-top: 8px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--bd-ink-2); }
+.bd-app .cd-check-step { margin-top: 2px; max-width: 64ch; font-size: 13px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.bd-app .cd-check-when { font-weight: 400; color: var(--bd-ink-2); }
+.bd-app .cd-check-acts { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
 /* == end: contact == */
 
 /* == page: mgmt == */

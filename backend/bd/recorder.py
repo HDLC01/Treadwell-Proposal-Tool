@@ -70,7 +70,7 @@ import json
 import re
 import secrets
 
-from . import company_facts, interactions_service, serialize
+from . import call_check, company_facts, interactions_service, serialize
 from .contacts_service import COMPANY_DELETED_KIND, CONTACT_DELETED_KIND
 from .phone import to_e164
 
@@ -407,6 +407,9 @@ def file_upload(conn, person: dict, up: dict) -> dict:
         conn.execute("update integration_events set result = 'interaction_updated', interaction_id = %s,"
                      " payload = payload || jsonb_build_object('outcome', %s::text)"
                      " where provider = %s and event_id = %s", (own["id"], own["outcome"], PROVIDER, key))
+        # It is a Recorded call now, and waits for the person's check (#1096); with their own words as its
+        # summary (or no speech) there is nothing of Claude's to check.
+        call_check.start(conn, own["id"], speech=bool(transcript) and not (own["summary"] or "").strip())
         return _answer("interaction_updated", False, own["outcome"], interaction_id=own["id"])
 
     # Filed like a call the person logged: a touch meets a promise, and this week's row stays open (only
@@ -417,6 +420,7 @@ def file_upload(conn, person: dict, up: dict) -> dict:
         duration_s=up["duration_s"], summary=None, transcript=transcript,
         provider=PROVIDER, external_id=key, recommend=False)
     iid = logged["interaction"]["id"]
+    call_check.start(conn, iid, speech=bool(transcript))          # it waits for the person's check (#1096)
     conn.execute("update call_intents set used_at = bd_now(), recorder_call_id = %s, interaction_id = %s where id = %s",
                  (up["recorder_call_id"], iid, intent["id"]))
     conn.execute("update integration_events set result = 'interaction_created', interaction_id = %s"
@@ -445,6 +449,7 @@ def join_own_log(conn, contact_id, person, *, kind, outcome, occurred_at=None, d
     changes = {"kind": kind, "outcome": outcome}
     if summary:
         changes["summary"] = summary
+        call_check.mark_checked(conn, row["id"])     # the person's words are its summary: nothing of Claude's (#1096)
     irow = interactions_service.update_interaction(conn, row, changes)
     conn.execute("update call_intents set merged_at = bd_now() where id = %s", (row["intent_id"],))
     crow = interactions_service.recompute_contact(conn, contact_id)
