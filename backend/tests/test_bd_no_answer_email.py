@@ -46,6 +46,9 @@ WORDS = {"subject": "Sorry I missed you", "body": "Hi Dana,\n\nI tried to reach 
 NO_ANSWER_REPLY = {"subject": "Sorry I missed you",
                    "body": "Hi Dana,\n\nI tried to reach you today. Happy to talk when it suits you."}
 TRANSCRIPT = "Ring ring. The gate code is 4471."
+OFF = "GMAIL_OFF"                       # NoAnswer.blocked with no BD_GMAIL_* on the server (#991)
+# What blocks the email after each Gmail failure (#991): Google down leaves Avery connected; ended ends it.
+AFTER_FAILURE = {"down": None, "not_connected": "GMAIL_NOT_CONNECTED", "ended": "GMAIL_ENDED"}
 
 
 @pytest.fixture
@@ -69,10 +72,11 @@ def log(client, cid=DANA, kind="call", outcome="no_answer", **kw):
 
 
 def due_email(iid, **kw):
-    """Dana's No-answer email, as Avery sees it."""
+    """Dana's No-answer email, as Avery sees it. `blocked` (#991) is null only when it can be saved (Gmail set
+    up and Avery's connected): a test with no `on` has Gmail drafts off on the server (OFF)."""
     out = {"id": iid, "company_id": PRAIRIE, "contact_id": DANA,
            "to": {"name": "Dana Whitlow", "email": DANA_EMAIL}, "owner": AVERY_REF,
-           "tries": 1, "needed": 1, "state": "due", "kind": None, "blocked": None, "for_me": True}
+           "tries": 1, "needed": 1, "state": "due", "kind": None, "blocked": None, "shown": False, "for_me": True}
     out.update(kw)
     return out
 
@@ -112,14 +116,14 @@ def test_a_call_nobody_answered_or_a_voicemail_we_left_makes_the_email_due_for_t
                                                                                        kind, outcome):
     avery = bd_as_user(AVERY)
     got = log(avery, kind=kind, outcome=outcome)
-    assert got["no_answer_email"] == due_email(got["interaction"]["id"])
+    assert got["no_answer_email"] == due_email(got["interaction"]["id"], blocked=OFF)
     # The week's row for the account shows the tries and the same email, and stays open: nothing logged
     # takes a row off.
     w = week(avery)
     r = row(w, PRAIRIE)
     assert r["id"] == PRAIRIE_ROW and r["status"] == "open"
     assert r["tries"] == {"count": 1, "needed": 1}
-    assert r["no_answer_email"] == due_email(got["interaction"]["id"])
+    assert r["no_answer_email"] == due_email(got["interaction"]["id"], blocked=OFF)
     check_shape(r["no_answer_email"], NO_ANSWER_SPEC)
     assert (w["done_count"], w["total"]) == (1, 3)
 
@@ -127,13 +131,13 @@ def test_a_call_nobody_answered_or_a_voicemail_we_left_makes_the_email_due_for_t
 @pytest.mark.parametrize("who, query", [(EMERY, "?owner=1"), (DEVON, "?owner=1")])
 def test_anyone_else_looking_at_averys_week_sees_the_email_as_avery_s(released, bd_as_user, who, query):
     iid = log(bd_as_user(AVERY))["interaction"]["id"]
-    assert row(week(bd_as_user(who), query), PRAIRIE)["no_answer_email"] == due_email(iid, for_me=False)
+    assert row(week(bd_as_user(who), query), PRAIRIE)["no_answer_email"] == due_email(iid, for_me=False, blocked=None)
 
 
 def test_an_admin_logging_a_try_on_averys_contact_gets_no_email_of_their_own(released, bd_as_user):
     """The email is always the contact owner's, whoever logged the try (answer 15)."""
     got = log(bd_as_user(EMERY))
-    assert got["no_answer_email"] == due_email(got["interaction"]["id"], for_me=False)
+    assert got["no_answer_email"] == due_email(got["interaction"]["id"], for_me=False, blocked=None)
     assert row(week(bd_as_user(AVERY)), PRAIRIE)["no_answer_email"]["for_me"] is True
 
 
@@ -141,7 +145,7 @@ def test_a_try_to_anyone_at_the_company_counts_and_the_email_is_that_persons_own
     """Jo is Blair's, at Avery's Prairie Ridge: the try to Jo reached the count, so it is Blair's email, To Jo."""
     jid = jo(bd_db)
     got = log(bd_as_user(AVERY), cid=jid)
-    assert got["no_answer_email"] == due_email(got["interaction"]["id"], contact_id=jid, for_me=False,
+    assert got["no_answer_email"] == due_email(got["interaction"]["id"], contact_id=jid, for_me=False, blocked=None,
                                                to={"name": "Jo Ferris", "email": "jo.ferris@prairieridge.example.com"},
                                                owner={"id": BLAIR, "name": "Blair Fenn"})
     assert row(week(bd_as_user(AVERY)), PRAIRIE)["no_answer_email"]["owner"]["id"] == BLAIR
@@ -151,7 +155,7 @@ def test_more_tries_keep_the_first_one_that_reached_the_count(released, bd_as_us
     avery = bd_as_user(AVERY)
     first = log(avery)["interaction"]["id"]
     got = log(avery, kind="voicemail", outcome=None)
-    assert got["no_answer_email"] == due_email(first, tries=2)
+    assert got["no_answer_email"] == due_email(first, tries=2, blocked=OFF)
     assert row(week(avery), PRAIRIE)["tries"] == {"count": 2, "needed": 1}
 
 
@@ -183,7 +187,7 @@ def test_an_entry_dated_before_release_day_never_counts(bd_seeded, bd_as_user, b
 def test_release_day_on_or_before_an_entry_lets_it_count(bd_seeded, bd_as_user, bd_db):
     """Dana's voicemail 102 of Mon Nov 2 counts once release day is Nov 2: nothing new is logged."""
     release(bd_db, "2026-11-02")
-    assert row(week(bd_as_user(AVERY)), PRAIRIE)["no_answer_email"] == due_email(102)
+    assert row(week(bd_as_user(AVERY)), PRAIRIE)["no_answer_email"] == due_email(102, blocked=OFF)
 
 
 def test_with_no_release_day_on_the_database_nothing_counts(bd_seeded, bd_as_user):
@@ -263,7 +267,7 @@ def test_after_a_restore_only_tries_from_the_restore_day_count(on, released, bd_
     r = row(week(avery), PRAIRIE)
     assert r["tries"] == {"count": 0, "needed": 1} and r["no_answer_email"] is None
     iid = log(avery)["interaction"]["id"]
-    assert na_state(avery) == due_email(iid)
+    assert na_state(avery) == due_email(iid, blocked="GMAIL_NOT_CONNECTED")
 
 
 def test_patch_answers_the_email_too(released, bd_as_user):
@@ -272,7 +276,7 @@ def test_patch_answers_the_email_too(released, bd_as_user):
     got = ok(avery.patch("/api/bd/interactions/%d" % iid, json={"outcome": "answered"}))
     assert got["no_answer_email"] is None
     got = ok(avery.patch("/api/bd/interactions/%d" % iid, json={"outcome": "no_answer"}))
-    assert got["no_answer_email"] == due_email(iid)
+    assert got["no_answer_email"] == due_email(iid, blocked=OFF)
 
 
 # ── 3. the preview: Claude's words, for the owner only ──────────────────────────────────────────────
@@ -512,7 +516,7 @@ def test_a_gmail_failure_gives_the_claim_back(on, released, bd_as_user, bd_clien
         assert refused(avery.post(SAVE, json=dict(WORDS, contact_id=DANA)), 409, gd.CONNECT_FIRST)["fields"] == {
             "gmail": gd.CONNECT_FIRST}
     assert saved_rows(bd_db) == []
-    assert row(week(avery), PRAIRIE)["no_answer_email"] == due_email(iid)
+    assert row(week(avery), PRAIRIE)["no_answer_email"] == due_email(iid, blocked=AFTER_FAILURE[problem])
     assert count(bd_db, "select count(*) as n from bd.events where kind = 'no_answer_email_drafted'") == 0
 
 
@@ -649,4 +653,4 @@ def test_done_and_not_this_week_still_work_while_an_email_is_due(released, bd_as
     iid = log(avery)["interaction"]["id"]
     assert ok(avery.post("/api/bd/tasks/%d/%s" % (PRAIRIE_ROW, button), json={}))["task"]["status"] == status
     r = row(week(avery), PRAIRIE)
-    assert r["status"] == status and r["no_answer_email"] == due_email(iid), "the email stays due"
+    assert r["status"] == status and r["no_answer_email"] == due_email(iid, blocked=OFF), "the email stays due"

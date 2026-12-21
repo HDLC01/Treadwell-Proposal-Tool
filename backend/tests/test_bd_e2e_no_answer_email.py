@@ -17,17 +17,20 @@ reads it again):
   * Mark <Company> Done is offered only while the row is open;
   * the contact page, which opens no pop-up yet, keeps the call box's own follow-up card.
 
-The live app has no BD_GMAIL_* settings, so the two No-answer routes and GET /api/bd/gmail are answered
-inside the test's browser (Playwright's page.route): the preview with fixed words, the save writing what
-the real save writes (the saved no_answer_emails row and the no_answer_email_drafted event). Their own
-rules are test_bd_no_answer_email.py's, at the HTTP seam. Google is never reached.
+The live app runs with Gmail drafts on (GMAIL_ON, a made-up client) and Avery connected by SQL, so the
+week's own `blocked` is null (#991). The two No-answer routes and GET /api/bd/gmail are still answered
+inside the test's browser (Playwright's page.route): the preview with fixed words and the shown mark the
+real preview keeps, the save writing what the real save writes (the saved no_answer_emails row and the
+no_answer_email_drafted event). Their own rules are test_bd_no_answer_email.py's, at the HTTP seam.
+Google is never reached.
 """
 import json
 import re
 
 import pytest
 
-from _bd_browser import DESKTOP, PHONE, Page, api, browser, live_app_db, require_playwright, reseed, run_sql, toasts
+from _bd_browser import (DESKTOP, GMAIL_ON, PHONE, Page, api, browser, live_app_db, require_playwright, reseed, run_sql,
+                         toasts)
 
 AVERY = "avery.quill@example.com"         # salesperson, Dana's owner
 EMERY = "emery.stoll@example.com"         # admin
@@ -41,7 +44,7 @@ WORDS = {"subject": "Sorry I missed you", "body": "Hi Dana,\n\nI tried to reach 
 
 @pytest.fixture(scope="module")
 def env():
-    with live_app_db() as (base, url), browser() as b:
+    with live_app_db(extra_env=GMAIL_ON) as (base, url), browser() as b:
         yield base, url, b
 
 
@@ -69,6 +72,7 @@ class NoAnswer:
             return self._json(route, 200, {"ok": True, "gmail": CONNECTED})
         if path == "/api/bd/no-answer-emails/preview":
             iid = self._try()
+            mark_shown(self.url, iid)
             return self._json(route, 200, {"ok": True, "email": dict(WORDS, id=iid, contact_id=DANA_C,
                                                                      to="dana.whitlow@prairieridge.example.com")})
         if path == "/api/bd/no-answer-emails":
@@ -77,7 +81,9 @@ class NoAnswer:
             rid = run_sql(self.url, "insert into no_answer_emails (company_id, contact_id, owner_id, try_interaction_id,"
                                     " week_start, shown_at, saved_at, saved_by, gmail_draft_id) values"
                                     " (%s, %s, 1, %s, '2026-11-02', bd_now(), date_trunc('second', bd_now()), 1,"
-                                    " 'r-made-up') returning id", (PRAIRIE, DANA_C, iid))[0]["id"]
+                                    " 'r-made-up') on conflict (company_id, try_interaction_id) do update set"
+                                    " saved_at = excluded.saved_at, saved_by = 1, gmail_draft_id = 'r-made-up'"
+                                    " returning id", (PRAIRIE, DANA_C, iid))[0]["id"]
             run_sql(self.url, "insert into events (kind, actor_id, contact_id, data) values"
                               " ('no_answer_email_drafted', 1, %s, %s::jsonb)",
                     (DANA_C, json.dumps({"no_answer_email_id": rid, "try_interaction_id": iid,
@@ -101,12 +107,26 @@ class NoAnswer:
         return [b for p, b in self.asked if p == path]
 
 
+def mark_shown(url, iid):
+    """What the real preview keeps: the email's shown mark (#991, so it never opens by itself again)."""
+    run_sql(url, "insert into no_answer_emails (company_id, contact_id, owner_id, try_interaction_id, week_start,"
+                 " shown_at) values (%s, %s, 1, %s, '2026-11-02', bd_now()) on conflict (company_id, try_interaction_id)"
+                 " do update set shown_at = coalesce(no_answer_emails.shown_at, excluded.shown_at)", (PRAIRIE, DANA_C, iid))
+
+
+def connect_gmail(url, user_id=1, email=AVERY):
+    """The person's live Gmail connection, as the callback stores it (the token is made up: never used)."""
+    run_sql(url, "insert into gmail_connections (user_id, email, gmail_address, refresh_token_enc)"
+                 " values (%s, %s, %s, 'not-a-token')", (user_id, email, email))
+
+
 @pytest.fixture
 def week_as(env):
     """week_as(email, viewport, query) -> (Page, page, NoAnswer) on This Week, release day pinned."""
     base, url, b = env
     reseed(url)
     run_sql(url, "insert into settings (key, value) values ('no_answer_tries_from', to_jsonb('2026-11-03'::text))")
+    connect_gmail(url)
     opened = []
 
     def _open(email, viewport=DESKTOP, query=""):

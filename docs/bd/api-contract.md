@@ -584,7 +584,7 @@ week built before it can hold two people at one company, and they are one row al
   "account_owner": { "id": 1, "name": "Avery Quill" },
   "category": "bd",
   "tries": { "count": 1, "needed": 1 },
-  "no_answer_email": { "id": 1077, "company_id": 2, "contact_id": 2, "to": { "name": "Marcus Ebner", "email": "marcus.ebner@kestrelwoodgea.example.com" }, "owner": { "id": 1, "name": "Avery Quill" }, "tries": 1, "needed": 1, "state": "due", "kind": null, "blocked": null, "for_me": true },
+  "no_answer_email": { "id": 1077, "company_id": 2, "contact_id": 2, "to": { "name": "Marcus Ebner", "email": "marcus.ebner@kestrelwoodgea.example.com" }, "owner": { "id": 1, "name": "Avery Quill" }, "tries": 1, "needed": 1, "state": "due", "kind": null, "blocked": null, "shown": false, "for_me": true },
   "people": [
     {
       "id": 2,
@@ -705,7 +705,7 @@ out on every read from the logged entries. Only the shown mark and the save are 
 (`no_answer_emails`, migration 031).
 
 ```json
-{ "id": 1077, "company_id": 2, "contact_id": 2, "to": { "name": "Marcus Ebner", "email": "marcus.ebner@kestrelwoodgea.example.com" }, "owner": { "id": 1, "name": "Avery Quill" }, "tries": 1, "needed": 1, "state": "due", "kind": null, "blocked": null, "for_me": true }
+{ "id": 1077, "company_id": 2, "contact_id": 2, "to": { "name": "Marcus Ebner", "email": "marcus.ebner@kestrelwoodgea.example.com" }, "owner": { "id": 1, "name": "Avery Quill" }, "tries": 1, "needed": 1, "state": "due", "kind": null, "blocked": null, "shown": false, "for_me": true }
 ```
 
 - An **Unanswered try** is a call with outcome `no_answer`, or a voicemail, that we made (`direction` not
@@ -729,7 +729,24 @@ out on every read from the logged entries. Only the shown mark and the save are 
   takes it off This Week.
 - `kind`: `null` until saved, then `no_answer` (#992 adds `header_draft`, a header Draft email that
   counts as the round's email).
-- `blocked`: always `null` here (#991 fills it).
+- `blocked` (#991): on a `due` email read by its **owner** (`for_me`), why it cannot be saved yet, or
+  `null` when it can be. Everyone else reads `null`: it is about the owner's own Gmail connection, and
+  nobody else gets a button for it. In the order a save meets them: `GMAIL_OFF` (Gmail drafts are not set up on this
+  server), `NO_EMAIL` (the person tried has no email), `BAD_EMAIL` (one that is not a plain address),
+  `UNCONFIRMED_EMAIL` (#1068: an Unconfirmed email, the Nightly search's, nobody has confirmed),
+  `GMAIL_NOT_CONNECTED` (the owner never connected Gmail, or disconnected) and `GMAIL_ENDED` (Google
+  ended the owner's connection: "Reconnect Gmail"). Always `null` on `saved` and `next_week`. Worked out
+  on read, so connecting Gmail or fixing the address clears it at once. The email stays due whatever it
+  says; the row picks its button from it: **Write the email** (`null`), **Add an email** (`NO_EMAIL`,
+  `BAD_EMAIL`: the person's contact page with Edit details ready, `&add=email`; it never starts a search),
+  **Confirm the email first** (`UNCONFIRMED_EMAIL`: the email's confirm box), **Connect Gmail**
+  (`GMAIL_NOT_CONNECTED`), **Reconnect Gmail** (`GMAIL_ENDED`), or the words "Gmail drafts are not set up
+  on this server yet." (`GMAIL_OFF`). The preview still writes it while the owner's Gmail is not
+  connected (only the save needs Gmail); every other reason is the preview's own refusal.
+- `shown` (#991): whether the pop-up for this email (this `id`) was ever shown: its preview was asked by
+  its owner, which records `shown_at`. The page opens the pop-up by itself only for a `due`, `for_me`
+  email that was never shown, once, for the first such row in list order; every later opening is by
+  its button, and a reload does not open it again.
 
 ### Recommendation
 
@@ -1452,7 +1469,10 @@ says `"confirmed": true`. The size limits are PATCH's.
 
 `{ "ok": true, "contact": Contact, "open_task": Task | null, "pending_recommendation":
 Recommendation | null, "missed_call": { "interaction_id", "occurred_at", "followup_sent": false } |
-null, "find_email": FindEmail | null, "account": AccountBlock }`. `account` (#1017) is the person's
+null, "find_email": FindEmail | null, "account": AccountBlock, "tries": { "count", "needed" } | null,
+"no_answer_email": NoAnswer | null }`. `tries` and `no_answer_email` (#991, spec #988) are the contact's
+company's, as on its WeekRow, for the reader (`for_me` for the email's owner alone): the page says
+"Email to write" while one is due, also after the row was marked Done. `account` (#1017) is the person's
 company as the contact page's Archive company and its notice read it: `{ "id", "name", "owner"
 (UserRef or null: the account's owner, who may archive or restore it besides a BD admin), "people" (how
 many people are there: the confirm's "3 people."), "archived_at" (or null), "archived_by" (UserRef or
@@ -1601,7 +1621,7 @@ is done. The latest row is the row (WeekRow, #828) of the company's latest task:
 made last. So a later row in any state (open, done, "Not this week", carried; a Friday batch, a carried copy or
 Give me another) takes the company off, and a company Done in two weeks is listed once, from the later week. An
 archived company (`companies.archived_at`, #1017), a merged-away one and a deleted one are not
-listed. Nothing on it can be edited (D4). Eleven more fields:
+listed. Nothing on it can be edited (D4). Twelve more fields:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -1615,6 +1635,7 @@ listed. Nothing on it can be edited (D4). Eleven more fields:
 | `due_again_from` | date or null | BD: "Due again from <date>", the earliest `next_due_date` of its BD people (someone never reached has none). `null` on a maintenance line, and when nobody there has one |
 | `waiting` | bool | "Due, waiting for a spot on the 10": `back_week` is this week or earlier, or `due_again_from` is before today, or a BD line has no date |
 | `undo` | bool | the asker gets Undo: the row's week is this week (Central), and the asker may reopen it (the list's owner, or a BD admin). An earlier week's line has none; reopen on it answers as This Week's reopen does for an old week's row |
+| `no_answer_email` | NoAnswer or null | the company's No-answer email (#991) for the asker: Done does not save it, so the line says "Email to write" (with whose it is, for anyone but its owner) while it is `due`, until it is saved or they answer |
 
 **AccountPerson**: `id` (the contact page is `/bd/contact.html?id=`), `name`, `title`, `phone`,
 `phone_e164`, `email`, `category`, `owner` (UserRef or null), `lead_source`, and what the status and

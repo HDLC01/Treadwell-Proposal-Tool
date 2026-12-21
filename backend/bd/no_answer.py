@@ -41,7 +41,15 @@ owner (answer 15): only they see `for_me`, preview it and save it; anyone else g
   * "next_week"  the company already had its round's email this week: this one waits for Monday (one a week);
   * "saved"      the count is below the number and the company's last round's email was saved this week (it
                  carries that email: its try id, To and owner, and `kind` "no_answer").
-`blocked` is always null here; #991 fills it (no email on file, Gmail not connected, ...).
+`blocked` (#991) says why a "due" email cannot be saved yet, for its OWNER (whoever reads it), in the order a
+save meets them (BLOCKED): GMAIL_OFF (Gmail drafts are not set up on this server), NO_EMAIL / BAD_EMAIL (the
+person tried has no address, or one that is not a plain address, gmail_drafts._checked_email's rule),
+UNCONFIRMED_EMAIL (#1068: the Nightly search filled it in and nobody confirmed it), GMAIL_NOT_CONNECTED (the
+owner never connected, or disconnected) and GMAIL_ENDED (Google ended the owner's connection). Null when the
+email can be saved, and on every other state. Worked out on read, so connecting or fixing the address clears it
+at once. The page picks the row's button from it (Add an email, Connect Gmail, Reconnect Gmail, ...).
+`shown` (#991): whether the pop-up for this email was ever shown (its preview was asked: the shown mark), so the
+page opens it by itself only once, and a reload does not open it again.
 
 THE SAVE checks again that the email is due (409 NOTHING_DUE when they replied or the try was changed or
 deleted meanwhile; 409 ALREADY_SAVED when this week's email is saved), then CLAIMS the company's week:
@@ -84,6 +92,9 @@ NOTHING_DUE = "There is no email to write for this company right now."
 ALREADY_SAVED = "This email is already saved."
 WEEK_USED = "This company already had its email this week."
 CLAIM_GIVEN_BACK_AFTER_MIN = 10     # a claim with no Gmail draft id this old is not a save (see THE SAVE)
+# Why a due email cannot be saved yet (#991, NoAnswer.blocked), in the order a save meets them: the server's
+# set-up, then the address of the person tried, then the owner's own Gmail connection.
+BLOCKED = ("GMAIL_OFF", "NO_EMAIL", "BAD_EMAIL", "UNCONFIRMED_EMAIL", "GMAIL_NOT_CONNECTED", "GMAIL_ENDED")
 NO_CONTACT = gd.NO_CONTACT
 PICK_CONTACT = "Pick the contact the email is for."
 
@@ -201,8 +212,49 @@ def _email(r: dict, company_id: int, tries: int, needed: int, state: str, kind: 
         "state": state,
         "kind": kind,
         "blocked": None,
+        "shown": False,
         "for_me": owner_id is not None and owner_id == me_id,
     }
+
+
+def _shown(conn, ids: list) -> set:
+    """{(company_id, try_interaction_id)} of every email whose pop-up was shown (the preview's mark)."""
+    return {(r["company_id"], r["try_interaction_id"]) for r in conn.execute(
+        "select company_id, try_interaction_id from no_answer_emails where company_id = any(%s)"
+        " and shown_at is not null", (ids,)).fetchall()}
+
+
+def _reach(conn, contact_ids: list) -> dict:
+    """{contact_id: what `blocked` reads}: the person's address, the values of their 'filled' email Found details
+    (an Unconfirmed email, #1066, is one of them: `blocked` compares the address trimmed and lower-cased in
+    Python, exactly as gmail_drafts.email_unconfirmed does at the preview), and their OWNER's Gmail connection
+    (found by the owner's sign-in email, as gmail_drafts.status finds it: none, live, or ended and why)."""
+    if not contact_ids:
+        return {}
+    return {r["id"]: r for r in conn.execute(
+        "select c.id, c.email,"
+        " array(select f.value from found_details f where f.contact_id = c.id and f.kind = 'email'"
+        "   and f.status = 'filled') as filled,"
+        " g.email is not null as has_connection, g.disconnected_at, g.disconnected_reason"
+        " from contacts c left join users u on u.id = c.owner_id"
+        " left join gmail_connections g on g.email = lower(btrim(u.email))"
+        " where c.id = any(%s)", (contact_ids,)).fetchall()}
+
+
+def blocked(r: Any, off: bool) -> str | None:
+    """Why the due email To this person (`r`, a _reach row) cannot be saved yet, or None (BLOCKED's order)."""
+    if off:
+        return "GMAIL_OFF"
+    address = str((r or {}).get("email") or "").strip()
+    if not address:
+        return "NO_EMAIL"
+    if not gd._EMAIL.match(address):
+        return "BAD_EMAIL"
+    if address.lower() in (r.get("filled") or ()):
+        return "UNCONFIRMED_EMAIL"
+    if not r["has_connection"] or r["disconnected_at"] is not None:
+        return "GMAIL_ENDED" if r["has_connection"] and r["disconnected_reason"] == "expired" else "GMAIL_NOT_CONNECTED"
+    return None
 
 
 def load(conn, company_ids: Any, me_id: Any = None) -> dict:
@@ -238,7 +290,25 @@ def _load(conn, company_ids: Any, me_id: Any) -> dict:
         elif this_week:
             email = _email(last, cid, n, needed, "saved", last["kind"], me_id)
         out[cid] = {"tries": {"count": n, "needed": needed}, "email": email, "counted": [t["id"] for t in after]}
+    _fill_in(conn, ids, out)
     return out
+
+
+def _fill_in(conn, ids: list, out: dict) -> None:
+    """Each email's `shown`, and each due one's `blocked` (#991), in two reads for every company at once.
+    `blocked` is its owner's alone (for_me): it says why THEIR save would be refused (their Gmail connection
+    among it), and nobody else gets a button for it, so everyone else reads null."""
+    emails = [v["email"] for v in out.values() if v["email"] is not None]
+    if not emails:
+        return
+    shown = _shown(conn, ids)
+    due = [e for e in emails if e["state"] == "due" and e["for_me"]]
+    reach = _reach(conn, sorted({e["contact_id"] for e in due}))
+    off = gd.setup_problem() is not None
+    for e in emails:
+        e["shown"] = (e["company_id"], e["id"]) in shown
+    for e in due:
+        e["blocked"] = blocked(reach.get(e["contact_id"]), off)
 
 
 def for_company(conn, company_id: Any, me_id: Any = None) -> dict | None:

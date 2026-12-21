@@ -32,6 +32,8 @@
  * the tab (back on This Week, or on next week's list when the Friday batch is built). A search never opens
  * the Done tab: the server's search has no Done hits, and a search typed on it goes to the tab of the first
  * hit (BD accounts when there is none).
+ * A line whose No-answer email is still unsaved also says "Email to write" ("Email to write (Avery's)" to
+ * anyone but its owner), from the line's no_answer_email (#991).
  *
  * Two tabs, BD and Maintenance, each a list of companies ("BD accounts", Q19; the Maintenance tab is
  * grouped by company too since 2026-11-20, Q6). A company row says how many of that tab's people work
@@ -1092,7 +1094,16 @@
     var back = backWords(a);
     return '<span class="ct-flags"><span class="pill pill-ok ct-done-pill">' + BD.icon("check", 14) + esc(doneWords(a)) + "</span>" +
       (back ? '<span class="pill ' + (a.waiting ? "pill-warn" : "pill-neutral") + ' ct-back">' + esc(back) + "</span>" : "") +
-      "</span>";
+      naPill(a) + "</span>";
+  }
+
+  /** "Email to write" while the company's No-answer email is still due (#991): Done never takes it away, so
+   *  the line keeps saying so until the email is saved. Whose it is for anyone but its owner. */
+  function naPill(a) {
+    var na = a.no_answer_email;
+    if (!na || na.state !== "due") return "";
+    var who = na.for_me === true ? "" : " (" + (BD.firstName(na.owner) || "the owner") + "'s)";
+    return '<span class="pill pill-warn ct-na">' + BD.icon("mail", 14) + esc("Email to write" + who) + "</span>";
   }
 
   /** The line's Undo (only where the server says `undo`), else a gap of the same width, so the columns line up. */

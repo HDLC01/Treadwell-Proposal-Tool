@@ -50,8 +50,8 @@ from typing import Any
 
 from fastapi import Body, Depends, Request
 
-from .. import (appsettings, auth, bizdate, company_facts, db, errors, find_email, interactions_service, notify, paging,
-               recordings, serialize, web, weekly)
+from .. import (appsettings, auth, bizdate, company_facts, db, errors, find_email, interactions_service, no_answer,
+               notify, paging, recordings, serialize, web, weekly)
 from ..contacts_service import (BD_FREQUENCY_SENTENCE, CATEGORIES, CONTACT_DELETED_KIND, CONTACT_NOT_FOUND,
                                 DATE_FIELDS, FIX, NAME_MAX, TEXT_DEFAULT_MAX, TEXT_FIELDS, as_int,
                                 check_date, check_tags, check_text, company_spec_ok, create_contact,
@@ -257,11 +257,15 @@ def get_contact(id: str, user: dict = Depends(auth.current_user)):
         # Find email (#998): its state and what it found, or null with its switch off (no results box then).
         # `account` (#1017): the person's account, its owner and people count (the page offers Archive company
         # to the owner or a BD admin and names the people in its confirm) and its archive, when it has one.
+        # `tries` and `no_answer_email` (#991, spec #988): the company's Unanswered tries and its No-answer email
+        # for the reader (`for_me` for its owner alone), so the page says "Email to write" while one is due.
+        na = no_answer.load(conn, [row["company_id"]], user["id"]).get(row["company_id"], {})
         return {"ok": True, "contact": serialize.contact(row), "account": account_block(conn, row["company_id"]),
                 "open_task": _open_task(conn, cid),
                 "pending_recommendation": _pending_recommendation(conn, cid),
                 "missed_call": _missed_call(conn, row),
-                "find_email": find_email.state(conn, cid) if find_email.enabled() else None}
+                "find_email": find_email.state(conn, cid) if find_email.enabled() else None,
+                "tries": na.get("tries"), "no_answer_email": na.get("email")}
 
 
 # ── Primary contacts (#1015) ─────────────────────────────────────────────────────────────────

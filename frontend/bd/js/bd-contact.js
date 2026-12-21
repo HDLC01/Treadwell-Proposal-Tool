@@ -109,6 +109,13 @@
  * typed are kept for after the restore) and the envelope opens no Gmail window; either way the refusal is a
  * toast and the page reads the contact again, so the archived notice shows with focus on it.
  *
+ * EMAIL TO WRITE (#991, spec #988). While the contact's company owes its No-answer email (GET's
+ * no_answer_email, state "due"; it stays due after the row was marked Done, until it is saved or they answer),
+ * the header says "Email to write", "Email to write (Avery's)" for anyone but its owner, and "To <name>" when it
+ * goes To someone else there. This Week's Add an email comes here with &add=email: Details opens and the focus
+ * goes to Edit details, READY to press. Nobody searches by hand since #1103 (the Nightly search is the only
+ * search), so arriving here never starts a search. The pop-up from this page is #992's.
+ *
  * FIND EMAIL (#998, spec #947; nightly only since #1103, spec #1102). Nobody searches by hand: the header has no
  * Find button, no "Searching..." state and no line about how a search ended, the box has no Search again,
  * and the page never polls a search. The Nightly search is the only search (its switch is Find email's: the
@@ -245,6 +252,7 @@
       S.task = d.open_task || null;
       S.rec = d.pending_recommendation || null;
       S.missed = d.missed_call || null;
+      S.na = d.no_answer_email || null;           // the company's No-answer email (#991)
       setFind(d.find_email);
       S.items = r[1].items || [];
     });
@@ -457,9 +465,37 @@
       (c.primary ? '<p class="cd-primary" id="cd-primary">' + ico("star", 16) + "<span>" +
         esc("Primary contact" + (c.company && c.company.name ? " at " + c.company.name : "")) + "</span></p>" : "") +
       '<p class="cd-sub">' + subHtml(c) + "</p>" +
-      '<p class="cd-conn" id="cd-conn">' + esc(BD.connWords(c.last_connection_at)) + "</p>" + score + "</div></div>" +
+      '<p class="cd-conn" id="cd-conn">' + esc(BD.connWords(c.last_connection_at)) + "</p>" + naHtml(c) + score + "</div></div>" +
       (actions ? '<div class="cd-head-actions">' + actions + "</div>" : "") +
       "</header>";
+  }
+
+  // ── Email to write (#991) ──────────────────────────────────────────────────────────────────
+  /** "Email to write" while the company's No-answer email is due: whose it is for anyone but its owner, and
+   *  who it goes To when that is someone else at the company. "" otherwise. */
+  function naHtml(c) {
+    var na = S.na;
+    if (!na || na.state !== "due") return "";
+    var who = na.for_me === true ? "" : " (" + (BD.firstName(na.owner) || "the owner") + "'s)";
+    var to = na.contact_id !== c.id && na.to && na.to.name ? '<span class="cd-na-to">' + esc("To " + na.to.name) + "</span>" : "";
+    return '<p class="cd-na" id="cd-na">' + BD.pill("warn", "Email to write" + who, "mail") + to + "</p>";
+  }
+
+  /** Arrived from This Week's Add an email (&add=email): Details open and the focus on Edit details, ready to
+   *  press. No search starts (#1103: the Nightly search is the only search). The address forgets it. */
+  function takeAddEmail() {
+    if (BD.qs("add") !== "email") return;
+    try {
+      var q = new URLSearchParams(location.search);
+      q.delete("add");
+      history.replaceState(history.state, "", location.pathname + "?" + q.toString() + (location.hash || ""));
+    } catch (e) { /* the address keeps it */ }
+    var fold = $("cd-details-fold");
+    if (fold && !fold.open) fold.open = true;
+    var target = '#cd-details [data-act="edit"]';
+    var el = root.querySelector(target);
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: "center" });
+    focusOn(target, "#cd-det-h", "#cd-title");
   }
 
   // ── Record a Call (#884) ───────────────────────────────────────────────────────────────────
@@ -2571,6 +2607,7 @@
       S.gmail = r[2];
       render();
       if (S.canSend) resumeDraft(BD.gmail.takeReturn());
+      takeAddEmail();
       return loadOthers().then(redrawOthers);
     }, function (e) {
       if (e && e.status === 404) renderNotFound(); else renderError(e);

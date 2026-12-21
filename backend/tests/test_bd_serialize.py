@@ -155,8 +155,8 @@ WEEK_ROW_SPEC = {
 }
 NO_ANSWER_SPEC = {
     "id": is_int, "company_id": is_int, "contact_id": is_int, "to": is_dict, "owner": opt(is_dict),
-    "tries": is_int, "needed": is_int, "state": is_str, "kind": opt(is_str), "blocked": opt(is_dict),
-    "for_me": is_bool,
+    "tries": is_int, "needed": is_int, "state": is_str, "kind": opt(is_str), "blocked": opt(is_str),
+    "shown": is_bool, "for_me": is_bool,
 }
 RECOMMENDATION_SPEC = {
     "id": is_int, "contact_id": is_int, "interaction_id": opt(is_int), "action": is_str,

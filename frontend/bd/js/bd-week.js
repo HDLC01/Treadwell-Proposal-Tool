@@ -113,6 +113,21 @@
  * while loading, on a load error and before a list is chosen. A count change after the list's first
  * paint is said in #live; a redraw with the same count says nothing.
  *
+ * THE NO-ANSWER EMAIL LEFT UNSAVED (#991, spec #988; NoAnswer in docs/bd/api-contract.md). While a row's
+ * company has a No-answer email due (WeekRow.no_answer_email, state "due"), the row says "Email to write",
+ * on Next up, an open row, a Done row, a carried row or one taken off alike: only its save (or the company
+ * answering) ends it, never Done. Its owner (for_me) gets the button its `blocked` names: Write the email
+ * (the pop-up again, with the words typed in this tab kept, BDDraft's kept words), Add an email (no email
+ * or a bad one: the person's contact page with Edit details ready, &add=email, which never starts a search),
+ * Confirm the email first (an Unconfirmed email: its confirm box), Connect Gmail / Reconnect Gmail (Google,
+ * then back here with ?noanswer=<id>, which opens the pop-up again), or the words "Gmail drafts are not set
+ * up on this server yet." Anyone else reads "Email to write (Avery's)" and gets no button. When the page
+ * loads with an email due for me that was never shown (NoAnswer.shown), the pop-up opens by itself once,
+ * for the first such row in list order, and only one at a time; every later opening is by the button. Its
+ * preview records the showing, so a reload does not open it again. An email that cannot be written now
+ * (no address, an Unconfirmed one, Gmail off) never opens by itself, after a call box either. Done and Not
+ * this week ask nothing first.
+ *
  * Hooks the tests use (the plan's 1.4 hook rules): exactly one node per ROW carries data-task, the
  * row's id (its first task; the Next up card or a list row), with data-status open | done | snoozed |
  * carried;
@@ -922,6 +937,64 @@
       (r.people || []).map(function (p) { return personHTML(r, p); }).join("") + "</div>" + foot + "</div>";
   }
 
+  // ── "Email to write" (#991) ──────────────────────────────────────────────────────────────────
+  var NA_OFF = "Gmail drafts are not set up on this server yet.";
+  /** What a due email's `blocked` lets the pop-up do: Claude can write it (the save then asks for Gmail),
+   *  or not at all (no address, an Unconfirmed one, Gmail off on the server: the preview would refuse). */
+  var NA_WRITABLE = { GMAIL_NOT_CONNECTED: true, GMAIL_ENDED: true };
+
+  /** The row's company's No-answer email while it is due, else null. */
+  function naDue(r) {
+    var na = r && r.no_answer_email;
+    return na && na.state === "due" ? na : null;
+  }
+
+  /** May the pop-up open on this due email: mine, and its words can be written now. */
+  function naWritable(na) { return !!na && na.for_me === true && (!na.blocked || NA_WRITABLE[na.blocked] === true); }
+
+  /** The person the email is To, as a contact on the row (for the confirm box), or null. */
+  function naPerson(r, na) {
+    var p = (r.people || []).filter(function (x) { return x.id === na.contact_id; })[0];
+    return p ? asContact(r, p) : null;
+  }
+
+  /** The owner's button for `na` (its `blocked`), or the words when nothing can be pressed. */
+  function naActHTML(r, na) {
+    var to = (na.to && na.to.name) || "them";
+    var b = function (act, cls, glyph, words, label) {
+      return '<button type="button" class="btn wk-na-btn' + cls + '" data-act="' + act + '" aria-label="' + esc(label) + '">' +
+        icon(glyph, 18) + "<span>" + esc(words) + "</span></button>";
+    };
+    switch (na.blocked || null) {
+      case null: return b("na-write", " btn-accent", "mail", "Write the email", "Write the email to " + to);
+      case "NO_EMAIL": case "BAD_EMAIL":
+        return '<a class="btn wk-na-btn" data-act="na-add" href="' + esc(BD.pageHref("/bd/contact.html?id=", na.contact_id, "&from=week&add=email")) +
+          '" aria-label="' + esc("Add an email for " + to) + '">' + icon("plus", 18) + "<span>Add an email</span></a>";
+      case "UNCONFIRMED_EMAIL": {
+        var who = naPerson(r, na);
+        return who && who.unconfirmed_email
+          ? b("na-confirm", " btn-warn", "warning", "Confirm the email first", "Confirm " + to + "'s email first")
+          : '<a class="btn btn-warn wk-na-btn" data-act="na-add" href="' + esc(BD.pageHref("/bd/contact.html?id=", na.contact_id, "&from=week")) +
+            '" aria-label="' + esc("Confirm " + to + "'s email first") + '">' + icon("warning", 18) + "<span>Confirm the email first</span></a>";
+      }
+      case "GMAIL_NOT_CONNECTED": return b("na-connect", "", "mail", "Connect Gmail", "Connect Gmail to save the email to " + to);
+      case "GMAIL_ENDED": return b("na-connect", "", "mail", "Reconnect Gmail", "Reconnect Gmail to save the email to " + to);
+      case "GMAIL_OFF": return '<span class="wk-na-why">' + esc(NA_OFF) + "</span>";
+      default: return "";
+    }
+  }
+
+  /** "Email to write" on a row whose company owes its No-answer email: the owner's button beside it, or
+   *  whose it is for anyone else ("Email to write (Avery's)"). "" while nothing is due. */
+  function naHTML(r) {
+    var na = naDue(r);
+    if (!na) return "";
+    var mine = na.for_me === true;
+    var who = mine ? "" : " (" + (BD.firstName(na.owner) || "the owner") + "'s)";
+    return '<div class="wk-na" data-na="' + esc(na.id) + '">' + BD.pill("warn", "Email to write" + who, "mail") +
+      (mine && S.canAct ? naActHTML(r, na) : "") + "</div>";
+  }
+
   /** One company row (Due now, Rest of the 10, an extra 10, next week's preview). Closed: the
    *  company, the person to call first, the reason chip and the company's misses, with Not this week,
    *  Done and More for the whole row (no Call: each person inside has their own); its toggle opens
@@ -977,7 +1050,7 @@
       '<div class="wk-co-head"><span class="wk-who">' + toggle + "</span>" +
       '<span class="wk-reason">' + reasonHTML(reason) + "</span>" +
       '<span class="wk-pill">' + pill + "</span>" + acts + "</div>" +
-      (o.preview ? "" : bodyHTML(r)) + "</li>";
+      (o.preview ? "" : naHTML(r) + bodyHTML(r)) + "</li>";
   }
 
   function nextHTML(r) {
@@ -1048,7 +1121,7 @@
       '<p class="wk-next-line">' + line + "</p>" +
       '<p class="wk-next-conn">' + esc(BD.connWords(r.last_connection_at)) + "</p>" +
       more.map(function (l) { return '<p class="wk-next-fact">' + esc(l) + "</p>"; }).join("") +
-      acts + "</div>" +
+      naHTML(r) + acts + "</div>" +
       '<div class="wk-next-side"><p class="wk-next-label2">Last live talk</p>' + side +
       (contactHref(c) ? '<a class="btn-link wk-next-open" href="' + esc(contactHref(c)) + '">' + esc("Open " + c.name) + icon("arrow-right", 16) + "</a>" : "") +
       "</div>" + also +
@@ -1143,10 +1216,11 @@
     // Undo on the day it was marked Done, maintenance included (#1011).
     var undo = S.canAct && BD.bizDateOf(r.done_at) === S.today
       ? '<button type="button" class="btn-link wk-undo" data-act="reopen" aria-label="' + esc("Undo for " + companyName(r)) + '">Undo</button>' : "";
-    return '<li class="list-row wk-row wk-done-row is-done" data-task="' + esc(r.id) + '" data-status="done">' +
+    var na = naHTML(r);
+    return '<li class="list-row wk-row wk-done-row is-done' + (na ? " has-na" : "") + '" data-task="' + esc(r.id) + '" data-status="done">' +
       BD.avatarHTML(companyName(r), "", "done") +
       coWhoHTML(r) +
-      '<span class="wk-outcome">' + esc(line) + "</span>" + undo + "</li>";
+      '<span class="wk-outcome">' + esc(line) + "</span>" + undo + na + "</li>";
   }
 
   /** A row taken off with Not this week, or taken off because its company was archived (#1017,
@@ -1155,10 +1229,11 @@
     var arch = r.taken_off === "archived";
     var undo = S.canAct && S.offNow[r.id] && !arch
       ? '<button type="button" class="btn-link wk-undo" data-act="reopen" aria-label="' + esc("Undo for " + companyName(r)) + '">Undo</button>' : "";
-    return '<li class="list-row wk-row wk-done-row is-off" data-task="' + esc(r.id) + '" data-status="snoozed">' +
+    var na = naHTML(r);
+    return '<li class="list-row wk-row wk-done-row is-off' + (na ? " has-na" : "") + '" data-task="' + esc(r.id) + '" data-status="snoozed">' +
       BD.avatarHTML(companyName(r), "", "off") +
       coWhoHTML(r) +
-      '<span class="wk-outcome">' + (arch ? "Archived" : "Not this week") + "</span>" + undo + "</li>";
+      '<span class="wk-outcome">' + (arch ? "Archived" : "Not this week") + "</span>" + undo + na + "</li>";
   }
 
   /** A row the Friday batch carried to next week (#1012): in the taken-off part, no Undo (the row is on
@@ -1170,10 +1245,11 @@
       ? '<button type="button" class="btn btn-ok wk-row-btn wk-carried-done" data-act="done" aria-label="' +
         esc("Done for " + companyName(r)) + '" title="Mark this row done for this week. It comes off next week\'s list.">' +
         icon("check", 18) + '<span class="wk-row-word">Done</span></button>' : "";
-    return '<li class="list-row wk-row wk-done-row is-off" data-task="' + esc(r.id) + '" data-status="carried">' +
+    var na = naHTML(r);
+    return '<li class="list-row wk-row wk-done-row is-off' + (na ? " has-na" : "") + '" data-task="' + esc(r.id) + '" data-status="carried">' +
       BD.avatarHTML(companyName(r), "", "off") +
       coWhoHTML(r) +
-      '<span class="wk-outcome">Carried to next week</span>' + done + "</li>";
+      '<span class="wk-outcome">Carried to next week</span>' + done + na + "</li>";
   }
 
   function doneHTML(p, st) {
@@ -1597,14 +1673,18 @@
 
   function onCallChange(r, c, ev) {
     BD.store.del(CALL_KEY, { session: true });
-    var res = ev && ev.result;
-    if (!res) return;                                 // closed with nothing sent: nothing changed
+    var res = ev && ev.result, closed = !!ev && ev.type === "closed";
+    if (!res) {                                       // closed with nothing sent: nothing changed
+      if (closed) naTakePending();
+      return;
+    }
     var na = noAnswerFor(ev), seq = ++callSeq;
     // A logged call leaves the row open (#1011): the refresh brings its people's new facts.
     refreshAll([c.id]).then(function () {
       // The No-answer email this entry made due opens once the after-a-call box has closed (#990), as the
       // sheet's latest answer has it (changed to Answered meanwhile, there is none).
-      if (na && seq === callSeq && !window.BDCall.isOpen()) { openNoAnswer(r, na); return; }
+      if (na && seq === callSeq && !window.BDCall.isOpen()) { naPending = null; openNoAnswer(r, na); return; }
+      if (closed && seq === callSeq && naTakePending()) return;
       // The redraw replaced the focused element: put focus back on the row, not on <body>.
       var a = document.activeElement;
       if (window.BDCall.isOpen() || (a && a !== document.body && document.contains(a))) return;
@@ -1624,26 +1704,38 @@
   // the sheet has closed, and once per email on this page. Saving it leaves the row open; its Saved view
   // offers "Mark <Company> Done", the row's own Done, never pressed for the person.
   var naOpened = {}, naAsking = {};
+  /** An email that was to open by itself while a call box was open (back from Google with a dialled call
+   *  not yet saved): it opens once that box closes, unless something opened meanwhile. */
+  var naPending = null;
 
   /** The No-answer email an after-a-call event should open, or null. */
   function noAnswerFor(ev) {
     var na = ev && ev.noAnswer;
-    if (!na || na.state !== "due" || na.for_me !== true || ev.iid == null || na.id !== ev.iid) return null;
+    if (!na || na.state !== "due" || !naWritable(na) || ev.iid == null || na.id !== ev.iid) return null;
     return naOpened[na.id] ? null : na;
   }
 
-  function openNoAnswer(r, na) {
-    if (!window.BDDraft || window.BDDraft.isOpen() || naOpened[na.id] || naAsking[na.id]) return;
+  /** The pop-up for `na` on row `r`: opened by itself (`byButton` false: once per email on this page, after
+   *  a call box or on load) or by the row's Write the email (`byButton`: any time, on the words kept in this
+   *  tab when it was closed unsaved). `keepToasts`: back from Google, where the only toast is the Gmail result
+   *  ("Gmail connected."), which the person must still read; every other opening clears the toasts first. */
+  function openNoAnswer(r, na, byButton, keepToasts) {
+    if (!window.BDDraft || window.BDDraft.isOpen() || naAsking[na.id] || (!byButton && naOpened[na.id])) return;
     naAsking[na.id] = true;
     var to = na.to || {};
-    var home = function () { return callFocusTarget(r); };
+    var btnSel = '[data-task="' + r.id + '"] [data-act="na-write"]';
+    var home = function () { return byButton ? shownTarget([btnSel, '[data-task="' + r.id + '"] [data-act="call"]']) : callFocusTarget(r); };
     BD.gmail.status().then(function (g) {
       delete naAsking[na.id];
       // Something else opened meanwhile: not marked opened, so the next closed call box tries again.
-      if (naOpened[na.id] || window.BDDraft.isOpen() || window.BDCall.isOpen()) return;
+      if ((!byButton && naOpened[na.id]) || window.BDDraft.isOpen() || window.BDCall.isOpen()) {
+        if (!byButton && !naOpened[na.id] && window.BDCall.isOpen()) naPending = na.id;
+        return;
+      }
+      if (naPending === na.id) naPending = null;
       naOpened[na.id] = true;
       // The call box's toast ("...waits in Next steps", Show the sheet) would sit over the pop-up's buttons.
-      BD.clearToasts();
+      if (!keepToasts) BD.clearToasts();
       window.BDDraft.open({
         key: "noanswer:" + na.id,
         title: "No-answer email to " + (BD.firstName(to) || "them"),
@@ -1655,10 +1747,11 @@
         save: function (w) {
           return BDApi.post("/api/bd/no-answer-emails", { contact_id: na.contact_id, subject: w.subject, body: w.body });
         },
-        connectTo: "/bd/",
-        auto: true,
+        // Connect Gmail from a refused save comes back here with the pop-up open again (naResume).
+        connectTo: naReturnTo(na),
+        auto: !byButton,
         returnFocus: home,
-        refocus: function () { focusShown(['[data-task="' + r.id + '"] [data-act="call"]']); },
+        refocus: function () { focusShown([btnSel, '[data-task="' + r.id + '"] [data-act="call"]']); },
         saved: function () { return refreshAll([na.contact_id]); },
         savedAction: function (ans) {
           var row = ans && ans.row;
@@ -1679,6 +1772,100 @@
         companyRefused: function (e) { fail(e); refreshAll([]); },
       });
     });
+  }
+
+  /** This Week again, with the email that opens once Google sends the person back (?noanswer=<id>). */
+  function naReturnTo(na) {
+    return "/bd/?" + (S.owner != null ? "owner=" + encodeURIComponent(S.owner) + "&" : "") + "noanswer=" + encodeURIComponent(na.id);
+  }
+
+  /** The rows in the order the page lists them: Next up, Due now, the rest of the 10, the extra companies,
+   *  then the ones done, carried and taken off. */
+  function listOrder() {
+    var p = parts();
+    return [p.next].concat(p.due, p.rest, p.openExtra.filter(function (r) { return r !== p.next; }), p.done, p.carried, p.off)
+      .filter(Boolean);
+  }
+
+  /** The row (in list order) whose due email is `id`, with that email, or null. */
+  function naRowOf(id) {
+    var rows = listOrder();
+    for (var i = 0; i < rows.length; i++) {
+      var na = naDue(rows[i]);
+      if (na && String(na.id) === String(id)) return { r: rows[i], na: na };
+    }
+    return null;
+  }
+
+  /** Write the email (the row's button): the pop-up again, on the words typed in this tab if it was
+   *  closed unsaved. */
+  function writeNoAnswer(r) {
+    var na = naDue(r);
+    if (na && naWritable(na)) openNoAnswer(r, na, true);
+  }
+
+  /** Connect Gmail / Reconnect Gmail (the row's button): Google, then back to This Week with the pop-up open. */
+  function connectNoAnswer(r, btn) {
+    var na = naDue(r);
+    if (!na) return;
+    BD.setBusy(btn, true);
+    BD.gmail.connect(naReturnTo(na)).then(null, function (e) { BD.setBusy(btn, false); fail(e); });
+  }
+
+  /** Confirm the email first (an Unconfirmed email, #1068): the email's confirm box, as on the contact page.
+   *  Confirmed, the week is read again and the button reads Write the email, with no page reload. */
+  function confirmNoAnswer(r, btn) {
+    var na = naDue(r), c = na && naPerson(r, na);
+    if (!c || !c.unconfirmed_email) return;
+    var back = '[data-task="' + r.id + '"] [data-act="na-write"]';
+    BD.unconfirmed.open(btn, {
+      kind: "email", mark: c.unconfirmed_email, name: c.name, canAct: mayConfirmValue(c), contactId: c.id, value: c.email,
+      done: function (res, act) {
+        refreshAll([c.id]).then(function () { focusShown([back, '[data-task="' + r.id + '"] [data-act="toggle"]']); });
+        BD.unconfirmed.settled("email", act, res);
+      },
+      stale: function (e) { BD.unconfirmed.close(false); fail(e); refreshAll([c.id]); },
+    });
+  }
+
+  /** Back from Google with ?noanswer=<id>: once connected, that email's pop-up opens again (its words kept
+   *  in this tab). The address forgets it either way. True when it was there. */
+  function naResume() {
+    var id = BD.qs("noanswer");
+    if (!id) return false;
+    try {
+      var q = new URLSearchParams(location.search);
+      q.delete("noanswer");
+      var rest = q.toString();
+      history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + (location.hash || ""));
+    } catch (e) { /* the address keeps it */ }
+    if (BD.gmail.takeReturn() !== "connected") return true;
+    var hit = naRowOf(id);
+    if (hit && naWritable(hit.na)) openNoAnswer(hit.r, hit.na, false, true);
+    return true;
+  }
+
+  /** The email that waited for a call box to close (naPending): its pop-up now, when it is still mine to
+   *  write and nothing else is open. True when it opens. */
+  function naTakePending() {
+    var id = naPending;
+    naPending = null;
+    if (id == null || naOpened[id] || window.BDCall.isOpen() || window.BDDraft.isOpen()) return false;
+    var hit = naRowOf(id);
+    if (!hit || !naWritable(hit.na)) return false;
+    openNoAnswer(hit.r, hit.na, false);
+    return true;
+  }
+
+  /** On load: the first row in list order with an email due for me that was never shown opens its pop-up
+   *  by itself, once. Never over a call box or another pop-up. */
+  function naAutoOpen() {
+    if (!S.canAct || !window.BDDraft || window.BDDraft.isOpen() || (window.BDCall && window.BDCall.isOpen())) return;
+    var rows = listOrder();
+    for (var i = 0; i < rows.length; i++) {
+      var na = naDue(rows[i]);
+      if (na && na.shown !== true && !naOpened[na.id] && naWritable(na)) { openNoAnswer(rows[i], na, false); return; }
+    }
   }
 
   /** Back from the phone app (or a reload) with a dialled call not saved: the sheet again. */
@@ -1931,6 +2118,9 @@
     if (act === "tray-sheet") return openTraySheet();
     if (!r || !S.canAct) return;
     if (act === "primary-person") return togglePrimary(r, btn);
+    if (act === "na-write") return writeNoAnswer(r);
+    if (act === "na-connect") return connectNoAnswer(r, btn);
+    if (act === "na-confirm") return confirmNoAnswer(r, btn);
     if (act === "delete-person") return deletePerson(r, btn);
     if (act === "delete-company") return deleteCompany(r, btn);
     if (act === "more") {
@@ -2171,6 +2361,8 @@
         renderMain();
         renderTray();
         maybeReopenCall();
+        // The No-answer email (#991): back from Google with ?noanswer=, else the first never shown opens once.
+        if (!naResume()) naAutoOpen();
       });
     }).catch(showError);
   }

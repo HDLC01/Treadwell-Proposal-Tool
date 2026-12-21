@@ -10,8 +10,8 @@
  * from, "Claude is writing the email..." while the page's preview runs, then Subject and Email to change
  * and Save to Gmail drafts, which ends on "Saved to your Gmail drafts" with Open in Gmail (Google's own
  * address only). The CRM never sends it. Words not yet saved (the pop-up closed, or a refused save) are
- * kept in this tab (sessionStorage "bd_gmail_draft") and open again, without asking Claude, the next time
- * the same email is opened.
+ * kept in this tab (sessionStorage "bd_gmail_draft", one entry per email, the latest KEEP_MAX) and open
+ * again, without asking Claude, the next time the same email is opened.
  *
  * The page decides whether the email may be written at all (the button's reasons), which routes write
  * and save it, and where focus goes; the pop-up asks no route itself.
@@ -19,10 +19,12 @@
  *   BDDraft.open({key, contact, fromCall, title, from, to, source, sourceFor, waitText, again, preview,
  *                 save, connectTo, auto, returnFocus, refocus, saved, gmailRefused, addressChanged,
  *                 companyRefused, savedAction})
- *       key           what the kept words belong to: a call's id, or "contact" for the header's. Every
- *                     caller shares ONE kept-words slot, matched on key alone (with `contact`, also on
- *                     the contact), so a new caller's keys must never equal another's: a plain number is
- *                     a call's id, so This Week's No-answer email uses a prefixed key ("noanswer:" + id).
+ *       key           what the kept words belong to: a call's id, or "contact" for the header's. The tab
+ *                     keeps words for each email apart (a list in one slot, matched on key, and with
+ *                     `contact` also on the contact), so closing one email never loses another's (#991:
+ *                     several No-answer emails can wait at once). A new caller's keys must never equal
+ *                     another's: a plain number is a call's id, so This Week's No-answer email uses a
+ *                     prefixed key ("noanswer:" + id).
  *       contact       set when `key` is the same on every contact (the header's): the contact's id, so
  *                     words kept on one contact are never opened on another's.
  *       fromCall      Claude picks the call it writes from (the header's): the preview's
@@ -57,8 +59,11 @@
 
   var BD = window.BD;
   var esc = BD.esc, errText = BD.errText, setBusy = BD.setBusy;
-  /** Where the words of a refused save wait while the person connects Gmail again (this tab only). */
+  /** Where the words of a refused save wait while the person connects Gmail again (this tab only): a list
+   *  of entries, one per email, newest last. */
   var KEY = "bd_gmail_draft";
+  /** The most emails whose words are kept at once; the oldest goes first. */
+  var KEEP_MAX = 20;
   var ID = "cd-gd-sheet";
 
   function ico(name, size) { return BD.icon(name, size || 18); }
@@ -70,14 +75,34 @@
     try { el.focus({ preventScroll: false }); } catch (e) { el.focus(); }
   }
 
+  /** Every email's kept words in this tab (an entry kept before the list, a lone object, reads as one). */
+  function kept() {
+    var s = BD.store.get(KEY, { session: true });
+    if (!s) return [];
+    return (Array.isArray(s) ? s : [s]).filter(function (x) { return x && typeof x === "object"; });
+  }
+
+  /** Is kept entry `s` this email's (o.key, and o.contact when given)? */
+  function isFor(s, o) {
+    return String(s.id) === String(o.key) && (o.contact == null || String(s.contact) === String(o.contact));
+  }
+
+  /** The kept entries, written back (the slot removed when none is left). */
+  function putKept(list) {
+    if (list.length) BD.store.set(KEY, list.slice(-KEEP_MAX), { session: true });
+    else BD.store.del(KEY, { session: true });
+  }
+
   /** The words kept from a refused save for this email (and forgotten), or null. With `contact` (the
    *  header's, whose key is the same on every contact page) they are only this contact's; with fromCall
    *  they also keep the call Claude wrote from (`call`: its id, or null for a check-in). */
   function takeStash(o) {
-    var s = BD.store.get(KEY, { session: true });
-    if (!s || String(s.id) !== String(o.key)) return null;
-    if (o.contact != null && String(s.contact) !== String(o.contact)) return null;
-    BD.store.del(KEY, { session: true });
+    var all = kept(), s = null;
+    for (var i = all.length - 1; i >= 0; i--) {
+      if (isFor(all[i], o)) { s = all[i]; break; }
+    }
+    if (!s) return null;
+    putKept(all.filter(function (x) { return !isFor(x, o); }));
     var out = { subject: String(s.subject || ""), body: String(s.body || "") };
     if (o.fromCall && (s.call === null || typeof s.call === "number")) out.call = s.call;
     return out;
@@ -88,7 +113,7 @@
     var s = { id: o.key, subject: subject, body: body };
     if (o.contact != null) s.contact = String(o.contact);
     if (o.fromCall && st.call !== undefined) s.call = st.call;
-    BD.store.set(KEY, s, { session: true });
+    putKept(kept().filter(function (x) { return !isFor(x, o); }).concat([s]));
   }
 
   /** Closing the pop-up (Escape, a tap outside, Cancel) with words not yet saved keeps them for this

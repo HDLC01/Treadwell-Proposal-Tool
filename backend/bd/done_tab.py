@@ -37,7 +37,7 @@ from __future__ import annotations
 import datetime as _dt
 from typing import Any
 
-from . import bizdate, company_facts, serialize
+from . import bizdate, company_facts, no_answer, serialize
 from .auth import has_role, is_admin
 from .contacts_service import account_owner_refs, account_owners
 
@@ -114,6 +114,8 @@ def accounts(conn, me: dict, sort: str, limit: int, offset: int) -> tuple:
     ids = [r["id"] for r in rows]
     people = {tab: account_owners(conn, ids, tab) for tab in ("bd", "maintenance")}
     owner_of = account_owner_refs(conn, ids)
+    # The company's No-answer email (#991): it stays due after Done, so the line says "Email to write".
+    emails = no_answer.load(conn, ids, me.get("id"))
     today = bizdate.today_central()
     items = []
     for r in rows:
@@ -125,5 +127,5 @@ def accounts(conn, me: dict, sort: str, limit: int, offset: int) -> tuple:
         field = "maintenance_due_date" if tab == "maintenance" else "next_due_date"
         back = comes_back(tab, [p[field] for p in ps], r["week_start"], r["start_week"], today)
         items.append(serialize.done_account(r, tab, owner, others, ps, owner_of[r["id"]], back,
-                                            may_undo(me, r, today)))
+                                            may_undo(me, r, today), emails.get(r["id"], {}).get("email")))
     return int(total), items

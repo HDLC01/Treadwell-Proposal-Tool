@@ -1017,6 +1017,22 @@
 .bd-app .wk-co-body { padding: 4px 16px 12px 60px; background: var(--bd-paper); border-top: 1px solid var(--bd-line); }
 .bd-app .wk-co-foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
 .bd-app .wk-co-note { padding-top: 10px; font-size: 13px; color: var(--bd-ink-2); }
+/* "Email to write" (#991): a company whose No-answer email is due and not saved. One line under the row's head,
+   in line with the company's name, the bronze pill and the owner's one button (Write the email, Add an email,
+   Connect Gmail, ...) or the words why nothing can be pressed. On Next up it sits above the buttons; on a done or
+   taken-off row, under its outcome. A phone gives the button the rest of the line. */
+.bd-app .wk-na { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 16px 12px 60px; }
+.bd-app .wk-na .pill { margin: 0; }
+.bd-app .wk-na-btn { min-width: 0; white-space: normal; text-align: center; }
+.bd-app .wk-na-why { font-size: 13px; line-height: 1.4; color: var(--bd-ink-2); }
+.bd-app .wk-next-main > .wk-na { padding: 0; margin-top: 12px; }
+.bd-app .wk-list .wk-row.wk-done-row.has-na { grid-template-areas: "av who undo" "av outcome undo" ". na na"; }
+.bd-app .wk-done-row > .wk-na { grid-area: na; padding: 4px 0 0; }
+@media (max-width: 767px) {
+  .bd-app .wk-na { padding: 0 12px 12px 58px; }
+  .bd-app .wk-na .wk-na-btn { flex: 1 1 160px; }
+  .bd-app .wk-next-main > .wk-na { padding: 0; }
+}
 /* a person on a row (opened, or under Next up). Their primary star (#1015) heads the line, left of the avatar and
    name; a same-width gap where there is none, so the names line up.
    The opened row's left padding leaves room for it, so the names stay where they were. */
@@ -1158,6 +1174,7 @@
 @container wk-main (min-width: 520px) {
   .bd-app .wk-list .wk-row.wk-done-row { grid-template-columns: 40px minmax(0, 1fr) auto auto; grid-template-areas: "av who outcome undo";
     gap: 0 16px; padding: 8px 16px; }
+  .bd-app .wk-list .wk-row.wk-done-row.has-na { grid-template-areas: "av who outcome undo" ". na na na"; }
   .bd-app .wk-outcome { text-align: right; }
 }
 .bd-app .wk-done-head .section-title { margin-right: 4px; }
@@ -1476,9 +1493,9 @@
 /* A Done tab line (#1020): its words ("Done <date> by <name>", when it comes back) under the name, and Undo
    at its end where the line has one, else a gap as wide, so the columns line up. The headings make room for
    it: 1px border + 8px padding + the 64px Undo + its 4px gap. */
-.bd-app .ct-done-pill .tw-ico { flex: none; margin-right: 4px; vertical-align: -2px; }
+.bd-app .ct-done-pill .tw-ico, .bd-app .ct-na .tw-ico { flex: none; margin-right: 4px; vertical-align: -2px; }
 /* the words may wrap inside their pill on a narrow line (a phone, beside Undo) rather than run under it */
-.bd-app .ct-done-pill, .bd-app .ct-back { height: auto; min-height: 26px; padding-top: 4px; padding-bottom: 4px;
+.bd-app .ct-done-pill, .bd-app .ct-back, .bd-app .ct-na { height: auto; min-height: 26px; padding-top: 4px; padding-bottom: 4px;
   line-height: 1.25; white-space: normal; text-wrap: balance; text-align: left; }
 .bd-app .ct-done-undo, .bd-app .ct-done-gap { flex: none; width: 64px; }
 .bd-app .ct-done-undo { padding: 0 8px; }
@@ -1634,6 +1651,10 @@
 .bd-app .cd-company { color: var(--bd-ink-2); }
 .bd-app .cd-score { font-size: 12px; font-weight: 500; color: var(--bd-ink-2); }
 .bd-app .cd-conn { margin-top: 2px; font-size: 13px; font-weight: 500; color: var(--bd-ink); overflow-wrap: anywhere; }
+/* "Email to write" (#991): the company owes its No-answer email; "To <name>" when it goes to someone else there */
+.bd-app .cd-na { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
+.bd-app .cd-na .pill { margin: 0; }
+.bd-app .cd-na-to { font-size: 13px; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .cd-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bd-app .cd-log { padding: 0 12px 0 14px; }
 .bd-app .cd-log .tw-ico:last-child { width: 16px; height: 16px; color: var(--bd-ink-2); }
