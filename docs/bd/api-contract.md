@@ -581,6 +581,8 @@ week built before it can hold two people at one company, and they are one row al
   "last_connection_at": "2026-06-01T10:00:00-05:00",
   "account_owner": { "id": 1, "name": "Avery Quill" },
   "category": "bd",
+  "tries": { "count": 1, "needed": 1 },
+  "no_answer_email": { "id": 1077, "company_id": 2, "contact_id": 2, "to": { "name": "Marcus Ebner", "email": "marcus.ebner@kestrelwoodgea.example.com" }, "owner": { "id": 1, "name": "Avery Quill" }, "tries": 1, "needed": 1, "state": "due", "kind": null, "blocked": null, "for_me": true },
   "people": [
     {
       "id": 2,
@@ -671,6 +673,11 @@ week built before it can hold two people at one company, and they are one row al
   row's first person moved to the maintenance tab mid-week (a mid-week move changes nothing on the
   week), and for a row an older build made for a company's old star (#1010: the page draws a row light
   green by its category, never by its reason).
+- `tries` and `no_answer_email` (#990, spec #988): the company's Unanswered tries counted toward the
+  No-answer email, `{ "count", "needed" }`, and its NoAnswer (below) or `null`. Both are worked out when
+  the week is read, for the person reading it (`for_me`). Both are `null` on a Maintenance account (until
+  #994) and on an Archived one; `no_answer_email` is `null` while nothing is due and nothing was saved this
+  week. The page opens the email by itself after a call box closes (below).
 - `people`: the people the row's tasks are for, and the other people **the week's owner** owns at the
   company on the row's tab (`category`) who are not archived, in the order the row leads with them,
   read live (#1015, `weekly.lead_first` / `BDCore.leadFirst`): the **Primary contacts** by `score`,
@@ -687,6 +694,40 @@ week built before it can hold two people at one company, and they are one row al
   they are a maintenance contact due now (as on a Contact); `score` their priority
   score now, scored as the Friday build scores them (`priority.score` with the company's facts, as of
   today); `owner` (UserRef or null) who owns them, for the primary star (`BD.mayMarkPrimary`).
+
+### NoAnswer
+
+The company's No-answer email (#990, spec #988): a short email that says we tried to reach them, saved in
+its owner's Gmail drafts and never sent. Nothing stores the count or whether one is due: both are worked
+out on every read from the logged entries. Only the shown mark and the save are stored
+(`no_answer_emails`, migration 031).
+
+```json
+{ "id": 1077, "company_id": 2, "contact_id": 2, "to": { "name": "Marcus Ebner", "email": "marcus.ebner@kestrelwoodgea.example.com" }, "owner": { "id": 1, "name": "Avery Quill" }, "tries": 1, "needed": 1, "state": "due", "kind": null, "blocked": null, "for_me": true }
+```
+
+- An **Unanswered try** is a call with outcome `no_answer`, or a voicemail, that we made (`direction` not
+  `in`; a call or voicemail they made to us is not a try). Emails and texts we send join in #992; notes
+  never count.
+- The count starts after the latest of: the company's last **Real conversation** (an entry with anyone
+  there that counts as a touch, or an email or text they sent us, as the Last connection reads it), the
+  last saved No-answer email, the company's `cadence_from`, and **release day** (settings
+  `no_answer_tries_from`, set to the day migration 031 runs, so the entries before the feature never
+  count; with no such row nothing counts). After a saved email, a try counts only when it was logged
+  after the save and is dated from the save on: a try logged before it, whatever time it carries, was
+  answered by it. A BD account needs 1 try (`needed`).
+- `id` is the interaction id of the try that reached `needed`; more tries keep it. `to` (`{ "name",
+  "email" }`) and `contact_id` are the person that try was to: the email goes To them.
+- `owner` (UserRef or `null`) is that person's owner, and `for_me` is true only for them: only the owner
+  may preview or save it, from their own Gmail. Everyone else sees the email as the owner's.
+- `tries` is the count so far, `needed` the count it takes.
+- `state`: `due` | `next_week` (this week's email is already saved and a later try reached the count:
+  one No-answer email per company a week, so it is due on Monday) | `saved` (this week's email is in the
+  owner's Gmail drafts and nothing has been counted since). The row stays open in every state: only Done
+  takes it off This Week.
+- `kind`: `null` until saved, then `no_answer` (#992 adds `header_draft`, a header Draft email that
+  counts as the round's email).
+- `blocked`: always `null` here (#991 fills it).
 
 ### Recommendation
 
@@ -1232,8 +1273,10 @@ email or text the contact sent us is logged with `in` ("They sent it", #867): it
 (#1011, spec #1009 A1), whatever the kind, BD or maintenance, on any week's list: only Done (or "Not
 this week") takes a row off This Week. A follow-up still clears a maintenance contact's
 `maintenance_due`. Answers `{ "ok": true, "interaction": Interaction, "contact": Contact, "task": null,
-"recommendation": Recommendation | null, "missed_call": bool }`; `task` is always `null`, kept for one
-release for pages that still read it. PATCH never closes one either. A manager is 403; an assistant logging anything but a note is 403
+"recommendation": Recommendation | null, "missed_call": bool, "no_answer_email": NoAnswer | null }`; `task` is always `null`, kept for one
+release for pages that still read it. `no_answer_email` (#990) is the contact's company's NoAnswer for the
+caller, read after the entry is logged: This Week opens it when it is `due`, `for_me`, and its `id` is the
+entry just logged. PATCH never closes one either. A manager is 403; an assistant logging anything but a note is 403
 `"Assistants can add notes only."`.
 
 #### `PATCH /api/bd/interactions/{id}` (whoever logged it; admin)
@@ -1244,7 +1287,8 @@ else's entry is 403 `"Only the person who logged this can change it."`. `directi
 so its Last connection follows; left out (or `null`), the direction is kept. It is for an email or text
 only: sent for a call or voicemail it is left off and the call keeps its own direction. A kind change
 keeps the direction (for an email or text the one sent, else the old one, else `out`) unless the new
-kind has none (meeting, hosted event, note): then it is `null`. Answers `{ "ok": true, "interaction": Interaction }`.
+kind has none (meeting, hosted event, note): then it is `null`. Answers `{ "ok": true, "interaction": Interaction,
+"no_answer_email": NoAnswer | null }` (#990: an outcome changed to No answer can make the email due).
 
 #### `DELETE /api/bd/interactions/{id}` (admin)
 
@@ -2732,6 +2776,58 @@ contact (or the Contacts list) again. It never opens a window To the address the
 
 ```json
 { "ok": true, "draft": { "id": "r-5571290431958061544", "contact_id": 21, "from": "avery.quill@example.com", "to": "dana.whitlow@prairieridge.example.com", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f2" } }
+```
+
+### No-answer email (#990, spec #988)
+
+The email that follows an Unanswered try (NoAnswer above). Both routes take `{ "contact_id" }`: anyone at
+the company (This Week's row, the contact page); the email is the company's, To the person tried. In this
+order, after Gmail's set-up check (409 `{"gmail": ...}` when Gmail is not set up, as the other draft routes):
+an unknown contact is 404 `"That contact does not exist."`; an Archived account is 409 `"Restore <Company>
+first."` with `fields.company`; no email due is 409 `"There is no email to write for this company right
+now."` (a save of one already saved is 409 `"This email is already saved."`); anyone but its owner is 403
+`"This email is <first name>'s to write. It goes out from their Gmail."`; then the address checks of the
+other draft routes (400 `{"to": ...}`: no email, one that doesn't look right, or `"Confirm the email
+first."`). A `contact_id` that is not a whole number is 400 `{"contact_id": ...}`. The role check is the
+Gmail drafts' (salesperson, admin); a manager, an assistant and a viewer are 403 at the door.
+
+#### `POST /api/bd/no-answer-emails/preview` (salesperson)
+
+Claude's words for the company's due email, from the person's name, company, notes and last 5 logged
+entries and this round's tries (3 to 6 plain sentences, told the call was not answered, so it never thanks
+them for one or invents a conversation, a price or a date). Nothing else is saved but the shown mark
+(`shown_at`, kept from the first time). The 429 (10 previews a minute, shared with the other draft routes)
+and the 503s (Claude not answering or not set up) are the per-call preview's: the page then lets the person
+write it themselves.
+
+```json
+{ "contact_id": 2 }
+```
+
+```json
+{ "ok": true, "email": { "id": 1077, "contact_id": 2, "to": "marcus.ebner@kestrelwoodgea.example.com", "subject": "Sorry I missed you", "body": "Hi Marcus,\n\nI tried to reach you today. Happy to talk when it suits you." } }
+```
+
+#### `POST /api/bd/no-answer-emails` (salesperson)
+
+Saves the (possibly edited) email in the owner's Gmail drafts: a new email To the person tried, the Gmail
+signature appended, **never sent**. The checks are the preview's, read again inside the save, and the
+company's week is claimed before Gmail is called (one saved No-answer email per company a week): a second
+tab, or a second press, is 409 `"This email is already saved."` and makes no second draft; an email
+in state `next_week` is 409 `"This company already had its email this week."`. When Gmail fails (409 not
+connected or ended, 503 not answering) the claim is given back, so a retry can save. A claim Gmail never
+answered (the server stopped while waiting) is not a save once it is 10 minutes old with no Gmail draft:
+the email reads `due` again and the next save clears the claim. The
+same 400s for `subject` and `body` as the other saves. Writes a `no_answer_email_drafted` history event
+(no interaction is logged). The row stays open: `row` is the owner's This Week row at the company
+(`task_id`, `status`, `company`), or `null`, so the page can offer "Mark <Company> Done".
+
+```json
+{ "contact_id": 2, "subject": "Sorry I missed you", "body": "Hi Marcus,\n\nI tried to reach you today." }
+```
+
+```json
+{ "ok": true, "draft": { "id": "r-5571290431958061545", "contact_id": 2, "from": "avery.quill@example.com", "to": "marcus.ebner@kestrelwoodgea.example.com", "subject": "Sorry I missed you", "gmail_url": "https://mail.google.com/mail/?authuser=avery.quill@example.com#drafts?compose=18c2f3a9b7d4e1f3" }, "event": { "action": "no_answer_email_drafted", "at": "2026-11-04T10:45:00-06:00", "by": { "id": 1, "name": "Avery Quill" } }, "row": { "task_id": 401, "status": "open", "company": { "id": 2, "name": "Kestrelwood Gear Co." } } }
 ```
 
 ### Find email (#998, #999)

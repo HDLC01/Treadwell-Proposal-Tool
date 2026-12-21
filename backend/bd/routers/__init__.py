@@ -25,4 +25,4 @@ Conventions every router follows (see bd/auth.py, bd/errors.py, bd/serialize.py,
 # contacts too.
 ROUTER_MODULES = ("meta", "week", "interactions", "accounts", "account_merge", "account_archive", "contacts",
                   "companies", "admin", "imports", "recorder", "recordings", "recommendations", "gmail", "find_email",
-                  "potential_contacts")
+                  "potential_contacts", "no_answer")

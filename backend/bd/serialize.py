@@ -531,12 +531,13 @@ def week_row_person(row: Row, task_id: Any, not_right_person: bool, score: Any =
 
 
 def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, people: list,
-             account_owner: dict | None = None, category: str = "bd") -> dict:
+             account_owner: dict | None = None, category: str = "bd", no_answer: dict | None = None) -> dict:
     """A company row of This Week (#828). `tasks` are the row's Task objects in list order (the first
     is the person suggested first: the row's id, kind, reason and score are its), `company` a
     company_ref, `facts` company_facts.load's Facts, `people` serialised WeekRowPersons,
     `account_owner` the account's owner (not always the week's owner: account delete goes by it), and
-    `category` the row's tab ("maintenance" for a "Due now" row, else "bd")."""
+    `category` the row's tab ("maintenance" for a "Due now" row, else "bd"), and `no_answer` the company's
+    entry of no_answer.load ({"tries", "email"}, #990): its Unanswered tries and its No-answer email."""
     first = tasks[0]
     facts = facts or {}
     # The done task the row reads: one with a name first (#1011). In the week #1011 ships, a row can hold
@@ -571,6 +572,10 @@ def week_row(section: str, tasks: list, status: str, company: dict, facts: Any, 
         "account_owner": account_owner,
         "category": category,
         "people": people,
+        # The company's Unanswered tries ({count, needed}, or null where nothing is counted) and its No-answer
+        # email (#990, spec #988): the row's status still moves only on Done or Not this week (#1011).
+        "tries": (no_answer or {}).get("tries"),
+        "no_answer_email": (no_answer or {}).get("email"),
     }
 
 

@@ -128,7 +128,7 @@ def test_logging_a_voicemail_for_rory(bd_seeded, bd_as_user, bd_db, monkeypatch)
     r = bd_as_user(BLAIR).post("/api/bd/contacts/22/interactions", json=VM_BODY)
     assert r.status_code == 200, r.text
     got = r.json()
-    assert set(got) == {"ok", "interaction", "contact", "task", "recommendation", "missed_call"}
+    assert set(got) == {"ok", "interaction", "contact", "task", "recommendation", "missed_call", "no_answer_email"}
     i = got["interaction"]
     # The fixture's ids end at 108 (interactions) and 402 (recommendations): the next are 109 and 403.
     assert i == {"id": 109, "contact_id": 22,

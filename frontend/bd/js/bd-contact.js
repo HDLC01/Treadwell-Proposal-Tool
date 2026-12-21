@@ -943,6 +943,7 @@
     archived: ["Archived", "archive"], restored: ["Restored", "undo"],
     contact_made_primary: ["Made a primary contact", "star"], contact_primary_removed: ["No longer a primary contact", "star"],
     email_drafted: ["Email drafted", "mail"],
+    no_answer_email_drafted: ["No-answer email drafted", "mail"],
     // A found detail someone used (Find email, #999, decision 15).
     email_found: ["Email found on the web", "search"], phone_found: ["Phone found on the web", "search"],
     // Unconfirmed values (#1066, spec #1064 settled question 18): the Nightly search's fill (no person),

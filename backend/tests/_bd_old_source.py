@@ -421,12 +421,17 @@ def rows(url: str, schema: str, table: str, cols: list) -> list:
 
 
 def bd_counts(url: str) -> dict:
-    """{table: rows} for every table in schema bd but the ledger."""
+    """{table: rows} for every table in schema bd but the ledger. A settings row a migration inserts by itself
+    (cutover.MIGRATION_SETTINGS_KEYS: 031's no_answer_tries_from, #990) is not counted: the copy replaces it."""
+    from bd.ops import cutover
+
     with _bd_db.connect(url) as conn:
         tables = [r[0] for r in conn.execute(
             "select relname from pg_class where relnamespace = 'bd'::regnamespace and relkind = 'r'"
             " and relname <> 'schema_migrations' order by 1").fetchall()]
-        return {t: conn.execute("select count(*) from bd.%s" % t).fetchone()[0] for t in tables}
+        return {t: conn.execute("select count(*) from bd.%s" % t + (" where key <> all(%s)" if t == "settings" else ""),
+                                (list(cutover.MIGRATION_SETTINGS_KEYS),) if t == "settings" else None).fetchone()[0]
+                for t in tables}
 
 
 def refused_lines(err: str) -> list:

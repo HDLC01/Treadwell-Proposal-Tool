@@ -1897,6 +1897,13 @@
 .bd-app .cd-gd-done-title { font-size: 18px; font-weight: 600; }
 .bd-app .cd-gd-done-text { font-size: 14px; line-height: 1.5; color: var(--bd-ink-2); overflow-wrap: anywhere; }
 .bd-app .cd-gd-open { margin-top: 6px; }
+/* The Saved view's own button (BDDraft savedAction: This Week's "Mark <Company> Done", #990). A long company
+   name wraps inside it; on a phone it takes its own full-width line above Close. */
+.bd-app .cd-gd-saved-act { min-width: 0; max-width: 100%; padding-top: 8px; padding-bottom: 8px; white-space: normal; text-align: center; }
+@media (max-width: 767px) {
+  .bd-app .cd-gd-bar-act { flex-wrap: wrap-reverse; }
+  .bd-app .cd-gd-bar-act .cd-gd-saved-act { flex-basis: 100%; }
+}
 /* A recorded call's transcript (#885): not made yet / Make transcript, and the "Recorded on speaker" mark */
 .bd-app .cd-tl-txstate { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px;
   font-size: 13px; color: var(--bd-ink-2); }
