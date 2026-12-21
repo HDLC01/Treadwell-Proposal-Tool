@@ -318,7 +318,8 @@ def test_friday_counts_only_and_ten_more_batches_follow(team, bd_as_user, bd_db)
     assert task["reasons"] == ["Key account"] and task["score"] == 50 and task["kind"] == "followup"
     assert set(task["contact"]) == {"id", "name", "title", "company", "phone", "phone_e164", "email",
                                     "category", "confirmed", "lead_source", "last_live_at", "cadence_status",
-                                    "primary", "unconfirmed_email", "unconfirmed_phone"}
+                                    "primary", "unconfirmed_email", "unconfirmed_phone",
+                                    "results_waiting_email", "results_waiting_phone"}
     assert w["tasks"][1]["snoozed_until"] == "2026-11-09"
 
     # Done on a ten_more task: the headline does not move.
